@@ -299,6 +299,73 @@ fn run_cmd(bin: &str, args: &[&str]) -> anyhow::Result<String> {
     run_with_timeout(cmd, &format!("{} {}", bin, args.join(" ")))
 }
 
+/// Run a command and return `(exit_code, stdout, stderr)` — the exit status is
+/// DATA, never collapsed into an error.
+///
+/// **Why this exists, and why `run_cmd` is wrong for it.** `run_with_timeout`
+/// bails on ANY non-zero exit. That is right for a caller whose only question is
+/// "did it work". It is wrong for `git diff --quiet`, whose exit code IS the
+/// answer: `0` = trees identical, `1` = trees differ, and `128+` = git could not
+/// answer at all (bad revision, broken object, no repo). Folding those into one
+/// `Err` is precisely the G-523 collapse — "could not measure" and "measured,
+/// differs" would share an arm, and a transient git failure would be reported as
+/// a confident "the product changed".
+///
+/// A process killed by a signal reports `code() == None`; that is mapped to `-1`,
+/// which is neither 0 nor 1 and therefore lands in the "could not measure" arm —
+/// the fail-closed direction.
+///
+/// This runner decides NOTHING: interpretation belongs to the caller that knows
+/// what the code means. The one such caller today is
+/// `product_subtree_unchanged`, which documents the `0 / 1 / else` contract once.
+fn run_cmd_exit(bin: &str, args: &[&str]) -> anyhow::Result<(i32, String, String)> {
+    if mock_mode() && bin == "git" {
+        // The mock's verdict is exit-code shaped for `diff --quiet` and stdout
+        // shaped otherwise; it returns both, so the tuple contract holds either way.
+        return mock_git_status(args);
+    }
+    use std::io::Read;
+    let label = format!("{} {}", bin, args.join(" "));
+    let mut cmd = Command::new(bin);
+    cmd.args(args);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{} spawn failed: {}", label, e))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{} stdout unavailable", label))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{} stderr unavailable", label))?;
+    let out_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); b });
+    let err_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); b });
+    let started = std::time::Instant::now();
+    let timeout = command_timeout();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out = out_reader.join().unwrap_or_default();
+                let err = err_reader.join().unwrap_or_default();
+                // A signal-terminated child has no exit code — `-1` keeps it out of
+                // both the 0 and the 1 arm, so it can only be read as unmeasurable.
+                return Ok((
+                    status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&out).trim_end().to_string(),
+                    String::from_utf8_lossy(&err).trim_end().to_string(),
+                ));
+            }
+            Ok(None) => {
+                if started.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    anyhow::bail!("{} timed out after {}s", label, timeout.as_secs());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => anyhow::bail!("{} wait failed: {}", label, e),
+        }
+    }
+}
+
+
 // ── Worktree identity (#3197) ────────────────────────────────────────────────
 //
 // A worktree action must reason about ONE tree, and must be able to prove which
@@ -743,6 +810,72 @@ fn mock_commits_ahead(branch: &str) -> u64 {
 
 fn mock_set_commits_ahead(branch: &str, count: u64) -> anyhow::Result<()> {
     mock_write(&mock_file(&["commits", branch]), &count.to_string())
+}
+
+// ── Mock branch PROVENANCE (#3243) ───────────────────────────────────────────
+// The ownership guard asks git two questions that the mock's placeholder refs
+// cannot answer: which paths a branch's tip carries, and which blob it stores for
+// one of them. `branch-paths/<branch>` declares a synthetic tree (one path per
+// line), and every derived id is a function of (branch, path) — so two branches
+// holding the SAME bytes still produce different ids, and "the blob equals that
+// branch's copy" is a discriminating reading rather than a tautology (G-520).
+
+/// `origin/spec/3201` / `refs/remotes/origin/spec/3201` / `spec/3201` → `spec/3201`.
+fn mock_normalize_branch(rev: &str) -> String {
+    rev.strip_prefix("refs/remotes/")
+        .or_else(|| rev.strip_prefix("refs/heads/"))
+        .or_else(|| rev.strip_prefix("origin/"))
+        .unwrap_or(rev)
+        .to_string()
+}
+
+/// Split a `<rev>:<path>` spec. A Windows drive letter (`C:/…`) is not a rev, but
+/// nothing here is ever handed one — rev specs are repo-relative paths only.
+fn mock_split_rev_path(spec: &str) -> (String, String) {
+    match spec.split_once(':') {
+        Some((rev, path)) => (mock_normalize_branch(rev), path.to_string()),
+        None => (String::new(), spec.to_string()),
+    }
+}
+
+/// The synthetic tree `branch` carries (from `branch-paths/<branch>`); empty when
+/// the harness never declared one — i.e. that branch carries nothing.
+fn mock_branch_paths(branch: &str) -> Vec<String> {
+    mock_read(&mock_file(&["branch-paths", branch]))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn mock_branch_carries(branch: &str, path: &str) -> bool {
+    !branch.is_empty() && mock_branch_paths(branch).iter().any(|p| p == path)
+}
+
+/// The blob id `branch` stores for `path` — a function of the PAIR, so two
+/// branches holding the same path never share an id unless the harness says so.
+fn mock_branch_blob(branch: &str, path: &str) -> Option<String> {
+    if !mock_branch_carries(branch, path) {
+        return None;
+    }
+    Some(mock_synth_tip_sha(&format!("{}:{}", branch, path)))
+}
+
+/// A deterministic 40-hex id derived from `seed` (FNV-1a, repeated to length).
+fn mock_synth_tip_sha(seed: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut out = String::new();
+    while out.len() < 40 {
+        for b in seed.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        out.push_str(&format!("{:016x}", h));
+        h = h.wrapping_add(0x9e3779b97f4a7c15);
+    }
+    out.truncate(40);
+    out
 }
 
 fn mock_contents_path(branch: &str, path: &str) -> PathBuf {
@@ -1419,6 +1552,48 @@ fn mock_git(args: &[&str]) -> anyhow::Result<String> {
     mock_git_in("", args)
 }
 
+/// The mock's status-shaped git surface — for the one caller that reads git's exit
+/// status as a VERDICT rather than as success/failure (`git diff --quiet` over the
+/// product subtree: 0 = UNCHANGED, 1 = CHANGED, anything else = could not measure).
+///
+/// `mock_git` answers in `Result`, which cannot express "the command ran fine and the
+/// answer is NO" — folding "they differ" into an error is exactly the G-523 collapse
+/// the production predicate exists to avoid. This returns `(code, stdout, stderr)`
+/// so the offline harness exercises the SAME three-arm mapping the live path uses.
+///
+/// The `--quiet` verdict is modelled EXPLICITLY and the default is FAIL-CLOSED:
+///
+/// - `product-subtree-same` → 0 (UNCHANGED) — the docs/pipeline-only delta the
+///   tolerance exists for (#3243).
+/// - `diff-fail`            → 2 (the measurement did not complete).
+/// - anything else          → 1 (CHANGED).
+///
+/// That default is what keeps the existing pins honest: the superseded-head leg
+/// stamps `pr-head-sha` with a different oid and NO `product-subtree-same` marker,
+/// so the close guard still refuses it. A tolerance that admitted everything would
+/// turn that pin green and prove nothing (G-520). Every other command routes through
+/// `mock_git` and reports its own outcome honestly.
+fn mock_git_status(args: &[&str]) -> anyhow::Result<(i32, String, String)> {
+    let sub = args.first().copied().unwrap_or("");
+    if sub == "diff" && args.iter().any(|a| *a == "--quiet") {
+        if mock_file(&["diff-fail"]).exists() {
+            // 2 = the probe itself failed (a bad revision / a ref that will not
+            // resolve) — the third state the predicate must not collapse.
+            return Ok((2, String::new(), "fatal: bad object (mock)".to_string()));
+        }
+        if mock_file(&["product-subtree-same"]).exists() {
+            return Ok((0, String::new(), String::new()));
+        }
+        return Ok((1, String::new(), String::new()));
+    }
+    // Every other command: its own result, mapped. A modelled failure carries the
+    // failure code so the caller's third arm sees it (never a false verdict).
+    match mock_git(args) {
+        Ok(out) => Ok((0, out, String::new())),
+        Err(e) => Ok((-1, String::new(), e.to_string())),
+    }
+}
+
 fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
     let sub = args.first().copied().unwrap_or("");
     match sub {
@@ -1531,6 +1706,8 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             // change). `maint-base-equal` (#3145) models a dirty path whose content
             // equals the PR base (`origin/main`) but not HEAD. All report as modified
             // here; `git diff --numstat` / `--ignore-cr-at-eol` tell them apart below.
+            // `dirty-untracked` (#3243) declares newly created paths — the canonical
+            // foreign-spec artefact shape.
             {
                 let mut out = String::new();
                 for marker in ["dirty-content", "dirty-eol-only", "maint-base-equal", "maint-base-idx-head"] {
@@ -1538,6 +1715,11 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
                         for l in raw.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                             out.push_str(&format!(" M {}\n", l));
                         }
+                    }
+                }
+                if let Some(raw) = mock_read(&mock_file(&["dirty-untracked"])) {
+                    for l in raw.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+                        out.push_str(&format!("?? {}\n", l));
                     }
                 }
                 // `status-trim-first` reproduces the #3145 ROOT bug offline: the real
@@ -1595,13 +1777,75 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             if args.iter().any(|a| *a == "--heads") {
                 let mut out = String::new();
                 for name in mock_list_refs(&mock_file(&["refs"])) {
-                    out.push_str(&format!("{}\trefs/heads/{}\n", "0".repeat(40), name));
+                    // PROVENANCE (#3243): `branch-paths/<branch>` declares a synthetic
+                    // tree for that head (one repo-relative path per line) so the
+                    // ownership guard can attribute a dirty path to ANOTHER live spec
+                    // offline. The line carries a DETERMINISTIC sha derived from the
+                    // branch — otherwise every head shares the one placeholder id and
+                    // "the blob is that branch's committed copy" is indistinguishable
+                    // from "every branch has the same blob" (an assertion that cannot
+                    // fail, G-520). `main` and the closing spec's branch are given
+                    // different shas the same way, so the byte-identity predicate is
+                    // exercised in the direction it is meant to discriminate.
+                    let sha = mock_synth_tip_sha(&name);
+                    out.push_str(&format!("{}\trefs/heads/{}\n", sha, name));
                 }
                 return Ok(out.trim_end().to_string());
             }
             Ok(String::new())
         }
+        "cat-file" => {
+            // git cat-file -e <rev>:<path> — does `rev` carry the path? (the
+            // ownership guard's PRESENCE signal). Exit 0 when the synthetic tree
+            // declared for that branch lists it, else the exact "does not exist"
+            // failure. Without a declaration the branch carries nothing — so a
+            // harness that never declares a tree cannot accidentally attribute.
+            let spec = args.iter().skip(1).find(|a| !a.starts_with('-')).copied().unwrap_or("");
+            let (branch, path) = mock_split_rev_path(spec);
+            if mock_branch_carries(&branch, &path) {
+                return Ok(String::new());
+            }
+            anyhow::bail!("fatal: path '{}' does not exist in '{}'", path, spec);
+        }
+        "hash-object" => {
+            // git hash-object -- <path> — the blob id of the WORKING TREE bytes. The
+            // mock cannot hash real content, so it uses the file's byte length and a
+            // short content digest: enough to tell two DIFFERENT files apart (which
+            // is all the byte-identity predicate discriminates), and never the
+            // branch-derived `rev_blob` form, so "worktree equals that branch's
+            // committed copy" cannot be true by construction.
+            let path = args.iter().position(|a| *a == "--").and_then(|i| args.get(i + 1)).copied().unwrap_or("");
+            let full = project_root()?.join(path);
+            let Ok(bytes) = std::fs::read(&full) else {
+                anyhow::bail!("fatal: could not open '{}' for reading", path);
+            };
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in &bytes {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            // Under mock mode a store-declared blob wins, so the harness can express
+            // "these bytes are exactly that spec's committed copy" without shipping
+            // the file into the repo root (two specs are live; the root is theirs).
+            if let Some(raw) = mock_read(&mock_file(&["wt-blobs"])) {
+                for line in raw.lines() {
+                    let Some((p, blob)) = line.split_once('\t') else { continue };
+                    if p.trim() == path {
+                        return Ok(blob.trim().to_string());
+                    }
+                }
+            }
+            Ok(format!("w{:016x}{:x}", h, bytes.len()))
+        }
         "rev-parse" => {
+            // MEASUREMENT-FAILURE MODEL (#3201): `rev-parse-fail` makes the ref read
+            // itself fail (a corrupt object store / an unreadable repo), so a caller
+            // that must distinguish "the tip did not move" from "I could not read
+            // the tip" can be driven into the third arm. Without it the mock always
+            // resolves something and the UNMEASURED arm is unreachable offline.
+            if mock_file(&["rev-parse-fail"]).exists() {
+                anyhow::bail!("git rev-parse failed: fatal: bad revision (simulated unreadable repository)");
+            }
             // git -C <path> rev-parse --show-toplevel — the worktree identity probe
             // (#3197). A `.git`-marked dir is its own root; any other existing dir
             // resolves to the ENCLOSING checkout (the repo root), and a missing dir
@@ -1637,6 +1881,16 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             // git rev-parse --abbrev-ref HEAD → the simulated checkout branch.
             if args.iter().any(|a| *a == "--abbrev-ref") {
                 return Ok("spec/mock".into());
+            }
+            // git rev-parse <rev>:<path> — the blob id `rev` stores for `path` (the
+            // ownership guard's BYTE-IDENTITY signal). Checked BEFORE the bare-ref
+            // arm below, which would otherwise swallow it and hand back `mock-sha`.
+            if let Some(spec) = args.iter().skip(1).find(|a| !a.starts_with('-') && a.contains(':')) {
+                let (branch, path) = mock_split_rev_path(spec);
+                if let Some(blob) = mock_branch_blob(&branch, &path) {
+                    return Ok(blob);
+                }
+                anyhow::bail!("fatal: path '{}' exists on disk, but not in '{}'", path, spec);
             }
             // Bare `git rev-parse <ref>` (e.g. `origin/main`, `origin/spec/N`, `HEAD`):
             // the mock has no commit graph, so every resolvable ref is the one
@@ -1745,6 +1999,21 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
                 if mock_file(&["align-target-changed"]).exists() {
                     return Ok(mock_read(&mock_file(&["align-target-changed"])).unwrap_or_default().trim().to_string());
                 }
+                // PRODUCT-SUBTREE path list (#3243): the close guard's CHANGED arm
+                // names the product paths that differ. Keyed on the PRODUCT pathspec
+                // (a `--`-delimited `apps` entry), so it cannot answer for an
+                // unrelated `--name-only` probe — a marker that fires on every
+                // `--name-only` would be indistinguishable from a real reading
+                // (G-524's dimension rule).
+                let product_pathspec = args.iter().position(|a| *a == "--")
+                    .map(|i| args[i + 1..].iter().any(|a| *a == "apps"))
+                    .unwrap_or(false);
+                if product_pathspec {
+                    if let Some(raw) = mock_read(&mock_file(&["product-subtree-paths"])) {
+                        return Ok(raw.trim().to_string());
+                    }
+                    return Ok(String::new());
+                }
                 if mock_file(&["maint-base-diverged"]).exists() {
                     return Ok("docs/ARCHITECTURE.md".to_string());
                 }
@@ -1812,13 +2081,12 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             // check. Success (exit 0) means the trees are identical. Modelled from
             // the branch's ahead-count: a branch with round work on it differs.
             //
-            // NOTE: the C1 product-subtree probe also lands here in production, but
-            // `check_env_evidence` returns `absent` in mock mode, so C1 never runs
-            // offline. It is pinned where it CAN be executed — the harness builds a
-            // throwaway real-repo fixture and runs the REAL pathspec parsed out of
-            // `GENERATED_SCHEMA_ARTEFACTS` (test-scripts.ps1, "C1 generated-artefact
-            // exemption"). Do not model it here: a mock branch no production call
-            // reaches is dead code that cannot fail.
+            // The PRODUCT-SUBTREE probe (`product_subtree_unchanged`, #3243) takes the
+            // same `--quiet` shape but its verdict is an EXIT STATUS, not stdout — it
+            // routes to `mock_git_exit` (armed by `product-subtree-same` /
+            // `diff-fail`, default CHANGED). The C1 leg that runs offline is pinned in
+            // `test-scripts.ps1` ("C1 generated-artefact exemption") against a
+            // throwaway REAL repo, which is where the pathspec's behaviour is real.
             if args.iter().any(|a| *a == "--quiet") {
                 let branch = args.iter().skip(1)
                     .find(|a| a.starts_with("spec/") || a.starts_with("feat/"))
@@ -3472,7 +3740,18 @@ fn porcelain_path(line: &str) -> Option<String> {
     // `X <path>` — one column short — so if the separator is not at index 2, the path
     // starts at index 2. Without this a leading-` M` path parsed one byte long
     // (`.gitattributes` → `gitattributes`) and was silently mis-classified.
-    let start = if l.as_bytes().get(2) == Some(&b' ') { 3 } else { 2 };
+    //
+    // The UNTRACKED shape (`?? path`) is the one place the two conventions collide:
+    // the file is literally `?` + space, and the mock's trimmed variant `? path` is
+    // the same bytes. Both must yield the WHOLE path — the canonical foreign-spec
+    // artefact is a new, untracked file (#3243), so getting this wrong hides it.
+    let start = if l.starts_with("??") {
+        if l.as_bytes().get(2) == Some(&b' ') { 3 } else { 2 }
+    } else if l.as_bytes().get(2) == Some(&b' ') {
+        3
+    } else {
+        2
+    };
     let rest = &l[start..];
     let path = match rest.find(" -> ") {
         Some(i) => &rest[i + 4..],
@@ -3631,6 +3910,272 @@ fn diff_numstat(dir: &std::path::Path, rev: &str, path: &str) -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "<no diff>".to_string())
+}
+
+// ── Foreign-spec attribution (the two-spec sweep guard) ──────────────────────
+//
+// `maint-pr` stages dirty paths BY PATH, never by BRANCH AUTHORSHIP. Every prior
+// guard on this action judges CONTENT LOSS (does the switch overwrite real work?),
+// which is silent about OWNERSHIP: a path carrying another spec's unreviewed
+// deliverable is not "work that would be lost", it is work that would be
+// PUBLISHED. While a second spec holds the root lease (`align-root`), the serving
+// checkout IS that spec's tree, so its artefacts are indistinguishable from the
+// closing spec's post-audit edits — and this gate force-merges with `--admin`,
+// skipping the required check. Three harms, in increasing severity:
+//   1. unreviewed work lands on `main` before that spec's own audit;
+//   2. the other spec's audit obligation is EMPTIED — its later merge is a no-op
+//      over a diff that no longer contains the change it is owed (the G-521 class
+//      one level up: the audit's subject delivered through another channel);
+//   3. a doc can land describing code that exists only on the other branch
+//      (`docs/ARCHITECTURE.md` naming a crate absent from `main`) — the
+//      doc-before-code defect, arrived at by accident.
+//
+// Attribution is not a heuristic guess: it is read out of git. Two independent
+// signals, cheapest and strongest first.
+//
+//   (1) BYTES. The file on disk is byte-identical to a blob carried by a live
+//       spec branch's TIP, while differing from both `origin/main`'s copy and the
+//       closing spec's own copy. Git cannot tell who edited a working-tree file,
+//       but it can tell you the bytes are exactly someone's committed artifact.
+//   (2) PRESENCE. The closing spec's tip does not carry the path at all, and a
+//       live spec branch's tip does.
+//
+// **STATED LIMITS — the guard must not overclaim (an overclaiming guard is worse
+// than one with a boundary):**
+//   - A path that IS on the closing spec's tip and is NOT byte-identical to
+//     another spec's copy is treated as this round's own. So **a path new on the
+//     closing branch AND edited on another live spec is NOT caught**, and neither
+//     is a dirty file whose bytes match nobody's committed blob (edited after the
+//     other spec's commit, or by hand) — an ambiguous blob is not attributable
+//     by git, and inventing an owner for it would refuse the ordinary case.
+//   - Only `spec/*` branches are consulted. A dirty path that belongs to an
+//     un-pushed local-only branch, a stash, or another worktree is invisible.
+//   - When the closing spec's tip cannot be resolved (the routine post-audit
+//     state: the squash merge + `delete_branch_on_merge` removed the head), every
+//     landing path falls through to signal (2) — so a path present on any live
+//     spec refuses. That is the fail-closed direction and it is deliberate: git
+//     offers no evidence that such a path is ours.
+//
+// The remedy is never a flag. A `--force`/`--ignore-ownership` switch would be a
+// one-keystroke route to exactly the harm this exists to prevent, so the refusal
+// names the paths, names the spec, and sends the caller back to the lease.
+
+/// True when `path` is named by, or lives under, one of `set`'s entries. `PATHS`
+/// mixes DIRECTORIES (`docs/agentic-pipeline`) with FILES (`opencode.json`), so
+/// membership is prefix-aware — a basename compare would match
+/// `apps/engine/opencode.json` and miss `.opencode/pipeline.json`.
+fn path_in_set(path: &str, set: &[&str]) -> bool {
+    set.iter().any(|e| *e == path || path.strip_prefix(e).map(|r| r.starts_with('/')).unwrap_or(false))
+}
+
+/// The LIVE `spec/*` branches other than `own`, as full git revs
+/// (`origin/spec/<N>`), read from `git ls-remote --heads origin`.
+///
+/// **Tri-state by contract (#3241/G-523):** an unreadable listing is an `Err`
+/// that NAMES the failed step. The attribution guard is a DECIDING caller, so
+/// "could not list the spec branches" must never resolve to "no other spec
+/// exists" — that is precisely the arm that silently permits the sweep.
+fn live_spec_branches(own: &str) -> anyhow::Result<Vec<String>> {
+    let raw = run_cmd("git", &["ls-remote", "--heads", "origin"]).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot attribute the working-tree change set: `git ls-remote --heads origin` failed, so the live spec branches are UNKNOWN — an unreadable listing must never read as `no other spec exists`: {}",
+            e
+        )
+    })?;
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let Some((_, refname)) = line.split_once('\t') else { continue };
+        let Some(name) = refname.trim().strip_prefix("refs/heads/") else { continue };
+        if !name.starts_with("spec/") || name == own {
+            continue;
+        }
+        let rev = format!("origin/{}", name);
+        if !out.iter().any(|s| *s == rev) {
+            out.push(rev);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The closing spec's own tip — `origin/spec/<N>` when it is published (the
+/// authoritative copy), else the local `spec/<N>` ref, else `None`.
+///
+/// `None` is the ROUTINE post-audit state, not an error: the spec PR is
+/// squash-merged at `testing → audit` and `delete_branch_on_merge` removes the
+/// head, so this spec's tree is already on `main` and no branch carries it any
+/// more. Callers must therefore not treat `None` as "the spec carries nothing"
+/// silently — see `attribute_landing_paths`.
+fn closing_spec_tip(own: &str) -> Option<String> {
+    for rev in [format!("origin/{}", own), own.to_string()] {
+        if run_cmd("git", &["rev-parse", "--verify", &rev]).is_ok() {
+            return Some(rev);
+        }
+    }
+    None
+}
+
+/// Does `rev` carry a copy of `path`? (`git cat-file -e <rev>:<path>`.) A failure
+/// is `false` — "absent" and "unreadable" collapse here on purpose, because the
+/// caller's safety direction is the same for both (unproven ownership is not
+/// evidence of ownership, and an absent path is not evidence of foreignness
+/// either — the caller requires a POSITIVE foreign hit before refusing).
+fn rev_has_path(root: &std::path::Path, rev: &str, path: &str) -> bool {
+    run_git_in(root, &["cat-file", "-e", &format!("{}:{}", rev, path)]).is_ok()
+}
+
+/// The git blob id of `path`'s uncommitted bytes (`git hash-object`), or `None`
+/// when the file cannot be read. Exact bytes, no EOL normalisation — an ownership
+/// claim wants identity, and the lossless-checkout predicates
+/// (`worktree_matches_rev`) deliberately stay EOL-insensitive because THERE the
+/// question is whether content can be lost.
+fn worktree_blob(root: &std::path::Path, path: &str) -> Option<String> {
+    run_git_in(root, &["hash-object", "--", path])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The blob id `rev` stores for `path` (`git rev-parse <rev>:<path>`), or `None`
+/// when that revision does not carry the path.
+fn rev_blob(root: &std::path::Path, rev: &str, path: &str) -> Option<String> {
+    run_git_in(root, &["rev-parse", &format!("{}:{}", rev, path)])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// **The ownership gate.** Refuses to stage a path that belongs to another live
+/// spec, NAMING the path and the spec it belongs to.
+///
+/// `landing` is exactly the set the PR would commit — the `Real`-classified dirty
+/// paths under `PATHS` (plus untracked ones), because the provably-lossless paths
+/// are reconciled to the revision their content already equals and therefore
+/// contribute no change. Called BEFORE any reconcile or switch writes anything.
+fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::path::Path, landing: &[String]) -> anyhow::Result<()> {
+    if landing.is_empty() {
+        return Ok(());
+    }
+    let own = format!("spec/{}", issue);
+    let live = live_spec_branches(&own)?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    let own_tip = closing_spec_tip(&own);
+    // (path, [owner spec]) per signal, kept apart so the refusal can say WHY each
+    // path was attributed — "byte-identical" and "absent from our tip" are
+    // different evidence and a reader needs to know which was used.
+    let mut byte_owners: Vec<(String, Vec<String>)> = Vec::new();
+    let mut tip_owners: Vec<(String, Vec<String>)> = Vec::new();
+    let mut unattributed: Vec<String> = Vec::new();
+    for p in landing {
+        let ours = own_tip.as_deref().and_then(|r| rev_blob(root, r, p));
+        let wt = worktree_blob(root, p);
+        // (1) BYTES — the on-disk bytes are another live spec's committed blob
+        // verbatim, and are neither trunk content nor our own tip's copy.
+        let mut hits: Vec<String> = Vec::new();
+        if let Some(ref w) = wt {
+            for s in &live {
+                let Some(foreign) = rev_blob(root, s, p) else { continue };
+                if foreign != *w {
+                    continue;
+                }
+                if ours.as_deref() == Some(foreign.as_str()) {
+                    continue;
+                }
+                if rev_blob(root, "origin/main", p).as_deref() == Some(foreign.as_str()) {
+                    continue;
+                }
+                hits.push(s.clone());
+            }
+        }
+        if !hits.is_empty() {
+            byte_owners.push((p.clone(), hits));
+            continue;
+        }
+        // (2) PRESENCE — our tip does not carry the path, a live spec's does.
+        let on_own = own_tip.as_deref().map(|r| rev_has_path(root, r, p)).unwrap_or(false);
+        if on_own {
+            continue;
+        }
+        let hits: Vec<String> = live.iter().filter(|s| rev_has_path(root, s, p)).cloned().collect();
+        if hits.is_empty() {
+            unattributed.push(p.clone());
+        } else {
+            tip_owners.push((p.clone(), hits));
+        }
+    }
+    if !unattributed.is_empty() {
+        println!(
+            "NOTE: {} path(s) in this round's change set are attributable to NO spec tip — absent from `{}` and from every live spec branch — so they are treated as this round's own NEW post-audit artefacts: {}.",
+            unattributed.len(),
+            own_tip.as_deref().unwrap_or(&own),
+            unattributed.join(", ")
+        );
+    }
+    if byte_owners.is_empty() && tip_owners.is_empty() {
+        return Ok(());
+    }
+    let mut detail = String::new();
+    for (p, owners) in &byte_owners {
+        detail.push_str(&format!(
+            "\n  - `{}` — its bytes are IDENTICAL to `{}`'s committed copy (and to neither `origin/main` nor this spec's own tip)",
+            p,
+            owners.join("`, `")
+        ));
+    }
+    for (p, owners) in &tip_owners {
+        detail.push_str(&format!(
+            "\n  - `{}` — absent from `{}`, present on `{}`",
+            p,
+            own_tip.as_deref().unwrap_or(&own),
+            owners.join("`, `")
+        ));
+    }
+    let total = byte_owners.len() + tip_owners.len();
+    // Record the DEFERRAL as its own fact (#3243): the landing set is not empty and
+    // it is not this round's. Without this the later reader sees only "no changes",
+    // which is the same absence-with-two-meanings shape this round's dispatch fix
+    // removes one layer up. Append-only, before the bail — a refusal is an outcome
+    // and must leave evidence it happened.
+    let owners_flat: Vec<String> = byte_owners.iter().chain(tip_owners.iter())
+        .flat_map(|(_, o)| o.iter().cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let landing_flat: Vec<String> = byte_owners.iter().chain(tip_owners.iter())
+        .map(|(p, _)| p.clone())
+        .collect();
+    append_event_attrs(
+        issue,
+        "staging.deferred",
+        actor,
+        phase,
+        "blocked",
+        &format!(
+            "refused to land {} path(s) owned by {} into the SPEC MAINT PR for #{}",
+            landing_flat.len(),
+            owners_flat.join(", "),
+            issue
+        ),
+        &[
+            ("paths", &landing_flat.join(", ")),
+            ("owners", &owners_flat.join(", ")),
+        ],
+    )?;
+    anyhow::bail!(
+        "REFUSED: the SPEC MAINT PR for #{} would sweep {} path(s) belonging to ANOTHER live spec into a `--admin` force-merge. `maint-pr` stages dirty paths BY PATH, not by branch authorship, so while another spec holds the repo root (its `align-root` lease) its artefacts are indistinguishable from this round's post-audit edits:{}\n\
+         Landing them would (a) publish that spec's UNREVIEWED deliverable on `main` before its own audit, and (b) EMPTY that spec's audit obligation — its later merge becomes a no-op over a diff that no longer contains the change it is owed. Nothing was staged, committed or pushed.\n\
+         Attribution is by TIP PRESENCE and BYTE IDENTITY only, so its limits are real: a path that is on this spec's tip and is not byte-identical to another spec's copy is treated as this round's own (a path NEW here AND edited there is therefore not caught), and a file whose bytes match nobody's committed blob is not attributable at all.\n\
+         Remedy: nothing to move and nothing to force. The routine cause is the root leased to `{}` — wait for that round to end (its verdict posted, or its gate closed, which RELEASES the lease) and for the root to be back on `spec/{}`, then re-run `maint-pr`; or land these paths in their own spec's round. REPORT this to the human.",
+        issue,
+        total,
+        detail,
+        tip_owners.iter().flat_map(|(_, o)| o.iter()).next().cloned()
+            .or_else(|| byte_owners.iter().flat_map(|(_, o)| o.iter()).next().cloned())
+            .unwrap_or_else(|| "another spec".to_string()),
+        issue
+    );
 }
 
 // ── Root lease (M1) — the sequential handoff of THE repo root ────────────────
@@ -4062,6 +4607,12 @@ fn post_audit_maint_pr(
         .filter(|(_, p)| !p.is_empty())
         .collect();
     let mut real_dirty: Vec<String> = Vec::new();
+    // The OWNERSHIP set: the same `Real` paths, filtered to the PR's committed path
+    // set. Distinct from `real_dirty` — that one is "blocks the switch" (the full
+    // dirty × changed intersection, any path), this one is "would be PUBLISHED"
+    // (only what `git add -- <PATHS>` will stage). A `Real` path outside PATHS rides
+    // along untouched and is nobody's deliverable in this commit.
+    let mut landing: Vec<String> = Vec::new();
     let mut exempt: Vec<(String, MaintDirty)> = Vec::new();
     for (code, path) in &dirty_all {
         // An untracked path has no committed copy at either rev, so a tree diff can
@@ -4070,6 +4621,12 @@ fn post_audit_maint_pr(
         if code.contains('?') {
             if changed_all.iter().any(|c| c == path) {
                 real_dirty.push(path.clone());
+            }
+            // An untracked path under PATHS is a NEW artefact this round would
+            // publish. It is the canonical foreign shape — the harness's live case
+            // was an untracked `verify-domain-boundary.ps1` from the other spec.
+            if path_in_set(path, PATHS) {
+                landing.push(path.clone());
             }
             continue;
         }
@@ -4082,12 +4639,26 @@ fn post_audit_maint_pr(
                 if changed_all.iter().any(|c| c == path) {
                     real_dirty.push(path.clone());
                 }
+                if path_in_set(path, PATHS) {
+                    landing.push(path.clone());
+                }
             }
             cls => exempt.push((path.clone(), cls)),
         }
     }
     real_dirty.sort();
     real_dirty.dedup();
+    landing.sort();
+    landing.dedup();
+    // --- OWNERSHIP: never sweep ANOTHER live spec's deliverable into a forced merge ----
+    // Content-loss (below) is silent about authorship, and this gate merges with
+    // `--admin`, skipping the required check. Runs BEFORE any refusal, reconcile or
+    // switch writes, so a refusal leaves the tree exactly as it found it — and so the
+    // more actionable message (an OWNED path) wins over the generic content-loss one
+    // for the exact live case, where the foreign artefacts block the switch AND
+    // belong to someone else. See `attribute_landing_paths` for the predicate and its
+    // stated limits.
+    attribute_landing_paths(issue, actor, phase, &root, &landing)?;
     if !real_dirty.is_empty() {
         anyhow::bail!(
             "REFUSED: building the SPEC MAINT PR for #{} on origin/main would overwrite uncommitted changes in {} path(s): {}. These carry REAL content changes — their content differs from BOTH the PR base (`origin/main`) and HEAD, so they hold genuine in-flight work. Do NOT expect to move them aside: no addressed role holds a grant to move a repo-root file (their file grants all target .opencode/**). REPORT this to the human (commit the work, or the human authorises a set-aside); the machine never forces a checkout and never discards work, so the gate stays blocked until it is reported. (A dirty path whose content equals the base `origin/main`, or equals HEAD EOL-insensitively, is exempt and never blocks.)",
@@ -4389,6 +4960,499 @@ fn maint_pr_merged(issue: u32) -> anyhow::Result<()> {
             "no merged SPEC MAINT PR recorded — run `maint-pr` (it opens ONE `maint/<N>` PR, force-merges it as the privileged writer (`--admin`), and records a `maint-pr` event with merged:true). When a `maint/<N>` PR already MERGED but its event was never recorded, re-running `maint-pr` reconciles it: nothing left to commit + a merged maint PR records the event instead of a NO-OP. Required before `post-audit → cleanup`"
         ))
     }
+}
+
+// ── Dispatch markers (#3201 — absence with two meanings) ─────────────────────
+//
+// A dispatch to a subagent leaves NOTHING on disk. "The role is working" and "the
+// dispatch never started" are therefore the SAME observed state: no verdict, no
+// draft, no file. On #3201 a tester was dispatched against a commit, the branch
+// moved before that dispatch produced anything, and the round would have waited on
+// a verdict that could never arrive — a SILENT STALL, the worst failure mode
+// because it looks exactly like patience.
+//
+// The fix turns the absence into a POSITIVE SIGNAL, in two halves:
+//
+//   1. `dispatch --role <role> [--target <sha>]` RECORDS the commit the role was
+//      told to read, before the role runs. A dispatch can no longer be invisible,
+//      so "not started" stops meaning "maybe running".
+//   2. The CONTEXT BLOCK renders every recorded dispatch with a verdict of its own
+//      — CURRENT / STALE / SUPERSEDED / UNMEASURED — and prints an explicit
+//      `none recorded` line when there is no record at all. Staleness is thus a
+//      REPORTED fact, never something a reader has to infer from silence.
+//
+// **What the machine can and cannot know (the boundary is the design).** The
+// machine can DETECT a moved tip — it reads git — but a move landing after the
+// target is equally consistent with "the dispatched role finished its own work"
+// (the tester's suite commit is routine, G-357) and with "the dispatch never
+// started", and no per-role git identity distinguishes them. Declaring a
+// supersession on a moved tip alone would be a FALSE record, so the DECLARATION is
+// an action the Orchestrator calls — `dispatch-superseded --role <role> --reason
+// <why>` — which writes `.opencode/tmp/<issue>/dispatch-superseded-<role>.md`
+// carrying the targeted commit and the reason. That marker is what makes an empty
+// directory mean "never started" rather than "maybe running". The machine's own
+// contribution is the two things it CAN do: keep the target (so the comparison
+// exists at all) and render the comparison (so a stale dispatch is never silent).
+//
+// A re-dispatch OVERWRITES the role's record and CLEARS its marker (the
+// supersession is resolved); the event log keeps both facts append-only.
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DispatchRecord {
+    role: String,
+    /// The commit the role was told to read.
+    target: String,
+    #[serde(default)]
+    branch: String,
+    #[serde(default)]
+    phase: String,
+    #[serde(default)]
+    round: u32,
+    #[serde(default, rename = "recordedAt")]
+    recorded_at: String,
+}
+
+/// `.opencode/tmp/<issue>/` — the issue's scratch dir (same dir the timeline
+/// drafts live in; the dispatch files are named so the draft flush never mistakes
+/// one for a comment body — its set is a fixed list of filenames).
+fn dispatch_dir(issue: u32) -> anyhow::Result<PathBuf> {
+    Ok(project_root()?.join(".opencode").join("tmp").join(issue.to_string()))
+}
+
+fn dispatch_record_path(issue: u32, role: &str) -> anyhow::Result<PathBuf> {
+    Ok(dispatch_dir(issue)?.join(format!("dispatch-{}.json", role)))
+}
+
+fn dispatch_marker_path(issue: u32, role: &str) -> anyhow::Result<PathBuf> {
+    Ok(dispatch_dir(issue)?.join(format!("dispatch-superseded-{}.md", role)))
+}
+
+fn read_dispatch_record(issue: u32, role: &str) -> Option<DispatchRecord> {
+    let raw = std::fs::read_to_string(dispatch_record_path(issue, role).ok()?).ok()?;
+    serde_json::from_str::<DispatchRecord>(&raw).ok()
+}
+
+/// Every recorded dispatch for `issue`, sorted by role. An unreadable record is
+/// reported rather than dropped: a corrupt dispatch record is exactly the sort of
+/// silence this mechanism exists to remove.
+fn read_dispatch_records(issue: u32) -> Vec<DispatchRecord> {
+    let Ok(dir) = dispatch_dir(issue) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut out: Vec<DispatchRecord> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let role = name.strip_prefix("dispatch-")?.strip_suffix(".json")?;
+            if role.starts_with("superseded-") {
+                return None;
+            }
+            let raw = std::fs::read_to_string(e.path()).ok()?;
+            serde_json::from_str::<DispatchRecord>(&raw).ok()
+        })
+        .collect();
+    out.sort_by(|a, b| a.role.cmp(&b.role));
+    out
+}
+
+/// True when a supersession marker exists for `role`.
+fn dispatch_superseded_marker(issue: u32, role: &str) -> Option<String> {
+    std::fs::read_to_string(dispatch_marker_path(issue, role).ok()?).ok()
+}
+
+/// The commit dispatch comparison is against: the spec branch's published tip, its
+/// local ref, else `HEAD` (the serving tree). TRI-STATE — an unresolvable tip is
+/// `Unknown`, never a default, because "the tip did not move" must never be
+/// inferred from a failed read.
+fn current_dispatch_tip(issue: u32) -> Measured<String> {
+    let branch = format!("spec/{}", issue);
+    for rev in [format!("origin/{}", branch), branch.clone()] {
+        if let Ok(out) = run_cmd("git", &["rev-parse", "--verify", &rev]) {
+            let s = out.trim().to_string();
+            if !s.is_empty() && s != rev {
+                return Measured::Known(s);
+            }
+        }
+    }
+    match run_cmd("git", &["rev-parse", "HEAD"]) {
+        Ok(out) => {
+            let s = out.trim().to_string();
+            if s.is_empty() {
+                Measured::Unknown("`git rev-parse HEAD` returned nothing".to_string())
+            } else {
+                Measured::Known(s)
+            }
+        }
+        Err(e) => Measured::Unknown(format!(
+            "could not resolve the spec tip (`git rev-parse HEAD` failed): {}",
+            e
+        )),
+    }
+}
+
+/// Two commit ids name the same commit. Git abbreviates (a recorded target may be
+/// a 7-char prefix of the resolved tip), so a prefix relation counts — but only
+/// once both sides are long enough to be a commit id at all.
+fn same_commit(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    a.len().min(b.len()) >= 7 && (a.starts_with(b) || b.starts_with(a))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DispatchState {
+    Current,
+    Stale,
+    Superseded,
+    /// The tip could not be read — the dispatch is UNVERIFIED, never "current".
+    Unmeasured,
+}
+
+impl DispatchState {
+    fn as_str(self) -> &'static str {
+        match self {
+            DispatchState::Current => "current",
+            DispatchState::Stale => "stale",
+            DispatchState::Superseded => "superseded",
+            DispatchState::Unmeasured => "unmeasured",
+        }
+    }
+}
+
+struct DispatchStatus {
+    role: String,
+    target: String,
+    state: DispatchState,
+    reason: String,
+    tip: Option<String>,
+    why: String,
+    recorded_at: String,
+}
+
+/// Resolve each recorded dispatch against the CURRENT tip. A marker for a role
+/// with no surviving record still yields a status — a supersession must never
+/// disappear just because the record it superseded was cleaned up.
+fn dispatch_statuses(issue: u32) -> Vec<DispatchStatus> {
+    let tip = current_dispatch_tip(issue);
+    let mut out: Vec<DispatchStatus> = Vec::new();
+    for rec in read_dispatch_records(issue) {
+        let marker = dispatch_superseded_marker(issue, &rec.role);
+        let (state, reason) = match marker {
+            Some(md) => (DispatchState::Superseded, marker_reason(&md)),
+            None => match &tip {
+                Measured::Known(t) if same_commit(&rec.target, t) => (DispatchState::Current, String::new()),
+                Measured::Known(_) => (DispatchState::Stale, String::new()),
+                Measured::Unknown(_) => (DispatchState::Unmeasured, String::new()),
+            },
+        };
+        let (tip_sha, why) = match &tip {
+            Measured::Known(t) => (Some(t.clone()), String::new()),
+            Measured::Unknown(w) => (None, w.clone()),
+        };
+        out.push(DispatchStatus {
+            role: rec.role,
+            target: rec.target,
+            state,
+            reason,
+            tip: tip_sha,
+            why,
+            recorded_at: rec.recorded_at,
+        });
+    }
+    // A marker whose record is gone (scratch cleaned, or a role never re-dispatched).
+    let known: Vec<String> = out.iter().map(|s| s.role.clone()).collect();
+    if let Ok(dir) = dispatch_dir(issue) {
+        let mut extra: Vec<(String, String)> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        let role = name.strip_prefix("dispatch-superseded-")?.strip_suffix(".md")?.to_string();
+                        let md = std::fs::read_to_string(e.path()).ok()?;
+                        Some((role, md))
+                    })
+                    .filter(|(role, _)| !known.iter().any(|k| k == role))
+                    .collect()
+            })
+            .unwrap_or_default();
+        extra.sort_by(|a, b| a.0.cmp(&b.0));
+        for (role, md) in extra {
+            out.push(DispatchStatus {
+                role,
+                target: marker_target(&md).unwrap_or_else(|| "(no recorded target)".to_string()),
+                state: DispatchState::Superseded,
+                reason: marker_reason(&md),
+                tip: match &tip {
+                    Measured::Known(t) => Some(t.clone()),
+                    Measured::Unknown(_) => None,
+                },
+                why: match &tip {
+                    Measured::Unknown(w) => w.clone(),
+                    _ => String::new(),
+                },
+                recorded_at: String::new(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.role.cmp(&b.role));
+    out
+}
+
+/// The `- reason: ` line of a supersession marker (empty when absent).
+fn marker_reason(md: &str) -> String {
+    marker_field(md, "- reason:").unwrap_or_default()
+}
+
+fn marker_target(md: &str) -> Option<String> {
+    marker_field(md, "- targeted commit:")
+}
+
+fn marker_field(md: &str, key: &str) -> Option<String> {
+    md.lines()
+        .find_map(|l| l.trim().strip_prefix(key))
+        .map(|v| v.trim().trim_matches('`').trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// The one-line renderings of every dispatch, as `(label, text)` pairs — derived
+/// from ONE `dispatch_statuses` read so the text block and the JSON block can
+/// never disagree about a role's state.
+fn dispatch_lines(issue: u32, statuses: &[DispatchStatus]) -> Vec<(String, String)> {
+    if statuses.is_empty() {
+        return vec![(
+            "Dispatch:".to_string(),
+            format!(
+                "none recorded (.opencode/tmp/{}/dispatch-<role>.json absent) — a dispatch is recorded with `--action dispatch --role <r>` BEFORE the role runs, so an empty directory means the role NEVER STARTED rather than 'maybe running'",
+                issue
+            ),
+        )];
+    }
+    statuses
+        .iter()
+        .map(|s| {
+            let text = match s.state {
+                DispatchState::Current => format!(
+                    "{} targeted {} — CURRENT (tip is {})",
+                    s.role,
+                    s.target,
+                    s.tip.as_deref().unwrap_or(&s.target)
+                ),
+                DispatchState::Stale => format!(
+                    "{} targeted {} — STALE: tip is now {}. The artifact this role was told to read may be gone, so a verdict may never arrive. Verify the artifact at the target before waiting; when nothing landed, declare it (`--action dispatch-superseded --role {} --reason \"<why>\"`) and re-dispatch against the current tip, stating in the brief what changed",
+                    s.role,
+                    s.target,
+                    s.tip.as_deref().unwrap_or("<unresolved>"),
+                    s.role
+                ),
+                DispatchState::Superseded => format!(
+                    "{} targeted {} — SUPERSEDED{}. This dispatch is VOID, not pending: re-dispatch against the current tip{}",
+                    s.role,
+                    s.target,
+                    if s.reason.is_empty() { String::new() } else { format!(" ({})", s.reason) },
+                    if s.recorded_at.is_empty() { String::new() } else { format!(" (recorded {})", s.recorded_at) }
+                ),
+                DispatchState::Unmeasured => format!(
+                    "{} targeted {} — UNMEASURED: {}. Treat this dispatch as unverified, never as current",
+                    s.role, s.target, s.why
+                ),
+            };
+            ("Dispatch:".to_string(), text)
+        })
+        .collect()
+}
+
+/// `dispatch` — record the commit a role was dispatched against, BEFORE it runs.
+fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
+    let role = validated_role(a, "dispatch")?;
+    let phase = current_phase(issue)?;
+    let (target, source) = match a.target.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(t) => {
+            if !is_hex_sha(t) {
+                anyhow::bail!(
+                    "dispatch --target `{}` is not a commit sha (7–40 hex characters) — record the commit the role is being told to read, not a branch name or prose; a target the machine cannot compare against the tip re-creates the ambiguity this record exists to remove",
+                    t
+                );
+            }
+            (t.to_string(), "explicit --target".to_string())
+        }
+        None => match current_dispatch_tip(issue) {
+            Measured::Known(t) => (t, "resolved spec tip".to_string()),
+            Measured::Unknown(why) => anyhow::bail!(
+                "cannot record a dispatch with no target: {} — pass `--target <sha>` naming the commit the role is told to read (a record with no target cannot be compared against the tip, so it would re-create the ambiguity it exists to remove)",
+                why
+            ),
+        },
+    };
+    let branch = format!("spec/{}", issue);
+    let (round, _) = retry_state(issue);
+    let rec = DispatchRecord {
+        role: role.clone(),
+        target: target.clone(),
+        branch: branch.clone(),
+        phase: phase.as_str().to_string(),
+        round,
+        recorded_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let path = dispatch_record_path(issue, &role)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, serde_json::to_string_pretty(&rec)?)?;
+    // A re-dispatch RESOLVES any prior supersession for this role — the marker is
+    // the record of a void dispatch, and this one is new work.
+    let marker = dispatch_marker_path(issue, &role)?;
+    let cleared = std::fs::remove_file(&marker).is_ok();
+    append_event_attrs(
+        issue,
+        "dispatch.recorded",
+        actor,
+        phase.as_str(),
+        "success",
+        &format!("dispatch to {} recorded against {}", role, short_sha(&target)),
+        &[
+            ("role", role.as_str()),
+            ("target", target.as_str()),
+            ("branch", branch.as_str()),
+            ("round", &round.to_string()),
+            ("target_source", source.as_str()),
+        ],
+    )?;
+    println!(
+        "DISPATCH RECORDED: {} @ {} ({}) — round {}; the context block now compares this target against the tip, so a moved branch is a REPORTED fact, not a silence",
+        role,
+        short_sha(&target),
+        source,
+        round
+    );
+    if cleared {
+        println!("NOTE: cleared a prior supersession marker for `{}` — this dispatch supersedes it", role);
+    }
+    Ok(())
+}
+
+/// `dispatch-superseded` — declare a recorded dispatch VOID and place the marker.
+fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
+    let role = validated_role(a, "dispatch-superseded")?;
+    let reason = a.reason.as_deref().map(|s| s.trim().to_string()).unwrap_or_default();
+    if reason.is_empty() {
+        anyhow::bail!(
+            "dispatch-superseded requires --reason \"<why this dispatch is void>\" — the marker's whole value is that a later reader can tell WHY the round carried no result"
+        );
+    }
+    let Some(rec) = read_dispatch_record(issue, &role) else {
+        anyhow::bail!(
+            "no recorded dispatch for `{}` on #{} — nothing to supersede. A dispatch is recorded with `--action dispatch --role {}` before the role runs; declaring an UNRECORDED dispatch superseded would assert a fact the machine never had, and would make the marker indistinguishable from a fabricated one",
+            role, issue, role
+        );
+    };
+    let phase = current_phase(issue)?;
+    let (tip_render, tip_attr) = match current_dispatch_tip(issue) {
+        Measured::Known(t) => (format!("`{}`", t), t),
+        Measured::Unknown(w) => (format!("could not measure ({})", w), String::new()),
+    };
+    let marker = dispatch_marker_path(issue, &role)?;
+    if let Some(parent) = marker.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let body = format!(
+        "# Dispatch superseded — {role}\n\n\
+         - role: {role}\n\
+         - targeted commit: `{target}`\n\
+         - recorded at: {recorded}\n\
+         - tip at supersession: {tip}\n\
+         - reason: {reason}\n\
+         - recorded: {now}\n\n\
+         This dispatch produced nothing and will produce nothing: it is VOID, not pending. An empty\n\
+         directory therefore means the role NEVER STARTED rather than 'maybe running'.\n\n\
+         Re-dispatch against the current tip, and state in the new brief what changed since the\n\
+         targeted commit so the role does not re-derive work already done.\n\n\
+         *Recorded by the pipeline state machine (`dispatch-superseded`).*\n",
+        role = role,
+        target = rec.target,
+        recorded = if rec.recorded_at.is_empty() { "(unknown)".to_string() } else { rec.recorded_at.clone() },
+        tip = tip_render,
+        reason = reason,
+        now = chrono::Utc::now().to_rfc3339(),
+    );
+    std::fs::write(&marker, body)?;
+    let marker_rel = format!(".opencode/tmp/{}/dispatch-superseded-{}.md", issue, role);
+    let mut attrs: Vec<(&str, &str)> = vec![
+        ("role", role.as_str()),
+        ("target", rec.target.as_str()),
+        ("reason", reason.as_str()),
+        ("marker", marker_rel.as_str()),
+    ];
+    if !tip_attr.is_empty() {
+        attrs.push(("tip", tip_attr.as_str()));
+    }
+    append_event_attrs(
+        issue,
+        "dispatch.superseded",
+        actor,
+        phase.as_str(),
+        "success",
+        &format!("dispatch to {} against {} declared VOID: {}", role, short_sha(&rec.target), reason),
+        &attrs,
+    )?;
+    println!(
+        "DISPATCH SUPERSEDED: {} — targeted {}; tip was {}; reason: {}",
+        role,
+        short_sha(&rec.target),
+        tip_render,
+        reason
+    );
+    println!(
+        "MARKER WRITTEN: {} (an empty directory now means 'never started')",
+        marker.display()
+    );
+    Ok(())
+}
+
+/// The `--role` for the dispatch actions: required, and a KNOWN pipeline agent —
+/// a mistyped role would record a dispatch nobody can be held to, which is the same
+/// absence-with-two-meanings one level in.
+fn validated_role(a: &ActionArgs, action: &str) -> anyhow::Result<String> {
+    let role = a.role.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    if role.is_empty() {
+        anyhow::bail!("{} requires --role <agent> (the dispatched role)", action);
+    }
+    let mut known: Vec<String> = load_config()?.agents.keys().cloned().collect();
+    known.sort();
+    if !known.iter().any(|k| *k == role) {
+        anyhow::bail!(
+            "{} --role `{}` is not a pipeline agent — known roles: {}. A mistyped role records a dispatch no agent can answer for",
+            action, role, known.join(", ")
+        );
+    }
+    Ok(role)
+}
+
+/// The most recent `staging.deferred` note for `issue`, as a one-line rendering
+/// (`<N> path(s) held by <owners> — re-run after the round ends`), or `None` when
+/// this round has never deferred a landing set.
+///
+/// A DEFERRED landing set and an EMPTY one are different facts (#3243): when
+/// `maint-pr` refuses because another live spec owns the dirty paths, this round has
+/// nothing of its OWN to land — not "no post-audit changes". Read from the
+/// append-only record so the rendering cannot drift from what actually happened.
+fn last_staging_deferral(issue: u32) -> Option<String> {
+    read_issue_events(issue)
+        .into_iter()
+        .rev()
+        .find(|e| e.event_name == "staging.deferred")
+        .map(|e| {
+            let count = e.attributes.get("paths").map(|p| p.split(',').filter(|s| !s.trim().is_empty()).count()).unwrap_or(0);
+            let owners = e.attributes.get("owners").cloned().unwrap_or_else(|| "another spec".to_string());
+            format!(
+                "{} path(s) held by {} — this round has NOTHING OF ITS OWN to land (the landing set is DEFERRED, not empty). Re-run `maint-pr` once that round ends and releases the root, or land them in their own spec",
+                count, owners
+            )
+        })
 }
 
 /// Swap an issue's phase label from `from` to `to` (removes the source label,
@@ -5375,6 +6439,122 @@ const GENERATED_SCHEMA_ARTEFACTS: [&str; 3] = [
     ":(exclude)apps/tauri/src-tauri/gen/schemas/windows-schema.json",
 ];
 
+/// The product subtree the pipeline's re-serve question is about: the paths whose
+/// content can change how Fredo BEHAVES.
+///
+/// This is the ONE pathspec. Both consumers of "is this the same product?" — C1's
+/// env-evidence check (`check_env_evidence`) and the close guard
+/// (`verification_status` → `sha_ok`) — read it from here, so the two can never
+/// disagree about what "product" means.
+const PRODUCT_SUBTREE_PATHS: [&str; 5] = [
+    "apps", "package.json", "pnpm-lock.yaml", "apps/tauri/src-tauri/Cargo.toml", "Cargo.lock",
+];
+
+/// Did the PRODUCT subtree change between two commits?
+///
+/// **ONE function, ONE exit-code mapping, and every reader goes through it.** The
+/// out-of-process instrument `.opencode/scripts/product-subtree-diff.ps1` answers the
+/// same question for an agent (`0 = UNCHANGED`, `2 = CHANGED`, anything else =
+/// cannot measure), but a shell call from the machine would give this predicate a
+/// SECOND exit-code-to-verdict mapping — and a tolerance implemented twice is a
+/// tolerance that diverges. The divergence is invisible until one consumer admits
+/// something the other refuses, which is exactly what #3243 hit: C1 tolerated a
+/// docs-only commit after a serve, the close guard did not, and a COMPLETED spec
+/// could not close. Both callers therefore call THIS function; the script keeps
+/// serving the agent-facing leg only.
+///
+/// **Exit-code semantics, documented once (here):**
+/// - `0` → `Measured::Known(true)`  — UNCHANGED (the product subtree is identical)
+/// - `1` → `Measured::Known(false)` — CHANGED   (a product byte differs)
+/// - anything else (2+, a signal, a timeout, an un-spawnable git) →
+///   `Measured::Unknown(why)` — the measurement did NOT complete.
+///
+/// The third arm is G-523 applied to this guard: "unknown as unchanged" is exactly
+/// the collapse the three-state carrier prevents. An unreadable diff is a
+/// MEASUREMENT failure that the caller must surface, never a silent "same", and
+/// never a confident "changed — re-serve" either.
+///
+/// The `GENERATED_SCHEMA_ARTEFACTS` exclusions are part of the pathspec here, not a
+/// caller-side decoration, so both consumers inherit the same exemption.
+fn product_subtree_unchanged(tested: &str, intended: &str) -> Measured<bool> {
+    let tested = tested.trim();
+    let intended = intended.trim();
+    if tested.is_empty() || intended.is_empty() {
+        return Measured::Unknown(format!(
+            "a commit to compare is missing (tested '{}', intended '{}') — cannot measure the product subtree",
+            tested, intended
+        ));
+    }
+    if tested.eq_ignore_ascii_case(intended) {
+        return Measured::Known(true);
+    }
+    let mut args: Vec<&str> = vec!["diff", "--quiet", tested, intended, "--"];
+    args.extend(PRODUCT_SUBTREE_PATHS.iter().copied());
+    args.extend(GENERATED_SCHEMA_ARTEFACTS.iter().copied());
+    match run_cmd_exit("git", &args) {
+        // 0 = UNCHANGED, 1 = CHANGED. These are the only two statuses `git diff
+        // --quiet` defines for its verdict; everything else is the measurement
+        // failing, and the caller fails CLOSED with the reason named.
+        Ok((0, _, _)) => Measured::Known(true),
+        Ok((1, _, _)) => Measured::Known(false),
+        Ok((code, _, err)) => {
+            let detail = err.trim();
+            let suffix = if detail.is_empty() { String::new() } else { format!(" — {}", summarise_payload(detail)) };
+            Measured::Unknown(format!(
+                "`git diff --quiet {} {}` over the product subtree exited {} — not a verdict (0=UNCHANGED, 1=CHANGED){}",
+                short_sha(tested), short_sha(intended), code, suffix
+            ))
+        }
+        Err(e) => Measured::Unknown(format!(
+            "`git diff --quiet {} {}` over the product subtree could not run: {}",
+            short_sha(tested), short_sha(intended), e
+        )),
+    }
+}
+
+/// The product paths that DIFFER between two commits, for the refusal text only.
+///
+/// Called EXCLUSIVELY on the `Measured::Known(false)` (CHANGED) arm, where the
+/// verdict is already decided, so a failure here degrades the MESSAGE and can
+/// never widen or narrow the verdict: it returns an empty list and the refusal
+/// still refuses. It is therefore deliberately NOT a second gate — it maps an
+/// already-known oid difference to a path list for a human reader, and it holds
+/// no exit-code-to-verdict mapping (that lives once, in
+/// `product_subtree_unchanged`).
+///
+/// The alternative — refusing with "the product subtree CHANGED" and no paths —
+/// names a verdict without naming its evidence: the reader cannot tell a
+/// behaviour-bearing `apps/**` edit from a lockfile churn, so the only move left
+/// is to re-diff by hand.
+fn changed_product_paths(tested: &str, intended: &str) -> Vec<String> {
+    let mut args: Vec<&str> = vec!["diff", "--name-only", tested, intended, "--"];
+    args.extend(PRODUCT_SUBTREE_PATHS.iter().copied());
+    args.extend(GENERATED_SCHEMA_ARTEFACTS.iter().copied());
+    match run_cmd("git", &args) {
+        Ok(out) => out
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Render a path list for a refusal: the paths, capped so a whole-subtree change
+/// does not bury the message, with the true count always stated.
+fn render_path_list(paths: &[String]) -> String {
+    const SHOWN: usize = 12;
+    if paths.is_empty() {
+        return String::new();
+    }
+    let mut s = format!(" — changed product path(s), {} total: ", paths.len());
+    s.push_str(&paths.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", "));
+    if paths.len() > SHOWN {
+        s.push_str(&format!(", … {} more", paths.len() - SHOWN));
+    }
+    s
+}
+
 /// A bare commit sha accepted from a verdict's `Tested commit:` line: 7–40 ASCII
 /// hex characters (git's abbreviated..full range), with nothing else. The offline
 /// simulator's synthetic ref id (`mock-sha`) is accepted ONLY under `FREDO_MOCK_GH=1`
@@ -5539,23 +6719,28 @@ fn check_env_evidence(issue: u32) -> EnvEvidenceCheck {
     // evidence. Accept a served commit whose product subtree (apps + manifests) is
     // byte-identical to the intended tip; a product change still requires a re-serve.
     //
-    // C1 EXEMPTION (named paths, see GENERATED_SCHEMA_ARTEFACTS): the three
-    // `gen/schemas/*` files are derived from `COMMAND_MANIFEST`, so an
-    // artefact-only regeneration cannot change runtime behaviour and must not
-    // force a re-serve. Any OTHER change under `apps/` (a `.rs`, a capability, a
-    // bundled asset) still fails the diff — that direction is what keeps C1
-    // honest. The commit the staleness gate makes routine is exactly this one.
-    let product_unchanged = || -> bool {
-        if ev.served_commit.trim().is_empty() || intended_commit.trim().is_empty() { return false; }
-        let mut args: Vec<&str> = vec![
-            "diff", "--quiet", ev.served_commit.as_str(), intended_commit.as_str(), "--",
-            "apps", "package.json", "pnpm-lock.yaml", "apps/tauri/src-tauri/Cargo.toml", "Cargo.lock",
-        ];
-        args.extend(GENERATED_SCHEMA_ARTEFACTS.iter().copied());
-        run_cmd("git", &args).is_ok()
-    };
-    if !commit_matches && !product_unchanged() {
-        return EnvEvidenceCheck { present: true, valid: false, reason: format!("served commit mismatch: evidence '{}' != intended '{}' (product subtree changed — re-serve)", short_sha(&ev.served_commit), short_sha(&intended_commit)), path: display };
+    // The predicate is `product_subtree_unchanged` — the SAME function the close
+    // guard uses, so a tolerance can never exist in one consumer and not the other
+    // (#3243: C1 tolerated a docs-only post-serve commit, the close guard did not,
+    // and a completed spec could not close). Its pathspec, its
+    // `GENERATED_SCHEMA_ARTEFACTS` exemption and its exit-code mapping live there,
+    // documented once.
+    //
+    // DIRECTION IS UNCHANGED (G-522): this check was fail-CLOSED on an unreadable
+    // diff (`is_ok()` was false for any error) and must stay closed — an unproved
+    // product tree is not an accepted one. What changes is legibility (G-523): the
+    // two refusals are now distinguishable, so "the product really changed" is
+    // readable apart from "the measurement never completed".
+    if !commit_matches {
+        match product_subtree_unchanged(&ev.served_commit, &intended_commit) {
+            Measured::Known(true) => {}
+            Measured::Known(false) => {
+                return EnvEvidenceCheck { present: true, valid: false, reason: format!("served commit mismatch: evidence '{}' != intended '{}' (product subtree changed — re-serve)", short_sha(&ev.served_commit), short_sha(&intended_commit)), path: display };
+            }
+            Measured::Unknown(why) => {
+                return EnvEvidenceCheck { present: true, valid: false, reason: format!("cannot prove the served product tree for '{}' vs intended '{}' — the product-subtree measurement did not complete, and an unproved tree is not an accepted one; re-serve and retry. Cause: {}", short_sha(&ev.served_commit), short_sha(&intended_commit), why), path: display };
+            }
+        }
     }
 
     EnvEvidenceCheck { present: true, valid: true, reason: "env evidence matches the intended environment".to_string(), path: display }
@@ -5718,6 +6903,19 @@ fn line_is_telemetry_negation(line_lower: &str) -> bool {
 }
 
 fn verification_status(issue: u32) -> (bool, bool, String, bool, bool, String) {
+    let (evidence, verdict_pass, policy, live_evidence, ok, reason, _notes) = verification_status_with_notes(issue);
+    (evidence, verdict_pass, policy, live_evidence, ok, reason)
+}
+
+/// The same verdict as `verification_status`, PLUS the acceptance notes a caller may
+/// print. Split so the read-only consumers (`--action audit --json`, the exit-guard
+/// probes) keep the six-tuple they already destructure, while a MUTATING caller
+/// (`close-issue`, `audit-record`) can surface a tolerance it exercised — a
+/// tolerance that passes silently is indistinguishable from a check that never ran
+/// (#3243: the whole defect was a reader concluding the record was stale when the
+/// product subtree was provably identical).
+fn verification_status_with_notes(issue: u32) -> (bool, bool, String, bool, bool, String, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
     let plan = find_impl_plan(issue);
     // The LATEST evidence comment across the feature + plan issues (timestamped),
     // plus the round it carries (`## Tests Runs (round N)`; 1 when untagged).
@@ -5870,20 +7068,87 @@ fn verification_status(issue: u32) -> (bool, bool, String, bool, bool, String) {
         !anchor.is_empty()
             && (anchor.eq_ignore_ascii_case(sha) || anchor.starts_with(sha) || sha.starts_with(anchor))
     };
-    let sha_ok = if tested_parse_error.is_some() {
-        false
+    // THE STAMP ANCHOR: the tip the verdict is judged against — the live
+    // `spec/<N>` tip when it resolves, else the MERGED spec PR's recorded head.
+    // `anchor_is_merged` only selects the refusal wording.
+    let anchor: Option<&str> = if !intended_commit.is_empty() {
+        Some(intended_commit.as_str())
+    } else {
+        merged_head.as_deref()
+    };
+    let anchor_is_merged = intended_commit.is_empty();
+    // C2 — THE SAME PREDICATE AS C1 (#3243). A verdict stamps the commit that was
+    // TESTED; a later docs/pipeline-only commit does not invalidate product
+    // evidence, so an oid difference alone is not a reason to refuse. C1's
+    // env-evidence check already tolerates exactly this via
+    // `product_subtree_unchanged`; before this fix the close guard tested oid
+    // equality ONLY, so a completed spec whose product subtree was byte-identical
+    // could not close and the named remedy ("re-test at the current head") would
+    // have produced a PROVABLY IDENTICAL result. That is the tell: when a refusal's
+    // remedy cannot change the outcome, the refusal is measuring the wrong thing.
+    //
+    // Both consumers now call the ONE function — its pathspec, its generated-
+    // artefact exemption and its `0=UNCHANGED / 1=CHANGED / else=unknown` mapping
+    // are defined and documented there once, so the two cannot drift apart.
+    //
+    // TRI-STATE (G-523): an oid mismatch with an UNREADABLE subtree is not
+    // "changed" and not "unchanged" — it refuses, and the refusal NAMES the failed
+    // measurement instead of prescribing a re-test whose result cannot differ.
+    //
+    // PRESERVED (G-522): the genuinely-superseded case still fails with the same
+    // wording it always used (the product really did change between the tested and
+    // the intended commit, so the evidence genuinely does not cover the shipped
+    // tree), and the unresolvable case still refuses distinguishably.
+    let (sha_ok, sha_refusal): (bool, Option<String>) = if tested_parse_error.is_some() {
+        // The parse-error reason is built by the ladder below, unchanged.
+        (false, None)
     } else {
         match tested_commit.as_deref() {
-            None | Some("") => true,
-            Some(_) => {
-                if !intended_commit.is_empty() {
-                    sha_matches(&intended_commit)
-                } else {
-                    // The live ref is gone: only the merged PR's recorded head can vouch
-                    // for the verdict's stamped commit.
-                    sha_matches(merged_head.as_deref().unwrap_or(""))
-                }
-            }
+            None | Some("") => (true, None),
+            Some(t) => match anchor {
+                // No record of the tip at all — the ladder's pre-existing
+                // "cannot resolve the intended served commit" refusal.
+                None => (false, None),
+                Some(a) if sha_matches(a) => (true, None),
+                Some(a) => match product_subtree_unchanged(t, a) {
+                    // Same product bytes: the delta is docs/pipeline-only, which
+                    // cannot alter what the tester exercised. Say so — a tolerance
+                    // that passes SILENTLY is indistinguishable from a check that
+                    // never ran, and the whole defect was a reader concluding the
+                    // record was stale when the product was provably identical. The
+                    // note is RETURNED, never printed here: this function feeds
+                    // `--action audit --json`, and a stray stdout line would corrupt
+                    // a payload the harness parses.
+                    Measured::Known(true) => {
+                        notes.push(format!(
+                            "PRODUCT SUBTREE UNCHANGED between the verdict's `Tested commit:` ({}) and {} ({}) — the evidence stands; a docs/pipeline-only delta cannot alter what the tester exercised",
+                            short_sha(t),
+                            if anchor_is_merged { "the MERGED spec PR head" } else { "the intended served commit" },
+                            short_sha(a)
+                        ));
+                        (true, None)
+                    }
+                    Measured::Known(false) => {
+                        let changed = render_path_list(&changed_product_paths(t, a));
+                        let msg = if anchor_is_merged {
+                            format!("the verdict's `Tested commit:` ({}) is not the head the MERGED spec PR recorded ({}) — the product subtree CHANGED between them{}, so a verdict for a superseded head cannot reach `done`; re-test at the current head and stamp the verdict", t, short_sha(a), changed)
+                        } else {
+                            format!("the verdict's `Tested commit:` ({}) is not the intended served commit ({}) — the product subtree CHANGED between them{}; re-test at the current head and stamp the verdict", t, short_sha(a), changed)
+                        };
+                        (false, Some(msg))
+                    }
+                    Measured::Unknown(why) => {
+                        let msg = format!(
+                            "cannot close as done: the product subtree between the verdict's `Tested commit:` ({}) and {} ({}) could NOT be measured ({}) — this is a MEASUREMENT failure, not evidence of a product change, so a re-test cannot be shown to change the outcome. Restore the git read (the tested commit must still exist in the tree) and retry; do NOT re-dispatch the tester on this alone",
+                            t,
+                            if anchor_is_merged { "the MERGED spec PR head" } else { "the intended served commit" },
+                            short_sha(a),
+                            why
+                        );
+                        (false, Some(msg))
+                    }
+                },
+            },
         }
     };
     let ok = has_evidence && round_ok && sha_ok && verdict_pass && (policy_static || live_evidence);
@@ -5898,7 +7163,12 @@ fn verification_status(issue: u32) -> (bool, bool, String, bool, bool, String) {
         format!("evidence is from round {} but the issue is on round {} — the tester must post fresh `## Tests Runs (round {})` evidence for the current round", evidence_round, current_round, current_round)
     } else if !sha_ok {
         let tested = tested_commit.as_deref().unwrap_or("");
-        if !intended_commit.is_empty() {
+        // The subtree-aware refusals (product CHANGED / could-not-measure) are built
+        // with their own anchors above; fall back to the pre-existing wording for the
+        // unresolvable-tip case, which has no subtree to compare.
+        if let Some(msg) = sha_refusal.clone() {
+            msg
+        } else if !intended_commit.is_empty() {
             format!("the verdict's `Tested commit:` ({}) is not the intended served commit ({}) — re-test at the current head and stamp the verdict", tested, short_sha(&intended_commit))
         } else {
             match merged_head.as_deref() {
@@ -5913,7 +7183,7 @@ fn verification_status(issue: u32) -> (bool, bool, String, bool, bool, String) {
     } else {
         String::new()
     };
-    (has_evidence, verdict_pass, policy, live_evidence, ok, reason)
+    (has_evidence, verdict_pass, policy, live_evidence, ok, reason, notes)
 }
 
 /// A1: parse the plan's `- **Effort:** N story points` line from text (the A2A
@@ -6264,6 +7534,10 @@ struct ActionArgs {
     /// (a `fix` is a rejection of the prior feature; `enhancement` is healthy
     /// evolution). Only meaningful together with `--revises`.
     intent: Option<String>,
+    /// `dispatch --target <sha>`: the commit the dispatched role was told to read.
+    /// Defaults to the resolved spec-branch tip; recorded so a moved tip is a
+    /// REPORTED fact rather than an ambiguous silence (#3201).
+    target: Option<String>,
     /// `human.review` operator note (`--note`) recorded on the event.
     note: Option<String>,
     /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
@@ -7570,12 +8844,17 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                 }
                 // Guardrail (Spec #1499 false-PASS): the `done` close path must not
                 // bypass the verification checks that audit-record enforces.
-                let (_, _, _, _, verification_ok, vreason) = verification_status(issue);
+                let (_, _, _, _, verification_ok, vreason, vnotes) = verification_status_with_notes(issue);
                 if !verification_ok {
                     let msg = format!("cannot close as done: {}", vreason);
                     append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
                     println!("BLOCKED: {}", msg);
                     return Ok(());
+                }
+                // A tolerance that passes SILENTLY is indistinguishable from a check
+                // that never ran (#3243): state the acceptance in the output.
+                for n in &vnotes {
+                    println!("NOTE: {}", n);
                 }
             } else if phase == Phase::Done {
                 // canceled: allowed from any phase except done.
@@ -8033,12 +9312,15 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                     println!("BLOCKED: {}", msg);
                     return Ok(());
                 }
-                let (_, _, _, _, verification_ok, reason) = verification_status(req_issue(a)?);
+                let (_, _, _, _, verification_ok, reason, vnotes) = verification_status_with_notes(req_issue(a)?);
                 if !verification_ok {
                     let msg = format!("cannot record success: {}", reason);
                     append_event(req_issue(a)?, "audit-record", &a.actor, "audit", "blocked", &msg)?;
                     println!("BLOCKED: {}", msg);
                     return Ok(());
+                }
+                for n in &vnotes {
+                    println!("NOTE: {}", n);
                 }
             }
             // `phase` is derived from --phase for the Audit Verdict comment / event
@@ -8420,6 +9702,32 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                 decision, issue, if reviewer.is_empty() { "unspecified" } else { reviewer.as_str() }
             );
         }
+        "dispatch" => {
+            // Record the commit a role was dispatched against, BEFORE it runs
+            // (#3201): "the role is working" and "the dispatch never started" used
+            // to be the same observed state — no verdict, no draft, no file. See
+            // `record_dispatch`.
+            if !actor_allowed(a.action.as_str(), &a.actor) {
+                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
+                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
+                return Ok(());
+            }
+            let issue = req_issue(a)?;
+            record_dispatch(issue, &a.actor, a)?;
+        }
+        "dispatch-superseded" => {
+            // Declare a recorded dispatch VOID and place the marker in
+            // `.opencode/tmp/<issue>/`, so an empty directory means "never started"
+            // rather than "maybe running" (#3201). See
+            // `record_dispatch_superseded`.
+            if !actor_allowed(a.action.as_str(), &a.actor) {
+                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
+                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
+                return Ok(());
+            }
+            let issue = req_issue(a)?;
+            record_dispatch_superseded(issue, &a.actor, a)?;
+        }
         "maint-pr" => {
             // The post-audit gate merge (replaces the orchestrator's direct
             // `git push origin main`): open ONE `maint/<N>` SPEC MAINT PR off main
@@ -8536,6 +9844,8 @@ const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "close-dependabot-prs", gate: ActionGate::Roles(&["machinist"]) },
     ActionSpec { name: "set-permission", gate: ActionGate::Roles(&["machinist"]) },
     ActionSpec { name: "human.review", gate: ActionGate::Roles(&["product-owner"]) },
+    ActionSpec { name: "dispatch", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "dispatch-superseded", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "maint-pr", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "sync-spec-branch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "align-root", gate: ActionGate::Roles(&["orchestrator"]) },
@@ -9140,6 +10450,16 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
             "reason": env_ev.reason,
             "path": env_ev.path,
         });
+        let dispatch = dispatch_statuses(issue);
+        let dispatch_json: Vec<serde_json::Value> = dispatch.iter().map(|s| serde_json::json!({
+            "role": s.role,
+            "target": s.target,
+            "state": s.state.as_str(),
+            "reason": s.reason,
+            "tip": s.tip,
+            "unmeasured": s.why,
+            "recordedAt": s.recorded_at,
+        })).collect();
         let mut block = serde_json::json!({
             "phase": phase.as_str(),
             "feature": format!("#{}", issue),
@@ -9159,6 +10479,8 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
             "serving_checkout": serving_checkout_label(issue),
             "env_lease": lease_json,
             "env_evidence": env_ev_json,
+            "dispatch": dispatch_json,
+            "staging_deferred": last_staging_deferral(issue),
         });
         if let Some(o) = &orch {
             block["orchestration"] = o.clone();
@@ -9218,6 +10540,20 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
             println!("{:<16} {}", "A2A file:", o["a2a_file"].as_str().unwrap_or("none"));
             println!("{:<16} {}", "Spec branch:", o["spec_branch"].as_str().unwrap_or("absent"));
             println!("{:<16} {}", "Open blocked:", o["open_blocked_issues"]);
+        }
+        // Dispatch markers (#3201): a dispatch used to leave NOTHING on disk, so
+        // "working" and "never started" were the same reading. Every recorded
+        // dispatch is rendered with its verdict against the CURRENT tip; a role with
+        // no record prints an explicit `none recorded`, so the absence itself is a
+        // signal rather than a silence.
+        for (label, text) in dispatch_lines(issue, &dispatch_statuses(issue)) {
+            println!("{:<16} {}", label, text);
+        }
+        // A DEFERRED landing set is not an EMPTY one (#3243): `maint-pr` refusing a
+        // foreign-spec sweep leaves this round with nothing of its OWN to land, which
+        // is a completely different fact from "no post-audit changes".
+        if let Some(d) = last_staging_deferral(issue) {
+            println!("{:<16} {}", "Staging deferred:", d);
         }
         println!("====================");
     }
@@ -10543,6 +11879,7 @@ fn parse_args() -> ActionArgs {
         worktree_path: val("--worktree-path"),
         image: val("--image"),
         feature: val("--feature"),
+        target: val("--target"),
         role: val("--role"),
         tool: val("--tool"),
         pattern: val("--pattern"),

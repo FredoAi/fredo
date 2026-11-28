@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$TestIssue = "633",
   # Opt-in LIVE proof for `dev-env.ps1 -Action WebviewOnly` (frontend-only
   # serving for post-quit legs). The default harness run stays fully offline;
@@ -6634,6 +6634,128 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
   }
 }
 
+# #3243: the TWO-SPEC sweep. `maint-pr` stages dirty paths BY PATH, never by BRANCH
+# AUTHORSHIP, so when the repo root is leased to another live spec (`align-root`) that
+# spec's uncommitted artefacts are indistinguishable from this round's post-audit
+# edits — and this gate merges with `--admin`, skipping the required check. Found live:
+# the closing spec proposed to land `.opencode/scripts/verify-domain-boundary.ps1` and
+# three product docs that were `spec/3201`'s unreviewed deliverable. Three harms, the
+# third verified in the tree: unreviewed work on `main` before its audit; #3201's own
+# audit obligation EMPTIED (its merge becomes a no-op over a diff that no longer
+# contains the change it is owed — the G-521 class one level up); and a doc landing
+# that describes code absent from `main` (the doc-before-code defect, by accident).
+#
+# The pin drives the exact shape: the closing spec (`spec/<N>`) owns ONE landing path,
+# and a DIFFERENT live spec (`spec/9002`) owns two more — one absent from the closing
+# tip (the PRESENCE signal) and one present on it but byte-identical to the other
+# spec's committed copy (the BYTE-IDENTITY signal, which is the only reading that can
+# catch a path new on BOTH branches). The refusal must NAME the paths AND the spec.
+# The green-green control (G-522) runs the benign world in the SAME fixture: the root
+# leased to a spec that shares NOTHING leaves the guard silent and the merge completes
+# — so the mechanism is not simply "another spec exists → refuse".
+Test-Script "maint-pr refuses another live spec's dirty paths, naming them and the spec" {
+  $url = Mock-IssueCreate "temp: maint ownership" "maint ownership scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $marker = Join-Path $env:FREDO_MOCK_STORE "maint-dirty"
+  $foreignGuard = ".opencode/scripts/verify-domain-boundary.ps1"
+  $foreignDoc = "docs/SECURITY.md"
+  $ownDoc = "docs/ARCHITECTURE.md"
+  $specPaths = "branch-paths\spec\$issueNum"
+  $foreignPaths = "branch-paths\spec\9002"
+  try {
+    # WriteAllText does not create parents; the mock store has no `branch-paths/` yet.
+    New-Item -ItemType Directory -Path (Mock-StorePath "branch-paths\spec") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Mock-StorePath "refs\spec") -Force | Out-Null
+    # The CLOSING spec's tip carries its OWN audit deliverable; the foreign guard is NOT on it.
+    [System.IO.File]::WriteAllText((Mock-StorePath $specPaths), "$ownDoc`n$foreignDoc", [System.Text.UTF8Encoding]::new($false))
+    # The OTHER live spec's tip: the foreign guard (absent from ours → the PRESENCE signal)
+    # and its own copy of a doc we ALSO appear to carry (→ the BYTE-IDENTITY signal).
+    [System.IO.File]::WriteAllText((Mock-StorePath $foreignPaths), "$foreignGuard`n$foreignDoc", [System.Text.UTF8Encoding]::new($false))
+    # Both must be REMOTE HEADS: the guard reads `git ls-remote --heads origin`.
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$issueNum") -Force | Out-Null
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\9002") -Force | Out-Null
+    # The uncommitted BYTES. Only the DOC is declared: its on-disk bytes are exactly
+    # spec/9002's committed copy (so BYTE IDENTITY is genuinely exercised — a path new on
+    # BOTH branches, catchable only this way). The guard is deliberately left undeclared
+    # and absent from disk, so its bytes match nobody's blob and it must be caught by the
+    # OTHER signal: PRESENCE on the foreign tip, absence from ours.
+    $blobOf = {
+      param([string]$Branch, [string]$Path)
+      $out = & rust-script $ps --action mock-git --gitargs "rev-parse ${Branch}:$Path" 2>&1
+      $s = if ($out -is [array]) { $out -join "" } else { "$out" }
+      return $s.Trim()
+    }
+    $docBlob = & $blobOf "spec/9002" $foreignDoc
+    if (-not $docBlob) { throw "fixture: could not derive the foreign tip's blob id for $foreignDoc" }
+    [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$docBlob", [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path $marker -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-content"), $foreignDoc, [System.Text.UTF8Encoding]::new($false))
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "sweeping another live spec's artefacts must REFUSE, got: $badStr" }
+    if ($badStr -notmatch "belonging to ANOTHER live spec") { throw "expected the ownership refusal, got: $badStr" }
+    # NAMED: every foreign path, and the spec it belongs to (an unnamed refusal is the
+    # failure mode this pipeline keeps paying for).
+    if ($badStr -notmatch [regex]::Escape($foreignGuard)) { throw "the refusal must NAME the foreign guard path, got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($foreignDoc)) { throw "the refusal must NAME the foreign doc path, got: $badStr" }
+    if ($badStr -notmatch "spec/9002") { throw "the refusal must NAME the owning spec, got: $badStr" }
+    if ($badStr -notmatch "IDENTICAL") { throw "the refusal must state the byte-identity basis, got: $badStr" }
+    if ($badStr -notmatch "absent from") { throw "the refusal must state the tip-presence basis, got: $badStr" }
+    # STATED LIMITS: the guard must not overclaim, and the refusal says so itself.
+    if ($badStr -notmatch "not caught") { throw "the refusal must state the predicate's own limit, got: $badStr" }
+    if ($badStr -notmatch "Nothing was staged, committed or pushed") { throw "the refusal must state that nothing landed, got: $badStr" }
+    # The refusal runs BEFORE any write: no maint event, and no PR opened.
+    $evCount = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
+    if ($evCount -ne 0) { throw "a refused run must record no maint-pr event, found $evCount" }
+    $prCount = @(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count
+    if ($prCount -ne 0) { throw "a refused run must open NO PR, found $prCount" }
+    $global:LASTEXITCODE = 0
+    # GREEN-GREEN CONTROL (G-522): the same two-live-spec world, but the other spec shares
+    # NOTHING with our change set — the guard must stay SILENT and the merge must complete.
+    # Without this, "another spec exists" could refuse the ordinary path and the pin would
+    # be green over a mechanism that never permits a legitimate round to finish.
+    [System.IO.File]::WriteAllText((Mock-StorePath $foreignPaths), "apps/ui/src/unrelated.ts", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), "", [System.Text.UTF8Encoding]::new($false))
+    $ownDocBlob = & $blobOf "spec/$issueNum" $foreignDoc
+    [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$ownDocBlob", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a clean overlap must NOT be refused: $okStr" }
+    if ($okStr -match "belonging to ANOTHER live spec") { throw "the guard fired on a benign overlap (over-refusal): $okStr" }
+    if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the benign round must merge, got: $okStr" }
+    # REDDENING CONTROL (G-520) — the reading that proves leg 1 is DISCRIMINATING.
+    # Rebuild the ORIGINAL foreign fixture exactly (foreign guard untracked, foreign spec
+    # present) but delete the OTHER spec's head. `live_spec_branches` is then empty and the
+    # guard's only input is gone, so the SAME dirty tree must MERGE. An armed guard and a
+    # DISABLED/absent guard therefore read DIFFERENTLY on the same fixture: leg 1 (refuse)
+    # versus this leg (merge). Delete the guard call and leg 1 collapses onto this leg and
+    # the pin goes RED on its first assertion — which is what makes leg 1 a test.
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText((Mock-StorePath $foreignPaths), "$foreignGuard`n$foreignDoc", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$docBlob", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    Remove-Item (Mock-StorePath "refs\spec\9002") -Force -ErrorAction SilentlyContinue
+    $nof = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $nofStr = if ($nof -is [array]) { $nof -join "`n" } else { "$nof" }
+    if ($nofStr -match "belonging to ANOTHER live spec") { throw "with NO other live spec the guard must not fire - the refusal is not caused by the foreign input: $nofStr" }
+    if ($LASTEXITCODE -ne 0) { throw "the no-foreign-spec control must complete, got exit ${LASTEXITCODE}: $nofStr" }
+    return "maint-pr: two-spec dirty tree REFUSED by name + owner spec (both signals, limits stated, nothing staged); benign overlap merges; the SAME tree merges once the foreign spec is absent (leg 1 is discriminating) (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "dirty-untracked") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "dirty-content") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "wt-blobs") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\9002") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # Control for the switch model above: prove it has teeth — an unreconciled base-equal
 # path fails the switch with git's exact live error, and the reconcile clears it.
 Test-Script "switch model: git refuses an unreconciled base-equal path; the reconcile clears it" {
@@ -7432,6 +7554,77 @@ Test-Script "C1 generated-artefact exemption: schemas-only accepted, real produc
   $global:LASTEXITCODE = 0
   return "schemas-only UNCHANGED (0); un-exempted CHANGED (1); real product change CHANGED (1); 3 named .json paths, capabilities.json excluded"
 }
+
+# The three-state predicate's THIRD arm, measured against REAL git (#3243).
+#
+# WHY THIS IS EXECUTED AND NOT A MOCK ARM: `product_subtree_unchanged` maps
+# `git diff --quiet` exit `0` → UNCHANGED, `1` → CHANGED, ANYTHING ELSE → COULD NOT
+# MEASURE (fail closed). The whole point of the third arm is that real git uses a
+# code outside {0,1} when the comparison cannot be performed. If that belief is
+# wrong — if a bad revision also exits `1` — then "unreadable" silently collapses
+# into "the product really changed", and the guard would emit a confident,
+# role-accusing product-change verdict for a measurement it never completed. That
+# is the G-523 defect this predicate exists to remove, one layer down.
+#
+# A mock cannot settle it: the mock's `diff-fail` marker ASSERTS code 2 because the
+# harness says so, which proves the caller handles 2 but not that real git produces
+# 2. And the agent shell normalizes every non-zero code to 1, so it cannot read the
+# value either. This pin asks real git directly and ASSERTS the discrimination:
+#   (a) a genuine difference          -> 1
+#   (b) an identical tree             -> 0
+#   (c) an UNRESOLVABLE revision      -> NOT 1 (so the third arm is reachable and
+#       distinct; if git ever exits 1 here this pin reddens and the mapping must be
+#       rebuilt on stdout/stderr, not on the code)
+Test-Script "product subtree: real git's exit codes keep CHANGED and UNMEASURABLE apart (#3243)" {
+  $repo = Join-Path $env:TEMP ("fredo-psub-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $repo | Out-Null
+  Push-Location $repo
+  try {
+    & git init -q 2>&1 | Out-Null
+    & git config user.email "harness@local" 2>&1 | Out-Null
+    & git config user.name "harness" 2>&1 | Out-Null
+    & git config core.autocrlf false 2>&1 | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo "apps") | Out-Null
+    Set-Content -LiteralPath (Join-Path $repo "apps/lib.rs") -Value "fn a() {}" -NoNewline
+    Set-Content -LiteralPath (Join-Path $repo "docs.md") -Value "docs" -NoNewline
+    & git add -A 2>&1 | Out-Null
+    & git commit -qm base 2>&1 | Out-Null
+    $base = (& git rev-parse HEAD).Trim()
+
+    # A docs-ONLY commit: the tolerance's whole reason for existing.
+    Set-Content -LiteralPath (Join-Path $repo "docs.md") -Value "docs v2" -NoNewline
+    & git add -A 2>&1 | Out-Null
+    & git commit -qm docs-only 2>&1 | Out-Null
+    $docsTip = (& git rev-parse HEAD).Trim()
+    & git diff --quiet $base $docsTip -- apps 2>&1 | Out-Null
+    $codeDocs = $LASTEXITCODE
+
+    # A genuine PRODUCT change.
+    Set-Content -LiteralPath (Join-Path $repo "apps/lib.rs") -Value "fn a() { let _ = 1; }" -NoNewline
+    & git add -A 2>&1 | Out-Null
+    & git commit -qm product 2>&1 | Out-Null
+    $prodTip = (& git rev-parse HEAD).Trim()
+    & git diff --quiet $base $prodTip -- apps 2>&1 | Out-Null
+    $codeChanged = $LASTEXITCODE
+
+    # An UNRESOLVABLE revision: the comparison cannot be performed at all.
+    & git diff --quiet $base "0000000000000000000000000000000000000000" -- apps 2>&1 | Out-Null
+    $codeUnmeasurable = $LASTEXITCODE
+  } finally {
+    Pop-Location
+    Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  if ($codeDocs -ne 0) { throw "a docs-only delta exited $codeDocs over the product pathspec (expected 0 = UNCHANGED, the tolerance would never fire)" }
+  if ($codeChanged -ne 1) { throw "a real product change exited $codeChanged (expected 1 = CHANGED)" }
+  if ($codeUnmeasurable -eq 1) {
+    throw "an UNRESOLVABLE revision exits 1, the SAME code as a real product change - the three-state predicate would collapse 'could not measure' into 'the product changed' (G-523). Rebuild product_subtree_unchanged on the stderr signal, not the exit code."
+  }
+  if ($codeUnmeasurable -eq 0) { throw "an UNRESOLVABLE revision reported UNCHANGED (exit 0) - a failed comparison must never read as identical" }
+  $global:LASTEXITCODE = 0
+  return "real git: docs-only=0 (UNCHANGED), product=1 (CHANGED), unresolvable=$codeUnmeasurable (distinct from 1, so the third arm is reachable and fails closed)"
+}
+
 Test-Script "guard-universe: -SelfTest passes all three controls" {
   $out = & powershell -NoProfile -File ".opencode/scripts/guard-universe.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
@@ -8224,6 +8417,55 @@ Test-Script "close-issue done after prune: a superseded-head verdict still fails
   }
 }
 
+# --- ONE predicate, not two: the drift guard (#3243, the human's third requirement) ---
+#
+# The close guard refused a COMPLETED spec because the verdict's `Tested commit:`
+# (`a16ae969`) was not the merged tip (`5ee25ef6`) — yet `git diff --quiet` over the
+# product subtree between those two oids reports ZERO product paths, so the refusal's
+# own remedy ("re-test at the current head") would have produced a PROVABLY IDENTICAL
+# result. That is the tell: when a refusal's named remedy cannot change the outcome,
+# the refusal is measuring the wrong thing.
+#
+# The pins above prove the BEHAVIOUR. This one proves the STRUCTURE that keeps the two
+# consumers from drifting: a tolerance implemented twice is a tolerance that will
+# diverge, and the divergence is invisible until one admits what the other refuses.
+Write-Host "Close guard: ONE shared product-subtree predicate (#3243):" -ForegroundColor Cyan
+
+# (d) ONE PREDICATE, NOT TWO. A source pin cannot see drift; this asserts the
+#     STRUCTURE that makes drift impossible: exactly ONE definition of the predicate,
+#     and BOTH consumers call it by name. If a second implementation is ever
+#     introduced (a shell call site with its own exit-code mapping), this reddens.
+Test-Script "close guard and C1 call ONE product-subtree predicate (no second mapping)" {
+  $psSrc = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $defs = [regex]::Matches($psSrc, 'fn\s+product_subtree_unchanged\s*\(')
+  if ($defs.Count -ne 1) { throw "expected exactly ONE definition of product_subtree_unchanged, found $($defs.Count) - a second implementation is the failure this guards" }
+  $all = [regex]::Matches($psSrc, 'product_subtree_unchanged\s*\(').Count
+  $calls = $all - $defs.Count
+  if ($calls -lt 2) { throw "expected at least 2 CALL SITES (the C1 env-evidence check and the close guard), found $calls" }
+  # The one exit-code mapping lives in the predicate, and BOTH codes are named there.
+  if ($psSrc -notmatch '(?s)fn\s+product_subtree_unchanged.*?Ok\(\(0,.*?Ok\(\(1,') {
+    throw "the 0=UNCHANGED / 1=CHANGED mapping is not inside product_subtree_unchanged - the mapping must exist ONCE"
+  }
+  # Neither consumer may shell out to the out-of-process script (that would be a
+  # second call site with a second exit-code mapping). `verification_status` is a
+  # THIN wrapper (it delegates to `verification_status_with_notes`, which carries
+  # the gate and the acceptance notes), so the consumer named here is the function
+  # that actually holds the call — a pin matching the wrapper would pass on a wrapper
+  # that no longer delegates to anything.
+  foreach ($consumer in @("check_env_evidence", "verification_status_with_notes")) {
+    $m = [regex]::Match($psSrc, "(?s)fn\s+$consumer\b.*?(?=\nfn\s|\z)")
+    if (-not $m.Success) { throw "could not locate fn $consumer" }
+    if ($m.Value -notmatch 'product_subtree_unchanged') { throw "$consumer does not call the shared product_subtree_unchanged predicate" }
+    if ($m.Value -match 'product-subtree-diff\.ps1') { throw "$consumer shells out to product-subtree-diff.ps1 - that is a SECOND exit-code mapping" }
+  }
+  # …and the wrapper must DELEGATE, or every leg reading `verification_status` would
+  # silently lose the gate the pin above proves exists.
+  if ($psSrc -notmatch '(?s)fn\s+verification_status\s*\([^)]*\)[^{]*\{.*?verification_status_with_notes\s*\(') {
+    throw "verification_status must delegate to verification_status_with_notes - otherwise the legs reading it lose the product-subtree gate"
+  }
+  return "one definition, $calls call sites, neither shells out, 0/1 mapped once"
+}
+
 # An unresolvable intended commit must produce a DISTINGUISHABLE refusal that says so
 # (never a silent comparison against ""). Here neither a spec ref nor a merged PR
 # records the tip at all.
@@ -8245,6 +8487,229 @@ Test-Script "close-issue done: an unresolvable intended commit refuses distingui
     return "unresolvable intended commit refuses distinguishably (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- The product-subtree tolerance: FOUR pins (#3243) ---------------------------------
+#
+# The close guard and C1 share ONE predicate (`product_subtree_unchanged`) because a
+# verdict stamps the commit that was TESTED, and a later docs/pipeline-only commit
+# cannot change what the tester exercised. `git diff --quiet` reports a DIFFERENCE as
+# exit 1 and a FAILED COMPARISON as anything else; folding both through `.is_ok()`
+# made "could not measure" indistinguishable from "the product changed", so a guard
+# could not fail closed on the first without lying about the second.
+#
+# Pin 1 — a genuine product change still refuses (the tolerance must not become a
+# blanket admit: an over-admitting guard is worse than none, G-520).
+Test-Script "close guard: a genuine product change between the oids still refuses (#3243)" {
+  $url = Mock-IssueCreate "temp: product changed" "product-changed scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  try {
+    # The merged PR records a DIFFERENT tip and NO `product-subtree-same` marker is
+    # armed — the mock's `--quiet` default is CHANGED (fail-closed), so the real
+    # product-diff arm answers. This must refuse.
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "pr-head-sha"), "bbbb1111cccc2222dddd3333eeee4444ffff5555", [System.Text.UTF8Encoding]::new($false))
+    # The product paths the diff reports — the refusal must NAME them, so a reader can
+    # tell a behaviour-bearing `apps/**` edit from a docs-only delta without re-running
+    # a diff by hand.
+    $changedProduct = "apps/tauri/src-tauri/src/lib.rs"
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "product-subtree-paths"), $changedProduct, [System.Text.UTF8Encoding]::new($false))
+    $prNum = Mock-DriveToCleanup $issueNum "mock-sha"
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+    & rust-script $ps --action mock-gh --ghargs "pr merge $prNum --squash" 2>&1 | Out-Null
+    & rust-script $ps --action mock-git --gitargs "push origin --delete spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --agent orchestrator --action prune 2>&1 | Out-Null
+    $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
+    if ($closeStr -notmatch "product subtree CHANGED") { throw "a genuine product change must refuse naming the changed subtree, got: $closeStr" }
+    if ($closeStr -match "could NOT be measured") { throw "a measured product change must NOT report a measurement failure, got: $closeStr" }
+    # NAMED PATHS: the refusal must name the product path(s) that differ. A verdict
+    # ("CHANGED") without its evidence leaves the reader unable to distinguish a
+    # behaviour-bearing edit from lockfile churn.
+    if ($closeStr -notmatch [regex]::Escape($changedProduct)) { throw "the refusal must NAME the changed product path ($changedProduct), got: $closeStr" }
+    if ($closeStr -notmatch "changed product path\(s\), 1 total") { throw "the refusal must state the changed-path count, got: $closeStr" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -contains "done") { throw "a genuine product change must NOT close as done" }
+    return "pin 1: a genuine product change still refuses, naming the changed product path (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "product-subtree-paths") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "product-subtree-same") -Force -ErrorAction SilentlyContinue
+    Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Pin 2 — `1` (product differs) and `2` (the instrument failed) take DIFFERENT paths.
+# This is the whole reason the predicate returns three states rather than a bool.
+Test-Script "close guard: a measurement failure takes a different path from a product change (#3243)" {
+  $url = Mock-IssueCreate "temp: diff fail" "diff-fail scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  try {
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "pr-head-sha"), "bbbb1111cccc2222dddd3333eeee4444ffff5555", [System.Text.UTF8Encoding]::new($false))
+    $prNum = Mock-DriveToCleanup $issueNum "mock-sha"
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+    & rust-script $ps --action mock-gh --ghargs "pr merge $prNum --squash" 2>&1 | Out-Null
+    & rust-script $ps --action mock-git --gitargs "push origin --delete spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --agent orchestrator --action prune 2>&1 | Out-Null
+    # Arm the model where `git diff --quiet` exits 2 (bad revision / unresolvable) —
+    # the instrument failed, so nobody knows whether the product changed.
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force | Out-Null
+    $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
+    # DIFFERENT PATH: it must report the MEASUREMENT failure, not a product change.
+    if ($closeStr -notmatch "could NOT be measured") { throw "a failed instrument must report the measurement failure, got: $closeStr" }
+    if ($closeStr -match "product subtree CHANGED") { throw "a failed instrument must NOT claim the product changed, got: $closeStr" }
+    # …and it must not prescribe a re-test, whose result cannot be shown to differ.
+    if ($closeStr -match "re-test at the current head") { throw "a measurement failure must not prescribe a re-test, got: $closeStr" }
+    if ($closeStr -match "MEASUREMENT failure, not evidence of a product change") { } else { throw "the refusal must say it is a measurement failure, got: $closeStr" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -contains "done") { throw "an unmeasurable subtree must NOT close as done" }
+    return "pin 2: exit 2 reads as a measurement failure, distinct from exit 1 CHANGED (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "product-subtree-same") -Force -ErrorAction SilentlyContinue
+    Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Pin 3 — the guard fails CLOSED on `CouldNotMeasure`. Pin 2 already proves the
+# refusal; this pin proves the DIRECTION on a leg that could otherwise close: the
+# issue must stay in cleanup (not advance to done) when the subtree is unmeasurable.
+# It is stated separately so a future "the tolerance is too strict" change breaks a
+# test whose NAME says what property it protects.
+Test-Script "close guard: fails CLOSED when the product subtree cannot be measured (#3243)" {
+  $url = Mock-IssueCreate "temp: fail closed" "fail-closed scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  try {
+    # The merged PR records the post-sync tip; the verdict tested a DIFFERENT oid, so
+    # the guard has to COMPARE the product subtree and the instrument is made to fail.
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "pr-head-sha"), "cccc1111dddd2222eeee3333ffff4444aaaa5555", [System.Text.UTF8Encoding]::new($false))
+    $prNum = Mock-DriveToCleanup $issueNum "mock-sha"
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+    & rust-script $ps --action mock-gh --ghargs "pr merge $prNum --squash" 2>&1 | Out-Null
+    & rust-script $ps --action mock-git --gitargs "push origin --delete spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --agent orchestrator --action prune 2>&1 | Out-Null
+    # The instrument cannot run (exit 2 — a bad revision / unresolvable), so nobody
+    # knows whether the product subtree differs.
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force | Out-Null
+    $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
+    $st = Mock-IssueState $issueNum
+    # FAIL CLOSED: no `done` label, and the issue is still in cleanup (the pre-close phase).
+    if ($st.Labels -contains "done") { throw "an unmeasurable subtree must NEVER close as done (fail-open regression): $closeStr" }
+    if ($st.Labels -notcontains "cleanup") { throw "the issue must stay in cleanup when the close is refused, got: $($st.Labels)" }
+    if ($closeStr -notmatch "could NOT be measured") { throw "expected the fail-closed measurement refusal, got: $closeStr" }
+    return "pin 3: an unmeasurable product subtree fails CLOSED - the issue stays in cleanup (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "product-subtree-same") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Pin 4 — THE COMPOSITION PIN. This is the one that would have caught #3243 and
+# #3201, and it is the reason the defect is urgent rather than curious.
+#
+# `sync-spec-branch` is the REQUIRED remedy for the descent guard (M5), which fires
+# when `main` advances under a spec branch. That merge lands a NEW TIP on top of the
+# tested one. The verdict guard then compares the verdict's `Tested commit:` against
+# the new tip and — before the tolerance — REFUSED it. Neither guard is wrong alone;
+# together they made a PASSING round uncloseable, and the only settlement left to the
+# Orchestrator was to re-stamp a verdict at a sha no tester drove, which is exactly
+# the fabrication the verdict-integrity guardrails forbid.
+#
+# The sequence is reconstructed faithfully: a verdict is stamped at the PRE-SYNC oid,
+# the branch is synced to a new tip whose PRODUCT SUBTREE IS UNCHANGED, and the close
+# must PASS — not refuse.
+Test-Script "composition: sync-then-verdict passes when the merge left the product subtree unchanged (#3243)" {
+  $url = Mock-IssueCreate "temp: descent then verdict" "descent-verdict scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  try {
+    # The PRE-SYNC tip the tester actually drove, and the POST-SYNC tip the mandated
+    # merge produced. Both are real oids; only the SECOND is what the merged PR (and
+    # therefore the close anchor) records — which is exactly the live state on #3201
+    # (`Tested commit: ead0d50a` … branch synced to `c3aee32`).
+    $testedOid = "dddd1111eeee2222ffff3333aaaa4444bbbb5555"
+    $postSyncOid = "eeee1111ffff2222aaaa3333bbbb4444cccc5555"
+    # The merge is docs/pipeline-only: the PRODUCT subtree is byte-identical. This is
+    # the fact that makes the round closeable at all, and the tolerance exists for it.
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "product-subtree-same") -Force | Out-Null
+    # The spec PR records the POST-sync tip (the merge landed before the PR merged).
+    New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "pr-head-sha"), $postSyncOid, [System.Text.UTF8Encoding]::new($false))
+    # The verdict is stamped at the PRE-SYNC oid — the oid the tester actually drove.
+    $prNum = Mock-DriveToCleanup $issueNum $testedOid
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
+
+    # The round's real ending: the spec PR is squash-merged and the head branch goes.
+    & rust-script $ps --action mock-gh --ghargs "pr merge $prNum --squash" 2>&1 | Out-Null
+    & rust-script $ps --action mock-git --gitargs "push origin --delete spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --agent orchestrator --action prune 2>&1 | Out-Null
+    $close = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done 2>&1
+    $closeStr = if ($close -is [array]) { $close -join "`n" } else { "$close" }
+    # MUST PASS. Before the fix this refused with "the verdict's `Tested commit:` …
+    # is not the intended served commit …" — the uncloseable-round state in which the
+    # only settlement left was re-stamping a verdict at a sha no tester drove.
+    if ($closeStr -match "is not the intended served commit|is not the head the MERGED") {
+      throw "COMPOSITION FAILURE: a descent-then-verdict sequence must PASS when the product subtree is unchanged, got: $closeStr"
+    }
+    if ($closeStr -match "could NOT be measured") { throw "the composition path must not report a measurement failure here, got: $closeStr" }
+    if ($closeStr -notmatch "labeled done") { throw "expected the close to succeed after the sync, got: $closeStr" }
+    # The tolerance must SAY SO. A silent pass is indistinguishable from a check that
+    # never ran — the exact reading that turned a provably-identical product subtree
+    # into a refused close (#3243). The acceptance names both oids.
+    if ($closeStr -notmatch "PRODUCT SUBTREE UNCHANGED") { throw "the accepted tolerance must be SPOKEN in the output (a silent pass looks like a check that never ran), got: $closeStr" }
+    if ($closeStr -notmatch [regex]::Escape($testedOid.Substring(0,8))) { throw "the acceptance line must name the TESTED commit it accepted, got: $closeStr" }
+    if ($closeStr -notmatch [regex]::Escape($postSyncOid.Substring(0,8))) { throw "the acceptance line must name the INTENDED commit it compared against, got: $closeStr" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -notcontains "done") { throw "the sync-then-verdict sequence must reach done, got labels: $($st.Labels)" }
+    return "pin 4 (COMPOSITION): sync-then-verdict PASSES when the merge left the product subtree unchanged (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "product-subtree-same") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "diff-fail") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE "pr-head-sha") -Force -ErrorAction SilentlyContinue
     Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
@@ -8632,6 +9097,235 @@ Test-Script "root lease: a transition leaving testing releases the lease (verdic
     Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "commits\spec\$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- Dispatch markers (Spec #3201 — absence with two meanings) ---
+# A dispatch to a subagent used to leave NOTHING on disk, so "the role is working"
+# and "the dispatch never started" were the same observed state: no verdict, no
+# draft, no file. Live on #3201 the Orchestrator dispatched a tester against a
+# commit, the branch moved before that dispatch produced anything, and the round
+# would have waited on a verdict that could never arrive — a SILENT STALL, the worst
+# failure mode because it looks exactly like patience.
+#
+# The fix turns the absence into a POSITIVE SIGNAL: `dispatch` records the commit the
+# role was told to read, and the CONTEXT BLOCK renders every record with a verdict
+# of its own (CURRENT / STALE / SUPERSEDED / UNMEASURED, or an explicit
+# `none recorded`). The pins below drive each arm, INCLUDING the two that a naive
+# implementation gets wrong: the STALE arm must actually redden on a moved tip, and
+# a tip that cannot be READ must never be reported as current (the #3241 shape).
+Write-Host "Dispatch markers (#3201):" -ForegroundColor Cyan
+
+Test-Script "dispatch: records the target; context reports CURRENT, then STALE on a moved tip" {
+  $url = Mock-IssueCreate "temp: dispatch marker" "dispatch marker scratch" "testing"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    # The tip the role is told to read. The mock resolves `origin/spec/<N>` from the
+    # `remote-tracking-sha` marker, so the recorded target and the tip are the SAME
+    # reading until the marker moves — which is exactly the comparison under test.
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    # Role gate: only the orchestrator records a dispatch (the role that dispatches).
+    $deny = & rust-script $ps --issue $issueNum --agent developer --action dispatch --role tester 2>&1
+    $denyStr = if ($deny -is [array]) { $deny -join "`n" } else { "$deny" }
+    if ($denyStr -notmatch "not allowed to dispatch") { throw "expected the role gate, got: $denyStr" }
+    # A bad role is refused by name (a mistyped role records a dispatch nobody answers for).
+    $badRole = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role not-a-role 2>&1
+    $badRoleStr = if ($badRole -is [array]) { $badRole -join "`n" } else { "$badRole" }
+    if ($badRoleStr -notmatch "not a pipeline agent") { throw "a mistyped role must be refused, got: $badRoleStr" }
+    # A NON-sha target is refused: the whole value of the record is that it compares.
+    $badTarget = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target "spec/$issueNum" 2>&1
+    $badTargetStr = if ($badTarget -is [array]) { $badTarget -join "`n" } else { "$badTarget" }
+    if ($badTargetStr -notmatch "is not a commit sha") { throw "a non-sha target must be refused, got: $badTargetStr" }
+    # Zero-record arm: the context block says so EXPLICITLY (this is the half that
+    # turns "no file" into a readable fact rather than a silence).
+    $ctx0 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx0Str = if ($ctx0 -is [array]) { $ctx0 -join "`n" } else { "$ctx0" }
+    if ($ctx0Str -notmatch "Dispatch:\s+none recorded") { throw "an unrecorded dispatch must render as 'none recorded', got: $ctx0Str" }
+    if ($ctx0Str -notmatch "NEVER STARTED") { throw "the none-recorded line must say what an empty directory MEANS, got: $ctx0Str" }
+    # Record it, then the context reports the comparison.
+    $rec = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1
+    $recStr = if ($rec -is [array]) { $rec -join "`n" } else { "$rec" }
+    if ($LASTEXITCODE -ne 0) { throw "dispatch failed: $recStr" }
+    if ($recStr -notmatch "DISPATCH RECORDED:\s+tester @ aaaa1111") { throw "expected the recorded line, got: $recStr" }
+    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" } | Select-Object -Last 1
+    if (-not $ev) { throw "no dispatch.recorded event" }
+    if ($ev.attributes.role -ne "tester") { throw "event role wrong: $($ev.attributes.role)" }
+    if ($ev.attributes.target -ne $target) { throw "event target wrong: $($ev.attributes.target)" }
+    # CURRENT arm — the tip still IS the target.
+    $ctx1 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx1Str = if ($ctx1 -is [array]) { $ctx1 -join "`n" } else { "$ctx1" }
+    if ($ctx1Str -notmatch "tester targeted aaaa1111[0-9a-f]* .* CURRENT") { throw "the target must read CURRENT while the tip is unchanged, got: $ctx1Str" }
+    # THE REDDENING PIN: move the tip. The SAME record must now read STALE — this is
+    # the assertion the whole mechanism exists for, and it is only meaningful if it
+    # flips. (A guard that cannot redden is a guard that has not been tested.)
+    $moved = "ffff9999eeee8888dddd7777cccc6666bbbb5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $moved, [System.Text.UTF8Encoding]::new($false))
+    $ctx2 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx2Str = if ($ctx2 -is [array]) { $ctx2 -join "`n" } else { "$ctx2" }
+    if ($ctx2Str -notmatch "tester targeted aaaa1111[0-9a-f]* .* STALE") { throw "a moved tip MUST render the dispatch STALE, got: $ctx2Str" }
+    if ($ctx2Str -notmatch "ffff9999") { throw "the STALE line must name the tip it moved to, got: $ctx2Str" }
+    if ($ctx2Str -notmatch "dispatch-superseded") { throw "the STALE line must name the remedy, got: $ctx2Str" }
+    return "dispatch: recorded + CURRENT, STALE on a moved tip (the reddening arm), none-recorded explicit (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED, re-dispatch clears it" {
+  $url = Mock-IssueCreate "temp: dispatch superseded" "dispatch superseded scratch" "testing"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    # Superseding an UNRECORDED dispatch is refused — the marker would assert a fact
+    # the machine never had, and would be indistinguishable from a fabricated one.
+    $none = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-superseded --role tester --reason "x" 2>&1
+    $noneStr = if ($none -is [array]) { $none -join "`n" } else { "$none" }
+    if ($noneStr -notmatch "no recorded dispatch") { throw "superseding an unrecorded dispatch must be refused, got: $noneStr" }
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1 | Out-Null
+    # A marker without a REASON is refused: the marker's value is WHY.
+    $noReason = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-superseded --role tester 2>&1
+    $noReasonStr = if ($noReason -is [array]) { $noReason -join "`n" } else { "$noReason" }
+    if ($noReasonStr -notmatch "requires --reason") { throw "a reasonless supersession must be refused, got: $noReasonStr" }
+    # The real declaration.
+    $sup = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-superseded --role tester --reason "the branch moved before this dispatch produced anything" 2>&1
+    $supStr = if ($sup -is [array]) { $sup -join "`n" } else { "$sup" }
+    if ($LASTEXITCODE -ne 0) { throw "dispatch-superseded failed: $supStr" }
+    if ($supStr -notmatch "DISPATCH SUPERSEDED") { throw "expected the superseded line, got: $supStr" }
+    $marker = Join-Path $dir "dispatch-superseded-tester.md"
+    if (-not (Test-Path $marker)) { throw "the marker was not written at $marker - an empty directory would still mean 'maybe running'" }
+    $md = Get-Content $marker -Raw
+    if ($md -notmatch [regex]::Escape($target)) { throw "the marker must carry the commit it targeted, got: $md" }
+    if ($md -notmatch "the branch moved before this dispatch produced anything") { throw "the marker must carry the reason, got: $md" }
+    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.superseded" } | Select-Object -Last 1
+    if (-not $ev) { throw "no dispatch.superseded event" }
+    if ($ev.attributes.target -ne $target) { throw "event target wrong: $($ev.attributes.target)" }
+    if ($ev.attributes.reason -notmatch "branch moved") { throw "event reason wrong: $($ev.attributes.reason)" }
+    # The context block SURFACES the marker — a convention nothing renders is the
+    # same absence problem one level up.
+    $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctxStr = if ($ctx -is [array]) { $ctx -join "`n" } else { "$ctx" }
+    if ($ctxStr -notmatch "tester targeted aaaa1111[0-9a-f]* .* SUPERSEDED") { throw "the context block must SURFACE the superseded dispatch, got: $ctxStr" }
+    if ($ctxStr -notmatch "VOID, not pending") { throw "the superseded line must say the dispatch is VOID, got: $ctxStr" }
+    # A re-dispatch RESOLVES it: new record, marker cleared, back to CURRENT.
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1 | Out-Null
+    if (Test-Path $marker) { throw "a re-dispatch must clear the previous supersession marker" }
+    $ctx2 = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctx2Str = if ($ctx2 -is [array]) { $ctx2 -join "`n" } else { "$ctx2" }
+    # Case-SENSITIVE both ways: this block's own prose says "back to CURRENT", so a
+    # case-insensitive read would pass on the comment text alone.
+    if ($ctx2Str -cmatch "SUPERSEDED") { throw "a re-dispatched role must not still read SUPERSEDED, got: $ctx2Str" }
+    if ($ctx2Str -cnotmatch "CURRENT") { throw "a re-dispatched role must read CURRENT again, got: $ctx2Str" }
+    return "dispatch-superseded: marker written (target + reason), context SURFACES it as VOID, re-dispatch clears it (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "dispatch: an unreadable tip reports UNMEASURED, never CURRENT (G-523)" {
+  # The #3241 shape one layer out: "the tip did not move" must never be inferred from
+  # a FAILED read. A default-to-current here would report a dispatch as live on a
+  # measurement that never completed — the silent-stall defect wearing a green.
+  $url = Mock-IssueCreate "temp: dispatch unmeasured" "dispatch unmeasured scratch" "testing"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1 | Out-Null
+    # Break the READ itself (not the ref): every rev-parse now fails.
+    New-Item -ItemType File -Path (Mock-StorePath "rev-parse-fail") -Force | Out-Null
+    $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctxStr = if ($ctx -is [array]) { $ctx -join "`n" } else { "$ctx" }
+    if ($ctxStr -notmatch "UNMEASURED") { throw "an unreadable tip must render UNMEASURED, got: $ctxStr" }
+    # Case-SENSITIVE and anchored on the RENDERED verdict, not the word: a bare
+    # "CURRENT" would collide with unrelated block text (and `-match` is
+    # case-insensitive), so this pins the exact dispatch rendering.
+    if ($ctxStr -cmatch "— CURRENT \(tip is") { throw "an unreadable tip must NEVER read as CURRENT, got: $ctxStr" }
+    if ($ctxStr -notmatch "could not resolve the spec tip") { throw "the UNMEASURED line must name the failed step, got: $ctxStr" }
+    return "dispatch: an unreadable tip reads UNMEASURED with the failed step named, never CURRENT (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "rev-parse-fail") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr refusal surfaces as a DEFERRED staging set, not an empty one (#3243)" {
+  # The sibling of the dispatch defect, in the machine's own context block: a
+  # `maint-pr` that refuses a foreign-spec sweep leaves this round with nothing of
+  # its OWN to land. A reader seeing only "no post-audit changes" cannot tell that
+  # from "the other spec's work was about to land". The refusal is recorded and the
+  # context block renders it.
+  $url = Mock-IssueCreate "temp: staging deferred" "staging deferred scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  $marker = Join-Path $env:FREDO_MOCK_STORE "maint-dirty"
+  try {
+    $foreign = ".opencode/scripts/verify-domain-boundary.ps1"
+    $specPaths = "branch-paths\spec\$issueNum"
+    $foreignPaths = "branch-paths\spec\9002"
+    # `WriteAllText` does not create parents, and a test may not assume a directory
+    # it created earlier in the run is still there (an intervening `finally` sweeps
+    # `branch-paths` wholesale — observed here as a missing-parent failure attributed
+    # to this leg rather than to the sweep). Derive the parent from the FILE path and
+    # create it immediately before the write, so the fixture owns its own setup.
+    foreach ($p in @($specPaths, $foreignPaths)) {
+      $parent = Split-Path -Parent (Mock-StorePath $p)
+      [System.IO.Directory]::CreateDirectory($parent) | Out-Null
+    }
+    # Both must be REMOTE HEADS: the guard reads `git ls-remote --heads origin`.
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath $specPaths), "docs/ARCHITECTURE.md", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath $foreignPaths), $foreign, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$issueNum") -Force | Out-Null
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\9002") -Force | Out-Null
+    New-Item -ItemType File -Path $marker -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreign, [System.Text.UTF8Encoding]::new($false))
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "the foreign-spec sweep must refuse, got: $badStr" }
+    # The refusal is an OUTCOME and leaves evidence.
+    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.deferred" } | Select-Object -Last 1
+    if (-not $ev) { throw "a refused sweep must record staging.deferred (else the later reader sees only 'no changes')" }
+    if ($ev.attributes.owners -notmatch "spec/9002") { throw "staging.deferred must name the OWNING spec, got: $($ev.attributes.owners)" }
+    if ($ev.attributes.paths -notmatch [regex]::Escape($foreign)) { throw "staging.deferred must name the held paths, got: $($ev.attributes.paths)" }
+    # And the context block renders it as a DEFERRAL — distinct from an empty set.
+    $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctxStr = if ($ctx -is [array]) { $ctx -join "`n" } else { "$ctx" }
+    if ($ctxStr -notmatch "Staging deferred:") { throw "the context block must surface the deferral, got: $ctxStr" }
+    if ($ctxStr -notmatch "NOTHING OF ITS OWN") { throw "the deferral line must distinguish it from an empty staging set, got: $ctxStr" }
+    if ($ctxStr -notmatch "spec/9002") { throw "the deferral line must name the holding spec, got: $ctxStr" }
+    $global:LASTEXITCODE = 0
+    return "maint-pr refusal records staging.deferred and the context block renders it as DEFERRED, not empty (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "dirty-untracked") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
   }
