@@ -101,6 +101,7 @@ Per-agent dispatch briefs — the role's mandate, its phases, its tools, and the
 | Template | Used for |
 |----------|----------|
 | [triage-plan-template.md](templates/triage-plan-template.md) | The Implementation Plan assembled at the `triage → implementation` transition |
+| [Dispatch-brief-template.md](templates/Dispatch-brief-template.md) | The content shape of `.opencode/tmp/<issue>/<role>-brief.md` — the claim-and-re-derive rule, the verification a brief owes, substitution/disclosure, and the required return |
 | [Triage-plan-comment-template.md](templates/Triage-plan-comment-template.md) | The `## Triage Plan` comment |
 | [Status-comment-template.md](templates/Status-comment-template.md) | The agent-facing `Status` comment (blockers/escalations only) |
 | [Development-summary-comment-template.md](templates/Development-summary-comment-template.md) | The `## Development Summary` roll-up comment |
