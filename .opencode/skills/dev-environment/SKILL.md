@@ -64,6 +64,29 @@ Every dev/test/pipeline round MUST run against its own isolated env slot — nev
 - **Mandated round form:** `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec <N> -EnvId <id> -EnvSlot <n> -RequireIsolation`. `-RequireIsolation` (or the env flag `FREDO_REQUIRE_ENV_ISOLATION`) arms the guard; env mode arms it regardless of the marker.
 - **The legacy shared path is FORBIDDEN for rounds.** A round that resolves to the shared `%APPDATA%\com.fredo.app` PostgreSQL cluster dir fails closed with `ISOLATION REFUSED (shared-dir)` and exits `3` BEFORE PostgreSQL starts; the credential sentinel seams (`FREDO_PG_PASSWORD_FILE` / `FREDO_PG_KEYCHAIN_DISABLED`) are refused there too (`ISOLATION REFUSED (sentinel-seam)`), so `initdb` can never re-password the shared cluster. The human's manual legacy run WITHOUT the marker is intentionally left unchanged.
 - **`Restart` is forbidden for isolated envs** (it drops `-EnvSlot`, G-328) — recover with an explicit `powershell -File .opencode/scripts/dev-env.ps1 -Action Down -EnvId <id>` then `... -Action Up -Spec <N> -EnvId <id> -EnvSlot <n>`.
+
+#### Governed env restart (a row whose subject IS a fresh boot)
+
+Some rows cannot be answered without a genuinely fresh boot on the **same data root** — a marker re-derived from disk rather than from memory, a package proving it survived a restart, a projection rebuilt at cold start (#3241's `F-10.7(c)`). The procedure is **`Down` then `Up`, never `Restart`**, and it is authorised by the Orchestrator rather than improvised by the tester (a wrong form drops the env slot — G-328).
+
+1. **Capture the "before" evidence first.** A restart destroys in-memory state; the round must already hold whatever it compares against. Record the pre-restart process set + the artefact stamps you expect to survive (e.g. each `record.json`'s `installedAt`).
+2. **Take the env down for its OWN id** (never a bare `-Action Down`, which in legacy mode hunts by port):
+   ```
+   powershell -File .opencode/scripts/dev-env.ps1 -Action Down -Spec <N> -EnvId <id>
+   ```
+   Read the lease first — `.opencode/state/env-leases/<N>.json` (`envId`) — because the id is not always `spec<N>`; custom ids like `wf3087-a` occur.
+3. **Bring the SAME env back up, naming the slot again** (`-EnvSlot` is what `Restart` drops):
+   ```
+   powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec <N> -EnvId <id> -EnvSlot <n> -RequireIsolation -TimeoutSecs 420
+   ```
+   A cold boot can take 3–5 minutes to first paint; the default readiness budget has previously expired mid-boot on a healthy app. Read a timeout as a **BUDGET** finding and raise `-TimeoutSecs` — do not conclude the environment is broken.
+4. **Prove the restart actually happened, from three independent readings — not from the command's exit code:**
+   - **PIDs changed:** the manifest's `processes[].pid` and the lease's recorded pid are a NEW set;
+   - **the log was REPLACED, not appended:** its first line is timestamped after the restart, and it contains **zero** lines from the pre-restart capture window (an appended log makes an old receipt look current);
+   - **the data SURVIVED:** the expected directories/artefacts are intact and their stamps **predate** the restart (a stamp after it means a reinstall, not a survival — and survival is usually the row's actual subject).
+5. **Then run the row.** A row answered from a boot you did not verify is a PASS-by-assertion (G-520).
+
+A restart also creates an attribution obligation: evidence captured before it belongs to the pre-restart commit. Re-serve and re-stamp, or confirm the delta cannot alter runtime behaviour, before resting a verdict on a pre-restart capture.
 - **Audit trace:** every isolation/refusal is appended to `.opencode/state/env-isolation.jsonl` (one JSON object per line, `decision` in {`refused`,`isolated`}). `dev-env.ps1 -Action Status` surfaces the read-only isolation check, and `verify-env-isolation.ps1` flags an active env whose data root IS the shared cluster dir.
 
 ### Frontend-only serving for post-quit legs (`WebviewOnly`)
@@ -203,11 +226,41 @@ Notes:
 >
 > **Sanctioned Rust test runner — verify, then fall back and DISCLOSE (G-282).** CI's Rust gate runs `cargo nextest run --locked` (`.github/workflows/validate.yml`). Verify the runner before a Rust leg: `cargo nextest --version`. If `cargo-nextest` is ABSENT in this environment (it is, as of #3080), run the equivalent `cargo test --locked` — or `cargo test --lib --locked` for the library leg — and **DISCLOSE the substitution against the CI command in the verdict**; never claim a `nextest` run. CI remains the authority for nextest; the local substitute is a runner swap, not a weaker gate. Do NOT `cargo install` host tools ad-hoc.
 >
-> **`cargo test --locked` while the env is up.** The running `fredo.exe` locks the target binary (`Access is denied` removing it). Run the Rust test leg with the env `Down`, then `Up` again — or state the substitution in the verdict (#3070 round 4, E-24).
+> **`cargo test --locked` while the env is up — use the committed wrapper, do NOT hand-roll a target dir.** The running `fredo.exe` keeps `target\debug\ggml-base.dll` mapped, so a cargo leg that must rewrite that artefact dies with **`os error 32` (the file is in use)** — an artefact lock, not a build error, and one that reads as a product defect to anyone meeting it first.
+>
+> Run the Rust leg through the committed wrapper, which points cargo at an out-of-tree target dir the app does not hold:
+>
+> ```
+> powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check
+> powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb clippy -ExtraArgs '--,-D,warnings'
+> powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb nextest
+> powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,--,--test-threads=1'
+> ```
+>
+> `-ExtraArgs` is **comma-separated in one argument** (`powershell -File` transports it as a single string — the same trap the `-EnvVar` note below describes), so `'--,-D,warnings'` is the clippy form.
+> It prints `CARGO_VERB=` / `TARGET_DIR=` / `CARGO_ARGV=` / `EXITCODE=<cargo's own code>`, so the receipt names the tree the leg ran in. Do **not** invent `-TargetDir .opencode/tmp/<N>/buildtgt` per issue: the default `.opencode/state/cargo-target` is **stable on purpose** — `llama-cpp-sys-4` keys its ~30 min engine build cache on a hash of `OUT_DIR`, so a per-issue dir re-pays it every round (see `.cargo/config.toml`). Use `-TargetDir` only for a genuinely parallel leg; two concurrent runs on the same dir serialise on cargo's artifact lock (`Blocking waiting for file lock on artifact directory`) — that is a wait, not a failure.
+>
+> The wrapper is not a command runner: `-Verb` is a closed set (`check`/`clippy`/`test`/`nextest`/`build`) and `--config`/`-Z`/`--runner` are refused. **Do not write a scratch `run-cargo-*.ps1` under `.opencode/tmp/<issue>/`** (G-110) — if the wrapper lacks what a row needs, report the exact gap.
 
 > **Fredo plugin prerequisite (live opencode runs).** Live opencode sessions are launched through Fredo's Terminal feature, which requires the Fredo OpenCode plugin at `~\.config\opencode\plugins\fredo.js`. **The tester must NOT install it by copying files outside the repo** (the tester sandbox only allows `Copy-Item * .opencode/*`). Install the plugin through the app's native path: the **Fredo Setup → SetupWizard** UI, or the `install_plugin` Tauri command via the MCP bridge (`features/setup/commands.rs` writes `~/.config/opencode/plugins/fredo.js`). Build it first with `bun build src/index.ts --outdir dist --target bun` in `apps/opencode-plugin`. Verify with `Test-Path ~\.config\opencode\plugins\fredo.js` (allowed). Without the plugin, live opencode sessions emit no telemetry and the tester cannot verify spans/events. The tester never invokes the `opencode` binary from a shell — Terminal launches opencode itself. **`Test-Path` proves presence, NOT currency** (G-047): a plugin fix merged to the spec branch is invisible to live runs until the plugin is REBUILT from the spec branch tip and re-installed through the native path — the installed file can silently lag the branch (observed #2745 rounds 2-6: installed file lacked the R-3 fix symbol, so live runs produced NULL child attrs / zero telemetry despite a clean environment). After a plugin-source change, rebuild from the branch tip, re-install via SetupWizard/`install_plugin`, and verify the installed file carries the fix's defining symbol before the live run.
 
 > **Isolated-env OTLP endpoint shadowing (G-345).** In an isolated env, env mode sets the opencode OTLP endpoint to the env's own receiver port, but a persistent OS **User-level** `OPENCODE_OTLP_ENDPOINT` (written by the app's setup on a prior legacy run) can shadow it — the Terminal-spawned opencode then emits OTLP to `:4317` while the env receiver is on the slot port, so `telemetry_spans` stays empty and a live-policy receipt cannot be won by a genuine session. Before a live round, compare the endpoint the plugin/session actually uses against the env's `ports.otlpGrpc` (from the manifest). If they differ, do NOT burn the round: obtain the receipt on the env's REAL receiver (a disclosed real-channel fixture into `ports.otlpGrpc`) and record the shadowing as an environment caveat; the durable fix (env mode authoritative over a stale User-level endpoint) is an SI follow-up.
+
+> **Child-window evidence — use the committed a11y reader, not a scratch probe.** `tauri_webview_*` cannot reach an `installed-*` / `app-*` child window (`Request timeout after 2000ms` against a healthy child — that is the boundary working, not a wedge). The sanctioned child instrument is a **native accessibility read**, committed once as:
+>
+> ```
+> powershell -File .opencode/scripts/window-a11y.ps1 -List
+> powershell -File .opencode/scripts/window-a11y.ps1 -TitleLike "QA3146" -NamesOnly
+> powershell -File .opencode/scripts/window-a11y.ps1 -ProcessId 25580 -MaxNodes 800
+> ```
+>
+> Output is TAB-separated per node — `depth<TAB>controlType<TAB>name<TAB>bounds<TAB>offscreen` — framed by `WINDOWS=<n>`, `MATCHED=<n>`, `NODES=<n> TRUNCATED=<n>`. `-NamesOnly` drops the bounds field. It is **read-only**: no click, no keystroke, no focus change, no scroll, and the harness pins the absence of every input-driving API in the file. Do **not** write a `probe-uia*.ps1` / `probe-band-*.ps1` / `capture-*.ps1` under `.opencode/tmp/<issue>/` (G-110) — that read is what this script is.
+>
+> Two things to get right when reading its output:
+> - **`-TitleLike` is a SUBSTRING match.** `-TitleLike "Dev"` matches a window titled `Development`, and that is the match, not evidence of a second vocabulary. When a claim is about a whole word, a capitalisation or a **position** (`the marker LEADS`), assert it on the exact node name in the caller — never on the filter having matched.
+> - **`MATCHED=0` is an observation, not an error** (the window is absent — e.g. a launcher section that hides a disabled app). `TRUNCATED=1` means the depth/node budget stopped the walk; raise `-MaxNodes`/`-MaxDepth` before concluding a node is missing.
+>
+> The **title bar** is the one carrier an app cannot tamper with; read it through `-List` (which uses `GetWindowTextW`, so UTF-8 titles are not mangled) rather than through the DOM.
 
 > **G-084 — NEVER Grep the installed plugin path.** Do NOT use the Grep tool (or any interactive search tool) against `~\.config\opencode\plugins\fredo.js` — the `~` home-dir path is not usable by the Grep tool in this sandbox on Windows; the call stalls and the agent waits indefinitely (observed #2770 rounds 3-4: two tester rounds lost). Verify currency with these sandbox-safe PowerShell methods instead:
 > 1. **Hash comparison (proves byte-equality → currency):** `Get-FileHash ~\.config\opencode\plugins\fredo.js` vs `Get-FileHash apps\opencode-plugin\dist\index.js`. Equal SHA256 hashes prove the installed plugin is byte-identical to the built bundle — no further symbol check is needed.

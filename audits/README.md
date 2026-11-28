@@ -14,6 +14,7 @@ This folder collects audits of Fredo — performance, architecture, security, re
 | Audit | Scope | Date |
 |---|---|---|
 | [Pipeline Performance Audit](./performance_audit_2026-11-23.md) | Agentic pipeline cycle time, rework, tooling, and guardrail health | 2026-11-23 |
+| [Security: chain-deny ordering fix](./security_chain_deny_2026-11-27.md) | Agent shell permission ordering; compound-command smuggling and the `set-permission` heal | 2026-11-27 |
 
 ## Implementation plans
 
