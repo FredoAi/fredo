@@ -27,5 +27,18 @@ Verdict: **SUCCESS**
 
 - <SUCCESS: every AC is supported by evidence in the record and the integrity gate passed — state it plainly.>
 - <RESTART: the phase to re-enter, the structured root cause (`defect` | `technique` | `environment` | `scope`), and the missed-AC list the next round must complete — this list is the retry context every re-dispatched agent reads.>
+- <RESTART KIND, stated explicitly: **product** (a criterion is unmet because the product is wrong) or **evidence-completeness** (every driven limb is green; the record does not support the conclusion). Where several restarts have accumulated on this spec, say what each one was — a round count alone reads as churn, and the reader cannot tell a converging loop from a thrashing one.>
+
+<!-- Two rulings this template exists to make explicit.
+     (1) RESTART KIND. A reader who sees N rounds assumes churn unless told otherwise. Say which restarts
+         alleged a product defect and which only completed the record. A run in which NO restart alleged a
+         defect that did not exist is converging, and that is a different thing from a run that keeps
+         discovering real failures.
+     (2) A DISCLOSED LIMITATION vs A DISCLOSED BROKEN INSTRUMENT. A limitation is a method gap the plan
+         pre-scoped — it ships documented and needs no owner. A broken instrument has a reproducible cause
+         and a named fix location; if the SAME failure with the SAME cause has now appeared in a second
+         consecutive round, the disclosure is not the remedy — rule it an ownerless standing defect, name
+         the owning role and the round count, and do not file it among the limitations. Each round that
+         discloses a chronic defect competently reads as diligence, which is exactly why it persists. -->
 
 *Authored by Auditor*
