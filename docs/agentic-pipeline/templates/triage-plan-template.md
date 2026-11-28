@@ -98,6 +98,36 @@ it satisfies, and the files it owns. Developers work these checklist items on th
 > comment or a committed / non-consumed path; never a `.opencode/tmp/<issue>/` timeline draft
 > (the developer summary, the tests-runs draft, the triage plan or a fix plan), which the
 > transition posts and then consumes (G-415).
+>
+> **Every row names the world its reading DIFFERS from the correct world (G-476, G-520).** Write
+> the value or identity the row asserts AND the control that makes it fail; then write what the
+> defect would read here. If the defect produces the same reading, the row is not evidence — this
+> is a plan-time check, not a testing-time discovery. The canonical failure it prevents: a row
+> measuring a *count* was satisfied by the very overwrite it existed to catch, because the defect
+> produced the count.
+>
+> **And these checks state their CHANNEL, because not every class is plan-checkable (G-538).** The
+> two lines above are caught by reading a row's own text before it binds. Two classes are **not**,
+> and no plan artifact can carry them: a row whose refutation lives in a **live probe's numbers**
+> during the drive, and a blocker whose refutation lives in a **prior round's record** for the same
+> environment. For those, write the honest form — *this one requires execution; the step that
+> catches it is reading the probe against its own stated predicate and searching the record for a
+> prior reading on this environment* — rather than a template line claiming plan-time coverage.
+> A guardrail that overclaims is worse than an honest "this class requires execution", because the
+> coverage claim is what stops the next agent from looking.
+>
+> **Every receipt names its POPULATION (G-524).** Where a row's claim is a cross-cutting invariant
+> — a registered command is also granted, a set is complete, every consumer agrees — the receipt is
+> the assertion AT the invariant's scope, quoting its executed count, never a narrower run whose
+> green is a true statement about the scope the executor happened to touch. A receipt that can only
+> be obtained by hand (a count, an enumerated list) names the assertion that encodes the set and the
+> count that assertion reported.
+>
+> **A set this plan RE-ENUMERATES is derived from the product's own emission points, never by
+> subtracting from a previous plan's list (G-509, G-524).** A re-cut authored by trimming the set
+> that was wrong inherits the wrongness one member deep — it will exclude a value the product
+> genuinely paints or emits, and redden a correct implementation. List the emit/paint sites that
+> produce each member, and treat a member with no site as a finding rather than a deletion.
 
 ---
 
