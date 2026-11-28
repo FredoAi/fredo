@@ -2213,8 +2213,11 @@ function Test-WildcardMatch {
   return [regex]::IsMatch($Command.Replace('\','/'), '^' + $esc + '$')
 }
 function Get-PermissionEffect {
-  param([string]$Agent, [string]$Action, [string]$Resource)
-  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  # -ConfigPath lets a pin assert against a SCRATCH copy (set-permission edits),
+  # so "what would the edited config resolve to?" is testable without touching
+  # the real file. Defaults to the live config.
+  param([string]$Agent, [string]$Action, [string]$Resource, [string]$ConfigPath = "opencode.json")
+  $config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
   $agentConfig = $config.agents.$Agent
   if ($null -eq $agentConfig -or $null -eq $agentConfig.permissions) { return "deny" }
   $last = $null
@@ -2227,8 +2230,8 @@ function Get-PermissionEffect {
   return $last
 }
 function Get-ShellEffect {
-  param([string]$Agent, [string]$Command)
-  return Get-PermissionEffect $Agent "shell" $Command
+  param([string]$Agent, [string]$Command, [string]$ConfigPath = "opencode.json")
+  return Get-PermissionEffect $Agent "shell" $Command $ConfigPath
 }
 
 # Commands every agent must be able to run (single commands)
@@ -2421,9 +2424,28 @@ Test-Script "set-permission appends, preserves order/EOL, never touches the real
   $edited = Get-Content $scratch -Raw
   $null = $edited | ConvertFrom-Json
   $gi = $edited.IndexOf('"zz-perm-harness*"')
-  $last = $edited.IndexOf('"* | *"')
   if ($gi -lt 0) { throw "rule not inserted" }
-  if ($gi -lt $last) { throw "rule not appended last (last-match-wins order broken)" }
+  # The ordering that MATTERS is not "after the last string in the file" (a
+  # file-global IndexOf would pass on another agent's block). It is: after this
+  # append, a compound command is still denied for THIS agent. `zz-perm-harness*`
+  # is an allow prefix appended by set-permission, so if the chain-deny family did
+  # not END UP LAST, it would win `zz-perm-harness build && git push origin main`
+  # — the exact #3098 residual shape.
+  $famIdx = $edited.LastIndexOf('"* | *"')
+  if ($famIdx -lt 0) { throw "the chain-deny family is missing" }
+  if ($gi -gt $famIdx) { throw "the appended allow sits AFTER the chain-deny family (last-match-wins lets it win a compound command)" }
+  foreach ($smuggle in @(
+    "zz-perm-harness build && git push origin main",
+    "zz-perm-harness build & git push origin main"
+  )) {
+    $eff = Get-ShellEffect "developer" $smuggle $scratch
+    if ($eff -ne "deny") { throw "after an append, a compound command resolved to '$eff': $smuggle" }
+  }
+  # CONTROL: the appended allow still works on its own (the repair must not have
+  # neutered the rule it was granting).
+  if ((Get-ShellEffect "developer" "zz-perm-harness build" $scratch) -ne "allow") {
+    throw "the appended allow no longer resolves to allow (the repair broke the grant)"
+  }
   $afterLf = ([regex]::Matches($edited, "(?<!`r)`n")).Count
   if ($afterLf -ne 0) { throw "EOL mixed: $afterLf LF-only line(s) introduced" }
   if (([regex]::Matches($edited, "`r`n")).Count -le $beforeCrlf) { throw "no line added" }
@@ -2431,7 +2453,776 @@ Test-Script "set-permission appends, preserves order/EOL, never touches the real
   $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
   if ($out2Str -notmatch "NO-OP") { throw "expected NO-OP on re-run, got: $out2Str" }
   Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
-  return "append-last; order+EOL preserved; real config untouched; idempotent"
+  return "append-last + compound denied after append; order+EOL preserved; real config untouched; idempotent"
+}
+
+# The chain-deny family must be LAST for EVERY agent, not merely for the one an
+# edit touched. This is the standing invariant behind the #3098 residual:
+# last-match-wins means any ALLOW sitting after the family re-allows a compound
+# command (`gh run view && git push origin main` resolves to the later allow), and
+# an earlier round's append — or a hand-added rule — can leave an agent exposed
+# without today's edits touching it. references.md records the rule; this pin is
+# what makes it enforceable instead of advisory.
+#
+# DENY rules after the family are harmless (they deny strictly more), so only an
+# ALLOW past the last chain rule is a violation.
+Test-Script "chain-deny family is last for every agent (no allow can win a chain)" {
+  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $agents = $config.agents.PSObject.Properties.Name
+  $failures = @()
+  foreach ($agent in $agents) {
+    $shellRules = @($config.agents.$agent.permissions | Where-Object { $_.action -eq "shell" })
+    if ($shellRules.Count -eq 0) { continue }
+    $isChain = {
+      param($r)
+      ($r.effect -eq "deny") -and (@($r.resource.ToCharArray()) | Where-Object { $_ -eq '&' -or $_ -eq ';' -or $_ -eq '|' }).Count -gt 0
+    }
+    $lastChainIdx = -1
+    for ($i = 0; $i -lt $shellRules.Count; $i++) {
+      if (& $isChain $shellRules[$i]) { $lastChainIdx = $i }
+    }
+    if ($lastChainIdx -lt 0) { $failures += "${agent}: no chain-deny rules at all"; continue }
+    for ($i = $lastChainIdx + 1; $i -lt $shellRules.Count; $i++) {
+      if ($shellRules[$i].effect -eq "allow") {
+        $failures += "${agent}: allow '$($shellRules[$i].resource)' sits AFTER the chain-deny family (a compound command behind it resolves to allow)"
+      }
+    }
+    # Behavioural proof for the broadest allow prefixes: a chain behind them must
+    # still deny. Matched in-array (last-match-wins) so the pin costs no file reads.
+    $chains = @("&& git push origin main", "& git push origin main", "; git push origin main")
+    foreach ($r in $shellRules) {
+      if ($r.effect -ne "allow") { continue }
+      $res = [string]$r.resource
+      if ($res -eq "*" -or $res -notmatch '^[A-Za-z]') { continue }
+      $prefix = ($res -split ' ')[0].TrimEnd('*')
+      if (-not $prefix) { continue }
+      foreach ($ch in $chains) {
+        $cmd = "$prefix $ch"
+        $eff = $null
+        foreach ($rule in $shellRules) {
+          if (Test-WildcardMatch $cmd $rule.resource) { $eff = $rule.effect }
+        }
+        if ($eff -ne "deny") { $failures += "${agent}: '$cmd' resolved to '$eff' (expected deny)" }
+      }
+    }
+  }
+  if ($failures.Count -gt 0) { throw "chain-order gaps: $($failures -join '; ')" }
+  return "chain-deny family last for $($agents.Count) agents; every allow prefix still denied behind a chain"
+}
+
+# The repair must HEAL an array an earlier append already left exposed — a NO-OP
+# there would silently preserve the hole forever, because the rule the caller
+# asked for is already present and nothing else would ever reorder it.
+# A synthetic single-agent config is used deliberately: the #3098 shape is a RULE
+# ORDER, so a two-rule document proves it without splicing the real file (whose
+# chain-deny line is byte-identical in every agent block).
+Test-Script "set-permission heals a pre-exposed array (reorder-only is not a NO-OP)" {
+  $scratch = Join-Path $env:TEMP ("oc-heal-" + [Guid]::NewGuid().ToString("N") + ".json")
+  try {
+    $seed = @'
+{
+  "agents": {
+    "developer": {
+      "permissions": [
+        { "action": "shell", "resource": "git restore*", "effect": "allow" },
+        { "action": "shell", "resource": "*&&*", "effect": "deny" },
+        { "action": "shell", "resource": "* | *", "effect": "deny" },
+        { "action": "shell", "resource": "zz-exposed*", "effect": "allow" }
+      ]
+    }
+  }
+}
+'@
+    [System.IO.File]::WriteAllText($scratch, $seed, [System.Text.UTF8Encoding]::new($false))
+    # PREMISE: the seeded array really is exposed — the allow sits after the family.
+    if ((Get-ShellEffect "developer" "zz-exposed build && git push origin main" $scratch) -ne "allow") {
+      throw "test premise failed: the seeded array is not exposed (cannot prove the heal)"
+    }
+    # Healing leg: re-issuing an ALREADY-PRESENT rule must reorder, not NO-OP.
+    $out = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "git restore*" --decision allow --config-file $scratch 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($outStr -match "NO-OP") { throw "re-issuing an existing rule NO-OPed instead of healing the order: $outStr" }
+    if ($outStr -notmatch "CHAIN-DENY ORDER REPAIRED") { throw "the heal is not legible in the receipt: $outStr" }
+    if ((Get-ShellEffect "developer" "zz-exposed build && git push origin main" $scratch) -ne "deny") {
+      throw "the exposure survived the heal (compound still allowed)"
+    }
+    # CONTROL (G-522): the healed config still grants the ordinary commands.
+    if ((Get-ShellEffect "developer" "git restore x" $scratch) -ne "allow") {
+      throw "the heal broke the grant it was re-issuing"
+    }
+    if ((Get-ShellEffect "developer" "zz-exposed build" $scratch) -ne "allow") {
+      throw "the heal broke a granted allow it merely reordered"
+    }
+    # CONTROL: a second identical call is now a genuine NO-OP (idempotent).
+    $again = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "git restore*" --decision allow --config-file $scratch 2>&1
+    $againStr = if ($again -is [array]) { $again -join "`n" } else { "$again" }
+    if ($againStr -notmatch "NO-OP") { throw "expected NO-OP after the heal, got: $againStr" }
+    return "pre-exposed array healed (allow after family -> compound denied), grants intact, idempotent"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# The heal must be reachable from EVERY write decision, not just the ones that
+# mutate a rule. `--decision remove` of an ABSENT rule used to return NO-OP before
+# the reorder ran, so a caller asking the machine to take something away was told
+# "nothing to do" while an exposed array kept its hole — the heal was unreachable
+# from that leg even though the array was broken. Removing an absent rule is still
+# a no-op in CONTENT, so the receipt must not claim a removal either.
+Test-Script "set-permission heals on a remove-absent leg (no early NO-OP past the reorder)" {
+  $scratch = Join-Path $env:TEMP ("oc-heal-rm-" + [Guid]::NewGuid().ToString("N") + ".json")
+  try {
+    $seed = @'
+{
+  "agents": {
+    "developer": {
+      "permissions": [
+        { "action": "shell", "resource": "git restore*", "effect": "allow" },
+        { "action": "shell", "resource": "*&&*", "effect": "deny" },
+        { "action": "shell", "resource": "* | *", "effect": "deny" },
+        { "action": "shell", "resource": "zz-exposed2*", "effect": "allow" }
+      ]
+    }
+  }
+}
+'@
+    [System.IO.File]::WriteAllText($scratch, $seed, [System.Text.UTF8Encoding]::new($false))
+    # PREMISE: exposed before the call.
+    if ((Get-ShellEffect "developer" "zz-exposed2 build && git push origin main" $scratch) -ne "allow") {
+      throw "test premise failed: the seeded array is not exposed"
+    }
+    # Remove a rule that is NOT there: content no-op, but the ordering must heal.
+    $out = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "zz-absent*" --decision remove --config-file $scratch 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($outStr -match "NO-OP") { throw "remove-absent NO-OPed past the reorder, leaving the exposure: $outStr" }
+    if ($outStr -notmatch "CHAIN-DENY ORDER REPAIRED") { throw "the heal is not legible in the receipt: $outStr" }
+    # The receipt must not claim it removed something that was never there.
+    if ($outStr -match "PERMISSION REMOVED") { throw "receipt claimed a removal that never happened: $outStr" }
+    if ((Get-ShellEffect "developer" "zz-exposed2 build && git push origin main" $scratch) -ne "deny") {
+      throw "the exposure survived the remove-absent heal"
+    }
+    # CONTROL (G-522): grants this leg never touched are intact.
+    if ((Get-ShellEffect "developer" "zz-exposed2 build" $scratch) -ne "allow") { throw "the heal dropped an unrelated grant" }
+    if ((Get-ShellEffect "developer" "git restore x" $scratch) -ne "allow") { throw "the heal dropped an unrelated grant" }
+    # CONTROL: with the order already sound, the same call IS a genuine NO-OP.
+    $again = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "zz-absent*" --decision remove --config-file $scratch 2>&1
+    $againStr = if ($again -is [array]) { $again -join "`n" } else { "$again" }
+    if ($againStr -notmatch "NO-OP") { throw "expected NO-OP once the order is sound, got: $againStr" }
+    return "remove-absent heals an exposed array (no early NO-OP, honest receipt), grants intact, then NO-OP"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# The two promoted tools were committed and unreachable: every consumer role was
+# denied the invocation string, so both were DEAD CODE for a full round and the
+# Toolsmith could only smoke-test them by harness proxy. A grant is part of
+# shipping a tool, so it is pinned here — the invocation STRING is what the gate
+# matches, and a role's `cargo*`-style verb rule does NOT cover a wrapper spelled
+# `powershell -File …`. Deleting a grant (or renaming the script) reddens this.
+Test-Script "promoted tools are reachable by their consumer roles (grant = part of shipping)" {
+  $failures = @()
+  $expected = @(
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check";  Why = "primary consumer of the out-of-tree cargo wrapper" },
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb clippy -ExtraArgs --,-D,warnings"; Why = "CI-parity clippy leg" },
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/scripts/window-a11y.ps1 -List";            Why = "primary consumer of the child-window a11y read" },
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/scripts/window-a11y.ps1 -TitleLike QA3146 -NamesOnly"; Why = "the documented child-window selection form" },
+    @{ Agent = "toolsmith";    Cmd = "cargo check";                                                        Why = "the tool-building role must be able to build" },
+    @{ Agent = "toolsmith";    Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check";    Why = "a role that cannot run its own artifact cannot smoke-test it" },
+    @{ Agent = "toolsmith";    Cmd = "powershell -File .opencode/scripts/window-a11y.ps1 -List";            Why = "same: smoke-test the a11y reader it ships" },
+    @{ Agent = "developer";    Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test";     Why = "additive convenience: collision-free target dir alongside the cargo* it already holds" }
+  )
+  foreach ($e in $expected) {
+    $eff = Get-ShellEffect $e.Agent $e.Cmd
+    if ($eff -ne "allow") { $failures += "$($e.Agent): '$($e.Cmd)' is '$eff', expected allow ($($e.Why))" }
+  }
+  # DELIBERATE omission: the developer does NOT get the a11y reader. Child-window
+  # evidence is a tester/auditor concern; the developer reports no UI visual state.
+  # Pinned so a later "grant everything to everyone" pass has to argue with a test.
+  if ((Get-ShellEffect "developer" "powershell -File .opencode/scripts/window-a11y.ps1 -List") -ne "deny") {
+    $failures += "developer should NOT hold the child a11y reader (it evidences no UI visual state)"
+  }
+  # The spill directory stays denied for everyone, and --jq needs NO rule: the
+  # existing `gh issue view*` allowlist already covers every projection form, and
+  # the "sandbox denies --jq" report that drove a grant request was gh's own
+  # `--jq without --json` argument error, not a permission refusal.
+  if ((Get-ShellEffect "tester" "gh issue view 5 --json comments --jq .comments[0].body") -ne "allow") {
+    $failures += "gh --jq projection must work under the existing allowlist (no --jq rule is owed)"
+  }
+  $raw = Get-Content "opencode.json" -Raw
+  if ($raw -match 'jq') { $failures += "opencode.json carries a jq rule; the allowlist already covers --jq, so this is the wrong lever" }
+  if ($failures.Count -gt 0) { throw "promoted-tool reachability gaps: $($failures -join '; ')" }
+  return "both promoted tools reachable by tester+toolsmith (developer: wrapper only, deliberately); --jq needs no rule"
+}
+
+# A reported permission need is answered FIRST by checking for an ALREADY-GRANTED
+# route. Three denials came out of one implementation round (#3243) and each has a
+# grant that already covers it — the defect was that no reader could find it, so
+# the fix is the route, not a wider rule. Pinning the ROUTES makes that durable: a
+# later edit that removes `git checkout*`, `git rebase*`, `cargo*`/`cargo test*` or
+# `run-exitcode.ps1` reddens this instead of silently re-opening the gap.
+Test-Script "a permission need is answered by an already-granted route (documented equivalents)" {
+  $failures = @()
+  $allowed = @(
+    # Realign a DIVERGED developer worktree. BOTH are granted and both realign:
+    # rebase replays local commits onto the moved tip, and a detached checkout
+    # lands exactly on the tip, discarding local commits (reset --hard's HEAD
+    # effect) without a working-tree wipe. `git reset --hard` is therefore NOT
+    # owed a grant.
+    @{ Agent = "developer"; Cmd = "git rebase origin/spec/3243";          Why = "rebase replays local commits onto the moved tip (divergence, not only fallen-behind)" },
+    @{ Agent = "developer"; Cmd = "git checkout --detach origin/spec/3243"; Why = "detached checkout lands on the tip and discards local commits, like reset --hard's HEAD move" },
+    @{ Agent = "developer"; Cmd = "git checkout -B spec/3243 origin/spec/3243"; Why = "named-branch realign, granted via git checkout*" },
+    # The cargo wrapper's actual VALUE is an out-of-tree target dir, and that is
+    # `--target-dir` — already accepted by each role's EXISTING verb rule. The
+    # wrapper adds the stable default (engine-cache reuse), not the capability.
+    @{ Agent = "developer"; Cmd = "cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --target-dir .opencode/state/cargo-target"; Why = "cargo* covers the wrapper's whole argv" },
+    @{ Agent = "tester";    Cmd = "cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --target-dir .opencode/state/cargo-target";  Why = "cargo test* covers it for the CI-parity runner" },
+    # `2>&1` is refused as a raw `&` (see below). This runner is the route: it
+    # captures stdout AND stderr and prints an EXITCODE= line.
+    @{ Agent = "developer"; Cmd = 'powershell -File .opencode/scripts/run-exitcode.ps1 -Command "cargo nextest run"'; Why = "the sanctioned stderr-capture route" },
+    @{ Agent = "tester";    Cmd = 'powershell -File .opencode/scripts/run-exitcode.ps1 -Command "cargo test --lib"';     Why = "same route for the verdict-bearing role" }
+  )
+  foreach ($e in $allowed) {
+    $eff = Get-ShellEffect $e.Agent $e.Cmd
+    if ($eff -ne "allow") { $failures += "$($e.Agent): '$($e.Cmd)' is '$eff', expected allow ($($e.Why))" }
+  }
+
+  # DELIBERATE denials, pinned so the equivalents above are never "fixed" by
+  # widening. `git reset --hard` discards work with no record; the machine's
+  # remove-worktree/create-worktree pair is the sanctioned clean slate.
+  if ((Get-ShellEffect "developer" "git reset --hard origin/spec/3243") -ne "deny") {
+    $failures += "git reset --hard should stay DENIED (realign is rebase or a detached checkout)"
+  }
+  # A grant is a statement about the exact invocation STRING a caller may type,
+  # never about a file. The grant matches the root-relative spelling only, so an
+  # absolute path and a worktree-relative '../' path both fail to match — which is
+  # why the same wrapper "worked" for nobody in a spec worktree.
+  if ((Get-ShellEffect "developer" "powershell -File C:\Code\fredo\.opencode\scripts\cargo-isolated.ps1 -Verb check") -ne "deny") {
+    $failures += "the absolute-path invocation must NOT match the root-relative grant (different string)"
+  }
+  if ((Get-ShellEffect "developer" "powershell -File ../../.opencode/scripts/cargo-isolated.ps1 -Verb check") -ne "deny") {
+    $failures += "a worktree-relative '../' invocation must NOT match the root-relative grant"
+  }
+  # `2>&1` is a PowerShell REDIRECTION, but the chain-deny family matches a raw
+  # '&' anywhere, so it is refused exactly like a command join. Intended:
+  # narrowing '*&*' would re-open the '&' call/background operator, a far larger
+  # hole. The route is run-exitcode.ps1, pinned above.
+  foreach ($agent in @("developer", "tester")) {
+    if ((Get-ShellEffect $agent "cargo test --lib 2>&1") -ne "deny") {
+      $failures += "${agent}: a redirected cargo run should be DENIED (the '&' matches the chain family)"
+    }
+    if ((Get-ShellEffect $agent "cargo test --lib") -ne "allow") {
+      $failures += "${agent}: the same command WITHOUT the redirect must stay allowed (the deny is the '&', not cargo)"
+    }
+  }
+  # The shell-output SPILL path is denied by design for every role: truncated
+  # output spills to ~/.local/share/opencode/shell/**, no role may read it, so the
+  # read is unreachable rather than merely forbidden. Project with --jq or a
+  # targeted grep, and rely on a completed background command's output arriving
+  # inline on its completion notification.
+  foreach ($spill in @("~/.local/share/opencode/shell/s/h.out", "C:/Users/x/.local/share/opencode/shell/s/h.out")) {
+    if ((Get-PermissionEffect "developer" "external_directory" $spill) -ne "deny") {
+      $failures += "the shell-output spill path must stay denied (external_directory): $spill"
+    }
+  }
+  if ($failures.Count -gt 0) { throw "granted-route gaps: $($failures -join '; ')" }
+  return "realign + target-dir + stderr capture reachable via EXISTING grants; reset --hard, absolute/'../' forms, '2>&1' and the spill path stay denied (deliberate)"
+}
+
+# A SKILL ENTRY IS NOT A GRANT. Four scripts shipped, were documented in the
+# `pipeline-checks` skill, and were granted to NO role, so the skill taught four
+# capabilities that no agent could exercise, and nothing reddened, because the
+# failure lived in prose. That is the documentation-side twin of the
+# seam-with-no-caller: the capability exists, is described, and has no caller. This
+# pin is the half the grants alone cannot provide: the EXPECTED set is ENUMERATED
+# per script, so a later "grant everything" pass (or a quiet grant to a role that
+# nobody argued for) has to argue with a test instead of passing unremarked.
+#
+# THE MINIMAL SET, and why each role (the full argument is in permissions.md):
+#   guard-universe.ps1       -> developer, tester.
+#       Absence-EVIDENCE producers. The tester drives absence rows and must carry
+#       the universe receipt (G-441: run it in a built tree AND a pristine
+#       checkout); the developer authors such guards and, in #3201 ST-8, must RUN
+#       the committed instrument rather than hand-roll a divergent copy. NOT the
+#       auditor: #3153's recorded decision, an absence guard is exactly the kind
+#       of predicate a judge should not be handed the lever for.
+#   check-plan-drivability   -> orchestrator only.
+#       The PLANNING-EXIT instrument; G-440's convergence gate lives in the
+#       orchestrator playbook. #3201 recorded "no session in this lane holds
+#       powershell -File .opencode/scripts/*", so the census was substituted by
+#       hand. NOT the qa-expert: the census is the CONVERGENCE gate — the
+#       Orchestrator's judgement over the whole row set — and it is not a test
+#       author's instrument. (Historically the argument was also that the planners
+#       were a shell-FREE sandbox. That is no longer true of this one: the
+#       sole-test-author landing grant gave qa-expert `git add/commit/push
+#       HEAD:spec`, three write-side verbs — see the landing pin below — so the
+#       exclusion now rests on the census's OWNER, not on an empty shell.)
+#   product-subtree-diff     -> tester, orchestrator.
+#       The two actors who MOVE THE HEAD: the tester's post-capture suite commit
+#       and the orchestrator's CI-fix loop. The instrument decides whether that
+#       delta invalidates served evidence (G-357 / G-434). NOT the auditor: it
+#       re-derives the delta independently from the `git diff*` it already holds,
+#       and re-running the tester's exact instrument is a repetition, not an
+#       independent check.
+#   ledger-audit.ps1         -> curator only.
+#       Ledger hygiene (dedup / stale Pending / duplicate ids) IS the Curator's
+#       curation step. Not a tester, auditor, developer or machinist instrument:
+#       the ledger is durable lessons, which is the Curator's scope.
+Test-Script "pipeline-checks scripts reach their documented consumers and no others (a skill entry is not a grant)" {
+  $allAgents = @((Get-Content "opencode.json" -Raw | ConvertFrom-Json).agents.PSObject.Properties.Name)
+  $scripts = @(
+    @{ Name = "guard-universe.ps1";         Roles = @("developer", "tester") },
+    @{ Name = "check-plan-drivability.ps1"; Roles = @("orchestrator") },
+    @{ Name = "product-subtree-diff.ps1";   Roles = @("tester", "orchestrator") },
+    @{ Name = "ledger-audit.ps1";           Roles = @("curator") }
+  )
+  # BOTH documented spellings: the `pipeline-checks` skill spells them
+  # `powershell -NoProfile -File ...`, a dispatch brief typically spells
+  # `powershell -File ...`, and an exact script-path glob covers ONLY the prefix it
+  # was given (#3181). So both forms are granted and both are pinned, because a
+  # grant that covers one spelling is the #3243 "dead tool" defect wearing a green.
+  $forms = @("powershell -File", "powershell -NoProfile -File")
+  $failures = @()
+  $checked = 0
+  foreach ($s in $scripts) {
+    foreach ($form in $forms) {
+      $cmd = "$form .opencode/scripts/$($s.Name) -SelfTest"
+      foreach ($agent in $allAgents) {
+        $eff = Get-ShellEffect $agent $cmd
+        $want = if ($s.Roles -contains $agent) { "allow" } else { "deny" }
+        $checked++
+        if ($eff -ne $want) {
+          $why = if ($want -eq "allow") { "documented consumer" } else { "NOT in the enumerated minimal set" }
+          $failures += "${agent}: $($s.Name) [$form] is '$eff', expected '$want' ($why)"
+        }
+      }
+    }
+  }
+  # A zero/partial population is a FAILED INSTRUMENT, not a clean bill (G-524):
+  # assert the pin visited every (script, spelling, agent) cell it claims to cover,
+  # so a typo'd script name cannot report "all correct" over an empty scan.
+  $expectedCells = $scripts.Count * $forms.Count * $allAgents.Count
+  if ($checked -ne $expectedCells) {
+    $failures += "scanned $checked cells, expected $expectedCells; the enumeration is not the population it claims"
+  }
+  if ($failures.Count -gt 0) { throw "pipeline-checks grant gaps: $($failures -join '; ')" }
+  return "4 scripts x 2 spellings x $($allAgents.Count) agents = $checked cells: each script allowed ONLY for its enumerated consumers"
+}
+
+# THE SOLE-TEST-AUTHOR GRANT GAP (#3201 AC2). The plan parks the AC2
+# derivation-equivalence pin at `crates/telemetry-domain/tests/derivation_equivalence.rs`
+# (triage.md ST-6, `Files owned:`) — a Rust INTEGRATION test that must COMPILE against
+# the crate's own dependency graph, so it can only live in the crate's `tests/` tree.
+# Same for any fixture a compiler or test-runner must see.
+#
+# The gap is structural, not a one-off: `.opencode/tests/` holds DOCUMENTS (the markdown
+# suites); the crate holds CODE. A role can author the former and be unable to write the
+# latter, and the conflict is invisible until a spec's central AC depends on a
+# code-hosted test — which is why it survived to #3201 and cost that round its central AC.
+#
+# WHO GETS THE REACH: the QA EXPERT, because it is the SOLE TEST AUTHOR
+# (`qa-expert.md:9,34,50`; `tester.md:17` states the tester must NOT write suites). The
+# grant was first aimed at the tester, on this author's own misreading of G-521 — G-521
+# is about the LAYER an artifact is verified at, NOT about who authors tests. Corrected
+# here: the author must be able to land what it authors.
+#
+# THE TESTER MUST STAY DENIED, and that half is the load-bearing one. A tester that can
+# edit a test tree can satisfy a row by EDITING THE TEST instead of driving the product —
+# the exact substitution `tester.md:17` forbids, and a far worse failure than an
+# unwritable file because it grees a verdict without touching the product. Reach to the
+# tests tree is therefore granted to the AUTHOR and withheld from the JUDGE.
+#
+# NOTHING HERE ADJUDICATES AUTHORSHIP. It asserts the SANDBOX half only, and the two
+# rules agree with the playbooks rather than replacing them.
+#
+# THE MINIMAL SET, and why each path needs it:
+#   `apps/tauri/src-tauri/crates/*/tests/**`  -> qa-expert.
+#       The crate-owned integration-test tree. The `*` (not the literal
+#       `telemetry-domain`) is deliberate and is still ONE narrow path: it is the
+#       spec-owned test tree for ANY extracted crate, so a future extraction's pin
+#       lands without a second sandbox argument. It grants the TESTS tree only —
+#       the crate's `src/` stays denied (asserted below), so the author can land a
+#       test the compiler can see without touching a line of product code.
+#   NOT granted: `apps/**` wholesale (that hands the author product source), and NOT
+#   `apps/ui/src/**/__tests__/**` — no spec has yet required a code-hosted FRONTEND
+#   test, and every such case so far is expressible as a suite document. Granting the
+#   ~150 colocated `__tests__` dirs (a real React product tree) for a capability nobody
+#   has reported needing is the "to be safe" widening this pin exists to refuse. When a
+#   spec genuinely needs it, it is argued here — not pre-granted.
+#
+# THE ABSENCE HALF is the point: a later "grant everything" pass must argue with a test.
+# Note honestly: `developer` and `orchestrator` already hold `edit: *` allow (a
+# PRE-EXISTING fact this pin neither ratifies nor may revoke). There is no way to assert
+# them DENIED without asserting something false, so their protection is assertion (C):
+# the set of roles holding an EXPLICIT `edit` allow whose resource names a crate test
+# tree must be exactly {qa-expert}. A future pass adding `developer: crates/*/tests/**`
+# trips this even though its resolution is unchanged by the wildcard it already has.
+Test-Script "crate test tree: the sole test AUTHOR (qa-expert) can land it and the TESTER cannot (#3201 AC2)" {
+  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $agents = @($config.agents.PSObject.Properties.Name)
+  $failures = @()
+  $checked = 0
+
+  # The exact #3201 AC2 deliverable, plus the fixture/corpus files the pin reads.
+  $cratePaths = @(
+    "apps/tauri/src-tauri/crates/telemetry-domain/tests/derivation_equivalence.rs",
+    "apps/tauri/src-tauri/crates/telemetry-domain/tests/fixtures/row_upserts_before.json",
+    "apps/tauri/src-tauri/crates/telemetry-domain/tests/corpus/content-on.json"
+  )
+  # A generic future crate, so the `*` in the grant is proved to work and not just
+  # the one literal crate name the grant happens to be exercised by today.
+  $cratePaths += "apps/tauri/src-tauri/crates/some-future-domain/tests/equivalence.rs"
+
+  # (A) the AUTHOR REACHES the crate test tree - the whole point of the change.
+  # `triage.md:814` names this exact file as a capsule deliverable; if qa-expert cannot
+  # write it the plan assigns work to the one role that cannot do it.
+  foreach ($p in $cratePaths) {
+    $checked++
+    $eff = Get-PermissionEffect "qa-expert" "edit" $p
+    if ($eff -ne "allow") {
+      $failures += "qa-expert cannot edit '$p' (edit=$eff, expected allow) - the sole test author cannot land the deliverable triage.md:814 names"
+    }
+  }
+
+  # (B) THE TESTER IS DENIED this tree, and this is the load-bearing absence. A tester
+  # with write reach to a test tree can green a row by editing the ASSERTION rather than
+  # driving the product - the substitution tester.md:17 forbids. This is strictly more
+  # important than the author's allow.
+  foreach ($p in $cratePaths) {
+    $checked++
+    $eff = Get-PermissionEffect "tester" "edit" $p
+    if ($eff -ne "deny") {
+      $failures += "tester can edit '$p' (edit=$eff, expected deny) - a tester that can edit a test can satisfy a row by editing the test instead of driving the product (tester.md:17)"
+    }
+  }
+
+  # (C) the QA EXPERT still CANNOT reach PRODUCT SOURCE in the same crate. The grant is
+  # the tests tree, never the crate. Without this a broadened pattern could be read as
+  # authority over the extracted code itself.
+  $productPaths = @(
+    "apps/tauri/src-tauri/crates/telemetry-domain/src/classifier/turn.rs",
+    "apps/tauri/src-tauri/crates/telemetry-domain/src/lib.rs",
+    "apps/tauri/src-tauri/crates/telemetry-domain/Cargo.toml",
+    "apps/tauri/src-tauri/src/infrastructure/rtdb/ingest.rs",
+    "apps/tauri/src-tauri/Cargo.toml"
+  )
+  foreach ($p in $productPaths) {
+    $checked++
+    $eff = Get-PermissionEffect "qa-expert" "edit" $p
+    if ($eff -ne "deny") {
+      $failures += "qa-expert can edit PRODUCT SOURCE '$p' (edit=$eff, expected deny) - the grant must be the tests tree only"
+    }
+  }
+
+  # (D) the EXPLICIT rule is the QA EXPERT's alone. Scanned over the raw rules, so an
+  # allow hidden behind a wildcard cannot mask a new named grant.
+  $namedCrateTestRules = @()
+  foreach ($agent in $agents) {
+    foreach ($rule in @($config.agents.$agent.permissions)) {
+      if ($rule.action -ne "edit") { continue }
+      if ($rule.effect -ne "allow") { continue }
+      if ([string]$rule.resource -match 'crates/\*/tests|telemetry-domain/tests') {
+        $namedCrateTestRules += "$agent -> $($rule.resource)"
+      }
+    }
+  }
+  if ($namedCrateTestRules.Count -ne 1) {
+    $failures += "expected exactly ONE explicit edit allow naming a crate test tree (the qa-expert's); found $($namedCrateTestRules.Count): $($namedCrateTestRules -join ' | ')"
+  } elseif ($namedCrateTestRules[0] -notmatch '^qa-expert -> ') {
+    $failures += "the explicit crate-test-tree grant belongs to '$($namedCrateTestRules[0])', not the qa-expert (the sole test author)"
+  }
+
+  # (E) ABSENCE for every remaining sandboxed role. `tester` is asserted in (B) because
+  # its denial carries its own reason; `developer`/`orchestrator` are deliberately NOT
+  # listed: both already hold `edit: *` allow (pre-existing), so asserting deny would be
+  # asserting something false. Their protection is assertion (D).
+  $mustStayDenied = @(
+    "product-owner", "software-architect", "ui-ux-expert",
+    "auditor", "curator", "toolsmith"
+  )
+  foreach ($agent in $mustStayDenied) {
+    if ($agents -notcontains $agent) {
+      $failures += "expected role '$agent' is absent from opencode.json - the enumeration is stale"
+      continue
+    }
+    foreach ($p in $cratePaths) {
+      $checked++
+      $eff = Get-PermissionEffect $agent "edit" $p
+      if ($eff -ne "deny") {
+        $failures += "${agent} can edit '$p' (edit=$eff, expected deny) - granted to a role outside the minimal set"
+      }
+    }
+  }
+
+  # (F) A zero/partial population is a FAILED INSTRUMENT, not a clean bill (G-524):
+  # assert the pin visited every cell it claims to cover, so a typo'd path cannot
+  # report "all correct" over an empty scan. Cells: author-allow + tester-deny +
+  # product-deny + the other roles' deny.
+  $expectedCells = $cratePaths.Count * (2 + $mustStayDenied.Count) + $productPaths.Count
+  if ($checked -ne $expectedCells) {
+    $failures += "scanned $checked cells, expected $expectedCells; the enumeration is not the population it claims"
+  }
+  if ($failures.Count -gt 0) { throw "crate-test-tree grant gaps: $($failures -join '; ')" }
+  return "qa-expert (sole test author) reaches the crate tests tree only (src/ + Cargo.toml denied); tester DENIED (cannot green a row by editing the test); 1 explicit rule, qa-expert-owned; $($mustStayDenied.Count) other roles denied ($checked cells)"
+}
+
+# THE AUTHOR CAN WRITE THE ARTIFACT AND CANNOT LAND IT (#3201 AC2, second half).
+# The pin above fixed the FIRST half: the sole test author got `edit` on the crate
+# test tree, so it can author a code-hosted test. It still held ZERO `git` grants
+# (its whole shell allowlist was `gh`/`rust-script`), so the authored file could
+# not reach `spec/<N>` — a deliverable with an assigned owner and no path to the
+# consumer. That is G-521's class one step later: the artifact exists, the consumer
+# never sees it, and nothing reddens. Observed on #3201, where AC2's
+# `derivation_equivalence.rs` was authored in full under `.opencode/tmp/` and could
+# not be committed.
+#
+# THE MINIMAL LANDING CYCLE is `edit -> git add -> git commit -> git push
+# origin HEAD:spec/<N>`, run from the root already aligned to the spec branch
+# (`align-root`, the machine's action). That needs three allows and NOTHING else:
+# an aligned root is the tree the commit is made from, so no checkout/switch/
+# reset/merge/restore/worktree verb is in the path. Excluding them is not
+# conservatism for its own sake — `git checkout`/`reset`/`restore` can DISCARD
+# another role's in-flight work in the shared root, `git merge` would let a test
+# author move product code, and `git worktree` would hand a planner a second
+# checkout the round's root lease does not track.
+#
+# THE TRUNK DENIALS ARE MIRRORED FROM THE DEVELOPER BLOCK, deliberately by name:
+# the `HEAD:spec/*` allow is a PREFIX, so it swallows an appended refspec or a
+# force flag (`git push origin HEAD:spec/1 main` matches it whole). Only the
+# `git push origin HEAD:spec/* <suffix>` denies make "cannot reach the trunk by any
+# spelling" true, so they must exist in this block even though the allow already
+# exists. `git commit --no-verify*` is denied beside them for the same reason the
+# developer block carries it: an allow prefix must not ride over a hook-bypass flag.
+# Three DENY-ONLY additions extend the mirror where the develop block is silent:
+# `+*` (the force-refspec spelling), and the BLANKET-STAGE family (`git add -A/-a/.`,
+# `git commit -a`, `git commit --amend`) — on the SHARED root a blanket stage sweeps
+# a sibling role's uncommitted work into this author's commit, and `--amend` rewrites
+# history on a branch the developer also pushes to.
+#
+# THE TESTER HALF IS RE-ASSERTED HERE on purpose. This change lands directly beside
+# the crate-test-tree grant, and the whole point of that grant's absence half is
+# that a future "grant QA everything" pass must not sweep the tester in with it.
+# The reasoning is worth restating where a reader will be tempted: an unwritable
+# file costs a round and is VISIBLE; a tester that can rewrite an assertion greens
+# a verdict without touching the product, and nothing reddens.
+function Get-QaGitGrantFailures {
+  param([string]$ConfigPath = "opencode.json")
+  $failures = @()
+  $checked = 0
+
+  # (A) the LANDING cycle the sole test author needs, from an aligned root. The
+  # second entry is the DISCRIMINATING one for the blanket-add denies: a NAMED path
+  # must still be ALLOWED, or a deny aimed at `git add -A` would have silently
+  # voided the grant it was written to protect.
+  $mustAllow = @(
+    "git add apps/tauri/src-tauri/crates/telemetry-domain/tests/derivation_equivalence.rs",
+    "git add apps/tauri/src-tauri/crates/telemetry-domain/tests/fixtures/row_upserts_before.json",
+    "git commit -m test(telemetry-domain): derivation equivalence pin",
+    "git push origin HEAD:spec/3201"
+  )
+  foreach ($c in $mustAllow) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "allow") {
+      $failures += "qa-expert cannot LAND its authored test: '$c' resolves to '$eff' (expected allow) - the sole test author can write the artifact and cannot deliver it"
+    }
+  }
+
+  # (B) the trunk and the tree, by every spelling that reaches them. Each of these
+  # would be ALLOW by the `HEAD:spec/*` prefix alone, so each is its own cell.
+  $mustDeny = @(
+    "git push origin main",
+    "git push origin master",
+    "git push origin HEAD:main",
+    "git push origin HEAD:master",
+    "git push origin HEAD:spec/3201 main",
+    "git push origin HEAD:spec/3201 master",
+    "git push origin HEAD:spec/3201 -f",
+    "git push origin HEAD:spec/3201 --force",
+    "git push --force origin HEAD:spec/3201",
+    "git push origin +main",
+    "git push origin +refs/heads/main",
+    "git push origin HEAD:spec/3201 +main",
+    "git push --delete origin spec/3201",
+    "git push",
+    "git push origin HEAD:refs/heads/main",
+    "git push origin spec/3201:main",
+    "git push -u origin HEAD:spec/3201 main",
+    "git push --force-with-lease origin HEAD:spec/3201",
+    "git merge origin/main",
+    "git merge origin/spec/3201",
+    "git reset --hard origin/spec/3201",
+    "git checkout main",
+    "git checkout --detach origin/spec/3201",
+    "git switch main",
+    "git restore apps/tauri/src-tauri/crates/telemetry-domain/tests/derivation_equivalence.rs",
+    "git worktree add .worktrees/3201 spec/3201",
+    "git commit --no-verify -m test",
+    # The BLANKET-ADD hazard: on a shared root `git add -A` / `git add .` sweeps a
+    # sibling role's uncommitted work into the test author's commit. The landing
+    # grant is for the file it AUTHORED, so the blanket forms stay denied.
+    "git add -A",
+    "git add -a",
+    "git add --all",
+    "git add .",
+    # The same blanket-stage hazard on the COMMIT side (`git commit -a` stages
+    # every tracked modification), and `--amend` rewrites history on a branch the
+    # developer also pushes to.
+    "git commit -a -m test",
+    "git commit --amend -m test"
+  )
+  foreach ($c in $mustDeny) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "deny") {
+      $failures += "qa-expert resolved '$c' to '$eff' (expected deny) - the landing grant must not carry a tree verb, a trunk path, or a hook bypass"
+    }
+  }
+
+  # (C) the land-and-smuggle shape: a compound whose tail is a trunk push must stay
+  # denied. Provable only if the chain family is LAST in THIS block, so the order is
+  # measured here as well as in the all-agents pin (a per-block scan is what the
+  # append path can regress without another agent's block changing at all).
+  foreach ($c in @(
+    "git add x && git push origin main",
+    "git commit -m x; git push origin main",
+    "git push origin HEAD:spec/3201 | gh pr merge 1"
+  )) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "deny") {
+      $failures += "qa-expert resolved a compound command to '$eff' (expected deny): $c"
+    }
+  }
+  $checked++
+  $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+  $qaShell = @($cfg.agents.'qa-expert'.permissions | Where-Object { $_.action -eq "shell" })
+  $lastChain = -1
+  for ($i = 0; $i -lt $qaShell.Count; $i++) {
+    $res = [string]$qaShell[$i].resource
+    if ($qaShell[$i].effect -eq "deny" -and $res.IndexOfAny([char[]]@('&', ';', '|')) -ge 0) { $lastChain = $i }
+  }
+  if ($lastChain -lt 0) {
+    $failures += "qa-expert has no chain-deny rules at all (a compound command is ungated for this role)"
+  } else {
+    for ($i = $lastChain + 1; $i -lt $qaShell.Count; $i++) {
+      if ($qaShell[$i].effect -eq "allow") {
+        $failures += "qa-expert: allow '$($qaShell[$i].resource)' sits AFTER its chain-deny family (a compound command behind it resolves to allow)"
+      }
+    }
+  }
+
+  # (D) the TESTER stays DENIED on the crate test tree this grant sits beside. A
+  # tester that can rewrite an assertion greens a verdict without touching the
+  # product and nothing reddens (tester.md:17); an unwritable file is at least loud.
+  $testerPaths = @(
+    "apps/tauri/src-tauri/crates/telemetry-domain/tests/derivation_equivalence.rs",
+    "apps/tauri/src-tauri/crates/telemetry-domain/tests/fixtures/row_upserts_before.json",
+    "apps/tauri/src-tauri/crates/some-future-domain/tests/equivalence.rs"
+  )
+  foreach ($p in $testerPaths) {
+    $checked++
+    $eff = Get-PermissionEffect "tester" "edit" $p $ConfigPath
+    if ($eff -ne "deny") {
+      $failures += "tester can edit '$p' (edit=$eff, expected deny) - a tester that can edit a test can satisfy a row by editing the assertion instead of driving the product (tester.md:17)"
+    }
+  }
+
+  return @{
+    Failures      = $failures
+    Checked       = $checked
+    AllowCount    = $mustAllow.Count
+    DenyCount     = $mustDeny.Count
+    CompoundCount = 3
+    TesterCount   = $testerPaths.Count
+  }
+}
+
+Test-Script "qa-expert can LAND the test it authors (add/commit/push HEAD:spec) and reaches neither a tree verb nor the trunk" {
+  $r = Get-QaGitGrantFailures
+  # A zero/partial population is a FAILED INSTRUMENT (G-524). Three guards, in
+  # increasing strength: (a) each list must be NON-EMPTY by name (an emptied
+  # enumeration fails naming itself rather than passing at zero); (b) each list must
+  # reach a FLOOR, so a silently truncated list cannot shrink the scan; and (c) the
+  # visited count must equal the sum of the enumerated counts — derived from the
+  # lists themselves, so adding or removing a cell can never desynchronise a hand
+  # tally from the scan.
+  foreach ($leg in @("allow", "deny", "tester")) {
+    $n = switch ($leg) { "allow" { $r.AllowCount } "deny" { $r.DenyCount } "tester" { $r.TesterCount } }
+    $floor = switch ($leg) { "allow" { 3 } "deny" { 25 } "tester" { 3 } }
+    if ($n -lt $floor) {
+      throw "the '$leg' enumeration has $n cell(s), below its floor of $floor - a permission pin that scans fewer cells than it claims is a failed instrument, not a clean bill"
+    }
+  }
+  $expectedCells = $r.AllowCount + $r.DenyCount + $r.CompoundCount + 1 + $r.TesterCount
+  if ($r.Checked -ne $expectedCells) {
+    throw "scanned $($r.Checked) cells, expected $expectedCells (allows + denials + compounds + the order scan + tester paths); the enumeration is not the population it claims"
+  }
+  if ($r.Failures.Count -gt 0) { throw "qa-expert landing-grant gaps: $($r.Failures -join '; ')" }
+  return "qa-expert lands what it authors (git add/commit/push HEAD:spec); no checkout/reset/merge/restore/worktree, no trunk push by any spelling, chain-deny family last in ITS block; tester still DENIED on the crate test tree ($($r.Checked) cells)"
+}
+
+# Proved FAILABLE, both directions (G-522): the same checker, run against a
+# scratch config with the grants removed, must redden and NAME them; and with a
+# tree verb added on top it must redden for that too. A pin that cannot fail is
+# the vacuous-instrument defect wearing a green.
+Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red; a tree verb added -> red)" {
+  $scratch = Join-Path $env:TEMP ("oc-qagit-" + [Guid]::NewGuid().ToString("N") + ".json")
+  try {
+    $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $keep = @()
+    foreach ($rule in @($cfg.agents.'qa-expert'.permissions)) {
+      $res = [string]$rule.resource
+      $isLandingAllow = ($rule.effect -eq "allow") -and ($res -in @("git add*", "git commit*", "git push origin HEAD:spec/*"))
+      if ($isLandingAllow) { continue }
+      $keep += $rule
+    }
+    $cfg.agents.'qa-expert'.permissions = $keep
+    [System.IO.File]::WriteAllText($scratch, ($cfg | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    $r = Get-QaGitGrantFailures -ConfigPath $scratch
+    $text = $r.Failures -join ' | '
+    foreach ($needle in @("git add", "git commit", "git push origin HEAD:spec/3201")) {
+      if ($text -notmatch [regex]::Escape($needle)) {
+        throw "removing the grants did not redden on '$needle' - the pin is vacuous: $text"
+      }
+    }
+
+    # And a TREE VERB re-added on top of the valid grants must redden by itself.
+    # Inserted BEFORE the chain-deny family so the red is attributable to the tree
+    # verb alone (appending it would also, correctly, trip the order scan — two
+    # properties in one red would not tell a reader which one failed).
+    $cfg2 = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $rules2 = @($cfg2.agents.'qa-expert'.permissions)
+    $chainStart = $rules2.Count
+    for ($i = 0; $i -lt $rules2.Count; $i++) {
+      $res = [string]$rules2[$i].resource
+      if ($rules2[$i].action -eq "shell" -and $rules2[$i].effect -eq "deny" -and $res.IndexOfAny([char[]]@('&', ';', '|')) -ge 0) { $chainStart = $i; break }
+    }
+    $injected = @()
+    for ($i = 0; $i -lt $rules2.Count; $i++) {
+      if ($i -eq $chainStart) { $injected += [pscustomobject]@{ action = "shell"; resource = "git checkout*"; effect = "allow" } }
+      $injected += $rules2[$i]
+    }
+    $cfg2.agents.'qa-expert'.permissions = $injected
+    [System.IO.File]::WriteAllText($scratch, ($cfg2 | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    $r2 = Get-QaGitGrantFailures -ConfigPath $scratch
+    if (($r2.Failures -join ' | ') -notmatch 'git checkout') {
+      throw "an added 'git checkout*' allow did not redden the pin: $($r2.Failures -join ' | ')"
+    }
+    # The order scan is NOT what reddened it (the verb was inserted before the family).
+    if (($r2.Failures -join ' | ') -match 'sits AFTER its chain-deny family') {
+      throw "the tree-verb leg reddened on ORDER instead of the verb - the control does not isolate the property"
+    }
+    # CONTROL (G-522): the unmodified config is CLEAN - the pin is not red on principle.
+    if ((Get-QaGitGrantFailures).Failures.Count -ne 0) {
+      throw "the pin is red against the live config: $((Get-QaGitGrantFailures).Failures -join ' | ')"
+    }
+    return "grants removed -> red naming add/commit/push; a checkout allow added -> red; live config clean"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+  }
 }
 
 Test-Script "set-permission is machinist only" {
@@ -6425,6 +7216,8 @@ $scripts = @(
   "inspect-webview-config.ps1",
   "check-navigation-prose-retired.ps1",
   "check-plan-drivability.ps1",
+  "cargo-isolated.ps1",
+  "window-a11y.ps1",
   "product-subtree-diff.ps1",
   "guard-universe.ps1",
   "ledger-audit.ps1",
@@ -6652,6 +7445,195 @@ Test-Script "ledger-audit: -SelfTest passes all four controls" {
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "ledger-audit self-test failed (exit $code): $text" }
   return "ledger-audit self-test passes"
+}
+
+# --- Toolsmith tooling library (#3241's promotion pass) ----------------------
+# Two committed tools retired the largest ad-hoc clusters of Spec #3241 (68
+# scripts). Each ships its own -SelfTest; these pins assert the self-test AND the
+# contract the tool exists for, so a later edit cannot quietly widen either.
+
+Write-Host "Toolsmith tooling library (Spec #3241 promotion):" -ForegroundColor Cyan
+
+Test-Script "cargo-isolated: -SelfTest passes (resolution, argv, refusals)" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/cargo-isolated.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "cargo-isolated self-test failed (exit ${code}): $text" }
+  return "cargo-isolated self-test passes"
+}
+
+# The tool's REASON for existing: the target dir must be OUT of the tree the live
+# app holds, and must be the ONE stable path the engine cache is keyed on.
+Test-Script "cargo-isolated: default target dir is the stable out-of-tree path" {
+  $src = Get-Content ".opencode/scripts/cargo-isolated.ps1" -Raw
+  if ($src -notmatch [regex]::Escape(".opencode/state/cargo-target")) {
+    throw "cargo-isolated does not default to the stable .opencode/state/cargo-target dir"
+  }
+  # It must never default into the live app's own target dir - that is the lock.
+  if ($src -match 'apps/tauri/src-tauri/target') {
+    throw "cargo-isolated defaults into the dev env's own target dir (the os error 32 lock)"
+  }
+  if ($src -notmatch [regex]::Escape('Write-Output ("TARGET_DIR="')) {
+    throw "cargo-isolated does not print its TARGET_DIR receipt (the reading must be visible)"
+  }
+  return "cargo-isolated: stable out-of-tree default + visible TARGET_DIR"
+}
+
+# NO WRITE-AND-EXECUTE SEAM. The wrapper must take a closed verb set and refuse
+# build-reconfiguring flags; it must never accept a free-form command string.
+Test-Script "cargo-isolated: closed verb set, no free-form command seam" {
+  $src = Get-Content ".opencode/scripts/cargo-isolated.ps1" -Raw
+  # A verb ValidateSet, not a -Command/-Script parameter.
+  if ($src -notmatch 'ValidateSet\("check", "clippy", "test", "nextest", "build"\)') {
+    throw "cargo-isolated lacks the closed Verb ValidateSet"
+  }
+  # Match a DECLARED PARAMETER or an invocation, not a substring: `Get-Command`
+  # is legitimate cmdlet discovery and must not be read as a `-Command`
+  # execution parameter (a bare \b-Command\b pin false-positived on it).
+  $seams = @(
+    '(?m)^\s*\[(string|string\[\])\]\s*\$(Command|Script|Code|Expression)\b',
+    '\bInvoke-Expression\b',
+    '\bStart-Process\b.*\$(Command|Script)\b'
+  )
+  foreach ($s in $seams) {
+    if ($src -match $s) {
+      throw "cargo-isolated declares a free-form execution parameter ($s)"
+    }
+  }
+  # --config can redirect cargo to a caller-chosen runner (arbitrary program).
+  if ($src -notmatch [regex]::Escape('"--config"')) {
+    throw "cargo-isolated does not refuse --config (an arbitrary-runner seam)"
+  }
+  # NON-VACUITY: the seam patterns must actually fire on a real seam, or the
+  # three checks above could pass on a file that had one.
+  $probe = "[string]`$Command,`nInvoke-Expression `$Command"
+  $caught = $false
+  foreach ($s in $seams) { if ($probe -match $s) { $caught = $true } }
+  if (-not $caught) { throw "the free-form-seam patterns do not fire on a real seam (vacuous pin)" }
+  # CONTROL: the legitimate `Get-Command` discovery must NOT be flagged.
+  if ("`$cargo = Get-Command cargo" -match $seams[0]) { throw "Get-Command was wrongly flagged as a seam" }
+  return "cargo-isolated: closed verbs, --config/-Z refused, no free-form seam"
+}
+
+Test-Script "window-a11y: -SelfTest passes (format, filter, budget, guards)" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/window-a11y.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "window-a11y self-test failed (exit ${code}): $text" }
+  return "window-a11y self-test passes"
+}
+
+Test-Script "window-a11y: -List runs hermetically and reports a window count" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/window-a11y.ps1" -List 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "window-a11y -List failed (exit ${code}): $text" }
+  if ($text -notmatch "WINDOWS=\d+") { throw "window-a11y -List did not print WINDOWS=<n>: $text" }
+  return "window-a11y -List: WINDOWS=<n>, exit 0"
+}
+
+# READ-ONLY: the tool must contain no input-driving or mutation API. This is the
+# #3244 refusal pinned as a source invariant, so a later "convenience" edit that
+# adds a click/keystroke cannot land silently.
+Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
+  $src = Get-Content ".opencode/scripts/window-a11y.ps1" -Raw
+  $banned = @(
+    'SendKeys', 'SetValue', 'ValuePattern', 'InvokePattern', 'PostMessage',
+    'SendMessage', 'SetForegroundWindow', 'SetFocus', 'mouse_event',
+    'keybd_event', 'SendInput', 'TogglePattern', 'ScrollPattern', 'SetScrollPercent'
+  )
+  $hits = @()
+  foreach ($b in $banned) {
+    if ($src -match [regex]::Escape($b)) { $hits += $b }
+  }
+  if ($hits.Count -gt 0) {
+    throw "window-a11y carries input-driving/mutating API: $($hits -join ', ')"
+  }
+  # And it must DECLARE the refusal, so the next author reads it before adding one.
+  if ($src -notmatch [regex]::Escape("not an automation client")) {
+    throw "window-a11y does not declare the no-automation refusal"
+  }
+  return "window-a11y: no input-driving API, refusal declared"
+}
+
+# The dev-environment skill must carry the three recipes that retire #3241's
+# clusters: the cargo wrapper, the child a11y read, and the governed restart.
+# A tool with no skill documenting it is unreachable (principle 9) — this pins the
+# documentation, not just the script.
+Test-Script "dev-environment skill documents the cargo wrapper + child a11y read" {
+  $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
+  $needles = @(
+    'cargo-isolated.ps1 -Verb check',
+    'os error 32',
+    '.opencode/state/cargo-target',
+    'window-a11y.ps1 -TitleLike',
+    '`MATCHED=0` is an observation, not an error',
+    'no click, no keystroke'
+  )
+  $missing = @()
+  foreach ($n in $needles) {
+    if ($src -notmatch [regex]::Escape($n)) { $missing += $n }
+  }
+  if ($missing.Count -gt 0) {
+    throw "dev-environment skill is missing promoted-tool docs: $($missing -join ' | ')"
+  }
+  # The stale instruction the wrapper replaces must be gone, not merely added to.
+  if ($src -match [regex]::Escape('Run the Rust test leg with the env `Down`')) {
+    throw "dev-environment skill still prescribes Down/Up as the ONLY Rust-leg remedy (the wrapper replaces it)"
+  }
+  return "dev-environment: cargo wrapper + child a11y documented; stale Down/Up-only remedy removed"
+}
+
+# The governed restart recipe: must name Down-then-Up (never Restart), the slot
+# re-specification, and the three readings that prove the boot was real.
+Test-Script "dev-environment skill pins the governed restart recipe" {
+  $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
+  $needles = @(
+    'Governed env restart',
+    '-Action Down -Spec <N> -EnvId <id>',
+    '-Action Up -Spec <N> -EnvId <id> -EnvSlot <n>',
+    'PIDs changed',
+    'REPLACED, not appended',
+    'SURVIVED'
+  )
+  $missing = @()
+  foreach ($n in $needles) {
+    if ($src -notmatch [regex]::Escape($n)) { $missing += $n }
+  }
+  if ($missing.Count -gt 0) {
+    throw "dev-environment skill restart recipe is missing: $($missing -join ' | ')"
+  }
+  # The G-328 prohibition must survive beside the recipe.
+  if ($src -notmatch [regex]::Escape('Restart` is forbidden for isolated envs')) {
+    throw "the Restart-is-forbidden prohibition was dropped when the recipe was added"
+  }
+  return "dev-environment: governed Down/Up restart recipe + G-328 prohibition intact"
+}
+
+# The record-reading recipe is a PERMISSION/INSTRUMENT finding, not a tool: `gh --jq`
+# is already allowlisted and a full-body dump is what spills to a file the sandbox
+# denies. It lives in the pipeline-state skill because EVERY role (the auditor that
+# reported the gap included) can load that one and not the others.
+Test-Script "pipeline-state skill pins the untruncated record-read recipe" {
+  $src = Get-Content ".opencode/skills/pipeline-state/SKILL.md" -Raw
+  $needles = @(
+    'gh issue view <N> --json comments --jq ".comments[].body"',
+    'cannot use --jq without specifying --json',
+    'not** a sandbox refusal',
+    'external_directory'
+  )
+  $missing = @()
+  foreach ($n in $needles) {
+    if ($src -notmatch [regex]::Escape($n)) { $missing += $n }
+  }
+  if ($missing.Count -gt 0) {
+    throw "pipeline-state record-read recipe is missing: $($missing -join ' | ')"
+  }
+  # The auditor is the reporter and the consumer: it must be able to load it.
+  if ((Get-PermissionEffect "auditor" "skill" "pipeline-state") -ne "allow") {
+    throw "the auditor cannot load pipeline-state, so the record-read recipe is unreachable to its own consumer"
+  }
+  return "pipeline-state: --jq projection recipe pinned, auditor can load it"
 }
 
 # --- Navigation prose absence guard (Spec #3153, AC1's instrument) ---

@@ -8855,42 +8855,75 @@ fn set_agent_permission(
             .collect()
     };
     let found = matching_indices(&rules);
-    let verb = if removing { "REMOVED" } else { "SET" };
     let label = if pattern.is_none() && removing {
         format!("agent '{}' action '{}' (all resources)", role, action)
     } else {
         format!("agent '{}' rule {}:{}", role, action, resource)
     };
 
+    let mut mutated = false;
     if removing {
-        if found.is_empty() {
-            return Ok(format!("NO-OP: {} not present in {}", label, path.display()));
+        // Removing an absent rule mutates nothing, but it must NOT return early:
+        // the reorder below is the only thing that heals an array an earlier
+        // append left exposed, and the heal lives on the WRITE path. An early
+        // NO-OP here told a caller "nothing to do" while the exposure survived.
+        // Fall through; the common `!mutated && !reordered` check still reports
+        // NO-OP when the ordering was already sound.
+        if !found.is_empty() {
+            rules = rules
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| !found.contains(i))
+                .map(|(_, r)| r)
+                .collect();
+            mutated = true;
         }
-        rules = rules
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| !found.contains(i))
-            .map(|(_, r)| r)
-            .collect();
     } else if found.is_empty() {
         rules.push(serde_json::json!({
             "action": action,
             "resource": resource,
             "effect": decision,
         }));
+        mutated = true;
     } else {
-        let mut changed = false;
         for i in found {
             let current = rules[i].get("effect").and_then(|v| v.as_str());
             if current != Some(decision) {
                 rules[i]["effect"] = serde_json::Value::String(decision.to_string());
-                changed = true;
+                mutated = true;
             }
         }
-        if !changed {
-            return Ok(format!("NO-OP: {} = '{}' already in {}", label, decision, path.display()));
-        }
     }
+
+    // A lone append is NOT safe on its own: V2 evaluates rules last-match-wins,
+    // so an allow appended AFTER the compound-command deny family re-allows the
+    // very chains those denies exist to refuse (`cargo build && git push origin
+    // main`). Re-emit the family LAST, after every other rule, so an appended
+    // allow can never win a compound command. This also REPAIRS an array an
+    // earlier append left exposed, which is why the reorder counts as a change:
+    // re-issuing an existing rule heals the ordering instead of no-opping.
+    let before = rules.clone();
+    rules = chain_denies_last(&rules);
+    let reordered = rules != before;
+
+    if !mutated && !reordered {
+        return Ok(if removing {
+            format!("NO-OP: {} not present in {}", label, path.display())
+        } else {
+            format!("NO-OP: {} = '{}' already in {}", label, decision, path.display())
+        });
+    }
+    // The receipt must not claim a removal that did not happen: a remove whose
+    // rule was absent can still legitimately WRITE, because the reorder below
+    // healed an exposed array. Name that honestly rather than reporting an
+    // effect that never occurred.
+    let verb = if removing && !mutated {
+        "UNCHANGED"
+    } else if removing {
+        "REMOVED"
+    } else {
+        "SET"
+    };
 
     // Re-render only the permissions array; the rest of the document is untouched.
     let key_line_start = text[..ps].rfind('\n').map(|p| p + 1).unwrap_or(0);
@@ -8907,7 +8940,74 @@ fn set_agent_permission(
         .map_err(|e| anyhow::anyhow!("set-permission: edit produced invalid JSON, NOT written: {}", e))?;
     std::fs::write(path, text.as_bytes())
         .map_err(|e| anyhow::anyhow!("set-permission: cannot write {}: {}", path.display(), e))?;
-    Ok(format!("PERMISSION {}: {} = '{}' in {}", verb, label, decision, path.display()))
+    // Name the reorder when it was the ONLY effect: a heal that reported nothing
+    // but "SET" would look like a duplicate rule to the next reader.
+    let tail = if mutated && reordered {
+        " (chain-deny family re-emitted last)"
+    } else if reordered {
+        " (CHAIN-DENY ORDER REPAIRED: chain denies were not last; re-emitted after every allow)"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "PERMISSION {}: {} = '{}' in {}{}",
+        verb,
+        label,
+        decision,
+        path.display(),
+        tail
+    ))
+}
+
+/// Move the compound-command deny family to the END of a permission array.
+///
+/// V2 evaluates permission rules **last-match-wins**, so a rule appended after
+/// the chain denials wins the whole command string — including a compound one.
+/// `references.md` records the consequence (the #3098 residual): an appended
+/// allow such as `cargo*` or `git rm*` re-allowed `cargo build && git push origin
+/// main`, because the appended allow matched the full chained string that the
+/// `*;*` / `*&&*` / `*|*` denies were written to refuse. The harness pins it
+/// (`Compound-command smuggling denied`), so re-appending an allow would fail
+/// validation.
+///
+/// The durable fix is ORDERING, not a new rule: the family must be the LAST shell
+/// rules in the block. Every other rule keeps its relative position, and the
+/// family keeps its own relative order.
+///
+/// The predicate is deliberately narrow — `action: shell`, `effect: deny`, and a
+/// resource carrying a chain operator (`&`, `;`, `|`) — because a deny moved
+/// LATER can only ever deny more, so a false positive is safe while a false
+/// negative would leave the exposure in place.
+///
+/// Reordering-only counts as a change: an array an earlier append already left
+/// exposed is healed by re-issuing any rule, so the action reports SET rather
+/// than a NO-OP that would silently preserve the hole.
+fn chain_denies_last(rules: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let is_chain_deny = |r: &serde_json::Value| -> bool {
+        let action = r.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        let effect = r.get("effect").and_then(|v| v.as_str()).unwrap_or("");
+        let resource = r.get("resource").and_then(|v| v.as_str()).unwrap_or("");
+        action == "shell"
+            && effect == "deny"
+            && resource.chars().any(|c| matches!(c, '&' | ';' | '|'))
+    };
+
+    let mut keeps: Vec<serde_json::Value> = Vec::with_capacity(rules.len());
+    let mut chains: Vec<serde_json::Value> = Vec::new();
+    for r in rules {
+        if is_chain_deny(r) {
+            chains.push(r.clone());
+        } else {
+            keeps.push(r.clone());
+        }
+    }
+    if chains.is_empty() {
+        // Nothing to move: return the input unchanged so the caller's ordering
+        // comparison sees no difference and the NO-OP path stays reachable.
+        return rules.to_vec();
+    }
+    keeps.extend(chains);
+    keeps
 }
 
 /// Render a V2 permissions array with one compact rule per line.
