@@ -8,3 +8,42 @@
 - [ ] S-4: State machine can still post a comment on a locked issue — a collaborating/machine `Status`-class comment on a benign or scratch locked pipeline issue succeeds (HTTP 201, appears on the timeline, no 403 lock error). (F-3 fast form; AC3 smoke.)
 - [ ] S-5: Repo interaction limit reads `collaborators_only` — `gh api repos/FredoAi/fredo/interaction-limits` returns `limit: "collaborators_only"` (valid enum; not `contributors_only`/`existing_users`). (F-4a fast form.)
 - [ ] S-6: No `telemetry_spans`/`cargo`/`pnpm` gate — verification for this slice must NOT require observing `telemetry_spans`, `cargo check` under `apps/tauri`, or `pnpm build`; a smoke PASS is obtainable from the offline harness + GitHub REST assertions + the product-tree-untouched check alone. If a tester's evidence depends on a native build to pass, that is an invalid (false) gate.
+
+---
+
+# #3200 smoke — the fast sanity pass for the ports refactor (ADDED by Spec #3200)
+
+Run these SIX before the functional set. They are the "is the tree even the tree I think it is" checks:
+each is one command and one reading, and each is designed to fail loudly rather than plausibly.
+
+- [ ] S-7: The state machine still runs at all — `rust-script .opencode/scripts/pipeline-state.rs
+  --issue <n> --agent tester` prints the `=== PIPELINE STATE ===` context block with its closing
+  `====================` rule and a `Validation:` line. This is the cheapest proof that the `ports()`
+  seam initialises: the context action touches the fs port (state dir) and, in a per-issue run, the
+  root port. **Reddens when:** the `OnceLock` initialiser panics, or a trait object is not `Sync`.
+- [ ] S-8: The record is intact — `rust-script .opencode/scripts/pipeline-state.rs --action verify`
+  prints `INTEGRITY: OK — record is append-only and unmodified` and exits **0**. The clause matters
+  (F-15): a prefix-only match is not this reading. **Reddens when:** the `Clock` port changed the
+  timestamp shape and the ordering check trips, or a write path rewrote a record.
+- [ ] S-9: The mock world is still reachable — with `FREDO_MOCK_GH=1` and a fresh `FREDO_MOCK_STORE`,
+  one mock action (e.g. `--action prune --agent orchestrator`) completes and writes into the mock store
+  directory, and **nothing** is written to the real repo. **Reddens when:** the seam selects the real
+  adapters under `FREDO_MOCK_GH=1` (the single `mock_mode()` read is on the wrong branch or wired to
+  the wrong fields) — which would be a live GitHub write from a test run, the most serious failure this
+  spec can have.
+- [ ] S-10: The three survivors still fire — (a) `create-worktree` under `FREDO_MOCK_GH=1` without
+  `FREDO_MOCK_WORKTREE` still **refuses** non-zero with its offline-mode message; (b) `--action mock-gh`
+  without `FREDO_MOCK_GH` is still `unknown action:` exiting 1; (c) `mock-sha` is still accepted where a
+  sha is expected under mock mode. (R-17 fast form.) **Reddens when:** any survivor was routed through
+  the single selection point.
+- [ ] S-11: The new guard exists and self-tests — `powershell -File
+  .opencode/scripts/check-ports-seam.ps1 -SelfTest` exits **0** and prints one line per control.
+  **Reddens when:** the script is missing (ST-5 not delivered) or a control stopped asserting. This is
+  the fast form of F-23 and the reason AC1's `Total:` can stay identical. **Also confirm the CI leg
+  would actually RUN on this PR** — quote the `validate.yml` filter entry that names the script's path;
+  a step whose filter does not match a pipeline-only PR is skipped, and the aggregating `validate` job
+  accepts `skipped`.
+- [ ] S-12: No product/file-tree churn — `git diff --name-only main...HEAD` contains no `apps/**` path,
+  no `AGENTS.md`, no `opencode.json`, and no new directory under `.opencode/scripts/` other than the two
+  named files (the new guard script). (R-20/R-21 fast form.) **Reddens when:** a capsule "tidied" the
+  tree — the exact forbidden change.
