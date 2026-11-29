@@ -4,8 +4,195 @@
   # serving for post-quit legs). The default harness run stays fully offline;
   # this mode runs ONLY that one live leg (start -> HTTP probe -> idempotent
   # second call -> stop -> port closed) and exits with its status.
-  [switch]$SelfTestWebviewOnly
+  [switch]$SelfTestWebviewOnly,
+  # Opt-in REDDENING MATRIX for the credential pin (Spec #3200 ST-8). Runs ONLY the
+  # pin body extracted VERBATIM from THIS file against a fixed set of source
+  # mutations, prints the matrix, and exits. It exists because a pin whose holes
+  # cannot be driven from the shipped text is not a pin: the round-1 form read GREEN
+  # through three reachable regressions, and only a matrix proves the rework reddens
+  # on them. It adds NO `Test-Script` block, so the harness total is unchanged.
+  [switch]$PinMatrix
 )
+
+if ($PinMatrix) {
+  # --- The V2 reddening matrix (Spec #3200 ST-8) ---------------------------------
+  # Runs BEFORE any fixture/lock work: this mode is a pure source transform over two
+  # files and must never touch the mock store, the event log or the real repo (G-540).
+  $script:mRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+  $pinFile = Join-Path $PSScriptRoot "test-scripts.ps1"
+  $srcFile = Join-Path $PSScriptRoot "pipeline-state.rs"
+  $work = Join-Path $script:mRoot ".opencode\tmp\3200\pin-matrix"
+  if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+  New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+  # Extract the pin body VERBATIM from this file: the harness is the only subject,
+  # so the matrix can never drift from the pin it claims to drive.
+  $pinLines = [System.IO.File]::ReadAllLines($pinFile)
+  $start = -1
+  for ($i = 0; $i -lt $pinLines.Count; $i++) {
+    if ($pinLines[$i].StartsWith('Test-Script "upload-evidence diagnoses the REAL cause')) { $start = $i; break }
+  }
+  if ($start -lt 0) { Write-Host "PIN MATRIX: FAIL - could not find the pin block"; exit 2 }
+  $end = -1
+  for ($i = $start + 1; $i -lt $pinLines.Count; $i++) {
+    if ($pinLines[$i] -eq '}') { $end = $i; break }
+  }
+  if ($end -lt 0) { Write-Host "PIN MATRIX: FAIL - could not find the pin block close"; exit 2 }
+  $pinBody = ($pinLines[($start + 1)..($end - 1)]) -join "`n"
+  if ($pinBody -notmatch 'A5: BOTH upload call sites') { Write-Host "PIN MATRIX: FAIL - the extracted body is not the CURRENT (method-scoped) pin"; exit 2 }
+
+  $src = [System.IO.File]::ReadAllText($srcFile)
+  $NL = if ($src.Contains("`r`n")) { "`r`n" } else { "`n" }
+
+  $stripLine = '            cmd.env_remove("GH_SESSION_TOKEN");'
+  $call1  = 'ports().gh.raw_unshadowed(&["image", "check-token"])'
+  $call1p = 'ports().gh.raw(&["image", "check-token"])'
+  $call2  = 'ports().gh.raw_unshadowed(&["image", image, "--repo", &repo])'
+  $call2p = 'ports().gh.raw(&["image", image, "--repo", &repo])'
+  $rawHead = '        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {' + $NL + '            let mut cmd = Command::new("gh");' + $NL + '            cmd.args(args);'
+  $ruHead  = '        fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String> {'
+
+  function Invoke-PinOn([string]$Text, [string]$Name) {
+    $dir = Join-Path $work $Name
+    $sd = Join-Path $dir '.opencode\scripts'
+    New-Item -ItemType Directory -Path $sd -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $sd 'pipeline-state.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
+    Push-Location -LiteralPath $dir
+    try { & ([scriptblock]::Create($pinBody)) | Out-Null; return @{ Green = $true; Msg = '' } }
+    catch { return @{ Green = $false; Msg = $_.Exception.Message } }
+    finally { Pop-Location }
+  }
+
+  $rows = @()
+  function Add-Row([string]$Id, [string]$Label, [string]$Text, [bool]$ExpectGreen, [bool]$Applied) {
+    $r = Invoke-PinOn $Text $Id
+    $script:rows += [pscustomobject]@{
+      Id = $Id; Label = $Label; Mutated = $Applied; Green = $r.Green; ExpectGreen = $ExpectGreen
+      Ok = ($r.Green -eq $ExpectGreen); Msg = $r.Msg
+    }
+  }
+
+  # C0 — the pristine shipped tree. The non-vacuity close: a pin that reddens on
+  # everything measures nothing.
+  Add-Row 'C0' 'pristine (shipped tree)' $src $true $false
+
+  # M1 — the strip deleted outright (the mutation the original pin already bit).
+  $m1 = $src.Replace($stripLine + $NL, '').Replace($stripLine, '')
+  Add-Row 'M1' 'adapter strip deleted' $m1 $false ($m1 -ne $src)
+
+  # M2 — ONE call site downgraded to the plain route.
+  $m2 = $src.Replace($call1, $call1p)
+  Add-Row 'M2' 'one call site -> plain raw' $m2 $false ($m2 -ne $src)
+
+  # H1 — the strip MOVED into the sibling raw(): a region-scoped count still saw 1,
+  # so the round-1 pin read GREEN here. A2 must redden.
+  $h1 = $src.Replace($stripLine + $NL, '').Replace($stripLine, '')
+  $h1 = $h1.Replace($rawHead, $rawHead + $NL + '            cmd.env_remove("GH_SESSION_TOKEN");')
+  Add-Row 'H1' 'strip MOVED into raw()' $h1 $false ($h1 -ne $src)
+
+  # H2 — BOTH sites plain raw, plus a comment naming the token twice: a raw-comment
+  # count reached 2 while zero calls routed. A5 must redden.
+  $h2 = $src.Replace($call1, ('// raw_unshadowed raw_unshadowed' + $NL + '                ' + $call1p)).Replace($call2, $call2p)
+  Add-Row 'H2' 'both sites plain raw + comment x2' $h2 $false ($h2 -ne $src)
+
+  # H3 — the strip present but UNREACHABLE behind an early return: a bare count was
+  # satisfied. A3 must redden.
+  $h3 = $src.Replace($ruHead, $ruHead + $NL + '            return self.raw(args);')
+  Add-Row 'H3' 'strip unreachable above an early return' $h3 $false ($h3 -ne $src)
+
+  # A4' — a strip added to raw() WHILE one remains in raw_unshadowed: the upload route
+  # is still correct, so only A4 names this. Its own control.
+  $a4 = $src.Replace($rawHead, $rawHead + $NL + '            cmd.env_remove("GH_SESSION_TOKEN");')
+  Add-Row "A4'" 'strip added to raw() as well' $a4 $false ($a4 -ne $src)
+
+  # C1 — the pre-#3200 world: the property lived in the ARM, not the adapter, so the
+  # shipped pin must redden on it. Read from the merge base ref when it is available;
+  # when the ref cannot be read, the row is reported as UNMEASURED, never assumed.
+  $c1Text = $null
+  try {
+    $prev = & git -C $script:mRoot rev-parse --verify --quiet 'origin/main:.opencode/scripts/pipeline-state.rs' 2>$null
+    if ($LASTEXITCODE -eq 0 -and $prev) {
+      $c1Text = (& git -C $script:mRoot show 'origin/main:.opencode/scripts/pipeline-state.rs' 2>$null) -join "`n"
+    }
+  } catch { $c1Text = $null }
+  if ($c1Text) { Add-Row 'C1' 'origin/main (property was in the arm)' $c1Text $false $true }
+  else { $script:rows += [pscustomobject]@{ Id='C1'; Label='origin/main source'; Mutated=$false; Green=$null; ExpectGreen=$false; Ok=$false; Msg='UNMEASURED: origin/main ref not readable' } }
+
+  Write-Output ""
+  Write-Output "=== ST-8 REDDENING MATRIX (pin body extracted verbatim from test-scripts.ps1) ==="
+  $bad = 0
+  foreach ($r in $rows) {
+    $reading = if ($null -eq $r.Green) { 'UNMEASURED' } elseif ($r.Green) { 'GREEN' } else { 'RED' }
+    $verdict = if ($r.Ok) { 'as-claimed' } else { '*** CONTRADICTION ***' }
+    if (-not $r.Ok) { $bad++ }
+    Write-Output ("{0,-4} {1,-42} mutated={2,-5} pin={3,-10} expected={4,-5} {5}" -f `
+      $r.Id, $r.Label, $r.Mutated, $reading, $(if ($r.ExpectGreen) { 'GREEN' } else { 'RED' }), $verdict)
+    if (-not $r.Ok -and $r.Msg) { Write-Output ("     " + $r.Msg) }
+  }
+  Write-Output ""
+  $reds = @($rows | Where-Object { $_.Green -eq $false }).Count
+  $greens = @($rows | Where-Object { $_.Green -eq $true }).Count
+  Write-Output ("rows=$($rows.Count)  RED=$reds  GREEN=$greens  contradictions=$bad")
+  if ($bad -ne 0) { Write-Output "PIN MATRIX: FAIL"; exit 1 }
+  Write-Output "PIN MATRIX: PASS (every hole reddens; the pristine tree stays green)"
+
+  # --- The SAME matrix against the PRE-REWORK pin, from HEAD --------------------
+  # This is the claim the rework exists to justify: the old pin read GREEN through
+  # H1/H2/H3. Rather than assert that, MEASURE it by extracting the old body from
+  # the committed file and driving the identical mutations through it. If the old
+  # pin does not reproduce the false greens, the rework is addressing a phantom.
+  $oldSrc = $null
+  try {
+    $oldText = (& git -C $script:mRoot show 'HEAD:.opencode/scripts/test-scripts.ps1' 2>$null) -join "`n"
+    if ($LASTEXITCODE -eq 0 -and $oldText) { $oldSrc = $oldText }
+  } catch { $oldSrc = $null }
+  if (-not $oldSrc) {
+    Write-Output ""
+    Write-Output "OLD PIN: UNMEASURED (HEAD:test-scripts.ps1 not readable) - the 'was GREEN' claim is NOT re-derived here"
+  } else {
+    $oldLines = $oldSrc -split "`r?`n"
+    $os = -1
+    for ($i = 0; $i -lt $oldLines.Count; $i++) {
+      if ($oldLines[$i].StartsWith('Test-Script "upload-evidence diagnoses the REAL cause')) { $os = $i; break }
+    }
+    $oe = -1
+    if ($os -ge 0) { for ($i = $os + 1; $i -lt $oldLines.Count; $i++) { if ($oldLines[$i] -eq '}') { $oe = $i; break } } }
+    if ($os -lt 0 -or $oe -lt 0) {
+      Write-Output ""
+      Write-Output "OLD PIN: UNMEASURED (the block was not found in HEAD) - the 'was GREEN' claim is NOT re-derived here"
+    } else {
+      $oldBody = ($oldLines[($os + 1)..($oe - 1)]) -join "`n"
+      $fnOldOn = {
+        param([string]$Text, [string]$Name)
+        $dir = Join-Path $work ("old-" + $Name)
+        $sd = Join-Path $dir '.opencode\scripts'
+        New-Item -ItemType Directory -Path $sd -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $sd 'pipeline-state.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
+        Push-Location -LiteralPath $dir
+        try { & ([scriptblock]::Create($oldBody)) | Out-Null; return $true }
+        catch { return $false }
+        finally { Pop-Location }
+      }
+      Write-Output ""
+      Write-Output "=== THE PRE-REWORK PIN on the SAME mutations (proves the holes were real) ==="
+      $oldRows = [ordered]@{ 'C0' = $src; 'H1' = $h1; 'H2' = $h2; 'H3' = $h3; "A4'" = $a4 }
+      $falseGreens = @()
+      foreach ($k in $oldRows.Keys) {
+        $g = & $fnOldOn $oldRows[$k] $k
+        $reading = if ($g) { 'GREEN' } else { 'RED' }
+        Write-Output ("{0,-4} old-pin={1}" -f $k, $reading)
+        if ($g -and $k -ne 'C0') { $falseGreens += $k }
+      }
+      Write-Output ""
+      if ($falseGreens.Count -gt 0) {
+        Write-Output ("FALSE GREENS REPRODUCED ON THE OLD PIN: " + ($falseGreens -join ', ') + " - the rework reddens each of these (see the matrix above)")
+      } else {
+        Write-Output "OLD PIN: no false green reproduced - the rework's premise is NOT confirmed on this tree"
+      }
+    }
+  }
+  exit 0
+}
 
 if ($SelfTestWebviewOnly) {
   $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -1550,22 +1737,200 @@ Test-Script "upload-evidence uploads via gh image (user-attachments URL)" {
 #       a per-round retry — a retry cannot change the reading and costs a round.
 Test-Script "upload-evidence diagnoses the REAL cause (credential precedence, not extension/SAML)" {
   $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
-  $m = [regex]::Match($src, '(?s)"upload-evidence" =>.*?\n        "health" =>')
-  if (-not $m.Success) { throw "could not locate the upload-evidence arm" }
-  $arm = $m.Value
-  # (1) the credential is stripped from BOTH spawns — a single strip leaves one path shadowed.
-  #     Since #3200 the strip lives in the ADAPTER (`GhCliApi`), not in this arm: the
-  #     call site holds no spawn at all (SM-2), so the property is asserted where it now
-  #     LIVES. Asserting `env_remove` HERE would demand a spawn the seam forbids — a pin
-  #     that fails a correct implementation.
-  $adapter = [regex]::Match($src, '(?s)impl GithubApi for GhCliApi \{.*?fn raw_opt')
-  if (-not $adapter.Success) { throw "could not locate the live gh adapter" }
-  $strips = [regex]::Matches($adapter.Value, 'env_remove\("GH_SESSION_TOKEN"\)').Count
-  if ($strips -lt 1) { throw "the live gh adapter must strip GH_SESSION_TOKEN on the upload route - a stale variable would still shadow the browser session (#3144)" }
-  # BOTH call sites (pre-flight + upload) must reach that stripped route: a plain `raw`
-  # would shadow the browser session while looking correct.
+
+  # ── A1 — the instrument: comment-blind, METHOD-scoped, brace-matched ─────────
+  # This pin's own history is why the shape is this careful. It once counted the
+  # strip over the REGION `impl GithubApi for GhCliApi { ... fn raw_opt` and the
+  # route names over RAW arm text, so it read GREEN through three reachable
+  # regressions of the exact property it claims to own:
+  #   H1  the strip MOVED into the sibling `raw()`        (a region is not a method)
+  #   H2  both call sites on plain `raw`, plus a comment
+  #       naming `raw_unshadowed` twice                   (a text count is not a call)
+  #   H3  the strip present but UNREACHABLE behind an
+  #       early `return`                                  (a count has no control flow)
+  # A region-scoped, comment-inflated, control-flow-blind assertion is not a pin.
+  # Every assertion below names the mutation that MUST redden it, and the V2 matrix
+  # under .opencode/tmp/3200/ drives all of them from this SHIPPED text.
+  #
+  # The subject is scanned ONCE into parallel line arrays that differ only in what
+  # the scan removes:
+  #   $textLines — `//` comments removed, string literals KEPT. The assertion
+  #                subject: `env_remove("GH_SESSION_TOKEN")` and the method names.
+  #   $maskLines — `//` comments removed AND string literals blanked with LENGTH
+  #                PRESERVED. Used for STRUCTURE (brace matching) and for the A3
+  #                control-flow leg, so a message literal can neither open a block
+  #                nor satisfy (or break) a token assertion, while every (line, col)
+  #                position it yields stays valid against $textLines.
+  # The `//`-to-EOL strip is STRING-AWARE, so the `format!("gh {}", ...)` lines are
+  # not truncated — the same shape and the same reason as `Remove-NonCode` in
+  # .opencode/scripts/check-ports-seam.ps1:133-153. Multi-line raw/byte strings are
+  # not modelled; the machine uses none.
+  $textLines = New-Object System.Collections.Generic.List[string]
+  $maskLines = New-Object System.Collections.Generic.List[string]
+  foreach ($ln in ($src -split "`n")) {
+    $textSb = New-Object System.Text.StringBuilder
+    $maskSb = New-Object System.Text.StringBuilder
+    $i = 0
+    $inStr = $false
+    while ($i -lt $ln.Length) {
+      $c = $ln[$i]
+      if ($inStr) {
+        if ($c -eq '\' -and ($i + 1) -lt $ln.Length) { [void]$textSb.Append($ln.Substring($i, 2)); [void]$maskSb.Append('  '); $i += 2; continue }
+        if ($c -eq '"') { $inStr = $false }
+        [void]$textSb.Append($c); [void]$maskSb.Append(' '); $i++; continue
+      }
+      if ($c -eq '/' -and ($i + 1) -lt $ln.Length -and $ln[$i + 1] -eq '/') { break }
+      if ($c -eq '"') { $inStr = $true; [void]$textSb.Append($c); [void]$maskSb.Append(' '); $i++; continue }
+      [void]$textSb.Append($c); [void]$maskSb.Append($c); $i++
+    }
+    $textLines.Add($textSb.ToString()); $maskLines.Add($maskSb.ToString())
+  }
+
+  # Match a brace from ($LineIdx, $Col) to its closing brace. A file whose braces do
+  # not balance THROWS here — the pin refuses to guess an extent from a lazy regex.
+  $findBlock = {
+    param($Lines, $LineIdx, $Col)
+    $depth = 0
+    $seen = $false
+    for ($li = $LineIdx; $li -lt $Lines.Count; $li++) {
+      $s = $Lines[$li]
+      $from = if ($li -eq $LineIdx) { $Col } else { 0 }
+      for ($ci = $from; $ci -lt $s.Length; $ci++) {
+        $ch = $s[$ci]
+        if ($ch -eq '{') { $depth++; $seen = $true }
+        elseif ($ch -eq '}') {
+          $depth--
+          if ($seen -and $depth -eq 0) { return @{ EndLine = $li; EndCol = $ci } }
+        }
+      }
+    }
+    throw "unbalanced braces from line $($LineIdx + 1) - the pin refuses to guess a method extent"
+  }
+
+  # Text between two (line, col) positions of a given line array.
+  $slice = {
+    param($Lines, $SLine, $SCol, $ELine, $ECol)
+    $out = New-Object System.Text.StringBuilder
+    for ($li = $SLine; $li -le $ELine; $li++) {
+      $s = $Lines[$li]
+      $a = if ($li -eq $SLine) { $SCol } else { 0 }
+      $b = if ($li -eq $ELine) { $ECol } else { $s.Length }
+      if ($b -gt $a) { [void]$out.Append($s.Substring($a, $b - $a)) }
+      if ($li -lt $ELine) { [void]$out.Append("`n") }
+    }
+    return $out.ToString()
+  }
+
+  # Blank string literals while PRESERVING LENGTH, so offsets computed against the
+  # original text stay valid for a masked search (A3's `return` leg).
+  $maskStrings = {
+    param([string]$Text)
+    $sb = New-Object System.Text.StringBuilder
+    $inStr = $false
+    $i = 0
+    while ($i -lt $Text.Length) {
+      $c = $Text[$i]
+      if ($inStr) {
+        if ($c -eq '\' -and ($i + 1) -lt $Text.Length) { [void]$sb.Append('  '); $i += 2; continue }
+        if ($c -eq '"') { $inStr = $false }
+        [void]$sb.Append(' '); $i++; continue
+      }
+      if ($c -eq '"') { $inStr = $true; [void]$sb.Append(' '); $i++; continue }
+      [void]$sb.Append($c); $i++
+    }
+    return $sb.ToString()
+  }
+
+  # A1 — locate `impl GithubApi for GhCliApi`, then take `fn raw_unshadowed` INSIDE
+  # it by brace matching. Structure is matched on $maskLines (string literals
+  # blanked, length PRESERVED), so the (line, col) positions it yields are valid
+  # against $textLines — a comment or a message literal can neither open nor close
+  # a block. A missing impl or method is a FAILED instrument, never a vacuous pass
+  # over an empty population (G-524).
+  $implLine = -1
+  for ($i = 0; $i -lt $maskLines.Count; $i++) {
+    if ($maskLines[$i] -match '^\s*impl\s+GithubApi\s+for\s+GhCliApi\s*\{') { $implLine = $i; break }
+  }
+  if ($implLine -lt 0) { throw "A1: could not locate 'impl GithubApi for GhCliApi' - refusing to measure an empty population" }
+  $implCol = $maskLines[$implLine].IndexOf('{')
+  $implEnd = & $findBlock $maskLines $implLine $implCol
+
+  $fnOpen = {
+    param($Lines, $FromLine, $ThroughLine)
+    for ($i = $FromLine; $i -le $ThroughLine; $i++) {
+      $p = $Lines[$i].IndexOf('{')
+      if ($p -ge 0) { return @{ Line = $i; Col = $p } }
+    }
+    return $null
+  }
+
+  $ruLineIdx = -1
+  for ($i = $implLine; $i -le $implEnd.EndLine; $i++) {
+    if ($maskLines[$i] -match '^\s*fn\s+raw_unshadowed\s*\(') { $ruLineIdx = $i; break }
+  }
+  if ($ruLineIdx -lt 0) { throw "A1: 'fn raw_unshadowed' is NOT inside 'impl GithubApi for GhCliApi' - the strip cannot be where the trait method is not" }
+  $ruOpen = & $fnOpen $maskLines $ruLineIdx $implEnd.EndLine
+  if ($null -eq $ruOpen) { throw "A1: could not find the opening brace of 'fn raw_unshadowed'" }
+  $ruEnd = & $findBlock $maskLines $ruOpen.Line $ruOpen.Col
+  $ruBody = & $slice $textLines $ruOpen.Line ($ruOpen.Col + 1) $ruEnd.EndLine $ruEnd.EndCol
+  # The extraction must name EXACTLY ONE method: if the body still contains a
+  # sibling `fn raw(`, everything below is region-scoped again and means nothing.
+  if ($ruBody.Contains('fn raw(')) { throw "A1: the extracted 'raw_unshadowed' body contains 'fn raw(' - the extent spans more than one method, so the strip assertions below are region-scoped again" }
+  if ($ruBody.Trim().Length -eq 0) { throw "A1: the extracted 'raw_unshadowed' body is EMPTY - a vacuous subject cannot carry an assertion" }
+
+  # A2 — exactly ONE strip, INSIDE that method.  REDDENS ON H1 (the strip moved
+  # into the sibling `raw()` leaves this count at 0, where a region-scoped count saw 1).
+  $stripTok = 'env_remove("GH_SESSION_TOKEN")'
+  $strips = [regex]::Matches($ruBody, [regex]::Escape($stripTok)).Count
+  if ($strips -ne 1) {
+    throw "A2: the live upload route must strip GH_SESSION_TOKEN EXACTLY ONCE inside 'fn raw_unshadowed' (found $strips) - a stale variable would still shadow the browser session (#3144), and a strip in ANY other method does not protect this route (H1)"
+  }
+
+  # A3 — no EARLY EXIT above the strip: a `return` token before it makes the strip
+  # unreachable. REDDENS ON H3 (`return self.raw(args);` as the method's first
+  # statement - the strip text is still present, so A2 alone stays green).
+  $stripIdx = $ruBody.IndexOf($stripTok)
+  if ($stripIdx -lt 0) { throw "A3: the strip is not inside the extracted body - the subject is inconsistent with A2" }
+  $ruMasked = & $maskStrings $ruBody
+  if ($ruMasked.Substring(0, $stripIdx) -match '\breturn\b') {
+    throw "A3: a 'return' occurs ABOVE the GH_SESSION_TOKEN strip inside 'fn raw_unshadowed' - the strip is UNREACHABLE, so the upload route is not protected (H3)"
+  }
+
+  # A4 — the strip belongs to the UPLOAD route only: the sibling `raw()` carries
+  # ZERO strips.  REDDENS on A4' (a strip in raw() while one remains here - the
+  # upload route is fine, but every OTHER gh call now silently loses a credential
+  # the operator may have meant to supply).
+  $rawLineIdx = -1
+  for ($i = $implLine; $i -le $implEnd.EndLine; $i++) {
+    if ($maskLines[$i] -match '^\s*fn\s+raw\s*\(') { $rawLineIdx = $i; break }
+  }
+  if ($rawLineIdx -lt 0) { throw "A4: could not locate 'fn raw' inside 'impl GithubApi for GhCliApi'" }
+  $rawOpen = & $fnOpen $maskLines $rawLineIdx $implEnd.EndLine
+  if ($null -eq $rawOpen) { throw "A4: could not find the opening brace of 'fn raw'" }
+  $rawEnd = & $findBlock $maskLines $rawOpen.Line $rawOpen.Col
+  $rawBody = & $slice $textLines $rawOpen.Line ($rawOpen.Col + 1) $rawEnd.EndLine $rawEnd.EndCol
+  if ($rawBody.Contains('fn raw_unshadowed(')) { throw "A4: the extracted 'raw' body contains 'fn raw_unshadowed(' - the extent is wrong, so the zero below is not a reading" }
+  $rawStrips = [regex]::Matches($rawBody, [regex]::Escape($stripTok)).Count
+  if ($rawStrips -ne 0) {
+    throw "A4: 'fn raw' must carry ZERO GH_SESSION_TOKEN strips (found $rawStrips) - the strip is scoped to the upload route; on the plain route it strips a credential every other gh call may rely on (A4')"
+  }
+
+  # A5 — EXACTLY TWO upload call sites reach the stripped route, counted in the
+  # COMMENT-STRIPPED arm.  REDDENS ON H2/H2m (both or one site on plain `raw` plus
+  # a comment naming `raw_unshadowed` twice: comments are gone, so the count is the
+  # CALL count). The negative leg matches `ports().gh.raw(` WITH the `(` — never the
+  # bare `raw` prefix, because `raw_unshadowed(` begins with the same characters and
+  # a bare-prefix test would redden the CORRECT tree. `let repo = gh_repo()?;` is a
+  # gh read that is NOT an upload route and is deliberately not counted.
+  $arm = [regex]::Match(($textLines -join "`n"), '(?s)"upload-evidence" =>.*?\n        "health" =>').Value
+  if (-not $arm) { throw "A5: could not locate the upload-evidence arm (comment-stripped)" }
   $routed = [regex]::Matches($arm, 'raw_unshadowed').Count
-  if ($routed -lt 2) { throw "BOTH upload call sites must use the credential-stripped port method (raw_unshadowed), found $routed - one plain route would still shadow the browser session" }
+  if ($routed -ne 2) {
+    throw "A5: BOTH upload call sites must route through the credential-stripped port method (raw_unshadowed), found $routed - one plain route would still shadow the browser session (H2)"
+  }
+  if ($arm.Contains('ports().gh.raw(')) {
+    throw "A5: a bare 'ports().gh.raw(' remains in the upload-evidence arm - a plain route would shadow the browser session (H2)"
+  }
   # (2) the pre-flight uses the tool's OWN check, not a hand-rolled probe.
   if ($arm -notmatch 'check-token') { throw "the pre-flight must call the extension's own `gh image check-token` - an inferred cause is what produced seven wrong diagnoses" }
   # (3) the real cause is NAMED, and the two false faces are explicitly disclaimed.
