@@ -13,3 +13,345 @@ Derived from the #2797 QA Plan. **Verification policy: `static`** — this is a 
 - [ ] F-3 (AC3) Maintainers/collaborators AND the state machine can still post `Status`/`Triage Plan`/`Tests Runs` comments on a locked issue. Expected: a collaborating agent/tester posts via the state machine (`comment --prefix Status` / a pending draft flush: `triage-plan.md` → `## Triage Plan`, `tests-runs.md` → `## Tests Runs`) onto a locked issue → HTTP 201 and the comment appears on the timeline; no 403 lock error; subsequent pipeline phases proceed. Edge: exercise each relevant prefix on the locked issue; confirm the lock does NOT break the state machine's auto side-effects (project Status-field transition mirror, `tests-commit`, plan assembly); prefer posting on a benign/scratch pipeline issue rather than the live feature issue. **No `telemetry_spans` leg — config-only.**
 - [ ] F-4 (AC4) A repo-level guard is active for future issues AND a newly created backlog issue is comment-safe at birth. Expected: (a) `gh api repos/FredoAi/fredo/interaction-limits` reports `limit: "collaborators_only"` (a valid GitHub enum; NOT `contributors_only`/`existing_users`) at repo scope, AND/OR a documented lock-on-create policy exists (search `CONTRIBUTING.md`, `docs/`, `.github/`); (b) `gh issue create` (via the state machine `create-issue`) yields a newly created backlog issue that is born `locked:true` (or protected by the interaction limit so non-collaborator comments are stopped). Pass if ≥1 repo-level guard IS present AND the new issue is comment-safe; fail only if there is NO guard, NO documented policy, AND a new issue is born unlocked. Edge: the interaction-limit window must match the planning decision (`six_months` default; temporary by design — the re-apply cadence must be documented, NFR-WINDOW-1); verify the lock-on-create mechanism actually yields `locked:true` at creation, not via a manual follow-up (config completeness); interaction limits are repo-wide and affect all issues — record whether it breaks collaborator commenting on non-pipeline issues. **No `telemetry_spans` leg — config-only.**
 - [ ] F-5 (AC5, negative) Every pre-existing external-author comment on open pipeline issues is flagged and excluded from every context/verdict read. Expected: for each open pipeline issue, `gh api repos/FredoAi/fredo/issues/<n>/comments` and read each comment's `author_association`; every comment whose value is NOT a write-capable role is flagged/identified (manifest recorded) so it is excluded from agent context; the flagged count matches the observed external-comment count. **Trusted (write-capable) roles = `OWNER`/`MEMBER`/`COLLABORATOR` PLUS the pipeline's own posting principal (`BOT`/`MANNEQUIN` — the state machine posts `Status`/`Triage Plan`/`Tests Runs` as a bot/mannequin, so those MUST NOT be flagged or verdict parsing breaks). Flagged roles = `NONE`/`CONTRIBUTOR`/`FIRST_TIME_CONTRIBUTOR`/`FIRST_TIMER`.** Edge: bots/dependabot that are NOT the pipeline's own principal are external; PR comments vs issue comments; timestamps relative to the lock; the pipeline's trusted-context ingestion (`get_issue_comments`/`latest_evidence_comment`/`count_verdict_comments_in_round`) MUST ACTIVELY exclude flagged authors, not merely note them — otherwise AC5 is a silent false pass. **No `telemetry_spans` leg — config-only.**
+
+---
+
+# #3200 rows — pipeline machine ports (ADDED by Spec #3200)
+
+Scope: `.opencode/scripts/pipeline-state.rs` dependency ports (`GithubApi` / `Git` / `Workspace` /
+`Clock`), the single selection seam `ports()`, and `docs/adr/0009-pipeline-machine-ports.md`.
+**Verification policy: `static`** (N-5 in the plan) — AC1's harness run is a *process receipt* produced
+by the developer/tester; every other leg is a source / grep / probe reading. No `telemetry_spans` leg
+applies; no `cargo`/`pnpm` build is a gate. Row ids continue from the highest pre-existing id in this
+file (F-5).
+
+**G-431 note (absence-proof self-hit) — READ BEFORE EDITING THIS FILE.** Several rows below ban or
+search for the mock-mode predicate and the raw-gh helper name. **Two defences, and the second is
+mandatory because the first is incomplete:**
+
+1. **Construction (primary).** The **assertion rows** build the pattern at run time
+   (`$pat = 'mock_' + 'mode'`; `$pat = 'run_' + 'gh('`) rather than spelling it as a literal, so the
+   row's own mechanism cannot become a hit against itself.
+2. **The allowlist (mandatory, not optional).** **Prose in this suite DOES mention both tokens** — the
+   cross-references, the mutation descriptions and the exploratory probes name them to explain what is
+   forbidden. That residual is deliberate and unavoidable (a row that forbids a token must be able to
+   say which), so `.opencode/scripts/check-ports-seam.ps1` **MUST enumerate `.opencode/tests/**` in its
+   evidence allowlist.** Stated this way on purpose: claiming the suite never spells the token would be
+   false, and a guard that scans raw text without the allowlist reddens on the rows that *require* it to
+   exist.
+
+**Residual, dispositioned (G-445):** the literal occurrences are **prose only** — never inside a
+`$pat = …` assertion, never inside a `Select-String -Pattern` argument. A future editor adding a new
+literal assertion must join the token as above. If the guard's allowlist cannot be widened, the
+alternative is to reword the prose to describe the predicate without spelling it ("the mock-detection
+predicate", "the raw-gh helper") — but that loses the mutation descriptions' precision, which is why the
+allowlist is the chosen route.
+
+**Measurement discipline (binding on every row below).** Every count is asserted **with the command
+that produced it, pasted verbatim beside the number**. A bare count is not evidence: the `grep` tool
+and `Select-String` count MATCHING LINES while `[regex]::Matches` counts OCCURRENCES, and the subject
+file moved ~370 lines during this spec's own planning. `file:line` appears below only as orientation.
+
+---
+
+- [ ] F-6 (R-1 / AC1 — harness parity, **relational**) Run the oracle and compare to a
+  COMMIT-PINNED baseline.
+  **Executor:** DEVELOPER (ST-0 capture) then TESTER (after-run).
+  **Baseline (ST-0, on the pristine fork tip, before the first `pipeline-state.rs` edit):**
+  record `git rev-parse HEAD` as the baseline commit SHA, then run
+  `powershell -File .opencode/scripts/test-scripts.ps1` and quote verbatim the four summary lines
+  (`Total:` / `Passed:` / `Failed:` / `Skipped:`; the last two are conditional and normally ABSENT),
+  plus `rust-script .opencode/scripts/pipeline-state.rs --action verify` → `INTEGRITY: OK`.
+  **After (ST-7, on the completed spec tip):** run the same two commands and quote the same lines.
+  **Expected:** `Total:` on the spec tip is **identical** to the baseline `Total:`; `Passed:` equals
+  `Total:`; **no `Failed:` line**; **no `Skipped:` line**; `INTEGRITY: OK` present.
+  **Disposition:** a `Total:` that **SHRINKS** is an unconditional **FAIL** (lost coverage). A `Total:`
+  that **GROWS** is also a **FAIL** under the governing reading (resolution 1): this spec's new
+  checks live in `.opencode/scripts/check-ports-seam.ps1`, **outside this count by construction**.
+  A skip is **not** a pass and may never be offered as one.
+  **Edge cases:** the baseline MUST be captured at the `spec/3200` fork point; if the commissioned
+  Machinist batch lands between capture and measurement, the baseline is **re-captured at the new fork
+  point** — it is never carried forward and never renormalised. A baseline quoted from memory, from an
+  earlier session, or without its SHA is **not a baseline** and the row is UNVERIFIED, not PASS.
+  **Mutation that must redden it:** add one `Test-Script` block anywhere in
+  `.opencode/scripts/test-scripts.ps1` → `Total:` grows → red. Second mutation: delete one existing
+  `Test-Script` block → `Total:` shrinks → red. A row that only asserted "zero failures" would stay
+  green under both — that is why this row is relational.
+- [ ] F-7 (R-1 / AC1 — `Failed:` is gated, not printed) Confirm the failure observable is the
+  **absence** of a line, not a `Failed: 0` line. Expected: in the F-6 after-run, the literal `Failed:`
+  and `Skipped:` strings do **not** appear anywhere in the report
+  (`$out -match 'Failed:\s*0'` is **FALSE** — the harness prints the line only when
+  `$failed -gt 0`). Edge: a tester who "greps for `Failed: 0`" will conclude the report is malformed;
+  the correct reading is absence. **Mutation that must redden it:** change the harness to always print
+  `Failed: $failed` → this row reddens (an unconditional line is a changed summary shape), and
+  `test-scripts.ps1`'s own summary contract is broken. (G-271: this row asserts the AC's observable —
+  zero failures — not an invented literal.)
+- [ ] F-8 (R-1a / R-1b — mock-backed actions unchanged) One full synthetic spec through the mock,
+  end to end, asserting each step's emitted line. **Executor:** TESTER.
+  Run against a scratch mock store (`FREDO_MOCK_GH=1`, fresh `FREDO_MOCK_STORE`):
+  `create-issue` → `transition` (planning→implementation) → `comment` → a `tests-runs.md` verdict
+  flush → `audit-record --verdict success`.
+  **Expected:** `CREATED:`, `TRANSITIONED:`, `COMMENTED:`, `SIDE-EFFECTS:`, `AUDIT RECORDED:` each
+  appear with their **full shape** (see F-9..F-14) and the run exits 0.
+  **Edge:** the three surviving mock-mode consumers must fire with byte-identical messages — see R-17.
+  **Mutation that must redden it:** delete one `mock_gh_issue` arm in the mock adapter → a step FAILs
+  or emits nothing → red.
+- [ ] F-9 (R-2 / AC2 — `CREATED:` full shape) Assert the **whole emitted line**, not the prefix.
+  Source shape: `CREATED: {}` where `{}` is the created issue URL/identifier the create path returned.
+  **Expected:** the line matches `^CREATED: \S+$` **and** the payload is the same value the action
+  reported as created (cross-read it back from the mock store / `gh issue view`).
+  **Edge:** `CREATED:` is printed from more than one path — confirm the one under test emitted it.
+  **Mutation that must redden it:** reformat to `CREATED - {}` or append a suffix → the anchored
+  `^CREATED: ` match reddens. A prefix-only assertion (`-notmatch "CREATED:"`) would stay **green** —
+  that mutation is exactly why this row exists.
+  **Note for `main`'s verify head:** `test-scripts.ps1` asserts `-notmatch "CREATED:"` today (a
+  presence check). This row is the **strengthening** the UI/UX cross-request asked for; it does not
+  replace that assertion.
+- [ ] F-10 (R-2 / AC2 — `TRANSITIONED:` full shape, THREE joins) Source shape:
+  `TRANSITIONED: {} -> {} (label: {})` — from-phase, to-phase **and** the applied label are all part
+  of the contract. **Expected:** for a `testing -> audit` transition the line is exactly
+  `TRANSITIONED: testing -> audit (label: <label>)` with the real label string, and a `-> ` arrow with
+  single spaces. Edge: the human-authorized rework line is a **different** token
+  (`HUMAN-AUTHORIZED REWORK:`) — do not accept it in place of `TRANSITIONED:`.
+  **Mutation that must redden it:** drop the `(label: {})` clause, or change the arrow spacing, or
+  emit the to-phase twice → red. A `-notmatch "TRANSITIONED:"` check stays green under all three.
+- [ ] F-11 (R-2 / AC2 — `BLOCKED:` two distinct shapes, and the stream they use) `BLOCKED:` is emitted
+  in **two different contracts** and they must not be conflated.
+  (a) **Gate refusal:** `println!` → **stdout**, and the process exits **0**. Source shapes:
+  `BLOCKED: actor {} not allowed to {}` and `BLOCKED: {}` (free-form reason).
+  (b) **Worktree post-condition failure:** `eprintln!` → **stderr**, and the process exits
+  **non-zero**.
+  **Expected:** (a) a role-gate refusal (e.g. `--agent developer --action audit-record`) prints
+  `BLOCKED: actor developer not allowed to audit-record` on **stdout** and `$LASTEXITCODE` is `0`;
+  (b) a worktree post-condition failure prints `BLOCKED: <action> at <path> — <reason>` on **stderr**
+  and exits non-zero.
+  **Edge:** asserting "a refusal exits 0" and then applying it to (b) FAILS a correct tree — these are
+  two contracts and the row must state which it reads.
+  **Mutation that must redden it:** route (a) to stderr → red; or make (b) exit 0 → red.
+- [ ] F-12 (R-2 / AC2 — `COMMENTED:` full shape) Source shape: `COMMENTED: {} on #{}` — the **derived
+  header** and the issue number. **Expected:** a `Status` flush prints `COMMENTED: ## Status on #<n>`
+  (header text as the machine derives it, issue number as the real number). Edge: headers such as
+  `## Triage Plan`, `## Tests Runs`, `## Developer ST-<id> — verification`,
+  `## Development Summary (round <n>)` are all valid values of the first join — quote the one the run
+  actually posted. **Mutation that must redden it:** swap the joins (`COMMENTED: #<n> on ## Status`) or
+  drop ` on #` → red. A `-notmatch "COMMENTED: Tests Runs"` check catches only one header value.
+- [ ] F-13 (R-2 / AC2 — `TESTS COMMITTED:` full shape, TWO joins + pluralisation) Source shape:
+  `TESTS COMMITTED: feature '{}' ({} file(s)) to main`. **Expected:** `TESTS COMMITTED: feature
+  'pipeline-hygiene' (<n> file(s)) to main`, with the single-quoted feature name, the file count, the
+  literal `file(s)` and the trailing ` to main`. Edge: a NO-SUITES declaration prints a different
+  notice and must not be accepted here. **Mutation that must redden it:** change `to main` to `to
+  trunk`, or drop `file(s)` → red.
+- [ ] F-14 (R-2 / AC2 — the remaining token families, one row, one anchored full-shape assertion each)
+  For each token below assert the **anchored full shape** against a real invocation that emits it.
+  Each line states its argument joins; a token whose joins are missing is a red. (35 rows; the
+  enumeration was produced by a full scan of `println!` literals in the post-change source, not from
+  the UI/UX list — that list is a subset.)
+  | Token | Full emitted shape (argument joins) | Reddening mutation |
+  |---|---|---|
+  | `CLOSED:` | `CLOSED: #{n} as {phase}` — and a SECOND shape `CLOSED: #{n} (app/dependabot)` on the dependabot path | drop ` as {phase}` |
+  | `EDITED:` | `EDITED: #{n} body replaced (body hash {hash})` | drop the hash clause |
+  | `NO-OP:` | `NO-OP: #{n} body is unchanged (identical content); nothing recorded` | truncate the tail |
+  | `LINKED:` / `ALREADY LINKED:` | `LINKED: #{n} revises #{r}` / `ALREADY LINKED: #{n} already revises #{r}` | collapse the two tokens into one |
+  | `REVISES:` | `REVISES: #{n} (intent {intent})` | drop ` (intent …)` |
+  | `UNBLOCKED:` | `UNBLOCKED: #{n}` | add a suffix |
+  | `WORKTREE CREATED` | `WORKTREE CREATED (detached at {base} @ {commit}): {path}` | drop ` @ {commit}` |
+  | `WORKTREE EXISTS (reused):` | `WORKTREE EXISTS (reused): {path} @ {head}` | drop ` @ {head}` |
+  | `WORKTREE REMOVED:` | `WORKTREE REMOVED: {path}` | swap to `WORKTREE DELETED:` |
+  | `=== PIPELINE STATE ===` | the context block's fixed field labels (`Phase:`, `Feature:`, `Validation:`) and its closing `====================` rule | drop the rule, or reorder two labels |
+  | `TRIAGE A2A FILE CREATED:` | `TRIAGE A2A FILE CREATED: {path}` | drop the path |
+  | `TRIAGE PLAN DRAFTED:` | `TRIAGE PLAN DRAFTED: {path} (sections: {n})` | drop ` (sections: …)` |
+  | `SPEC BRANCH CREATED:` | `SPEC BRANCH CREATED: {branch}` | swap to `BRANCH CREATED:` |
+  | `SPEC PR CREATED:` | `SPEC PR CREATED: {url}` | drop `SPEC ` |
+  | `SPEC PR MERGED:` / `SPEC MAINT PR MERGED:` | `SPEC PR MERGED: #{n}` / `SPEC MAINT PR MERGED: {url} ({branch})` | merge the two tokens |
+  | `PLAN UPDATED:` | `PLAN UPDATED: {path} section '{key}' replaced` | drop the section key |
+  | `SWEPT:` | `SWEPT: orphaned worktree dirs removed: {list}` | drop the comma join |
+  | `ROOT LEASE RELEASED:` | `ROOT LEASE RELEASED: #{n} no longer holds the repo root ({cause})` | drop the parenthesised cause |
+  | `SYNCED:` | `SYNCED: local \`main\` fast-forwarded to origin/main (working tree preserved)` | reword the tail |
+  | `RECOVERY:` | `RECOVERY: re-posted the missing \`## Triage Plan\` comment on #{n}` | drop the issue join |
+  | `PRUNED LOGS:` | `PRUNED LOGS: {n} file(s) (older than 7d or >200MB)` | drop the threshold clause |
+  | `FINAL STATUS POSTED:` | `FINAL STATUS POSTED: #{n}` | add a suffix |
+  | `AUDIT RECORDED:` | `AUDIT RECORDED: {verdict} on #{n}` | swap the joins |
+  | `EVIDENCE UPLOADED:` | `EVIDENCE UPLOADED: #{n} -> {url} ({image})` | drop the parenthesised image |
+  | `IMPROVEMENT COMMENTED:` | `IMPROVEMENT COMMENTED: round {n} on #{n}` | drop `round` |
+  | `SPEC SIZE RECORDED:` | `SPEC SIZE RECORDED: {n} story points` | change the unit |
+  | `GUARDRAIL ID ALLOCATED:` | `GUARDRAIL ID ALLOCATED: G-{NNN} on #{n} — …` | zero-pad style change |
+  | `RECONCILED:` | `RECONCILED: superseding \`## Tests Runs (round {n})\` verdict posted on #{n} (…)` | drop the round |
+  | `SIDE-EFFECTS:` | `SIDE-EFFECTS: {a}; {b}` (semicolon-joined) | change the separator |
+  | `LOCKED ON CREATE:` / `LOCKED:` | `LOCKED ON CREATE: #{n}` / `LOCKED: #{n} ({title})` | merge the tokens |
+  | `HARDENING:` | `HARDENING: locked {a} open pipeline issue(s); skipped {b} …; failed {c}` | drop one counter |
+  | `INTERACTION LIMIT SET:` | `INTERACTION LIMIT SET: collaborators_only (six_months) on {repo}` | change the enum |
+  | `DEPENDABOT PRS:` | `DEPENDABOT PRS: closed {a} …; skipped {b} …; failed {c}` | drop one counter |
+  | `INTEGRITY: OK` | `INTEGRITY: OK — record is append-only and unmodified` (em dash + clause) | prefix-only match stays green — see F-15 |
+  | `INTEGRITY: TAMPER DETECTED` | `INTEGRITY: TAMPER DETECTED` then one indented problem line each | drop the problem lines |
+  **Expected:** every row of the table is exercised by the invocation that can emit it, and the quoted
+  line matches its anchored shape. Rows whose action cannot run in this round (a real merge, a real
+  upload) are **`logic-verified, no discriminating run`** — quote the emitted `println!` from the
+  post-change source and say the action is not executable statically. Never claim a run you did not do.
+  **Edge:** `WARNING:`, `NOTE:`, `SKIPPED:`, `MOCK COMMIT:` and `Record integrity:` are also printed
+  and are **not** in the frozen token list for AC2 — do not count them as failures, and do not accept
+  one in place of the token under test.
+- [ ] F-15 (R-2 / AC2 — `INTEGRITY:` is not prefix-sufficient) The success line is
+  `INTEGRITY: OK — record is append-only and unmodified` (em dash U+2014 and the clause). The tamper
+  line is bare `INTEGRITY: TAMPER DETECTED`. **Expected:** assert the full success line including the
+  clause, AND that the tamper line does **not** carry the clause. Edge: an existing harness assertion
+  (`-notmatch "INTEGRITY: OK"`) is prefix-only and would stay green if the clause were dropped — this
+  row is the discriminating one. **Mutation that must redden it:** replace the em dash with a hyphen,
+  or drop the clause → red.
+- [ ] F-16 (R-3 / AC3 — leg (a): ≤1 root-resolution spawn) **Executor:** TESTER. **Instrument:**
+  `.opencode/scripts/check-ports-seam.ps1` (the Architect's binding-names block calls the same artifact
+  `pipeline-root-spawn-probe.ps1` — one artifact, one name; reconciled in the QA section).
+  **PRE-FLIGHT — choose a MULTI-PATH action, or this row is vacuous.** The measured action must resolve
+  the root on **more than one independent path**, otherwise "≤ 1" is trivially true and removing the
+  cache would not redden anything. **Verified against the tree at authoring:** `--action metrics` is the
+  WRONG choice — `metrics_per_issue` → `read_issue_events` → `event_log_path` → `project_root()` is a
+  **single** resolution path, so it cannot discriminate. **`--action context --issue <n> --agent <role>`
+  is the intended candidate**: it reaches the root through several independent paths
+  (`playbook_path` → `project_root`; `current_phase`/`retry_state` → the event log →
+  `event_log_path` → `project_root`; `read_env_lease`; `check_env_evidence`). **The tester confirms the
+  multi-path property before measuring** — with the cache present, the pre-change baseline of the same
+  action is the reference: the row requires that the action used the root ≥ 2 times before the change
+  (readable from the post-change source's call graph, or from a probe run on a copy with the cache
+  disabled). If the chosen action turns out to be single-path, **pick another and say which** — do not
+  record a vacuous PASS.
+  **Tree condition:** the measurement MUST be taken with `FREDO_MOCK_GH` **unset**, because in mock mode
+  the git port is simulated and no real `git` process is spawned — a zero there is vacuous.
+  **Arm, then measure, then report:**
+  1. `check-ports-seam.ps1 -Arm` → prints the resolved `REAL_GIT` absolute path.
+  2. In the same shell, run the chosen multi-path per-issue action to completion.
+  3. `check-ports-seam.ps1 -Report`.
+  **Expected:** the `root-resolution` count is **0 or 1**.
+  **Edge:** this leg alone is **unfalsifiable** if the wrapper never fired (zero equals zero). It is
+  only binding together with F-17 (the control) and F-18 (the cross-check) — report all three or report
+  the row UNVERIFIED.
+  **Mutation that must redden it:** remove `static ROOT_CACHE: OnceLock<PathBuf>` (make
+  `Workspace::root()` spawn on every call) → a **multi-path** action records **N≥2** → red. **On a
+  single-path action this same mutation records 1 and the row stays green** — which is exactly why the
+  pre-flight above is part of the row.
+- [ ] F-17 (R-3 / AC3 — leg (b): the NON-VACUITY control, the G-520 close) **Executor:** TESTER.
+  **Expected, all three sub-legs:**
+  (b1) `check-ports-seam.ps1 -Control` performs exactly ONE deliberate extra
+  `git rev-parse --show-toplevel` and asserts the `root-resolution` counter incremented by **exactly
+  1**; the script exits 0 only if it did, and fails loudly otherwise.
+  (b2) **Before** the measured action of F-16 the `-Report` total is **non-zero** — i.e. the probe has
+  demonstrably recorded at least one line, so "0 or 1" is a real reading and not a dead wrapper.
+  (b3) The wrapper **propagates the delegated exit code verbatim** — arm it, run a `git` command that
+  fails (e.g. `git rev-parse --verify no-such-ref`), and confirm the failing status is what the caller
+  sees, not 0.
+  **Edge:** a count of zero recorded by a wrapper that was never on `PATH` reads as "≤ 1" and would
+  pass F-16 in the defect world. (b1)+(b2)+(b3) are the only things that distinguish the two worlds.
+  **Mutation that must redden it:** point `PATH` at a shim directory whose `git` shim was never
+  created / is shadowed by a later entry → the counter never moves → (b1) exits non-zero → red.
+  Second mutation: make the shim `exit 0` unconditionally → (b3) red.
+- [ ] F-18 (R-3 / AC3 — leg (c): the cross-check, and the `-C` scoping) **Executor:** TESTER.
+  **Expected:**
+  (c1) The LAST `root-resolution` value recorded equals the root the action actually used — assert
+  against the repository root the action printed/derived, so a probe aimed at a neighbouring path is
+  visible.
+  (c2) The probe's resolved `REAL_GIT` is the same binary `Get-Command git` resolves (paste both).
+  (c3) **Scoping:** `git -C <path> rev-parse --show-toplevel` (the worktree identity probe in
+  `git_toplevel`) is classified **`identity-probe`**, NOT `root-resolution`, and is reported as its own
+  count. AC3 is scoped to the no-`-C` form; a row that counted both would make every worktree action
+  fail a correct tree.
+  **Edge:** the probe records the path it was invoked against — if the action ran from a different cwd
+  the recorded root legitimately differs, so the row states the cwd it measured from. The instrument's
+  **stated limit** is recorded, not hidden: it observes spawns made by the invoked process tree while
+  `PATH` is armed; a child that sanitises its own `PATH` would be missed (no such path exists here —
+  `run_with_timeout`/`run_cmd` use `Command::new(bin)`, which inherits the environment).
+  **Mutation that must redden it:** hardcode `FsWorkspace::root()` to return the parent directory → the
+  recorded root no longer matches the used root → (c1) red. Second mutation: classify `-C` forms as
+  `root-resolution` → (c3) red on any worktree action.
+- [ ] F-19 (R-4 / AC4 — pair leg 1: no branching outside the mock module, EXCEPT the named survivors)
+  **Executor:** TESTER (grep is a shell verb). Construct the pattern, never spell it:
+  `$pat = 'mock_' + 'mode\('`; then
+  `Select-String -Path .opencode/scripts/pipeline-state.rs -Pattern $pat | Select-Object LineNumber, Line`
+  and paste the FULL result set. **Expected:** every match is inside the `mod mock_adapters { … }`
+  block **or** is one of the three NAMED survivors, each of which must be identified by its enclosing
+  symbol: `guard_worktree_simulation` (the #3197 safety refusal), `is_hex_sha` (the literal `mock-sha`),
+  and `main`'s `is_mock_verb` gate. Zero unaccounted matches. **The row asserts the SET, never a bare
+  zero:** AC4's literal text ("the only matches are inside the mock adapter module") **cannot** be
+  satisfied while the forbidden-changes list protects all three, so the row keeps AC4's proof and
+  **adds** the survivor list (G-411: the proof is added to, never edited).
+  **Edge:** the guard family's own text must be excluded from the searched universe, or the search's
+  own storage becomes a hit (G-431) — see the note at the head of this file.
+  **Mutation that must redden it:** add a branching site outside the module that is not a survivor
+  (e.g. a new `if <predicate>()` in a call site, or a helper `fn is_mock()` living outside the module) →
+  an unaccounted match → red. **Second mutation, and the one F-19 alone CANNOT catch:** keep the
+  predicate's definition **inside** the module and re-expose it as a public helper
+  (`mock_adapters::is_mock()`), then branch on it at a call site. The token still appears **only inside
+  the module**, so this leg stays **green** while the property AC4 describes ("the mock is an
+  implementation, not a branch") is broken at that call site. That is precisely why this leg is **not
+  binding alone** and F-20 (trait-impl + reachability) must pass too. **Third mutation:** delete
+  `MockGithubApi` → this leg goes green while F-20 reddens; that asymmetry is the forbidden
+  delete-the-mock world the pair exists to catch.
+- [ ] F-20 (R-4 / AC4 — pair leg 2: the mock EXISTS and is a trait implementation, and is reachable)
+  **Expected, all three:**
+  (a) The mock adapter type implements the named port trait — assert the literal declaration
+  `impl GithubApi for MockGithubApi` (and the `Git`/`Workspace` counterparts) exists in the tree;
+  (b) the mock module `mod mock_adapters` exists and is non-empty (it is AC4's grep target);
+  (c) the mock is **reachable** — the harness exercises it under `FREDO_MOCK_GH=1`, evidenced by F-8's
+  end-to-end mock run emitting its `CREATED:`/`TRANSITIONED:` lines. A mock that compiles but is never
+  selected is not "an implementation the runtime reaches".
+  **Edge:** this is the leg that makes F-19 honest. AC4 alone is satisfied by *deleting the mock*, which
+  a forbidden change forbids — so a token-count row **passes in a world that violates the spec**.
+  **Mutation that must redden it:** delete `struct MockGithubApi` / its `impl` → (a)+(c) red.
+  Second mutation: keep the struct but return `Err("not implemented")` from every method → F-8 red
+  (the mock run fails), so (c) reddens.
+- [ ] F-21 (R-5 / AC5 — the ADR exists and is complete) **Expected:** `docs/adr/0009-pipeline-machine-
+  ports.md` exists in the spec diff and contains, verbatim in shape:
+  `# ADR-9: <title>`; `- **Status:**`; the four level-2 headings `## Context`, `## Decision`,
+  `## Consequences`, `## Rejected alternatives`; a statement of **structural DDD only**; and **all
+  four** rejected alternatives: (1) rewrite, (2) full tactical DDD, (3) markdown glossary — which must
+  **cite `docs/adr/0005-object-first-vocabulary.md`**, and (4) big-bang workspace split.
+  **Edge:** the file must NOT describe this slice as changing the CLI or stdout surface — that claim is
+  false against AC2 and no other row would catch it. Cross-check with F-15/F-9..F-14: the ADR's prose
+  and the frozen tokens must agree. Also: the four headings must be **real** headings in the ADR file
+  (the plan writes them as `§` labels only to survive the machine's non-fence-aware section scanner —
+  a developer who copies `§` verbatim ships a broken ADR).
+  **Mutation that must redden it:** delete the `docs/adr/0005` citation → red. Omit the
+  markdown-glossary alternative → red. Leave `§ Context` instead of `## Context` → red.
+- [ ] F-22 (SM-1..SM-4 — the success metrics, each with its instrument) Assert all four and state the
+  instrument beside each number:
+  | Metric | Command (paste verbatim with its output) | Post-change target | Reddening mutation |
+  |---|---|---|---|
+  | SM-1 mock-mode predicate sites outside the mock module | `$pat = 'mock_' + 'mode'; [regex]::Matches((Get-Content .opencode/scripts/pipeline-state.rs -Raw), $pat).Count` **and** the line-based `Select-String` form | the named survivor set only (3 symbols), zero unaccounted | a new branching helper outside the module |
+  | SM-2 genuine external raw-gh call sites outside the adapters | `$pat = 'run_' + 'gh\('; [regex]::Matches(..., $pat).Count` **and** `Select-String` | the restatement governs: **no raw spawn (`Command::new(` / `.spawn()`) outside the adapters — 0**, as asserted by `check-ports-seam.ps1`. `run_gh` survives as a thin FORWARDER (`ports().gh.raw(args)`), so a non-zero `run_gh(` call-site count is EXPECTED and is not the metric (the original "46 → 0" is unreachable by the forwarder form and was restated by the Architect) | a raw spawn outside the adapters → count > 0 |
+  | SM-3 root-resolution spawns per process | the F-16/F-17/F-18 probe report | **≤ 1** | cache removed → N≥2 |
+  | SM-4 harness total + failures | F-6's four-line comparison vs the **post-sync** baseline commit | identical `Total:`, zero `Failed:` | an added or deleted `Test-Script` |
+  **Expected:** all four reported with their command and output. **Edge:** every absolute census figure in this row is **stale and must be re-derived at the tested tip** — they have been wrong on this spec four times (`Command::new` 7 vs 5, `mock_mode` 17 vs 15, `run_gh` 48, `project_root` 61 vs 58) because each was measured on a different tree. At `60158ad` the measured census is: `Command::new(` **6**, `.spawn()` **2** (all 8 inside `mod adapters`), `mock_mode` **5** (1 definition + 1 selection + 3 named survivors), `run_gh(` **47** (1 definition + 46 forwarder call sites + 1 comment), `project_root(` **59** (1 definition + 58 forwarders). Never assert the backlog's "13 → 0" / "42 → 0" — those literals are unsatisfiable on the shipped code. Report the drift explicitly rather than quietly matching the card.
+  **SUPERSESSION (recorded by the Tester, round 1, at `60158ad`).** The SM-2 target cell read, before this edit:
+  *"**0**"* for `run_gh(` external call sites. That is **unreachable** in the shipped design: `run_gh` survives as a
+  thin forwarder, so its 46 call sites remain by construction, and the Software Architect's 2026-11-28 rescope
+  restated the metric as *"no raw `gh`/`git` spawn outside the adapters"*. The cell now states the restatement.
+  The **observable did not weaken** — it moved from a count that the forwarder form makes unattainable to the
+  zero that the seam actually guarantees, and that zero is asserted by the committed guard. The stale absolute
+  figures ("15 sites", "46 external sites") were also replaced by re-derived-at-tip values, because they were
+  measured on earlier trees and this row is required to be re-derivable (G-504).
+- [ ] F-23 (the new guard's own existence, pass, and `-SelfTest` — where this spec's NEW protection is
+  proved) **Executor:** TESTER. **Expected:** `.opencode/scripts/check-ports-seam.ps1` exists, and all
+  three of the following pass:
+  (a) `powershell -File .opencode/scripts/check-ports-seam.ps1` → exit **0**;
+  (b) `powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest` → exit **0**, printing one
+  line per control (the family convention: exit 0 = every control passed, 1 = a control failed);
+  (c) it is **CI-wired AND not skippable on a pipeline-only PR** — `.github/workflows/validate.yml`
+  contains the two `run:` steps (the check AND the check with `-SelfTest`) **and the path filter of the
+  leg they land in names the new script's path**. Assert by quoting all three: the two `run:` lines and
+  the filter entry. **This is not pedantry, it is the gate's own semantics:** the `docs` filter today
+  names `docs/**`, `.opencode/tests/**`, `check-navigation-prose-retired.ps1` and the two workflow files —
+  it does **not** name `pipeline-state.rs` or `test-scripts.ps1`. A guard step added to `docs-validate`
+  without a filter change is **skipped** on a pipeline-only PR, and the aggregating `validate` job
+  accepts `skipped`, so the required check goes green **without running the guard**. A vacuous CI step is
+  worse than none, because it looks like protection.
+  **Edge:** a `check-*.ps1` **without** `-SelfTest` would be the **first in the family**
+  (`check-sqlite-retired.ps1`, `check-navigation-retired.ps1`, `check-navigation-prose-retired.ps1`,
+  `check-plan-drivability.ps1`, `check-companion-commands-retired.ps1`, `inspect-webview-config.ps1`
+  all carry one) — that absence is a signal, not a convenience. A check no leg runs is decorative.
+  **This row is where AC1's arithmetic is paid for:** the new checks live OUTSIDE
+  `test-scripts.ps1`, which is why F-6 can demand an identical `Total:` without an AC amendment.
+  `test-scripts.ps1`'s total is the **authoritative** count for AC1 (it is the harness AC1 names);
+  `check-ports-seam.ps1` is additional protection, outside that count by construction. Stating this is
+  what stops a later reader concluding AC1 was dodged.
+  **Mutation that must redden it:** remove the `-SelfTest` step from `validate.yml` → (c) red. Remove the
+  filter entry so the step is skipped on this PR's own path → (c) red (a green-but-skipped step is a
+  failed row, not a pass). Make one `-SelfTest` control stop asserting (e.g. return `$true`
+  unconditionally) → (b) red, provided (b) is read as exit status **and** the printed control lines are
+  counted.
