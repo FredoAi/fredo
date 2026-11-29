@@ -15,3 +15,148 @@ Baseline invariants ("must not change") from the #2797 plan's non-goals / NFRs. 
 - [ ] R-11 Documentation reflects that the interaction limit is temporary (NFR-WINDOW-1): `docs/agentic-pipeline/github.md` and the policy docs state the re-apply cadence (`six_months` default) so the temporal control is not mistaken for a permanent one; the durable guard is documented as per-conversation lock-on-create.
 - [ ] R-12 The lock reason value is `off-topic` and is described as informational metadata only (NFR-LOCKREASON-1): the docs/repo state use one of GitHub's four enum values and never imply the reason gates commentability (the lock does).
 - [ ] R-13 Overlapping suite: `.opencode/tests/oss-launch/` — the repo-now-PUBLIC surface and any interaction-limit/issue-policy behavior must not break the oss-launch functional/regression baselines (public-repo launch + contribution flow). Re-run when the pipeline-hygiene surface changes.
+
+---
+
+# #3200 rows — the "must not change" baseline for the ports refactor (ADDED by Spec #3200)
+
+The plan's non-goals (N-1..N-7) are the source of these invariants. Ids continue from R-13.
+
+**Read this first — why this section is the spec's real risk.** AC2 says *"identical stdout shape"*
+and the forbidden-changes list freezes **stdout shape, exit code and event-log record**. A ports
+refactor touches all 46 raw-`gh` call sites and all 58 root-resolution call sites, so a
+regression here is a silent behaviour change that `test-scripts.ps1` would not see
+(**verified: the harness asserts no `mock_mode`/`run_gh`/`project_root` token** — grep over
+`.opencode/scripts/test-scripts.ps1` returns no matches, so the harness cannot catch a changed call).
+
+- [ ] R-14 (N-1 — stdout shape) Every token in F-9..F-15 still emits its **full** shape after the
+  refactor. **Executor:** TESTER. **Expected:** the F-14 table passes row for row. **Edge:** the four
+  tokens `test-scripts.ps1` pins today (`INTEGRITY: OK`, `CREATED:`, `TRANSITIONED:`,
+  `TESTS COMMITTED:`) are a **subset** — a green harness is not evidence for the other ~30 tokens.
+  **Mutation that must redden it:** reformat any one token's tail → red, while the harness stays green.
+- [ ] R-15 (N-1 — exit-code contract, all three legs) The machine's three documented exit statuses are
+  unchanged.
+  | Leg | Contract | Observable |
+  |---|---|---|
+  | verify/tamper | `std::process::exit(3)` | `--action verify` on a record with a corrupt fragment exits **3** |
+  | usage error | `std::process::exit(1)` | a top-level `Err` prints `ERROR: {}` on **stderr** and exits **1** |
+  | gate refusal | exit **0** | `BLOCKED:` on **stdout**, process exits **0** |
+  **Expected:** all three reproduced after the refactor. **Edge:** the tamper leg is already covered
+  twice by the harness (an appended event, and a truncated fragment), and the refusal-exits-0 leg is
+  covered by the `edit-issue` refusal test. The generic usage **exit status** of `1` IS asserted in
+  several `-ExpectedExitCode 1` blocks (invalid intake draft, a pruned action, an unknown action) —
+  **but the `ERROR: {e}` line on stderr is asserted nowhere** for a pipeline-state action; the harness
+  reads `2>&1` joins and matches only the *message* (`INTAKE INVALID`, `unknown action`), never the
+  `ERROR:` prefix or its stream. So this row binds the observable the harness does **not** see: the
+  line and the stream. **Mutation that must redden it:** change `exit(3)` to `exit(1)`; or move
+  `eprintln!("ERROR: {}", e)` to `println!` (stdout) → the stream assertion reddens while every
+  existing harness leg stays green.
+- [ ] R-16 (N-1 / AC2 — argv equivalence, per port method) **No real `gh` run is possible in a static
+  round**, so this is proven **statically**.
+  **Expected:** an argv-equivalence table exists (ST-4's deliverable) with one row per port method:
+  the **former literal argv** quoted from the pre-change tree → the method plus the argument values
+  passed, compared **byte for byte**; plus a review diff over all 46 external call sites showing each
+  one now goes through the seam.
+  **Edge — this row's honest limit, stated rather than hidden:** this is
+  **`logic-verified, no discriminating run`** for the real-`gh` leg. What it does **not** observe: that
+  a real `gh` binary accepts the reconstructed argv, and any gh-version-dependent output formatting.
+  What it **does** observe: that no call site's argument list was altered during the move.
+  **Mutation that must redden it:** drop `--state merged` from a `pr list` argument list, or lose one
+  element of a `--json` field list, → the table's byte comparison reddens. **Note:** `pr_list` /
+  `pr_view` are called with **different** `--json` field lists, which is why the plan carries the field
+  list as a parameter (`PrFields`) rather than an enum — an enum of four shapes would shorten the code
+  and change an argv, which AC2 forbids.
+- [ ] R-17 (R-1b — the three surviving mock-mode consumers, byte-identical) **Executor:** TESTER.
+  **Expected, one leg each:**
+  (a) **`guard_worktree_simulation`** — with `FREDO_MOCK_GH=1` and `FREDO_MOCK_WORKTREE` **absent**,
+  `create-worktree` and `remove-worktree` each **refuse**: exit non-zero, and the message still names
+  the offline-validation mode and the `FREDO_MOCK_WORKTREE` opt-in, and still says to unset
+  `FREDO_MOCK_GH`. This is the **#3197 safety refusal** and it is NOT one of the world branches — it
+  survives the refactor by design.
+  (b) **`is_hex_sha`** — the literal `mock-sha` is still accepted where a sha is expected (the offline
+  harness depends on it). Confirm `--action verify` and any sha-stamped path still accept it under
+  `FREDO_MOCK_GH=1`.
+  (c) **`main`'s mock-verb gate** — `--action mock-gh` / `mock-git` / `mock-commit` are accepted
+  **only** under `FREDO_MOCK_GH=1`; with it unset they are `unknown action:` and exit 1.
+  **Edge:** (a) is a **safety** refusal, not a convenience: a refactor that turns it into a silent no-op
+  re-opens the #3197 hazard (a mocked `git worktree add` reporting success with nothing on disk). The
+  harness already pins the refusal twice; this row states the message contract, not just the status.
+  **Mutation that must redden it:** make `Git::is_simulated()` always return `false` → (a) stops
+  refusing → red. Drop the `mock-sha` acceptance → (b) red. Accept the mock verbs without the env var
+  → (c) red.
+- [ ] R-18 (N-1 — the event-log record format is unchanged) The append-only record at
+  `.opencode/state/issues/<n>.jsonl` keeps its schema. **Expected:** a post-refactor run appends events
+  whose fields are unchanged in **name and type** — `ts`, `event_id`, `event_name`, `actor`, `entity`,
+  `phase`, `outcome`, `attempt`, `correlation_id`, `attributes`, `message` — and `--action verify`
+  still reports `INTEGRITY: OK` over the pre-existing records (i.e. the refactor did not rewrite or
+  reorder history). **Edge:** `--action verify` scans for unparseable lines, out-of-order timestamps
+  and duplicate event IDs; a changed timestamp source (the `Clock` port) is the specific way this
+  refactor could silently corrupt the ordering check. Verify `Clock::now_rfc3339()` produces the same
+  RFC-3339 shape `chrono::Utc::now().to_rfc3339()` did, **including the offset suffix `+00:00`**.
+  **Mutation that must redden it:** make the clock emit `Z` instead of `+00:00`, or emit a local-time
+  offset → the ordering/format assertions redden. Second mutation: rewrite any existing record → `verify`
+  exits 3.
+- [ ] R-19 (N-3 — the mock survives; no `mock_*` function deleted) **Expected:** the count of
+  `fn mock_*` definitions in `.opencode/scripts/pipeline-state.rs` is **not lower** than the pre-change
+  baseline, and each of the named mock helpers (`mock_gh`, `mock_gh_issue`, `mock_gh_pr`,
+  `mock_gh_api`, `mock_gh_graphql`, `mock_git`, `mock_git_in`, …) still exists **by symbol name**.
+  Quote the counting command with its output.
+  **Edge:** the plan states the `mock_*` line count is **measured and reported, never gated** (N-6: no
+  thresholds invented) — so this row asserts **non-deletion of the named symbols**, not a line budget.
+  **Mutation that must redden it:** delete one `mock_*` helper while adding its adapter → the symbol
+  search returns nothing → red.
+- [ ] R-20 (N-2 — no file moves) **Expected:** `git diff --name-only main...HEAD` for this spec lists
+  **only**: `.opencode/scripts/pipeline-state.rs`, `.opencode/scripts/check-ports-seam.ps1` (new),
+  `docs/adr/0009-pipeline-machine-ports.md` (new), `.opencode/skills/pipeline-state/SKILL.md`,
+  `.github/workflows/validate.yml`, and `.opencode/tests/pipeline-hygiene/**`. **No** file under
+  `.opencode/scripts/` is renamed, moved or split; **no** `scripts/pipeline/` directory appears; **no**
+  `Cargo.toml` or `main.rs` appears.
+  **Edge:** the forbidden-changes list makes a move a defect, not a refactor. SPEC-2 (#3202) owns the
+  physical tree and will make this row **stale by design** — see the QA section's #3202 note.
+  **Mutation that must redden it:** split the trait block into `scripts/pipeline/ports.rs` → red.
+- [ ] R-21 (N-4 — human-owned files untouched) **Expected:** `git diff --name-only main...HEAD` contains
+  **neither** `AGENTS.md` nor `opencode.json`. **Edge:** `opencode.json` IS machine-editable **only**
+  through the pipeline's `set-permission` action on the `agents.<role>.permissions` arrays; a diff
+  reaching that file by any other route is a violation, and this spec needs no permission change.
+  **Mutation that must redden it:** append a permission rule by hand → red.
+- [ ] R-22 (N-7 — do not re-implement the root lease) **Expected:** `Workspace::root()` does **not**
+  read the root lease. Assert by reading the implementation: no `read_root_lease` /
+  `root_lease_is_live` / `ROOT_LEASE_REL` reference occurs inside the `Workspace` impl; the lease stays
+  where it is (`.opencode/state/root-lease.json` via `align_root`).
+  **Edge:** the two answer **different questions** — `Workspace::root()` answers *where is the repo
+  root* (a path question), the lease answers *which spec may MOVE the checkout* (a permission
+  question). Making the port read the lease would make a filesystem port depend on `read_root_lease` →
+  `current_phase` → `get_issue` → the `github` port, i.e. a filesystem read depending on the network.
+  **Mutation that must redden it:** have `FsWorkspace::root()` consult `root_lease_is_live` → red.
+- [ ] R-23 (N-1 — the two existing raw-source pins still pass) The harness reads
+  `pipeline-state.rs` **raw** at more than one site, and one of those sites was created during this
+  spec's own planning. **Name the SEARCH, not the coordinates:**
+  `Select-String -Path .opencode/scripts/test-scripts.ps1 -Pattern 'pipeline-state\.rs" -Raw'` — paste
+  the count it returns and every line number. **Expected:** every site returned still resolves (the
+  `env-leases` path and `struct EnvLease` still present; `const GENERATED_SCHEMA_ARTEFACTS` still
+  present with its exemption list intact) and `test-scripts.ps1` reports zero failures.
+  **Edge:** a capsule that relocates the mock or the lease struct must repoint **every** site the
+  search returns — not "the two we know about today". The known set at authoring was
+  `:5171` (env-leases / `struct EnvLease`) and a second site created by the Machinist batch that
+  parses `const GENERATED_SCHEMA_ARTEFACTS`; **that set is orientation only and has already moved.**
+  **Mutation that must redden it:** rename `struct EnvLease` → the pin throws → red.
+- [ ] R-24 (`FREDO_MOCK_GH` semantics unchanged) **Expected:** the two documented behaviours are intact
+  after the refactor: (i) with `FREDO_MOCK_GH=1` every `gh`/`git` interaction routes to the mock store
+  under `FREDO_MOCK_STORE` and **no real GitHub write occurs**; (ii) the three mock-verb passthroughs
+  are accepted only in that mode. **Edge:** the harness sets `FREDO_MOCK_GH`, `FREDO_MOCK_WORKTREE`,
+  `FREDO_MOCK_STORE` and `FREDO_MOCK_REPO` — all four must keep their meanings; note that
+  `FREDO_MOCK_WORKTREE` is a **safety** opt-in, not a world selector, and must not be folded into the
+  single selection point.
+  **Mutation that must redden it:** route the worktree safety opt-in through `ports()`'s single
+  `mock_mode()` read → the refusal fires in a world where it must not (or vice versa) → red.
+- [ ] R-25 (R-3b — the error path is not cached) **Expected:** with `git` absent from `PATH` (or the cwd
+  outside any work tree), `Workspace::root()` returns `Err` **without** populating the cache, so the
+  **same error text and non-zero exit** occur on every call — not just the first.
+  **Executor:** TESTER. **Required test data:** a `PATH` from which `git` is excluded (the same probe
+  directory mechanism F-18 uses), plus a call path that resolves the root more than once.
+  **Edge:** this is the specific hazard of caching: `OnceLock` cannot cache an `Err`, which is the
+  natural implementation — a later "improvement" to `OnceCell<Result<…>>` would freeze a transient
+  failure and change behaviour. The row exists to make that edit redden.
+  **Mutation that must redden it:** cache the `Err` → the second call succeeds silently or returns a
+  memorised error while the tree is fine → red. **If git cannot be removed from `PATH` in the test
+  sandbox**, disclose the substitution and mark the leg UNVERIFIED — do not record it as PASS.

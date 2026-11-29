@@ -13,3 +13,56 @@ Unscripted probes — add findings on the fly; confirmed findings promote to `fu
 - [ ] E-9 Probe: **pre-lock vs post-lock external comment timestamps.** For flagged (external) comments, does the trusted-author filter key off `authorAssociation` alone, or also off a timestamp relative to the lock? Confirm that no pre-lock external comment can silently become trusted context (AC5 "never silently feeds agent context") merely because it predates the lock.
 - [ ] E-10 Probe: **the state machine does not lose write access on a locked issue.** The machine's token runs as the write-access principal (the `pktron`/maintainer principal in `.github/CODEOWNERS:1`). Probe that a locked pipeline issue remains fully write-capable for the machine across a real post-lock comment, a verdict flush, and the `testing → audit` merge — no 403 and no token re-auth needed (NFR-CAPABILITY-1).
 - [ ] E-11 Probe: **`author_association` for the feature issue's own timeline.** For #2797 itself (rather than a scratch issue), list comments and inspect `author_association` values — does the set include a non-write role that the pipeline must exclude, and does the round-aware verification guard's `latest_evidence_comment` correctly skip it?
+
+---
+
+# #3200 exploratory — probes for the ports refactor (ADDED by Spec #3200)
+
+These are the questions the plan cannot answer from source alone. Each names what a *finding* would
+look like, so a tester who hits one can promote it to a functional row rather than improvise.
+
+- [ ] E-12 Probe: **the root cache initialised OUTSIDE a git work tree.** What does the machine do when
+  the first `Workspace::root()` call happens with the cwd outside any repo (or with `git` absent)? The
+  plan says `Err` is never cached, so every call should fail identically. Probe: run a per-issue action
+  from a directory outside the repo with `git` on `PATH`, then again with `git` absent from `PATH`;
+  capture the error text and the exit status of each. **A finding:** the second call in the same process
+  behaves differently from the first (a cached `Err`), or the exit status is 0.
+  **Promotes to:** a functional `R-3b` row with the exact error text.
+- [ ] E-13 Probe: **is a PARTIAL migration detectable?** If some call sites were ported and some were
+  not, does anything report it? `SM-2` targets "0 external call sites outside the adapters", so the
+  honest probe is: temporarily count the remaining external call sites with the documented command and
+  ask whether a **single** site left behind is visible in any receipt other than a hand-run grep.
+  **A finding:** a partially-ported tree passes `test-scripts.ps1` green, `verify` OK and `-SelfTest`
+  OK — meaning the only detector is the guard's own scan. If so, say so: it makes the guard's coverage
+  the spec's single point of failure, which is worth recording even though it is not a defect.
+- [ ] E-14 Probe: **can the mock still be REACHED after a behaviour change?** The AC4 pair asserts the
+  mock exists as a trait implementation and that the harness exercises it. Probe the narrower failure:
+  a mock adapter whose `impl` is present but whose **selection** never fires (e.g. the `OnceLock` is
+  initialised before `FREDO_MOCK_GH` is read, or from a different env var). **A finding:** every
+  mock-backed action silently takes the real path, so `test-scripts.ps1` either writes to the real
+  repository or fails wholesale. This is the worst-case failure of the seam and deserves its own probe
+  even though S-9 catches the common case.
+- [ ] E-15 Probe: **what happens on a second, conflicting `mock_mode()` read?** The design's whole claim
+  is that the boolean is read **once**. Probe whether a second read anywhere (including a survivor) can
+  produce a different answer mid-process — e.g. is `FREDO_MOCK_GH` re-read by any surviving branch after
+  `ports()` has memoised the selection? **A finding:** a survivor reads the env var at call time while
+  the seam memoised an earlier value, so one process can be in two worlds. Note it as a design
+  observation; it does not fail AC4 as written.
+- [ ] E-16 Probe: **`git -C` versus the no-`-C` form under a worktree action.** AC3 scopes to the
+  root-resolution spawn, and the identity probe legitimately spawns `git -C <path> rev-parse
+  --show-toplevel`. Probe a worktree action on a **linked** worktree: do the two counts stay separate,
+  and does the identity probe still resolve that worktree's own root (not the enclosing checkout — the
+  #3197 hazard)? **A finding:** the probe classifies the `-C` form as `root-resolution`, which would
+  make a correct tree fail F-16 on every worktree action.
+- [ ] E-17 Probe: **the harness's raw-source reads after a rename.** The harness parses
+  `pipeline-state.rs` as **text** at several sites, one of which landed during this spec's own planning.
+  Probe: rename a token the harness greps for (in a throwaway copy) and see whether the harness reports
+  a **typed** failure or a silent skip. **A finding:** a raw-source pin that a rename silently passes
+  (e.g. a `-match` that tolerates absence) is a vacuous pin and belongs in `regression.md` as a row with
+  a mutation control.
+- [ ] E-18 Probe: **`OnceLock` initialisation order against a failing port.** Ask what happens when the
+  FIRST action's port call fails (e.g. the network-backed `GithubApi` in a sandbox with no `gh` auth)
+  and a later call in the same process would have succeeded. Since `PORTS` caches the **selection** and
+  not a per-call result, this should be harmless — but the probe is worth running because the plan
+  explicitly chose a process-global `OnceLock` over threaded parameters, so any surprising interaction
+  between selection memoisation and call failure is a design fact worth recording.
