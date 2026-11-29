@@ -235,71 +235,20 @@ fn command_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
-/// Run a prepared command with a bounded timeout, capturing stdout. The child is
-/// killed on timeout so no action can hang forever on `gh`/`git` (F1). Reader
-/// threads drain the pipes concurrently, so a large stdout cannot deadlock.
-fn run_with_timeout(mut cmd: std::process::Command, label: &str) -> anyhow::Result<String> {
-    use std::io::Read;
-    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{} spawn failed: {}", label, e))?;
-    let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{} stdout unavailable", label))?;
-    let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{} stderr unavailable", label))?;
-    let out_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); b });
-    let err_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); b });
-    let started = std::time::Instant::now();
-    let timeout = command_timeout();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = out_reader.join().unwrap_or_default();
-                let err = err_reader.join().unwrap_or_default();
-                if !status.success() {
-                    anyhow::bail!("{} failed: {}", label, String::from_utf8_lossy(&err).trim());
-                }
-                // `trim_end()` — NOT `trim()`. A porcelain status line's FIRST column is
-                // significant (` M <path>`; a leading SPACE is a valid status char), and
-                // `trim()` stripped it from the FIRST line of a multi-line result: the
-                // line became `M <path>`, `porcelain_path`'s fixed `l[3..]` then ate the
-                // path's first character (`.gitattributes` → `gitattributes`), and the
-                // mis-parsed, non-existent path was silently classified as HEAD-equal
-                // (#3145). Preserve every line's leading column; trailing whitespace only.
-                return Ok(String::from_utf8_lossy(&out).trim_end().to_string());
-            }
-            Ok(None) => {
-                if started.elapsed() > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = out_reader.join();
-                    let _ = err_reader.join();
-                    anyhow::bail!("{} timed out after {}s", label, timeout.as_secs());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => anyhow::bail!("{} wait failed: {}", label, e),
-        }
-    }
-}
-
 fn run_gh(args: &[&str]) -> anyhow::Result<String> {
-    if mock_mode() {
-        return mock_gh(args);
-    }
-    let mut cmd = Command::new("gh");
-    cmd.args(args);
-    run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
+    ports().gh.raw(args)
 }
 
-/// Run an arbitrary local command (e.g. `git`) and return stdout.
-fn run_cmd(bin: &str, args: &[&str]) -> anyhow::Result<String> {
-    if mock_mode() && bin == "git" {
-        return mock_git(args);
-    }
-    let mut cmd = Command::new(bin);
-    cmd.args(args);
-    run_with_timeout(cmd, &format!("{} {}", bin, args.join(" ")))
+/// Run `git <args>` and return stdout.
+///
+/// Kept as a free function with its original signature so all 76 call sites keep
+/// their shape; `bin` is always `"git"` (the only binary ever passed) and the
+/// spawn itself lives in the `Git` adapter.
+fn run_cmd(_bin: &str, args: &[&str]) -> anyhow::Result<String> {
+    ports().git.raw(args)
 }
 
-/// Run a command and return `(exit_code, stdout, stderr)` — the exit status is
+/// Run `git <args>` and return `(exit_code, stdout, stderr)` — the exit status is
 /// DATA, never collapsed into an error.
 ///
 /// **Why this exists, and why `run_cmd` is wrong for it.** `run_with_timeout`
@@ -318,53 +267,433 @@ fn run_cmd(bin: &str, args: &[&str]) -> anyhow::Result<String> {
 /// This runner decides NOTHING: interpretation belongs to the caller that knows
 /// what the code means. The one such caller today is
 /// `product_subtree_unchanged`, which documents the `0 / 1 / else` contract once.
-fn run_cmd_exit(bin: &str, args: &[&str]) -> anyhow::Result<(i32, String, String)> {
-    if mock_mode() && bin == "git" {
-        // The mock's verdict is exit-code shaped for `diff --quiet` and stdout
-        // shaped otherwise; it returns both, so the tuple contract holds either way.
-        return mock_git_status(args);
-    }
-    use std::io::Read;
-    let label = format!("{} {}", bin, args.join(" "));
-    let mut cmd = Command::new(bin);
-    cmd.args(args);
-    cmd.stdin(std::process::Stdio::null());
-    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{} spawn failed: {}", label, e))?;
-    let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{} stdout unavailable", label))?;
-    let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{} stderr unavailable", label))?;
-    let out_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); b });
-    let err_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); b });
-    let started = std::time::Instant::now();
-    let timeout = command_timeout();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = out_reader.join().unwrap_or_default();
-                let err = err_reader.join().unwrap_or_default();
-                // A signal-terminated child has no exit code — `-1` keeps it out of
-                // both the 0 and the 1 arm, so it can only be read as unmeasurable.
-                return Ok((
-                    status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&out).trim_end().to_string(),
-                    String::from_utf8_lossy(&err).trim_end().to_string(),
-                ));
-            }
-            Ok(None) => {
-                if started.elapsed() > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = out_reader.join();
-                    let _ = err_reader.join();
-                    anyhow::bail!("{} timed out after {}s", label, timeout.as_secs());
+fn run_cmd_exit(_bin: &str, args: &[&str]) -> anyhow::Result<(i32, String, String)> {
+    ports().git.exit_status(args)
+}
+
+// ── Ports: the named seams to everything outside this process ────────────────
+//
+// Every outward dependency of this machine — the `gh` CLI, `git`, the filesystem
+// and the wall clock — reaches the world through one of the four traits declared
+// here. The mock is no longer a branch inside a call; it is another
+// IMPLEMENTATION, selected ONCE per process by `ports()`. A phase decision that
+// reaches `gh` does so by naming `GithubApi::raw`, so the complete set of
+// external effects is the trait method list — readable in one place, instead of
+// every `run_gh(` call site each of which might silently hit the simulator.
+//
+// WHY THE SEAM IS NARROW (one `raw`/`exit_status`/`root` method per dependency)
+// rather than one method per `gh`/`git` subcommand: the call sites keep building
+// the SAME argv they always built, so the frozen stdout contract holds by
+// construction and the ONLY thing that moves is the spawn itself. That is what
+// makes the verification attributable to the seam: no raw process construction
+// and no world selection may appear anywhere except in the adapter modules below.
+
+/// The GitHub seam. `raw` is the ordinary spawn; `raw_opt` is the 404-shaped read.
+pub trait GithubApi: Sync {
+    /// Run `gh <args>` (the FULL argv, subcommand included) and return stdout,
+    /// trailing whitespace trimmed.
+    fn raw(&self, args: &[&str]) -> anyhow::Result<String>;
+    /// Run `gh <args>`; `Ok(None)` means the resource was not found (404).
+    fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>>;
+    /// True when this adapter is the offline simulator.
+    fn is_simulated(&self) -> bool;
+}
+
+/// The git seam — both the result-shaped and the exit-code-shaped runner.
+pub trait Git: Sync {
+    /// Run `git <args>` and return stdout (trailing whitespace trimmed).
+    fn raw(&self, args: &[&str]) -> anyhow::Result<String>;
+    /// Run `git` against a specific checkout root: `git -C <dir> <args>` live. The
+    /// offline simulator has no checkout directories, so it runs the args as-is —
+    /// a behaviour of the ADAPTER, not a branch at the call site.
+    fn in_dir(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String>;
+    /// Run `git <args>` and return `(exit_code, stdout, stderr)`. The exit status
+    /// is DATA, never collapsed into an error: `0` = unchanged, `1` = changed,
+    /// `2` = the measurement itself failed, `-1` = signal-terminated (no code).
+    fn exit_status(&self, args: &[&str]) -> anyhow::Result<(i32, String, String)>;
+    fn is_simulated(&self) -> bool;
+}
+
+/// The filesystem seam.
+pub trait Workspace: Sync {
+    /// The repository root. Resolved at most ONCE per process (AC3), never cached
+    /// on failure, and NEVER inferred from the root lease — the lease answers a
+    /// different question ("which spec may MOVE the checkout", not "where is it"),
+    /// and reading it here would make a filesystem port depend on phase policy and
+    /// transitively the network.
+    fn root(&self) -> anyhow::Result<PathBuf>;
+    /// An absolute state path: `<root>/<rel>` live, the mock store offline.
+    fn state_path(&self, rel: &str) -> anyhow::Result<PathBuf>;
+    fn is_simulated(&self) -> bool;
+}
+
+/// The clock seam — the event log's ordering key.
+pub trait Clock: Sync {
+    /// RFC-3339 with a `+00:00` offset (never `Z`, never a local offset).
+    fn now_rfc3339(&self) -> String;
+}
+
+/// The four ports, resolved once per process.
+pub struct Ports {
+    pub gh: &'static dyn GithubApi,
+    pub git: &'static dyn Git,
+    pub ws: &'static dyn Workspace,
+    pub clock: &'static dyn Clock,
+}
+
+static PORTS: OnceLock<Ports> = OnceLock::new();
+
+/// The ONE selection point. The initialiser (`mock_adapters::select`) holds the
+/// only world-selecting read in the machine; every call site just reads the lock,
+/// so it has no knowledge of mock vs real.
+fn ports() -> &'static Ports {
+    PORTS.get_or_init(mock_adapters::select)
+}
+
+// ── Real adapters ────────────────────────────────────────────────────────────
+//
+// THE ONLY PLACE IN THIS FILE THAT SPAWNS A PROCESS. Both worlds share the same
+// argv shape, so `GhCliApi`/`GitCli` are also AC2's proof surface: the argv a
+// call site builds today is the argv it built before the seam existed.
+
+mod adapters {
+    use super::*;
+
+    /// Run a prepared command with a bounded timeout, capturing stdout. The child
+    /// is killed on timeout so no action can hang forever on `gh`/`git` (F1).
+    /// Reader threads drain the pipes concurrently, so a large stdout cannot
+    /// deadlock. This is the ONE result-shaped spawn in the machine.
+    pub fn run_with_timeout(mut cmd: std::process::Command, label: &str) -> anyhow::Result<String> {
+        use std::io::Read;
+        cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{} spawn failed: {}", label, e))?;
+        let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{} stdout unavailable", label))?;
+        let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{} stderr unavailable", label))?;
+        let out_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); b });
+        let err_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); b });
+        let started = std::time::Instant::now();
+        let timeout = command_timeout();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let out = out_reader.join().unwrap_or_default();
+                    let err = err_reader.join().unwrap_or_default();
+                    if !status.success() {
+                        anyhow::bail!("{} failed: {}", label, String::from_utf8_lossy(&err).trim());
+                    }
+                    // `trim_end()` — NOT `trim()`. A porcelain status line's FIRST column is
+                    // significant (` M <path>`; a leading SPACE is a valid status char), and
+                    // `trim()` stripped it from the FIRST line of a multi-line result: the
+                    // line became `M <path>`, `porcelain_path`'s fixed `l[3..]` then ate the
+                    // path's first character (`.gitattributes` → `gitattributes`), and the
+                    // mis-parsed, non-existent path was silently classified as HEAD-equal
+                    // (#3145). Preserve every line's leading column; trailing whitespace only.
+                    return Ok(String::from_utf8_lossy(&out).trim_end().to_string());
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                Ok(None) => {
+                    if started.elapsed() > timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = out_reader.join();
+                        let _ = err_reader.join();
+                        anyhow::bail!("{} timed out after {}s", label, timeout.as_secs());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => anyhow::bail!("{} wait failed: {}", label, e),
             }
-            Err(e) => anyhow::bail!("{} wait failed: {}", label, e),
         }
+    }
+
+    /// The live `gh` CLI.
+    pub struct GhCliApi;
+
+    impl GithubApi for GhCliApi {
+        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
+            let mut cmd = Command::new("gh");
+            cmd.args(args);
+            run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
+        }
+
+        fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
+            let out = Command::new("gh").args(args).output()?;
+            if out.status.success() {
+                Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if err.contains("404") || err.contains("Not Found") {
+                    Ok(None)
+                } else {
+                    anyhow::bail!("gh api {} failed: {}", args.join(" "), err)
+                }
+            }
+        }
+
+        fn is_simulated(&self) -> bool {
+            false
+        }
+    }
+
+    /// The live `git` CLI.
+    pub struct GitCli;
+
+    impl Git for GitCli {
+        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
+            let mut cmd = Command::new("git");
+            cmd.args(args);
+            run_with_timeout(cmd, &format!("git {}", args.join(" ")))
+        }
+
+        fn in_dir(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+            let mut owned: Vec<String> = vec!["-C".to_string(), dir.to_string_lossy().to_string()];
+            owned.extend(args.iter().map(|a| (*a).to_string()));
+            let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+            self.raw(&refs)
+        }
+
+        fn exit_status(&self, args: &[&str]) -> anyhow::Result<(i32, String, String)> {
+            use std::io::Read;
+            let label = format!("git {}", args.join(" "));
+            let mut cmd = Command::new("git");
+            cmd.args(args);
+            cmd.stdin(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{} spawn failed: {}", label, e))?;
+            let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{} stdout unavailable", label))?;
+            let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{} stderr unavailable", label))?;
+            let out_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stdout.read_to_end(&mut b); b });
+            let err_reader = std::thread::spawn(move || { let mut b = Vec::new(); let _ = stderr.read_to_end(&mut b); b });
+            let started = std::time::Instant::now();
+            let timeout = command_timeout();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let out = out_reader.join().unwrap_or_default();
+                        let err = err_reader.join().unwrap_or_default();
+                        // A signal-terminated child has no exit code — `-1` keeps it
+                        // out of both the 0 and the 1 arm, so it can only be read as
+                        // unmeasurable.
+                        return Ok((
+                            status.code().unwrap_or(-1),
+                            String::from_utf8_lossy(&out).trim_end().to_string(),
+                            String::from_utf8_lossy(&err).trim_end().to_string(),
+                        ));
+                    }
+                    Ok(None) => {
+                        if started.elapsed() > timeout {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = out_reader.join();
+                            let _ = err_reader.join();
+                            anyhow::bail!("{} timed out after {}s", label, timeout.as_secs());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(e) => anyhow::bail!("{} wait failed: {}", label, e),
+                }
+            }
+        }
+
+        fn is_simulated(&self) -> bool {
+            false
+        }
+    }
+
+    /// The live filesystem.
+    pub struct FsWorkspace;
+
+    impl Workspace for FsWorkspace {
+        fn root(&self) -> anyhow::Result<PathBuf> {
+            resolve_root()
+        }
+        fn state_path(&self, rel: &str) -> anyhow::Result<PathBuf> {
+            Ok(resolve_root()?.join(rel))
+        }
+
+        fn is_simulated(&self) -> bool {
+            false
+        }
+    }
+
+    /// The real wall clock.
+    pub struct SystemClock;
+
+    impl Clock for SystemClock {
+        fn now_rfc3339(&self) -> String {
+            chrono::Utc::now().to_rfc3339()
+        }
+    }
+
+    /// The repository root, resolved at most once per process (AC3).
+    ///
+    /// Lifetime is PER-PROCESS and the value is never invalidated, because every
+    /// re-pointing this pipeline can perform happens BETWEEN CLI invocations:
+    /// `align-root` is one invocation and the lease release is another. Within an
+    /// invocation `align-root` changes the BRANCH (`git checkout -B`), never the
+    /// checkout DIRECTORY, so the cached path stays correct even mid-action.
+    ///
+    /// `Err` is NEVER cached — a `OnceLock<PathBuf>` structurally cannot hold one,
+    /// so a git-absent or outside-a-repo run keeps failing identically on every
+    /// call instead of freezing a transient failure. Do not "improve" this into a
+    /// `OnceCell<Result<…>>`.
+    static ROOT_CACHE: OnceLock<PathBuf> = OnceLock::new();
+
+    pub(crate) fn resolve_root() -> anyhow::Result<PathBuf> {
+        if let Some(root) = ROOT_CACHE.get() {
+            return Ok(root.clone());
+        }
+        // Byte-identical to the pre-seam `project_root()`: `.output()`, not
+        // `run_with_timeout`, so an unreadable root keeps returning the empty path
+        // it returned before rather than becoming a new typed error (no behaviour
+        // change, R-3b).
+        let out = Command::new("git").args(["rev-parse", "--show-toplevel"]).output()?;
+        let root = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string());
+        let _ = ROOT_CACHE.set(root.clone());
+        Ok(root)
     }
 }
 
+/// The cached root, exposed to the mock adapter module (which does not simulate a
+/// root: mock mode resolved a REAL root before the seam and still does).
+pub(crate) use adapters::resolve_root as workspace_root;
+
+// ── Mock adapters ────────────────────────────────────────────────────────────
+//
+// AC4's grep target. Every world-selecting predicate lives HERE — this module
+// plus the three named survivors (`guard_worktree_simulation`, `is_hex_sha`,
+// `main`'s mock-verb gate), which the spec's forbidden-changes list protects.
+// The 42 `mock_*` store helpers stay at file scope: none of them decides WHICH
+// world we are in, so none of them is a branch.
+
+mod mock_adapters {
+    use super::*;
+
+    /// The offline-simulator predicate. The ONLY definition.
+    pub fn mock_mode() -> bool {
+        std::env::var("FREDO_MOCK_GH").map(|v| v == "1").unwrap_or(false)
+    }
+
+    /// The offline `gh` simulator (store-backed).
+    pub struct MockGithubApi;
+
+    impl GithubApi for MockGithubApi {
+        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
+            mock_gh(args)
+        }
+
+        fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
+            // The mock raises a 404 as an Err; anything else that succeeds is Some.
+            match mock_gh(args) {
+                Ok(s) => Ok(Some(s)),
+                Err(e) if e.to_string().contains("404") => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+
+        fn is_simulated(&self) -> bool {
+            true
+        }
+    }
+
+    /// The offline `git` simulator (store-backed).
+    pub struct MockGit;
+
+    impl Git for MockGit {
+        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
+            mock_git(args)
+        }
+
+        fn in_dir(&self, _dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+            // The mock store has no checkout directories, so the `-C <dir>` prefix
+            // is dropped and the emulation runs as usual — byte-identical to the
+            // pre-seam branch in `run_git_in`.
+            mock_git(args)
+        }
+
+        fn exit_status(&self, args: &[&str]) -> anyhow::Result<(i32, String, String)> {
+            // The mock's verdict is exit-code shaped for `diff --quiet` and stdout
+            // shaped otherwise; it returns both, so the tuple contract holds either
+            // way.
+            mock_git_status(args)
+        }
+
+        fn is_simulated(&self) -> bool {
+            true
+        }
+    }
+
+    /// The offline filesystem. It has no store of its own: the mock's state files
+    /// live in the mock store, and the repository root is resolved through real git
+    /// exactly as it was before the seam (mock mode never simulated the root).
+    pub struct MockWorkspace;
+
+    impl Workspace for MockWorkspace {
+        fn root(&self) -> anyhow::Result<PathBuf> {
+            workspace_root()
+        }
+
+        fn state_path(&self, rel: &str) -> anyhow::Result<PathBuf> {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            Ok(mock_file(&[name]))
+        }
+
+        fn is_simulated(&self) -> bool {
+            true
+        }
+    }
+
+    /// The selection: THE single world-selecting read in the machine.
+    pub fn select() -> Ports {
+        if mock_mode() {
+            Ports {
+                gh: &MockGithubApi,
+                git: &MockGit,
+                ws: &MockWorkspace,
+                clock: &adapters::SystemClock,
+            }
+        } else {
+            Ports {
+                gh: &adapters::GhCliApi,
+                git: &adapters::GitCli,
+                ws: &adapters::FsWorkspace,
+                clock: &adapters::SystemClock,
+            }
+        }
+    }
+
+    /// The simulated serving-currency verdict, as a PREDICATE the caller interprets:
+    /// the simulated "root" is on `spec/<issue>` once the mock refs exist with
+    /// commits, mirroring a root checkout at the spec tip. Returned as data so the
+    /// caller's fail-open reporting (`report_unknown`) stays in one place and the
+    /// mock module needs no access to the trailing closure.
+    pub enum SpecRefState {
+        /// `spec/<issue>` exists in the simulated world.
+        Present,
+        /// `spec/<issue>` is absent — the caller's merged-PR fallback applies.
+        Absent,
+    }
+
+    pub fn spec_ref_state(issue: u32) -> SpecRefState {
+        let branch = format!("spec/{}", issue);
+        if mock_commits_ahead(&branch) > 0 || mock_ref_exists(&branch) || mock_local_ref_exists(&branch) {
+            SpecRefState::Present
+        } else {
+            SpecRefState::Absent
+        }
+    }
+
+    /// The simulated serving record: the root "sits on" `spec/<issue>` only while
+    /// the mock refs exist. Without this gate the mock ALWAYS reported a served
+    /// HEAD, so the "the spec ref is gone" close path (#3197) could never be
+    /// exercised offline.
+    pub fn serving_record(issue: u32) -> Option<(String, String, String)> {
+        let branch = format!("spec/{}", issue);
+        if !mock_ref_exists(&branch) && !mock_local_ref_exists(&branch) {
+            return None;
+        }
+        Some(("repo root".to_string(), branch, "mock-sha".to_string()))
+    }
+}
 
 // ── Worktree identity (#3197) ────────────────────────────────────────────────
 //
@@ -484,7 +813,10 @@ fn report_worktree_failure(issue: u32, a: &ActionArgs, action: &str, path: &str,
 /// offline mock; the validation harness opts in explicitly.
 fn guard_worktree_simulation(action: &str) -> anyhow::Result<()> {
     let opted_in = std::env::var("FREDO_MOCK_WORKTREE").map(|v| v == "1").unwrap_or(false);
-    if mock_mode() && !opted_in {
+    // NAMED SURVIVOR (AC4): this reads the simulated-world predicate to REFUSE, not
+    // to route. The forbidden-changes list protects the #3197 refusal, so it stays a
+    // predicate read rather than becoming an adapter selection.
+    if mock_adapters::mock_mode() && !opted_in {
         anyhow::bail!(
             "{} refuses to run with FREDO_MOCK_GH=1 set — that is the OFFLINE VALIDATION mode and its git \
              is simulated, so it cannot create or inspect a real worktree (the #3197 hazard: a mocked \
@@ -579,10 +911,6 @@ fn remove_worktree_robust(path: &str) -> anyhow::Result<()> {
 // `[{body}]`; PR `state`/`mergeStateStatus`/`statusCheckRollup`; Contents API
 // `{sha}`). `FREDO_MOCK_STORE` overrides the store root (the harness points it at
 // its own scratch dir).
-
-fn mock_mode() -> bool {
-    std::env::var("FREDO_MOCK_GH").map(|v| v == "1").unwrap_or(false)
-}
 
 fn mock_root() -> PathBuf {
     std::env::var("FREDO_MOCK_STORE")
@@ -2288,31 +2616,13 @@ fn gh_repo() -> anyhow::Result<String> {
 /// Run `gh api <args...>` and return stdout.
 fn gh_api_raw(args: &[String]) -> anyhow::Result<String> {
     let owned: Vec<&str> = std::iter::once("api").chain(args.iter().map(|s| s.as_str())).collect();
-    run_gh(&owned)
+    ports().gh.raw(&owned)
 }
 
 /// Run `gh api <args...>`; `Ok(None)` means the resource was not found (404).
 fn gh_api_raw_opt(args: &[String]) -> anyhow::Result<Option<String>> {
     let owned: Vec<&str> = std::iter::once("api").chain(args.iter().map(|s| s.as_str())).collect();
-    if mock_mode() {
-        // The mock raises a 404 as an Err; anything else that succeeds is Some(stdout).
-        return match mock_gh(&owned) {
-            Ok(s) => Ok(Some(s)),
-            Err(e) if e.to_string().contains("404") => Ok(None),
-            Err(e) => Err(e),
-        };
-    }
-    let out = Command::new("gh").args(&owned).output()?;
-    if out.status.success() {
-        Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if err.contains("404") || err.contains("Not Found") {
-            Ok(None)
-        } else {
-            anyhow::bail!("gh api {} failed: {}", owned.join(" "), err);
-        }
-    }
+    ports().gh.raw_opt(&owned)
 }
 
 /// Pipeline-enumeration label set. An issue the state machine tracks carries one of
@@ -4213,11 +4523,12 @@ struct RootLease {
 const ROOT_LEASE_REL: &str = ".opencode/state/root-lease.json";
 
 /// Absolute path of the root-lease record (mock store offline, real state dir live).
+///
+/// The mock-vs-real choice is the `Workspace` adapter's, not a branch here: the
+/// live adapter joins the repo-relative path onto the root, the offline adapter
+/// joins the file name onto the store.
 fn root_lease_path() -> anyhow::Result<PathBuf> {
-    if mock_mode() {
-        return Ok(mock_file(&["root-lease.json"]));
-    }
-    Ok(project_root()?.join(ROOT_LEASE_REL))
+    ports().ws.state_path(ROOT_LEASE_REL)
 }
 
 /// Human-facing (repo-relative) label of the root-lease record.
@@ -4238,7 +4549,7 @@ fn read_root_lease() -> Option<RootLease> {
 fn write_root_lease(issue: u32, phase: &str) -> anyhow::Result<()> {
     let lease = RootLease {
         holder: issue,
-        acquired_at: chrono::Utc::now().to_rfc3339(),
+        acquired_at: ports().clock.now_rfc3339(),
         phase: phase.to_string(),
     };
     let path = root_lease_path()?;
@@ -5296,7 +5607,7 @@ fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()
         branch: branch.clone(),
         phase: phase.as_str().to_string(),
         round,
-        recorded_at: chrono::Utc::now().to_rfc3339(),
+        recorded_at: ports().clock.now_rfc3339(),
     };
     let path = dispatch_record_path(issue, &role)?;
     if let Some(parent) = path.parent() {
@@ -5377,7 +5688,7 @@ fn record_dispatch_superseded(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
         recorded = if rec.recorded_at.is_empty() { "(unknown)".to_string() } else { rec.recorded_at.clone() },
         tip = tip_render,
         reason = reason,
-        now = chrono::Utc::now().to_rfc3339(),
+        now = ports().clock.now_rfc3339(),
     );
     std::fs::write(&marker, body)?;
     let marker_rel = format!(".opencode/tmp/{}/dispatch-superseded-{}.md", issue, role);
@@ -5907,7 +6218,7 @@ fn persist_tests(feature: &str) -> anyhow::Result<usize> {
 ///   `git checkout`. This removes the "untracked/modified would be overwritten"
 ///   block the final switch back to `main` hit.
 fn sync_root_checkout_after_tests_commit(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
-    if mock_mode() {
+    if ports().git.is_simulated() {
         return Ok(());
     }
     let root = project_root()?;
@@ -6082,17 +6393,11 @@ fn audit_verdict_is_success(body: &str) -> bool {
 
 /// Run `git` against a specific checkout root. After #2944 the served root may be
 /// the per-issue `.serve/<issue>` checkout rather than the process CWD, so the
-/// serving guards must resolve branch/HEAD from that checkout. In mock mode the
-/// `-C <dir>` prefix is dropped (the mock store has no checkout dirs) and the
-/// emulation runs as usual.
+/// serving guards must resolve branch/HEAD from that checkout. The live adapter
+/// prefixes `-C <dir>`; the offline adapter drops it (its store has no checkout
+/// dirs) — that difference lives in the ADAPTER now, not in a branch here.
 fn run_git_in(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    if mock_mode() {
-        return run_cmd("git", args);
-    }
-    let mut owned: Vec<String> = vec!["-C".to_string(), dir.to_string_lossy().to_string()];
-    owned.extend(args.iter().map(|a| (*a).to_string()));
-    let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
-    run_cmd("git", &refs)
+    ports().git.in_dir(dir, args)
 }
 
 /// Per-issue env lease (Spec #2944 Names Block) at
@@ -6133,7 +6438,7 @@ fn env_lease_display(issue: u32) -> String {
 /// Read the per-issue env lease (`None` when absent, unparseable, or carrying a
 /// mismatched `issue` — a foreign/forged record is never trusted).
 fn read_env_lease(issue: u32) -> Option<EnvLease> {
-    if mock_mode() {
+    if ports().ws.is_simulated() {
         return None;
     }
     let raw = std::fs::read_to_string(env_lease_path(issue).ok()?).ok()?;
@@ -6151,7 +6456,7 @@ fn read_env_lease(issue: u32) -> Option<EnvLease> {
 /// root).
 fn serving_checkout_root(issue: u32) -> anyhow::Result<PathBuf> {
     let root = project_root()?;
-    if mock_mode() {
+    if ports().ws.is_simulated() {
         return Ok(root);
     }
     if let Some(lease) = read_env_lease(issue) {
@@ -6172,7 +6477,7 @@ fn serving_checkout_root(issue: u32) -> anyhow::Result<PathBuf> {
 /// repo root — recorded absolutely, or as `.` — normalizes to `repo root` so the
 /// legacy default is reported identically to the no-lease case.
 fn serving_checkout_label(issue: u32) -> String {
-    if mock_mode() {
+    if ports().ws.is_simulated() {
         return "repo root".to_string();
     }
     match read_env_lease(issue) {
@@ -6246,13 +6551,11 @@ fn serving_currency_ok(issue: u32) -> anyhow::Result<()> {
             term, issue, why
         );
     };
-    if mock_mode() {
-        // Mock harness: the "root" state is simulated by the mock refs — once
-        // spec/<N> exists with commits (the implementation exit gate already
-        // required ahead > 0), the guard passes, mirroring a root checkout at
-        // the spec tip.
-        let branch = format!("spec/{}", issue);
-        if mock_commits_ahead(&branch) > 0 || mock_ref_exists(&branch) || mock_local_ref_exists(&branch) {
+    if ports().git.is_simulated() {
+        // The simulated "root" is on `spec/<issue>` once the mock refs carry
+        // commits; the mock ref MODEL lives in the adapter module (AC4) while the
+        // fallback and its fail-open reporting stay here, in one place.
+        if let mock_adapters::SpecRefState::Present = mock_adapters::spec_ref_state(issue) {
             return Ok(());
         }
         match merged_pr() {
@@ -6332,16 +6635,8 @@ fn serving_currency_ok(issue: u32) -> anyhow::Result<()> {
 /// else the repo root (legacy). `None` when the repo-root path does not sit on
 /// `spec/<issue>` or no HEAD resolves.
 fn serving_record(issue: u32) -> Option<(String, String, String)> {
-    if mock_mode() {
-        // Mock harness: the simulated root sits on `spec/<issue>` only while the
-        // mock refs exist — mirroring the real per-issue/per-root check. Without
-        // this gate the mock ALWAYS reported a served HEAD, so the "the spec ref is
-        // gone" close path (#3197) could never be exercised offline.
-        let branch = format!("spec/{}", issue);
-        if !mock_ref_exists(&branch) && !mock_local_ref_exists(&branch) {
-            return None;
-        }
-        return Some(("repo root".to_string(), branch, "mock-sha".to_string()));
+    if ports().git.is_simulated() {
+        return mock_adapters::serving_record(issue);
     }
     let repo_root = project_root().ok()?;
     let checkout = serving_checkout_root(issue).ok()?;
@@ -6560,7 +6855,10 @@ fn render_path_list(paths: &[String]) -> String {
 /// simulator's synthetic ref id (`mock-sha`) is accepted ONLY under `FREDO_MOCK_GH=1`
 /// — production verdicts must stamp a real hex sha.
 fn is_hex_sha(s: &str) -> bool {
-    if mock_mode() && s == "mock-sha" {
+    // NAMED SURVIVOR (AC4): verdict-input validation, not a world selection. The
+    // offline simulator's synthetic HEAD id (`mock-sha`) must be accepted only under
+    // the simulated world; production verdicts still need a real hex sha.
+    if mock_adapters::mock_mode() && s == "mock-sha" {
         return true;
     }
     (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
@@ -6643,7 +6941,7 @@ fn intended_served_commit(issue: u32) -> String {
 /// served commit disagrees (or which is missing a required named field) is
 /// REJECTED with a reason. An absent record is not a rejection.
 fn check_env_evidence(issue: u32) -> EnvEvidenceCheck {
-    if mock_mode() {
+    if ports().ws.is_simulated() {
         return EnvEvidenceCheck::absent("mock mode — env evidence not read");
     }
     let path = match env_evidence_path(issue) {
@@ -7374,8 +7672,7 @@ fn entry_ok(_phase: Phase, issue: u32) -> anyhow::Result<(bool, String)> {
 // ── Metric event log (per-issue JSONL) ───────────────────────────────────────
 
 fn project_root() -> anyhow::Result<PathBuf> {
-    let out = Command::new("git").args(["rev-parse", "--show-toplevel"]).output()?;
-    Ok(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+    ports().ws.root()
 }
 
 fn event_log_path(issue: u32) -> anyhow::Result<PathBuf> {
@@ -7432,7 +7729,7 @@ fn append_event_attrs(
         + 1;
 
     let event = MetricEvent {
-        ts: chrono::Utc::now().to_rfc3339(),
+        ts: ports().clock.now_rfc3339(),
         event_id: uuid::Uuid::new_v4().to_string(),
         event_name: event_name.into(),
         actor: actor.into(),
@@ -11917,7 +12214,7 @@ fn main() {
     let result = if wants_help {
         print_action_help();
         Ok(())
-    } else if is_mock_verb && !mock_mode() {
+    } else if is_mock_verb && !mock_adapters::mock_mode() {
         Err(anyhow::anyhow!("unknown action: {}", a.action))
     } else {
         match a.action.as_str() {
@@ -12015,7 +12312,7 @@ fn log_error(source: &str, message: &str, issue: Option<u32>) -> anyhow::Result<
     std::fs::create_dir_all(&state_dir)?;
     let log_file = state_dir.join("script-errors.jsonl");
     let entry = serde_json::json!({
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": ports().clock.now_rfc3339(),
         "source": source,
         "message": message,
         "issue": issue.map(|i| i.to_string()).unwrap_or_default(),
