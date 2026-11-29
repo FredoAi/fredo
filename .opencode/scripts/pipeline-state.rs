@@ -295,6 +295,13 @@ pub trait GithubApi: Sync {
     fn raw(&self, args: &[&str]) -> anyhow::Result<String>;
     /// Run `gh <args>`; `Ok(None)` means the resource was not found (404).
     fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>>;
+    /// Run `gh <args>` with the ambient `GH_SESSION_TOKEN` REMOVED (#3144's surviving
+    /// machine half). The `gh image` upload resolves its credential by PRECEDENCE —
+    /// `--token`, then `GH_SESSION_TOKEN`, then a browser session — so a stale ambient
+    /// token SHADOWS a working browser session and the extension reports the shadowed
+    /// failure at step 0. Owning the strip HERE is what keeps the call site free of a
+    /// spawn (SM-2) while still guaranteeing no path can shadow the credential.
+    fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String>;
     /// True when this adapter is the offline simulator.
     fn is_simulated(&self) -> bool;
 }
@@ -412,6 +419,20 @@ mod adapters {
         fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
             let mut cmd = Command::new("gh");
             cmd.args(args);
+            run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
+        }
+
+        fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String> {
+            // #3144's surviving machine half, owned by the ADAPTER rather than a
+            // per-call branch: the `gh image` upload resolves its credential by
+            // PRECEDENCE (`--token`, then `GH_SESSION_TOKEN`, then a browser session),
+            // so an ambient GH_SESSION_TOKEN SHADOWS a working browser session and the
+            // extension then reports the shadowed failure at step 0. Stripping it here
+            // keeps the readable browser session authoritative for the upload paths
+            // without any call site handling, storing or printing the credential.
+            let mut cmd = Command::new("gh");
+            cmd.args(args);
+            cmd.env_remove("GH_SESSION_TOKEN");
             run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
         }
 
@@ -578,6 +599,12 @@ mod mock_adapters {
 
     impl GithubApi for MockGithubApi {
         fn raw(&self, args: &[&str]) -> anyhow::Result<String> {
+            mock_gh(args)
+        }
+
+        fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String> {
+            // The simulator has no credential to shadow; the method exists so the
+            // offline harness exercises the same call path the live adapter does.
             mock_gh(args)
         }
 
@@ -10249,52 +10276,40 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
             // (no readable browser session; Chrome/Edge cookies are app-bound-
             // encrypted by design) and never repeats the SAML hint. The blanket
             // "extension is required" text is gone — it was wrong every time.
-            if !mock_mode() {
-                let mut probe = Command::new("gh");
-                probe.args(["image", "check-token"]).env_remove("GH_SESSION_TOKEN");
-                if let Ok(out) = probe.output() {
-                    if !out.status.success() {
-                        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        let why = if why.is_empty() { "(no output)".to_string() } else { why };
-                        anyhow::bail!(
-                            "upload-evidence: NO USABLE UPLOAD CREDENTIAL — the evidence channel is unavailable, so NO image URL can be produced.\n\
-                             \x20 `gh image check-token` refused: {}\n\
-                             \x20 Cause (measured, not inferred): `gh-image` uploads on a credential resolved by PRECEDENCE — \
-                             `--token`, then `GH_SESSION_TOKEN`, then a browser session. Any ambient GH_SESSION_TOKEN is stripped \
-                             for this call, so the remaining requirement is a GitHub web session the extension can READ BY ITSELF \
-                             — on this host a signed-in github.com session in FIREFOX (its cookie store is plaintext). Chrome/Edge \
-                             CANNOT supply one: their cookies are app-bound-encrypted BY DESIGN.\n\
-                             \x20 This is NOT an extension-presence problem and NOT SAML SSO. Do not retry: a retry costs a round \
-                             and cannot change the reading.\n\
-                             \x20 PROCEED WITH DOM RECEIPTS. A live `tauri_webview_*` DOM/screenshot receipt, a store-query result, \
-                             \x20 or a rendered-geometry measurement satisfies the live policy — the gate accepts them. Record the \
-                             \x20 failure ONCE, name it as a blocker on the EVIDENCE CHANNEL, and never fabricate a URL.",
-                            why
-                        );
-                    }
+            // Both calls go through the `gh` port, which owns the GH_SESSION_TOKEN
+            // strip (#3144), so this arm holds no spawn of its own (SM-2).
+            if !ports().gh.is_simulated() {
+                if let Err(e) = ports().gh.raw_unshadowed(&["image", "check-token"]) {
+                    let why = e.to_string();
+                    let why = if why.trim().is_empty() { "(no output)".to_string() } else { why };
+                    anyhow::bail!(
+                        "upload-evidence: NO USABLE UPLOAD CREDENTIAL — the evidence channel is unavailable, so NO image URL can be produced.\n\
+                         \x20 `gh image check-token` refused: {}\n\
+                         \x20 Cause (measured, not inferred): `gh-image` uploads on a credential resolved by PRECEDENCE — \
+                         `--token`, then `GH_SESSION_TOKEN`, then a browser session. Any ambient GH_SESSION_TOKEN is stripped \
+                         for this call, so the remaining requirement is a GitHub web session the extension can READ BY ITSELF \
+                         — on this host a signed-in github.com session in FIREFOX (its cookie store is plaintext). Chrome/Edge \
+                         CANNOT supply one: their cookies are app-bound-encrypted BY DESIGN.\n\
+                         \x20 This is NOT an extension-presence problem and NOT SAML SSO. Do not retry: a retry costs a round \
+                         and cannot change the reading.\n\
+                         \x20 PROCEED WITH DOM RECEIPTS. A live `tauri_webview_*` DOM/screenshot receipt, a store-query result, \
+                         \x20 or a rendered-geometry measurement satisfies the live policy — the gate accepts them. Record the \
+                         \x20 failure ONCE, name it as a blocker on the EVIDENCE CHANNEL, and never fabricate a URL.",
+                        why
+                    );
                 }
             }
             // `gh image` (drogers0/gh-image) prints `![name](https://github.com/user-attachments/...)`.
-            // LIVE: the ambient session credential is stripped so it cannot shadow the
-            // browser session. MOCK: route through `run_gh` so the offline harness keeps
-            // emulating the extension (a real `gh` in mock mode would hit the network).
-            let out = {
-                let attempt = if mock_mode() {
-                    run_gh(&["image", image, "--repo", &repo])
-                } else {
-                    let mut cmd = Command::new("gh");
-                    cmd.args(["image", image, "--repo", &repo]).env_remove("GH_SESSION_TOKEN");
-                    run_with_timeout(cmd, &format!("gh image {} --repo {}", image, repo))
-                };
-                attempt.map_err(|e| anyhow::anyhow!(
-                    "gh image failed ({}). See the credential note: the upload route needs a GitHub web session \
-                     `gh-image` can read by itself (a signed-in github.com session in FIREFOX); Chrome/Edge cookie \
-                     stores are app-bound-encrypted by design and cannot supply one. This is NOT an extension-presence \
-                     or SAML-SSO problem. Carry the row on live DOM/store receipts and name this ONCE as a blocker on \
-                     the evidence channel — do not retry per round.",
-                    e
-                ))?
-            };
+            // Routed through the `gh` port: the credential strip (#3144's surviving half)
+            // is the ADAPTER's, so this phase decision cannot reach a raw spawn (SM-2).
+            let out = ports().gh.raw_unshadowed(&["image", image, "--repo", &repo]).map_err(|e| anyhow::anyhow!(
+                "gh image failed ({}). See the credential note: the upload route needs a GitHub web session \
+                 `gh-image` can read by itself (a signed-in github.com session in FIREFOX); Chrome/Edge cookie \
+                 stores are app-bound-encrypted by design and cannot supply one. This is NOT an extension-presence \
+                 or SAML-SSO problem. Carry the row on live DOM/store receipts and name this ONCE as a blocker on \
+                 the evidence channel — do not retry per round.",
+                e
+            ))?;
             let url = out
                 .split("](").nth(1)
                 .and_then(|s| s.split(')').next())

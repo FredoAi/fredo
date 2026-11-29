@@ -1554,8 +1554,18 @@ Test-Script "upload-evidence diagnoses the REAL cause (credential precedence, no
   if (-not $m.Success) { throw "could not locate the upload-evidence arm" }
   $arm = $m.Value
   # (1) the credential is stripped from BOTH spawns — a single strip leaves one path shadowed.
-  $strips = [regex]::Matches($arm, 'env_remove\("GH_SESSION_TOKEN"\)').Count
-  if ($strips -lt 2) { throw "GH_SESSION_TOKEN must be stripped from BOTH the pre-flight and the upload spawn, found $strips strip(s) - a stale variable would still shadow the browser session (#3144)" }
+  #     Since #3200 the strip lives in the ADAPTER (`GhCliApi`), not in this arm: the
+  #     call site holds no spawn at all (SM-2), so the property is asserted where it now
+  #     LIVES. Asserting `env_remove` HERE would demand a spawn the seam forbids — a pin
+  #     that fails a correct implementation.
+  $adapter = [regex]::Match($src, '(?s)impl GithubApi for GhCliApi \{.*?fn raw_opt')
+  if (-not $adapter.Success) { throw "could not locate the live gh adapter" }
+  $strips = [regex]::Matches($adapter.Value, 'env_remove\("GH_SESSION_TOKEN"\)').Count
+  if ($strips -lt 1) { throw "the live gh adapter must strip GH_SESSION_TOKEN on the upload route - a stale variable would still shadow the browser session (#3144)" }
+  # BOTH call sites (pre-flight + upload) must reach that stripped route: a plain `raw`
+  # would shadow the browser session while looking correct.
+  $routed = [regex]::Matches($arm, 'raw_unshadowed').Count
+  if ($routed -lt 2) { throw "BOTH upload call sites must use the credential-stripped port method (raw_unshadowed), found $routed - one plain route would still shadow the browser session" }
   # (2) the pre-flight uses the tool's OWN check, not a hand-rolled probe.
   if ($arm -notmatch 'check-token') { throw "the pre-flight must call the extension's own `gh image check-token` - an inferred cause is what produced seven wrong diagnoses" }
   # (3) the real cause is NAMED, and the two false faces are explicitly disclaimed.
