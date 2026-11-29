@@ -1999,6 +1999,38 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
                 if mock_file(&["align-target-changed"]).exists() {
                     return Ok(mock_read(&mock_file(&["align-target-changed"])).unwrap_or_default().trim().to_string());
                 }
+                // PRODUCT-DOC path list (#3201 gate 3): the `maint-pr-waive` emptiness
+                // measurement. Keyed on the PRODUCT-DOC pathspec so it cannot answer
+                // for another spec's probe — and it MUST come before the
+                // `maint-base-diverged` arm below, which returns
+                // `docs/ARCHITECTURE.md` for ANY `--name-only` probe and would
+                // otherwise make every waiver look owed (a false refusal that looks
+                // like a working gate — G-524's dimension rule).
+                // The discriminator must be the EXACT `PRODUCT_DOC_PATHS` set, not
+                // "the pathspec happens to contain `docs/ARCHITECTURE.md`": `maint-pr`
+                // passes its own ten-entry `PATHS`, which CONTAINS the five docs, so a
+                // containment test answered for BOTH probes and shadowed the
+                // `maint-base-diverged` arm below — making the G-1976 clobber refusal
+                // unreachable and turning its pin red (arms that answer for a probe
+                // they do not own: G-524's dimension rule).
+                let doc_pathspec = args.iter().position(|a| *a == "--")
+                    .map(|i| {
+                        let mut spec: Vec<&str> = args[i + 1..].to_vec();
+                        spec.sort_unstable();
+                        let mut want: Vec<&str> = PRODUCT_DOC_PATHS.to_vec();
+                        want.sort_unstable();
+                        spec == want
+                    })
+                    .unwrap_or(false);
+                if doc_pathspec {
+                    // `waive-doc-diff` declares the paths the product-doc diff reports
+                    // (one per line). Absent => EMPTY, which is the live #3201 state
+                    // measured by command (`git diff origin/main -- <the five docs>`).
+                    if let Some(raw) = mock_read(&mock_file(&["waive-doc-diff"])) {
+                        return Ok(raw.trim().to_string());
+                    }
+                    return Ok(String::new());
+                }
                 // PRODUCT-SUBTREE path list (#3243): the close guard's CHANGED arm
                 // names the product paths that differ. Keyed on the PRODUCT pathspec
                 // (a `--`-delimited `apps` entry), so it cannot answer for an
@@ -2232,10 +2264,38 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             names.sort();
             Ok(names.join("\n"))
         }
+        "log" => {
+            // `git log <ref> --since=… --format=%h|%an|%s` — the trunk-write bypass
+            // detector's read. The mock has no commit graph, so the store declares the
+            // LOG: `trunk-log` holds the `%h|%an|%s` lines the detector parses. Two
+            // levers make both arms of the pin reachable offline:
+            //   `trunk-log`       → the declared log (absent = an empty history).
+            //   `log-fail`        → the READ itself fails, so the detector's
+            //                        third state (UNKNOWN, never a clean zero) is
+            //                        exercised rather than asserted.
+            // The `--format` and `--since` arguments are validated rather than
+            // ignored: a caller whose shape the mock silently accepted would pass a
+            // pin that proves nothing about the real invocation (G-520).
+            if mock_file(&["log-fail"]).exists() {
+                anyhow::bail!(
+                    "git log {} failed: fatal: your current branch does not have any commits (simulated unreadable history)",
+                    TRUNK_REF
+                );
+            }
+            if !args.iter().any(|a| a.starts_with("--format=%h|%an|%s")) {
+                anyhow::bail!(
+                    "mock git log: unsupported format (expected `--format=%h|%an|%s`): {}",
+                    args.join(" ")
+                );
+            }
+            if !args.iter().any(|a| a.starts_with("--since=")) {
+                anyhow::bail!("mock git log: unsupported window (expected `--since=`): {}", args.join(" "));
+            }
+            Ok(mock_read(&mock_file(&["trunk-log"])).unwrap_or_default().trim_end().to_string())
+        }
         "merge-base" => {
             // git merge-base --is-ancestor <name> main
-            if args.iter().any(|a| *a == "--is-ancestor") {
-                // `spec-behind-main` declares a spec branch that does NOT descend from
+            if args.iter().any(|a| *a == "--is-ancestor") {                // `spec-behind-main` declares a spec branch that does NOT descend from
                 // the trunk (the #3198 shape: the trunk advanced under a live spec),
                 // driving the G-421 descent re-check deterministically.
                 if mock_file(&["spec-behind-main"]).exists() {
@@ -3240,6 +3300,165 @@ fn spec_branch_ahead(issue: u32) -> Measured<u64> {
             branch,
             summarise_payload(&out)
         )),
+    }
+}
+
+// ── Trunk-write bypass detector ──────────────────────────────────────────────
+//
+// **The defect this instruments.** On 2026-11-27/28 seven commits reached `main`
+// as direct hand-commits — `chore(permissions):`, `docs(pipeline):`, `fix(security):`,
+// `chore(pipeline):` — each with a locally-true justification ("it'll be lost",
+// "it's blocking a round", "it's security"). Every one bypassed the single-writer
+// discipline (principle 2), each made the NEXT spec's base staler, the root went
+// non-compiling with nothing surfacing it, and `maint-pr` swept another spec's work.
+// **No gate detected any of it**: `git grep` over this file found no reference to
+// trunk commits at all. The pattern was the defect, not any single commit.
+//
+// **What this counts.** Commits reachable from the trunk whose SUBJECT is not the
+// shape a squash-merged pull request produces. A squash merge replaces the branch's
+// history with ONE commit, and GitHub suffixes its subject with the PR reference:
+// `… (#3264)` / `Spec #3243: maintenance sync (#3265)`. A commit WITHOUT that
+// suffix did not arrive through a PR — it was written onto the trunk directly.
+//
+// **The boundary, stated rather than implied (this detects ACCIDENT, not EVASION).**
+// An author who titles their commit `docs(x): y (#1234)` makes it indistinguishable
+// from a squash merge, and this detector will not see it. That is a deliberate
+// design limit, *not* an overclaim: the observed failure was an agent taking a
+// locally-justified shortcut, and a shortcut announces itself in a commit subject a
+// human can read. An adversary who spoofs the suffix is outside this instrument's
+// reach, and the compensating control for that is the permission layer — a role that
+// cannot `git push` the trunk at all leaves the spoof unavailable, which is why the
+// grant audit (`permissions.md` §trunk) is the primary defence and this is the
+// symptom-watcher beside it.
+//
+// **It does NOT forbid direct commits, and must not.** A hotfix, a credential
+// rotation, and a human's own deliberate change are all legitimate trunk commits,
+// and a guard that cannot tell them from a bypass would be disabled the first time
+// it blocked something lawful. So this predicate produces a MEASUREMENT and names
+// the commits; it reddens no gate. The only two sanctioned NON-PR trunk writers the
+// machine itself performs are modelled as expected shapes — see
+// `trunk_commit_is_sanctioned` — and everything else is reported for a human to
+// judge with the evidence in hand.
+//
+// **TRI-STATE (G-523).** An unreadable `git log` is `Unknown`, never `Known(0)`.
+// "No bypass happened" and "I could not read the trunk" are different facts, and a
+// detector that reported the second as the first would be a confident clean bill
+// purchased with an empty reading — the exact G-524 failure.
+
+/// How far back the bypass window reaches. Six hours is wide enough to catch a
+/// working session's shortcuts and narrow enough that a legitimate one-off (a
+/// hotfix, a rotation) does not sit in the report for days.
+const TRUNK_BYPASS_WINDOW_HOURS: u64 = 6;
+
+/// The expected location of the trunk's remote-tracking ref. The window is measured
+/// against `origin/main` (what actually landed), never the local `main`, because the
+/// serving checkout is usually on `spec/<N>` and its local `main` can lag.
+const TRUNK_REF: &str = "origin/main";
+
+/// `… (#1234)` — the suffix GitHub appends to a squash-merged PR's subject. Anchored
+/// at end-of-line so a bare `#1234` mid-subject (an issue reference in prose) does
+/// not read as a merge marker: a squash merge's reference is always the trailing
+/// token. `[0-9]+` only — a `(#abc)` is not a squash merge.
+fn subject_is_pr_squash(subject: &str) -> bool {
+    let s = subject.trim_end();
+    if !s.ends_with(')') { return false; }
+    let Some(open) = s.rfind(" (#") else { return false; };
+    let inner = &s[open + 3..s.len() - 1];
+    !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The machine's OWN non-PR trunk commit shapes.
+///
+/// `tests-commit` persists a feature suite to `main` through the Contents API — one
+/// commit per file, subject `tests(<feature>): update <path>`. That is a sanctioned
+/// direct trunk write (the suite must be on `main` before `spec/<N>` exists), so it
+/// is modelled here rather than reported as a bypass. Matching is the exact prefix
+/// the machine emits, so a hand-written `tests(x): …` is still reported: this is an
+/// allowlist of the machine's own writer, not a family exemption.
+fn trunk_commit_is_sanctioned(subject: &str) -> bool {
+    let s = subject.trim_end();
+    s.starts_with("tests(") && s.contains("): update ")
+}
+
+/// One trunk commit that did not arrive through a squash-merged pull request.
+#[derive(Debug, Clone)]
+struct TrunkBypassCommit {
+    short: String,
+    author: String,
+    subject: String,
+}
+
+/// Count the trunk commits in the window that are NOT a squash-merged PR and NOT one
+/// of the machine's sanctioned writes. See the module note above for the boundary.
+///
+/// A commit carrying NO subject at all (an empty `%s`, e.g. a merge commit with no
+/// message) cannot be shown to be a squash merge, so it is REPORTED rather than
+/// silently dropped — the fail-closed direction for a detector.
+fn trunk_bypass_commits(hours: u64) -> Measured<Vec<TrunkBypassCommit>> {
+    // A bounded `--since` window keeps the read linear, and `%h|%an|%s` is a shape
+    // this machine controls end to end. Note the separator is a character that
+    // cannot occur in a git author name or subject: `|` is legal in a subject, so
+    // the split below takes the FIRST two fields and keeps the remainder whole
+    // rather than assuming exactly three.
+    let since = format!("--since={} hours ago", hours);
+    let out = match run_cmd("git", &["log", TRUNK_REF, &since, "--format=%h|%an|%s"]) {
+        Ok(o) => o,
+        Err(e) => {
+            return Measured::Unknown(format!(
+                "could not read the trunk's commit log (`git log {} {}` failed): {}",
+                TRUNK_REF, since, e
+            ))
+        }
+    };
+    let mut found: Vec<TrunkBypassCommit> = Vec::new();
+    for line in out.lines() {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.trim().is_empty() { continue; }
+        let mut parts = line.splitn(3, '|');
+        let short = parts.next().unwrap_or("").trim().to_string();
+        let author = parts.next().unwrap_or("").trim().to_string();
+        let Some(subject) = parts.next() else {
+            // A line that does not carry the three fields is an UNPARSEABLE record,
+            // not a clean one: report it rather than count it as compliant.
+            found.push(TrunkBypassCommit {
+                short: if short.is_empty() { "<unparsed>".into() } else { short },
+                author,
+                subject: "<unparseable log line>".into(),
+            });
+            continue;
+        };
+        // Strip a leading UTF-8 BOM: the subjects in this repo are stored with one on
+        // at least one writer's path (`﻿chore(pipeline): …`), and a BOM left on the
+        // front would make a squash-merge test read a clean subject as a bypass.
+        let subject = subject.trim_start_matches('\u{feff}').trim().to_string();
+        if subject_is_pr_squash(&subject) || trunk_commit_is_sanctioned(&subject) {
+            continue;
+        }
+        found.push(TrunkBypassCommit { short, author, subject });
+    }
+    Measured::Known(found)
+}
+
+/// Render the bypass set as one line for the context block / health report. The
+/// MEASUREMENT FAILURE is rendered distinctly from a clean zero — the whole point of
+/// the `Measured` carrier.
+fn trunk_bypass_text(hours: u64, measured: &Measured<Vec<TrunkBypassCommit>>) -> String {
+    match measured {
+        Measured::Unknown(why) => format!("unknown ({})", why),
+        Measured::Known(v) if v.is_empty() => format!("none in the last {}h", hours),
+        Measured::Known(v) => {
+            let mut s = format!(
+                "{} commit(s) in the last {}h did NOT arrive through a squash-merged PR — this detects ACCIDENTAL bypass, not evasion (a spoofed `(#N)` suffix is invisible):",
+                v.len(), hours
+            );
+            for c in v.iter().take(5) {
+                s.push_str(&format!(" [{} {} — {}]", c.short, c.author, c.subject));
+            }
+            if v.len() > 5 {
+                s.push_str(&format!(" … (+{} more)", v.len() - 5));
+            }
+            s
+        }
     }
 }
 
@@ -4950,16 +5169,163 @@ fn find_merged_maint_pr(issue: u32) -> anyhow::Result<Option<(String, String)>> 
 /// maintenance PR is not required yet. Net effect: `done` is unreachable unless
 /// the maintenance PR merged.
 fn maint_pr_merged(issue: u32) -> anyhow::Result<()> {
-    let merged = read_issue_events(issue)
+    // THREE CAUSES, not two (#3201 gate 3). The question this gate asks is not
+    // "did a merge happen" — it is "was the post-audit landing obligation DISCHARGED",
+    // and there are three ways that can be true:
+    //   1. the gate ran and merged (`maint-pr`, merged:true)         — measured
+    //   2. the gate was correctly WAIVED (`maint-pr.waived`, waived:true) — DECLARED
+    //   3. (not a cause) the gate was simply never run                — blocked
+    //
+    // **Deliberately NOT `Measured<bool>`.** A waiver is a DECLARED fact; no
+    // measurement can produce it, so forcing it into the measurement carrier would
+    // collapse `waived` into `Unknown` and destroy the very distinction the waiver
+    // exists to create. A stated boundary beats a false generalisation.
+    //
+    // Why a waiver is needed at all: `post_audit_maint_pr` builds its change set from
+    // the WHOLE working tree, so while another live spec holds the root its in-flight
+    // work is what the gate would stage. For such a spec the honest outcome is "there
+    // was none of MY work to land" — an outcome the machine could not express, so it
+    // read a correct NO-OP as a failure and the only way out was a false `merged:true`.
+    let events = read_issue_events(issue);
+    let merged = events
         .iter()
         .any(|e| e.event_name == "maint-pr" && e.attributes.get("merged").map(|v| v == "true").unwrap_or(false));
     if merged {
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!(
-            "no merged SPEC MAINT PR recorded — run `maint-pr` (it opens ONE `maint/<N>` PR, force-merges it as the privileged writer (`--admin`), and records a `maint-pr` event with merged:true). When a `maint/<N>` PR already MERGED but its event was never recorded, re-running `maint-pr` reconciles it: nothing left to commit + a merged maint PR records the event instead of a NO-OP. Required before `post-audit → cleanup`"
-        ))
+        return Ok(());
     }
+    // A waiver satisfies the gate ONLY in its own recorded shape. `waived: true` on a
+    // `maint-pr.waived` event is the sole accepted spelling — a bare `merged: false`
+    // is not a waiver, and neither is a `maint-pr` event claiming a waiver, so a
+    // later reader can never mistake a waived gate for a passed one.
+    let waived = events
+        .iter()
+        .filter(|e| e.event_name == "maint-pr.waived" && e.attributes.get("waived").map(|v| v == "true").unwrap_or(false))
+        .count();
+    if waived == 1 {
+        return Ok(());
+    }
+    if waived > 1 {
+        return Err(anyhow::anyhow!(
+            "{} `maint-pr.waived` events are recorded — a waiver is SINGLE-USE (one per spec, like `reconcile-verdict`'s supersede). Multiple waivers mean the gate was waived, then something tried to waive it again; investigate the record rather than proceeding. Required before `post-audit → cleanup`",
+            waived
+        ));
+    }
+    Err(anyhow::anyhow!(
+        "no merged SPEC MAINT PR recorded — run `maint-pr` (it opens ONE `maint/<N>` PR, force-merges it as the privileged writer (`--admin`), and records a `maint-pr` event with merged:true). When a `maint/<N>` PR already MERGED but its event was never recorded, re-running `maint-pr` reconciles it: nothing left to commit + a merged maint PR records the event instead of a NO-OP. **When this spec owes no post-audit work of its own** (the product-doc diff against `origin/main` is measurably EMPTY and the only dirty paths belong to another live spec), the gate is correctly WAIVED instead: `--action maint-pr-waive --reason \"<why>\"` records `maint-pr.waived` (waived:true, merged:false) after verifying that emptiness itself. Required before `post-audit → cleanup`"
+    ))
+}
+
+/// The product-doc paths whose sync the post-audit gate exists to land. ONE list,
+/// shared by the waiver's emptiness measurement and the docs it names.
+const PRODUCT_DOC_PATHS: [&str; 5] = [
+    "docs/ARCHITECTURE.md", "docs/CLI_GUIDE.md", "docs/SETUP.md", "docs/SECURITY.md", "docs/FAQ.md",
+];
+
+/// **Waive the post-audit SPEC MAINT gate** for a spec with nothing of its own to land
+/// (#3201 gate 3).
+///
+/// `maint_pr_merged` could only express "a `maint-pr` event merged". A spec whose
+/// post-audit work set is EMPTY — because the only dirty paths in the tree belong to
+/// ANOTHER live spec holding the root — has no merge to record, so a correct NO-OP
+/// read as a gate failure and the only route out was a FALSE `merged: true` over
+/// someone else's unreviewed work. This action makes the correct outcome expressible.
+///
+/// **The waiver is non-gameable, on the run's own established pattern
+/// (`reconcile-verdict`):**
+/// - **orchestrator-only** (the role that runs the gate), via `ACTION_SPECS`;
+/// - **`--reason` required and non-empty** — a waiver with no stated cause is an
+///   unexplained bypass;
+/// - **POSITIVE EVIDENCE REQUIRED, never a bare assertion** — the machine measures
+///   `git diff origin/main -- <product docs>` ITSELF and refuses unless it is EMPTY.
+///   A waiver claimable without measuring is worse than no waiver: it would be a
+///   self-certified bypass, indistinguishable in the record from a real NO-OP;
+/// - **single-use** — one waiver per spec, so it cannot become a habit;
+/// - **recorded as its own event kind** (`maint-pr.waived`, `waived: true`,
+///   `merged: false`) so no later reader can mistake a waived gate for a passed one.
+///
+/// **Deliberately NOT `Measured<bool>`** (see `maint_pr_merged`): a waiver is a
+/// DECLARED fact that no measurement can produce. The emptiness measurement decides
+/// whether the waiver is *permitted*; it does not *become* the waiver.
+fn waive_maint_pr(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
+    let phase = current_phase(issue)?;
+    let reason = a.reason.as_deref().map(|s| s.trim().to_string()).unwrap_or_default();
+    if reason.is_empty() {
+        anyhow::bail!(
+            "maint-pr-waive requires --reason \"<why this spec owes no post-audit work of its own>\" — an unexplained waiver is indistinguishable from a bypass, and the reason is what a later reader judges"
+        );
+    }
+    // SINGLE-USE. A second waiver means something is wrong with the record or the
+    // round's understanding of its own scope; it must be investigated, not accumulated.
+    let prior = read_issue_events(issue)
+        .iter()
+        .filter(|e| e.event_name == "maint-pr.waived")
+        .count();
+    if prior > 0 {
+        anyhow::bail!(
+            "a `maint-pr.waived` event is ALREADY recorded for #{} — a waiver is single-use (like `reconcile-verdict`'s supersede). If the first waiver was wrong, that is a record question for the human, not a second waiver",
+            issue
+        );
+    }
+    // A merged gate needs no waiver, and silently allowing both would record a waiver
+    // beside a real merge — two contradictory claims about one gate.
+    if read_issue_events(issue).iter().any(|e| e.event_name == "maint-pr" && e.attributes.get("merged").map(|v| v == "true").unwrap_or(false)) {
+        anyhow::bail!(
+            "the SPEC MAINT PR for #{} already MERGED — there is nothing to waive. The gate is satisfied by the merge; a waiver beside a merge records two contradictory claims about one gate",
+            issue
+        );
+    }
+    // THE MEASUREMENT — the machine proves the emptiness itself, in the product-doc
+    // dimension the gate is about. Three-state, and only a measured EMPTY permits.
+    let mut args: Vec<&str> = vec!["diff", "--name-only", "origin/main", "--"];
+    args.extend(PRODUCT_DOC_PATHS.iter().copied());
+    let changed: Vec<String> = match run_cmd_exit("git", &args) {
+        Ok((0, out, _)) => out.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        Ok((code, _, err)) => {
+            let detail = err.trim();
+            anyhow::bail!(
+                "REFUSED: cannot waive — the product-doc emptiness measurement did not complete (`git diff --name-only origin/main -- <product docs>` exited {}{}). A waiver that cannot PROVE the emptiness is a self-certified bypass, which is worse than no waiver. Restore the git read and retry",
+                code,
+                if detail.is_empty() { String::new() } else { format!(": {}", summarise_payload(detail)) }
+            );
+        }
+        Err(e) => anyhow::bail!(
+            "REFUSED: cannot waive — the product-doc emptiness measurement could not run: {}. A waiver must be backed by a measurement the machine makes itself",
+            e
+        ),
+    };
+    if !changed.is_empty() {
+        anyhow::bail!(
+            "REFUSED: cannot waive #{} — the product-doc diff against `origin/main` is NOT empty. This spec DOES owe a post-audit doc sync ({} path(s): {}), so the gate must actually run (`maint-pr`), not be waived. A waiver is only for a spec with nothing of its own to land",
+            issue,
+            changed.len(),
+            changed.join(", ")
+        );
+    }
+    append_event_attrs(
+        issue,
+        "maint-pr.waived",
+        actor,
+        phase.as_str(),
+        "success",
+        &format!("post-audit SPEC MAINT gate WAIVED for #{}: {}", issue, reason),
+        &[
+            // The two flags are the contract `maint_pr_merged` reads. `merged: false`
+            // is stated EXPLICITLY so a waiver can never be misread as a merge.
+            ("waived", "true"),
+            ("merged", "false"),
+            ("reason", reason.as_str()),
+            ("product_doc_diff", "empty"),
+            ("measured_paths", PRODUCT_DOC_PATHS.join(", ").as_str()),
+        ],
+    )?;
+    println!(
+        "MAINT GATE WAIVED: #{} — the product-doc diff against `origin/main` is measurably EMPTY ({} checked), so this spec owes no post-audit doc sync of its own. Recorded as `maint-pr.waived` (waived:true, merged:false) — a WAIVER, never a merge. Reason: {}",
+        issue,
+        PRODUCT_DOC_PATHS.join(", "),
+        reason
+    );
+    println!("NOTE: the `## Final Status` comment must carry this waiver and its reason, so a later reader cannot mistake a waived gate for a passed one.");
+    Ok(())
 }
 
 // ── Dispatch markers (#3201 — absence with two meanings) ─────────────────────
@@ -6117,12 +6483,15 @@ struct EnvLease {
 }
 
 /// Absolute path of the per-issue env-lease record.
+///
+/// Routed through `state_dir()` so the offline harness cannot write LIVE env leases:
+/// the harness drives the machine with synthetic issue numbers, and a lease written
+/// into the real `.opencode/state/env-leases/` would claim a serving environment for
+/// an issue that has none (an absence-with-two-meanings defect one layer down).
+/// Live direction is unchanged — with no `FREDO_MOCK_STORE`, `state_dir()` is
+/// `project_root()/.opencode/state`, byte-identical to the previous construction.
 fn env_lease_path(issue: u32) -> anyhow::Result<PathBuf> {
-    Ok(project_root()?
-        .join(".opencode")
-        .join("state")
-        .join("env-leases")
-        .join(format!("{}.json", issue)))
+    Ok(state_dir()?.join("env-leases").join(format!("{}.json", issue)))
 }
 
 /// Human-facing (repo-relative) label of the per-issue env-lease record.
@@ -7378,9 +7747,53 @@ fn project_root() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string()))
 }
 
+/// The ROOT of the machine's append-only record (`.opencode/state/`).
+///
+/// **Why this is not just `project_root()`.** The record root is the one artefact
+/// every guard reads, and the offline harness (`test-scripts.ps1`) drives the machine
+/// hundreds of times per run using SYNTHETIC issue numbers — so a harness that writes
+/// the live record pollutes the very evidence a live round is judged on. That is not
+/// hypothetical: the harness defaulted to issue `633` and accumulated 5,869 lines of
+/// fixture events inside `.opencode/state/issues/633.jsonl`, beside the real specs.
+///
+/// **The composite failure that makes this a correctness bug, not hygiene.** The
+/// harness writes fixtures with FIXED `event_id`s (`t1`/`t2`/`v2`) and FIXED
+/// timestamps (`2026-08-10T00:00:00`). `check_log_integrity` validates duplicate ids
+/// and out-of-order timestamps ACROSS THE TREE, so harness fixtures make it report
+/// `TAMPER DETECTED` against an untampered record — and two harness runs at once make
+/// it report tamper by construction. `verify` is principle-6 gate 3; a gate whose
+/// failure is indistinguishable from fixture noise is not a gate.
+///
+/// **ONE resolution, every consumer.** `FREDO_MOCK_STORE` already redirects `gh`/`git`
+/// for the offline harness; it now redirects the RECORD ROOT too, so one env var names
+/// one root and no path builder can opt out. Every reader and writer of the record
+/// (`event_log_path`, `check_log_integrity`, the aggregate metrics/health/improvement
+/// scans, the script-error log, the root lease, the env leases) resolves THROUGH this
+/// function — a single `project_root().join(".opencode/state")` left inline would be a
+/// second anchor that silently escapes the redirect, which is exactly the defect.
+///
+/// **Direction is unchanged for a live run:** with no `FREDO_MOCK_STORE` set this is
+/// `project_root()/.opencode/state` — byte-identical to the previous behaviour.
+fn state_dir() -> anyhow::Result<PathBuf> {
+    if let Ok(root) = std::env::var("FREDO_MOCK_STORE") {
+        let root = root.trim();
+        if !root.is_empty() {
+            // The harness store already holds the mock `gh`/`git` files; the record
+            // lives in a `state/` subdir so a fixture sweep of the store cannot
+            // mistake the record for a gh artefact (or vice versa).
+            return Ok(PathBuf::from(root).join("state"));
+        }
+    }
+    Ok(project_root()?.join(".opencode").join("state"))
+}
+
+/// The per-issue event-log DIRECTORY (`<state_dir>/issues`).
+fn issue_logs_dir() -> anyhow::Result<PathBuf> {
+    Ok(state_dir()?.join("issues"))
+}
+
 fn event_log_path(issue: u32) -> anyhow::Result<PathBuf> {
-    let root = project_root()?;
-    let dir = root.join(".opencode").join("state").join("issues");
+    let dir = issue_logs_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(format!("{}.jsonl", issue)))
 }
@@ -7507,6 +7920,10 @@ struct ActionArgs {
     gitargs: Option<String>,
     branch: Option<String>,
     commits: Option<u64>,
+    /// `trunk-bypass --hours <N>`: the window the bypass detector measures over
+    /// (defaults to `TRUNK_BYPASS_WINDOW_HOURS`). Zero is refused — a window of no
+    /// time is not a reading.
+    hours: Option<u64>,
     root_cause: Option<String>,
     /// `transition --human-authorized` (SI hardening): a binding human directive
     /// may add scope to a feature whose testing entry was aborted before any
@@ -9276,13 +9693,36 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
         "audit" => {
             // Fold-in of pipeline-audit.rs. The SI's judgment must never rest on a
             // tampered record — always run the integrity gate as part of the bundle.
+            //
+            // FAIL CLOSED (#3243 harness defect (c)). This arm used to PRINT the
+            // tamper verdict and then fall straight through to `audit_evidence`,
+            // emitting a bundle (and, in `--json`, an `audit_ok` field) for a reader
+            // to consume. That is inverted: the one action whose stated purpose is
+            // "the SI's judgment must never rest on a tampered record" was the action
+            // that did not stop. Both refusal arms exit non-zero and emit NO bundle,
+            // so no downstream reader can consume a green result over a record the
+            // gate could not vouch for.
+            //
+            // TRI-STATE: `Unverified` (the scan could not complete) fails closed too.
+            // It is NOT "tampered" — the message says which it was, because
+            // "unreadable" and "altered" call for different operator responses.
             let issue = req_issue(a)?;
-            let problems = check_log_integrity()?;
-            if problems.is_empty() {
-                println!("Record integrity: OK");
-            } else {
-                println!("Record integrity: TAMPER DETECTED ({})", problems.len());
-                for p in &problems { println!("  {}", p); }
+            match log_integrity_state() {
+                IntegrityState::Clean => {}
+                IntegrityState::Tampered(problems) => {
+                    println!("RECORD INTEGRITY: TAMPER DETECTED ({}) — refusing the audit bundle", problems.len());
+                    for p in &problems { println!("  {}", p); }
+                    println!("FAILED CLOSED: no audit bundle was emitted. An audit must never rest on a tampered record — resolve the record (see REPORT) before re-running.");
+                    append_event(issue, "audit", &a.actor, phase_of(a).map(|p| p.as_str()).unwrap_or("audit"), "blocked", "record integrity gate refused the audit bundle: tamper detected")?;
+                    std::process::exit(3);
+                }
+                IntegrityState::Unverified(why) => {
+                    println!("RECORD INTEGRITY: COULD NOT VERIFY — refusing the audit bundle");
+                    println!("  {}", why);
+                    println!("FAILED CLOSED: no audit bundle was emitted. This is a MEASUREMENT failure, not evidence of tampering — an unreadable record is not a clean one. Restore the read (a concurrent writer, a lock, or a missing record dir) and retry; do NOT treat this as a tamper verdict.");
+                    append_event(issue, "audit", &a.actor, phase_of(a).map(|p| p.as_str()).unwrap_or("audit"), "blocked", "record integrity gate could not complete the scan; audit bundle refused")?;
+                    std::process::exit(3);
+                }
             }
             audit_evidence(issue, a.json)?;
         }
@@ -9485,12 +9925,79 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                 anyhow::bail!("upload-evidence: screenshot not found: {}", image);
             }
             let repo = gh_repo()?;
-            // `gh image` (drogers0/gh-image) uploads with the gh token for a repo we
-            // can push to and prints `![name](https://github.com/user-attachments/...)`.
-            let out = run_gh(&["image", image, "--repo", &repo]).map_err(|e| anyhow::anyhow!(
-                "gh image failed ({}). The `gh-image` extension is required: `gh extension install drogers0/gh-image`, authenticated with push access to {}.",
-                e, repo
-            ))?;
+            // ── Evidence upload: FIX THE PRECEDENCE, NOT THE ERROR TEXT ────────────
+            //
+            // SIX consecutive live rounds across two specs (#3243 rounds 2–5, #3201
+            // rounds 1–2) failed IDENTICALLY at step 0:
+            //   `step 0 (get upload token): uploadToken not found on repo page`
+            // — and the action then reported the extension as "required", which is
+            // FALSE (it is installed) and misdirects the reader to SAML/write access.
+            //
+            // The mechanism, established by direct test on this host (#3145, then
+            // #3144): `gh-image` resolves an upload credential by PRECEDENCE —
+            // `--token`, then `GH_SESSION_TOKEN` in the environment, then the
+            // browser's cookie store. A STALE ambient `GH_SESSION_TOKEN` therefore
+            // SHADOWS a perfectly good signed-in Firefox session, and the extension
+            // reports the shadowed failure as if the repo page carried no token.
+            // Reproduced both ways in ONE shell: variable present → failure;
+            // variable cleared → a live `user-attachments` URL.
+            //
+            // So the child is spawned with the ambient session credential REMOVED,
+            // making the readable browser session authoritative. This is #3144's
+            // surviving machine half: stop the stale copy taking PRECEDENCE — never
+            // handle, store or print the credential itself.
+            //
+            // DIAGNOSTICS, not guesswork: a pre-flight asks the extension to validate
+            // the credential it would actually use, so a refusal NAMES THE REAL CAUSE
+            // (no readable browser session; Chrome/Edge cookies are app-bound-
+            // encrypted by design) and never repeats the SAML hint. The blanket
+            // "extension is required" text is gone — it was wrong every time.
+            if !mock_mode() {
+                let mut probe = Command::new("gh");
+                probe.args(["image", "check-token"]).env_remove("GH_SESSION_TOKEN");
+                if let Ok(out) = probe.output() {
+                    if !out.status.success() {
+                        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        let why = if why.is_empty() { "(no output)".to_string() } else { why };
+                        anyhow::bail!(
+                            "upload-evidence: NO USABLE UPLOAD CREDENTIAL — the evidence channel is unavailable, so NO image URL can be produced.\n\
+                             \x20 `gh image check-token` refused: {}\n\
+                             \x20 Cause (measured, not inferred): `gh-image` uploads on a credential resolved by PRECEDENCE — \
+                             `--token`, then `GH_SESSION_TOKEN`, then a browser session. Any ambient GH_SESSION_TOKEN is stripped \
+                             for this call, so the remaining requirement is a GitHub web session the extension can READ BY ITSELF \
+                             — on this host a signed-in github.com session in FIREFOX (its cookie store is plaintext). Chrome/Edge \
+                             CANNOT supply one: their cookies are app-bound-encrypted BY DESIGN.\n\
+                             \x20 This is NOT an extension-presence problem and NOT SAML SSO. Do not retry: a retry costs a round \
+                             and cannot change the reading.\n\
+                             \x20 PROCEED WITH DOM RECEIPTS. A live `tauri_webview_*` DOM/screenshot receipt, a store-query result, \
+                             \x20 or a rendered-geometry measurement satisfies the live policy — the gate accepts them. Record the \
+                             \x20 failure ONCE, name it as a blocker on the EVIDENCE CHANNEL, and never fabricate a URL.",
+                            why
+                        );
+                    }
+                }
+            }
+            // `gh image` (drogers0/gh-image) prints `![name](https://github.com/user-attachments/...)`.
+            // LIVE: the ambient session credential is stripped so it cannot shadow the
+            // browser session. MOCK: route through `run_gh` so the offline harness keeps
+            // emulating the extension (a real `gh` in mock mode would hit the network).
+            let out = {
+                let attempt = if mock_mode() {
+                    run_gh(&["image", image, "--repo", &repo])
+                } else {
+                    let mut cmd = Command::new("gh");
+                    cmd.args(["image", image, "--repo", &repo]).env_remove("GH_SESSION_TOKEN");
+                    run_with_timeout(cmd, &format!("gh image {} --repo {}", image, repo))
+                };
+                attempt.map_err(|e| anyhow::anyhow!(
+                    "gh image failed ({}). See the credential note: the upload route needs a GitHub web session \
+                     `gh-image` can read by itself (a signed-in github.com session in FIREFOX); Chrome/Edge cookie \
+                     stores are app-bound-encrypted by design and cannot supply one. This is NOT an extension-presence \
+                     or SAML-SSO problem. Carry the row on live DOM/store receipts and name this ONCE as a blocker on \
+                     the evidence channel — do not retry per round.",
+                    e
+                ))?
+            };
             let url = out
                 .split("](").nth(1)
                 .and_then(|s| s.split(')').next())
@@ -9507,6 +10014,57 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
         "health" => {
             // Fold-in of pipeline-health.rs
             health_report(a.json)?;
+        }
+        "trunk-bypass" => {
+            // Read-only: "how many commits reached the trunk without arriving through
+            // a squash-merged PR?" — the measurement the 2026-11-27/28 direct-commit
+            // class made invisible. Never a gate (a hotfix, a rotation and a human's
+            // own change are all lawful trunk commits); `--hours` widens the window.
+            let hours = a.hours.unwrap_or(TRUNK_BYPASS_WINDOW_HOURS);
+            if hours == 0 {
+                anyhow::bail!("--hours must be a positive number of hours (got 0)");
+            }
+            let measured = trunk_bypass_commits(hours);
+            if a.json {
+                let payload = match &measured {
+                    Measured::Unknown(why) => serde_json::json!({
+                        "window_hours": hours, "unknown": true, "reason": why,
+                    }),
+                    Measured::Known(v) => serde_json::json!({
+                        "window_hours": hours, "unknown": false, "count": v.len(),
+                        "commits": v.iter().map(|c| serde_json::json!({
+                            "short": c.short, "author": c.author, "subject": c.subject,
+                        })).collect::<Vec<_>>(),
+                        "sanctioned_non_pr_writers": ["tests(<feature>): update <path> (tests-commit, Contents API)"],
+                        "boundary": "detects ACCIDENTAL bypass (no squash-merge `(#N)` suffix); a spoofed suffix is invisible by design — the permission map is the control against evasion",
+                    }),
+                };
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                match &measured {
+                    Measured::Unknown(why) => println!("TRUNK BYPASS: UNKNOWN — {}", why),
+                    Measured::Known(v) if v.is_empty() => println!(
+                        "TRUNK BYPASS: none — no commit in the last {}h reached `{}` outside a squash-merged PR ({} is the remote-tracking ref, not the local `main`)",
+                        hours, TRUNK_REF, TRUNK_REF
+                    ),
+                    Measured::Known(v) => {
+                        println!(
+                            "TRUNK BYPASS: {} commit(s) in the last {}h reached `{}` WITHOUT arriving through a squash-merged PR:",
+                            v.len(), hours, TRUNK_REF
+                        );
+                        for c in v {
+                            println!("  {} {} — {}", c.short, c.author, c.subject);
+                        }
+                        println!(
+                            "  Boundary: this detects ACCIDENTAL bypass (a subject lacking the `(#N)` squash suffix). \
+A hand-committed change titled to look like a merge is invisible — the permission map, not this \
+detector, is the control against evasion. A hotfix or a human's own deliberate commit is LAWFUL: \
+this is a measurement, not a verdict."
+                        );
+                        println!("  Sanctioned non-PR trunk writer by this machine: `tests(<feature>): update <path>` (tests-commit).");
+                    }
+                }
+            }
         }
         "improvement" => {
             // The honest self-improvement signal: acceptance rate (specs not later
@@ -9728,6 +10286,19 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
             let issue = req_issue(a)?;
             record_dispatch_superseded(issue, &a.actor, a)?;
         }
+        "maint-pr-waive" => {
+            // Waive the post-audit gate for a spec that owes NO post-audit work of its
+            // own (#3201 gate 3). See `waive_maint_pr` — the waiver is DECLARED, not
+            // measured, and is refused unless the machine itself measures the
+            // product-doc diff EMPTY.
+            if !actor_allowed(a.action.as_str(), &a.actor) {
+                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
+                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
+                return Ok(());
+            }
+            let issue = req_issue(a)?;
+            waive_maint_pr(issue, &a.actor, a)?;
+        }
         "maint-pr" => {
             // The post-audit gate merge (replaces the orchestrator's direct
             // `git push origin main`): open ONE `maint/<N>` SPEC MAINT PR off main
@@ -9837,6 +10408,7 @@ const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "audit-record", gate: ActionGate::Roles(&["auditor"]) },
     ActionSpec { name: "upload-evidence", gate: ActionGate::Roles(&["tester", "orchestrator"]) },
     ActionSpec { name: "health", gate: ActionGate::Any },
+    ActionSpec { name: "trunk-bypass", gate: ActionGate::Any },
     ActionSpec { name: "improvement", gate: ActionGate::Any },
     ActionSpec { name: "verify", gate: ActionGate::Any },
     ActionSpec { name: "hardening-lock-open-issues", gate: ActionGate::Roles(&["machinist"]) },
@@ -9846,6 +10418,7 @@ const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "human.review", gate: ActionGate::Roles(&["product-owner"]) },
     ActionSpec { name: "dispatch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "dispatch-superseded", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "maint-pr-waive", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "maint-pr", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "sync-spec-branch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "align-root", gate: ActionGate::Roles(&["orchestrator"]) },
@@ -10412,6 +10985,18 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
     // reason is the audit's recorded cause of the restart.
     let (attempt, retry_reason) = retry_state(issue);
     let on_retry = attempt > 1;
+    // Trunk-write bypass (the direct-commit class): the single place a shortcut is
+    // DECIDED is the agent's own wake, so the single place it is REPORTED is this
+    // block — for every role, not only the orchestrator. Diagnostic and advisory:
+    // it is a measurement of what landed on the trunk, never a gate that refuses a
+    // phase (a hotfix and a human's own change are lawful trunk commits, and a guard
+    // that could not tell them from a bypass would be switched off the first time it
+    // blocked one). See `trunk_bypass_commits` for the stated boundary.
+    let bypass = trunk_bypass_commits(TRUNK_BYPASS_WINDOW_HOURS);
+    let bypass_count = match &bypass {
+        Measured::Unknown(why) => serde_json::json!(format!("unknown ({})", why)),
+        Measured::Known(v) => serde_json::json!(v.len()),
+    };
     // The orchestrator gets an operational snapshot — the linked
     // artifacts it steers — so it does not re-discover the pipeline state each wake.
     let orch = if actor == "orchestrator" {
@@ -10481,6 +11066,9 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
             "env_evidence": env_ev_json,
             "dispatch": dispatch_json,
             "staging_deferred": last_staging_deferral(issue),
+            "trunk_bypass_commits": bypass_count,
+            "trunk_bypass_window_hours": TRUNK_BYPASS_WINDOW_HOURS,
+            "trunk_bypass_detail": trunk_bypass_text(TRUNK_BYPASS_WINDOW_HOURS, &bypass),
         });
         if let Some(o) = &orch {
             block["orchestration"] = o.clone();
@@ -10555,6 +11143,11 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
         if let Some(d) = last_staging_deferral(issue) {
             println!("{:<16} {}", "Staging deferred:", d);
         }
+        // Trunk-write bypass: a commit on the trunk that did not arrive through a
+        // squash-merged PR. Reported for EVERY role, because every role is where a
+        // shortcut gets taken. Rendered as its own text so an UNMEASURED value is
+        // visibly different from a measured `none`.
+        println!("{:<16} {}", "Trunk bypass:", trunk_bypass_text(TRUNK_BYPASS_WINDOW_HOURS, &bypass));
         println!("====================");
     }
 
@@ -11123,8 +11716,7 @@ fn is_fixture_issue(id: &str) -> bool {
     matches!(id, "0" | "633")
 }
 fn metrics_aggregate(json: bool) -> anyhow::Result<()> {
-    let root = project_root()?;
-    let dir = root.join(".opencode").join("state").join("issues");
+    let dir = issue_logs_dir()?;
     if !dir.exists() { println!("No metrics recorded yet."); return Ok(()); }
     let mut all: Vec<ReadEvent> = Vec::new();
     for entry in std::fs::read_dir(&dir)? {
@@ -11271,13 +11863,50 @@ fn audit_evidence(issue: u32, json: bool) -> anyhow::Result<()> {
 
 // ── Anti-tamper: verify the record is append-only ─────────────────────────────
 
+/// The record-integrity verdict — THREE states, never a bool (#3243 harness defect (c)).
+///
+/// `Vec<String>` could only say "clean" or "tampered". The third state — **the scan
+/// could not complete** — collapsed into "clean", because an unreadable directory or
+/// file yielded no problems and an empty vector IS the clean verdict. That is the
+/// same defect class the `Measured<T>` carrier exists for: a deciding gate must not
+/// read an unmeasured world as a good one.
+///
+/// This is not hypothetical for THIS gate. The scan walks the whole record tree; a
+/// file locked by a concurrent writer made `read_dir`/`read_to_string` fail, and the
+/// old `?` turned that into a hard error for a human running `verify` but an EMPTY
+/// problem list anywhere the error was swallowed. And the harness used to write
+/// fixtures into this very tree, so "tampered" and "fixture noise" were
+/// indistinguishable while "unmeasurable" read as clean.
+#[derive(Debug)]
+enum IntegrityState {
+    /// The scan completed and found nothing.
+    Clean,
+    /// The scan completed and found these problems.
+    Tampered(Vec<String>),
+    /// The scan could NOT complete — names the failed step. Never `Clean`.
+    Unverified(String),
+}
+
+/// The record-integrity verdict as a three-state value, for DECIDING callers.
+///
+/// A failure to enumerate or read the record is `Unverified`, not `Clean` and not
+/// `Tampered`: the operator must be told "the scan did not run" rather than either
+/// a clean bill or an accusation. `check_log_integrity` keeps its `Result` shape for
+/// the reporting readers (health/improvement display a verdict and never gate on it).
+fn log_integrity_state() -> IntegrityState {
+    match check_log_integrity() {
+        Ok(problems) if problems.is_empty() => IntegrityState::Clean,
+        Ok(problems) => IntegrityState::Tampered(problems),
+        Err(e) => IntegrityState::Unverified(format!("the record scan could not complete: {}", e)),
+    }
+}
+
 /// Scan the append-only event log and return any integrity problems found.
 /// Flags: unparseable lines, out-of-order timestamps, duplicate event IDs
 /// (rewrite/replay), and non-JSON lines.
 fn check_log_integrity() -> anyhow::Result<Vec<String>> {
-    let root = project_root()?;
-    let issues_dir = root.join(".opencode").join("state").join("issues");
-    let state_dir = root.join(".opencode").join("state");
+    let issues_dir = issue_logs_dir()?;
+    let st_dir = state_dir()?;
     let mut problems: Vec<String> = Vec::new();
 
     let mut check_file = |path: &std::path::Path, label: &str| -> anyhow::Result<()> {
@@ -11338,37 +11967,47 @@ fn check_log_integrity() -> anyhow::Result<Vec<String>> {
             }
         }
     }
-    check_file(&state_dir.join("script-errors.jsonl"), "script-errors.jsonl")?;
+    check_file(&st_dir.join("script-errors.jsonl"), "script-errors.jsonl")?;
     Ok(problems)
 }
 
 /// Anti-tamper gate (principle 6 gate 3): report and fail on any tampering.
 fn verify_integrity(json: bool) -> anyhow::Result<()> {
-    let problems = check_log_integrity()?;
-    let tamper = !problems.is_empty();
+    let state = log_integrity_state();
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-            "integrity": if tamper { "TAMPER DETECTED" } else { "OK" },
-            "problems": problems,
+            "integrity": match &state {
+                IntegrityState::Clean => "OK",
+                IntegrityState::Tampered(_) => "TAMPER DETECTED",
+                IntegrityState::Unverified(_) => "COULD NOT VERIFY",
+            },
+            "problems": match &state {
+                IntegrityState::Tampered(p) => p.clone(),
+                IntegrityState::Unverified(why) => vec![why.clone()],
+                IntegrityState::Clean => Vec::new(),
+            },
         }))?);
     } else {
         println!("=== Record Integrity ===");
-        if tamper {
-            println!("INTEGRITY: TAMPER DETECTED");
-            for p in &problems { println!("  {}", p); }
-        } else {
-            println!("INTEGRITY: OK — record is append-only and unmodified");
+        match &state {
+            IntegrityState::Clean => println!("INTEGRITY: OK — record is append-only and unmodified"),
+            IntegrityState::Tampered(problems) => {
+                println!("INTEGRITY: TAMPER DETECTED");
+                for p in problems { println!("  {}", p); }
+            }
+            IntegrityState::Unverified(why) => {
+                println!("INTEGRITY: COULD NOT VERIFY — {}", why);
+            }
         }
     }
-    if tamper { std::process::exit(3); }
+    if !matches!(state, IntegrityState::Clean) { std::process::exit(3); }
     Ok(())
 }
 
 // ── Fold-in: pipeline-health ──────────────────────────────────────────────────
 
 fn health_report(json: bool) -> anyhow::Result<()> {
-    let root = project_root()?;
-    let dir = root.join(".opencode").join("state").join("issues");
+    let dir = issue_logs_dir()?;
     if !dir.exists() { println!("No metrics recorded yet."); return Ok(()); }
     let integrity = check_log_integrity()?;
     let mut all: Vec<ReadEvent> = Vec::new();
@@ -11490,8 +12129,7 @@ fn health_report(json: bool) -> anyhow::Result<()> {
         });
         starts && !terminal
     }).count();
-    let (wip_from_law, little_ok, cycle_note) = match avg_cycle_hrs {
-        Some(avg) => {
+    let (wip_from_law, little_ok, cycle_note) = match avg_cycle_hrs {        Some(avg) => {
             let w = throughput * avg;
             let denom = open_wip.max(1) as f64;
             let ok = (w - open_wip as f64).abs() / denom < 1.0;
@@ -11559,6 +12197,9 @@ fn health_report(json: bool) -> anyhow::Result<()> {
     let rework_per_10pts = if size_total_pts > 0 {
         Some(sized_issues.iter().map(|(r, _)| r).sum::<u64>() as f64 * 10.0 / size_total_pts as f64)
     } else { None };
+    // Trunk-write bypass — measured once and shared by both renderings so the JSON
+    // and text arms can never disagree about what landed on the trunk.
+    let bypass = trunk_bypass_commits(TRUNK_BYPASS_WINDOW_HOURS);
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "issues": issues.len(), "spec_issues": spec_issues.len(), "events": all.len(), "blocked": blocked,
@@ -11573,6 +12214,13 @@ fn health_report(json: bool) -> anyhow::Result<()> {
             "throughput_per_hr": throughput, "little_law": { "wip": open_wip, "computed_wip": wip_from_law, "consistent": little_ok, "avg_cycle_hrs": avg_cycle_hrs, "cycle_note": cycle_note },
             "by_agent": by_agent, "by_phase": by_phase,
             "overdue_blockers": overdue,
+            "trunk_bypass": {
+                "window_hours": TRUNK_BYPASS_WINDOW_HOURS,
+                "count": match &bypass { Measured::Known(v) => serde_json::json!(v.len()), Measured::Unknown(w) => serde_json::json!(w) },
+                "unknown": matches!(&bypass, Measured::Unknown(_)),
+                "commits": match &bypass { Measured::Known(v) => serde_json::json!(v.iter().map(|c| serde_json::json!({"short": c.short, "author": c.author, "subject": c.subject})).collect::<Vec<_>>()), Measured::Unknown(_) => serde_json::json!([]) },
+                "boundary": "detects ACCIDENTAL bypass: a commit whose subject lacks the squash-merge `(#N)` suffix. A spoofed suffix is invisible by design; the permission map is the control against evasion.",
+            },
             "integrity": if integrity.is_empty() { "OK" } else { "TAMPER DETECTED" },
             "integrity_problems": integrity,
         }))?);
@@ -11602,6 +12250,30 @@ fn health_report(json: bool) -> anyhow::Result<()> {
     }
     println!("Throughput: {:.3} issues/hr", throughput);
     println!("Little's Law: WIP={} computed={:.1} {} ({})", issues.len(), wip_from_law, if little_ok { "CONSISTENT" } else { "CHECK REQUIRED" }, cycle_note);
+    // Trunk-write bypass: the direct-commit class that made seven unauthorised trunk
+    // commits invisible to every gate on 2026-11-27/28. Surfaced in the health report
+    // as a MEASUREMENT beside the other pipeline signals — reported, never gated, and
+    // an unreadable log says so rather than reporting a clean zero.
+    {
+        let bypass = trunk_bypass_commits(TRUNK_BYPASS_WINDOW_HOURS);
+        match &bypass {
+            Measured::Unknown(why) => println!("Trunk bypasses: unknown ({})", why),
+            Measured::Known(v) if v.is_empty() => println!(
+                "Trunk bypasses: none in the last {}h (last 0 commits did not arrive through a squash-merged PR)",
+                TRUNK_BYPASS_WINDOW_HOURS
+            ),
+            Measured::Known(v) => {
+                println!(
+                    "Trunk bypasses: {} in the last {}h (ACCIDENTAL bypass only — a spoofed `(#N)` suffix is invisible)",
+                    v.len(), TRUNK_BYPASS_WINDOW_HOURS
+                );
+                for c in v.iter().take(10) {
+                    println!("  {} {} — {}", c.short, c.author, c.subject);
+                }
+                if v.len() > 10 { println!("  … (+{} more)", v.len() - 10); }
+            }
+        }
+    }
     println!("Record integrity: {}", if integrity.is_empty() { "OK" } else { "TAMPER DETECTED" });
     for p in &integrity { println!("  {}", p); }
     println!("Calls by agent:");
@@ -11640,8 +12312,7 @@ fn wilson_ci(successes: usize, n: usize) -> (f64, f64) {
 }
 
 fn improvement_report(json: bool) -> anyhow::Result<()> {
-    let root = project_root()?;
-    let dir = root.join(".opencode").join("state").join("issues");
+    let dir = issue_logs_dir()?;
     if !dir.exists() { println!("No metrics recorded yet."); return Ok(()); }
     let mut all: Vec<ReadEvent> = Vec::new();
     for entry in std::fs::read_dir(&dir)? {
@@ -11892,6 +12563,7 @@ fn parse_args() -> ActionArgs {
         gitargs: val("--gitargs"),
         branch: val("--branch"),
         commits: val("--commits").and_then(|s| s.parse().ok()),
+        hours: val("--hours").and_then(|s| s.parse().ok()),
         human_authorized: args.iter().any(|a| a == "--human-authorized"),
         authorization_ref: val("--authorization-ref"),
         force_clean: args.iter().any(|a| a == "--force-clean"),
@@ -12010,10 +12682,9 @@ If you are blocked on missing context, report the gap instead of re-reading.",
 
 /// Append an error line to .opencode/state/script-errors.jsonl (cross-platform).
 fn log_error(source: &str, message: &str, issue: Option<u32>) -> anyhow::Result<()> {
-    let root = project_root()?;
-    let state_dir = root.join(".opencode").join("state");
-    std::fs::create_dir_all(&state_dir)?;
-    let log_file = state_dir.join("script-errors.jsonl");
+    let st_dir = state_dir()?;
+    std::fs::create_dir_all(&st_dir)?;
+    let log_file = st_dir.join("script-errors.jsonl");
     let entry = serde_json::json!({
         "timestamp": chrono::Utc::now().to_rfc3339(),
         "source": source,
