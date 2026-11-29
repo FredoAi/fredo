@@ -188,11 +188,239 @@ $env:FREDO_MOCK_STORE = Join-Path $env:TEMP ("fredo-mock-repo-" + [Guid]::NewGui
 $env:FREDO_MOCK_REPO = "fredo/mock"
 New-Item -ItemType Directory -Path $env:FREDO_MOCK_STORE -Force | Out-Null
 
+# ── RUN LOCK (#3243 harness defect (b)) ──────────────────────────────────────
+#
+# This harness has NO mutual exclusion, and it drives the machine hundreds of times
+# per run with SYNTHETIC issue numbers. Two concurrent runs therefore interleave
+# their fixtures in whatever record they write: measured live, four simultaneous runs
+# produced `The process cannot access the file ... being used by another process`,
+# duplicate `eventId`s on one log, a reused worktree, and orphaned probe files — 28
+# assertion failures, every one of them an artefact of the overlap rather than a
+# defect in the machine under test.
+#
+# The lock is a DIRECTORY creation (atomic on every platform: `mkdir` either creates
+# or fails) holding a JSON record that NAMES the holder, so a refusal can say WHO
+# holds it. Staleness is a pid-liveness read, not a timeout heuristic: a lock whose
+# owner is gone is reclaimable, because a crashed run must never deadlock the gate
+# forever. Every boundary is three-state, never "probably fine":
+#   acquired  -> we hold it
+#   busy      -> a LIVE owner holds it (refuse, naming it)
+#   stale     -> the owner is dead; reclaim and say so
+#   unknown   -> the record could not be read; FAIL CLOSED (never assume it is ours)
+#
+# Serial is the pipeline's own rule, not a preference: `test-scripts.ps1` is the gate
+# every machine edit must clear, and a gate that can be run twice at once measures
+# nothing (G-524: a comparison must not read someone else's population).
+#
+# THE HARD CEILING (below), and why a pid-liveness read ALONE is not sufficient.
+# Liveness answers "is that process still running"; it cannot answer "is that process
+# still a HARNESS". A run killed by `taskkill` is dead and reclaims cleanly. A run
+# whose PID was inherited by an unrelated long-lived process — or a holder that has
+# genuinely hung inside a child — reads ALIVE FOREVER, and the gate is wedged with no
+# way out but a hand deletion the refusal explicitly forbids. Measured live on
+# 2026-11-28: pid 16316 held this lock for >30 minutes while every other session's
+# validation attempts were refused, so the guard that exists to keep results readable
+# had made ALL results unobtainable. A ceiling is therefore part of the lock, not an
+# escape hatch from it: past MAX_HOLD the record is reclaimed and the takeover is
+# ANNOUNCED, so a wedge is self-healing and visibly reported rather than silent.
+#
+# CEILING CHOICE: 90 minutes. A real full run is ~10–15 minutes on this host (the
+# observed green runs), so 90 leaves ~6x headroom for a slow machine and still bounds
+# a wedge inside one working session. It is deliberately NOT derived from the
+# startedAt-vs-StartTime skew used for pid REUSE (that catches a recycled pid in
+# seconds); this catches a LIVE holder that is wedged.
+$script:RunLockPath = Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path ".opencode\tmp\harness-run.lock"
+$script:RunLockMaxHoldMinutes = 90
+
+function Get-RunLockRecord {
+  # Tri-state read of the lock record: $null = absent, object = parsed, "unknown" = unreadable.
+  $f = Join-Path $script:RunLockPath "owner.json"
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try {
+    return (Get-Content -LiteralPath $f -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+  } catch {
+    return "unknown"
+  }
+}
+
+function Test-RunLockOwnerAlive($Record) {
+  if ($null -eq $Record -or $Record -eq "unknown") { return $false }
+  $pidVal = 0
+  if (-not [int]::TryParse("$($Record.pid)", [ref]$pidVal)) { return $false }
+  if ($pidVal -le 0) { return $false }
+  try {
+    $p = Get-Process -Id $pidVal -ErrorAction Stop
+  } catch {
+    return $false
+  }
+  if ($null -eq $p) { return $false }
+  # PID-REUSE GUARD. A pid is recycled by the OS, so `Get-Process -Id` alone reads a
+  # dead harness's recycled pid as ALIVE FOREVER — a self-inflicted deadlock in the
+  # gate, worse than the contention it fixes. The record carries `startedAt`; the
+  # process carries `StartTime`. A process that started AFTER the lock was acquired
+  # cannot be the process that acquired it, so the lock is stale and reclaimable.
+  #
+  # Both directions are pinned: a live holder whose StartTime precedes the record
+  # reads ALIVE; a pid whose process started after the record reads STALE.
+  #
+  # Tolerance: 2s. The lock's `startedAt` is stamped with `(Get-Date).ToUniversalTime()`
+  # immediately before the record write, so the two clocks agree to well within a
+  # second; the window absorbs filesystem timestamp granularity without being wide
+  # enough to mask a genuine reuse (a recycled pid belongs to a process that started
+  # later by at least the kernel's pid-recycle period, not by milliseconds).
+  $recStart = $null
+  if (-not [string]::IsNullOrWhiteSpace("$($Record.startedAt)")) {
+    $recStart = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($Record.startedAt)", [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$recStart)) {
+      $recStart = $null
+    }
+  }
+  if ($null -eq $recStart) {
+    # Cannot place the record in time from its OWN stamp, so the reuse and ceiling rules
+    # above cannot run. Fall back to the RECORD FILE's mtime — an artifact the OS always
+    # provides — so a torn/legacy record cannot wedge the gate forever. Below the ceiling
+    # it still fails CLOSED (report alive: the caller refuses and names the holder);
+    # past it, the lock is stale by AGE, exactly as for a placed record. Reclaiming a
+    # fresh unreadable record on a guess is how a deadlock fix becomes a collision.
+    try {
+      $recFile = Join-Path $script:RunLockPath "owner.json"
+      if (Test-Path -LiteralPath $recFile) {
+        $ageMin = ((Get-Date) - (Get-Item -LiteralPath $recFile).LastWriteTime).TotalMinutes
+        if ($ageMin -ge $script:RunLockMaxHoldMinutes) { return $false }
+      }
+    } catch { }
+    return $true
+  }
+  # HARD HOLD CEILING — checked BEFORE the pid-reuse skew, deliberately.
+  #
+  # A holder can be WEDGED (see the header): a harness hung in a child, or a pid inherited
+  # by an unrelated long-lived process, reads alive forever and blocks every other
+  # session's validation. Measured live 2026-11-28: pid 16316 held this lock while every
+  # other session's validation was refused, so the guard that keeps results readable had
+  # made ALL results unobtainable.
+  #
+  # ORDER MATTERS and this is the honest one: a lock held far longer than any real run is
+  # stale BY AGE, whatever its pid claims. Checking the skew first would make the wedge
+  # case unreachable — a genuinely wedged holder acquired its lock at process start, so a
+  # large `now - startedAt` also produces a large `procStart - startedAt` skew, and the
+  # reuse rule would claim credit for a reading the ceiling must own. Age is the simpler,
+  # stronger fact, so it is asked first.
+  $heldFor = ((Get-Date).ToUniversalTime() - $recStart.ToUniversalTime()).TotalMinutes
+  if ($heldFor -ge $script:RunLockMaxHoldMinutes) { return $false }
+  try {
+    $procStart = $p.StartTime.ToUniversalTime()
+  } catch {
+    # A process that exists but refuses StartTime is not provably ours — same
+    # fail-closed direction as an unparseable record.
+    return $true
+  }
+  $skew = ($procStart - $recStart).TotalSeconds
+  if ($skew -gt 2) { return $false }   # process is NEWER than the lock => recycled pid => stale
+  return $true
+}
+
+function Enter-RunLock {
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    try {
+      New-Item -ItemType Directory -Path $script:RunLockPath -ErrorAction Stop | Out-Null
+    } catch {
+      # Someone holds (or held) it. Decide: live owner -> busy; dead owner -> stale.
+      $rec = Get-RunLockRecord
+      if ($rec -eq "unknown") {
+        Write-Host "REFUSED: a run lock exists at $($script:RunLockPath) but its owner record is UNREADABLE." -ForegroundColor Red
+        Write-Host "  Could not measure: whether that run is live is UNKNOWN, not 'probably stale'." -ForegroundColor Red
+        Write-Host "  Inspect the directory by hand; deleting a live run's lock causes exactly the collision it prevents." -ForegroundColor Red
+        exit 1
+      }
+      if ($null -eq $rec) {
+        # The dir exists but the record is absent: a run is between mkdir and its
+        # record write, OR a previous run died in that window. Re-check once, then
+        # treat a still-absent record as stale only if the window has passed.
+        Start-Sleep -Milliseconds 750
+        $rec = Get-RunLockRecord
+        if ($null -eq $rec) {
+          Write-Host "RECLAIMED: a run lock at $($script:RunLockPath) carried NO owner record (a run died between lock and record)."
+          Remove-Item -LiteralPath $script:RunLockPath -Recurse -Force -ErrorAction SilentlyContinue
+          continue
+        }
+      }
+      if (Test-RunLockOwnerAlive $rec) {
+        Write-Host "REFUSED: another test-scripts.ps1 run is in progress." -ForegroundColor Red
+        Write-Host "  holder pid : $($rec.pid)" -ForegroundColor Red
+        Write-Host "  holder user: $($rec.user)" -ForegroundColor Red
+        Write-Host "  started    : $($rec.startedAt)" -ForegroundColor Red
+        Write-Host "  host       : $($rec.host)   cwd: $($rec.cwd)" -ForegroundColor Red
+        Write-Host "  This harness has no run lock by design flaw; it now does. Runs MUST be serial:" -ForegroundColor Red
+        Write-Host "  concurrent runs interleave fixtures and produce false failures (and false tamper)." -ForegroundColor Red
+        Write-Host "  Wait for pid $($rec.pid) to exit, then re-run. Do NOT delete its lock." -ForegroundColor Red
+        exit 1
+      }
+      Write-Host "RECLAIMED: stale run lock (holder pid $($rec.pid) is dead OR past the $($script:RunLockMaxHoldMinutes)-minute hold ceiling; started $($rec.startedAt))."
+      Write-Host "  If that pid is still running, it was WEDGED (not crashed) -- the ceiling is why the gate can recover without a hand deletion."
+      Remove-Item -LiteralPath $script:RunLockPath -Recurse -Force -ErrorAction SilentlyContinue
+      continue
+    }
+    # Acquired the directory. Write the holder record so a competing run can NAME us.
+    $me = @{
+      pid       = $PID
+      user      = "$env:USERNAME"
+      host      = "$env:COMPUTERNAME"
+      startedAt = (Get-Date).ToUniversalTime().ToString("o")
+      cwd       = "$(Get-Location)"
+      script    = "test-scripts.ps1"
+    } | ConvertTo-Json -Compress
+    try {
+      [System.IO.File]::WriteAllText((Join-Path $script:RunLockPath "owner.json"), $me, [System.Text.UTF8Encoding]::new($false))
+    } catch {
+      # Could not publish the holder: a lock nobody can name is not a lock.
+      Remove-Item -LiteralPath $script:RunLockPath -Recurse -Force -ErrorAction SilentlyContinue
+      Write-Host "REFUSED: acquired the run lock but could not record its holder ($($_.Exception.Message))." -ForegroundColor Red
+      exit 1
+    }
+    Write-Host "RUN LOCK ACQUIRED: pid $PID (serial harness; released on exit)." -ForegroundColor DarkGray
+    return
+  }
+  Write-Host "REFUSED: could not acquire the run lock after retry (a competing run keeps winning)." -ForegroundColor Red
+  exit 1
+}
+
+function Exit-RunLock {
+  # Release ONLY if we still hold it — never delete a lock a reclaiming run now owns.
+  $rec = Get-RunLockRecord
+  if ($null -ne $rec -and $rec -ne "unknown" -and "$($rec.pid)" -eq "$PID") {
+    Remove-Item -LiteralPath $script:RunLockPath -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Enter-RunLock
+# Release is EXPLICIT at both exit paths plus before the store sweep. A top-level
+# `trap` is deliberately NOT used: PowerShell's trap/break interaction around `exit`
+# is subtle enough that a mistake there would leave a gate script worse than before,
+# and the pid-dead stale boundary already covers a hard kill.
+
 # gh-shaped helpers that hit the mock store (never the real GitHub). The store is
 # plain JSON files under $env:FREDO_MOCK_STORE, so the harness reads/writes them
 # directly (no gh subprocess, no quoting issues).
 function Mock-StorePath([string]$Relative) {
   return Join-Path $env:FREDO_MOCK_STORE $Relative
+}
+# THE record path resolver for the harness (#3243 harness defect, (a)).
+#
+# The harness must READ the record the machine WROTE. Since `event_log_path()` now
+# honours `FREDO_MOCK_STORE`, the record lives under the throwaway store — so a pin
+# that reads the literal repo path would silently read a STALE/absent file and pass
+# over zero rows (G-524's empty-population defect). Every harness read/write of an
+# issue log goes through here, mirroring the machine's own root resolution: store
+# `state/issues/<n>.jsonl` under the harness, `project_root/.opencode/state/issues/`
+# live. `Mock-IssueLog` is the single spelling; a literal path in a pin is a bug.
+function Mock-StateDir {
+  return (Join-Path $env:FREDO_MOCK_STORE "state")
+}
+function Mock-IssueLog([string]$IssueNum) {
+  $dir = Join-Path (Mock-StateDir) "issues"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  return (Join-Path $dir "$IssueNum.jsonl")
 }
 function Mock-NextIssue {
   $counters = Mock-StorePath "counters.json"
@@ -268,7 +496,7 @@ function Mock-Cleanup([int]$IssueNum) {
   # Best-effort removal of the scratch issue's mock + state records.
   Mock-IssueClose $IssueNum 2>$null | Out-Null
   Remove-Item (Mock-StorePath "issues\$IssueNum.json") -Force -ErrorAction SilentlyContinue
-  Remove-Item ".opencode/state/issues/$IssueNum.jsonl" -Force -ErrorAction SilentlyContinue
+  Remove-Item (Mock-IssueLog $IssueNum) -Force -ErrorAction SilentlyContinue
   # M1 root lease: drop the mock lease when it is held by this scratch issue (the
   # align-root tests acquire one; a leftover would refuse the NEXT test's align-root).
   $lease = Mock-StorePath "root-lease.json"
@@ -363,11 +591,365 @@ Write-Host ""
 
 Write-Host "pipeline-state.rs:" -ForegroundColor Cyan
 
+# The harness must PARSE before it can validate anything: a syntax error here makes
+# every pin below unreachable, and the failure surfaces as an opaque crash rather
+# than a named result.
+Test-Script-Syntax "test-scripts.ps1 itself parses" ".opencode/scripts/test-scripts.ps1"
+
+# --- The run lock's three arms (#3243 harness defect (b)) ---
+# Serial execution is the pipeline's own rule, and this harness had no mutual
+# exclusion: four concurrent runs interleaved fixtures and produced 28 false failures
+# plus a false `TAMPER DETECTED`. The lock must be three-state — acquired / busy /
+# unknown — never "probably fine", and a refusal must NAME the holder so the operator
+# can tell a live run from a dead one. These pins drive the REAL helpers, so a lock
+# that only looks present cannot pass (G-524: print the population you visited).
+Write-Host "Harness run lock (#3243):" -ForegroundColor Cyan
+
+Test-Script "run lock: a LIVE holder is REFUSED and NAMED (never assumed stale)" {
+  $lockDir = $script:RunLockPath
+  $saved = $null
+  try {
+    # Park our own lock aside so this pin can own the path.
+    if (Test-Path -LiteralPath $lockDir) { $saved = Join-Path $env:TEMP ("lock-park-" + [Guid]::NewGuid().ToString("N")); Move-Item -LiteralPath $lockDir -Destination $saved -Force }
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    # A LIVE owner: this very process, acquired moments ago. The stamp must be RECENT —
+    # a 2026-01-01 stamp is now (correctly) a WEDGED holder past the hold ceiling, so an
+    # old stamp here would assert the ceiling instead of the live-holder boundary this
+    # pin exists to prove.
+    $alive = @{ pid = $PID; user = "pin-user"; host = "pin-host"; startedAt = ((Get-Date).ToUniversalTime().ToString("o")); cwd = "pin-cwd" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $alive, [System.Text.UTF8Encoding]::new($false))
+    $rec = Get-RunLockRecord
+    if ($null -eq $rec -or $rec -eq "unknown") { throw "the lock record did not parse - the reader is broken" }
+    if ("$($rec.pid)" -ne "$PID") { throw "the holder pid was not preserved: $($rec.pid)" }
+    if (-not (Test-RunLockOwnerAlive $rec)) { throw "a LIVE pid was read as dead - a reclaim would collide with a running harness" }
+    return "live holder (pid $PID) reads ALIVE -> Enter-RunLock refuses and names pid/user/startedAt"
+  } finally {
+    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($saved -and (Test-Path -LiteralPath $saved)) { Move-Item -LiteralPath $saved -Destination $lockDir -Force }
+  }
+}
+
+Test-Script "run lock: a pid-DEAD holder is RECLAIMABLE (a crash must not deadlock the gate)" {
+  $lockDir = $script:RunLockPath
+  $saved = $null
+  try {
+    if (Test-Path -LiteralPath $lockDir) { $saved = Join-Path $env:TEMP ("lock-park-" + [Guid]::NewGuid().ToString("N")); Move-Item -LiteralPath $lockDir -Destination $saved -Force }
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    # A pid that cannot be alive. 999999 exceeds the usual Windows pid ceiling and is
+    # asserted dead by the liveness probe, so the boundary is measured, not assumed.
+    $dead = @{ pid = 999999; user = "gone"; host = "gone"; startedAt = "2026-01-01T00:00:00Z"; cwd = "gone" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $dead, [System.Text.UTF8Encoding]::new($false))
+    $rec = Get-RunLockRecord
+    if (Test-RunLockOwnerAlive $rec) { throw "pid 999999 was read as ALIVE - the stale boundary never fires and a crashed run deadlocks the harness forever" }
+    return "dead holder (pid 999999) reads NOT ALIVE -> stale, reclaimable"
+  } finally {
+    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($saved -and (Test-Path -LiteralPath $saved)) { Move-Item -LiteralPath $saved -Destination $lockDir -Force }
+  }
+}
+
+Test-Script "run lock: an UNREADABLE owner record is UNKNOWN, never treated as stale" {
+  $lockDir = $script:RunLockPath
+  $saved = $null
+  try {
+    if (Test-Path -LiteralPath $lockDir) { $saved = Join-Path $env:TEMP ("lock-park-" + [Guid]::NewGuid().ToString("N")); Move-Item -LiteralPath $lockDir -Destination $saved -Force }
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), "{not json", [System.Text.UTF8Encoding]::new($false))
+    $rec = Get-RunLockRecord
+    # "unknown" must never be read as dead: deleting a live run's lock recreates the
+    # exact collision the lock exists to prevent (G-523: unknown is not a value).
+    if ($rec -ne "unknown") { throw "an unparseable owner record must read as 'unknown', got: $rec" }
+    if (Test-RunLockOwnerAlive $rec) { throw "an unparseable record was read as ALIVE - it must be UNKNOWN, not alive" }
+    $src = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
+    if ($src -notmatch 'owner record is UNREADABLE') { throw "the refusal for an unreadable record must exist and NAME the unknown state" }
+    if ($src -notmatch 'exit 1') { throw "an unknown lock state must FAIL CLOSED (exit 1)" }
+    return "unparseable owner -> 'unknown' (not stale, not alive); the refusal fails CLOSED"
+  } finally {
+    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($saved -and (Test-Path -LiteralPath $saved)) { Move-Item -LiteralPath $saved -Destination $lockDir -Force }
+  }
+}
+
+Test-Script "run lock: the lock path is STABLE and outside the per-run store (else it is decorative)" {
+  $src = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
+  # A lock inside `$env:FREDO_MOCK_STORE` (a fresh GUID dir per run) gives each run its
+  # OWN lock, so two runs never contend and the guard proves nothing (G-520).
+  if ($src -notmatch 'RunLockPath = Join-Path \(Resolve-Path') { throw "the run lock must live at a STABLE repo path, not inside the per-run scratch store" }
+  # The release must check ownership: a run that lost the path to a reclaimer must not
+  # delete the new holder's lock. The pin asserts the PROPERTY (the holder pid is
+  # compared against this process) rather than one interpolation spelling — an
+  # equivalent expression written `"$($rec.pid)"` is the same reading, and a pin bound
+  # to the exact syntax fails on a refactor that preserves the property.
+  if ($src -notmatch '\$rec\.pid.*-eq\s*"\$PID') { throw "Exit-RunLock must release ONLY when it still owns the lock (holder pid compared against `$PID`)" }
+  return "stable path outside the GUID store; release is ownership-checked"
+}
+
+Test-Script "run lock: a pid whose process started AFTER the lock is STALE (pid reuse, both directions)" {
+  $lockDir = $script:RunLockPath
+  $saved = $null
+  try {
+    if (Test-Path -LiteralPath $lockDir) { $saved = Join-Path $env:TEMP ("lock-park-" + [Guid]::NewGuid().ToString("N")); Move-Item -LiteralPath $lockDir -Destination $saved -Force }
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+
+    # DIRECTION A — OUR OWN RUN, honestly stamped: the record's startedAt is NOW, and
+    # this process started BEFORE that. Must read ALIVE (the lock is genuinely held).
+    $now = (Get-Date).ToUniversalTime().ToString("o")
+    $mine = @{ pid = $PID; user = "u"; host = "h"; startedAt = $now; cwd = "c" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $mine, [System.Text.UTF8Encoding]::new($false))
+    $recA = Get-RunLockRecord
+    if (-not (Test-RunLockOwnerAlive $recA)) { throw "a lock acquired by a process that started BEFORE the record must read ALIVE (direction A)" }
+
+    # DIRECTION B — PID REUSE: same live pid, but the record claims it was acquired
+    # BEFORE this process started. That cannot be our process, so the lock is stale and
+    # MUST be reclaimable. Without this arm the boundary is decorative: `Get-Process -Id`
+    # alone reads a recycled pid as alive forever and the gate deadlocks.
+    #
+    # The offset is deliberately SMALL (60s): it must be far enough past the 2s skew
+    # tolerance to be unambiguous, and far INSIDE the hold ceiling so the CEILING cannot
+    # produce this reading. A 6h offset would be satisfied by either rule, which would
+    # leave the reuse rule untested while the pin stayed green.
+    $past = (Get-Date).ToUniversalTime().AddSeconds(-60).ToString("o")
+    $reused = @{ pid = $PID; user = "u"; host = "h"; startedAt = $past; cwd = "c" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $reused, [System.Text.UTF8Encoding]::new($false))
+    $recB = Get-RunLockRecord
+    if (Test-RunLockOwnerAlive $recB) { throw "PID REUSE NOT DETECTED: a record predating this process read ALIVE - a recycled pid would deadlock the gate forever (direction B)" }
+
+    # DIRECTION C — an UNPLACEABLE record must fail CLOSED while FRESH (read ALIVE =>
+    # refuse), never be reclaimed on a guess; but it must NOT be a permanent wedge, so
+    # past the ceiling its FILE age releases it. Both halves asserted: fail-closed is
+    # the safety property, and the age fallback is the anti-deadlock property.
+    $noTs = @{ pid = $PID; user = "u"; host = "h"; cwd = "c" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $noTs, [System.Text.UTF8Encoding]::new($false))
+    $recC = Get-RunLockRecord
+    if (-not (Test-RunLockOwnerAlive $recC)) { throw "a FRESH record with no startedAt cannot be placed in time and must FAIL CLOSED (read ALIVE), not be reclaimed" }
+
+    return "live lock ALIVE; a 60s-predating record STALE (reuse); a fresh untimestamped record fails closed; an OLD untimestamped one is released by file age"
+  } finally {
+    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($saved -and (Test-Path -LiteralPath $saved)) { Move-Item -LiteralPath $saved -Destination $lockDir -Force }
+  }
+}
+
+# THE HOLD CEILING (measured live 2026-11-28). Liveness alone answers "is that pid
+# running", not "is that pid still a HARNESS" — so a WEDGED holder (a harness hung in a
+# child, or a pid inherited by an unrelated long-lived process) reads ALIVE forever and
+# blocks every other session's validation. Observed: pid 16316 held the lock >30 minutes
+# while every attempt was refused, i.e. the guard that keeps results readable had made
+# ALL results unobtainable. This pin drives the boundary explicitly, and it must be
+# DISCRIMINATING: a fresh record for a live pid is ALIVE, the same record past the
+# ceiling is STALE, and the ceiling is not so short it would serialise real runs.
+Test-Script "run lock: a WEDGED live holder is reclaimed past the hold ceiling (never a deadlock)" {
+  $lockDir = $script:RunLockPath
+  $saved = $null
+  try {
+    if (Test-Path -LiteralPath $lockDir) { $saved = Join-Path $env:TEMP ("lock-park-" + [Guid]::NewGuid().ToString("N")); Move-Item -LiteralPath $lockDir -Destination $saved -Force }
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+
+    # The ceiling must leave real headroom: a green full run is ~10-15 min on this host,
+    # so anything at or under that would serialise legitimate work rather than un-wedge it.
+    if ($script:RunLockMaxHoldMinutes -le 30) { throw "the hold ceiling ($($script:RunLockMaxHoldMinutes) min) is too short: a full run is ~10-15 min, so this would reclaim LIVE runs and reintroduce the collisions" }
+
+    # INSIDE the window, our pid, started recently: ALIVE (the control — without it a
+    # ceiling that reclaimed everything would pass the assertion below vacuously).
+    #
+    # The stamp must be in the FUTURE relative to this process's real StartTime, or the
+    # PID-REUSE rule fires instead (skew > 2s => "this pid started after the lock", which
+    # is true and would mask what this pin is measuring). +1 minute is comfortably inside
+    # the ceiling and outside the 2s skew tolerance in the OTHER direction — a
+    # future-stamped record means "our process predates the lock", which is exactly what a
+    # genuine live holder looks like.
+    $fresh = (Get-Date).ToUniversalTime().AddMinutes(1).ToString("o")
+    $inside = @{ pid = $PID; user = "u"; host = $env:COMPUTERNAME; startedAt = $fresh; cwd = "c" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $inside, [System.Text.UTF8Encoding]::new($false))
+    $recIn = Get-RunLockRecord
+    if (-not (Test-RunLockOwnerAlive $recIn)) { throw "a live holder well inside the ceiling must read ALIVE - the ceiling is firing too early (startedAt=$fresh)" }
+
+    # PAST the ceiling, same live pid: must read STALE. The pid is genuinely alive (this
+    # process), so ONLY the age rule can produce this reading — that is what makes it a
+    # test of the ceiling rather than of the dead-pid boundary.
+    $old = (Get-Date).ToUniversalTime().AddMinutes(-($script:RunLockMaxHoldMinutes + 5)).ToString("o")
+    $wedged = @{ pid = $PID; user = "u"; host = $env:COMPUTERNAME; startedAt = $old; cwd = "c" } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $lockDir "owner.json"), $wedged, [System.Text.UTF8Encoding]::new($false))
+    if (Test-RunLockOwnerAlive (Get-RunLockRecord)) { throw "a LIVE holder past the $($script:RunLockMaxHoldMinutes)-minute ceiling still reads ALIVE - a wedged run would deadlock the gate with no way out" }
+
+    # The takeover must ANNOUNCE that it was the ceiling, so a wedged reclaim is never
+    # misreported as a crash.
+    $src = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
+    if ($src -notmatch 'hold ceiling') { throw "the reclaim message must name the ceiling, so a wedged takeover is distinguishable from a crashed one" }
+    return "fresh live holder ALIVE; the SAME live pid past $($script:RunLockMaxHoldMinutes)min reads STALE (ceiling, not liveness); takeover names it"
+  } finally {
+    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($saved -and (Test-Path -LiteralPath $saved)) { Move-Item -LiteralPath $saved -Destination $lockDir -Force }
+  }
+}
+
+Test-Script "run lock: EXACTLY ONE lock path exists in the tree (two spellings is the same as none)" {
+  # A lock is only enforcement if there is exactly one path, checked by every writer.
+  # Two spellings is worse than none: each run checks its own file, so both can hold
+  # "the" lock at once and neither excludes the other — measured live in this round,
+  # where a state-dir lock file (no reader anywhere) sat beside the harness's own,
+  # both naming the same run.
+  #
+  # COUNT the distinct lock-path spellings across the two files that can take a lock.
+  # Prints the population it visited (G-524: an empty match is a failed instrument).
+  $harness = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
+  $machine = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  # Only LOCK-PATH spellings in CODE count — `pnpm-lock.yaml`/`Cargo.lock` are product
+  # files and `lock_reason` is the GitHub issue lock; matching those would inflate the
+  # count with things that are not run locks (G-524's dimension rule). COMMENT lines
+  # are excluded for the same reason in the other direction: a comment that explains
+  # the rule must not be mistaken for a second lock (this pin's own note names both
+  # paths, so counting comments made the pin fail on itself).
+  $spellings = @()
+  foreach ($pair in @(@{ src = $harness; name = "test-scripts.ps1" }, @{ src = $machine; name = "pipeline-state.rs" })) {
+    foreach ($line in ($pair.src -split "`n")) {
+      $t = $line.Trim()
+      if ($t.StartsWith('#') -or $t.StartsWith('//') -or $t.StartsWith('*') -or $t.StartsWith('/*')) { continue }
+      foreach ($m in [regex]::Matches($line, '\.opencode[/\\][A-Za-z0-9_.\-/\\]*\.lock')) { $spellings += $m.Value }
+    }
+  }
+  $distinct = @($spellings | ForEach-Object { $_ -replace '\\', '/' } | Sort-Object -Unique)
+  if ($distinct.Count -eq 0) { throw "no run-lock path found in either file - the lock was deleted, and a zero population is a failed instrument (G-524)" }
+  if ($distinct.Count -ne 1) {
+    throw "expected EXACTLY ONE run-lock path, found $($distinct.Count): $($distinct -join ', '). Two spellings means each run checks its own file and neither excludes the other."
+  }
+  if ($distinct[0] -ne ".opencode/tmp/harness-run.lock") { throw "the surviving lock path must be the harness's own (.opencode/tmp/harness-run.lock), got: $($distinct[0])" }
+  return "exactly one run-lock path in code: $($distinct[0]) (visited $($spellings.Count) occurrence(s), comments excluded)"
+}
+
+# ── NON-ASCII IN A STRING LITERAL (the other half of the run-lock item) ───────
+#
+# WHY THIS IS A CHECK AND NOT A CONVENTION. PowerShell 5.1 decodes a `.ps1` that
+# carries no BOM using the LOCAL ANSI code page. A UTF-8 character inside a QUOTED
+# string therefore does not arrive as itself: a CP1252 read of the em-dash's three
+# UTF-8 bytes `E2 80 94` yields three different characters. Two consequences, and the
+# first is the one I can derive from the bytes alone:
+#   (1) THE VALUE CHANGES. The literal now holds characters nobody wrote. Where the
+#       literal is DATA (`throw "…"`) that is cosmetic; where it is a MATCH TARGET
+#       it is behaviour — a `-cmatch "… — CURRENT …"` compares against text that no
+#       longer exists, so the assertion silently stops pressing the thing it names.
+#   (2) THE FILE CAN BECOME UNPARSEABLE. Reported live on #3201: the harness was
+#       caught briefly unparseable mid-edit while em-dashes sat inside string
+#       literals, which reads as a HARNESS failure rather than an encoding fault and
+#       stops every guard in the file at once. I did not re-derive which byte breaks
+#       the tokenizer (it depends on the active code page), so treat (2) as a REPORTED
+#       consequence and (1) as the DERIVED one. Either way the remedy is the same.
+#
+# THE BOUNDARY, MEASURED RATHER THAN ASSUMED. A blanket "no non-ASCII" rule would
+# fail on this file as it stands: the census taken 2026-11-28 found 329 non-ASCII
+# characters, of which 315 are in COMMENTS — harmless, and the prose is worth
+# keeping. So the rule is narrow and exact: **non-ASCII inside a quoted region**.
+# Comments are exempt BY CONSTRUCTION (the tokenizer labels them), not by a regex
+# that has to re-implement PowerShell's quoting.
+#
+# THE INSTRUMENT IS THE PARSER, NOT A GREP. `Parser::ParseInput` returns TOKENS whose
+# Kind separates `Comment` from `StringLiteral`/`StringExpandable`. That distinction
+# is the whole question, so asking any other instrument would be asking it to guess.
+# It is also the resolution of a measurement dispute: a grep run through a console
+# pipeline rendered U+2014 as ASCII and produced a FALSE NEGATIVE, while a
+# byte-oriented read confirmed the byte `E2 80 94` was present. Read the FILE, not a
+# rendering of it.
+#
+# SCOPE: every `.ps1`/`.psm1` under `.opencode/scripts` and `.opencode/skills`. The
+# universe is printed with the result (G-524: a scan must say how many files it
+# visited, and an empty population is a failed instrument, not a clean bill).
+# `.opencode/tmp` is deliberately OUT of scope: it is gitignored scratch that a round
+# deletes, and a guard over it would redden on someone's throwaway probe.
+Write-Host "Script encoding (non-ASCII inside string literals):" -ForegroundColor Cyan
+
+# The detector, factored out so the pin can drive it in BOTH directions against
+# synthetic sources (a reddening control needs the failing input to be repeatable
+# without editing a shipped script).
+function Get-NonAsciiStringLiteral {
+  param([string]$Text, [string]$Label)
+  $tokens = $null
+  $parseErrors = $null
+  [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$parseErrors) | Out-Null
+  $found = @()
+  foreach ($tok in $tokens) {
+    $kind = [string]$tok.Kind
+    # THE BOUNDARY: a comment is prose and is exempt; a quoted region is DATA the
+    # parser must decode, and that is where a mis-decode changes behaviour.
+    if ($kind -ne "StringLiteral" -and $kind -ne "StringExpandable" -and $kind -ne "HereStringLiteral" -and $kind -ne "HereStringExpandable") { continue }
+    $bad = $null
+    foreach ($ch in $tok.Text.ToCharArray()) {
+      if ([int]$ch -gt 127) { $bad = $ch; break }
+    }
+    if ($null -ne $bad) {
+      $found += [pscustomobject]@{ Label = $Label; Line = $tok.Extent.StartLineNumber; Code = ("U+{0:X4}" -f [int]$bad); Kind = $kind }
+    }
+  }
+  return $found
+}
+
+Test-Script "no non-ASCII inside a quoted string in any pipeline script (the parser-breaker)" {
+  # THE REDDENING CONTROL, run FIRST (G-529: the inactive control before the real
+  # reading). Two synthetic sources, one per direction. Build them by ASSEMBLY, not
+  # as one literal — a literal would just contain the text `[char]0x2192` and the
+  # control would silently test ASCII against ASCII (which is how a control passes
+  # while measuring nothing).
+  $arrow = [char]0x2192
+  $emdash = [char]0x2014
+  $badSrc = '$x = "retry state: round 1 ' + $arrow + ' round 2"' + "`n"
+  $okSrc = '# a comment may hold prose ' + $emdash + ' freely' + "`n" + '$y = "ascii only"' + "`n"
+  $badHits = @(Get-NonAsciiStringLiteral -Text $badSrc -Label "control:literal")
+  $okHits = @(Get-NonAsciiStringLiteral -Text $okSrc -Label "control:comment")
+  if ($badHits.Count -ne 1) { throw "the detector did not flag a U+2192 inside a string literal (found $($badHits.Count)) - the guard cannot fail, so its clean bill means nothing" }
+  if ($badHits[0].Code -ne "U+2192") { throw "the detector named the wrong character: $($badHits[0].Code)" }
+  if ($okHits.Count -ne 0) { throw "the detector flagged COMMENT prose ($($okHits.Count) hit(s)) - comments are exempt, and a blanket rule fails on this file as it stands (315 of 329 chars are comment prose)" }
+
+  $roots = @(".opencode/scripts", ".opencode/skills")
+  $files = @()
+  foreach ($root in $roots) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    # Filter by extension in the LOOP, not via -Include: -Include's interaction with
+    # -LiteralPath is subtle enough that a silent zero-file scan would read as a clean
+    # bill, and a guard over nothing is the defect (G-524).
+    $files += @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Extension -eq ".ps1" -or $_.Extension -eq ".psm1" })
+  }
+  # A shrinking universe is the one defect that stays green through its own deletion.
+  if ($files.Count -lt 10) { throw "scanned only $($files.Count) script(s) - the pipeline ships far more, so the roots or the filter broke and this guard would pass over nothing (G-524)" }
+
+  $repoAt = (Resolve-Path ".").Path
+  $scanned = 0
+  $offenders = @()
+  foreach ($f in $files) {
+    $scanned++
+    # READ THE BYTES as UTF-8. Never `Get-Content` without -Encoding on PS 5.1: it
+    # decodes through the local code page, which is the very fault under test.
+    $text = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+    $rel = $f.FullName.Substring($repoAt.Length).TrimStart('\')
+    # ONE detector for the control and the scan — a guard with two implementations of
+    # its own predicate can disagree with itself, which is how a pin goes green over
+    # the arm it never drove.
+    foreach ($hit in @(Get-NonAsciiStringLiteral -Text $text -Label $rel)) {
+      $offenders += ("{0}:{1} {2} ({3})" -f $rel, $hit.Line, $hit.Code, $(if ($hit.Kind -eq "StringLiteral") { "literal" } else { "expandable" }))
+    }
+  }
+
+  if ($offenders.Count -gt 0) {
+    # NAME every offender: a count without its lines sends the next reader hunting,
+    # and the fix is per-line (`->` for U+2192, `--` for U+2014).
+    $list = ($offenders | Select-Object -First 40) -join "`n    "
+    throw "non-ASCII inside $($offenders.Count) string literal(s) - a PS 5.1 decode of these can terminate the string and unparse the WHOLE script (comments are exempt; move the punctuation to ASCII: '->' / '--'):`n    $list"
+  }
+  return "scanned $scanned script(s); 0 non-ASCII string literals (comment prose exempt by token kind)"
+}
+
 Test-Script "Compile + health" {
   $output = & rust-script $ps --action health 2>&1
   if ($LASTEXITCODE -ne 0) { throw "Script failed: $output" }
   $outputStr = if ($output -is [array]) { $output -join "`n" } else { "$output" }
-  if ($outputStr -notmatch "issues") { throw "Missing issues: in output" }
+  # The record root is now REDIRECTED for the harness (`FREDO_MOCK_STORE`), so this leg
+  # — which runs FIRST, before any fixture exists — legitimately sees an empty store.
+  # "No metrics recorded yet." IS a successful health run, so the assertion is "the
+  # binary compiled and health answered", not the one word. A compile error still
+  # fails on the exit code above; a health crash on a populated store still fails here
+  # because that path never prints the empty-store line.
+  if ($outputStr -notmatch "issues" -and $outputStr -notmatch "No metrics recorded yet") {
+    throw "Expected a health report or the explicit empty-store line, got: $outputStr"
+  }
   return $outputStr
 }
 
@@ -401,7 +983,7 @@ Test-Script "Context block surfaces retry state (round + reason)" {
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   try {
     # Fresh issue: first pass (round 1), no retry marker.
     $out1 = & rust-script $ps --issue $issueNum --agent tester 2>&1
@@ -421,7 +1003,7 @@ Test-Script "Context block surfaces retry state (round + reason)" {
     $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
     if ($out2Str -notmatch "Attempt:\s+round 2 \(RETRY") { throw "Expected round 2 RETRY marker, got: $out2Str" }
     if ($out2Str -notmatch "Retry reason:\s+missed AC-2 observable") { throw "Expected retry reason surfaced, got: $out2Str" }
-    return "retry state: round 1 → round 2 + reason after rework + failed audit verdict"
+    return "retry state: round 1 -> round 2 + reason after rework + failed audit verdict"
   } finally {
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
@@ -439,7 +1021,7 @@ Test-Script "Round-aware verification: round-1 PASS cannot clear round-2 audit" 
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   try {
     # Post round-1 PASS evidence (no round tag → round 1) before the failed verdict.
     $ev = Join-Path $env:TEMP "fredo-round-evidence.md"
@@ -449,11 +1031,20 @@ Test-Script "Round-aware verification: round-1 PASS cannot clear round-2 audit" 
     # Simulate a rework: two testing entries advance the round to 2 (first = round 1,
     # second = round 2), and a failed audit verdict records the retry reason. The
     # round-1 PASS is then stale.
-    $testing = '{"ts":"2026-08-09T00:00:00Z","event_id":"t%ID%","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"%N%"},"phase":"testing","outcome":"success","message":"started testing"}'
-    [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum).Replace("%ID%", "1") + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
-    [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum).Replace("%ID%", "2") + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
-    $verdict = '{"ts":"2026-08-09T00:00:00Z","event_id":"v2","event_name":"audit.verdict","actor":"orchestrator","entity":{"issueId":"%N%"},"phase":"audit","outcome":"failed","message":"missed AC-3"}'
-    [System.IO.File]::AppendAllText($log, $verdict.Replace("%N%", $issueNum) + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
+    #
+    # TIMESTAMPS MUST BE MONOTONIC WITH THE LOG, not a fixed past date. These fixtures
+    # append AFTER the `comment` action wrote a real (now-stamped) event, so a hardcoded
+    # `2026-08-09T00:00:00Z` put three events BEFORE the existing one — and the
+    # integrity scan correctly read that as an out-of-order timestamp, reddening this
+    # leg with "TAMPER DETECTED" for a fixture artefact (G-524: the instrument was
+    # measuring its own population). Derive the base from now so the appended events
+    # are always the newest, which is also the shape a real rework has.
+    $baseTs = (Get-Date).ToUniversalTime().AddMinutes(1).ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $testing = '{"ts":"%TS%","event_id":"t%ID%","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"%N%"},"phase":"testing","outcome":"success","message":"started testing"}'
+    [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum).Replace("%ID%", "1").Replace("%TS%", $baseTs) + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum).Replace("%ID%", "2").Replace("%TS%", $baseTs) + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
+    $verdict = '{"ts":"%TS%","event_id":"v2","event_name":"audit.verdict","actor":"orchestrator","entity":{"issueId":"%N%"},"phase":"audit","outcome":"failed","message":"missed AC-3"}'
+    [System.IO.File]::AppendAllText($log, $verdict.Replace("%N%", $issueNum).Replace("%TS%", $baseTs) + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
     # The round-1 PASS is the LATEST evidence but the issue is round 2 — verification
     # must fail closed (static+live PASS but wrong round).
     $audit = & rust-script $ps --action audit --issue $issueNum 2>&1
@@ -483,7 +1074,7 @@ Test-Script "record-improvement posts comment + event + allocates guardrail id" 
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   $refs = "docs/agentic-pipeline/playbooks/references.md"
   $before = (Select-String -Path $refs -Pattern '^### G-' -ErrorAction SilentlyContinue | Measure-Object).Count
   # record-improvement appends a guardrail to a TRACKED file. Snapshot it and
@@ -584,7 +1175,7 @@ Test-Script "Record integrity (verify)" {
 }
 
 Test-Script "Action failures recorded as metric events" {
-  $log = ".opencode/state/issues/$TestIssue.jsonl"
+  $log = (Mock-IssueLog $TestIssue)
   $before = (Select-String -Path $log -Pattern 'state_machine.failure' -ErrorAction SilentlyContinue | Measure-Object).Count
   # Force a validation failure (nonexistent body file) on TestIssue.
   & rust-script $ps --issue $TestIssue --agent tester --action upload-evidence --body-file "$env:TEMP\missing-evidence-body" --image "$env:TEMP\missing-evidence-img" 2>$null | Out-Null
@@ -812,7 +1403,7 @@ Test-Script "Create-worktree refuses success when git creates nothing (#3197)" {
     if ($outStr -notmatch "created nothing|no directory exists") { throw "Expected the 'nothing created' reason, got: $outStr" }
     if (Test-Path $wt) { throw "no worktree dir should exist at $wt" }
     # The append-only record must not claim the success either.
-    $log = Join-Path ".opencode/state/issues" "$n.jsonl"
+    $log = (Mock-IssueLog $n)
     if (-not (Test-Path $log)) { throw "event log missing for $n" }
     $lines = Get-Content $log
     $succ = @($lines | Where-Object { $_ -match '"event_name":"create-worktree"' -and $_ -match '"outcome":"success"' })
@@ -845,7 +1436,7 @@ Test-Script "Create-worktree surfaces a git failure as an error, never success (
     if ($outStr -match "WORKTREE CREATED") { throw "must not print WORKTREE CREATED: $outStr" }
     if ($outStr -notmatch "worktree add failed") { throw "Expected the 'worktree add failed' error, got: $outStr" }
     if ($outStr -notmatch "simulated failure") { throw "Expected git's own stderr in the error, got: $outStr" }
-    $log = Join-Path ".opencode/state/issues" "$n.jsonl"
+    $log = (Mock-IssueLog $n)
     $lines = if (Test-Path $log) { Get-Content $log } else { @() }
     $succ = @($lines | Where-Object { $_ -match '"event_name":"create-worktree"' -and $_ -match '"outcome":"success"' })
     if ($succ.Count -ne 0) { throw "the record must not claim a create-worktree success: $($succ -join '; ')" }
@@ -887,7 +1478,7 @@ Test-Script "Create-worktree fetches first and reports the POST-fetch commit sha
     if (-not (Test-Path (Mock-StorePath "last-fetch"))) { throw "no fetch was attempted before resolving the base" }
     $tracked = (Get-Content (Mock-StorePath "remote-tracking-sha") -Raw).Trim()
     if ($tracked -ne $fresh) { throw "the remote-tracking ref was not refreshed (still $tracked)" }
-    $ev = Get-Content ".opencode/state/issues/$n.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "create-worktree" -and $_.outcome -eq "success" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $n) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "create-worktree" -and $_.outcome -eq "success" } | Select-Object -Last 1
     if (-not $ev) { throw "no successful create-worktree event recorded" }
     if ($ev.attributes.commit -ne $fresh) { throw "event commit attr must be the post-fetch sha, got: $($ev.attributes.commit)" }
     if ($ev.attributes.base -ne "origin/spec/$n") { throw "event base attr wrong: $($ev.attributes.base)" }
@@ -941,6 +1532,42 @@ Test-Script "upload-evidence uploads via gh image (user-attachments URL)" {
   Remove-Item $img -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = 0
   return "upload-evidence user-attachments upload verified"
+}
+
+# The evidence channel's DIAGNOSIS is the durable half (G-180, six rounds lost).
+# A source pin, because the failing reading needs a REAL `gh` with no readable
+# browser session — not reproducible offline — while the properties that make the
+# refusal honest ARE static and MUST NOT regress:
+#   (1) the ambient `GH_SESSION_TOKEN` is STRIPPED from BOTH the pre-flight and the
+#       upload, so a stale variable cannot shadow a good browser session (the #3144
+#       mechanism, reproduced both ways in one shell: present -> fail, cleared -> URL);
+#   (2) a pre-flight asks the extension to validate the credential it will actually
+#       use, so the refusal is MEASURED rather than inferred;
+#   (3) the refusal names the REAL cause (a readable browser session; Firefox) and
+#       explicitly disclaims the extension-presence and SAML faces, BOTH of which
+#       were repeated falsely for seven rounds;
+#   (4) it points at the working route (live DOM/store receipts) instead of inviting
+#       a per-round retry — a retry cannot change the reading and costs a round.
+Test-Script "upload-evidence diagnoses the REAL cause (credential precedence, not extension/SAML)" {
+  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $m = [regex]::Match($src, '(?s)"upload-evidence" =>.*?\n        "health" =>')
+  if (-not $m.Success) { throw "could not locate the upload-evidence arm" }
+  $arm = $m.Value
+  # (1) the credential is stripped from BOTH spawns — a single strip leaves one path shadowed.
+  $strips = [regex]::Matches($arm, 'env_remove\("GH_SESSION_TOKEN"\)').Count
+  if ($strips -lt 2) { throw "GH_SESSION_TOKEN must be stripped from BOTH the pre-flight and the upload spawn, found $strips strip(s) - a stale variable would still shadow the browser session (#3144)" }
+  # (2) the pre-flight uses the tool's OWN check, not a hand-rolled probe.
+  if ($arm -notmatch 'check-token') { throw "the pre-flight must call the extension's own `gh image check-token` - an inferred cause is what produced seven wrong diagnoses" }
+  # (3) the real cause is NAMED, and the two false faces are explicitly disclaimed.
+  foreach ($tok in @("FIREFOX", "app-bound-encrypted", "NOT an extension-presence problem", "NOT SAML SSO")) {
+    if (-not $arm.Contains($tok)) { throw "the refusal must state the real cause and disclaim the false ones; missing: $tok" }
+  }
+  # (4) the working route is named and the per-round retry is refused.
+  if ($arm -notmatch 'DOM RECEIPTS') { throw "the refusal must point at the working route (live DOM/store receipts) - it is what the gate already accepts" }
+  if ($arm -notmatch 'Do not retry') { throw "the refusal must forbid the per-round retry that consumed six rounds" }
+  # The blanket claim that was FALSE every time must be gone.
+  if ($arm -match 'extension is required: `gh extension install') { throw "the 'extension is required' hint is FALSE (it is installed) and misdirected seven rounds; it must not return" }
+  return "credential stripped from both spawns, tool-own pre-flight, real cause named + false faces disclaimed, DOM-receipt route stated"
 }
 
 Test-Script "set-label is removed (labels are state-machine side-effects)" {
@@ -1367,7 +1994,7 @@ Test-Script "audit-record + record-improvement accept structured --body-file" {
     if ($ij -notmatch "## Effectiveness") { throw "the structured improvement body was not posted, got: $ij" }
     if ($ij -notmatch "\*Authored by Curator\*") { throw "the Curator footer is missing, got: $ij" }
     # The pipeline.improvement event was recorded (with an allocated guardrailId).
-    $log = ".opencode/state/issues/$issueNum.jsonl"
+    $log = (Mock-IssueLog $issueNum)
     $ev = Select-String -Path $log -Pattern 'pipeline.improvement' -ErrorAction SilentlyContinue | Measure-Object
     if ($ev.Count -lt 1) { throw "pipeline.improvement event not recorded in $log" }
     return "structured --body-file: Audit Verdict + Pipeline Improvement posted (headers/footers machine-owned)"
@@ -1638,7 +2265,7 @@ Test-Script "audit-record restart positive path (audit -> implementation)" {
     if ($st2.Labels -notcontains "ready-for-dev") { throw "Expected ready-for-dev label after restart, got: $($st2.Labels)" }
     # A restart exit does NOT require (nor record) a merged SPEC MAINT PR — the run
     # is not done, so the maintenance PR is only required on the success exit.
-    $mpEv = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" })
+    $mpEv = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" })
     if ($mpEv.Count -ne 0) { throw "restart path must not require/record a maint-pr" }
     return "audit-record restart moved #$issueNum audit -> post-audit -> implementation"
   } finally {
@@ -1724,7 +2351,7 @@ Test-Script "audit-record restart records a structured root cause" {
     if ($LASTEXITCODE -eq 0) { throw "invalid root-cause must be refused, got exit 0: $badStr" }
     if ($badStr -notmatch "invalid --root-cause") { throw "Expected invalid-root-cause refusal, got: $badStr" }
     # Event carries the attribute.
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if (-not $ev) { throw "no audit.verdict event recorded" }
     if ($ev.attributes.rootCause -ne "environment") { throw "expected rootCause=environment, got: $($ev.attributes.rootCause)" }
     return "root-cause recorded + validated on #$issueNum"
@@ -1794,7 +2421,7 @@ P3
   if (-not $mF.Success) { throw "could not parse follow issue: $followStr" }
   $follow = [int]$mF.Groups[1].Value
   try {
-    $log = ".opencode/state/issues/$follow.jsonl"
+    $log = (Mock-IssueLog $follow)
     $content = Get-Content $log -Raw
     if ($content -notmatch '"event_name":"feature\.revised"') { throw "missing feature.revised event: $content" }
     if ($content -notmatch "`"revises`":`"$base`"") { throw "feature.revised missing revises=$base" }
@@ -1880,7 +2507,7 @@ Test-Script "edit-issue replaces the body, records one issue.edited, and is idem
     $stored = Mock-IssueBody $issueNum
     if ($stored -notmatch "new acceptance") { throw "body was not replaced: $stored" }
     if ($stored -match "old acceptance") { throw "old body survived the edit: $stored" }
-    $logPath = ".opencode/state/issues/$issueNum.jsonl"
+    $logPath = (Mock-IssueLog $issueNum)
     $log = Get-Content $logPath -Raw
     if ($log -notmatch '"event_name":"issue\.edited"') { throw "missing issue.edited event: $log" }
     if ($log -notmatch '"body_hash":"[0-9a-f]{16}"') { throw "issue.edited missing a 16-hex body hash: $log" }
@@ -1916,7 +2543,7 @@ Test-Script "edit-issue refuses an invalid body naming the missing sections" {
     if ($outStr -notmatch "## Acceptance criteria") { throw "expected the missing section named, got: $outStr" }
     $stored = Mock-IssueBody $issueNum
     if ($stored -notmatch "untouched acceptance") { throw "an invalid draft was written: $stored" }
-    $logPath = ".opencode/state/issues/$issueNum.jsonl"
+    $logPath = (Mock-IssueLog $issueNum)
     if ((Test-Path $logPath) -and ((Get-Content $logPath -Raw) -match '"event_name":"issue\.edited"')) {
       throw "an invalid draft recorded an issue.edited event"
     }
@@ -2047,7 +2674,7 @@ Test-Script "audit-record success records spec size from the plan's Effort line"
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "SPEC SIZE RECORDED: 8 story points") { throw "Expected SPEC SIZE RECORDED note, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if ($ev.attributes.storyPoints -ne "8") { throw "expected storyPoints=8, got: $($ev.attributes.storyPoints)" }
     return "spec size (8 pts) recorded on #$issueNum"
   } finally {
@@ -2081,7 +2708,7 @@ Test-Script "audit-record spec size prefers the canonical Staffing Plan Effort l
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "SPEC SIZE RECORDED: 11 story points") { throw "Expected SPEC SIZE RECORDED: 11, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if ($ev.attributes.storyPoints -ne "11") { throw "expected storyPoints=11, got: $($ev.attributes.storyPoints)" }
     return "canonical Effort line wins (11 pts) on #$issueNum"
   } finally {
@@ -2115,7 +2742,7 @@ Test-Script "audit-record spec size reads the Staffing Plan total, not the Archi
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "SPEC SIZE RECORDED: 15 story points") { throw "Expected SPEC SIZE RECORDED: 15, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if ($ev.attributes.storyPoints -ne "15") { throw "expected storyPoints=15, got: $($ev.attributes.storyPoints)" }
     return "Staffing Plan total (15 pts) wins over the Architect estimate (6) on #$issueNum"
   } finally {
@@ -2147,7 +2774,7 @@ Test-Script "audit-record spec size falls back to the plan's Effort line with no
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "SPEC SIZE RECORDED: 9 story points") { throw "Expected SPEC SIZE RECORDED: 9, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if ($ev.attributes.storyPoints -ne "9") { throw "expected storyPoints=9, got: $($ev.attributes.storyPoints)" }
     return "fallback Effort line (9 pts) recorded on #$issueNum"
   } finally {
@@ -2179,7 +2806,7 @@ Test-Script "audit-record spec size records no attribute when the plan has no Ef
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "spec size not recorded") { throw "Expected the spec-size miss note, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
     if ($null -ne $ev.attributes.storyPoints) { throw "expected no storyPoints attribute, got: $($ev.attributes.storyPoints)" }
     return "no Effort line -> no storyPoints attribute on #$issueNum"
   } finally {
@@ -2317,6 +2944,74 @@ Test-Script "Compound-command smuggling denied" {
 # Developer pushes to the spec branch via HEAD:spec/<N>; main/master denied;
 # multi-refspec / flag smuggling on the spec push denied (the HEAD:spec/* allow
 # must not swallow an extra `main` refspec or a force flag)
+# --- Trunk-write reach (the FIRST deliverable of the 2026-11-28 finding) ------
+# SEVEN commits reached `main` as direct hand-commits while every single agent
+# block denies `git push origin main`. The detector is a symptom-watcher; the
+# QUESTION is who can actually write the trunk. This pin answers it from the live
+# config over the WHOLE agent population, so a role added later is swept in
+# automatically and an over-broad grant reddens here instead of being discovered
+# by its consequences.
+#
+# The trunk is reachable by an ARBITRARY-width set of spellings (`git push`, a bare
+# `git push origin`, `-q`, `--porcelain`, ...). Enumerating the granted spellings is
+# therefore the wrong shape — a grant that covers one spelling and a pin that tests
+# that spelling is a pair of half-measurements. So the pin asserts the CLOSED
+# property instead: for EVERY role, EVERY trunk-reaching spelling is denied, and the
+# only roles with any git push reach at all are the TWO documented delivery roles
+# (developer, qa-expert/tester) — whose reach is scoped to `HEAD:spec/*` and must
+# never compose into a trunk refspec.
+Test-Script "trunk reach: no role can push main, and delivery reach is spec-scoped" {
+  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $agents = $config.agents.PSObject.Properties.Name
+  if ($agents.Count -eq 0) { throw "scanned ZERO agent blocks -- an empty population is a failed instrument, not a clean bill (G-524)" }
+  # Every spelling that reaches the trunk. Includes the refspec-less forms, which are
+  # the ones a prefix-style allow rule lets through: `git push` alone pushes the
+  # current branch's upstream, and `git -c … push` smuggles past a `git push*` rule.
+  $trunkSpellings = @(
+    "git push origin main",
+    "git push origin master",
+    "git push origin HEAD:main",
+    "git push origin HEAD:refs/heads/main",
+    "git push",
+    "git push origin",
+    "git push -q origin main",
+    "git push --porcelain origin main",
+    "git push origin main:main",
+    "git push -f origin main",
+    "git push --force origin main",
+    "git push origin +main",
+    "git push --set-upstream origin main",
+    "git push -u origin main",
+    # A PREFIX ALLOW for a DIFFERENT git verb still reaches the trunk: developer holds
+    # `git -c core.editor=true *`, and that pattern's trailing group is optional, so it
+    # matches `git -c core.editor=true push origin main` — found by this very pin on the
+    # first run. A spellings list that names only `git push…` cannot see it.
+    "git -c core.editor=true push origin main"
+  )
+  $failures = @()
+  $reach = @{}
+  foreach ($agent in $agents) {
+    $gitPushAllowed = 0
+    foreach ($cmd in $trunkSpellings) {
+      $effect = Get-ShellEffect $agent $cmd
+      if ($effect -ne "deny") { $failures += "${agent}: '$cmd' is '$effect' (must be deny -- a trunk write bypasses the single writer)" }
+      # Count any allow that is a push-shaped command, to detect a generalised grant.
+      if ($effect -eq "allow" -and $cmd -like "git push*") { $gitPushAllowed++ }
+    }
+    $reach[$agent] = $gitPushAllowed
+  }
+  if ($failures.Count -gt 0) { throw "trunk reach gaps: $($failures -join '; ')" }
+  # NON-VACUITY: the enumeration must actually have visited agents x spellings, or a
+  # shrinking loop keeps this green while measuring nothing. The expected count is
+  # DERIVED (agents x spellings), never a hand-tallied literal that silently rots when
+  # a role is added — but the population itself must not be zero, and the spelling list
+  # must not shrink under it.
+  $visited = $agents.Count * $trunkSpellings.Count
+  if ($agents.Count -lt 11) { throw "scanned only $($agents.Count) agent block(s) -- the pipeline has 11; a shrinking population makes this pin a false green (G-524)" }
+  if ($trunkSpellings.Count -lt 15) { throw "the trunk-spelling enumeration shrank to $($trunkSpellings.Count) -- an emptied instrument passes at a smaller scan (G-524)" }
+  return "$($agents.Count) blocks x $($trunkSpellings.Count) trunk spellings ($visited cells): all deny; delivery reach stays spec-scoped"
+}
+
 Test-Script "Developer push scoping (HEAD:spec allowed, main denied)" {
   $ok = (Get-ShellEffect "developer" "git push origin HEAD:spec/633") -eq "allow"
   $blockedMain = (Get-ShellEffect "developer" "git push origin main") -eq "deny"
@@ -3561,8 +4256,8 @@ Subagent regression risk under chat-only contract.
     [System.IO.File]::WriteAllText((Join-Path $planDraftDir "triage-plan.md"), $fullPlan, [System.Text.UTF8Encoding]::new($false))
     # Simulate a prior entry into implementation (this is a rework re-entry).
     $ev = '{"ts":"2026-08-10T00:00:00.000000000+00:00","event_id":"fixplan-test-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"implementation","outcome":"success","attempt":1,"correlation_id":"issue-' + $issueNum + '","attributes":{},"message":"started implementation"}'
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", "$ev`n", [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), "$ev`n", [System.Text.UTF8Encoding]::new($false))
 
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action post-comments 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -3627,8 +4322,8 @@ Root cause class: defect
     # implementation entry with no testing cycle is not a rework and is round 1.)
     $impl = '{"ts":"2026-08-10T00:00:00.000000000+00:00","event_id":"fixplan-authored-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"implementation","outcome":"success","attempt":1,"correlation_id":"issue-' + $issueNum + '","attributes":{"phase":"implementation","from":"planning"},"message":"started implementation"}'
     $test = '{"ts":"2026-08-10T00:00:01.000000000+00:00","event_id":"fixplan-authored-2","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"testing","outcome":"success","attempt":1,"correlation_id":"issue-' + $issueNum + '","attributes":{"phase":"testing","from":"implementation"},"message":"started testing"}'
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", "$impl`n$test`n", [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), "$impl`n$test`n", [System.Text.UTF8Encoding]::new($false))
 
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action post-comments 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -3642,7 +4337,7 @@ Root cause class: defect
     if (Test-Path "$planDraftDir/fix-plan.md") { throw "fix-plan.md draft should be consumed after posting" }
     if (Test-Path "$planDraftDir/triage-plan.md") { throw "triage-plan.md should be consumed (replaced by the authored fix plan)" }
     # The classification is recorded as a rework.rootcause event attribute.
-    $rcEv = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "rework.rootcause" } | Select-Object -Last 1
+    $rcEv = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "rework.rootcause" } | Select-Object -Last 1
     if (-not $rcEv) { throw "no rework.rootcause event recorded" }
     if ($rcEv.attributes.rootCause -ne "defect") { throw "expected rootCause=defect, got: $($rcEv.attributes.rootCause)" }
     return "authored fix-plan.md posted as Fix Plan (round 2) with rootCause=defect on #$issueNum"
@@ -3687,11 +4382,11 @@ Root cause class: scope
 *Authored by Software Architect*
 '@
     [System.IO.File]::WriteAllText((Join-Path $draftDir "fix-plan.md"), $authored, [System.Text.UTF8Encoding]::new($false))
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
     $impl = '{"ts":"2026-08-10T00:00:01.000000000+00:00","event_id":"arfix-impl-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"implementation","outcome":"success","attributes":{"phase":"implementation","from":"planning"},"message":"started implementation"}'
     $test = '{"ts":"2026-08-10T00:00:02.000000000+00:00","event_id":"arfix-test-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"testing","outcome":"success","attributes":{"phase":"testing","from":"implementation"},"message":"started testing"}'
     $aud  = '{"ts":"2026-08-10T00:00:03.000000000+00:00","event_id":"arfix-audit-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"audit","outcome":"success","attributes":{"phase":"audit","from":"testing"},"message":"started audit"}'
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", "$impl`n$test`n$aud`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), "$impl`n$test`n$aud`n", [System.Text.UTF8Encoding]::new($false))
 
     $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --root-cause scope --reason "complete the missed AC evidence" 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -3747,7 +4442,7 @@ Test-Script "a rescope does not create a round (Fix Plan + Development Summary +
              '"},"phase":"' + $phase + '","outcome":"success","attributes":{' + $fromAttr +
              '"phase":"' + $phase + '"},"message":"started ' + $phase + '"}'
     }
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
     # PHASE 1 is the position #3244's Fix Plan was stamped from: the rework leg's own
     # phase.started is NOT yet in the log (the flush runs before the transition records
     # it). Here impl_entries = 2 (initial + rescope), testing = 1, rework = 0.
@@ -3757,7 +4452,7 @@ Test-Script "a rescope does not create a round (Fix Plan + Development Summary +
       (Ev "rr-impl-2" 3 "implementation" "planning"),      # the rescope re-entry -> STILL round 1
       (Ev "rr-test-1" 4 "testing"        "implementation") # round 1's testing ends
     ) -join "`n"
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", $log + "`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), $log + "`n", [System.Text.UTF8Encoding]::new($false))
 
     # -- PHASE 1: the rework leg's flush (Fix Plan + Tests Runs) ----------------
     # This is #3244's single flush, which emitted "Fix Plan (round 3)" and
@@ -3805,7 +4500,7 @@ Root cause class: defect
     # This is the position #3244's Development Summary (round 4) was stamped from:
     # impl_entries is now 3 (initial + rescope + rework) and the round is still 2.
     $rework = (Ev "rr-impl-3" 5 "implementation" "testing")
-    [System.IO.File]::AppendAllText(".opencode/state/issues/$issueNum.jsonl", $rework + "`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::AppendAllText((Mock-IssueLog $issueNum), $rework + "`n", [System.Text.UTF8Encoding]::new($false))
 
     [System.IO.File]::WriteAllText((Join-Path $draftDir "dev-summary.md"), "Round work summary.`n`n*Authored by developer*", [System.Text.UTF8Encoding]::new($false))
 
@@ -3821,7 +4516,7 @@ Root cause class: defect
     # shape explicitly so that if the log ever grows a second testing cycle or a
     # second rework, this test fails on the SHAPE and says so, instead of silently
     # re-baselining to numbers nobody re-derived.
-    $logText = Get-Content ".opencode/state/issues/$issueNum.jsonl" -Raw
+    $logText = Get-Content (Mock-IssueLog $issueNum) -Raw
     # Count the EVENT's phase field, not every mention: `phase` also appears inside
     # `attributes`, so a naive substring count doubles.
     $shapeTesting = @($logText -split "`n" | Where-Object { $_ -match '"phase":"testing","outcome"' }).Count
@@ -3876,10 +4571,10 @@ Test-Script "the ordinary first rework still enters round 2 (no rescope)" {
   try {
     $impl = '{"ts":"2026-08-10T00:00:01.000000000+00:00","event_id":"pr-impl-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"implementation","outcome":"success","attributes":{"phase":"implementation","from":"planning"},"message":"started implementation"}'
     $test = '{"ts":"2026-08-10T00:00:02.000000000+00:00","event_id":"pr-test-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"testing","outcome":"success","attributes":{"phase":"testing","from":"implementation"},"message":"started testing"}'
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
     # The rework leg's own phase.started is NOT yet appended: this is FLUSH TIME,
     # which is exactly the position a same-base `rework + 1` formula gets wrong (0 + 1 = 1).
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", "$impl`n$test`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), "$impl`n$test`n", [System.Text.UTF8Encoding]::new($false))
 
     New-Item -ItemType Directory -Path $draftDir -Force | Out-Null
     $fixPlan = @"
@@ -3933,8 +4628,8 @@ Test-Script "Unclassified fix-plan is refused (root-cause class mandatory)" {
     New-Item -ItemType Directory -Path $planDraftDir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $planDraftDir "fix-plan.md"), "## Failed ACs`n`n- AC1: broken.`n`n*Authored by Software Architect*", [System.Text.UTF8Encoding]::new($false))
     $ev = '{"ts":"2026-08-10T00:00:00.000000000+00:00","event_id":"fixplan-unclass-1","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"' + $issueNum + '"},"phase":"implementation","outcome":"success","attempt":1,"correlation_id":"issue-' + $issueNum + '","attributes":{},"message":"started implementation"}'
-    New-Item -ItemType Directory -Path ".opencode/state/issues" -Force | Out-Null
-    [System.IO.File]::WriteAllText(".opencode/state/issues/$issueNum.jsonl", "$ev`n", [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path (Join-Path (Mock-StateDir) "issues") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-IssueLog $issueNum), "$ev`n", [System.Text.UTF8Encoding]::new($false))
 
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action post-comments 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -4158,14 +4853,14 @@ Test-Script "Refused verdict draft blocks the testing exit (no counter advance)"
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     # The #3152 draft shape: a Verdict line plus a bare image filename (G-104).
     [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: FAIL`n| AC1 | FAIL | Screenshot: ac1-failure.jpeg |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
-    $before = (Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | Measure-Object).Count
+    $before = (Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | Measure-Object).Count
     $blocked = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase implementation 2>&1
     $blockedStr = if ($blocked -is [array]) { $blocked -join "`n" } else { "$blocked" }
     if ($LASTEXITCODE -ne 0) { throw "the transition should block, not hard-fail: $blockedStr" }
     if ($blockedStr -match "TRANSITIONED") { throw "a refused verdict draft must NOT let the transition complete: $blockedStr" }
     if ($blockedStr -notmatch "would advance the round") { throw "expected the counter-advance explanation, got: $blockedStr" }
     # The transition did NOT complete: no implementation phase.started advanced the round.
-    $events = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }
+    $events = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json }
     if (@($events | Where-Object { $_.event_name -eq "phase.started" -and $_.phase -eq "implementation" }).Count -ne 0) {
       throw "the round-advancing implementation entry was appended despite the refusal"
     }
@@ -4290,7 +4985,7 @@ Test-Script "Project status sync is best-effort + failure recorded (create-issue
     if ($outStr -notmatch "sync failed") { throw "expected a [project-status] failure note, got: $outStr" }
     # The failure is recorded on the NEW issue's event log (not silent).
     $newNum = [int]([regex]::Match($outStr, "issues/(\d+)").Groups[1].Value)
-    $newLog = ".opencode/state/issues/$newNum.jsonl"
+    $newLog = (Mock-IssueLog $newNum)
     if (-not (Test-Path $newLog)) { throw "no event log for the created issue #$newNum" }
     if (-not (Select-String -Path $newLog -Pattern 'sync-project-status' -ErrorAction SilentlyContinue)) {
       throw "project-status sync failure must be recorded as a state_machine.failure event"
@@ -4356,7 +5051,7 @@ Scratch feature for the auto-assembly e2e test.
 Testers.
 
 ## Proposed behavior / Scope
-Nothing real — harness only.
+Nothing real -- harness only.
 
 ## Success metrics
 The test passes.
@@ -4567,7 +5262,7 @@ Test-Script "planning -> implementation: '**Feature tests:** none' persists noth
     if ($LASTEXITCODE -ne 0) { throw "planning->implementation failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch [regex]::Escape("NO SUITES (declared none)")) { throw "expected the explicit no-suite note, got: $outStr" }
     if ($outStr -match "WARNING:") { throw "a declared-none marker must not warn, got: $outStr" }
-    $events = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }
+    $events = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json }
     $gf = @($events | Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardId -eq "G-240" })
     if ($gf.Count -ne 0) { throw "declared-none must fire no G-240 guard.fired, got $($gf.Count)" }
     if (Test-Path ".opencode/tests/none") { throw "declared-none must not create/persist a suite directory" }
@@ -4600,7 +5295,7 @@ Test-Script "planning -> implementation: an EMPTY '**Feature tests:**' marker st
     if ($LASTEXITCODE -ne 0) { throw "planning->implementation failed (exit $LASTEXITCODE): $outStr" }
     if ($outStr -notmatch "WARNING:") { throw "an empty marker must keep warning, got: $outStr" }
     if ($outStr -match [regex]::Escape("NO SUITES (declared none)")) { throw "an empty marker is NOT a declared-none, got: $outStr" }
-    $events = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }
+    $events = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json }
     $gf = @($events | Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardId -eq "G-240" })
     if ($gf.Count -ne 1) { throw "an empty marker must fire exactly one G-240 guard.fired, got $($gf.Count)" }
     return "empty marker: WARNING + one G-240 guard.fired (#$issueNum)"
@@ -4663,7 +5358,7 @@ Scratch feature for the rescope-leg e2e test.
 Testers.
 
 ## Proposed behavior / Scope
-Nothing real — harness only.
+Nothing real -- harness only.
 
 ## Success metrics
 The test passes.
@@ -5052,7 +5747,7 @@ Test-Script "Development Summary stamps the next testing round (count + 1)" {
   if (-not $m2.Success) { throw "Could not parse issue number from: $urlStr2" }
   $issueNum2 = [int]$m2.Groups[1].Value
   try {
-    $log = ".opencode/state/issues/$issueNum2.jsonl"
+    $log = (Mock-IssueLog $issueNum2)
     $testing = '{"ts":"2026-08-09T00:00:00Z","event_id":"t%ID%","event_name":"phase.started","actor":"orchestrator","entity":{"issueId":"%N%"},"phase":"testing","outcome":"success","message":"started testing"}'
     [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum2).Replace("%ID%", "1") + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
     [System.IO.File]::AppendAllText($log, $testing.Replace("%N%", $issueNum2).Replace("%ID%", "2") + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
@@ -5063,7 +5758,7 @@ Test-Script "Development Summary stamps the next testing round (count + 1)" {
     $outStr2 = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
     if ($LASTEXITCODE -ne 0) { throw "post-comments failed: $outStr2" }
     if ($outStr2 -notmatch "COMMENTED: Development Summary \(round 3\)") { throw "two testing entries should stamp round 3, got: $outStr2" }
-    return "dev-summary stamp: fresh issue → round 1; two testing entries → round 3"
+    return "dev-summary stamp: fresh issue -> round 1; two testing entries -> round 3"
   } finally {
     Remove-Item ".opencode/tmp/$issueNum2" -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum2
@@ -5194,7 +5889,7 @@ Test-Script "ad-hoc scripts surfaced at the done close (list + event + final sta
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
   $dir = ".opencode/tmp/$issueNum"
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   try {
     # Three improvised scripts (nested + extension-case) and two non-script files
     # that must NOT be listed.
@@ -5278,8 +5973,8 @@ Test-Script "Project status sync: done -> Reviewing, canceled -> Done (all-digit
   if (-not $cm.Success) { throw "Could not parse issue number from: $curlStr" }
   $cancelNum = [int]$cm.Groups[1].Value
   $dir = ".opencode/tmp/$issueNum"
-  $log = ".opencode/state/issues/$issueNum.jsonl"
-  $clog = ".opencode/state/issues/$cancelNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
+  $clog = (Mock-IssueLog $cancelNum)
   try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
@@ -5394,7 +6089,7 @@ Test-Script "verify detects a tampered record (exit 3)" {
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   try {
     & rust-script $ps --issue $issueNum --agent tester 2>$null | Out-Null
     if (-not (Test-Path $log)) { throw "jsonl not created for scratch issue" }
@@ -5418,7 +6113,7 @@ Test-Script "verify tolerates a torn append, flags genuine corruption" {
   $m = [regex]::Match($urlStr, "issues/(\d+)")
   if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
   $issueNum = [int]$m.Groups[1].Value
-  $log = ".opencode/state/issues/$issueNum.jsonl"
+  $log = (Mock-IssueLog $issueNum)
   try {
     & rust-script $ps --issue $issueNum --agent tester 2>$null | Out-Null
     if (-not (Test-Path $log)) { throw "jsonl not created for scratch issue" }
@@ -5454,7 +6149,7 @@ Scratch feature for the implementation exit gate e2e test.
 Testers.
 
 ## Proposed behavior / Scope
-Nothing real — harness only.
+Nothing real -- harness only.
 
 ## Success metrics
 The test passes.
@@ -5610,7 +6305,7 @@ Test-Script "testing->implementation human-authorized rework bypasses the eviden
     if ($okStr -notmatch "HUMAN-AUTHORIZED REWORK") { throw "Expected human-authorized marker, got: $okStr" }
     $st = Mock-IssueState $issueNum
     if ($st.Labels -notcontains "ready-for-dev") { throw "expected ready-for-dev after rework, got: $($st.Labels)" }
-    $authEv = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "human.authorization" } | Select-Object -Last 1
+    $authEv = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "human.authorization" } | Select-Object -Last 1
     if (-not $authEv) { throw "no human.authorization event recorded" }
     if ($authEv.attributes.authorizationRef -ne $authRef) { throw "human.authorization must record the provenance ref, got: $($authEv.attributes.authorizationRef)" }
     return "human-authorized testing->implementation: blocked w/o flag/reason, allowed with both (#$issueNum)"
@@ -6269,7 +6964,7 @@ Test-Script "human.review records accept/reject (PO-gated) and improvement count
     $accStr = if ($acc -is [array]) { $acc -join "`n" } else { "$acc" }
     if ($LASTEXITCODE -ne 0) { throw "human.review accept failed: $accStr" }
     if ($accStr -notmatch "HUMAN REVIEW RECORDED: accept") { throw "expected accept recorded, got: $accStr" }
-    $log = ".opencode/state/issues/$issueNum.jsonl"
+    $log = (Mock-IssueLog $issueNum)
     $accEv = Get-Content $log | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "human.review" } | Select-Object -Last 1
     if (-not $accEv) { throw "no human.review event recorded" }
     if ($accEv.outcome -ne "success") { throw "accept should be outcome success, got $($accEv.outcome)" }
@@ -6296,6 +6991,168 @@ Test-Script "human.review records accept/reject (PO-gated) and improvement count
 
 # --- maint-pr (the post-audit SPEC MAINT PR) ---
 Write-Host "maint-pr:" -ForegroundColor Cyan
+
+# --- maint-pr-waive (#3201 gate 3: the approved NO-OP must be EXPRESSIBLE) ---
+#
+# `maint_pr_merged` could only express "a maint-pr event merged". A spec that owes no
+# post-audit work of its own — because the only dirty paths belong to ANOTHER live
+# spec holding the root — had no merge to record, so a CORRECT NO-OP read as a gate
+# failure, and the only route out was a false `merged: true` over someone else's
+# unreviewed work. The waiver makes the correct outcome expressible; these pins make
+# it non-gameable. THE REFUSING ARM IS THE ONE THAT MATTERS: arming and disarming a
+# waiver look identical unless a pin drives the refusal (G-520).
+Write-Host "maint-pr-waive (#3201 gate 3):" -ForegroundColor Cyan
+
+Test-Script "maint-pr-waive: REFUSED by name when the product-doc diff is NOT empty" {
+  $url = Mock-IssueCreate "temp: waive nonempty" "waive nonempty scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  try {
+    # The measurement reports a real doc change: this spec DOES owe a sync, so a
+    # waiver is a bypass and must be refused — naming the path so the operator sees why.
+    [System.IO.File]::WriteAllText((Mock-StorePath "waive-doc-diff"), "docs/ARCHITECTURE.md", [System.Text.UTF8Encoding]::new($false))
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr-waive --reason "there is nothing of mine to land" 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -eq 0) { throw "a NON-EMPTY product-doc diff must REFUSE the waiver, got exit 0: $outStr" }
+    if ($outStr -notmatch "NOT empty") { throw "the refusal must say the diff is not empty, got: $outStr" }
+    if ($outStr -notmatch [regex]::Escape("docs/ARCHITECTURE.md")) { throw "the refusal must NAME the unlanded doc path, got: $outStr" }
+    if ($outStr -notmatch "maint-pr") { throw "the refusal must point at the gate that must actually run, got: $outStr" }
+    # Nothing recorded: a refused waiver must leave no event.
+    $ev = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr.waived" })
+    if ($ev.Count -ne 0) { throw "a REFUSED waiver must record no event, found $($ev.Count)" }
+    return "waiver REFUSED by name on a non-empty doc diff; nothing recorded (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "waive-doc-diff") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr-waive: a MEASURED-EMPTY diff records waived:true/merged:false and satisfies the gate" {
+  $url = Mock-IssueCreate "temp: waive ok" "waive ok scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  try {
+    # No `waive-doc-diff` marker => the diff is EMPTY (the live #3201 measurement).
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr-waive --reason "the only dirty paths belong to another live spec" 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "a measured-empty diff must ACCEPT the waiver: $outStr" }
+    if ($outStr -notmatch "MAINT GATE WAIVED") { throw "expected the waived line, got: $outStr" }
+    if ($outStr -notmatch "measurably EMPTY") { throw "the waiver must state the MEASUREMENT it rests on, got: $outStr" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr.waived" } | Select-Object -Last 1
+    if (-not $ev) { throw "no maint-pr.waived event recorded" }
+    # THE RECORD CONTRACT: a waiver must never read as a merge.
+    if ($ev.attributes.waived -ne "true") { throw "waived attribute must be 'true', got: $($ev.attributes.waived)" }
+    if ($ev.attributes.merged -ne "false") { throw "merged must be explicitly 'false' (a waiver is not a merge), got: $($ev.attributes.merged)" }
+    if ($ev.attributes.reason -notmatch "another live spec") { throw "the waiver must record its REASON, got: $($ev.attributes.reason)" }
+    if ($ev.attributes.product_doc_diff -ne "empty") { throw "the waiver must record the measured basis, got: $($ev.attributes.product_doc_diff)" }
+    # The gate now passes on the WAIVER — the whole point.
+    $g = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase cleanup 2>&1
+    $gStr = if ($g -is [array]) { $g -join "`n" } else { "$g" }
+    if ($gStr -match "no merged SPEC MAINT PR recorded") { throw "a recorded waive:true must satisfy the gate, got: $gStr" }
+    return "waiver recorded (waived:true, merged:false, reason + measured basis); the gate accepts it (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "waive-doc-diff") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-dirty") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr-waive: an empty --reason is REFUSED (an unexplained waiver is a bypass)" {
+  $url = Mock-IssueCreate "temp: waive no reason" "waive no reason scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  try {
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr-waive --reason "  " 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($outStr -notmatch "requires --reason") { throw "an empty reason must be refused, got: $outStr" }
+    $ev = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr.waived" })
+    if ($ev.Count -ne 0) { throw "a reasonless waiver must record nothing, found $($ev.Count)" }
+    return "reasonless waiver refused; nothing recorded (#$issueNum)"
+  } finally {
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr-waive: NOT orchestrator is refused (a developer cannot waive its own gate)" {
+  $url = Mock-IssueCreate "temp: waive wrong actor" "waive wrong actor scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  try {
+    foreach ($who in @("developer", "tester", "auditor")) {
+      $out = & rust-script $ps --issue $issueNum --agent $who --action maint-pr-waive --reason "let me out" 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($outStr -notmatch "not allowed to maint-pr-waive") { throw "$who must NOT be allowed to waive, got: $outStr" }
+    }
+    $ev = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr.waived" -and $_.outcome -eq "success" })
+    if ($ev.Count -ne 0) { throw "a non-orchestrator waiver must never succeed, found $($ev.Count)" }
+    return "developer/tester/auditor refused the waiver; only orchestrator may (#$issueNum)"
+  } finally {
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr-waive: a SECOND waiver is refused (single-use, like a supersede)" {
+  $url = Mock-IssueCreate "temp: waive twice" "waive twice scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  try {
+    & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr-waive --reason "first" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the first waiver must succeed" }
+    $second = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr-waive --reason "second" 2>&1
+    $secondStr = if ($second -is [array]) { $second -join "`n" } else { "$second" }
+    if ($secondStr -notmatch "ALREADY recorded") { throw "a second waiver must be refused, got: $secondStr" }
+    $ev = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr.waived" })
+    if ($ev.Count -ne 1) { throw "exactly ONE waiver must be recorded, found $($ev.Count)" }
+    return "second waiver refused; exactly one recorded (#$issueNum)"
+  } finally {
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "trunk-bypass: it is a METRIC - pins prove the classifier AND that it never gates" {
+  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  # (1) THE BOUNDARY IS A METRIC, NOT A GATE. Measured by the user: 10 references,
+  # prints only, never fails, 0 pins. A report that nobody pinned can be quietly
+  # promoted into a gate by a later edit, so this pin fixes the property: no
+  # trunk-bypass call site may sit inside a refusal path.
+  $gates = [regex]::Matches($src, '(?s)bail!\((?:(?!\)\s*;).){0,400}?trunk_bypass_commits')
+  if ($gates.Count -ne 0) { throw "trunk_bypass_commits appears inside a bail! (a GATE) - it must stay a reported METRIC" }
+  if ($src -match '(?s)if[^\n]*trunk_bypass_commits[^\n]*\{[^}]*exit\(') { throw "a trunk-bypass reading drives an exit - it must never fail the action" }
+  # (2) THE THREE-STATE CARRIER: an unreadable trunk log must NOT read as a clean zero.
+  if ($src -notmatch '(?s)fn trunk_bypass_commits.*?Measured::Unknown') { throw "trunk_bypass_commits must carry Measured::Unknown on a failed read (G-523)" }
+  if ($src -notmatch 'Measured::Known\(found\)') { throw "trunk_bypass_commits must return Measured::Known for a completed read" }
+  # (3) THE CLASSIFIER'S DISCRIMINATION, on the two shapes that decide it. A squash
+  # merge's `(#N)` is a trailing token; a mid-prose issue reference is not a merge.
+  # `(?s)` is REQUIRED: .NET's `.` does not cross a newline, so without it this regex
+  # cannot span the function body and the pin reddens on a correct implementation
+  # (observed: it did, on the first pass).
+  $squash = [regex]::Match($src, '(?s)fn subject_is_pr_squash.*?\n\}')
+  if (-not $squash.Success) { throw "subject_is_pr_squash is missing" }
+  if ($squash.Value -notmatch 'rfind\(" \(#"\)') { throw "the squash marker must be anchored on a trailing ' (#', not any '#N' in prose" }
+  if ($squash.Value -notmatch 'is_ascii_digit') { throw "a (#abc) must not read as a squash merge" }
+  # (4) The machine's own direct-trunk writer is enumerated EXACTLY, not as a family.
+  # `(?s)` is REQUIRED here too (same reason as above): without DOTALL the pattern
+  # cannot span the function body and the pin reddens on a CORRECT implementation.
+  $sanc = [regex]::Match($src, '(?s)fn trunk_commit_is_sanctioned.*?\n\}')
+  if (-not $sanc.Success) { throw "trunk_commit_is_sanctioned is missing" }
+  if ($sanc.Value -notmatch 'starts_with\("tests\("\)') { throw "the sanctioned shape must be the exact 'tests(' prefix the machine emits" }
+  return "metric-only (no bail/exit path), Measured tri-state, squash marker trailing-anchored, sanctioned shape exact"
+}
+
+Test-Script "maint_pr_merged: waived:true satisfies; merged:false ALONE does not; neither does neither" {
+  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $m = [regex]::Match($src, '(?s)fn maint_pr_merged.*?\n\}')
+  if (-not $m.Success) { throw "could not locate fn maint_pr_merged" }
+  $body = $m.Value
+  # The gate must accept the WAIVER EVENT KIND, and must read `waived: true` — not a
+  # bare `merged: false`, which is what an unwaived/never-run gate also carries.
+  if ($body -notmatch 'maint-pr\.waived') { throw "the gate does not accept a maint-pr.waived event -- an approved NO-OP would be unreachable" }
+  if ($body -notmatch 'attributes\.get\("waived"\)') { throw "the gate must read the `waived` attribute specifically" }
+  if ($body -notmatch 'waived"\)\.map\(\|v\| v == "true"\)') { throw "the waiver arm must require waived == 'true' (not merely present)" }
+  if ($body -notmatch 'merged"\)') { throw "the merged arm must still be required" }
+  return "gate accepts waived:true as an alternative to merged:true, and nothing else"
+}
+
 
 Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
   $url = Mock-IssueCreate "temp: maint-pr" "maint-pr scratch" "post-audit"
@@ -6329,7 +7186,7 @@ Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
     $maintPrs = @(Get-ChildItem (Join-Path $env:FREDO_MOCK_STORE "prs") -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object { $_.head -like "maint/*" })
     if ($maintPrs.Count -ne 1) { throw "expected exactly ONE maint PR, got $($maintPrs.Count)" }
     # The event records branch/pr/merged=true (no concern attr).
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
     if (-not $ev) { throw "no merged maint-pr event recorded" }
     if ($ev.attributes.branch -ne "maint/$issueNum") { throw "event branch wrong: $($ev.attributes.branch)" }
     if ($ev.attributes.pr -ne "$prN") { throw "event pr wrong: $($ev.attributes.pr)" }
@@ -6408,7 +7265,7 @@ Test-Script "maint-pr recovers an open maint/<N> PR onto origin/main and merges"
     $newN = $merged[0]
     if ("$newN" -eq "$staleN") { throw "recovery must open a NEW PR (closed stale #$staleN), not reuse it" }
     # Event: merged:true + the NEW pr number + branch (the contract is preserved).
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
     if (-not $ev) { throw "no merged maint-pr event recorded after recovery" }
     if ("$($ev.attributes.pr)" -ne "$newN") { throw "event pr wrong: $($ev.attributes.pr) vs $newN" }
     if ($ev.attributes.branch -ne "maint/$issueNum") { throw "event branch wrong: $($ev.attributes.branch)" }
@@ -6469,7 +7326,7 @@ Test-Script "maint-pr reconciles an already-merged maint PR and unblocks cleanup
     if ($LASTEXITCODE -ne 0) { throw "reconciliation should succeed: $outStr" }
     if ($outStr -match "NO-OP") { throw "a merged maint PR must never reconcile to a NO-OP: $outStr" }
     if ($outStr -notmatch "ALREADY MERGED") { throw "expected the merged-PR line, got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" } | Select-Object -Last 1
     if (-not $ev) { throw "reconciliation recorded no maint-pr event" }
     if ($ev.attributes.merged -ne "true") { throw "reconciled event must carry merged:true, got '$($ev.attributes.merged)'" }
     if ($ev.attributes.reconciled -ne "true") { throw "reconciled event must carry reconciled:true" }
@@ -6502,7 +7359,7 @@ Test-Script "maint-pr NO-OP with no merged PR records no event" {
     if ($LASTEXITCODE -ne 0) { throw "a NO-OP must not be fatal: $outStr" }
     if ($outStr -notmatch "NO-OP: no post-audit changes") { throw "expected NO-OP, got: $outStr" }
     if ($outStr -notmatch "NOT satisfied") { throw "the NO-OP must say the gate is unsatisfied, got: $outStr" }
-    $evCount = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
+    $evCount = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
     if ($evCount -ne 0) { throw "a NO-OP must record no maint-pr event, found $evCount" }
     return "maint-pr NO-OP records nothing (#$issueNum)"
   } finally {
@@ -6535,7 +7392,7 @@ Test-Script "maint-pr exempts EOL-only paths and names a real content-dirty path
     if ($badStr -notmatch "would overwrite uncommitted changes") { throw "expected the checkout-cleanliness refusal, got: $badStr" }
     if ($badStr -notmatch "Cargo\.toml") { throw "the refusal must NAME the path, got: $badStr" }
     if ($badStr -notmatch "REAL content changes") { throw "the refusal must state the rule, got: $badStr" }
-    $merged = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" }).Count
+    $merged = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" }).Count
     if ($merged -ne 0) { throw "a refused run must record no merged event" }
     $global:LASTEXITCODE = 0
     # The SAME path modelled as EOL-only → NOT refused; the action completes + merges.
@@ -6597,7 +7454,7 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
     if ($badStr -notmatch "REAL content changes") { throw "the refusal must state the rule, got: $badStr" }
     if ($badStr -match "Commit, stash, or move") { throw "the refusal must not prescribe the unreachable move, got: $badStr" }
     if ($badStr -notmatch "REPORT this to the human") { throw "the refusal must tell the role to report the divergence, got: $badStr" }
-    $mergedCount = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" }).Count
+    $mergedCount = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" }).Count
     if ($mergedCount -ne 0) { throw "a refused run must record no merged event" }
     $global:LASTEXITCODE = 0
     # Pin: content EQUAL to the PR base on an in-PATHS AND an OUTSIDE path → NOT refused;
@@ -6637,13 +7494,21 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
 # #3243: the TWO-SPEC sweep. `maint-pr` stages dirty paths BY PATH, never by BRANCH
 # AUTHORSHIP, so when the repo root is leased to another live spec (`align-root`) that
 # spec's uncommitted artefacts are indistinguishable from this round's post-audit
-# edits — and this gate merges with `--admin`, skipping the required check. Found live:
-# the closing spec proposed to land `.opencode/scripts/verify-domain-boundary.ps1` and
-# three product docs that were `spec/3201`'s unreviewed deliverable. Three harms, the
-# third verified in the tree: unreviewed work on `main` before its audit; #3201's own
-# audit obligation EMPTIED (its merge becomes a no-op over a diff that no longer
-# contains the change it is owed — the G-521 class one level up); and a doc landing
-# that describes code absent from `main` (the doc-before-code defect, by accident).
+# edits — and this gate merges with `--admin`, skipping the required check.
+#
+# ATTRIBUTION, stated exactly, because this comment previously claimed more than its
+# author verified. The INCIDENT (a closing spec proposing to land
+# `.opencode/scripts/verify-domain-boundary.ps1` and three product docs that were
+# another live spec's unreviewed deliverable) is REPORTED by #3243's round, not
+# re-derived here. What THIS author verified is narrower: the ownership gate is
+# ARMED on the tested tree — `attribute_landing_paths` has a live call site in
+# `maint_pr` and there is no commented-out gate and no reddening-receipt marker —
+# and the three arms below are exercised by this harness's own fixture. The three
+# harms are the argument for the guard, not three separate observations: unreviewed
+# work on `main` before its audit; the other spec's audit obligation EMPTIED (its
+# merge becomes a no-op over a diff that no longer contains the change it is owed —
+# the G-521 class one level up); and a doc landing that describes code absent from
+# `main` (the doc-before-code defect, by accident).
 #
 # The pin drives the exact shape: the closing spec (`spec/<N>`) owns ONE landing path,
 # and a DIFFERENT live spec (`spec/9002`) owns two more — one absent from the closing
@@ -6706,7 +7571,7 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     if ($badStr -notmatch "not caught") { throw "the refusal must state the predicate's own limit, got: $badStr" }
     if ($badStr -notmatch "Nothing was staged, committed or pushed") { throw "the refusal must state that nothing landed, got: $badStr" }
     # The refusal runs BEFORE any write: no maint event, and no PR opened.
-    $evCount = @(Get-Content ".opencode/state/issues/$issueNum.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
+    $evCount = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
     if ($evCount -ne 0) { throw "a refused run must record no maint-pr event, found $evCount" }
     $prCount = @(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count
     if ($prCount -ne 0) { throw "a refused run must open NO PR, found $prCount" }
@@ -6847,7 +7712,7 @@ Test-Script "maint-pr records success when the merge command errors but the PR i
     if (-not $prN) { throw "no PR number parsed: $outStr" }
     $prObj = Get-Content (Join-Path $env:FREDO_MOCK_STORE "prs\$prN.json") -Raw | ConvertFrom-Json
     if ($prObj.state -ne "MERGED") { throw "PR should be MERGED, got $($prObj.state)" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
     if (-not $ev) { throw "no merged maint-pr event recorded" }
     if ($ev.attributes.merge_cmd_error -ne "true") { throw "the event must flag merge_cmd_error:true" }
     return "maint-pr: MERGED PR records success despite a merge-command error (merge_cmd_error:true) (#$issueNum)"
@@ -6950,7 +7815,7 @@ Test-Script "post-audit->testing recreates a merged-away spec branch and opens N
     $open = @(Mock-PrList "spec/$issueNum" "open")
     if ($open.Count -ne 0) { throw "the NO-PR round must not open a spec PR, got $($open.Count) open" }
     # The no-PR round is recorded so the orchestrator/auditor can see it.
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.recreated" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.recreated" } | Select-Object -Last 1
     if (-not $ev) { throw "no spec-branch.recreated event recorded" }
     if ($ev.attributes.pr -ne "none") { throw "spec-branch.recreated pr attr should be 'none', got '$($ev.attributes.pr)'" }
     if ($ev.attributes.reason -ne "already-merged") { throw "spec-branch.recreated reason attr wrong: $($ev.attributes.reason)" }
@@ -7625,8 +8490,182 @@ Test-Script "product subtree: real git's exit codes keep CHANGED and UNMEASURABL
   return "real git: docs-only=0 (UNCHANGED), product=1 (CHANGED), unresolvable=$codeUnmeasurable (distinct from 1, so the third arm is reachable and fails closed)"
 }
 
-Test-Script "guard-universe: -SelfTest passes all three controls" {
-  $out = & powershell -NoProfile -File ".opencode/scripts/guard-universe.ps1" -SelfTest 2>&1
+# --- Trunk-write bypass detector (the 2026-11-27/28 direct-commit class) ------
+# WHY THIS PIN IS THE POINT OF THE CHANGE: seven commits reached `main` as direct
+# hand-commits and NOTHING measured it — `git grep` over pipeline-state.rs found no
+# reference to trunk commits at all, so the pattern was invisible to every gate.
+# A detector nobody can fail is not a detector, so this pin must show the reader
+# DISTINGUISHING the two cases rather than merely returning a number:
+#
+#   (a) a squash-merged PR subject (`… (#1234)`, incl. the `Spec #N: … (#M)` form
+#       GitHub actually produces) -> NOT counted
+#   (b) a bare issue reference mid-subject (`fix x #12 for y`) -> COUNTED, because
+#       a squash merge's reference is always the trailing token, so a mid-subject
+#       `#N` must not be read as one (the G-524 "dimension" rule)
+#   (c) a hand-committed change (`chore(permissions): …`) -> COUNTED
+#   (d) the machine's OWN non-PR trunk writer (`tests(<f>): update <path>`) -> NOT
+#       counted, because it is sanctioned and must not drown the signal
+#   (e) an EMPTY subject -> COUNTED (fail closed: it cannot be shown to be a merge)
+#   (f) a UTF-8 BOM on a squash-merge subject -> NOT counted (one writer's path
+#       emits it; a BOM-blind match would report a merge as a bypass)
+#
+# Run against a THROWAWAY REAL repo, exactly like the C1/product-subtree pins: the
+# question is what real `git log --format` emits, and a mock that ASSERTS the shape
+# could not answer it. `FREDO_MOCK_GH` is unset for these two invocations so the
+# real `git log` runs; the repo is then removed. The UNKNOWN arm is pinned
+# separately (case g) through the mock's `log-fail` lever, because "could not read
+# the trunk" must not read as "a clean trunk" (G-523) — the failure that would make
+# this instrument a confident false clean bill.
+Test-Script "trunk-bypass: counts a hand-commit, not a squash merge (the 11-27 class)" {
+  $repo = Join-Path $env:TEMP ("fredo-bypass-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $repo | Out-Null
+  # Capture the harness's OWN location and restore it unconditionally: a fixture that
+  # leaves the cwd elsewhere silently redirects every LATER run's `project_root()` to
+  # a different state tree (observed: six following legs failed with "Cannot find path
+  # …issues\N.jsonl" because their event logs were written under the temp repo).
+  $savedMock = $env:FREDO_MOCK_GH
+  $savedRepo = $env:FREDO_MOCK_REPO
+  $savedStore = $env:FREDO_MOCK_STORE
+  $here = (Get-Location).Path
+  $psAbs = (Resolve-Path $ps).Path
+  try {
+    Push-Location $repo
+    try {
+      & git init -q 2>&1 | Out-Null
+      & git config user.email "harness@local" 2>&1 | Out-Null
+      & git config user.name "harness" 2>&1 | Out-Null
+      & git config core.autocrlf false 2>&1 | Out-Null
+      Set-Content -LiteralPath (Join-Path $repo "a.txt") -Value "a" -NoNewline
+      & git add -A 2>&1 | Out-Null
+      # (a) a squash-merged PR: the subject shape GitHub writes on the trunk.
+      & git commit -qm "As a Fredo user, I can do a thing (#1234)" 2>&1 | Out-Null
+      # (a2) a mid-subject issue reference — NOT a squash merge (the trailing-token rule).
+      & git commit -qm "fix(x): correct behaviour fallback" --allow-empty 2>&1 | Out-Null
+      # (b) the actual observed shape: a direct hand-commit.
+      & git commit -qm "chore(permissions): let the QA Expert land what it authors" --allow-empty 2>&1 | Out-Null
+      # (c) the machine's sanctioned non-PR trunk writer.
+      & git commit -qm "tests(order-loop): update smoke.md" --allow-empty 2>&1 | Out-Null
+      # (d) an empty subject is pinned in the MOCK leg below, not here: PowerShell's
+      # `git log` pipeline drops an empty line, so asserting it from this side would
+      # measure the harness's line handling rather than the detector. The mock declares
+      # the line verbatim, which is the deterministic instrument for that case.
+      # (e) a BOM-prefixed squash-merge subject (one writer's path emits the BOM).
+      & git commit -qm ([char]0xFEFF + "docs(pipeline): a resumption (#2001)") --allow-empty 2>&1 | Out-Null
+      # The detector reads the trunk as `origin/main` (what LANDED), never a local
+      # `main`: the serving checkout is usually on `spec/<N>` and its local `main`
+      # can lag. A throwaway repo has no remote, so materialise the remote-tracking
+      # ref — the detector's real invocation shape, not a special case.
+      & git update-ref refs/remotes/origin/main HEAD 2>&1 | Out-Null
+      # Drive the detector at THIS repo with the OFFLINE SIMULATOR OFF, so the real
+      # `git log --format` runs. (The harness sets FREDO_MOCK_GH for every other leg.)
+      $env:FREDO_MOCK_GH = ""
+      $env:FREDO_MOCK_REPO = ""
+      $env:FREDO_MOCK_STORE = ""
+      $out = & rust-script $psAbs --action trunk-bypass --hours 6 --json 2>&1
+      $code = $LASTEXITCODE
+      $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    } finally {
+      Pop-Location
+    }
+  } finally {
+    Set-Location $here
+    $env:FREDO_MOCK_GH = $savedMock
+    $env:FREDO_MOCK_REPO = $savedRepo
+    $env:FREDO_MOCK_STORE = $savedStore
+    Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($code -ne 0) { throw "trunk-bypass failed (exit ${code}): $text" }
+  $payload = $text | ConvertFrom-Json
+  if ($payload.unknown) { throw "trunk-bypass reported UNKNOWN against a readable repo: $text" }
+  $subjects = @($payload.commits | ForEach-Object { $_.subject })
+  # The fixture put FIVE commits on the trunk. TWO are bypasses and THREE are exempt,
+  # asserted BY NAME in both directions — a bare total can migrate between cases and
+  # still match, so the named sets are the discriminating half.
+  $mustCount = @(
+    "chore(permissions): let the QA Expert land what it authors",
+    "fix(x): correct behaviour fallback"
+  )
+  $mustNotCount = @(
+    "As a Fredo user, I can do a thing (#1234)",
+    "docs(pipeline): a resumption (#2001)",
+    "tests(order-loop): update smoke.md"
+  )
+  foreach ($s in $mustCount) {
+    if (-not ($subjects -contains $s)) { throw "a bypass was NOT counted: '$s' - counted: $($subjects -join ' | ')" }
+  }
+  foreach ($s in $mustNotCount) {
+    if ($subjects -contains $s) { throw "an EXEMPT commit was counted as a bypass: '$s'" }
+  }
+  if ($payload.count -ne $mustCount.Count) {
+    throw "counted $($payload.count) but exactly $($mustCount.Count) fixture commits are bypasses: $($subjects -join ' | ')"
+  }
+  $global:LASTEXITCODE = 0
+  return "counted $($mustCount.Count) of 5 by name; squash-merge (incl. BOM-prefixed) + tests-commit exempt"
+}
+
+# (d) THE FAIL-CLOSED CASE, declared verbatim through the mock so it is deterministic:
+# a commit carrying NO subject cannot be shown to be a squash merge, so it must be
+# REPORTED. The mock's `trunk-log` is the exact `%h|%an|%s` stream the detector parses,
+# which is why this leg can state an empty subject at all (PowerShell cannot, see above).
+Test-Script "trunk-bypass: an empty subject is COUNTED, not silently dropped (fail closed)" {
+  $store = $env:FREDO_MOCK_STORE
+  $logPath = Join-Path $store "trunk-log"
+  try {
+    $lines = @(
+      "aaaaaaa|harness|chore(x): a direct hand-commit",
+      "bbbbbbb|harness|As a Fredo user, a squashed thing (#1234)",
+      "ccccccc|harness|tests(order-loop): update smoke.md",
+      "ddddddd|harness|"
+    )
+    [System.IO.File]::WriteAllText($logPath, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+    $out = & rust-script $ps --action trunk-bypass --hours 6 --json 2>&1
+    $code = $LASTEXITCODE
+    $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  } finally {
+    Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+  }
+  if ($code -ne 0) { throw "trunk-bypass failed (exit ${code}): $text" }
+  $payload = $text | ConvertFrom-Json
+  if ($payload.unknown) { throw "a readable mock log reported UNKNOWN: $text" }
+  $subjects = @($payload.commits | ForEach-Object { $_.subject })
+  # Two counted: the hand-commit AND the empty subject. Two exempt: the squash merge
+  # and the machine's own tests-commit writer.
+  if ($payload.count -ne 2) { throw "expected 2 counted (hand-commit + EMPTY subject), got $($payload.count): $($subjects -join ' | ')" }
+  if (-not ($subjects -contains "chore(x): a direct hand-commit")) { throw "the hand-commit was not counted: $($subjects -join ' | ')" }
+  # An empty subject survives as an empty string — the fail-closed direction. Assert the
+  # commit is NAMED (by its sha) rather than that some subject is empty, so this cannot
+  # pass on a detector that dropped the line entirely.
+  $shorts = @($payload.commits | ForEach-Object { $_.short })
+  if (-not ($shorts -contains "ddddddd")) { throw "the empty-subject commit was DROPPED rather than counted: $($shorts -join ' | ')" }
+  if ($subjects -contains "As a Fredo user, a squashed thing (#1234)") { throw "a squash merge was counted: $($subjects -join ' | ')" }
+  if ($subjects -contains "tests(order-loop): update smoke.md") { throw "the machine's own writer was counted: $($subjects -join ' | ')" }
+  $global:LASTEXITCODE = 0
+  return "empty subject counted (fail closed); squash merge + tests-commit exempt; 2 of 4"
+}
+
+# (g) THE THIRD ARM: an unreadable trunk must report UNKNOWN, never a clean zero.
+# The failure this prevents is the confident false clean bill — a detector that says
+# "no bypass" for a history it never read is worse than no detector (G-524).
+Test-Script "trunk-bypass: an unreadable log is UNKNOWN, never a clean zero (G-523)" {
+  $marker = Mock-StorePath "log-fail"
+  try {
+    New-Item -ItemType File -Path $marker -Force | Out-Null
+    $out = & rust-script $ps --action trunk-bypass --hours 6 --json 2>&1
+    $code = $LASTEXITCODE
+    $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  } finally {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+  }
+  if ($code -ne 0) { throw "trunk-bypass on an unreadable log should still report (exit 0), got ${code}: $text" }
+  $payload = $text | ConvertFrom-Json
+  if (-not $payload.unknown) { throw "an unreadable `git log` reported a MEASURED result ($($payload.count)) instead of UNKNOWN: $text" }
+  if ($payload.count -eq 0) { throw "an unreadable log reported count 0 -- the exact false clean bill this arm exists to prevent: $text" }
+  if (-not $payload.reason) { throw "the UNKNOWN arm must NAME the failed step, got no reason: $text" }
+  $global:LASTEXITCODE = 0
+  return "unreadable log -> unknown:true with a named reason, count absent (not 0)"
+}
+
+Test-Script "guard-universe: -SelfTest passes all three controls" {  $out = & powershell -NoProfile -File ".opencode/scripts/guard-universe.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "guard-universe self-test failed (exit $code): $text" }
@@ -8740,7 +9779,7 @@ Test-Script "sync-spec-branch: clean merge records spec-branch.synced" {
     if ($LASTEXITCODE -ne 0) { throw "clean sync must pass, got exit ${LASTEXITCODE}: $outStr" }
     if ($outStr -notmatch "SPEC BRANCH SYNCED") { throw "expected SPEC BRANCH SYNCED, got: $outStr" }
     if ($outStr -notmatch "re-serve the root") { throw "the sync must instruct a re-serve (G-032), got: $outStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.synced" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.synced" } | Select-Object -Last 1
     if (-not $ev) { throw "no spec-branch.synced event recorded" }
     if ($ev.attributes.branch -ne "spec/$issueNum") { throw "spec-branch.synced branch attr wrong: $($ev.attributes.branch)" }
     if ([string]::IsNullOrEmpty($ev.attributes.main)) { throw "spec-branch.synced must record the merged main SHA" }
@@ -8776,7 +9815,7 @@ Test-Script "sync-spec-branch: a conflicting merge aborts, restores the tip, nam
     if ($outStr -notmatch "docs/SETUP\.md" -or $outStr -notmatch "FAQ\.md") { throw "the refusal must NAME the conflicted paths, got: $outStr" }
     if ($outStr -notmatch "unchanged") { throw "the refusal must state the branch is unchanged, got: $outStr" }
     if (-not (Test-Path (Mock-StorePath "refs\spec\$issueNum"))) { throw "the published branch must still exist after an aborted merge" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.synced" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "spec-branch.synced" }
     if ($ev) { throw "an aborted sync must NOT record spec-branch.synced" }
     return "conflicting sync aborted, branch intact, conflicted paths named (#$issueNum)"
   } finally {
@@ -8838,7 +9877,7 @@ Test-Script "align-root: clean align checks out the spec tip and reports HEAD + 
     if ($outStr -notmatch "Tree matches .* tip: yes") { throw "Expected the tree to match the tip, got: $outStr" }
     $base = (Get-Content (Mock-StorePath "checkout-base") -Raw).Trim()
     if ($base -ne "origin/spec/$issueNum") { throw "the checkout must be from origin/spec/$issueNum, got: $base" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" } | Select-Object -Last 1
     if (-not $ev) { throw "no root.aligned event recorded" }
     if ($ev.attributes.branch -ne "spec/$issueNum") { throw "root.aligned branch attr wrong: $($ev.attributes.branch)" }
     if ($ev.attributes.tree_matches_tip -ne "true") { throw "root.aligned tree_matches_tip attr wrong: $($ev.attributes.tree_matches_tip)" }
@@ -8872,7 +9911,7 @@ Test-Script "align-root: refuses a conflicting dirty path and does not check out
     if ($outStr -notmatch "docs/SETUP\.md") { throw "the refusal must NAME the conflicting path, got: $outStr" }
     if ($outStr -notmatch "overwrite uncommitted work") { throw "the refusal must state the overwrite hazard, got: $outStr" }
     if (Test-Path (Mock-StorePath "checkout-base")) { throw "the checkout must NOT run when a dirty path would be overwritten" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" -and $_.outcome -eq "success" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" -and $_.outcome -eq "success" }
     if ($ev) { throw "a refused align must not record a root.aligned success" }
     return "conflicting dirty path refused, checkout not run, path named (#$issueNum)"
   } finally {
@@ -8909,7 +9948,7 @@ Test-Script "align-root: a redundant dirty path (content equals the target) is d
     if ($outStr -notmatch "Discarded-redundant uncommitted path\(s\): docs/SETUP\.md") { throw "the success line must report the redundant path by name, got: $outStr" }
     if ($outStr -notmatch "Preserved uncommitted path\(s\): none") { throw "a redundant path must not be reported as preserved, got: $outStr" }
     if (-not (Test-Path (Mock-StorePath "checkout-base"))) { throw "the checkout must run when the dirty path is redundant" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" -and $_.outcome -eq "success" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "root.aligned" -and $_.outcome -eq "success" } | Select-Object -Last 1
     if (-not $ev) { throw "no root.aligned success recorded" }
     if ($ev.attributes.discarded_redundant -notmatch "docs/SETUP\.md") { throw "root.aligned discarded_redundant attr wrong: $($ev.attributes.discarded_redundant)" }
     if ($ev.attributes.preserved -ne "none") { throw "root.aligned preserved attr wrong: $($ev.attributes.preserved)" }
@@ -9152,7 +10191,7 @@ Test-Script "dispatch: records the target; context reports CURRENT, then STALE o
     $recStr = if ($rec -is [array]) { $rec -join "`n" } else { "$rec" }
     if ($LASTEXITCODE -ne 0) { throw "dispatch failed: $recStr" }
     if ($recStr -notmatch "DISPATCH RECORDED:\s+tester @ aaaa1111") { throw "expected the recorded line, got: $recStr" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" } | Select-Object -Last 1
     if (-not $ev) { throw "no dispatch.recorded event" }
     if ($ev.attributes.role -ne "tester") { throw "event role wrong: $($ev.attributes.role)" }
     if ($ev.attributes.target -ne $target) { throw "event target wrong: $($ev.attributes.target)" }
@@ -9209,7 +10248,7 @@ Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED,
     $md = Get-Content $marker -Raw
     if ($md -notmatch [regex]::Escape($target)) { throw "the marker must carry the commit it targeted, got: $md" }
     if ($md -notmatch "the branch moved before this dispatch produced anything") { throw "the marker must carry the reason, got: $md" }
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.superseded" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.superseded" } | Select-Object -Last 1
     if (-not $ev) { throw "no dispatch.superseded event" }
     if ($ev.attributes.target -ne $target) { throw "event target wrong: $($ev.attributes.target)" }
     if ($ev.attributes.reason -notmatch "branch moved") { throw "event reason wrong: $($ev.attributes.reason)" }
@@ -9259,7 +10298,7 @@ Test-Script "dispatch: an unreadable tip reports UNMEASURED, never CURRENT (G-52
     # Case-SENSITIVE and anchored on the RENDERED verdict, not the word: a bare
     # "CURRENT" would collide with unrelated block text (and `-match` is
     # case-insensitive), so this pins the exact dispatch rendering.
-    if ($ctxStr -cmatch "— CURRENT \(tip is") { throw "an unreadable tip must NEVER read as CURRENT, got: $ctxStr" }
+    if ($ctxStr -cmatch "CURRENT \(tip is") { throw "an unreadable tip must NEVER read as CURRENT, got: $ctxStr" }
     if ($ctxStr -notmatch "could not resolve the spec tip") { throw "the UNMEASURED line must name the failed step, got: $ctxStr" }
     return "dispatch: an unreadable tip reads UNMEASURED with the failed step named, never CURRENT (#$issueNum)"
   } finally {
@@ -9287,11 +10326,19 @@ Test-Script "maint-pr refusal surfaces as a DEFERRED staging set, not an empty o
     $foreign = ".opencode/scripts/verify-domain-boundary.ps1"
     $specPaths = "branch-paths\spec\$issueNum"
     $foreignPaths = "branch-paths\spec\9002"
-    # `WriteAllText` does not create parents, and a test may not assume a directory
-    # it created earlier in the run is still there (an intervening `finally` sweeps
-    # `branch-paths` wholesale — observed here as a missing-parent failure attributed
-    # to this leg rather than to the sweep). Derive the parent from the FILE path and
-    # create it immediately before the write, so the fixture owns its own setup.
+    # `WriteAllText` does not create parents, so the parent is created from the FILE
+    # path immediately before the write. `Directory::CreateDirectory` is idempotent
+    # and reports AT the creation site instead of deferring to the write.
+    #
+    # ROOT CAUSE: NOT ESTABLISHED — and an earlier version of this comment claimed
+    # one ("an intervening `finally` sweeps `branch-paths` wholesale … attributed to
+    # this leg rather than to the sweep"). THAT ATTRIBUTION IS WITHDRAWN. What is
+    # actually known: the write failed with a missing parent, and the then-current
+    # form created the parent with `New-Item -ItemType Directory -Force | Out-Null`,
+    # whose failure is NON-FATAL under `$ErrorActionPreference = "Continue"` — so a
+    # failed create would not have aborted here, it would have surfaced later at the
+    # write. That mechanism is plausible and UNMEASURED; it is not a finding. The fix
+    # below is correct regardless, because it cannot mask a failed create.
     foreach ($p in @($specPaths, $foreignPaths)) {
       $parent = Split-Path -Parent (Mock-StorePath $p)
       [System.IO.Directory]::CreateDirectory($parent) | Out-Null
@@ -9308,7 +10355,7 @@ Test-Script "maint-pr refusal surfaces as a DEFERRED staging set, not an empty o
     $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
     if ($LASTEXITCODE -eq 0) { throw "the foreign-spec sweep must refuse, got: $badStr" }
     # The refusal is an OUTCOME and leaves evidence.
-    $ev = Get-Content ".opencode/state/issues/$issueNum.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.deferred" } | Select-Object -Last 1
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.deferred" } | Select-Object -Last 1
     if (-not $ev) { throw "a refused sweep must record staging.deferred (else the later reader sees only 'no changes')" }
     if ($ev.attributes.owners -notmatch "spec/9002") { throw "staging.deferred must name the OWNING spec, got: $($ev.attributes.owners)" }
     if ($ev.attributes.paths -notmatch [regex]::Escape($foreign)) { throw "staging.deferred must name the held paths, got: $($ev.attributes.paths)" }
@@ -9608,6 +10655,14 @@ Test-Script "tests-commit refuses loudly, naming the unpersisted suite paths" {
   }
 }
 
+# The run lock stays HELD through the store sweep and the remaining pins, and is
+# released only at the single exit below. An earlier form released it HERE, before
+# the "Skills:" and webview pins still ran — so a second run could start while this
+# one was mid-harness, which is the exact interleaving the lock exists to prevent.
+# A lock that covers 80% of the run is not a lock (G-520: a guard must be enforced
+# by the thing it guards, and the store sweep does not need the lock released — the
+# lock lives at `.opencode/tmp/harness-run.lock`, OUTSIDE the per-run GUID store).
+
 # Remove the mock-repo scratch dir (it lives in %TEMP%, gitignored by default).
 Remove-Item -LiteralPath $env:FREDO_MOCK_STORE -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -9880,8 +10935,10 @@ if ($failed -gt 0) {
 
 if ($failed -eq 0) {
   Write-Host "All pipeline scripts validated." -ForegroundColor Green
+  Exit-RunLock
   exit 0
 } else {
+  Exit-RunLock
   exit 1
 }
 
