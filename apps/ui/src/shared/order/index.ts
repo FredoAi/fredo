@@ -7,6 +7,13 @@
  * (`actionRisk`/`orderActions`), and neither is a barrel over the other's
  * internals — each re-exports only its own module's public names.
  *
+ * Spec #3245 adds two groups to the same site: the classification MODEL +
+ * coverage receipt (`orderClassification`, its ST-1) and the unsure path's pure
+ * decision (`orderDecision`, its ST-2). Both are re-exported here rather than
+ * left to direct imports because AC1/AC4 are asserted THROUGH them by consumers
+ * outside this folder; the modules themselves import each other, never the
+ * barrel, so the edges stay one-directional.
+ *
  * Not here on purpose: the GESTURE (ST-2, `orderGesture.ts`), the FLIGHT store
  * (ST-8, `orderFlight.ts`) and the CONFIRMATION COMPONENT (ST-5,
  * `components/companion/OrderConfirmation.tsx`). Consumers import those
@@ -29,6 +36,32 @@ export {
 } from './actionRisk';
 export type { OrderClassification, OrderRiskClass } from './actionRisk';
 
+/**
+ * The MODEL as data (Spec #3245 ST-1): one row per closed class, the derived
+ * per-surface table, and the registry-wide coverage receipt.
+ *
+ * `registerOrderExecutors` is DELIBERATELY NOT exported — the same rule as
+ * `mintOrderGrant` below. It is the seam by which an app DECLARES its executor
+ * census at the mount that registers its surface
+ * (`registerWireframeOrderSurface()`), and `readOrderCoverage()` already reads
+ * that census. Re-exporting the writer would let any consumer of this barrel
+ * register executors for an app that never mounted, so the coverage report would
+ * describe a population no app declared. Consumers read the report; only an
+ * app's own mount publishes into it.
+ */
+export {
+  ORDER_CLASSIFICATION_MODEL,
+  OrderCoverageError,
+  assertOrderCoverageTotal,
+  orderClassificationTable,
+  readOrderCoverage,
+} from './orderClassification';
+export type {
+  OrderClassRule,
+  OrderClassificationRow,
+  OrderCoverageReport,
+} from './orderClassification';
+
 export {
   buildOrderInvocation,
   canonicalOrderArgs,
@@ -44,6 +77,7 @@ export type {
 export {
   ORDER_IRREVERSIBLE_NOTICE,
   ORDER_UNDOABLE_NOTICE,
+  orderAskWhichActionReply,
   orderCancelledReply,
   orderIrreversibleWarning,
   orderNeedsConfirmationReply,
@@ -53,6 +87,17 @@ export {
   orderSupersededReply,
   orderUndoReply,
 } from './orderReply';
+
+/**
+ * The UNSURE path as a typed, pure decision (Spec #3245 ST-2).
+ *
+ * `classified` may be the whole answer for an order the classifier resolved;
+ * `ask` carries the ONE question both user surfaces render; `refuse` carries the
+ * reason the shipped refusal copy is the honest one. Pure by construction — it
+ * executes nothing, mints nothing, consumes nothing.
+ */
+export { resolveOrderDecision } from './orderDecision';
+export type { OrderDecision, OrderUncertaintyReason } from './orderDecision';
 
 export {
   WIREFRAME_DELETE_ACTION,
