@@ -326,6 +326,19 @@ Your package can never add an action. There is no capability that installs a pac
 grants consent, changes settings or creates a window — those are the user's actions, not an
 application's. <!-- claim:C-28 -->
 
+**A capability that lets you write files would arrive with a manifest pin.** Nothing you can declare
+today gives your package a write surface: the actions available to you are the eight in section 1.3, and
+`data.tables` writes rows into your own declared tables, not files. Your declaration is trusted at all
+only because Fredo writes it — `<id>/manifest.json` is produced by the host during the install, not by
+your package — and the files you ship are recorded separately, as per-file SHA-256 digests. So if a
+future Fredo adds a capability that lets an installed application **write files** — a general file or
+asset capability, a writable resource directory, a per-app cache path — that capability must, in the
+same change, integrity-pin the canonical `<id>/manifest.json`: cover it in the install record's digest
+set and verify that digest **before** the manifest is read. Without that pin the declaration would be
+authored by the code it constrains, and every guarantee in this guide about what your package may
+reach would rest on your own word.
+<!-- claim:C-71 -->
+
 ---
 
 ## 4. Your own data
