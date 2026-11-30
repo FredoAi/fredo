@@ -141,15 +141,25 @@
   (`shared/order/orderClassification.ts`; a barrel re-export is not a second definition); ZERO of the
   four wireframe action-id literals inside `orderClassification.ts` (the per-action rows are DERIVED
   from declarations); ZERO second runtime array listing all four class strings outside
-  `actionRisk.ts` (the gate keeps ONE authority - G-494). The receipt quotes `SCAN: <n> .ts/.tsx files`
-  (n > 0) and `RESULT: PASS`.
+  `actionRisk.ts` (the gate keeps ONE authority - G-494). **Check C's population is IMPLEMENTATION
+  files only:** `__tests__` paths and `*.test.ts` / `*.test.tsx` files are OUT of scope, and the
+  receipt prints the bound itself - `CHECK C POPULATION: <examined> implementation .ts/.tsx file(s)
+  examined, <excluded> test file(s) excluded (...)`, then `CHECK C: 0 second runtime class arrays in
+  <examined> implementation file(s) outside ... (test files are not examined) - PASS` - and the scan
+  is LINE-scoped (a four-class array split across lines is not detected), so the receipt's scope is
+  read, never assumed (G-524). The receipt quotes `SCAN: <n> .ts/.tsx files` (n > 0) and
+  `RESULT: PASS`.
   **Non-vacuity controls (inside the script):** it MUST find `ORDER_RISK_CLASSES` in `actionRisk.ts`
-  and the four ids in `wireframeOrderSurface.ts`, else it exits 2 (FAILED DRIVE).
+  and the four ids in `wireframeOrderSurface.ts`, else it exits 2 (FAILED DRIVE); Check C also exits
+  2 on a zero implementation population, so an exclusion that swallowed the whole tree cannot PASS.
   **FAIL if:** any of the three checks reports a violation, or the run exits 2.
   **Defect world:** `orderClassification.ts` carrying per-action risk (a second authority: the gate and
   the model could then disagree) reads 4 rows either way and only this sweep separates them.
-  **Edge:** `shared/app-intelligibility/__tests__/injection.test.ts` carries a FIXTURE copy of the
-  four declarations - a test input, not a production reader; the sweep's allowlist names it.
+  **Edge:** test files carry fixture copies of the class strings - `shared/app-intelligibility/__tests__/injection.test.ts`
+  (fixture declarations) and `shared/order/__tests__/actionRisk.test.ts:47` (the #3243 vocabulary pin
+  `['read', 'changing', 'destructive', 'unknown']`) - test inputs, not runtime arrays the product can
+  read, so Check C excludes `__tests__` and `*.test.ts(x)` wholesale and prints the excluded count;
+  Check A/B never scanned them.
 
 ---
 

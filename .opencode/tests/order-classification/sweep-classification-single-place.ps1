@@ -2,7 +2,11 @@
   Spec #3245 - F-C6: the order classification model is stated in ONE place and DERIVED, not transcribed.
 
   Prints its scanned-file count, the pattern set, the positive controls and each check's observed
-  number. Exit codes (argument contract - never a default):
+  number. Check C's POPULATION is IMPLEMENTATION files only: any path containing '__tests__' and any
+  '*.test.ts' / '*.test.tsx' file is excluded, and the receipt prints the examined and excluded
+  counts, because a TEST assertion that spells the four class strings (#3243's vocabulary pin at
+  __tests__/actionRisk.test.ts:47) is a test input, not a second RUNTIME array. Exit codes
+  (argument contract - never a default):
     0 = every check passed
     1 = a violation (the invariant does not hold)
     2 = NOT RUN (the scan could not be made - missing root, zero files, or a positive control failed);
@@ -59,7 +63,7 @@ $classLiteral = '[''"]read[''"]'
 
 Write-Output "PATTERN A: $patternModel"
 Write-Output ("PATTERN B: the four wireframe action ids, inside shared/order/orderClassification.ts")
-Write-Output "PATTERN C: a line carrying all four class strings in one array literal, outside actionRisk.ts"
+Write-Output "PATTERN C: a line carrying all four class strings in one array literal, outside actionRisk.ts, in IMPLEMENTATION files (test files are not examined)"
 
 $fail = $false
 $notRun = $false
@@ -108,17 +112,40 @@ if ($idHits -eq 0) {
   $fail = $true
 }
 
-# ---- Check C: no second runtime array of the four class strings outside actionRisk.ts.
+# ---- Check C: no second RUNTIME array of the four class strings outside actionRisk.ts.
+#      Scope = IMPLEMENTATION files. '__tests__' paths and '*.test.ts' / '*.test.tsx' files are
+#      OUT of this check's population: a test assertion that spells the four class strings
+#      (the #3243 vocabulary pin at shared/order/__tests__/actionRisk.test.ts:47) is a test
+#      input, not a runtime array the product can read. The bound is PRINTED (examined and
+#      excluded counts), never implied - a reader must be able to see what this check did not
+#      look at. The scan is LINE-scoped: a four-class array split across several lines is not
+#      detected here, which is another reason the receipt states its scope.
 $arRel = 'apps\ui\src\shared\order\actionRisk.ts'
 $arPath = Join-Path $root $arRel
 if (-not (Test-Path -LiteralPath $arPath)) {
   Write-Output "NOT RUN: $arRel is missing (the vocabulary's owner does not exist)"
   exit 2
 }
-$secondArrays = @()
+$excludedCount = 0
+$implFiles = @()
 foreach ($f in $files) {
   $rel = Get-RelPath $f.FullName
+  if ($rel -like '*__tests__*' -or $f.Name -like '*.test.ts' -or $f.Name -like '*.test.tsx') {
+    $excludedCount += 1
+    continue
+  }
   if ($rel -eq $arRel) { continue }
+  $implFiles += $f
+}
+Write-Output ("CHECK C POPULATION: {0} implementation .ts/.tsx file(s) examined, {1} test file(s) excluded (__tests__ / *.test.ts / *.test.tsx), of {2} scanned; {3} is the owner and is skipped" -f `
+  $implFiles.Count, $excludedCount, $files.Count, $arRel)
+if ($implFiles.Count -eq 0) {
+  Write-Output 'NOT RUN: Check C examined zero implementation files (a zero-scan is a FAILED DRIVE, never a PASS)'
+  exit 2
+}
+$secondArrays = @()
+foreach ($f in $implFiles) {
+  $rel = Get-RelPath $f.FullName
   $text = [System.IO.File]::ReadAllText($f.FullName)
   $lines = $text -split "`r?`n"
   $lineNo = 0
@@ -133,9 +160,11 @@ foreach ($f in $files) {
   }
 }
 if ($secondArrays.Count -eq 0) {
-  Write-Output "CHECK C: 0 second class arrays outside $arRel - PASS"
+  Write-Output ("CHECK C: 0 second runtime class arrays in {0} implementation file(s) outside {1} (test files are not examined) - PASS" -f `
+    $implFiles.Count, $arRel)
 } else {
-  Write-Output ("CHECK C: {0} second class array(s) - FAIL: {1}" -f $secondArrays.Count, ($secondArrays -join ', '))
+  Write-Output ("CHECK C: {0} second runtime class array(s) in {1} implementation file(s) outside {2} (test files are not examined) - FAIL: {3}" -f `
+    $secondArrays.Count, $implFiles.Count, $arRel, ($secondArrays -join ', '))
   $fail = $true
 }
 
