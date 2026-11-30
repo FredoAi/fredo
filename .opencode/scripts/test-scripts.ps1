@@ -720,7 +720,9 @@ function Clear-StagingClaim([int]$IssueNum) {
 # The ten in-domain landing paths, in the SAME order the machine's
 # `MAINT_LANDING_PATHS` carries them. The `maint-dirty` marker makes the mock report
 # every one of them as modified, so a pin that drives that marker declares exactly
-# this list.
+# this list. `.opencode/tests` is NOT in this list: it belongs to the MACHINE verb's
+# surface (`machine_landing_paths()`), which composes this list plus the suites; a
+# `maint-pr` pin that declared it would be asserting the widening the gate forbids.
 $MaintAll = @(
   "docs/agentic-pipeline",
   ".opencode/skills",
@@ -8559,6 +8561,236 @@ Test-Script "land-machine-pr records to the machine ledger, leaves the fixture l
   }
 }
 
+# --- The MACHINE landing surface = the SPEC surface PLUS the durable test suites ------
+# A suite row can assert a machine-owned guard (the seam guard's control count is one),
+# so the machine verb must be able to CARRY a `.opencode/tests/**` path when that row
+# moves with a guard change. But suite persistence belongs to the sole test author and
+# `tests-commit`, NOT to a spec's post-audit sweep: widening `MAINT_LANDING_PATHS`
+# itself would open the very closed-world gate the declaration exists to bound. The
+# extra entry therefore lives in `machine_landing_paths()` (composed from the spec list,
+# so the two cannot drift), and `maint-pr` must keep refusing the path.
+# BOTH directions are pinned below, and each alone is a false green:
+#   - without the machine widening the suite row is UNLANDABLE (a stale row stays stale);
+#   - without the spec refusal the widening is UNBOUNDED.
+Write-Host "Machine landing surface (spec gate vs machine gate):" -ForegroundColor Cyan
+
+Test-Script "land-machine-pr lands a declared .opencode/tests path (machine surface composes the spec surface)" {
+  $url = Mock-IssueCreate "temp: machine suite landing" "machine suite scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyUntracked = Mock-StorePath "dirty-untracked"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $machineLog = Mock-MachineLog
+  $declared = ".opencode/tests/pipeline-hygiene/functional.md"
+  $branch = "maint/msuite$issueNum"
+  try {
+    Clear-StagingClaim 0
+    Remove-Item -LiteralPath $dirtyUntracked -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($dirtyUntracked, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a declared .opencode/tests path must be landable by the machine verb, got exit ${LASTEXITCODE}: $okStr" }
+    if ($okStr -match "OUTSIDE the landing surface") { throw "the machine surface must INCLUDE .opencode/tests, got: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    $ev = Get-Content -LiteralPath $machineLog -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event recorded for the suite landing" }
+    if ("$($ev.attributes.paths)" -notmatch [regex]::Escape($declared)) {
+      throw "the landing event must name the suite path it carried, got: $($ev.attributes.paths)"
+    }
+    return "land-machine-pr carries a declared .opencode/tests path; the merged event names it (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyUntracked -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\msuite$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\msuite$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim 0
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "maint-pr REFUSES a declared .opencode/tests path (the spec gate must not inherit the widening)" {
+  $url = Mock-IssueCreate "temp: spec gate suite refusal" "spec gate suite scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Mock-StorePath "dirty-content"
+  $declared = ".opencode/tests/pipeline-hygiene/functional.md"
+  try {
+    Clear-StagingClaim $issueNum
+    # A dirty path on the SPEC surface keeps the mode out of its NO-OP arm, so the
+    # declared-set gate is genuinely reached rather than skipped.
+    [System.IO.File]::WriteAllText($dirtyContent, "docs/FAQ.md", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($declared)
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "the SPEC gate must REFUSE a declared .opencode/tests path, got exit 0: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($declared)) { throw "the refusal must NAME the suite path, got: $badStr" }
+    if ($badStr -notmatch "OUTSIDE the landing surface") { throw "expected the out-of-domain refusal, got: $badStr" }
+    if ($badStr -match "SPEC MAINT PR MERGED") { throw "a refused spec landing must never merge, got: $badStr" }
+    if (Test-Path -LiteralPath (Mock-StorePath "checkout-base")) { throw "a refused spec landing must not switch branches (checkout-base was written)" }
+    if (@(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count -ne 0) { throw "a refused spec landing must open NO PR" }
+    $rf = Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" -and $_.attributes.reason -eq "out-of-domain" } | Select-Object -Last 1
+    if (-not $rf) { throw "the refusal must record staging.refused reason=out-of-domain on the issue record" }
+    if ("$($rf.attributes.paths)" -notmatch [regex]::Escape($declared)) { throw "the refusal event must name the suite path, got: $($rf.attributes.paths)" }
+    return "maint-pr refuses a declared .opencode/tests path by name, records out-of-domain, stages nothing (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# --- The ports seam guard (check-ports-seam.ps1) is a VERIFIED tool --------------------
+# The guard OWNS a three-valued contract: 0 = both properties hold, 1 = a property is
+# violated, 2 = the guard could not run. It is only a contract if the harness MEASURES
+# all three, through a REAL process boundary: `& script.ps1` would run the script
+# in-process, where `$LASTEXITCODE` is whatever the script last set rather than the exit
+# code `powershell -File` returns.
+#
+# WHY BOTH DIRECTIONS, in one population:
+#   * the HOLDING arms (plain scan, -SelfTest, -CiPatch) prove the guard still measures
+#     the tree it ships against;
+#   * the REFUSING arms prove an invocation it cannot honour exits 2 instead of running a
+#     different mode and reporting a green. Measured defect this pins: `-Arm`,
+#     `-BOGUSFLAG` and `-Child "<cmd>"` without `-Ac3Trace` each ran the plain scan and
+#     exited 0, so a tester following retired suite text recorded a green on AC3 without
+#     measuring AC3;
+#   * the PLANTED arm proves 2 != 1: a genuinely violated tree exits 1, never 2.
+# `-CiPatch` is pinned in BOTH forms because its doc-claim predicate reads the guard's
+# USAGE/control documentation; a USAGE rewrite can move a phrase it byte-compares.
+#
+# MEASURED DISAGREEMENT (2026-11-30), reported rather than papered over: on this tree the
+# shipped `.github/workflows/validate.yml` IS 4/4 (both `run:` steps and both `docs`
+# filter entries are present) and the staged file still exists - but `-CiPatch` exits 2
+# with "the shipped validate.yml does not carry the anchors this patch inserts at".
+# Cause (measured by instrumenting a COPY of the guard, never the guard itself):
+# `Get-JobLines` / `Get-FilterEntries` return their array WRAPPED (`,$out`), so the
+# `@(... | Where-Object { $_ -is [string] })` in `Test-F23` sees ONE element that is an
+# array and drops it - every fact reads False, `$alreadyApplied` is never true, and the
+# rebuild anchor scan then stops at the comment lines that now sit between the nav-guard
+# filter entry and the `validate.yml` entry. The rows below KEEP expecting exit 0: the
+# contract is the contract, and only the guard may be fixed (never the pin).
+Write-Host "Ports seam guard (check-ports-seam.ps1):" -ForegroundColor Cyan
+
+# Run a pipeline guard as a REAL child process and return its process exit code plus
+# the merged transcript. Native non-zero exits never throw, so the code is always read.
+function Invoke-GuardChild([string]$ScriptPath, [string[]]$ArgumentList = @()) {
+  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @ArgumentList 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($null -eq $code) { $code = -1 }
+  return @{ Code = [int]$code; Out = $text }
+}
+
+Test-Script "seam guard: ten invocations hold the 0/1/2 contract (population printed)" {
+  $guard = ".opencode/scripts/check-ports-seam.ps1"
+  $scratchRoot = Join-Path $env:FREDO_MOCK_STORE "ports-seam-scratch"
+  $staged = ".opencode/skills/pipeline-state/validate-yml-pending-3200.yml"
+  # Constructed, not spelled: the planted fixture must be a REAL occurrence of the banned
+  # predicate, and this harness is not its subject (G-431 applies to the guard).
+  $mockToken = 'mock' + '_' + 'mode'
+  $clean = Join-Path $scratchRoot "pipeline-state.clean.rs"
+  $planted = Join-Path $scratchRoot "pipeline-state.planted.rs"
+  $readings = @()
+  try {
+    if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $scratchRoot -Force | Out-Null
+    $src = [System.IO.File]::ReadAllText(".opencode/scripts/pipeline-state.rs")
+    [System.IO.File]::WriteAllText($clean, $src, [System.Text.UTF8Encoding]::new($false))
+    # A simulated-world predicate planted OUTSIDE the adapter modules and outside every
+    # named survivor. The AC4 leg must redden it; a guard that answered exit 2 for this
+    # would be conflating "violated" with "could not run".
+    $plantedText = $src + "`n" + "fn rogue_seam_probe() -> bool {" + "`n    " + $mockToken + "()" + "`n}" + "`n"
+    [System.IO.File]::WriteAllText($planted, $plantedText, [System.Text.UTF8Encoding]::new($false))
+
+    $cases = @(
+      @{ Name = "plain";                Args = @();                                           Expect = 0; Must = @("PORTS SEAM: OK") },
+      @{ Name = "-SelfTest";            Args = @("-SelfTest");                                Expect = 0; Must = @("SELFTEST: PASS (all seven controls passed)"); Controls = 7 },
+      @{ Name = "-BOGUSFLAG";           Args = @("-BOGUSFLAG");                               Expect = 2; Must = @("unrecognised argument(s): -BOGUSFLAG") },
+      @{ Name = "-Arm";                 Args = @("-Arm");                                     Expect = 2; Must = @("unrecognised argument(s): -Arm") },
+      @{ Name = "-Child off-mode";      Args = @("-Child", "git rev-parse --show-toplevel");  Expect = 2; Must = @("-Child", "-Ac3Trace") },
+      @{ Name = "-Target planted";      Args = @("-Target", $planted);                        Expect = 1; Must = @("PORTS SEAM: FAIL", "VIOLATION") },
+      @{ Name = "-SelfTest -Target";    Args = @("-SelfTest", "-Target", $clean);             Expect = 2; Must = @("-Target", "-SelfTest") },
+      @{ Name = "-PendingPath plain";   Args = @("-PendingPath", $staged);                    Expect = 2; Must = @("-PendingPath", "-CiPatch") },
+      @{ Name = "-CiPatch";             Args = @("-CiPatch");                                 Expect = 0; Must = @("CI PATCH: PASS") },
+      @{ Name = "-CiPatch -PendingPath"; Args = @("-CiPatch", "-PendingPath", $staged);       Expect = 0; Must = @("CI PATCH: PASS") }
+    )
+
+    $problems = @()
+    foreach ($c in $cases) {
+      $run = Invoke-GuardChild $guard $c.Args
+      $readings += [pscustomobject]@{ Name = $c.Name; Expect = $c.Expect; Code = $run.Code }
+      # Printed as measured, so a later disagreement never hides the earlier readings.
+      Write-Host ("  SEAM: {0,-24} -> exit {1} (expected {2})" -f $c.Name, $run.Code, $c.Expect)
+      # EVERY case is measured before the verdict: one red arm must not hide the
+      # readings after it, because the report IS the evidence the finding rests on.
+      if ($run.Code -ne $c.Expect) {
+        $problems += ("[{0}] expected exit {1}, measured {2}. Output:`n{3}" -f $c.Name, $c.Expect, $run.Code, $run.Out)
+        continue
+      }
+      $missed = @()
+      foreach ($needle in $c.Must) { if (-not $run.Out.Contains($needle)) { $missed += $needle } }
+      if ($missed.Count -gt 0) {
+        $problems += ("[{0}] exit {1} was right but the output does not contain: {2}. Output:`n{3}" -f $c.Name, $run.Code, ($missed -join '; '), $run.Out)
+        continue
+      }
+      if ($c.ContainsKey('Controls')) {
+        # The count is asserted, never eyeballed: a control added without this pin's
+        # knowledge would otherwise leave the refusal arms silently unexercised.
+        $n = ([regex]::Matches($run.Out, '(?m)^\s*CONTROL \d+')).Count
+        if ($n -ne $c.Controls) {
+          $problems += ("[{0}] expected exactly {1} CONTROL lines, measured {2}. Output:`n{3}" -f $c.Name, $c.Controls, $n, $run.Out)
+        }
+      }
+    }
+
+    # G-524: a pin that visits zero invocations must not report success. The population
+    # is printed (every invocation and its observed code) and asserted against the
+    # declared cases, so a skipped loop is a failure rather than a vacuous green.
+    $population = ($readings | ForEach-Object { ("{0}->{1}" -f $_.Name, $_.Code) }) -join "; "
+    Write-Host ("  SEAM POPULATION: {0} invocation(s) inspected: {1}" -f $readings.Count, $population)
+    if ($readings.Count -ne $cases.Count) {
+      throw ("G-524: the seam pin inspected {0} invocation(s), expected {1} - the population is incomplete" -f $readings.Count, $cases.Count)
+    }
+    if ($problems.Count -gt 0) {
+      throw ("seam guard: {0} of {1} invocation(s) DISAGREED with the 0/1/2 contract (population above).`n{2}" -f $problems.Count, $cases.Count, ($problems -join "`n---`n"))
+    }
+    $codes = ($readings | ForEach-Object { $_.Code }) -join '/'
+    return "seam guard: $($readings.Count) invocations inspected, observed codes $codes (0=holds, 1=violated, 2=could not run)"
+  } finally {
+    Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# The suite row that tells a TESTER what to expect from this guard is part of the
+# guard's own contract: a stale row (e.g. "all six controls") makes the next tester
+# record a false RED against a correct guard. The row moved with the SEVEN-control
+# change in this landing; this pin keeps the two artifacts in step, in both directions,
+# so the next control cannot be added without the row being updated in the same pass.
+# Whitespace is normalised: the markdown row wraps the long CONTROL line across lines,
+# and a wrapper break is not a content difference.
+Test-Script "pipeline-hygiene suite pins the seam guard's SEVEN-control contract (row stays in step)" {
+  $guardSrc = [System.IO.File]::ReadAllText(".opencode/scripts/check-ports-seam.ps1")
+  $suiteSrc = [System.IO.File]::ReadAllText(".opencode/tests/pipeline-hygiene/functional.md")
+  $verdict = "SELFTEST: PASS (all seven controls passed)"
+  $control7 = "CONTROL 7 (CONTRACT): an unrecognised switch exits 2 and a plain -Target scan of a pristine copy still exits 0 - PASS"
+  $guardNorm = ($guardSrc -replace '\s+', ' ')
+  $suiteNorm = ($suiteSrc -replace '\s+', ' ')
+  if (-not $guardNorm.Contains($verdict)) { throw "the guard does not emit the SEVEN-control verdict '$verdict'" }
+  if (-not $guardNorm.Contains($control7)) { throw "the guard does not emit the control-7 line the suite row quotes" }
+  if (-not $suiteNorm.Contains($verdict)) { throw "the pipeline-hygiene suite is STALE: it does not require '$verdict' - a tester would read a false RED on a correct guard" }
+  if (-not $suiteNorm.Contains($control7)) { throw "the suite row does not state the control-7 line the guard actually prints - count/shape drift" }
+  if ($guardNorm -notmatch 'CONTROL [1-6] \(') { throw "the guard's control lines 1-6 are missing or renamed" }
+  return "suite + guard agree: seven controls, same verdict, same CONTROL 7 line"
+}
+
 # Control for the switch model above: prove it has teeth — an unreconciled base-equal
 # path fails the switch with git's exact live error, and the reconcile clears it.
 Test-Script "switch model: git refuses an unreconciled base-equal path; the reconcile clears it" {
@@ -9143,6 +9375,7 @@ $scripts = @(
   "launch-artifact-probe.ps1",
   "inspect-webview-config.ps1",
   "check-navigation-prose-retired.ps1",
+  "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
   "cargo-isolated.ps1",
   "window-a11y.ps1",
