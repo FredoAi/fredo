@@ -5153,13 +5153,29 @@ fn last_staging_refusal(issue: u32) -> Option<String> {
         })
 }
 
-// ── The machine's landing surface ────────────────────────────────────────────
+// ── The machine's landing surfaces ───────────────────────────────────────────
 //
-// ONE list, used by every unprivileged landing (`maint-pr`, `land-machine-pr`), so the
-// surface a landing can reach cannot drift between the two verbs.
+// TWO surfaces, COMPOSED rather than duplicated so they cannot drift:
+//
+//   * `MAINT_LANDING_PATHS` — the SPEC post-audit gate's surface (`maint-pr`): the
+//     pipeline's own edits, `.opencode/scripts`/`.opencode/skills`/the pipeline
+//     config, and the five product docs.
+//   * the MACHINE landing surface (`machine_landing_paths()`, used by
+//     `land-machine-pr`) = the SAME set plus the durable test suites
+//     (`.opencode/tests`).
+//
+// WHY THE WIDENING IS MACHINE-ONLY. A suite row can assert a machine-owned guard
+// (e.g. the seam guard's control count), so a machine landing must be able to carry
+// that row — otherwise the next tester reads a false red against a correct guard. But
+// suite persistence belongs to the sole test author and `tests-commit`, NOT to a
+// spec's post-audit sweep: adding `.opencode/tests` to `MAINT_LANDING_PATHS` would
+// widen the very gate the closed-world declaration exists to bound. The extra entry
+// therefore lives in `machine_landing_paths()` and nowhere else, and `maint-pr`
+// refuses a declared `.opencode/tests/**` path as out-of-domain.
 
-/// The in-domain landing allowlist. Directory entries are prefix matches (`path_in_set`),
-/// file entries are exact.
+/// The in-domain allowlist for the SPEC post-audit gate (`maint-pr`), and the base set
+/// of the machine landing surface. Directory entries are prefix matches
+/// (`path_in_set`), file entries are exact.
 const MAINT_LANDING_PATHS: &[&str] = &[
     "docs/agentic-pipeline",
     ".opencode/skills",
@@ -5172,6 +5188,16 @@ const MAINT_LANDING_PATHS: &[&str] = &[
     "docs/SECURITY.md",
     "docs/FAQ.md",
 ];
+
+/// The MACHINE landing surface (`land-machine-pr`): `MAINT_LANDING_PATHS` plus the
+/// durable test suites. Composed at run time from the ONE spec list, never written as
+/// a second literal list, so an entry added there is on the machine surface too and
+/// the two cannot drift.
+fn machine_landing_paths() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = MAINT_LANDING_PATHS.to_vec();
+    v.push(".opencode/tests");
+    v
+}
 
 /// The dirty/landing/exemption census one landing action needs, computed BEFORE any
 /// write so a refusal leaves the tree exactly as it found it.
@@ -5739,8 +5765,11 @@ fn post_audit_maint_pr(
     title: Option<&str>,
     body_file: Option<&str>,
 ) -> anyhow::Result<()> {
-    // ALL post-audit paths ride the ONE PR: the pipeline's own edits + the
-    // product docs. ONE list, shared with `land-machine-pr` (`MAINT_LANDING_PATHS`).
+    // ALL post-audit SPEC paths ride the ONE PR: the pipeline's own edits + the
+    // product docs. This is the SPEC surface (`MAINT_LANDING_PATHS`), deliberately
+    // WITHOUT `.opencode/tests`: a suite change belongs to the sole test author /
+    // `tests-commit`, never to a spec's post-audit sweep. The machine verb composes
+    // the extra entry itself (`machine_landing_paths()`).
     let paths = MAINT_LANDING_PATHS;
     // Anything to commit at all?
     let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
@@ -6067,9 +6096,10 @@ fn pr_checks(pr: &str) -> anyhow::Result<Vec<CheckEntry>> {
 }
 
 /// The legs that must have RUN for this landing. Every path `land-machine-pr` accepts
-/// is inside `MAINT_LANDING_PATHS` (pipeline docs + `.opencode/**`), which is exactly the
-/// `docs` path filter's territory — so `docs-validate` is the leg whose absence or skip
-/// means "the check said yes without measuring anything".
+/// is inside its machine landing surface (`machine_landing_paths()` = the spec surface
+/// plus `.opencode/tests`), and every entry there is the `docs` path filter's territory
+/// — so `docs-validate` is the leg whose absence or skip means "the check said yes
+/// without measuring anything".
 const REQUIRED_LEGS: &[&str] = &["docs-validate"];
 
 /// **A `skipped` leg is NOT a green.** `validate` is a rollup that explicitly accepts
@@ -6219,7 +6249,11 @@ fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyhow::Result<(
     if branch.chars().any(|c| c.is_whitespace()) {
         anyhow::bail!("--branch must not contain whitespace: `{}`", branch);
     }
-    let paths = MAINT_LANDING_PATHS;
+    // The machine landing surface COMPOSES the spec surface plus the durable test
+    // suites, so a suite row asserting a machine-owned guard can land without
+    // widening the spec gate (`maint-pr` keeps `MAINT_LANDING_PATHS`).
+    let machine_paths = machine_landing_paths();
+    let paths: &[&str] = &machine_paths;
     // The declared set is `--path` (or a manifest keyed by the optional anchor).
     let declared = declared_staging_set(a.issue.unwrap_or(0), &a.paths)?;
     if declared.is_empty() {

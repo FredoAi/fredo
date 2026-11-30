@@ -358,10 +358,16 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   three of the following pass:
   (a) `powershell -File .opencode/scripts/check-ports-seam.ps1` → exit **0**;
   (b) `powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest` → exit **0**, printing
-  `SELFTEST: PASS (all six controls passed)` **and six** `CONTROL n (RED|GREEN)` lines — count them in
-  the pasted output (the family convention: exit 0 = every control passed, 1 = a control failed; the
-  count is asserted, never eyeballed — that is what keeps this row in step with the guard when a
-  control is added);
+  `SELFTEST: PASS (all seven controls passed)` **and seven** `CONTROL` lines (`CONTROL 1-6 (RED|GREEN)`
+  plus `CONTROL 7 (CONTRACT)`) — count them in the pasted output (the family convention: exit 0 = every
+  control passed, 1 = a control failed; the count is asserted, never eyeballed — that is what keeps this
+  row in step with the guard when a control is added). Control 7 is the argument-contract control and
+  its line is exactly `CONTROL 7 (CONTRACT): an unrecognised switch exits 2 and a plain -Target scan of a
+  pristine copy still exits 0 - PASS`: it re-invokes the guard as a child, so it is also the receipt that
+  an unknown flag exits **2** (could not run) rather than 0 — the false green this repair removed. All
+  seven controls are FIXTURES (control 7's plain leg scans a pristine temp copy via `-Target`, never the
+  shipped `pipeline-state.rs`), so this leg reads the INSTRUMENT only: a red here never means the tree is
+  violated — that reading belongs to (a);
   (c) it is **CI-wired AND not skippable on a pipeline-only PR** — `.github/workflows/validate.yml`
   contains the two `run:` steps (the check AND the check with `-SelfTest`) **and the path filter of the
   leg they land in names the new script's path**. Assert by quoting all three: the two `run:` lines and
@@ -371,18 +377,16 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   without a filter change is **skipped** on a pipeline-only PR, and the aggregating `validate` job
   accepts `skipped`, so the required check goes green **without running the guard**. A vacuous CI step is
   worse than none, because it looks like protection.
-  **BLOCKED (external) — a NAMED dependency, not a re-cut.** This row asserts the **shipped**
-  `.github/workflows/validate.yml`. It is **RED by construction on today's `main`** because the three
-  coupled edits — the guard `run:` step, its `-SelfTest` `run:` step, and **both** `docs` path-filter
+  **WIRED (measured 2026-11-30) — no longer blocked.** This row asserts the **shipped**
+  `.github/workflows/validate.yml`, and that file now carries all three coupled edits: the guard `run:`
+  step **and** its `-SelfTest` `run:` step in the `docs-validate` job, plus **both** `docs` path-filter
   entries (`.opencode/scripts/check-ports-seam.ps1` **and** `.opencode/scripts/pipeline-state.rs`) —
-  exist only in the staged file and are **un-merged**. They are complete and verified in **PR #3268**
-  (`maint/parser-backtick`, CLEAN, all five checks green): on that PR the `docs-validate` leg runs and
-  the guard executes (`AC4 mock-predicate sites outside the adapters: 3`; `SM-2 raw spawn sites outside
-  the adapters: 0`). Until the human merges #3268, report this row **BLOCKED (external: #3268)** — never
-  PASS, and **never** satisfied by pointing at the staged file: a row that asserts the staging instead
-  of the wiring passes while the guard runs in no CI job, which is the same defect class as a document
-  claiming a mechanism it does not have. The `**Mutation that must redden it:**` legs below are
-  recorded, and become executable once #3268 merges; before that the row is BLOCKED, not run.
+  #3268 merged. The staged file `.opencode/skills/pipeline-state/validate-yml-pending-3200.yml` is now a
+  **redundant historical artefact**: nothing in this row may be satisfied by pointing at it (a row that
+  asserts the staging instead of the wiring passes while the guard runs in no CI job, the same defect
+  class as a document claiming a mechanism it does not have). `-CiPatch` reports it as ALREADY APPLIED
+  (NO-OP, exit 0) and says the staged copy is redundant — that is the correct reading, not an error.
+  The `**Mutation that must redden it:**` legs below are executable now.
   **Edge:** a `check-*.ps1` **without** `-SelfTest` would be the **first in the family**
   (`check-sqlite-retired.ps1`, `check-navigation-retired.ps1`, `check-navigation-prose-retired.ps1`,
   `check-plan-drivability.ps1`, `check-companion-commands-retired.ps1`, `inspect-webview-config.ps1`

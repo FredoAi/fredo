@@ -57,6 +57,33 @@
         Exit 1 = a property is violated (the offending hits are named).
         Exit 2 = the guard could not run (file missing, unbalanced braces).
 
+    ARGUMENT CONTRACT (every mode). The guard OWNS these exit codes; it never lets
+    the host decide. An invocation it does not understand is exit 2 - "could not
+    run" - and the offender is NAMED:
+      * an argument it did not BIND is refused,
+            ERROR: unrecognised argument(s): -BOGUSFLAG                    -> exit 2
+      * a DECLARED argument the SELECTED MODE will not read is refused, naming
+        the argument and the mode that WOULD read it,
+            ERROR: -Child is not read by the plain seam scan (no mode flag)
+                   - it is read only by -Ac3Trace                          -> exit 2
+        (the caller's terminal wraps that one line; the guard prints it as one)
+    The declared set, and the ONE mode that reads each argument:
+      -SelfTest / -CiPatch / -Ac3Trace
+                          the mode selectors, one per invocation (-SelfTest WITH
+                          -CiPatch is the sanctioned pair: the staged-patch
+                          controls)
+      -Target <path>      the file to scan      -> the plain seam scan (no mode flag)
+      -Child "<command>"  the command to trace  -> -Ac3Trace
+      -PendingPath <path> the staged workflow   -> -CiPatch (without -SelfTest)
+      -TimeoutSecs <n>    the child's bound     -> -Ac3Trace (default 900)
+    Nothing is defaulted and nothing is ignored: a silently-ignored argument is a
+    green that names no measurement. Measured defect this closes: `-Arm`,
+    `-BOGUSFLAG` and a `-Child "<cmd>"` without `-Ac3Trace` each ran the plain scan
+    on this script and exited 0. Do NOT convert the param block to
+    [CmdletBinding()] as the repair: an unbound argument then terminates with exit
+    1, which this contract reads as "a property is violated", so a broken
+    INVOCATION would be reported as a broken TREE.
+
         WHAT A RUNNER SHOULD SEE on the shipped tree (the shape, not the counts):
           Adapter modules located: adapters, mock_adapters
           AC4  mock-predicate sites outside the adapters: N
@@ -72,7 +99,7 @@
         exit 0.
 
     powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest
-        Runs SIX controls in one invocation, printing one line each:
+        Runs SEVEN controls in one invocation, printing one line each:
           1. RED   - a planted predicate OUTSIDE the adapter modules is caught.
           2. GREEN - the planted survivor set is accepted (non-vacuity: the
              control asserting a zero would fail here, proving the named-set
@@ -84,9 +111,23 @@
              caught (an impl that exists but is not selected cannot read green).
           6. GREEN - the pristine three-impl fixture is ACCEPTED (the non-vacuity
              close for controls 4/5: a leg that always reddens proves nothing).
+          7. CONTRACT - the ARGUMENT CONTRACT, across a process boundary. Controls
+              1-6 all exercise the SCANNER and none exercises the argument block.
+              This script is re-invoked as a child process twice and BOTH ends are
+              asserted: an unrecognised switch (`-BOGUSFLAG`) must exit 2 (could not
+              run), and a PLAIN `-Target` scan of a PRISTINE temp copy of the fixture
+              must still exit 0 (so the red end cannot pass by making every invocation
+              red, and the contract cannot pass by over-refusing a legitimate
+              argument - `-Target` is a plain-mode argument and must be ACCEPTED).
+              HERMETIC BY DESIGN: every control, this one included, runs on a
+              fixture. `-SelfTest` therefore speaks ONLY about the INSTRUMENT - exit
+              1 means a control is broken, NEVER that `pipeline-state.rs` is. The BARE
+              run is the one that speaks about the tree (CI runs both, as separate
+              steps).
         Exit 0 = all controls passed; 1 = a control failed.
 
-        WHAT A RUNNER SHOULD SEE (verbatim, eight lines then the banner):
+        WHAT A RUNNER SHOULD SEE (verbatim: the banner, one line per control, then
+        the verdict):
           === check-ports-seam : SelfTest ===
             CONTROL 1 (RED)  : an unaccounted mock-predicate outside the adapters IS caught - PASS
             CONTROL 2 (GREEN): exactly the 3 named survivors are accepted (a bare zero would FAIL here) - PASS
@@ -94,9 +135,10 @@
             CONTROL 4 (RED)  : a DELETED mock GithubApi impl IS caught (the delete-the-mock world no longer passes) - PASS
             CONTROL 5 (RED)  : a select() mock arm naming only the real adapters IS caught (all 3 impls present, all 3 unselected) - PASS
             CONTROL 6 (GREEN): the pristine 3-impl fixture is ACCEPTED (impls 3/3, selected 3/3) - PASS
-          SELFTEST: PASS (all six controls passed)
-        exit 0. A `FAIL` line names the counts it read (`ok=`, `impls=`, `selected=`)
-        so a red is diagnosable from the output alone.
+            CONTROL 7 (CONTRACT): an unrecognised switch exits 2 and a plain -Target scan of a pristine copy still exits 0 - PASS
+          SELFTEST: PASS (all seven controls passed)
+        exit 0. A `FAIL` line names the counts it read (`ok=`, `impls=`, `selected=`,
+        or the two child exit codes) so a red is diagnosable from the output alone.
 
     powershell -File .opencode/scripts/check-ports-seam.ps1 -CiPatch [-PendingPath <p>]
         The mechanical existence + applicability receipt for the staged CI change
@@ -112,7 +154,37 @@
             reading 4/4 on both texts tests nothing);
           - runs the doc-claim invariant in both directions against
             `.opencode/skills/pipeline-state/SKILL.md`.
-        Exit 0 = PASS; 1 = a check failed; 2 = a subject file is missing.
+        Exit 0 = PASS; 1 = a check failed; 2 = a subject file is missing, or the
+        invocation was refused (see ARGUMENT CONTRACT).
+
+        WHAT A RUNNER SHOULD SEE once the patch is APPLIED (this tree - the shipped
+        workflow itself is 4/4, so NO rebuild is attempted):
+          PENDING : <path> sha256=<hex>   (or "(none - already applied ...)")
+          SHIPPED : <path>
+          EXACT MATCH vs shipped validate.yml + 3 coupled edits: NO-OP (already applied - the shipped workflow itself is 4/4)
+          F-23(c) on PENDING : 4/4 pending
+          F-23(c) on SHIPPED : 4/4 shipped (applied: this text IS the patched text; the reddening control is the in-memory fixture pair)
+          DOC CLAIM: wired (matches the workflow)
+          CI PATCH: PASS
+        exit 0, for `-CiPatch` AND `-CiPatch -PendingPath <staged>`: the staged file
+        is a redundant artefact to delete, and the mode says so instead of inventing a
+        "the workflow moved" claim. (Measured 2026-11-30: a wrapped line array in the
+        F-23 reader made all four facts read false on this exact tree, and every run
+        exited 2. The reader is now normalised once, in `Get-LineList`.)
+
+        `-CiPatch -SelfTest` runs FIVE in-memory controls over the predicates, the
+        READER that feeds them and the BRANCH decisions the mode takes - no file on
+        disk is required:
+          1. 4/4 on a correctly patched text AND 0/4 on the shipped text;
+          2. one filter entry removed reads 3/4, not 4/4;
+          3. a doc claiming CI-wired against an unwired workflow is caught, while the
+             pending / negated-pending / wired forms are accepted;
+          4. the READER returns the LINES it means, in both directions (element shape,
+             not just a count) - the control the measured defect needed;
+          5. all three branch decisions: APPLIED (4/4), PENDING (0/4 and still
+             rebuilds), ERROR (an insert anchor lost => the rebuild is $null), plus a
+             comment-bearing text still rebuilding.
+        Ends `CIPATCH SELFTEST: PASS (all five staged-patch controls passed)`.
 
         WHAT A RUNNER SHOULD SEE while the patch is PENDING:
           PENDING : <path> sha256=<hex>
@@ -157,7 +229,8 @@
         Exit 0 = ROOT-RESOLUTION SPAWNS in {0,1} and the controls hold;
              1 = the bound is violated;
              2 = the instrument could not measure (no trace, vacuous control,
-                 classification limit, missing -Child).
+                 classification limit, missing -Child), or the invocation was
+                 refused (see ARGUMENT CONTRACT).
         STATE LIMIT (recorded, not hidden): a trace2 receipt observes `git`
         spawns only - not other processes - and a child that cleared the trace
         variables from its environment would escape it (no such path exists here:
@@ -184,16 +257,66 @@
 #>
 
 param(
+    # A bare POSITIONAL token is not part of this guard's interface: every argument
+    # it reads is NAMED. Declared FIRST so a positional is bound here and refused by
+    # the contract below, instead of binding to the first switch and dying as a
+    # conversion error (exit 1 = "a property is violated" - the misreport this
+    # repair exists to remove).
+    [string[]]$Rest = @(),
     [switch]$SelfTest,
     [switch]$CiPatch,
     [switch]$Ac3Trace,
     [string]$Target = '',
     [string]$PendingPath = '',
     [string]$Child = '',
-    [int]$TimeoutSecs = 900
+    # A STRING, parsed by the contract below. `[int]` would leave "was it supplied?"
+    # unanswerable without $PSBoundParameters (absent in a simple param block), and a
+    # non-numeric value would terminate as a BINDER error (exit 1) rather than as
+    # exit 2 = could not run.
+    [string]$TimeoutSecs = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+# == Argument contract: OWN the exit code ======================================
+#
+# The USAGE above reads exit 2 as "the guard could not run". Three invocation
+# shapes used to break that promise by exiting 0 while measuring nothing, all
+# measured on the shipped script (2026-11-29):
+#
+#   check-ports-seam.ps1 -Arm             -> exit 0   (no such flag)
+#   check-ports-seam.ps1 -BOGUSFLAG       -> exit 0   (no such flag)
+#   check-ports-seam.ps1 -Child "<cmd>"   -> exit 0   (the -Ac3Trace mode was not
+#                                                      selected, so nothing on that
+#                                                      run named an AC3 reading)
+#
+# CAUSE: the param block above is a SIMPLE one. It binds what it declares and parks
+# everything else in the unread `$args`, leaving every declared switch $false - so
+# the script ran its PLAIN scan and reported the clean tree. A tester following
+# retired suite text then recorded a green on AC3 without measuring AC3.
+#
+# WHY NOT [CmdletBinding()]: an unbound argument would become a BINDER exception
+# whose process exit is 1 - and 1 means "a property is violated" here, so a broken
+# INVOCATION would be indistinguishable from a broken TREE. Same defect family,
+# misreported in the other direction. This catch-all owns the exit code instead.
+
+# The path of THIS file, captured once: the seventh -SelfTest control runs a CHILD
+# copy of this script, and a copy must test the copy that is running (never a
+# hardcoded repo path).
+$SelfPath = $PSCommandPath
+if ([string]::IsNullOrWhiteSpace($SelfPath)) { $SelfPath = $MyInvocation.MyCommand.Path }
+
+# (A) Refuse an argument this script DID NOT BIND.
+$unbound = @()
+foreach ($a in $args) { $unbound += [string]$a }
+foreach ($a in $Rest) { $unbound += [string]$a }
+if ($unbound.Count -gt 0) {
+    Write-Output ('ERROR: unrecognised argument(s): ' + ($unbound -join ', '))
+    Write-Output '       this guard binds only -SelfTest, -CiPatch, -Ac3Trace, -Target <path>,'
+    Write-Output '       -PendingPath <path>, -Child "<command>", -TimeoutSecs <n>'
+    Write-Output '       an invocation the guard cannot interpret exits 2 (could not run), never 0'
+    exit 2
+}
 
 # ONE mode per invocation. `-SelfTest` alongside `-CiPatch` is the sanctioned
 # exception (it runs the staged-patch controls); any other pairing is ambiguous and
@@ -205,6 +328,51 @@ if ($Ac3Trace) { $modeCount++ }
 if ($modeCount -gt 1) {
     Write-Output 'ERROR: -CiPatch / -Ac3Trace / -SelfTest are separate instruments - run one per invocation'
     exit 2
+}
+
+# (B) Refuse a DECLARED argument the SELECTED MODE will not read. Measured on the
+# shipped script: `-Child "<cmd>"` without `-Ac3Trace` ran the bare seam scan and
+# exited 0 - a green that names no AC3 measurement; `-Target` under `-SelfTest` and
+# `-PendingPath` off `-CiPatch` read the same way. An argument this invocation will
+# not read is an ERROR (exit 2, naming it and the mode that WOULD read it), not a
+# default. A silently-ignored argument is a green that names no measurement.
+$modeLabel = 'the plain seam scan (no mode flag)'
+if ($SelfTest -and $CiPatch) { $modeLabel = '-CiPatch -SelfTest' }
+elseif ($CiPatch) { $modeLabel = '-CiPatch' }
+elseif ($Ac3Trace) { $modeLabel = '-Ac3Trace' }
+elseif ($SelfTest) { $modeLabel = '-SelfTest' }
+
+$readsTarget  = (-not $SelfTest) -and (-not $CiPatch) -and (-not $Ac3Trace)
+$readsChild   = $Ac3Trace
+$readsPending = ($CiPatch -and -not $SelfTest)
+$readsTimeout = $Ac3Trace
+
+$argRules = @(
+    @{ Name = '-Target';      Reader = 'the plain seam scan (no mode flag)'; Supplied = (-not [string]::IsNullOrWhiteSpace($Target));      Read = $readsTarget },
+    @{ Name = '-Child';       Reader = '-Ac3Trace';                        Supplied = (-not [string]::IsNullOrWhiteSpace($Child));       Read = $readsChild },
+    @{ Name = '-PendingPath'; Reader = '-CiPatch (without -SelfTest)';     Supplied = (-not [string]::IsNullOrWhiteSpace($PendingPath)); Read = $readsPending },
+    @{ Name = '-TimeoutSecs'; Reader = '-Ac3Trace';                        Supplied = (-not [string]::IsNullOrWhiteSpace($TimeoutSecs)); Read = $readsTimeout }
+)
+$unread = @($argRules | Where-Object { $_.Supplied -and (-not $_.Read) })
+if ($unread.Count -gt 0) {
+    foreach ($u in $unread) {
+        Write-Output ('ERROR: ' + $u.Name + ' is not read by ' + $modeLabel + ' - it is read only by ' + $u.Reader)
+    }
+    Write-Output '       an argument this invocation will not read is an error (exit 2), not a default'
+    exit 2
+}
+
+# The child bound, parsed HERE so a non-numeric value is exit 2 (could not run)
+# rather than a binder exception (exit 1 = "a property is violated"). The default is
+# the mode's documented 900 s.
+$effectiveTimeout = 900
+if (-not [string]::IsNullOrWhiteSpace($TimeoutSecs)) {
+    $parsedTimeout = 0
+    if (-not [int]::TryParse($TimeoutSecs, [ref]$parsedTimeout)) {
+        Write-Output ('ERROR: -TimeoutSecs is not an integer: ' + $TimeoutSecs)
+        exit 2
+    }
+    $effectiveTimeout = $parsedTimeout
 }
 
 if ([string]::IsNullOrWhiteSpace($Target)) {
@@ -595,21 +763,51 @@ function Get-FilterEntries {
     return ,$entries
 }
 
+# Unwrap EXACTLY one level of the array wrap the section helpers above use
+# (`return ,$out`).
+#
+# WHY THIS EXISTS (measured 2026-11-30): the helpers return `,$out` so a 0- or 1-line
+# job keeps its ARRAY shape, but a PowerShell pipeline enumerates only ONE level of a
+# command's output - the wrapped array therefore arrives downstream as a SINGLE object.
+# Piping it through `Where-Object { $_ -is [string] }` drops it WHOLE (an array is not a
+# string), so every fact read false: on a tree the shipped workflow demonstrably wires,
+# `Test-F23` read 0/4, `$alreadyApplied` could never become true, and `-CiPatch`
+# reported "the shipped validate.yml does not carry the anchors" - a false claim about a
+# correctly wired workflow.
+#
+# The helpers keep their array-shape contract (a future 0/1-line job still arrives as an
+# array, never as a bare string); the ONE place that reads them normalises HERE. The
+# shape test accepts BOTH forms on purpose, so a later change to either producer cannot
+# silently restore the defect - and CIPATCH CONTROL 4 asserts the ELEMENT types, so a
+# reintroduced wrap is RED rather than merely wrong.
+function Get-LineList {
+    param($Wrapped)
+
+    $flat = @($Wrapped)
+    if ($flat.Count -eq 1 -and $flat[0] -is [array]) { $flat = $flat[0] }
+    return @($flat)
+}
+
 # The F-23(c) predicate: FOUR facts, each reported separately so a partial patch
 # names WHICH fact is missing instead of reading as "not 4".
 function Test-F23 {
     param([string[]]$Lines)
 
-    # `Where-Object { $_ -is [string] }` is NOT cosmetic. A missing job returns a
-    # nested empty array (PowerShell collapses `return @()` to $null, so the
-    # helper returns `,@()` to keep its shape) and `foreach` over it yields ONE
-    # element that is an empty array. `$emptyArray -notmatch 'run:'` is falsy, so
-    # BOTH `continue` guards would fall through and `if ($l -match '-SelfTest')`
-    # would be false - setting `$guardStep = $true` for a job that does not exist.
-    # That is a 4/4 on a workflow with no guard at all: the exact false green this
-    # mode exists to prevent. Filtering to strings removes the hazard.
-    $job = @(Get-JobLines -Lines $Lines -JobName 'docs-validate' | Where-Object { $_ -is [string] })
-    $docs = @(Get-FilterEntries -Lines $Lines -Name 'docs' | Where-Object { $_ -is [string] })
+    # BOTH reads go through `Get-LineList` (see above): the helpers return their line
+    # arrays WRAPPED, and a pipeline consumes only one level, so the wrap MUST be undone
+    # before the `-is [string]` filter - otherwise the filter drops the whole array and
+    # every fact is false (the measured defect, 2026-11-30).
+    #
+    # The `-is [string]` filter keeps its original job. A missing job returns a nested
+    # empty array (PowerShell collapses `return @()` to $null, so the helper returns
+    # `,@()` to keep its shape) and `foreach` over that shape yields ONE element that is
+    # an empty array. `$emptyArray -notmatch 'run:'` is falsy, so BOTH `continue` guards
+    # would fall through and `if ($l -match '-SelfTest')` would be false - setting
+    # `$guardStep = $true` for a job that does not exist. That is a 4/4 on a workflow
+    # with no guard at all: the exact false green this mode exists to prevent. Filtering
+    # to strings removes that hazard, and `Get-LineList` removes the opposite one.
+    $job = @(Get-LineList (Get-JobLines -Lines $Lines -JobName 'docs-validate') | Where-Object { $_ -is [string] })
+    $docs = @(Get-LineList (Get-FilterEntries -Lines $Lines -Name 'docs') | Where-Object { $_ -is [string] })
 
     $guardStep = $false
     $guardSelfTest = $false
@@ -656,6 +854,15 @@ function New-PatchedWorkflow {
     $insAt = -1
     for ($i = $anchor + 1; $i -lt $out.Count; $i++) {
         if ($out[$i] -match "^\s+-\s*'\.github/workflows/validate\.yml'\s*$") { $insAt = $i; break }
+        # A BLANK line or a `#` COMMENT is not a moved anchor. YAML comments open and
+        # close nothing, and the shipped `docs` filter carries an explanatory comment
+        # between the nav-guard entry and this one (validate.yml:69-74) - treating it as
+        # "not an entry" ended the scan early and made the rebuild claim the workflow had
+        # MOVED, the second false claim this repair removes. A comment cannot walk the
+        # scan into another filter either: a filter/job key is a real line and breaks on
+        # the last clause below.
+        if ($out[$i] -match '^\s*$') { continue }
+        if ($out[$i] -match '^\s*#') { continue }
         if ($out[$i] -notmatch "^\s+-\s*'") { break }
     }
     if ($insAt -lt 0) { return $null }
@@ -864,6 +1071,70 @@ function Invoke-TracedChild {
     try { Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue } catch { }
 
     return @{ Ok = $true; Code = $exit; Bounded = $bounded; Why = ''; Out = $transcript }
+}
+
+# ---- -SelfTest's argument-contract control: run THIS script as a child ------
+#
+# Run THIS script as a child with an explicit argv and return its PROCESS exit
+# code. The seventh -SelfTest control is the one caller: the argument contract is a
+# property of the PROCESS (what `-File <script>` returns), so the only way the
+# guard can exercise it is across a process boundary. That is exactly what was
+# missing - all six older controls exercise the SCANNER, so the guard could be
+# green while its argument block silently ran the wrong mode.
+#
+# WHY NOT `detach-process.psm1` HERE (the module `-Ac3Trace -Child` uses): that
+# module is Win32 CreateProcessW P/Invoke, and `-SelfTest` is a CI leg that runs on
+# ubuntu-latest under pwsh. Its G-450 reason does not apply to these two children
+# either: both are THIS script in the argument-refusal / plain-scan path, neither
+# spawns a process of its own, and each completes in milliseconds - so no grandchild
+# can hold the caller's pipe after the verdict printed. The host is the CURRENT
+# PowerShell (`(Get-Process -Id $PID).Path`), so a pwsh parent runs a pwsh child and
+# a Windows PowerShell parent a Windows PowerShell child; nothing is hardcoded.
+function Invoke-SelfChild {
+    param([string[]]$ArgumentList = @())
+
+    # The subject is THIS file, located at run time ($SelfPath, captured at the top
+    # from $PSCommandPath / $MyInvocation). A copy of the guard must test the copy
+    # that is running; a hardcoded repo path would test a different file.
+    if ([string]::IsNullOrWhiteSpace($SelfPath) -or -not (Test-Path -LiteralPath $SelfPath -PathType Leaf)) {
+        return @{ Ok = $false; Code = -1; Why = 'could not locate this script (PSCommandPath / MyInvocation.MyCommand.Path)'; Out = '' }
+    }
+
+    $hostExe = ''
+    try { $hostExe = (Get-Process -Id $PID).Path } catch { $hostExe = '' }
+    if ([string]::IsNullOrWhiteSpace($hostExe)) {
+        try { $hostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch { $hostExe = '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($hostExe) -or -not (Test-Path -LiteralPath $hostExe -PathType Leaf)) {
+        return @{ Ok = $false; Code = -1; Why = 'could not locate the current PowerShell host'; Out = '' }
+    }
+
+    # `-ExecutionPolicy` exists on Windows only, and is added there only: this guard
+    # may be launched with a process-scoped Bypass, which the child does not inherit,
+    # so the flag keeps a policy-restricted host from refusing to run the child.
+    $argv = @('-NoProfile')
+    if ($env:OS -eq 'Windows_NT') { $argv += @('-ExecutionPolicy', 'Bypass') }
+    $argv += @('-File', $SelfPath)
+    foreach ($a in $ArgumentList) { $argv += [string]$a }
+
+    $transcript = ''
+    $code = -1
+    try {
+        # The call operator with an ARRAY of arguments: each element reaches the child
+        # as ONE argument, so no quoting is re-invented here and `-BOGUSFLAG` reaches
+        # the child as the parameter TOKEN it must be. The same property carries a path
+        # containing spaces (C:\Code\fredo today, a runner's D:\a\... tomorrow):
+        # $SelfPath is one ELEMENT of $argv, and no command-line STRING is built
+        # anywhere in this function - there is nothing to quote wrongly.
+        $transcript = (& $hostExe @argv | Out-String)
+        $code = $LASTEXITCODE
+    } catch {
+        return @{ Ok = $false; Code = -1; Why = $_.Exception.Message; Out = '' }
+    }
+    if ($null -eq $code) { return @{ Ok = $false; Code = -1; Why = 'the child reported no exit code'; Out = $transcript } }
+    if ($transcript.Length -gt 4000) { $transcript = $transcript.Substring(0, 4000) + "`n...[truncated]" }
+
+    return @{ Ok = $true; Code = [int]$code; Why = ''; Out = $transcript }
 }
 
 # Every trace2 `start` event's `argv` array. Trace2 is written BY GIT, one `start`
@@ -1100,8 +1371,68 @@ if ($SelfTest -and -not $CiPatch) {
         $failures++
     }
 
+    # CONTROL 7 (CONTRACT): the ARGUMENT CONTRACT itself, which controls 1-6 do not
+    # touch. All six exercise the SCANNER; measured on the shipped script, `-BOGUSFLAG`
+    # and a bare `-Child "<cmd>"` both still ran the plain scan and exited 0, so six
+    # green controls could not distinguish "the properties hold" from "the invocation
+    # was never understood". The contract is a property of the PROCESS, so this control
+    # is a PROCESS control: it re-invokes THIS script as a child twice and drives BOTH
+    # polarity ends.
+    #   (i)  an unrecognised switch must exit 2 (could not run - never 0);
+    #   (ii) the PLAIN mode must still exit 0, so (i) cannot pass by making every
+    #        invocation red.
+    #
+    # (ii) IS HERMETIC ON PURPOSE - it scans a TEMP COPY of the fixture that controls
+    # 2/6 already accept, via -Target, and never the shipped `pipeline-state.rs`. The
+    # alternative (a plain child scanning the shipped tree) would couple this control
+    # to the TREE's contents: a tester who has just mutated `pipeline-state.rs` to
+    # prove the bare run's reddening would see `-SelfTest` redden for a reason that has
+    # nothing to do with the argument contract, and could not tell "the instrument is
+    # broken" from "this worktree is mid-proof". With the temp target, `-SelfTest`
+    # speaks ONLY about the INSTRUMENT (every control is a fixture), and the BARE run
+    # is the one that speaks about the tree - CI runs both as separate steps and the
+    # suite row F-23(a) asserts the bare leg's exit 0.
+    # (ii) also proves the contract does not OVER-refuse: `-Target` is a legitimate
+    # plain-mode argument and must be ACCEPTED, not swept up by the rule above.
+    $c7Target = Join-Path ([System.IO.Path]::GetTempPath()) ('fredo-seam-pristine-' + [Guid]::NewGuid().ToString('N') + '.txt')
+    $c7Bad = $null
+    $c7Plain = $null
+    $c7Why = ''
+    try {
+        [System.IO.File]::WriteAllLines($c7Target, [string[]]$fixture)
+    } catch {
+        $c7Why = ('the pristine target could not be written: ' + $_.Exception.Message)
+    }
+    if ($c7Why -eq '') {
+        $c7Bad = Invoke-SelfChild -ArgumentList @('-BOGUSFLAG')
+        $c7Plain = Invoke-SelfChild -ArgumentList @('-Target', $c7Target)
+    }
+    # Always attempted (a no-op when the write never happened), so a failed write path
+    # cannot leave a temp file behind either.
+    try { Remove-Item -LiteralPath $c7Target -Force -ErrorAction SilentlyContinue } catch { }
+    if ($null -eq $c7Bad) {
+        Write-Output ('  CONTROL 7 (CONTRACT): FAIL (' + $c7Why + ')')
+        $failures++
+    } elseif ((-not $c7Bad.Ok) -or (-not $c7Plain.Ok)) {
+        Write-Output ('  CONTROL 7 (CONTRACT): FAIL (the child could not be run: unknown-switch=' + $c7Bad.Why + '; plain=' + $c7Plain.Why + ')')
+        $failures++
+    } elseif (($c7Bad.Code -eq 2) -and ($c7Plain.Code -eq 0)) {
+        Write-Output '  CONTROL 7 (CONTRACT): an unrecognised switch exits 2 and a plain -Target scan of a pristine copy still exits 0 - PASS'
+    } else {
+        Write-Output ('  CONTROL 7 (CONTRACT): FAIL (unknown-switch exit=' + $c7Bad.Code + ' expected 2; plain exit=' + $c7Plain.Code + ' expected 0)')
+        # Name what the unknown-switch child actually did: on the pre-repair script it
+        # ran the plain scan and printed its banner, which is the false green this
+        # control exists to catch. One line, so a red stays readable.
+        foreach ($cl in ($c7Bad.Out -split "`n")) {
+            if ([string]::IsNullOrWhiteSpace($cl)) { continue }
+            Write-Output ('      unknown-switch child said: ' + $cl.Trim())
+            break
+        }
+        $failures++
+    }
+
     if ($failures -eq 0) {
-        Write-Output 'SELFTEST: PASS (all six controls passed)'
+        Write-Output 'SELFTEST: PASS (all seven controls passed)'
         exit 0
     }
     Write-Output ('SELFTEST: FAIL ({0} control failure(s))' -f $failures)
@@ -1113,8 +1444,9 @@ if ($CiPatch) {
     Write-Output '=== check-ports-seam : CiPatch (staged CI change) ==='
     $failures = 0
 
-    # The two staged-patch controls are polarity checks on the PREDICATES, built
-    # from in-memory fixtures so they hold even before the pending file exists.
+    # The staged-patch controls are polarity checks on the PREDICATES, on the READER
+    # that feeds them and on the BRANCH decisions the mode takes, all built from
+    # in-memory fixtures so they hold even before the pending file exists.
     if ($SelfTest) {
         $ctlFail = 0
         $shippedFixture = @(
@@ -1182,8 +1514,77 @@ if ($CiPatch) {
             $ctlFail++
         }
 
+        # CONTROL 4 (READER): the measured defect, pinned where it happened. Controls
+        # 1-3 assert COUNTS on the far side of `Test-F23`, and a reader that returned
+        # NOTHING satisfied the 0/4 side of control 1 while the 4/4 side failed - which
+        # is how a wrapped line array reached a wired tree and was reported as "the
+        # workflow moved". This control asserts the ELEMENTS the reader returns, in both
+        # directions, through the SAME normaliser the predicate uses (`Get-LineList`):
+        #   - the patched text yields 2 job lines naming the guard (the check AND its
+        #     -SelfTest step), 1 docs-filter entry naming the guard and 1 naming
+        #     pipeline-state.rs, and NO non-string element (a reinstated wrap would make
+        #     that last count 1 - the exact shape that read 0/4);
+        #   - the UNPATCHED text yields NONE of them, so a reader that simply returned
+        #     the whole file cannot pass either.
+        $rJob = @(Get-LineList (Get-JobLines -Lines $patched -JobName 'docs-validate'))
+        $rDocs = @(Get-LineList (Get-FilterEntries -Lines $patched -Name 'docs'))
+        $rGuardSteps = @($rJob | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
+        $rGuardEntries = @($rDocs | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
+        $rStateEntries = @($rDocs | Where-Object { $_ -match 'pipeline-state\.rs' }).Count
+        $rNonStrings = @(($rJob + $rDocs) | Where-Object { $_ -isnot [string] }).Count
+        $sJob = @(Get-LineList (Get-JobLines -Lines $shippedFixture -JobName 'docs-validate'))
+        $sDocs = @(Get-LineList (Get-FilterEntries -Lines $shippedFixture -Name 'docs'))
+        $sGuard = @($sJob | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count +
+                  @($sDocs | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
+        if (($rGuardSteps -eq 2) -and ($rGuardEntries -eq 1) -and ($rStateEntries -eq 1) -and ($rNonStrings -eq 0) -and ($sGuard -eq 0)) {
+            Write-Output '  CIPATCH CONTROL 4 (READER) : the reader returns the LINES it means (2 guard steps, 1 guard entry, 1 state entry, 0 non-strings; 0 on the unpatched text) - PASS'
+        } else {
+            Write-Output ('  CIPATCH CONTROL 4 (READER) : FAIL (guard steps=' + $rGuardSteps + '/2, guard entries=' + $rGuardEntries + '/1, state entries=' + $rStateEntries + '/1, non-strings=' + $rNonStrings + '/0, unpatched=' + $sGuard + '/0)')
+            $ctlFail++
+        }
+
+        # CONTROL 5 (BRANCHES): every decision the real run can take, driven on
+        # in-memory fixtures - because a fix that made `-CiPatch` ALWAYS say "already
+        # applied" would be the false green this whole task exists to kill.
+        #   APPLIED  - a fully wired text reads 4/4 (=> the NO-OP / "staged file is now
+        #              redundant" path, exit 0). This tree's shipped workflow is that
+        #              text: reading 0/4 here was the measured defect.
+        #   PENDING  - the pre-patch text reads 0/4 and STILL rebuilds: the staging path,
+        #              never the error path.
+        #   ERROR    - a text that LOST an insert anchor (the nav-guard `-SelfTest` run
+        #              line) must make the rebuild return $null - the exit-2 "the
+        #              workflow moved" path, so the error branch stays reachable.
+        #   COMMENTS - the pre-patch text with a `#` comment and a blank line between the
+        #              nav-guard filter entry and the validate.yml entry must STILL
+        #              rebuild: the shipped filter carries exactly such a comment
+        #              (validate.yml:69-74), and treating it as "not an entry" was the
+        #              second false "moved" claim.
+        $anchorless = @()
+        foreach ($l in $shippedFixture) {
+            if ($l -match 'check-navigation-prose-retired\.ps1\s+-SelfTest\s*$') { continue }
+            $anchorless += $l
+        }
+        $commented = @()
+        foreach ($l in $shippedFixture) {
+            $commented += $l
+            if ($l -match "^\s*-\s*'\.opencode/scripts/check-navigation-prose-retired\.ps1'\s*$") {
+                $commented += '          # the guard must run on any PR that changes its subject'
+                $commented += ''
+            }
+        }
+        $appliedBranch = ((Test-F23 -Lines $patched).Count -eq 4)
+        $pendingBranch = ((Test-F23 -Lines $shippedFixture).Count -eq 0) -and ($null -ne (New-PatchedWorkflow -Lines $shippedFixture))
+        $errorBranch = ($null -eq (New-PatchedWorkflow -Lines $anchorless))
+        $commentTolerant = ($null -ne (New-PatchedWorkflow -Lines $commented))
+        if ($appliedBranch -and $pendingBranch -and $errorBranch -and $commentTolerant) {
+            Write-Output '  CIPATCH CONTROL 5 (BRANCHES): APPLIED reads 4/4, PENDING reads 0/4 + rebuilds, ERROR (anchor lost) rebuilds $null, and the comment-bearing text still rebuilds - PASS'
+        } else {
+            Write-Output ('  CIPATCH CONTROL 5 (BRANCHES): FAIL (applied=' + $appliedBranch + ' [need True], pending=' + $pendingBranch + ' [need True], error=' + $errorBranch + ' [need True], comment-tolerant=' + $commentTolerant + ' [need True])')
+            $ctlFail++
+        }
+
         if ($ctlFail -eq 0) {
-            Write-Output 'CIPATCH SELFTEST: PASS (all three staged-patch controls passed)'
+            Write-Output 'CIPATCH SELFTEST: PASS (all five staged-patch controls passed)'
             exit 0
         }
         Write-Output ('CIPATCH SELFTEST: FAIL ({0} control failure(s))' -f $ctlFail)
@@ -1292,7 +1693,16 @@ if ($CiPatch) {
     foreach ($k in $fPending.Facts.Keys) {
         Write-Output ('       ' + $(if ($fPending.Facts[$k]) { 'ok  ' } else { 'MISS' }) + ' ' + $k)
     }
-    Write-Output ('F-23(c) on SHIPPED : ' + $fShipped.Count + '/4 shipped (reddening control)')
+    # The label is state-dependent ON PURPOSE: printing "(reddening control)" beside a
+    # 4/4 on an APPLIED tree is the kind of self-contradicting receipt this mode exists
+    # to stop emitting. While pending, 0/4 on the shipped text IS the reddening control;
+    # once applied, the shipped text is the patched text, so the control is the in-memory
+    # fixture pair (CIPATCH CONTROL 1/5) and this line says so.
+    if ($alreadyApplied) {
+        Write-Output ('F-23(c) on SHIPPED : ' + $fShipped.Count + '/4 shipped (applied: this text IS the patched text; the reddening control is the in-memory fixture pair)')
+    } else {
+        Write-Output ('F-23(c) on SHIPPED : ' + $fShipped.Count + '/4 shipped (reddening control)')
+    }
     if ($fPending.Count -ne 4) { $failures++ }
     if ($alreadyApplied) {
         # The reddening control has no subject once the patch is applied: the
@@ -1408,14 +1818,14 @@ if ($Ac3Trace) {
     }
 
     # --- The measured leg -----------------------------------------------------
-    $run = Invoke-TracedChild -CommandLine $Child -TracePath $measuredTrace -TimeoutSecs $TimeoutSecs
+    $run = Invoke-TracedChild -CommandLine $Child -TracePath $measuredTrace -TimeoutSecs $effectiveTimeout
     if (-not $run.Ok) {
         Write-Output ('ERROR: the child could not be launched: ' + $run.Why)
         Write-Output ('EVIDENCE DIR: ' + $scratch)
         exit 2
     }
     if (-not $run.Bounded) {
-        Write-Output ('ERROR: the child exceeded -TimeoutSecs ' + $TimeoutSecs + ' and was killed - the reading is incomplete')
+        Write-Output ('ERROR: the child exceeded -TimeoutSecs ' + $effectiveTimeout + ' and was killed - the reading is incomplete')
         Write-Output ('EVIDENCE DIR: ' + $scratch)
         exit 2
     }
