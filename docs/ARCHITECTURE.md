@@ -1003,10 +1003,29 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   the app that owns it is mounted (a declaration with no call site leaves the registry
   empty and every order `unknown`); the receipt carries `orderActionCount` + `orderSurfaceDigest` (the
   derived empty-table digest when the app declares none), so "this app exposes no actions" is a
-  run-derived zero rather than an assumption. `classifyOrder` maps each declared action to a closed
-  `read | changing | destructive | unknown` class and **fails closed**: an unknown app, an unknown action
-  id or a missing risk classifies `unknown` and is REFUSED, never defaulted to `read`. A `changing` or
-  `destructive` invocation executes only against an **unconsumed, fingerprint-matching user-minted
+  run-derived zero rather than an assumption. The classification is stated as DATA in
+  `shared/order/orderClassification.ts`: `ORDER_CLASSIFICATION_MODEL` carries exactly one row per member
+  of the closed `read | changing | destructive | unknown` vocabulary (`ORDER_RISK_CLASSES`, still the ONE
+  runtime enumeration) and binds the acceptance wording to the product's class name — `read` IS the
+  **benign** class (`term: 'benign'`), so benign / changing / destructive meet in one enumerable place
+  instead of in prose — and the per-action table is DERIVED through `classifyOrderAction`
+  (`orderClassificationTable()`), never transcribed, so a row cannot disagree with the gate.
+  `classifyOrder` still **fails closed** — an unknown app, an unknown action id or an unreadable
+  declaration classifies `unknown`, never defaulted to `read` — but `unknown` is a VERDICT, never a
+  declaration: registration REFUSES an action that declares it, and `classifyOrderAction` returns the
+  frozen fail-closed value for one that bypassed registration. A verdict is then ANSWERED before it can
+  be refused: `resolveOrderDecision()` (pure — it executes nothing, mints nothing, consumes nothing)
+  **ASKS** when the app is placed, declares actions, and the selected id is simply not one of them — the
+  question is composed by `orderAskWhichActionReply()` from the app's OWN declared labels (at most three,
+  then `(and N more)`), pushed once as an `ambiguous` reply and carried as the ticker row's text under
+  `data-order-state="needs-clarification"` (the sixth state, appended after the shipped five) — and the
+  unanswerable cases (no placement, an app declaring no actions, a declaration that cannot be classified)
+  still REFUSE in the shipped copy, because a question with no answerable options is worse than the
+  refusal. **Totality is asserted, not intended:** `readOrderCoverage()` / `assertOrderCoverageTotal()`
+  require every declared action across the registry to classify to a non-`unknown` class AND every
+  declared id to have its executor, and every executor its declaration — one direction alone would report
+  `4 of 4` while a NEW action still had no mechanism behind it. A `changing` or `destructive`
+  invocation executes only against an **unconsumed, fingerprint-matching user-minted
   grant** (`shared/order/confirmGate.ts`) consumed once by the confirmation control's own user event —
   structurally, the model has no channel to mint one — and an undoable change registers exactly one undo
   record whose closure is the APP's own inverse (no second history). **A turn selects at most one ACT:**
@@ -1016,7 +1035,8 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   `changing`/`destructive` act (the only lawful two-step shape), and REFUSES every later selection in typed
   copy that names both the displaced action and the app (`orderSupersededReply` — never the
   classification-failure wording, which describes a different condition). A step classifying `unknown`
-  HALTS its turn, so a failed lookup can never become a blind act. The single-selection case is unchanged
+  HALTS its turn — the ask included, so the user's answer is the NEXT turn, classified from scratch — and
+  a failed lookup can therefore never become a blind act. The single-selection case is unchanged
   and emits no refusal. The outcome is rendered from the one
   copy source `shared/order/orderReply.ts` and spoken through `shared/companion/companionSpeech.ts` (one
   utterance at a time; a host with no voice records `claimed: false` and the sentence routes to the

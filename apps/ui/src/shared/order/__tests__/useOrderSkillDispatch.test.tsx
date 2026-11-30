@@ -14,7 +14,10 @@
  *      leaves `needs-confirmation`;
  *   3. cancelling executes nothing, consumes no grant, and says so in its OWN
  *      words (never the unknown-refusal sentence — G-505);
- *   4. an unknown app / unknown id / ungrounded composer is refused, fail closed;
+ *   4. an order the classifier cannot resolve is ASKED ABOUT when the app
+ *      declares actions to name (Spec #3245 ST-2), and REFUSED fail-closed when
+ *      there is nothing to answer with — an unknown app, an app declaring no
+ *      actions, or the ungrounded composer;
  *   5. a `read` runs without a confirmation (and never prompts);
  *   6. exactly one action runs per selection;
  *   7. undo goes through the APP's own inverse and the document really reverts;
@@ -34,7 +37,14 @@ import {
   resetOrderTurnForTests,
   undoOrderExecution,
 } from '../useOrderSkillDispatch';
-import { resetOrderGrantsForTests } from '../confirmGate';
+import {
+  hasLiveOrderGrant,
+  mintOrderGrant,
+  readOrderGrants,
+  resetOrderGrantsForTests,
+} from '../confirmGate';
+import { buildOrderInvocation } from '../orderActions';
+import { orderAskWhichActionReply } from '../orderReply';
 import { resetOrderSurfacesForTests } from '../actionRisk';
 import { resetOrderUndoForTests } from '../orderUndo';
 import {
@@ -73,6 +83,12 @@ let disposeSurface: (() => void) | null = null;
  * only counted document changes could not see a silent drop.
  */
 let pushedReplies: string[] = [];
+/**
+ * The KIND of every pushed reply, index-aligned with `pushedReplies` (Spec #3245
+ * ST-2): the ask must travel as `ambiguous`, never `success` — a happy beat on
+ * "I'm not sure" would claim the order succeeded (D3).
+ */
+let pushedReplyKinds: string[] = [];
 let unregisterPusher: (() => void) | null = null;
 
 beforeEach(() => {
@@ -87,8 +103,10 @@ beforeEach(() => {
   resetWireframeStoreForTests();
 
   pushedReplies = [];
+  pushedReplyKinds = [];
   unregisterPusher = registerAppOpenReplyPusher((reply) => {
     pushedReplies.push(reply.text);
+    pushedReplyKinds.push(reply.kind);
   });
 
   // FIXTURE — NOT the integration. #3243 round 2 (D1) found that this row
@@ -315,18 +333,95 @@ describe('R-6c — cancelling says so in its OWN words', () => {
 });
 
 describe('R-6d — fail closed', () => {
-  it('an unregistered action id is REFUSED, never executed', () => {
+  it('an unregistered action id ASKS instead of guessing — and is NEVER executed (F-C8)', () => {
+    // RE-CUT (Spec #3245 ST-2, pin 1): this row used to read "REFUSED". The app
+    // is placed and declares four actions, so the honest answer is a QUESTION
+    // naming them, not the blanket refusal. What survives verbatim is the
+    // central claim: the miss executed nothing.
+    const documentBefore = getSnapshot().document;
+    const grantsBefore = readOrderGrants().length;
+
     const outcome = dispatchOrderSelection({
       action: 'wireframe.nonexistent',
       arguments: {},
     });
+
+    expect(outcome.kind).toBe('ask');
+    if (outcome.kind !== 'ask') throw new Error('expected an ask');
+    const question = outcome.question;
+    // The ONE copy source's output over the app's declared labels, in order.
+    expect(question).toBe(
+      orderAskWhichActionReply('Wireframe', [
+        'Describe selection',
+        'Fill element',
+        'Delete element',
+        'Create a new document',
+      ]),
+    );
+    expect(question.startsWith("I'm not sure which action you mean in Wireframe.")).toBe(true);
+    expect(question.endsWith('?')).toBe(true);
+    // The join rule's cap: three labels then "(and 1 more)" — never four.
+    expect(question).toContain('(and 1 more)');
+    expect(question).not.toContain('Create a new document');
+    // …and it is not the refusal: the user can tell the two apart by words.
+    expect(question).not.toContain("can't carry out");
+    expect(question).not.toContain("I couldn't find");
+
+    // EXECUTED NOTHING: the document is the SAME object, not merely equal.
+    expect(getSnapshot().document).toBe(documentBefore);
+    // …no grant minted, none consumed…
+    expect(readOrderGrants()).toHaveLength(grantsBefore);
+    const invocation = buildOrderInvocation('wireframe', 'wireframe.nonexistent');
+    if (invocation === null) throw new Error('fixture could not build the miss');
+    expect(hasLiveOrderGrant(invocation.fingerprint)).toBe(false);
+    // …no confirmation published…
+    expect(readOrderConfirmationRequest()).toBeNull();
+
+    // The flight tells the truth on the ticker: `needs-clarification` carrying
+    // the SAME string (one datum, two surfaces). An empty text would render the
+    // `Working in <App>…` fallback while Fredo waits (D4), so it is asserted
+    // non-empty AND not that sentence.
+    const flight = readOrderFlight();
+    expect(flight?.state).toBe('needs-clarification');
+    expect(flight?.text).toBe(question);
+    expect(flight?.text).not.toBe('');
+    expect(flight?.text).not.toBe('Working in Wireframe\u2026');
+
+    // ONE reply, pushed as `ambiguous` — never `success` (D3).
+    expect(pushedReplies).toHaveLength(1);
+    expect(pushedReplies[0]).toBe(question);
+    expect(pushedReplyKinds).toEqual(['ambiguous']);
+  });
+
+  it('an ask does not spend a LIVE grant minted for a DIFFERENT invocation (F-C8 edge)', () => {
+    const other = buildOrderInvocation('wireframe', 'wireframe.element.fill', {
+      elementId: firstShapeId(),
+      fill: 'accent',
+    });
+    if (other === null) throw new Error('fixture could not build the other invocation');
+    mintOrderGrant(other.fingerprint);
+    expect(hasLiveOrderGrant(other.fingerprint)).toBe(true);
+
+    const outcome = dispatchOrderSelection({ action: 'wireframe.nonexistent', arguments: {} });
+
+    expect(outcome.kind).toBe('ask');
+    // The unrelated grant is still live: the ask consumes nothing.
+    expect(hasLiveOrderGrant(other.fingerprint)).toBe(true);
+    expect(readOrderGrants()).toHaveLength(1);
+  });
+
+  it('an app declaring NO actions still REFUSES, with no question mark (F-C11)', () => {
+    placeFredo('mission-monitor', 'Mission Monitor');
+    const documentBefore = getSnapshot().document;
+    const outcome = dispatchOrderSelection({ action: 'wireframe.element.fill', arguments: {} });
     expect(outcome.kind).toBe('refused');
     if (outcome.kind === 'refused') {
-      expect(outcome.text).toContain('Wireframe');
-      // Never the app-OPEN sentence: the app was found perfectly well.
-      expect(outcome.text).not.toContain("I couldn't find");
+      // A question with zero answerable options is the defect (R-2a).
+      expect(outcome.text).not.toContain('?');
+      expect(outcome.text).toContain("can't carry out");
     }
     expect(readOrderFlight()?.state).toBe('refused');
+    expect(getSnapshot().document).toBe(documentBefore);
   });
 
   it('the UNGROUNDED composer refuses by name rather than narrating prose', () => {
@@ -608,15 +703,20 @@ describe('R-5b — lookup-then-act still runs BOTH legs, in order (F-22 MUST sta
 });
 
 describe('R-5c — a failed lookup HALTS the chain and never becomes a blind act (F-23)', () => {
-  it('an `unknown` first step refuses the later `changing` selection — the act does NOT run', () => {
+  it('an unresolvable first step ASKS, and the later `changing` selection is refused — the act does NOT run', () => {
     // THE gap this funnel closes and the old per-event independence could not:
     // each selection dispatched separately, so a failed lookup was followed by a
     // blind act with nothing in between.
+    //
+    // RE-CUT (Spec #3245 ST-2, pin 2): the FIRST step is now an `ask` (Fredo
+    // asked which action was meant) instead of a refusal. Everything that pins
+    // the DANGER survives verbatim: the blind act is refused, no confirmation is
+    // published, and the document is untouched.
     const elementId = firstShapeId();
     const before = fillOf(elementId);
 
     beginOrderTurn();
-    // An id the app does not declare ⇒ the classifier's fail-closed `unknown`.
+    // An id the app does not declare ⇒ the classifier's fail-closed `unknown`…
     const failedLookup = dispatchOrderSelection({
       action: 'wireframe.not.a.declared.action',
       arguments: {},
@@ -625,14 +725,16 @@ describe('R-5c — a failed lookup HALTS the chain and never becomes a blind act
       action: 'wireframe.element.fill',
       arguments: { elementId, fill: 'accent' },
     });
+    // …the ask HALTED the turn (R-2d), so the later selection could not be
+    // admitted at all — read BEFORE the turn is closed below…
+    expect(readOrderTurn()?.halted).toBe(true);
     endOrderTurn();
 
-    // The lookup is refused in the unknown class…
-    expect(failedLookup.kind).toBe('refused');
-    if (failedLookup.kind === 'refused') {
-      expect(failedLookup.text).toContain("can't carry out");
-      expect(failedLookup.text).toContain('Wireframe');
-    }
+    // …which is ASKED about, in the app's own words…
+    expect(failedLookup.kind).toBe('ask');
+    if (failedLookup.kind !== 'ask') throw new Error('expected an ask');
+    expect(failedLookup.question).toContain('Wireframe');
+    expect(failedLookup.question.endsWith('?')).toBe(true);
     // …the act after it is REFUSED, never run…
     expect(blindAct.kind).toBe('refused');
     // …no confirmation was published (the act never reached the gate's prompt)…

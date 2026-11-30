@@ -52,13 +52,21 @@ import { readPlacement } from '../placement/placementStore';
  * The SET is declared here because it is the record's own shape. The SENTENCES
  * each state renders are B's (`shared/order/orderReply.ts`) and are never
  * authored here — this module stores states, never copy.
+ *
+ * `needs-clarification` (Spec #3245 ST-2) is APPENDED after the shipped five, so
+ * the five keep their positions (the ordered-equality pin) and a surface that
+ * only knows the original five still reads a member of the same array. It is the
+ * ask's state: Fredo could not resolve the selected action and is WAITING for the
+ * user's answer, which is why it is queued apart from `refused` (nothing went
+ * wrong) and from `needs-confirmation` (the question has candidates to name).
  */
 export type OrderFlightState =
   | 'running'
   | 'needs-confirmation'
   | 'done'
   | 'failed'
-  | 'refused';
+  | 'refused'
+  | 'needs-clarification';
 
 /** Every state, in the order a row should enumerate them. */
 export const ORDER_FLIGHT_STATES: readonly OrderFlightState[] = Object.freeze([
@@ -67,6 +75,7 @@ export const ORDER_FLIGHT_STATES: readonly OrderFlightState[] = Object.freeze([
   'done',
   'failed',
   'refused',
+  'needs-clarification',
 ]);
 
 /** What a caller supplies when an order starts. */
@@ -82,7 +91,15 @@ export interface BeginOrderFlightInput {
 /** A settled order's terminal verdict. */
 export interface SettleOrderFlightInput {
   readonly state: Exclude<OrderFlightState, 'running' | 'needs-confirmation'>;
-  /** The sentence the outcome renders (from the ONE copy source). */
+  /**
+   * The sentence the outcome renders (from the ONE copy source).
+   *
+   * For `needs-clarification` this is the QUESTION ITSELF and it MUST be
+   * non-empty (Spec #3245 R-2a / D4): the ticker renders
+   * `text !== '' ? text : orderTickerWorkingText(appName)`
+   * (`CompanionComposer.tsx`), so an empty text would print `Working in <App>…`
+   * while Fredo is waiting for the user — a claim of work that is not happening.
+   */
   readonly text: string;
 }
 

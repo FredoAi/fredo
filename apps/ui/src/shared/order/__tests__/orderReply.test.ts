@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ORDER_IRREVERSIBLE_NOTICE,
   ORDER_UNDOABLE_NOTICE,
+  orderAskWhichActionReply,
   orderCancelledReply,
   orderIrreversibleWarning,
   orderNeedsConfirmationReply,
@@ -166,6 +167,87 @@ describe('orderReply — the notices are the dialog copy source too', () => {
     expect(ORDER_IRREVERSIBLE_NOTICE).toBe('This cannot be undone.');
     expectPlainAscii(ORDER_UNDOABLE_NOTICE);
     expectPlainAscii(ORDER_IRREVERSIBLE_NOTICE);
+  });
+});
+
+describe('orderReply — the ASK names the app and the declared candidates (R-2a / D2)', () => {
+  /** The shipped four-action labels, in declaration (offer) order. */
+  const FOUR = [
+    'Describe selection',
+    'Fill element',
+    'Delete element',
+    'Create a new document',
+  ];
+
+  it('composes the question with the SHIPPED join rule: three labels then "(and 1 more)"', () => {
+    // THE pinned literal. It is the RULE'S OUTPUT — `joinCandidateNames` caps at
+    // three and summarises the rest — never a hand-written four-item example.
+    // Note the `or` before the third label: that is the shipped rule's shape for
+    // >3 candidates (`A, B, or C (and N more)`); the Architect's illustrative
+    // sentence (all four, comma-separated) is NOT producible by it.
+    expect(orderAskWhichActionReply(APP, FOUR)).toBe(
+      "I'm not sure which action you mean in Wireframe. Did you mean: " +
+        'Describe selection, Fill element, or Delete element (and 1 more)?',
+    );
+  });
+
+  it('the join rule\'s own outputs are reached: 1, 2, 3 and 4 candidates', () => {
+    // 1 -> the label alone (no dangling separator)
+    expect(orderAskWhichActionReply(APP, ['Alpha'])).toBe(
+      "I'm not sure which action you mean in Wireframe. Did you mean: Alpha?",
+    );
+    // 2 -> `A or B`
+    expect(orderAskWhichActionReply(APP, ['Alpha', 'Beta'])).toBe(
+      "I'm not sure which action you mean in Wireframe. Did you mean: Alpha or Beta?",
+    );
+    // 3 -> `A, B, or C` (no summary suffix)
+    expect(orderAskWhichActionReply(APP, ['Alpha', 'Beta', 'Gamma'])).toBe(
+      "I'm not sure which action you mean in Wireframe. Did you mean: Alpha, Beta, or Gamma?",
+    );
+    // 4 -> three + `(and 1 more)`
+    expect(orderAskWhichActionReply(APP, ['Alpha', 'Beta', 'Gamma', 'Delta'])).toBe(
+      "I'm not sure which action you mean in Wireframe. Did you mean: Alpha, Beta, or Gamma (and 1 more)?",
+    );
+  });
+
+  it('is ASCII only, trimmed, and ends with a question mark and no trailing period', () => {
+    const question = orderAskWhichActionReply(APP, FOUR);
+    expectPlainAscii(question);
+    expect(question).toBe(question.trim());
+    expect(question.endsWith('?')).toBe(true);
+    expect(question.endsWith('?.')).toBe(false);
+    // The apostrophe is the ASCII one (U+0027), which `expectPlainAscii` guards
+    // against the curly variant but this asserts positively.
+    expect(question).toContain("I'm");
+  });
+
+  it('is NOT the refusal: the ask never borrows the fault wording (G-505)', () => {
+    const question = orderAskWhichActionReply(APP, FOUR);
+    const refused = orderRefusedUnknownReply(APP);
+    expect(question).not.toContain("can't carry out");
+    expect(question).not.toContain("couldn't");
+    expect(question).not.toBe(refused);
+    // …and the refusal keeps NO question mark, which is the discriminator.
+    expect(refused).not.toContain('?');
+  });
+
+  it('a blank app name drops the app clause rather than printing "in ."', () => {
+    // Unreachable from `resolveOrderDecision` (a blank name refuses), kept total.
+    const ungrounded = orderAskWhichActionReply('   ', ['Alpha', 'Beta']);
+    expect(ungrounded).toBe("I'm not sure which action you mean. Did you mean: Alpha or Beta?");
+    expect(ungrounded).not.toContain(' in .');
+    expectPlainAscii(ungrounded);
+  });
+
+  it('an empty candidate list drops the "Did you mean:" clause (never a dangling colon)', () => {
+    // Also unreachable from the decision (an app declaring no actions REFUSES),
+    // kept so the formatter cannot emit `Did you mean: ?`.
+    expect(orderAskWhichActionReply(APP, [])).toBe(
+      "I'm not sure which action you mean in Wireframe.",
+    );
+    expect(orderAskWhichActionReply(APP, ['', '   '])).toBe(
+      "I'm not sure which action you mean in Wireframe.",
+    );
   });
 });
 
