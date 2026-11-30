@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "ac": "AC2",
+  "runIdentity": {
+    "commit": "398d60a3958c247fa6fffce73e9ac5fde63228c9",
+    "capturedAt": "2026-11-30T22:21:11Z",
+    "appId": "wireframe"
+  },
+  "regionTurn": {
+    "actionId": "wireframe.element.fill",
+    "args": {
+      "elementId": "7bb5b943-023a-4407-b6c8-46210d221fd5",
+      "fill": "accent"
+    },
+    "fingerprint": "c7e41007d2019549",
+    "outcome": "performed",
+    "regionScope": "region"
+  },
+  "typedTurn": {
+    "actionId": "wireframe.element.fill",
+    "args": {
+      "elementId": "7bb5b943-023a-4407-b6c8-46210d221fd5",
+      "fill": "accent"
+    },
+    "fingerprint": "c7e41007d2019549",
+    "outcome": "performed",
+    "regionScope": "app"
+  },
+  "equivalent": {
+    "sameActionId": true,
+    "sameArgs": true,
+    "sameFingerprint": true,
+    "sameOutcome": true
+  }
+}
