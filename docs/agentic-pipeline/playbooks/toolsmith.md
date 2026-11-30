@@ -65,7 +65,7 @@ This is the promotion rule from the agent-skill-guide applied to scripts: the sa
 
 ## Verification (definition of done)
 
-- The tool is **committed** — it lives in the repo (`.opencode/scripts/*` or a skill's `scripts/`), not under `.opencode/tmp/<issue>/`.
+- The tool is **committed** — it lives in the repo (`.opencode/scripts/*` or a skill's `scripts/`), not under `.opencode/tmp/<issue>/`. **And "committed" means a REVISION that names it, in the round that authored it (G-467, as re-observed 2026-11-29):** a finished script left as a dirty working-tree file has no revision anywhere, so no ownership predicate can attribute it — it cannot be claimed, reviewed, refused or even named by the gate that decides what may land, and it is indistinguishable from debris unless some sweep happens to carry it. A round that authors a guard schedules its own landing (its branch, its commit, its named owner); it never leaves the file for whichever gate runs next, because the gate that carries it will credit it to the wrong spec. `test-scripts.ps1` must also **invoke** the tool and drive its refusal arms, not merely pass because the tool exists — a pin that never runs the script pins nothing (G-476).
 - The tool is **parameterized** — a typed/named interface, no free-form code string.
 - The tool is **least-privilege** — it does exactly one job; read-only where it only reads; its allowlist entry is as narrow as the tool.
 - A **skill documents it** — shipped in the same change; the skill carries the when-to-use, the exact invocation, and the failure modes.
