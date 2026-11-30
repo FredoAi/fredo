@@ -52,8 +52,10 @@ look like, so a tester who hits one can promote it to a functional row rather th
   root-resolution spawn, and the identity probe legitimately spawns `git -C <path> rev-parse
   --show-toplevel`. Probe a worktree action on a **linked** worktree: do the two counts stay separate,
   and does the identity probe still resolve that worktree's own root (not the enclosing checkout — the
-  #3197 hazard)? **A finding:** the probe classifies the `-C` form as `root-resolution`, which would
-  make a correct tree fail F-16 on every worktree action.
+  #3197 hazard)? **A finding:** a classifier that counted the `-C` form as `root-resolution` would make
+  a correct tree fail F-16 on every worktree action — and the shipped guard's classification control
+  (`CLASSIFICATION CONTROL: bare -> root-resolution, -C <path> -> identity-probe (the split is REAL)`)
+  is the reading that proves it does not.
 - [ ] E-17 Probe: **the harness's raw-source reads after a rename.** The harness parses
   `pipeline-state.rs` as **text** at several sites, one of which landed during this spec's own planning.
   Probe: rename a token the harness greps for (in a throwaway copy) and see whether the harness reports

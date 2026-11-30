@@ -215,11 +215,18 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   record a vacuous PASS.
   **Tree condition:** the measurement MUST be taken with `FREDO_MOCK_GH` **unset**, because in mock mode
   the git port is simulated and no real `git` process is spawned — a zero there is vacuous.
-  **Arm, then measure, then report:**
-  1. `check-ports-seam.ps1 -Arm` → prints the resolved `REAL_GIT` absolute path.
-  2. In the same shell, run the chosen multi-path per-issue action to completion.
-  3. `check-ports-seam.ps1 -Report`.
-  **Expected:** the `root-resolution` count is **0 or 1**.
+  **Measure with the restated instrument — `-Ac3Trace`, not a PATH shim.** An earlier revision of this
+  row armed a shim, ran the action, then read the shim's report (three steps, and a shim binary named
+  in the row); **that instrument was never built** — the guard's `param()` declares exactly
+  `-SelfTest`, `-CiPatch`, `-Ac3Trace`, `-Target`, `-PendingPath`, `-Child`, `-TimeoutSecs`. The AC3 receipt is a `GIT_TRACE2_EVENT` read: the guard
+  runs the child under git's own trace2 facility, every git process the action spawns writes a `start`
+  event carrying its `argv`, and the guard classifies each one.
+  In ONE invocation, from a shell where `FREDO_MOCK_GH` is unset:
+  `powershell -File .opencode/scripts/check-ports-seam.ps1 -Ac3Trace -Child "<the multi-path action, verbatim>"`
+  **Expected, quoting these lines from that one run:** `CHILD EXIT: 0`; `TRACE FILE: created (N git
+  start event(s))` — a never-created trace is **exit 2 = NOT MEASURED**, never a pass;
+  `ROOT-RESOLUTION SPAWNS: 0` or `1`; `AC3: PASS - root-resolution spawns n <= 1 (bound: {0,1}); the
+  worktree identity probe was NOT counted`; exit **0**.
   **Edge:** this leg alone is **unfalsifiable** if the wrapper never fired (zero equals zero). It is
   only binding together with F-17 (the control) and F-18 (the cross-check) — report all three or report
   the row UNVERIFIED.
@@ -228,38 +235,58 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   single-path action this same mutation records 1 and the row stays green** — which is exactly why the
   pre-flight above is part of the row.
 - [ ] F-17 (R-3 / AC3 — leg (b): the NON-VACUITY control, the G-520 close) **Executor:** TESTER.
-  **Expected, all three sub-legs:**
-  (b1) `check-ports-seam.ps1 -Control` performs exactly ONE deliberate extra
-  `git rev-parse --show-toplevel` and asserts the `root-resolution` counter incremented by **exactly
-  1**; the script exits 0 only if it did, and fails loudly otherwise.
-  (b2) **Before** the measured action of F-16 the `-Report` total is **non-zero** — i.e. the probe has
-  demonstrably recorded at least one line, so "0 or 1" is a real reading and not a dead wrapper.
-  (b3) The wrapper **propagates the delegated exit code verbatim** — arm it, run a `git` command that
-  fails (e.g. `git rev-parse --verify no-such-ref`), and confirm the failing status is what the caller
-  sees, not 0.
-  **Edge:** a count of zero recorded by a wrapper that was never on `PATH` reads as "≤ 1" and would
-  pass F-16 in the defect world. (b1)+(b2)+(b3) are the only things that distinguish the two worlds.
-  **Mutation that must redden it:** point `PATH` at a shim directory whose `git` shim was never
-  created / is shadowed by a later entry → the counter never moves → (b1) exits non-zero → red.
-  Second mutation: make the shim `exit 0` unconditionally → (b3) red.
-- [ ] F-18 (R-3 / AC3 — leg (c): the cross-check, and the `-C` scoping) **Executor:** TESTER.
-  **Expected:**
-  (c1) The LAST `root-resolution` value recorded equals the root the action actually used — assert
-  against the repository root the action printed/derived, so a probe aimed at a neighbouring path is
-  visible.
-  (c2) The probe's resolved `REAL_GIT` is the same binary `Get-Command git` resolves (paste both).
-  (c3) **Scoping:** `git -C <path> rev-parse --show-toplevel` (the worktree identity probe in
-  `git_toplevel`) is classified **`identity-probe`**, NOT `root-resolution`, and is reported as its own
-  count. AC3 is scoped to the no-`-C` form; a row that counted both would make every worktree action
-  fail a correct tree.
-  **Edge:** the probe records the path it was invoked against — if the action ran from a different cwd
-  the recorded root legitimately differs, so the row states the cwd it measured from. The instrument's
-  **stated limit** is recorded, not hidden: it observes spawns made by the invoked process tree while
-  `PATH` is armed; a child that sanitises its own `PATH` would be missed (no such path exists here —
-  `run_with_timeout`/`run_cmd` use `Command::new(bin)`, which inherits the environment).
-  **Mutation that must redden it:** hardcode `FsWorkspace::root()` to return the parent directory → the
-  recorded root no longer matches the used root → (c1) red. Second mutation: classify `-C` forms as
-  `root-resolution` → (c3) red on any worktree action.
+  **Expected, two sub-legs, read from the SAME `-Ac3Trace` invocation as F-16 — nothing extra to run:**
+  (b1) **The instrument proves itself before its measurement is believed.** The guard runs its own
+  deliberate control — two `git rev-parse --show-toplevel` calls — and prints
+  `CONTROL: 2 deliberate calls -> 2 (expected 2)`. Any other value exits **2** with `AC3: FAIL - the
+  instrument is vacuous (two deliberate root-resolution calls did not read 2)`; read that as
+  **UNVERIFIED**, never PASS.
+  (b2) **The measured leg recorded something to read:** `TRACE FILE: created (N git start event(s))`
+  with **N ≥ 1**. `TRACE FILE: NOT CREATED (<path>)` exits **2** and prints `AC3: NOT MEASURED
+  (exit 2)` — a trace file that was never created is exactly the zero-equals-zero shape this
+  instrument exists to replace, so it is **UNVERIFIED**, never "ROOT-RESOLUTION SPAWNS: 0".
+  **RETIRED, and why:** the earlier (b3) asserted that a `git` PATH shim propagated the delegated exit
+  code. There is no shim in the shipped guard — the instrument does not intercept `git`, it reads a
+  trace the **real** `git` writes — so the leg has no subject. Its intent (the reading came from the
+  real binary) is carried by the trace being written by git itself: there is no wrapper whose exit
+  code could be forged.
+  **Edge:** both sub-legs concern the **instrument**, not the product — they cannot fail while the
+  product is broken, and they cannot pass while the probe is dead. Quote the guard's printed lines;
+  do not re-derive the counts.
+  **Mutation that must redden it:** in a throwaway copy, make the control child run ONE call instead
+  of two → (b1) reads 1 and exits 2 → red. Second mutation: have `-Child` clear `GIT_TRACE2_EVENT` in
+  its own environment → (b2) reads `TRACE FILE: NOT CREATED` and exits 2 → red.
+- [ ] F-18 (R-3 / AC3 — leg (c): the classification control, and the `-C` scoping) **Executor:** TESTER.
+  **Expected, from the same `-Ac3Trace` receipt as F-16/F-17:**
+  (c1) **The classification control is the discriminative half, and it must read**
+  `CLASSIFICATION CONTROL: bare -> root-resolution, -C <path> -> identity-probe (the split is REAL)`.
+  If instead the guard prints `CLASSIFICATION LIMIT: trace2 argv did not carry the -C split on this
+  host (…)` it exits **2** with `AC3: INCONCLUSIVE`; read the row as **UNVERIFIED** — the guard still
+  reports a COMBINED count in that case, and that combined count is explicitly **not** AC3's reading.
+  (c2) **Scoping:** in the pasted `CLASSIFIED ARGV (measured leg):` lines, every invocation counted as
+  `root-resolution` is a bare `git rev-parse --show-toplevel`, and any `git -C <path> rev-parse
+  --show-toplevel` (the worktree identity probe in `git_toplevel`) reads **`identity-probe`** and is
+  reported separately as `IDENTITY-PROBE SPAWNS: n (NOT counted as root resolution)`. AC3 is scoped to
+  the no-`-C` form; a row that counted both would make every worktree action fail a correct tree.
+  (c3) **The measured action is visible rather than inferred:** the same receipt prints
+  `OTHER GIT PROCS: n` and one classified argv line per observed git process — quote the line for the
+  action's own root resolution, so a reading taken on a different action shows up as a different
+  action.
+  **RETIRED, and why:** the earlier (c1) ("the last recorded `root-resolution` value equals the root the
+  action used") and (c2) (the shim's resolved binary is the same one `Get-Command git` reports) had
+  subjects only in the shim design — a recorded path, and an armed `PATH`. The trace2
+  instrument records `argv`, not resolved roots, and does not re-point `PATH` at all: the binary under
+  measurement is whatever `git` the action invoked. Their intent is carried by (c2)/(c3) above.
+  **Edge:** the guard looks for `-C` across the WHOLE `argv` (`Get-GitClass`), which is the
+  conservative direction — it can under-count root resolution, never over-count it — so a `-C`
+  anywhere in an invocation keeps it out of AC3's numerator. The instrument's **stated limit** is
+  recorded, not hidden, and is the guard's own: it observes the git spawns made by the measured
+  process TREE under the trace variable it pins, so a child that cleared `GIT_TRACE2_EVENT` from its
+  environment would escape it (no such path exists here — `Command::new` inherits the environment).
+  **Mutation that must redden it:** in a throwaway copy, hardcode the classification to
+  `root-resolution` → (c2) red on the pasted argv lines (a `-C` line reads `root-resolution`), and
+  (c1)'s control no longer reads the split. Second mutation: classify `-C` forms as `root-resolution`
+  in the copy → a worktree action's `ROOT-RESOLUTION SPAWNS` exceeds 1 → red.
 - [ ] F-19 (R-4 / AC4 — pair leg 1: no branching outside the mock module, EXCEPT the named survivors)
   **Executor:** TESTER (grep is a shell verb). Construct the pattern, never spell it:
   `$pat = 'mock_' + 'mode\('`; then
@@ -315,7 +342,7 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   |---|---|---|---|
   | SM-1 mock-mode predicate sites outside the mock module | `$pat = 'mock_' + 'mode'; [regex]::Matches((Get-Content .opencode/scripts/pipeline-state.rs -Raw), $pat).Count` **and** the line-based `Select-String` form | the named survivor set only (3 symbols), zero unaccounted | a new branching helper outside the module |
   | SM-2 genuine external raw-gh call sites outside the adapters | `$pat = 'run_' + 'gh\('; [regex]::Matches(..., $pat).Count` **and** `Select-String` | the restatement governs: **no raw spawn (`Command::new(` / `.spawn()`) outside the adapters — 0**, as asserted by `check-ports-seam.ps1`. `run_gh` survives as a thin FORWARDER (`ports().gh.raw(args)`), so a non-zero `run_gh(` call-site count is EXPECTED and is not the metric (the original "46 → 0" is unreachable by the forwarder form and was restated by the Architect) | a raw spawn outside the adapters → count > 0 |
-  | SM-3 root-resolution spawns per process | the F-16/F-17/F-18 probe report | **≤ 1** | cache removed → N≥2 |
+  | SM-3 root-resolution spawns per process | the `-Ac3Trace` receipt (F-16/F-17/F-18) | **≤ 1** | cache removed → N≥2 |
   | SM-4 harness total + failures | F-6's four-line comparison vs the **post-sync** baseline commit | identical `Total:`, zero `Failed:` | an added or deleted `Test-Script` |
   **Expected:** all four reported with their command and output. **Edge:** every absolute census figure in this row is **stale and must be re-derived at the tested tip** — they have been wrong on this spec four times (`Command::new` 7 vs 5, `mock_mode` 17 vs 15, `run_gh` 48, `project_root` 61 vs 58) because each was measured on a different tree. At `60158ad` the measured census is: `Command::new(` **6**, `.spawn()` **2** (all 8 inside `mod adapters`), `mock_mode` **5** (1 definition + 1 selection + 3 named survivors), `run_gh(` **47** (1 definition + 46 forwarder call sites + 1 comment), `project_root(` **59** (1 definition + 58 forwarders). Never assert the backlog's "13 → 0" / "42 → 0" — those literals are unsatisfiable on the shipped code. Report the drift explicitly rather than quietly matching the card.
   **SUPERSESSION (recorded by the Tester, round 1, at `60158ad`).** The SM-2 target cell read, before this edit:
@@ -330,8 +357,11 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   proved) **Executor:** TESTER. **Expected:** `.opencode/scripts/check-ports-seam.ps1` exists, and all
   three of the following pass:
   (a) `powershell -File .opencode/scripts/check-ports-seam.ps1` → exit **0**;
-  (b) `powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest` → exit **0**, printing one
-  line per control (the family convention: exit 0 = every control passed, 1 = a control failed);
+  (b) `powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest` → exit **0**, printing
+  `SELFTEST: PASS (all six controls passed)` **and six** `CONTROL n (RED|GREEN)` lines — count them in
+  the pasted output (the family convention: exit 0 = every control passed, 1 = a control failed; the
+  count is asserted, never eyeballed — that is what keeps this row in step with the guard when a
+  control is added);
   (c) it is **CI-wired AND not skippable on a pipeline-only PR** — `.github/workflows/validate.yml`
   contains the two `run:` steps (the check AND the check with `-SelfTest`) **and the path filter of the
   leg they land in names the new script's path**. Assert by quoting all three: the two `run:` lines and
@@ -341,6 +371,18 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   without a filter change is **skipped** on a pipeline-only PR, and the aggregating `validate` job
   accepts `skipped`, so the required check goes green **without running the guard**. A vacuous CI step is
   worse than none, because it looks like protection.
+  **BLOCKED (external) — a NAMED dependency, not a re-cut.** This row asserts the **shipped**
+  `.github/workflows/validate.yml`. It is **RED by construction on today's `main`** because the three
+  coupled edits — the guard `run:` step, its `-SelfTest` `run:` step, and **both** `docs` path-filter
+  entries (`.opencode/scripts/check-ports-seam.ps1` **and** `.opencode/scripts/pipeline-state.rs`) —
+  exist only in the staged file and are **un-merged**. They are complete and verified in **PR #3268**
+  (`maint/parser-backtick`, CLEAN, all five checks green): on that PR the `docs-validate` leg runs and
+  the guard executes (`AC4 mock-predicate sites outside the adapters: 3`; `SM-2 raw spawn sites outside
+  the adapters: 0`). Until the human merges #3268, report this row **BLOCKED (external: #3268)** — never
+  PASS, and **never** satisfied by pointing at the staged file: a row that asserts the staging instead
+  of the wiring passes while the guard runs in no CI job, which is the same defect class as a document
+  claiming a mechanism it does not have. The `**Mutation that must redden it:**` legs below are
+  recorded, and become executable once #3268 merges; before that the row is BLOCKED, not run.
   **Edge:** a `check-*.ps1` **without** `-SelfTest` would be the **first in the family**
   (`check-sqlite-retired.ps1`, `check-navigation-retired.ps1`, `check-navigation-prose-retired.ps1`,
   `check-plan-drivability.ps1`, `check-companion-commands-retired.ps1`, `inspect-webview-config.ps1`

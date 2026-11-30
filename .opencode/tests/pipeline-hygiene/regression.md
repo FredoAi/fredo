@@ -152,8 +152,10 @@ regression here is a silent behaviour change that `test-scripts.ps1` would not s
 - [ ] R-25 (R-3b — the error path is not cached) **Expected:** with `git` absent from `PATH` (or the cwd
   outside any work tree), `Workspace::root()` returns `Err` **without** populating the cache, so the
   **same error text and non-zero exit** occur on every call — not just the first.
-  **Executor:** TESTER. **Required test data:** a `PATH` from which `git` is excluded (the same probe
-  directory mechanism F-18 uses), plus a call path that resolves the root more than once.
+  **Executor:** TESTER. **Required test data:** a `PATH` from which `git` is excluded — build a
+  throwaway directory holding only the executables the action needs and prepend it; no `git` shim is
+  involved, because AC3's instrument is trace2-based (the probe-directory shim F-18 once described is
+  retired) — plus a call path that resolves the root more than once.
   **Edge:** this is the specific hazard of caching: `OnceLock` cannot cache an `Err`, which is the
   natural implementation — a later "improvement" to `OnceCell<Result<…>>` would freeze a transient
   failure and change behaviour. The row exists to make that edit redden.
