@@ -97,8 +97,12 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
     // The gap this closes: the two shipped declaration pins are ID order (the
     // `it` above) and SHAPE-SET membership (the `it` below). A risk SWAP between
     // the fill and delete declarations — ids unchanged, shape set unchanged —
-    // keeps BOTH green while `orderSurfaceDigest` moves. Only the id→risk PAIRING
-    // catches it, and that is asserted here. A future lawful action addition or
+    // keeps BOTH of those green while `orderSurfaceDigest` moves. (The
+    // registry/classifier row further down DOES sample delete's risk through
+    // `classifyOrder`, so a swap is not wholly silent today; what no row reads is
+    // THIS ordered projection of the declared surface — fill's risk, delete's
+    // undoable, or the four triples in order.) So the id→risk PAIRING over the
+    // declaration is asserted here. A future lawful action addition or
     // reclassification updates this array in the same change (AC4 / R-4d's
     // standing duty).
     expect(
