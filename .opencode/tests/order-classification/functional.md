@@ -10,7 +10,8 @@
 > template REQUIRES `static` for a stated-table/totality AC. AC4 is a compile-time arm, a set-equality
 > assertion and a documented duty - `static`. AC3 is a prove-a-negative source sweep plus copy pinned
 > by exact-string suites - `static`. AC2's decision and dispatch legs are unit rows; its observing rows
-> are `live` and carry a `tauri_webview_dom_snapshot` receipt plus ONE `telemetry_spans` reading. Every
+> are `live` and carry the live receipt their own row names (a `tauri_webview_dom_snapshot` receipt or a
+> live in-webview reading), plus the one `telemetry_spans` reading where the row names one. Every
 > row names its own policy inline.
 >
 > **Binding names are the Architect's `### Binding Names` block.** No row drives a name that block
@@ -210,8 +211,9 @@
   (`data-wireframe-element-count`) are unchanged.
   **Control in the SAME round:** a resolved `wireframe.selection.describe` selection -> ticker `done`,
   NO question - so the question is not the ticker's only output.
-  **Receipt:** the dom snapshot (a live webview receipt) PLUS one `telemetry_spans` reading for the same
-  turn: `event_type = 'companion.injection'`, `orderActionCount = 4` (the population witness).
+  **Receipt:** the dom snapshot (a live webview receipt) for the same turn. **NO `telemetry_spans` leg on
+  this row** - its subject is what the user reads (AC2 / R-2a); the population witness belongs to F-C21
+  alone (`## Fix Plan (round 2)` / FIX-2).
   **FAIL if:** the ticker reads `refused` (today's value), the reply is the refusal sentence, a dialog
   appears, the document moved, or the row reads `Working in…` while the user is being asked.
   **Edge:** an ask in Doom Mode (speech suppressed -> the reply surface still carries the question);
@@ -400,20 +402,68 @@
   **Edge:** a ONE-action surface (the join must render a single label without a dangling separator).
 
 - [ ] **F-C21 (NFR / regression invariant) - `[live]` the telemetry witness does not move: ONE live reading plus proof-by-construction.**
-  **Drive:** ONE placed-Wireframe turn on the spec tip (a single session on this issue - no second
-  concurrent session, which would collide with the per-issue env/lease invariant).
-  **Expected:** the `companion.injection` span carries `orderActionCount = 4` and a NON-EMPTY
-  `orderSurfaceDigest` (quoted verbatim); and
-  `git diff a6046732 -- apps/ui/src/shared/order/wireframeOrderSurface.ts apps/ui/src/shared/app-intelligibility/injection.ts`
-  prints NOTHING - the declarations AND the digest producer are byte-identical to `a6046732`, so the
-  digest cannot have moved. Both readings are quoted, never summarised.
-  **FAIL if:** the count differs, the digest is empty/absent, or the diff is non-empty (this slice adds
-  and reclassifies no action).
+  **Drive:** ONE placed-Wireframe turn at the served tip (a single session on this issue - no second
+  concurrent session, which would collide with the per-issue env/lease invariant). Then, in the LIVE
+  webview at that tip: (i) `readOrderSurface('wireframe')`
+  (`apps/ui/src/shared/order/actionRisk.ts:231`); (ii) that surface fed to the shipped
+  `buildCompanionInjectionFacts` (`apps/ui/src/shared/app-intelligibility/injection.ts:182`) as
+  `orderSurface`; (iii) the same builder with NO `orderSurface` key; (iv) ONE `telemetry_spans` read of
+  the turn's `companion.injection`.
+  **Leg (a) - static, the digest PRODUCER:**
+  `git diff a6046732 -- apps/ui/src/shared/app-intelligibility/injection.ts apps/ui/src/shared/app-intelligibility/screenOutline.ts`
+  prints NOTHING - the canonical serializer (`injection.ts:92-94`) and `contentDigest`
+  (`screenOutline.ts:158`) are byte-identical to `a6046732`, so the function that turns the input into
+  the digest cannot have changed. Quoted, never summarised.
+  **The digest INPUT is proven as DATA, not by eye-reading a diff (FIX-1's landed pin):**
+  `wireframeOrderSurface.test.ts:84-116` - `the ORDERED [id, risk, undoable] triples are the digest
+  input - a risk swap between ids reddens` - asserts the four `[id, risk, undoable]` triples IN ORDER
+  (describe/read/false, fill/changing/true, delete/destructive/true, new/destructive/false).
+  **The `wireframeOrderSurface.ts` diff leg is WITHDRAWN** (Fix Plan round 2, FIX-3): that file IS ST-1's
+  planned change (its expected diff is the four planned hunks - the import, the register body, the
+  executor-record retyping, the narrowing guard), so an EMPTY diff there would be the FAIL (G-500).
+  **Nothing is lost by withdrawing it:** the canonical projection hashes ONLY `id`/`risk`/`undoable`, so a
+  `label`, `description`, `args` or `consequence` edit cannot move the digest and is outside this
+  invariant; those fields are pinned elsewhere (F-C5 / F-C7, the shape membership now at
+  `wireframeOrderSurface.test.ts:118-128` and the irreversible action's non-empty consequence at
+  `:136-139`). What no row read before this pin is the ORDERED `[id, risk, undoable]` projection of the
+  declared surface - the literal digest input. (A fill/delete `risk` swap is **not** wholly silent in that
+  file: `classifies each declared action` reddens through `classifyOrder(delete).risk` at `:147`. The pin
+  is what covers all twelve cells, in order.)
+  **Leg (b) - live, the population and the field's discrimination (a placed-Wireframe turn, live webview):**
+  (i) `readOrderSurface('wireframe')` is NON-NULL with **4 actions** - the PRODUCT's own mount populated
+  it, not a test fixture
+  (`apps/ui/src/applications/wireframe/components/WireframeEditor.tsx:73` ->
+  `registerWireframeOrderSurface`);
+  (ii) the shipped builder fed that LIVE surface returns `orderActionCount === 4`, a **NON-EMPTY**
+  `orderSurfaceDigest` that EQUALS the ordered triples' digest recomputed in the SAME reading -
+  `contentDigest(JSON.stringify(actions.map((a) => [a.id, a.risk, a.undoable])))` through the shipped
+  `contentDigest` (`screenOutline.ts:158`) - and `!== EMPTY_ORDER_SURFACE_DIGEST` (`injection.ts:81-83`);
+  (iii) **green-green control, same builder, NO surface** (G-522): `orderActionCount === 0` and
+  `orderSurfaceDigest === EMPTY_ORDER_SURFACE_DIGEST` - the documented "declares none" branch
+  (`injection.ts:200-204`), correct today and staying correct;
+  (iv) the ONE `telemetry_spans` read of the ACTUAL turn's `companion.injection`, recorded VERBATIM and
+  labelled **FINDING #3245-1 - DISCLOSED, NOT SCORED**. Round 1 read `orderActionCount: 0` /
+  `orderSurfaceDigest: "15202279b28c9e"` (the empty-table digest); that hex is a RECORDED OBSERVATION,
+  never a pinned expectation. The finding, stated in the row so it cannot be read as a pass: **a placed
+  and an unplaced turn are indistinguishable on this field today**, because `screenTurnExtras`
+  (`CompanionEntity.tsx:319-324`) builds the facts with no `orderSurface`. If the psql credential wedge
+  (G-375) recurs, the named app-pool fallback (`db_connect {connectionId:"builtin-fredo"}` +
+  `db_query_execute` over `telemetry_spans`) is accepted, disclosed the same way.
+  **FAIL if:** (i) is `null` or not 4 actions; (ii) is not `4`, is the empty digest, or is not the digest
+  recomputed from the same live surface in the same reading; (iii) is not `0` + `EMPTY_ORDER_SURFACE_DIGEST`
+  (a control that did not fire leaves the reading unproven); or leg (a) prints a hunk. **The (b)(iv)
+  telemetry VALUE is never a pass/fail input** - the row fails only if that read is absent, and it must be
+  quoted with the finding label.
   **Command control (so an empty diff is a reading, not a dead command):** the same form over a file this
-  slice DOES change (`apps/ui/src/shared/order/orderReply.ts`) prints a diff.
+  slice DOES change (`apps/ui/src/shared/order/orderReply.ts`) prints `1 file changed, 45 insertions(+)`.
   **Comparator control (G-520):** the unit suite computes the digest for a supplied surface with one
-  declaration's `risk` flipped and asserts it DIFFERS - so "equal" is not the comparator's only answer.
-  **Edge:** an unplaced turn (`0` / the empty-table digest - present, not absent).
+  declaration's `risk` flipped and asserts it DIFFERS (`injection.test.ts:149-162`) - so "equal" is not
+  the comparator's only answer; leg (b)(ii)/(iii) re-executes that discrimination live.
+  **Non-goals (stated so the row is not over-read):** no literal digest hex is pinned; the row does NOT
+  assert that the turn path supplies the surface (it does not - that is FINDING #3245-1's future spec);
+  and "NON-EMPTY digest" is never weakened to "present".
+  **Edge (the finding's shape):** a placed and an unplaced turn read the SAME `0` / empty-table digest
+  today - the field is PRESENT, not absent, and is not a discriminator until FINDING #3245-1 is fixed.
 
 ---
 
@@ -425,8 +475,10 @@
 2. A `[static]` sweep passes only when its script prints (a) its scanned-file count, (b) every resolved
    path it read, (c) its pattern set, and (d) its positive control's observed number. Exit `2` (zero
    scan, missing subject, or a control that did not fire) is a FAILED DRIVE, never a pass.
-3. A `[live]` row passes only with the `tauri_webview_dom_snapshot` receipt AND the one
-   `telemetry_spans` reading named in the row. A live row resting on prose is a FAIL.
+3. A `[live]` row passes only on **the live receipt its OWN row names** - a `tauri_webview_dom_snapshot` /
+   `find_element` receipt, or a live in-webview execution reading (a module read taken in the running
+   webview) - PLUS the one `telemetry_spans` reading **where the row names one**. A row that names no
+   `telemetry_spans` reading owes none; a live row resting on prose is a FAIL.
 4. A count row passes only at the invariant's scope (registry-wide: 1 app, 4 declared, 4 executors), never
    at a narrower run.
 5. A finish sentence is judged byte-for-byte; case, punctuation and quoting are part of the reading.
