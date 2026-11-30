@@ -79,6 +79,11 @@ Bug reports, feature requests, and questions live in **GitHub Discussions**, not
 - [ ] Evidence is included in the PR description (screenshots and/or command output, before and after) — the PR template has an Evidence section for this
 - [ ] No refactor-only changes (see [Non-goals](#non-goals))
 - [ ] Documentation is updated if the change affects user-facing behavior or build steps
+- [ ] If this change lets an installed application write files (a file/asset capability, a writable
+  resource directory, a per-app cache path), the canonical `<id>/manifest.json` is integrity-pinned
+  in this same PR — covered by the install record's digest set and verified before the manifest is
+  read — because an unpinned manifest is authored by the code it constrains
+  ([SECURITY.md § Installed Applications](docs/SECURITY.md))
 - [ ] AI-assisted contributions are disclosed (see below)
 
 ## Contribution Priorities

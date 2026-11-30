@@ -8,10 +8,11 @@
           "additionalProperties": false,
           "properties": {
             "tables": {
-              "description": "The tables the application declares. Presence of capabilities.data declares the data.tables capability; declare an empty list when the application writes to no table.",
+              "description": "The tables the application declares. Presence of capabilities.data declares the data.tables capability; declare an empty list when the application writes to no table. At most 16 tables (declaring exactly 16 is allowed; 17 is refused). The declared row budget — see x-fredo-data-caps — may total at most 100000 rows.",
               "items": {
                 "$ref": "#/$defs/table"
               },
+              "maxItems": 16,
               "type": "array"
             }
           },
@@ -112,8 +113,10 @@
     },
     "retention": {
       "additionalProperties": false,
+      "description": "A table's row bound. maxRows is REQUIRED when this object is present, because a declaration whose maxRows is absent or null leaves the table with no row bound at all (\"maxRows\": null and a ttlDays-only retention are both refused). At most 10000 (declaring exactly 10000 is allowed; 10001 is refused).",
       "properties": {
         "maxRows": {
+          "maximum": 10000,
           "minimum": 0,
           "type": "integer"
         },
@@ -122,6 +125,9 @@
           "type": "integer"
         }
       },
+      "required": [
+        "maxRows"
+      ],
       "type": "object"
     },
     "table": {
@@ -162,7 +168,7 @@
   "$id": "https://fredo.dev/schemas/fredo-app-1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
+  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
   "properties": {
     "capabilities": {
       "$ref": "#/$defs/capabilities"
@@ -223,6 +229,17 @@
   ],
   "title": "Fredo application manifest (manifestVersion 1)",
   "type": "object",
+  "x-fredo-data-caps": {
+    "limitsAreInclusive": true,
+    "maxRowsPerPackage": 100000,
+    "maxRowsPerTable": 10000,
+    "maxTables": 16,
+    "notExpressibleInJsonSchema": [
+      "the per-package row total (a sum over the array, which JSON Schema cannot express)",
+      "the per-table default for a table that declares no retention object"
+    ],
+    "rowsPerTableDefault": 10000
+  },
   "x-fredo-entry-extensions": {
     "document": ".html",
     "module": ".js"

@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "check": "node bin/fredo-app.mjs --help",
-    "test": "node --test __tests__/package.test.mjs __tests__/cli.test.mjs __tests__/conformance.test.mjs"
+    "test": "node --test __tests__/package.test.mjs __tests__/cli.test.mjs __tests__/conformance.test.mjs __tests__/caps.test.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

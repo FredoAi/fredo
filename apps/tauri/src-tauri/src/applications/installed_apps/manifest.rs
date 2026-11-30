@@ -78,6 +78,34 @@ pub const MAX_DISPLAY_NAME_CHARS: usize = 64;
 /// `description` maximum length, in characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 280;
 
+/// Declared data bound: the most tables one package may declare.
+///
+/// **Inclusive** — exactly this many tables install; one more is refused
+/// (`capabilities.data.tables`, R-1.1). This copies the shipped archive-budget
+/// semantics (`archive.rs` refuses only past its cap).
+pub const MAX_DECLARED_TABLES: usize = 16;
+
+/// Declared data bound: the most rows one declared table may declare
+/// (`retention.maxRows`), and the default a table that declares no `retention`
+/// receives.
+///
+/// **Inclusive** — exactly this many rows install; one more is refused
+/// (`capabilities.data.tables[<i>].retention.maxRows`, R-1.2). Must equal
+/// `infrastructure::application_data::lifecycle::DEFAULT_MAX_ROWS`, pinned by a
+/// test **deliberately as two independent literals** so a drift in either side
+/// reddens (an alias could not fail).
+pub const MAX_DECLARED_ROWS_PER_TABLE: u64 = 10_000;
+
+/// Declared data bound: the most rows one PACKAGE may declare, summed over its
+/// tables (`capabilities.data.tables`, R-3.1).
+///
+/// **Inclusive** — exactly this many declared rows install; one more is
+/// refused. Must equal `infrastructure::rtdb::store::RTDB_DEFAULT_MAX_ROWS` —
+/// the canonical store's own global row cap, i.e. an installed package may not
+/// declare a larger footprint than the store's own declared budget. Pinned by a
+/// test as an independent literal.
+pub const MAX_DECLARED_ROWS_PER_PACKAGE: u64 = 100_000;
+
 /// The document-extension rule for `entry.document`.
 pub const ENTRY_DOCUMENT_EXTENSION: &str = ".html";
 /// The module-extension rule for `entry.module`.
@@ -714,6 +742,138 @@ fn read_capability_version(capabilities: &Map<String, Value>) -> InstalledAppRes
     Ok(version)
 }
 
+/// The declared row budget of ONE table: its `retention.maxRows` when it
+/// declares one, else [`MAX_DECLARED_ROWS_PER_TABLE`].
+///
+/// This is the ONE place the "declared `retention.maxRows`, else the per-table
+/// default" rule is written — the per-table ceiling and the per-package total
+/// both read a table's budget through it, so the two can never disagree.
+fn declared_row_budget(table: &ApplicationDataTableDeclaration) -> u64 {
+    table
+        .retention
+        .as_ref()
+        .and_then(|retention| retention.max_rows)
+        .unwrap_or(MAX_DECLARED_ROWS_PER_TABLE)
+}
+
+/// The declared-data caps (R-1.1, R-1.2, R-3.1, R-3.2).
+///
+/// Run **LAST** inside [`read_capability_data`], after the per-table reader and
+/// after the shared declaration model's `validate()`, so every existing refusal
+/// keeps its exact precedence and text (NFR-2): a package that is within the
+/// caps sees no change at all, and a package with an earlier defect still gets
+/// that defect's code.
+///
+/// Pure: the whole input is the parsed declaration — no clock, no store query,
+/// no filesystem call, no `SettingsStore` read (NFR-5). That is what lets
+/// [`super::store::install_archive`] refuse before the first filesystem
+/// mutation.
+///
+/// Order (binding — the count wins over the total, so a 17-table package always
+/// sees the count message regardless of what it declares per table):
+/// R-1.1 table count → R-1.2 per-table ceiling → R-3.2 no unbounded `retention`
+/// → R-3.1 per-package row total.
+fn check_declared_data_budget(
+    tables: &[ApplicationDataTableDeclaration],
+) -> InstalledAppResult<()> {
+    // R-1.1 — the table count.
+    if tables.len() > MAX_DECLARED_TABLES {
+        let count = tables.len();
+        let first_over = tables[MAX_DECLARED_TABLES].name.as_str();
+        return Err(InstalledAppError::field(
+            InstalledAppRefusalCode::ManifestInvalidField,
+            "capabilities.data.tables",
+            format!(
+                "capabilities.data.tables declares {count} tables; an installed application may \
+                 declare at most {MAX_DECLARED_TABLES} (the first table beyond the limit is \
+                 capabilities.data.tables[{MAX_DECLARED_TABLES}] \"{first_over}\")."
+            ),
+        ));
+    }
+
+    // R-1.2 — one table's declared row ceiling.
+    for (index, table) in tables.iter().enumerate() {
+        let Some(declared) = table
+            .retention
+            .as_ref()
+            .and_then(|retention| retention.max_rows)
+        else {
+            continue;
+        };
+        if declared > MAX_DECLARED_ROWS_PER_TABLE {
+            return Err(InstalledAppError::field(
+                InstalledAppRefusalCode::ManifestInvalidField,
+                format!("capabilities.data.tables[{index}].retention.maxRows"),
+                format!(
+                    "capabilities.data.tables[{index}] (\"{}\") declares maxRows {declared}; an \
+                     installed application may declare at most {MAX_DECLARED_ROWS_PER_TABLE} \
+                     rows per table.",
+                    table.name
+                ),
+            ));
+        }
+    }
+
+    // R-3.2 — a PRESENT `retention` must carry an integer `maxRows`. Under
+    // `resolve_retention` a present object whose `maxRows` is absent or null
+    // normalises the whole bound to idle, so `{"maxRows": null}`, `{}` and a
+    // `ttlDays`-only object all leave the table with NO row bound at all. A
+    // table that declares no `retention` key at all is fine (it gets the
+    // default), which is why this checks presence first.
+    for (index, table) in tables.iter().enumerate() {
+        let Some(retention) = table.retention.as_ref() else {
+            continue;
+        };
+        if retention.max_rows.is_none() {
+            return Err(InstalledAppError::field(
+                InstalledAppRefusalCode::ManifestInvalidField,
+                format!("capabilities.data.tables[{index}].retention.maxRows"),
+                format!(
+                    "capabilities.data.tables[{index}] (\"{}\") declares a retention object \
+                     without an integer maxRows; an installed application's tables must carry a \
+                     row bound, so declare maxRows (at most {MAX_DECLARED_ROWS_PER_TABLE}); \
+                     \"maxRows\": null and a ttlDays-only retention are refused because either \
+                     leaves the table with no row bound at all.",
+                    table.name
+                ),
+            ));
+        }
+    }
+
+    // R-3.1 — the declared row total across the package.
+    let total = tables
+        .iter()
+        .fold(0u64, |sum, table| sum.saturating_add(declared_row_budget(table)));
+    if total > MAX_DECLARED_ROWS_PER_PACKAGE {
+        // Name the table at which the RUNNING total first exceeds the limit
+        // (manifest order), and report the whole declared total.
+        let mut running = 0u64;
+        let mut crossing = tables.len() - 1;
+        for (index, table) in tables.iter().enumerate() {
+            running = running.saturating_add(declared_row_budget(table));
+            if running > MAX_DECLARED_ROWS_PER_PACKAGE {
+                crossing = index;
+                break;
+            }
+        }
+        let crossing_name = tables[crossing].name.as_str();
+        let table_count = tables.len();
+        return Err(InstalledAppError::field(
+            InstalledAppRefusalCode::ManifestInvalidField,
+            "capabilities.data.tables",
+            format!(
+                "capabilities.data.tables declares a total of {total} rows across \
+                 {table_count} tables; an installed application may declare at most \
+                 {MAX_DECLARED_ROWS_PER_PACKAGE} rows in total (the running total first \
+                 exceeds the limit at capabilities.data.tables[{crossing}] \
+                 \"{crossing_name}\")."
+            ),
+        ));
+    }
+
+    Ok(())
+}
+
 /// `capabilities.data`: presence declares the `data.tables` capability.
 fn read_capability_data(
     capabilities: &Map<String, Value>,
@@ -780,6 +940,11 @@ fn read_capability_data(
             format!("capabilities.data.tables is not a usable declaration: {error}"),
         ));
     }
+
+    // The declared-data caps run LAST (NFR-2): every rule above — and every
+    // refusal this reader already produced — keeps its exact precedence, so no
+    // existing fixture's code moves. See `check_declared_data_budget`.
+    check_declared_data_budget(&tables)?;
 
     Ok(Some(CapabilityDataDeclaration { tables }))
 }
@@ -1396,6 +1561,246 @@ mod tests {
         assert_eq!(error.field.as_deref(), Some("capabilities.data.tables"));
     }
 
+    // ── Declared-data caps (Spec #3240, ST-1) ──────────────────────────────
+    //
+    // All three limits are INCLUSIVE (exactly the limit installs, limit + 1 is
+    // refused) — the shipped archive-budget semantics, so the install
+    // vocabulary has ONE boundary shape.
+
+    /// One declared table carrying exactly one application-owned column and, if
+    /// given, a raw `retention` object (the refusal under test turns on the
+    /// OBJECT's shape, so the fixture authors it verbatim).
+    fn caps_table_json(name: &str, retention: Option<Value>) -> Value {
+        let mut table = serde_json::json!({
+            "name": name,
+            "primaryKey": ["id"],
+            "columns": [
+                { "name": "id", "type": "TEXT", "nullable": false, "owner": "application" }
+            ]
+        });
+        if let Some(retention) = retention {
+            table["retention"] = retention;
+        }
+        table
+    }
+
+    /// A valid manifest whose `capabilities.data.tables` is exactly `tables`.
+    fn caps_manifest_json(tables: Vec<Value>) -> Value {
+        let mut value = declared_manifest_json();
+        value["capabilities"]["data"]["tables"] = Value::Array(tables);
+        value
+    }
+
+    /// `count` tables named `table_<i>`, each declaring `retention.maxRows`.
+    fn caps_tables_with_max_rows(count: usize, max_rows: u64) -> Vec<Value> {
+        (0..count)
+            .map(|index| {
+                caps_table_json(
+                    &format!("table_{index}"),
+                    Some(serde_json::json!({ "maxRows": max_rows })),
+                )
+            })
+            .collect()
+    }
+
+    /// The three limits are the plan's values, and the two row limits are pinned
+    /// against the runtime bounds they must not exceed. Deliberately TWO
+    /// independent literals per pair: an alias could never fail this.
+    #[test]
+    fn declared_data_caps_are_the_plans_values() {
+        assert_eq!(MAX_DECLARED_TABLES, 16);
+        assert_eq!(MAX_DECLARED_ROWS_PER_TABLE, 10_000);
+        assert_eq!(MAX_DECLARED_ROWS_PER_PACKAGE, 100_000);
+        assert_eq!(
+            MAX_DECLARED_ROWS_PER_TABLE,
+            crate::infrastructure::application_data::lifecycle::DEFAULT_MAX_ROWS,
+            "the per-table ceiling must be the bound every declared table receives at runtime"
+        );
+        assert_eq!(
+            MAX_DECLARED_ROWS_PER_PACKAGE,
+            crate::infrastructure::rtdb::store::RTDB_DEFAULT_MAX_ROWS as u64,
+            "the per-package budget must not exceed the canonical store's own row cap"
+        );
+    }
+
+    /// R-1.1 — exactly the cap installs and cap + 1 is refused, **built so the
+    /// count is the only possible cause**: every table declares `maxRows: 100`,
+    /// so the 17-table package's declared total is 1,700 — far under the row
+    /// total. A count fixture built at the maximum per-table value would breach
+    /// the total as well and would stay green with the count check deleted.
+    #[test]
+    fn a_package_at_the_table_cap_installs_and_one_more_is_refused() {
+        let at_cap = caps_manifest_json(caps_tables_with_max_rows(MAX_DECLARED_TABLES, 100));
+        assert!(
+            parse_value(&at_cap).is_ok(),
+            "exactly {MAX_DECLARED_TABLES} tables must install (the limit is inclusive)"
+        );
+
+        let expected_detail = "capabilities.data.tables declares 17 tables; an installed \
+             application may declare at most 16 (the first table beyond the limit is \
+             capabilities.data.tables[16] \"table_16\").";
+
+        let over = caps_manifest_json(caps_tables_with_max_rows(MAX_DECLARED_TABLES + 1, 100));
+        let error = parse_value(&over).expect_err("17 tables");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.data.tables"));
+        assert_eq!(error.detail, expected_detail);
+
+        // The count runs BEFORE the row total, so a 17-table package whose
+        // declared rows would also breach the total still sees the count message.
+        let both = caps_manifest_json(caps_tables_with_max_rows(
+            MAX_DECLARED_TABLES + 1,
+            MAX_DECLARED_ROWS_PER_TABLE,
+        ));
+        let error = parse_value(&both).expect_err("both caps breached");
+        assert_eq!(error.detail, expected_detail);
+    }
+
+    /// R-1.2 — exactly the ceiling installs and ceiling + 1 is refused. ONE
+    /// table only, so the package total cannot fire.
+    #[test]
+    fn a_table_at_the_row_ceiling_installs_and_one_more_is_refused() {
+        let at_cap = caps_manifest_json(vec![caps_table_json(
+            "events",
+            Some(serde_json::json!({ "maxRows": MAX_DECLARED_ROWS_PER_TABLE })),
+        )]);
+        assert!(
+            parse_value(&at_cap).is_ok(),
+            "exactly the ceiling must install (the limit is inclusive)"
+        );
+
+        let over = caps_manifest_json(vec![caps_table_json(
+            "events",
+            Some(serde_json::json!({ "maxRows": MAX_DECLARED_ROWS_PER_TABLE + 1 })),
+        )]);
+        let error = parse_value(&over).expect_err("one row over the ceiling");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.data.tables[0].retention.maxRows")
+        );
+        assert_eq!(
+            error.detail,
+            "capabilities.data.tables[0] (\"events\") declares maxRows 10001; an installed \
+             application may declare at most 10000 rows per table."
+        );
+    }
+
+    /// R-3.1 — 10 tables × 10,000 = 100,000 installs; 11 × 10,000 = 110,000 is
+    /// refused. Both are under the 16-table count, so the TOTAL is the only
+    /// possible cause.
+    #[test]
+    fn a_package_at_the_row_total_installs_and_one_more_is_refused() {
+        let at_cap = caps_manifest_json(caps_tables_with_max_rows(
+            10,
+            MAX_DECLARED_ROWS_PER_TABLE,
+        ));
+        assert!(
+            parse_value(&at_cap).is_ok(),
+            "exactly the total must install (the limit is inclusive)"
+        );
+
+        let over = caps_manifest_json(caps_tables_with_max_rows(
+            11,
+            MAX_DECLARED_ROWS_PER_TABLE,
+        ));
+        let error = parse_value(&over).expect_err("one table past the total");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.data.tables"));
+        assert_eq!(
+            error.detail,
+            "capabilities.data.tables declares a total of 110000 rows across 11 tables; an \
+             installed application may declare at most 100000 rows in total (the running total \
+             first exceeds the limit at capabilities.data.tables[10] \"table_10\")."
+        );
+    }
+
+    /// R-3.2 — a PRESENT `retention` without an integer `maxRows` is refused in
+    /// all three shapes (`"maxRows": null`, a `ttlDays`-only object, and `{}`),
+    /// naming the exact path. Under `resolve_retention` each of them normalises
+    /// the whole bound to idle, so the table would have no row bound at all.
+    #[test]
+    fn a_retention_object_without_an_integer_max_rows_is_refused() {
+        for retention in [
+            serde_json::json!({ "maxRows": null }),
+            serde_json::json!({ "ttlDays": 30 }),
+            serde_json::json!({}),
+        ] {
+            let value =
+                caps_manifest_json(vec![caps_table_json("notes", Some(retention.clone()))]);
+            let error = parse_value(&value).expect_err("a present retention must carry maxRows");
+            assert_eq!(
+                error.code,
+                InstalledAppRefusalCode::ManifestInvalidField,
+                "retention {retention} must be refused"
+            );
+            assert_eq!(
+                error.field.as_deref(),
+                Some("capabilities.data.tables[0].retention.maxRows")
+            );
+            assert_eq!(
+                error.detail,
+                "capabilities.data.tables[0] (\"notes\") declares a retention object without an \
+                 integer maxRows; an installed application's tables must carry a row bound, so \
+                 declare maxRows (at most 10000); \"maxRows\": null and a ttlDays-only retention \
+                 are refused because either leaves the table with no row bound at all."
+            );
+        }
+    }
+
+    /// R-3.2's discriminator — a table that declares NO `retention` key at all
+    /// still installs (it gets the per-table default). Without this control a
+    /// rule that refused every package would pass the three refusals above.
+    #[test]
+    fn a_table_without_a_retention_key_installs_with_the_default_budget() {
+        let value = caps_manifest_json(vec![caps_table_json("notes", None)]);
+        let manifest = parse_value(&value).expect("no retention key is valid");
+        let table = &manifest
+            .capabilities
+            .as_ref()
+            .expect("declared")
+            .data_tables()[0];
+        assert!(table.retention.is_none());
+        assert_eq!(declared_row_budget(table), MAX_DECLARED_ROWS_PER_TABLE);
+
+        // The default arm also feeds the total: 10 defaulted tables are exactly
+        // 100,000 (accepted) and 11 are refused, though no table declares a
+        // `maxRows` at all.
+        let defaulted = |count: usize| {
+            caps_manifest_json(
+                (0..count)
+                    .map(|index| caps_table_json(&format!("table_{index}"), None))
+                    .collect(),
+            )
+        };
+        assert!(parse_value(&defaulted(10)).is_ok());
+        let error = parse_value(&defaulted(11)).expect_err("defaults sum past the total");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.data.tables"));
+        assert!(
+            error.detail.contains("a total of 110000 rows across 11 tables"),
+            "the refusal names the total: {}",
+            error.detail
+        );
+    }
+
+    /// A declared `maxRows: 0` is a legal ceiling (the schema's `minimum: 0`), so
+    /// it installs — the caps refuse only values ABOVE their limits.
+    #[test]
+    fn a_zero_row_retention_is_accepted() {
+        let value = caps_manifest_json(vec![caps_table_json(
+            "notes",
+            Some(serde_json::json!({ "maxRows": 0 })),
+        )]);
+        let manifest = parse_value(&value).expect("zero is a legal ceiling");
+        let table = &manifest
+            .capabilities
+            .as_ref()
+            .expect("declared")
+            .data_tables()[0];
+        assert_eq!(declared_row_budget(table), 0);
+    }
+
     // ── Rule 4-6: manifestVersion ──────────────────────────────────────────
 
     #[test]
@@ -1899,8 +2304,13 @@ mod schema_artifact {
                 "range that excludes the host is host_incompatible); (2) the entry.* path rules ",
                 "(relative POSIX, no '..', no absolute/drive/scheme form, the documented ",
                 "extensions); (3) the declared table model (unique table and column names, a ",
-                "primary key naming declared columns); (4) entry_missing, which depends on the ",
-                "files actually packed. `capabilities` is optional and its absence means ZERO ",
+                "primary key naming declared columns); ",
+                "(4) entry_missing, which depends on the files actually packed; ",
+                "(5) the declared-data row total — the sum of every table's declared row ",
+                "budget (its retention.maxRows, or the per-table default for a table that ",
+                "declares no retention object) — which JSON Schema cannot express; ",
+                "(6) the per-table default row budget itself. ",
+                "`capabilities` is optional and its absence means ZERO ",
                 "declared reach — never 'everything except a deny list'."
             ),
             "type": "object",
@@ -1993,10 +2403,23 @@ mod schema_artifact {
                 "retention": {
                     "type": "object",
                     "additionalProperties": false,
+                    "required": ["maxRows"],
                     "properties": {
-                        "maxRows": { "type": "integer", "minimum": 0 },
+                        "maxRows": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": MAX_DECLARED_ROWS_PER_TABLE
+                        },
                         "ttlDays": { "type": "integer", "minimum": 0 }
-                    }
+                    },
+                    "description": format!(
+                        "A table's row bound. maxRows is REQUIRED when this object is present, \
+                         because a declaration whose maxRows is absent or null leaves the table \
+                         with no row bound at all (\"maxRows\": null and a ttlDays-only retention \
+                         are both refused). At most {MAX_DECLARED_ROWS_PER_TABLE} (declaring \
+                         exactly {MAX_DECLARED_ROWS_PER_TABLE} is allowed; {} is refused).",
+                        MAX_DECLARED_ROWS_PER_TABLE + 1
+                    )
                 },
                 "column": {
                     "type": "object",
@@ -2055,10 +2478,17 @@ mod schema_artifact {
                                 "tables": {
                                     "type": "array",
                                     "items": { "$ref": "#/$defs/table" },
-                                    "description": concat!(
-                                        "The tables the application declares. Presence of ",
-                                        "capabilities.data declares the data.tables capability; ",
-                                        "declare an empty list when the application writes to no table."
+                                    "maxItems": MAX_DECLARED_TABLES,
+                                    "description": format!(
+                                        "The tables the application declares. Presence of \
+                                         capabilities.data declares the data.tables capability; \
+                                         declare an empty list when the application writes to no \
+                                         table. At most {MAX_DECLARED_TABLES} tables (declaring \
+                                         exactly {MAX_DECLARED_TABLES} is allowed; {} is \
+                                         refused). The declared row budget — see \
+                                         x-fredo-data-caps — may total at most \
+                                         {MAX_DECLARED_ROWS_PER_PACKAGE} rows.",
+                                        MAX_DECLARED_TABLES + 1
                                     )
                                 }
                             }
@@ -2079,6 +2509,17 @@ mod schema_artifact {
                         "else: there is no backend command of its own to declare."
                     )
                 }
+            },
+            "x-fredo-data-caps": {
+                "maxTables": MAX_DECLARED_TABLES,
+                "maxRowsPerTable": MAX_DECLARED_ROWS_PER_TABLE,
+                "maxRowsPerPackage": MAX_DECLARED_ROWS_PER_PACKAGE,
+                "limitsAreInclusive": true,
+                "rowsPerTableDefault": MAX_DECLARED_ROWS_PER_TABLE,
+                "notExpressibleInJsonSchema": [
+                    "the per-package row total (a sum over the array, which JSON Schema cannot express)",
+                    "the per-table default for a table that declares no retention object"
+                ]
             },
             "x-fredo-entry-extensions": {
                 "document": ENTRY_DOCUMENT_EXTENSION,
@@ -2203,6 +2644,67 @@ mod schema_artifact {
                 "document": ENTRY_DOCUMENT_EXTENSION,
                 "module": ENTRY_MODULE_EXTENSION
             })
+        );
+    }
+
+    /// The declared-data caps are published as DATA in the generated artifact
+    /// (R-2.3 / G-494): the kit reads `x-fredo-data-caps` instead of keeping a
+    /// second hand-written copy of the constants, and the three JSON-Schema-
+    /// expressible limits sit where a schema consumer expects them.
+    #[test]
+    fn the_schema_carries_the_caps_as_data() {
+        let schema: Value =
+            serde_json::from_str(&generate_manifest_schema()).expect("the schema parses");
+
+        assert_eq!(
+            schema["x-fredo-data-caps"],
+            json!({
+                "maxTables": MAX_DECLARED_TABLES,
+                "maxRowsPerTable": MAX_DECLARED_ROWS_PER_TABLE,
+                "maxRowsPerPackage": MAX_DECLARED_ROWS_PER_PACKAGE,
+                "limitsAreInclusive": true,
+                "rowsPerTableDefault": MAX_DECLARED_ROWS_PER_TABLE,
+                "notExpressibleInJsonSchema": [
+                    "the per-package row total (a sum over the array, which JSON Schema cannot express)",
+                    "the per-table default for a table that declares no retention object"
+                ]
+            }),
+            "the caps extension is generated from the parser's own constants"
+        );
+
+        assert_eq!(
+            schema["$defs"]["capabilities"]["properties"]["data"]["properties"]["tables"]
+                ["maxItems"],
+            json!(MAX_DECLARED_TABLES),
+            "tables.maxItems is MAX_DECLARED_TABLES (the inclusive ceiling)"
+        );
+        assert_eq!(
+            schema["$defs"]["retention"]["required"],
+            json!(["maxRows"]),
+            "a present retention object must carry maxRows (R-3.2)"
+        );
+        assert_eq!(
+            schema["$defs"]["retention"]["properties"]["maxRows"]["maximum"],
+            json!(MAX_DECLARED_ROWS_PER_TABLE),
+            "retention.maxRows.maximum is MAX_DECLARED_ROWS_PER_TABLE"
+        );
+        assert_eq!(
+            schema["$defs"]["retention"]["properties"]["maxRows"]["minimum"],
+            json!(0),
+            "the floor is unchanged: a zero-row ceiling is legal"
+        );
+        assert_eq!(
+            schema["$defs"]["table"]["additionalProperties"],
+            json!(false),
+            "the caps do not open the table object"
+        );
+        assert_eq!(
+            schema["x-fredo-refusal-codes"]
+                .as_array()
+                .expect("the refusal vocabulary is an array")
+                .len(),
+            22,
+            "the caps grow no refusal code"
         );
     }
 }
