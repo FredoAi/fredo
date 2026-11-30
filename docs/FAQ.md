@@ -53,7 +53,11 @@ Yes (Spec #3244). Every app **declares a plain description of itself**, and on e
 
 Two things are worth knowing:
 - **The screen read is bounded and local.** Fredo keeps only a capped, text-only outline of the screen (120 elements / 8 KB) alongside the screenshot, and the whole pair is produced **on your machine, in-process — it never goes over the network**.
-- **A capture takes whatever is in front.** Fredo cannot raise a particular app's window, so if you have several app windows overlapping, the look Fredo gets can be of whichever is on top at that spot. Keep the app you are talking about in front. (Region-scoped ordering, #3246, is where this matters most.)
+- **A capture takes whatever is in front.** Fredo cannot raise a particular app's window, so if you have several app windows overlapping, the look Fredo gets can be of whichever is on top at that spot. Keep the app you are talking about in front. (To name a *part* of the app instead of the whole app, see the region question below.)
+
+### Can I point at just one part of the screen instead of the whole app?
+
+Yes (Spec #3246). With the companion open in an app, press **Point at an area** on the composer's subject row and drag a rectangle over the part you mean; the composer then shows the area (for example `240 × 180`) with a **Clear** control, and the next order treats that rectangle — not the whole app — as its subject. Fredo reads the area from the app you are working in: the rectangle is clamped to that app's own window frame, and the capture is refused with a plain sentence when that app is not in front in Fredo's window, rather than guessing at what is underneath. The area belongs to the instruction you are composing: it clears when the order settles, when you close the composer, or when you switch to another app. Typing the same instruction and naming the target reaches the same outcome, so pointing is always optional. Two honest limits: an **installed app** that runs in its own separate window cannot be pointed at (Fredo says so instead of approximating), and the rectangle is still a *top-most* screen read — an always-on-top overlay drawn over Fredo can still contribute pixels, so the label names the area's app, not the pixels' provenance.
 
 ### Can I choose whether an app opens in the main window or in its own window?
 
