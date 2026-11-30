@@ -38,6 +38,7 @@ import {
   utf8ByteLength,
 } from '../../app-intelligibility/screenOutline';
 import type { ScreenOutline, ScreenPair } from '../../app-intelligibility/screenOutline';
+import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
 import type { AppDescription } from '../../app-intelligibility/description';
 import type { LlmMessage } from '../../../app/adapters/HostAdapter';
 
@@ -84,6 +85,18 @@ export interface QueuedCompanionSend {
    * byte-identical legacy message pair.
    */
   readonly context?: CompanionGrounding;
+  /**
+   * Spec #3246 (R-1.6) — the queued turn's injected pair, so a REGION turn queued
+   * behind an in-flight generation is still region-scoped when it drains. ABSENT
+   * KEY when the send carried no pair (G-413): the drained turn then builds the
+   * byte-identical legacy message pair.
+   */
+  readonly screen?: ScreenPair;
+  /**
+   * Spec #3246 (R-1.6) — the queued turn's resolved description (the screen
+   * message's header). ABSENT KEY when the send carried none.
+   */
+  readonly description?: AppDescription;
 }
 
 export interface CompanionSendQueue {
@@ -115,14 +128,22 @@ export function createCompanionSendQueue(): CompanionSendQueue {
     enqueue(text: string, options?: CompanionAskOptions): CompanionSendResult {
       const id = crypto.randomUUID();
       const context = options?.context;
-      // #3120 ST-3 — carry the grounding context across the wait. The key is
-      // OMITTED (not `undefined`) for a legacy send so the drained turn rebuilds
-      // the byte-identical legacy message pair.
-      if (context !== undefined) {
-        items.push({ id, text, context });
-      } else {
-        items.push({ id, text });
-      }
+      const screen = options?.screen;
+      const description = options?.description;
+      // #3120 ST-3 — carry the grounding context across the wait. Spec #3246
+      // (R-1.6) — carry the PAIR and its description too: a region turn queued
+      // behind an in-flight generation must still be region-scoped when it drains
+      // (the subject lives on the pair, so dropping it would silently downgrade
+      // the drained turn to whole-app). Every optional key is OMITTED (never an
+      // explicit `undefined`) when the send did not carry it, so a legacy send
+      // drains to the byte-identical legacy message pair.
+      items.push({
+        id,
+        text,
+        ...(context !== undefined ? { context } : {}),
+        ...(screen !== undefined ? { screen } : {}),
+        ...(description !== undefined ? { description } : {}),
+      });
       return { outcome: 'queued', queuePosition: items.length, queueId: id };
     },
     dequeue(): QueuedCompanionSend | undefined {
@@ -175,25 +196,55 @@ export function companionGroundingContent(options?: CompanionAskOptions): string
 /**
  * Spec #3244 ST-4 — the human-readable header for the screen-context message:
  * the app's identity and declared description (R-2b), when known. Always ends
- * with a newline when non-empty, so the outline line below it is separate.
+ * with a newline when non-empty, so the lines below it are separate.
  */
 function screenContextHeader(description: AppDescription | undefined): string {
   if (description === undefined) return '';
   return `APP: ${description.name} (${description.appId})\nDESCRIPTION: ${description.description}\n`;
 }
 
+/** The label that separates the message's region line / header from the outline. */
+const SCREEN_CONTEXT_OUTLINE_LABEL = 'OUTLINE: ';
+
+/**
+ * Spec #3246 (R-1.1) — the ONE line that names the region a turn is scoped to:
+ * its rectangle in CSS px, viewport-relative (the space the user drew in), and
+ * the sentence that says what it MEANS. Rendered only for a region-scoped turn,
+ * so a whole-app turn's message stays byte-identical (R-1.2).
+ *
+ * The values are rounded for the model's benefit (the same integers the badges
+ * paint); the PHYSICAL receipt rect is converted from the UNROUNDED selection at
+ * the capture seam (UI/UX §11: CSS px and physical px are never equated).
+ */
+export function screenRegionContextLine(region: ScreenRegion): string {
+  const x = Math.round(region.x);
+  const y = Math.round(region.y);
+  const width = Math.round(region.width);
+  const height = Math.round(region.height);
+  return `REGION: ${x},${y},${width},${height} (CSS px, viewport-relative; the subject of this order)\n`;
+}
+
 /**
  * Spec #3244 ST-4 — fit the outline so the WHOLE screen-context message (header
- * + outline JSON) stays within `SCREEN_OUTLINE_MAX_BYTES`. Exported so the caller
- * measures the SAME outline it hands the turn: the injection facts (the live
- * receipt) must describe the bytes that actually crossed.
+ * + the optional region line + outline JSON) stays within
+ * `SCREEN_OUTLINE_MAX_BYTES`. Exported so the caller measures the SAME outline it
+ * hands the turn: the injection facts (the live receipt) must describe the bytes
+ * that actually crossed.
+ *
+ * Spec #3246 — the REGION line is charged against the budget BEFORE the outline
+ * is fitted (R-1.1 budget ordering): a truncated screen keeps the line that names
+ * its subject. The region line is ABSENT for a whole-app turn, which is what keeps
+ * the legacy message's fitted outline byte-identical (R-1.2).
  */
 export function fitScreenContextOutline(
   outline: ScreenOutline,
   description?: AppDescription,
+  region?: ScreenRegion,
 ): ScreenOutline {
   const header = screenContextHeader(description);
-  const budget = SCREEN_OUTLINE_MAX_BYTES - utf8ByteLength(header);
+  const regionLine = region === undefined ? '' : screenRegionContextLine(region);
+  const budget =
+    SCREEN_OUTLINE_MAX_BYTES - utf8ByteLength(header) - utf8ByteLength(regionLine);
   return fitOutlineToBytes(outline, Math.max(0, budget));
 }
 
@@ -205,13 +256,19 @@ export function fitScreenContextOutline(
  * `null` (no `screen`) is the legacy case: the message list is untouched. The
  * message is bounded by `SCREEN_OUTLINE_MAX_BYTES` OVERALL — the outline is
  * trimmed (and `truncated` set) until it fits, never sent over-cap.
+ *
+ * Spec #3246 — a region-scoped pair adds exactly ONE `REGION:` line between the
+ * header and the outline, and the fitter charges it first. A whole-app pair has
+ * no region and therefore produces the byte-identical shipped message (R-1.2).
  */
 export function companionScreenContextContent(options?: CompanionAskOptions): string | null {
   const screen = options?.screen;
   if (screen === undefined) return null;
   const header = screenContextHeader(options?.description);
-  const fitted = fitScreenContextOutline(screen.outline, options?.description);
-  return `${header}OUTLINE: ${serializeOutline(fitted)}`;
+  const region = screen.region;
+  const regionLine = region === undefined ? '' : screenRegionContextLine(region);
+  const fitted = fitScreenContextOutline(screen.outline, options?.description, region);
+  return `${header}${regionLine}${SCREEN_CONTEXT_OUTLINE_LABEL}${serializeOutline(fitted)}`;
 }
 
 /**

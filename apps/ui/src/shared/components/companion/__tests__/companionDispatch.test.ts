@@ -27,14 +27,17 @@ import {
   fitScreenContextOutline,
   queuedWaitingCopy,
   resolveSendOutcome,
+  screenRegionContextLine,
 } from '../companionDispatch';
 import { COMPANION_CAPABILITY_LIMITS } from '../../../companion/grounding';
 import type { CompanionGrounding } from '../../../companion/grounding';
 import {
   SCREEN_OUTLINE_MAX_BYTES,
+  serializeOutline,
   utf8ByteLength,
 } from '../../../app-intelligibility/screenOutline';
 import type { ScreenOutline } from '../../../app-intelligibility/screenOutline';
+import type { ScreenRegion } from '../../../app-intelligibility/regionSelection';
 import type { AppDescription } from '../../../app-intelligibility/description';
 
 const PERSONA = 'You are Fredo, a friendly, concise desktop assistant.';
@@ -424,5 +427,176 @@ describe('#3244 ST-4 — the screen pair becomes ONE bounded system message', ()
     const fitted = fitScreenContextOutline(raw, DESCRIPTION);
     expect(fitted.truncated).toBe(true);
     expect(fitted.nodes.length).toBeLessThan(raw.nodes.length);
+  });
+});
+
+// ── Spec #3246 C2 — the region leg of the screen-context message ─────────────
+
+describe('#3246 C2 — the REGION line and the byte-budget ordering (R-1.1)', () => {
+  const DESCRIPTION: AppDescription = {
+    appId: 'wireframe',
+    name: 'Wireframe',
+    description: 'Draw and edit a wireframe document.',
+  };
+
+  // A region over the top-left quarter of a 400 × 300 app frame.
+  const REGION: ScreenRegion = { x: 0, y: 0, width: 120, height: 80 };
+
+  function outline(count: number): ScreenOutline {
+    return {
+      nodes: Array.from({ length: count }, (_unused, index) => ({
+        role: 'button',
+        name: `Control ${index}`,
+        tag: 'button',
+        bbox: [index, index * 2, 40, 20] as const,
+      })),
+      truncated: false,
+    };
+  }
+
+  const HEADER = `APP: ${DESCRIPTION.name} (${DESCRIPTION.appId})\nDESCRIPTION: ${DESCRIPTION.description}\n`;
+
+  it('renders the region in ONE line, with the exact sentence and integers', () => {
+    expect(screenRegionContextLine(REGION)).toBe(
+      'REGION: 0,0,120,80 (CSS px, viewport-relative; the subject of this order)\n',
+    );
+    // Rounded for the model's benefit but never re-scaled — the line stays in the
+    // space the user drew in (the physical conversion is the capture's job).
+    expect(screenRegionContextLine({ x: 1.4, y: 2.6, width: 10.5, height: 20.4 })).toBe(
+      'REGION: 1,3,11,20 (CSS px, viewport-relative; the subject of this order)\n',
+    );
+  });
+
+  it('a region-scoped message carries exactly ONE REGION line, before the outline', () => {
+    const content = companionScreenContextContent({
+      screen: {
+        screenshotPngBase64: 'AAAA',
+        outline: outline(2),
+        region: REGION,
+        regionCaptureRect: { x: 0, y: 0, width: 120, height: 80 },
+      },
+      description: DESCRIPTION,
+    });
+    expect(content).not.toBeNull();
+    expect(content?.match(/REGION:/g)).toHaveLength(1);
+    expect(content?.startsWith(`${HEADER}REGION: 0,0,120,80`)).toBe(true);
+    expect(content?.indexOf('REGION:')).toBeLessThan(content?.indexOf('OUTLINE:') ?? -1);
+  });
+
+  it('a whole-app pair renders no REGION line and is byte-identical to the shipped message', () => {
+    const screen = { screenshotPngBase64: 'AAAA', outline: outline(2) };
+    const withRegionArgAbsent = companionScreenContextContent({
+      screen,
+      description: DESCRIPTION,
+    });
+    expect(withRegionArgAbsent).not.toContain('REGION:');
+    // The fitted outline for a whole-app turn is the shipped fit: the message is
+    // byte-identical because nothing was added and nothing was re-budgeted.
+    const fitted = fitScreenContextOutline(screen.outline, DESCRIPTION);
+    expect(withRegionArgAbsent).toBe(`${HEADER}OUTLINE: ${serializeOutline(fitted)}`);
+  });
+
+  it('charges the REGION line BEFORE fitting (the line survives, the outline yields)', () => {
+    // An outline sized to fit the WHOLE-APP budget with ~5 bytes to spare: it fits
+    // without a region line and cannot fit once that line is charged. Charging the
+    // line AFTER the fit (the defect world) would keep the node here.
+    const oneNode = (name: string): ScreenOutline => ({
+      nodes: [{ role: 'button', name, tag: 'button', bbox: [0, 0, 10, 10] }],
+      truncated: false,
+    });
+    const probeBytes = utf8ByteLength(serializeOutline(oneNode('x')));
+    const target = SCREEN_OUTLINE_MAX_BYTES - utf8ByteLength(HEADER) - 5;
+    const name = 'x'.repeat(Math.max(1, target - probeBytes + 1));
+    const boundary = oneNode(name);
+    expect(utf8ByteLength(serializeOutline(boundary))).toBeLessThanOrEqual(
+      SCREEN_OUTLINE_MAX_BYTES - utf8ByteLength(HEADER),
+    );
+
+    // The control: without a region the node fits.
+    const wholeApp = fitScreenContextOutline(boundary, DESCRIPTION);
+    expect(wholeApp.nodes).toHaveLength(1);
+    expect(wholeApp.truncated).toBe(false);
+
+    // With the region the same node does NOT fit — the line was charged first.
+    const regionScoped = fitScreenContextOutline(boundary, DESCRIPTION, REGION);
+    expect(regionScoped.nodes).toHaveLength(0);
+    expect(regionScoped.truncated).toBe(true);
+
+    // ... and the composed region message still carries its REGION line.
+    const content = companionScreenContextContent({
+      screen: {
+        screenshotPngBase64: 'AAAA',
+        outline: boundary,
+        region: REGION,
+        regionCaptureRect: { x: 0, y: 0, width: 120, height: 80 },
+      },
+      description: DESCRIPTION,
+    });
+    expect(content).toContain('REGION: 0,0,120,80');
+  });
+});
+
+describe('#3246 C2 — the queue carries the pair across the wait (R-1.6)', () => {
+  const DESCRIPTION: AppDescription = {
+    appId: 'wireframe',
+    name: 'Wireframe',
+    description: 'Draw and edit a wireframe document.',
+  };
+
+  const OUTLINE: ScreenOutline = {
+    nodes: [{ role: 'button', name: 'Save', tag: 'button', bbox: [1, 2, 3, 4] }],
+    truncated: false,
+  };
+
+  const REGION: ScreenRegion = { x: 10, y: 20, width: 120, height: 80 };
+
+  it('carries the region-scoped pair and its description on the queued item', () => {
+    const queue = createCompanionSendQueue();
+    const screen = {
+      screenshotPngBase64: 'AAAA',
+      outline: OUTLINE,
+      region: REGION,
+      regionCaptureRect: { x: 10, y: 20, width: 120, height: 80 },
+    };
+
+    const result = queue.enqueue('fill it green', { screen, description: DESCRIPTION });
+    const item = queue.dequeue();
+
+    // The subject rides the queue: a drained turn is still region-scoped.
+    expect(item?.screen).toBe(screen);
+    expect(item?.screen?.region).toEqual(REGION);
+    expect(item?.description).toBe(DESCRIPTION);
+    expect(item?.id).toBe(result.queueId);
+  });
+
+  it('carries a pair with NO region (a whole-app turn drains unchanged)', () => {
+    const queue = createCompanionSendQueue();
+    const screen = { screenshotPngBase64: 'AAAA', outline: OUTLINE };
+    queue.enqueue('whole app please', { screen });
+    const item = queue.dequeue();
+    expect(item?.screen).toBe(screen);
+    expect(Object.prototype.hasOwnProperty.call(item?.screen ?? {}, 'region')).toBe(false);
+  });
+
+  it('omits the screen / description keys for a send that carried neither (G-413)', () => {
+    const queue = createCompanionSendQueue();
+    queue.enqueue('legacy');
+    const item = queue.dequeue();
+
+    expect(item).toBeDefined();
+    const carried = item as object;
+    expect('screen' in carried).toBe(false);
+    expect('description' in carried).toBe(false);
+    expect(item).toEqual({ id: item?.id, text: 'legacy' });
+  });
+
+  it('carries the pair WITHOUT a description when that is all the send had', () => {
+    const queue = createCompanionSendQueue();
+    const screen = { screenshotPngBase64: 'AAAA', outline: OUTLINE };
+    queue.enqueue('pair only', { screen });
+    const item = queue.dequeue();
+    expect(item?.screen).toBe(screen);
+    expect('description' in (item as object)).toBe(false);
+    expect('context' in (item as object)).toBe(false);
   });
 });

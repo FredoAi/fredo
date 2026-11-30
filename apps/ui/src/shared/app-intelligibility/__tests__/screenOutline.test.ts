@@ -21,16 +21,56 @@ import {
   contentDigest,
   fitOutlineToBytes,
   outlineBytes,
+  projectOutlineInRegion,
   serializeOutline,
   simplifyDom,
   utf8ByteLength,
   type ScreenOutline,
 } from '@/shared/app-intelligibility/screenOutline';
+import type { ScreenRegion } from '@/shared/app-intelligibility/regionSelection';
 import { buildCompanionInjectionFacts, pairPathTaught } from '@/shared/app-intelligibility/injection';
 
 function render(html: string): HTMLElement {
   document.body.innerHTML = html;
   return document.body;
+}
+
+/**
+ * Give every `[data-box]` element the rectangle named by its attribute, as
+ * `left,top,width,height` in viewport CSS px. jsdom reports a zero rect for every
+ * element, so a box must be supplied for the intersection math to mean anything.
+ */
+function stubBoxes(container: HTMLElement): void {
+  for (const element of Array.from(container.querySelectorAll<HTMLElement>('[data-box]'))) {
+    const [left, top, width, height] = (element.getAttribute('data-box') ?? '0,0,0,0')
+      .split(',')
+      .map(Number) as [number, number, number, number];
+    element.getBoundingClientRect = () =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+  }
+}
+
+/** A three-control screen: one control left, one centre, one far right. */
+function threeControlScreen(): HTMLElement {
+  const root = render(`
+    <div data-fredo-app-id="wireframe">
+      <button data-box="10,10,40,20">Left control</button>
+      <button data-box="180,120,60,30">Centre control</button>
+      <button data-box="360,240,30,30">Right control</button>
+    </div>
+  `);
+  stubBoxes(root);
+  return root;
 }
 
 describe('the declared caps', () => {
@@ -115,6 +155,86 @@ describe('simplifyDom — a bounded, named projection', () => {
     const outline = simplifyDom(root, 0);
     expect(outline.nodes).toHaveLength(0);
     expect(outline.truncated).toBe(true);
+  });
+});
+
+describe('projectOutlineInRegion — the region-scoped outline (Spec #3246 R-1.1)', () => {
+  /** A region over the top-left quarter of the screen. */
+  const TOP_LEFT: ScreenRegion = { x: 0, y: 0, width: 120, height: 80 };
+
+  it('emits ONLY the nodes whose box intersects the region — a strict subset', () => {
+    const root = threeControlScreen();
+
+    // The fail control (G-520): the whole-app projection, at the same cap, sees
+    // all three. A region projection that sees them too is the defect world.
+    const wholeApp = simplifyDom(root, SCREEN_OUTLINE_MAX_NODES);
+    expect(wholeApp.nodes.map((node) => node.name)).toEqual([
+      'Left control',
+      'Centre control',
+      'Right control',
+    ]);
+
+    const region = projectOutlineInRegion(root, TOP_LEFT, SCREEN_OUTLINE_MAX_NODES);
+    expect(region.nodes.map((node) => node.name)).toEqual(['Left control']);
+    expect(region.truncated).toBe(false);
+
+    // Every emitted bbox really intersects the region (the row's assertion).
+    for (const node of region.nodes) {
+      const [x, y, width, height] = node.bbox;
+      expect(x < TOP_LEFT.x + TOP_LEFT.width).toBe(true);
+      expect(x + width > TOP_LEFT.x).toBe(true);
+      expect(y < TOP_LEFT.y + TOP_LEFT.height).toBe(true);
+      expect(y + height > TOP_LEFT.y).toBe(true);
+    }
+  });
+
+  it('a region with no named control yields an EMPTY outline, not a whole-app one', () => {
+    const root = threeControlScreen();
+    const empty: ScreenRegion = { x: 200, y: 0, width: 100, height: 40 };
+    const region = projectOutlineInRegion(root, empty, SCREEN_OUTLINE_MAX_NODES);
+    expect(region.nodes).toHaveLength(0);
+    expect(region.truncated).toBe(false);
+  });
+
+  it('the cap counts only ACCEPTED nodes — a rejected node never consumes it', () => {
+    const root = threeControlScreen();
+    // Two accepted nodes (left + centre) under a cap of 1, plus one rejected
+    // node to the right: the rejected node must not spend the budget.
+    const leftHalf: ScreenRegion = { x: 0, y: 0, width: 300, height: 300 };
+    const capped = projectOutlineInRegion(root, leftHalf, 1);
+    expect(capped.nodes).toHaveLength(1);
+    expect(capped.nodes[0]?.name).toBe('Left control');
+    expect(capped.truncated).toBe(true);
+  });
+
+  it('a zero-area node is never part of the subject (no surface to be inside one)', () => {
+    const root = render(`
+      <div data-fredo-app-id="wireframe">
+        <button data-box="10,10,0,0">Zero area</button>
+        <button data-box="10,10,40,20">Real button</button>
+      </div>
+    `);
+    stubBoxes(root);
+    const region = projectOutlineInRegion(root, TOP_LEFT, SCREEN_OUTLINE_MAX_NODES);
+    expect(region.nodes.map((node) => node.name)).toEqual(['Real button']);
+  });
+
+  it('shares every rule with simplifyDom (hidden subtrees, roles, testid absence)', () => {
+    const root = render(`
+      <div data-fredo-app-id="wireframe">
+        <button data-box="10,10,40,20" data-testid="wf-add">Add rectangle</button>
+        <button data-box="12,12,40,20" aria-hidden="true">Secret control</button>
+        <span data-box="14,14,40,20" hidden>Hidden text</span>
+        <p data-box="16,16,40,20">Prose in the region</p>
+      </div>
+    `);
+    stubBoxes(root);
+    const region = projectOutlineInRegion(root, TOP_LEFT, SCREEN_OUTLINE_MAX_NODES);
+    const byName = new Map(region.nodes.map((node) => [node.name, node]));
+    expect(byName.has('Secret control')).toBe(false);
+    expect(byName.has('Hidden text')).toBe(false);
+    expect(byName.get('Add rectangle')?.testid).toBe('wf-add');
+    expect(byName.get('Prose in the region')?.role).toBe('paragraph');
   });
 });
 

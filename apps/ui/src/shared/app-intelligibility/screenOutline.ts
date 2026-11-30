@@ -33,8 +33,19 @@
  * emitted node's `name` is a non-empty string. A hidden element (the `hidden`
  * attribute or `aria-hidden="true"`) and its whole subtree are skipped.
  *
+ * # A REGION of that screen (Spec #3246)
+ *
+ * [`projectOutlineInRegion`] is the SAME projection restricted to the nodes whose
+ * box intersects an indicated rectangle — the outline leg of a region-scoped turn
+ * (R-1.1). It shares every rule with [`simplifyDom`] (one walk, one name rule, one
+ * cap), so a region outline can never be a second, divergent projection, and
+ * `simplifyDom` itself is unchanged for the whole-app turn (R-1.2).
+ *
  * Pure by construction: no React, no IPC, no registry reads, no side effects.
  */
+
+import type { TargetRect } from './captureTarget';
+import type { ScreenRegion } from './regionSelection';
 
 /** One projected interactive/named element. */
 export interface ScreenOutlineNode {
@@ -61,11 +72,27 @@ export interface ScreenOutline {
  * The per-turn injected pair: a FRESH screenshot (ST-3's capture leg) plus this
  * module's outline (the DOM leg). Composed by the caller; this module owns the
  * `outline` half and the type.
+ *
+ * Spec #3246 — a turn MAY be scoped to a REGION of the placed app. The region
+ * rides the pair so it survives every hop the pair survives (including a queued
+ * send, R-1.6): absent key for a whole-app turn (G-413), never `null`.
  */
 export interface ScreenPair {
   /** A base64-encoded PNG of the target's current screen. */
   readonly screenshotPngBase64: string;
   readonly outline: ScreenOutline;
+  /**
+   * The region this turn is scoped to, in CSS px viewport-relative (the outline
+   * `bbox` space). ABSENT KEY for a whole-app turn (G-413).
+   */
+  readonly region?: ScreenRegion;
+  /**
+   * The PHYSICAL sub-rectangle the screenshot was cropped to — the receipt's
+   * `regionRect` unit (R-2.3), carried beside the CSS region so the derivation
+   * that builds the receipt never has to re-read the DOM or re-derive the scale.
+   * Present iff {@link ScreenPair.region} is (never an absent-key/wrong-unit pair).
+   */
+  readonly regionCaptureRect?: TargetRect;
 }
 
 /** The node cap `simplifyDom` enforces (planning value; ST-6 records the ceiling). */
@@ -275,14 +302,21 @@ function isSkipped(element: Element): boolean {
 }
 
 /**
- * Project `root`'s rendered DOM into at most `maxNodes` named nodes (pre-order).
+ * Project `root`'s rendered DOM into at most `maxNodes` named nodes (pre-order),
+ * keeping only the nodes `accept` admits.
  *
- * A node is emitted only when its accessible name is non-empty; a hidden element
- * (or one inside a skipped tag) contributes nothing, and its subtree is not
- * walked. `truncated` is `true` when at least one further named node existed
- * beyond the cap — never silently dropped, always declared.
+ * ONE walk for every projection: `simplifyDom` admits everything, a region
+ * projection admits only the nodes whose box intersects the region. The subtree
+ * of a rejected element is STILL walked (a container's own box may not intersect
+ * while a child's does), and a rejected node never consumes the cap — so a
+ * region outline is a subset of the whole-app outline at the same cap, never a
+ * shorter walk.
  */
-export function simplifyDom(root: Element, maxNodes: number): ScreenOutline {
+function projectDom(
+  root: Element,
+  maxNodes: number,
+  accept: (node: ScreenOutlineNode) => boolean,
+): ScreenOutline {
   const cap = Number.isFinite(maxNodes) ? Math.max(0, Math.floor(maxNodes)) : 0;
   const nodes: ScreenOutlineNode[] = [];
   let truncated = false;
@@ -291,8 +325,11 @@ export function simplifyDom(root: Element, maxNodes: number): ScreenOutline {
     if (isSkipped(element)) return;
     const name = accessibleName(element);
     if (name !== '') {
-      if (nodes.length < cap) nodes.push(buildNode(element, name));
-      else truncated = true;
+      const node = buildNode(element, name);
+      if (accept(node)) {
+        if (nodes.length < cap) nodes.push(node);
+        else truncated = true;
+      }
     }
     for (let index = 0; index < element.children.length; index += 1) {
       const child = element.children.item(index);
@@ -302,6 +339,56 @@ export function simplifyDom(root: Element, maxNodes: number): ScreenOutline {
 
   walk(root);
   return { nodes, truncated };
+}
+
+/**
+ * Project `root`'s rendered DOM into at most `maxNodes` named nodes (pre-order).
+ *
+ * A node is emitted only when its accessible name is non-empty; a hidden element
+ * (or one inside a skipped tag) contributes nothing, and its subtree is not
+ * walked. `truncated` is `true` when at least one further named node existed
+ * beyond the cap — never silently dropped, always declared.
+ */
+export function simplifyDom(root: Element, maxNodes: number): ScreenOutline {
+  return projectDom(root, maxNodes, () => true);
+}
+
+/**
+ * Does a projected node's box intersect `region`? Both are in viewport-relative
+ * CSS px (the space {@link ScreenOutlineNode.bbox} uses), so this is a plain
+ * rectangle intersection with no unit conversion.
+ *
+ * A zero-area box (width or height 0 — a node with no rendered surface) is
+ * treated as NOT intersecting: it cannot lie "inside an area" the user pointed
+ * at, and admitting it would make an invisible node part of the subject.
+ */
+function intersectsRegion(node: ScreenOutlineNode, region: ScreenRegion): boolean {
+  const [x, y, width, height] = node.bbox;
+  if (width <= 0 || height <= 0) return false;
+  return (
+    x < region.x + region.width &&
+    x + width > region.x &&
+    y < region.y + region.height &&
+    y + height > region.y
+  );
+}
+
+/**
+ * Spec #3246 — project the SAME bounded outline, restricted to the part of the
+ * screen the user indicated (R-1.1).
+ *
+ * The result is the outline leg of a region-scoped turn: every emitted node's
+ * box intersects `region`, the name rule and the hidden/skipped rules are the
+ * whole-app ones, and `truncated` declares a cap that bit exactly as
+ * {@link simplifyDom} would. An empty node list is a legal answer (a region can
+ * contain no named control) — the screenshot leg still carries the pixels.
+ */
+export function projectOutlineInRegion(
+  root: Element,
+  region: ScreenRegion,
+  maxNodes: number,
+): ScreenOutline {
+  return projectDom(root, maxNodes, (node) => intersectsRegion(node, region));
 }
 
 /** The exact serialized outline the turn carries and the digest is taken over. */
