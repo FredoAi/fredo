@@ -17,10 +17,18 @@
  *     is deliberately CAUSE-AGNOSTIC: it must not say "isn't open" (the app
  *     may be open and unfocused) and must not blame the capturer.
  *
+ * Spec #3246 C3 EXTENDS this module with the affordance's own sentences
+ * (UI/UX §10 C-1…C-7) for the same reason: the toggle, the frame label, the
+ * badge, the commit/clear/cancel/too-small announcements and the entry sentence
+ * are each ONE string from ONE place. Two modules holding a sentence a user can
+ * see is how a label and the behaviour that backs it drift apart (G-475).
+ *
  * The negotiated sentences are the plan's UI/UX §10 C-8 / C-9 verbatim — they
  * are pinned character-for-character in `__tests__/regionCopy.test.ts`, so a
  * reworded sentence reddens the pin rather than shipping (G-475).
  */
+
+import { MIN_REGION_SIDE_PX } from './regionSelection';
 
 /**
  * A blank app name must not produce a broken sentence ("… .  runs in its own
@@ -52,4 +60,67 @@ export function regionUnsupportedReply(appName: string): string {
 export function regionUnavailableReply(appName: string): string {
   const app = appLabel(appName, 'that app');
   return `I can't take an area of ${app} right now — it has to be open and in front of me in this window. I won't guess at what's underneath.`;
+}
+
+/* ── The affordance's own sentences (UI/UX §10 C-1…C-7) ────────────────────── */
+
+/**
+ * C-1 — the control's OWN effect: it enters point mode. Never "read part of the
+ * screen", which would claim the read happens on press (it happens at submit).
+ */
+export const REGION_TOGGLE_COPY = 'Point at an area';
+
+/** C-1 — the icon-only Clear control's accessible name (G-423). */
+export const REGION_CLEAR_LABEL = 'Clear the selected area';
+
+/**
+ * The instruction the surface's `aria-describedby` points at. It discloses the
+ * pointer-only limitation honestly: it asks for a drag and names the cancel key,
+ * and deliberately promises no key-based rectangle builder (§6).
+ */
+export const REGION_SELECTION_INSTRUCTION = 'Drag over the part you mean. Escape cancels.';
+
+/** `240 × 180` — CSS px, rounded for paint (the exact value stays unrounded in the store). */
+export function regionSizeLabel(width: number, height: number): string {
+  return `${Math.round(width)} × ${Math.round(height)}`;
+}
+
+/** C-3 — the frame label: the AREA and the app whose frame it was clamped to. */
+export function regionSelectionLabel(appName: string, width: number, height: number): string {
+  return `Area in ${appLabel(appName, 'this app')} · ${regionSizeLabel(width, height)}`;
+}
+
+/** C-2 — announced AFTER the surface mounts (never when no mode was entered). */
+export function regionPointingEntryAnnouncement(appName: string): string {
+  return `Pointing at an area in ${appLabel(appName, 'this app')}. ${REGION_SELECTION_INSTRUCTION}`;
+}
+
+/** C-4 — the commit announcement: the area, the app, and both input modalities. */
+export function regionCommittedAnnouncement(appName: string, width: number, height: number): string {
+  return `Area selected: ${Math.round(width)} by ${Math.round(height)} pixels in ${appLabel(appName, 'this app')}. Type or say your instruction, then send.`;
+}
+
+/**
+ * C-5 — the Clear control's effect, and ONLY that: the next instruction is for
+ * the whole app. Clearing the area cancels nothing, so it must not say it did.
+ */
+export function regionClearedAnnouncement(appName: string): string {
+  return `Area cleared. The next instruction is for all of ${appLabel(appName, 'this app')}.`;
+}
+
+/**
+ * C-7 — cancel: the attachment is unchanged, so "Nothing changed." is true iff
+ * cancel really did not drop an attached area (it does not — C3 never clears on
+ * a cancel).
+ */
+export function regionCancelAnnouncement(): string {
+  return 'Pointing cancelled. Nothing changed.';
+}
+
+/**
+ * C-6 — the too-small refusal. `{n}` is INTERPOLATED from `MIN_REGION_SIDE_PX`,
+ * never typed, so this sentence cannot drift from the guard that refuses it.
+ */
+export function regionTooSmallReply(): string {
+  return `That area is too small. Drag at least ${MIN_REGION_SIDE_PX} by ${MIN_REGION_SIDE_PX} pixels.`;
 }

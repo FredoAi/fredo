@@ -46,9 +46,31 @@ import type {
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
 import { readCompanionGrounding } from '../../companion/grounding';
-import { buildTurnScreenContext } from '../../app-intelligibility/screenContext';
+import { buildTurnScreenContext, findInWindowAppRoot } from '../../app-intelligibility/screenContext';
 import { buildCompanionInjectionFacts } from '../../app-intelligibility/injection';
 import type { CompanionInjectionFacts } from '../../app-intelligibility/injection';
+import {
+  classifyRegionCapture,
+  MIN_REGION_SIDE_PX,
+} from '../../app-intelligibility/regionSelection';
+import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
+import {
+  regionCancelAnnouncement,
+  regionClearedAnnouncement,
+  regionCommittedAnnouncement,
+  regionPointingEntryAnnouncement,
+  regionTooSmallReply,
+  regionUnavailableReply,
+  regionUnsupportedReply,
+} from '../../app-intelligibility/regionCopy';
+import {
+  clearPendingRegion,
+  commitPendingRegion,
+  readPendingRegion,
+  subscribePendingRegion,
+} from '../../app-intelligibility/regionStore';
+import { RegionSelectionSurface } from '../../app-intelligibility/RegionSelectionSurface';
+import { locateAppDescriptionSource } from '../../app-intelligibility/description';
 import {
   COMPANION_SPEECH_SEQ_ATTR,
   COMPANION_SPOKEN_ATTR,
@@ -321,8 +343,40 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
       ...(description !== undefined ? { description: description.description } : {}),
       outline: screen.outline,
       screenshotPngBase64: screen.screenshotPngBase64,
+      // Spec #3246 (R-2.3, C2 handoff) — the PHYSICAL rect the capture was
+      // cropped to rides the pair, so the receipt's `regionScope: 'region'` names
+      // the rectangle it actually read. ABSENT for a whole-app turn (never
+      // `null`/`0`), which is what makes the scope true rather than assumed.
+      ...(screen.regionCaptureRect !== undefined ? { regionRect: screen.regionCaptureRect } : {}),
     }),
   };
+}
+
+/**
+ * Spec #3246 (R-1.3 as amended by UI/UX D-1) — does the turn that just SETTLED
+ * end the attached region's lifetime?
+ *
+ * The region is read at each submit and cleared at the END of the order it was
+ * the subject of. An ask and a pending confirmation are NOT endings: Fredo is
+ * waiting for the user's next instruction, and that instruction is still about
+ * the area the user pointed at — clearing there would silently run the clarified
+ * order against the whole app (AC1 falsified in a reachable state). A running
+ * order is not an ending either. Everything else is: a plain companion turn
+ * that settled (`null` flight), and a `done` / `failed` / `refused` order.
+ */
+function shouldClearRegionOnSettle(): boolean {
+  const flight = readOrderFlightRecord();
+  if (flight === null) return true;
+  switch (flight.state) {
+    case 'done':
+    case 'failed':
+    case 'refused':
+      return true;
+    case 'running':
+    case 'needs-confirmation':
+    case 'needs-clarification':
+      return false;
+  }
 }
 
 function toTargetRect(rect: DOMRect): ReplyRect {
@@ -1256,6 +1310,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           skillPendingRef.current = false;
           console.log('[companion] llm-done received');
           isGeneratingRef.current = false;
+          // Spec #3246 (R-1.3, UI/UX D-1) — the turn SETTLED: end the attached
+          // region, unless this settle is an ask / pending confirmation (the
+          // answer is still about the same area, so its subject must survive).
+          if (shouldClearRegionOnSettle()) clearPendingRegion();
           // #2871 a11y (REQ-15 / DR-6) — announce the SETTLED reply ONCE, never per
           // token. `generationTextRef` is populated synchronously by `onToken`, so
           // the settle always reads the full reply (no updater-timing gap).
@@ -1320,6 +1378,9 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           const readable = companionReplyErrorCopy(raw);
           isGeneratingRef.current = false;
           generationErroredRef.current = true;
+          // Spec #3246 (R-1.3) — a FAILED turn is an ending: the region's subject
+          // is not inherited by the next order.
+          if (shouldClearRegionOnSettle()) clearPendingRegion();
           // #2918 ST-5 (R-9) — the error path NEVER asserts a model status: drop
           // any captured/asserted value so `error` can never be masked.
           modelStatusRef.current = undefined;
@@ -1429,15 +1490,26 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       if (!next) { setQueuedSendCount(0); return; }
       setQueuedSendCount(queue.size());
       announceGenerationRef.current = true;
-      // #3120 ST-3 — the queued turn keeps its grounding payload across the wait;
-      // a legacy send (absent key) rebuilds the byte-identical legacy pair.
+      // #3120 ST-3 — the queued turn keeps its grounding payload across the wait.
+      // Spec #3246 (R-1.6) — it keeps its PAIR and description too: a region turn
+      // queued behind an in-flight generation is still region-scoped when it
+      // drains (the subject lives on the pair). Every optional key is omitted
+      // when absent, so a legacy send rebuilds the byte-identical legacy pair.
+      const options: CompanionAskOptions = {
+        ...(next.context !== undefined ? { context: next.context } : {}),
+        ...(next.screen !== undefined ? { screen: next.screen } : {}),
+        ...(next.description !== undefined ? { description: next.description } : {}),
+      };
+      const hasOptions = Object.keys(options).length > 0;
       runGeneration(
         buildCompanionTurnMessages(
           next.text,
           FREDO_CHAT_PERSONA,
-          next.context !== undefined ? { context: next.context } : undefined,
+          hasOptions ? options : undefined,
         ),
         true,
+        undefined,
+        screenTurnExtras(hasOptions ? options : undefined),
       );
     };
 
@@ -1454,6 +1526,8 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       generationSettledRef.current = true;
       skillPendingRef.current = false;
       isGeneratingRef.current = false;
+      // Spec #3246 (R-1.3) — a pushed-skill settle is an ending too.
+      if (shouldClearRegionOnSettle()) clearPendingRegion();
       // #2918 ST-5 — the pushed-skill settle is a terminal path (the skill path
       // never emits `llm-status`): release any turn-scoped model status.
       modelStatusRef.current = undefined;
@@ -1700,8 +1774,11 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     useEffect(() => {
       if (resolvedPlacementAppId === null) {
         // Case 3 — the transition away from a resolved target: discard (AC-4).
-        // Idempotent, so a StrictMode double effect cannot flap it.
+        // Idempotent, so a StrictMode double effect cannot flap it. Spec #3246
+        // (R-1.3) — a closed composer / ended placement also ENDS the region: no
+        // subject survives the surface it was drawn for.
         clearPlacement();
+        clearPendingRegion();
         return;
       }
       const live = readPlacement();
@@ -1718,6 +1795,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         // the only way this effect could honour R-3b, and the reason a mid-flight
         // move used to orphan the flight.
         if (live.appId !== resolvedPlacementAppId) {
+          // Spec #3246 (R-1.3) — a PLACEMENT CHANGE ends the region: the rect was
+          // drawn inside the OLD app's frame and is not a rectangle of the new
+          // one (the geometry is frame-anchored, R-3.1).
+          clearPendingRegion();
           rescopePlacement(
             resolvedPlacementAppId,
             resolvedPlacementAppName ?? resolvedPlacementAppId,
@@ -1830,6 +1911,150 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       }, ERROR_HOLD_MS);
     }, [clearTimer, clearWatchdog, setState, playFlowAnim, playAnim, hideMessage, clearReplyOrDefer]);
 
+    // ── Spec #3246 C3 — the attached region + the gesture's entry checks ───────
+    //
+    // The store is SUBSCRIBED (not polled), and the value is filtered to the app
+    // the card is aimed at: a region is a rectangle of ONE app's frame, so a
+    // target that resolves to a different app must not inherit it.
+    const pendingRegion = useSyncExternalStore(
+      subscribePendingRegion,
+      readPendingRegion,
+      readPendingRegion,
+    );
+    const [regionPointing, setRegionPointing] = useState(false);
+    const [regionFocusNonce, setRegionFocusNonce] = useState(0);
+    const composerAppId = composerTarget.appId;
+    const composerAppName = composerTarget.appName ?? composerTarget.appId ?? '';
+    const attachedRegion: ScreenRegion | null =
+      pendingRegion !== null && composerAppId !== null && pendingRegion.appId === composerAppId
+        ? pendingRegion.region
+        : null;
+
+    /**
+     * Render a region refusal on the reply surface. The ANNOUNCEMENT is ungated
+     * on purpose (UI/UX §6): a refusal fired before any submit must still be
+     * audible, so it goes to the ONE polite region directly as well as through
+     * the shipped reply-surface channel.
+     */
+    const surfaceRegionRefusal = useCallback((copy: string) => {
+      setA11yAnnouncement(copy);
+      surfaceScreenUnavailable(copy);
+    }, [surfaceScreenUnavailable]);
+
+    /**
+     * Why point mode cannot be entered right now, or `null`.
+     *
+     * `classifyRegionCapture` is the ONE precedence table (tier → mount → focus →
+     * geometry). ENTRY has no geometry yet, so a nominal legal rectangle is
+     * passed: every geometry branch is unreachable for it and the answer is
+     * exactly "may an area of this app be pointed at at all?".
+     */
+    const regionEntryRefusal = useCallback(
+      (): 'separateWebview' | 'notMounted' | 'notFrontmost' | 'belowMinimum' | null => {
+        if (composerAppId === null) return 'notMounted';
+        return classifyRegionCapture(
+          { x: 0, y: 0, width: MIN_REGION_SIDE_PX, height: MIN_REGION_SIDE_PX },
+          {
+            origin:
+              locateAppDescriptionSource(composerAppId)?.origin === 'installed'
+                ? 'installed'
+                : 'built-in',
+            mounted: findInWindowAppRoot(composerAppId) !== null,
+            webviewFocused: typeof document === 'undefined' ? false : document.hasFocus(),
+          },
+        );
+      },
+      [composerAppId],
+    );
+
+    /** The typed sentence for a refusal (the region copy source owns both). */
+    const regionRefusalCopy = useCallback(
+      (refusal: 'separateWebview' | 'notMounted' | 'notFrontmost' | 'belowMinimum' | null): string =>
+        refusal === 'separateWebview'
+          ? regionUnsupportedReply(composerAppName)
+          : regionUnavailableReply(composerAppName),
+      [composerAppName],
+    );
+
+    /**
+     * UI/UX D-3 — the toggle is PRESENT whenever a placed app exists, and on an
+     * `installed` target it refuses at press instead of entering a mode it cannot
+     * run (a hidden toggle would make the refusal copy dead, and a disabled one
+     * would be the banned dead control).
+     */
+    const toggleRegionPointing = useCallback(() => {
+      if (regionPointing) {
+        // Cancel. The ATTACHED area is untouched — C-7's "Nothing changed." is
+        // true only because this path clears nothing.
+        setRegionPointing(false);
+        setA11yAnnouncement(regionCancelAnnouncement());
+        return;
+      }
+      const refusal = regionEntryRefusal();
+      if (refusal !== null) {
+        // States 6/7 — NO mode is entered (`aria-pressed` stays false) and no
+        // turn is dispatched; the typed sentence is the visible half.
+        surfaceRegionRefusal(regionRefusalCopy(refusal));
+        return;
+      }
+      setRegionPointing(true);
+      setA11yAnnouncement(regionPointingEntryAnnouncement(composerAppName));
+    }, [composerAppName, regionEntryRefusal, regionPointing, regionRefusalCopy, surfaceRegionRefusal]);
+
+    /** A valid selection released: it becomes the subject of the next turn(s). */
+    const commitRegionSelection = useCallback((region: ScreenRegion) => {
+      if (composerAppId === null) return;
+      commitPendingRegion(region, composerAppId);
+      setRegionPointing(false);
+      // The next act is the ORDER, so focus returns to the field.
+      setRegionFocusNonce((nonce) => nonce + 1);
+      setA11yAnnouncement(regionCommittedAnnouncement(composerAppName, region.width, region.height));
+    }, [composerAppId, composerAppName]);
+
+    /** The Clear control — the ONE explicit end the user asks for. */
+    const clearRegionSelection = useCallback(() => {
+      clearPendingRegion();
+      setRegionPointing(false);
+      setRegionFocusNonce((nonce) => nonce + 1);
+      setA11yAnnouncement(regionClearedAnnouncement(composerAppName));
+    }, [composerAppName]);
+
+    const cancelRegionSelection = useCallback(() => {
+      setRegionPointing(false);
+      setA11yAnnouncement(regionCancelAnnouncement());
+    }, []);
+
+    const refuseRegionSelection = useCallback((copy: string) => {
+      setRegionPointing(false);
+      surfaceRegionRefusal(copy);
+    }, [surfaceRegionRefusal]);
+
+    /** A degenerate release: visible on the surface (§5 state 5) and announced once. */
+    const announceRegionTooSmall = useCallback(() => {
+      setA11yAnnouncement(regionTooSmallReply());
+    }, []);
+
+    // R-1.3 — an order that reaches a TERMINAL state ends the region's lifetime,
+    // including when the reply had already settled while the order was running.
+    // An ask / pending confirmation is not an ending (the user's answer is still
+    // about the same area).
+    const orderFlightSettledState = orderFlight === null ? null : orderFlight.state;
+    useEffect(() => {
+      if (
+        orderFlightSettledState === 'done' ||
+        orderFlightSettledState === 'failed' ||
+        orderFlightSettledState === 'refused'
+      ) {
+        clearPendingRegion();
+      }
+    }, [orderFlightSettledState]);
+
+    // Closing the composer ends the gesture (the attachment itself is cleared by
+    // the placement effect, which sees the target go away).
+    useEffect(() => {
+      if (!composerOpen) setRegionPointing(false);
+    }, [composerOpen]);
+
     const handleComposerSubmit = useCallback((text: string) => {
       const resolved = buildTurnTarget(resolveBaseTargetApp(), text);
       const context = resolved.grounding ? { context: resolved.grounding } : undefined;
@@ -1844,17 +2069,30 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // never a blind turn.
       const appId = resolved.appId;
       const appName = resolved.appName;
+      // Spec #3246 (R-1.3) — READ the attached region at submit, never consume it:
+      // it must still be there for the ask-answer turn (UI/UX D-1). It applies
+      // only to the app whose frame it was drawn inside; a named target in the
+      // instruction that resolves to ANOTHER app does not inherit it.
+      const pending = readPendingRegion();
+      const region =
+        pending !== null && pending.appId === appId ? pending.region : undefined;
       void (async () => {
-        const screenContext = await buildTurnScreenContext(appId);
+        const screenContext = await buildTurnScreenContext(appId, region);
         if (screenContext.kind === 'unavailable') {
           const who = appName ?? appId;
           // R-1b: an app with no resolvable description gets the description
           // sentence (ST-1's ONE copy source), NOT the screen sentence — the two
-          // faults are different and must never share copy (G-505).
+          // faults are different and must never share copy (G-505). The two
+          // region reasons get the region copy source's own sentences (R-1.4 /
+          // R-3.2): the submit-time BELT behind the gesture's commit-time brace.
           surfaceScreenUnavailable(
             screenContext.reason === 'unknownApp'
               ? appNoDescriptionReply(who)
-              : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
+              : screenContext.reason === 'regionUnsupported'
+                ? regionUnsupportedReply(who)
+                : screenContext.reason === 'regionUnavailable'
+                  ? regionUnavailableReply(who)
+                  : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
           );
           return;
         }
@@ -2131,6 +2369,24 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           {a11yAnnouncement}
         </div>
 
+        {/* Spec #3246 C3 — the point-at-a-region surface. A SIBLING of the
+            composer (not a child) so its z-index 90 sits between app content and
+            the card at 103, exactly as the design specifies. Mounted while the
+            gesture is armed OR while an area is attached: `selected` renders the
+            persistent frame + label, `selecting` takes the pointer. */}
+        {surface === 'overlay' && composerOpen && composerAppId !== null && (regionPointing || attachedRegion !== null) ? (
+          <RegionSelectionSurface
+            appId={composerAppId}
+            appName={composerAppName}
+            mode={regionPointing ? 'selecting' : 'selected'}
+            {...(attachedRegion !== null ? { region: attachedRegion } : {})}
+            onCommit={commitRegionSelection}
+            onCancel={cancelRegionSelection}
+            onTooSmall={announceRegionTooSmall}
+            onUnavailable={refuseRegionSelection}
+          />
+        ) : null}
+
         {/* #3120 (rework) ST-2 — the ONE teleport-attached instruction box. It is
             rendered ONLY on the hosting OVERLAY (the composer never mounts at the
             home seat, in a non-hosting window, or while auto-hidden), and it sits
@@ -2169,6 +2425,14 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             }}
             // The ticker: the in-flight record, naming the app resolved at submit.
             orderFlight={orderFlight}
+            // Spec #3246 C3 — the attached region (the subject the card names) and
+            // the gesture's control state. The entity owns the store, the copy and
+            // the refusals; the composer paints them.
+            region={attachedRegion}
+            pointing={regionPointing}
+            onTogglePointing={toggleRegionPointing}
+            onClearRegion={clearRegionSelection}
+            inputFocusNonce={regionFocusNonce}
             // The Undo control's datum + handler. `undoLabel` is `null` when no
             // record remains, so the control leaves the tree with its record.
             undoLabel={undoLabel}

@@ -17,11 +17,17 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Icon, Text, chakra } from '@chakra-ui/react';
-import { LuArrowUp, LuX } from 'react-icons/lu';
+import { LuArrowUp, LuScan, LuX } from 'react-icons/lu';
 
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { resolveNamedAppMention } from '../../companion/composerTarget';
 import type { CompanionTurnTarget } from '../../companion/composerTarget';
+import {
+  REGION_CLEAR_LABEL,
+  REGION_TOGGLE_COPY,
+  regionSizeLabel,
+} from '../../app-intelligibility/regionCopy';
+import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
 import type { ReplyAvatarRect, ReplyRect } from './replySurfaceLayout';
 import {
   COMPOSER_H,
@@ -64,6 +70,36 @@ export const COMPANION_COMPOSER_SUBMIT_LABEL = 'Send instruction';
 export const COMPANION_COMPOSER_DISMISS_LABEL = 'Close instruction box';
 export const COMPANION_COMPOSER_TARGET_PREFIX = 'for ';
 export const COMPANION_COMPOSER_NO_TARGET_COPY = 'No app in front of Fredo';
+
+// ── Spec #3246 C3 — the region affordance's bound hooks ──────────────────────
+
+/** The `Point at an area` toggle (the composer's region control). */
+export const COMPANION_COMPOSER_REGION_TESTID = 'fredo-companion-composer-region';
+/** The toggle's accessible name (the bound constant, not a private string). */
+export const COMPANION_COMPOSER_REGION_LABEL = REGION_TOGGLE_COPY;
+/** The attached area's badge (`240 × 180`, CSS px). */
+export const COMPANION_COMPOSER_REGION_BADGE_TESTID = 'fredo-companion-composer-region-badge';
+/** The icon-only Clear control (`Clear the selected area`, G-423). */
+export const COMPANION_COMPOSER_REGION_CLEAR_TESTID = 'fredo-companion-composer-region-clear';
+/**
+ * The turn's screen-read scope on the composer root — ALWAYS present, so a
+ * refused press leaves a readable `'app'` (the "no silent no-op" proof, §11).
+ */
+export const REGION_SCOPE_ATTR = 'data-region-scope';
+/** The attached area's rect (`x,y,w,h` CSS px) — ABSENT when scope is `'app'`. */
+export const REGION_RECT_ATTR = 'data-region-rect';
+
+/**
+ * The DOM hook's rect value: `x,y,w,h` in CSS px, ROUNDED for paint. The stored
+ * region keeps its sub-pixel precision (the physical conversion starts from it);
+ * no assertion may read equality between this and the receipt's physical rect
+ * (UI/UX §11 — they are different units at dpr ≠ 1).
+ */
+export function regionRectHookValue(region: ScreenRegion): string {
+  return [region.x, region.y, region.width, region.height]
+    .map((value) => Math.round(value))
+    .join(',');
+}
 
 // ── Spec #3243 ST-8 — the hold-Space gesture's own copy ──────────────────────
 //
@@ -129,6 +165,37 @@ export function orderUndoLabel(actionLabel: string): string {
 
 /** Inner padding on the composer card (the textarea takes the rest). */
 const COMPOSER_PAD = 4;
+/**
+ * The card's own inter-row gap (`gap="1"` = 4 px), charged once per present
+ * extra row alongside `ORDER_TICKER_ROW_H`. A row painted but not charged here
+ * is exactly the geometry that lets the card cover Fredo (Q23 / G-253).
+ */
+const COMPOSER_ROW_GAP = 4;
+
+/**
+ * Spec #3246 C3 — the card's height, DERIVED from the rows it actually paints
+ * (G-253: never a nominal sum).
+ *
+ * The field's own text height plus one `ORDER_TICKER_ROW_H` row and one
+ * `COMPOSER_ROW_GAP` per PRESENT extra row (the subject row and the order
+ * ticker). A row painted but not charged here is the exact geometry that lays the
+ * card out shorter than its content — the card then overlaps Fredo, which is what
+ * Q23 exists to reject. Exported so the derivation is pinned directly rather than
+ * through a computed-style read (jsdom has no layout).
+ */
+export function composerBoxHeight(input: {
+  readonly textHeight: number;
+  readonly hasSubjectRow: boolean;
+  readonly hasTicker: boolean;
+}): number {
+  const extraRows = (input.hasSubjectRow ? 1 : 0) + (input.hasTicker ? 1 : 0);
+  return (
+    input.textHeight +
+    COMPOSER_PAD * 2 +
+    extraRows * ORDER_TICKER_ROW_H +
+    extraRows * COMPOSER_ROW_GAP
+  );
+}
 
 export interface CompanionComposerProps {
   readonly surface: 'seat' | 'overlay';
@@ -196,6 +263,26 @@ export interface CompanionComposerProps {
   readonly onUndoOrder?: () => void;
   /** The newest undo record's label, for the control's accessible name. */
   readonly undoLabel?: string | null;
+  /**
+   * Spec #3246 C3 — the attached region for the CURRENT target, or `null`.
+   *
+   * Read from the module store by the entity (the ONE lifetime owner) and passed
+   * down, so this component renders the subject without owning it. The badge, the
+   * Clear control and the `data-region-*` hooks all derive from this one value.
+   */
+  readonly region?: ScreenRegion | null;
+  /** Point mode is armed — the toggle reads `aria-pressed`. */
+  readonly pointing?: boolean;
+  /** Enter/leave point mode. The entity owns the entry checks and the copy. */
+  readonly onTogglePointing?: () => void;
+  /** Clear the attached area (the entity clears the store and announces C-5). */
+  readonly onClearRegion?: () => void;
+  /**
+   * Bumped when the region surface commits: focus returns to the instruction
+   * field (the next act is the order). A counter, not a boolean, so a second
+   * commit re-focuses.
+   */
+  readonly inputFocusNonce?: number;
 }
 
 /** The order ticker's own copy for the `running` state (see `orderReply.ts` for the rest). */
@@ -231,7 +318,10 @@ function fallbackAvatar(viewport: { readonly width: number; readonly height: num
   return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
-function resolveTarget(target: CompanionTurnTarget, text: string): { appId: string | null; copy: string } {
+function resolveTarget(
+  target: CompanionTurnTarget,
+  text: string,
+): { appId: string | null; appName: string | null; copy: string } {
   // A named app in the instruction overrides the default for the displayed chip
   // exactly as the submit path resolves it (both consume the ONE pure matcher).
   // Spec #3244 ST-5 — the app list spans BOTH registries (built-in + installed)
@@ -243,9 +333,9 @@ function resolveTarget(target: CompanionTurnTarget, text: string): { appId: stri
     ? (apps.find((application) => application.id === namedId)?.name ?? null)
     : target.appName;
   if (appId === null || appName === null || appName.trim() === '') {
-    return { appId, copy: COMPANION_COMPOSER_NO_TARGET_COPY };
+    return { appId, appName, copy: COMPANION_COMPOSER_NO_TARGET_COPY };
   }
-  return { appId, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
+  return { appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
 }
 
 /**
@@ -270,6 +360,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
     surface, focusNonce, avatarRect, avoidRect, viewport, target, onSubmit, onDismiss,
     onAnnounce, voiceUsable = false, busy = false, capture,
     orderFlight, onUndoOrder, undoLabel,
+    region = null, pointing = false, onTogglePointing, onClearRegion, inputFocusNonce = 0,
   } = props;
 
   const [value, setValue] = useState('');
@@ -290,6 +381,17 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   // The chip's resolved target (read by `dismiss` for focus restoration, and by
   // the render below). Declared here so every handler can reference it.
   const resolvedTarget = resolveTarget(target, value);
+
+  // ── Spec #3246 C3 — the region row's focus hand-off ─────────────────────────
+  //
+  // After a region commits the next act is the ORDER, so focus returns to the
+  // field; a cancel returns it to the toggle. `inputFocusNonce` is the entity's
+  // commit signal (a counter, so every commit re-focuses).
+  const regionToggleRef = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (inputFocusNonce <= 0) return;
+    inputRef.current?.focus();
+  }, [inputFocusNonce]);
 
   /** Dismiss the box, returning focus to where the user was (never `body`). */
   const dismiss = (): void => {
@@ -628,7 +730,13 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   // derive from the rendered stack, never a nominal sum).
   const hasTicker = orderFlight !== undefined && orderFlight !== null;
 
-  const boxHeight = textHeight + COMPOSER_PAD * 2 + (hasTicker ? ORDER_TICKER_ROW_H : 0);
+  // Spec #3246 C3 — the subject row is a SECOND bounded row on the same geometry
+  // (`ORDER_TICKER_ROW_H`, no new constant), present iff there is a resolved
+  // target (UI/UX state 2: with no target the row is ABSENT, never a disabled
+  // toggle). It is charged into the card height so the card can never be painted
+  // taller than its measurement and cover Fredo (Q23 / G-253).
+  const hasSubjectRow = resolvedTarget.appId !== null;
+  const boxHeight = composerBoxHeight({ textHeight, hasSubjectRow, hasTicker });
   const avatar = avatarRect ?? fallbackAvatar(viewport);
   const placement = computeComposerPlacement({
     avatar,
@@ -660,6 +768,11 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       data-composer-clearance={Math.round(placement.clearance)}
       data-composer-surface={surface}
       data-order-capture={captureState}
+      // Spec #3246 C3 — the region's attachment, ALWAYS present: `'app'` in every
+      // non-selected state is the "no silent no-op" proof (§11). The rect key is
+      // ABSENT for a whole-app turn (G-413), never `null`/`0`.
+      {...{ [REGION_SCOPE_ATTR]: region !== null ? 'region' : 'app' }}
+      {...(region !== null ? { [REGION_RECT_ATTR]: regionRectHookValue(region) } : {})}
       position="fixed"
       left={`${placement.left}px`}
       top={`${placement.top}px`}
@@ -811,6 +924,84 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
         <Icon as={LuX} boxSize="16px" aria-hidden="true" />
       </chakra.button>
       </Box>
+
+      {/* ── Spec #3246 C3 — the subject row (24 px, the ticker's geometry) ────
+          `Point at an area` sharpens the subject the chip already names; it is
+          present whenever a placed app exists, and ABSENT (never disabled) with
+          no target. Once an area is attached the row shows the area + Clear. */}
+      {hasSubjectRow && (
+        <Box display="flex" alignItems="center" justifyContent="space-between" gap="1" height={`${ORDER_TICKER_ROW_H}px`} minWidth={0}>
+          {region === null ? (
+            <chakra.button
+              ref={regionToggleRef}
+              type="button"
+              data-testid={COMPANION_COMPOSER_REGION_TESTID}
+              aria-label={COMPANION_COMPOSER_REGION_LABEL}
+              aria-pressed={pointing}
+              onClick={() => onTogglePointing?.()}
+              display="flex"
+              alignItems="center"
+              gap="1"
+              px="1"
+              height="20px"
+              borderRadius="sm"
+              border="none"
+              bg="transparent"
+              color="fg.muted"
+              fontSize="11px"
+              lineHeight="20px"
+              cursor="pointer"
+              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+              _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
+            >
+              <Icon as={LuScan} boxSize="13px" aria-hidden="true" />
+              <Text as="span" lineClamp={1}>{COMPANION_COMPOSER_REGION_LABEL}</Text>
+            </chakra.button>
+          ) : (
+            <>
+              <Box
+                data-testid={COMPANION_COMPOSER_REGION_BADGE_TESTID}
+                display="flex"
+                alignItems="center"
+                px="2"
+                height="20px"
+                bg="accent.tint"
+                border="1px solid"
+                borderColor="accent.border"
+                borderRadius="sm"
+                color="fg.default"
+                fontSize="11px"
+                lineHeight="20px"
+                // The APP is in the accessible name because the chip naming it is
+                // a different node (the split-attention guard, UI/UX §2).
+                aria-label={`Area in ${resolvedTarget.appName ?? resolvedTarget.appId}, ${Math.round(region.width)} by ${Math.round(region.height)} pixels`}
+              >
+                {regionSizeLabel(region.width, region.height)}
+              </Box>
+              <chakra.button
+                type="button"
+                data-testid={COMPANION_COMPOSER_REGION_CLEAR_TESTID}
+                aria-label={REGION_CLEAR_LABEL}
+                onClick={() => onClearRegion?.()}
+                display="flex"
+                alignItems="center"
+                justifyContent="center"
+                width="20px"
+                height="20px"
+                borderRadius="sm"
+                border="none"
+                bg="transparent"
+                color="fg.muted"
+                cursor="pointer"
+                _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+                _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
+              >
+                <Icon as={LuX} boxSize="12px" aria-hidden="true" />
+              </chakra.button>
+            </>
+          )}
+        </Box>
+      )}
 
       {/* ── Spec #3243 ST-8 — the order ticker (STATIC, never a live region) ──
           The durable record of the order, and the answer for a user who looks
