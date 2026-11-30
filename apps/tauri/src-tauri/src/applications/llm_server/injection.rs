@@ -41,6 +41,36 @@ pub const INJECTION_PROVIDER: &str = "fredo";
 /// The transport label on the injection span (in-process, no network hop).
 pub const INJECTION_TRANSPORT: &str = "in_process";
 
+/// The turn's screen-read scope (Spec #3246 C2; R-2.3). CLOSED — exactly the two
+/// members the webview's `REGION_SCOPES` declares, rendered lowercase on the wire
+/// (`"app"` / `"region"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RegionScope {
+    App,
+    Region,
+}
+
+/// The rectangle a region-scoped capture was cropped to, in PHYSICAL pixels (the
+/// capture's own unit, Spec #3246 C2; R-2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InjectionRegionRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Can the HOST webview see the target's declared order surface (Spec #3246 C2;
+/// R-2.4)? CLOSED — `"host"` / `"otherWebview"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OrderSurfaceScope {
+    Host,
+    OtherWebview,
+}
+
 /// The turn's injection facts, as the webview reports them.
 ///
 /// `camelCase` on the wire (the webview's `CompanionInjectionFacts`), stored
@@ -89,6 +119,27 @@ pub struct CompanionInjectionSpan {
     /// the empty-table digest when the app declares none. REQUIRED (no
     /// `serde(default)`).
     pub order_surface_digest: String,
+    /// The turn's screen-read scope (Spec #3246 C2; R-2.3) — `app` for a whole-app
+    /// turn, `region` when the pair was scoped to an indicated rectangle.
+    ///
+    /// REQUIRED (no `serde(default)`): the two scopes are the receipt's
+    /// discriminator between a region turn and its typed equivalent, so a defaulted
+    /// `app` would make a region turn silently indistinguishable from a whole-app
+    /// one — the plausible-but-wrong value this field exists to prevent (G-511).
+    pub region_scope: RegionScope,
+    /// The PHYSICAL rectangle the capture was cropped to (Spec #3246 C2; R-2.3).
+    ///
+    /// ABSENT KEY for a whole-app turn (G-413) — never `null`, never a fabricated
+    /// `0` rectangle: the key's presence IS the region payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_rect: Option<InjectionRegionRect>,
+    /// Can the HOST webview see this app's declared order surface (Spec #3246 C2;
+    /// R-2.4)?
+    ///
+    /// REQUIRED (no `serde(default)`): beside `order_action_count` it turns a `0`
+    /// into a readable "not visible from the host webview" instead of a false
+    /// "declares no actions" (FINDING #3245-1).
+    pub order_surface_scope: OrderSurfaceScope,
     /// The screenshot's ENCODED visual-token count (Spec #3244, ST-6; AC-4) — the
     /// engine's `MediaPlan::image_tokens` for the turn's image leg.
     ///
@@ -186,13 +237,21 @@ mod tests {
             placement_id: "9c9a2f4e-7b21-4c6a-9e2d-1f0b3d5c7a11".to_string(),
             order_action_count: 4,
             order_surface_digest: "aabbccddeeff0011".to_string(),
+            region_scope: RegionScope::Region,
+            region_rect: Some(InjectionRegionRect {
+                x: 120.0,
+                y: 80.0,
+                width: 640.0,
+                height: 360.0,
+            }),
+            order_surface_scope: OrderSurfaceScope::Host,
             image_tokens: Some(1120),
         }
     }
 
     /// The webview's own payload: every input fact the webview sends, including
-    /// the three order-loop receipt fields, and NO `imageTokens` key (the engine
-    /// fills that one AFTER the turn).
+    /// the three order-loop receipt fields and the three region/scope fields, and
+    /// NO `imageTokens` key (the engine fills that one AFTER the turn).
     fn webview_payload() -> serde_json::Value {
         serde_json::json!({
             "appId": "qa3244-untaught",
@@ -208,6 +267,9 @@ mod tests {
             "placementId": "9c9a2f4e-7b21-4c6a-9e2d-1f0b3d5c7a11",
             "orderActionCount": 4,
             "orderSurfaceDigest": "aabbccddeeff0011",
+            "regionScope": "region",
+            "regionRect": { "x": 120.0, "y": 80.0, "width": 640.0, "height": 360.0 },
+            "orderSurfaceScope": "host",
         })
     }
 
@@ -254,6 +316,9 @@ mod tests {
             "placementId",
             "orderActionCount",
             "orderSurfaceDigest",
+            "regionScope",
+            "regionRect",
+            "orderSurfaceScope",
             "imageTokens",
         ] {
             assert!(object.contains_key(key), "the facts must carry `{key}`: {stored}");
@@ -268,6 +333,12 @@ mod tests {
         );
         assert_eq!(object["orderActionCount"], serde_json::json!(4));
         assert_eq!(object["orderSurfaceDigest"], serde_json::json!("aabbccddeeff0011"));
+        assert_eq!(object["regionScope"], serde_json::json!("region"));
+        assert_eq!(object["orderSurfaceScope"], serde_json::json!("host"));
+        assert_eq!(
+            object["regionRect"],
+            serde_json::json!({ "x": 120.0, "y": 80.0, "width": 640.0, "height": 360.0 })
+        );
         assert_eq!(object["imageTokens"], serde_json::json!(1120));
     }
 
@@ -316,6 +387,83 @@ mod tests {
                 "a payload with no `{missing}` must be refused, never defaulted"
             );
         }
+    }
+
+    /// Spec #3246 C2 (R-2.3 / R-2.4) — `regionScope` and `orderSurfaceScope` are
+    /// REQUIRED on the wire (no `serde(default)`). A payload omitting either is
+    /// REFUSED: a defaulted `app` would make a region turn indistinguishable from
+    /// its typed equivalent, and a defaulted `host` would report a host-visible
+    /// surface for an app whose declarations this webview cannot see (G-511).
+    #[test]
+    fn the_region_and_scope_receipt_fields_are_required_and_never_defaulted() {
+        for missing in ["regionScope", "orderSurfaceScope"] {
+            let mut payload = webview_payload();
+            payload
+                .as_object_mut()
+                .expect("object payload")
+                .remove(missing);
+            assert!(
+                serde_json::from_value::<CompanionInjectionSpan>(payload).is_err(),
+                "a payload with no `{missing}` must be refused, never defaulted"
+            );
+        }
+
+        // CONTROL (G-520): `regionRect` is NOT required — dropping it is the
+        // whole-app turn, and it is accepted (never fabricated into a 0 rect).
+        let mut without_rect = webview_payload();
+        without_rect
+            .as_object_mut()
+            .expect("object payload")
+            .remove("regionRect");
+        let facts: CompanionInjectionSpan =
+            serde_json::from_value(without_rect).expect("a whole-app payload is accepted");
+        assert_eq!(facts.region_rect, None);
+    }
+
+    /// Spec #3246 C2 (R-2.3) — the closed vocabularies render exactly as the TS
+    /// union declares them: `app` / `region` and `host` / `otherWebview`.
+    #[test]
+    fn the_region_and_surface_scopes_use_their_closed_wire_vocabulary() {
+        assert_eq!(serde_json::to_value(RegionScope::App).unwrap(), serde_json::json!("app"));
+        assert_eq!(
+            serde_json::to_value(RegionScope::Region).unwrap(),
+            serde_json::json!("region")
+        );
+        assert_eq!(
+            serde_json::to_value(OrderSurfaceScope::Host).unwrap(),
+            serde_json::json!("host")
+        );
+        assert_eq!(
+            serde_json::to_value(OrderSurfaceScope::OtherWebview).unwrap(),
+            serde_json::json!("otherWebview")
+        );
+    }
+
+    /// Spec #3246 C2 (R-2.3, G-413) — `regionRect` is an ABSENT KEY for a
+    /// whole-app turn and a PRESENT object for a region turn. Never `null`, never
+    /// a fabricated zero rectangle; the receipt's `regionScope` moves with it.
+    #[test]
+    fn the_region_rect_is_an_absent_key_for_a_whole_app_turn() {
+        let whole_app = CompanionInjectionSpan {
+            region_scope: RegionScope::App,
+            region_rect: None,
+            order_surface_scope: OrderSurfaceScope::OtherWebview,
+            ..sample()
+        };
+        let stored = serde_json::to_value(&whole_app).expect("serialize");
+        assert!(stored.get("regionRect").is_none(), "no regionRect key: {stored}");
+        assert_eq!(stored["regionScope"], serde_json::json!("app"));
+        // An installed app's count is a "not visible from here" reading — the
+        // scope is present and true at the same time as the count.
+        assert_eq!(stored["orderSurfaceScope"], serde_json::json!("otherWebview"));
+
+        // The region turn round-trips its PHYSICAL rectangle verbatim.
+        let region = serde_json::to_value(sample()).expect("serialize");
+        assert_eq!(
+            region["regionRect"],
+            serde_json::json!({ "x": 120.0, "y": 80.0, "width": 640.0, "height": 360.0 })
+        );
+        assert_eq!(region["regionScope"], serde_json::json!("region"));
     }
 
     /// Spec #3244 ST-6 (AC-4): `imageTokens` is NOT a webview input — the engine

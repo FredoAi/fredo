@@ -1,6 +1,7 @@
 /**
  * Spec #3244 ST-4 — the per-turn injection record (the live receipt).
  * Extended by Spec #3243 ST-3 with the order loop's three per-turn facts.
+ * Extended by Spec #3246 C2 with the region scope + the order-surface scope.
  *
  * # Why this module exists
  *
@@ -44,11 +45,37 @@
  * defaulted `''` would make a real placement read as unplaced, which is exactly
  * the plausible-but-wrong number the receipt exists to prevent (G-511).
  *
- * Pure by construction: no React, no DOM, no IPC, no side effects. The only
- * state it reads is the module-scoped placement store — the run's own state.
+ * # The region scope, and the order-surface scope (Spec #3246 C2)
+ *
+ * Three more fields make the receipt honest about WHAT it read and HOW MUCH of it
+ * the host could see:
+ *
+ *   - `regionScope` (`'app' | 'region'`, REQUIRED) — the turn's screen-read scope
+ *     (R-2.3). Derived from the presence of the physical `regionRect` (one source,
+ *     so the scope and the rectangle can never disagree), never from a call-site
+ *     flag that could be stale;
+ *   - `regionRect` (physical px) — ABSENT KEY iff the turn is whole-app (G-413),
+ *     never `null` and never `0`;
+ *   - `orderSurfaceScope` (`'host' | 'otherWebview'`, REQUIRED) — can the HOST
+ *     webview see this app's declared order surface (R-2.4)? A `0` count on an
+ *     `otherWebview` app means "not visible from the host", never "declares
+ *     none" (FINDING #3245-1).
+ *
+ * The declared surface is read HERE, inside the builder (`readOrderSurface`), for
+ * the same reason `placementId` is: a call site that had to remember to pass it
+ * forgot, and the production receipt carried `orderActionCount: 0` for an app
+ * that declares four actions. The scope is derived from the app's ORIGIN
+ * (`locateAppDescriptionSource`), never inferred from the count it qualifies.
+ *
+ * Pure by construction: no React, no DOM, no IPC, no side effects. The only state
+ * it reads is the run's own module-scoped state — the placement store and the
+ * declared order-surface registry.
  */
 
 import { readPlacement } from '../placement/placementStore';
+import { readOrderSurface } from '../order/actionRisk';
+import { locateAppDescriptionSource } from './description';
+import type { RegionScope } from './regionSelection';
 import {
   contentDigest,
   serializeOutline,
@@ -57,12 +84,34 @@ import {
 } from './screenOutline';
 
 /**
+ * Can the HOST webview see the target's declared order surface? CLOSED, exactly
+ * two members (R-2.4).
+ */
+export const ORDER_SURFACE_SCOPES = ['host', 'otherWebview'] as const;
+
+/** One member of {@link ORDER_SURFACE_SCOPES}. */
+export type OrderSurfaceScope = (typeof ORDER_SURFACE_SCOPES)[number];
+
+/**
+ * A rectangle in PHYSICAL pixels — the capture's own unit, and therefore the
+ * receipt's. (The CSS-px region the user drew is `ScreenRegion`; the conversion
+ * happens ONCE, at the capture seam.)
+ */
+export interface InjectionRegionRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
  * The declared order surface of the app a turn is aimed at, as the receipt needs
  * it (`0` actions / the empty digest when the app declares none).
  *
  * Structurally typed on purpose: the order surface's own declaration
- * (`shared/order/orderActions.ts`) is assignable to this without an import, so
- * the receipt has no compile-time dependency on another capsule's module.
+ * (`shared/order/orderActions.ts`) is assignable to this, so the digest covers
+ * exactly the three identity fields the receipt names (`id`, `risk`, `undoable`)
+ * and is unaffected by a declaration gaining unrelated fields.
  */
 export interface OrderSurfaceFactSource {
   readonly actions: readonly {
@@ -131,6 +180,24 @@ export interface CompanionInjectionFacts {
    * defaulted.
    */
   readonly orderSurfaceDigest: string;
+  /**
+   * The turn's screen-read scope (Spec #3246 C2; R-2.3) — `'app'` for a whole-app
+   * turn, `'region'` when the pair was scoped to an indicated rectangle.
+   * REQUIRED on the wire, never defaulted.
+   */
+  readonly regionScope: RegionScope;
+  /**
+   * The PHYSICAL rectangle the capture was cropped to (Spec #3246 C2; R-2.3).
+   * ABSENT KEY for a whole-app turn (G-413) — never `null`, never `0`.
+   */
+  readonly regionRect?: InjectionRegionRect;
+  /**
+   * Can the HOST webview see this app's declared order surface (Spec #3246 C2;
+   * R-2.4)? REQUIRED on the wire, never defaulted: beside `orderActionCount`, it
+   * is what makes a `0` readable as "not visible from here" instead of "declares
+   * none" (FINDING #3245-1).
+   */
+  readonly orderSurfaceScope: OrderSurfaceScope;
 }
 
 
@@ -163,11 +230,11 @@ export interface CompanionInjectionInput {
   readonly outline: ScreenOutline;
   readonly screenshotPngBase64: string;
   /**
-   * The app's DECLARED order surface, when the run resolved one (Spec #3243
-   * ST-3). Absent ⇔ the app declares none ⇒ `orderActionCount: 0` and the
-   * empty-table digest — a real zero, never a missing key.
+   * The PHYSICAL rectangle the capture was cropped to, when the turn was scoped
+   * to a region (Spec #3246 C2; R-2.3). ABSENT ⇔ the turn is whole-app, which is
+   * what makes `regionScope: 'app'` TRUE rather than assumed.
    */
-  readonly orderSurface?: OrderSurfaceFactSource;
+  readonly regionRect?: InjectionRegionRect;
 }
 
 /**
@@ -175,16 +242,32 @@ export interface CompanionInjectionInput {
  * from the run, never a constant). Byte counts are UTF-8 bytes of exactly what
  * crossed into the turn; digests are content fingerprints of the same values.
  *
- * The placement identity is read from the module-scoped placement store AT BUILD
- * TIME, so the facts carry the placement the turn actually ran under (AC-4's
- * receipt) rather than a value a call site could pass in stale or forget.
+ * Two facts are resolved HERE, from the run's own state, so no call site can
+ * forget them (FINDING #3245-1):
+ *
+ *   - the placement identity (`readPlacement`, AC-4's receipt) — the placement
+ *     the turn actually ran under rather than a value passed in stale; and
+ *   - the declared order surface (`readOrderSurface`), with `orderSurfaceScope`
+ *     derived from the app's ORIGIN — an installed app renders in its own webview
+ *     where the host cannot see the declaration, so its `0` is a "not visible
+ *     from here" reading and never a "declares none" one.
  */
 export function buildCompanionInjectionFacts(
   input: CompanionInjectionInput,
 ): CompanionInjectionFacts {
   const outlineJson = serializeOutline(input.outline);
-  const orderSurface = input.orderSurface;
   const placement = readPlacement();
+
+  // R-2.4 — the scope is a property of where the app RENDERS (its origin), never
+  // of the count it qualifies: an installed app's declarations are invisible from
+  // this webview whatever the count says.
+  const source = locateAppDescriptionSource(input.appId);
+  const orderSurfaceScope: OrderSurfaceScope =
+    source?.origin === 'installed' ? 'otherWebview' : 'host';
+  const orderSurface =
+    orderSurfaceScope === 'host' ? readOrderSurface(input.appId) : null;
+  const regionRect = input.regionRect;
+
   return {
     appId: input.appId,
     taught: pairPathTaught(),
@@ -197,10 +280,16 @@ export function buildCompanionInjectionFacts(
     screenshotDigest: contentDigest(input.screenshotPngBase64),
     simplifiedHtmlDigest: contentDigest(outlineJson),
     placementId: placement === null ? '' : placement.placementId,
-    orderActionCount: orderSurface === undefined ? 0 : orderSurface.actions.length,
+    orderActionCount: orderSurface === null ? 0 : orderSurface.actions.length,
     orderSurfaceDigest:
-      orderSurface === undefined
+      orderSurface === null
         ? EMPTY_ORDER_SURFACE_DIGEST
         : contentDigest(canonicalOrderSurface(orderSurface)),
+    // R-2.3 — the scope DERIVES from the rectangle's presence (one source), so a
+    // `'region'` scope without its rect, or an `'app'` scope with one, is
+    // unrepresentable.
+    regionScope: regionRect === undefined ? 'app' : 'region',
+    ...(regionRect === undefined ? {} : { regionRect }),
+    orderSurfaceScope,
   };
 }

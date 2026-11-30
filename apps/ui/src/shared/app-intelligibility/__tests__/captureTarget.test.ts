@@ -214,3 +214,79 @@ describe('captureTargetRegion — freshness (R-3a)', () => {
     expect(second).toEqual({ screenshotPngBase64: 'SHOT2' });
   });
 });
+
+describe('captureTargetRegion — a REGION crops the capture (Spec #3246 R-1.1 / R-3.1)', () => {
+  it('captures the PHYSICAL sub-rect of the app frame and reports it back', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 10, top: 20, width: 200, height: 100 });
+    const calls = stubInvoke({ capture_target_region: 'BASE64' });
+
+    // A region INSIDE the app's CSS frame: (10,20) origin + (20,10) offset.
+    const result = await captureTargetRegion('terminal', {
+      x: 30,
+      y: 30,
+      width: 100,
+      height: 50,
+    });
+
+    const expected = physical(30, 30, 100, 50);
+    expect(calls).toEqual([{ command: 'capture_target_region', args: { rect: expected } }]);
+    // The physical rect the capture used is REPORTED, not discarded (R-2.3 needs it).
+    expect(result).toEqual({ screenshotPngBase64: 'BASE64', regionRect: expected });
+  });
+
+  it('never leaves the placed app frame — the clamped region cannot describe another window', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 100, top: 100, width: 200, height: 100 });
+    const calls = stubInvoke({ capture_target_region: 'BASE64' });
+
+    // A region the caller (wrongly) placed partly outside the frame: the physical
+    // rect is still clamped inside the app's own rectangle by construction.
+    const result = await captureTargetRegion('terminal', {
+      x: 50,
+      y: 50,
+      width: 300,
+      height: 300,
+    });
+
+    const captured = calls[0]?.args?.rect as { x: number; y: number; width: number; height: number };
+    const frame = physical(100, 100, 200, 100);
+    expect(captured.x).toBeGreaterThanOrEqual(frame.x);
+    expect(captured.y).toBeGreaterThanOrEqual(frame.y);
+    expect(captured.x + captured.width).toBeLessThanOrEqual(frame.x + frame.width);
+    expect(captured.y + captured.height).toBeLessThanOrEqual(frame.y + frame.height);
+    expect(result?.regionRect).toEqual(captured);
+  });
+
+  it('returns null (typed) for an INSTALLED app — no host-webview gesture can reach it', async () => {
+    replaceInstalledApp(installedEntry('dev-example-tools', 'Example Tools', 'A helpful tool.'));
+    const calls = stubInvoke({ capture_target_region: 'SHOT' });
+
+    expect(
+      await captureTargetRegion('dev-example-tools', { x: 0, y: 0, width: 100, height: 100 }),
+    ).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null (typed) when the app root is not mounted', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    const calls = stubInvoke({ capture_target_region: 'SHOT' });
+
+    expect(await captureTargetRegion('terminal', { x: 0, y: 0, width: 100, height: 100 })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('the whole-app call is unchanged: no regionRect key and the whole rect (R-1.2)', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 10, top: 20, width: 200, height: 100 });
+    const calls = stubInvoke({ capture_target_region: 'BASE64' });
+
+    const result = await captureTargetRegion('terminal');
+
+    expect(calls).toEqual([
+      { command: 'capture_target_region', args: { rect: physical(10, 20, 200, 100) } },
+    ]);
+    expect(result).toEqual({ screenshotPngBase64: 'BASE64' });
+    expect(Object.prototype.hasOwnProperty.call(result ?? {}, 'regionRect')).toBe(false);
+  });
+});
