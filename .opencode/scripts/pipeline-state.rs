@@ -7680,10 +7680,24 @@ fn verification_status_with_notes(issue: u32) -> (bool, bool, String, bool, bool
             let t = l.trim().trim_start_matches('\u{feff}').trim().trim_start_matches('>').trim().trim_start_matches('*').trim().to_lowercase();
             match t.strip_prefix("verification policy:") {
                 Some(rest) => {
+                    // Backtick-tolerant (Spec #3200 round 3): `static` is a code-ish
+                    // token, so a markdown-inclined author writes it in backticks —
+                    // `> **Verification policy: `static`**` — and the trim set
+                    // (`* . ) ]`) silently MISSED it, classifying a correct static
+                    // declaration as `live` and demanding a telemetry receipt the spec
+                    // cannot honestly produce. A parser that accepts one spelling of a
+                    // declared value and rejects a semantically identical one is
+                    // measuring punctuation, not policy. Backticks are added to the ONE
+                    // trim set below — nothing else about the parse is relaxed:
+                    // `parse_root_cause_class` already carries the same tolerance for
+                    // `Root cause class:` (#2768). The value is STILL the first token
+                    // after the colon and the line is STILL anchored on the declaration,
+                    // so the template's explanatory sentence ("replace `live` with
+                    // `static` …") keeps a `live` plan `live` (#2680).
                     let first = rest.trim().trim_matches('*').trim();
                     let value = first.split(|c: char| c.is_whitespace() || c == '-' || c == '—' || c == '(')
                         .next().unwrap_or("")
-                        .trim_matches(|c| c == '*' || c == '.' || c == ')' || c == ']')
+                        .trim_matches(|c| c == '*' || c == '.' || c == ')' || c == ']' || c == '`')
                         .trim();
                     value == "static"
                 }
