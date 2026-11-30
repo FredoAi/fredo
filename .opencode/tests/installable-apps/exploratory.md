@@ -398,3 +398,73 @@ _Confirmed probes promote to `functional.md`; a probe blocked by a sandbox/tooli
   - **The native picker is not this probe's lever** if it cannot be driven automatically — call the
     command with an explicit bad path instead and record the substitution; never require a human to
     dismiss a dialog (G-414).
+
+---
+
+## #3240 probes (the declared-data bounds' own failure surface)
+
+- [ ] **E-23.1 — does a refused install leave a staging directory?**
+  Drive `installed_app_install` with `qa3240-caps-tables-17.zip`, then list
+  `<FREDO_DATA_DIR>/installed-apps-staging/` **and** the registry root.
+  - **EXPECT:** neither gains an entry (the refusal fires in `parse_manifest`, before
+    `create_dir_all`). A staging dir named `<id>-<suffix>` is a **confirmed finding** — promote it as
+    a functional row, because it means the check sits in the install body rather than the reader.
+  - **Why it is exploratory and not a row:** F-11.9 already asserts both listings on the happy
+    retry path; this probe asks the **same question for a differently-shaped refusal** (e.g. one
+    that fires on a **path rule** instead of a field rule) to see whether the ordering claim holds
+    beyond the four cap rules.
+
+- [ ] **E-23.2 — can a declared table grow past a declared bound via the write path?**
+  Install `qa3240-caps-pertable-10000.zip`, open it, and write **10 050** rows to the `events`
+  table through the installed tier's own declared-write path (the self-driving fixture can loop; a
+  host-side `application_data_write` loop is equally valid), then read the row count.
+  - **EXPECT:** the row count **can** exceed 10 000 until the next prune pass — the **between-prune
+    window** residual, disclosed by the plan. Record the count **before** and **after** a prune pass
+    (restart the app: the prune runs at startup, `lib.rs:890`). After the restart the table must be
+    **≤ 10 000**, oldest-first.
+  - **Confirmed finding to report either way:** a table that **never** comes back under its declared
+    bound after a restart is a real defect (the pruner is not armed); a table that sits above the
+    bound between passes is the **disclosed residual**, not a defect — say which you saw.
+  - **Never** conclude "AC3 fails" from the pre-prune reading: AC3's bound on **declarations** is
+    F-11.6/F-11.7, and this probe tests the **runtime** bound, which is the pruner's (R-6 extension).
+
+- [ ] **E-23.3 — is the cap check reachable before any filesystem write?**
+  With the install root and the staging root both **recorded** (full listing + timestamps), drive
+  `qa3240-caps-total-100001.zip` and diff both listings **including mtimes**.
+  - **EXPECT:** byte-identical listings and **unchanged** mtimes on the two directories themselves —
+    that is the strongest form of "nothing was materialised" (a `create_dir_all` on an existing dir
+    does not change its mtime, but a **creation** of the staging root does). If `installed-apps-staging/`
+    did **not** exist before the attempt and **does** after, the check ran too late → confirmed finding.
+  - **Why mtime matters:** F-11.9 compares **names**; a root that was created by a previous install
+    would look unchanged by name. This probe asks whether the root was **touched**.
+
+- [ ] **E-23.4 — does the cap rule fire for a package that ALSO breaks a shape rule?**
+  Compose one package with **both** a 17-element `tables` array **and** a duplicate column name inside
+  `tables[0]`. Drive it.
+  - **EXPECT (per the plan's precedence):** the **shape** refusal (`capabilities.data.tables` from
+    `declaration.validate()`, `manifest.rs:776-782`) fires **first**, because the cap checks run last
+    — so `detail` must read *"is not a usable declaration: …"*, **not** the count form. Record which
+    fired and quote both candidate details.
+  - **Confirmed finding:** if the **count** form fires, the ordering invariant is inverted — a
+    regression row (R-12.1) already forbids it, so report it as **the same finding** rather than a new
+    one.
+
+- [ ] **E-23.5 — a `retention` on exactly one table, with the rest absent: which budget wins?**
+  Compose a package with 10 tables where **one** declares `maxRows: 10000` and the other **nine**
+  declare nothing.
+  - **EXPECT:** declared total = 10 000 + 9 × 10 000 = **100 000** ⇒ **installs** (at cap). Then bump
+    one of the *no-retention* tables to declare `maxRows: 10001` ⇒ refused by **R-1.2** (per-table)
+    **before** the total is even computed, so the `field` must be the **per-table deep path**, not
+    `capabilities.data.tables`.
+  - **Confirmed finding:** a total-form detail on the second leg means R-1.2's precedence over R-3.1
+    is inverted. Also record whether the first leg installed — it is the mixed-shape control that no
+    plan row exercises (F-11.5 and F-11.7 both use **uniform** shapes).
+
+- [ ] **E-23.6 — the kit and the installer agree on a package the author would plausibly write.**
+  Take the authoring guide's own §4 table example (a `retention` with `maxRows` and `ttlDays`),
+  duplicate it to 16 entries, and run **both** `fredo-app check` and `installed_app_install`.
+  - **EXPECT:** the two agree — install **if and only if** `check` exits 0. A disagreement is the
+    drift the schema artefact exists to prevent: quote the kit's `violations` beside the installer's
+    refusal (or its success) and say which side is wrong. **A plausible author-side package that the
+    installer refuses while `check` passes is the highest-value finding this probe can produce** —
+    it is the exact failure mode of a second, missing validation site.

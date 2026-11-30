@@ -1105,7 +1105,7 @@ owned nowhere):
   - **EDGE:** a same-set **reorder** must redden (G-494) — that is why each is bound ordered. A renamed token is the additive violation even if every row still paints: quote the old and new names. **A superset passes a kit that publishes a var the host never writes** — that inverse is `F-8.24`, and the two rows are bound **together**: (a) alone can be satisfied by a name-only contract that lies.
 
 - [ ] **F-8.13 (R-4 / NFR-4) [static][NEW] — every documented claim is checked against the product (F1b).** Read `docs/authoring-applications.md` and `.opencode/tests/installable-apps/authoring-claims.md` side by side; resolve every `satisfied-by` at the **served head**.
-  - **EXPECTED:** every **normative** sentence maps to ≥ 1 claim row — the allowlist is **67 markers ⇄ 67 rows** at this tip (the six documentation gaps (a)–(f) added C-59/C-63/C-64/C-65/C-66/C-67 and re-cut C-03/C-08/C-11/C-58; re-derive the counts from the two files, never assume them); every claim's `satisfied-by` names a `file:line` (or a named mechanism) that **exists** and whose quoted text **supports** the claim; no claim states a value the product **derives** (a resolved colour, a version number, a count) instead of the mechanism. **Plus the two closed lists, both enforced:** (a) the doc contains **none** of UI/UX's eleven overclaims (§3 of the UI/UX section — "the package ships the colours", "install `@fredo/theme` from npm", any resolved value stated as a fact, parity for an unpublished var `--footer-bg`/`--gradient-*`/`--node-*`/`--edge-gradient`/`--shadow-dialog`/`--font-family`/`--font-mono`, "`ctx.theme` is live", "read `theme.colorScheme` to choose your palette", "any two tokens combine accessibly", "a theme change has no flash", "wrapping in `color-mix()` keeps it on-contract", "these names are stable forever", "you are notified of theme changes"); (b) the **doc ⇄ contract name set is two-way** — the token names the doc's colour section carries **equal** `dist/tokens.json`'s, so an **invented** name and an **omitted** name both redden (the claim-row mapping alone passes an omission). Quote the counts: sentences, claims, resolved, unresolved, doc-names, published-names.
+  - **EXPECTED:** every **normative** sentence maps to ≥ 1 claim row — the allowlist is **70 markers ⇄ 70 rows** at this tip (the six documentation gaps (a)–(f) added C-59/C-63/C-64/C-65/C-66/C-67 and re-cut C-03/C-08/C-11/C-58; re-derive the counts from the two files, never assume them); every claim's `satisfied-by` names a `file:line` (or a named mechanism) that **exists** and whose quoted text **supports** the claim; no claim states a value the product **derives** (a resolved colour, a version number, a count) instead of the mechanism. **Plus the two closed lists, both enforced:** (a) the doc contains **none** of UI/UX's eleven overclaims (§3 of the UI/UX section — "the package ships the colours", "install `@fredo/theme` from npm", any resolved value stated as a fact, parity for an unpublished var `--footer-bg`/`--gradient-*`/`--node-*`/`--edge-gradient`/`--shadow-dialog`/`--font-family`/`--font-mono`, "`ctx.theme` is live", "read `theme.colorScheme` to choose your palette", "any two tokens combine accessibly", "a theme change has no flash", "wrapping in `color-mix()` keeps it on-contract", "these names are stable forever", "you are notified of theme changes"); (b) the **doc ⇄ contract name set is two-way** — the token names the doc's colour section carries **equal** `dist/tokens.json`'s, so an **invented** name and an **omitted** name both redden (the claim-row mapping alone passes an omission). Quote the counts: sentences, claims, resolved, unresolved, doc-names, published-names.
   - **EDGE:** a sentence with **no** row is a FAIL — that is the check. A citation that resolves but does not support the sentence is a FAIL: quote both. A claim that cannot be checked at all is a **defect of the doc**, never a pass. A claim citing a line whose text has drifted (a row citing `:70-71` for a constant now at `:100`) is the same class → quote the resolved line. `--font-mono` is sharper than the rest: the host never writes it (only `PANEL_CSS` reads it with a fallback, `scheme.rs:420`), so a sentence naming it is false at **any** theme.
 
 - [ ] **F-8.14 (R-4) [live][NEW] — the "may not rely on" list is ENFORCED, not narrated.** (a) The F-8.7 sample (published artefacts only) loads and paints. (b) Install and open each of the three negative packages: one importing `@/shared/installed-apps/store`, one importing `apps/ui/src/applications/FredoApplicationClass`, one importing a `registerApplication()` module. (c) Read the doc's may-not-rely section. (d) Run the committed currency command — `node .opencode/tests/installable-apps/fixtures/theme-parity/build-theme-fixtures.mjs --check` at the tested commit — so the "present and current" clause is a receipt, not a memory.
@@ -2234,3 +2234,234 @@ edited — the corpus satisfies the Done statement):
     assertion). A pin asserting a fixed element's **document index** is a defect in the other
     direction (a `position: fixed` element has no meaningful in-flow index) — the placement assertion is
     the CSS rule plus the full-bleed control, never an index.
+
+---
+
+## AC-9 — an installed application's declared data is BOUNDED, loudly, at install (#3240)
+
+> **Policy:** `live`, with the `[static]` / `[unit]` sub-rows marked per case (the parent suite's
+> policy already mixes these; this group adds no perceptual/screenshot row).
+>
+> **E-SPAN stays a NAMED BLOCKER** (the parent suite's standing rule): this feature runs no OTLP
+> producer of its own, so a missing PostgreSQL port is recorded **once, up front**, and never retried
+> per row. **No row here may rest on a `telemetry_spans` query.**
+>
+> **The refusal block renders in `main`, not in an `installed-<id>` child.** So `tauri_webview_*` DOES
+> reach it (unlike the child rows) and F-11.10(a) MUST read it live from `main`. Child evidence (F-11.9
+> step 6) still uses the parent suite's **native UIA text read + native capture** transport.
+>
+> **Numbers are never re-typed from this file.** Read `MAX_DECLARED_TABLES` /
+> `MAX_DECLARED_ROWS_PER_TABLE` / `MAX_DECLARED_ROWS_PER_PACKAGE` from
+> `apps/tauri/src-tauri/src/applications/installed_apps/manifest.rs` and `x-fredo-data-caps` from
+> `packages/fredo-authoring/schema/fredo-app.schema.json`, and **quote both columns** side by side.
+> The literal numbers in the prose below (16 / 10 000 / 100 000) are this plan's stated values and
+> are the values F-11.12 asserts equality against — if either source disagrees, that IS the finding.
+
+> **The subject, named exactly (do not conflate — the Architect's §5 and `ac3-evict-vs-refuse.md`):**
+> * **THIS GROUP'S REFUSAL** lives in `applications/installed_apps/manifest.rs`, fires synchronously
+>   **inside `parse_manifest`**, before any filesystem mutation, and is **loud**.
+> * **THE DATA-TABLE PRUNER** is `infrastructure/application_data/lifecycle.rs`
+>   (`prune_declared_table`, `:198-232`) — it **evicts** rows on a 60-minute cycle. It is **existing
+>   behaviour that must not regress**, and its row lives in the `application-data` suite. **No row in
+>   this group may be satisfied by eviction.**
+> * **NOT THIS SUBJECT AT ALL:** `applications/installed_apps/beacon.rs` (`BEACON_NONCE_STORE_CAP =
+>   64`) — the nonce store. A "reuse the eviction" capsule that reaches for it would bound nonces.
+>
+> **Every row clears the three questions (G-476/G-520)** and states, in its `REDDENS IF` line, the
+> one-line mutation that must turn it red. Nothing here asserts only "a valid package installs"
+> (passes with an absent cap) or only "a code was returned" (passes with a generic refusal).
+
+### The four rules, and the two message channels
+
+| Rule | `code` | `field` | `detail` names |
+|---|---|---|---|
+| (1) table count | `manifest_invalid_field` | `capabilities.data.tables` | declared count, limit `16`, the first table beyond the limit by index **and** name |
+| (2) per-table ceiling | `manifest_invalid_field` | `capabilities.data.tables[<i>].retention.maxRows` | the table's path, its name, the declared `maxRows`, the limit `10000` |
+| (3) per-package total | `manifest_invalid_field` | `capabilities.data.tables` | the total, the table count, the limit `100000`, the crossing table by index **and** name |
+| (4) no unbounded table | `manifest_invalid_field` | `capabilities.data.tables[<i>].retention.maxRows` | the path, the name, the remedy, the limit, and why `null`/`ttlDays`-only leave no bound |
+
+**All three limits are INCLUSIVE** — exactly the limit installs, limit + 1 is refused (the shipped
+archive-budget shape, `archive.rs` `count > MAX_ARCHIVE_ENTRIES`). **Two strictness levels (G-271):**
+`[unit]` rows (F-11.13) quote the four literals **byte-for-byte including the accepted terminal
+period**; **`[live]` rows judge only what AC1 states** — the limit number, the offending table, the
+dotted path — and score byte-equality only for `code`, `field`, and the `INSTALL_REFUSAL_COPY`
+sentence. `detail` is documented *"Rendered, never parsed"* (`mod.rs:296-297`), so a reflow is not a
+product defect; a *changed sentence* is.
+
+---
+
+- [ ] **F-11.1 (R-1.1 / R-2.2 — allowed side) [live]** — `caps-tables-16` **installs** (exactly at the table cap).
+  - **DATA:** `<out>/qa3240-caps-tables-16.zip` from the extended `build-capability-fixtures.mjs`. **16 tables, each declaring `retention:{maxRows:1}`** ⇒ declared total **16**, so no other cap can fire and mask this leg. (A table with **no** `retention` is budgeted the 10 000 default; 16 × 10 000 would breach R-3.1 and this row could never reach the count rule.)
+  - **DRIVE:** from `main`, `installed_app_install{archivePath:"<absolute path>"}`. Then read `[data-testid="installed-apps-entry"][data-app-id="qa3240-caps-tables-16"]`.
+  - **EXPECTED:** the invoke **resolves** (quote the returned entry's `id`/`version`); the entry renders; `<FREDO_DATA_DIR>/installed-apps/qa3240-caps-tables-16/` contains `manifest.json`, `record.json`, `files/`; **quote `manifest.json`'s `capabilities.data.tables` array length = 16**.
+  - **REDDENS IF:** the comparison is `>=` rather than `>`; or the check counts something other than `tables.len()`. A cap accidentally set to **1** reddens **this** row while F-11.2 stays green — that asymmetry is the reason the pair exists.
+
+- [ ] **F-11.2 (R-1.1 / R-1.4 — refused side) [live]** — `caps-tables-17` is refused, naming **16** and the **17th table**.
+  - **DATA:** `<out>/qa3240-caps-tables-17.zip` — 17 tables each `retention:{maxRows:1}` (declared total 17), the 17th (index 16) named **`audit_log`**.
+  - **DRIVE:** `installed_app_install{archivePath:"…/qa3240-caps-tables-17.zip"}`; read the rejected object (print `typeof e` and `JSON.stringify(e)`).
+  - **EXPECTED:** `code === "manifest_invalid_field"`; `field === "capabilities.data.tables"`; `detail` contains **`17`**, **`16`**, **`audit_log`**, and **`capabilities.data.tables[16]`**; `detail` carries the **COUNT** numeric form (`declares 17 tables`) — **not** the total form (`a total of … rows`) [UI/UX D2]. No `<id>/` and no staging dir afterwards (F-11.9 owns the listing).
+  - **REDDENS IF:** a 23rd code is used; `field` is empty or generic (`capabilities`); the detail omits the limit number **or** the offending table (AC1's message requirement); **or the aggregate path answers this** — the fixture's total is 17, so R-3.1 cannot fire, and an implementation that reports the total form here is mislabelling the rule.
+
+- [ ] **F-11.3 (R-1.2 / R-2.2 — allowed side) [live]** — `caps-pertable-10000` **installs** (exactly at the per-table ceiling).
+  - **DATA:** `<out>/qa3240-caps-pertable-10000.zip` — 4 tables; `tables[3]` named `events` declares `retention.maxRows: 10000`; the other three are 1-row tables, so the package total is far under 100 000.
+  - **DRIVE / EXPECTED:** the invoke **resolves**; quote the installed `manifest.json` showing `retention.maxRows = 10000` on `tables[3]` (read the value from the FILE, not from this row).
+  - **REDDENS IF:** the per-table rule is exclusive (`>= 10000` refuses). The shipped precedent is inclusive, so an exclusive rule is a bespoke boundary this row catches.
+
+- [ ] **F-11.4 (R-1.2 / R-1.4 — refused side) [live]** — `caps-pertable-10001` is refused with the **deep** field path at a **non-zero index**.
+  - **DATA:** `<out>/qa3240-caps-pertable-10001.zip` — `tables[3]` named `events` declares `retention.maxRows: 10001`.
+  - **EXPECTED:** `code === "manifest_invalid_field"`; **`field === "capabilities.data.tables[3].retention.maxRows"`** (the deep path, index **3** — the Architect's §1 literal 2, matching the shipped nested-field precedent `capabilities.data.tables[0].source`); `detail` contains **`capabilities.data.tables[3]`**, **`events`**, **`10001`**, **`10000`**.
+  - **REDDENS IF:** `field` is the element path (`…tables[3]`); the index is not the offender's (`[0]` when the breach is at 3 — that is why the offender sits at index 3); or the detail omits the declared value or the limit. **Only R-1.2 can fire** (4 tables ≤ 16; total ≈ 10 001 + 3 ≪ 100 000).
+
+- [ ] **F-11.5 (R-3.1 / R-2.2 — allowed side) [live]** — `caps-total-100000` **installs** at exactly the aggregate cap.
+  - **DATA:** `<out>/qa3240-caps-total-100000.zip` — **10 tables, NONE declaring `retention`** ⇒ each budgeted the 10 000 default ⇒ declared total exactly **100 000**; 10 ≤ 16.
+  - **EXPECTED:** the invoke **resolves**; quote the installed `manifest.json`'s 10 table entries and confirm **no `retention` key on any** (absent, not `null` — the additive contract).
+  - **REDDENS IF:** the aggregate is exclusive; **or** a no-`retention` table is budgeted **0** (that implementation would install this package for the wrong reason — F-11.7 is the row that separates the two).
+
+- [ ] **F-11.6 (R-3.1 / R-1.4 — refused side) [live]** — `caps-total-100001` is refused **by one row**, naming **100 000** and the crossing table.
+  - **DATA:** `<out>/qa3240-caps-total-100001.zip` — 11 tables: ten with `retention.maxRows: 10000`, the 11th (**index 10**, named **`audit_log`**) with `maxRows: 1` ⇒ total **100 001**.
+  - **EXPECTED:** `code === "manifest_invalid_field"`; `field === "capabilities.data.tables"`; `detail` contains **`100001`**, **`100000`**, **`audit_log`**, **`capabilities.data.tables[10]`**, and the **TOTAL** numeric form (`a total of 100001 rows across 11 tables`) [UI/UX D2 discriminator vs F-11.2].
+  - **REDDENS IF:** the total is summed in the wrong direction; the crossing index is not the **first** exceeding one in manifest order; the detail omits the limit; **or the count rule answers it** (11 ≤ 16 and every table ≤ 10 000, so only R-3.1 can fire). **This row is AC3's only proof that the aggregate has an observable.**
+
+- [ ] **F-11.7 (R-3.1 — the default arm) [live]** — tables that declare **nothing** still consume budget: `caps-total-default-sum` is refused.
+  - **DATA:** `<out>/qa3240-caps-total-default-sum.zip` — **11 tables, NONE declaring `retention`** ⇒ budgeted total **110 000** > 100 000; 11 ≤ 16.
+  - **EXPECTED:** refused `manifest_invalid_field`, `field === "capabilities.data.tables"`, `detail` contains **`110000`**, **`100000`**, **`11 tables`**, and the crossing table at **index 10** named in the detail.
+  - **REDDENS IF:** the implementation sums only **declared** `maxRows` and treats an absent `retention` as **0** — that build **installs this package** (0 ≤ 100 000) while F-11.5 and F-11.6 both stay GREEN. This is the **sole** discriminator for `declared_row_budget`'s default arm. If the fixture is missing, this row is **UNVERIFIED**, never PASS.
+
+- [ ] **F-11.8 (R-3.2 + the control) [live]** — three **unbounded** retention shapes are refused, and the no-`retention` control still installs.
+  - **DATA:** (a) `<out>/qa3240-caps-maxrows-null.zip` — `"retention": {"maxRows": null}` on `tables[2]` named `notes`; (b) `<out>/qa3240-caps-ttl-only.zip` — `"retention": {"ttlDays": 30}` on `tables[2]`; (c) `<out>/qa3240-caps-retention-empty.zip` — `"retention": {}` on `tables[2]`; (d) **CONTROL** `<out>/qa3240-caps-no-retention.zip` — **no `retention` key at all**.
+  - **EXPECTED (a)(b)(c):** each refused; `code === "manifest_invalid_field"`; `field === "capabilities.data.tables[2].retention.maxRows"`; `detail` contains that path, **`maxRows`**, and **`notes`**. The three responses must be **distinct triples** from F-11.2/F-11.4/F-11.6's (quote all six side by side).
+  - **EXPECTED (d):** **installs** and opens; its installed `manifest.json` carries **no `retention` key** (quote it). This is the control that makes (a)–(c) a **rule** rather than a blanket refusal.
+  - **WHY (c) is a genuine case, verified:** `Retention { max_rows: Option<u64>, ttl_days: Option<u64> }` with both fields `#[serde(default)]` (`declaration.rs:225-230`), and `resolve_retention` makes a **present** `retention` with `max_rows: None` **wholly idle** (`lifecycle.rs:119-124`). So `{}` leaves the table with **no bound at all** — the exact unbounded path AC3 names.
+  - **REDDENS IF:** a package with no `retention` is refused (the control), or any of the three idle shapes installs — in which case a package can sit inside the 100 000 total while **every** table is unbounded at runtime.
+
+- [ ] **F-11.9 (R-1.3 — "nothing is materialised" + RETRY) [live]** — a refusal leaves the install root untouched, and a **corrected package with the SAME id** then installs into it.
+  - **DATA:** `<out>/qa3240-caps-retry-refused-1.0.0.zip` (**refused**, 17 tables each `maxRows:1`) and `<out>/qa3240-caps-retry-corrected-1.0.0.zip` (**installs**, 16 tables each `maxRows:1`) — **both carry the manifest id `qa3240-caps-retry`** (the filenames differ; the id is what the installer keys on) and differ ONLY in the tables array. The corrected archive is **openable and self-driving** with one declared-write probe.
+  - **STEPS (do not reorder):**
+    1. List **`<FREDO_DATA_DIR>/installed-apps/`** AND **`<FREDO_DATA_DIR>/installed-apps-staging/`** — record **every** entry name and the count of each. (Staging is a **SIBLING** of the registry, not a child: `staging_root` = `installed-apps-staging`, `store.rs:476-478` — a listing of the registry alone cannot see it.)
+    2. `installed_apps_list` — record the ids.
+    3. Install the **refused** zip ⇒ read the refusal and confirm it is the **count** form (`declares 17 tables`, limit `16`) — the same shape as F-11.2's; a byte-identical triple is **expected** here (same rule, same numbers) and is not a defect.
+    4. Re-list **both** directories and `installed_apps_list`.
+    5. Install the **corrected** zip into the same root.
+    6. Open it (`installed_app_open{appId:"qa3240-caps-retry"}`) and read its mirror: the declared-write probe must print `PASS` on `[data-qa3146-assertions]` (native UIA text read + native capture).
+  - **EXPECTED:** step 4 readings **byte-identical** to step 1 — **no** `qa3240-caps-retry/`, **no** `qa3240-caps-retry-<suffix>/` in the staging root, no new files anywhere; `installed_apps_list` unchanged. Step 5 **installs** (no `already_installed`). Step 6 prints `PASS` for the write probe.
+  - **REDDENS IF:** any debris survives. The same-id design makes debris **self-announcing** — step 5 returns `already_installed` if a `<id>/` was left. It ALSO reddens if the check sits **after** `create_dir_all(&root)` / `&staging_base` (`store.rs:785-793`): those two directories would appear in step 4 even with no `<id>/`. **Structure this row holds:** `parse_manifest` at `:772`, the first filesystem mutation at `:785`.
+  - **EDGE:** if step 5 returns `already_installed`, **stop** and report the debris — do not clean the root and retry, because cleaning it is exactly the defect being tested.
+
+- [ ] **F-11.10 (R-1.4 — AC1's message, TWO channels) [live + unit]** — the wire triple is complete, and the **rendered** block shows the same limit and path.
+  - **(a) WIRE — `[live]`:** for each of F-11.2 / F-11.4 / F-11.6 / F-11.8(a), read the rejected object from `main` (`tauri_webview_execute_js`: print `typeof e` and `JSON.stringify(e)`), and quote `code` / `field` / `detail`.
+  - **(b) RENDER — `[unit]`:** feed **that same triple** — sourced from the generator's committed caps expected-output, **never hand-typed here** — into the settings pane's install path in a committed component test (the shipped shape is `InstalledAppsSettings.test.tsx`'s `throw { code, detail, field }` case) and assert the rendered block.
+  - **EXPECTED (a):** every triple has a **non-empty** `detail` and a **non-empty, specific** `field`; `code === "manifest_invalid_field"`; the four `(code, field, detail)` triples are **pairwise different**.
+  - **EXPECTED (b):** `[data-testid="installed-apps-refusal"]` has `data-refusal-code="manifest_invalid_field"` and `role="alert"`; `[data-testid="installed-apps-refusal-reason"]` equals `INSTALL_REFUSAL_COPY.manifest_invalid_field` **byte-for-byte** — *"A field in that package's fredo-app.json doesn't follow the format Fredo requires."* (the governing sentence; **no reword** shipped — that byte-equality IS the "no silent reword" anchor); the specifics line's text contains the **limit number** and the **offending path**; the mono `field` chip renders the `field` string.
+  - **REDDENS (a) IF:** `detail` is `""` or absent, or `field` is a generic label. **REDDENS (b) IF:** the copy sentence changed, or the chip is missing while `field` is non-empty and `detail` is non-empty.
+  - **THE TRAP (verified, and bound so the tester does not mis-score it).** `RefusalBlocks.tsx` nests the chip **inside** the `detail` conditional (`{detail ? ( … {field ? (…) : null} … ) : null}`), and `client.ts` sets `field` only when it is a non-empty string — with **no fallback** (unlike `detail`, which has `FALLBACK_DETAIL`). So there are **three** independent drop points before a `field` renders: Rust `Some("")` (survives `skip_serializing_if = "Option::is_none"`), `client.ts`'s guard, and the JSX truthiness.
+  - **(c) DEGENERATE CONTROL — PRE-AUTHORIZED, NON-GATING.** In the same component test, render the same call with `{code:"manifest_invalid_field", field:"capabilities.data.tables", detail:""}` and **record** the reading: the family sentence renders and **no chip appears**. Quote it. This is **NOT** a product FAIL — the component is unchanged and correct, and no UI change is in scope; the reading exists to prove (a)'s non-empty-`detail` clause is **load-bearing** rather than decorative. **No screenshot or perceptual judgement is asked of this row.**
+
+- [ ] **F-11.11 (R-1.3 — the open-time re-application) [live]** — an older-build-shaped over-cap install fails **CLOSED** on open.
+  - **DATA:** the installed `qa3240-caps-tables-16` package from F-11.1; a second root `<root-B>` is optional (one root suffices if you restore afterwards).
+  - **STEPS:** (1) edit `<FREDO_DATA_DIR>/installed-apps/qa3240-caps-tables-16/manifest.json` to declare **17** tables (duplicate an entry). **Record the sha256 of the edited file.** (2) Open it from the launcher (`[data-testid="launcher-installed-app"]`) and, separately, drive one declared action from `main` via `installed_app_invoke`. (3) Restore the original `manifest.json` (sha256 back to the pre-edit value) and re-open.
+  - **WHY THE EDIT SURVIVES THE INTEGRITY CHECK (verified):** `write_staged_install` **skips** `PACKAGE_MANIFEST_FILENAME` when building `record.files` (`store.rs:911-916` — *"it is not itself a payload file, so it never appears in `files`"*), and `aggregate_sha256` covers `record.files` only. So the canonical `manifest.json` is **not** in the digest set today.
+  - **EXPECTED:** (2) the open **refuses**: `[data-testid="launcher-installed-app-error"]` (`role="alert"`) with **`data-refusal-code="integrity_record_corrupt"`** (`read_manifest_file` maps **any** `parse_manifest` failure to that code, `store.rs:561-569`); **NO** `installed-<id>` window is created (`tauri_manage_window action="list"` unchanged); the host stays responsive. The `installed_app_invoke` leg returns a **refusal**, never a resolved write. (3) the app opens again normally.
+  - **REDDENS IF:** the caps are enforced **only** at install and not on re-read — the edit then **opens fine** (17 tables were legal before), so this row cannot pass on the pre-change tree.
+  - **HONEST SCOPE — record it, do not rescore it (G-505):** the **user-visible code** for a *cap* breach on the open path is the reused `integrity_record_corrupt`, not `manifest_invalid_field`. Bind **the code the product emits**; do **not** assert that the sentence describes a cap breach — that is a PO copy question (raised as **QA-A** in the plan's `## Discussion`), **not** a row-level FAIL on this build.
+
+- [ ] **F-11.12 (R-2.1 — documented, numerically, and consistent) [static]** — the four numbers are stated, are **inclusive**, and are **EQUAL** across doc, constants and schema.
+  - **READ:** `docs/authoring-applications.md` §4 "Your own data" (the new limits block, after the declaration bullet list) and its §7 `manifest_invalid_field` row clause; the three `MAX_DECLARED_*` constants in `manifest.rs`; `x-fredo-data-caps` in `packages/fredo-authoring/schema/fredo-app.schema.json`.
+  - **EXPECTED (one table, four columns, quoted side by side):** doc value ⇄ constant value ⇄ `x-fredo-data-caps` key ⇄ `limitsAreInclusive`:
+    | limit | doc says | constant | schema key |
+    |---|---|---|---|
+    | tables | 16, "exactly 16 is fine; 17 is refused" | `MAX_DECLARED_TABLES` | `maxTables` |
+    | rows per table | 10 000, "exactly 10 000 … 10 001 is refused" | `MAX_DECLARED_ROWS_PER_TABLE` | `maxRowsPerTable` |
+    | rows per package | 100 000, "exactly 100 000 … 100 001 is refused" | `MAX_DECLARED_ROWS_PER_PACKAGE` | `maxRowsPerPackage` |
+    | default for no-`retention` | 10 000 | (same as per-table) | `rowsPerTableDefault` |
+    Plus `limitsAreInclusive: true`, and §7's row clause carrying the **same four** numbers.
+  - **EXPECTED (the honesty half):** §4 states the **three residuals** — the limits count **rows, not bytes**; the **between-prune window**; a user-changed `application_data.default_max_rows` (`lifecycle.rs:113-116`).
+  - **REDDENS IF:** any document number drifts from its constant (that IS the row); the doc gives a limit with **no boundary wording** (AC2's "inclusive/exclusive exactly as documented" is unverifiable if the doc never states a boundary); or the doc **overclaims** ("bounds disk usage", "the store can never exceed") — which contradicts residual 1/3 and is a FAIL of the honesty clause, not a style note.
+
+- [ ] **F-11.13 (R-2.2 — the boundary is PROVEN, unit) [unit]** — the pair tests and the const pins exist, and are genuinely a pair.
+  - **DRIVE:** `cargo test --lib --locked` from `apps/tauri/src-tauri` (disclose a `cargo test` vs `nextest` substitution, G-282). **Quote every test name VERBATIM from the committed source at the tested commit** (G-419 — never paraphrase).
+  - **EXPECTED:** for **each** of the three limits, an **at-cap accepted** test AND a **cap+1 refused** test asserting `code`, `field` **and** the interpolated `detail` **byte-for-byte including the terminal period** (the Architect's §1 literals; D1 accepted). Plus the **three value pins** — `assert_eq!(MAX_DECLARED_TABLES, 16)`; `assert_eq!(MAX_DECLARED_ROWS_PER_TABLE, lifecycle::DEFAULT_MAX_ROWS)`; `assert_eq!(MAX_DECLARED_ROWS_PER_PACKAGE, RTDB_DEFAULT_MAX_ROWS as u64)`; plus the `retention`-**absent** control and the `null` / ttl-only refusals.
+  - **CROSS-CHECK the anchored values (verified at `main`):** `lifecycle.rs:47` `DEFAULT_MAX_ROWS: u64 = 10_000`; `infrastructure/rtdb/store.rs:66` `RTDB_DEFAULT_MAX_ROWS: i64 = 100_000`. Quote both beside the pins.
+  - **REDDENS IF:** a cap is an **alias** rather than an independent literal (an alias cannot fail — the two literals are deliberate); either equality pin is missing (then a change to `DEFAULT_MAX_ROWS` silently desynchronises the manifest budget from the pruner); or a "pair" is really one test asserting only the refuse side. **A test named for the boundary whose body never feeds an at-cap input is a FAIL here.**
+
+- [ ] **F-11.14 (R-2.3 — kit parity) [unit]** — `fredo-app check` refuses what the installer refuses, same `code` AND same `field`, with the numbers read from the schema.
+  - **DATA:** author one package dir per case from the same generator output (extract each zip's `fredo-app.json`), then run `node packages/fredo-authoring/bin/fredo-app.mjs check <dir> --json` for: **17 tables**; **index-3 `maxRows: 10001`**; **total 100 001**; **`maxRows: null`**; **ttl-only**; **`{}`**; plus two **controls** (16 tables; no `retention`).
+  - **EXPECTED:** each over-cap dir exits **≠ 0** with `code`, `field` **and** `detail` equal to the installer's for the same input (the `field` strings are F-11.2 / F-11.4 / F-11.6 / F-11.8's, verbatim). Both controls exit **0** with `violations: []`. Quote `{valid, violations, notChecked}` for each. Then `grep` the kit's `lib/validate.mjs` for the literals `16` / `10000` / `100000` ⇒ **zero hits** (the numbers must come from `schema["x-fredo-data-caps"]`, the way the id rule comes from `top.id.pattern`, `validate.mjs:316`).
+  - **REDDENS IF:** the kit has **no** cap handling — it then exits **0** for all six over-cap dirs (that is the pre-change reading, so this row cannot pass on the old tree). The two controls are the G-469 guard: a tool that fails everything satisfies the six refusals. A hardcoded literal reddens the grep leg even when every code matches — that copy is the second source of truth the drift gate exists to prevent.
+
+- [ ] **F-11.15 (R-2.1 / R-2.3 — ONE artefact) [unit]** — the schema is regenerated, the drift gate is green, and the caps are published as **data**.
+  - **DRIVE:** `cargo test write_the_committed_schema -- --ignored` (the **opt-in** generator — never a lifecycle hook, G-480), then `cargo test --lib --locked schema_matches_the_committed_artifact the_schema_carries`.
+  - **EXPECTED:** regeneration writes the committed file; the drift gate is **green** AFTER it. The artefact carries `$defs.capabilities.properties.data.properties.tables.maxItems == 16`, `$defs.retention.required == ["maxRows"]`, `$defs.retention.properties.maxRows.maximum == 10000`, and `x-fredo-data-caps` with **all five** keys + two `notExpressibleInJsonSchema` items. **Unchanged:** `x-fredo-refusal-codes` is still the **22** strings (generated from `InstalledAppRefusalCode::ALL`, `manifest.rs:2087-2090` — verified); `MANIFEST_TOP_LEVEL_KEYS` still **8** (`:91-100`); `additionalProperties: false` at every object level; `$defs.table` still has **no** `source` property.
+  - **REDDENS IF:** the artefact is hand-edited (the gate compares against an in-memory regeneration); `maxItems` is added **without** regenerating (the committed file goes stale and the gate reddens); a `retention.required` other than `["maxRows"]` ships (then R-3.2 has no schema expression and F-11.14 cannot read its rule from the artefact); **or** a build regenerates **before** the gate compares — that compares a fresh generation with itself and passes **vacuously** (the G-480 hazard ST-2's non-goal forbids).
+
+- [ ] **F-11.16 (R-1.1 / R-8.4 fail-safe — declare nothing, install fine) [live]** — `tables: []` and an absent `capabilities` key both still install.
+  - **DATA:** (a) `<out>/qa3240-caps-zero-tables.zip` — `"capabilities": {"version": 1, "data": {"tables": []}}`; (b) the **existing** committed `qa3146-no-capabilities` package (cross-link `build-capability-fixtures.mjs`'s family — **do not re-author it**).
+  - **EXPECTED:** both **install** and **open**. (a)'s installed `manifest.json` records `tables: []`; opening it does **no data work at all** (`data_declaration()` returns `None` for an empty list, `manifest.rs:205-207`) — quote its mirror showing **zero** declared tables. (b) is R-8.4's invariant and must stay **green and unmodified** (cross-run `regression.md` R-8.4).
+  - **REDDENS IF:** a cap check is written as a **minimum** (`tables.len() >= 1`) or placed **before** the `data.get("tables")` branch — a package that writes to no table is legal and must stay legal (the #3146 additive contract).
+  - **FIXTURE-PRODUCER NOTE (real gap — report, don't improvise):** the generator's **own** local `validateCapabilities` currently rejects an empty array (`build-capability-fixtures.mjs:1888`), while the **product** accepts it (`read_capability_data` has no length rule, `manifest.rs:745-765`). ST-6 must relax that **generator** self-check for this fixture family. If the fixture is absent, this row is **UNVERIFIED (blocked by ST-6)**, never PASS.
+
+- [ ] **F-11.17 (R-2.1 — the claim ledger) [static]** — the three new claims exist, and the ledger ⇄ doc count agrees.
+  - **READ:** count `<!-- claim:C-` markers in `docs/authoring-applications.md` and `| C-` rows in `.opencode/tests/installable-apps/authoring-claims.md`. Read `C-68` / `C-69` / `C-70` and F-8.13's count literal.
+  - **EXPECTED:** `C-68` (the four limits, §4), `C-69` (a present `retention` must carry `maxRows`), `C-70` (the limits arrive as `manifest_invalid_field`, **not** a new code) — each with a resolvable `satisfied-by`. **Markers == ledger rows**, and **F-8.13's `67 markers ⇄ 67 rows` literal is re-cut to the new count** — quote the new literal and the two counts you derived (re-derive from the FILES; do not take a number from any plan document).
+  - **REDDENS IF:** the three markers land without ledger rows (F-8.13 reddens — a claim with no row); or they land without re-cutting F-8.13's literal (the literal then contradicts the files). A `satisfied-by` that names `manifest.rs` symbols before ST-1 lands resolves to nothing until implementation — expected at authoring, and exactly what F-8.13's served-head resolution checks at test time.
+
+- [ ] **F-11.18 (R-4.1 / R-4.2 — AC4's security + authoring docs) [static]** — the precondition is stated, names the pin, and is TRUE of the tree it ships on.
+  - **READ:** (a) `docs/SECURITY.md` Installed Applications **Protections** list (after the four shipped mechanisms, `:193-204`); (b) its **Limitations** bullet "no sandbox of its own" (`:209`); (c) `docs/authoring-applications.md`.
+  - **EXPECTED (a):** a paragraph stating that **any capability letting an installed tier write files must, in the same change, integrity-pin the canonical `<id>/manifest.json`** — covered in the install record's digest set and verified **before the manifest is read** — naming the shipped mechanisms it rests on (per-file SHA-256 `sha256_hex` `store.rs:500`; `verify_file` `:1041`; `verify_install` on the window path).
+  - **EXPECTED (b):** the Limitations clause names the **two shipped consent-gated non-isolated actions** — `high-risk.process-spawn` (runs terminal commands with the user's permissions) and `high-risk.database-query` (runs SQL against the user's own connections) — so the doc does not claim "an installed app can never influence a file".
+  - **EXPECTED (c):** the author-facing doc states the same precondition in author terms.
+  - **EXPECTED (the truth contract — the half a grep cannot catch):** the paragraph must **NOT** claim `manifest.json` is pinned **today**. **Verified FALSE today:** `write_staged_install` explicitly skips `PACKAGE_MANIFEST_FILENAME` when building `record.files` (`store.rs:911-916`), so the digest set covers payload files only. The sentence must be a rule about a **future** capability.
+  - **REDDENS IF:** the sentence claims a pin that does not exist (a doc asserting enforcement nobody built); the Limitations clause omits the two non-isolated actions; or the mechanism it cites cannot be found in the tree at the tested commit. **A row that greps only for the sentence passes even when the sentence is false** — that is why the mechanism half and the not-today half are in this row.
+
+- [ ] **F-11.19 (R-4.3 — the review checklist) [static]** — the line exists where review happens.
+  - **READ:** `CONTRIBUTING.md` §"Pull Request Checklist" (section at `:76`; existing items from `:78`).
+  - **EXPECTED:** **one added item, inside that section**, saying that a change letting an installed application **write files** must integrity-pin `<id>/manifest.json` **in the same PR** (covered by the install record's digest set, verified before the manifest is read), with the reason (an unpinned manifest is authored by the code it constrains) and a link to SECURITY. Quote the item **and its neighbours** — it must be a checklist item, not prose elsewhere in the file.
+  - **REDDENS IF:** the line lands in a different section; or it states the rule **without** the pin requirement ("remember security" is not a check). **A line added to `SECURITY.md` alone does not satisfy this row** — AC4 names a review checklist.
+
+- [ ] **F-11.20 (AC4 / R-4.4 + NFR-3 — no vocabulary growth, no reach added) [static + unit]** — the 22 codes and the 8 actions did not move.
+  - **DRIVE:** (1) **enumerate** `apps/tauri/src-tauri/capabilities/` with a **directory listing** (never a Glob — G-024/G-105) and diff it; (2) `cargo test --lib --locked` on the enum's count + wire-string pins; (3) `pnpm --filter @fredo/ui test:run src/shared/installed-apps/__tests__/refusals.test.ts`; (4) read §7 of the authoring doc and `dispatch.rs`'s `DISPATCH_TABLE`.
+  - **EXPECTED:** (2) green on `InstalledAppRefusalCode::ALL.len() == 22` (`mod.rs:359`) + the distinct-wire-string pin (`:378`); (3) green on `toHaveLength(22)` (×2, `:34`/`:89`), `Set(sentences).size === 22` (`:44`) and the exact key-set vs `INSTALL_REFUSAL_COPY` (`:47`); (4) the doc's §7 still carries **22** code rows; `x-fredo-refusal-codes` still **22**; `DISPATCH_TABLE` still **8** actions **in order** (`dispatch.rs:87-96`); (1) **exactly one** capability file matches an `installed-<probe>` label and it grants **exactly one** permission (`regression.md` R-1.3's property — quote it, do not re-derive it).
+  - **REDDENS IF:** a **23rd code** ships (report it as a **plan defect**, never accept it as "the natural place" — R-8.2's committed row already forbids it and stays byte-unmodified); or a command/capability is added to carry the precondition (R-4.4: **recorded, not built**; `installed-app-commands.json` and `capability_guard.rs` untouched).
+  - **`field` is deliberately OUTSIDE this row:** it is free-form (`Option<String>`, `mod.rs:294-301`, never matched or parsed anywhere), so a closure property over field values would be an **invented** contract. The exact values are asserted per-row (F-11.2 / F-11.4 / F-11.6 / F-11.8).
+
+---
+
+### Executors and required data (G-409 — nothing is owned nowhere)
+
+| Row | Executor | Instrument / producer |
+|---|---|---|
+| F-11.1–11.9, 11.16 | **Tester** `[live]` | isolated env, `tauri_driver_session`, `installed_app_install{archivePath}` from `main`; directory listings of `installed-apps/` **and** `installed-apps-staging/`; native UIA + capture for child mirrors |
+| F-11.10(a) | **Tester** `[live]` | rejected-object JSON read from `main` via `tauri_webview_execute_js` |
+| F-11.10(b)+(c) | **Tester** `[unit]` | committed component test in `InstalledAppsSettings.test.tsx`'s `throw {code, detail, field}` shape; triple read from the generator's caps expected-output |
+| F-11.11 | **Tester** `[live]` | the install root is directly editable — `manifest.json` is **outside** the digest set |
+| F-11.12, 11.17–11.20 | **Tester** `[static]` | `Read`/`Grep` + `run-exitcode.ps1` |
+| F-11.13, 11.15 | **Tester** `[unit]` | `cargo test --lib --locked` (disclose `nextest`, G-282) |
+| F-11.14 | **Tester** `[unit]` | `node packages/fredo-authoring/bin/fredo-app.mjs check <dir> --json` |
+
+**Required test data.** *All* of it comes from the **extended** `build-capability-fixtures.mjs`
+(ST-6's Work line; the caps additions are specified in `../fixtures/build-capability-fixtures.caps-additions.md`):
+
+| Fixture | Shape | Serves |
+|---|---|---|
+| `qa3240-caps-tables-16` | 16 tables × 1 row | F-11.1 |
+| `qa3240-caps-tables-17` | 17 tables each `retention:{maxRows:1}` (declared total 17), 17th named `audit_log` | F-11.2, F-11.9 (refused leg) |
+| `qa3240-caps-pertable-10000` | 4 tables, `tables[3]`=`events` `maxRows: 10000` | F-11.3 |
+| `qa3240-caps-pertable-10001` | 4 tables, `tables[3]`=`events` `maxRows: 10001` | F-11.4 |
+| `qa3240-caps-total-100000` | 10 tables, **no** `retention` | F-11.5 |
+| `qa3240-caps-total-100001` | 11 tables: ten × 10 000 + index 10 `audit_log` × 1 | F-11.6 |
+| `qa3240-caps-total-default-sum` | 11 tables, **no** `retention` (110 000) | **F-11.7** (the default-arm discriminator) |
+| `qa3240-caps-maxrows-null` | `tables[2]`=`notes`, `{"maxRows": null}` | F-11.8(a) |
+| `qa3240-caps-ttl-only` | `tables[2]`=`notes`, `{"ttlDays": 30}` | F-11.8(b) |
+| `qa3240-caps-retention-empty` | `tables[2]`=`notes`, `{}` | F-11.8(c) |
+| `qa3240-caps-no-retention` | **no** `retention` key | F-11.8(d) — **the control** |
+| `qa3240-caps-zero-tables` | `"data": {"tables": []}` | F-11.16(a) |
+| `qa3240-caps-retry` (**two archives, ONE id**) | refused = 17 tables; corrected = 16 tables, **openable + self-driving**, one declared-write probe | **F-11.9** |
+| `qa3240-caps-prune-2` | one table named `probe_rows` declaring `retention:{maxRows:2}`, **openable** so the table materialises on open | the `application-data` **R-6 extension** clause (b) |
+| `qa3146-no-capabilities` | **already committed** | F-11.16(b) |
+
+**Fixture-shape constraints ST-6 must honour, or the rows stop discriminating:** *(a)* every table in
+the **count** family declares `retention:{maxRows:1}` **declared budget** — a table with no `retention`
+is budgeted 10 000, so 16 of them would total 160 000 and breach R-3.1 before the count rule is
+reached; *(b)* the per-table fixture puts the offender
+at **index 3** so a hardcoded `[0]` reddens F-11.4; *(c)* the total fixture keeps every table
+≤ 10 000 **and** the count ≤ 16 so only R-3.1 can fire; *(d)* the retry pair shares **one id** in two
+distinctly-named archives; *(e)* the numbers are read from the **schema**, never hardcoded.

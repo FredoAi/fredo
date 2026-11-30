@@ -98,7 +98,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -134,6 +134,125 @@ function table(name, columns, primaryKey) {
 function col(name, type, owner, nullable) {
   return { name, type, nullable: Boolean(nullable), owner: owner || 'application' };
 }
+
+/* ==========================================================================
+ * The declared-data caps (Spec #3240) -- read from the ONE machine-readable
+ * artefact the installer and the authoring kit both read (G-494). A number in
+ * this file would be a second source of truth: a change to a Rust constant
+ * regenerates the schema, and this generator must then redden, not silently
+ * keep emitting fixtures for a stale limit.
+ * ========================================================================== */
+
+const SCHEMA_PATH = path.join(
+  REPO_ROOT,
+  'packages',
+  'fredo-authoring',
+  'schema',
+  'fredo-app.schema.json'
+);
+
+function loadDataCaps() {
+  const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
+  const caps = schema['x-fredo-data-caps'];
+  if (!caps || typeof caps !== 'object') {
+    throw new Error(
+      'the manifest schema carries no "x-fredo-data-caps" extension: ' + SCHEMA_PATH
+    );
+  }
+  for (const key of ['maxTables', 'maxRowsPerTable', 'maxRowsPerPackage', 'rowsPerTableDefault']) {
+    if (!Number.isInteger(caps[key]) || caps[key] < 0) {
+      throw new Error('x-fredo-data-caps.' + key + ' must be a non-negative integer');
+    }
+  }
+  if (caps.limitsAreInclusive !== true) {
+    throw new Error('x-fredo-data-caps.limitsAreInclusive must be true (every limit is inclusive)');
+  }
+  return caps;
+}
+
+const DATA_CAPS = loadDataCaps();
+
+/** One declared table in the caps family's uniform shape. */
+function capsTable(name, retention) {
+  const declared = table(name, [
+    col('id', 'TEXT', 'application'),
+    col('value', 'TEXT', 'application', true),
+  ]);
+  if (retention !== undefined) declared.retention = retention;
+  return declared;
+}
+
+/** `count` tables named t00.., each declaring `retention: { maxRows }`; the last one
+ *  may be renamed (the caps family's "offending table" is never the first one). */
+function capsTablesWithMaxRows(count, maxRows, lastName) {
+  const tables = [];
+  for (let i = 0; i < count; i++) {
+    tables.push(capsTable('t' + String(i).padStart(2, '0'), { maxRows }));
+  }
+  if (lastName && tables.length > 0) tables[tables.length - 1].name = lastName;
+  return tables;
+}
+
+/** `count` tables named t00.., each with NO `retention` key at all (absent, never null). */
+function capsTablesWithoutRetention(count) {
+  const tables = [];
+  for (let i = 0; i < count; i++) tables.push(capsTable('t' + String(i).padStart(2, '0')));
+  return tables;
+}
+
+/** Four tables, the OFFENDER at index 3 named `events` (a hardcoded `[0]` must redden). */
+function capsPerTableTables(maxRows) {
+  const tables = capsTablesWithMaxRows(4, 1, 'events');
+  tables[3].retention = { maxRows };
+  return tables;
+}
+
+/** Three tables, the offender at index 2 named `notes`, carrying `retention` as given. */
+function capsUnboundedTables(retention) {
+  const tables = capsTablesWithoutRetention(3);
+  tables[2].name = 'notes';
+  tables[2].retention = retention;
+  return tables;
+}
+
+/** The caps family's one refusal code -- the FROZEN, reused `manifest_invalid_field`.
+ *  The caps never mint a 23rd code (Spec #3240's reuse decision). */
+const CAPS_REFUSAL_CODE = 'manifest_invalid_field';
+
+/** Shared envelope for the caps family: one version, one shape, one refusal code. */
+function capsFixture(spec) {
+  const base = {
+    version: '1.0.0',
+    openable: false,
+    declares: ['data.tables'],
+    capsFamily: true,
+    dom: ['(never opened -- install is refused, no window exists)'],
+  };
+  return Object.assign(base, spec);
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** One table's declared `retention.maxRows`, or null when it declares none
+ *  (absent key, `null`, a non-integer, or a `retention` that is not an object).
+ *  The mirror of `manifest::declared_row_budget`'s `and_then(max_rows)`. */
+function declaredMaxRows(table) {
+  if (!table || !isPlainObject(table.retention)) return null;
+  const value = table.retention.maxRows;
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A table's declared row budget: its `retention.maxRows` when it declares one,
+ *  else `rowsPerTableDefault`. The ONE place this rule is written here. */
+function declaredRowBudget(table) {
+  const declared = declaredMaxRows(table);
+  return declared === null ? DATA_CAPS.rowsPerTableDefault : declared;
+}
+
+
+
 
 /* ==========================================================================
  * Catalog -- single source of truth for packages AND the printed summary.
@@ -396,6 +515,338 @@ const FIXTURES = [
     ],
     dom: ['(never opened -- install is refused, no window exists)'],
   },
+  /* ------------------------------------------------------------------------
+   * Spec #3240 -- the declared-data caps family (four limits + the controls).
+   * Every number below comes from `DATA_CAPS` (the generated schema's
+   * `x-fredo-data-caps`), never from a literal, so a constant change reddens
+   * this generator too. The two boundary families are BUILT APART on purpose:
+   * the count family declares `maxRows: 1` per table (declared total 16/17) so
+   * the row total cannot fire, and the total family keeps every table at or
+   * under the per-table ceiling and the count at or under the table cap so the
+   * count cannot fire. A count fixture built at the maximum per-table value
+   * would breach BOTH and stay green with the count check deleted.
+   * ------------------------------------------------------------------------ */
+  capsFixture({
+    id: 'qa3240-caps-tables-16',
+    displayName: 'QA3240 Caps Tables 16',
+    description:
+      'R-1.1 allowed side: exactly MAX_DECLARED_TABLES tables, each retention.maxRows:1, so the declared total is 16 and no other cap can fire.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithMaxRows(DATA_CAPS.maxTables, 1) },
+    },
+    asserts: [
+      'R-1.1 / R-2.2 (allowed side): declaring exactly the table cap installs -- the limits',
+      'are INCLUSIVE (the shipped archive-budget shape, `count > MAX_ARCHIVE_ENTRIES`).',
+      'Each table declares retention.maxRows:1 so the declared total is 16, not 160000.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-tables-17',
+    displayName: 'QA3240 Caps Tables 17',
+    description:
+      'R-1.1 refused side: MAX_DECLARED_TABLES + 1 tables, each retention.maxRows:1, the 17th (index 16) named audit_log.',
+    capabilities: {
+      version: 1,
+      data: {
+        tables: capsTablesWithMaxRows(DATA_CAPS.maxTables + 1, 1, 'audit_log'),
+      },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables',
+    },
+    expects: {
+      detailContains: [
+        'declares 17 tables',
+        '16',
+        'audit_log',
+        'capabilities.data.tables[16]',
+      ],
+    },
+    asserts: [
+      'R-1.1 / R-1.4: refused manifest_invalid_field at capabilities.data.tables, the detail',
+      'naming the declared count, the limit and the first table beyond it by index AND name.',
+      'The declared total is 17, so the row-total rule cannot answer this row instead.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-pertable-10000',
+    displayName: 'QA3240 Caps Per Table 10000',
+    description:
+      'R-1.2 allowed side: tables[3] named events declares retention.maxRows at exactly MAX_DECLARED_ROWS_PER_TABLE.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsPerTableTables(DATA_CAPS.maxRowsPerTable) },
+    },
+    asserts: [
+      'R-1.2 / R-2.2 (allowed side): a per-table ceiling of exactly the cap installs -- the',
+      'per-table rule is INCLUSIVE, not a bespoke exclusive boundary.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-pertable-10001',
+    displayName: 'QA3240 Caps Per Table 10001',
+    description:
+      'R-1.2 refused side: tables[3] named events declares retention.maxRows one over the cap.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsPerTableTables(DATA_CAPS.maxRowsPerTable + 1) },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables[3].retention.maxRows',
+    },
+    expects: {
+      detailContains: [
+        'capabilities.data.tables[3]',
+        'events',
+        String(DATA_CAPS.maxRowsPerTable + 1),
+        String(DATA_CAPS.maxRowsPerTable),
+      ],
+    },
+    asserts: [
+      'R-1.2 / R-1.4: refused at the DEEP field path with the OFFENDER index (3, never 0),',
+      'the detail naming the table by path and by name, the declared value and the limit.',
+      'Four tables and a declared total of 10003, so only the per-table rule can fire.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-total-100000',
+    displayName: 'QA3240 Caps Total 100000',
+    description:
+      'R-3.1 allowed side: ten tables, NONE declaring retention, so each is budgeted the per-table default and the declared total is exactly MAX_DECLARED_ROWS_PER_PACKAGE.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithoutRetention(10) },
+    },
+    asserts: [
+      'R-3.1 / R-2.2 (allowed side): a declared row total of exactly the package cap installs.',
+      'No table declares retention, so the total is the DEFAULT-arm sum (10 x the default).',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-total-100001',
+    displayName: 'QA3240 Caps Total 100001',
+    description:
+      'R-3.1 refused side: eleven tables, ten at retention.maxRows = the per-table cap and index 10 (audit_log) at maxRows:1, so the declared total is one row over the package cap.',
+    capabilities: {
+      version: 1,
+      data: {
+        tables: (() => {
+          const tables = capsTablesWithMaxRows(10, DATA_CAPS.maxRowsPerTable);
+          tables.push(capsTable('audit_log', { maxRows: 1 }));
+          return tables;
+        })(),
+      },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables',
+    },
+    expects: {
+      detailContains: [
+        '100001',
+        '100000',
+        'audit_log',
+        'capabilities.data.tables[10]',
+        'a total of 100001 rows across 11 tables',
+      ],
+    },
+    asserts: [
+      'R-3.1 / R-1.4: refused at capabilities.data.tables, the detail naming the total, the',
+      'table count, the limit and the table at which the running total first exceeds it.',
+      'Eleven tables <= the table cap and every table <= the per-table cap: only R-3.1 fires.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-total-default-sum',
+    displayName: 'QA3240 Caps Total Default Sum',
+    description:
+      'R-3.1 default arm: eleven tables, NONE declaring retention, so each is budgeted the per-table default and the declared total is 110000.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithoutRetention(11) },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables',
+    },
+    expects: {
+      detailContains: ['110000', '100000', '11 tables', 'capabilities.data.tables[10]'],
+    },
+    asserts: [
+      'R-3.1 (the default arm): a table that declares NOTHING still consumes the per-table',
+      'default, so eleven such tables are refused. An implementation that sums only DECLARED',
+      'maxRows (treating an absent retention as 0) would install this package while both',
+      'boundary rows stay green -- this is the sole discriminator for that arm.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-maxrows-null',
+    displayName: 'QA3240 Caps MaxRows Null',
+    description:
+      'R-3.2: tables[2] named notes declares retention {maxRows: null}, which leaves the table with no row bound at all.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsUnboundedTables({ maxRows: null }) },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables[2].retention.maxRows',
+    },
+    expects: {
+      detailContains: ['capabilities.data.tables[2]', 'notes', 'maxRows', 'retention.maxRows'],
+    },
+    asserts: [
+      'R-3.2: a PRESENT retention whose maxRows is null normalises the whole bound to idle',
+      '(resolve_retention), so the table has no row bound at all -- refused, naming the path.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-ttl-only',
+    displayName: 'QA3240 Caps Ttl Only',
+    description:
+      'R-3.2: tables[2] named notes declares retention {ttlDays: 30} with no maxRows -- a time bound is not a row bound.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsUnboundedTables({ ttlDays: 30 }) },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables[2].retention.maxRows',
+    },
+    expects: {
+      detailContains: ['capabilities.data.tables[2]', 'notes', 'maxRows', 'retention.maxRows'],
+    },
+    asserts: [
+      'R-3.2: a ttlDays-only retention was LEGAL before this change and leaves the table with',
+      'no row bound, so it is refused now -- the widest previously-legal surface the rule closes.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-retention-empty',
+    displayName: 'QA3240 Caps Retention Empty',
+    description:
+      'R-3.2: tables[2] named notes declares retention {}, both fields defaulting to None, so the bound is wholly idle.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsUnboundedTables({}) },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables[2].retention.maxRows',
+    },
+    expects: {
+      detailContains: ['capabilities.data.tables[2]', 'notes', 'maxRows', 'retention.maxRows'],
+    },
+    asserts: [
+      'R-3.2: Retention { max_rows: Option<u64>, ttl_days: Option<u64> } with #[serde(default)]',
+      'on both, so {} is a genuine idle-bound case and must be refused like the null form.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-no-retention',
+    displayName: 'QA3240 Caps No Retention',
+    description:
+      'R-3.2 CONTROL: three tables, NO retention key anywhere -- each gets the per-table default, so the package installs.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithoutRetention(3) },
+    },
+    asserts: [
+      'R-3.2 control: a table that declares NO retention key still installs (it receives the',
+      'per-table default). This is what makes the three refusals a RULE and not a blanket',
+      'refusal of every package that declares data.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-zero-tables',
+    displayName: 'QA3240 Caps Zero Tables',
+    description:
+      'R-1.1 fail-safe: capabilities.data.tables is an EMPTY array -- the product accepts it (data_declaration() returns None), so it must install.',
+    capabilities: { version: 1, data: { tables: [] } },
+    declares: [],
+    asserts: [
+      'R-1.1 fail-safe: a package that writes to no table is legal and must stay legal. A cap',
+      'written as a minimum (tables.len() >= 1) reddens this control.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-retry',
+    fileName: 'qa3240-caps-retry-refused-1.0.0.zip',
+    variant: 'refused',
+    displayName: 'QA3240 Caps Retry',
+    description:
+      'R-1.3 refused leg: the SAME manifest id as the corrected archive, 17 tables each retention.maxRows:1 -- it exists to be refused and then superseded in the same root.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithMaxRows(DATA_CAPS.maxTables + 1, 1, 'audit_log') },
+    },
+    expectedInstallRefusal: {
+      code: CAPS_REFUSAL_CODE,
+      fieldPath: 'capabilities.data.tables',
+    },
+    expects: {
+      detailContains: [
+        'declares 17 tables',
+        '16',
+        'audit_log',
+        'capabilities.data.tables[16]',
+      ],
+    },
+    asserts: [
+      'R-1.3 refused leg: a byte-identical triple to qa3240-caps-tables-17 is EXPECTED (same',
+      'rule, same numbers) -- the id differs so the two archives are distinct fixtures.',
+      'After the refusal the install root AND the staging root must be byte-identical, and the',
+      'corrected archive with the SAME id must then install (a leftover <id>/ self-announces as',
+      'already_installed).',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-retry',
+    fileName: 'qa3240-caps-retry-corrected-1.0.0.zip',
+    variant: 'corrected',
+    displayName: 'QA3240 Caps Retry',
+    description:
+      'R-1.3 corrected leg: the SAME manifest id, 16 tables each retention.maxRows:1 -- openable and self-driving with one declared-write probe.',
+    capabilities: {
+      version: 1,
+      data: { tables: capsTablesWithMaxRows(DATA_CAPS.maxTables, 1) },
+    },
+    openable: true,
+    dom: [
+      '[data-qa3146-assertions] -- one line per probe: "PASS <id> codes=..." / "FAIL <id> ..."',
+      'Read with a native UIA text read + native capture (installed-<id> is unreachable by',
+      'tauri_webview_*, #3147). The declared-write probe is what F-11.9 step 6 reads.',
+    ],
+    asserts: [
+      'R-1.3 corrected leg: the same id installs after the refusal, opens, and its own',
+      'declared-write probe prints PASS -- so "nothing was materialised" is followed by a',
+      'proven-working install in the same root, not merely by an empty listing.',
+    ],
+  }),
+  capsFixture({
+    id: 'qa3240-caps-prune-2',
+    displayName: 'QA3240 Caps Prune 2',
+    description:
+      'The live pruner reading: ONE table named probe_rows declaring retention {maxRows: 2}, openable so the table is materialised on open.',
+    capabilities: {
+      version: 1,
+      data: { tables: [capsTable('probe_rows', { maxRows: 2 })] },
+    },
+    openable: true,
+    dom: [
+      '[data-qa3146-assertions] -- the read probe on its own declared table',
+      'Read with a native UIA text read; the row count the tester scores is read host-side',
+      'through application_data_read after the restart.',
+    ],
+    asserts: [
+      'Serves the application-data R-6 extension clause (b): the shipped 60-minute pruner must',
+      'still bound this table at 2 rows, oldest-first, at startup -- the counterweight to every',
+      'caps row (the refusal is NEW; the pruner is UNCHANGED and must not be replaced by it).',
+    ],
+  }),
 ];
 
 /* ==========================================================================
@@ -824,6 +1275,52 @@ function probePlanFor(fixture) {
               'refuse:action_not_declared'
             ),
           ],
+        },
+      ],
+      consent: null,
+    };
+  }
+
+  /* ---- Spec #3240: the two openable caps fixtures ---- */
+  if (id === 'qa3240-caps-prune-2') {
+    const rows = appRef('qa3240-caps-prune-2', 'probe_rows');
+    return {
+      probes: [
+        {
+          id: 'QA3240-PRUNE-2-READ',
+          /* Read-only: the row count this fixture serves is read HOST-side
+             (application_data_read after a restart), so the probe must not add
+             rows of its own. It proves the declared table is materialised and
+             readable by the app that declared it. */
+          steps: [pstep('application_data_read', { ref: rows, where: [], limit: 10 })],
+          checks: [{ kind: 'present', on: 1, path: 'rows', name: 'declaredTableReadable' }],
+          facts: [{ name: 'rowsAtOpen', on: 1, path: 'rows.length' }],
+        },
+      ],
+      consent: null,
+    };
+  }
+
+  if (id === 'qa3240-caps-retry') {
+    const rows = appRef('qa3240-caps-retry', 't00');
+    const rowsKey = { applicationId: 'qa3240-caps-retry', table: 't00' };
+    return {
+      probes: [
+        {
+          id: 'QA3240-RETRY-WRITE',
+          /* One declared-write probe: F-11.9 step 6 reads this line's PASS, so the
+             corrected install is proven to write through its own declared table
+             (not merely to exist on disk). */
+          steps: [
+            pstep('application_data_delete', { ref: rowsKey, key: ['r1'] }, 'any'),
+            pstep('application_data_write', { ref: rows, key: ['r1'], set: { value: 'retry-ok' } }),
+            pstep('application_data_read', { ref: rows, where: [], limit: 10 }),
+          ],
+          checks: [
+            { kind: 'pathEq', on: 3, path: 'rows.length', eq: 1, name: 'rowsAfterWrite' },
+            { kind: 'pathEq', on: 3, path: 'rows.0.value', eq: 'retry-ok', name: 'wroteValue' },
+          ],
+          facts: [{ name: 'rowsAfterWrite', on: 3, path: 'rows.length' }],
         },
       ],
       consent: null,
@@ -1865,6 +2362,119 @@ function validateBase(m) {
   return errors;
 }
 
+/**
+ * The four declared-data caps (Spec #3240), mirrored from
+ * `manifest::check_declared_data_budget`. Order is binding and matches the
+ * product exactly: R-1.1 table count -> R-1.2 per-table ceiling -> R-3.2 no
+ * unbounded `retention` -> R-3.1 per-package row total, each returning on the
+ * FIRST breach (the product returns `Err` at the same point).
+ *
+ * Every number comes from `DATA_CAPS` (the generated schema's
+ * `x-fredo-data-caps`), never from a literal here (G-494).
+ */
+function validateDeclaredDataCaps(tables) {
+  const errors = [];
+  /* Each message is prefixed with the FIELD the product would put in `field`, so the
+     generator's own self-check can assert the exact path a suite row binds. */
+  const withField = (field, detail) => 'field ' + field + ' -- ' + detail;
+
+  // R-1.1 -- the table count (INCLUSIVE: exactly the cap is allowed).
+  if (tables.length > DATA_CAPS.maxTables) {
+    const firstOver = tables[DATA_CAPS.maxTables] && tables[DATA_CAPS.maxTables].name;
+    errors.push(
+      withField(
+        'capabilities.data.tables',
+        'capabilities.data.tables declares ' +
+          tables.length +
+          ' tables; an installed application may declare at most ' +
+          DATA_CAPS.maxTables +
+          ' (the first table beyond the limit is capabilities.data.tables[' +
+          DATA_CAPS.maxTables +
+          '] "' +
+          firstOver +
+          '").'
+      )
+    );
+    return errors;
+  }
+
+  // R-1.2 -- one table's declared row ceiling (INCLUSIVE).
+  for (let index = 0; index < tables.length; index++) {
+    const declared = declaredMaxRows(tables[index]);
+    if (declared === null || declared <= DATA_CAPS.maxRowsPerTable) continue;
+    errors.push(
+      withField(
+        'capabilities.data.tables[' + index + '].retention.maxRows',
+        'capabilities.data.tables[' +
+          index +
+          '] ("' +
+          tables[index].name +
+          '") declares maxRows ' +
+          declared +
+          '; an installed application may declare at most ' +
+          DATA_CAPS.maxRowsPerTable +
+          ' rows per table.'
+      )
+    );
+    return errors;
+  }
+
+  // R-3.2 -- a PRESENT `retention` must carry an integer `maxRows`.
+  for (let index = 0; index < tables.length; index++) {
+    const retention = tables[index].retention;
+    if (!isPlainObject(retention)) continue;
+    if (declaredMaxRows(tables[index]) !== null) continue;
+    errors.push(
+      withField(
+        'capabilities.data.tables[' + index + '].retention.maxRows',
+        'capabilities.data.tables[' +
+          index +
+          '] ("' +
+          tables[index].name +
+          '") declares a retention object without an integer maxRows; an installed ' +
+          "application's tables must carry a row bound, so declare maxRows (at most " +
+          DATA_CAPS.maxRowsPerTable +
+          '); "maxRows": null and a ttlDays-only retention are refused because either ' +
+          'leaves the table with no row bound at all.'
+      )
+    );
+    return errors;
+  }
+
+  // R-3.1 -- the declared row total across the package.
+  let total = 0;
+  for (const declared of tables) total += declaredRowBudget(declared);
+  if (total > DATA_CAPS.maxRowsPerPackage) {
+    let running = 0;
+    let crossing = tables.length - 1;
+    for (let index = 0; index < tables.length; index++) {
+      running += declaredRowBudget(tables[index]);
+      if (running > DATA_CAPS.maxRowsPerPackage) {
+        crossing = index;
+        break;
+      }
+    }
+    errors.push(
+      withField(
+        'capabilities.data.tables',
+        'capabilities.data.tables declares a total of ' +
+          total +
+          ' rows across ' +
+          tables.length +
+          ' tables; an installed application may declare at most ' +
+          DATA_CAPS.maxRowsPerPackage +
+          ' rows in total (the running total first exceeds the limit at ' +
+          'capabilities.data.tables[' +
+          crossing +
+          '] "' +
+          tables[crossing].name +
+          '").'
+      )
+    );
+  }
+  return errors;
+}
+
 /** The capability rules the plan fixes. Returns error strings; a fixture that
  *  is SUPPOSED to be refused is checked the other way (see selfCheck). */
 function validateCapabilities(caps) {
@@ -1885,8 +2495,8 @@ function validateCapabilities(caps) {
       for (const key of Object.keys(caps.data)) {
         if (!CAPABILITY_DATA_KEYS.includes(key)) errors.push('capabilities.data has an unknown key: ' + key);
       }
-      if (!Array.isArray(caps.data.tables) || caps.data.tables.length === 0) {
-        errors.push('capabilities.data.tables must be a non-empty array when present');
+      if (!Array.isArray(caps.data.tables)) {
+        errors.push('capabilities.data.tables must be an array when present');
       } else {
         caps.data.tables.forEach((t, i) => {
           if (!t || typeof t.name !== 'string' || t.name.length === 0) {
@@ -1913,6 +2523,13 @@ function validateCapabilities(caps) {
         }
       });
     }
+  }
+  /* The declared-data caps run LAST (Spec #3240), after every shape rule, so the
+     precedence matches `read_capability_data` (manifest.rs:947): a package with an
+     earlier defect keeps that defect's code, and a fixture designed to breach ONE
+     cap reports exactly one defect. */
+  if (errors.length === 0 && caps.data !== undefined && Array.isArray(caps.data.tables)) {
+    for (const error of validateDeclaredDataCaps(caps.data.tables)) errors.push(error);
   }
   return errors;
 }
@@ -2129,7 +2746,7 @@ function buildAll() {
     }
     const item = {
       fixture,
-      fileName: fixture.id + '-' + fixture.version + '.zip',
+      fileName: fixture.fileName || fixture.id + '-' + fixture.version + '.zip',
       archive,
       bytes: archive.length,
       sha256: sha256(archive),
@@ -2153,6 +2770,10 @@ function summary(built) {
     generator: '.opencode/tests/installable-apps/fixtures/build-capability-fixtures.mjs',
     manifestVersion: 1,
     capabilityIds: CAPABILITY_IDS,
+    /* Spec #3240: the ONE machine-readable caps artefact, copied here so a reader
+       can score a caps row without opening the schema. Read from the schema, never
+       typed: a change to a Rust constant regenerates the schema and this copy moves. */
+    dataCaps: DATA_CAPS,
     zipPolicy: {
       method: 'stored (0)',
       dosTimestamp: '1980-01-01T00:00:00 (dosTime 0x0000, dosDate 0x0021)',
@@ -2172,6 +2793,22 @@ function summary(built) {
       declares: item.fixture.declares,
       capabilities: item.fixture.capabilities,
       expectedInstallRefusal: item.fixture.expectedInstallRefusal || null,
+      /* Spec #3240 -- the caps family's committed expected-output. F-11.10(b) sources
+         its component-test triple from `expects` here, never from prose, so the wire
+         triple and the rendered triple are provably the same object. */
+      capsFamily: Boolean(item.fixture.capsFamily),
+      variant: item.fixture.variant || null,
+      expects: item.fixture.capsFamily
+        ? {
+            code: item.fixture.expectedInstallRefusal
+              ? item.fixture.expectedInstallRefusal.code
+              : null,
+            fieldPath: item.fixture.expectedInstallRefusal
+              ? item.fixture.expectedInstallRefusal.fieldPath
+              : null,
+            detailContains: item.fixture.expects ? item.fixture.expects.detailContains : [],
+          }
+        : null,
       entries: item.entries.map((entry) => ({ name: entry.name, bytes: entry.bytes })),
       asserts: item.fixture.asserts,
       dom: item.fixture.dom,
@@ -2231,8 +2868,8 @@ function main() {
     '',
     'output directory: ' + options.out,
     '',
-    pad('id', 24) + pad('zip', 32) + pad('bytes', 8) + pad('openable', 10) + pad('lines', 8) + pad('refusal', 24) + 'sha256',
-    pad('--', 24) + pad('---', 32) + pad('-----', 8) + pad('--------', 10) + pad('-----', 8) + pad('-------', 24) + '------',
+    pad('id', 32) + pad('zip', 44) + pad('bytes', 8) + pad('openable', 10) + pad('lines', 8) + pad('refusal', 26) + 'sha256',
+    pad('--', 32) + pad('---', 44) + pad('-----', 8) + pad('--------', 10) + pad('-----', 8) + pad('-------', 26) + '------',
   ];
   for (const item of built) {
     const refusal = item.fixture.expectedInstallRefusal
@@ -2240,12 +2877,12 @@ function main() {
       : '-';
     const probeCount = item.fixture.openable ? buildProbePlan(item.fixture).probeIds.length : 0;
     lines.push(
-      pad(item.fixture.id, 24) +
-        pad(item.fileName, 32) +
+      pad(item.fixture.id, 32) +
+        pad(item.fileName, 44) +
         pad(item.bytes, 8) +
         pad(item.fixture.openable ? 'yes' : 'no', 10) +
         pad(probeCount, 8) +
-        pad(refusal, 24) +
+        pad(refusal, 26) +
         item.sha256
     );
   }
