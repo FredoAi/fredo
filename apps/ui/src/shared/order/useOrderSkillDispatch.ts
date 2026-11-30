@@ -16,7 +16,9 @@
  *   model turn
  *     └─ llm-skill-call { skill: "order", arguments: { action, arguments } }
  *          ├─ buildOrderInvocation(...)  ── null → refused (fail closed)
- *          ├─ resolveOrderConfirmation()  ── 'refused-unknown' → refusal copy
+ *          ├─ resolveOrderConfirmation()  ── 'refused-unknown' → resolveOrderDecision
+ *          │                              │      ├─ ask    → the question (ambiguous reply)
+ *          │                              │      └─ refuse → the refusal copy
  *          │                              ── 'needs-confirmation' → await the user
  *          │                              ── 'granted' → execute
  *          └─ executor: the app's SHIPPED mechanism
@@ -82,6 +84,7 @@ import {
   type OrderInvocation,
 } from './orderActions';
 import { confirmOrder, resolveOrderConfirmation } from './confirmGate';
+import { resolveOrderDecision } from './orderDecision';
 import {
   orderCancelledReply,
   orderNothingToUndoReply,
@@ -121,6 +124,12 @@ export const ORDER_ARGUMENTS_ARG = 'arguments';
 /** The outcome of driving one order — the caller's/test's reading, never user copy. */
 export type OrderDispatchOutcome =
   | { readonly kind: 'refused'; readonly text: string }
+  /**
+   * Spec #3245 ST-2 — Fredo could not resolve the selected action AND the app
+   * offers actions to choose from, so he asked instead of guessing. `question` is
+   * the ONE string the reply bubble and the ticker both carry.
+   */
+  | { readonly kind: 'ask'; readonly question: string }
   | { readonly kind: 'needs-confirmation'; readonly invocation: OrderInvocation }
   | { readonly kind: 'performed'; readonly text: string; readonly undoable: boolean }
   | { readonly kind: 'failed'; readonly text: string }
@@ -226,6 +235,15 @@ function routeInvocation(
 ): OrderDispatchOutcome {
   const verdict = resolveOrderConfirmation(invocation);
   if (verdict === 'refused-unknown') {
+    // Spec #3245 ST-2 — the UNSURE arm. The gate stays exactly where it is and
+    // keeps its verdict: what this arm decides is only WHAT TO SAY about an order
+    // it refused (R-2a). A pure decision reads the registry it already read and
+    // returns either the question (the app declares actions this id is not one
+    // of) or the reason the shipped refusal is the honest answer. Nothing is
+    // executed here, no grant is minted, and no grant is consumed — the gate
+    // already refused before this branch.
+    const decision = resolveOrderDecision(invocation, appName);
+    if (decision.kind === 'ask') return { kind: 'ask', question: decision.question };
     return { kind: 'refused', text: orderRefusedUnknownReply(appName) };
   }
   if (verdict === 'needs-confirmation') {
@@ -240,6 +258,25 @@ function settleReply(text: string): void {
   // ST-7's seam, and therefore the one-channel rule's speech arm: the reply
   // surface already carries the sentence, so speech is the audio channel.
   speakCompanionReply(text);
+}
+
+/**
+ * Deliver the ASK (Spec #3245 R-2a / D3): ONE reply, pushed and spoken.
+ *
+ * **The kind is `ambiguous`, never `success`.** `ambiguous` is the shipped kind
+ * for exactly this interaction — a question with candidate options
+ * (`appOpenAmbiguousReply`) — and it takes the shipped NON-success arm: the error
+ * beat and `ERROR_HOLD_MS` (8 s), which is what a two-clause question with
+ * options needs. `success` would take the happy beat (5 s) and amount to a claim
+ * that the order SUCCEEDED, which is the opposite of "I'm not sure".
+ *
+ * That is why the ask does not travel `settleReply`: that helper's `success` is
+ * hardcoded for performed / needs-confirmation / refusal text, and every one of
+ * those IS a statement about the order. The ask is not.
+ */
+function askReply(question: string): void {
+  pushAppOpenReply({ kind: 'ambiguous', text: question });
+  speakCompanionReply(question);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -421,6 +458,20 @@ function dispatchWithinTurn(
   const outcome = routeInvocation(invocation, appName);
   recordTurnStep(invocation, turn);
 
+  if (outcome.kind === 'ask') {
+    // Spec #3245 R-2a / D4 — TWO SURFACES, ONE DATUM. The ticker renders the
+    // flight's `text` (falling back to `Working in <App>…` when it is empty), so
+    // the settle carries the QUESTION ITSELF: an empty text would claim Fredo is
+    // working while he is waiting for the user (G-475). The bubble and the record
+    // therefore cannot disagree about what was asked.
+    //
+    // `recordTurnStep` above already halted this turn (the invocation classifies
+    // `unknown`), which is R-2d: an ask stops the chain exactly as the unknown
+    // refusal does, so a later selection in the same turn never runs.
+    settleOrderFlight({ state: 'needs-clarification', text: outcome.question });
+    askReply(outcome.question);
+    return outcome;
+  }
   if (outcome.kind === 'needs-confirmation') {
     // A confirmation is NOT a refusal: the order is understood and awaiting the
     // user's decision, so it gets its OWN sentence (G-505) — never the

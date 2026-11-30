@@ -237,7 +237,11 @@ describe('orderFlight — the subscription contract', () => {
 });
 
 describe('orderFlight — the published state vocabulary', () => {
-  it('is exactly the five states the plan publishes, in order', () => {
+  it('is exactly the six states the plan publishes, in order (the shipped five keep 1-5)', () => {
+    // RE-CUT (Spec #3245 ST-2, pin 3): `needs-clarification` is APPENDED as the
+    // sixth state — Fredo asked which action was meant — so the five shipped
+    // members keep their positions and a surface that knows only those five is
+    // still reading the same array.
     // The one runtime array; a state added without a render arm would otherwise
     // be unrenderable and its row unreachable.
     expect(ORDER_FLIGHT_STATES).toEqual([
@@ -246,6 +250,7 @@ describe('orderFlight — the published state vocabulary', () => {
       'done',
       'failed',
       'refused',
+      'needs-clarification',
     ]);
   });
 
@@ -257,7 +262,18 @@ describe('orderFlight — the published state vocabulary', () => {
     reached.add(settleOrderFlight({ state: 'done', text: 'x' })?.state ?? '');
     reached.add(settleOrderFlight({ state: 'failed', text: 'x' })?.state ?? '');
     reached.add(settleOrderFlight({ state: 'refused', text: 'x' })?.state ?? '');
+    // RE-CUT (Spec #3245 ST-2, pin 4): the sixth state is reachable through a
+    // real settle, carrying the question the surface must render.
+    const clarified = settleOrderFlight({
+      state: 'needs-clarification',
+      text: "I'm not sure which action you mean in Wireframe. Did you mean: A or B?",
+    });
+    reached.add(clarified?.state ?? '');
 
     expect([...reached].sort()).toEqual([...ORDER_FLIGHT_STATES].sort());
+    // The load-bearing half: the settle CARRIES its sentence, because an empty
+    // text renders `Working in <App>…` while Fredo waits for the user (D4).
+    expect(clarified?.text).not.toBe('');
+    expect(clarified?.text.endsWith('?')).toBe(true);
   });
 });

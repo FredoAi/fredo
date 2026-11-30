@@ -106,7 +106,13 @@ export type CompanionOrderCaptureState = 'idle' | 'armed' | 'starting' | 'listen
  * (recognition over recall), not a notification.
  */
 export const ORDER_TICKER_TESTID = 'fredo-order-ticker';
-/** The `data-order-state` attribute: the five states, read without parsing prose. */
+/**
+ * The `data-order-state` attribute: the published states, read without parsing
+ * prose — `running`, `needs-confirmation`, `done`, `failed`, `refused`, and
+ * `needs-clarification` (Spec #3245 ST-2: the ask — Fredo asked which action was
+ * meant and is waiting for the answer; the row text is the QUESTION itself, never
+ * the `Working in <App>…` fallback, which would claim work while Fredo waits).
+ */
 export const ORDER_TICKER_STATE_ATTR = 'data-order-state';
 /**
  * The app the ORDER runs in — the app resolved at SUBMIT, NOT the app the user

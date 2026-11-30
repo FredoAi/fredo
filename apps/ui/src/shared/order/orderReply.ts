@@ -28,6 +28,8 @@
  * shape allows. Pure text — no React, no theme values, no state.
  */
 
+import { joinCandidateNames } from '../components/companion/appOpenReply';
+
 /** `Done - Fill Rectangle in Wireframe` — the settle sentence for a performed action. */
 export function orderPerformedReply(appName: string, label: string): string {
   return `Done - ${label} in ${appName}`;
@@ -54,6 +56,49 @@ export function orderRefusedUnknownReply(appName: string): string {
     return "I can't carry out that order - there is no app in front of me yet.";
   }
   return `I can't carry out that order in ${name} yet.`;
+}
+
+/**
+ * Spec #3245 ST-2 — THE QUESTION for an askable miss (AC2 / R-2a).
+ *
+ * `I'm not sure which action you mean in Wireframe. Did you mean: A, B, or C
+ * (and 1 more)?`
+ *
+ * ## The join rule is the SHIPPED one, and its cap is load-bearing
+ *
+ * The candidate list is composed by `joinCandidateNames`
+ * (`components/companion/appOpenReply.ts`), the same rule the app-open
+ * ambiguous reply uses — never a second join implementation, never a hand-rolled
+ * `join(', ')`. That rule names at most THREE labels and summarises the rest as
+ * `(and N more)`, so on the shipped four-action Wireframe the rendered sentence
+ * names three labels and ends `(and 1 more)`. The plan's illustrative sentence
+ * (which lists all four with a comma and `or`) is NOT producible by the rule and
+ * must never become the pinned literal — pinning it would fail a correct build.
+ *
+ * ## Never the refusal wording (G-505)
+ *
+ * The ask is not a fault: it contains neither `can't carry out` nor `couldn't`,
+ * so a user can tell the two apart by words alone. A refusal keeps NO question
+ * mark, which is the asymmetry that makes the two states readable without a
+ * colour or an icon.
+ *
+ * ## Degradations (unreachable from `resolveOrderDecision`, kept total)
+ *
+ * `resolveOrderDecision` never asks with zero options (R-2a: an app declaring no
+ * actions refuses), and a blank `appName` refuses rather than asking. Both
+ * branches below are kept so the formatter is total for a document/test caller:
+ * a blank name drops the app clause (never `in .`), and an empty candidate list
+ * drops the `Did you mean:` clause rather than printing a dangling colon.
+ */
+export function orderAskWhichActionReply(appName: string, labels: readonly string[]): string {
+  const name = typeof appName === 'string' ? appName.trim() : '';
+  const where = name === '' ? '' : ` in ${name}`;
+  const options = Array.isArray(labels)
+    ? labels.map((label) => (typeof label === 'string' ? label.trim() : '')).filter((label) => label !== '')
+    : [];
+  const joined = joinCandidateNames(options);
+  if (joined === '') return `I'm not sure which action you mean${where}.`;
+  return `I'm not sure which action you mean${where}. Did you mean: ${joined}?`;
 }
 
 /**
