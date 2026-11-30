@@ -283,10 +283,13 @@
   A three-step chain is refused. **FAIL if:** the read-then-act pair is refused, or a third step runs.
   **Edge:** read-then-destructive (allowed); act-then-read (refused).
 
-- [ ] **F-23 (R-5c) — a failed lookup never becomes a blind act.**
+- [ ] **F-23 (R-5c) — a failed lookup never becomes a blind act.** *(RE-CUT by #3245: the first step's
+  reply is now a QUESTION, not a refusal — the act-after-a-failed-lookup invariant is unchanged.)*
   Via the lever, make the first step name an action id the app does not declare. **Expected:** the
-  second step does NOT run; the reply is the typed refusal; the document is unchanged. **FAIL if:** the
-  second step executes without the first step's result.
+  second step does NOT run; the reply is the ask question from `orderAskWhichActionReply` (naming the
+  app and the declared actions) and the turn HALTS; the document is unchanged. **FAIL if:** the
+  second step executes without the first step's result. *(Pre-#3245 this row read "the reply is the
+  typed refusal" — superseded in the #3245 landing; see `.opencode/tests/order-classification/` F-C12.)*
   **Edge:** a first step that classifies `unknown`; a first step that throws.
 
 ---
@@ -323,14 +326,21 @@
   borrowed the unknown-refusal sentence (G-505 — the user's next action differs).
   **Edge:** Escape with a scrim click before it; cancel on the irreversible variant (F-35).
 
-- [ ] **F-27 (R-6d) — an unregistered app or action id is refused, fail closed.**
-  Dispatch an order naming an action id no app declares, and separately one against an app that
-  declares no order surface. **Expected:** nothing runs; the reply is `orderRefusedUnknownReply` naming
-  the app and that Fredo cannot carry it out there; the ticker is `refused`. **Positive absence
-  assertion (G-505):** the text is NOT the app-OPEN "couldn't find `<name>`" sentence (the app was
-  found). **FAIL if:** anything runs, or the refusal borrows the app-open copy, or the classifier
-  defaults to `read` and executes.
-  **Edge:** a blank action id; a declared id with a missing `risk`.
+- [ ] **F-27 (R-6d) — fail closed: an UNGROUNDED order or an app declaring no surface is refused; an
+  unresolvable id in a declaring app ASKS.** *(RE-CUT by #3245 — the third case below was "refused" and
+  is now the ask; the two refusals are unchanged. See `.opencode/tests/order-classification/` F-C7–F-C11.)*
+  Drive the three cases separately. **(a) No app placed:** dispatch an order ⇒ nothing runs; the reply
+  is `orderRefusedUnknownReply('')` ("I can't carry out that order - there is no app in front of me
+  yet."); the ticker is `refused`. **(b) Placed app declaring no order surface** (e.g. Mission
+  Monitor): dispatch an order ⇒ nothing runs; the reply is `orderRefusedUnknownReply(<app>)`; the
+  ticker is `refused`. **(c) Placed app that DOES declare actions, unresolvable id:** nothing runs; the
+  reply is the QUESTION naming the app and its declared actions; the ticker is `needs-clarification`.
+  **Positive absence assertion (G-505):** in (a)/(b) the text is NOT the app-OPEN "couldn't find
+  `<name>`" sentence (the app was found), and in (c) no confirmation dialog appears.
+  **FAIL if:** anything runs, (a)/(b) borrow the app-open copy, (c) reads the old refusal sentence, or
+  the classifier defaults to `read` and executes.
+  **Edge:** a blank action id (case (c) refuses: `buildOrderInvocation` returns `null`); a declared id
+  with a missing `risk`.
 
 - [ ] **F-28 (R-6d + UIUX-D7) — the UNGROUNDED composer refuses an order instead of narrating it.**
   Open the composer with NO resolved target (chip `No app in front of Fredo`); dispatch an `order`
