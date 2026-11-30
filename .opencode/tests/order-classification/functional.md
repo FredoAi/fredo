@@ -206,7 +206,8 @@
   string byte-for-byte; `[data-testid="fredo-order-ticker"]` carries
   `data-order-state="needs-clarification"` AND its row TEXT equals the same question - **never**
   `Working in Wireframe…` (the row renders `text !== '' ? text : orderTickerWorkingText(appName)`,
-  `CompanionComposer.tsx:835-837`); the speech receipt's text is the same string; NO confirmation dialog
+  `CompanionComposer.tsx:835-837`) - and that row's `title` attribute carries the SAME string
+  (`CompanionComposer.tsx:841`); the speech receipt's text is the same string; NO confirmation dialog
   (`fredo-order-confirmation` absent - there is nothing to confirm); the Wireframe document counts
   (`data-wireframe-element-count`) are unchanged.
   **Control in the SAME round:** a resolved `wireframe.selection.describe` selection -> ticker `done`,
