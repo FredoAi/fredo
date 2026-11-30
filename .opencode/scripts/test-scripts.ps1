@@ -411,7 +411,7 @@ New-Item -ItemType Directory -Path $env:FREDO_MOCK_STORE -Force | Out-Null
 # escape hatch from it: past MAX_HOLD the record is reclaimed and the takeover is
 # ANNOUNCED, so a wedge is self-healing and visibly reported rather than silent.
 #
-# CEILING CHOICE: 90 minutes. A real full run is ~10–15 minutes on this host (the
+# CEILING CHOICE: 90 minutes. A real full run is ~10-15 minutes on this host (the
 # observed green runs), so 90 leaves ~6x headroom for a slow machine and still bounds
 # a wedge inside one working session. It is deliberately NOT derived from the
 # startedAt-vs-StartTime skew used for pid REUSE (that catches a recycled pid in
@@ -6853,33 +6853,86 @@ Test-Script "Live-policy plan line is not misread as static" {
   }
 }
 
+# Spec #3200 round 3: the policy parser must read the DECLARED value, not its
+# markdown emphasis. `static` is a code-ish token, so authors write it in
+# backticks (`> **Verification policy: \`static\`**`) — the same defect class
+# `parse_root_cause_class` already guards (#2768: "authors naturally write the
+# declaration … rejected and needed a manual rewrite"). The trim set read
+# `* . ) ]` and MISSED a backticked value, classifying a correct static plan as
+# `live` and demanding a `telemetry_spans` receipt the spec cannot honestly
+# produce.
+#
+# WHY THIS PIN EXISTS IN THIS SHAPE: the previous pair drove the only two
+# spellings the parser already handled (`unadorned static`, template `live`), so
+# both read correctly on the BROKEN parser. A pin that exercises only the happy
+# spelling cannot distinguish a parser from a formatter — the plan declared its
+# policy with backticks (`:1069`) and the machine read `live` while every pin
+# stayed green. The `backticked` row is therefore the failability control: it is
+# the spelling that FAILED, so deleting '`' from either trim set reddens it.
+# The `backticked-live` and `live-prose` rows are the over-match guards: the fix
+# must widen the trim set without turning a backticked `live` (or a prose mention
+# of a backticked `static`, the #2680 hole) into `static`. All four rows post the
+# SAME static-only PASS, so the policy reading is the only variable.
 Test-Script "Static-policy plan line is read as static" {
-  $url = Mock-IssueCreate "temp: policy-static" "policy scratch" "audit"
-  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
-  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
-  $m = [regex]::Match($urlStr, "issues/(\d+)")
-  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
-  $issueNum = [int]$m.Groups[1].Value
-  try {
-    $plan = Join-Path $env:TEMP "fredo-policy-static-plan.md"
-    [System.IO.File]::WriteAllText($plan, "## Triage Plan`n`n> **Verification policy: static**", [System.Text.UTF8Encoding]::new($false))
-    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $plan" 2>&1 | Out-Null
-    Remove-Item $plan -Force -ErrorAction SilentlyContinue
-    $evBody = Join-Path $env:TEMP "fredo-policy-static-ev.md"
-    [System.IO.File]::WriteAllText($evBody, "## Tests Runs`n`nVerdict: PASS (static source analysis)", [System.Text.UTF8Encoding]::new($false))
-    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $evBody" 2>&1 | Out-Null
-    Remove-Item $evBody -Force -ErrorAction SilentlyContinue
-    $audit = & rust-script $ps --action audit --issue $issueNum --json 2>&1
-    $auditStr = if ($audit -is [array]) { $audit -join "`n" } else { "$audit" }
-    $auditJson = $auditStr.Substring($auditStr.IndexOf("{"))
-    $json = $auditJson | ConvertFrom-Json
-    if ($json.verification_policy -ne "static") { throw "policy should be static, got: $auditStr" }
-    if (-not $json.verification_ok) { throw "static-only PASS should clear a static plan, got: $auditStr" }
-    return "static-policy plan: declared value accepted"
-  } finally {
-    Mock-Cleanup $issueNum
-    $global:LASTEXITCODE = 0
+  # FOUR declarations, each driven through the REAL predicate (`--action audit`)
+  # with a static-only PASS verdict posted, so `assertOk` is observable rather
+  # than assumed. The rows answer three DIFFERENT questions and none is
+  # redundant:
+  #   unadorned / backticked  -> the fix works in the spelling the plan ACTUALLY
+  #                              uses (`:1069` `> **Verification policy: `static`**`),
+  #                              which the old `* . ) ]` trim set missed while the
+  #                              template's own spelling passed — a pin that drove
+  #                              only the happy spelling certified a broken parser
+  #                              (#3200 round 3).
+  #   backticked-live         -> the SYMMETRIC control: widening the trim set must
+  #                              not turn a backticked `live` into `static`.
+  #   live-prose              -> the #2680 hole, re-asserted after the widening: a
+  #                              line that merely MENTIONS a backticked `static` in
+  #                              prose (and `live` in backticks too) stays `live`.
+  #                              Without this row the fix could pass by loosening
+  #                              the parser into a substring match.
+  $cases = @(
+    @{ tag = "unadorned";      line = "> **Verification policy: static**"; policy = "static"; assertOk = $true },
+    @{ tag = "backticked";     line = "> **Verification policy: ``static``**"; policy = "static"; assertOk = $true },
+    @{ tag = "backticked-live";line = "> **Verification policy: ``live``**"; policy = "live"; assertOk = $false },
+    @{ tag = "live-prose";     line = "> **Verification policy: live** - replace ``live`` with ``static`` ONLY if every AC in this`n> plan is genuinely verifiable without observing a running system."; policy = "live"; assertOk = $false }
+  )
+  $readings = @()
+  foreach ($case in $cases) {
+    $url = Mock-IssueCreate "temp: policy-$($case.tag)" "policy scratch" "audit"
+    if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $m = [regex]::Match($urlStr, "issues/(\d+)")
+    if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+    $issueNum = [int]$m.Groups[1].Value
+    try {
+      $plan = Join-Path $env:TEMP "fredo-policy-$($case.tag)-plan.md"
+      [System.IO.File]::WriteAllText($plan, "## Triage Plan`n`n$($case.line)", [System.Text.UTF8Encoding]::new($false))
+      & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $plan" 2>&1 | Out-Null
+      Remove-Item $plan -Force -ErrorAction SilentlyContinue
+      # The SAME static-only PASS on every row: it isolates the POLICY reading as
+      # the only difference between a row that clears and a row that blocks.
+      $evBody = Join-Path $env:TEMP "fredo-policy-$($case.tag)-ev.md"
+      [System.IO.File]::WriteAllText($evBody, "## Tests Runs`n`nVerdict: PASS (static source analysis)", [System.Text.UTF8Encoding]::new($false))
+      & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $evBody" 2>&1 | Out-Null
+      Remove-Item $evBody -Force -ErrorAction SilentlyContinue
+      $audit = & rust-script $ps --action audit --issue $issueNum --json 2>&1
+      $auditStr = if ($audit -is [array]) { $audit -join "`n" } else { "$audit" }
+      $auditJson = $auditStr.Substring($auditStr.IndexOf("{"))
+      $json = $auditJson | ConvertFrom-Json
+      if ($json.verification_policy -ne $case.policy) {
+        throw "[$($case.tag)] policy should be $($case.policy), got $($json.verification_policy): $auditStr"
+      }
+      if ($json.verification_ok -ne $case.assertOk) {
+        throw "[$($case.tag)] verification_ok should be $($case.assertOk) for a $($case.policy) plan, got: $auditStr"
+      }
+      $readings += "$($case.tag)=$($json.verification_policy)"
+    } finally {
+      Mock-Cleanup $issueNum
+      $global:LASTEXITCODE = 0
+    }
   }
+  return "policy line read by DECLARED value, not emphasis ($($readings -join ', '))"
 }
 
 # intake exit gate requires the required sections (via transition)

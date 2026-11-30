@@ -57,6 +57,20 @@
         Exit 1 = a property is violated (the offending hits are named).
         Exit 2 = the guard could not run (file missing, unbalanced braces).
 
+        WHAT A RUNNER SHOULD SEE on the shipped tree (the shape, not the counts):
+          Adapter modules located: adapters, mock_adapters
+          AC4  mock-predicate sites outside the adapters: N
+               - named survivors   : 3 (expected 3)
+               - UNACCOUNTED       : 0 (expected 0)
+          SM-2 raw spawn sites outside the adapters: 0 (expected 0)
+          MOCK REACHABILITY: OK
+               - trait impls in mod mock_adapters : 3/3 (...)
+               - reached by select()             : 3/3 (...)
+               - fn select at line               : N
+          PORTS SEAM: OK - the mock is an adapter, is reachable as a trait
+                      implementation, and no raw spawn escapes the seam
+        exit 0.
+
     powershell -File .opencode/scripts/check-ports-seam.ps1 -SelfTest
         Runs SIX controls in one invocation, printing one line each:
           1. RED   - a planted predicate OUTSIDE the adapter modules is caught.
@@ -71,6 +85,18 @@
           6. GREEN - the pristine three-impl fixture is ACCEPTED (the non-vacuity
              close for controls 4/5: a leg that always reddens proves nothing).
         Exit 0 = all controls passed; 1 = a control failed.
+
+        WHAT A RUNNER SHOULD SEE (verbatim, eight lines then the banner):
+          === check-ports-seam : SelfTest ===
+            CONTROL 1 (RED)  : an unaccounted mock-predicate outside the adapters IS caught - PASS
+            CONTROL 2 (GREEN): exactly the 3 named survivors are accepted (a bare zero would FAIL here) - PASS
+            CONTROL 3 (RED)  : a raw spawn outside the adapters IS caught (both forms) - PASS
+            CONTROL 4 (RED)  : a DELETED mock GithubApi impl IS caught (the delete-the-mock world no longer passes) - PASS
+            CONTROL 5 (RED)  : a select() mock arm naming only the real adapters IS caught (all 3 impls present, all 3 unselected) - PASS
+            CONTROL 6 (GREEN): the pristine 3-impl fixture is ACCEPTED (impls 3/3, selected 3/3) - PASS
+          SELFTEST: PASS (all six controls passed)
+        exit 0. A `FAIL` line names the counts it read (`ok=`, `impls=`, `selected=`)
+        so a red is diagnosable from the output alone.
 
     powershell -File .opencode/scripts/check-ports-seam.ps1 -CiPatch [-PendingPath <p>]
         The mechanical existence + applicability receipt for the staged CI change
@@ -88,6 +114,19 @@
             `.opencode/skills/pipeline-state/SKILL.md`.
         Exit 0 = PASS; 1 = a check failed; 2 = a subject file is missing.
 
+        WHAT A RUNNER SHOULD SEE while the patch is PENDING:
+          PENDING : <path> sha256=<hex>
+          SHIPPED : <path>
+          EXACT MATCH vs shipped validate.yml + 3 coupled edits: OK (N lines, 6 inserted)
+          F-23(c) on PENDING : 4/4 pending
+                 (four `ok` lines, one per fact)
+          F-23(c) on SHIPPED : 0/4 shipped (reddening control)
+          DOC CLAIM: pending (matches the workflow)
+          CI PATCH: PASS
+        exit 0. If the staged file is ABSENT while the shipped workflow is not
+        already patched: `ERROR: the staged workflow is ABSENT: <path>` and exit 2 -
+        absence is a FAILURE, never a skip.
+
     powershell -File .opencode/scripts/check-ports-seam.ps1 -Ac3Trace -Child "<command>"
         The AC3 instrument (ST-5a), restated to a `GIT_TRACE2_EVENT` receipt.
         WHY TRACE2 AND NOT `GIT_TRACE`: measured on this round's own log
@@ -99,7 +138,13 @@
         action. Trace2's `start` event carries the full `argv` array.
         For the child it prints `ROOT-RESOLUTION SPAWNS: n`, `IDENTITY-PROBE
         SPAWNS: n`, `OTHER GIT PROCS: n` and the classified argv lines.
-          - a trace file that was NEVER CREATED is a FAIL (exit 2), never a pass;
+          - a trace file that was NEVER CREATED is NOT A PASS: the mode exits 2
+            and says the instrument observed no git spawn at all. Exit 2 here means
+            COULD NOT MEASURE, never "a property was violated" - a run of an action
+            that spawns no git at all produces exactly this reading, and the honest
+            report is "not measured", not a 0 presented as a bounded pass. (The
+            non-vacuity control below proves the instrument itself works, so this
+            can never be a silently-broken probe.)
           - non-vacuity: a two-call control must read 2, or the instrument is
             vacuous and the mode exits 2;
           - the classification control is the discriminative half: one bare
@@ -117,6 +162,25 @@
         spawns only - not other processes - and a child that cleared the trace
         variables from its environment would escape it (no such path exists here:
         `Command::new` inherits the environment).
+
+        WHAT A RUNNER SHOULD SEE:
+          CONTROL: 2 deliberate calls -> 2 (expected 2)
+          CLASSIFICATION CONTROL: bare -> root-resolution, -C <path> -> identity-probe (the split is REAL)
+          CHILD EXIT: 0
+          TRACE FILE: created (N git start event(s))
+          ROOT-RESOLUTION SPAWNS: 0   (or 1)
+          IDENTITY-PROBE SPAWNS: 0 (NOT counted as root resolution)
+          OTHER GIT PROCS: N
+          CLASSIFIED ARGV (measured leg):
+                 root-resolution  git rev-parse --show-toplevel
+                 ...
+          AC3: PASS - root-resolution spawns N <= 1 (bound: {0,1}); the worktree
+                      identity probe was NOT counted
+        exit 0. The two FAILING readings are distinct and both exit 2:
+        `TRACE FILE: NOT CREATED` (no git wrote a trace - NOT MEASURED, not a
+        pass) and `CLASSIFICATION LIMIT` (trace2 argv could not carry the `-C`
+        split on this host - the counts are then reported as a COMBINED number and
+        are explicitly NOT AC3's reading).
 #>
 
 param(
@@ -536,8 +600,16 @@ function Get-FilterEntries {
 function Test-F23 {
     param([string[]]$Lines)
 
-    $job = Get-JobLines -Lines $Lines -JobName 'docs-validate'
-    $docs = Get-FilterEntries -Lines $Lines -Name 'docs'
+    # `Where-Object { $_ -is [string] }` is NOT cosmetic. A missing job returns a
+    # nested empty array (PowerShell collapses `return @()` to $null, so the
+    # helper returns `,@()` to keep its shape) and `foreach` over it yields ONE
+    # element that is an empty array. `$emptyArray -notmatch 'run:'` is falsy, so
+    # BOTH `continue` guards would fall through and `if ($l -match '-SelfTest')`
+    # would be false - setting `$guardStep = $true` for a job that does not exist.
+    # That is a 4/4 on a workflow with no guard at all: the exact false green this
+    # mode exists to prevent. Filtering to strings removes the hazard.
+    $job = @(Get-JobLines -Lines $Lines -JobName 'docs-validate' | Where-Object { $_ -is [string] })
+    $docs = @(Get-FilterEntries -Lines $Lines -Name 'docs' | Where-Object { $_ -is [string] })
 
     $guardStep = $false
     $guardSelfTest = $false
@@ -724,8 +796,22 @@ function Invoke-TracedChild {
 
     # The trace path is single-quoted with '' escaping: a PowerShell literal that
     # cannot end early, whatever the temp directory contains.
+    #
+    # WHAT THE COUNT MEANS, stated from git's own api-trace2 spec rather than
+    # assumed: `GIT_TRACE2_EVENT` makes EACH git process write its own events, and
+    # every git process emits exactly one `start` event carrying `argv`. So a count
+    # over `start` events IS a count of git PROCESS SPAWNS - which is what AC3
+    # asserts ("spawned at most once"), not a port-call count and not an inference.
+    # A git child of a git process (a remote helper, index-pack) is itself a spawn
+    # and is correctly counted as one.
+    #
+    # NESTING IS PINNED TO 0 and the spec says what it does: it "can be used to
+    # filter deeply nested REGIONS and DATA events" (default 2). It does NOT gate
+    # `start`. Pinning it to 0 keeps the trace free of region/data noise so the
+    # reading is only the spawn receipts, and it is pinned rather than inherited so
+    # an ambient setting cannot change the volume of the file being counted.
     $quoted = "'" + ($TracePath -replace "'", "''") + "'"
-    $header = '$env:GIT_TRACE2_EVENT = ' + $quoted + "`r`n" + '$env:GIT_TRACE2_EVENT_NESTING = ''10''' + "`r`n"
+    $header = '$env:GIT_TRACE2_EVENT = ' + $quoted + "`r`n" + '$env:GIT_TRACE2_EVENT_NESTING = ''0''' + "`r`n"
     $trailer = "`r`nif (`$null -ne `$LASTEXITCODE) { exit `$LASTEXITCODE } else { exit 0 }`r`n"
     [System.IO.File]::WriteAllText($scriptPath, ($header + $CommandLine + $trailer), (New-Object System.Text.UTF8Encoding($true)))
 
@@ -752,10 +838,32 @@ function Invoke-TracedChild {
     } else {
         try { Stop-Process -Id $childPid -Force -ErrorAction SilentlyContinue } catch { }
     }
+
+    # The child's transcript, read with FILE_SHARE_READ|WRITE. `File.ReadAllText`'s
+    # default FileShare.Read throws a sharing violation while a grandchild still
+    # holds the write handle, which would lose a COMPLETED child's output - the
+    # exact trap `.opencode/scripts/run-exitcode.ps1` documents. Capped so the
+    # instrument's result stays a result and not a log dump.
+    $transcript = ''
+    $stream = $null
+    $reader = $null
+    try {
+        if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
+            $stream = [System.IO.File]::Open($stdoutPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            $reader = New-Object System.IO.StreamReader($stream)
+            $transcript = $reader.ReadToEnd()
+        }
+    } catch {
+        $transcript = ''
+    } finally {
+        if ($null -ne $reader) { $reader.Dispose() } elseif ($null -ne $stream) { $stream.Dispose() }
+    }
+    if ($transcript.Length -gt 4000) { $transcript = $transcript.Substring(0, 4000) + "`n...[truncated]" }
+
     try { Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue } catch { }
     try { Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue } catch { }
 
-    return @{ Ok = $true; Code = $exit; Bounded = $bounded; Why = '' }
+    return @{ Ok = $true; Code = $exit; Bounded = $bounded; Why = ''; Out = $transcript }
 }
 
 # Every trace2 `start` event's `argv` array. Trace2 is written BY GIT, one `start`
@@ -792,23 +900,42 @@ function Get-Trace2Starts {
 # on a worktree and is NEVER root resolution. Under plain `GIT_TRACE` this
 # information is already gone (measured: both forms trace identically), which is
 # exactly why this mode uses trace2.
+#
+# `-C` is looked for across the WHOLE argv rather than only before `rev-parse`:
+# `git -C <p> rev-parse` is the real form, but a `-C` anywhere in the invocation
+# means the process was pointed at another directory, so treating it as an
+# identity probe is the conservative reading - it can only keep a worktree action
+# from being wrongly counted as root resolution, never the reverse.
 function Get-GitClass {
     param([string[]]$Argv)
 
     if ($null -eq $Argv -or $Argv.Count -eq 0) { return 'other' }
     $rp = -1
-    for ($i = 0; $i -lt $Argv.Count; $i++) { if ($Argv[$i] -eq 'rev-parse') { $rp = $i; break } }
-    if ($rp -lt 0) { return 'other' }
     $hasTop = $false
-    for ($i = 0; $i -lt $Argv.Count; $i++) { if ($Argv[$i] -eq '--show-toplevel') { $hasTop = $true; break } }
-    if (-not $hasTop) { return 'other' }
-    for ($i = 0; $i -lt $rp; $i++) { if ($Argv[$i] -eq '-C') { return 'identity-probe' } }
+    $hasC = $false
+    for ($i = 0; $i -lt $Argv.Count; $i++) {
+        if ($Argv[$i] -eq 'rev-parse' -and $rp -lt 0) { $rp = $i }
+        if ($Argv[$i] -eq '--show-toplevel') { $hasTop = $true }
+        if ($Argv[$i] -eq '-C') { $hasC = $true }
+    }
+    if ($rp -lt 0 -or -not $hasTop) { return 'other' }
+    if ($hasC) { return 'identity-probe' }
     return 'root-resolution'
 }
 
+# The argv as a readable command line. trace2's argv[0] is the program
+# (`git`/`git.exe`), so it is dropped when present - otherwise every printed line
+# reads `git git rev-parse ...`.
 function Format-Argv {
     param([string[]]$Argv)
-    return ($Argv -join ' ')
+
+    $parts = @()
+    for ($i = 0; $i -lt $Argv.Count; $i++) {
+        if ($i -eq 0 -and ($Argv[0] -match '(?i)(^|\\)git(\.exe)?$')) { continue }
+        $parts += $Argv[$i]
+    }
+    if ($parts.Count -eq 0) { return ($Argv -join ' ') }
+    return ('git ' + ($parts -join ' '))
 }
 
 # ---- Self-test ---------------------------------------------------------------
@@ -850,7 +977,7 @@ if ($SelfTest -and -not $CiPatch) {
         '        fn raw(&self) -> u8 { 0 }',
         '    }',
         '    pub fn select() -> Ports {',
-        '        if ' + $MockToken + '() {',
+        ('        if ' + $MockToken + '() {'),
         '            Ports { gh: &MockGithubApi, git: &MockGit, ws: &MockWorkspace }',
         '        } else {',
         '            Ports { gh: &GhCliApi, git: &GitCli, ws: &FsWorkspace }',
@@ -924,7 +1051,11 @@ if ($SelfTest -and -not $CiPatch) {
     foreach ($l in $fixture) { $noGhImpl += ($l -replace '^(\s*)impl GithubApi for MockGithubApi \{', '${1}impl GithubApi for MockGithubApiREMOVED {') }
     $noGhStruct = Get-Structure -Lines $noGhImpl
     $r4 = Invoke-ReachabilityScan -Lines $noGhImpl -Struct $noGhStruct
-    $r4Names = @($r4.Problems | Where-Object { $_ -match 'GithubApi' })
+    # Name the MISSING-IMPL problem specifically. A loose `-match 'GithubApi'` would
+    # also count a `select() does not reach MockGithubApi` violation (that string
+    # contains `GithubApi`), so a control that expects exactly one hit would read
+    # two and fail for the wrong reason.
+    $r4Names = @($r4.Problems | Where-Object { $_ -match 'missing trait impl' -and $_ -match 'GithubApi' })
     if ($r4.Ok -eq $false -and $r4Names.Count -eq 1) {
         Write-Output '  CONTROL 4 (RED)  : a DELETED mock GithubApi impl IS caught (the delete-the-mock world no longer passes) - PASS'
     } else {
@@ -1157,11 +1288,11 @@ if ($CiPatch) {
     # control: a predicate reading 4/4 on both texts would test nothing.
     $fPending = Test-F23 -Lines $pendingLines
     $fShipped = Test-F23 -Lines $shippedLines
-    Write-Output ('F-23(c) on PENDING  : ' + $fPending.Count + '/4')
+    Write-Output ('F-23(c) on PENDING : ' + $fPending.Count + '/4 pending')
     foreach ($k in $fPending.Facts.Keys) {
         Write-Output ('       ' + $(if ($fPending.Facts[$k]) { 'ok  ' } else { 'MISS' }) + ' ' + $k)
     }
-    Write-Output ('F-23(c) on SHIPPED: ' + $fShipped.Count + '/4 (reddening control)')
+    Write-Output ('F-23(c) on SHIPPED : ' + $fShipped.Count + '/4 shipped (reddening control)')
     if ($fPending.Count -ne 4) { $failures++ }
     if ($alreadyApplied) {
         # The reddening control has no subject once the patch is applied: the
@@ -1224,43 +1355,20 @@ if ($Ac3Trace) {
     $controlTrace = Join-Path $scratch 'control.trace2.json'
     $classTrace = Join-Path $scratch 'classify.trace2.json'
 
-    # --- The measured leg -----------------------------------------------------
-    $run = Invoke-TracedChild -CommandLine $Child -TracePath $measuredTrace -TimeoutSecs $TimeoutSecs
-    if (-not $run.Ok) {
-        Write-Output ('ERROR: the child could not be launched: ' + $run.Why)
-        exit 2
-    }
-    if (-not $run.Bounded) {
-        Write-Output ('ERROR: the child exceeded -TimeoutSecs ' + $TimeoutSecs + ' and was killed - the reading is incomplete')
-        exit 2
-    }
-    Write-Output ('CHILD EXIT: ' + $run.Code)
-
-    $measured = Get-Trace2Starts -TracePath $measuredTrace
-    # THE ZERO-EQUALS-ZERO CLOSE: a trace file that was never created is NOT a
-    # pass. Without this, "0 root-resolution spawns" is indistinguishable from "git
-    # never ran under the trace at all" - the vacuous-zero shape this instrument
-    # exists to replace. Exit 2 (could not measure), never 0.
-    if (-not $measured.Exists) {
-        Write-Output ('TRACE FILE: NOT CREATED (' + $measuredTrace + ')')
-        Write-Output 'AC3: NOT MEASURED (exit 2) - the instrument observed no git spawn at all;'
-        Write-Output '     a trace file that was never created is not a pass.'
-        Write-Output ('EVIDENCE DIR: ' + $scratch)
-        exit 2
-    }
-    Write-Output ('TRACE FILE: created (' + $measured.Starts.Count + ' git start event(s))')
-
-    # --- Non-vacuity: the deliberate two-call control -------------------------
-    # `$null = ...` rather than `| Out-Null`. NOT a style choice: this mode's
-    # `-Child` argument head is a real example a caller will copy from the skill,
-    # and every role's sandbox carries the compound-command deny family
-    # (`*|*` -> deny), so a pipe anywhere in the SUGGESTED command line makes the
-    # suggested invocation refusable. The example lines here contain no
-    # metacharacter a sandbox refuses.
+    # ORDER: the INSTRUMENT is proven before its measurement is interpreted. A
+    # broken probe and "git genuinely did not run" both produce an absent trace
+    # file, and only the control separates them - so the control runs first and
+    # its failure stops the run before any number is attributed to the action.
+    #
+    # `$null = ...` rather than `| Out-Null`. NOT a style choice: the `-Child`
+    # argument head is an example a caller copies from the skill, and every role's
+    # sandbox carries the compound-command deny family (`*|*` -> deny), so a pipe
+    # in the suggested invocation would make it refusable.
     $ctrlChild = '$null = git rev-parse --show-toplevel' + "`r`n" + '$null = git rev-parse --show-toplevel'
     $ctrl = Invoke-TracedChild -CommandLine $ctrlChild -TracePath $controlTrace -TimeoutSecs 120
     if (-not $ctrl.Ok -or -not $ctrl.Bounded) {
-        Write-Output 'CONTROL: could not run the two-call control - the instrument is unproven'
+        Write-Output ('CONTROL: could not run the two-call control (' + $ctrl.Why + ') - the instrument is unproven')
+        Write-Output ('EVIDENCE DIR: ' + $scratch)
         exit 2
     }
     $ctrlStarts = Get-Trace2Starts -TracePath $controlTrace
@@ -1269,6 +1377,7 @@ if ($Ac3Trace) {
     Write-Output ('CONTROL: 2 deliberate calls -> ' + $ctrlRoot + ' (expected 2)')
     if ($ctrlRoot -ne 2) {
         Write-Output 'AC3: FAIL - the instrument is vacuous (two deliberate root-resolution calls did not read 2)'
+        Write-Output ('EVIDENCE DIR: ' + $scratch)
         exit 2
     }
 
@@ -1295,8 +1404,47 @@ if ($Ac3Trace) {
         Write-Output 'CLASSIFICATION CONTROL: bare -> root-resolution, -C <path> -> identity-probe (the split is REAL)'
     } else {
         Write-Output ('CLASSIFICATION LIMIT: trace2 argv did not carry the -C split on this host (bare=' + $clsRoot + ', -C=' + $clsIdent + ', -C seen in argv=' + $clsCarriedC + ')')
-        Write-Output '                      the root-resolution and identity-probe counts below are COMBINED, not AC3''s reading'
+        Write-Output '                      the counts below are a COMBINED root-resolution + identity-probe count, not AC3''s reading'
     }
+
+    # --- The measured leg -----------------------------------------------------
+    $run = Invoke-TracedChild -CommandLine $Child -TracePath $measuredTrace -TimeoutSecs $TimeoutSecs
+    if (-not $run.Ok) {
+        Write-Output ('ERROR: the child could not be launched: ' + $run.Why)
+        Write-Output ('EVIDENCE DIR: ' + $scratch)
+        exit 2
+    }
+    if (-not $run.Bounded) {
+        Write-Output ('ERROR: the child exceeded -TimeoutSecs ' + $TimeoutSecs + ' and was killed - the reading is incomplete')
+        Write-Output ('EVIDENCE DIR: ' + $scratch)
+        exit 2
+    }
+    Write-Output ('CHILD EXIT: ' + $run.Code)
+    if (-not [string]::IsNullOrWhiteSpace($run.Out)) {
+        Write-Output 'CHILD OUTPUT (first 80 lines):'
+        $n = 0
+        foreach ($cl in ($run.Out -split "`n")) {
+            if ($n -ge 80) { Write-Output '       ...[truncated]'; break }
+            Write-Output ('       ' + $cl.TrimEnd())
+            $n++
+        }
+    }
+
+    $measured = Get-Trace2Starts -TracePath $measuredTrace
+    # THE ZERO-EQUALS-ZERO CLOSE. A trace file that was never created is NOT a
+    # pass: without this, "0 root-resolution spawns" is indistinguishable from "no
+    # git ran under the trace at all", and the vacuous zero would read as the
+    # strongest possible result. Exit 2 = COULD NOT MEASURE, never 0 = "bounded
+    # by 1". The control above has already proven the instrument works, so this
+    # message is a statement about the ACTION, not about the probe.
+    if (-not $measured.Exists) {
+        Write-Output ('TRACE FILE: NOT CREATED (' + $measuredTrace + ')')
+        Write-Output 'AC3: NOT MEASURED (exit 2) - no git process wrote a trace, so the action is'
+        Write-Output '     unbounded by this instrument rather than measured at 0.'
+        Write-Output ('EVIDENCE DIR: ' + $scratch)
+        exit 2
+    }
+    Write-Output ('TRACE FILE: created (' + $measured.Starts.Count + ' git start event(s))')
 
     # --- Classify the measured leg -------------------------------------------
     $rootSpawns = 0
@@ -1321,7 +1469,7 @@ if ($Ac3Trace) {
     }
     Write-Output 'CLASSIFIED ARGV (measured leg):'
     foreach ($s in $measured.Starts) {
-        Write-Output ('       ' + (Get-GitClass -Argv $s.Argv).PadRight(16) + ' git ' + (Format-Argv -Argv $s.Argv))
+        Write-Output ('       ' + (Get-GitClass -Argv $s.Argv).PadRight(16) + ' ' + (Format-Argv -Argv $s.Argv))
     }
 
     Write-Output ''
@@ -1345,6 +1493,10 @@ if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) {
 }
 
 $lines = [System.IO.File]::ReadAllLines($Target)
+if ($lines.Count -eq 0) {
+    Write-Output ('ERROR: the target is EMPTY (' + $Target + ') - nothing to scan, so nothing is proven')
+    exit 2
+}
 Write-Output ('Scanning: ' + $Target + ' (' + $lines.Count + ' lines, RAW text mode)')
 
 $scan = Invoke-SeamScan -Lines $lines
