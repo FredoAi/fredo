@@ -340,6 +340,35 @@ Each table declaration has:
 - `columns` — every column, with `name`, `type`, `nullable`, and `owner`;
 - `retention` — optional bounds (`maxRows`, `ttlDays`).
 
+**Four limits apply to your declared data.** Each is checked when you install, and a package that
+breaks one is refused **before anything is set up on your machine** — the message names the limit
+and the table, and your installed-applications folder is left exactly as it was.
+
+- **Tables.** You may declare at most **16** tables. Declaring exactly 16 is fine; 17 is refused.
+- **Rows per table.** A table's `retention.maxRows` may be at most **10,000**. Declaring exactly
+  10,000 is fine; 10,001 is refused. A table that declares no `retention` gets the 10,000-row
+  default, so it is bounded whether or not you say anything.
+- **Rows in total.** Across all your declared tables, the declared row bounds — 10,000 for each
+  table that declares none — may total at most **100,000**. Exactly 100,000 is fine; 100,001 is
+  refused.
+
+The first two are separate from the third, and the third is usually the one you meet first:
+16 tables of 10,000 rows each is 160,000, which passes the table count and the per-table limit but
+is refused by the total. So the table count bounds how many tables you may declare, and the total
+bounds how much data you may declare across them — obeying one does not imply the other.
+- **No unbounded table.** If you write a `retention` object it must carry `maxRows`.
+  `"maxRows": null` and a `ttlDays`-only retention are both refused, because either one leaves the
+  table with no row bound at all.
+
+These are bounds on what you **declare**. Once you are installed, Fredo keeps each table at its
+declared `maxRows` by retiring that table's oldest rows on its normal prune cycle, so your tables
+stay within the total you declared. Three things the limits do **not** cover: the number of
+**bytes** (one row may hold a large value — the limits count rows, not size); the few minutes
+between prune cycles, when a table's live row count can sit above its declared ceiling until the
+next pass; and a table that declares **no** `retention`, whose ceiling follows the user's own
+`application_data.default_max_rows` setting should they change it.
+<!-- claim:C-68 -->
+
 Column `type` is one of `TEXT`, `INTEGER`, `REAL`, `BOOLEAN`, `JSON`. Column `owner` is
 `application` for columns you write, or `backend` for columns the host maintains. Column and table
 names must be valid identifiers (letters, digits and underscores, not starting with a digit).
@@ -353,6 +382,11 @@ re-pointed within the major, so a package built against an earlier minor keeps w
 Fredo's canonical tables — the user's own sessions and tool activity — and an installed application
 may never declare one. The refusal names the exact path, for example
 `capabilities.data.tables[0].source`. <!-- claim:C-32 -->
+
+Because an installed table must always carry a row bound, a `retention` object is the one place a
+package cannot opt out of one: `"maxRows": null`, a `retention` with only `ttlDays`, and a
+`retention` with no `maxRows` key are all refused at install, naming the exact path
+(`capabilities.data.tables[i].retention.maxRows`). <!-- claim:C-69 -->
 
 Writes are scoped to your own tables and cannot see backend-managed columns; a call that names
 another application's table, an undeclared table, or a canonical table is refused as `scope_denied`.
@@ -521,7 +555,7 @@ and a `field` naming the exact dotted manifest path when one field is at fault. 
 | `no_manifest` | — | put `fredo-app.json` at the archive root, not in a subfolder |
 | `manifest_malformed` | — | make `fredo-app.json` valid JSON whose top level is an object |
 | `manifest_unknown_field` | the unknown key's dotted path | remove it, or use one of the eight top-level keys |
-| `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`) |
+| `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
 | `unsupported_manifest_version` | `manifestVersion` | use `manifestVersion: 1` |
 | `id_invalid` | `id` | use lowercase letters, digits and hyphens — no dots — at most 96 characters |
 | `id_reserved` | `id` | choose an id outside Fredo's eight built-in application ids (section 1.1) |
@@ -544,6 +578,14 @@ Two of these are deliberately distinct: `engines_range_invalid` means the range 
 `host_incompatible` means it is a well-formed range that excludes the running Fredo. Collapsing them
 would tell you your range is malformed when it is simply too narrow.
 <!-- claim:C-58 -->
+
+The four declared-data limits are **not** a separate refusal code. They arrive as
+`manifest_invalid_field` — the same code the table declaration's shape rules already use — with the
+exact failing path in `field` (`capabilities.data.tables` for the table count and for the row
+total, `capabilities.data.tables[i].retention.maxRows` for one table's ceiling) and the limit, the
+table and the declared value in the detail. The code vocabulary is closed: a limit breach is one
+more way a declared field fails the format Fredo requires, not a new kind of refusal.
+<!-- claim:C-70 -->
 
 A missing `description` is **not** a refusal — it stays optional in the schema above and never appears
 in this table. Its consequence is elsewhere: Fredo's companion cannot work inside an application that
