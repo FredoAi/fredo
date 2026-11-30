@@ -152,12 +152,14 @@ export function projectRegionScreenOutline(
 }
 
 /**
- * Build ONE turn's screen context: the fitted pair plus the injection facts.
+ * Build ONE turn's screen context: the fitted pair and the resolved description.
  *
  * The description is resolved FIRST (R-1b: an app with no resolved description
  * never produces a pair — the caller takes the typed-failure path instead), then
  * the outline is projected and fitted to the turn's byte bound, then the
- * screenshot is captured fresh. The facts are derived from exactly those values.
+ * screenshot is captured fresh. The injection facts are derived from exactly these
+ * values by the ONE receipt derivation (`CompanionEntity.screenTurnExtras`) — the
+ * pair carries everything that derivation needs.
  *
  * Spec #3246 — with a `region` (CSS px, viewport-relative) the SAME composition
  * runs scoped to it: the outline is projected over the region (R-1.1), the
