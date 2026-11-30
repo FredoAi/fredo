@@ -8,7 +8,9 @@
 
 - What happens when the drag starts on a child element vs the app root vs the app's padding/gutter? Does the
   clamp still produce a sub-rect of the app frame?
-- A drag that is 1 px wide but tall (area below `MIN_REGION_AREA_PX` but one side above the minimum) — refused?
+- A drag with one side below `MIN_REGION_SIDE_PX` but area above the floor (e.g. 20 × 200 px) — refused by
+  the **side** minimum? (The area floor `MIN_REGION_AREA_PX = 24 × 24` is a redundant belt: both sides ≥ 24 ⇒
+  area ≥ 576, so an area-only failure cannot occur — do not probe one.)
 - A region that covers the **entire** app frame — is it committed as `region`, or treated as whole-app? Which
   is correct, and is the reading unambiguous?
 - The placed app moves/resizes while the overlay is open — does the overlay re-clamp, refuse, or capture a
