@@ -96,7 +96,7 @@
   **Control (the mutation that must redden it):** drop the region argument from `buildTurnScreenContext`
   (C3 wiring) — legs (i)/(ii) flip to the whole-app pair and this row reddens. The pre-change tree has no
   `regionScope` field at all.
-  **Capsule:** C2 (`buildTurnScreenContext`, outline/capture), C3 (submit wiring, `consumePendingRegion`).
+  **Capsule:** C2 (`buildTurnScreenContext`, outline/capture), C3 (submit wiring, `readPendingRegion`).
 
 - [ ] **F-2 (R-1.1/R-1.2, LIVE) — the region outline is a subset and the `REGION:` line survives the byte cap.**
   Same selection as F-1, plus one **no-region** turn on the same app/screen for the whole-app baseline.
@@ -126,25 +126,27 @@
   **Control:** always emit the `REGION:` line / always carry `region` — this row reddens.
   **Capsule:** C2 (`screenOutline.ts` `ScreenPair.region` absent-key, `companionDispatch.ts`).
 
-- [ ] **F-4 (R-1.3, **amended by UI/UX D-1**, LIVE) — the region is one-shot: read at submit, cleared on SETTLE / composer close / placement change; the ask-answer turn keeps it.**
+- [ ] **F-4 (R-1.3 as amended at convergence, LIVE) — the region is one-shot: `readPendingRegion()` at submit (non-clearing), `clearPendingRegion()` at the lifetime end (turn settle / composer close / placement change); the ask-answer turn keeps it.**
   Drive four sequences in one session. **(a) submit → settle → second order:** commit a region, submit one
   order, let it **settle** (`done`/`failed`/`refused`), then submit a second order **without re-selecting**.
-  **(b) the ask-answer (the defect R-1.3-as-written would ship):** commit a region, submit an order that
-  settles to `needs-clarification`, then **answer** it by submitting again. **(c) placement change:** commit a
-  region, move the placement (or leave and re-place), submit. **(d) composer close:** commit a region, close
-  the composer, reopen, submit.
+  **(b) the ask-answer:** commit a region, submit an order that settles to `needs-clarification`, then
+  **answer** it by submitting again. **(c) placement change:** commit a region, move the placement (or leave
+  and re-place), submit. **(d) composer close:** commit a region, close the composer, reopen, submit.
   **Expected:** (a) turn 1 reads `regionScope="region"`; the **post-settle** second order reads `app` with no
-  `regionRect` (a second order cannot inherit — `consumePendingRegion()` was read at turn 1's submit). (b) the
-  **answer** turn still reads `regionScope="region"` (the in-flight region survives the ask; the region is
-  cleared only when the clarified turn settles). (c)/(d) the clear fires and the next turn reads `app`;
-  `data-region-scope` flips back to `app` at the clear.
+  `regionRect` — a second order cannot inherit because `readPendingRegion()` is **non-clearing** and
+  `clearPendingRegion()` runs **at settle**, so the settled turn's clear ends the area's lifetime before the
+  next order. (b) the **answer** turn still reads `regionScope="region"` (the in-flight region survives the
+  ask; `clearPendingRegion()` fires only when the clarified turn settles). (c)/(d) the clear fires and the
+  next turn reads `app`; `data-region-scope` flips back to `app` at the clear.
   **FAIL if:** clearing fires at **submit** (the ask-answer turn reads `app` — AC1 silently falsified in a
-  reachable state), or a second order after settle still reads `region` (the pending region was not consumed),
-  or a region survives a placement change / composer close.
-  **Control:** clear on submit instead of on settle → sequence (b) reads `app` and this row reddens; make
-  `consumePendingRegion()` non-consuming → sequence (a) reads `region` and this row reddens.
-  **Capsule:** C1 (`regionStore.ts` — a pending read at submit distinct from the in-flight/held region), C3
-  (clears on settle / composer close / placement change). **Please amend R-1.3** (Discussion).
+  reachable state), or a second order after settle still reads `region` (`clearPendingRegion()` did not run
+  at the lifetime end), or a region survives a placement change / composer close.
+  **Control:** call `clearPendingRegion()` at submit instead of at the lifetime end → sequence (b) reads
+  `app` and this row reddens; skip the settle-time `clearPendingRegion()` → sequence (a)'s second order
+  reads `region` and this row reddens.
+  **Capsule:** C1 (`regionStore.ts` — `readPendingRegion()` non-clearing submit read + `clearPendingRegion()`
+  at the lifetime end; the retired `consumePendingRegion()` does not exist), C3 (calls the clear on settle /
+  composer close / placement change).
 
 - [ ] **F-5 (R-1.4, LIVE) — the installed tier is a typed refusal and dispatches no turn.**
   Install and open an **installed** app (a `fredoapp://` webview — e.g. the committed fixture
@@ -168,26 +170,37 @@
   extension). The installed window is **unreachable** by `tauri_webview_*` — the reply is read from Fredo's
   **own** host window, never the installed webview.
 
-- [ ] **F-6 (R-1.5, LIVE) — a below-minimum or out-of-frame selection is rejected visibly and commits nothing.**
-  Two drags: **(a)** a drag smaller than the shipped minimum (read `MIN_REGION_SIDE_PX` /
-  `MIN_REGION_AREA_PX` from `regionSelection.ts` — do **not** hardcode `24`); **(b)** a drag that starts
-  inside and ends outside the placed app's frame.
+- [ ] **F-6 (R-1.5, LIVE) — a below-side-minimum or out-of-frame selection is rejected visibly and commits nothing.**
+  Two drags: **(a)** a drag with **one side below the minimum but area above the floor** — e.g. **20 × 200 px**
+  (width `20 < MIN_REGION_SIDE_PX = 24`, area `4000 ≥ MIN_REGION_AREA_PX = 576`), read the constants from
+  `regionSelection.ts`, never hardcode `24`; **(b)** a drag that starts inside and ends outside the placed
+  app's frame.
+  **The area floor is a redundant belt — record it in the row (G-476).** `MIN_REGION_AREA_PX =
+  MIN_REGION_SIDE_PX²` (24 × 24 = 576) is algebraically subsumed by the side minimum: a region with **both**
+  sides ≥ 24 always has area ≥ 576, so **no drag can redden the area clause alone**. The reachable, fail-able
+  control is the **side** minimum — the 20 × 200 drag above is refused **only** if the side guard exists (its
+  area passes). A row that drives an area-only failure cannot fail and is a defect. The side guard is the
+  primary observable here; the area constant is a redundant belt that cannot fire independently by
+  construction.
   **Expected:** (a) `clampRegionToFrame` runs at commit (`pointerup`, UI/UX D-2 — before any submit, so no
-  typed text is lost) and the selection is refused visibly — `data-region-selection="refused"` with the label
-  reading C-6 verbatim (`That area is too small. Drag at least {n} by {n} pixels.`, `{n}` interpolated from
-  `MIN_REGION_SIDE_PX`, never hardcoded) — **the mode stays armed** (a following valid drag retries) and
-  **no** pending region is committed (`data-region-scope` stays `app`, no `regionRect` on the next submit);
-  (b) the drag is **clamped** to the frame (or refused), never committed with coordinates outside the app
-  frame; a subsequent submit is either `region`-scoped with a **clamped** rect inside the frame, or the
+  typed text is lost) and the 20 × 200 selection is refused visibly — `data-region-selection="refused"` with
+  the label reading C-6 verbatim (`That area is too small. Drag at least {n} by {n} pixels.`, `{n}`
+  interpolated from `MIN_REGION_SIDE_PX`, never hardcoded) — **the mode stays armed** (a following valid drag
+  retries) and **no** region is committed (`data-region-scope` stays `app`, no `regionRect` on the next
+  submit); (b) the drag is **clamped** to the frame (or refused), never committed with coordinates outside the
+  app frame; a subsequent submit is either `region`-scoped with a **clamped** rect inside the frame, or the
   whole-app turn — never a rect that leaves the frame.
   **Cancel leaves a previously attached area untouched (C-7):** if an area was already attached, a cancel /
   too-small retry does not drop it (`Pointing cancelled. Nothing changed.` is true only then).
-  **FAIL if:** a 1-px/degenerate drag commits a region, or an out-of-frame drag commits a rect extending
-  beyond the app frame.
-  **Control:** remove the minimum/area guard and the clamp — a 1-px drag commits, and an out-of-frame rect
-  crosses the frame; this row reddens.
-  **Capsule:** C1 (`clampRegionToFrame` returns `null` for degenerate, `regionSelection.test.ts`), C3 (the
-  live refusal).
+  **FAIL if:** a drag with a side below `MIN_REGION_SIDE_PX` **but area above the floor** (the 20 × 200 drag)
+  commits a region, or an out-of-frame drag commits a rect extending beyond the app frame.
+  **Control:** remove the **side-minimum** guard → the 20 × 200 drag commits and this row reddens; remove the
+  clamp → an out-of-frame rect crosses and this row reddens. Removing the **area** guard alone changes **no**
+  reading (it is subsumed) — the row records that so no later reader re-adds an unfailable area-only pin.
+  **Capsule:** C1 (`clampRegionToFrame` returns `null` for an undersized/degenerate selection,
+  `regionSelection.test.ts`), C3 (the live refusal). **Note:** `MIN_REGION_AREA_PX` is a redundant belt
+  (both sides ≥ `MIN_REGION_SIDE_PX` ⇒ area ≥ `MIN_REGION_AREA_PX`); do not write a row that drives an
+  area-only failure (G-476).
 
 - [ ] **F-7 (R-1.6, LIVE) — a region turn queued behind an in-flight generation stays region-scoped when drained.**
   Start a generation that keeps the companion busy, then commit a region and submit an order that **queues**
