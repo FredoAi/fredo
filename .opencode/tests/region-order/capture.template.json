@@ -1,0 +1,30 @@
+{
+  "_comment": "SHAPE ONLY — not a measurement. Copy to a scratch capture and fill from the live run. The writer REFUSES this file as-is (empty commit, PENDING outcome, missing span ids).",
+  "runIdentity": {
+    "commit": "",
+    "capturedAt": "PENDING",
+    "appId": "",
+    "regionSpanId": "",
+    "typedSpanId": ""
+  },
+  "regionTurn": {
+    "actionId": "",
+    "args": {},
+    "fingerprint": "",
+    "outcome": "PENDING",
+    "regionScope": "region",
+    "regionRect": {
+      "x": 0,
+      "y": 0,
+      "width": 0,
+      "height": 0
+    }
+  },
+  "typedTurn": {
+    "actionId": "",
+    "args": {},
+    "fingerprint": "",
+    "outcome": "PENDING",
+    "regionScope": "app"
+  }
+}
