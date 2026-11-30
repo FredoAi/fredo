@@ -81,6 +81,36 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
     ]);
   });
 
+  it('the ORDERED [id, risk, undoable] triples are the digest input — a risk swap between ids reddens', () => {
+    // Spec #3245 round 2 (FIX-1). This is the product's OWN identity rule, not a
+    // second opinion about it: `canonicalOrderSurface`
+    // (shared/app-intelligibility/injection.ts:92-94) projects exactly
+    // `[id, risk, undoable]` per action, in declaration (offer) order, and feeds
+    // that string to `contentDigest` (shared/app-intelligibility/screenOutline.ts)
+    // for `orderSurfaceDigest`. So this array IS the digest INPUT, and equality
+    // over it is the invariant the removed file-diff comparator stood in for.
+    //
+    // Why ORDERED and not membership: declaration order is part of the surface's
+    // identity (the order the model is offered), so a same-set reorder moves the
+    // digest. `toEqual` on the mapped array asserts order, count and each pairing.
+    //
+    // The gap this closes: the two shipped declaration pins are ID order (the
+    // `it` above) and SHAPE-SET membership (the `it` below). A risk SWAP between
+    // the fill and delete declarations — ids unchanged, shape set unchanged —
+    // keeps BOTH green while `orderSurfaceDigest` moves. Only the id→risk PAIRING
+    // catches it, and that is asserted here. A future lawful action addition or
+    // reclassification updates this array in the same change (AC4 / R-4d's
+    // standing duty).
+    expect(
+      WIREFRAME_ORDER_SURFACE.actions.map((action) => [action.id, action.risk, action.undoable]),
+    ).toEqual([
+      ['wireframe.selection.describe', 'read', false],
+      ['wireframe.element.fill', 'changing', true],
+      ['wireframe.element.delete', 'destructive', true],
+      ['wireframe.document.new', 'destructive', false],
+    ]);
+  });
+
   it('covers the four required SHAPES (read / changing+undoable / destructive+undoable / destructive+irreversible)', () => {
     const shapes = WIREFRAME_ORDER_SURFACE.actions.map((action) => ({
       risk: action.risk,
