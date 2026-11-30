@@ -549,6 +549,15 @@ function validateCapabilities(capabilities, schema) {
       );
       if (violation !== null) return violation;
     }
+
+    // The declared-data caps run LAST (the mirror of `manifest.rs::read_capability_data`
+    // calling `check_declared_data_budget` after the table reader and after the shared
+    // declaration model's `validate()`), so every shape rule above keeps its exact
+    // precedence: a package that is within the caps sees no change at all. The numbers
+    // come from the schema's `x-fredo-data-caps` extension — never a literal here — the
+    // same way the id rule is read from `top.id.pattern`.
+    const capViolation = validateDeclaredDataBudget(data.tables, schema);
+    if (capViolation !== null) return capViolation;
   }
 
   if (capabilities.highRisk !== undefined && capabilities.highRisk !== null) {
@@ -587,6 +596,138 @@ function validateCapabilities(capabilities, schema) {
       }
       seen.add(entry);
     }
+  }
+
+  return null;
+}
+
+/**
+ * One table's declared `retention.maxRows`, or null when it declares none.
+ *
+ * A table with no `retention` key, a `retention: null`, or a `retention` whose
+ * `maxRows` is absent/null/a non-integer all yield null — the parser's
+ * `retention.max_rows` is an `Option<u64>`, so only a present, integral value is
+ * a declared bound. The three refusal shapes (`"maxRows": null`, a ttlDays-only
+ * object, `{}`) are separated from "no retention at all" by the callers, which
+ * is what lets `{}` be refused while an absent key stays legal.
+ */
+function declaredMaxRows(table) {
+  const retention = table.retention;
+  if (!isPlainObject(retention)) return null;
+  const value = retention.maxRows;
+  return typeof value === 'number' && Number.isInteger(value) ? value : null;
+}
+
+/**
+ * The declared row budget of ONE table: its `retention.maxRows` when it declares
+ * one, else `rowsPerTableDefault` (the mirror of `manifest::declared_row_budget`).
+ *
+ * The ONE place the "declared `retention.maxRows`, else the per-table default"
+ * rule is written on this side, so the per-table ceiling and the per-package
+ * total can never disagree.
+ */
+function declaredRowBudget(table, caps) {
+  return declaredMaxRows(table) ?? caps.rowsPerTableDefault;
+}
+
+/**
+ * The declared-data caps (R-1.1, R-1.2, R-3.1, R-3.2) — the mirror of
+ * `manifest::check_declared_data_budget`, with the installer's `code`, `field`
+ * and `detail` for the same input.
+ *
+ * Order (binding, the installer's): table count → per-table ceiling → a present
+ * `retention` without an integer `maxRows` → the per-package row total. All
+ * three limits are INCLUSIVE (`>`): declaring exactly the limit passes and
+ * limit + 1 is refused. The numbers are read from `schema['x-fredo-data-caps']`
+ * (the ONE machine-readable artefact both sides read) — never re-typed here.
+ *
+ * @param {any[]} tables the parsed `capabilities.data.tables` array
+ * @param {any} schema the generated manifest schema
+ * @returns {{ code: string, field?: string, detail: string } | null}
+ */
+function validateDeclaredDataBudget(tables, schema) {
+  const caps = schema['x-fredo-data-caps'];
+  if (caps === undefined || caps === null) {
+    // Fail CLOSED and loudly: without the caps the kit would silently pass a
+    // package the installer refuses, which is the drift this mirror exists to stop.
+    throw new Error(
+      'the manifest schema carries no "x-fredo-data-caps" extension; regenerate it from the parser',
+    );
+  }
+
+  // R-1.1 — the table count. The count runs BEFORE the row total, so a package
+  // that breaches both always sees the count message (the installer's order).
+  if (tables.length > caps.maxTables) {
+    const firstOver = tables[caps.maxTables].name;
+    return {
+      code: 'manifest_invalid_field',
+      field: 'capabilities.data.tables',
+      detail:
+        `capabilities.data.tables declares ${tables.length} tables; an installed application may ` +
+        `declare at most ${caps.maxTables} (the first table beyond the limit is ` +
+        `capabilities.data.tables[${caps.maxTables}] "${firstOver}").`,
+    };
+  }
+
+  // R-1.2 — one table's declared row ceiling.
+  for (const [index, table] of tables.entries()) {
+    const declared = declaredMaxRows(table);
+    if (declared === null || declared <= caps.maxRowsPerTable) continue;
+    return {
+      code: 'manifest_invalid_field',
+      field: `capabilities.data.tables[${index}].retention.maxRows`,
+      detail:
+        `capabilities.data.tables[${index}] ("${table.name}") declares maxRows ${declared}; an ` +
+        `installed application may declare at most ${caps.maxRowsPerTable} ` +
+        `rows per table.`,
+    };
+  }
+
+  // R-3.2 — a PRESENT `retention` object must carry an integer `maxRows`. Under
+  // `resolve_retention` a present object whose `maxRows` is absent or null
+  // normalises the whole bound to idle, so a table that declares no `retention`
+  // key at all is fine (it gets the default) while `{"maxRows": null}`, `{}` and
+  // a `ttlDays`-only object leave the table with NO row bound at all.
+  for (const [index, table] of tables.entries()) {
+    if (!isPlainObject(table.retention)) continue;
+    if (declaredMaxRows(table) !== null) continue;
+    return {
+      code: 'manifest_invalid_field',
+      field: `capabilities.data.tables[${index}].retention.maxRows`,
+      detail:
+        `capabilities.data.tables[${index}] ("${table.name}") declares a retention object ` +
+        `without an integer maxRows; an installed application's tables must carry a ` +
+        `row bound, so declare maxRows (at most ${caps.maxRowsPerTable}); ` +
+        `"maxRows": null and a ttlDays-only retention are refused because either ` +
+        `leaves the table with no row bound at all.`,
+    };
+  }
+
+  // R-3.1 — the declared row total across the package.
+  const total = tables.reduce((sum, table) => sum + declaredRowBudget(table, caps), 0);
+  if (total > caps.maxRowsPerPackage) {
+    // Name the table at which the RUNNING total first exceeds the limit (manifest
+    // order), and report the whole declared total — the installer's phrasing.
+    let running = 0;
+    let crossing = tables.length - 1;
+    for (const [index, table] of tables.entries()) {
+      running += declaredRowBudget(table, caps);
+      if (running > caps.maxRowsPerPackage) {
+        crossing = index;
+        break;
+      }
+    }
+    const crossingName = tables[crossing].name;
+    return {
+      code: 'manifest_invalid_field',
+      field: 'capabilities.data.tables',
+      detail:
+        `capabilities.data.tables declares a total of ${total} rows across ` +
+        `${tables.length} tables; an installed application may declare at most ` +
+        `${caps.maxRowsPerPackage} rows in total (the running total first ` +
+        `exceeds the limit at capabilities.data.tables[${crossing}] ` +
+        `"${crossingName}").`,
+    };
   }
 
   return null;
