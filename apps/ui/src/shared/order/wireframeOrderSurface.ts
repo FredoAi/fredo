@@ -51,6 +51,7 @@ import {
 import { isWireframeColorToken, type WireframeColorToken } from '../../applications/wireframe/model/elements';
 import { WIREFRAME_APP_ID } from '../../applications/wireframe/model/document';
 import { registerOrderSurface } from './actionRisk';
+import { registerOrderExecutors } from './orderClassification';
 import type { FredoOrderAction, FredoOrderSurface } from './orderActions';
 
 /* ------------------------------------------------------------------------- */
@@ -126,13 +127,22 @@ export const WIREFRAME_ORDER_SURFACE: FredoOrderSurface = {
 };
 
 /**
- * Register Wireframe's surface. Kept as an explicit call (never an import side
- * effect) so a consumer decides when the app's actions become addressable.
- * Idempotent: the returned disposer is a no-op after a newer registration, and
- * re-registering replaces the entry.
+ * Register Wireframe's surface — and its executor census — in ONE call. Kept as
+ * an explicit call (never an import side effect) so a consumer decides when the
+ * app's actions become addressable. Idempotent: the returned disposer is a no-op
+ * after a newer registration, and re-registering replaces the entry.
+ *
+ * The executor census is registered HERE (Spec #3245 AC4) so the declared
+ * <-> executor pairing that coverage proves has the same lifetime as the
+ * declarations it pairs with: one mount, one disposer, no second call site.
  */
 export function registerWireframeOrderSurface(): () => void {
-  return registerOrderSurface(WIREFRAME_APP_ID, WIREFRAME_ORDER_SURFACE);
+  const disposeExecutors = registerOrderExecutors(WIREFRAME_APP_ID, WIREFRAME_ORDER_EXECUTORS);
+  const disposeSurface = registerOrderSurface(WIREFRAME_APP_ID, WIREFRAME_ORDER_SURFACE);
+  return () => {
+    disposeSurface();
+    disposeExecutors();
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -276,13 +286,49 @@ export type WireframeOrderExecutor = (
   args: Readonly<Record<string, string>>,
 ) => WireframeOrderOutcome;
 
-export const WIREFRAME_ORDER_EXECUTORS: Readonly<Record<string, WireframeOrderExecutor>> =
-  Object.freeze({
-    [WIREFRAME_DESCRIBE_ACTION.id]: runDescribe,
-    [WIREFRAME_FILL_ACTION.id]: runFill,
-    [WIREFRAME_DELETE_ACTION.id]: runDelete,
-    [WIREFRAME_NEW_DOCUMENT_ACTION.id]: runNewDocument,
-  });
+/**
+ * The declared action ids, as a TYPE — the key domain of the executor record
+ * below (Spec #3245 R-4a).
+ *
+ * Spelled explicitly because the declarations are annotated `FredoOrderAction`,
+ * whose `id` is `string`, so `typeof WIREFRAME_DESCRIBE_ACTION.id` would widen
+ * to `string` and enforce nothing. The runtime set-equality pin in
+ * `__tests__/wireframeOrderSurface.test.ts` holds this union and the four
+ * declarations equal in BOTH directions, and the `Record<WireframeOrderActionId,
+ * …>` annotation is what makes a declaration without its executor a COMPILE
+ * error rather than a dispatch-time failure.
+ */
+export type WireframeOrderActionId =
+  | 'wireframe.selection.describe'
+  | 'wireframe.element.fill'
+  | 'wireframe.element.delete'
+  | 'wireframe.document.new';
+
+/**
+ * The shipped mechanism behind each declared action id, keyed by the DECLARED-ID
+ * UNION so the table is exhaustive: adding a member to `WireframeOrderActionId`
+ * (or dropping a key) fails to typecheck, and adding a declaration without its
+ * executor is refused in the same change that exposes it.
+ *
+ * The keys are the literal ids (not `[WIREFRAME_DELETE_ACTION.id]`): a computed
+ * key reads as `string` on an annotated declaration, which would collapse the
+ * annotation to an index signature and lose the exhaustiveness this record
+ * exists to enforce. Drift between these keys and the declarations is caught by
+ * the committed set-equality pin, not by intent.
+ */
+export const WIREFRAME_ORDER_EXECUTORS: Readonly<
+  Record<WireframeOrderActionId, WireframeOrderExecutor>
+> = Object.freeze({
+  'wireframe.selection.describe': runDescribe,
+  'wireframe.element.fill': runFill,
+  'wireframe.element.delete': runDelete,
+  'wireframe.document.new': runNewDocument,
+});
+
+/** True iff `value` is one of the declared action ids (a narrowing guard). */
+function isWireframeOrderActionId(value: string): value is WireframeOrderActionId {
+  return Object.prototype.hasOwnProperty.call(WIREFRAME_ORDER_EXECUTORS, value);
+}
 
 /**
  * Run one of Wireframe's declared actions. An id this app does not declare is a
@@ -293,7 +339,9 @@ export function runWireframeOrder(
   actionId: string,
   args: Readonly<Record<string, string>> = PERFECT,
 ): WireframeOrderOutcome {
-  const executor = WIREFRAME_ORDER_EXECUTORS[actionId];
+  const executor = isWireframeOrderActionId(actionId)
+    ? WIREFRAME_ORDER_EXECUTORS[actionId]
+    : undefined;
   if (executor === undefined) {
     return { status: 'failed', detail: `wireframe declares no order action "${actionId}"` };
   }

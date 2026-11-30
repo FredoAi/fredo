@@ -31,6 +31,16 @@
  * NEVER defaults to `read` — a fail-open classifier would report `granted` and
  * execute a change nobody confirmed, which is the defect world AC-6/AC-7 exist
  * to make impossible.
+ *
+ * ## `unknown` is a VERDICT, never a declaration (Spec #3245 R-1b / R-1c)
+ *
+ * The vocabulary keeps `unknown` because the classifier must be able to SPEAK
+ * it — it is the fail-closed answer for an absent or unreadable declaration.
+ * But it is not a class an application may declare: `assertDeclarable` refuses
+ * it at registration (so a declared `unknown` can never ship), and
+ * `classifyOrderAction` returns the frozen `UNKNOWN_CLASSIFICATION` for one
+ * that bypassed registration — never `{ risk: 'unknown', undoable: true }`,
+ * which would report an unclassified action as a classified, reversible one.
  */
 
 import type { FredoOrderAction, FredoOrderSurface } from './orderActions';
@@ -122,6 +132,17 @@ function assertDeclarable(appId: string, action: FredoOrderAction): void {
     throw new OrderSurfaceRegistrationError(
       `${appId}/${action.id}: the risk "${String(action.risk)}" is not one of ` +
         `${ORDER_RISK_CLASSES.join(', ')}`,
+    );
+  }
+  if (action.risk === 'unknown') {
+    // `unknown` is a member of the closed VOCABULARY but never a declarable
+    // CLASS (Spec #3245 R-1b): it is the classifier's fail-closed VERDICT for a
+    // declaration that is absent or unreadable. Letting an app declare it would
+    // ship an unclassified action that *looks* classified — and the gate can
+    // never authorise one, so the action would be advertised and then refused.
+    throw new OrderSurfaceRegistrationError(
+      `${appId}/${action.id}: the risk "unknown" is not declarable — it is the ` +
+        'classifier\'s fail-closed verdict, never a value an application may declare',
     );
   }
   if (action.risk === 'read') {
@@ -251,6 +272,11 @@ export function classifyOrder(appId: string, actionId: string): OrderClassificat
 /** The classification of one already-resolved declaration. */
 export function classifyOrderAction(action: FredoOrderAction): OrderClassification {
   if (action === null || typeof action !== 'object') return UNKNOWN_CLASSIFICATION;
+  // `unknown` is a VERDICT, not a class an app may declare (Spec #3245 R-1c).
+  // A declaration carrying it therefore classifies exactly like an absent or
+  // unreadable one: the frozen fail-closed value — never `undoable: true`, which
+  // would report an unclassified action as a classified, reversible one.
+  if (action.risk === 'unknown') return UNKNOWN_CLASSIFICATION;
   if (!isOrderRiskClass(action.risk)) return UNKNOWN_CLASSIFICATION;
   if (action.risk === 'read') {
     return { risk: 'read', undoable: false, consequence: null };

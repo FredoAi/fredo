@@ -21,9 +21,11 @@ import {
   WIREFRAME_DESCRIBE_ACTION,
   WIREFRAME_FILL_ACTION,
   WIREFRAME_NEW_DOCUMENT_ACTION,
+  WIREFRAME_ORDER_EXECUTORS,
   WIREFRAME_ORDER_SURFACE,
   registerWireframeOrderSurface,
   runWireframeOrder,
+  type WireframeOrderActionId,
 } from '../wireframeOrderSurface';
 import {
   classifyOrder,
@@ -159,6 +161,54 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
     // The current disposer still works.
     disposeSecond();
     expect(listOrderSurfaceAppIds()).not.toContain(WIREFRAME_APP_ID);
+  });
+});
+
+describe('wireframeOrderSurface — the executor record is EXHAUSTIVE over declared ids (R-4a)', () => {
+  it('declared ids and executor keys are set-EQUAL in BOTH directions (4 and 4)', () => {
+    // One direction is not enough: a declaration with no executor is an action
+    // Fredo advertises and cannot carry out; an executor key with no declaration
+    // is a mechanism nothing can reach. Both are counted here, and both are
+    // counted again at registry scope by `orderClassification.test.ts`.
+    const declared = WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id);
+    const executorIds = Object.keys(WIREFRAME_ORDER_EXECUTORS);
+
+    expect(declared).toHaveLength(4);
+    expect(executorIds).toHaveLength(4);
+
+    // Direction 1 — every declaration has its shipped mechanism.
+    expect(declared.filter((id) => !executorIds.includes(id))).toEqual([]);
+    // Direction 2 — every executor key is a declaration (no orphan mechanism).
+    expect(executorIds.filter((id) => !declared.includes(id))).toEqual([]);
+    expect([...executorIds].sort()).toEqual([...declared].sort());
+  });
+
+  it('the declared-id UNION is exactly those four ids (the key domain is not a second list)', () => {
+    // Compile-time half of AC4: `WIREFRAME_ORDER_EXECUTORS` is declared
+    // `Readonly<Record<WireframeOrderActionId, WireframeOrderExecutor>>`, so a
+    // union member with no key fails `pnpm --filter @fredo/ui typecheck` — the
+    // executed mutation receipt in the ST-1 verification comment. The runtime
+    // half is this equality, which reddens if the union gains an id no
+    // declaration carries.
+    const unionIds: readonly WireframeOrderActionId[] = [
+      'wireframe.selection.describe',
+      'wireframe.element.fill',
+      'wireframe.element.delete',
+      'wireframe.document.new',
+    ];
+    expect([...unionIds].sort()).toEqual(
+      WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id).sort(),
+    );
+  });
+
+  it('every declared id resolves to a CALLABLE executor (reachable, not merely listed)', () => {
+    for (const id of Object.keys(WIREFRAME_ORDER_EXECUTORS)) {
+      // A typed failure is still proof of reachability; the point is that no key
+      // is a hole that reports "wireframe declares no order action".
+      const outcome = runWireframeOrder(id);
+      expect(['performed', 'unchanged', 'failed']).toContain(outcome.status);
+      expect(outcome.detail ?? '').not.toContain('declares no order action');
+    }
   });
 });
 

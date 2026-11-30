@@ -21,6 +21,7 @@ import {
   unknownOrderClassification,
   type OrderRiskClass,
 } from '../actionRisk';
+import { registerWireframeOrderSurface } from '../wireframeOrderSurface';
 import type { FredoOrderAction } from '../orderActions';
 
 function action(overrides: Partial<FredoOrderAction> = {}): FredoOrderAction {
@@ -165,6 +166,80 @@ describe('actionRisk — the irreversible declaration is warnable or refused', (
     const bypassed = action({ risk: 'destructive', undoable: false, consequence: '' });
     expect(classifyOrderAction(bypassed).risk).toBe('unknown');
     expect(classifyOrderAction(bypassed).undoable).toBe(false);
+  });
+});
+
+describe("actionRisk — 'unknown' is a VERDICT, never a declaration (Spec #3245 R-1b / R-1c)", () => {
+  it('a surface declaring risk: unknown is REFUSED, and publishes NOTHING', () => {
+    // Pre-change world (a6046732): this call RESOLVED — `assertDeclarable`
+    // accepted every member of the vocabulary, `'unknown'` included — so an app
+    // could ship an unclassified action that LOOKED classified. The shipped
+    // Wireframe surface is live first, so "still listed" is a real reading.
+    registerWireframeOrderSurface();
+    expect(listOrderSurfaceAppIds()).toContain('wireframe');
+
+    expect(() =>
+      registerOrderSurface('bogus', { actions: [action({ risk: 'unknown' })] }),
+    ).toThrow(OrderSurfaceRegistrationError);
+
+    expect(listOrderSurfaceAppIds()).not.toContain('bogus');
+    expect(listOrderSurfaceAppIds()).toContain('wireframe');
+    expect(readOrderSurface('bogus')).toBeNull();
+  });
+
+  it('a surface whose SECOND action is unknown publishes NEITHER action (nothing partial)', () => {
+    expect(() =>
+      registerOrderSurface('bogus', {
+        actions: [
+          action({ id: 'bogus.first' }),
+          action({ id: 'bogus.second', risk: 'unknown' }),
+        ],
+      }),
+    ).toThrow(/not declarable/);
+
+    // Atomic refusal: the FIRST action is not published either.
+    expect(listOrderSurfaceAppIds()).not.toContain('bogus');
+    expect(readOrderSurface('bogus')).toBeNull();
+    expect(classifyOrder('bogus', 'bogus.first').risk).toBe('unknown');
+  });
+
+  it('CONTROL: the identical surface with risk: changing + undoable DOES register', () => {
+    // So the refusal above is about the CLASS, not about the fixture being
+    // unregistrable for some other reason.
+    const dispose = registerOrderSurface('fixture', {
+      actions: [action({ risk: 'changing', undoable: true })],
+    });
+    expect(readOrderSurface('fixture')?.actions.map((entry) => entry.risk)).toEqual(['changing']);
+    expect(classifyOrder('fixture', 'demo.action').risk).toBe('changing');
+    dispose();
+  });
+
+  it('a NON-MEMBER is still refused by the vocabulary check (a DIFFERENT refusal)', () => {
+    // `'UNKNOWN'` never reaches the declarable-unknown arm: it is not a member,
+    // so the vocabulary error names the closed set instead.
+    expect(() =>
+      registerOrderSurface('bogus', {
+        actions: [action({ risk: 'UNKNOWN' as unknown as OrderRiskClass })],
+      }),
+    ).toThrow(/is not one of/);
+  });
+
+  it('classifyOrderAction returns the FROZEN unknown BY IDENTITY for a declared unknown', () => {
+    // Pre-change world: `{ risk: 'unknown', undoable: true }` — a class that
+    // looks classified (and reversible) while the gate can never authorise it.
+    const classification = classifyOrderAction(action({ risk: 'unknown', undoable: true }));
+    expect(classification).toBe(unknownOrderClassification());
+    expect(classification.risk).toBe('unknown');
+    expect(classification.undoable).toBe(false);
+    expect(classification.consequence).toBeNull();
+  });
+
+  it('a declared consequence does NOT leak out of an unknown classification', () => {
+    const classification = classifyOrderAction(
+      action({ risk: 'unknown', undoable: false, consequence: 'This wipes the document.' }),
+    );
+    expect(classification).toBe(unknownOrderClassification());
+    expect(classification.consequence).toBeNull();
   });
 });
 
