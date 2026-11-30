@@ -66,6 +66,12 @@ jobs:
               - 'docs/**'
               - '.opencode/tests/**'
               - '.opencode/scripts/check-navigation-prose-retired.ps1'
+              # The ports seam guard (Spec #3200) must run on ANY PR that changes the
+              # file it inspects, or it is decorative on exactly the PR that changes
+              # its subject. `validate` accepts `skipped`, so without this entry a
+              # pipeline-state.rs change passes green with the guard unexecuted.
+              - '.opencode/scripts/check-ports-seam.ps1'
+              - '.opencode/scripts/pipeline-state.rs'
               - '.github/workflows/validate.yml'
               - '.github/workflows/validate-fast.yml'
 
@@ -127,6 +133,14 @@ jobs:
         run: pwsh -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1
       - name: Navigation prose absence guard (self-test)
         run: pwsh -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1 -SelfTest
+      # The ports seam guard (Spec #3200): asserts the mock is an ADAPTER and that no
+      # raw spawn escapes the adapter modules. It runs here so a pipeline-state.rs
+      # change cannot merge with the property unverified - `validate` accepts
+      # `skipped`, so the filter entries above are load-bearing, not documentation.
+      - name: Ports seam guard
+        run: pwsh -NoProfile -File .opencode/scripts/check-ports-seam.ps1
+      - name: Ports seam guard (self-test)
+        run: pwsh -NoProfile -File .opencode/scripts/check-ports-seam.ps1 -SelfTest
       # Theme-parity fixture drift gate (Spec #3145, ST-1). The generator emits all
       # four committed fixture packages from `packages/fredo-theme/dist/`; this step
       # fails when a committed fixture has drifted from its generator or the theme
