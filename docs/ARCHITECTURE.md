@@ -713,19 +713,44 @@ enablement work in Fredo**.
   (`ScreenOutlineNode {role, name, tag, testid?, bbox}`) capped by `SCREEN_OUTLINE_MAX_NODES` (120) and
   `SCREEN_OUTLINE_MAX_BYTES` (8192, enforced by `fitOutlineToBytes`, which trims and declares
   `truncated`). Only elements with a non-empty accessible name are projected. Its SCREENSHOT leg is
-  ST-3's `captureTargetRegion(appId)` (`captureTarget.ts`), which resolves the target's physical-pixel
-  rectangle (the DOM recipe for an in-window built-in; the host `installed_app_screen_rect` read for a
-  separate installed window — branching on the app's ORIGIN, never its id) and captures it FRESH through
-  `capture_target_region` (which delegates to the shipped `capture_screen_region`). `screenContext.ts`
-  composes the two into a `ScreenPair` and derives the turn's injection facts.
+  ST-3's `captureTargetRegion(appId, region?)` (`captureTarget.ts`, the optional region added by Spec
+  #3246), which resolves the target's physical-pixel rectangle (the DOM recipe for an in-window
+  built-in; the host `installed_app_screen_rect` read for a separate installed window — branching on
+  the app's ORIGIN, never its id) and captures it FRESH through `capture_target_region` (which
+  delegates to the shipped `capture_screen_region`). `screenContext.ts` composes the two into a
+  `ScreenPair`; the turn's injection facts are derived from exactly that pair in ONE place
+  (`CompanionEntity.tsx`'s `screenTurnExtras`, the derivation the dispatch path actually runs),
+  never re-derived beside it.
+- **A REGION of the placed app can be the subject of the turn (Spec #3246).** The composer's
+  point-at-an-area affordance scopes the next turn to a rectangle the user draws over the placed app;
+  the region is read at each submit (so an ask-answer turn in `needs-clarification` keeps its subject)
+  and cleared when the turn settles, the composer closes, or the placement changes — never remembered
+  across turns. Three things change on that turn and nothing else: the outline is restricted to the
+  nodes whose box intersects the region (`projectOutlineInRegion`, the SAME walk/name/cap rules as
+  `simplifyDom`, so a region outline is a subset at the same cap), the capture is cropped to the
+  region's physical sub-rect of the placed app's OWN frame (`captureTargetRegion`'s region leg derives
+  it once, through the same screenX/Y × devicePixelRatio recipe as the whole-app rect), and exactly
+  ONE `REGION: x,y,w,h` line joins the ONE screen-context message — charged against
+  `SCREEN_OUTLINE_MAX_BYTES` BEFORE the outline is fitted, so a truncated screen keeps the line that
+  names its subject. The rectangle handed to the host is a sub-rectangle of the placed app's frame BY
+  CONSTRUCTION (it is clamped to that frame's DOM rect), and a region turn is REFUSED with a typed
+  sentence — no capture, no turn — when the app renders in its own installed-app webview
+  (`regionUnsupported`) or its frame is not mounted / does not hold focus (`regionUnavailable`). The
+  region is NEVER an order argument: `buildOrderInvocation` and the `order` skill schema are unchanged,
+  so a region turn and the typed turn naming the same target produce the SAME
+  `OrderInvocation.fingerprint` (AC2), and the receipt distinguishes the two by `regionScope` +
+  the physical `regionRect`. A whole-app turn is byte-identical to the pre-#3246 turn: no `region`
+  key, no `REGION:` line.
 - **How the pair reaches the turn.** `CompanionAskOptions` carries `screen` (the pair) and `description`
   (the resolved view). `buildCompanionTurnMessages` emits **exactly ONE** additional `system` message —
-  the app description plus the bounded outline — and the SCREENSHOT rides as the turn's single image
-  attachment (`LlmChatWithStatusOptions.imageBase64`, mutually exclusive with `audioBase64`; absent key
-  when unset). With no pair and no grounding the message list is the byte-identical legacy
-  `[persona, user]` pair. The Rust `llm_chat_with_status` routes the image through the SAME media path
-  the audio leg uses (`skills::skill_turn(…, image)`, which declares
-  `SCREEN_VISUAL_TOKEN_BUDGET`, 1120 — the #3234 budget).
+  the app description (+ the `REGION:` line for a region turn) plus the bounded outline — and the
+  SCREENSHOT rides as the turn's single image attachment (`LlmChatWithStatusOptions.imageBase64`,
+  mutually exclusive with `audioBase64`; absent key when unset). A turn queued behind an in-flight
+  generation carries the pair and its description on the queued send (absent keys when the send had
+  neither), so a DRAINED turn is still region-scoped and still reports its injection facts (R-1.6).
+  With no pair and no grounding the message list is the byte-identical legacy `[persona, user]` pair.
+  The Rust `llm_chat_with_status` routes the image through the SAME media path the audio leg uses
+  (`skills::skill_turn(…, image)`, which declares `SCREEN_VISUAL_TOKEN_BUDGET`, 1120 — the #3234 budget).
 - **The live receipt.** Every app-targeted turn reports its injection facts (the `taught` /
   `perAppEntries` witness, `descriptionBytes`, `screenshotBytes`, `simplifiedHtmlBytes`, and a
   screenshot + outline digest) as the optional `injection` argument of `llm_chat_with_status`;
@@ -751,6 +776,16 @@ enablement work in Fredo**.
   **Known limitation, still true and now measured:** a target-framed capture takes whatever is **top-most**
   at the target's rectangle — there is no mechanism to raise an installed window — so with overlapping
   windows a capture can pick up another app's panel (#3244 round 2, proved by a one-variable control).
+  **Spec #3246 narrows this for the region modality without closing it, and says so.** A region read is
+  the same top-most `xcap` read, so the closure claimed is STRUCTURAL, not a guarantee about pixels: the
+  rectangle is clamped to the placed app's own frame (the subject is always that app's area) and a region
+  capture is refused while the placed app's webview does not hold focus (`regionUnavailable`) or when the
+  app renders in its own installed webview (`regionUnsupported`, no fallback to a whole-app read). The
+  residual remains and is recorded, not denied: **an always-on-top overlay drawn over a FOCUSED Fredo can
+  still contribute pixels inside the rectangle**, and no sentence in this document (or any row, label or
+  reply) claims that region pixels can never be another window's. The user-visible label is
+  `Area in <app>` — the SUBJECT of the order, which the construction makes true — never a provenance claim
+  about where the pixels came from.
 
 
 **Wireframe's pointer surface.** Wireframe is driven by **23 pointer-reachable controls** — 12 arrange +
@@ -1002,8 +1037,17 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   cleanup, so the registry an order is classified against holds a live surface only while
   the app that owns it is mounted (a declaration with no call site leaves the registry
   empty and every order `unknown`); the receipt carries `orderActionCount` + `orderSurfaceDigest` (the
-  derived empty-table digest when the app declares none), so "this app exposes no actions" is a
-  run-derived zero rather than an assumption. The classification is stated as DATA in
+  derived empty-table digest when the app declares none) **and** the REQUIRED `orderSurfaceScope`
+  (`'host' | 'otherWebview'`), so the count is readable: it is a run-derived reading of THIS webview's
+  registry, and a `0` beside `otherWebview` means the target renders in its own installed-app webview,
+  where its declarations are not visible from here — never "this app exposes no actions" (FINDING
+  #3245-1, corrected together with the receipt that makes it true). The declared surface is read by the
+  receipt's OWN builder (`buildCompanionInjectionFacts`), not passed in by a call site, so a turn cannot
+  lose that fact by forgetting; the scope is derived from the app's ORIGIN, never from the count it
+  qualifies. Every app-targeted turn also carries the REQUIRED `regionScope` (`'app' | 'region'`) and —
+  for a region turn only — the PHYSICAL `regionRect` (absent key for a whole-app turn), so the receipt
+  distinguishes a region turn from its typed equivalent while their `OrderInvocation` identity stays
+  equal. The classification is stated as DATA in
   `shared/order/orderClassification.ts`: `ORDER_CLASSIFICATION_MODEL` carries exactly one row per member
   of the closed `read | changing | destructive | unknown` vocabulary (`ORDER_RISK_CLASSES`, still the ONE
   runtime enumeration) and binds the acceptance wording to the product's class name — `read` IS the
