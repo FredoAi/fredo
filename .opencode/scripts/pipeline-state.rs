@@ -1205,7 +1205,20 @@ fn mock_branch_paths(branch: &str) -> Vec<String> {
 }
 
 fn mock_branch_carries(branch: &str, path: &str) -> bool {
-    !branch.is_empty() && mock_branch_paths(branch).iter().any(|p| p == path)
+    if branch.is_empty() {
+        return false;
+    }
+    if mock_branch_paths(branch).iter().any(|p| p == path) {
+        return true;
+    }
+    // A BRANCH CARRIES THE WHOLE TREE, NOT ITS DELTA (the model fix). Real git answers
+    // `cat-file -e <rev>:<path>` TRUE for every tracked path on every branch, which is
+    // why a trunk path must never be read as an ownership signal. The mock previously
+    // modelled a branch as exactly the paths its fixture CHANGED, so it could not
+    // produce that reading at all — a pin built on it would have "measured" a branch
+    // that git never produces (G-539: the instrument, not the subject). `branch-paths/main`
+    // is the modelled trunk; its path set is on every other branch.
+    branch != "main" && mock_branch_paths("main").iter().any(|p| p == path)
 }
 
 /// The blob id `branch` stores for `path` — a function of the PAIR, so two
@@ -1532,11 +1545,55 @@ fn mock_gh_pr(args: &[&str]) -> anyhow::Result<String> {
             // `mergeable` follows the `spec-merge-conflict` marker so the
             // `sync-spec-branch` post-merge verification is exercisable offline.
             let mergeable = if mock_file(&["spec-merge-conflict"]).exists() { "CONFLICTING" } else { "MERGEABLE" };
+            // CHECK ROLLUP (`land-machine-pr`, Delta 3). The stored rollup is the
+            // DEFAULT; the `validate-check` marker overrides it so a pin can drive every
+            // arm — and the DEFAULT is the EMPTY rollup, never a synthetic green. A mock
+            // whose default were "validate: SUCCESS" would make the green pin
+            // indistinguishable from an always-true branch (G-520).
+            //
+            // Content: `success` | `failure` | `pending` | `skipped` | `absent` |
+            // `all-skipped` | `empty`. `all-skipped` is the Delta-3 shape that must
+            // REDDEN: the aggregate `validate` is SUCCESS while every leg SKIPPED.
+            let rollup = if let Some(raw) = mock_read(&mock_file(&["validate-check"])) {
+                let mode = raw.trim();
+                let entry = |name: &str, status: &str, conclusion: &str| serde_json::json!({
+                    "name": name, "status": status, "conclusion": conclusion
+                });
+                match mode {
+                    "absent" | "empty" => serde_json::json!([]),
+                    "success" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SUCCESS"),
+                    ]),
+                    "failure" => serde_json::json!([
+                        entry("validate", "COMPLETED", "FAILURE"),
+                        entry("docs-validate", "COMPLETED", "FAILURE"),
+                    ]),
+                    "pending" => serde_json::json!([
+                        entry("validate", "IN_PROGRESS", ""),
+                        entry("docs-validate", "IN_PROGRESS", ""),
+                    ]),
+                    "skipped" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SKIPPED"),
+                    ]),
+                    "all-skipped" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("paths", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SKIPPED"),
+                        entry("rust-validate", "COMPLETED", "SKIPPED"),
+                        entry("ui-validate", "COMPLETED", "SKIPPED"),
+                    ]),
+                    _ => pr.get("statusCheckRollup").cloned().unwrap_or_else(|| serde_json::json!([])),
+                }
+            } else {
+                pr.get("statusCheckRollup").cloned().unwrap_or_else(|| serde_json::json!([]))
+            };
             let out = serde_json::json!({
                 "state": pr.get("state").cloned().unwrap_or_else(|| serde_json::json!("OPEN")),
                 "mergeable": mergeable,
                 "mergeStateStatus": pr.get("mergeStateStatus").cloned().unwrap_or_else(|| serde_json::json!("CLEAN")),
-                "statusCheckRollup": pr.get("statusCheckRollup").cloned().unwrap_or_else(|| serde_json::json!([])),
+                "statusCheckRollup": rollup,
             });
             Ok(serde_json::to_string(&out)?)
         }
@@ -1600,6 +1657,10 @@ fn mock_gh_pr(args: &[&str]) -> anyhow::Result<String> {
             // `maint-merge-closed` → CLOSED (verification errors) and `maint-merge-pending`
             // → OPEN (the poll times out). Plain `--squash` merges (spec PRs) always merge.
             let forced = args.iter().any(|a| *a == "--admin" || *a == "--auto");
+            // The MERGE ARGV is recorded so a pin can assert the ABSENCE of `--admin`
+            // — the property that makes `land-machine-pr` reviewed. Reading it off the
+            // source text instead would be a grep, not a measurement of what ran.
+            let _ = mock_write(&mock_file(&["last-pr-merge-args"]), &args.join(" "));
             let mut pr = mock_read_pr(n);
             if forced {
                 if mock_file(&["maint-merge-closed"]).exists() {
@@ -1610,7 +1671,16 @@ fn mock_gh_pr(args: &[&str]) -> anyhow::Result<String> {
                     pr["state"] = serde_json::json!("MERGED");
                 }
             } else {
-                pr["state"] = serde_json::json!("MERGED");
+                // A non-forced merge (the reviewed route) honours its OWN markers, so a
+                // pin can drive "the merge did not land" without touching the forced
+                // path's levers.
+                if mock_file(&["pr-merge-closed"]).exists() {
+                    pr["state"] = serde_json::json!("CLOSED");
+                } else if mock_file(&["pr-merge-pending"]).exists() {
+                    pr["state"] = serde_json::json!("OPEN");
+                } else {
+                    pr["state"] = serde_json::json!("MERGED");
+                }
             }
             mock_write_pr(n, &pr)?;
             // #3192: model the exact live shape — the merge LANDED remotely but the
@@ -2040,13 +2110,26 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             if mock_file(&["maint-dirty"]).exists() {
                 let mut out = String::new();
                 let mut after = false;
+                let mut specs: Vec<&str> = Vec::new();
                 for a in args.iter().skip(1) {
                     if *a == "--" {
                         after = true;
                         continue;
                     }
                     if after {
+                        specs.push(a);
                         out.push_str(&format!(" M {}\n", a));
+                    }
+                }
+                // An UNTRACKED path is reported by a pathspec-scoped status too, when
+                // its path falls under one of the pathspecs — real git unions them, and
+                // a mock that dropped them made a declared set look stale (declared, not
+                // dirty) for exactly the foreign-artefact shape this guard exists for.
+                if let Some(raw) = mock_read(&mock_file(&["dirty-untracked"])) {
+                    for l in raw.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+                        if specs.iter().any(|s| *s == l || l.strip_prefix(*s).map(|r| r.starts_with('/')).unwrap_or(false)) {
+                            out.push_str(&format!("?? {}\n", l));
+                        }
                     }
                 }
                 // Only a PATHSPEC-scoped call produces output; a full status falls
@@ -2130,7 +2213,20 @@ fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             // git ls-remote --heads origin — every remote head, one line each:
             // `<40-hex-sha>\trefs/heads/<branch>`.
             if args.iter().any(|a| *a == "--heads") {
+                // `ls-remote-empty` models a read that EXITS 0 and returns NO heads at
+                // all. That is the shape the landing-population scan must read as
+                // UNMEASURABLE, never as "no other work exists" (G-524): without a
+                // lever for it the fail-closed arm is unreachable offline and the pin
+                // would prove only that an always-true branch is always true.
+                if mock_file(&["ls-remote-empty"]).exists() {
+                    return Ok(String::new());
+                }
                 let mut out = String::new();
+                // The TRUNK is a fact of `origin`, not a pushed ref: a repository with
+                // no heads is not a repository, so an empty listing must mean "the read
+                // failed", never "nobody pushed yet". Modelling `main` here is what
+                // makes that distinction real instead of assumed.
+                out.push_str(&format!("{}\trefs/heads/main\n", mock_synth_tip_sha("main")));
                 for name in mock_list_refs(&mock_file(&["refs"])) {
                     // PROVENANCE (#3243): `branch-paths/<branch>` declares a synthetic
                     // tree for that head (one repo-relative path per line) so the
@@ -4498,23 +4594,29 @@ fn diff_numstat(dir: &std::path::Path, rev: &str, path: &str) -> String {
 //
 // **STATED LIMITS — the guard must not overclaim (an overclaiming guard is worse
 // than one with a boundary):**
-//   - A path that IS on the closing spec's tip and is NOT byte-identical to
-//     another spec's copy is treated as this round's own. So **a path new on the
-//     closing branch AND edited on another live spec is NOT caught**, and neither
-//     is a dirty file whose bytes match nobody's committed blob (edited after the
-//     other spec's commit, or by hand) — an ambiguous blob is not attributable
-//     by git, and inventing an owner for it would refuse the ordinary case.
-//   - Only `spec/*` branches are consulted. A dirty path that belongs to an
-//     un-pushed local-only branch, a stash, or another worktree is invisible.
-//   - When the closing spec's tip cannot be resolved (the routine post-audit
-//     state: the squash merge + `delete_branch_on_merge` removed the head), every
-//     landing path falls through to signal (2) — so a path present on any live
-//     spec refuses. That is the fail-closed direction and it is deliberate: git
-//     offers no evidence that such a path is ours.
+//   - Both signals are read from COMMITTED trees. A path that is on our own tip and
+//     is not byte-identical to another landing branch's copy is not attributed by
+//     this pass. Presence is per-PATH, not per-CONTENT: a path that exists on your
+//     own tip is treated as yours whatever its bytes, which is why this pass is the
+//     SECOND boundary and never the first — the declared-set gate below is what
+//     bounds the landing set to this run's own work.
+//   - A stash, another worktree, or a local-only branch that was never pushed is
+//     invisible: git offers no committed evidence for it.
+//   - When the closing spec's tip cannot be resolved (the routine post-audit state:
+//     the squash merge + `delete_branch_on_merge` removed the head), every landing
+//     path falls through to signal (2) — so a path present on any live landing
+//     branch refuses. That is the fail-closed direction and it is deliberate.
+//
+// **NEITHER SIGNAL IS THE AUTHORSHIP RULE.** They can only say "these bytes are
+// somebody's committed artifact" or "this path exists on someone else's tip". They
+// cannot say "this run authored this dirty file". The positive claim that a path is
+// THIS run's own post-audit work is `assert_declared_landing`, which requires the
+// run to ENUMERATE what it is landing. This pass is the independent second opinion;
+// the declaration is the boundary.
 //
 // The remedy is never a flag. A `--force`/`--ignore-ownership` switch would be a
 // one-keystroke route to exactly the harm this exists to prevent, so the refusal
-// names the paths, names the spec, and sends the caller back to the lease.
+// names the paths, names the branch, and sends the caller back to the lease.
 
 /// True when `path` is named by, or lives under, one of `set`'s entries. `PATHS`
 /// mixes DIRECTORIES (`docs/agentic-pipeline`) with FILES (`opencode.json`), so
@@ -4524,25 +4626,47 @@ fn path_in_set(path: &str, set: &[&str]) -> bool {
     set.iter().any(|e| *e == path || path.strip_prefix(e).map(|r| r.starts_with('/')).unwrap_or(false))
 }
 
-/// The LIVE `spec/*` branches other than `own`, as full git revs
-/// (`origin/spec/<N>`), read from `git ls-remote --heads origin`.
+/// The LIVE landing branches other than our own, as full git revs
+/// (`origin/<name>`), read from `git ls-remote --heads origin`.
+///
+/// **THE POPULATION IS BOTH NAMESPACES THE MACHINE CREATES** (`spec/*` and
+/// `maint/*`). `maint/*` was previously invisible, and that gap is measurable in
+/// the #3271 incident: the swept `pipeline-state.rs` / `test-scripts.ps1` deltas
+/// had travelled through `maint/*` PRs (#3268) — a namespace this predicate never
+/// looked at, so their committed bytes could never be attributed back to the branch
+/// that published them. A scan that reads only half of the namespaces the machine
+/// writes cannot answer "is this path some other landing's work?".
+///
+/// `own_spec` / `own_maint` are excluded because a failed attempt's own stale head
+/// is not OTHER work — treating it as foreign would refuse this run's own paths.
 ///
 /// **Tri-state by contract (#3241/G-523):** an unreadable listing is an `Err`
-/// that NAMES the failed step. The attribution guard is a DECIDING caller, so
-/// "could not list the spec branches" must never resolve to "no other spec
-/// exists" — that is precisely the arm that silently permits the sweep.
-fn live_spec_branches(own: &str) -> anyhow::Result<Vec<String>> {
+/// that NAMES the failed step, and **a listing with ZERO heads is an `Err` too**
+/// (G-524). The attribution guard is a DECIDING caller, so neither "could not list
+/// the branches" nor "the listing came back empty" may resolve to "no other work
+/// exists" — that is precisely the arm that silently permits the sweep. A
+/// successfully-read listing that contains heads but none of ours is a genuine
+/// MEASURED EMPTY, and it says so.
+///
+/// The population is PRINTED on every call: a zero-denominator scan is
+/// indistinguishable from a scan that visited nothing unless it names what it read.
+fn live_landing_branches(own_spec: Option<&str>, own_maint: Option<&str>) -> anyhow::Result<Vec<String>> {
     let raw = run_cmd("git", &["ls-remote", "--heads", "origin"]).map_err(|e| {
         anyhow::anyhow!(
-            "cannot attribute the working-tree change set: `git ls-remote --heads origin` failed, so the live spec branches are UNKNOWN — an unreadable listing must never read as `no other spec exists`: {}",
+            "cannot attribute the working-tree change set: `git ls-remote --heads origin` failed, so the live landing branches are UNKNOWN — an unreadable listing must never read as `no other work exists`: {}",
             e
         )
     })?;
+    let mut heads_total: usize = 0;
     let mut out: Vec<String> = Vec::new();
     for line in raw.lines() {
         let Some((_, refname)) = line.split_once('\t') else { continue };
         let Some(name) = refname.trim().strip_prefix("refs/heads/") else { continue };
-        if !name.starts_with("spec/") || name == own {
+        heads_total += 1;
+        if own_spec.map(|o| o == name).unwrap_or(false) || own_maint.map(|o| o == name).unwrap_or(false) {
+            continue;
+        }
+        if !(name.starts_with("spec/") || name.starts_with("maint/")) {
             continue;
         }
         let rev = format!("origin/{}", name);
@@ -4550,7 +4674,19 @@ fn live_spec_branches(own: &str) -> anyhow::Result<Vec<String>> {
             out.push(rev);
         }
     }
+    if heads_total == 0 {
+        anyhow::bail!(
+            "cannot attribute the working-tree change set: `git ls-remote --heads origin` exited successfully but returned ZERO heads, so the landing population is UNKNOWN. An EMPTY population is not evidence that no other work exists (G-524), and a zero-denominator scan must fail closed rather than report a clean sweep"
+        );
+    }
     out.sort();
+    println!(
+        "ATTRIBUTION population: {} remote head(s) visited; {} other landing branch(es) considered [spec/* + maint/*]{}{}",
+        heads_total,
+        out.len(),
+        if out.is_empty() { " — measured EMPTY, not unreadable" } else { ": " },
+        if out.is_empty() { String::new() } else { out.join(", ") }
+    );
     Ok(out)
 }
 
@@ -4601,24 +4737,59 @@ fn rev_blob(root: &std::path::Path, rev: &str, path: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Where a landing event is recorded. A SPEC landing belongs to its issue; a MACHINE
+/// landing belongs to no spec, so it must reach the machine ledger instead of borrowing
+/// a per-issue log (issue `0` is a harness fixture id — G1/G-540).
+#[derive(Clone, Copy)]
+enum EventSink {
+    Issue(u32),
+    Machine,
+}
+
+/// One writer for a landing event, resolving the sink (see `append_machine_event`).
+fn append_landing_event(
+    sink: EventSink,
+    event_name: &str,
+    actor: &str,
+    phase: &str,
+    outcome: &str,
+    message: &str,
+    attrs: &[(&str, &str)],
+) -> anyhow::Result<()> {
+    match sink {
+        EventSink::Issue(n) => append_event_attrs(n, event_name, actor, phase, outcome, message, attrs),
+        EventSink::Machine => append_machine_event(event_name, actor, phase, outcome, message, attrs),
+    }
+}
+
 /// **The ownership gate.** Refuses to stage a path that belongs to another live
-/// spec, NAMING the path and the spec it belongs to.
+/// landing branch, NAMING the path and the branch it belongs to.
 ///
 /// `landing` is exactly the set the PR would commit — the `Real`-classified dirty
 /// paths under `PATHS` (plus untracked ones), because the provably-lossless paths
 /// are reconciled to the revision their content already equals and therefore
 /// contribute no change. Called BEFORE any reconcile or switch writes anything.
-fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::path::Path, landing: &[String]) -> anyhow::Result<()> {
+fn attribute_landing_paths(
+    sink: EventSink,
+    subject: &str,
+    actor: &str,
+    phase: &str,
+    root: &std::path::Path,
+    landing: &[String],
+    own_spec: Option<&str>,
+    own_maint: Option<&str>,
+    declared: &[String],
+) -> anyhow::Result<()> {
     if landing.is_empty() {
         return Ok(());
     }
-    let own = format!("spec/{}", issue);
-    let live = live_spec_branches(&own)?;
-    if live.is_empty() {
-        return Ok(());
-    }
-    let own_tip = closing_spec_tip(&own);
-    // (path, [owner spec]) per signal, kept apart so the refusal can say WHY each
+    let live = live_landing_branches(own_spec, own_maint)?;
+    let own_tip = own_spec.and_then(closing_spec_tip);
+    let own_label = own_spec
+        .map(|s| s.to_string())
+        .or_else(|| own_maint.map(|m| m.to_string()))
+        .unwrap_or_else(|| "<none>".to_string());
+    // (path, [owner branch]) per signal, kept apart so the refusal can say WHY each
     // path was attributed — "byte-identical" and "absent from our tip" are
     // different evidence and a reader needs to know which was used.
     let mut byte_owners: Vec<(String, Vec<String>)> = Vec::new();
@@ -4627,7 +4798,7 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
     for p in landing {
         let ours = own_tip.as_deref().and_then(|r| rev_blob(root, r, p));
         let wt = worktree_blob(root, p);
-        // (1) BYTES — the on-disk bytes are another live spec's committed blob
+        // (1) BYTES — the on-disk bytes are another live branch's committed blob
         // verbatim, and are neither trunk content nor our own tip's copy.
         let mut hits: Vec<String> = Vec::new();
         if let Some(ref w) = wt {
@@ -4649,23 +4820,65 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
             byte_owners.push((p.clone(), hits));
             continue;
         }
-        // (2) PRESENCE — our tip does not carry the path, a live spec's does.
+        // (2) PRESENCE — our tip does not carry the path, a live branch's does.
         let on_own = own_tip.as_deref().map(|r| rev_has_path(root, r, p)).unwrap_or(false);
         if on_own {
             continue;
         }
+        // A path the TRUNK already carries is present on EVERY branch: a branch stores
+        // the WHOLE TREE, not its delta, so `git cat-file -e <rev>:<path>` is true for
+        // every tracked path on every branch. Presence therefore says NOTHING about
+        // ownership for a modified EXISTING file, and treating it as a hit attributes
+        // every ordinary post-audit edit (a doc, `state-machine.md`, a script) to the
+        // first stale `spec/*`/`maint/*` head in the queue. Only a path ABSENT from the
+        // trunk and present on a live branch is a positive foreign hit. The byte arm
+        // above already ran, so a trunk path still gets a real ownership verdict when
+        // its bytes ARE another branch's committed copy; otherwise it falls through to
+        // the DECLARATION arm, which is the correct disposition for an edited file the
+        // run named.
+        if rev_has_path(root, "origin/main", p) {
+            continue;
+        }
         let hits: Vec<String> = live.iter().filter(|s| rev_has_path(root, s, p)).cloned().collect();
         if hits.is_empty() {
+            // (3) THE RUN'S OWN RECORD — the third attribution arm, and the only one
+            // that can speak for NEW content. `landing` is bounded to what this run
+            // DECLARED (`assert_declared_landing`), so "a record of this run names it"
+            // is the positive claim for a path no branch carries. A path attributable
+            // to NOTHING and named by NO record is not "probably ours": it is
+            // unattributed, and it is REFUSED. This is the arm that used to `println!`
+            // a NOTE and return `Ok(())` — the exact line that let three foreign files
+            // ride #3271 onto `main` while the record said nothing was wrong.
+            if declared.iter().any(|d| d == p) {
+                continue;
+            }
             unattributed.push(p.clone());
-        } else {
-            tip_owners.push((p.clone(), hits));
+            continue;
         }
+        tip_owners.push((p.clone(), hits));
     }
     if !unattributed.is_empty() {
-        println!(
-            "NOTE: {} path(s) in this round's change set are attributable to NO spec tip — absent from `{}` and from every live spec branch — so they are treated as this round's own NEW post-audit artefacts: {}.",
+        append_landing_event(
+            sink,
+            "staging.refused",
+            actor,
+            phase,
+            "blocked",
+            &format!(
+                "refused to land {} UNATTRIBUTED path(s) for {}",
+                unattributed.len(),
+                subject
+            ),
+            &[
+                ("paths", &unattributed.join(", ")),
+                ("reason", "unattributed"),
+            ],
+        )?;
+        anyhow::bail!(
+            "REFUSED: {} path(s) in this landing are attributable to NO branch and are named by NO record of this run: {}.\n\
+             Positive attribution is REQUIRED to land. A path participates only when (a) this run's own tip carries it, (b) the trunk carries it, or (c) a RECORD OF THIS RUN names it — the declared landing set (`--path`, or `.opencode/tmp/<issue>/staging-claim.txt`). Attribution could not answer for these paths, so they are not assumed to be ours: work belonging to a hand that is not a live `spec/*` (the Toolsmith, the Machinist, the human) is invisible to tip/byte attribution BY CONSTRUCTION, and treating that residual as ours is precisely how a foreign uncommitted file reaches `main`.\n\
+             Remedy: if these paths ARE this run's own post-audit deliverable, DECLARE them (add each to the staging claim) and re-run; if they are another hand's work, leave them out of this landing and land them from their own reviewed PR. Nothing was staged, committed or pushed. REPORT the second case to the human — the operator owns the un-committed work no pipeline role may move.",
             unattributed.len(),
-            own_tip.as_deref().unwrap_or(&own),
             unattributed.join(", ")
         );
     }
@@ -4675,7 +4888,7 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
     let mut detail = String::new();
     for (p, owners) in &byte_owners {
         detail.push_str(&format!(
-            "\n  - `{}` — its bytes are IDENTICAL to `{}`'s committed copy (and to neither `origin/main` nor this spec's own tip)",
+            "\n  - `{}` — its bytes are IDENTICAL to `{}`'s committed copy (and to neither `origin/main` nor this branch's own tip)",
             p,
             owners.join("`, `")
         ));
@@ -4684,7 +4897,7 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
         detail.push_str(&format!(
             "\n  - `{}` — absent from `{}`, present on `{}`",
             p,
-            own_tip.as_deref().unwrap_or(&own),
+            own_tip.as_deref().unwrap_or(&own_label),
             owners.join("`, `")
         ));
     }
@@ -4702,17 +4915,17 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
     let landing_flat: Vec<String> = byte_owners.iter().chain(tip_owners.iter())
         .map(|(p, _)| p.clone())
         .collect();
-    append_event_attrs(
-        issue,
+    append_landing_event(
+        sink,
         "staging.deferred",
         actor,
         phase,
         "blocked",
         &format!(
-            "refused to land {} path(s) owned by {} into the SPEC MAINT PR for #{}",
+            "refused to land {} path(s) owned by {} into the SPEC MAINT PR for {}",
             landing_flat.len(),
             owners_flat.join(", "),
-            issue
+            subject
         ),
         &[
             ("paths", &landing_flat.join(", ")),
@@ -4720,18 +4933,484 @@ fn attribute_landing_paths(issue: u32, actor: &str, phase: &str, root: &std::pat
         ],
     )?;
     anyhow::bail!(
-        "REFUSED: the SPEC MAINT PR for #{} would sweep {} path(s) belonging to ANOTHER live spec into a `--admin` force-merge. `maint-pr` stages dirty paths BY PATH, not by branch authorship, so while another spec holds the repo root (its `align-root` lease) its artefacts are indistinguishable from this round's post-audit edits:{}\n\
-         Landing them would (a) publish that spec's UNREVIEWED deliverable on `main` before its own audit, and (b) EMPTY that spec's audit obligation — its later merge becomes a no-op over a diff that no longer contains the change it is owed. Nothing was staged, committed or pushed.\n\
-         Attribution is by TIP PRESENCE and BYTE IDENTITY only, so its limits are real: a path that is on this spec's tip and is not byte-identical to another spec's copy is treated as this round's own (a path NEW here AND edited there is therefore not caught), and a file whose bytes match nobody's committed blob is not attributable at all.\n\
-         Remedy: nothing to move and nothing to force. The routine cause is the root leased to `{}` — wait for that round to end (its verdict posted, or its gate closed, which RELEASES the lease) and for the root to be back on `spec/{}`, then re-run `maint-pr`; or land these paths in their own spec's round. REPORT this to the human.",
-        issue,
+        "REFUSED: the landing for {} would carry {} path(s) belonging to ANOTHER live landing branch. Staging is BY PATH, not by branch authorship, so another hand's artefacts are indistinguishable from this round's post-audit edits until they are attributed:{}\n\
+         Landing them would (a) publish that branch's UNREVIEWED deliverable on `main` before its own review, and (b) EMPTY that work's review obligation — its later merge becomes a no-op over a diff that no longer contains the change it is owed. Nothing was staged, committed or pushed.\n\
+         Attribution is by TIP PRESENCE and BYTE IDENTITY over BOTH namespaces the machine creates (`spec/*` and `maint/*`), so its limits are real: presence is per-PATH (a path on our own tip is not attributed here whatever its bytes), and a stash / another worktree / an un-pushed branch carries no committed evidence at all. The DECLARED SET is the first boundary; this pass is the independent second opinion.\n\
+         Remedy: nothing to move and nothing to force. The routine cause is the root leased to `{}` — wait for that round to end (its verdict posted, or its gate closed, which RELEASES the lease) and for the root to be back on its own branch, then re-run; or land these paths in their own round. REPORT this to the human.",
+        subject,
         total,
         detail,
         tip_owners.iter().flat_map(|(_, o)| o.iter()).next().cloned()
             .or_else(|| byte_owners.iter().flat_map(|(_, o)| o.iter()).next().cloned())
-            .unwrap_or_else(|| "another spec".to_string()),
-        issue
+            .unwrap_or_else(|| "another branch".to_string())
     );
+}
+
+// ── The DECLARED LANDING SET — the positive attribution arm ──────────────────
+//
+// Why a declaration and not a smarter predicate. `attribute_landing_paths` can read
+// only what git committed: it can name an owner for bytes another branch carries, and
+// it can name an owner for a path another branch's tip carries. Work belonging to a
+// hand that is NOT a live `spec/*` — the Toolsmith, the Machinist, the human, an
+// operator's uncommitted edit — has NO committed evidence anywhere, so it is
+// invisible to both signals BY CONSTRUCTION and lands in the residual. The shipped
+// code did the one thing the residual must never get: it printed a NOTE and returned
+// `Ok(())`, and #3271 carried three foreign files that way.
+//
+// The repair is CLOSED-WORLD, not a wider search: the run STATES the path set it will
+// land, and the gate proves set equality — nothing extra (no undeclared dirty path
+// rides along) and nothing missing (no declared path silently fails to land). That
+// makes "this run's own work" a positive claim the run must make, rather than an
+// inference the machine must guess, and it turns a repository-wide attribution
+// problem into a local set comparison.
+//
+// STATED LIMITS — do not overclaim:
+//   - The declaration is a DECLARATION. It records what the run asserts it authored;
+//     it is not proof of authorship. What it buys is that the assertion is explicit,
+//     enumerable, and refusable — a run cannot sweep a path it never named.
+//   - A run that declares a path it did not author is indistinguishable from one that
+//     did, EXCEPT by the byte/tip arms above, which still refuse a path another live
+//     branch owns. The two boundaries are independent on purpose.
+//   - The set is compared against the working tree's dirt, so content already
+//     committed to the branch does not appear. A re-run after the commit is a NO-OP
+//     or a reconciliation, never a second landing.
+
+/// The conventional per-issue claim, one repo-relative path per line. `#` starts a
+/// comment; blank lines are ignored. Lives beside the round's other drafts so the
+/// doc-sync step that authors the paths can also record them in one pass.
+fn staging_claim_path(issue: u32) -> anyhow::Result<PathBuf> {
+    Ok(project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("staging-claim.txt"))
+}
+
+/// One declared path, normalised for comparison: separators unified, `./` dropped,
+/// surrounding whitespace trimmed. `None` for an empty entry. Absolute paths and any
+/// entry containing a `..` segment are REJECTED (not silently rewritten) — a declared
+/// path that can escape the repository is not a declared path.
+fn normalize_declared_path(raw: &str) -> anyhow::Result<Option<String>> {
+    let s = raw.trim();
+    if s.is_empty() || s.starts_with('#') {
+        return Ok(None);
+    }
+    let s = s.replace('\\', "/");
+    let s = s.strip_prefix("./").unwrap_or(&s).trim_end_matches('/').to_string();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.starts_with('/') || (s.len() > 1 && s.as_bytes()[1] == b':') {
+        anyhow::bail!("a declared path must be repo-relative, not absolute: `{}`", raw.trim());
+    }
+    if s.split('/').any(|seg| seg == "..") {
+        anyhow::bail!("a declared path may not contain `..`: `{}`", raw.trim());
+    }
+    Ok(Some(s))
+}
+
+/// The declared landing set = the explicit `--path` arguments ∪ the claim file's
+/// entries. Union (not intersection) so a caller may add paths for one invocation
+/// without rewriting the round's manifest; both are normalised and deduped.
+fn declared_staging_set(issue: u32, explicit: &[String]) -> anyhow::Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(path) = staging_claim_path(issue) {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            for line in raw.lines() {
+                if let Some(p) = normalize_declared_path(line)? {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    for raw in explicit {
+        if let Some(p) = normalize_declared_path(raw)? {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// A declaration may only name paths inside the landing surface. Without this a caller
+/// could declare `apps/ui/src/App.tsx` and sweep PRODUCT code into a pipeline landing —
+/// the declared set would be doing the widening the allowlist exists to prevent.
+fn assert_declared_in_domain(issue: u32, actor: &str, phase: &str, declared: &[String], pathspec: &[&str]) -> anyhow::Result<()> {
+    let outside: Vec<String> = declared
+        .iter()
+        .filter(|p| !path_in_set(p, pathspec))
+        .cloned()
+        .collect();
+    if outside.is_empty() {
+        return Ok(());
+    }
+    append_event_attrs(
+        issue,
+        "staging.refused",
+        actor,
+        phase,
+        "blocked",
+        &format!("refused a declared staging set with {} out-of-domain path(s)", outside.len()),
+        &[("paths", &outside.join(", ")), ("reason", "out-of-domain")],
+    )?;
+    anyhow::bail!(
+        "REFUSED: {} declared path(s) sit OUTSIDE the landing surface ({}): {}.\n\
+         A landing may only carry the pipeline's own edits and the product docs. Declaring a product path would make the DECLARATION the widening — the allowlist exists so no landing can reach product code, and it is not negotiable by naming the path.",
+        outside.len(),
+        pathspec.join(", "),
+        outside.join(", ")
+    );
+}
+
+/// **The closed-world landing gate.** `declared` must equal the set of dirty in-domain
+/// paths, exactly:
+///   - EXTRA (dirty, not declared) — an undeclared change would ride along inside a
+///     commit whose message describes this run's work. Refused BY NAME.
+///   - MISSING (declared, not dirty) — the run claims to land something the tree does
+///     not carry. Refused too, because a one-way "subset" check makes the declaration
+///     a rubber stamp: it would admit a manifest written from memory rather than from
+///     the diff, and the next reader could not tell a complete claim from a guess.
+fn assert_declared_landing(
+    issue: u32,
+    actor: &str,
+    phase: &str,
+    declared: &[String],
+    dirty_in_domain: &[String],
+    pathspec: &[&str],
+) -> anyhow::Result<()> {
+    if dirty_in_domain.is_empty() && declared.is_empty() {
+        return Ok(());
+    }
+    if declared.is_empty() {
+        append_event_attrs(
+            issue,
+            "staging.refused",
+            actor,
+            phase,
+            "blocked",
+            &format!("refused a landing of {} path(s) with NO declared staging set", dirty_in_domain.len()),
+            &[("paths", &dirty_in_domain.join(", ")), ("reason", "no-declaration")],
+        )?;
+        anyhow::bail!(
+            "REFUSED: there is NO declared staging set for #{} and {} dirty in-domain path(s) would land: {}.\n\
+             A landing carries only paths this run DECLARES — positive attribution is required, and an undeclared new artefact is unattributed. State the set and re-run: `--path <repo-relative>` (repeatable) or write `.opencode/tmp/{}/staging-claim.txt`, one path per line. A verb that stages 'every dirty in-domain path' is what swept three foreign files onto `main` in #3271.",
+            issue,
+            dirty_in_domain.len(),
+            dirty_in_domain.join(", "),
+            issue
+        );
+    }
+    let extra: Vec<String> = dirty_in_domain.iter().filter(|p| !declared.iter().any(|d| d == *p)).cloned().collect();
+    let missing: Vec<String> = declared.iter().filter(|d| !dirty_in_domain.iter().any(|p| p == *d)).cloned().collect();
+    if extra.is_empty() && missing.is_empty() {
+        println!(
+            "STAGING SET DECLARED: {} path(s), set-equal to the dirty in-domain paths (nothing extra, nothing missing): {}",
+            declared.len(),
+            declared.join(", ")
+        );
+        return Ok(());
+    }
+    let mut reasons: Vec<&str> = Vec::new();
+    if !extra.is_empty() { reasons.push("undeclared"); }
+    if !missing.is_empty() { reasons.push("declared-but-not-dirty"); }
+    append_event_attrs(
+        issue,
+        "staging.refused",
+        actor,
+        phase,
+        "blocked",
+        &format!("refused a landing whose declared set is not set-equal to the dirty in-domain paths ({} extra, {} missing)", extra.len(), missing.len()),
+        &[
+            ("paths", &extra.iter().chain(missing.iter()).cloned().collect::<Vec<_>>().join(", ")),
+            ("reason", &reasons.join("+")),
+        ],
+    )?;
+    anyhow::bail!(
+        "REFUSED: the declared staging set for #{} is not SET-EQUAL to the dirty in-domain paths ({}).\n\
+         - undeclared (dirty, would ride along inside this landing): {}\n\
+         - declared but NOT dirty (the declaration does not describe this tree): {}\n\
+         A landing is closed-world: the run states the paths it will land and the gate proves nothing extra and nothing missing. Undeclared work belongs to another hand or to another landing; a stale declaration is a manifest written from memory rather than from the diff. Allowed surface: {}. Nothing was staged, committed or pushed.",
+        issue,
+        pathspec.join(", "),
+        if extra.is_empty() { "(none)".to_string() } else { extra.join(", ") },
+        if missing.is_empty() { "(none)".to_string() } else { missing.join(", ") },
+        pathspec.join(", ")
+    );
+}
+
+/// The context block's rendering of a REFUSED staging set (the sibling of
+/// `last_staging_deferral`). A refusal is an outcome and must be readable after the
+/// fact without re-deriving it from a truncated shell buffer.
+fn last_staging_refusal(issue: u32) -> Option<String> {
+    read_issue_events(issue)
+        .into_iter()
+        .rev()
+        .find(|e| e.event_name == "staging.refused")
+        .map(|e| {
+            let count = e.attributes.get("paths").map(|p| p.split(',').filter(|s| !s.trim().is_empty()).count()).unwrap_or(0);
+            let reason = e.attributes.get("reason").cloned().unwrap_or_else(|| "refused".to_string());
+            format!(
+                "{} path(s) REFUSED ({}) — the landing set did not pass the ownership boundary. Re-run with a declared set that is set-equal to the dirty in-domain paths",
+                count, reason
+            )
+        })
+}
+
+// ── The machine's landing surface ────────────────────────────────────────────
+//
+// ONE list, used by every unprivileged landing (`maint-pr`, `land-machine-pr`), so the
+// surface a landing can reach cannot drift between the two verbs.
+
+/// The in-domain landing allowlist. Directory entries are prefix matches (`path_in_set`),
+/// file entries are exact.
+const MAINT_LANDING_PATHS: &[&str] = &[
+    "docs/agentic-pipeline",
+    ".opencode/skills",
+    ".opencode/scripts",
+    ".opencode/pipeline.json",
+    "opencode.json",
+    "docs/ARCHITECTURE.md",
+    "docs/CLI_GUIDE.md",
+    "docs/SETUP.md",
+    "docs/SECURITY.md",
+    "docs/FAQ.md",
+];
+
+/// The dirty/landing/exemption census one landing action needs, computed BEFORE any
+/// write so a refusal leaves the tree exactly as it found it.
+struct MaintScan {
+    /// Paths that WOULD be published: dirty under `pathspec`, not provably lossless.
+    landing: Vec<String>,
+    /// Dirty ∩ changed-by-the-base paths whose content differs from BOTH revisions —
+    /// real in-flight work that a switch would overwrite.
+    real_dirty: Vec<String>,
+    /// Dirty paths whose content provably equals a revision the switch may write.
+    exempt: Vec<(String, MaintDirty)>,
+    /// Every dirty path under `pathspec` (porcelain, tracked or untracked). The strict
+    /// reading of "dirty in-domain": the set a declaration must be equal to.
+    dirty_scoped: Vec<String>,
+}
+
+fn maint_scan(root: &std::path::Path, pathspec: &[&str]) -> anyhow::Result<MaintScan> {
+    // Base the branch on the CURRENT `origin/main`, NOT `HEAD` (G-406 / #3075).
+    //
+    // The gate runs with the repo root on the spec branch (`doc-sync` Step 1), and
+    // the spec PR is SQUASH-merged into main at `testing → audit`. A squash merge
+    // creates a NEW commit whose tree equals the spec tip but which is NOT a
+    // descendant of it. Building the branch at HEAD therefore replays the WHOLE spec
+    // diff on the PR (PR #3095: +1639/−361 instead of the ~6 gate-edited docs) and
+    // conflicts whenever both sides changed a file differently. Base on `origin/main`
+    // so the PR carries ONLY the posted-audit paths.
+    run_cmd("git", &["fetch", "origin", "main"])?;
+    let changed_all_raw = run_cmd("git", &["diff", "--name-only", "HEAD", "origin/main"])?;
+    let changed_all: Vec<String> = changed_all_raw
+        .lines()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    // `git status --porcelain` lines are `XY <path>`; `porcelain_path` parses the
+    // path robustly (a fixed column offset mis-read the FIRST line — #3145).
+    let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
+    st.extend(pathspec.iter().copied());
+    let dirty_scoped: Vec<String> = run_cmd("git", &st)?
+        .lines()
+        .filter_map(porcelain_path)
+        .collect();
+    let dirty_all_raw = run_cmd("git", &["status", "--porcelain"])?;
+    let dirty_all: Vec<(String, String)> = dirty_all_raw
+        .lines()
+        .filter(|line| line.len() >= 4)
+        .map(|line| (line.get(..2).unwrap_or("").trim().to_string(), porcelain_path(line).unwrap_or_default()))
+        .filter(|(_, p)| !p.is_empty())
+        .collect();
+    let mut real_dirty: Vec<String> = Vec::new();
+    // The OWNERSHIP set: the `Real` paths filtered to the PR's committed path set.
+    // Distinct from `real_dirty` — that one is "blocks the switch" (the full dirty ×
+    // changed intersection, any path), this one is "would be PUBLISHED" (only what
+    // `git add -- <pathspec>` will stage).
+    let mut landing: Vec<String> = Vec::new();
+    let mut exempt: Vec<(String, MaintDirty)> = Vec::new();
+    for (code, path) in &dirty_all {
+        // An untracked path has no committed copy at either rev, so a tree diff can
+        // never prove it recoverable — and only a path the switch would rewrite can
+        // block it, so gate on `changed_all`.
+        if code.contains('?') {
+            if changed_all.iter().any(|c| c == path) {
+                real_dirty.push(path.clone());
+            }
+            // An untracked path under the pathspec is a NEW artefact this run would
+            // publish. It is the canonical foreign shape — the harness's live case was
+            // an untracked `verify-domain-boundary.ps1` from the other spec.
+            if path_in_set(path, pathspec) {
+                landing.push(path.clone());
+            }
+            continue;
+        }
+        match classify_maint_dirty(root, path) {
+            MaintDirty::Real => {
+                // Not every dirty path can block the switch — only one it would
+                // rewrite. A Real path outside `changed_all` is neither refused nor
+                // reconciled; it just rides along into the PR.
+                if changed_all.iter().any(|c| c == path) {
+                    real_dirty.push(path.clone());
+                }
+                if path_in_set(path, pathspec) {
+                    landing.push(path.clone());
+                }
+            }
+            cls => exempt.push((path.clone(), cls)),
+        }
+    }
+    real_dirty.sort();
+    real_dirty.dedup();
+    landing.sort();
+    landing.dedup();
+    let mut dirty_scoped = dirty_scoped;
+    dirty_scoped.sort();
+    dirty_scoped.dedup();
+    Ok(MaintScan { landing, real_dirty, exempt, dirty_scoped })
+}
+
+/// Refuse REAL content loss against the base. A path whose content differs from BOTH
+/// `origin/main` and `HEAD` holds genuine in-flight work; the machine never forces a
+/// checkout and never discards work, so it names the paths and reports to the human.
+fn refuse_real_dirty(subject: &str, real_dirty: &[String]) -> anyhow::Result<()> {
+    if real_dirty.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "REFUSED: building the landing for {} on origin/main would overwrite uncommitted changes in {} path(s): {}. These carry REAL content changes — their content differs from BOTH the PR base (`origin/main`) and HEAD, so they hold genuine in-flight work. Do NOT expect to move them aside: no addressed role holds a grant to move a repo-root file (their file grants all target .opencode/**). REPORT this to the human (commit the work, or the human authorises a set-aside); the machine never forces a checkout and never discards work, so the gate stays blocked until it is reported. (A dirty path whose content equals the base `origin/main`, or equals HEAD EOL-insensitively, is exempt and never blocks.)",
+        subject,
+        real_dirty.len(),
+        real_dirty.join(", ")
+    );
+}
+
+/// RECONCILE every provably-lossless dirty path to the revision its content already
+/// equals — ONE reconcile path, source parameterised by the verdict (#3145's second
+/// half). `git checkout -B <branch> origin/main` refuses a ` M` path (index at HEAD,
+/// worktree at the base) EVEN when its worktree content already equals the target, so
+/// git's own precondition must be cleared for every such path — including ones OUTSIDE
+/// the PR's committed set (e.g. `.gitattributes`).
+fn reconcile_lossless_set(root: &std::path::Path, exempt: &[(String, MaintDirty)]) -> anyhow::Result<()> {
+    if exempt.is_empty() {
+        return Ok(());
+    }
+    let mut ordered = exempt.to_vec();
+    ordered.sort();
+    ordered.dedup();
+    let exempt = ordered.as_slice();
+    let base_equal: Vec<String> = exempt.iter().filter(|(_, c)| *c == MaintDirty::BaseEqual).map(|(p, _)| p.clone()).collect();
+    let eol_only: Vec<String> = exempt.iter().filter(|(_, c)| *c == MaintDirty::HeadEqual).map(|(p, _)| p.clone()).collect();
+    if !base_equal.is_empty() {
+        println!(
+            "NOTE: reconciling {} base-equal dirty path(s) to the PR base `origin/main` before the switch — uncommitted content already equals the base (EOL-insensitive), so the reconcile (index + worktree → the base) is content-neutral and loses nothing: {}.",
+            base_equal.len(),
+            base_equal.join(", ")
+        );
+    }
+    if !eol_only.is_empty() {
+        println!(
+            "NOTE: reconciling {} EOL-only artefact path(s) to HEAD before the switch — uncommitted content equals HEAD (EOL-insensitive), so there is no content change to lose: {}.",
+            eol_only.len(),
+            eol_only.join(", ")
+        );
+    }
+    for (p, cls) in exempt {
+        reconcile_lossless_path(root, p, *cls)?;
+    }
+    Ok(())
+}
+
+/// The G-1976 guard: refuse when a pending edit under `pathspec` overlaps a path `main`
+/// changed, unless the content is provably lossless. Uses the SAME content predicate as
+/// the sweep (`classify_maint_dirty`), so a base-equal or HEAD-equal (EOL-only) path is
+/// exempt and reconciled rather than refused.
+fn pathspec_clobber_guard(root: &std::path::Path, pathspec: &[&str], dirty_scoped: &[String]) -> anyhow::Result<()> {
+    let mut diff_args: Vec<&str> = vec!["diff", "--name-only", "HEAD", "origin/main", "--"];
+    diff_args.extend(pathspec.iter().copied());
+    let base_changed = run_cmd("git", &diff_args)?;
+    let mut clobbered: Vec<String> = base_changed
+        .lines()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty() && dirty_scoped.iter().any(|d| d == p))
+        .collect();
+    clobbered.sort();
+    clobbered.dedup();
+    let mut clobbered_real: Vec<String> = Vec::new();
+    let mut clobbered_exempt: Vec<(String, MaintDirty)> = Vec::new();
+    for p in clobbered {
+        match classify_maint_dirty(root, &p) {
+            MaintDirty::Real => clobbered_real.push(p),
+            cls => clobbered_exempt.push((p, cls)),
+        }
+    }
+    if !clobbered_exempt.is_empty() {
+        println!(
+            "NOTE: reconciling {} provably-lossless dirty path(s) on landing paths to the revision their content already equals (base `origin/main` or HEAD) — no work can be lost: {}",
+            clobbered_exempt.len(),
+            clobbered_exempt.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", ")
+        );
+        for (p, cls) in &clobbered_exempt {
+            reconcile_lossless_path(root, p, *cls)?;
+        }
+    }
+    if !clobbered_real.is_empty() {
+        anyhow::bail!(
+            "cannot base the landing on origin/main: pending edit(s) overlap path(s) changed on main: {}. These carry REAL content changes — their content differs from BOTH the base `origin/main` and HEAD. Preserve them and REPORT this to the human (commit the work, or the human authorises a set-aside) before re-running — refusing to discard them (G-1976); the landing failed. (Base-equal and EOL-only paths are exempt and never named here.)",
+            clobbered_real.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Create/reset `branch` on the CURRENT `origin/main`, stage exactly `pathspec`, and
+/// commit with `title` as the message. The message goes via a FILE (G-268: an inline
+/// `-m` carrying a `#` reference is sandbox-denied for agents; the file form is
+/// uniformly safe for the machine).
+fn commit_paths_on_branch(branch: &str, pathspec: &[&str], title: &str) -> anyhow::Result<()> {
+    run_cmd("git", &["checkout", "-B", branch, "origin/main"])?;
+    let mut add: Vec<&str> = vec!["add", "--"];
+    add.extend(pathspec.iter().copied());
+    run_cmd("git", &add)?;
+    let msg_file = project_root()?.join(".opencode").join("tmp").join(format!("maint-commit-{}.txt", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(msg_file.parent().unwrap())?;
+    std::fs::write(&msg_file, title)?;
+    run_cmd("git", &["commit", "-F", msg_file.to_str().unwrap()])?;
+    let _ = std::fs::remove_file(&msg_file);
+    Ok(())
+}
+
+/// Push `branch` and open a clean PR against `main`, replacing any stale OPEN PR for
+/// the same head. Idempotency / failed-attempt recovery: a previous attempt can leave
+/// an OPEN PR for the branch (e.g. its merge hit a conflict). Reusing it would replay
+/// the stale commit and `gh pr create` would fail with "a pull request for branch …
+/// already exists". Strategy: CLOSE the stale PR, delete the stale remote head, push
+/// the freshly-based branch, open a clean PR. Closing before deleting keeps the PR from
+/// dangling; because the old head is gone the new push is a plain create — no force-push
+/// is needed. End state: the branch = origin/main + only this landing's paths.
+fn open_or_replace_maint_pr(branch: &str, title: &str, body: &str) -> anyhow::Result<(String, String)> {
+    let open = run_gh(&["pr", "list", "--head", branch, "--state", "open", "--json", "number"])?;
+    let stale: Vec<String> = serde_json::from_str::<serde_json::Value>(&open)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| p.get("number").and_then(|n| n.as_u64()).map(|n| n.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !stale.is_empty() {
+        for n in &stale {
+            run_gh(&["pr", "close", n])?;
+        }
+        println!("closed stale PR(s) {:?} for {}", stale, branch);
+    }
+    // Drop any stale remote head (an interrupted attempt can leave the branch pushed
+    // without an open PR). Best-effort: an absent head is not an error.
+    let _ = run_cmd("git", &["push", "origin", "--delete", branch]);
+    run_cmd("git", &["push", "-u", "origin", branch])?;
+    let url = run_gh(&["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body])?;
+    let url = url.trim().to_string();
+    let pr_n = url.rsplit('/').next().unwrap_or("").to_string();
+    Ok((pr_n, url))
 }
 
 // ── Root lease (M1) — the sequential handoff of THE repo root ────────────────
@@ -5061,22 +5740,11 @@ fn post_audit_maint_pr(
     body_file: Option<&str>,
 ) -> anyhow::Result<()> {
     // ALL post-audit paths ride the ONE PR: the pipeline's own edits + the
-    // product docs.
-    const PATHS: &[&str] = &[
-        "docs/agentic-pipeline",
-        ".opencode/skills",
-        ".opencode/scripts",
-        ".opencode/pipeline.json",
-        "opencode.json",
-        "docs/ARCHITECTURE.md",
-        "docs/CLI_GUIDE.md",
-        "docs/SETUP.md",
-        "docs/SECURITY.md",
-        "docs/FAQ.md",
-    ];
+    // product docs. ONE list, shared with `land-machine-pr` (`MAINT_LANDING_PATHS`).
+    let paths = MAINT_LANDING_PATHS;
     // Anything to commit at all?
     let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
-    st.extend(PATHS.iter().copied());
+    st.extend(paths.iter().copied());
     let dirty = run_cmd("git", &st)?;
     let branch = format!("maint/{}", issue);
     if dirty.trim().is_empty() {
@@ -5122,243 +5790,56 @@ fn post_audit_maint_pr(
         );
         return Ok(());
     }
-    // Base the branch on the CURRENT `origin/main`, NOT `HEAD` (G-406 / #3075).
-    //
-    // The gate runs with the repo root on the spec branch (`doc-sync` Step 1), and
-    // the spec PR is SQUASH-merged into main at `testing → audit`. A squash merge
-    // creates a NEW commit whose tree equals the spec tip but which is NOT a
-    // descendant of it. Building the branch at HEAD therefore replays the WHOLE
-    // spec diff on the PR (PR #3095: +1639/−361 instead of the ~6 gate-edited
-    // docs) and conflicts whenever both sides changed a file differently. Base on
-    // `origin/main` so the PR carries ONLY the post-audit paths.
-    run_cmd("git", &["fetch", "origin", "main"])?;
-    // --- Checkout cleanliness: EVERY dirty path, not just PATHS (#3192) ---------
-    // `git checkout -B maint/<N> origin/main` rewrites every path that differs
-    // between HEAD and `origin/main`, so the refusal set is the FULL dirty × changed
-    // intersection — an uncommitted build artefact outside PATHS (e.g.
-    // `apps/tauri/src-tauri/gen/schemas/*`, `apps/tauri/src-tauri/Cargo.toml`)
-    // blocks the checkout just the same. Switching the base rewrites those paths;
-    // a forced checkout would discard the pending edit.
-    //
-    // A dirty path is judged by CONTENT LOSS AGAINST THE BASE (#3145), not by dirt
-    // against HEAD: the serving checkout stays on `spec/<N>`, which can predate a
-    // human commit on `main`, so a path can be dirty against HEAD yet byte-equal
-    // (EOL-insensitively) to the `origin/main` the checkout writes. `classify_maint_dirty`
-    // applies the ONE `align-root` predicate to the base and to HEAD: a base-equal path
-    // and a HEAD-equal (EOL-only) path are both exempt, and each is RECONCILED to the
-    // revision its content already equals before the switch (git refuses a ` M` path even
-    // when its working tree already equals the target); only a path differing from BOTH
-    // refuses. Untracked paths (`??`) always count as real.
+    // --- The census, the ownership boundary, and the content-loss guards ---------
+    // All of it runs BEFORE any write, so a refusal leaves the tree exactly as it
+    // found it. `maint_scan` fetches `origin/main`, computes the dirty/landing/
+    // exemption census and never writes; the two boundaries below refuse; only then
+    // are provably-lossless paths reconciled and the branch switched.
     let root = project_root()?;
-    let changed_all_raw = run_cmd("git", &["diff", "--name-only", "HEAD", "origin/main"])?;
-    let changed_all: Vec<String> = changed_all_raw
-        .lines()
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect();
-    let dirty_all_raw = run_cmd("git", &["status", "--porcelain"])?;
-    let dirty_all: Vec<(String, String)> = dirty_all_raw
-        .lines()
-        .filter(|line| line.len() >= 4)
-        .map(|line| (line.get(..2).unwrap_or("").trim().to_string(), porcelain_path(line).unwrap_or_default()))
-        .filter(|(_, p)| !p.is_empty())
-        .collect();
-    let mut real_dirty: Vec<String> = Vec::new();
-    // The OWNERSHIP set: the same `Real` paths, filtered to the PR's committed path
-    // set. Distinct from `real_dirty` — that one is "blocks the switch" (the full
-    // dirty × changed intersection, any path), this one is "would be PUBLISHED"
-    // (only what `git add -- <PATHS>` will stage). A `Real` path outside PATHS rides
-    // along untouched and is nobody's deliverable in this commit.
-    let mut landing: Vec<String> = Vec::new();
-    let mut exempt: Vec<(String, MaintDirty)> = Vec::new();
-    for (code, path) in &dirty_all {
-        // An untracked path has no committed copy at either rev, so a tree diff can
-        // never prove it recoverable — and only a path the switch would rewrite can
-        // block it, so gate on `changed_all` (as before).
-        if code.contains('?') {
-            if changed_all.iter().any(|c| c == path) {
-                real_dirty.push(path.clone());
-            }
-            // An untracked path under PATHS is a NEW artefact this round would
-            // publish. It is the canonical foreign shape — the harness's live case
-            // was an untracked `verify-domain-boundary.ps1` from the other spec.
-            if path_in_set(path, PATHS) {
-                landing.push(path.clone());
-            }
-            continue;
-        }
-        match classify_maint_dirty(&root, path) {
-            MaintDirty::Real => {
-                // Not every dirty path can block the switch — only one it would
-                // rewrite. A Real path outside `changed_all` (e.g. this run's own
-                // doc-sync edits outside the changed set) is neither refused nor
-                // reconciled; it just rides along into the PR.
-                if changed_all.iter().any(|c| c == path) {
-                    real_dirty.push(path.clone());
-                }
-                if path_in_set(path, PATHS) {
-                    landing.push(path.clone());
-                }
-            }
-            cls => exempt.push((path.clone(), cls)),
-        }
-    }
-    real_dirty.sort();
-    real_dirty.dedup();
-    landing.sort();
-    landing.dedup();
-    // --- OWNERSHIP: never sweep ANOTHER live spec's deliverable into a forced merge ----
-    // Content-loss (below) is silent about authorship, and this gate merges with
-    // `--admin`, skipping the required check. Runs BEFORE any refusal, reconcile or
-    // switch writes, so a refusal leaves the tree exactly as it found it — and so the
-    // more actionable message (an OWNED path) wins over the generic content-loss one
-    // for the exact live case, where the foreign artefacts block the switch AND
-    // belong to someone else. See `attribute_landing_paths` for the predicate and its
-    // stated limits.
-    attribute_landing_paths(issue, actor, phase, &root, &landing)?;
-    if !real_dirty.is_empty() {
-        anyhow::bail!(
-            "REFUSED: building the SPEC MAINT PR for #{} on origin/main would overwrite uncommitted changes in {} path(s): {}. These carry REAL content changes — their content differs from BOTH the PR base (`origin/main`) and HEAD, so they hold genuine in-flight work. Do NOT expect to move them aside: no addressed role holds a grant to move a repo-root file (their file grants all target .opencode/**). REPORT this to the human (commit the work, or the human authorises a set-aside); the machine never forces a checkout and never discards work, so the gate stays blocked until it is reported. (A dirty path whose content equals the base `origin/main`, or equals HEAD EOL-insensitively, is exempt and never blocks.)",
-            issue,
-            real_dirty.len(),
-            real_dirty.join(", "),
-        );
-    }
-    exempt.sort();
-    exempt.dedup();
-    // RECONCILE every provably-lossless dirty path to the revision its content already
-    // equals — ONE reconcile path, source parameterised by the verdict (#3145's second
-    // half). `git checkout -B maint/<N> origin/main` refuses a ` M` path (index at HEAD,
-    // worktree at the base) EVEN when its worktree content already equals the target, so
-    // git's own precondition must be cleared for every such path — including ones
-    // OUTSIDE the PR's committed set (e.g. `.gitattributes`).
-    let base_equal: Vec<String> = exempt.iter()
-        .filter(|(_, c)| *c == MaintDirty::BaseEqual)
-        .map(|(p, _)| p.clone())
-        .collect();
-    let eol_only: Vec<String> = exempt.iter()
-        .filter(|(_, c)| *c == MaintDirty::HeadEqual)
-        .map(|(p, _)| p.clone())
-        .collect();
-    for (p, cls) in &exempt {
-        reconcile_lossless_path(&root, p, *cls)?;
-    }
-    if !base_equal.is_empty() {
-        println!(
-            "NOTE: reconciling {} base-equal dirty path(s) to the PR base `origin/main` before the switch — uncommitted content already equals the base (EOL-insensitive), so the reconcile (index + worktree → the base) is content-neutral and loses nothing: {}.",
-            base_equal.len(),
-            base_equal.join(", ")
-        );
-    }
-    if !eol_only.is_empty() {
-        println!(
-            "NOTE: reconciling {} EOL-only artefact path(s) to HEAD before the switch — uncommitted content equals HEAD (EOL-insensitive), so there is no content change to lose: {}.",
-            eol_only.len(),
-            eol_only.join(", ")
-        );
-    }
-    // Safety (G-1976): the post-audit paths specifically. Still refuses a REAL
-    // pending edit on a path `main` changed (never clobbers). The exemption is the
-    // SAME content predicate as the sweep above (`classify_maint_dirty`): a
-    // base-equal or HEAD-equal (EOL-only) path is provably lossless and exempt.
-    let mut diff_args: Vec<&str> = vec!["diff", "--name-only", "HEAD", "origin/main", "--"];
-    diff_args.extend(PATHS.iter().copied());
-    let base_changed = run_cmd("git", &diff_args)?;
-    // `git status --porcelain` lines are `XY <path>`; `porcelain_path` parses the
-    // path robustly (a fixed column offset mis-read the FIRST line — #3145).
-    let dirty_paths: Vec<String> = dirty
-        .lines()
-        .filter_map(porcelain_path)
-        .collect();
-    let mut clobbered: Vec<String> = base_changed
-        .lines()
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty() && dirty_paths.iter().any(|d| d == p))
-        .collect();
-    clobbered.sort();
-    clobbered.dedup();
-    let mut clobbered_real: Vec<String> = Vec::new();
-    let mut clobbered_exempt: Vec<(String, MaintDirty)> = Vec::new();
-    for p in clobbered {
-        match classify_maint_dirty(&root, &p) {
-            MaintDirty::Real => clobbered_real.push(p),
-            cls => clobbered_exempt.push((p, cls)),
-        }
-    }
-    if !clobbered_exempt.is_empty() {
-        println!(
-            "NOTE: reconciling {} provably-lossless dirty path(s) on post-audit paths to the revision their content already equals (base `origin/main` or HEAD) — no work can be lost; exempt from the G-1976 refusal: {}",
-            clobbered_exempt.len(),
-            clobbered_exempt.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", ")
-        );
-        for (p, cls) in &clobbered_exempt {
-            reconcile_lossless_path(&root, p, *cls)?;
-        }
-    }
-    if !clobbered_real.is_empty() {
-        anyhow::bail!(
-            "cannot base the SPEC MAINT PR for #{} on origin/main: pending post-audit edit(s) overlap path(s) changed on main: {}. These carry REAL content changes — their content differs from BOTH the base `origin/main` and HEAD. Preserve them and REPORT this to the human (commit the work, or the human authorises a set-aside) before re-running `maint-pr` — refusing to discard them (G-1976); the post-audit gate failed. (Base-equal and EOL-only paths are exempt and never named here.)",
-            issue,
-            clobbered_real.join(", "),
-        );
-    }
-    // Create/reset the branch on origin/main, carrying the working-tree edits.
-    run_cmd("git", &["checkout", "-B", &branch, "origin/main"])?;
-    let mut add: Vec<&str> = vec!["add", "--"];
-    add.extend(PATHS.iter().copied());
-    run_cmd("git", &add)?;
+    let scan = maint_scan(&root, paths)?;
+    // --- THE DECLARED LANDING SET (the closed-world boundary) --------------------
+    // Positive attribution is REQUIRED to land: a path participates only when this
+    // run's tip carries it, the trunk carries it, or a RECORD OF THIS RUN names it.
+    // The declared set is that record, and it must be SET-EQUAL to the dirty
+    // in-domain paths — nothing extra, nothing missing. This is the arm that #3271
+    // needed: three files that no declaration named, one of which was attributable to
+    // no branch at all.
+    let declared = declared_staging_set(issue, &[])?;
+    assert_declared_in_domain(issue, actor, phase, &declared, paths)?;
+    // --- OWNERSHIP: never sweep ANOTHER live branch's deliverable into a merge -----
+    // Independent of the declaration: content-loss is silent about authorship, and
+    // this gate merges with `--admin`, skipping the required check. It also refuses an
+    // UNATTRIBUTED path (no owner, no record) instead of noting it.
+    attribute_landing_paths(
+        EventSink::Issue(issue),
+        &format!("#{}", issue),
+        actor,
+        phase,
+        &root,
+        &scan.landing,
+        Some(&format!("spec/{}", issue)),
+        Some(&branch),
+        &declared,
+    )?;
+    assert_declared_landing(issue, actor, phase, &declared, &scan.dirty_scoped, paths)?;
+    refuse_real_dirty(&format!("#{}", issue), &scan.real_dirty)?;
+    reconcile_lossless_set(&root, &scan.exempt)?;
+    // Safety (G-1976) on the landing paths specifically — the SAME content predicate,
+    // so a base-equal or HEAD-equal (EOL-only) path is exempt and reconciled.
+    pathspec_clobber_guard(&root, paths, &scan.dirty_scoped)?;
     let pr_title = title
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Spec #{}: maintenance sync", issue));
-    // Commit message via a file (G-268: an inline `-m` carrying a `#` reference is
-    // sandbox-denied for agents; the file form is uniformly safe for the machine).
-    let msg_file = project_root()?
-        .join(".opencode")
-        .join("tmp")
-        .join(format!("maint-commit-{}.txt", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(msg_file.parent().unwrap())?;
-    std::fs::write(&msg_file, &pr_title)?;
-    run_cmd("git", &["commit", "-F", msg_file.to_str().unwrap()])?;
-    let _ = std::fs::remove_file(&msg_file);
-    // Idempotency / failed-attempt recovery: a previous attempt can leave an OPEN
-    // PR for `maint/<N>` (e.g. its forced merge hit a conflict). Reusing it would
-    // replay the stale spec-diff commit and `gh pr create` would fail with "a pull
-    // request for branch … already exists". Chosen strategy: CLOSE the stale PR,
-    // delete the stale remote head, then push the freshly-based branch and open a
-    // clean PR. Closing before deleting keeps the PR from dangling; because the
-    // old head is gone, the new push is a plain fast-forward-free create — no
-    // force-push is needed (the alternative, force-updating the branch in place,
-    // does). The end state is the same either way: `maint/<N>` = origin/main + only
-    // the post-audit edits, and the PR is MERGED.
-    let open = run_gh(&["pr", "list", "--head", &branch, "--state", "open", "--json", "number"])?;
-    let stale: Vec<String> = serde_json::from_str::<serde_json::Value>(&open)
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|p| p.get("number").and_then(|n| n.as_u64()).map(|n| n.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    if !stale.is_empty() {
-        for n in &stale {
-            run_gh(&["pr", "close", n])?;
-        }
-        println!("closed stale SPEC MAINT PR(s) {:?} for {}", stale, branch);
-    }
-    // Drop any stale remote head (an interrupted attempt can leave the branch
-    // pushed without an open PR). The push below must be a clean create, never a
-    // non-fast-forward rejection onto the old spec-tip commit. Best-effort: an
-    // absent head is not an error (git exits non-zero, which we ignore).
-    let _ = run_cmd("git", &["push", "origin", "--delete", &branch]);
-    run_cmd("git", &["push", "-u", "origin", &branch])?;
+    // Create/reset the branch on origin/main, carrying the working-tree edits.
+    commit_paths_on_branch(&branch, paths, &pr_title)?;
     let body = match body_file {
         Some(f) => std::fs::read_to_string(f).unwrap_or_else(|_| format!("Post-audit maintenance sync for #{}.", issue)),
         None => format!("Post-audit maintenance sync for #{}.", issue),
     };
-    let url = run_gh(&["pr", "create", "--base", "main", "--head", &branch, "--title", &pr_title, "--body", &body])?;
-    let url = url.trim().to_string();
-    let pr_n = url.rsplit('/').next().unwrap_or("").to_string();
+    // Idempotent recovery: a failed attempt leaves an OPEN `maint/<N>` PR whose head
+    // replays the stale commit — close it, drop the stale head, push the freshly-based
+    // branch, open a clean PR (see `open_or_replace_maint_pr`).
+    let (pr_n, url) = open_or_replace_maint_pr(&branch, &pr_title, &body)?;
     // FORCE-merge as the privileged writer (`--admin`): the repo has auto-merge
     // DISABLED (`allow_auto_merge: false`), so `--auto` fails outright. The admin
     // bypass SKIPS the required `validate` status check — the human's call.
@@ -5466,9 +5947,16 @@ fn await_maint_pr_merged(pr: &str) -> anyhow::Result<()> {
 /// record carries `headRefName` even after the head branch is deleted by
 /// `delete_branch_on_merge`, so the merge stays discoverable.
 fn find_merged_maint_pr(issue: u32) -> anyhow::Result<Option<(String, String)>> {
-    let branch = format!("maint/{}", issue);
-    let out = run_gh(&["pr", "list", "--head", &branch, "--state", "merged", "--json", "number,url"])?;
-    let mut merged: Vec<(u64, String)> = serde_json::from_str::<serde_json::Value>(&out)
+    find_pr_for_head(&format!("maint/{}", issue), "merged")
+}
+
+/// Every PR for `branch` in `state` (`merged` | `open`) as `(number, url)`, most recent
+/// wins. ONE reader for both the spec gate and the machine landing — a second copy of
+/// this parsing would be a second place for the "unparseable payload read as zero" bug
+/// (#3241) to live.
+fn find_pr_for_head(branch: &str, state: &str) -> anyhow::Result<Option<(String, String)>> {
+    let out = run_gh(&["pr", "list", "--head", branch, "--state", state, "--json", "number,url"])?;
+    let mut hits: Vec<(u64, String)> = serde_json::from_str::<serde_json::Value>(&out)
         .ok()
         .and_then(|v| v.as_array().cloned())
         .map(|arr| {
@@ -5481,9 +5969,8 @@ fn find_merged_maint_pr(issue: u32) -> anyhow::Result<Option<(String, String)>> 
                 .collect()
         })
         .unwrap_or_default();
-    // Most recent (highest number) wins.
-    merged.sort_by_key(|(n, _)| *n);
-    match merged.pop() {
+    hits.sort_by_key(|(n, _)| *n);
+    match hits.pop() {
         Some((n, url)) => {
             let url = if url.is_empty() {
                 run_gh(&["pr", "view", &n.to_string(), "--json", "url"])
@@ -5498,6 +5985,343 @@ fn find_merged_maint_pr(issue: u32) -> anyhow::Result<Option<(String, String)>> 
         }
         None => Ok(None),
     }
+}
+
+// ── `land-machine-pr` — the reviewed MACHINE landing ─────────────────────────
+//
+// WHY THIS EXISTS. Machine changes (the state machine, the skills, the harness, the
+// pipeline docs) reach `main` today through the spec-scoped post-audit gate, which
+// stages "every dirty in-domain path" and force-merges with `--admin`. That is correct
+// for a spec's own deliverable and wrong for a machine edit that belongs to no spec:
+// there is nothing to attribute it TO, so `maint-pr` can neither name its owner nor
+// bound its set. Measured consequence (#3271): seven files, three of which were not
+// the closing spec's, swept from an uncommitted tree onto `main` in a commit labelled
+// "maintenance sync".
+//
+// This verb is the second route, and it is deliberately STRICTER rather than looser:
+//   - it stages ONLY a declared path set (`--path`, repeatable) and REFUSES any dirty
+//     in-domain path outside it — the same closed-world boundary as `maint-pr`, checked
+//     FIRST so a refusal leaves the tree exactly as it found it;
+//   - it merges ONLY on a green required check, never `--admin`. That is the whole
+//     difference between "reviewed" and "the privileged writer said yes";
+//   - it is not a rollup check on its own: `validate` accepts `skipped` for its legs,
+//     so `validate == success` is ALSO satisfied when every substantive leg skipped.
+//     The legs that should have run must have run (see `assert_required_legs_ran`);
+//   - it needs no spec branch and no phase — the machine is not a spec;
+//   - the verdict is the PR's STATE, not the merge command's exit status.
+//
+// ATTRIBUTION NOTE for the record: this verb was added after an operator-side defect —
+// the human merged the #3268 wiring and the skill was not updated — so the stale
+// "CI WIRING: NOT YET APPLIED" claim in `SKILL.md` is an OPERATOR-SIDE artefact, not a
+// spec's.
+
+/// One check in a PR's rollup, reduced to what the gate decides on.
+#[derive(Debug, Clone)]
+struct CheckEntry {
+    name: String,
+    /// `COMPLETED` / `IN_PROGRESS` / `QUEUED` / … (a CheckRun), or empty for a
+    /// StatusContext.
+    status: String,
+    /// `SUCCESS` / `FAILURE` / `SKIPPED` / `NEUTRAL` / … — normalised upper-case.
+    conclusion: String,
+}
+
+impl CheckEntry {
+    fn is_success(&self) -> bool { self.conclusion == "SUCCESS" }
+    fn is_skipped(&self) -> bool { self.conclusion == "SKIPPED" || self.conclusion == "NEUTRAL" }
+    fn is_pending(&self) -> bool {
+        matches!(self.status.as_str(), "IN_PROGRESS" | "QUEUED" | "PENDING") || self.conclusion.is_empty()
+    }
+}
+
+/// The PR's whole check population, printed so a green is never read off an empty scan
+/// (G-524). Garbage or a non-array rollup is an ERROR, never "no checks" — the state
+/// that would otherwise read as a clean pass.
+fn pr_checks(pr: &str) -> anyhow::Result<Vec<CheckEntry>> {
+    let json = run_gh(&["pr", "view", pr, "--json", "statusCheckRollup,state"])?;
+    let v: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|e| anyhow::anyhow!("PR #{} checks: the `gh pr view` payload is unparseable ({}), so the check state is UNKNOWN — never 'all green'", pr, e))?;
+    let rollup = v.get("statusCheckRollup").and_then(|r| r.as_array()).ok_or_else(|| {
+        anyhow::anyhow!("PR #{} checks: `statusCheckRollup` is absent or not an array, so the check state is UNKNOWN — never 'all green'", pr)
+    })?;
+    let mut out: Vec<CheckEntry> = Vec::new();
+    for c in rollup {
+        let name = c.get("name").and_then(|n| n.as_str()).unwrap_or("").trim().to_string();
+        if name.is_empty() { continue; }
+        let status = c.get("status").and_then(|s| s.as_str()).unwrap_or("").to_ascii_uppercase();
+        let conclusion = c.get("conclusion").and_then(|s| s.as_str())
+            .or_else(|| c.get("state").and_then(|s| s.as_str()))
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        out.push(CheckEntry { name, status, conclusion });
+    }
+    println!(
+        "CHECK population: {} check(s) inspected on PR #{}: {}",
+        out.len(),
+        pr,
+        if out.is_empty() { "(none — the scan is EMPTY)".to_string() } else {
+            out.iter().map(|c| format!("{}={}{}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }, if c.is_skipped() { "(skipped)" } else { "" })).collect::<Vec<_>>().join(", ")
+        }
+    );
+    Ok(out)
+}
+
+/// The legs that must have RUN for this landing. Every path `land-machine-pr` accepts
+/// is inside `MAINT_LANDING_PATHS` (pipeline docs + `.opencode/**`), which is exactly the
+/// `docs` path filter's territory — so `docs-validate` is the leg whose absence or skip
+/// means "the check said yes without measuring anything".
+const REQUIRED_LEGS: &[&str] = &["docs-validate"];
+
+/// **A `skipped` leg is NOT a green.** `validate` is a rollup that explicitly accepts
+/// `skipped` for its legs, so an overall `validate == success` can mean every
+/// substantive leg skipped — `paths` decided nothing matched, `docs-validate` /
+/// `rust-validate` / `ui-validate` all `skipped`, and the aggregate reports success.
+/// The gate therefore asserts, per leg, that the legs whose filters cover this landing
+/// RAN and SUCCEEDED. Anything else is refused with the leg names and conclusions
+/// printed, and an EMPTY check population is "could not run", never a pass.
+fn assert_required_legs_ran(pr: &str, checks: &[CheckEntry], legs: &[&str]) -> anyhow::Result<()> {
+    if checks.is_empty() {
+        anyhow::bail!(
+            "REFUSED: PR #{} reports ZERO checks. An empty population is a could-not-run reading, not a clean one — a landing is never merged on a scan that inspected nothing (G-524).",
+            pr
+        );
+    }
+    let mut problems: Vec<String> = Vec::new();
+    for leg in legs {
+        match checks.iter().find(|c| c.name == *leg) {
+            None => problems.push(format!("`{}` is ABSENT", leg)),
+            Some(c) if c.is_success() => {}
+            Some(c) if c.is_skipped() => problems.push(format!("`{}` SKIPPED (not run)", leg)),
+            Some(c) => problems.push(format!("`{}` {}", leg, if c.conclusion.is_empty() { c.status.clone() } else { c.conclusion.clone() })),
+        }
+    }
+    if problems.is_empty() {
+        println!(
+            "REQUIRED LEGS GREEN: {} all SUCCESS — this landing changed pipeline/docs paths, so the docs leg had to RUN, not skip",
+            legs.join(", ")
+        );
+        return Ok(());
+    }
+    let population = checks.iter()
+        .map(|c| format!("{}={}{}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }, if c.is_skipped() { "(skipped)" } else { "" }))
+        .collect::<Vec<_>>()
+        .join(", ");
+    anyhow::bail!(
+        "REFUSED: PR #{} is not reviewable-green. {}.\n\
+         A `validate` rollup reading success is NOT sufficient: `validate` accepts `skipped` for its legs, so an all-skipped run satisfies the aggregate while measuring nothing. The legs whose filters cover this landing must have RUN and PASSED.\n\
+         Check population inspected: {}.\n\
+         Remedy: wait for the run to finish and re-run (the PR is left OPEN and reused), or fix the leg that failed. Nothing was merged.",
+        pr,
+        problems.join("; "),
+        population
+    );
+}
+
+
+/// The required-check poll. Bounded, env-overridable (so the offline harness can drive
+/// every arm deterministically), and tri-state: SUCCESS is the only pass; a still-pending
+/// or never-registered check at the end of the window is a REFUSAL naming which it was.
+fn await_required_checks(pr: &str) -> anyhow::Result<()> {
+    let attempts: u32 = std::env::var("FREDO_CHECK_ATTEMPTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(60);
+    let interval_ms: u64 = std::env::var("FREDO_CHECK_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    let mut last: Vec<CheckEntry> = Vec::new();
+    for i in 0..attempts {
+        last = pr_checks(pr)?;
+        let aggregate_ok = last.iter().find(|c| c.name == "validate").map(|c| c.is_success()).unwrap_or(false);
+        let legs_ok = REQUIRED_LEGS.iter().all(|leg| last.iter().any(|c| c.name == *leg && c.is_success()));
+        let any_failed = last.iter().any(|c| {
+            !c.is_success() && !c.is_skipped() && !c.is_pending() && c.status == "COMPLETED"
+        });
+        if aggregate_ok && legs_ok {
+            assert_required_legs_ran(pr, &last, REQUIRED_LEGS)?;
+            return Ok(());
+        }
+        if any_failed {
+            // A terminal failure is not a wait — refuse NOW with the leg detail.
+            assert_required_legs_ran(pr, &last, REQUIRED_LEGS).ok();
+            let population = last.iter()
+                .map(|c| format!("{}={}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }))
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::bail!(
+                "REFUSED: a check on PR #{} has conclusively FAILED, so the landing can never be green without a fix: {}. The PR is left OPEN.",
+                pr, population
+            );
+        }
+        if !last.is_empty() && aggregate_ok && !legs_ok {
+            // The rollup said yes while a required leg had not (yet) run. Keep waiting —
+            // the leg may still be queued — but do NOT merge on the rollup alone.
+        }
+        if i + 1 < attempts {
+            std::thread::sleep(std::time::Duration::from_millis(interval_ms));
+        }
+    }
+    // Timed out. Say WHICH condition never became true — "absent" and "still pending"
+    // are different facts and the remedy differs.
+    let aggregate_ok = last.iter().find(|c| c.name == "validate").map(|c| c.is_success()).unwrap_or(false);
+    let missing_legs: Vec<&str> = REQUIRED_LEGS.iter().copied()
+        .filter(|leg| !last.iter().any(|c| c.name == *leg && c.is_success()))
+        .collect();
+    if last.is_empty() {
+        anyhow::bail!(
+            "REFUSED: PR #{} reported ZERO checks within the timeout ({} poll(s)). The required `validate` check never registered, so a landing here could not have been reviewed — an EMPTY population is a could-not-run reading, not a clean one (G-524).",
+            pr, attempts
+        );
+    }
+    if aggregate_ok && !missing_legs.is_empty() {
+        // The rollup said yes while a required leg never RAN. That is the Delta-3
+        // defect exactly, so it refuses with the per-leg detail rather than a generic
+        // timeout — the leg had the whole window and did not run.
+        return assert_required_legs_ran(pr, &last, REQUIRED_LEGS);
+    }
+    anyhow::bail!(
+        "REFUSED: PR #{} did not reach a green required check within the timeout ({} poll(s); validate={}; legs still not SUCCESS: {}). A pending or skipped check is not a green — wait for the run to finish and re-run (the PR is left OPEN and reused), or fix what failed. Nothing was merged.",
+        pr,
+        attempts,
+        if aggregate_ok { "SUCCESS" } else { "not SUCCESS" },
+        if missing_legs.is_empty() { "(none)".to_string() } else { missing_legs.join(", ") }
+    )
+}
+
+/// **Land a reviewed MACHINE PR.** See the block comment above for why the verb exists.
+///
+/// Refusal order is deliberate and load-bearing: the DECLARED-SET check runs before any
+/// checkout, commit or push, so a refusal leaves the working tree byte-identical to how
+/// it was found.
+fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyhow::Result<()> {
+    // No issue: a machine landing belongs to NO spec, and it must not borrow one. Its
+    // record goes to the MACHINE ledger (`machine-landings.jsonl`), never to a
+    // per-issue log — issue `0` is a declared harness fixture id whose log the harness
+    // writes and sweeps (G1 / G-540), so a real landing recorded there could be erased
+    // by the next validation run. `--issue` is accepted only as a decorative anchor on
+    // the event, never as the record's destination.
+    let anchor = a.issue.map(|n| n.to_string()).unwrap_or_default();
+    let branch = a.branch.as_deref().unwrap_or("").trim().to_string();
+    if branch.is_empty() {
+        anyhow::bail!(
+            "land-machine-pr requires --branch maint/<name> — the head branch is never defaulted, because an unnamed PR is not an identifiable review subject"
+        );
+    }
+    let tail = branch.strip_prefix("maint/").unwrap_or("");
+    if !branch.starts_with("maint/") || tail.trim().is_empty() {
+        anyhow::bail!(
+            "land-machine-pr lands from the machine namespace only: --branch must be `maint/<name>` (got `{}`). A second namespace would be a second place to look for machine landings",
+            branch
+        );
+    }
+    if branch.chars().any(|c| c.is_whitespace()) {
+        anyhow::bail!("--branch must not contain whitespace: `{}`", branch);
+    }
+    let paths = MAINT_LANDING_PATHS;
+    // The declared set is `--path` (or a manifest keyed by the optional anchor).
+    let declared = declared_staging_set(a.issue.unwrap_or(0), &a.paths)?;
+    if declared.is_empty() {
+        anyhow::bail!(
+            "REFUSED: land-machine-pr stages ONLY a DECLARED path set and none was declared. Pass `--path <repo-relative>` once per path this PR carries (repeatable), or write `.opencode/tmp/<N>/staging-claim.txt`. A verb that stages 'every dirty in-domain path' is what swept three foreign files onto `main` in #3271."
+        );
+    }
+    assert_declared_in_domain(0, actor, phase, &declared, paths)?;
+    let root = project_root()?;
+    // GUARD A — FIRST, before any write: every dirty in-domain path must be declared.
+    // A dirty tree contains paths this landing does not own, and committing them would
+    // re-commit #3271's exact error through a new door.
+    let scan = maint_scan(&root, paths)?;
+    if scan.dirty_scoped.is_empty() {
+        // Nothing to commit. Either a previous attempt already committed (a MERGED PR →
+        // reconcile) or there is genuinely nothing to land.
+        if let Some((n, url)) = find_pr_for_head(&branch, "merged")? {
+            println!(
+                "MACHINE PR ALREADY MERGED: {} ({}) — no dirty paths left; recording the landing event (reconciled)",
+                url, branch
+            );
+            append_machine_event("land-machine-pr", actor, phase, "success",
+                &format!("reconciled already-merged MACHINE PR {} ({})", url, branch),
+                &[("branch", branch.as_str()), ("pr", n.as_str()), ("url", url.as_str()), ("merged", "true"), ("reconciled", "true"), ("issue", anchor.as_str())])?;
+            return Ok(());
+        }
+        println!(
+            "NO-OP: land-machine-pr: nothing dirty under the landing surface and no merged `{}` PR — nothing to land",
+            branch
+        );
+        return Ok(());
+    }
+    let undeclared: Vec<String> = scan.dirty_scoped.iter().filter(|p| !declared.iter().any(|d| d == *p)).cloned().collect();
+    if !undeclared.is_empty() {
+        append_machine_event("staging.refused", actor, phase, "blocked",
+            &format!("land-machine-pr refused {} undeclared dirty path(s) for `{}`", undeclared.len(), branch),
+            &[("paths", &undeclared.join(", ")), ("reason", "undeclared"), ("branch", branch.as_str()), ("issue", anchor.as_str())])?;
+        anyhow::bail!(
+            "REFUSED: the working tree contains {} dirty in-domain path(s) that this landing does NOT declare: {}.\n\
+             land-machine-pr lands ONLY the paths it is handed. An undeclared dirty path is somebody else's work-in-progress — the Toolsmith's, the Machinist's, the human's — and committing it inside a commit message that describes THIS landing is exactly the sweep this verb exists to prevent. Nothing was staged, committed or pushed; the tree is untouched.\n\
+             Remedy: declare it (`--path {}`) if it is part of this landing, or leave the tree as-is and land from that hand's own reviewed PR.",
+            undeclared.len(),
+            undeclared.join(", "),
+            undeclared.join(" --path ")
+        );
+    }
+    // GUARD B — independent ownership: a declared path another live branch owns is still
+    // refused, and a declared path attributable to nobody is refused unless the
+    // declaration names it (which it does, by construction, from here on).
+    attribute_landing_paths(EventSink::Machine, &format!("`{}`", branch), actor, phase, &root, &scan.landing, None, Some(&branch), &declared)?;
+    refuse_real_dirty(&format!("`{}`", branch), &scan.real_dirty)?;
+    reconcile_lossless_set(&root, &scan.exempt)?;
+    pathspec_clobber_guard(&root, paths, &scan.dirty_scoped)?;
+    let title = a.title.clone().unwrap_or_else(|| format!("Machine: {} files (reviewed PR)", declared.len()));
+    commit_paths_on_branch(&branch, paths, &title)?;
+    let body = match a.body_file.as_deref() {
+        Some(f) => std::fs::read_to_string(f).unwrap_or_else(|_| format!("Reviewed machine landing on `{}`.", branch)),
+        None => format!(
+            "Reviewed machine landing on `{}`.\n\nDeclared paths ({}):\n{}\n",
+            branch,
+            declared.len(),
+            declared.iter().map(|p| format!("- `{}`", p)).collect::<Vec<_>>().join("\n")
+        ),
+    };
+    let (pr_n, url) = open_or_replace_maint_pr(&branch, &title, &body)?;
+    // The reviewed merge: wait for the REQUIRED check to be green, then merge WITHOUT
+    // `--admin`. That is the whole difference from `maint-pr`.
+    await_required_checks(&pr_n)?;
+    let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
+    await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
+        Ok(_) => e,
+        Err(me) => anyhow::anyhow!("{} (the merge command also failed: {})", e, me),
+    })?;
+    let merge_cmd_error = match merge_cmd {
+        Ok(_) => false,
+        Err(me) => {
+            println!(
+                "NOTE: `gh pr merge` reported an error but the PR is MERGED — the merge landed; recording success ({})",
+                me
+            );
+            true
+        }
+    };
+    // Best-effort head hygiene — never fatal, never a checkout. The remote head goes via
+    // `delete_branch_on_merge` (NOT `--delete-branch`, #3192).
+    let _ = run_cmd("git", &["branch", "-D", &branch]);
+    let declared_join = declared.join(", ");
+    let mut attrs: Vec<(&str, &str)> = vec![
+        ("branch", branch.as_str()),
+        ("pr", pr_n.as_str()),
+        ("url", url.as_str()),
+        ("merged", "true"),
+        ("check", "validate:SUCCESS"),
+        ("paths", declared_join.as_str()),
+    ];
+    if merge_cmd_error {
+        attrs.push(("merge_cmd_error", "true"));
+    }
+    append_machine_event("land-machine-pr", actor, phase, "success",
+        &format!("merged reviewed MACHINE PR {} ({})", url, branch), &attrs)?;
+    println!("MACHINE PR MERGED: {} ({})", url, branch);
+    Ok(())
 }
 
 /// The success-only post-audit gate: leaving `post-audit` for `cleanup` (the road
@@ -8214,6 +9038,78 @@ fn append_event_attrs(
 
 // ── Actions (single writer to GitHub) ────────────────────────────────────────
 
+/// **The MACHINE landing ledger** — `<state>/machine-landings.jsonl`.
+///
+/// Why not a per-issue log. A machine change belongs to NO issue, so `land-machine-pr`
+/// used to fall back to issue `0`. That is a fixture id: `is_fixture_issue` declares
+/// `0` and `633` as harness fixtures (G1), and `.opencode/state/issues/0.jsonl` is the
+/// harness's own scratch store (G-540), which a validation run writes to and sweeps.
+/// A REAL landing record written there is evidence living inside a store its owner
+/// treats as disposable — the next harness run can erase it, and `--action verify`
+/// would then truthfully report a clean log that is missing a landing. G-540's class
+/// in the opposite direction.
+///
+/// So machine landings get their own append-only file in the same STATE directory,
+/// carrying the SAME line shape as an issue event (`eventId`/`ts`/`eventName`/…), so
+/// every reader and the integrity scan parse it unchanged. `check_log_integrity`
+/// scans it EXPLICITLY (it scans `issues/*.jsonl` + `script-errors.jsonl`, so a new
+/// file is NOT covered by iterating the issues dir — that was measured, not assumed).
+fn machine_log_path() -> anyhow::Result<PathBuf> {
+    Ok(state_dir()?.join("machine-landings.jsonl"))
+}
+
+/// Append one machine-landing event. Mirrors `append_event_attrs` byte-for-byte in
+/// LINE SHAPE and reuses its validate-on-append rule; only the destination differs.
+fn append_machine_event(
+    event_name: &str,
+    actor: &str,
+    phase: &str,
+    outcome: &str,
+    message: &str,
+    attrs: &[(&str, &str)],
+) -> anyhow::Result<()> {
+    let mut entity = HashMap::new();
+    // The machine is not a spec: the entity names the ledger, never an issue id, so a
+    // reader cannot mistake a landing for a spec's event and no per-issue aggregate
+    // can attribute it to #0.
+    entity.insert("entityType".to_string(), "machine".to_string());
+    let attributes: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let attempt = read_machine_events().iter().filter(|e| e.event_name == event_name).count() as u32 + 1;
+    let event = MetricEvent {
+        ts: ports().clock.now_rfc3339(),
+        event_id: uuid::Uuid::new_v4().to_string(),
+        event_name: event_name.into(),
+        actor: actor.into(),
+        entity,
+        phase: phase.into(),
+        outcome: outcome.into(),
+        attempt,
+        correlation_id: "machine-landing".into(),
+        attributes,
+        message: message.into(),
+    };
+    let line = serde_json::to_string(&event)?;
+    serde_json::from_str::<serde_json::Value>(&line)
+        .map_err(|e| anyhow::anyhow!("refusing to append an unparseable machine event line: {}", e))?;
+    use std::io::Write;
+    let path = machine_log_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    f.write_all(format!("{}\n", line).as_bytes())?;
+    Ok(())
+}
+
+/// Every event in the machine ledger (read-only; `[]` when the file is absent).
+fn read_machine_events() -> Vec<ReadEvent> {
+    let Ok(path) = machine_log_path() else { return Vec::new() };
+    match std::fs::read_to_string(&path) {
+        Ok(content) => parse_event_log(&content),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// True when the issue is readable. Real `gh` exits non-zero for a missing issue;
 /// the offline mock always resolves an unknown number, so this is a best-effort
 /// guard (it still blocks a clearly invalid target like an unreadable reference).
@@ -8228,6 +9124,10 @@ struct ActionArgs {
     to_phase: Option<String>,
     body_file: Option<String>,
     title: Option<String>,
+    /// `land-machine-pr --path <repo-relative>` (REPEATABLE): the DECLARED staging
+    /// set — the only paths a machine landing may carry. Repeated, not comma-joined,
+    /// so a path containing a comma or a space needs no quoting convention.
+    paths: Vec<String>,
     issue_type: Option<String>,
     prefix: Option<String>,
     reason: Option<String>,
@@ -8294,8 +9194,7 @@ struct ActionArgs {
     /// REPORTED fact rather than an ambiguous silence (#3201).
     target: Option<String>,
     /// `human.review` operator note (`--note`) recorded on the event.
-    note: Option<String>,
-    /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
+    note: Option<String>,    /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
     reviewer: Option<String>,
 }
 
@@ -10641,6 +11540,20 @@ this is a measurement, not a verdict."
             let phase = phase_of(a)?.as_str().to_string();
             post_audit_maint_pr(issue, &a.actor, &phase, a.title.as_deref(), a.body_file.as_deref())?;
         }
+        "land-machine-pr" => {
+            // The REVIEWED machine landing: stages ONLY a declared path set, merges
+            // only on a green required check with the specific legs actually run, and
+            // verifies the PR's STATE. No spec branch, no phase, no `--admin`.
+            // See `land_machine_pr` and `state-machine.md`.
+            if !actor_allowed(a.action.as_str(), &a.actor) {
+                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
+                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
+                return Ok(());
+            }
+            // NOT a spec phase: the machine is not a spec. `machine` is an honest
+            // value for the event's `phase` field rather than a borrowed spec phase.
+            land_machine_pr(&a.actor, "machine", a)?;
+        }
         "sync-spec-branch" => {
             // Spec branch ⇄ trunk sync (#3198): the trunk advanced under a live spec
             // branch, so its PR is CONFLICTING. No agent's sandbox grants `git
@@ -10746,6 +11659,7 @@ const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "dispatch-superseded", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "maint-pr-waive", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "maint-pr", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "land-machine-pr", gate: ActionGate::Roles(&["orchestrator", "machinist"]) },
     ActionSpec { name: "sync-spec-branch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "align-root", gate: ActionGate::Roles(&["orchestrator"]) },
 ];
@@ -11468,6 +12382,11 @@ fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Result<()> {
         // is a completely different fact from "no post-audit changes".
         if let Some(d) = last_staging_deferral(issue) {
             println!("{:<16} {}", "Staging deferred:", d);
+        }
+        // A REFUSED landing is its own fact too: the set was neither empty nor deferred
+        // — this run offered paths the ownership boundary would not carry.
+        if let Some(r) = last_staging_refusal(issue) {
+            println!("{:<16} {}", "Staging refused:", r);
         }
         // Trunk-write bypass: a commit on the trunk that did not arrive through a
         // squash-merged PR. Reported for EVERY role, because every role is where a
@@ -12294,6 +13213,11 @@ fn check_log_integrity() -> anyhow::Result<Vec<String>> {
         }
     }
     check_file(&st_dir.join("script-errors.jsonl"), "script-errors.jsonl")?;
+    // The MACHINE landing ledger. It is NOT under `issues/`, so iterating that dir does
+    // not reach it — this line is what makes `verify` cover it. Without it a new
+    // append-only log would be invisible to the anti-tamper gate, which is a hole in the
+    // same class as the one this file exists to avoid.
+    check_file(&st_dir.join("machine-landings.jsonl"), "machine-landings.jsonl")?;
     Ok(problems)
 }
 
@@ -12857,6 +13781,11 @@ fn parse_args() -> ActionArgs {
     let val = |name: &str| -> Option<String> {
         args.windows(2).find_map(|w| if w[0] == name { Some(w[1].clone()) } else { None })
     };
+    // Every occurrence, in order — for a REPEATABLE argument (`--path`). `val` returns
+    // only the first, so a declared set would silently shrink to one path.
+    let vals = |name: &str| -> Vec<String> {
+        args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
+    };
     let issue: Option<u32> = val("--issue").and_then(|s| s.parse().ok());
     let actor = val("--agent").unwrap_or_else(|| "unknown".into());
     let action = val("--action").unwrap_or_else(|| "context".into());
@@ -12867,6 +13796,7 @@ fn parse_args() -> ActionArgs {
         to_phase: val("--to-phase").or_else(|| val("--phase")),
         body_file: val("--body-file"),
         title: val("--title"),
+        paths: vals("--path"),
         issue_type: val("--issue-type"),
         prefix: val("--prefix"),
         reason: val("--reason"),

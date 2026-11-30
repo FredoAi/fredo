@@ -609,6 +609,14 @@ function Mock-IssueLog([string]$IssueNum) {
   New-Item -ItemType Directory -Path $dir -Force | Out-Null
   return (Join-Path $dir "$IssueNum.jsonl")
 }
+# THE machine ledger. A machine landing belongs to no spec, so `land-machine-pr` records
+# to `state/machine-landings.jsonl` — NOT to `issues/0.jsonl`, which `is_fixture_issue`
+# declares a harness fixture and which this harness writes and sweeps (G1 / G-540). A
+# pin that read the fixture log would be reading a file the harness owns.
+function Mock-MachineLog {
+  New-Item -ItemType Directory -Path (Mock-StateDir) -Force | Out-Null
+  return (Join-Path (Mock-StateDir) "machine-landings.jsonl")
+}
 function Mock-NextIssue {
   $counters = Mock-StorePath "counters.json"
   $c = if (Test-Path $counters) { Get-Content $counters -Raw | ConvertFrom-Json } else { $null }
@@ -684,6 +692,9 @@ function Mock-Cleanup([int]$IssueNum) {
   Mock-IssueClose $IssueNum 2>$null | Out-Null
   Remove-Item (Mock-StorePath "issues\$IssueNum.json") -Force -ErrorAction SilentlyContinue
   Remove-Item (Mock-IssueLog $IssueNum) -Force -ErrorAction SilentlyContinue
+  # The DECLARED LANDING SET is per-round scratch: a leftover claim would make the
+  # NEXT test's landing look declared, so it is swept with the rest of the fixture.
+  Clear-StagingClaim $IssueNum
   # M1 root lease: drop the mock lease when it is held by this scratch issue (the
   # align-root tests acquire one; a leftover would refuse the NEXT test's align-root).
   $lease = Mock-StorePath "root-lease.json"
@@ -692,6 +703,36 @@ function Mock-Cleanup([int]$IssueNum) {
     if ($l -and ([int]$l.holder -eq $IssueNum)) { Remove-Item $lease -Force -ErrorAction SilentlyContinue }
   }
 }
+
+# THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
+# carry only paths the run declares, and the gate proves SET EQUALITY against the
+# dirty in-domain set — so a pin declares exactly what its fixture makes dirty.
+# ONE helper, so no pin can write the manifest with a different shape.
+function Set-StagingClaim([int]$IssueNum, [string[]]$Paths) {
+  $dir = Join-Path (Join-Path (Get-Location) ".opencode\tmp\$IssueNum") ""
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllLines((Join-Path $dir "staging-claim.txt"), $Paths, [System.Text.UTF8Encoding]::new($false))
+}
+function Clear-StagingClaim([int]$IssueNum) {
+  Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$IssueNum\staging-claim.txt") -Force -ErrorAction SilentlyContinue
+}
+
+# The ten in-domain landing paths, in the SAME order the machine's
+# `MAINT_LANDING_PATHS` carries them. The `maint-dirty` marker makes the mock report
+# every one of them as modified, so a pin that drives that marker declares exactly
+# this list.
+$MaintAll = @(
+  "docs/agentic-pipeline",
+  ".opencode/skills",
+  ".opencode/scripts",
+  ".opencode/pipeline.json",
+  "opencode.json",
+  "docs/ARCHITECTURE.md",
+  "docs/CLI_GUIDE.md",
+  "docs/SETUP.md",
+  "docs/SECURITY.md",
+  "docs/FAQ.md"
+)
 
 $ErrorActionPreference = "Continue"
 $tests = 0
@@ -2293,6 +2334,7 @@ Test-Script "audit-record success -> cleanup, then close-issue -> done" {
     # MERGED. Drive maint-pr with the working-tree marker so the mock opens the PR
     # and force-merges it (--admin; the mock default), recording merged:true.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
     if ($mpStr -notmatch "SPEC MAINT PR MERGED") { throw "Expected SPEC MAINT PR MERGED, got: $mpStr" }
@@ -6226,6 +6268,7 @@ Test-Script "Cleanup phase: done-close gated to cleanup" {
     & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: cleanup-gate lesson" 2>&1 | Out-Null
     # The success exit (post-audit -> cleanup) requires the SPEC MAINT PR to have MERGED.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
     if ($mpStr -notmatch "SPEC MAINT PR MERGED") { throw "Expected SPEC MAINT PR MERGED, got: $mpStr" }
@@ -6412,6 +6455,7 @@ Test-Script "Reopen removed: done -> planning is refused (terminal)" {
     & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: reopen-removed lesson" 2>&1 | Out-Null
     # The success exit (post-audit -> cleanup) requires the SPEC MAINT PR to have MERGED.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
     if ($mpStr -notmatch "SPEC MAINT PR MERGED") { throw "Expected SPEC MAINT PR MERGED, got: $mpStr" }
@@ -7600,6 +7644,8 @@ Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
     if ($noopStr -notmatch "NO-OP: no post-audit changes") { throw "expected NO-OP, got: $noopStr" }
     # Make the working tree dirty for the post-audit paths (mock marker).
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    # The DECLARED landing set must be SET-EQUAL to the dirty in-domain paths.
+    Set-StagingClaim $issueNum $MaintAll
     # Happy path: ONE PR off maint/<N>, force-merged with --admin → MERGED.
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -7661,6 +7707,7 @@ Test-Script "maint-pr recovers an open maint/<N> PR onto origin/main and merges"
   $baseFile = Join-Path $env:FREDO_MOCK_STORE "checkout-base"
   try {
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     Remove-Item -LiteralPath $baseFile -Force -ErrorAction SilentlyContinue
     $env:FREDO_MAINT_MERGE_ATTEMPTS = "1"
     # First attempt: the PR opens + pushes, but the (mock) merge stays OPEN → the
@@ -7703,7 +7750,7 @@ Test-Script "maint-pr recovers an open maint/<N> PR onto origin/main and merges"
     $clobber = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $clobberStr = if ($clobber -is [array]) { $clobber -join "`n" } else { "$clobber" }
     if ($LASTEXITCODE -eq 0) { throw "a diverged base with pending edits must fail loudly, got: $clobberStr" }
-    if ($clobberStr -notmatch "cannot base the SPEC MAINT PR" -or $clobberStr -notmatch "docs/ARCHITECTURE.md") {
+    if ($clobberStr -notmatch "cannot base the landing" -or $clobberStr -notmatch "docs/ARCHITECTURE.md") {
       throw "expected the G-1976 clobber refusal, got: $clobberStr"
     }
     $global:LASTEXITCODE = 0
@@ -7811,6 +7858,7 @@ Test-Script "maint-pr exempts EOL-only paths and names a real content-dirty path
   $target = "apps/tauri/src-tauri/Cargo.toml"
   try {
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     [System.IO.File]::WriteAllText($headDiverged, $target, [System.Text.UTF8Encoding]::new($false))
     # Real content change → REFUSED, and the path is named.
     [System.IO.File]::WriteAllText($dirtyContent, $target, [System.Text.UTF8Encoding]::new($false))
@@ -7870,6 +7918,7 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
   $outside = ".gitattributes"
   try {
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     [System.IO.File]::WriteAllText($headDiverged, $target, [System.Text.UTF8Encoding]::new($false))
     # Control: content differs from BOTH base and HEAD → REFUSED, named, report-to-human.
     [System.IO.File]::WriteAllText($dirtyContent, $target, [System.Text.UTF8Encoding]::new($false))
@@ -7987,7 +8036,7 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
     if ($LASTEXITCODE -eq 0) { throw "sweeping another live spec's artefacts must REFUSE, got: $badStr" }
-    if ($badStr -notmatch "belonging to ANOTHER live spec") { throw "expected the ownership refusal, got: $badStr" }
+    if ($badStr -notmatch "belonging to ANOTHER live") { throw "expected the ownership refusal, got: $badStr" }
     # NAMED: every foreign path, and the spec it belongs to (an unnamed refusal is the
     # failure mode this pipeline keeps paying for).
     if ($badStr -notmatch [regex]::Escape($foreignGuard)) { throw "the refusal must NAME the foreign guard path, got: $badStr" }
@@ -7996,7 +8045,8 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     if ($badStr -notmatch "IDENTICAL") { throw "the refusal must state the byte-identity basis, got: $badStr" }
     if ($badStr -notmatch "absent from") { throw "the refusal must state the tip-presence basis, got: $badStr" }
     # STATED LIMITS: the guard must not overclaim, and the refusal says so itself.
-    if ($badStr -notmatch "not caught") { throw "the refusal must state the predicate's own limit, got: $badStr" }
+    if ($badStr -notmatch "limits are real") { throw "the refusal must state the predicate's own limit, got: $badStr" }
+    if ($badStr -notmatch "per-PATH") { throw "the refusal must name the presence signal's per-PATH limit, got: $badStr" }
     if ($badStr -notmatch "Nothing was staged, committed or pushed") { throw "the refusal must state that nothing landed, got: $badStr" }
     # The refusal runs BEFORE any write: no maint event, and no PR opened.
     $evCount = @(Get-Content (Mock-IssueLog $issueNum) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" }).Count
@@ -8012,10 +8062,13 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), "", [System.Text.UTF8Encoding]::new($false))
     $ownDocBlob = & $blobOf "spec/$issueNum" $foreignDoc
     [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$ownDocBlob", [System.Text.UTF8Encoding]::new($false))
+    # The closed-world declaration now names exactly what this leg makes dirty — the
+    # ten `maint-dirty` paths (the untracked foreign guard is cleared for this leg).
+    Set-StagingClaim $issueNum $MaintAll
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "a clean overlap must NOT be refused: $okStr" }
-    if ($okStr -match "belonging to ANOTHER live spec") { throw "the guard fired on a benign overlap (over-refusal): $okStr" }
+    if ($okStr -match "belonging to ANOTHER live") { throw "the guard fired on a benign overlap (over-refusal): $okStr" }
     if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the benign round must merge, got: $okStr" }
     # REDDENING CONTROL (G-520) — the reading that proves leg 1 is DISCRIMINATING.
     # Rebuild the ORIGINAL foreign fixture exactly (foreign guard untracked, foreign spec
@@ -8030,9 +8083,14 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$docBlob", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
     Remove-Item (Mock-StorePath "refs\spec\9002") -Force -ErrorAction SilentlyContinue
+    # The guard's only input is gone, so tip attribution cannot fire; the DECLARED set
+    # still names both dirty paths, so the closed-world arm is satisfied and the SAME
+    # tree merges. That keeps this leg a reading of the OWNERSHIP guard, not of the
+    # declaration (an undeclared path here would redden on the wrong mechanism).
+    Set-StagingClaim $issueNum ($MaintAll + @($foreignGuard))
     $nof = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $nofStr = if ($nof -is [array]) { $nof -join "`n" } else { "$nof" }
-    if ($nofStr -match "belonging to ANOTHER live spec") { throw "with NO other live spec the guard must not fire - the refusal is not caused by the foreign input: $nofStr" }
+    if ($nofStr -match "belonging to ANOTHER live") { throw "with NO other live spec the guard must not fire - the refusal is not caused by the foreign input: $nofStr" }
     if ($LASTEXITCODE -ne 0) { throw "the no-foreign-spec control must complete, got exit ${LASTEXITCODE}: $nofStr" }
     return "maint-pr: two-spec dirty tree REFUSED by name + owner spec (both signals, limits stated, nothing staged); benign overlap merges; the SAME tree merges once the foreign spec is absent (leg 1 is discriminating) (#$issueNum)"
   } finally {
@@ -8044,6 +8102,458 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     Remove-Item (Mock-StorePath "refs\spec\9002") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3271 (measured): the landing must be CLOSED-WORLD. A dirty in-domain path that the
+# run never declared rode a "Spec #3200: maintenance sync" commit onto `main` — and the
+# shipped predicate could not refuse it, because it attributes only to a live `spec/*`
+# branch. Work belonging to a hand that is NOT a spec (the Toolsmith, the Machinist, the
+# human) is invisible to tip/byte attribution BY CONSTRUCTION, so the residual set was
+# simply included.
+#
+# The repair is a DECLARED LANDING SET with TWO-WAY set equality: the run states the
+# paths it will land, and the gate proves nothing extra and nothing missing. This pin
+# drives both directions and names which one fired:
+#   - RED   : a dirty path that is NOT declared (the #3271 shape) → refused BY NAME.
+#   - RED   : a declared path that is NOT dirty (a manifest written from memory) → refused.
+#   - GREEN : the declaration set-equals the tree (G-522's green-green control — without
+#             it "refuse everything" would pass this pin).
+Test-Script "maint-pr refuses an UNDECLARED dirty path by name; a set-equal declaration merges" {
+  $url = Mock-IssueCreate "temp: declared landing" "declared landing scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $specPaths = "branch-paths\spec\$issueNum"
+  $unattributed = "docs/FAQ.md"
+  $onOwnTip = "docs/SETUP.md"
+  $neverDirty = "docs/ARCHITECTURE.md"
+  try {
+    [System.IO.File]::WriteAllText($dirtyContent, $unattributed, [System.Text.UTF8Encoding]::new($false))
+    # --- RED A: undeclared AND attributable to no branch — the Toolsmith-hand shape,
+    # the exact residual the shipped code NOTED and let through. ---
+    $none = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $noneStr = if ($none -is [array]) { $none -join "`n" } else { "$none" }
+    if ($LASTEXITCODE -eq 0) { throw "an unattributed+undeclared landing must refuse, got: $noneStr" }
+    if ($noneStr -notmatch "attributable to NO branch") { throw "expected the unattributed refusal, got: $noneStr" }
+    if ($noneStr -notmatch "named by NO record") { throw "the refusal must name the positive-attribution rule, got: $noneStr" }
+    if ($noneStr -notmatch [regex]::Escape($unattributed)) { throw "the refusal must NAME the path, got: $noneStr" }
+    $rf = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" } | Select-Object -Last 1
+    if (-not $rf) { throw "a refused landing must record staging.refused (else the later reader sees only 'no changes')" }
+    if ($rf.attributes.reason -ne "unattributed") { throw "staging.refused must name the unattributed arm, got: $($rf.attributes.reason)" }
+    $global:LASTEXITCODE = 0
+    # --- RED B: the declaration does not describe the tree (declared, not dirty). ---
+    Set-StagingClaim $issueNum @($unattributed, $neverDirty)
+    $miss = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $missStr = if ($miss -is [array]) { $miss -join "`n" } else { "$miss" }
+    if ($LASTEXITCODE -eq 0) { throw "a stale declaration must refuse, got: $missStr" }
+    if ($missStr -notmatch "SET-EQUAL") { throw "the refusal must state the set-equality rule, got: $missStr" }
+    if ($missStr -notmatch "declared but NOT dirty") { throw "the refusal must name the stale-declaration arm, got: $missStr" }
+    if ($missStr -notmatch [regex]::Escape($neverDirty)) { throw "the refusal must NAME the declared-but-clean path, got: $missStr" }
+    $global:LASTEXITCODE = 0
+    # --- RED C: THE #3271 SHAPE. The path IS attributable (this run's own tip carries
+    # it, exactly like `pipeline-state.rs` on `spec/3200`), so byte/tip attribution stays
+    # SILENT — and it is NOT declared. Only the declared-set gate can catch this, which
+    # is precisely why attribution alone was not enough. ---
+    [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath $specPaths))) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath $specPaths), $onOwnTip, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$issueNum") -Force | Out-Null
+    [System.IO.File]::WriteAllText($dirtyContent, "$unattributed`n$onOwnTip", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($unattributed)
+    $extra = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $extraStr = if ($extra -is [array]) { $extra -join "`n" } else { "$extra" }
+    if ($LASTEXITCODE -eq 0) { throw "an owned-but-undeclared path must refuse, got: $extraStr" }
+    if ($extraStr -notmatch "SET-EQUAL") { throw "expected the set-equality refusal, got: $extraStr" }
+    if ($extraStr -notmatch "undeclared \(dirty, would ride along") { throw "the refusal must name the undeclared arm, got: $extraStr" }
+    if ($extraStr -notmatch [regex]::Escape($onOwnTip)) { throw "the refusal must NAME the undeclared path, got: $extraStr" }
+    if ($extraStr -match "belonging to ANOTHER live") { throw "attribution must stay SILENT here - the refusal under test is the declaration gate, got: $extraStr" }
+    $global:LASTEXITCODE = 0
+    $prCount = @(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count
+    if ($prCount -ne 0) { throw "a refused landing must open NO PR, found $prCount" }
+    $global:LASTEXITCODE = 0
+    # --- GREEN-GREEN CONTROL (G-522): set-equal declaration → the ordinary round merges. ---
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Set-StagingClaim $issueNum @($unattributed, $onOwnTip)
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a set-equal declaration must NOT be refused: $okStr" }
+    if ($okStr -notmatch "STAGING SET DECLARED") { throw "expected the declared-set line, got: $okStr" }
+    if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the declared round must merge, got: $okStr" }
+    return "maint-pr: unattributed+undeclared REFUSED (staging.refused reason=unattributed); stale declaration REFUSED by name; the #3271 owned-but-undeclared shape refused by the declaration gate alone; set-equal declaration merges (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths\spec") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3271 hole (a), measured: the population scan consulted ONLY `spec/*`, so the
+# machine's own `maint/*` namespace — the branches the machine itself creates, and the
+# ones the three swept files had travelled through (#3268) — was invisible. A path whose
+# committed bytes live on a live `maint/*` branch therefore attributed to nobody.
+#
+# This pin drives the widened population in BOTH directions, and pins the fail-closed
+# reading of an EMPTY listing (G-524):
+#   - RED  : the path is present on a live `maint/*` tip → refused, NAMING that branch.
+#   - RED  : the listing comes back with ZERO heads → refused as UNMEASURABLE (the
+#            zero-denominator case must never read as "no other work exists").
+#   - The ATTRIBUTION population line is printed on every scan, so a reader can tell a
+#     measured-empty population from a scan that visited nothing.
+Test-Script "attribution scans spec/* AND maint/*; an empty listing fails closed" {
+  $url = Mock-IssueCreate "temp: maint namespace" "maint namespace scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $foreignGuard = ".opencode/scripts/verify-domain-boundary.ps1"
+  $maintBranch = "maint/parser-backtick"
+  $maintPaths = "branch-paths\maint\parser-backtick"
+  try {
+    foreach ($p in @($maintPaths)) {
+      [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath $p))) | Out-Null
+    }
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\maint")) | Out-Null
+    # The other hand's committed tree, on a MACHINE branch — no spec/* exists at all, so
+    # the pre-fix predicate had no input (this is the arm that let the sweep through).
+    [System.IO.File]::WriteAllText((Mock-StorePath $maintPaths), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\maint\parser-backtick") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    # Declared: this run claims the path (so the refusal can ONLY come from attribution —
+    # otherwise the pin would be reading the declared-set gate, not the ownership one).
+    Set-StagingClaim $issueNum @($foreignGuard)
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "a path owned by a live maint/* branch must REFUSE, got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($maintBranch)) { throw "the refusal must NAME the owning maint/* branch, got: $badStr" }
+    if ($badStr -notmatch "belonging to ANOTHER live") { throw "expected the ownership refusal, got: $badStr" }
+    # The population is PRINTED (G-524): a scan that names what it visited cannot report
+    # a clean sweep over nothing.
+    if ($badStr -notmatch "ATTRIBUTION population") { throw "the scan must print the population it visited, got: $badStr" }
+    $global:LASTEXITCODE = 0
+    # --- FAIL CLOSED on an EMPTY listing: the zero-denominator arm. ---
+    Remove-Item (Mock-StorePath "refs\maint\parser-backtick") -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType File -Path (Mock-StorePath "ls-remote-empty") -Force | Out-Null
+    $empty = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $emptyStr = if ($empty -is [array]) { $empty -join "`n" } else { "$empty" }
+    if ($LASTEXITCODE -eq 0) { throw "an EMPTY head listing must fail closed, got: $emptyStr" }
+    if ($emptyStr -notmatch "ZERO heads") { throw "the empty listing must be named as UNMEASURABLE, got: $emptyStr" }
+    if ($emptyStr -match "belonging to ANOTHER live") { throw "an empty population must not be reported as a foreign-owner reading, got: $emptyStr" }
+    $global:LASTEXITCODE = 0
+    return "attribution: spec/* + maint/* population attributed (maint/parser-backtick NAMED, population printed); a ZERO-head listing fails closed instead of reading as 'no other work' (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "ls-remote-empty") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "dirty-untracked") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths\maint") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3271 follow-up: the presence arm must be TRUNK-AWARE. A git branch carries the WHOLE
+# TREE, not its delta, so `git cat-file -e <rev>:<path>` is TRUE for every tracked path
+# on every branch — the presence arm used to read that as ownership and attribute every
+# ordinary post-audit edit (a doc, `state-machine.md`, a script) to the first stale
+# `spec/*`/`maint/*` head in the queue. That refused `land-machine-pr` on its own batch
+# (own_tip is None there, so nothing was ever "on our own tip") while the harness stayed
+# GREEN, because the mock modelled a branch as only the paths its fixture CHANGED — the
+# instrument, not the subject (G-539). The mock now models a branch as the trunk's path
+# set UNION its changed paths, which is what git does.
+#
+# This pin is the reading that was missing:
+#   - GREEN: a live `spec/*` branch carries a path that ALSO exists on the trunk (via the
+#     modelled whole tree — its own delta is an unrelated file), the worktree modifies it
+#     and the run DECLARES it → must land, with the branch VISIBLE in the scanned
+#     population and NEVER named as an owner. Without the trunk check this refuses.
+#   - RED (the non-vacuity close): a path ABSENT from the trunk, present on a live branch
+#     and declared anyway → still refused, naming that branch. The fix must not turn the
+#     arm off, and a declared foreign path is exactly the case the declaration cannot save.
+Test-Script "presence attribution is trunk-aware: a modified trunk file lands, a genuinely foreign path still refuses" {
+  $url = Mock-IssueCreate "temp: trunk presence" "trunk presence scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $sharedDoc = "docs/ARCHITECTURE.md"
+  $foreignGuard = ".opencode/scripts/verify-domain-boundary.ps1"
+  try {
+    foreach ($p in @("branch-paths\main", "branch-paths\spec\9001", "branch-paths\spec\9002")) {
+      [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath $p))) | Out-Null
+    }
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
+    # The modelled TRUNK carries the shared doc; the live branch's OWN delta is an
+    # unrelated file, so it can only carry the doc through the whole-tree union.
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\main"), $sharedDoc, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\9001"), "apps/ui/src/unrelated.ts", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\9002"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\9001") -Force | Out-Null
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\9002") -Force | Out-Null
+    # --- GREEN: the modified trunk file is declared and must LAND. ---
+    [System.IO.File]::WriteAllText($dirtyContent, $sharedDoc, [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($sharedDoc)
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a modified TRUNK file must land, not be attributed to a live branch: $okStr" }
+    if ($okStr -match "belonging to ANOTHER live") { throw "presence attributed a trunk path to another branch: $okStr" }
+    # The ownership detail line reads "absent from …, present on `origin/…`". Absence of
+    # that phrasing is the property; the population line above is ALLOWED to name the
+    # branch (it must, or the leg is vacuous).
+    if ($okStr -match "present on") { throw "spec/9001 carries the doc only via the trunk union and must never be named as an owner: $okStr" }
+    if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the trunk-file round must merge, got: $okStr" }
+    # The branch WAS in the scanned population — otherwise this leg proves nothing about
+    # the trunk check (an unscanned branch cannot be misattributed).
+    if ($okStr -notmatch "origin/spec/9001") { throw "the population must have visited spec/9001 (else the leg is vacuous), got: $okStr" }
+    $global:LASTEXITCODE = 0
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    # --- RED: a path ABSENT from the trunk, on a live branch, declared anyway. ---
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText((Mock-StorePath "dirty-untracked"), $foreignGuard, [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($foreignGuard)
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "a genuinely foreign path must still REFUSE (the fix must not turn the arm off), got: $badStr" }
+    if ($badStr -notmatch "belonging to ANOTHER live") { throw "expected the ownership refusal, got: $badStr" }
+    if ($badStr -notmatch "spec/9002") { throw "the refusal must NAME the owning branch, got: $badStr" }
+    $global:LASTEXITCODE = 0
+    return "presence attribution is trunk-aware: a modified trunk file LANDS (branch visited, never named); a path absent from the trunk and present on a live branch is still REFUSED by name (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "dirty-untracked") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\9001") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\9002") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "maint-reconciled") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# `land-machine-pr` — the REVIEWED machine landing. Two things make it "reviewed" and
+# not "`maint-pr` with a nicer name", and this pin drives both:
+#   1. it stages ONLY the declared set — a dirty in-domain path outside it REFUSES, and
+#      the refusal happens before any checkout/commit/push (the tree is untouched);
+#   2. it merges WITHOUT `--admin` — asserted from the recorded merge argv, not from a
+#      grep of the source.
+Test-Script "land-machine-pr refuses an undeclared dirty path; a declared set merges without --admin" {
+  $url = Mock-IssueCreate "temp: machine landing" "machine landing scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $branch = "maint/mtest$issueNum"
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $mergeArgs = Mock-StorePath "last-pr-merge-args"
+  $declared = "docs/FAQ.md"
+  $stranger = "docs/SETUP.md"
+  try {
+    # Role gate: neither a developer nor a spec role lands machine work.
+    $deny = & rust-script $ps --agent developer --action land-machine-pr --branch $branch --path $declared 2>&1
+    $denyStr = if ($deny -is [array]) { $deny -join "`n" } else { "$deny" }
+    if ($denyStr -notmatch "not allowed to land-machine-pr") { throw "expected the role gate, got: $denyStr" }
+    # Namespace gate: the machine namespace is reused, not a second one invented.
+    $ns = & rust-script $ps --agent machinist --action land-machine-pr --branch "feature/x" --path $declared 2>&1
+    $nsStr = if ($ns -is [array]) { $ns -join "`n" } else { "$ns" }
+    if ($nsStr -notmatch "maint/") { throw "a non-maint branch must be refused naming the namespace, got: $nsStr" }
+    # No declaration at all → refuse (a verb that stages everything is the #3271 shape).
+    $nod = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch 2>&1
+    $nodStr = if ($nod -is [array]) { $nod -join "`n" } else { "$nod" }
+    if ($nodStr -notmatch "DECLARED path set") { throw "an undeclared machine landing must refuse, got: $nodStr" }
+    # --- GUARD A: a dirty in-domain path OUTSIDE the declared set → refused BY NAME,
+    # before any write. Two dirty paths, one declared: the stranger is the defect. ---
+    [System.IO.File]::WriteAllText($dirtyContent, "$declared`n$stranger", [System.Text.UTF8Encoding]::new($false))
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "an undeclared dirty path must REFUSE, got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($stranger)) { throw "the refusal must NAME the undeclared path, got: $badStr" }
+    if ($badStr -notmatch "does NOT declare") { throw "the refusal must state the declared-set rule, got: $badStr" }
+    if ($badStr -notmatch "tree is untouched") { throw "the refusal must state that nothing moved, got: $badStr" }
+    if (Test-Path -LiteralPath (Mock-StorePath "checkout-base")) { throw "a refused landing must not have switched branches (checkout-base was written)" }
+    if (@(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count -ne 0) { throw "a refused landing must open NO PR" }
+    $rf = Get-Content (Mock-MachineLog) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" } | Select-Object -Last 1
+    if (-not $rf) { throw "a refused machine landing must record staging.refused on the MACHINE ledger" }
+    if ($rf.attributes.branch -ne $branch) { throw "the refusal must record the branch, got: $($rf.attributes.branch)" }
+    $global:LASTEXITCODE = 0
+    # --- GREEN: only the declared path is dirty, the required check is green. ---
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    Remove-Item (Mock-StorePath "last-pr-merge-args") -Force -ErrorAction SilentlyContinue
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a declared, green machine landing must merge: $okStr" }
+    if ($okStr -notmatch "REQUIRED LEGS GREEN") { throw "the leg check must have run, got: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    # THE property that makes it reviewed: the merge never used `--admin`.
+    if (-not (Test-Path -LiteralPath $mergeArgs)) { throw "no merge argv was recorded - the --admin assertion would be vacuous" }
+    $argv = (Get-Content -LiteralPath $mergeArgs -Raw).Trim()
+    if ($argv -match "--admin") { throw "land-machine-pr must NEVER merge with --admin, got argv: $argv" }
+    if ($argv -notmatch "--squash") { throw "expected a squash merge, got argv: $argv" }
+    $prN = [regex]::Match($okStr, "/pull/(\d+)").Groups[1].Value
+    if (-not $prN) { throw "no PR number parsed: $okStr" }
+    $prObj = Get-Content (Join-Path $env:FREDO_MOCK_STORE "prs\$prN.json") -Raw | ConvertFrom-Json
+    if ($prObj.state -ne "MERGED") { throw "the machine PR should be MERGED, got $($prObj.state)" }
+    if ($prObj.head -ne $branch) { throw "the machine PR head should be $branch, got $($prObj.head)" }
+    $ev = Get-Content (Mock-MachineLog) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event recorded" }
+    if ($ev.attributes.branch -ne $branch) { throw "event branch wrong: $($ev.attributes.branch)" }
+    if ($ev.attributes.pr -ne "$prN") { throw "event pr wrong: $($ev.attributes.pr)" }
+    if ($ev.attributes.url -notmatch "/pull/$prN") { throw "event url wrong: $($ev.attributes.url)" }
+    return "land-machine-pr: undeclared dirty path REFUSED by name before any write (staging.refused, no PR, no checkout); declared+green merges with NO --admin (argv asserted) and records branch/pr/url/merged (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $mergeArgs -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "checkout-base") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mtest$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mtest$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Delta 3 — a `skipped` leg is NOT a green. `validate` is a rollup that accepts `skipped`
+# for its legs, so `validate == success` is ALSO satisfiable with `docs-validate`,
+# `rust-validate` and `ui-validate` all skipped. The gate must assert the LEGS THAT
+# SHOULD HAVE RUN actually ran. This pin drives all three arms plus the state-not-exit
+# verification:
+#   - RED : aggregate SUCCESS with docs-validate SKIPPED (an all-skipped run) → refused,
+#           naming the leg and its conclusion;
+#   - RED : NO checks at all → refused as a could-not-run reading (never a pass);
+#   - RED : a conclusively FAILED check → refused immediately;
+#   - GREEN: green leg + a merge command that ERRORS but leaves the PR MERGED → the
+#           STATE is the verdict, so success is recorded with merge_cmd_error:true.
+Test-Script "land-machine-pr refuses an all-skipped rollup and an empty check scan" {
+  $url = Mock-IssueCreate "temp: machine legs" "machine legs scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $cmdErr = Join-Path $env:FREDO_MOCK_STORE "maint-merge-command-error"
+  $declared = "docs/FAQ.md"
+  $branch = "maint/mlegs$issueNum"
+  try {
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    # --- RED: the rollup is green but the docs leg SKIPPED. ---
+    [System.IO.File]::WriteAllText($validate, "all-skipped", [System.Text.UTF8Encoding]::new($false))
+    $skip = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $skipStr = if ($skip -is [array]) { $skip -join "`n" } else { "$skip" }
+    if ($LASTEXITCODE -eq 0) { throw "an all-skipped rollup must REFUSE, got: $skipStr" }
+    if ($skipStr -notmatch "docs-validate") { throw "the refusal must NAME the skipped leg, got: $skipStr" }
+    if ($skipStr -notmatch "SKIPPED") { throw "the refusal must state the leg SKIPPED, got: $skipStr" }
+    if ($skipStr -notmatch "CHECK population") { throw "the check population must be printed, got: $skipStr" }
+    if ($skipStr -match "MACHINE PR MERGED") { throw "an all-skipped rollup must never merge, got: $skipStr" }
+    $global:LASTEXITCODE = 0
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    # --- RED: an EMPTY check population is could-not-run, not a pass. ---
+    [System.IO.File]::WriteAllText($validate, "absent", [System.Text.UTF8Encoding]::new($false))
+    $none = & rust-script $ps --agent machinist --action land-machine-pr --branch "$branch-2" --path $declared 2>&1
+    $noneStr = if ($none -is [array]) { $none -join "`n" } else { "$none" }
+    if ($LASTEXITCODE -eq 0) { throw "an empty check population must REFUSE, got: $noneStr" }
+    if ($noneStr -notmatch "ZERO checks") { throw "the empty scan must be named, got: $noneStr" }
+    if ($noneStr -notmatch "EMPTY population") { throw "the refusal must state the empty-population rule (G-524), got: $noneStr" }
+    $global:LASTEXITCODE = 0
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    # --- RED: a conclusively failed check refuses now, not at the timeout. ---
+    [System.IO.File]::WriteAllText($validate, "failure", [System.Text.UTF8Encoding]::new($false))
+    $fail = & rust-script $ps --agent machinist --action land-machine-pr --branch "$branch-3" --path $declared 2>&1
+    $failStr = if ($fail -is [array]) { $fail -join "`n" } else { "$fail" }
+    if ($LASTEXITCODE -eq 0) { throw "a failed check must REFUSE, got: $failStr" }
+    if ($failStr -notmatch "conclusively FAILED") { throw "expected the conclusive-failure refusal, got: $failStr" }
+    $global:LASTEXITCODE = 0
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    # --- GREEN + STATE-NOT-EXIT-STATUS: the merge command errors, the PR is MERGED. ---
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path $cmdErr -Force | Out-Null
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch "$branch-4" --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a MERGED PR must not fail the landing on a merge-command error: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    $ev = Get-Content (Mock-MachineLog) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event after a merge-command error" }
+    if ($ev.attributes.merge_cmd_error -ne "true") { throw "the event must flag merge_cmd_error:true, got: $($ev.attributes.merge_cmd_error)" }
+    return "land-machine-pr: all-skipped rollup + empty scan + failed check all REFUSED (leg named, population printed); a MERGED PR records success despite a merge-command error (#$issueNum)"
+  } finally {
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $cmdErr -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($b in @("mlegs$issueNum", "mlegs$issueNum-2", "mlegs$issueNum-3", "mlegs$issueNum-4")) {
+      Remove-Item (Mock-StorePath "refs\maint\$b") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\maint\$b") -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# The MACHINE LEDGER. A machine landing belongs to no spec; recording it in
+# `issues/0.jsonl` put real evidence inside a file `is_fixture_issue` declares a harness
+# fixture and that this harness writes and sweeps (G1 / G-540) — the next validation run
+# could erase a landing and `verify` would truthfully report a clean log missing it.
+# This pin drives all three properties:
+#   - the record lands in `state/machine-landings.jsonl` and `issues/0.jsonl` is
+#     BYTE-IDENTICAL before and after (asserted on the content, not on existence);
+#   - `--action verify` reads `INTEGRITY: OK` with the machine log present, and FLAGS a
+#     deliberately corrupted line in it (a new append-only log the anti-tamper gate
+#     ignored would be a hole, not a feature);
+#   - the event still parses with its landing attributes from the machine log.
+Test-Script "land-machine-pr records to the machine ledger, leaves the fixture log untouched, and verify covers it" {
+  $url = Mock-IssueCreate "temp: machine ledger" "machine ledger scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $declared = "docs/FAQ.md"
+  $branch = "maint/mledger$issueNum"
+  $fixtureLog = Mock-IssueLog 0
+  $machineLog = Mock-MachineLog
+  try {
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    # A pre-existing fixture log with known content: the byte-comparison needs a subject,
+    # and an ABSENT file would satisfy "unchanged" vacuously.
+    New-Item -ItemType Directory -Path (Split-Path -Parent $fixtureLog) -Force | Out-Null
+    $fixtureBefore = '{"ts":"2026-11-30T00:00:00Z","event_id":"fixture-0-a","event_name":"state_machine.call","actor":"tester","entity":{"issueId":"0"},"phase":"intake","outcome":"success","attempt":1,"correlation_id":"issue-0","attributes":{},"message":""}'
+    [System.IO.File]::WriteAllText($fixtureLog, $fixtureBefore + "`n", [System.Text.UTF8Encoding]::new($false))
+    $fixtureBytesBefore = (Get-FileHash -LiteralPath $fixtureLog -Algorithm SHA256).Hash
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "the landing must merge: $okStr" }
+    # (1) The record is in the MACHINE log, and the fixture log is byte-identical.
+    if (-not (Test-Path -LiteralPath $machineLog)) { throw "no machine-landings.jsonl was written" }
+    if ((Get-FileHash -LiteralPath $fixtureLog -Algorithm SHA256).Hash -ne $fixtureBytesBefore) {
+      throw "land-machine-pr wrote into the harness fixture log issues/0.jsonl - real evidence now lives in a store the harness sweeps (G1/G-540)"
+    }
+    $ev = Get-Content -LiteralPath $machineLog | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event in the machine ledger" }
+    if ($ev.attributes.branch -ne $branch) { throw "machine-ledger event branch wrong: $($ev.attributes.branch)" }
+    if (-not $ev.attributes.pr) { throw "machine-ledger event is missing its pr attribute" }
+    if ($ev.attributes.url -notmatch "/pull/") { throw "machine-ledger event url wrong: $($ev.attributes.url)" }
+    # (2) verify covers the new log, in BOTH directions.
+    $v = & rust-script $ps --action verify 2>&1
+    $vStr = if ($v -is [array]) { $v -join "`n" } else { "$v" }
+    if ($LASTEXITCODE -ne 0) { throw "a clean machine ledger must not fail verify, got exit ${LASTEXITCODE}: $vStr" }
+    if ($vStr -notmatch "INTEGRITY: OK") { throw "expected INTEGRITY: OK, got: $vStr" }
+    Add-Content -LiteralPath $machineLog -Value "not-json-at-all"
+    $v2 = & rust-script $ps --action verify 2>&1
+    $v2Str = if ($v2 -is [array]) { $v2 -join "`n" } else { "$v2" }
+    if ($LASTEXITCODE -eq 0) { throw "a corrupted machine ledger must FAIL verify (a new log verify ignores is a hole), got: $v2Str" }
+    if ($v2Str -notmatch "machine-landings\.jsonl") { throw "the tamper report must name the machine ledger, got: $v2Str" }
+    $global:LASTEXITCODE = 0
+    return "machine ledger: land-machine-pr records to state/machine-landings.jsonl, issues/0.jsonl BYTE-IDENTICAL; verify reads OK and FLAGS a corrupted machine-log line (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $fixtureLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mledger$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mledger$issueNum") -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
   }
@@ -8095,6 +8605,7 @@ Test-Script "porcelain parsing: a trimmed first status line still yields the rig
   try {
     New-Item -ItemType File -Path $marker -Force | Out-Null
     New-Item -ItemType File -Path $trimFirst -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     Remove-Item -LiteralPath $reconciled -Force -ErrorAction SilentlyContinue
     [System.IO.File]::WriteAllText($headDiverged, "$first`nopencode.json", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText($baseEqual, "$first`nopencode.json", [System.Text.UTF8Encoding]::new($false))
@@ -8131,6 +8642,7 @@ Test-Script "maint-pr records success when the merge command errors but the PR i
   try {
     New-Item -ItemType File -Path $marker -Force | Out-Null
     New-Item -ItemType File -Path $cmdErr -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "a MERGED PR must not fail the gate on a local checkout error: $outStr" }
@@ -8182,6 +8694,7 @@ Test-Script "post-audit -> cleanup requires the merged SPEC MAINT PR" {
     if ($st.Labels -notcontains "post-audit") { throw "issue must stay post-audit after the blocked transition, got: $($st.Labels)" }
     # Once the SPEC MAINT PR force-merges (--admin), the same transition succeeds.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    Set-StagingClaim $issueNum $MaintAll
     & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1 | Out-Null
     $pout = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase cleanup 2>&1
     $poutStr = if ($pout -is [array]) { $pout -join "`n" } else { "$pout" }
@@ -9794,6 +10307,7 @@ function Mock-DriveToCleanup([int]$IssueNum, [string]$TestedCommit) {
   if ($arStr -notmatch "AUDIT PASS -> POST-AUDIT") { throw "audit-record did not reach post-audit: $arStr" }
   & rust-script $ps --issue $IssueNum --agent curator --action record-improvement --reason "harness: close-guard scratch lesson" 2>&1 | Out-Null
   New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+  Set-StagingClaim $IssueNum $MaintAll
   $mp = & rust-script $ps --issue $IssueNum --agent orchestrator --action maint-pr 2>&1
   $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
   if ($mpStr -notmatch "SPEC MAINT PR MERGED") { throw "maint-pr did not merge: $mpStr" }
