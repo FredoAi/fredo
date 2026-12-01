@@ -35,11 +35,12 @@ Therefore:
 | Pre-change worktree commit | `66ceaa03c26dee1a8a8ffea4d4455a358acee004` (detached worktree `.opencode/tmp/3236/base`) |
 | `enabled` binary | `.opencode/tmp/3236/proof/bin/tip/fredo.exe`, sha256 `7bc18f5bd765fc613fffa1598926da7843f6d1508895c82fa67c2d9e7f2a27da`, 47 989 760 B, `cargo build --release --locked` |
 | `auto` binary | `.opencode/tmp/3236/proof/bin/pre/fredo.exe`, sha256 `12e47d7113b90c7c4e13a0aa3671e3485e3dcffff43d440230b6eb3a7f7d8670`, 48 009 216 B, `cargo build --release --locked` |
+| **Shipped (reverted) binary** | `.opencode/tmp/3236/proof/bin/reverted/fredo.exe`, sha256 `dfc99c9c98679a477c2beb814202d5a77a010eef4c757a1465a54e07bfec672d`, 47 989 760 B, `cargo build --release --locked` at `d0851ca` — **the tree that actually ships** (`COMPANION_FLASH_ATTENTION = LlamaFlashAttnType::Auto`) |
 | Model pair | the documented default `~/fredo-models/gemma-4-e2b-it-qat/`, three files, sizes per `docs/SETUP.md`; resolved `modelId = gemma-4-E2B-it-qat-UD-Q4_K_XL` on `Vulkan0` (NVIDIA GeForce RTX 3060, 12 927 893 504 B total / 10 612 592 640 B free) |
 | Fixture set + seeds | six fixtures — `text-chat`/101, `skill-open-app`/202, `schema-doom-plan`/303, `vision-screen-text`/404, `vision-dense-text`/606, `audio-clip`/505 (`engine/score/fixtures.rs`); every report's per-fixture `seed` matches |
 | Baseline file | `.opencode/tests/companion/score-baseline.json` — READ ONLY, byte-identical this round; `provenance.commit` = `c5321dae9e4d32d56907121e72676bea384a8d4f` |
 | Store endpoint | **NONE SUPPLIED** — every run reports `persistence skipped (no store endpoint; pass --pg-port or --manifest)`, which is the method the #3235 A/B recorded on this host. This is disclosed, not hidden: the record's provenance is the `--report` JSON files, and no `companion.score` span rows were produced by these runs |
-| Report JSON | `.opencode/tmp/3236/proof/auto-run1.json`, `auto-run2.json`, `auto-run3.json`, `enabled-run1.json`, `enabled-run2.json` (+ each run's `.stdout.log` / `.stderr.log`) |
+| Report JSON | `.opencode/tmp/3236/proof/auto-run1.json`, `auto-run2.json`, `auto-run3.json`, `enabled-run1.json`, `enabled-run2.json`, `reverted-run1.json` (+ each run's `.stdout.log` / `.stderr.log`) |
 | Memory instrument output | `.opencode/tmp/3236/proof/mem-auto.txt`, `.opencode/tmp/3236/proof/mem-enabled.txt` |
 
 **Derivation (the harness prints COUNTERS, not rates):**
@@ -61,6 +62,7 @@ rate. "engine-start memory" is the §4 whole-process figure at engine-ready.
 | `auto` (pre-change, `66ceaa03`) | 3 | **526.5663** | 1893 / 3 594 989 | **3.9373** | 146 / 37 081 504 | (same reading, §4) | 6/6 | 0 |
 | `enabled` (post-change, `f1f60da`) | 1 | **532.9510** | 1893 / 3 551 921 | **4.0033** | 146 / 36 469 813 | 1804.10 | 6/6 | 0 |
 | `enabled` (post-change, `f1f60da`) | 2 | **524.7225** | 1893 / 3 607 621 | **3.9166** | 146 / 37 276 788 | (same reading, §4) | 6/6 | 0 |
+| **`auto` (SHIPPED, reverted, `d0851ca`)** | 1 | **511.3636** | 1893 / 3 701 867 | **3.9579** | 146 / 36 887 860 | (not re-sampled — see §7) | 6/6 | 0 |
 
 ¹ **Run 1's exit code is `not-measured`, and this is a tool defect, not a result.** `fredo.exe` is
 built for the Windows GUI subsystem, so PowerShell's `&` operator does not wait for it and
@@ -142,9 +144,9 @@ reverted-tree leg are required:**
 
 | Field | Value |
 |---|---|
-| Shipped constant value | At the head this record measures, `engine/thread.rs` still declares `pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Enabled;` — i.e. **the tree ships the measured configuration today**. The revert to `Auto` is a CODE edit the tester holds no grant for; the Orchestrator routes it and re-runs on the reverted tree, and this row is closed at the final head. |
-| Reverted-tree score run | **OWED — pending the revert.** The exact command is `fredo companion score --report .opencode/tmp/3236/proof/reverted-run1.json` on the reverted tree. It is not filled with a number here because no run has produced one; a placeholder number would be exactly the fabrication this record forbids. |
-| Disclosure | The §3 numbers describe the **`enabled`-configuration artefact** (`tip` binary sha256 `7bc18f5b…`). The `auto` numbers describe the `66ceaa03` binary (`12e47d71…`). If the shipped constant is reverted, **the shipped engine is the `auto` configuration and these §3 `enabled` numbers describe a build that is not in the tree** — they remain a valid measurement of the artefact that was tested, and they are NOT a description of what ships. |
+| Shipped constant value | `engine/thread.rs` at `d0851ca`: `pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Auto;` — **the tree ships `Auto`**, i.e. the pre-change behaviour, and the reverted binary at `.opencode/tmp/3236/proof/bin/reverted/fredo.exe` (sha256 `dfc99c9c98…`) was built from exactly that tree. |
+| Reverted-tree score run | **DONE.** `.opencode/tmp/3236/proof/reverted-run1.json` — **6 of 6 fixtures passed, `failed: 0`, `regressions: []`, exit `0`**, wall 60.97 s; derived over the six fixtures `prefill_tok_s = 1893 / 3.701867 s = 511.3636` and `decode_tok_s = 146 / 36.88786 s = 3.9579`. The reverted binary's own engine log echoes `llama_context: flash_attn            = auto` on all 17 context constructions, so the shipped artefact really does request `Auto`. |
+| Disclosure | The §3 `enabled` numbers (`tip` binary sha256 `7bc18f5b…`) describe the **NON-SHIPPED** `Enabled` artefact; the `auto` numbers describe the `66ceaa03` pre-change binary (`12e47d71…`); the **shipped** artefact is the reverted `d0851ca` binary (`dfc99c9c…`), whose one run is the last row of §3. The shipped value is `Auto` and the §3 `enabled` rows are NOT a description of what ships. |
 
 ## 5. What this decision explicitly does NOT rely on
 
@@ -168,5 +170,40 @@ machine whose enumeration shows no usable GPU; that projection rests on the pure
 `engine_constructs_twice_full_offload_then_zero_offload`, which are unit-level and are **not** a
 substitute for a live GPU-less host. The coerced-enumeration seam is never used as evidence
 (F-235).
+
+## 7. The limits and gaps THIS record carries (stated so no later reader has to re-derive them)
+
+1. **The `Enabled` configuration is NOT what ships.** AC3's `enabled` rows measure an artefact
+   (`tip` binary `7bc18f5b…`) that the decision deliberately did not ship. The shipped artefact is
+   the reverted `Auto` binary (`dfc99c9c…`, §3 last row). Read §3's `enabled` columns as "what
+   forcing it would have bought" — which was nothing measurable.
+2. **F-229's `mtpStats`-ABSENT pairing premise is DRIFTED, not satisfied.** The QA row requires the
+   paired `get_llama_server_status` to carry NO `mtpStats` key at the sampling moment, on the rule
+   "absent until a turn has run". On BOTH builds a freshly loaded engine publishes
+   `{"draftCalls":0,"draftsAccepted":0,"draftsProposed":0}` because `EngineState::snapshot()` sets
+   `mtp_stats: Some(...)` as soon as a context exists. Zero-turns-served is therefore established by
+   the all-zero counters plus the fact that **no turn was requested on either boot** — never by key
+   absence. Neither reading was taken after a turn. Recorded as drift (G-536: the tree wins over the
+   row's premise), not silently reinterpreted as a pass.
+3. **Engine-start memory is a ONE-SAMPLE-PER-CONFIGURATION reading.** F-229 specifies exactly one
+   reading each, so there is **no memory repeat spread** and the decision rule's clause (iii) has no
+   noise band to test its +6.15 MiB against. The two readings were also taken at different offsets
+   from process start (`enabled` 43 s, `auto` 15 s). The figures are a whole-process working set
+   (webview + PG client + model loader), meaningful only as a same-host before/after delta.
+4. **The score runs persisted NOTHING — there are no `companion.score` span rows from them.** Every
+   run reports `persistence skipped (no store endpoint; pass --pg-port or --manifest)`, which is the
+   method the #3235 A/B recorded on this host (the CLI's store password is keychain-only and not
+   reachable from the tester's sandbox). **QA row F-234's "one `companion.score` row per fixture per
+   configuration run" is therefore NOT satisfied by this round's CLI evidence**; it is a named gap
+   on the live-evidence channel, carried to the `## Tests Runs` verdict. This record's provenance is
+   the `--report` JSON files above, not store rows.
+5. **`Auto` makes the deletion control value-invisible, and a static pin now carries it.** With the
+   shipped value equal to the pinned crate's default, "explicitly request `Auto`" and "delete the
+   builder call" construct identical params, so no read-back assertion can see a deletion. The
+   control is carried instead by `tests/flash_attention_call_sites.rs` (2 static pins over the
+   shipped sources); deleting the draft's setter reddens its second test (`1 passed / 1 failed`).
+6. **Prefill is recorded for completeness and is NOT what AC3's decision turns on beyond clause
+   (ii).** The pooled prefill denominator includes the media fixtures' image/audio tokens; the
+   decode rate is the throughput number that matters for the attention path.
 
 *Authored by Tester*
