@@ -85,7 +85,7 @@ impl Default for SamplingSettings {
 ///
 /// Declared as data so the pure pin below can assert the ORDER without loading a
 /// model — a reordering silently changes which candidates survive and must never
-/// happen unnoticed. [`truncators`] is DRIVEN BY this array, so the constructed
+/// happen unnoticed. `truncators` is DRIVEN BY this array, so the constructed
 /// chain cannot drift from it: the tokens here are the ONLY place the order is
 /// spelled out, and `the_built_truncator_chain_is_the_declared_order` pins the
 /// built members' names as a second, independently-worded literal.
@@ -95,7 +95,7 @@ pub const SAMPLER_CHAIN_ORDER: [&str; 4] = ["temp", "top_k", "top_p", "dist"];
 /// [`SamplingSettings::default`] so a one-sided edit reddens the pin below.
 ///
 /// This is the set a scored run asserts before it starts an engine: the spike
-/// behind [`the_built_truncator_chain_is_the_declared_order`] may only ever move
+/// behind `the_built_truncator_chain_is_the_declared_order` may only ever move
 /// the ORDER, so the values are re-stated here and compared at run time rather
 /// than read back from the type that a drift would have edited.
 pub const REFERENCE_TEMP: f32 = 1.0;
