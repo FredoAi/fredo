@@ -203,17 +203,17 @@ if ($TargetDir -ne "") { $targetEcho = $TargetDir }
 $headerLines = @(
     "# One arm of the #3237 quantized-KV-cache measurement.",
     "# The report JSON carries NO cache-type field: the arm's identity is THIS file.",
-    "arm: " + $Arm,
-    "set: " + $Set,
-    "commit: " + $testedCommit,
-    "cwd: " + $repoRoot,
+    ("arm: " + $Arm),
+    ("set: " + $Set),
+    ("commit: " + $testedCommit),
+    ("cwd: " + $repoRoot),
     "env:",
-    "  FREDO_COMPANION_TEST_KV_CACHE=" + $Arm,
-    "  FREDO_COMPANION_MODELS_DIR=" + $modelsEcho,
-    "  CARGO_TARGET_DIR=" + $targetEcho,
+    ("  FREDO_COMPANION_TEST_KV_CACHE=" + $Arm),
+    ("  FREDO_COMPANION_MODELS_DIR=" + $modelsEcho),
+    ("  CARGO_TARGET_DIR=" + $targetEcho),
     "argv:",
-    "  " + $inner,
-    "report: " + $reportPath
+    ("  " + $inner),
+    ("report: " + $reportPath)
 )
 [System.IO.File]::WriteAllText($commandPath, (($headerLines -join "`r`n") + "`r`n"), (New-Object System.Text.ASCIIEncoding))
 
@@ -269,12 +269,12 @@ if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
 }
 
 $trailerLines = @(
-    "exitcode: " + $scoreExit,
-    "report_status: " + $(if ($reportStatus -ne "") { $reportStatus } else { "(no report)" }),
-    "total: " + $reportTotal,
-    "passed: " + $reportPassed,
-    "failed: " + $reportFailed,
-    "detail: " + $reportDetail
+    ("exitcode: " + $scoreExit),
+    ("report_status: " + $(if ($reportStatus -ne "") { $reportStatus } else { "(no report)" })),
+    ("total: " + $reportTotal),
+    ("passed: " + $reportPassed),
+    ("failed: " + $reportFailed),
+    ("detail: " + $reportDetail)
 )
 $full = (($headerLines + $trailerLines) -join "`r`n") + "`r`n"
 [System.IO.File]::WriteAllText($commandPath, $full, (New-Object System.Text.ASCIIEncoding))
