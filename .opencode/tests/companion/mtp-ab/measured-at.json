@@ -1,0 +1,7 @@
+{
+  "issue": 3235,
+  "measuredTip": "0af6d656f16926fd384a628b45db40a4074b0999",
+  "sequencedAfter": 3236,
+  "modelRevision": "66a399f68ddd113b06dff02fca9523e55465d11d",
+  "note": "Provenance for the ST-2 arm matrix: the worktree HEAD the arm builds were taken from (git rev-parse HEAD), the #3236 sequencing stamp, and the pinned model revision the temporary d2-q8/d4-q8 manifest edits named. The reducer reads this file so no commit sha or revision is typed into the generator."
+}
