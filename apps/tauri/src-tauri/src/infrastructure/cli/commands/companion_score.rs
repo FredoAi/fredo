@@ -45,6 +45,9 @@ use serde::Deserialize;
 
 use crate::applications::llm_server::engine::handle::CompanionEngineHandle;
 use crate::applications::llm_server::engine::paths;
+use crate::applications::llm_server::engine::sampling::{
+    self, SamplingSettings,
+};
 use crate::applications::llm_server::engine::score::baseline::{
     self, CompanionScoreBaseline, DEFAULT_BASELINE_PATH,
 };
@@ -228,6 +231,24 @@ async fn score_with_models_dir(
         }
     }
 
+    // AC2 (Spec #3238): the four reference sampling values are asserted IN THE
+    // RUN — in the process that then starts the engine, before it starts — so a
+    // spike that moved a value instead of the chain ORDER cannot produce a score
+    // attributed to an order. The models skip above still wins (a model-less host
+    // reports 3, never 2), and a refusal writes no span: nothing is persisted
+    // before this point.
+    let settings = SamplingSettings::default();
+    if let Some(mismatch) = sampling::reference_values_mismatch(&settings) {
+        return (
+            usage_report(format!(
+                "the companion sampling values drifted from the reference set: {mismatch}"
+            )),
+            EXIT_USAGE,
+        );
+    }
+    let settings_echo = settings_echo(&settings);
+    eprintln!("fredo companion score: {settings_echo}");
+
     // Spawn THIS invocation's own engine handle; nothing process-global is touched.
     let handle = CompanionEngineHandle::spawn();
     let started = handle.start(engine_paths.clone(), CompanionBackendMode::Auto);
@@ -275,7 +296,9 @@ async fn score_with_models_dir(
             baseline_path.display()
         ),
     };
-    let detail = format!("{passed} of {total} fixtures passed{comparison}{persist_note}");
+    let detail = format!(
+        "{settings_echo}; {passed} of {total} fixtures passed{comparison}{persist_note}"
+    );
     let report = CompanionScoreReport::scored(results, regressions, newly_passing, detail);
     let exit_code = if report.failed > 0 || !report.regressions.is_empty() {
         EXIT_FAIL
@@ -297,6 +320,18 @@ async fn persist_results(
         .persist(results)
         .await
         .map_err(|error| format!("the score records could not be written: {error}"))
+}
+
+/// The four pinned reference values as ONE line — echoed to stderr and prefixed
+/// into the report's `detail` (AC2's visible half, Spec #3238).
+///
+/// Deliberately a fixed format: the echo is a RECORD a reviewer reads back, so
+/// its spelling is pinned by a unit test rather than left to the formatter.
+fn settings_echo(settings: &SamplingSettings) -> String {
+    format!(
+        "settings: temp={:.1} top_p={} top_k={} ctx={}",
+        settings.temp, settings.top_p, settings.top_k, settings.ctx_size
+    )
 }
 
 /// A usage/precondition report (no fixture ran) with `detail`.
@@ -561,6 +596,17 @@ mod tests {
                 .any(|file| file.ends_with("gemma-4-e2b-it-qat/mmproj-BF16.gguf")),
             "the skip must name the missing files: {:?}",
             report.missing_files
+        );
+    }
+
+    /// AC2 (Spec #3238): the four reference values are asserted in the run and
+    /// echoed as ONE fixed line — the format is pinned so the record's readers
+    /// can read it back, and so a silent formatter change cannot move it.
+    #[test]
+    fn the_settings_echo_is_the_reference_line() {
+        assert_eq!(
+            settings_echo(&SamplingSettings::default()),
+            "settings: temp=1.0 top_p=0.95 top_k=64 ctx=131072"
         );
     }
 
