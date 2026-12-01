@@ -66,6 +66,7 @@ use std::sync::{Arc, Mutex};
 use llama_cpp_4::context::params::{LlamaContextParams, LlamaFlashAttnType};
 use llama_cpp_4::llama_backend::LlamaBackend;
 use llama_cpp_4::mtmd::MtmdContext;
+use llama_cpp_4::quantize::GgmlType;
 use llama_cpp_4::token::LlamaToken;
 
 use super::chat_format::ChatFormat;
@@ -744,14 +745,95 @@ pub const COMPANION_N_UBATCH: u32 = 2048;
 /// decision is a one-symbol flip plus this module's pins.
 pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Auto;
 
+/// TEST-ONLY induction seam: the KV cache type pair every TARGET context is
+/// built with (Spec #3237, ST-1).
+///
+/// A spike measures whether a quantized KV cache is worth the memory it frees at
+/// the shipped 131,072-token window, so it must be able to CREATE a context with
+/// a chosen cache pair without shipping one. This lever is that ability, and it
+/// is the exact shape of the shipped device seam
+/// ([`device::COMPANION_FORCE_CPU_ENV`] / [`device::force_cpu_with`] /
+/// [`device::force_cpu`], `engine/device.rs:39-65`): a PURE rule
+/// ([`kv_cache_types_with`]) plus a thin environment reader
+/// ([`kv_cache_types`]).
+///
+/// The lever is never persisted, never on `LlamaServerStatus`, never rendered,
+/// and it is INERT when unset — the pair it then resolves is `F16/F16`, which is
+/// the pinned crate's own default, so the constructed params are byte-identical
+/// on the cache/FA axes to the pre-lever engine.
+///
+/// Deliberately NOT `#[cfg(test)]`-gated: the tester drives the compiled
+/// `fredo companion score` binary (not a `cargo test` binary), so a test-only
+/// gate would make the seam unreachable from the harness.
+pub const COMPANION_TEST_KV_CACHE_ENV: &str = "FREDO_COMPANION_TEST_KV_CACHE";
+
+/// The pure KV-cache lever rule (Spec #3237, ST-1).
+///
+/// `q8_0` / `q4_0` (trimmed, case-insensitive) select their pair; **everything
+/// else** — unset, blank, `f16`, and any junk token — selects the inert
+/// `F16/F16`. Unknown values deliberately fail INERT rather than guessed: the
+/// lever exists to measure, never to silently pick a cache type a run did not
+/// ask for.
+///
+/// Split from [`kv_cache_types`] so the contract is unit-pinnable WITHOUT
+/// mutating process-global environment state (G-222) — the same split as
+/// [`device::force_cpu_with`].
+pub fn kv_cache_types_with(value: Option<&str>) -> (GgmlType, GgmlType) {
+    match value.map(str::trim) {
+        Some(raw) if raw.eq_ignore_ascii_case("q8_0") => (GgmlType::Q8_0, GgmlType::Q8_0),
+        Some(raw) if raw.eq_ignore_ascii_case("q4_0") => (GgmlType::Q4_0, GgmlType::Q4_0),
+        _ => (GgmlType::F16, GgmlType::F16),
+    }
+}
+
+/// Resolve the KV-cache lever from the process environment. Inert by default.
+pub fn kv_cache_types() -> (GgmlType, GgmlType) {
+    kv_cache_types_with(std::env::var(COMPANION_TEST_KV_CACHE_ENV).ok().as_deref())
+}
+
 /// Build the context parameters from the relocated sampling defaults.
+///
+/// The cache pair comes from the TEST-ONLY lever ([`kv_cache_types`]), so an
+/// unset lever reproduces the shipped `F16/F16` context exactly.
 pub fn context_params(settings: &SamplingSettings) -> LlamaContextParams {
+    let (type_k, type_v) = kv_cache_types();
+    context_params_with_kv(settings, type_k, type_v)
+}
+
+/// Build the context parameters with an EXPLICIT KV cache pair (Spec #3237,
+/// ST-1).
+///
+/// Every shipped axis is carried unchanged and in the same order as before the
+/// seam existed; only the two cache-type builder calls are new, and `F16/F16`
+/// (the crate default) is the pair [`context_params`] passes when the lever is
+/// inert. Flash attention stays the decided [`COMPANION_FLASH_ATTENTION`] — this
+/// seam must never re-point it (Spec #3236 owns that decision, and a probe that
+/// forced it would measure a configuration the product does not ship).
+pub fn context_params_with_kv(
+    settings: &SamplingSettings,
+    type_k: GgmlType,
+    type_v: GgmlType,
+) -> LlamaContextParams {
     LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(settings.ctx_size))
         .with_n_threads(settings.threads)
         .with_n_threads_batch(settings.threads_batch)
         .with_n_ubatch(COMPANION_N_UBATCH)
+        .with_cache_type_k(type_k)
+        .with_cache_type_v(type_v)
         .with_flash_attn_type(COMPANION_FLASH_ATTENTION)
+}
+
+/// Acquire the engine-start serialisation lock (Spec #3237, ST-1).
+///
+/// `LlamaBackend::init()` is a process-once gate, so anything that initialises
+/// the backend itself — the kv-cache spike's probe does — must be the only live
+/// engine in the process, exactly like [`try_start`]. Exposing the lock keeps
+/// ONE serialisation point instead of a second, unsynchronised one.
+pub(crate) fn lock_engine_serial() -> std::sync::MutexGuard<'static, ()> {
+    START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Serialises one engine start at a time across the whole process.
@@ -1193,6 +1275,112 @@ mod tests {
              (.opencode/tests/companion/flash-attention-decision.md, AC4 \"do not ship\", \
              clause (ii)); flipping it must update this pin and the record"
         );
+    }
+
+    /// Spec #3237 ST-1: the KV-cache lever's PURE rule (G-222 — no process-env
+    /// mutation). Every unset / blank / `f16` / junk value resolves the inert
+    /// `F16/F16` pair; only the two NAMED quantized tokens move it.
+    ///
+    /// Named mutation (must redden this pin): make the fallback arm return
+    /// `Q8_0`, or make a junk token select a pair.
+    #[test]
+    fn the_kv_cache_lever_is_inert_until_a_named_pair_is_asked_for() {
+        for inert in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("f16"),
+            Some("F16"),
+            Some("junk"),
+            // A REAL `GgmlType` that the spike deliberately does not expose.
+            Some("q5_1"),
+        ] {
+            assert_eq!(
+                kv_cache_types_with(inert),
+                (GgmlType::F16, GgmlType::F16),
+                "value {inert:?} must resolve the inert F16/F16 pair"
+            );
+        }
+        assert_eq!(
+            kv_cache_types_with(Some("q8_0")),
+            (GgmlType::Q8_0, GgmlType::Q8_0),
+            "the named q8_0 token selects its pair"
+        );
+        assert_eq!(
+            kv_cache_types_with(Some(" Q4_0 ")),
+            (GgmlType::Q4_0, GgmlType::Q4_0),
+            "the lever trims and compares case-insensitively, like the device seam"
+        );
+        assert_eq!(
+            COMPANION_TEST_KV_CACHE_ENV,
+            "FREDO_COMPANION_TEST_KV_CACHE",
+            "the lever's name is the one the spike's record and the harness use"
+        );
+    }
+
+    /// Spec #3237 ST-1: with the lever INERT the emitted params are byte-identical
+    /// on the cache/FA axes to the pre-lever engine — `F16/F16` is the pinned
+    /// crate default, and flash attention stays the decided value.
+    ///
+    /// Failability control is in the assertion set: the `Q8_0/Q8_0` pair must
+    /// MOVE both axes, so a seam wired to a constant cannot pass this pin.
+    #[test]
+    fn the_inert_cache_pair_reproduces_the_shipped_context_axes() {
+        let settings = SamplingSettings::default();
+        let crate_default = LlamaContextParams::default();
+        let shipped = context_params_with_kv(&settings, GgmlType::F16, GgmlType::F16);
+
+        assert_eq!(
+            shipped.cache_type_k(),
+            crate_default.cache_type_k(),
+            "the inert pair must reproduce the crate's default K cache type"
+        );
+        assert_eq!(
+            shipped.cache_type_v(),
+            crate_default.cache_type_v(),
+            "the inert pair must reproduce the crate's default V cache type"
+        );
+        assert_eq!(
+            shipped.flash_attn_type(),
+            COMPANION_FLASH_ATTENTION,
+            "the seam must never re-point the decided flash-attention mode"
+        );
+        assert_eq!(shipped.n_ctx().map(NonZeroU32::get), Some(131_072));
+        assert_eq!(shipped.n_threads(), 6);
+        assert_eq!(shipped.n_threads_batch(), 12);
+        assert_eq!(shipped.n_ubatch(), COMPANION_N_UBATCH);
+
+        let quantized = context_params_with_kv(&settings, GgmlType::Q8_0, GgmlType::Q8_0);
+        assert_ne!(
+            quantized.cache_type_k(),
+            shipped.cache_type_k(),
+            "a quantized pair must move the K axis (the seam is wired, not constant)"
+        );
+        assert_ne!(
+            quantized.cache_type_v(),
+            shipped.cache_type_v(),
+            "a quantized pair must move the V axis (the seam is wired, not constant)"
+        );
+    }
+
+    /// Spec #3237 ST-1: [`context_params`] delegates to the lever — the pair it
+    /// emits is always the pair the reader resolves, on every axis.
+    ///
+    /// Reads the process env but never mutates it (G-222): the two sides move
+    /// together whatever the ambient value is.
+    #[test]
+    fn context_params_delegates_to_the_kv_cache_lever() {
+        let settings = SamplingSettings::default();
+        let (type_k, type_v) = kv_cache_types();
+        let via_lever = context_params(&settings);
+        let explicit = context_params_with_kv(&settings, type_k, type_v);
+        assert_eq!(via_lever.cache_type_k(), explicit.cache_type_k());
+        assert_eq!(via_lever.cache_type_v(), explicit.cache_type_v());
+        assert_eq!(via_lever.n_ctx(), explicit.n_ctx());
+        assert_eq!(via_lever.n_threads(), explicit.n_threads());
+        assert_eq!(via_lever.n_threads_batch(), explicit.n_threads_batch());
+        assert_eq!(via_lever.n_ubatch(), explicit.n_ubatch());
+        assert_eq!(via_lever.flash_attn_type(), explicit.flash_attn_type());
     }
 
     /// The prompt budget keeps room for the completion: a prompt that fits is left

@@ -44,6 +44,7 @@ use clap::Args;
 use serde::Deserialize;
 
 use crate::applications::llm_server::engine::handle::CompanionEngineHandle;
+use crate::applications::llm_server::engine::kv_cache_spike;
 use crate::applications::llm_server::engine::paths;
 use crate::applications::llm_server::engine::sampling::{
     self, SamplingSettings,
@@ -104,6 +105,12 @@ pub struct ScoreArgs {
     /// its expectation).
     #[arg(long, value_name = "PATH")]
     pub fixtures: Option<PathBuf>,
+    /// Run the quantized-KV-cache prerequisite probe instead of scoring: create
+    /// one context per candidate cache pair (`f16`, `q8_0`, `q4_0`) at the
+    /// shipped 131,072-token window and print ggml's per-buffer memory accounting
+    /// (Spec #3237, ST-1).
+    #[arg(long)]
+    pub kv_cache_spike: bool,
 }
 
 /// The ONE JSON object the runner prints — either the scored report or the
@@ -128,6 +135,9 @@ impl ScoreOutcome {
 
 /// Run `fredo companion score`: print ONE JSON object on stdout and exit 0/1/2/3.
 pub async fn run_score(args: &ScoreArgs) -> anyhow::Result<()> {
+    if args.kv_cache_spike {
+        return run_kv_cache_spike(args);
+    }
     let (outcome, exit_code) = score(args).await;
     let json = outcome.to_json()?;
     // Flush explicitly: `process::exit` must not race a buffered stdout on the
@@ -144,6 +154,62 @@ pub async fn run_score(args: &ScoreArgs) -> anyhow::Result<()> {
         }
     }
     std::process::exit(exit_code);
+}
+
+/// `--kv-cache-spike`: the quantized-KV-cache prerequisite probe (Spec #3237,
+/// ST-1).
+///
+/// Creates one context per candidate cache pair at the shipped 131,072-token
+/// window and prints (plus writes, when `--report` is given) ggml's own
+/// per-buffer memory accounting. Exit codes:
+///
+/// * `0` — the probe RAN. A REFUSED `f16` control is the record's BLOCKED
+///   branch, not a CLI failure: the report's `controlCreated` carries the
+///   verdict (and stderr names it), because both branches are legitimate
+///   completions of the spike.
+/// * `1` — the probe could not load the model (the typed error is printed).
+/// * `3` — the pinned model files are absent — the same named skip the scoring
+///   run takes (AC-5). Nothing ran and nothing is reported.
+fn run_kv_cache_spike(args: &ScoreArgs) -> anyhow::Result<()> {
+    let models_dir = resolve_models_dir();
+    let missing: Vec<String> = missing_files(&models_dir, &default_manifest())
+        .iter()
+        .map(|status| status.relative_path.clone())
+        .collect();
+    if !missing.is_empty() {
+        eprintln!(
+            "fredo companion score --kv-cache-spike: missing model file(s): {} — set \
+             {MODELS_DIR_LEVER} to a manifest-shaped models dir. Nothing ran.",
+            missing.join(", ")
+        );
+        std::process::exit(EXIT_SKIPPED);
+    }
+
+    let report = match kv_cache_spike::probe_default() {
+        Ok(report) => report,
+        Err((code, detail)) => {
+            eprintln!("fredo companion score --kv-cache-spike: {code:?}: {detail}");
+            std::process::exit(EXIT_FAIL);
+        }
+    };
+    let json = kv_cache_spike::report_json(&report)?;
+    // Flush explicitly: `process::exit` must not race a buffered stdout on the
+    // release (windows-subsystem) binary whose stdout is redirected by the
+    // caller (the same rule the scoring run follows).
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "{json}")?;
+    stdout.flush()?;
+    if let Some(path) = args.report.as_deref() {
+        std::fs::write(path, format!("{json}\n"))?;
+    }
+    if !report.control_created() {
+        eprintln!(
+            "fredo companion score --kv-cache-spike: the f16 control was REFUSED at {} tokens — \
+             this is the record's BLOCKED branch (each candidate's typed error is in the report).",
+            report.n_ctx_requested
+        );
+    }
+    std::process::exit(EXIT_PASS);
 }
 
 /// Build the report and its exit code. Pure over the engine/store boundary, so
@@ -566,6 +632,7 @@ mod tests {
             manifest: None,
             report: None,
             fixtures: None,
+            kv_cache_spike: false,
         }
     }
 
