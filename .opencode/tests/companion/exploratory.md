@@ -657,3 +657,59 @@
 - Does a second, concurrent `fredo companion score` (the process-once `LlamaBackend` and the
   `START_LOCK`) fail closed with a named error, or do the two runs interleave spans? (Extends
   E-86 to the A/B's 15-run sequence.)
+
+## #3236 extension — flash-attention probes
+
+- [ ] E-93: **A declined request leaves the status in a stale prior value.** Load the engine
+      (status carries `flashAttention`), then `stop_llama_server` and immediately re-read
+      `get_llama_server_status`; then start a load and read the status WHILE `starting: true`;
+      then repeat a start/stop cycle a few times.
+      **Expected:** after a stop the `flashAttention` key is ABSENT (not a retained prior value);
+      while `starting: true` it is ABSENT (no context exists yet). **A key retained across a stop,
+      or present while a start is in flight, is a finding** (promotes to F-221/F-220).
+      Also record what the status says on a load that FAILS (typed refusal): the key must not
+      appear as if a context had been built.
+
+- [ ] E-94: **Enabling FA on the target but not the draft degrades silently.** On a scratch tree
+      only (never the spec branch), remove the draft's `with_flash_attn_type` call so the draft
+      keeps `Auto` while the target is `Enabled`; run the `[CLI]` score.
+      **Expected:** either the fixtures still pass with a recorded (small) throughput change, or a
+      fixture regresses. **Record which**, because a silent target/draft divergence is exactly the
+      class the parity pin (F-218) exists to prevent — if the score does NOT move, say so, and the
+      parity pin's value is correctness-by-construction rather than a measured delta.
+      **Restore the scratch tree afterwards; the spec branch must not carry this mutation.**
+
+- [ ] E-95: **What engine start reports on a machine with no Vulkan device.** With
+      `FREDO_COMPANION_FORCE_CPU=1` (an ENVIRONMENT probe only — **NOT valid AC5 evidence**, see
+      F-235) and separately with `llama_server_backend` = `gpu` on a host whose enumeration shows
+      no usable GPU, start the engine.
+      **Expected:** `gpu` mode is the typed `GpuUnavailable` refusal (never a silent CPU
+      fallback); `auto` mode starts on the CPU. Record the reported `backend`, the `devices` list,
+      and whether `flashAttention` is present. **A refusal is the correct result, not a defect** —
+      record the typed code. This probe exists because the coerced enumeration is NOT a
+      zero-offload run: never cite it as one.
+
+- [ ] E-96: **A backend that declines FA shows up only as throughput.** If F-227's `enabled`
+      configuration turns out SLOWER than `auto` in both runs, or the two configurations' ranges
+      overlap entirely, investigate: is it a measurement artefact (a cold cache, a background
+      load, a second `fredo` process — see F-229's ambiguity refusal), or a genuine silent CPU
+      fallback?
+      **Expected:** record the diagnosis with the numbers. **A silent fallback is a real product
+      finding for #3237's prerequisite** (a forced-Enabled build silently running FA on the CPU
+      means "FA is enabled" does not mean "a quantized V cache will work"). Never paper over a
+      negative measurement as noise.
+
+- [ ] E-97: **Two runs of the harness at once.** Start a second `fredo companion score` while the
+      first is mid-run — the process-once `LlamaBackend` and the shared `telemetry_spans` store
+      are one-per-resource.
+      **Expected:** the second fails closed with a named error, OR the two runs' span sets stay
+      distinguishable in the store. Record the resolved discipline. **A second run that silently
+      interleaves rows into the first run's span set is a finding** (it would corrupt F-226/F-227's
+      readings, promotes to R-78/E-86).
+
+- [ ] E-98: **The record written from a run, then re-read by a fresh process.** Author the
+      decision record from a report JSON, exit the shell, then — in a NEW process — verify every
+      number in the record against the `companion.score` rows in `telemetry_spans`.
+      **Expected:** every number is reproducible from the store after the harness process is
+      gone; a record whose numbers cannot be re-derived from the store in a fresh process is a
+      provenance finding (promotes to F-231). Record the resolved endpoint and the query used.

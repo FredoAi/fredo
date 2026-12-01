@@ -442,3 +442,34 @@
       the `mtp`-related test group green
       (`cargo test --locked mtp_tests` — the named `the_*`/`a_*` pins quoted in the functional
       rows).
+
+## #3236 extension — flash-attention quick paths
+
+- [ ] S-59: **The engine still boots and the status still answers.** `[APP]` with the models
+      resolved, start the engine (`llama_server_backend` = `auto`) and read
+      `get_llama_server_status`. **Expected:** `running: true`, `healthy: true`,
+      `starting: false`, `backend` is `gpu`/`integratedGpu`, and `flashAttention` is PRESENT and
+      equal to the mapping of `COMPANION_FLASH_ATTENTION` (grep the constant — never compare
+      against the string literal). No `lastErrorCode` key. Console error-level empty.
+      **A status claiming an attention mode with no context loaded (key present while
+      `starting: true` or after a stop) is a finding.**
+      **Note:** this is the CONSTRUCTED value, not a backend echo — it is a smoke of the wire, not
+      a proof the backend honoured the request.
+
+- [ ] S-60: **A text turn and a media turn still produce content.** `[APP]` send
+      `Reply with exactly: Hi there!` (text), then one TicTacToe move (media). **Expected:** the
+      text reply settles NON-EMPTY and exactly `Hi there!`; Fredo's `O` lands in a legal empty
+      cell; no empty turn, no stuck loading placeholder; console error-level empty.
+      **An empty turn that "completed" is a FAIL** — this row exists because a broken engine
+      returns empty content and still reports a completed turn.
+
+- [ ] S-61: **The scoring harness still runs end-to-end on this tip.** `[CLI]`
+      `fredo companion score --report .opencode/tmp/3236/proof/smoke-run.json` via
+      `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "..."`. **Expected:** exit `0`
+      or `1` (never `2`/`3` with the models resolved), ONE JSON object on stdout carrying
+      `status:"scored"`, `total: 6`, per-fixture `passed`, and the per-fixture counter fields
+      `promptTokens` / `completionTokens` / `prefillMicros` / `decodeMicros`; the six fixture ids
+      are `text-chat`, `skill-open-app`, `schema-doom-plan`, `vision-screen-text`,
+      `vision-dense-text`, `audio-clip`; stderr carries no unhandled error or panic.
+      **With the models absent this is the S-53 skip path instead (exit `3`, no total) — record
+      which path ran; never report a skip as a scored run.**

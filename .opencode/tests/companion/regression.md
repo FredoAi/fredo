@@ -1285,3 +1285,91 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   drafter file must not introduce a `libssl`/`libcrypto` import (the staging and installer gates
   both import-scan payload DLLs, and a GGUF is data, so this holds trivially — recorded so the
   next reader does not wonder).
+
+## #3236 extension — the flash-attention slice must not change inference, the harness, or the device rule
+
+## R-88 — sampler values and the context window are unchanged
+
+- [ ] R-88: `[UNIT]` read `apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs`
+      `impl Default for SamplingSettings` and run its own pin, plus the two context-param pins.
+  **Expected:** `temp 1.0`, `top_p 0.95`, `top_k 64`, `ctx_size 131_072`, `threads 6`,
+      `threads_batch 12`, `max_tokens 1024` — all UNCHANGED; `SAMPLER_CHAIN_ORDER` is still
+      `["temp", "top_k", "top_p", "dist"]`. The flash-attention slice touches the context params
+      builder only; it must not move a sampling value or the window.
+  - **Cross-link, do not duplicate:** `R-83` (#3280) already asserts the sampler values
+    (`temp 1.0` / `top_p 0.95` / `top_k 64`) and `ctx_size 131_072` unchanged on this same engine.
+    Confirm `R-83` green rather than re-minting that half; the values this row uniquely owns are
+    `threads 6` / `threads_batch 12` / `max_tokens 1024` and `SAMPLER_CHAIN_ORDER`.
+  - **Edge:** a changed `ctx_size` would silently change prompt truncation and the KV-cache
+    footprint — treat any movement as a FAIL, not a tuning note.
+  - **Executor:** tester re-runs `[UNIT]` and quotes the pin output.
+
+## R-89 — the two existing context-param pins stay green with their ASSERTIONS byte-identical
+
+- [ ] R-89: `[UNIT]` run `context_params_carry_the_reference_defaults` and
+      `context_params_size_the_prefill_batch_for_the_visual_budget`
+      (`engine/thread.rs:1088-1121`).
+  **Expected:** both green, with the assertion bodies UNMODIFIED — their subject (`n_ctx`,
+      `n_threads`, `n_threads_batch`, `n_ubatch`) is untouched by adding one builder call. `n_ubatch`
+      is still `COMPANION_N_UBATCH` (2048) and still `>= SCREEN_VISUAL_TOKEN_BUDGET` (1120),
+      `>= 32`, and `<= n_batch`.
+  - **Edge:** a slice that "adjusts" these assertions to accommodate the new builder call is a
+    FAIL — an added builder call must not require a pin edit (G-513: a retained pin keeps its
+    subject). If re-pointing is genuinely required, it is recorded as a re-point with the
+    assertions byte-identical plus a reddening control.
+  - **Executor:** tester re-runs `[UNIT]`.
+
+## R-90 — the `llm-*` event vocabulary, the `companion.score` span contract and the exit codes are untouched (CROSS-LINKED to the owner rows)
+
+- [ ] R-90: `[CLI]` + `[UNIT]` **cross-link — do NOT restate these assertions.** `#3280`'s `R-85`
+      owns (a) the `llm-*` webview event vocabulary unchanged (no event renamed, added or removed
+      by this slice) and (b) the `companion.score` span constants (`event_type = 'companion.score'`,
+      `span_name = 'companion.score.fixture'`, `session_id = 'companion-score'`); `#3280`'s `R-82`
+      owns (c) the harness exit codes `0` pass / `1` fail-or-regression / `2` usage / `3` skipped
+      and their distinctness. Run both owners' steps on this tip and paste THEIR output — a second
+      restatement of the same invariant is two rows that can drift, so this row points at the one
+      that owns it. The one-row-per-fixture + full `attributes_json` field set is F-187's
+      re-point (already recorded there): cite it, do not re-specify it.
+  **Expected:** the owner rows `R-85` and `R-82` are green on the spec tip; F-179..F-191 stay
+      green; a skipped run still prints NO pass/fail total (the skip shape structurally has no
+      `total`).
+  - **Edge:** the fixture records gain the prefill/decode counters under #3234 — that is a
+    RE-POINT of F-187's `attributes_json` field list, already recorded there, not a contract
+    change by this slice. If the counters are missing from a persisted row, F-226's derivation is
+    impossible: FAIL.
+  - **Executor:** tester (`[CLI]` run + store read + `[UNIT]`).
+
+## R-91 — the device-selection rule and both refusal paths are untouched
+
+- [ ] R-91: `[UNIT]` + static read `engine/device.rs`: `project`, `gpu_layers_for`,
+      `report_backend_for_weights`, `apply_force_cpu` and their pins; `command_params`-side
+      `requested_offload_layers` (`engine/thread.rs:694-700`); the `GpuUnavailable` refusal
+      (`engine/thread.rs:850-855`) and the MTP pairing refusal (`engine/mtp.rs`).
+  **Expected:** the mode→projection rule is byte-identical (`cpu ⇒ CpuOnly`,
+      `gpu ⇒ FullOffload|GpuUnavailable`, `auto ⇒ FullOffload|CpuOnly`); `requested_offload_layers`
+      still returns `0` for `cpu` and `u32::MAX` for `auto`/`gpu`; the `gpu`-on-a-GPU-less-host
+      typed refusal and the `MtpInitFailed` pairing refusal are unchanged. The slice adds an
+      attention setting, not an offload policy.
+  - **Edge:** `engine/device.rs` is a stated NON-GOAL of ST-5. Any diff there is a scope FAIL
+    (route it, do not absorb it).
+  - **Executor:** tester (`[UNIT]` + static read).
+
+## R-92 — the fixture set, the baseline, the shipped cargo features, and the dependency/allow gates are unchanged
+
+- [ ] R-92: `[CLI]` + static read: the fixture set is still SIX with seeds `101/202/303/404/606/505`
+      (`engine/score/fixtures.rs:139-149`); `.opencode/tests/companion/score-baseline.json` is
+      byte-identical (`provenance.commit` unchanged); `apps/tauri/src-tauri/Cargo.toml:151` still
+      lists exactly `vulkan`, `mtmd`, `openmp`, `ggml`, `dynamic-link`; no new entry in
+      `Cargo.toml`/`Cargo.lock`/`package.json`/`pnpm-lock.yaml`; ZERO new `#[allow(...)]`.
+  **Expected:** six fixtures, unchanged seeds, unchanged baseline, unchanged feature list, no new
+      dependency, zero new `#[allow]`. `cargo check --locked` and
+      `cargo clippy --locked -- -D warnings` are clean.
+  - **Cross-link, do not duplicate:** `R-82` (#3280) already asserts the six committed fixtures
+    with seeds `101/202/303/404/606/505`, and `F-212` (#3280) already asserts that
+    `score-baseline.json` is not regenerated. Confirm those two green rather than re-minting them;
+    what this row uniquely owns is the shipped cargo feature list, the zero-new-dependency gate and
+    the zero-new-`#[allow]` scan.
+  - **Edge:** adding a seventh fixture to "cover flash attention" is a FAIL — the fixture set is a
+    NON-GOAL and its cap is pinned (F-190). Rewriting `score-baseline.json` to make F-228 green is
+    a FAIL.
+  - **Executor:** tester (static read + `[CLI]` + build gates).
