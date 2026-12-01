@@ -1,0 +1,8 @@
+{
+    "arm":  "d4-q4",
+    "repeat":  3,
+    "draftDepth":  4,
+    "drafterPath":  "MTP/mtp-gemma-4-E2B-it-Q4_0.gguf",
+    "drafterBytes":  59235648,
+    "drafterSha256":  "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"
+}
