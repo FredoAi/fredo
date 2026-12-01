@@ -473,3 +473,32 @@
       `vision-dense-text`, `audio-clip`; stderr carries no unhandled error or panic.
       **With the models absent this is the S-53 skip path instead (exit `3`, no total) — record
       which path ran; never report a skip as a scored run.**
+
+
+# Companion — Smoke (APPEND block for #3238 — sampler chain order spike)
+
+> **Delivery:** APPENDED to `.opencode/tests/companion/smoke.md` after S-61 (sibling promotions since
+> the plan was authored extended the file from S-54 to S-61; the re-cut rows start at S-62). These are the spike's
+> quick paths. **No app, no webview, no MCP driver** — the `fredo companion score` CLI shape
+> (the #3232 S-51..S-54 precedent). **Verification policy: live** for the run rows; the build-gate
+> row is a static/source leg. With models resolved the scored path runs; with models absent the run
+> is the S-53 skip path and NOT a scored row (never a PASS for AC1).
+
+- [ ] S-62: **The pin suite is green on the unchanged tip.** `cargo test --locked` (from
+      `apps/tauri/src-tauri/`) reports PASS for
+      `the_built_truncator_chain_is_the_declared_order` and
+      `the_sampler_chain_order_matches_the_retired_server`, plus
+      `defaults_match_the_retired_launch_config`. Quote the three test result lines (not a summary
+      count). A `models_or_skip`-style early return is NOT a pass (G-435) — these three pins are
+      model-free and must genuinely execute.
+- [ ] S-63: **One harness run produces a report AND spans.** `fredo companion score
+      --report .opencode/tmp/3238/ab/smoke.json --pg-port <resolved>` on the tested tip: the report
+      JSON exists, carries `total: 6`, and a separate `telemetry_spans` query for
+      `event_type='companion.score'` returns ≥ 6 rows for that run. Exit code recorded, and its
+      value is NOT the verdict (D-7).
+- [ ] S-64: **The values echo is visible in the run.** stderr (and the report's `detail`) carry
+      `temp=1.0 top_p=0.95 top_k=64 ctx=131072`. If the echo is absent, AC2's "asserted in the run"
+      is a source-only claim and the smoke path fails.
+- [ ] S-65: **The record exists and states a verdict.** `.opencode/tests/companion/sampler-order-spike.md`
+      is committed (not under `.opencode/tmp/`), and its decision line is either "the default stays"
+      or "the reordered chain ships" — never blank, never "to be decided".
