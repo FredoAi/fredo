@@ -4407,3 +4407,387 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   - **Executor:** **tester** (grep + `[UNIT]`).
   - **Receipt:** the grep result over the three artefacts + the two pins' output, in
     `## Tests Runs`.
+
+
+# Companion — Functional (APPEND block for #3238 — sampler chain order spike)
+
+> **Delivery:** this block is APPENDED to `.opencode/tests/companion/functional.md` after the
+> existing last row (F-235). It is authored by the QA Expert; the promoting role performs a
+> **byte-exact append** (delivery, never authoring). Rows F-1..F-235 are untouched.
+>
+> **Verification policy for these rows: live** — AC1's observable is a MEASURED RUN of the real
+> binary loading the real GGUF trio and emitting `companion.score` spans, and AC2's observable is
+> that run's own stderr echo. A static read cannot distinguish "the values were asserted in the
+> run" from "an assertion exists in source", so a static-only PASS on F-236/F-238/F-240/F-246 is
+> a FALSE PASS.
+>
+> **Read this before executing anything (the vacuous-metric hazard, G-520 at spec level):**
+> the harness's per-fixture metric is STRUCTURAL (`Expectation::Call|Schema`,
+> `engine/score/mod.rs:68-97`) and the committed baseline records **all six fixtures passing**
+> (`score-baseline.json:9-14`). Therefore **both arms score 6/6 by construction** and
+> "both arms 6/6" is evidence of **NOTHING**. The mitigation is bound, not optional: a
+> saturation pre-check is the FIRST step (F-237), the instrument's saturation is DISCLOSED in
+> the record, arm A′ measures the noise floor, and the numeric rule is pre-registered. Growing
+> the fixture set to force a difference is a **non-goal and a FAIL** (R-95).
+>
+> **Exit code discipline (D-7):** `companion_score.rs:280-284` exits `1` whenever a fixture fails
+> or a regression is detected, so an arm run that re-regresses exits `1` **by design**. The
+> numbers come from `--report` JSON and the persisted `companion.score` spans — **never** from the
+> exit code. A row that reads exit `1` as "the harness broke" is a technique defect.
+>
+> **The claim under test is NARROWER than "the chain reordered":** at the vendor `temp = 1.0`
+> `llama_sampler_init_temp` returns an **identity** sampler named `?temp`
+> (`llama.cpp/src/llama-sampler.cpp:2111-2116`), so the only order genuinely under test is
+> `top_k → top_p` vs `top_p → top_k`. See F-239.
+
+## F-236 (R-1 / AC-1) — every arm has FIVE runs, per-fixture records and a recorded spread
+
+- [ ] **F-236 (R-1 / AC-1) — three arms × five scored runs, per-fixture records, spread recorded.**
+  **Steps:** execute the run protocol: arm A (shipped order) × 5 runs, arm B (the §API-1 order
+  patch applied, rebuilt) × 5 runs, arm A′ (patch reverted from a SEPARATE build) × 5 runs. Each
+  run: `fredo companion score --report .opencode/tmp/3238/ab/<arm>-<n>.json --pg-port <resolved
+  port>` (or `--manifest <dev manifest>`). Record per run: `git rev-parse HEAD`, the tree-state
+  line (patched / clean), the wall clock, the exit code, the `--report` path, and from the report
+  per fixture `passed`, `completionTokens`, `prefillMicros`, `decodeMicros`.
+  **Expected:** the record carries **5 runs per arm for all three arms** (15 runs); for every arm a
+  per-fixture table over **all six** committed ids for **every** run; per arm a mean `μ_X` and a
+  `range_X = [min,max]` of the pass count. A record carrying fewer than 5 runs in ANY arm is a
+  **FAIL** (a single run per arm passes in both worlds — that is the defect this row exists to
+  catch). A run whose `--report` is absent is not a run.
+  - **Edge:** an arm run may exit `1` legitimately (D-7) — the run still counts if its report
+    exists. A run that exits `2` (usage) or `3` (skip) is NOT a data point and must be re-run after
+    the precondition is fixed; two such failures in one arm ⇒ the round records an INVALID arm,
+    never a verdict (rule 1, `.opencode/tmp/3238/triage.md` §API-3).
+  - **Reddens on (the mutation):** delete arm A′ from the record — the row's "5 per arm for all
+    three arms" clause fails. Also: re-run one arm once and report the single run as the arm.
+  - **Executor:** **tester** (runs the harness, reads the reports). The arm-B/arm-A′ rebuilds are a
+    **developer** leg (source edit + `cargo build`); the tester never edits source.
+  - **Receipt (non-draft, G-415):** the POSTED `## Tests Runs` comment carrying the 15-run table;
+    the committed `.opencode/tests/companion/sampler-order-spike.md` (§API-4). The
+    `.opencode/tmp/3238/ab/**` reports are the AUTHORING CHANNEL, never the record.
+
+## F-237 (R-1 / AC-1 + §API-2) — the SATURATION PRE-CHECK is the FIRST step and a saturated instrument is DISCLOSED as saturated
+
+- [ ] **F-237 (R-1 / AC-1) — the instrument's own discriminating power is measured before the 15 runs.**
+  **Steps:** (a) confirm the record's first measurement is a **one-run arm-A pre-check on the tested
+  tip** asserted against the committed baseline's 6/6 (`score-baseline.json:9-14`); (b) read the
+  record's saturation verdict; (c) if arm A reproduced 6/6, read the record's prose bound to that
+  verdict.
+  **Expected:** exactly one of the two legitimate states, with the record stating which:
+  **(i) NOT saturated** — the pre-check did NOT reproduce 6/6, the record says the fixture set is
+  already discriminating at the pre-check, and names which fixture(s) differ from the baseline;
+  **(ii) SATURATED** — the pre-check reproduced 6/6, and the record contains the disclosure that
+  **the harness's structural metric is saturated on this fixture set and cannot discriminate the
+  arms**, plus the per-fixture `completionTokens`/`prefillMicros`/`decodeMicros` deltas reported
+  alongside. In state (ii) the record must **NOT** state or imply that the claim is false, that the
+  orders behave identically, or that "no measurable difference" proves order equivalence — the
+  honest sentence is **the instrument could not discriminate**.
+  - **Edge:** the saturated state is the EXPECTED one, not a failure. A record that reports
+    "A: 6/6, B: 6/6 → no measurable difference → the claim is false" is a **FAIL of this row**
+    (it reads the instrument's blindness as a property of the orders). A record with no pre-check
+    section at all is a **FAIL** — the pre-check is ST-3's first step by declaration, not an
+    accident to be discovered later.
+  - **Reddens on (the mutation):** (1) rewrite the saturated record's conclusion to "the orders are
+    equivalent" → the row fails; (2) remove the pre-check section while every arm reads 6/6 → the
+    row fails.
+  - **Executor:** **tester** (reads the record + the pre-check's report against the committed
+    baseline). The pre-check run itself is the tester's, since it is a normal harness invocation.
+  - **Receipt:** the POSTED `## Tests Runs` carrying the pre-check report verbatim, the baseline
+    file:line it was compared against, and the record's saturation paragraph quoted.
+
+## F-238 (R-1 + R-3 / §API-3) — the noise floor is MEASURED from arm A′ and the pre-registered rule is applied clause by clause
+
+- [ ] **F-238 (R-1 + R-3) — the decision is derived from the table, not asserted beside it.**
+  **Steps:** from the F-236 table, **recompute** `μ_A`, `μ_B`, `μ_A′`, then
+  `noiseBand = max(|μ_A − μ_A′|, 1.0)`; compare against the record's stated values. Read the
+  record's four clause booleans and its decision.
+  **Expected:** every stated `μ`/`range`/`noiseBand` **equals the value recomputed from the
+  record's own per-run table** (a stated number that does not follow from the table is a FAIL —
+  the decision must be derived, never typed); all four clause booleans present with their inputs:
+  **2a** `μ_B − μ_A ≥ 1.0`; **2b** `μ_B − μ_A > 2 × noiseBand`; **2c** `P_B(r) ≥ max_r(P_A(r))` in
+  **≥ 4 of 5** runs; **2d** no fixture passing in all 5 arm-A runs fails in **≥ 3 of 5** arm-B runs.
+  The recorded decision is the boolean AND of 2a–2d.
+  - **Edge:** with fixed seeds the arms are near-deterministic, so `noiseBand` will often sit at its
+    `1.0` floor — **2c** then carries the discrimination (stated in advance, so a post-hoc reading
+    is impossible). **Aggregate-vs-per-fixture conflict:** 2d **governs** — an aggregate win with a
+    per-fixture regression is NOT a ship (the aggregate never overrides 2d). If
+    `|μ_B − μ_A| ≤ noiseBand` the record must state "no measurable difference" explicitly, even if
+    2c coincidentally holds.
+  - **Reddens on (the mutation):** change `μ_A′` in the table so `|μ_A − μ_A′| = 3` while leaving
+    `noiseBand = 1.0` stated → the recomputation clause fails. Also: mark 2d `true` while the
+    per-fixture columns show a 5/5-A fixture failing 3 of 5 B runs.
+  - **Executor:** **tester** (recomputation over the record's own table — no shell arithmetic
+    beyond reading numbers; state the working in the receipt).
+  - **Receipt:** the POSTED `## Tests Runs` carrying the recomputation working (μ_A, μ_B, μ_A′,
+    |μ_A−μ_A′|, noiseBand) beside the record's stated values, plus the four clause booleans.
+
+## F-239 (R-1 / AC-1 + finding (c)) — the record states the NARROW claim: `temp(1.0)` is an identity sampler
+
+- [ ] **F-239 (R-1) — the record must not over-claim what was measured.**
+  **Steps:** read the record's scope/mechanism paragraph.
+  **Expected:** the record states that `llama_sampler_init_temp(1.0)` returns an **identity**
+  sampler named `?temp` (`llama.cpp/src/llama-sampler.cpp:2111-2116`), cited as a **pinned-crate
+  SOURCE read** (not a runtime observation — say so), and therefore **the only order under test is
+  `top_k → top_p` vs `top_p → top_k`**, a narrower claim than "the chain reordered". The record
+  contains **no** claim that the temperature member's position was measured.
+  - **Edge:** a record that says "the full chain order, including the temperature position, was
+    measured" is a FAIL — the temp member is a no-op in both arms, so that sentence is false of the
+    run. Also a FAIL: the record that cites the identity behaviour as observed at runtime when it
+    was read from source.
+  - **Reddens on (the mutation):** rewrite the record's sentence to "the full chain including the
+    temperature position was measured" → fail. Change "read in the pinned crate source" to
+    "observed in the run" → fail.
+  - **Executor:** **tester** (record read).
+  - **Receipt:** the record's scope paragraph quoted in the POSTED `## Tests Runs`.
+
+## F-240 (R-2 / AC-2) — the four values are asserted IN THE RUN and a value drift REFUSES the run before the engine starts
+
+- [ ] **F-240 (R-2 / AC-2) — the in-run value assertion, with its non-vacuity control.**
+  **Steps — TIER 1 (always runnable, the live leg):** on the unchanged tip run `fredo companion
+  score` (models resolved) capturing **stderr** and the report's `detail`.
+  **Steps — TIER 2 (the non-vacuity control, two admissible forms — use whichever the tree makes
+  cheapest and SAY WHICH):**
+  *(2a, preferred — reuses the build ST-1 already pays)* run the committed **unit** control ST-1
+  authors alongside `reference_values_mismatch` (`engine/sampling.rs`), which mutates one reference
+  value and asserts the function returns `Some(field)` naming it — the reddening control for the
+  DETECTOR. Say plainly in the receipt what 2a does and does not show: it shows the detector can
+  report a mismatch (so the refusal cannot be a function that always returns `None`); it does **not**
+  show the CLI turns that report into exit `2`. That residual is covered by a source read of
+  `companion_score.rs`'s pre-spawn branch, which the receipt quotes **beside** the control's output —
+  two independent channels, neither substituting for the other (G-500);
+  *(2b, only if the plan budgets a fourth rebuild)* apply the one-line mutation
+  `top_k: 64 → top_k: 32` in `SamplingSettings::default` (`engine/sampling.rs:70-80`) on a scratch
+  worktree, rebuild, run the harness, and capture the refusal. 2b is the only form that shows the
+  whole path end to end.
+  **Expected:** **Tier 1** — both stderr and the report `detail` carry the observed values
+  `temp=1.0 top_p=0.95 top_k=64 ctx=131072` from the SAME process that then starts the engine, and
+  this echo appears in **both** arms (arm B's echo shows the SAME four values: the order changed,
+  the values did not). **Tier 2** — the detector is proven failable: form 2a's unit control passes on
+  the reference set and returns `Some(field)` naming the mutated field; form 2b's run **exits `2`**,
+  prints the mismatched FIELD and both values, and writes **no** `companion.score` spans. A run that
+  scores anything on a drifted value is a FAIL. In form 2a the CLI branch is evidenced by the quoted
+  `companion_score.rs` pre-spawn source beside the control's output; in form 2b the same branch is
+  evidenced by the live transcript.
+  - **Disclosure required:** the receipt must state which tier-2 form was used and why. The shipped
+    tree's `Default` never drifts, so a live CLI refusal is **structurally unproducible without a
+    source mutation** — form 2a is therefore a **disclosed substitution** for that one leg (it is
+    not a weakened row: 2a cannot be satisfied by a detector that always returns `None`, because the
+    committed control pins the `Some(field)` return). Form 2b is admissible only if §API-1's build
+    budget is extended to a fourth rebuild. Using 2a **without** disclosing that it substitutes for
+    the live refusal, or offering 2a without the quoted CLI branch, is a FAIL of this row.
+  - **Owner of the tier-2a artifact (G-409):** the unit control is **ST-1's** deliverable (§API-6:
+    `reference_values_mismatch(&SamplingSettings) -> Option<String>`, "reddens on a one-sided
+    edit"). No row here asks the tester to author it — if ST-1 lands without it, this row fails
+    naming the missing pin, which is exactly the traceability the plan needs.
+  - **Edge:** the assertion must fire BEFORE the engine starts (`companion_score.rs:231-233` is the
+    spawn) — a refusal that arrives after a scored turn is a FAIL of the "before the engine starts"
+    clause. The refusal must not outrank the missing-model **skip** (`:158-175`): on a model-less
+    host the run is exit `3`, never `2`.
+  - **Reddens on (the mutation):** **set `top_k = 32` in `SamplingSettings::default`** — the
+    builder's exact demanded mutation. In the correct world the detector reports the mismatch and
+    the run refuses; in the defect world it scores. Also: delete the echo from stderr and `detail`
+    → Tier 1 fails while a run still passes, which is precisely the "assertion exists but never
+    reports" shape.
+  - **Executor:** **tester** for Tier 1 (runs the harness, reads stderr/`detail`) and for Tier 2a
+    (runs the committed unit control). **Developer** only if form 2b is chosen (source edit +
+    rebuild — a source mutation the tester never makes).
+  - **Receipt:** the POSTED `## Tests Runs` with Tier 1's stderr + `detail` quoted (both arms), the
+    tier-2 form named with its reason, and that control's output.
+
+## F-241 (R-2 / AC-2) — the arm-B patch touches ORDER ONLY (no value, no field, no signature)
+
+- [ ] **F-241 (R-2) — the A/B difference is the order and nothing else.**
+  **Steps:** read the committed patch artifact `arm-b-sampler-order.patch` — `.opencode/tests/companion/`
+  once promoted (the durable home), `.opencode/tmp/3238/suite/` before promotion (the parked
+  authoring copy). Enumerate every changed line. Run `git apply --check` on a scratch copy of the
+  arm-A `sampling.rs` (never in the serving tree).
+  **Expected:** the patch is **ORDER-ONLY** — its changed lines are the two tokens swapped in
+  `SAMPLER_CHAIN_ORDER` (`engine/sampling.rs:89`) and nothing else. **Post-ST-1 this is ONE hunk:**
+  `truncators()`/`assemble()` build from the constant, so the pre-ST-1 second hunk (the
+  `LlamaSampler::top_k(...)` / `LlamaSampler::top_p(...)` truncator lines, `:251-256`) no longer
+  exists; a patch still carrying it does not apply to the shipped tree (see the `git apply` clause).
+  `git apply --check` **and** `git apply` succeed against the arm-A copy of `sampling.rs`, and the
+  applied result differs from arm A in exactly those two tokens. **No** `SamplingSettings` field,
+  **no** numeric literal (`1.0`, `0.95`, `64`, `131_072`), **no** signature change, **no** change in
+  any **other file**, and **no** second order-bearing construction site introduced.
+  - **Edge:** the patch must ALSO be valid in the ship case (ST-4 lands the same order-only edit
+    permanently — post-ST-1 that is the constant, one hunk) — the patch is the artifact, the
+    permanence is a separate decision (F-247). A patch containing a value hunk is a FAIL even if the
+    arms would then differ more, because a win from a value change is out of scope by the non-goal.
+    The row grades the order-only PROPERTY, not a hunk count: the FAIL test is "does any changed line
+    lie outside the two `SAMPLER_CHAIN_ORDER` tokens" (a second file, a literal, a field, a
+    signature, a second construction site), never "is the diff shaped the way the pre-ST-1 plan
+    predicted".
+  - **Reddens on (the mutation):** append a hunk setting `top_p: 0.90` → the "no numeric literal"
+    clause fails. Add a hunk touching `threads` or any other file → the order-only / no-other-file
+    clause fails. Swap the tokens AND re-introduce a hand-written order array elsewhere → the
+    "no second order-bearing construction site" clause fails. Drop the token swap from the patch
+    (so it applies cleanly but changes nothing) → the "applied result differs in exactly those two
+    tokens" clause fails.
+  - **Executor:** **tester** (static read + `git apply --check` / `git apply`).
+  - **Receipt:** the POSTED `## Tests Runs` carrying the patch's changed-line list (file:line per
+    hunk) and the `git apply --check` output.
+
+## F-242 (R-4 / AC-4) — the BUILT chain is pinned, in llama.cpp's spelling, and the pin REDDENS on a construction swap
+
+- [ ] **F-242 (R-4 / AC-4) — the pin reads the CONSTRUCTED members, not the constant.**
+  **Steps:** (i) read the committed test `the_built_truncator_chain_is_the_declared_order` in
+  `engine/sampling.rs`; (ii) read `truncators(settings, seed)` and confirm it is **driven by**
+  `SAMPLER_CHAIN_ORDER` (one ordered source) rather than a second hand-written literal;
+  (iii) run the pin on the arm-B build (the construction swapped) and again on arm A′.
+  **Expected:** (i) the pin asserts the built members' names as the **literal** array
+  **`["?temp","top-k","top-p","dist"]`** — llama.cpp's NAME spelling. It must **NOT** assert
+  `"top_k"`/`"top_p"` (the constant's TOKEN spelling): those are the names of nothing the sampler
+  reports, so that assertion would be **permanently red** and is a FAIL of this row. It must not be
+  an equality against `SAMPLER_CHAIN_ORDER` (an equality is green through exactly the drift AC4
+  bans); (ii) the construction consumes the constant, so a one-sided edit cannot pass;
+  (iii) on the **arm-B build this pin is RED** and its verbatim red output is captured into the
+  record; on **arm A′ it is GREEN again, together with the retained const-array pin**
+  (`the_sampler_chain_order_matches_the_retired_server`, `:308-311`).
+  - **Edge:** the `?temp` prefix is part of the name (`llama-sampler.cpp:2115`) — asserting `temp`
+    is a permanently-red pin. A sampler that has been through backend init has its name re-prefixed
+    `+`/`-` (`:538-550`, via `chain_backend_init`), so the pin reads names only from a **freshly
+    built, never-context-attached** chain; a `"+top-k"` assertion is red for the wrong reason.
+    In the SHIP case this pin asserts the REORDERED literal `["?temp","top-p","top-k","dist"]` and
+    the const-array pin asserts the reordered tokens — both must agree with `truncators()`.
+  - **Reddens on (the mutation):** **swap the `top_k`/`top_p` lines of the truncator construction
+    (the arm-B edit) → this pin must go red.** If it stays green, the pin reads nothing and this row
+    fails. Secondary mutation: change the pin's asserted literal to the token spelling
+    (`["temp","top_k","top_p","dist"]`) → the row fails on the spelling clause.
+  - **Executor:** **developer** (applies the arm-B build and runs the pin — needs a build);
+    **tester** verifies the committed pin body's literal and reads the captured red/green outputs.
+  - **Receipt:** the POSTED `## Tests Runs` with the pin's body quoted (the literal array), the
+    verbatim RED output on the arm-B build, and the GREEN output on arm A′. `cargo test --locked`
+    transcript lines are acceptable; prose descriptions of them are not.
+
+## F-243 (R-4 / AC-4 + D-9) — the grammar stays PREPENDED and member counting is grammar-absent only
+
+- [ ] **F-243 (R-4) — the grammar arm must not produce a false red.**
+  **Steps:** read `build_sampler`'s tail and the extracted `assemble(grammar_sampler, truncators)`;
+  read where the pin asserts `chain_n()`.
+  **Expected:** the grammar sampler is **prepended** (`std::iter::once(grammar).chain(truncators)`,
+  `sampling.rs:258-266`), and the pin asserts `chain_n() == 4` **only** on the grammar-ABSENT arm
+  (`assemble(None, truncators(...))`). The only `build_sampler` call site remains
+  `engine/mtp.rs:722`, so one pin covers every generation path.
+  - **Edge:** a pin asserting `chain_n() == 5` (or asserting a length on the tool/schema path) is a
+    false red — the grammar path legitimately carries 5 members. An `assemble` that APPENDS the
+    grammar (`truncators.chain(grammar)`) changes masking order and is a FAIL even though the count
+    is right.
+  - **Reddens on (the mutation):** move the grammar to append (`.chain(std::iter::once(grammar))`)
+    → the prepend clause fails. Change the pin to assert `chain_n() == 5` → the grammar-absent
+    clause fails.
+  - **Executor:** **tester** (static read of the committed bodies).
+  - **Receipt:** the POSTED `## Tests Runs` with the `build_sampler` tail and the `assemble` body
+    quoted at file:line.
+
+## F-244 (R-5 / AC-5) — the low confidence is recorded verbatim, all four statements
+
+- [ ] **F-244 (R-5 / AC-5) — the provenance of the claim.**
+  **Steps:** read the promoted record `.opencode/tests/companion/sampler-order-spike.md`, header
+  section.
+  **Expected:** all four statements present: (a) the claim came from an **unverified community
+  thread**; (b) **no vendor statement** endorses it; (c) the vendor's standardized sampling config
+  **does not mention chain order**; (d) **"keep the default" is the expected, complete outcome**.
+  - **Edge:** a record stating the claim as established fact, or omitting (c), is a FAIL — (c) is
+    the statement that stops a later reader from assuming a vendor endorsement exists. The claim
+    being plausible (`top_p` reads the full vocabulary on the reverse order,
+    `llama-sampler.cpp:1565-1608`) is NOT an endorsement and must not be written as one.
+  - **Reddens on (the mutation):** delete statement (c) → fail. Change "unverified community
+    thread" to "a vendor advisory" → fail.
+  - **Executor:** **tester** (record read).
+  - **Receipt:** the four statements quoted verbatim in the POSTED `## Tests Runs`, with the
+    record's path.
+
+## F-245 (R-5 + ST-4 + G-516) — the "no" is durable: the doc sentence names the pin AND the record
+
+- [ ] **F-245 (R-5) — a future planner must FIND the answer instead of re-opening the question.**
+  **Steps:** read `docs/ARCHITECTURE.md:514` and the sentence ST-4 appends to it.
+  **Expected:** the appended sentence names **both** (i) the enforcing test
+  `the_built_truncator_chain_is_the_declared_order` and (ii) the record
+  `.opencode/tests/companion/sampler-order-spike.md`; it states which order is shipped — in the
+  **no-change** case "llama.cpp's default", in the **ship** case the reordered chain. The
+  pre-existing values sentence (temp 1.0, top-p 0.95, top-k 64, ctx 131072, threads 6/12, "live in
+  `engine/sampling.rs`") stays true **verbatim**.
+  - **Edge:** a doc sentence that states the order but names neither the pin nor the record is a
+    FAIL: the question then re-opens on the next reader. A doc rewrite of the surrounding
+    architecture prose is a FAIL of the non-goal (one sentence, appended).
+  - **Reddens on (the mutation):** remove the record path from the doc sentence → fail. Delete the
+    pin name → fail.
+  - **Executor:** **tester** (static read).
+  - **Receipt:** the POSTED `## Tests Runs` with the doc sentence quoted and the values sentence
+    quoted beside it.
+
+## F-246 (LIVE) — the mandatory `telemetry_spans` receipt, one row per fixture per run
+
+- [ ] **F-246 (LIVE) — the run's own spans, read in a SEPARATE process after the harness exits.**
+  **Steps:** with `--pg-port` (or `--manifest` carrying `ports.pg`) and
+  `FREDO_PG_PASSWORD_FILE`/`PGPASSWORD` resolved, run the harness; let the process EXIT; then in a
+  separate process query via the telemetry-query skill:
+  `SELECT span_id, start_time_ns, status_code, attributes_json FROM telemetry_spans
+  WHERE event_type = 'companion.score' ORDER BY start_time_ns`.
+  **Expected:** a NON-ZERO row count; `span_name = 'companion.score.fixture'`;
+  `session_id = 'companion-score'`; `span_id` = `companion-score.<run_id>.<fixture_id>`;
+  `status_code` is `OK` where the fixture `passed` and `ERROR` where it did not;
+  `attributes_json` carries the per-fixture record (`fixtureId`, `passed`, `seed`,
+  `completionTokens`, `prefillMicros`, `decodeMicros`, …). Consecutive runs are distinguishable by
+  `start_time_ns`. **A static-only PASS with no `telemetry_spans` result is a FALSE PASS.**
+  - **Edge:** a run WITHOUT `--pg-port`/`--manifest` silently skips persistence (`detail` says
+    "persistence skipped") — such a run yields ZERO rows and this row must fail for it, which is the
+    row's own drivability check. A read-back taken INSIDE the harness process is not the AC-4 shape.
+    Disclose the resolved port/manifest; if the pool refuses `psql`, use the named telemetry
+    fallback and DISCLOSE — never fabricate a query.
+  - **Reddens on (the mutation):** drop the `--pg-port`/`--manifest` lever from one arm's runs →
+    those runs leave zero rows → the "one row per fixture per run" clause fails while the report is
+    still green. That is exactly the "reports without persisting" defect.
+  - **Executor:** **tester** (runs the harness + the telemetry-query skill; `--pg-port` resolution
+    from the dev-environment manifest).
+  - **Receipt:** the query output **verbatim** in the POSTED `## Tests Runs`, with the resolved
+    endpoint and the harness exit timestamp.
+
+## F-247 (R-3 / AC-3) — BOTH outcomes are legitimate PASS paths, and the record agrees with the tree
+
+- [ ] **F-247 (R-3 / AC-3) — the decision and the committed chain must be the same fact.**
+  **Steps:** read the record's decision; then read the committed `SAMPLER_CHAIN_ORDER`
+  (`sampling.rs:89`), the construction order in `truncators()`, and F-242's pinned literal.
+  **Expected:** exactly one of two states, and the tree must match it:
+  **(i) SHIP** — the rule's 2a–2d are all true, and the committed constant, the construction and
+  F-242's pinned literal are the **reordered** order (`?temp, top-p, top-k, dist`);
+  **(ii) NO-CHANGE (the expected outcome)** — at least one of 2a–2d is false, the record attaches
+  the numbers (μ/range/noiseBand/clause booleans), the issue closes as **no-change with the evidence
+  attached**, and the committed chain is llama.cpp's **default**.
+  **Both states are PASS.** A record/tree disagreement in either direction is a **FAIL**: "ship"
+  recorded while the tree still builds the default is the same defect as "no-change" recorded while
+  the tree already carries the reordered chain.
+  - **Edge:** "we measured it and it looked better" with no clause booleans is a FAIL (AC3 demands
+    the pre-written rule be APPLIED, not re-derived). A ship decision resting on decode rate /
+    latency alone is a FAIL — latency is recorded, never a ship criterion (§API-3 clause 5); this is
+    a QUALITY claim, and "indistinguishable on quality, faster" ships nothing.
+  - **Reddens on (the mutation):** write "the reordered chain ships" in the record while
+    `SAMPLER_CHAIN_ORDER` still reads `top_k, top_p` → fail. Record "no-change" while the tree
+    carries the reordered constant → fail.
+  - **Executor:** **tester** (record read + source read).
+  - **Receipt:** the POSTED `## Tests Runs` quoting the decision, the four clause booleans, and the
+    committed constant/construction/pin triple.
+
+## F-248 (R-1 + §API-1) — the arm-B edit is REVERTED, proven by arm A′, and no order selector ships
+
+- [ ] **F-248 (R-1) — the measurement must leave NO switch behind.**
+  **Steps:** (a) read the record's revert proof: the arm-A′ builds are from a tree whose arm-B diff
+  is removed, and a **residual-diff check** against the pre-B tree is reported empty; (b) re-run the
+  switch search over `apps/tauri/src-tauri/src` for
+  `FREDO_SAMPLER|sampler_order|samplerOrder|chain_order|CHAIN_ORDER`; (c) read the merged
+  `engine/sampling.rs` diff.
+  **Expected:** (a) the residual diff at arm A′ is **empty** (or holds only the shipped pin) and
+  **both** pins are green at A′ — a residual arm-B diff at A′ is a **FAIL of the run**, not a data
+  point (the revert did not land); (b) the search returns only the declaration, the doc reference,
+  the log field and the two pin lines — **zero** environment or CLI reads of an order; (c) the
+  merged diff carries the pin (+ the arm-B hunk only in the ship case), **never a lever**.
+  - **Edge:** a `#[cfg(test)]`-only seam is also a FAIL-adjacent shape here — it cannot reach the
+    CLI binary anyway, and the plan bans a shipped switch outright. Any surviving env/flag/config
+    field that selects the order is a FAIL.
+  - **Reddens on (the mutation):** build arm A′ WITH the arm-B swap still applied → the residual
+    diff is non-empty and both pins are red → fail. Add an env read of the order → fail on (b).
+  - **Executor:** **developer** (the revert builds); **tester** (the search + the diff read +
+    reading the record's revert section).
+  - **Receipt:** the POSTED `## Tests Runs` with both pins' A′ output, the residual-diff result, and
+    the search's hit list (or the empty result).
