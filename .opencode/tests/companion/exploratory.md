@@ -713,3 +713,52 @@
       **Expected:** every number is reproducible from the store after the harness process is
       gone; a record whose numbers cannot be re-derived from the store in a fresh process is a
       provenance finding (promotes to F-231). Record the resolved endpoint and the query used.
+
+
+# Companion — Exploratory (APPEND block for #3238 — sampler chain order spike)
+
+> **Delivery:** APPENDED to `.opencode/tests/companion/exploratory.md` after E-98 (sibling
+> promotions since the plan was authored extended the file from E-86 to E-98; the re-cut rows start at
+> E-99). A confirmed
+> finding PROMOTES to `functional.md` as a new `F-` row (keep the origin note). These probe the
+> SPIKE's failure modes — the run, the record, and the instrument — not the companion's surface.
+>
+> **The probe's standing question (G-516):** a measured null result must leave a future reader with
+> BOTH a pin and a record. A probe that finds the record saying "no difference" with no pin behind it
+> is a finding of the highest order here.
+
+- [ ] E-99: **A value drift hidden behind an order change.** On the arm-B tree, change the ORDER and
+      ALSO `top_k: 64 → 48`, then run the harness. Does anything refuse? What does the record's
+      per-run echo say? Is the drift distinguishable from the order change in the report, the
+      stderr echo, or the spans — or would a "win" from that arm look exactly like a legitimate
+      order win? Record whether F-240's refusal is the ONLY thing standing between the two.
+      A drift that reaches the scored run undetected is a finding (promotes to F-240).
+- [ ] E-100: **Does the built chain differ from the constant ANYWHERE?** Search every construction
+      site for a hand-written member list that is not derived from `SAMPLER_CHAIN_ORDER`. Ask the
+      harder question the pin cannot: is there a path (warm-up, MTP drafter, Doom, one-shot) that
+      builds its own truncator array? `build_sampler` has exactly one call site (`mtp.rs:722`) today
+      — does the extracted `truncators()`/`assemble()` create a second way in? A second construction
+      site is a finding (promotes to F-242).
+- [ ] E-101: **What must a NULL result's record contain so the question does not return?** Read the
+      promoted record as a stranger would, six months from now, with no memory of this spec. Can you
+      tell (a) what was measured, (b) with what instrument, (c) that the instrument was saturated,
+      (d) that the claim was never vendor-endorsed, and (e) where the pin lives? Write down the ONE
+      sentence that is missing. A record that reads as "we decided to keep the default" with no
+      numbers behind it is the G-516 failure — promote as a finding.
+- [ ] E-102: **A lucky single run.** Take arm B's BEST single run and ask whether it alone would have
+      satisfied the ship rule. If yes, is the record's 2c clause (≥ 4 of 5 beats arm A's best) what
+      refuses it — or could a reader skip 2c and read the best run as a win? The record must be
+      structurally unable to be misread that way. A record where the best single run reads as a win
+      is a finding (promotes to F-238).
+- [ ] E-103: **The instrument that cannot fail.** Seed a deliberate regression (mutate one fixture's
+      `Expectation` via `--fixtures <scratch>` so a fixture turns red on a KNOWN-CORRECT outcome) and
+      run arm A. Does the harness report the fixture FAIL and exit 1? If the harness cannot be made
+      to report a FAIL, the whole A/B's "6/6" reading is unanchored and the spike's result is void —
+      a finding of the first order (promotes to F-237/F-246). Restore the set afterwards; the
+      scratch override must never be used for an arm run (R-95).
+- [ ] E-104: **A store that is not there.** Run one arm with `--pg-port` pointed at a refused port.
+      Does the record's provenance for that run say the spans were not persisted, or does the run
+      still read as a complete data point with the numbers only in `--report`? AC1's "scores
+      recorded" plus AC2's "asserted in the run" plus the pipeline's live-evidence need make a
+      persistence-less arm a disclosed limitation at best. Record the exact shape (promotes to
+      F-246 if the omission is invisible).
