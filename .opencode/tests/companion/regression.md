@@ -1373,3 +1373,160 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
     NON-GOAL and its cap is pinned (F-190). Rewriting `score-baseline.json` to make F-228 green is
     a FAIL.
   - **Executor:** tester (static read + `[CLI]` + build gates).
+
+
+# Companion — Regression (APPEND block for #3238 — sampler chain order spike)
+
+> **Delivery:** APPENDED to `.opencode/tests/companion/regression.md` after R-92. Rows R-1..R-92 are
+> untouched (sibling promotions since the plan was authored extended the file from R-81 to R-92; the
+> re-cut rows start at R-93). Cross-links: this block extends the #3232 scoring-harness regression set
+> (R-76..R-81) —
+> a sampler-order slice must not disturb the harness, the engine's values, or the companion surface.
+>
+> **Every row names its CONSTRUCTION SITE and its OWNER (G-514)** — a bare "the values are unchanged"
+> is not a work item. The construction sites are: `SamplingSettings`/`Default`
+> (`engine/sampling.rs:50-81`), the truncator construction (`:251-256`), the grammar prepend
+> (`:258-266`), the pins (`:293-311`), the harness (`companion_score.rs`), and `docs/ARCHITECTURE.md:514`.
+
+## R-93 — the sampling VALUES are byte-identical (temp 1.0, top_p 0.95, top_k 64, ctx 131_072)
+
+- [ ] R-93: read `SamplingSettings` + its `Default` and run the retained pin
+      `defaults_match_the_retired_launch_config` (`sampling.rs:293-305`).
+  **Construction site:** `engine/sampling.rs:50-81` (the struct + `Default`); the pin at
+      `:293-305`. **Owner:** ST-1 (must leave both untouched).
+  **Expected:** `temp = 1.0`, `top_p = 0.95`, `top_k = 64`, `ctx_size = 131_072`,
+      `threads = 6`, `threads_batch = 12`, `max_tokens = 1024` — all seven **byte-identical** to
+      today, asserted by the retained pin (which is NOT edited, renumbered or weakened). The
+      arm-B patch contains no value hunk. A single changed literal is a FAIL.
+  - **Edge:** the shipped sentence in `docs/ARCHITECTURE.md:514` ("temp 1.0, top-p 0.95, top-k 64,
+    ctx 131072, threads 6/12") stays true VERBATIM; a doc edit to that sentence is a FAIL even if
+    the numbers happen to still match.
+  - **Mutation that must redden:** change `top_k: 64` → `top_k: 32` in `Default` → the pin reddens
+    and the `docs/ARCHITECTURE.md:514` sentence becomes false. If neither happens, this row reads
+    nothing.
+  - **Executor:** **tester** (runs the unit pin + static read).
+
+## R-94 — no NEW sampler and no sampler REMOVED: the chain is still exactly four truncators
+
+- [ ] R-94: static-read the truncator construction and F-242's pinned literal; grep the engine for
+      new sampler constructors.
+  **Construction site:** `engine/sampling.rs:251-256` (or the extracted `truncators()`), pinned by
+      `the_built_truncator_chain_is_the_declared_order`. **Owner:** ST-1.
+  **Expected:** exactly four members — `temp`, `top_k`, `top_p`, `dist` (in whichever order the
+      decision selects). **NO** `min_p`, `typical_p`, `xtc`, `dry`, `mirostat`, `softmax` or any
+      other sampler constructor appears in the build path; **no** existing truncator is dropped. A
+      change that ADDS a sampler is a FAIL even if it "wins" the A/B — that is a different spec.
+  - **Edge:** the count assertion is over the four TRUNCATORS (grammar-absent arm), never over the
+    assembled chain on a grammar-carrying path (that legitimately holds five — see R-96).
+  - **Mutation that must redden:** insert `LlamaSampler::min_p(0.05, 1)` as a fifth member → the
+    built-chain literal pin goes red (it asserts a four-element literal).
+  - **Executor:** **tester** (static read + the arm-B/arm-A′ `cargo test` transcript from F-242).
+
+## R-95 — the committed fixture set is unchanged: six fixtures, their seeds, and the ≤ 20 cap
+
+- [ ] R-95: diff `engine/score/fixtures.rs` against the pre-spec tree; run
+      `every_fixture_is_a_chat_turn_and_the_coverage_set_is_present` +
+      `the_fixture_cap_is_enforced_not_conventional`.
+  **Construction site:** `engine/score/fixtures.rs:118-149` (`FIXTURE_IDS` + `fixtures()`), the cap
+      `MAX_FIXTURES = 20` (`score/mod.rs:49`). **Owner:** ST-3 (the run uses the set, never grows it).
+  **Expected:** the six ids in report order (`text-chat`, `skill-open-app`, `schema-doom-plan`,
+      `vision-screen-text`, `vision-dense-text`, `audio-clip`) with their committed seeds
+      (`101/202/303/404/606/505`) — an EMPTY diff. `fixtures().len() <= 20`. **Growing the set to
+      force a difference is explicitly forbidden by the plan (§API-2 scope boundary) and is a FAIL of
+      this row, not an improvement.**
+  - **Edge:** a per-run `--fixtures <scratch>` override used by a control leg is not a shipped growth
+    of the set — but NO arm run and NO A/B comparison may use one (a scratch fixture would change the
+    inputs AC1 requires to be the same).
+  - **Mutation that must redden:** add a seventh fixture to `fixtures()` → the diff is non-empty and
+    this row fails. Change one committed seed (404 → 405) → fails (AC1 requires the SAME per-fixture
+    seeds in both arms, from the committed set).
+  - **Executor:** **tester** (diff + the two pins).
+
+## R-96 — the built chain's GRAMMAR POSITION is unchanged (prepended, masking before truncation)
+
+- [ ] R-96: read `build_sampler`'s tail and the extracted `assemble(...)`; compare against the
+      pre-spec body.
+  **Construction site:** `engine/sampling.rs:258-266` (`std::iter::once(grammar).chain(truncators)`).
+      **Owner:** ST-1.
+  **Expected:** when a grammar is present it is the **FIRST** member (masking candidates BEFORE
+      truncation); when absent the chain is the four truncators. The extraction into `assemble(...)`
+      is **behaviour byte-identical** to today's tail. No grammar-order change on any path
+      (tool-call grammar, `response_format` schema, lazy grammar).
+  - **Edge:** a lazy grammar keeps its trigger patterns (built through `try_grammar_lazy_patterns`,
+    `:237-246`) — the extraction must not change the lazy/strict selection either.
+  - **Mutation that must redden:** append the grammar instead of prepending it (`.chain(once(grammar))`)
+    → F-243's prepend clause reddens and R-96 fails. This mutation is behaviour-changing but
+    count-preserving, which is why the count assert alone cannot catch it.
+  - **Executor:** **tester** (static read of the committed body).
+
+## R-97 — the `llm-*` event vocabulary and the chat IPC contract are untouched
+
+- [ ] R-97: grep `engine/` + `infrastructure/cli/commands/` for any new/extinguished event name;
+      read the chat command bodies against the pre-spec tree.
+  **Construction site:** the `llm-token` / `llm-done` / `llm-status` / `llm-error` / `llm-skill-call`
+      emission sites and the `llm_chat*` command bodies. **Owner:** ST-1/ST-2 must not touch them.
+  **Expected:** the `llm-*` vocabulary is **identically** emitted — exactly one terminal `llm-done`
+      and always last, `llm-error` then `llm-done` on failure, `llm-status` before `llm-done`. No
+      event added, none removed, none renamed; no `Transport` variant added; no Tauri command
+      registered; no `command_manifest.rs` entry.
+  - **Edge:** ST-2 adds output on the **CLI** stderr + the report `detail` — that is NOT an `llm-*`
+    event and must not be routed through the `EventBus`. A sampler-order slice has no webview
+    surface at all.
+  - **Mutation that must redden:** make the sampler build failure emit `llm-error` without the
+    trailing `llm-done` → fails. Add an `llm-sampler-order` event → fails.
+  - **Executor:** **tester** (static read; no webview drive is needed — this is a prove-a-negative
+    over source, so it is a static leg inside a live-policy plan).
+
+## R-98 — the harness's existing contract is unchanged: report field set, exit codes, skip shape
+
+- [ ] R-98: re-run the #3232 regression rows that bind the harness contract — **R-76** (probe
+      unchanged), **R-79** (no new table/DDL/key/UI), **R-81** (build gates, no new dependency) — and
+      additionally diff `CompanionScoreReport`'s field set.
+  **Construction site:** `engine/score/mod.rs:222-265` (`CompanionScoreReport`),
+      `companion_score.rs:72-79` (`EXIT_PASS/FAIL/USAGE/SKIPPED`), the pinned key set
+      (`score/mod.rs:304-348`). **Owner:** ST-2.
+  **Expected:** the report still prints ONE JSON object with
+      `status/fixtures/total/passed/failed/regressions/newlyPassing/detail` — **no new field**
+      (the values echo rides in `detail`, not as a new key); the four exit codes keep their meanings
+      (`0` pass / `1` fail-or-regression / `2` usage-or-precondition / `3` named skip with no totals);
+      the skip path is unchanged; the probe path is unchanged.
+  - **Edge:** ST-2's refusal path uses exit `2` — it must not collide with the skip's `3` or the
+    fail's `1`. The skip precondition still WINS over every later precondition (`:158-175`), so a
+    drift refusal must not fire ahead of a missing-model skip on a model-less host.
+  - **Mutation that must redden:** add `samplingSettings` as a NEW top-level report field → the
+    pinned key set reddens. Make the drift refusal exit `1` → the code-meaning clause fails.
+  - **Executor:** **tester** (runs R-76/R-79/R-81 + the key-set pin).
+
+## R-99 — the durable suite itself is only APPENDED (merge-proof for this promotion)
+
+- [ ] R-99: after the promotion, diff `.opencode/tests/companion/` against its pre-promotion content.
+  **Construction site:** `.opencode/tests/companion/{functional,regression,exploratory,smoke}.md` +
+      `score-baseline.json`. **Owner:** the promoting role (`tests-commit`).
+  **Expected:** line-growth only, **no file shrinks**; every pre-existing row id still present with
+      its checkbox/status UNCHANGED (`F-1..F-235`, `R-1..R-92`, `E-1..E-98`, `S-1..S-61`);
+      `score-baseline.json` **byte-identical** (a changed baseline would move the instrument's own
+      reference and is a FAIL). The new rows are `F-236..F-248`, `R-93..R-99`, `E-99..E-104`,
+      `S-62..S-65`. Any dropped/renumbered row id or a shrinking file is a FAIL.
+  - **Edge (G-521b):** the promoting leg is
+    `rust-script .opencode/scripts/pipeline-state.rs --issue 3238 --agent <tester|orchestrator>
+    --action tests-commit --feature companion`, run DURING `testing`. The `planning → implementation`
+    entry side-effect fires BEFORE the parked tree can be promoted, so it persists the PRE-extension
+    folder — this row must be judged on the tree AFTER the `tests-commit` action, and the action's
+    own output (`TESTS COMMITTED: feature 'companion' (N file(s)) to main`) is part of the receipt.
+  - **Mutation that must redden:** promote only `functional-append.md` and skip the regression append
+    → R-93..R-99 are absent from the committed file → this row fails on the row-id set.
+  - **Executor:** **tester** (runs `tests-commit`, then reads the committed files back — the receipt
+    is the committed content, never the action's silence).
+
+## Overlapping prior-feature suites (run alongside)
+
+- `.opencode/tests/companion/functional.md` F-179..F-191 (#3232 scoring harness) — the arm runs ride
+  the same harness; a harness regression surfaces there.
+- `.opencode/tests/companion-embedded-engine/functional.md` FR-39 + `regression.md` R-77 — the
+  existing sampling-VALUE pin and "harness leaves `SamplingSettings` untouched". R-93 is the
+  sampler-order-specific extension of the same invariant.
+- `.opencode/tests/companion/smoke.md` S-51..S-54 — the harness end-to-end + build-gate smoke.
+- **Sibling rows now occupying the plan's ORIGINAL parked ranges** — `F-192..F-235`, `R-82..R-92`,
+  `E-87..E-98`, `S-55..S-61` were promoted by other specs (#3292 et al., `0a32602`, 2026-12-01 12:24)
+  before this suite's promotion. They are **not** #3238's rows: do not judge this spec against them,
+  and R-99's merge-proof set is the re-cut set above.
