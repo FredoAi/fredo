@@ -107,6 +107,32 @@ compatible, which is a better answer than picking a loser. That is **G-522** app
 to a gate — widen by enumerating the justified members, prove both directions, and
 never "exempt anything generated".
 
+### A decision that changes the value the spec SHIPS re-conditions the clauses that name it (G-548)
+
+A round can legitimately decide **not** to ship the lever it built — the measurement falsifies the
+premise and the correct outcome is to revert the constant. That decision is not a line item: it
+moves the artefact every remaining live leg is taken on, and any acceptance clause whose prose
+names the old value or condition is re-conditioned by it. Before the round converges, do three
+things and write them down (a note in your review, and the brief to the tester):
+
+1. **Enumerate by NAME, not by constant.** Search the acceptance criteria, the plan rows and the
+   round's record for every sentence that names the moved value or the condition it expressed
+   ("with X explicitly set", "forcing an unsupported mode"). Rows were authored against the old
+   value and nothing in the machine re-reads them.
+2. **For each, either re-drive at the named condition or state the narrowing.** A receipt taken at
+   the named condition is the answer — a separately built variant of the non-shipped value, kept
+   out of the shipped tree, is legitimate, as is a run already taken there cited by its own file
+   and commit. If neither exists, the record AND the verdict say the narrowing plainly and what it
+   costs that clause. A green leg at the new value is never proof of the old clause (G-443).
+3. **Re-check every claim that a control reddens.** A mutation control whose two sides now compare
+   equal is dead; correct the comment/pin title with the control and name what replaces it (G-513).
+
+The distinction that makes this cheap to hold: a rule that derives an expected **value** from a
+constant is scoped to a value the criterion **describes**; where a criterion **names a condition**,
+that condition is the premise the receipt must be taken under and is never derived from the
+constant. Confusing the two is what silently moved the condition in #3236 — the round's own
+derive-from-the-constant discipline, applied one step too far.
+
 ### Retry rounds (tester FAIL → implementation)
 
 When the tester verdict is FAIL, the fix scope is designed by the **Software Architect**, not by you — you orchestrate the loop, never author it:
