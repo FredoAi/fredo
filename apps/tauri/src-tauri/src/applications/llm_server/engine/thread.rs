@@ -735,12 +735,14 @@ pub const COMPANION_N_UBATCH: u32 = 2048;
 /// [`super::mtp::draft_context_params`] (the MTP drafter) both consume it, so the
 /// verifier's and the drafter's attention graphs cannot diverge (NFR-4).
 ///
-/// The pinned crate's default is `Auto` (llama.cpp's
-/// `llama_context_default_params`), which probes support at context creation;
-/// this explicit `Enabled` is the shipped decision, and an AC4 "do not ship"
-/// outcome flips it here (with the decision record, `docs/ARCHITECTURE.md`, and
-/// the pins in this module).
-pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Enabled;
+/// The shipped value is `Auto` — the pinned crate's default (llama.cpp's
+/// `llama_context_default_params`), which probes support at context creation,
+/// and the pre-change behaviour. It is an explicit, recorded decision, not an
+/// omission: forcing `Enabled` produced no measurable gain over `Auto` on the
+/// measured host (AC4 "do not ship", clause (ii),
+/// `.opencode/tests/companion/flash-attention-decision.md`). Re-evaluating the
+/// decision is a one-symbol flip plus this module's pins.
+pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Auto;
 
 /// Build the context parameters from the relocated sampling defaults.
 pub fn context_params(settings: &SamplingSettings) -> LlamaContextParams {
@@ -1154,23 +1156,28 @@ mod tests {
     }
 
     /// The CONSTRUCTED context params carry the DECIDED flash-attention value
-    /// (Spec #3236 ST-1(e)) — the engine decides, it does not inherit the crate
-    /// default.
+    /// (Spec #3236 ST-1(e)) — the engine requests [`COMPANION_FLASH_ATTENTION`]
+    /// rather than inheriting an ambient default.
     ///
-    /// The assertions answer different questions, so a single mutation cannot
-    /// fake all of them:
+    /// The assertions answer different questions:
     ///
     /// * the read-back assertion compares the CONSTRUCTED params against the
     ///   decided constant — never against a copied literal — so "the status says
     ///   enabled because the request said enabled" cannot pass it;
-    /// * the decision anchor freezes the shipped value, so an AC4 "do not ship"
-    ///   flip reddens here (and must edit the decision record with it) instead of
-    ///   silently changing what ships.
+    /// * the decision anchor freezes the shipped value to the one the committed
+    ///   decision record chose, so moving it reddens here instead of silently
+    ///   changing what ships.
     ///
-    /// Named mutations (both must redden this pin):
-    /// * `COMPANION_FLASH_ATTENTION` → `Disabled` (the anchor);
-    /// * deleting `.with_flash_attn_type(...)` from [`context_params`] (the
-    ///   read-back: the params then carry the crate default `Auto`).
+    /// **The shipped decision is `Auto`** (`.opencode/tests/companion/flash-attention-decision.md`,
+    /// AC4 "do not ship", clause (ii)), which is also the pinned crate's default.
+    /// The former "the constructed params differ from the crate default"
+    /// assertion therefore cannot hold and was retired with the decision: when the
+    /// engine explicitly requests the default, an explicit request and an
+    /// inherited one are value-indistinguishable by construction. Failability is
+    /// carried by the anchor below.
+    ///
+    /// Named mutation (must redden this pin): set `COMPANION_FLASH_ATTENTION` to
+    /// `Disabled` or `Enabled` — the anchor fails.
     #[test]
     fn context_params_construct_the_decided_flash_attention() {
         let params = context_params(&SamplingSettings::default());
@@ -1179,16 +1186,12 @@ mod tests {
             COMPANION_FLASH_ATTENTION,
             "the constructed params must carry the DECIDED value"
         );
-        assert_ne!(
-            params.flash_attn_type(),
-            LlamaContextParams::default().flash_attn_type(),
-            "the engine DECIDES the attention mode; it must not leave the crate default"
-        );
         assert_eq!(
             COMPANION_FLASH_ATTENTION,
-            LlamaFlashAttnType::Enabled,
-            "the shipped decision is `Enabled`; flipping it is an AC4 outcome that \
-             must update this pin and the decision record"
+            LlamaFlashAttnType::Auto,
+            "the shipped value follows the committed decision record \
+             (.opencode/tests/companion/flash-attention-decision.md, AC4 \"do not ship\", \
+             clause (ii)); flipping it must update this pin and the record"
         );
     }
 

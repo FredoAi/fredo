@@ -307,7 +307,10 @@ mod tests {
                 audio_sample_rate: 16_000,
             }),
             // The state the engine publishes for this build (Spec #3236 ST-3).
-            flash_attention: Some(CompanionFlashAttentionState::Enabled),
+            // HARD-CODED as the published input, NOT derived from the constant:
+            // the expectation below IS derived, so a flip of
+            // `COMPANION_FLASH_ATTENTION` reddens this pin.
+            flash_attention: Some(CompanionFlashAttentionState::Auto),
         };
         let slot = EngineSlot {
             snapshot,
