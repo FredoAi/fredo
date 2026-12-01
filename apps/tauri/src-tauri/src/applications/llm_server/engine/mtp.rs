@@ -100,6 +100,20 @@ pub const MTP_N_DRAFT_MAX: i32 = 2;
 /// reference implementation uses 4, so the pin holds with margin (R-19.2).
 pub const MTP_N_RS_SEQ: u32 = 4;
 
+// The crate's own rule, enforced at build time instead of asserted at run time.
+//
+// `llama-cpp-4`'s `speculative.rs::validate_context_capacities` requires
+// `n_rs_seq >= n_draft_max` on the draft context, but ONLY for recurrent/hybrid
+// contexts — a non-recurrent pairing never reaches that branch. The pinned pair
+// is non-recurrent, so the crate rule is not binding for it live; this assertion
+// protects the recurrent/hybrid case, where an inconsistent pair would otherwise
+// compile and ship and only fail when such a session opens.
+//
+// The comparison names the SYMBOLS, never restated literals: a future change to
+// either constant is then checked by this same assertion instead of silently
+// drifting past a copied number.
+const _: () = assert!(MTP_N_RS_SEQ >= MTP_N_DRAFT_MAX as u32);
+
 /// The one sequence a turn uses (the retired config pinned `--parallel 1`).
 pub const MTP_SEQ_ID: i32 = 0;
 
