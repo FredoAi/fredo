@@ -78,6 +78,14 @@ pub struct EngineStatusSnapshot {
     /// (ST-5 / #2897 REQ-7). `None` before a projector is loaded — the capability
     /// answer is then the truthful "not running", never a guess.
     pub mtmd_capability: Option<super::multimodal::MtmdCapability>,
+    /// The flash-attention state the loaded engine's CONSTRUCTED context
+    /// parameters carry (Spec #3236).
+    ///
+    /// `None` before a load and after a stop — the status surface then carries NO
+    /// key at all, never a stale prior value and never a default that would read
+    /// as a measurement. Read back from the params the start-time proof context
+    /// was built with (never the request constant).
+    pub flash_attention: Option<super::CompanionFlashAttentionState>,
 }
 
 /// The shared engine slot: the published snapshot + the requested mode.

@@ -63,7 +63,7 @@ use std::num::NonZeroU32;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
-use llama_cpp_4::context::params::LlamaContextParams;
+use llama_cpp_4::context::params::{LlamaContextParams, LlamaFlashAttnType};
 use llama_cpp_4::llama_backend::LlamaBackend;
 use llama_cpp_4::mtmd::MtmdContext;
 use llama_cpp_4::token::LlamaToken;
@@ -78,7 +78,7 @@ use super::request::ChatTurn;
 use super::sampling::{self, SamplingSettings};
 use super::{
     CompanionBackendKind, CompanionBackendMode, CompanionEngineErrorCode,
-    CompanionEngineStartResult, EngineCommand, StartRequest,
+    CompanionEngineStartResult, CompanionFlashAttentionState, EngineCommand, StartRequest,
 };
 
 /// Everything the engine thread owns once started. Dropped on `Stop` / thread
@@ -129,6 +129,11 @@ pub struct EngineState {
     /// cumulative for the life of the process — not per engine instance (Spec
     /// #3141 fix F2).
     pub mtp_stats: MtpStats,
+    /// The flash-attention state the start-time proof context was CONSTRUCTED
+    /// with (Spec #3236). Always `Some` on a loaded engine; published through
+    /// [`Self::snapshot`] so the status surface reports what the engine built
+    /// rather than what it asked for.
+    pub flash_attention: Option<CompanionFlashAttentionState>,
 }
 
 impl EngineState {
@@ -145,6 +150,7 @@ impl EngineState {
             model_id: self.model_id.clone(),
             mtp_stats: Some(self.mtp_stats),
             mtmd_capability: Some(self.mtmd_capability),
+            flash_attention: self.flash_attention,
         }
     }
 
@@ -240,6 +246,10 @@ pub fn run(receiver: Receiver<EngineCommand>, slot: Arc<Mutex<EngineSlot>>) {
                         model_id: state.as_ref().and_then(|s| s.model_id.clone()),
                         mtp_stats: state.as_ref().map(|s| s.mtp_stats),
                         mtmd_capability: state.as_ref().map(|s| s.mtmd_capability),
+                        // A failed start leaves a previously loaded engine (and
+                        // its constructed attention state) intact, so the value
+                        // follows the same keep-what-is-loaded rule as `backend`.
+                        flash_attention: state.as_ref().and_then(|s| s.flash_attention),
                     };
                     publish(&slot, snapshot);
                 }
@@ -425,6 +435,7 @@ fn ensure_started<'s>(
                 model_id: None,
                 mtp_stats: None,
                 mtmd_capability: None,
+                flash_attention: None,
             };
             publish(slot, snapshot);
         }
@@ -717,6 +728,20 @@ pub fn requested_offload_layers(mode: CompanionBackendMode) -> u32 {
 /// quality win.
 pub const COMPANION_N_UBATCH: u32 = 2048;
 
+/// The flash-attention mode the engine explicitly requests of every context it
+/// builds (Spec #3236).
+///
+/// This ONE symbol is the decision: [`context_params`] (every target context) and
+/// [`super::mtp::draft_context_params`] (the MTP drafter) both consume it, so the
+/// verifier's and the drafter's attention graphs cannot diverge (NFR-4).
+///
+/// The pinned crate's default is `Auto` (llama.cpp's
+/// `llama_context_default_params`), which probes support at context creation;
+/// this explicit `Enabled` is the shipped decision, and an AC4 "do not ship"
+/// outcome flips it here (with the decision record, `docs/ARCHITECTURE.md`, and
+/// the pins in this module).
+pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Enabled;
+
 /// Build the context parameters from the relocated sampling defaults.
 pub fn context_params(settings: &SamplingSettings) -> LlamaContextParams {
     LlamaContextParams::default()
@@ -724,6 +749,7 @@ pub fn context_params(settings: &SamplingSettings) -> LlamaContextParams {
         .with_n_threads(settings.threads)
         .with_n_threads_batch(settings.threads_batch)
         .with_n_ubatch(COMPANION_N_UBATCH)
+        .with_flash_attn_type(COMPANION_FLASH_ATTENTION)
 }
 
 /// Serialises one engine start at a time across the whole process.
@@ -810,15 +836,21 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
     //    readable, so the backend report is resolved here, inside the context
     //    scope, from where the weights actually landed (never the setting).
     let settings = SamplingSettings::default();
+    // Spec #3236: the state the status publishes is READ BACK from the params
+    // this proof context is CONSTRUCTED with — never a re-statement of the
+    // request constant. A future clamp/derivation inside `context_params` (or a
+    // dropped builder call) therefore moves the reported value with the context
+    // that was actually built. Scope: this is the CONSTRUCTED value; the binding
+    // has no backend echo (see `CompanionFlashAttentionState`).
+    let params = context_params(&settings);
+    let flash_attention = CompanionFlashAttentionState::from(params.flash_attn_type());
     let (n_ctx, weight_bufts) = {
-        let context = model
-            .new_context(&backend, context_params(&settings))
-            .map_err(|error| {
-                (
-                    CompanionEngineErrorCode::ContextCreateFailed,
-                    format!("the model context could not be created: {error}"),
-                )
-            })?;
+        let context = model.new_context(&backend, params).map_err(|error| {
+            (
+                CompanionEngineErrorCode::ContextCreateFailed,
+                format!("the model context could not be created: {error}"),
+            )
+        })?;
         // `model` = weight bytes on this buffer type (NOT the KV cache and NOT
         // the compute scratch), so a non-zero entry means this buffer type holds
         // part of the model.
@@ -899,6 +931,7 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
         backend_kind,
         model_id,
         mtp_stats: super::mtp::MtpStats::default(),
+        flash_attention: Some(flash_attention),
     };
 
     // 9. Verify the request-shaping surface and warm up the generation half
@@ -1117,6 +1150,45 @@ mod tests {
         assert!(
             params.n_ubatch() <= params.n_batch(),
             "n_ubatch must not exceed the logical batch n_batch"
+        );
+    }
+
+    /// The CONSTRUCTED context params carry the DECIDED flash-attention value
+    /// (Spec #3236 ST-1(e)) — the engine decides, it does not inherit the crate
+    /// default.
+    ///
+    /// The assertions answer different questions, so a single mutation cannot
+    /// fake all of them:
+    ///
+    /// * the read-back assertion compares the CONSTRUCTED params against the
+    ///   decided constant — never against a copied literal — so "the status says
+    ///   enabled because the request said enabled" cannot pass it;
+    /// * the decision anchor freezes the shipped value, so an AC4 "do not ship"
+    ///   flip reddens here (and must edit the decision record with it) instead of
+    ///   silently changing what ships.
+    ///
+    /// Named mutations (both must redden this pin):
+    /// * `COMPANION_FLASH_ATTENTION` → `Disabled` (the anchor);
+    /// * deleting `.with_flash_attn_type(...)` from [`context_params`] (the
+    ///   read-back: the params then carry the crate default `Auto`).
+    #[test]
+    fn context_params_construct_the_decided_flash_attention() {
+        let params = context_params(&SamplingSettings::default());
+        assert_eq!(
+            params.flash_attn_type(),
+            COMPANION_FLASH_ATTENTION,
+            "the constructed params must carry the DECIDED value"
+        );
+        assert_ne!(
+            params.flash_attn_type(),
+            LlamaContextParams::default().flash_attn_type(),
+            "the engine DECIDES the attention mode; it must not leave the crate default"
+        );
+        assert_eq!(
+            COMPANION_FLASH_ATTENTION,
+            LlamaFlashAttnType::Enabled,
+            "the shipped decision is `Enabled`; flipping it is an AC4 outcome that \
+             must update this pin and the decision record"
         );
     }
 

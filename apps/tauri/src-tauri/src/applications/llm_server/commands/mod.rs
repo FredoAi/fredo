@@ -37,7 +37,9 @@ use tauri::{AppHandle, Manager};
 use crate::infrastructure::storage::SettingsStore;
 
 use super::engine::handle::{CompanionEngineHandle, EngineSlot};
-use super::engine::{CompanionBackendKind, CompanionBackendMode, CompanionDeviceInfo};
+use super::engine::{
+    CompanionBackendKind, CompanionBackendMode, CompanionDeviceInfo, CompanionFlashAttentionState,
+};
 use super::LLAMA_SERVER_BACKEND_KEY;
 
 pub mod capability;
@@ -89,6 +91,16 @@ pub struct LlamaServerStatus {
     /// ABSENT KEY when no turn has run yet (NFR-9).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mtp_stats: Option<super::engine::mtp::MtpStats>,
+    /// The flash-attention state the engine's CONSTRUCTED context parameters
+    /// carry (Spec #3236). ABSENT KEY when no context is loaded — never a
+    /// default, never a null.
+    ///
+    /// **Read-back scope:** `LlamaContextParams::flash_attn_type()` on the params
+    /// the start-time proof context was built with. This is NOT a backend echo
+    /// (the binding has none), so a backend that declines a forced mode silently
+    /// is invisible here; only a throughput measurement can see it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flash_attention: Option<CompanionFlashAttentionState>,
 }
 
 impl LlamaServerStatus {
@@ -112,6 +124,7 @@ impl LlamaServerStatus {
             devices: snapshot.devices.clone(),
             model_id: snapshot.model_id.clone(),
             mtp_stats: snapshot.mtp_stats,
+            flash_attention: snapshot.flash_attention,
         }
     }
 
@@ -132,6 +145,9 @@ impl LlamaServerStatus {
             devices: Vec::new(),
             model_id: None,
             mtp_stats: None,
+            // No context ⇒ no attention state. The key is ABSENT on the wire
+            // (never `null`, never a default that reads as a measurement).
+            flash_attention: None,
         }
     }
 }
@@ -238,6 +254,12 @@ mod tests {
             value.get("mtpStats").is_none(),
             "no turn has run ⇒ NO `mtpStats` key: {value}"
         );
+        // Spec #3236 ST-3: an idle engine has no context, so the attention state
+        // is ABSENT — never `null` and never a default that reads as a measurement.
+        assert!(
+            value.get("flashAttention").is_none(),
+            "no context loaded ⇒ NO `flashAttention` key: {value}"
+        );
 
         // The always-present additive fields are present.
         assert_eq!(value["backendMode"], "auto");
@@ -284,6 +306,8 @@ mod tests {
                 audio: true,
                 audio_sample_rate: 16_000,
             }),
+            // The state the engine publishes for this build (Spec #3236 ST-3).
+            flash_attention: Some(CompanionFlashAttentionState::Enabled),
         };
         let slot = EngineSlot {
             snapshot,
@@ -306,6 +330,19 @@ mod tests {
         assert_eq!(value["mtpStats"]["draftsProposed"], 12);
         assert_eq!(value["mtpStats"]["draftsAccepted"], 7);
         assert_eq!(value["mtpStats"]["draftCalls"], 10);
+
+        // Spec #3236 ST-3: the attention state reaches the WIRE, and its expected
+        // value is DERIVED from the decided constant (never written as a string
+        // literal here) — so flipping `COMPANION_FLASH_ATTENTION` reddens this
+        // assertion instead of silently changing what the status claims.
+        let decided = serde_json::to_value(CompanionFlashAttentionState::from(
+            super::super::engine::thread::COMPANION_FLASH_ATTENTION,
+        ))
+        .expect("serialize the decided flash-attention state");
+        assert_eq!(
+            value["flashAttention"], decided,
+            "the status must carry the mapping of the DECIDED constant: {value}"
+        );
 
         // In-process: port and pid are ALWAYS null, never a number.
         assert!(value["port"].is_null());

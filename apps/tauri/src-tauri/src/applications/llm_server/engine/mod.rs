@@ -221,6 +221,51 @@ impl CompanionEngineErrorCode {
     }
 }
 
+// ── Flash attention (the decided attention mode, Spec #3236) ──────────────────
+
+/// The flash-attention state an engine's CONSTRUCTED context parameters carry.
+///
+/// This is the status surface's vocabulary, so it mirrors the crate's
+/// `LlamaFlashAttnType` one-for-one and nothing else: there is no fourth state
+/// (the crate's default `Auto` is the third) and no "unknown".
+///
+/// Wire form is `camelCase` — `"disabled"` / `"enabled"` / `"auto"` — to match
+/// the enum it sits beside ([`CompanionEngineErrorCode`]) and the hand-maintained
+/// frontend mirror, so ONE status payload never carries two serde conventions.
+///
+/// **Read-back scope:** the value comes from [`From`] applied to
+/// `LlamaContextParams::flash_attn_type()` — the value the engine CONSTRUCTED its
+/// context with. It is NOT a backend echo: the binding has no such getter, and
+/// under a forced mode llama.cpp skips its own support probe (see the spec's
+/// REQ-1 disclosure). A silent CPU fallback is invisible to this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionFlashAttentionState {
+    /// The context was built with flash attention explicitly off.
+    Disabled,
+    /// The context was built with flash attention explicitly on.
+    Enabled,
+    /// The context was built with llama.cpp's own probe deciding (`Auto`).
+    Auto,
+}
+
+impl From<llama_cpp_4::context::params::LlamaFlashAttnType> for CompanionFlashAttentionState {
+    /// The ONE conversion from the crate's type.
+    ///
+    /// Exhaustive on purpose (no wildcard arm): a future `LlamaFlashAttnType`
+    /// variant becomes a COMPILE error here rather than silently mapping onto
+    /// [`Self::Auto`], which would make a status field lie about a state the
+    /// engine never chose.
+    fn from(value: llama_cpp_4::context::params::LlamaFlashAttnType) -> Self {
+        use llama_cpp_4::context::params::LlamaFlashAttnType;
+        match value {
+            LlamaFlashAttnType::Disabled => Self::Disabled,
+            LlamaFlashAttnType::Enabled => Self::Enabled,
+            LlamaFlashAttnType::Auto => Self::Auto,
+        }
+    }
+}
+
 /// The terminal outcome of one engine start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,6 +430,41 @@ mod tests {
             // Every code carries a non-empty curated detail (never a raw string).
             assert!(!code.detail().trim().is_empty(), "code {code:?} has no detail");
         }
+    }
+
+    #[test]
+    fn flash_attention_state_serializes_camel_case_and_mirrors_the_crate_type() {
+        // The status wire tokens the frontend mirror (`CompanionFlashAttention`)
+        // declares — pinned here so a serde-rename can never drift the two sides
+        // apart silently (Spec #3236 ST-3).
+        let states = [
+            (CompanionFlashAttentionState::Disabled, "\"disabled\""),
+            (CompanionFlashAttentionState::Enabled, "\"enabled\""),
+            (CompanionFlashAttentionState::Auto, "\"auto\""),
+        ];
+        for (state, wire) in states {
+            assert_eq!(
+                serde_json::to_string(&state).expect("serialize state"),
+                wire,
+                "state {state:?} wire name"
+            );
+        }
+        // Every crate variant maps onto exactly one state, and the mapping is the
+        // identity on the three names (exhaustive: a fourth crate variant would
+        // fail to compile in the `From` impl).
+        use llama_cpp_4::context::params::LlamaFlashAttnType;
+        assert_eq!(
+            CompanionFlashAttentionState::from(LlamaFlashAttnType::Disabled),
+            CompanionFlashAttentionState::Disabled
+        );
+        assert_eq!(
+            CompanionFlashAttentionState::from(LlamaFlashAttnType::Enabled),
+            CompanionFlashAttentionState::Enabled
+        );
+        assert_eq!(
+            CompanionFlashAttentionState::from(LlamaFlashAttnType::Auto),
+            CompanionFlashAttentionState::Auto
+        );
     }
 
     #[test]
