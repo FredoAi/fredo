@@ -115,7 +115,11 @@ function Write-Refusal {
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\..\.."))
 $evidenceRoot = Join-Path $repoRoot ".opencode\tests\companion\kv-cache"
-$setRoot = Join-Path $evidenceRoot $Set
+# The AUTHORING set lands under `run/` (the directory the plan names and the
+# record quotes); the tester's set lands under `verify/`.
+$setDirName = "run"
+if ($Set -eq "verify") { $setDirName = "verify" }
+$setRoot = Join-Path $evidenceRoot $setDirName
 $outDir = Join-Path $setRoot $Arm
 
 $baselinePath = Join-Path $repoRoot ".opencode\tests\companion\score-baseline.json"
@@ -136,7 +140,7 @@ if ($Fixtures -ne "") {
 
 # An arm may only ever write into ITS OWN directory: assert the resolved path is
 # under <evidence>/<set>/<arm> before anything is created.
-$expectedLeaf = Join-Path (Join-Path $evidenceRoot $Set) $Arm
+$expectedLeaf = Join-Path (Join-Path $evidenceRoot $setDirName) $Arm
 if ($outDir -ne $expectedLeaf) {
     Write-Refusal ("the arm directory resolved outside its own slot: " + $outDir)
 }
