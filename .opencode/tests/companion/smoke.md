@@ -412,3 +412,33 @@
 - [ ] S-54: **Build gates + docs.** `cargo check --locked` + `cargo clippy --locked -- -D warnings`
       are clean (zero warnings, no new `#[allow]`); `docs/CLI_GUIDE.md` documents
       `fredo companion score` (flags, exit codes, the read-back).
+
+
+> Quick paths for spec **#3235**. These run the CLI harness — **no app, no webview, no MCP
+> driver** (the `fredo companion probe` shape). **Verification policy: live.**
+> Appended rows **S-55..S-58**; `S-1..S-54` are untouched and must survive the merge.
+>
+> **Executor:** the score/probe runs are the **developer's** (only role that can build and drive
+> `run-exitcode.ps1`); the reads are the **tester's**.
+
+- [ ] S-55: **The A/B's plumbing still works end-to-end.** In a scratch arm tree (one depth edit
+      applied, uncommitted), build via `cargo-isolated.ps1` and run
+      `fredo companion score --pg-port <n> --report .opencode/tests/companion/mtp-ab/arm-d4-q4/repeat-1.json`;
+      revert with `git restore --source=HEAD -- apps/tauri/src-tauri/src/applications/llm_server/engine/mtp.rs`.
+      **Expected:** exit `0` or `1`; the report file parses with `total:6`; the run's stdout detail
+      carries `persisted 6 record(s)`; `git status --porcelain` for `mtp.rs` is EMPTY after the
+      revert. **No app process, no webview, no MCP driver is involved.**
+- [ ] S-56: **The probe answers on both drafters.** Run `fredo companion probe` once with the Q4_0
+      manifest (HEAD) and once with the Q8_0 arm built. **Expected:** each prints ONE JSON object
+      with `success:true`, `backend` set, and a non-empty `devices[]`; the Q8_0 build's `modelId`
+      is unchanged (the TARGET model did not move — only the drafter did).
+- [ ] S-57: **The reducer is executable and refuses a bad arm set.**
+      `powershell -File .opencode/tests/companion/mtp-ab.ps1` over a scratch dir holding four of
+      the five arms. **Expected:** exits NON-ZERO naming the missing arm; over the complete
+      committed set it exits `0` and prints the shipped arm + rule id.
+- [ ] S-58: **The build gates are clean after the A/B's edits.**
+      `cargo check --locked` + `cargo clippy --locked -- -D warnings`; and, if the UI roster moved,
+      `pnpm --filter @fredo/ui build`. **Expected:** zero warnings, zero new `#[allow(...)]`, and
+      the `mtp`-related test group green
+      (`cargo test --locked mtp_tests` — the named `the_*`/`a_*` pins quoted in the functional
+      rows).

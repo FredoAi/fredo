@@ -593,3 +593,67 @@
       the first is mid-run: the process-once `LlamaBackend` and the shared `telemetry_spans` store
       are one-per-resource. Does the second fail closed with a named error, or do the two runs
       interleave rows / corrupt the span set? Record the resolved discipline (promotes to F-187/R-78).
+
+
+> Unscripted probes for spec **#3235**. A confirmed finding **PROMOTES** to `functional.md` as a
+> new `F-` row (keep the origin note); a confirmed regression-free probe is recorded here (no
+> promotion). **Verification policy: live.** An undrivable lever is a **named blocker** with a
+> static/unit pin — never fabricated.
+>
+> Appended rows **E-87..E-92**; `E-1..E-86` are untouched and must survive the merge.
+
+- [ ] E-87: **Does a depth-4 session degrade LATER turns silently?** Run a depth-4 arm's six
+      fixtures, then continue chatting in the same process for several more turns. Does every
+      later turn keep `draftsProposed > 0` and a stable acceptance rate, or does the session
+      degrade (proposals collapsing to zero, or acceptance drifting below the depth-2 arm's) as
+      the KV grows into the zero-headroom region? A silent late-turn degradation — the fifth turn
+      stops drafting without any typed error — is a finding (promotes to F-193/F-210).
+- [ ] E-88: **Is the counter diff polluted by a previous cell in the same process?** Run two arms'
+      fixtures back-to-back in ONE process (the process-cumulative `mtp_stats` on
+      `EngineStatusSnapshot`). Does each fixture's recorded delta stay attributable to that
+      fixture, or does a neighbouring fixture's drafts bleed across? The harness diffs
+      before/after per fixture (`score/runner.rs:102-106`), so a bleed means the diff boundary is
+      wrong. Any delta that cannot be attributed to one fixture is a finding (promotes to
+      F-193).
+- [ ] E-89: **Does the Q8_0 arm change engine-start memory enough to fail a minimum-VRAM
+      machine?** Run the probe on a machine at the documented minimum and compare
+      `devices[].memoryFreeBytes` between drafters. Does the extra ~38.6 MB (plus Q8_0's dequant
+      working set) leave the headroom the app's minimum-VRAM story assumes, or does it push an
+      otherwise-supported machine into a start failure? A start failure on a machine the docs
+      call supported is a finding (promotes to F-197/F-214 and is a PO decision, not a silent
+      ship).
+- [ ] E-90: **Does the reducer survive a hand-edited raw report?** Change one counter in a
+      scratch copy of a committed `repeat-<n>.json` in a way that keeps the JSON valid but breaks
+      the recomputation (e.g. raise `mtpDraftsAccepted` above `mtpDraftsProposed`). Does the
+      reducer refuse, or does it emit a rate above 1.0? A reducer that accepts `accepted >
+      proposed` is a finding (promotes to F-193/F-194 — `accepted > proposed` is impossible in
+      the engine, so the record must reject it).
+- [ ] E-91: **Does a timeout leave a half-written report?** Kill a score run mid-flight (or let
+      `run-exitcode.ps1 -TimeoutSecs` fire) while `--report` is being written. Is the report file
+      absent, complete-but-old, or truncated JSON? Does the reducer distinguish "no report" from
+      "truncated report" and name which arm/repeat, or does it parse a truncated file into a
+      plausible-looking partial arm? A truncated file that reduces to a scored arm is a finding
+      (promotes to F-192/F-201).
+- [ ] E-92: **Does the `ref-nonspec` arm's quality differ, and does the record say so?** Compare
+      the reference arm's fixture pass set against `d2-q4`'s. If the reference fails a fixture the
+      speculative arm passes (or produces visibly different text quality), is that recorded as a
+      property of the reference (expected — no draft compute means a different token trajectory),
+      or is it silently treated as a speculative-arm regression? A record that attributes the
+      reference's quality difference to a shipped-arm regression is a finding (promotes to
+      F-196/F-211).
+
+## Prompt lines for the Tester (unscripted, beyond the six above)
+
+- What happens if the Q8_0 GGUF is present but TRUNCATED (a partial download)? Does
+  `missing_files()` still pass it (it checks existence + size) and the load fail with a typed
+  code, or does it load and produce garbage acceptance numbers? A scored run over a corrupt
+  drafter is the worst outcome (garbage that looks measured).
+- Does `fredo setup --download-model` resume a partially-downloaded Q8_0 correctly (Range resume,
+  `model_download.rs`), or does it re-download from zero every time?
+- If the decision is Q4_0-stays, is the Q8_0 file left on disk, and does anything in the app
+  (setup card, wizard, gate) get confused by an unlisted-but-present MTP file? The byte-size
+  gate selects the listed one, but a "missing files" check that scans the DIRECTORY rather than
+  the manifest would behave differently.
+- Does a second, concurrent `fredo companion score` (the process-once `LlamaBackend` and the
+  `START_LOCK`) fail closed with a named error, or do the two runs interleave spans? (Extends
+  E-86 to the A/B's 15-run sequence.)

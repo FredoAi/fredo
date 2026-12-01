@@ -3464,3 +3464,521 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   - **Edge:** disclose the resolved pg port/manifest; if the pool refuses `psql`, use the named
     telemetry fallback and DISCLOSE; never fabricate a query.
   - **Receipt:** the query output (the live receipt).
+
+
+> Appended rows for spec **#3235** — the draft-depth `{2,4}` × drafter-precision `{Q4_0,Q8_0}`
+> bake-off against a non-speculative reference. Rows **F-192..F-216** are keyed 1:1 to the
+> plan's R-1..R-5 (AC1..AC5) plus NFR-1..NFR-6. This is an **EXTENSION**: every pre-existing
+> row (`F-1..F-191`) is untouched and must survive the merge (`R-80`'s merge-proof clause is
+> the model).
+>
+> **Verification policy: live** — speculative-decode counters, wall-clock throughput, engine
+> start memory and a shipped GGUF file are all runtime observables. The plan-level live
+> receipt is a real `telemetry_spans` query for `event_type='companion.score'` (F-198) plus
+> the committed per-arm `--report` JSON. A static-only PASS is a FALSE PASS.
+>
+> **Sequencing precondition — #3236 → #3235.** The `d2-q4` baseline arm is measured on the
+> post-#3236 attention path. **No #3236 symbol is assumed**: ST-1 records the tip SHA, and
+> F-213 requires that SHA in the record.
+>
+> **The mechanism is COMPILE-TIME (both levers).** Draft depth is `pub const MTP_N_DRAFT_MAX`
+> (`engine/mtp.rs:95`); the drafter is a field in the compiled `DEFAULT_MANIFEST`
+> (`infrastructure/companion/models.rs:124-162`). There is **no** JSON model-manifest override
+> on the score CLI (`companion_score.rs:161` calls `default_manifest()` unconditionally, and
+> `ScoreArgs::manifest` at `:92` is the *store* manifest carrying `ports.pg`). So each arm is
+> **edit → build → run ×3 → revert** (§ARM-MECH), never a manifest swap.
+>
+> **Executor split (binding).** No role holds both `cargo build` and
+> `powershell -File .opencode/tests/*`. The **developer** produces every arm and probe via
+> `cargo-isolated.ps1` + `run-exitcode.ps1`; the **tester** re-executes the committed reducer
+> and recomputes the derived rates from the committed reports.
+
+## F-192 (R-1 / AC1) — the arm matrix exists: 5 arms × 3 repeats, each a real `--report` file
+
+- [ ] **F-192 (R-1 / AC1) — the 15 raw reports exist and each is a legitimate report shape.**
+  **Executor:** developer produces; tester counts and parses.
+  **Steps:** list `.opencode/tests/companion/mtp-ab/arm-<id>/repeat-<n>.json` for
+  `<id> ∈ {d2-q4, d2-q8, d4-q4, d4-q8, ref-nonspec}` and `<n> ∈ {1,2,3}`; parse each; read
+  `status`, `total`, `fixtures`, `detail`.
+  **Expected:** exactly **15** files exist, and each is one of **exactly TWO** legitimate shapes:
+  (i) a **SCORED** run — `status:"scored"`, `total:6`, six fixture records; or
+  (ii) an **ENGINE-START REFUSAL** — `status:"scored"`, `total:0`, `fixtures:[]`, and a `detail`
+  beginning `the companion engine did not start:`. Shape (ii) is what a depth-4 refusal (F-210)
+  or a failed arm legitimately produces (`companion_score.rs:234-245` returns the scored report
+  with an empty fixture vector and `EXIT_FAIL`).
+  A **third** shape — a partial fixture set, a `total` between 1 and 5, a truncated or
+  unparseable file — is a **FAIL**, as is fewer than 15 files.
+  **Edge cases:** an arm whose build failed still needs its three files carrying the start
+  refusal; a repeat that timed out is recorded with the `run-exitcode.ps1`
+  `TIMEOUT=`/`EXITCODE=timeout` transcript, never silently dropped; the harness has **no subset
+  lever** (`--fixtures` overrides *expectations*, `companion_score.rs:99-103`), so no arm may run
+  a reduced fixture set.
+  **Mutation that must redden it:** delete one arm directory → the count falls to 12.
+  **Receipt (non-draft, G-415):** the file listing + the shape table in the POSTED `## Tests Runs`.
+
+## F-193 (R-1 / AC1) — acceptance is computed FROM the counters, never read from a log line
+
+- [ ] **F-193 (R-1 / AC1) — every acceptance value recomputes from the three counters.**
+  **Executor:** developer produces; tester recomputes.
+  **Steps:** for every fixture record of the four speculative arms read `mtpDraftsProposed`,
+  `mtpDraftsAccepted`, `mtpDraftCalls`; compute `accepted / proposed`; compare with the
+  record's recorded acceptance value.
+  **Expected:** the three counters are present on every fixture record and the recomputation
+  closes exactly. A rate that cannot be reproduced from the counters — a value scraped from a
+  log line, a hard-coded ratio, a value carried from a previous fixture in the same process —
+  is a **FAIL of AC1's own wording** ("never inferred from a log line").
+  **Edge cases:** the counters are **process-cumulative** (`EngineStatusSnapshot.mtp_stats`,
+  `handle.rs:69`) so the harness MUST diff before/after each fixture (`score/runner.rs:102-106`);
+  a fixture that proposes nothing is legal and takes F-194's refusal path; a second run in the
+  same process must not double-count.
+  **Mutation that must redden it:** replace a record's counters with a log-line value → the
+  recomputation no longer closes.
+  **Receipt:** the committed report JSON + the tester's recomputation table.
+
+## F-194 (R-1 / AC1) — zero-denominator REFUSAL: no rate is ever emitted over a zero denominator
+
+- [ ] **F-194 (R-1 / AC1) — a zero denominator produces a refusal, never `0.0` or `1.0`.**
+  **Executor:** tester (mutation on a scratch copy of the reports).
+  **Steps:** copy the arm reports into a scratch dir under `.opencode/tmp/3235/`; set
+  `mtpDraftsProposed: 0` on one fixture; run the committed reducer
+  `powershell -File .opencode/tests/companion/mtp-ab.ps1` against the copy; restore.
+  **Expected:** `acceptanceRate` for that fixture is **absent or `null`** and the reducer exits
+  **non-zero** naming the fixture and the repeat. The refusal is keyed on the **DENOMINATOR**,
+  never on the value: a `0.0` acceptance with `proposed > 0` is a **LEGITIMATE** reading (all
+  drafts rejected) and must NOT be refused, and a `1.0` with `accepted == proposed` is likewise
+  legitimate (G-271 — a criterion tighter than the requirement converts a correct product into a
+  false FAIL). For the throughput pair the same rule holds: `decodeMicros == 0` or
+  `prefillMicros == 0` is a refusal, not a rate.
+  **Edge cases:** a whole arm with no proposals (the `ref-nonspec` shape) is a **recorded null**,
+  not a row failure; one zero fixture inside an otherwise-scoring arm is a refusal; a
+  genuinely-all-rejected fixture (rate `0.0`, denominator non-zero) must **PASS** this row; a zero
+  denominator on a *timeout* repeat is that arm's outcome.
+  **Mutation that must redden it:** `draftsProposed:0` while a rate is still present → the refusal
+  must fire (a run that keeps the rate is the defect this row exists to catch).
+  **Receipt:** the reducer's refusal transcript (exit code + the named fixture/repeat).
+
+## F-195 (R-1 / AC1) — prefill AND decode tok/s are DERIVED, not substituted
+
+- [ ] **F-195 (R-1 / AC1) — both rates derive from the engine's own measurement fields.**
+  **Executor:** tester recomputes from the committed reports.
+  **Steps:** for each fixture read `promptTokens`, `completionTokens`, `prefillMicros`,
+  `decodeMicros`; compute `prefillTokPerSec = promptTokens / (prefillMicros / 1_000_000)` and
+  `decodeTokPerSec = completionTokens / (decodeMicros / 1_000_000)`.
+  **Expected:** both rates are present for all six fixtures of every valid arm, and the record's
+  `prefillMicros`/`decodeMicros` are **non-zero** wherever a rate is published. A record that
+  reports prefill as "unmeasured"/substituted, or publishes a rate whose inputs are absent, is a
+  **FAIL**.
+  **Edge cases:** a zero `completionTokens` with a non-zero decode span is a legitimate low rate;
+  an all-zero measurement pair takes F-194's refusal; a `Finished`-less turn (a typed failure)
+  leaves the measurement at its default zeroes, which is the truthful "not measured" — it must
+  not become a rate.
+  **Note (G-516-style):** this row derives the rate from the symbols the harness publishes; it
+  never restates a hard-coded rate.
+  **Receipt:** the committed report JSON + the recomputation table.
+
+## F-196 (R-1 / AC1) — the non-speculative reference is a DISTINCT arm and is scratch-only
+
+- [ ] **F-196 (R-1 / AC1) — the `ref-nonspec` arm is provably a reference, not a fifth speculative run.**
+  **Executor:** developer produces the arm; tester reduces it and proves the revert.
+  **Steps:** read `.opencode/tests/companion/mtp-ab/arm-ref-nonspec/repeat-<n>.json`; sum
+  `mtpDraftsProposed` and `mtpDraftsAccepted` across the six fixtures; then run the committed
+  source pin and read `git status --porcelain` for `engine/mtp.rs`.
+  **Expected:** the arm's record carries **`Σ draftsProposed == 0` AND `Σ draftsAccepted == 0`**,
+  with `pooledAcceptance` **`null`** (not `0`). A `ref-nonspec` record with `proposed > 0` is a
+  **FAIL**: the arm edit did not take effect, so the "reference" is a fifth speculative run
+  mislabelled as a baseline.
+  **`draftCalls` is NOT expected to be 0** — `mtp.rs:784` calls `stats.record(drafts.len(),
+  n_accepted)` on every loop iteration unconditionally, so the reference still records one draft
+  call per generated token. Its `draftCalls` should be `> 0` (comparable to the speculative arms);
+  the discriminating reading is `draftsProposed`, because the ARCHITECT's edit replaces only the
+  `session.draft(...)` call with an empty vector.
+  The committed pin `mtp_tests.rs:729-736` (source contains neither `non_speculative` nor
+  `fallback_generate`) is green at the tip, and `git status --porcelain` on `engine/mtp.rs` is
+  empty.
+  **Edge cases:** the draft model is still LOADED in this arm (§ARM-MECH replaces only the
+  `session.draft(...)` call at `:746-748`), so its load path and memory are comparable with the
+  other arms; a reference that produces different fixture quality is **recorded**, never a
+  regression; the arm is eligible to ship under nothing (§DR-7); a `draftCalls == 0` reading means
+  the generation loop never ran (a different failure — the turn produced no tokens at all).
+  **Mutation that must redden it:** leave `session.draft(...)` in place → `draftsProposed`
+  returns non-zero and the arm is not a reference.
+  **Why this cannot become a shipped switch:** the product's OWN committed source pin
+  (`mtp_tests.rs:729-736`) blocks the edit landing, and the arm's revert is mechanical
+  (`git restore --source=HEAD`) with a clean-status receipt.
+  **Receipt:** the `ref-nonspec` reports + the pin output + the clean-status transcript.
+
+## F-197 (R-1 / AC1) — engine-start memory: `devices[].memoryFreeBytes` with a CPU/zero REFUSAL
+
+- [ ] **F-197 (R-1 / AC1) — the memory reading is a device-VRAM proxy, with its limitation stated.**
+  **Executor:** developer runs 3 probes per drafter; tester reads the records.
+  **Steps:** run `fredo companion probe` three times per drafter (Q4_0 arm, Q8_0 arm); record
+  each report as `.opencode/tests/companion/mtp-ab/memory/<drafter>-repeat-<n>.json`; read
+  `backend` and `devices[].memoryFreeBytes` / `memoryTotalBytes`.
+  **Expected:** **6** probe files exist, each ONE JSON object. A reading is **VALID only when
+  `backend != Cpu` AND the subject device's `memoryFreeBytes > 0`**. The delta is
+  `free(Q8_0) − free(Q4_0)` at the same post-load point. A CPU-arm or zero reading is recorded
+  **`null` with its reason**, **NEVER as a delta of 0**.
+  The record MUST carry the limitation, in substance verbatim: *"the engine-start memory leg
+  observes device-free memory at post-load only; it does not observe host RAM, the process
+  working set, or peak allocation."*
+  **Edge cases:** **zero-equals-zero** — two empty readings looking equal — is the instrument
+  defect this row exists to refuse (G-469); an integrated-GPU device reports its own free bytes
+  and is still a valid reading; the probe **IGNORES** `FREDO_COMPANION_MODELS_DIR`
+  (`companion_probe.rs:103-107`) while `score` honours it, so the probe must run on
+  `<home>/fredo-models` — a levered probe measures a different tree.
+  **Mutation that must redden it:** run the probe on the CPU arm (or against a device reporting
+  0 free bytes) → the reading must be `null` with a reason, never `0`.
+  **Receipt:** the six probe JSONs (committed, ST-2-owned — see the QA Discussion ask widening
+  ST-2's `Files owned:` line) + the posted transcripts.
+
+## F-198 (R-1 / AC1, LIVE) — the live-policy receipt: real `telemetry_spans` rows from the run
+
+- [ ] **F-198 (R-1 / AC1) — the scoring runs persist spans, and a separate query reads them back.**
+  **Executor:** tester.
+  **Steps:** confirm every score invocation carried a store endpoint (`--pg-port`, or
+  `--manifest` carrying `ports.pg`); then, in a SEPARATE process after the harness exits, query
+  `telemetry_spans` via the telemetry-query skill:
+  `SELECT span_id, start_time_ns, status_code, attributes_json FROM telemetry_spans WHERE
+  event_type = 'companion.score' ORDER BY start_time_ns`.
+  **Expected:** a NON-ZERO count with a recent `max(start_time_ns)`, one row per fixture per
+  repeat; `attributes_json` carries `fixtureId`, `passed`, `seed`, `promptTokens`,
+  `completionTokens`, `prefillMicros`, `decodeMicros`, `mtpDraftsProposed`, `mtpDraftsAccepted`,
+  `mtpDraftCalls`; `status_code` is `OK` when `passed`, `ERROR` when not. **A run without an
+  endpoint prints the persistence-skipped sentence
+  (`"; persistence skipped (no store endpoint…)"`, `companion_score.rs:251-259`) and yields NO
+  span receipt** — a row quoting spans from such a run is a **FAILED row**.
+  **Edge cases:** disclose the resolved port/manifest; retention eviction must not affect the
+  AC5 baseline (a committed file, not a span); two consecutive runs are two distinguishable sets
+  by `start_time_ns`.
+  **Never fabricate a query.** If the pool refuses `psql`, use the named telemetry fallback and
+  **DISCLOSE** it.
+  **Receipt:** the verbatim query output in `## Tests Runs`. A static-only PASS is a FALSE PASS.
+
+## F-199 (R-2 / AC2) — the decision record is MACHINE-generated by a COMMITTED reducer
+
+- [ ] **F-199 (R-2 / AC2) — the reducer regenerates the decision record byte-identically.**
+  **Executor:** tester re-executes; developer authored the script.
+  **Steps:** confirm `.opencode/tests/companion/mtp-ab.ps1` is a **committed executable** in the
+  durable tree (not suite prose); re-execute it over the committed raw reports; diff its output
+  against `.opencode/tests/companion/mtp-ab-decision.json`.
+  **Expected:** the regenerated record is **byte-identical**; it names `shippedArm`, the rule id
+  that selected it (`DR-3` for a winner, `DR-4` for the status quo) and a `why` sentence. A
+  hand-typed winner, a record the script cannot regenerate, or a script that exists only as
+  suite prose is a **FAIL** (G-457: a durable executable lever is not a suite row — the script
+  needs a committed home and an owning capsule).
+  **Edge cases:** the reducer refuses an arm count other than 5; it never edits a raw report and
+  writes nothing outside `.opencode/tests/companion/`; a byte difference is a repro-failure, not
+  a rounding difference.
+  **Mutation that must redden it:** hand-edit one number in the decision JSON → re-derivation
+  no longer matches byte-for-byte.
+  **Receipt:** the committed script + the byte-identical re-derivation output.
+
+## F-200 (R-2 / AC2) — the numeric rule is pre-written and APPLIED: strict separation over 3 repeats
+
+- [ ] **F-200 (R-2 / AC2) — the shipped cell is the one the numbers select.**
+  **Executor:** tester recomputes from the raw reports.
+  **Steps:** per repeat, pool over the six fixtures:
+  `pooledDecodeTokPerSec = Σ completionTokens / (Σ decodeMicros / 1e6)` and
+  `pooledAcceptance = Σ draftsAccepted / Σ draftsProposed` (pooled SUMS, never a mean of
+  per-fixture ratios). Then apply the rule.
+  **Expected:** a candidate ships only when **all** of:
+  (a) **§DR-1a** every one of the six fixtures `passed:true` in **all three** repeats;
+  (b) **§DR-1b** no repeat produced a typed engine-start failure;
+  (c) **§DR-2** `pooledAcceptance(candidate, median repeat) >= pooledAcceptance(d2-q4, median repeat)`;
+  (d) **§DR-3** `min(pooledDecodeTokPerSec over the candidate's 3 repeats) > max(pooledDecodeTokPerSec
+  over d2-q4's 3 repeats)` — the candidate's **worst** repeat strictly beats the baseline's **best**.
+  A shipped cell whose min does not exceed the baseline's max, whose acceptance is below baseline,
+  or whose fixture score dropped, is a **FAIL** regardless of how the record describes it.
+  **Edge cases:** a candidate that wins decode but fails one fixture must **NOT** ship (§DR-1a);
+  a depth-4 arm that refuses to open is **ineligible** under §DR-1b, not a winner (F-210); two
+  qualifying arms take §DR-5's higher `min`, then the smaller device-free-memory delta, then the
+  status quo; the `ref-nonspec` arm is ineligible to ship (§DR-7).
+  **Mutation that must redden it:** ship the second-best arm → its min no longer exceeds the
+  baseline's max.
+  **Receipt:** the recomputation table over the 15 committed reports.
+
+## F-201 (R-2 / AC2) — a LUCKY SINGLE RUN must not pass (the noise control)
+
+- [ ] **F-201 (R-2 / AC2) — the reducer refuses a one-run-per-arm record.**
+  **Executor:** tester (mutation on a scratch copy).
+  **Steps:** copy `.opencode/tests/companion/mtp-ab/` into `.opencode/tmp/3235/ab-scratch/`;
+  delete two of three repeats for one candidate; run the reducer against the copy; restore.
+  **Expected:** the reducer exits **NON-ZERO**, naming the missing repeat, and emits **no winner**
+  for that arm. A reducer that accepts one run per arm — and therefore a record where a winner
+  rests on a single run — is a **FAIL** (G-520: `temp 1.0` sampling makes one run non-evidence).
+  **Edge cases:** a repeat that **TIMED OUT** is present-but-refused as a data point rather than
+  silently dropped, so an arm cannot be narrowed to its best run; a deleted *baseline* repeat is
+  the same refusal (the max side has one fewer sample).
+  **Mutation that must redden it:** delete two repeats of the winner → the reducer must refuse
+  rather than crown a single run.
+  **Receipt:** the mutation transcript (scratch dir path, exit code, the named repeat).
+
+## F-202 (R-2 / AC2) — "no cell wins" is a COMPLETE outcome, and the record says so
+
+- [ ] **F-202 (R-2 / AC2) — DR-4 is a PASS, not a failure.**
+  **Executor:** tester (record read).
+  **Steps:** read the decision JSON's `decision` block when no candidate satisfies F-200.
+  **Expected:** `shippedArm` is `d2-q4`, rule id is **`DR-4`**, all five arms' numbers are
+  present, and the record states the status quo explicitly with the best candidate and how far it
+  missed. The verdict for this leg is **PASS**. A reviewer marking DR-4 as a failure, or a record
+  that omits the numbers because nothing changed, **is the defect**.
+  **Edge cases:** an arm that could not open is named in `ineligibleReason`; a DR-4 outcome still
+  requires F-203's cost/gain pairing so the next round has a starting point.
+  **Receipt:** the decision JSON `decision` block + the `## Tests Runs` verdict.
+
+## F-203 (R-2 / AC2, NFR-1) — the disk cost is placed BESIDE the measured gain
+
+- [ ] **F-203 (NFR-1) — footprint is justified, not asserted.**
+  **Executor:** tester (record read).
+  **Steps:** read the decision JSON for the on-disk delta, the decode throughput range and the
+  device-free-memory delta.
+  **Expected:** the record places the on-disk delta **`+38,600,704` B** (`97,836,352 − 59,235,648`)
+  beside `pooledDecodeTokPerSec`'s **min/median/max** AND the F-197 device-free-memory delta. A
+  record that states a winner without that pairing does not satisfy AC2's "why".
+  **Edge cases:** if Q4_0 stays, the disk delta is stated as **0** and the speculative gain
+  (`d2-q4` minus `ref-nonspec`) is still reported; an invalid memory reading (CPU/zero) is
+  recorded `null` with its reason and the pairing states that it is unavailable.
+  **Mutation that must redden it:** drop the disk delta → the record states a gain with no cost.
+  **Receipt:** the decision JSON `decision` block.
+
+## F-204 (R-3 / AC3) — the Q4_0 (status-quo) body: the `mtp` entry is byte-identical over five fields
+
+- [ ] **F-204 (R-3 / AC3) — applies only when `shippedArm` keeps the Q4_0 drafter.**
+  **Executor:** tester.
+  **Steps:** read the shipped `mtp` spec's five fields; compare against today's values; run
+  `git diff origin/main...spec/3235 -- apps/tauri/src-tauri/src/infrastructure/companion/models.rs`.
+  **Expected:** the five fields **`id`, `path`, `url`, `expectedBytes`, `sha256`** deep-equal
+  today's:
+  `id:"mtp"`; `path:"MTP/mtp-gemma-4-E2B-it-Q4_0.gguf"`; `expectedBytes: 59235648`;
+  `sha256:"586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"`; the `url` carrying
+  that filename at revision `66a399f68ddd113b06dff02fca9523e55465d11d`.
+  AND the diff shows **no hunk inside `models.rs:150-160`**.
+  **Edge cases:** an unchanged `mtp` entry whose diff is non-empty elsewhere in the file (a
+  nearby cleanup) is a **FAIL** of the "byte-identical" clause, not a pass; the field set is
+  EXACTLY the five the backlog names (a comparison that omits `url` or `expectedBytes` is not
+  the AC's field set); if `shippedArm` is a Q8_0 arm this row is recorded **N/A quoting the
+  shipped arm** and F-205 governs.
+  **Mutation that must redden it:** change `expected_bytes` by one → the five-field deep-equal
+  fails.
+  **Receipt:** the five-field comparison table + the empty diff.
+
+## F-205 (R-3 / AC3) — the Q8_0 body: the manifest AND every §8 pin site re-cut in ONE landing
+
+- [ ] **F-205 (R-3 / AC3) — applies only when `shippedArm` is a Q8_0 arm.**
+  **Executor:** tester.
+  **Steps:** read the shipped `mtp` spec; then walk the Architect's §8 site table and read each
+  named line.
+  **Expected:** the `mtp` spec pins **`MTP/mtp-gemma-4-E2B-it-Q8_0.gguf`**, **`97_836_352`** bytes,
+  sha256 **`6d1d359ac7a5411a046236a1a687f207ebad50475d484235b95946ef329360cc`** at revision
+  `66a399f68ddd113b06dff02fca9523e55465d11d`. AND every site in §8 names the shipped file:
+  `infrastructure/companion/models.rs:152,154,156,158,373,399`;
+  `applications/llm_server/engine/paths.rs:241,293`;
+  `applications/llm_server/engine/mtp_tests.rs:157,179,181`;
+  `applications/setup/model_download_state.rs:219`; the doc comments (`engine/thread.rs:102`,
+  `engine/mtp.rs:8,112,212`); the **UI roster literal**
+  `apps/ui/src/shared/components/companion/ModelFilesStepCard.tsx:74` and its three test pins at
+  `__tests__/ModelFilesStepCard.test.tsx:42,103,137`; the **release gate's hardcoded list**
+  `.opencode/scripts/gate-release-artifact.ps1:238`; `docs/SETUP.md:59` (`~59 MB` → `~98 MB`),
+  `docs/ARCHITECTURE.md:956`, `docs/CLI_GUIDE.md:291`; and the four durable suite prose sites.
+  Any surviving **positive** Q4_0 claim at those sites is a **FAIL**.
+  **Edge cases:** the historically-recorded `.opencode/tests/llama-setup/**` lines are **NOT**
+  re-cut (a past observation is not a current pin — G-444 polarity); the `MTP/` path segment must
+  survive; the release gate's list is a SECOND source of truth (a Rust-only change fails it); the
+  UI roster is a SECOND source of truth independent of the Rust manifest.
+  **Mutation that must redden it:** ship Q8_0 while `ModelFilesStepCard.tsx:74` still names Q4_0
+  → the UI roster disagrees with the loaded file.
+  **Receipt:** the per-site old → new table + the UI/test + release-gate receipts.
+
+## F-206 (R-3 / AC3) — the manifest keeps exactly ONE `mtp` entry
+
+- [ ] **F-206 (R-3 / AC3) — the alternative drafter is on disk but NOT listed.**
+  **Executor:** tester (static read of the parsed manifest).
+  **Steps:** parse `DEFAULT_MANIFEST` and count entries whose `id == "mtp"`; list every `path`.
+  **Expected:** exactly **one** entry with `id == "mtp"`; the alternative drafter file exists on
+  disk (both coexist after acquisition) but is **NOT** listed. A second `mtp` spec, an `mtp-q8`
+  id, or a manifest listing both files is a **FAIL**.
+  **Edge cases:** the byte-size gate (`models.rs:222-237`) selects the listed file by size, so a
+  manifest listing both would load whichever resolves first; `MTP_N_RS_SEQ`/`MTP_N_MIN`/
+  `MTP_P_MIN`/`MTP_SEQ_ID`/`MTP_PAIRING_SHARED_TARGET_KV` are unchanged.
+  **Mutation that must redden it:** add a second `mtp` entry for Q8_0 → two specs exist where the
+  contract allows one.
+  **Receipt:** the parsed manifest + the `files[]` dump.
+
+## F-207 (R-3 / AC3) — the manifest, load and probe tests pass ON THE SHIPPED ARM
+
+- [ ] **F-207 (R-3 / AC3) — the three named test groups are green and the probe answers.**
+  **Executor:** tester.
+  **Steps:** run the named pins; then run `fredo companion probe` on `<home>/fredo-models`.
+  **Expected:** the layout pin (`models.rs:362-376`), the draft-path resolution pin
+  (`mtp_tests.rs:164-181`) and the expected-bytes pin (`mtp_tests.rs:179-181`) are green; AND
+  `fredo companion probe` exits `0` with `success:true` and `model_id` matching the shipped arm.
+  A green load pin with a red probe (or the reverse) is a **FAIL**.
+  **Edge cases:** the probe **IGNORES** `FREDO_COMPANION_MODELS_DIR`
+  (`companion_probe.rs:103-107`) — a levered probe measures a different tree and cannot evidence
+  the shipped arm; a probe that exits `1` with a typed code is a precondition failure, never a
+  score; `2` is a usage error.
+  **Mutation that must redden it:** point the probe at a levered models dir → it measures a
+  different tree than the load.
+  **Receipt:** the `cargo test` summary + the probe JSON.
+
+## F-208 (R-4 / AC4) — the invariant is asserted over the SYMBOLS, and the mutation REDDENS `cargo build`
+
+- [ ] **F-208 (R-4 / AC4) — the compile-time assertion exists and is not a literal restatement.**
+  **Executor:** developer runs the mutation; tester reads the source.
+  **Steps:** read `engine/mtp.rs` immediately after the two constants; then, in a scratch copy,
+  set `MTP_N_DRAFT_MAX = 8`, build, revert, build again.
+  **Expected:** the file carries `const _: () = assert!(MTP_N_RS_SEQ >= MTP_N_DRAFT_MAX as u32);`
+  referencing the **symbols**, never restated literals (`4 >= 2` would be a FAIL — a moved
+  constant must be FOLLOWED, not pinned, G-516). The mutation makes `cargo build` fail with
+  **`E0080`** at that line; the revert builds green.
+  **Edge cases:** a runtime-only `assert!` (fires only on executed paths) or a `debug_assert!`
+  (compiled out in release) is a **FAIL**; the existing runtime pins
+  (`mtp_tests.rs:122-127`) stay as a second, independent control; a `const` assert that holds
+  generates no code and is not optimised away — it is removed only because it already held.
+  **Why it is not redundant with the crate:** the crate validates
+  `n_rs_seq >= n_draft_max` **only for recurrent/hybrid contexts**
+  (`llama-cpp-4/src/speculative.rs:178-200`), and the pinned pair is **non-recurrent** with
+  `n_rs_seq` clamped to 0 live. The product guard protects the recurrent case the crate enforces
+  and closes the gap where an inconsistent pair currently only reddens a *test* run.
+  **Mutation that must redden it:** `MTP_N_DRAFT_MAX = 8` → `cargo build` must fail with E0080.
+  **Receipt:** the failing-build transcript (E0080 + the line) + the green rebuild.
+
+## F-209 (R-4 / AC4) — a session that cannot be built is the TYPED refusal, never a silent fallback
+
+- [ ] **F-209 (R-4 / AC4) — the refusal path is typed end to end.**
+  **Executor:** tester (runs the committed pins).
+  **Steps:** run `a_session_that_cannot_be_built_fails_with_the_typed_mtp_code`
+  (`mtp_tests.rs:679`) and `a_missing_draft_file_is_the_typed_mtp_code` (`mtp_tests.rs:761`); run
+  the source pin at `mtp_tests.rs:729-736`.
+  **Expected:** both pins are green, asserting `CompanionEngineErrorCode::MtpInitFailed` (and
+  `ModelMissing` for an absent file) with the code's OWN curated detail, never a raw library
+  string. The source pin forbidding `non_speculative` / `fallback_generate` is green. A partially
+  decoded turn or a text-only turn on a refusal path is a **FAIL**.
+  **Edge cases:** a draft file present but wrong (hash/size) must still surface a typed code, not
+  a degraded turn; the generator's only session path is `create_target_context` →
+  `create_draft_context` → `open_session`, each `?`-propagating, and the pin asserts no `.ok()`
+  swallows a construction failure.
+  **Mutation that must redden it:** delete the `?` on `open_session` → the refusal becomes a
+  silent non-speculative turn and the pin reddens.
+  **Receipt:** the test output naming both pins + the source pin.
+
+## F-210 (R-4 / AC4) — depth 4's ZERO HEADROOM is a recorded per-cell outcome, not a round failure
+
+- [ ] **F-210 (R-4 / AC4) — a depth-4 refusal is a legitimate result.**
+  **Executor:** developer runs the cell; tester reads the record.
+  **Steps:** read the `d4-q4`/`d4-q8` arm records and their `ineligibleReason`.
+  **Expected:** at `MTP_N_DRAFT_MAX = 4` with `MTP_N_RS_SEQ = 4` the session either opens (and
+  the cell is measured normally) **or** refuses with `MtpInitFailed`; in the refusal case the arm
+  records that typed outcome in `ineligibleReason`, the arm is **ineligible** under §DR-1b, and
+  the round **still produces a decision**. A silent fallback, an unrecorded skip ("not run"), or
+  a round treated as failed is a **FAIL**.
+  **Edge cases:** the pinned pair is non-recurrent, so the crate's `n_rs_seq >= n_draft_max` rule
+  is satisfied AND non-binding — **this is exactly why the product assertion (F-208) matters**;
+  a timeout at depth 4 is recorded the same way; a depth-4 arm that DOES open must satisfy every
+  §DR-1 clause before it can ship.
+  **Mutation that must redden it:** swallow an `MtpInitFailed` and record the arm as "not run" →
+  the cell disappears from the record.
+  **Receipt:** the arm's three repeat files + the typed failure in `ineligibleReason`.
+
+## F-211 (R-5 / AC5) — no fixture that passed on the baseline regresses in the SHIPPED arm
+
+- [ ] **F-211 (R-5 / AC5) — the baseline pass set survives every shipped repeat.**
+  **Executor:** tester.
+  **Steps:** load `.opencode/tests/companion/score-baseline.json`; for the shipped arm's three
+  reports, extract each fixture's `passed`; diff the pass sets.
+  **Expected:** all **six** baseline fixtures (text-chat/101, skill-open-app/202,
+  schema-doom-plan/303, vision-screen-text/404, vision-dense-text/606, audio-clip/505) are
+  `passed:true` in **ALL THREE** repeats of the shipped arm. Any fixture that changes state is
+  **NAMED** in the record with its expectation `detail`. A baseline that loads **EMPTY** (an
+  empty-pair reading, G-469) is a **precondition FAIL**, not a pass.
+  **Edge cases:** a fixture green in 2 of 3 shipped repeats is a **FAIL** of "every repeat"; the
+  `ref-nonspec` arm is exempt from this clause only as a **REPORTED comparison** (§DR-7), never
+  as the shipped arm; a fixture that passes at ST-5 but failed in the arm repeats is named.
+  **Mutation that must redden it:** revert one shipped-print change so a baseline-green fixture
+  fails → the pass-set diff names it.
+  **Receipt:** the shipped arm's three reports beside the baseline + the pass-set diff.
+
+## F-212 (R-5 / AC5) — `score-baseline.json` is NOT regenerated by this spec
+
+- [ ] **F-212 (R-5 / AC5) — the AC5 comparison source is untouched.**
+  **Executor:** tester.
+  **Steps:** run
+  `git diff origin/main...spec/3235 -- .opencode/tests/companion/score-baseline.json`; read the
+  file's `version`, `provenance` and fixture seeds.
+  **Expected:** the diff is **EMPTY**; the file still carries `version: 2`,
+  `provenance.measured: true` and the six committed seeds 101/202/303/404/606/505. **Any change
+  — a refreshed commit hash, a re-measured set — dissolves the AC5 comparison and is a FAIL.**
+  **Edge cases:** a legitimately changed seed set is a **PO amendment**, never a row-level fix; a
+  regenerated baseline would make F-211 vacuously green (the G-511 defect class: an all-`true`
+  baseline no run produced).
+  **Mutation that must redden it:** re-measure the baseline on the new arm → the diff is no longer
+  empty.
+  **Receipt:** the empty diff + the file's header block.
+
+## F-213 (NFR-4) — every receipt names its tree, and the shipped receipt is CLEAN
+
+- [ ] **F-213 (NFR-4) — the shipped numbers come from the shipped tree.**
+  **Executor:** developer records; tester verifies.
+  **Steps:** read each arm's log for the measured tip SHA and a statement that the arm ran with
+  its scratch edit applied; then, at the shipped tip, run `git status --porcelain`.
+  **Expected:** the arm logs name the measured tip SHA (the #3236 precondition receipt) and say
+  the arm ran with its scratch edit applied; the shipped receipt is taken at the spec tip with
+  `git status --porcelain` **EMPTY** except the intended ST-1/ST-3/ST-4 paths. **A shipped number
+  copied from a scratch tree is a FAIL** (G-443).
+  **Edge cases:** an arm whose revert left the tree dirty must be re-reverted before the next arm
+  — a dirty tree invalidates every number read after it; an `MtpInitFailed`-only arm needs no
+  numbers but still needs its SHA.
+  **Mutation that must redden it:** take the shipped number from a scratch tree → the tree receipt
+  is dirty.
+  **Receipt:** the per-arm status transcripts + the clean shipped tree.
+
+## F-214 (NFR-3 / NFR-6) — engine start does not regress, and the resolved backend is RECORDED
+
+- [ ] **F-214 (NFR-3 / NFR-6) — the shipped arm starts three times on a real GPU backend.**
+  **Executor:** tester.
+  **Steps:** in all three shipped repeats read the engine-start outcome and the resolved
+  `backend` value; read the probe's device set.
+  **Expected:** the engine starts with `CompanionBackendMode::Auto` resolving a **GPU** backend
+  in all three repeats, and the resolved `backend` value is **recorded** (Vulkan is the ONLY GPU
+  backend compiled; `cuda` is deliberately not compiled). An `MtpInitFailed` on a repeat is that
+  arm's outcome (F-210), never a silent retry and never a fallback.
+  **Edge cases:** a CPU-only host records the CPU arm and the numbers become **non-comparable** —
+  **DISCLOSE**, never compare across backends; sequential engine starts only (one at a time,
+  `START_LOCK`), so a concurrent second start is a precondition FAIL, not a measurement.
+  **Mutation that must redden it:** record "GPU" without reading it → the probe's device set
+  disagrees.
+  **Receipt:** the resolved backend per repeat + the probe's device set.
+
+## F-215 (NFR-5 / ST-5) — the shipped arm is re-served on the CLEAN tip; the reducer reproduces byte-identically
+
+- [ ] **F-215 (NFR-5 / ST-5) — the confirmation run, and the reproducibility receipt.**
+  **Executor:** developer runs; tester re-executes the reducer.
+  **Steps:** at the shipped tip run ONE `fredo companion score` (all six fixtures) plus ONE
+  `fredo companion probe`; record both into the arm log; re-execute
+  `.opencode/tests/companion/mtp-ab.ps1` over the committed reports.
+  **Expected:** both runs succeed and are recorded; the reducer's output is **byte-identical** to
+  the committed decision JSON. ST-5's single run is a **CONFIRMATION only** and is **NEVER**
+  substituted into §DR-3's three-repeat basis. A fixture that passes here but failed in the arm
+  repeats is **NAMED** (R-5).
+  **Edge cases:** a byte difference is a repro-failure, not a rounding difference; no source edit
+  is permitted in this leg; the shipped arm's three ST-2 repeats remain the percentile basis.
+  **Mutation that must redden it:** re-derive the decision with a rounding change in the reducer
+  → the bytes differ.
+  **Receipt:** the clean-tip run + probe JSON + the byte-identical re-derivation.
+
+## F-216 (NFR) — build and type gates, zero suppressed warnings
+
+- [ ] **F-216 (NFR) — the CI-parity gates are clean with no new suppression.**
+  **Executor:** tester.
+  **Steps:** run `cargo check --locked` and `cargo clippy --locked -- -D warnings`; if the UI
+  roster moved, run `pnpm --filter @fredo/ui build` and the FULL unit run for
+  `ModelFilesStepCard`.
+  **Expected:** both Rust gates are clean with **ZERO** new `#[allow(...)]`; a UI change ships
+  only with a clean build AND the roster literal's **OWN** full unit run green (G-512: the suite
+  that OWNS the literal, not only the touched pins). A clippy warning silenced by `#[allow]` is a
+  **FAIL**; a UI build skipped because "only a string changed" is a **FAIL**.
+  **Edge cases:** a suppressed warning is a FAIL even when the build is green; a test run that
+  covers only the three touched pins leaves a consumer in another suite unseen.
+  **Mutation that must redden it:** add `#[allow(clippy::too_many_arguments)]` → the new-`#[allow]`
+  count leaves zero.
+  **Receipt:** the command transcripts + the new-`#[allow]` count (zero).
