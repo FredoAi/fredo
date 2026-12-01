@@ -1,0 +1,13 @@
+diff --git a/apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs b/apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs
+index 5051cf6..1cff8f8 100644
+--- a/apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs
++++ b/apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs
+@@ -89,7 +89,7 @@ impl Default for SamplingSettings {
+ /// chain cannot drift from it: the tokens here are the ONLY place the order is
+ /// spelled out, and `the_built_truncator_chain_is_the_declared_order` pins the
+ /// built members' names as a second, independently-worded literal.
+-pub const SAMPLER_CHAIN_ORDER: [&str; 4] = ["temp", "top_k", "top_p", "dist"];
++pub const SAMPLER_CHAIN_ORDER: [&str; 4] = ["temp", "top_p", "top_k", "dist"];
+ 
+ /// The reference sampling temperature (`--temp`), transcribed INDEPENDENTLY of
+ /// [`SamplingSettings::default`] so a one-sided edit reddens the pin below.
