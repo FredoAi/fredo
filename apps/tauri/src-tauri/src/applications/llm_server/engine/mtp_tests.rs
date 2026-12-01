@@ -248,7 +248,8 @@ fn a_failure_is_typed_and_carries_a_curated_primary_copy() {
 }
 
 /// The draft context parameters are a pure function of the engine's reference
-/// settings — the same window and thread counts as the target.
+/// settings — the same window and thread counts as the target, and the same
+/// flash-attention mode (Spec #3236 ST-2).
 #[test]
 fn the_draft_context_shares_the_engines_reference_window() {
     let settings = SamplingSettings::default();
@@ -257,6 +258,15 @@ fn the_draft_context_shares_the_engines_reference_window() {
     assert_eq!(draft.n_ctx(), target.n_ctx());
     assert_eq!(draft.n_threads(), target.n_threads());
     assert_eq!(draft.n_threads_batch(), target.n_threads_batch());
+    // Flash attention is NOT an MTP-required divergence: the verifier's and the
+    // drafter's attention graph must be the same mode. Removing the draft's
+    // `with_flash_attn_type` call leaves the crate default `Auto` here and
+    // reddens this assertion.
+    assert_eq!(
+        draft.flash_attn_type(),
+        target.flash_attn_type(),
+        "the draft context must request the SAME attention mode as the target"
+    );
     // ...and differs only where MTP requires it.
     assert_eq!(draft.ctx_type(), LlamaContextType::Mtp);
     assert!(draft.n_rs_seq() > target.n_rs_seq());

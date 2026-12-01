@@ -443,6 +443,16 @@ export type CompanionEngineErrorCode =
   | 'busy'
   | 'startTimeout';
 
+/**
+ * The flash-attention state the engine's CONSTRUCTED context parameters carry
+ * (camelCase, 1:1 with the Rust `CompanionFlashAttentionState`, Spec #3236).
+ *
+ * It is the mode the engine requested and built its context with — not a
+ * backend echo: llama.cpp can decline a forced mode silently, so a consumer
+ * must never read `'enabled'` as "the GPU is running flash attention".
+ */
+export type CompanionFlashAttention = 'disabled' | 'enabled' | 'auto';
+
 /** `get_llama_server_status` snapshot (camelCase, IPC). */
 export interface LlamaServerStatus {
   running: boolean;
@@ -465,6 +475,12 @@ export interface LlamaServerStatus {
   devices: CompanionDeviceInfo[];
   /** The canonical model id (manifest `model` file stem); absent until loaded. */
   modelId?: string;
+  /**
+   * The flash-attention state the constructed context params carry; absent until
+   * an engine is loaded (ABSENT KEY, never `null`). Optional on purpose: the idle
+   * payload carries no key at all, so a required member would be a type lie.
+   */
+  flashAttention?: CompanionFlashAttention;
 }
 
 /**

@@ -3982,3 +3982,428 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Mutation that must redden it:** add `#[allow(clippy::too_many_arguments)]` → the new-`#[allow]`
   count leaves zero.
   **Receipt:** the command transcripts + the new-`#[allow]` count (zero).
+
+## #3236 extension — flash attention: explicit enable, effective state, measured trade
+
+> Spec #3236 makes flash attention an explicit engine decision
+> (`COMPANION_FLASH_ATTENTION`), exposes the **constructed** attention mode on the engine
+> status surface (`flashAttention`), measures the trade, and records one honest decision.
+>
+> **READ FIRST — the AC1 blocker, stated in this suite so no later reader re-derives it
+> wrongly.** The setter exists (`LlamaContextParams::with_flash_attn_type`) and so does a getter
+> on the PARAMS (`flash_attn_type()`), but the getter reads the **constructed struct field**.
+> Under a forced `Enabled`, llama.cpp **skips its own support probe** and an unsupported Vulkan
+> shape **silently falls back to the CPU implementation of `FLASH_ATTN_EXT`**. So:
+>
+> * **No getter can distinguish the defect world from the correct one.** A row that reads
+>   `status.flashAttention === "enabled"` passes in BOTH worlds the moment the implementation
+>   hardcodes it. That is a FAILED assertion, not a conservative one.
+> * AC1 is therefore bound to the **constructed read-back with its scope DISCLOSED**, plus two
+>   discriminating pins: the **constructor pin against the decided constant** and the **`idle`
+>   payload's absent key**.
+> * The narrowing is **APPROVED BY HUMAN 2026-11-27 — AC1's wording unchanged; a
+>   request-plus-disclosure proof** (`.opencode/tmp/HUMAN-APPROVALS.md` §5: "Explicit human decision
+>   of 2026-11-27"). These rows implement that approved shape and carry the disclosure; **no row in
+>   this block claims the backend was verified**, and AC3's behavioural delta is stated as the only
+>   instrument that could see a silent CPU fallback.
+>
+> **Tree conditions (G-443), named per row:**
+> `[APP]` = the served desktop app on the spec tip, shipped Vulkan build, models resolved at the
+> documented default (`~/fredo-models/gemma-4-e2b-it-qat/`, `FREDO_COMPANION_MODELS_DIR` unset —
+> the same precondition F-181 pins). `[CLI]` = the `fredo` CLI built from the same tip (no app,
+> no webview, no MCP driver). `[UNIT]` = `cargo test` from `apps/tauri/src-tauri` on the same
+> tip. `[PRE]` = a pristine detached worktree at the pre-change commit, built independently.
+>
+> **The AC3 instrument EXISTS (Spec #3234)** — do NOT substitute or disclose it as unmeasured:
+> `engine/stream.rs:109-115` `TurnMeasurement` (`prompt_tokens`, `prefill_micros`,
+> `decode_micros`, `generated_tokens`), `engine/score/mod.rs:144-170` `CompanionScoreResult`
+> (`promptTokens`, `completionTokens`, `prefillMicros`, `decodeMicros`), persisted as the
+> `companion.score` span's `attributes_json` (`score/persist.rs:239-269`). The harness prints
+> COUNTERS, not rates; the derivation lives in F-226's row text.
+
+## F-217 (REQ-1 / AC1) — the constructor pin: the CONSTRUCTED params carry the decided constant
+
+- [ ] **F-217 — the decided value survives into every turn context (CONSTRUCTED read-back, NOT a backend echo).**
+  **Steps:** (a) grep `apps/tauri/src-tauri/src/applications/llm_server/engine/thread.rs` for
+  `COMPANION_FLASH_ATTENTION` and QUOTE the declaration line with its file:line. (b) run the ST-1
+  constructor pin in `engine/thread.rs` asserting
+  `context_params(&SamplingSettings::default()).flash_attn_type() == COMPANION_FLASH_ATTENTION`.
+  **Expected:** the constant exists as a single `pub const` beside `COMPANION_N_UBATCH`; the pin
+  compares the CONSTRUCTED params' read-back against that constant (not against a literal) and
+  PASSES. Quote the pin's name, its file:line and its output.
+  - **This reads the constructed value and NOT a backend echo.** The backend was NOT verified by
+    this row. It reddens on a wrong/clamped construction; it is silent on a backend that ignored
+    the request (that is F-227's job).
+  - **The named mutation (must redden):** flip `COMPANION_FLASH_ATTENTION` to
+    `Disabled` and re-run — the pin MUST go red. Restore, re-run, green. Paste the red output.
+    A pin written as `assert_eq!(params.flash_attn_type(), LlamaFlashAttnType::Enabled)` instead
+    of `…, COMPANION_FLASH_ATTENTION)` is a FAILED assertion: both the constant and the literal
+    move together and the flip is invisible.
+  - **Executor:** developer authors and runs at implementation; **tester re-runs and pastes**.
+  - **Receipt (non-draft, G-415):** the posted `## Tests Runs` comment carrying (a)'s quoted line
+    and (b)'s output, plus the mutation's red output.
+
+## F-218 (REQ-1 / NFR-4 / AC1) — draft/target parity: one rule, two context constructors
+
+- [ ] **F-218 — the draft (MTP) context carries the SAME attention mode as the target.**
+  **Steps:** run the ST-2 parity assertion in `engine/mtp_tests.rs`, placed beside
+  `the_draft_context_shares_the_engines_reference_window`, asserting
+  `draft_context_params(&s).flash_attn_type() == context_params(&s).flash_attn_type()`.
+  **Expected:** equality holds; the existing assertions in that pin (`n_ctx`, `n_threads`,
+  `n_threads_batch`, `ctx_type == Mtp`, `n_rs_seq`) are byte-identical to the pre-existing pin.
+  Quote the pin name + file:line + output.
+  - **Why it matters (do not read it as symmetry for its own sake):** the pinned drafter
+    (`gemma4-assistant`) reuses the target's KV rather than building its own, so a target/draft
+    attention mismatch is a divergence between the verifier's and the drafter's attention graph —
+    the silent-degradation path.
+  - **The named mutation (must redden):** delete the `with_flash_attn_type` call from
+    `draft_context_params` — the draft then keeps the crate default `Auto`, which differs from
+    `Enabled`, and the assertion MUST go red.
+  - **Note:** the two constructors are NOT byte-identical (`n_ubatch` legitimately differs), so
+    the parity claim is scoped to flash attention and does not assert whole-struct equality.
+  - **Executor:** developer authors/runs; **tester re-runs and pastes**.
+  - **Receipt:** the posted `## Tests Runs` comment with the pin output + the mutation's red output.
+
+## F-219 (REQ-1 / AC1) — the LOADED status payload carries the key, value DERIVED from the constant
+
+- [ ] **F-219 — present case on the SERIALIZED payload (G-413).**
+  **Steps:** extend the EXISTING pin `loaded_status_carries_every_optional_additive_key_with_its_value`
+  (`applications/llm_server/commands/mod.rs:262`). Its `EngineStatusSnapshot` literal gains
+  `flash_attention`; the test asserts `value["flashAttention"]` equals the mapping of the value
+  grepped from `COMPANION_FLASH_ATTENTION` in F-217.
+  **Expected:** `flashAttention` is PRESENT on a loaded snapshot and its value equals the
+  constant's mapping (`Enabled → "enabled"`); every pre-existing assertion in that pin
+  (`backend`, `lastErrorCode`, `modelId`, `mtpStats`, `port`/`pid` null) is byte-identical.
+  - **The expected value is DERIVED, never the string literal.** `=== "enabled"` stays green if
+    the hardcode and the constant both move; the constant-derived form is the one whose flip is
+    observable.
+  - **The named mutations (both must redden):** (1) flip the constant to `Disabled` ⇒ redden;
+    (2) keep the constant at `Enabled` but populate the field with a hardcoded
+    `Some(CompanionFlashAttentionState::Enabled)` on a tree where the constant says `Disabled` ⇒
+    the same redden (this is the G-520 control).
+  - **Executor:** developer authors/runs; **tester re-runs and pastes**.
+  - **Receipt:** the posted `## Tests Runs` comment + the two mutation reds.
+
+## F-220 (REQ-1 / AC1 — the absent-key pin, ADDED coverage) — the idle payload carries NO `flashAttention` key
+
+- [ ] **F-220 — absence is the discriminator a hardcoded `Some(...)` cannot fake.**
+  **Steps:** extend the EXISTING pin `idle_status_omits_every_optional_additive_key`
+  (`applications/llm_server/commands/mod.rs:220`): on the idle payload assert
+  `value.get("flashAttention").is_none()`.
+  **Expected:** the idle payload has NO `flashAttention` key at all — not `null`, not `"auto"`,
+  not a default. The pre-existing absent-key assertions (`backend`, `lastErrorCode`, `modelId`,
+  `mtpStats`) and the pre-existing explicit-`null` assertions (`port`, `pid`, `lastError`) are
+  untouched.
+  - **The named mutations (both must redden):** (1) make `LlamaServerStatus::idle` set
+    `Some(...)` ⇒ the key appears ⇒ redden; (2) serialize an explicit `null` ⇒ `get()` returns
+    `Some(Value::Null)` (not `None`) ⇒ also redden.
+  - **Why this pin is load-bearing:** a hardcoded `true`/`Some(Enabled)` in `from_slot` cannot
+    produce an ABSENT key on the idle path, so this is the one assertion the
+    "status always says enabled" implementation cannot satisfy.
+  - **Producer requirement (G-413/G-418):** the present case must build the payload through
+    `LlamaServerStatus::from_slot(&slot)` from a real `EngineStatusSnapshot` — **never** by
+    authoring `LlamaServerStatus { flash_attention: Some(...) }` directly. A hand-built DTO would
+    pass even if `from_slot` never populated the field at all, which is the exact defect this
+    suite is guarding. The existing pin already goes through `from_slot`; keep it that way.
+  - **Executor:** developer authors/runs; **tester re-runs and pastes**.
+  - **Receipt:** the posted `## Tests Runs` comment + the two mutation reds.
+
+## F-221 (REQ-1 / AC1) — the live status reports the attention mode (CORROBORATION, not discrimination)
+
+- [ ] **F-221 — on a running engine, `flashAttention` is present and equals the decided constant's mapping.**
+  **Steps:** `[APP]` with the engine loaded, invoke `get_llama_server_status` and record the whole
+  payload verbatim; compare `flashAttention` against the mapping of the constant grepped in F-217.
+  **Expected:** `flashAttention` present and equal to the constant's mapping; `running: true`;
+  `healthy: true`; `starting: false`; `backend` is `gpu` or `integratedGpu` (never `cpu` in
+  `auto` mode on this GPU host).
+  - **Carry this sentence VERBATIM on the row's verdict:** *"This row reads the CONSTRUCTED value
+    and is NOT a backend echo; it would pass identically in the silent-fallback world, so it is
+    corroboration. The discrimination is carried by F-217/F-219/F-220; the only instrument that
+    could OBSERVE a silent backend fallback is F-227's throughput delta."*
+  - **Edge — before a context exists:** a status read while `starting: true`, or after
+    `stop_llama_server`, must carry NO `flashAttention` key (absence, not a stale prior value).
+    A retained prior value across a stop is a finding (promotes to `exploratory.md` E-93).
+  - **Edge — backend declines:** if the backend declined the request, this row STILL reads
+    `"enabled"` — that is the disclosed limitation, not a pass claim. Never upgrade it.
+  - **Executor:** **tester** `[APP]`.
+  - **Receipt:** the status payload quoted verbatim + the grepped constant, in `## Tests Runs`.
+
+## F-222 (REQ-1 / AC1) — **static (SECONDARY)**: the frontend union mirrors the three Rust variants
+
+- [ ] **F-222 — the TS mirror is typed and OPTIONAL, matching the wire's absent-key rule.**
+  **Steps:** static-read `apps/ui/src/shared/components/companion/companionReadiness.ts`; locate
+  the `LlamaServerStatus` interface and the `CompanionFlashAttention` union.
+  **Expected:** the interface declares `flashAttention?: CompanionFlashAttention` — **optional**
+  — with the absent-key comment, and the union is exactly the three values
+  `'disabled' | 'enabled' | 'auto'`, 1:1 with the Rust `CompanionFlashAttentionState`.
+  - **This slice renders nothing.** ST-3 is an explicit non-goal for a rendered surface, so there
+    is no runtime consumer leg to feed. Say so in the verdict instead of inventing one.
+  - **A REQUIRED (non-optional) TS field is a FAIL** — it would make the idle payload a type
+    violation on the very wire the absent-key rule produces.
+  - **Executor:** **tester** (static read).
+  - **Receipt:** the quoted interface member + the quoted union, in `## Tests Runs`.
+
+## F-223 (REQ-2 / AC2) — engine start succeeds on the shipped Vulkan build with FA explicitly enabled
+
+- [ ] **F-223 — the engine comes up, inside the start budget, with a GPU backend.**
+  **Steps:** confirm the shipped feature list in `apps/tauri/src-tauri/Cargo.toml:151` is
+  unchanged (`vulkan`, `mtmd`, `openmp`, `ggml`, `dynamic-link`); set the persisted
+  `llama_server_backend` to `auto`; start the engine and time the start; read the status.
+  **Expected:** start SUCCEEDS inside `DEFAULT_START_BUDGET` (120 s, `engine/handle.rs:40`):
+  `running: true`, `healthy: true`, `starting: false`, no `lastErrorCode` key, `backend` is
+  `gpu`/`integratedGpu`, `flashAttention` equals the F-217 constant mapping. No new cargo feature.
+  - **"Started" is NOT the AC** — F-224/F-225 assert CONTENT. This row only clears the start.
+  - **A typed failure here is a FAIL with the code quoted** (`startTimeout`,
+    `contextCreateFailed`, `mtpInitFailed`, `mmprojInitFailed`, `gpuUnavailable`) — never a raw
+    library string and never a process-level abort (a ggml abort takes the whole app down).
+  - **Executor:** **tester** `[APP]`.
+  - **Receipt:** the timed start + the post-start status payload, in `## Tests Runs`.
+
+## F-224 (REQ-2 / AC2) — a TEXT turn completes with VISIBLE, non-empty content
+
+- [ ] **F-224 — "completed" is not enough; the content must exist.**
+  **Steps:** `[APP]` send `Reply with exactly: Hi there!` from the launcher command bar; capture
+  the settled reply text from `[data-testid="fredo-reply-surface"]` and one screenshot.
+  **Expected:** the settled reply is **non-empty and sensible** (exactly `Hi there!` for that
+  prompt); no raw `{`/`}`/`"reply"`/`"status"` fragment at any sampled frame; the companion
+  returns to rest; console error-level empty.
+  - **An EMPTY turn that "completed" is the defect this row exists for** — empty or
+    whitespace-only text is a **FAIL**, and so is a turn whose loading placeholder never settles.
+  - **Edge:** a `⏳ Loading model…` retry path that ends in a stream or a clean typed error is
+    acceptable; a stuck placeholder is not.
+  - **Executor:** **tester** `[APP]`.
+  - **Receipt:** the settled text + screenshot reference + the console read, in `## Tests Runs`.
+
+## F-225 (REQ-2 / AC2) — a MEDIA (image) turn completes with content ABOUT the image
+
+- [ ] **F-225 — the media leg asserts content about the image, not merely a completed turn.**
+  **Steps (primary, structural + deterministic):** `[CLI]` `fredo companion score` — the two
+  committed vision fixtures must both be `passed: true`:
+  `vision-screen-text` (expects an `open_app` call with `app:"Mission Monitor"`,
+  `score/fixtures.rs:248`) and `vision-dense-text` (expects `open_app` with `app:"Query Viewer"`,
+  `score/fixtures.rs:281`). Passing means the model READ THE APP NAME OUT OF THE IMAGE.
+  **(corroborating, rendered):** `[APP]` one TicTacToe vision move — Fredo's `O` lands in a legal
+  empty cell.
+  **Expected:** both vision fixtures `passed: true` on the FA-enabled build; the rendered leg
+  shows a real reply to a real screen capture.
+  - **A media turn on a model without `mmproj` loaded takes the existing NAMED-SKIP path — that is
+    NOT an AC2 pass.** If the vision fixtures report `status:"skipped"`, or the model pair
+    resolves without a projector, the row is **BLOCKED-named on the media capability**, never
+    PASS.
+  - **One fixture passing while the other fails is a FAIL of the rung**, not a partial pass.
+  - **Why not the screenshot leg alone:** a rendered capture cannot distinguish "read the image"
+    from "pattern-matched the prompt"; the structural expectation can.
+  - **Executor:** **tester** (`[CLI]` + `[APP]`).
+  - **Receipt:** the two fixtures' `passed` values from the report JSON + the rendered leg's
+    board state, in `## Tests Runs`.
+
+## F-226 (REQ-3 / AC3) — prefill and decode tok/s, DERIVED, with raw counters beside every rate
+
+- [ ] **F-226 — the rates are derived from the committed instrument, and zero denominators are refused.**
+  **Steps:** from each configuration's `--report` JSON (and the matching `companion.score` span
+  rows), extract per fixture `promptTokens`, `completionTokens`, `prefillMicros`,
+  `decodeMicros`. Derive over the six fixtures:
+  `prefill_tok_s = Σ promptTokens / (Σ prefillMicros / 1e6)` and
+  `decode_tok_s = Σ completionTokens / (Σ decodeMicros / 1e6)`. Record the SIX raw counter pairs
+  beside every rate.
+  **Expected:** each recorded rate is accompanied by the raw counters it was derived from; the
+  aggregate denominators are non-zero; `total == 6 == passed + failed`.
+  - **Zero-denominator REFUSAL (G-469):** a rate whose numerator OR denominator is `0` — including
+    a turn that settled without a `Finished` event, which leaves the measurement at its zeroes —
+    MUST be recorded as `not-measured`. **Recording it as a number is a FAIL.**
+  - **A tok/s with no counters beside it is a FAIL** — an authored number is not a measured one
+    (G-511).
+  - **Do NOT write a "prefill substituted / unmeasured" disclosure** — the #3234 instrument exists
+    and that premise is stale.
+  - **Executor:** **tester** `[CLI]`.
+  - **Receipt:** the counters-beside-rates table, in `## Tests Runs` (or the committed decision
+    record it feeds).
+
+## F-227 (REQ-3 / AC3) — the before/after DELTA on the SAME host with the SAME seeds, with a repeat spread
+
+- [ ] **F-227 — the discriminating reading: two runs per configuration, delta against the larger spread.**
+  **Steps:** run the `[CLI]` harness TWICE per configuration — 2 × `auto` on `[PRE]`, 2 ×
+  `enabled` on the tip — same host, same models dir, same committed fixture seeds
+  (`101/202/303/404/606/505`), same store. For each configuration compute each metric's
+  `spread = max − min` across its two runs. Compute the delta between configurations.
+  **Expected:** both configurations have TWO runs; the record shows each configuration's prefill
+  tok/s and decode tok/s as a RANGE (two values, not one); a delta COUNTS only when it exceeds
+  `max(spread_auto, spread_enabled)` for that metric. Each run names its tree condition
+  (`git rev-parse HEAD` of the binary that produced it) and its exit code.
+  - **"A number was recorded" passes in the defect world where nothing moved.** The discriminator
+    is the before/after delta measured the same way on the same host with the same seeds.
+  - **One run per configuration cannot produce a spread: a single lucky run MUST NOT satisfy this
+    row.**
+  - **Edge — the `[PRE]` worktree must be built, not assumed:** `[PRE]` is the only way to obtain
+    an `auto` build without editing `COMPANION_FLASH_ATTENTION`; record the worktree path, its
+    `git rev-parse HEAD`, the binary path and a digest, and re-derive all four at read time
+    (G-470) rather than trusting the record.
+  - **Executor:** **tester** `[CLI]`.
+  - **Receipt:** the four runs' rates + spreads + deltas + tree shas, in `## Tests Runs`.
+
+## F-228 (REQ-3 / AC3) — the fixture score for BOTH configurations, no quality bought with throughput
+
+- [ ] **F-228 — the fixture score is recorded per configuration and the baseline is NOT rewritten.**
+  **Steps:** read each configuration's `passed`/`total` from its report JSON; diff against
+  `.opencode/tests/companion/score-baseline.json` (READ ONLY — this slice must not rewrite it);
+  re-read the baseline's `provenance.commit`.
+  **Expected:** the fixture score is recorded for BOTH configurations; the `enabled` configuration
+  regresses NO fixture the baseline records as passing; `score-baseline.json` is byte-identical
+  to its pre-round content (its `provenance.commit` unchanged).
+  - **A throughput win bought with a quality loss is NOT a win** — a fixture that newly FAILS in
+    the `enabled` configuration is a **FAIL** of this row regardless of the tok/s delta.
+  - **Rewriting `score-baseline.json` to make the comparison green is a FAIL** (G-511: the
+    baseline is a regression reference whose provenance must remain a real measured run).
+  - **Executor:** **tester** (`[CLI]` + static read of the baseline).
+  - **Receipt:** both configurations' `passed`/`total` + the baseline's unchanged
+    `provenance.commit`, in `## Tests Runs`.
+
+## F-229 (REQ-3 / AC3 — engine-start memory, no product instrument) — the process working set at engine-ready
+
+- [ ] **F-229 — the memory leg is a WHOLE-PROCESS reading at a NAMED point, taken TWICE this round.**
+  **Steps:** `[APP]`, at **engine-ready and BEFORE the first turn**, run
+  `powershell -File .opencode/tests/companion/scripts/measure-engine-memory.ps1 -Label auto-config -OutFile .opencode/tmp/3236/proof/mem-auto.txt`
+  against the `[PRE]` pre-change build (the same worktree the `[CLI]` leg already builds), then run
+  the same command with `-Label enabled-config -OutFile .opencode/tmp/3236/proof/mem-enabled.txt`
+  against the tip build — same host, same whole-process basis, one instrument run each. At the
+  SAME moment as EACH reading, read `get_llama_server_status` and record `running`, the turn
+  count (`0`) and `mtpStats` **ABSENT** (the frozen DTO rule: absent until a turn has run).
+  **Expected:** TWO single-point readings (MiB, as printed — record the unit), one per
+  configuration, each with `running: true`, a turn count of `0`, `mtpStats` ABSENT at its own
+  sampling moment, plus the PID and process start time the instrument resolved; compared with
+  each other at the SAME point on the SAME host. Neither reading is taken from the decision
+  record — the record is written FROM these two readings.
+  - **This is a WHOLE-PROCESS figure** (webview, PG client and model loader are all inside it) and
+    is meaningful ONLY as a before/after delta on one host. **Write that limitation into the
+    record**, not just the verdict.
+  - **A reading taken AFTER a turn is a FAIL** — it measures the KV cache, not engine-start
+    memory.
+  - **The instrument must refuse rather than return a confident zero (G-469):** non-zero exit when
+    no `fredo` process exists, and non-zero when more than one exists (ambiguous identity,
+    G-472). It prints the resolved PID + start time + working set. A zero from an absent process
+    — or two equal blanks — is the instrument defect, not a reading.
+  - **A reading whose paired status shows `mtpStats` PRESENT is a FAIL** — the reading was taken
+    after the first turn: discard it, never compare it. **An `auto` reading quoted from the
+    decision record, or from any prior round, is a FAIL** — that value has no producer this round
+    (the record is this round's output, not its input).
+  - **Executor:** **tester** `[APP]` on BOTH builds (`[PRE]` and the tip).
+  - **Receipt:** both instrument outputs verbatim (including each one's PID/start-time resolution
+    lines, its `pairingRequirement` line and the paired `mtpStats` ABSENT status), in
+    `## Tests Runs` / the decision record.
+
+## F-230 (REQ-4 / AC4) — ONE committed decision record, answering REQ-4's three clauses
+
+- [ ] **F-230 — the record IS the deliverable: a decision, not a table.**
+  **Steps:** read `.opencode/tests/companion/flash-attention-decision.md` (the COMMITTED record —
+  not the parked template).
+  **Expected:** the record carries the per-configuration/per-run table (prefill tok/s, decode
+  tok/s, engine-start memory, fixture score, verdict) and states, for EACH configuration, the
+  numbers and the fixture score. It answers REQ-4's three clauses **explicitly and with the
+  numbers it answered them from**: (i) the fixture score did not regress in any configuration
+  pair; (ii) at least one of prefill/decode improved beyond the larger of the two configurations'
+  own repeat spread; (iii) engine-start memory did not increase beyond that spread. It names
+  **which clause decided the outcome**.
+  - **A blank cell is a record defect, not a pass** — every cell names the instrument that
+    produced it.
+  - **A verdict of "ship enabled" while clause (ii) was not cleared is a FAIL.**
+  - **No change ships on the vendor example alone:** a record citing the vendor MTP example's
+    `-fa on` (or the llama.cpp `-fa` CLI flag) as its justification is a **FAIL** (G-515).
+  - **A "do not ship" verdict is a legitimate AC4 success, not a failed round (NFR-5)** — but the
+    record MUST then state the SHIPPED value of `COMPANION_FLASH_ATTENTION` and, when it differs
+    from the measured one, disclose that the AC3 numbers describe a non-shipped artefact.
+  - **Executor:** **tester** (reads the committed record).
+  - **Receipt:** the record's path + its verdict line + its clause (i)/(ii)/(iii) answers.
+
+## F-231 (REQ-4 / AC4 — provenance) — every number is traceable to a run, never hand-edited
+
+- [ ] **F-231 — the record's numbers are produced BY runs (G-511).**
+  **Steps:** for every number in the committed decision record, locate its producing artifact:
+  the run's `--report` JSON under `.opencode/tmp/3236/proof/` and/or the matching
+  `companion.score` row in `telemetry_spans` (query `event_type='companion.score'`,
+  `session_id='companion-score'`). Match on `fixtureId` + `seed` + the counters.
+  **Expected:** every number traces to an artifact a run produced; no template marker survives in
+  the committed record; every `seed` equals its committed fixture seed
+  (`101/202/303/404/606/505`); no gitignored path is cited as the sole home of a record.
+  - **Hand-edited numbers, a `--report` path that does not exist, or counters that disagree with
+    the span rows = FAIL.**
+  - **State the guard's own limit:** provenance makes a fake VISIBLE, not IMPOSSIBLE. The
+    independent guarantee is F-226/F-227's live reproduction — say that in the verdict.
+  - **The record must live in a durable path**, not `.opencode/tmp/3236/` alone (gitignored). A
+    record whose only home is the tmp tree does not survive the transition (G-415).
+  - **Executor:** **tester** (record + store read).
+  - **Receipt:** the path→number trace table, in `## Tests Runs`.
+
+## F-232 (REQ-5 / AC5) — **static**: no `#[allow(...)]`, no swallow on the flash-attention path, zero warnings
+
+- [ ] **F-232 — the CPU path stays quiet by correctness, not by suppression.**
+  **Steps:** scan the changed files (`engine/thread.rs`, `engine/mtp.rs`, `engine/mod.rs`,
+  `engine/handle.rs`, `engine/mtp_tests.rs`, `commands/mod.rs`,
+  `apps/ui/src/shared/components/companion/companionReadiness.ts`) for `#[allow(` and for a
+  swallow on the flash-attention path (`let _ =`, `if let Err(_)`, `.unwrap_or_default()` that
+  discards a failed `with_flash_attn_type` outcome). Then run `cargo check --locked`,
+  `cargo clippy --locked -- -D warnings`, and — when the TS interface changed —
+  `pnpm --filter @fredo/ui build`.
+  **Expected:** ZERO `#[allow(...)]` and ZERO swallow constructs on the flash-attention path (the
+  builder call is unconditional and its value is a `const`, so there is no fallible branch to
+  swallow); all three gates clean, zero warnings, zero TS errors.
+  - **A `#[allow(...)]` added anywhere in the changed files is a FAIL**, not a pass with a note.
+  - **Failability control:** add one `#[allow(dead_code)]` to a scratch copy of a changed file and
+    re-run the scan — it must redden. A scan that cannot redden proves nothing.
+  - **Executor:** **tester** (static scan + `[UNIT]`/build gates).
+  - **Receipt:** the scan command + its (empty) hit list + the three gate outputs, in
+    `## Tests Runs`.
+
+## F-233 (REQ-5 / AC5) — the zero-offload CPU path still starts and answers (with a NAMED residual)
+
+- [ ] **F-233 — forcing the attention mode never removes the CPU path.**
+  **Steps:** set the persisted `llama_server_backend` to `cpu`; restart the app (a persisted mode
+  is honoured only after hydration — the existing `a_persisted_cpu_mode_survives_the_hydration_wait`
+  pin); start the engine; read the status; send one text turn.
+  **Expected:** with zero offload requested (`requested_offload_layers(Cpu) == 0`,
+  `engine/thread.rs:694-700` ⇒ `paths::model_params(0)`), the engine STILL STARTS and answers a
+  text turn with non-empty content. `backend: "cpu"`; `flashAttention` equals the F-217 constant
+  mapping; no typed refusal.
+  - **NAMED RESIDUAL — must be written into the decision record:** this host HAS a GPU, so a
+    literal "CPU-only host" is NOT reproduced. What this row proves is the thing AC5 is about —
+    forcing an unsupported attention mode is not a hard failure that removes the CPU path. What it
+    does NOT prove is identical behaviour on a machine with NO GPU at all; that projection rests on
+    the pure pins `auto_mode_falls_back_to_cpu_without_a_gpu` (`engine/device.rs:373`) and
+    `engine_constructs_twice_full_offload_then_zero_offload`, which are unit-level and are NOT a
+    substitute for a live GPU-less host.
+  - **Executor:** **tester** `[APP]`.
+  - **Receipt:** the `cpu`-mode status payload + the turn's non-empty text + the two pure pins'
+    output, in `## Tests Runs`.
+
+## F-234 (LIVE) — the mandatory `telemetry_spans` receipt
+
+- [ ] **F-234 — this plan's live-evidence token.**
+  **Steps:** from the same session as F-221..F-233, query `telemetry_spans` with the
+  `telemetry-query` skill for `event_type='companion.score'` (one row per fixture per
+  configuration run) and confirm the app's own spans are live in the same window. Keep the query
+  output VERBATIM.
+  **Expected:** a NON-ZERO count with a recent `max(start_time_ns)`; one `companion.score` row per
+  fixture per run; the resolved store port/manifest disclosed.
+  - **A static-only PASS with no `telemetry_spans` receipt is a FALSE PASS** for this live-policy
+    plan.
+  - **Never fabricate a query.** If the pool refuses `psql`, use the named telemetry fallback and
+    DISCLOSE the substitution.
+  - **Note (G-256):** the lever that produces these spans is the CLI scoring run itself, not the
+    `fredo emit` CLI event path (which writes rows, not spans).
+  - **Executor:** **tester**.
+  - **Receipt:** the query output, verbatim, in `## Tests Runs`.
+
+## F-235 (REQ-5 / AC5 — negative guard) — `FREDO_COMPANION_FORCE_CPU` is NOT the zero-offload evidence
+
+- [ ] **F-235 — the false green this suite bans.**
+  **Steps:** grep the decision record, the report files and the `## Tests Runs` verdict for
+  `FREDO_COMPANION_FORCE_CPU`, and confirm the two pure pins F-233 names exist and pass.
+  **Expected:** the round's zero-offload evidence comes from backend mode `cpu` (0 layers), NOT
+  from `FREDO_COMPANION_FORCE_CPU`. That seam coerces the REPORTED device set AFTER the model was
+  loaded with the mode's own layer count, so it does not produce a zero-offload inference run —
+  treating it as one is a FALSE GREEN (G-520/G-469).
+  - **If any evidence string carries the lever name as AC5 evidence, quote it and FAIL the row.**
+    Declaring the exclusion in prose while a row's evidence uses the seam is exactly the
+    substitution this row bans.
+  - **Executor:** **tester** (grep + `[UNIT]`).
+  - **Receipt:** the grep result over the three artefacts + the two pins' output, in
+    `## Tests Runs`.

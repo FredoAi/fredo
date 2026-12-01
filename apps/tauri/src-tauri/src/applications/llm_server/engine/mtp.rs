@@ -244,7 +244,9 @@ pub fn load_draft_model(
 /// snapshots (R-19.2).
 ///
 /// The context size and thread counts are the engine's reference values, so the
-/// draft sees the same window as the target.
+/// draft sees the same window as the target — and so is the flash-attention mode
+/// (Spec #3236 ST-2): the drafter's attention graph must not diverge from the
+/// verifier's, which is the silent-degradation path this parity removes.
 pub fn draft_context_params(settings: &SamplingSettings) -> LlamaContextParams {
     LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(settings.ctx_size))
@@ -252,6 +254,7 @@ pub fn draft_context_params(settings: &SamplingSettings) -> LlamaContextParams {
         .with_n_threads_batch(settings.threads_batch)
         .with_ctx_type(LlamaContextType::Mtp)
         .with_n_rs_seq(MTP_N_RS_SEQ)
+        .with_flash_attn_type(super::thread::COMPANION_FLASH_ATTENTION)
 }
 
 /// The target (verifier) context for a speculative turn.
