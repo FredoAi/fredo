@@ -80,6 +80,10 @@ it satisfies, and the files it owns. Developers work these checklist items on th
 > fail-closed unless the tester's Evidence references `telemetry_spans` (a live-query result)
 > for live-policy plans. A static PASS for a live-policy plan is a false PASS.
 >
+> **This is the plan's ONLY verification-policy declaration** — another section describes the
+> policy by reference and never restates a class, because the machine reads every line and the
+> weaker class wins (G-007).
+>
 > **A CI-workflow-logic spec is `static`:** when the deliverable is workflow source and its gate
 > semantics (path filters, job graph, aggregator logic, required-check identity) there is no app,
 > webview, or telemetry surface, so `live` is unsatisfiable. Declare `static` AND bind a real CI
