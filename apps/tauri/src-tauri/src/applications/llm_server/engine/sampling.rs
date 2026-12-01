@@ -85,8 +85,26 @@ impl Default for SamplingSettings {
 ///
 /// Declared as data so the pure pin below can assert the ORDER without loading a
 /// model — a reordering silently changes which candidates survive and must never
-/// happen unnoticed.
+/// happen unnoticed. [`truncators`] is DRIVEN BY this array, so the constructed
+/// chain cannot drift from it: the tokens here are the ONLY place the order is
+/// spelled out, and `the_built_truncator_chain_is_the_declared_order` pins the
+/// built members' names as a second, independently-worded literal.
 pub const SAMPLER_CHAIN_ORDER: [&str; 4] = ["temp", "top_k", "top_p", "dist"];
+
+/// The reference sampling temperature (`--temp`), transcribed INDEPENDENTLY of
+/// [`SamplingSettings::default`] so a one-sided edit reddens the pin below.
+///
+/// This is the set a scored run asserts before it starts an engine: the spike
+/// behind [`the_built_truncator_chain_is_the_declared_order`] may only ever move
+/// the ORDER, so the values are re-stated here and compared at run time rather
+/// than read back from the type that a drift would have edited.
+pub const REFERENCE_TEMP: f32 = 1.0;
+/// The reference nucleus probability (`--top-p`).
+pub const REFERENCE_TOP_P: f32 = 0.95;
+/// The reference top-k cutoff (`--top-k`).
+pub const REFERENCE_TOP_K: u32 = 64;
+/// The reference context size (`--ctx-size`).
+pub const REFERENCE_CTX: u32 = 131_072;
 
 /// The distribution seed the pure unit pins use.
 ///
@@ -248,14 +266,57 @@ pub fn build_sampler(
         None => None,
     };
 
-    let truncators = [
-        LlamaSampler::temp(settings.temp),
-        LlamaSampler::top_k(i32::try_from(settings.top_k).unwrap_or(i32::MAX)),
-        LlamaSampler::top_p(settings.top_p, 1),
-        LlamaSampler::dist(seed),
-    ];
+    let truncators = truncators(settings, seed)
+        .map_err(|step| sampler_failure("build the sampler chain", step))?;
 
-    Ok(match grammar_sampler {
+    Ok(assemble(grammar_sampler, truncators))
+}
+
+/// ONE truncator member for a single [`SAMPLER_CHAIN_ORDER`] token.
+///
+/// Model-free: every member this builds takes its parameters only, so a unit pin
+/// can construct and read the chain without loading a model. `None` means the
+/// token is not one this builder knows — the caller REPORTS that (a chain built
+/// one member short would silently change which candidates survive).
+fn truncator_for(step: &str, settings: &SamplingSettings, seed: u32) -> Option<LlamaSampler> {
+    match step {
+        "temp" => Some(LlamaSampler::temp(settings.temp)),
+        "top_k" => Some(LlamaSampler::top_k(
+            i32::try_from(settings.top_k).unwrap_or(i32::MAX),
+        )),
+        "top_p" => Some(LlamaSampler::top_p(settings.top_p, 1)),
+        "dist" => Some(LlamaSampler::dist(seed)),
+        _ => None,
+    }
+}
+
+/// Build the truncator members in [`SAMPLER_CHAIN_ORDER`] order.
+///
+/// The order is realised HERE and nowhere else: one member per token of the
+/// constant, in the constant's order, so an edit to the constant alone cannot
+/// leave a construction that disagrees with it. An unknown token is an error
+/// naming the token — never a shorter chain.
+fn truncators(
+    settings: &SamplingSettings,
+    seed: u32,
+) -> Result<Vec<LlamaSampler>, String> {
+    SAMPLER_CHAIN_ORDER
+        .iter()
+        .map(|step| {
+            truncator_for(step, settings, seed)
+                .ok_or_else(|| format!("unknown sampler chain step `{step}`"))
+        })
+        .collect()
+}
+
+/// Assemble the final chain: the grammar (when present) PREPENDED to the
+/// truncators, so it masks the candidate logits before truncation.
+///
+/// Split out from [`build_sampler`] so a unit pin can hold an ASSEMBLED chain
+/// with no grammar (`None`) and still read its shape; the grammar arm is the
+/// server's ordering and is never appended.
+fn assemble(grammar: Option<LlamaSampler>, truncators: Vec<LlamaSampler>) -> LlamaSampler {
+    match grammar {
         // The grammar is PREPENDED so it masks candidates before truncation.
         Some(grammar) => LlamaSampler::chain_simple(
             std::iter::once(grammar)
@@ -263,7 +324,41 @@ pub fn build_sampler(
                 .collect::<Vec<_>>(),
         ),
         None => LlamaSampler::chain_simple(truncators),
-    })
+    }
+}
+
+/// Why `settings` is not the reference set, or `None` when it is.
+///
+/// The returned detail STARTS with the offending field's name and carries both
+/// values, so a caller can print it verbatim and the reader sees which of the
+/// four pinned values moved. `None` is the only value that means "the reference
+/// set" — a mutating control (`top_k: 64 → 32`) must return `Some`.
+pub fn reference_values_mismatch(settings: &SamplingSettings) -> Option<String> {
+    if settings.temp != REFERENCE_TEMP {
+        return Some(format!(
+            "temp: observed {}, reference {REFERENCE_TEMP}",
+            settings.temp
+        ));
+    }
+    if settings.top_p != REFERENCE_TOP_P {
+        return Some(format!(
+            "top_p: observed {}, reference {REFERENCE_TOP_P}",
+            settings.top_p
+        ));
+    }
+    if settings.top_k != REFERENCE_TOP_K {
+        return Some(format!(
+            "top_k: observed {}, reference {REFERENCE_TOP_K}",
+            settings.top_k
+        ));
+    }
+    if settings.ctx_size != REFERENCE_CTX {
+        return Some(format!(
+            "ctx: observed {}, reference {REFERENCE_CTX}",
+            settings.ctx_size
+        ));
+    }
+    None
 }
 
 /// A curated detail for a sampler-construction failure.
@@ -308,6 +403,147 @@ mod tests {
     #[test]
     fn the_sampler_chain_order_matches_the_retired_server() {
         assert_eq!(SAMPLER_CHAIN_ORDER, ["temp", "top_k", "top_p", "dist"]);
+    }
+
+    // ── AC4 (Spec #3238): the BUILT chain is what is pinned ───────────────────
+
+    /// The declared chain in llama.cpp's NAME spelling — deliberately NOT the
+    /// constant's token spelling.
+    ///
+    /// `sampling.rs`'s tokens are `temp`/`top_k`/`top_p`/`dist`; the samplers
+    /// llama.cpp actually builds are named `?temp` (`temp(1.0)` is its IDENTITY
+    /// sampler, carrying the `?` prefix — `llama-sampler.cpp`), `top-k`, `top-p`
+    /// and `dist`. Asserting the token spelling here would be a permanently-red
+    /// pin, and asserting the constant would restate the very value it must
+    /// guard.
+    const DECLARED_TRUNCATOR_NAMES: [&str; 4] = ["?temp", "top-k", "top-p", "dist"];
+
+    /// The names of `members`, in chain order, as llama.cpp reports them.
+    fn member_names(members: &[LlamaSampler]) -> Vec<String> {
+        members.iter().map(LlamaSampler::name).collect()
+    }
+
+    /// The ONE order assertion, shared by the pin and its mutation control: the
+    /// members must BE the declared chain, in the declared order.
+    fn assert_declared_order(members: &[LlamaSampler]) -> Result<(), String> {
+        let names = member_names(members);
+        let declared: Vec<String> = DECLARED_TRUNCATOR_NAMES
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        if names == declared {
+            Ok(())
+        } else {
+            Err(format!(
+                "the built truncator chain is {names:?}, but the declared order is {declared:?}"
+            ))
+        }
+    }
+
+    /// AC4's pin: what ships is the BUILT chain, not the constant.
+    ///
+    /// Before this pin the only assertion compared the const ARRAY, so swapping
+    /// the two construction lines changed generation behaviour with every test
+    /// green. The construction is now DRIVEN BY the constant (so it cannot drift
+    /// from it), and this pin reads the sampler objects the builder actually
+    /// hands to the chain, so a construction swap reddens it.
+    #[test]
+    fn the_built_truncator_chain_is_the_declared_order() {
+        let settings = SamplingSettings::default();
+
+        // (i) the MEMBERS, in order — read from the samplers themselves.
+        let members = truncators(&settings, DEFAULT_SEED).expect("every declared step builds");
+        assert_eq!(
+            members.len(),
+            SAMPLER_CHAIN_ORDER.len(),
+            "one member per declared step, never a silently shorter chain"
+        );
+        assert_declared_order(&members).unwrap_or_else(|detail| panic!("{detail}"));
+
+        // (ii) an ASSEMBLED chain (grammar absent) holds exactly those members.
+        let assembled = assemble(
+            None,
+            truncators(&settings, DEFAULT_SEED).expect("every declared step builds"),
+        );
+        assert_eq!(
+            assembled.chain_n(),
+            i32::try_from(SAMPLER_CHAIN_ORDER.len()).expect("four fits in i32"),
+            "the assembled chain must hold one member per declared step"
+        );
+
+        // (iii) MUTATION CONTROL: the same assertion must REJECT the arm-B swap.
+        let mut reordered = truncators(&settings, DEFAULT_SEED).expect("every declared step builds");
+        reordered.swap(1, 2); // top_k and top_p exchange places
+        assert!(
+            assert_declared_order(&reordered).is_err(),
+            "the assertion must redden on a reordered chain — a pin that accepts the \
+             swapped order reads nothing"
+        );
+    }
+
+    /// The reference consts are an INDEPENDENT transcription of the reference
+    /// set: a one-sided edit to either side reddens this.
+    #[test]
+    fn the_reference_constants_equal_the_default_settings() {
+        let settings = SamplingSettings::default();
+        assert_eq!(settings.temp, REFERENCE_TEMP);
+        assert_eq!(settings.top_p, REFERENCE_TOP_P);
+        assert_eq!(settings.top_k, REFERENCE_TOP_K);
+        assert_eq!(settings.ctx_size, REFERENCE_CTX);
+        assert!(
+            reference_values_mismatch(&settings).is_none(),
+            "the reference set must report no mismatch, else the run refuses on a clean tree"
+        );
+    }
+
+    /// The drift detector's non-vacuity control: every pinned value, when moved,
+    /// is REPORTED by name with both values — a detector that always said `None`
+    /// would let a value change ride along with an order experiment.
+    #[test]
+    fn reference_values_mismatch_names_the_drifted_field() {
+        let reference = SamplingSettings::default();
+        let cases = [
+            (
+                SamplingSettings {
+                    temp: 0.5,
+                    ..reference
+                },
+                "temp",
+            ),
+            (
+                SamplingSettings {
+                    top_p: 0.90,
+                    ..reference
+                },
+                "top_p",
+            ),
+            (
+                SamplingSettings {
+                    top_k: 32,
+                    ..reference
+                },
+                "top_k",
+            ),
+            (
+                SamplingSettings {
+                    ctx_size: 4096,
+                    ..reference
+                },
+                "ctx",
+            ),
+        ];
+        for (mutated, field) in cases {
+            let mismatch = reference_values_mismatch(&mutated)
+                .unwrap_or_else(|| panic!("a mutated `{field}` must be reported"));
+            assert!(
+                mismatch.starts_with(field),
+                "the mismatch must NAME the field `{field}`: {mismatch}"
+            );
+            assert!(
+                mismatch.contains("observed"),
+                "the mismatch must carry both values: {mismatch}"
+            );
+        }
     }
 
     /// `top_k` is widened into the crate's `i32` without a lossy narrowing for

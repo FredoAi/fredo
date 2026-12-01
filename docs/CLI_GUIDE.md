@@ -238,6 +238,8 @@ fredo companion score [--baseline <PATH>] [--pg-port <N> | --manifest <PATH>] [-
 
 **Precondition.** The three GGUF files must be present under `<models_dir>/gemma-4-e2b-it-qat/` (run `fredo setup --download-model`). Point the harness at a manifest-shaped directory with `FREDO_COMPANION_MODELS_DIR`.
 
+**Reference values are asserted in the run.** Before it starts an engine, the run checks its sampling settings against the reference set (temp `1.0`, top_p `0.95`, top_k `64`, ctx `131072`) and echoes them (`settings: temp=1.0 top_p=0.95 top_k=64 ctx=131072`) to stderr and into the report's `detail`; a **drift** names the offending field with both values and exits `2` **without writing any span**, so a score can never be attributed to a build that also moved a value. The models precondition is checked first, so a model-less host still reports the skip (`3`), never `2`.
+
 **JSON shape — scored**
 
 ```json
