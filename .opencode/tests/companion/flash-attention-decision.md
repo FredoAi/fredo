@@ -40,7 +40,7 @@ Therefore:
 | Fixture set + seeds | six fixtures — `text-chat`/101, `skill-open-app`/202, `schema-doom-plan`/303, `vision-screen-text`/404, `vision-dense-text`/606, `audio-clip`/505 (`engine/score/fixtures.rs`); every report's per-fixture `seed` matches |
 | Baseline file | `.opencode/tests/companion/score-baseline.json` — READ ONLY, byte-identical this round; `provenance.commit` = `c5321dae9e4d32d56907121e72676bea384a8d4f` |
 | Store endpoint | **NONE SUPPLIED** — every run reports `persistence skipped (no store endpoint; pass --pg-port or --manifest)`, which is the method the #3235 A/B recorded on this host. This is disclosed, not hidden: the record's provenance is the `--report` JSON files, and no `companion.score` span rows were produced by these runs |
-| Report JSON | `.opencode/tmp/3236/proof/auto-run1.json`, `auto-run2.json`, `auto-run3.json`, `enabled-run1.json`, `enabled-run2.json`, `reverted-run1.json` (+ each run's `.stdout.log` / `.stderr.log`) |
+| Report JSON | `.opencode/tmp/3236/proof/` — reports for `auto-run1`, `auto-run2`, `auto-run3`, `enabled-run1`, `enabled-run2`, `reverted-run1`. **Captured `stdout`/`stderr` files exist for `auto-run3`, `enabled-run1`, `enabled-run2` and `reverted-run1` ONLY.** `auto-run1` has no logs (its stderr died with the `run-exitcode` temp file, and its exit code is `not-measured` — see the §3 footnote); `auto-run2` has no logs either (that run predates the redirect-to-file runner, so its stderr went to the console and was not retained — its recorded exit `0` therefore has no retained receipt, and its evidence is the report's own `status:"scored"`). |
 | Memory instrument output | `.opencode/tmp/3236/proof/mem-auto.txt`, `.opencode/tmp/3236/proof/mem-enabled.txt` |
 
 **Derivation (the harness prints COUNTERS, not rates):**
@@ -205,5 +205,91 @@ substitute for a live GPU-less host. The coerced-enumeration seam is never used 
 6. **Prefill is recorded for completeness and is NOT what AC3's decision turns on beyond clause
    (ii).** The pooled prefill denominator includes the media fixtures' image/audio tokens; the
    decode rate is the throughput number that matters for the attention path.
+
+## 8. Round 2 — the AC5 receipt taken AT the condition the clause names (audit restart, evidence-completeness)
+
+The audit restart (`technique`, class evidence-completeness) found that this record's CPU-mode leg was
+driven at the **reverted** `Auto` tip, so AC5's forcing clause — "forcing an unsupported attention
+mode is never a hard failure that removes the CPU path" — had no receipt in the condition it names.
+Round 2 adds that leg. **Nothing above changes**: the §3 measurements, the §4 decision (do not ship /
+clause (ii)) and the shipped value all stand, and Phase-1 was NOT re-run.
+
+**The shipped value is, and remains, `Auto`.**
+`engine/thread.rs:745` at the round-2 tip (`0b6b748`) still declares
+`pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Auto;`. The build below
+is a **scratch build of the NON-SHIPPED variant** — it is not a product change and it was never
+pushed anywhere.
+
+### 8.1 The scratch forced-`Enabled` build (recorded so it can be re-derived)
+
+| Field | Value |
+|---|---|
+| Worktree | `.opencode/tmp/3236/forced` (detached), created from `0b6b7480bf495e7481c78de1328c64e830a2f6e1` |
+| Scratch commit | `24f90753298a6c39f0a2a357a4d01c56a2a3e95f` — **local only, on a detached HEAD, never pushed; the spec branch and `main` are untouched** |
+| The one-line change | `-pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Auto;` → `+pub const COMPANION_FLASH_ATTENTION: LlamaFlashAttnType = LlamaFlashAttnType::Enabled;` (1 insertion / 1 deletion, `engine/thread.rs`) |
+| Binary actually served | `apps/tauri/src-tauri/target/debug/fredo.exe`, sha256 `7d8946497a8693215777976ee52c0602d8cde93ab4927c59845ce313de6538c3`, 81 008 640 B, built 19:11:01Z |
+| How it was driven | `dev-env.ps1 -Action Up -Spec 3236 -EnvId r2forced -EnvSlot 2 -RequireIsolation -ServingCheckout .opencode/tmp/3236/forced` |
+
+**A tooling note worth keeping:** an UNCOMMITTED const edit in a `-ServingCheckout` worktree cannot
+survive an Up — the launcher's `Restore-ProductTree` runs `git checkout -f HEAD -- apps` in the
+serving checkout whenever `apps/` is dirty, so the scratch change must be a **local commit** in that
+worktree (which is also what gives this receipt a sha). A first attempt at an uncommitted edit was
+silently reverted and served `Auto` (`"flashAttention":"auto"`), which is why the value is
+re-verified below rather than assumed.
+
+### 8.2 The receipt at genuine zero offload, with the engine forced to `Enabled`
+
+Status payload, verbatim, at `backend` mode `cpu`:
+
+```json
+{"backend":"cpu","backendMode":"cpu","configPath":"","devices":[{"description":"NVIDIA GeForce RTX 3060","deviceType":"gpu","memoryFreeBytes":12107403264,"memoryTotalBytes":12927893504,"name":"Vulkan0"}],"flashAttention":"enabled","healthy":true,"lastError":null,"logPath":"","modelId":"gemma-4-E2B-it-qat-UD-Q4_K_XL","mtpStats":{"draftCalls":0,"draftsAccepted":0,"draftsProposed":0},"pid":null,"port":null,"running":true,"starting":false}
+```
+
+`backend:"cpu"` + **`flashAttention:"enabled"`** + `running/healthy` + no `lastErrorCode`. Zero offload
+is proven by the engine's OWN log, and the contrast on the SAME build is what makes it non-vacuous:
+
+| Boot | `load_tensors` lines |
+|---|---|
+| GPU/`auto` (the same scratch build) | `offloaded 36/36 layers to GPU` and `offloaded 5/5 layers to GPU` |
+| **CPU mode (this leg)** | **`offloaded 0/36 layers to GPU`** (target) and **`offloaded 0/5 layers to GPU`** (MTP drafter) |
+
+and `llama_context: flash_attn            = enabled` appears on **all ten** context constructions
+across both boots (target, drafter and the start-time proof context each time). The genuine
+zero-offload lever is backend mode `cpu` (`requested_offload_layers(Cpu) == 0` ⇒ `model_params(0)`);
+`FREDO_COMPANION_FORCE_CPU` was **not** used and is still banned as evidence.
+
+**The engine starts AND settles a turn at that configuration.** A text turn sent from the launcher
+command bar (`Reply with exactly: Hi there!`) returned a non-empty settled reply **`Hi there!`** on the
+reply surface, with `backend:"cpu"` and `flashAttention:"enabled"` unchanged — i.e. forcing
+`Enabled` at zero offload is not a hard failure and does not remove the CPU path.
+
+### 8.3 AC2's `enabled` condition, driven rendered (not only cited)
+
+On the SAME scratch build, at `flashAttention:"enabled"`: the text turn above settled, and a
+TicTacToe **vision** turn completed — Fredo's `O` landed in a legal empty cell (right-middle) with the
+status returning to `Your turn (X)`, and the turn advanced `mtpStats`
+(`draftsProposed 12 / draftsAccepted 11 / draftCalls 6`), so it was a real rendered media turn and not
+a canned reply. Round 1's rendered legs (shipped `Auto`) remain as shipped-tree corroboration, and
+AC2's structural media evidence remains the two enabled CLI runs (6/6, both vision fixtures
+`passed:true`).
+
+### 8.4 Two honest observations from round 2 (no conclusion drawn)
+
+1. **A vision turn at `Enabled` + zero offload did NOT settle within ~2 minutes.** On the CPU-mode
+   boot the TicTacToe move stayed on `Companion is thinking…` with `mtpStats` static for >120 s and no
+   error in the log; the TEXT turn at the same configuration settled normally. The media leg was
+   therefore taken on the same build at GPU. **Causation is NOT attributed**: the plausible
+   alternative explanation is the multimodal encoder running on CPU, which this round did not
+   isolate. Recorded rather than smoothed over — a pending placeholder is exactly the class F-224
+   calls a FAIL, and a follow-up should isolate CPU-mode vision.
+2. **Frame census (corrects a citation).** The three Settings frames of round 1 show:
+   `settings-backend-cpu` = **CPU selected**, "Running on GPU" (selected, not yet applied);
+   `settings-cpu-running` = **CPU selected**, "Running on CPU" (applied);
+   `settings-backend-restored` = **Automatic selected**, "Running on CPU" (restored; applies next
+   start). The audit's finding 2 states that `settings-cpu-running` shows *Automatic*; re-opening all
+   three frames shows it does **not** — the Automatic frame is `settings-backend-restored`. The
+   claim under test (the Settings surface drove the CPU backend) is corroborated by
+   `settings-backend-cpu` → `settings-cpu-running`, so the finding is recorded as not reproducible
+   from the artefacts, with the census above so any reader can check it in one look.
 
 *Authored by Tester*
