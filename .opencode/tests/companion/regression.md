@@ -1175,3 +1175,113 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
       (no LangChain/LangGraph/`rig`/`swiftide`); `docs/CLI_GUIDE.md` documents `fredo companion score`
       (flags, exit codes, the read-back query) (G-398).
   - **Edge:** `mono`/clippy warnings suppressed by `#[allow]` are a FAIL, not a pass.
+
+
+> Appended rows for spec **#3235**. This is an **EXTENSION** of the durable companion suite:
+> `R-1..R-81` are untouched and must survive the merge (`R-80`'s merge-proof clause is the
+> model). Rows **R-82..R-87** are the "must not change" baseline for the A/B.
+>
+> Scope note: #3235 is a **measurement** spec that MAY ship a configuration change. Its
+> regression surface is therefore two-sided — the things the A/B must not disturb (the harness,
+> the engine's sampling/session contract, the persisted story), and the things that must hold
+> whichever arm ships.
+
+## R-82 — the scoring harness itself is unchanged (a measurement spec does not re-shape it)
+
+- [ ] R-82: static-read + diff `applications/llm_server/engine/score/**` and
+      `infrastructure/cli/commands/companion_score.rs` against `origin/main`.
+  **Expected:** the fixture set is still the six committed fixtures with their committed seeds
+  (101/202/303/404/606/505); `Expectation` is still `Call | Schema` (no prose/LLM-as-judge path
+  added); the report shape (`status`/`fixtures`/`total`/`passed`/`failed`/`regressions`/
+  `newly_passing`/`detail`) and the skip shape (`SkipReport`, no totals) are unchanged; the four
+  exit codes `0/1/2/3` keep their meanings; `--fixtures` still overrides EXPECTATIONS (not the
+  fixture set). #3235 adds no fixture, no expectation variant, no exit code and no report field.
+  - **Edge:** a new field on `CompanionScoreResult` is a FAIL — the A/B's derived values live in
+    the COMMITTED decision record, not on the harness wire (F-193/F-195 read the existing
+    `promptTokens`/`completionTokens`/`prefillMicros`/`decodeMicros`/`mtpDrafts*` fields).
+  - **Receipt:** the diff + the `fixtures.rs`/`expect.rs` file:line citations.
+
+## R-83 — the engine's sampling and session contract is untouched
+
+- [ ] R-83: diff `engine/sampling.rs` and read `session_config()` / `draft_context_params()`.
+  **Expected:** `SamplingSettings::default` still `temp 1.0` / `top_p 0.95` / `top_k 64`;
+  `ctx_size` still `131_072`; `MTP_N_RS_SEQ` still `4`; `MTP_N_MIN` still `0`; `MTP_P_MIN` still
+  `0.0`; `MTP_SEQ_ID` still `0`; `MTP_PAIRING_SHARED_TARGET_KV` still `true`;
+  `session_config()` is still the ONE construction site (`mtp.rs:285-289`) and
+  `draft_context_params()` still requests `MTP_N_RS_SEQ`. **Only `MTP_N_DRAFT_MAX`'s VALUE may
+  change** (and only to the depth the decision selected, with the two literal depth pins moved in
+  the same landing per ST-4).
+  - **Edge:** a new runtime setter, a settings key, or a per-turn argument for the depth is a
+    FAIL — the module's recorded non-goal (`mtp.rs:90-95`: "a constant, never a setting and never
+    a per-turn argument, so nothing can silently tune it").
+  - **Receipt:** the diff + the constants' values quoted with file:line.
+
+## R-84 — the target model and projector are unchanged (only the DRAFTER may move)
+
+- [ ] R-84: read `DEFAULT_MANIFEST`'s `model` and `vision` entries; hash the resolved files.
+  **Expected:** `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf` at `2,620,370,976` bytes with sha256
+  `e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889`, and `mmproj-BF16.gguf` at
+  `986,833,728` bytes with sha256
+  `38b33846f56426cd650e0e574d78de125abdfcedf35c0d7f6929f6ffe26efe02`, both unchanged; the
+  revision `66a399f68ddd113b06dff02fca9523e55465d11d` and `MODEL_SUBDIR`
+  (`gemma-4-e2b-it-qat`) unchanged. Only the **`mtp`** entry may differ, and only to the arm the
+  decision shipped.
+  - **Edge:** a revision bump bundled with the drafter change is a FAIL (it would silently change
+    the target model the measurements were taken on); a changed `MODEL_SUBDIR` breaks the
+    on-disk layout the gate and the docs assume.
+  - **Receipt:** the two entries' five fields + the file hashes.
+
+## R-85 — the `llm-*` event vocabulary and the telemetry naming are untouched
+
+- [ ] R-85: grep the diff for event-type / span-name / persisted-key additions.
+  **Expected:** no new `Transport` variant; no new `llm-*` event; the harness spans keep
+  `event_type = 'companion.score'`, `span_name = 'companion.score.fixture'`,
+  `session_id = 'companion-score'` (`score/persist.rs:52-58`); NO new Postgres table/DDL; NO new
+  persisted settings key; NO new Tauri command and no UI command registration. The decision
+  record is a **committed file**, not a span or a store row.
+  - **Edge:** an `attributes_json` field addition would be a wire change — the A/B's derived
+    values belong in the committed record (F-199/F-203), not in the span attributes.
+  - **Receipt:** the grep hit lists (empty) + the span constants quoted.
+
+## R-86 — the non-speculative fallback stays ABSENT (the product's own pin governs)
+
+- [ ] R-86: run the source pin `mtp_tests.rs:729-736`.
+  **Expected:** green — the `mtp.rs` source contains neither `non_speculative` nor
+  `fallback_generate`, and the generator's only session path `?`-propagates each construction
+  step with no `.ok()` swallowing a failure. **The `ref-nonspec` arm's scratch edit is reverted
+  and never committed** (`git status --porcelain` clean for `engine/mtp.rs`).
+  - **Edge:** this is the commit-blocking control for F-196's reference arm; a reminder that the
+    arm's `Vec::new()` draft substitution is a local measurement device, not a product path. A
+    "harmless" guarded non-speculative branch added "for the baseline" is a FAIL.
+  - **Receipt:** the pin output + the clean status for `engine/mtp.rs`.
+
+## R-87 — the shipped roster/filename story agrees across all three sources of truth
+
+- [ ] R-87: read the Rust manifest `mtp` entry, the UI roster literal and the release gate's list.
+  **Expected:** all three name the SAME drafter file. The UI roster
+  (`apps/ui/src/shared/components/companion/ModelFilesStepCard.tsx:74`) and the release gate's
+  hardcoded list (`.opencode/scripts/gate-release-artifact.ps1:238`) must match the Rust
+  manifest's `path` — a Rust-only change leaves two independent sources of truth lying about what
+  the engine loads. If Q4_0 stays, all three are unchanged and the diff is empty on all three.
+  - **Edge:** the setup card shows the filename a user is told to download, so a mismatch is a
+    user-visible defect, not a cosmetic one; the release gate would fail an installer build on a
+    stale list, and a gate that is not RUN this round still carries the wrong literal for the
+    next one.
+  - **Receipt:** the three literals side by side + the diff (empty on a Q4_0 ship).
+
+## Cross-links to overlapping suites
+
+- `.opencode/tests/companion/functional.md` F-179..F-191 — the scoring harness's own rows; #3235
+  does not re-specify them (R-82).
+- `.opencode/tests/companion/smoke.md` S-51..S-54 — the harness quick paths; S-55..S-58 extend
+  them for the A/B.
+- `.opencode/tests/companion/exploratory.md` E-81..E-86 — the harness's own failure probes; `E-87..E-92`
+  extend them for the A/B.
+- `.opencode/tests/companion-artifact-payload/regression.md:67`,
+  `.opencode/tests/companion-embedded-engine/functional.md:115,140`,
+  `.opencode/tests/release-artifact-gate/functional.md:261` — the four durable prose sites the
+  Architect's §8 sweep covers if Q8_0 ships.
+- `docs/ENGINEERING_RULES.md` — the companion engine's TLS and Vulkan-only invariants; a new
+  drafter file must not introduce a `libssl`/`libcrypto` import (the staging and installer gates
+  both import-scan payload DLLs, and a GGUF is data, so this holds trivially — recorded so the
+  next reader does not wonder).
