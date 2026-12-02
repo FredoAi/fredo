@@ -4791,3 +4791,486 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
     reading the record's revert section).
   - **Receipt:** the POSTED `## Tests Runs` with both pins' A′ output, the residual-diff result, and
     the search's hit list (or the empty result).
+
+## #3237 extension — quantized KV cache spike (record-only; "blocked" is a COMPLETE SUCCESS)
+
+> Issue #3237 asks whether a quantized KV cache is worth the memory it frees at the shipped
+> **131,072**-token window. **No required shipped change.** A null result changes no product code
+> and is a completed spike. AC5 was **AMENDED by the human on 2026-11-27**: *"if the decision is 'no
+> change', no change to shipped behaviour; a test-only, env-gated selection lever is permitted."*
+> So the cache-type lever (`FREDO_COMPANION_TEST_KV_CACHE`, shape of
+> `FREDO_COMPANION_FORCE_CPU` at `engine/device.rs:44`, read `:64`) EXISTS as a permitted, inert,
+> env-gated control — and it must be **inert unless set**.
+>
+> **Independence invariant that governs every row below:** a row that inverts when flash attention
+> is unavailable is an AUTHORED DEFECT, not a product finding. Both branches are PASS:
+> FA effectively absent → the blocked record; FA effective → the measurement opens.
+>
+> **Levers / required data:** the pinned GGUF trio resolved from the user home directory
+> (`fredo-models` under `%USERPROFILE%`) or `FREDO_COMPANION_MODELS_DIR` when non-blank,
+> `fredo companion score` (`companion_score.rs:130` — re-verified 2026-12-01), the `--fixtures` wrong-expectation seam
+> (`:99-103`), `--report <path>` (one report file per arm — the per-arm artifact), `--pg-port` for
+> persistence, `.opencode/scripts/run-exitcode.ps1` for exit codes, and the long-prompt fixture
+> authored by **ST-2** (`LONG_PROMPT_RECALL = "long-prompt-recall"`, seed `707`, in
+> `engine/score/fixtures.rs`).
+> **Models absent is a NAMED BLOCKER (exit 3 skip), never a PASS and never a FAIL of the product.**
+> **Arm identity is EXTERNAL to the artifact:** the score report carries no cache-type field, so the
+> tester must record each arm's exact command line (including its `FREDO_COMPANION_TEST_KV_CACHE`
+> value) beside that arm's `--report` file. Two arms run with the same env value are a MISLABEL, not
+> a finding of "no difference".
+
+## F-249 (R-5a/R-5b / AC5) — the prerequisite probe tests CACHE BEHAVIOUR, not the attention flag
+
+- [ ] F-249: Read the spike record's prerequisite section and the probe's own output. Confirm the
+      probe **built contexts** for the `f16` control and each quantized candidate at
+      `n_ctx = 131_072` on the SAME host/model, and recorded a **typed outcome per candidate**
+      (`Ok`, or `LlamaContextLoadError::NullReturn`) plus, on a refusal, **which** of the two
+      upstream reason texts fired.
+  **Expected:** per-candidate typed outcome present; the refusal reason is one of
+      (i) `quantized V cache requires flash_attn to be enabled`, or
+      (ii) `quantized V cache was requested, but this requires Flash Attention` (both reach stderr,
+      **not** `companion-engine.log`); a `discriminated_by` statement naming that the ONLY difference
+      between the failing and succeeding arm is `type_k`/`type_v`.
+  **FAIL if:** the prerequisite is evidenced by the flash-attention FLAG / the `AUTO` upgrade / the
+      status field `flashAttention` (`LlamaServerStatus.flash_attention` — a CONSTRUCTED read-back of
+      the params, NOT a backend echo: `commands/mod.rs:103`, `engine/mod.rs:236-240`; on this tree it
+      reads `"auto"`, which is the shipped REQUEST and exactly what the probe must resolve) instead of
+      a cache-behaviour outcome; or only one arm was built; or a
+      refusal is recorded without naming which reason text fired.
+  **Mutation that MUST redden it:** replace the probe with a source read of `flash_attn_type`
+      (or with "#3236 is not implemented therefore blocked") — no per-candidate typed outcome and no
+      reason text then exists.
+  - **Edge:** a forced-but-unsupported FA silently falls back to the CPU path — so "the attention
+    flag is enabled" is NOT "a quantized V cache works" (#3236's approved AC1 reading). The probe
+    adds no `with_flash_attn_type` call and changes no shipped one (see F-266).
+
+## F-250 (R-5a/R-5b / AC5) — BOTH branches are PASS, and the branch taken is the honest one
+
+- [ ] F-250: From the probe outcomes, classify the round:
+      **BLOCKED** = `f16` control created AND at least one quantized arm returned `NullReturn`;
+      **OPEN** = every candidate context created.
+  **Expected (BLOCKED branch):** the record carries the complete blocked record — `status: BLOCKED`,
+      `blocked_on:` **the DEVICE declining flash attention on the measured host** (a HOST PROPERTY,
+      never an unlanded dependency — `blocked_on: #3236` is itself a defect, since #3236 shipped
+      `Auto` at `engine/thread.rs:745`), the observed typed error + WHICH upstream reason text, `not_run`
+      naming the memory, quality and throughput legs, `decision: no change`,
+      `product_changes: none (behavioural)`, `re_open_when`, `superseded_by`; the AC4 section is
+      necessarily **form (b) OPEN** (the
+      interaction cannot be measured when no quantized context builds) and must still carry the
+      settling experiment AND the risk. **PASS.**
+  **Expected (OPEN branch):** the measurement legs ran and F-252..F-264 apply (F-263 in either of its
+      admissible forms). **PASS.**
+  **FAIL if:** the record is BLOCKED while the probe shows every candidate created; or the record
+      carries memory/quality numbers for a candidate whose probe line reads `NullReturn`; or the
+      record is BLOCKED on a reason the plan itself manufactured (including "a dependency has not
+      landed").
+  **Mutation that MUST redden it:** swap the branch — write "BLOCKED on #3236" beside a probe line
+      reading `Ok`; or fill the `q8_0` memory cell beside a `NullReturn` line.
+  - **Edge:** a mixed outcome (`q8_0` creates, `q4_0` does not) is the OPEN branch for `q8_0` and a
+    per-candidate `not available` for `q4_0` — record both, never a blanket "blocked".
+
+## F-251 (R-5c / AC5) — a BLOCK-SIZE refusal is its OWN outcome, never "blocked on a dependency"
+
+- [ ] F-251: On a candidate refused for non-FA reasons (`n_embd_head_v % ggml_blck_size(type_v) != 0`,
+      `llama-context.cpp:4153-4162` for V / `:4142-4151` for K),
+      read how the record labels it.
+  **Expected:** recorded as `not available for this model` (its own outcome) with the divisibility
+      detail; the **device-declined-FA** `blocked_on` wording appears only for a flash-attention
+      refusal (`:570` / `:568-571`).
+  **FAIL if:** a divisibility refusal is reported as "blocked on #3236" or "blocked on a dependency",
+      or is silently dropped from the candidate table.
+  **Mutation that MUST redden it:** relabel the divisibility refusal cell as `blocked on #3236`.
+  - **Edge:** this row is a no-op when no candidate hits the divisibility gate — record
+    "not exercised, reason: every candidate divisible" and do NOT mark it PASS-by-omission.
+
+## F-252 (R-1a/R-1b / AC1) — the memory number is the instrument × host × creation-length triple
+
+- [ ] F-252: Read the record's measurement table and the probe's raw readout. Confirm each cell's KV
+      figure is `LlamaContext::memory_breakdown()`'s **`context` field summed over EVERY returned
+      buffer type** (`Host`, `Vulkan0`, …), from a context created at `n_ctx = 131_072`.
+  **Expected:** one row per candidate (`f16`, `q8_0`, `q4_0`); a per-buffer-type breakdown; a total;
+      the host identity (the engine's own `devices[]` set from `LlamaServerStatus.devices` plus
+      OS/CPU/driver); the tested commit.
+  **FAIL if:** any figure is a formula/estimate (`n_ctx × layers × heads × bytes`); the host is
+      missing; the creation length is not 131,072; or a candidate's cell is empty.
+  **Mutation that MUST redden it:** replace one candidate's numeric cell with a computed formula
+      figure; or delete the per-buffer-type lines and keep only a total.
+  - **Edge:** a single-buffer host still reports the buffer NAME — never a blank "all buffers".
+
+## F-253 (R-1c / AC1, G-520 same-fill discriminator) — one fill, one depth, three arms
+
+- [ ] F-253: Take the three arms' report JSON (each written to its own `--report <path>`, one file per
+      arm, the arm named by the tester from the env var it set). For every fixture id compare
+      `promptTokens` and `seed` across the three arms; read the recorded leg count and depth.
+  **Expected:** for EVERY fixture, `promptTokens` is **identical across all three arms** and `seed`
+      equals the committed fixture seed; the only variable between arms is the cache pair; every arm
+      ran at the shipped depth (`MTP_N_DRAFT_MAX = 2`, `MTP_N_RS_SEQ = 4`) — no crossing with
+      #3235's depth matrix.
+  **FAIL if:** any fixture's `promptTokens` differs between arms (different fills ⇒ incomparable
+      numbers), or an arm used a different fixture set/seed, or a second depth was run.
+  **Mutation that MUST redden it:** run one arm with a truncated prompt (or only the short fixtures)
+      — its `promptTokens` then differs from the other two.
+  - **Edge:** a media fixture's `promptTokens` is media-inclusive (`plan.n_tokens()`), so it must
+    match across arms too; a mismatch there is the same defect.
+  - **Edge (honest limitation — state it in the verdict, and note its discriminating partner).** The
+    score report carries **no cache-type field** (`CompanionScoreReport` has
+    `status/fixtures/total/passed/failed/regressions/newlyPassing/detail` — nothing else), so arm
+    identity is **external to the artifact**: it is the env value the tester set, resolved to a pair by
+    the pure rule the Q-17/F-265 pin fixes. The verdict must therefore record, per arm, the exact
+    command line (including `FREDO_COMPANION_TEST_KV_CACHE=<value>`) beside the `--report` file, and
+    cite the pure-rule pin that maps `<value>` → its pair. Two arms run with the SAME env value produce
+    identical `promptTokens` **and** identical verdicts — that is a **suspected mislabel**, not evidence
+    of "no difference between cache types". Also note: this row's own reading (identical fills) is
+    satisfied in BOTH worlds — it is a **comparability** guard, and its discriminating partner is
+    F-255, which reddens when the lever failed to take effect; a green F-253 with a green-by-vacuity
+    F-255 is the pair to distrust.
+
+## F-254 (R-1b / AC1, NFR-7) — the instrument's blind spots are stated and the number is never upgraded to a process claim
+
+- [ ] F-254: Read the record's method/limits prose.
+  **Expected:** it states (a) the number is ggml's own per-buffer allocation for a LIVE context,
+      (b) the cache is sized at **context creation** from `n_ctx_seq = 131_072`, **not** by fill,
+      and (c) what it does NOT observe — **all** of: OS process working set / RSS; driver-side VRAM
+      reservation/fragmentation; page-touch residency; multi-device splits; the `compute` scratch's
+      share; **and it NAMES the committed whole-process script
+      `.opencode/tests/companion/scripts/measure-engine-memory.ps1` and DECLINES it with its reason**
+      (whole process, not attributable to the cache; the only point its contract admits is
+      engine-ready, where the allocation under test is not resident).
+  **FAIL if:** the record **PRESENTS** a whole-process byte count as the cache's cost; or claims
+      "N MiB of RAM", "the process uses", "frees N of memory", or cites
+      RSS as the AC1 figure; or any of the five blind spots is missing; or the record implies the
+      figure reflects a full prompt; or it claims **no** process-level instrument exists anywhere in
+      the repo (one exists in the TEST tree — naming and declining it is COMPLIANCE, not a hit).
+  **Mutation that MUST redden it:** add the sentence "this saves N MiB of RAM at the 128K window",
+      or delete the blind-spot paragraph.
+  - **Edge:** `memory_breakdown()` exists and is already called at `engine/thread.rs:860-864`, where
+      it **discards** the `context` field (keeps only `entry.model > 0`) — the record may say the
+      read is a one-line change, but it must not present a process figure as the cache's cost.
+
+## F-255 (R-1a / AC1) — the lever actually moved the allocation (or the record says it did not)
+
+- [ ] F-255: Compare the three totals at the same `n_ctx`.
+  **Expected:** the three totals are **not all equal**, and each quantized candidate's total is
+      **≤** `f16`'s. If any quantized total is NOT lower, the record NAMES that as the finding (lever
+      ineffective, or the allocation dominated by rotation matrices) instead of presenting the figure
+      as a saving.
+  **FAIL if:** all three totals are byte-equal (the lever did not take effect and the record presents
+      the table as a measurement), or a non-lower total is reported as a saving.
+  **Mutation that MUST redden it:** make `kv_cache_types_with(Some("q8_0"))` return
+      `(GgmlType::F16, GgmlType::F16)` → three equal totals.
+  - **Edge:** a *lower* total is expected but is NOT the AC (AC1 requires the numbers, not a win);
+    this row fails only on equality-with-a-saving-claim and on a disowned non-lower total.
+
+## F-256 (R-2b / AC2) — the long-prompt fixture EXISTS **and is SCORED** (6 → 7)
+
+- [ ] F-256: Read `engine/score/fixtures.rs` and the three runs' reports.
+  **Expected:** `LONG_PROMPT_RECALL = "long-prompt-recall"` exists; `FIXTURE_IDS` is `[&str; 7]`
+      containing it and the six pre-existing ids in order; **every** arm's report carries seven
+      fixture records including `long-prompt-recall` with a boolean verdict; `MAX_FIXTURES` is
+      still `20`; the pre-existing six fixtures, their seeds and expectations are untouched.
+  **FAIL if:** the fixture is absent; present but absent from any arm's report (unscored); the
+      report carries only six records; or `FIXTURE_IDS` length is not 7.
+  **Mutation that MUST redden it:** delete the fixture from `fixtures()` → six records per arm.
+  - **Edge:** this is the row the whole AC2 rests on (G-520) — a verdict table listing only the six
+    old fixtures is a FAIL, not a "not exercised".
+
+## F-257 (R-2b/R-2d / AC2, G-520 anti-substitution) — `vision-dense-text` is NOT the long-prompt case
+
+- [ ] F-257: Read the record's long-prompt claim and the fixture's expectation.
+  **Expected:** the long-prompt case is named `long-prompt-recall`; `vision-dense-text` is **not**
+      counted as a long-prompt case anywhere (it is a dense-VISION axis: many small visual tokens,
+      `fixtures.rs:253-258`); the long-prompt expectation is a **VALUE identity** —
+      `Expectation::Call { name: "open_app", required_args: [("app", "Mission Monitor")] }` — not a
+      `Schema` field-presence variant (which cannot see recall loss).
+  **FAIL if:** the record calls `vision-dense-text` the long-prompt case, or the long-prompt fixture
+      is `Schema`-based.
+  **Mutation that MUST redden it:** put `vision-dense-text` in the record's long-prompt cell; or
+      switch the fixture's expectation to `Expectation::Schema`.
+  - **Edge:** `required_args` comparison is trim + lowercase (`expect.rs:120-138`) — a case
+    difference is not a failure; a DIFFERENT app value is.
+
+## F-258 (R-2b / AC2) — the long-prompt fill clears the floor derived from the model's own `n_swa`
+
+- [ ] F-258: Read the observed `promptTokens` for `long-prompt-recall` in each arm, and the recorded
+      `n_swa` read from the loaded model (`LLM_KV_ATTENTION_SLIDING_WINDOW`).
+  **Expected:** `promptTokens ≥ max(8192, 2 × n_swa)`; `n_swa` is recorded; a miss is recorded as
+      OPEN with the constant-tune attempted, never presented as a met floor.
+  **FAIL if:** the observed count is below the floor and the record claims the fixture is meaningful;
+      or `n_swa` is not recorded; or the fixture's token count is not reported at all.
+  **Mutation that MUST redden it:** set `LONG_PROMPT_DISTRACTOR_REPEAT` to a small value (e.g. 10) →
+      the observed count collapses and the needle sits inside the SWA window.
+  - **Edge:** below the floor the needle can live inside the sliding-window sub-cache and quantization
+    error is immaterial — which is exactly the vacuity this floor exists to prevent.
+
+## F-259 (R-2a/R-2c / AC2) — 21 verdicts, and every fixture that CHANGES STATE is named
+
+- [ ] F-259: Read each arm's per-fixture verdict list.
+  **Expected:** 3 arms × 7 fixtures = **21** verdicts, each a boolean against that fixture's own
+      expectation; a per-candidate "fixtures that changed state" line that **names the ids** or states
+      "none changed" **after enumerating the seven**, not as a default.
+  **FAIL if:** a candidate's per-fixture verdicts are missing; the counts imply fewer than 21
+      evaluations; "none" is asserted without the enumeration; or a `passed:false` fixture is not
+      named as a state change.
+  **Mutation that MUST redden it:** collapse the table to three totals ("q8_0 7/7") → the per-fixture
+      column disappears.
+  - **Edge:** a fixture absent from the baseline is neither a regression nor newly-passing
+    (`baseline.rs:26-29`) — the 7th fixture is therefore a verdict WITHOUT a baseline comparison on
+    its first arm, which must not be reported as "no regression" evidence for it.
+
+## F-260 (R-2a / AC2) — when `q4_0` loses a fixture `q8_0` passes, the record names which candidate governs
+
+- [ ] F-260: Compare `q4_0`'s and `q8_0`'s verdicts per fixture.
+  **Expected:** if any fixture passes under `q8_0` and fails under `q4_0`, the record names the
+      fixture AND states which candidate governs the decision and why; a `q4_0` decision is not
+      admissible while its own table shows a failing fixture that `q8_0` passes.
+  **FAIL if:** `q4_0` is chosen while failing a fixture `q8_0` passes; or the divergence is not named.
+  **Mutation that MUST redden it:** write `decision: q4_0` while the table shows
+      `long-prompt-recall: FAIL (q4_0)` / `PASS (q8_0)`.
+  - **Edge:** a fixture failing in BOTH quantized candidates and passing under `f16` is a
+    quantization finding — it must appear in the AC4 experiment's reading, not only in the table.
+
+## F-261 (R-3 / AC3) — exactly ONE named outcome, citing numbers; "no change" is complete
+
+- [ ] F-261: Read the record's decision section.
+  **Expected:** exactly one of `q8_0` / `q4_0` / `no change` is named; the sentence cites the
+      memory, quality and throughput numbers for **all three** candidates; "no change" is written as
+      a complete, successful answer (not a setback); the record states whether shipping a cache type
+      is in scope here or a successor (it is a successor — this spec ships no behaviour).
+  **FAIL if:** no outcome is named, two are named, the decision sentence cites no citable numbers, or
+      "no change" is softened/hedged into a partial defeat.
+  **Mutation that MUST redden it:** replace the decision paragraph with "we recommend q8_0" and no
+      numbers.
+  - **Edge:** a decision of `q8_0`/`q4_0` is still "no shipped behaviour change" for THIS spec — the
+    record must say the shipping change is a successor, not that it landed here.
+
+## F-262 (R-3 / AC3) — throughput per candidate, derived from the report's own components
+
+- [ ] F-262: From each arm's report, compute prefill tok/s = `promptTokens / (prefillMicros / 1e6)`
+      and decode tok/s = `completionTokens / (decodeMicros / 1e6)` per fixture, and read the record
+      against them.
+  **Expected:** a per-candidate throughput row (or per-fixture rows) whose figures reproduce from the
+      report's own components; where a quantized candidate's decode rate is materially lower, the
+      record says so and weighs it against the memory saving.
+  **FAIL if:** throughput is absent; a rate is quoted without its components; or a candidate is
+      presented as a win while its own rate column shows a lower decode rate the record never
+      discusses.
+  **Mutation that MUST redden it:** delete the throughput row; or report `q8_0` as the win while the
+      record's own decode rates show it slower and the prose is silent.
+  - **Edge:** the harness records the COMPONENTS, never the rate (`stream.rs:108-123`,
+    `score/mod.rs:115-138`) — a record that quotes a rate must show the division it performed.
+
+## F-263 (R-4 / AC4) — measured OR an explicit open question carrying the experiment AND the risk
+
+- [ ] F-263: Read the AC4 section and classify it.
+  **Expected — form (a) MEASURED:** the experiment's own observables are recorded (`n_swa`,
+      `n_embd_head_k/v`, per-layer divisibility outcome per candidate) and the finding is one of:
+      long-prompt loses while the short set holds (⇒ the loss is full-attention-cache specific), or
+      long-prompt holds **at this fixture length** with what length/why stated and that a loss beyond
+      it is not excluded.
+  **Expected — form (b) OPEN:** the open question names the experiment that would settle it AND the
+      risk of shipping without it (silent long-context recall loss no current fixture can see,
+      surfacing as a long conversation losing an early instruction).
+  **FAIL if:** the section says "the layers appear to tolerate it", "assumed benign", "noted",
+      "minimal interaction", or any equivalent with neither an experiment nor a risk; or an open
+      question names the experiment but not the risk; or a "measured" claim cites no per-candidate
+      fixture comparison.
+  **Mutation that MUST redden it:** replace the AC4 section with one line — "The shared-KV/SWA layers
+      appear to tolerate quantization." — no experiment, no risk.
+  - **Edge (this row runs on BOTH branches).** AC4's requirement does not evaporate when no quantized
+    context builds: on the BLOCKED branch the record's AC4 section is necessarily **form (b) OPEN**, and
+    it must still carry the settling experiment and the risk. A blocked round with **no** AC4 section is
+    a FAIL, not "not applicable" — AC4 is one of the five ACs and the blocked branch does not suspend
+    it.
+  - **Edge:** `q4_0` losing `long-prompt-recall` while the six short fixtures hold is form (a)'s
+    decisive reading and must be copied into AC4, not left in the verdict table only.
+
+## F-264 (R-4 / AC4) — the mechanism is the CORRECTED one (shared-KV + SWA), with no per-layer claim
+
+- [ ] F-264: Read the AC4 premise text.
+  **Expected:** the mechanism is stated as shared-KV + SWA layers (`n_layer_kv_from_start` layers own
+      a cache, the rest read another layer's cells) with **ONE `type_k`/`type_v` pair feeding BOTH
+      the full-attention and the SWA sub-cache**; the numerics point is carried (quantizing the cache
+      also enables the attention rotation, with the V rotation pinned at 64 while K's grows); if the
+      record keeps AC4's stale "unified-KV" wording it **discloses** the correction (`kv_unified`
+      defaults to `false` and Fredo never sets it).
+  **FAIL if:** the record claims a per-layer or per-sub-cache cache type was applied; or claims
+      shared layers own their own cache; or presents `kv_unified` as the mechanism without the
+      correction.
+  **Mutation that MUST redden it:** insert "we applied q8_0 only to the full-attention layers" — the
+      engine has one pair and upstream applies it to both sub-caches.
+  - **Edge:** the draft context is the same story (built as an ISWA cache sharing the target's
+    cells) — a claim that the draft's cache type was varied independently is a FAIL.
+
+## F-265 (R-5d / AC5, NFR-2) — the lever is INERT when absent: the shipped default is unchanged
+
+- [ ] F-265: Read the pure-rule unit test and run `fredo companion score` with the env var **unset**.
+  **Expected:** `kv_cache_types_with(None)`, `Some("")`, `Some("  ")`, `Some("f16")`, `Some("q7_0")`,
+      `Some("garbage")` all → `(GgmlType::F16, GgmlType::F16)`; `Some("q8_0")` → `(Q8_0, Q8_0)`;
+      `Some("q4_0")` → `(Q4_0, Q4_0)`; `context_params(&SamplingSettings::default()).cache_type_k()`
+      and `_v()` are both `GgmlType::F16`; and an unset-lever run reproduces the committed
+      baseline's pass set (exit `0`, empty `regressions`).
+  **FAIL if:** any junk/blank value selects a quantized pair; the default-params pin reads a
+    quantized type; or the unset-lever run regresses.
+  **Mutation that MUST redden it:** make `kv_cache_types_with(Some("garbage"))` return
+      `(Q4_0, Q4_0)`; or make the reader default to `Q8_0` when unset.
+  - **Edge:** the pure rule is unit-pinned WITHOUT mutating process-global env (the `force_cpu_with`
+    shape, `device.rs:52-64`, G-222) — a test that sets an env var in-process is the wrong shape.
+
+## F-266 (R-5d / AC5) — the lever's negations hold, and the shipped ATTENTION POLICY is untouched (no NEW call site)
+
+- [ ] F-266: Static scan (comments and string TEXT stripped per G-419; template interpolations kept
+      as code) of `apps/tauri/src-tauri/src` and `apps/ui/src` for the lever name
+      `FREDO_COMPANION_TEST_KV_CACHE` and for `with_flash_attn_type`; then read the spec's own diff of
+      the two shipped call sites.
+  **Expected:** the lever name appears ONLY in `engine/thread.rs` (const + reader) and as doc text in
+      `engine/sampling.rs`; ZERO occurrences on `LlamaServerStatus`/wire types, ZERO in `apps/ui/src`,
+      never persisted (no new key), never rendered; `with_cache_type_k`/`_v` appear ONLY routed through
+      the lever's resolved pair; and on the FA axis — **(a)** EVERY `with_flash_attn_type` argument is
+      `COMPANION_FLASH_ATTENTION`, and that constant IS `LlamaFlashAttnType::Auto` (two shipped call
+      sites: `engine/thread.rs:754` and `engine/mtp.rs:257`; constant at `thread.rs:745` — the tree is
+      ALREADY compliant, so this half is a READ, not a new requirement); **(b)** the spike's diff adds
+      **NO new** call site and changes **NO existing** one.
+  **FAIL if:** the lever reaches the status wire or the UI; or any `with_flash_attn_type` argument is
+      something other than `COMPANION_FLASH_ATTENTION`, or the constant is not `Auto`; or this spec's
+      diff adds, deletes or re-points a call site (the probe must observe the SHIPPED `Auto` policy);
+      or a `with_cache_type_*` call bypasses the single reader.
+  **Mutation that MUST redden it:** add `.with_flash_attn_type(LlamaFlashAttnType::Enabled)` in
+      `context_params`; delete `engine/mtp.rs:257`; or add a `cache_type` field to `LlamaServerStatus`.
+      (The committed pins already redden on the first two: the read-back pin
+      `context_params_construct_the_decided_flash_attention` at `engine/thread.rs:1182-1191`, and
+      `apps/tauri/src-tauri/tests/flash_attention_call_sites.rs` per
+      `.opencode/tests/companion/flash-attention-decision.md:200-204`.)
+  - **Edge:** this is a source-level declaration, not a binary inspection — the independent guarantee
+    is the live `f16` control turn (R-100) plus the unset-lever run (F-265).
+
+## F-267 (R-1b/R-3/R-4/R-5) — the committed record exists, is indexed, complete for the branch taken, and traceable
+
+- [ ] F-267: Read the record at whichever path it was committed to, plus its index entry.
+  **Expected:** the record exists at the tested commit at **either** the legacy plan path
+      `docs/companion-kv-cache-spike.md` **or** the documented spike convention
+      `research/spikes/3237-quantized-kv-cache.md` — **one** location only, never two copies — and it
+      is **indexed**. **The GOVERNING path (Orchestrator adjudication QA-4) is
+      `research/spikes/3237-quantized-kv-cache.md`, indexed in `research/spikes/README.md`**; the
+      `docs/README.md` `## Spikes` entry is required only when the legacy `docs/` path is used. It
+      carries EITHER the complete § Blocked
+      record (every line from F-250) OR a populated § Measurement table (F-252) whose provenance names
+      the run and the commit. Every figure is traceable to that run (a table cell with no run behind it
+      is hand-edited — G-511).
+  **FAIL if:** the record is absent; present at BOTH paths (two sources of truth); present but
+      unindexed anywhere; the table is populated for a branch the probe did not support; or the
+      provenance names no commit, or a commit that is not the tested one.
+  **Mutation that MUST redden it:** fill a memory cell by hand while the provenance block names a
+      different commit than the tested one; or copy the record to the second path as well.
+  - **Edge (why this row is location-tolerant):** `docs/README.md` §Spikes and
+    `research/spikes/README.md:3-6` define spikes as `research/spikes/<issue-number>-<slug>.md`
+    ("filed as … Indexed at `research/spikes/README.md`"), while the legacy plan path was
+    `docs/companion-kv-cache-spike.md`. A row pinned to one path would fail a compliant deliverable
+    that used the other, so the row binds the PROPERTY (one committed, indexed record) while the
+    GOVERNING path is named (QA-4).
+  - **Edge:** the probe's raw JSON under `.opencode/tmp/3237/measurements/` is the AUTHORING channel,
+    never the record (G-415: a consumed/scratch path is not evidence). The record must quote it.
+
+## F-268 (R-2a / AC2, G-511/G-516) — the baseline is regenerated from the `f16` arm ONLY, and a fresh run reproduces it
+
+- [ ] F-268: Read `.opencode/tests/companion/score-baseline.json` and re-run the `f16` arm against it.
+  **Expected:** version `2`; `provenance.measured: true`; `provenance.tool` names the harness;
+      `provenance.commit` is the tested commit; seven entries including `long-prompt-recall` with
+      seed `707`; regenerated from the `f16` arm (the SHIPPED configuration), never from a candidate.
+  **FAIL if:** the file is hand-edited (no reproducible run behind it), provenance names a candidate
+      arm, or the entry count/seed does not match the fixture registry.
+  **Mutation that MUST redden it:** add `long-prompt-recall` with `passed: true` by hand and leave
+      `provenance.commit` stale → the fresh run's reproduction check fails.
+  - **Edge:** the provenance block makes a fake VISIBLE, not impossible (`baseline.rs:9-18`) — the
+    fresh run reproducing the pass set is the guarantee, and it is the leg this row binds.
+
+## F-269 (NFR-8 / R-1c) — the leg count is recorded and every OPEN leg is named
+
+- [ ] F-269: Read the record's leg-count line.
+  **Expected:** the recorded count matches the run: **3 context builds** (one per candidate) +
+      **3 scoring runs × 7 fixtures = 21 evaluations**, plus the separate rollback leg's **2 turns
+      per candidate (6 turns)** which does not re-run the score suite; any leg left OPEN is named with
+      what would settle it.
+  **FAIL if:** a leg is missing from the count, the evaluation count disagrees with the reports'
+      `total`, or a leg was silently extended past the time box.
+  **Mutation that MUST redden it:** run two arms and record the three-arm leg count.
+  - **Edge:** NFR-8 is stated so nobody re-derives it — a disagreement between the record and the
+    report `total` is the defect, in either direction.
+
+## F-270 (copy contract) — no false product claim
+
+- [ ] F-270: Read the record end-to-end for product claims, and judge each sentence's POLARITY
+      (a negative sentence that names a thing is compliance, not a hit).
+  **Expected (no-change branch):** "no change to the companion's shipped configuration" appears and
+      is true; "the 131,072-token window is unchanged"; any memory sentence is scoped to
+      `memory_breakdown`'s `context` bytes at a created 131,072 window, never "RAM"/"memory freed".
+  **FAIL if any of these appears as a POSITIVE claim:** "we optimised / improved / compressed the
+      cache", "memory use was reduced", "quantization was enabled" (on the no-change branch),
+      "quality is unaffected", "quantization is safe", "the binding does not support a cache type".
+  **Mutation that MUST redden it:** add "we optimised the KV cache and reduced memory use by 40%" to
+      the no-change branch.
+  - **Edge:** on a `q8_0`/`q4_0` decision the record must name the measured quality cost, not only
+    the saving — a "saves N bytes" record that stops there is half the truth about a numerics change.
+
+## F-271 (R-2b / AC2, G-409/G-520) — the long-prompt fixture CAN FAIL: the wrong-expectation control
+
+- [ ] F-271: Write the scratch override file
+      `.opencode/tmp/3237/override-long-prompt.json` with exactly this shape (the `--fixtures` seam's
+      schema: the outer struct is camelCase + `deny_unknown_fields`, the tagged expectation's own
+      fields keep their snake_case names, so `required_args` — **not** `requiredArgs` — is the key and
+      an unknown key is a usage error rather than a silent no-op):
+      ```
+      { "overrides": [ { "id": "long-prompt-recall",
+                         "expect": { "kind": "call",
+                                     "name": "open_app",
+                                     "required_args": [ { "key": "app", "value": "Query Viewer" } ] } } ] }
+      ```
+      Run the `f16` arm with `--fixtures .opencode/tmp/3237/override-long-prompt.json`, then re-run
+      the same arm without it.
+  **Expected:** the overridden run reports `long-prompt-recall` `passed: false` with a `detail`
+      naming the observed argument JSON; the unmodified re-run reports it `passed: true`; the OTHER
+      six fixtures' verdicts are identical between the two runs (the override names ONE fixture).
+  **FAIL if:** the overridden fixture still passes (the expectation is not discriminating, or the
+      fixture is not actually scored); the run exits `2` with "unknown fixture id" (the fixture is
+      absent — that is F-256's FAIL, reported here as the reason); or the override changes another
+      fixture's verdict.
+  **Mutation that MUST redden it:** build the long-prompt expectation as `Schema` field presence — a
+    wrong `app` value then still passes and the override proves nothing.
+  - **Edge:** `Query Viewer` is the dense fixture's app name, so an override that accidentally
+    satisfies the real expectation cannot happen — if the committed expectation were changed to
+    `Query Viewer`, this control must be re-pointed to a third name (state that in the verdict rather
+    than passing a vacuous control).
+  - **Edge:** the scratch file lives under `.opencode/tmp/3237/` and is a LEVER, never evidence (G-415);
+    the evidence is the two runs' JSON, diffed.
+
+## F-272 (R-5d / AC5) — the no-change decision leaves an ENUMERABLE diff, and nothing behavioural is in it
+
+- [ ] F-272: Produce the product-subtree diff and the path list, then reconcile every path against
+      the permitted set. Name both instruments explicitly:
+      (a) the committed predicate
+      `powershell -NoProfile -File .opencode/scripts/product-subtree-diff.ps1 -Served <main-sha> -Intended <tested-sha>`
+      (`apps`, `package.json`, `pnpm-lock.yaml`, `apps/tauri/src-tauri/Cargo.toml`, `Cargo.lock`);
+      (b) `git diff --name-only <main-sha>..<tested-sha>` for the individual paths.
+  **Expected:** (a) prints `PRODUCT_SUBTREE: CHANGED` and exits **2** — because the lever IS a product
+      change; a `PRODUCT_SUBTREE: UNCHANGED` (exit 0) means the lever never landed on the product
+      tree, and an empty reading is NOT a proof (G-469). On a bad ref it must error (non-zero with
+      `git diff failed`), never print a confident `UNCHANGED`. (b) prints the resolved path list, and
+      **every** path is in
+      the permitted set: the lever const+reader and the pure rule (`engine/thread.rs`), doc text
+      (`engine/sampling.rs` comment only), the new probe module + its `engine/mod.rs` declaration, the
+      one fixture (`engine/score/fixtures.rs`), the regenerated baseline
+      (`.opencode/tests/companion/score-baseline.json`) and the record. **Cross-check (independent
+      source):** every symbol the diff claims to add resolves — the new pins compile and execute, so a
+      diff naming a function the build does not carry reddens.
+  **FAIL if:** a reports `UNCHANGED` while the record claims a lever exists; a leg reports `UNCHANGED`
+      against a WRONG ref (a FAILED drive, not a pass); or any behavioural path outside the permitted
+      set changed (sampling defaults, MTP loop, window, skills registry, status wire, UI); or a claimed
+      new symbol does not compile.
+  **Mutation that MUST redden it:** change `sampling.rs`'s `ctx_size` or add a persisted key → the path
+      appears outside the permitted set and R-101/R-102 redden; point `-Intended` at `not-a-real-ref` →
+      the script must error (its own self-test `CONTROL 2` is exactly this), and a leg reporting
+      `UNCHANGED` there is a FAILED drive.
+  - **Edge:** the record and the baseline are RECORD artifacts, not behavioural change — they are in
+    the permitted set only on the no-change branch; on a `q8_0`/`q4_0` decision the shipping change is
+    still a SUCCESSOR, so the permitted set does not grow.
+  - **Edge:** `.opencode/tests/**` is OUTSIDE the product subtree by construction, so R-104 (the suite
+    append) is not this row's subject — do not fold it in.
