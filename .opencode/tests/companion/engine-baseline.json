@@ -1,0 +1,980 @@
+{
+    "schemaVersion":  1,
+    "issue":  3281,
+    "provenance":  {
+                       "testedCommit":  "ed72da1d8e2c436fbc64c0251ac77256604e0ac1",
+                       "measuredAtUtc":  "2026-12-02T16:10:56.3722981Z",
+                       "host":  {
+                                    "os":  "Microsoft Windows NT 10.0.19045.0",
+                                    "cpu":  "AMD Ryzen 5 3600 6-Core Processor              ",
+                                    "gpu":  "Vulkan0",
+                                    "backend":  "gpu",
+                                    "backendMode":  "auto",
+                                    "projectedGpuLayers":  4294967295,
+                                    "deviceFreeBytes":  10612592640,
+                                    "deviceTotalBytes":  12927893504,
+                                    "modelLayers":  35,
+                                    "probeModelsDir":  "C:\\Users\\pktro\\fredo-models"
+                                },
+                       "repeatCount":  3,
+                       "basis":  {
+                                     "armPrompt":  "the committed text-chat fixture turn (seed 101) for arm B / the in-process ladder",
+                                     "referencePrompt":  {
+                                                             "source":  "C:\\Code\\fredo\\.opencode\\tests\\companion\\reference-launch.json",
+                                                             "path":  "C:\\Code\\fredo\\.opencode\\tests\\companion\\reference-launch.json",
+                                                             "text":  "Explain how a bicycle stays upright while it is moving, in three short sentences.",
+                                                             "nPredict":  128,
+                                                             "seed":  101
+                                                         },
+                                     "ttft":  "B / ladder: SUM of per-fixture ttftMicros over the committed fixture set (the engine\u0027s own clock, prompt preparation -\u003e first released token), milliseconds = micros / 1000. A / A-prime: timings.prompt_ms * 1000 from the /completion response.",
+                                     "decode":  "B / ladder: SUM(completionTokens) / (SUM(decodeMicros) / 1e6) - pooled SUMS, never a mean of ratios. A / A-prime: timings.predicted_per_second.",
+                                     "template":  "B renders the chat template over the fixture turn; A / A-prime receive the raw referencePromptText. The difference is a property of the runtimes and is recorded here, not hidden."
+                                 }
+                   },
+    "referenceBat":  {
+                         "path":  "C:\\Code\\fredo\\.opencode\\tests\\companion\\reference-launch.bat",
+                         "transcribedFrom":  "maintainer screenshot (the REM lines state that no text file exists)",
+                         "remCarriesProvenance":  true,
+                         "crossCheck":  {
+                                            "path":  "C:\\Code\\fredo\\.opencode\\tests\\llama-setup\\functional.md",
+                                            "row":  "F-33",
+                                            "rowPresent":  true,
+                                            "flagsMatched":  "20/20"
+                                        }
+                     },
+    "runtimes":  [
+                     {
+                         "id":  "A",
+                         "llamaCppBuild":  "b10689",
+                         "backend":  "cuda-13.3",
+                         "binary":  {
+                                        "asset":  "llama-b10689-bin-win-cuda-12.4-x64.zip",
+                                        "sha256":  "1c98e0c4eb7f8cbaec0349a57cf7ab2f3f8bfd41743e56bdd1d27e21b5738cf0",
+                                        "bytes":  250542232,
+                                        "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
+                                        "exeBytes":  9216
+                                    }
+                     },
+                     {
+                         "id":  "A-prime",
+                         "llamaCppBuild":  "b10689",
+                         "backend":  "vulkan",
+                         "binary":  {
+                                        "asset":  "llama-b10689-bin-win-vulkan-x64.zip",
+                                        "sha256":  "3da600ff52a746d82e32a2ba3f0382e3bf782bd3a8fece661b646e1dee7ac1c6",
+                                        "bytes":  34905903,
+                                        "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
+                                        "exeBytes":  9216
+                                    }
+                     },
+                     {
+                         "id":  "B",
+                         "llamaCppBuild":  "llama.cpp 0.8.0-dev (llama-cpp-sys-4 0.11.0)",
+                         "backend":  "vulkan",
+                         "binary":  null
+                     }
+                 ],
+    "model":  {
+                  "subdir":  "gemma-4-e2b-it-qat",
+                  "revision":  "66a399f68ddd113b06dff02fca9523e55465d11d",
+                  "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+                  "files":  [
+                                {
+                                    "id":  "model",
+                                    "path":  "gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf",
+                                    "bytes":  2620370976,
+                                    "sha256":  "e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889"
+                                },
+                                {
+                                    "id":  "vision",
+                                    "path":  "mmproj-BF16.gguf",
+                                    "bytes":  986833728,
+                                    "sha256":  "38b33846f56426cd650e0e574d78de125abdfcedf35c0d7f6929f6ffe26efe02"
+                                },
+                                {
+                                    "id":  "mtp",
+                                    "path":  "MTP/mtp-gemma-4-E2B-it-Q4_0.gguf",
+                                    "bytes":  59235648,
+                                    "sha256":  "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"
+                                }
+                            ],
+                  "declaration":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime."
+              },
+    "arms":  [
+                 {
+                     "id":  "A",
+                     "label":  "the reference flags on the pinned E2B bytes, CUDA b10689 (the remembered configuration)",
+                     "status":  "measured",
+                     "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "engineConfig":  null,
+                     "runtimeConfig":  {
+                                           "executable":  "llama-server",
+                                           "template":  "raw referencePromptText (the reference runtime applies no chat template)",
+                                           "sampling":  {
+                                                            "temperature":  1,
+                                                            "topP":  0.95,
+                                                            "topK":  64,
+                                                            "nPredict":  128,
+                                                            "seed":  101,
+                                                            "cachePrompt":  false
+                                                        }
+                                       },
+                     "binary":  {
+                                    "asset":  "llama-b10689-bin-win-cuda-12.4-x64.zip",
+                                    "zipSha256":  "1c98e0c4eb7f8cbaec0349a57cf7ab2f3f8bfd41743e56bdd1d27e21b5738cf0",
+                                    "zipBytes":  250542232,
+                                    "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
+                                    "exeBytes":  9216
+                                },
+                     "repeats":  [
+                                     {
+                                         "repeat":  1,
+                                         "ttftMicros":  268070,
+                                         "decodeTokPerSec":  17.223,
+                                         "predictedN":  40,
+                                         "promptN":  17
+                                     },
+                                     {
+                                         "repeat":  2,
+                                         "ttftMicros":  363811,
+                                         "decodeTokPerSec":  14.968,
+                                         "predictedN":  40,
+                                         "promptN":  17
+                                     },
+                                     {
+                                         "repeat":  3,
+                                         "ttftMicros":  285524,
+                                         "decodeTokPerSec":  15.616,
+                                         "predictedN":  40,
+                                         "promptN":  17
+                                     }
+                                 ],
+                     "spread":  {
+                                    "ttftMicros":  {
+                                                       "min":  268070,
+                                                       "median":  285524,
+                                                       "max":  363811
+                                                   },
+                                    "decodeTokPerSec":  {
+                                                            "min":  14.968,
+                                                            "median":  15.616,
+                                                            "max":  17.223
+                                                        }
+                                },
+                     "source":  "engine-baseline/A/repeat-1..3.json"
+                 },
+                 {
+                     "id":  "A-prime",
+                     "label":  "the same flags and the same E2B bytes on Vulkan b10689: the decision gate, backend the only variable",
+                     "status":  "measured",
+                     "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "engineConfig":  null,
+                     "runtimeConfig":  {
+                                           "executable":  "llama-server",
+                                           "template":  "raw referencePromptText (the reference runtime applies no chat template)",
+                                           "sampling":  {
+                                                            "temperature":  1,
+                                                            "topP":  0.95,
+                                                            "topK":  64,
+                                                            "nPredict":  128,
+                                                            "seed":  101,
+                                                            "cachePrompt":  false
+                                                        }
+                                       },
+                     "binary":  {
+                                    "asset":  "llama-b10689-bin-win-vulkan-x64.zip",
+                                    "zipSha256":  "3da600ff52a746d82e32a2ba3f0382e3bf782bd3a8fece661b646e1dee7ac1c6",
+                                    "zipBytes":  34905903,
+                                    "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
+                                    "exeBytes":  9216
+                                },
+                     "repeats":  [
+                                     {
+                                         "repeat":  1,
+                                         "ttftMicros":  756300,
+                                         "decodeTokPerSec":  48.43,
+                                         "predictedN":  35,
+                                         "promptN":  17
+                                     },
+                                     {
+                                         "repeat":  2,
+                                         "ttftMicros":  64939,
+                                         "decodeTokPerSec":  48.957,
+                                         "predictedN":  35,
+                                         "promptN":  17
+                                     },
+                                     {
+                                         "repeat":  3,
+                                         "ttftMicros":  69003,
+                                         "decodeTokPerSec":  48.337,
+                                         "predictedN":  35,
+                                         "promptN":  17
+                                     }
+                                 ],
+                     "spread":  {
+                                    "ttftMicros":  {
+                                                       "min":  64939,
+                                                       "median":  69003,
+                                                       "max":  756300
+                                                   },
+                                    "decodeTokPerSec":  {
+                                                            "min":  48.337,
+                                                            "median":  48.43,
+                                                            "max":  48.957
+                                                        }
+                                },
+                     "source":  "engine-baseline/A-prime/repeat-1..3.json"
+                 },
+                 {
+                     "id":  "A-e4b",
+                     "status":  "not-run",
+                     "reason":  "A-e4b is out of scope for this spec: the E4B GGUF and its MTP drafter are not staged under the pinned E2B models dir, and the remembered E4B screenshot figure (TTFT 2.83 s, 8.97 s / 703 tokens) is provenance only. Normalization (decided at intake) runs every comparison arm on the pinned E2B bytes."
+                 },
+                 {
+                     "id":  "B",
+                     "label":  "current in-process engine (the shipped configuration, measured as rung R0-shipped)",
+                     "status":  "measured",
+                     "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "engineConfig":  {
+                                          "decodePath":  "speculative",
+                                          "requested":  {
+                                                            "decodePath":  "speculative",
+                                                            "draftDepth":  2,
+                                                            "mmap":  "on",
+                                                            "ubatch":  2048,
+                                                            "gpuLayers":  35
+                                                        },
+                                          "effective":  {
+                                                            "decodePath":  "speculative",
+                                                            "draftDepth":  2,
+                                                            "mmap":  "on",
+                                                            "ubatch":  2048,
+                                                            "gpuLayers":  35,
+                                                            "modelLayers":  35
+                                                        },
+                                          "applied":  {
+                                                          "decodePath":  true,
+                                                          "draftDepth":  true,
+                                                          "mmap":  true,
+                                                          "ubatch":  true,
+                                                          "gpuLayers":  true
+                                                      },
+                                          "notApplied":  [
+
+                                                         ],
+                                          "leverSource":  [
+
+                                                          ]
+                                      },
+                     "repeats":  [
+                                     {
+                                         "repeat":  1,
+                                         "ttftMicros":  20566411,
+                                         "decodeTokPerSec":  3.349,
+                                         "fixturesPassed":  7,
+                                         "fixturesTotal":  7
+                                     },
+                                     {
+                                         "repeat":  2,
+                                         "ttftMicros":  27828678,
+                                         "decodeTokPerSec":  3.325,
+                                         "fixturesPassed":  7,
+                                         "fixturesTotal":  7
+                                     },
+                                     {
+                                         "repeat":  3,
+                                         "ttftMicros":  27748287,
+                                         "decodeTokPerSec":  3.36,
+                                         "fixturesPassed":  7,
+                                         "fixturesTotal":  7
+                                     }
+                                 ],
+                     "spread":  {
+                                    "ttftMicros":  {
+                                                       "min":  20566411,
+                                                       "median":  27748287,
+                                                       "max":  27828678
+                                                   },
+                                    "decodeTokPerSec":  {
+                                                            "min":  3.325,
+                                                            "median":  3.349,
+                                                            "max":  3.36
+                                                        }
+                                },
+                     "source":  "engine-baseline/R0-shipped/repeat-1..3.json (the same runs)"
+                 }
+             ],
+    "ladder":  {
+                   "order":  [
+                                 "R0-shipped",
+                                 "R1-plain",
+                                 "R2-mmap-off",
+                                 "R3-ubatch-512",
+                                 "R4-reduced-layers"
+                             ],
+                   "fixtureSet":  {
+                                      "source":  "C:\\Code\\fredo\\.opencode\\tests\\companion\\score-baseline.json",
+                                      "ids":  [
+                                                  "text-chat",
+                                                  "skill-open-app",
+                                                  "schema-doom-plan",
+                                                  "vision-screen-text",
+                                                  "vision-dense-text",
+                                                  "audio-clip",
+                                                  "long-prompt-recall"
+                                              ],
+                                      "seeds":  [
+                                                    101,
+                                                    202,
+                                                    303,
+                                                    404,
+                                                    606,
+                                                    505,
+                                                    707
+                                                ]
+                                  },
+                   "rungs":  [
+                                 {
+                                     "id":  "R0-shipped",
+                                     "levers":  {
+
+                                                },
+                                     "status":  "measured",
+                                     "engineConfig":  {
+                                                          "decodePath":  "speculative",
+                                                          "requested":  {
+                                                                            "decodePath":  "speculative",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "on",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35
+                                                                        },
+                                                          "effective":  {
+                                                                            "decodePath":  "speculative",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "on",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35,
+                                                                            "modelLayers":  35
+                                                                        },
+                                                          "applied":  {
+                                                                          "decodePath":  true,
+                                                                          "draftDepth":  true,
+                                                                          "mmap":  true,
+                                                                          "ubatch":  true,
+                                                                          "gpuLayers":  true
+                                                                      },
+                                                          "notApplied":  [
+
+                                                                         ],
+                                                          "leverSource":  [
+
+                                                                          ]
+                                                      },
+                                     "repeats":  [
+                                                     {
+                                                         "repeat":  1,
+                                                         "ttftMicros":  20566411,
+                                                         "decodeTokPerSec":  3.349,
+                                                         "prefillTokPerSec":  1172.004,
+                                                         "acceptanceRate":  1,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  19912042,
+                                                         "pooledDecodeMicros":  48077227,
+                                                         "pooledDraftsProposed":  10,
+                                                         "pooledDraftsAccepted":  10,
+                                                         "pooledDraftCalls":  5,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  2,
+                                                         "ttftMicros":  27828678,
+                                                         "decodeTokPerSec":  3.325,
+                                                         "prefillTokPerSec":  857.249,
+                                                         "acceptanceRate":  1,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  27223131,
+                                                         "pooledDecodeMicros":  48424564,
+                                                         "pooledDraftsProposed":  10,
+                                                         "pooledDraftsAccepted":  10,
+                                                         "pooledDraftCalls":  5,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  3,
+                                                         "ttftMicros":  27748287,
+                                                         "decodeTokPerSec":  3.36,
+                                                         "prefillTokPerSec":  859.689,
+                                                         "acceptanceRate":  0.192,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  27145873,
+                                                         "pooledDecodeMicros":  47916790,
+                                                         "pooledDraftsProposed":  26,
+                                                         "pooledDraftsAccepted":  5,
+                                                         "pooledDraftCalls":  13,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     }
+                                                 ],
+                                     "spread":  {
+                                                    "ttftMicros":  {
+                                                                       "min":  20566411,
+                                                                       "median":  27748287,
+                                                                       "max":  27828678
+                                                                   },
+                                                    "decodeTokPerSec":  {
+                                                                            "min":  3.325,
+                                                                            "median":  3.349,
+                                                                            "max":  3.36
+                                                                        }
+                                                },
+                                     "deltaVsPrevious":  null,
+                                     "deltaVsShipped":  {
+                                                            "decodeTokPerSec":  0,
+                                                            "percent":  0,
+                                                            "ttftMicros":  0
+                                                        },
+                                     "fixtureScore":  {
+                                                          "passed":  7,
+                                                          "total":  7,
+                                                          "regressed":  [
+
+                                                                        ]
+                                                      },
+                                     "eligible":  true,
+                                     "ineligibilityReason":  null
+                                 },
+                                 {
+                                     "id":  "R1-plain",
+                                     "levers":  {
+                                                    "decodePath":  "plain"
+                                                },
+                                     "status":  "measured",
+                                     "engineConfig":  {
+                                                          "decodePath":  "plain",
+                                                          "requested":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "on",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35
+                                                                        },
+                                                          "effective":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  null,
+                                                                            "mmap":  "on",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35,
+                                                                            "modelLayers":  35
+                                                                        },
+                                                          "applied":  {
+                                                                          "decodePath":  true,
+                                                                          "draftDepth":  true,
+                                                                          "mmap":  true,
+                                                                          "ubatch":  true,
+                                                                          "gpuLayers":  true
+                                                                      },
+                                                          "notApplied":  [
+
+                                                                         ],
+                                                          "leverSource":  [
+                                                                              "FREDO_COMPANION_TEST_DECODE_PATH"
+                                                                          ]
+                                                      },
+                                     "repeats":  [
+                                                     {
+                                                         "repeat":  1,
+                                                         "ttftMicros":  13881023,
+                                                         "decodeTokPerSec":  3.529,
+                                                         "prefillTokPerSec":  1890.809,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  12342339,
+                                                         "pooledDecodeMicros":  46751501,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  2,
+                                                         "ttftMicros":  13498343,
+                                                         "decodeTokPerSec":  3.54,
+                                                         "prefillTokPerSec":  1937.546,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  12044616,
+                                                         "pooledDecodeMicros":  46609114,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  3,
+                                                         "ttftMicros":  13613691,
+                                                         "decodeTokPerSec":  3.513,
+                                                         "prefillTokPerSec":  1926.423,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  12114159,
+                                                         "pooledDecodeMicros":  46974850,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     }
+                                                 ],
+                                     "spread":  {
+                                                    "ttftMicros":  {
+                                                                       "min":  13498343,
+                                                                       "median":  13613691,
+                                                                       "max":  13881023
+                                                                   },
+                                                    "decodeTokPerSec":  {
+                                                                            "min":  3.513,
+                                                                            "median":  3.529,
+                                                                            "max":  3.54
+                                                                        }
+                                                },
+                                     "deltaVsPrevious":  {
+                                                             "decodeTokPerSec":  0.18,
+                                                             "percent":  5.375,
+                                                             "ttftMicros":  -14134596
+                                                         },
+                                     "deltaVsShipped":  {
+                                                            "decodeTokPerSec":  0.18,
+                                                            "percent":  5.375,
+                                                            "ttftMicros":  -14134596
+                                                        },
+                                     "fixtureScore":  {
+                                                          "passed":  7,
+                                                          "total":  7,
+                                                          "regressed":  [
+
+                                                                        ]
+                                                      },
+                                     "eligible":  true,
+                                     "ineligibilityReason":  null
+                                 },
+                                 {
+                                     "id":  "R2-mmap-off",
+                                     "levers":  {
+                                                    "decodePath":  "plain",
+                                                    "mmap":  "off"
+                                                },
+                                     "status":  "measured",
+                                     "engineConfig":  {
+                                                          "decodePath":  "plain",
+                                                          "requested":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35
+                                                                        },
+                                                          "effective":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  null,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  2048,
+                                                                            "gpuLayers":  35,
+                                                                            "modelLayers":  35
+                                                                        },
+                                                          "applied":  {
+                                                                          "decodePath":  true,
+                                                                          "draftDepth":  true,
+                                                                          "mmap":  true,
+                                                                          "ubatch":  true,
+                                                                          "gpuLayers":  true
+                                                                      },
+                                                          "notApplied":  [
+
+                                                                         ],
+                                                          "leverSource":  [
+                                                                              "FREDO_COMPANION_TEST_DECODE_PATH",
+                                                                              "FREDO_COMPANION_TEST_MMAP"
+                                                                          ]
+                                                      },
+                                     "repeats":  [
+                                                     {
+                                                         "repeat":  1,
+                                                         "ttftMicros":  13364331,
+                                                         "decodeTokPerSec":  3.601,
+                                                         "prefillTokPerSec":  1959.491,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  11909723,
+                                                         "pooledDecodeMicros":  45823371,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  2,
+                                                         "ttftMicros":  13700723,
+                                                         "decodeTokPerSec":  3.537,
+                                                         "prefillTokPerSec":  1908.303,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  12229191,
+                                                         "pooledDecodeMicros":  46651341,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  3,
+                                                         "ttftMicros":  13815671,
+                                                         "decodeTokPerSec":  3.55,
+                                                         "prefillTokPerSec":  1895.288,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  12313168,
+                                                         "pooledDecodeMicros":  46480553,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     }
+                                                 ],
+                                     "spread":  {
+                                                    "ttftMicros":  {
+                                                                       "min":  13364331,
+                                                                       "median":  13700723,
+                                                                       "max":  13815671
+                                                                   },
+                                                    "decodeTokPerSec":  {
+                                                                            "min":  3.537,
+                                                                            "median":  3.55,
+                                                                            "max":  3.601
+                                                                        }
+                                                },
+                                     "deltaVsPrevious":  {
+                                                             "decodeTokPerSec":  0.021,
+                                                             "percent":  0.595,
+                                                             "ttftMicros":  87032
+                                                         },
+                                     "deltaVsShipped":  {
+                                                            "decodeTokPerSec":  0.201,
+                                                            "percent":  6.002,
+                                                            "ttftMicros":  -14047564
+                                                        },
+                                     "fixtureScore":  {
+                                                          "passed":  7,
+                                                          "total":  7,
+                                                          "regressed":  [
+
+                                                                        ]
+                                                      },
+                                     "eligible":  true,
+                                     "ineligibilityReason":  null
+                                 },
+                                 {
+                                     "id":  "R3-ubatch-512",
+                                     "levers":  {
+                                                    "decodePath":  "plain",
+                                                    "mmap":  "off",
+                                                    "ubatch":  512
+                                                },
+                                     "status":  "measured",
+                                     "engineConfig":  {
+                                                          "decodePath":  "plain",
+                                                          "requested":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  512,
+                                                                            "gpuLayers":  35
+                                                                        },
+                                                          "effective":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  null,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  512,
+                                                                            "gpuLayers":  35,
+                                                                            "modelLayers":  35
+                                                                        },
+                                                          "applied":  {
+                                                                          "decodePath":  true,
+                                                                          "draftDepth":  true,
+                                                                          "mmap":  true,
+                                                                          "ubatch":  true,
+                                                                          "gpuLayers":  true
+                                                                      },
+                                                          "notApplied":  [
+
+                                                                         ],
+                                                          "leverSource":  [
+                                                                              "FREDO_COMPANION_TEST_DECODE_PATH",
+                                                                              "FREDO_COMPANION_TEST_MMAP",
+                                                                              "FREDO_COMPANION_TEST_UBATCH"
+                                                                          ]
+                                                      },
+                                     "repeats":  [
+                                                     {
+                                                         "repeat":  1,
+                                                         "ttftMicros":  14243109,
+                                                         "decodeTokPerSec":  3.552,
+                                                         "prefillTokPerSec":  1782.273,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  13093956,
+                                                         "pooledDecodeMicros":  46457882,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  2,
+                                                         "ttftMicros":  14266519,
+                                                         "decodeTokPerSec":  3.531,
+                                                         "prefillTokPerSec":  1781.437,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  13100100,
+                                                         "pooledDecodeMicros":  46723125,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  3,
+                                                         "ttftMicros":  14606582,
+                                                         "decodeTokPerSec":  3.458,
+                                                         "prefillTokPerSec":  1746.241,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  165,
+                                                         "pooledPrefillMicros":  13364136,
+                                                         "pooledDecodeMicros":  47716087,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     }
+                                                 ],
+                                     "spread":  {
+                                                    "ttftMicros":  {
+                                                                       "min":  14243109,
+                                                                       "median":  14266519,
+                                                                       "max":  14606582
+                                                                   },
+                                                    "decodeTokPerSec":  {
+                                                                            "min":  3.458,
+                                                                            "median":  3.531,
+                                                                            "max":  3.552
+                                                                        }
+                                                },
+                                     "deltaVsPrevious":  {
+                                                             "decodeTokPerSec":  -0.019,
+                                                             "percent":  -0.535,
+                                                             "ttftMicros":  565796
+                                                         },
+                                     "deltaVsShipped":  {
+                                                            "decodeTokPerSec":  0.182,
+                                                            "percent":  5.434,
+                                                            "ttftMicros":  -13481768
+                                                        },
+                                     "fixtureScore":  {
+                                                          "passed":  7,
+                                                          "total":  7,
+                                                          "regressed":  [
+
+                                                                        ]
+                                                      },
+                                     "eligible":  true,
+                                     "ineligibilityReason":  null
+                                 },
+                                 {
+                                     "id":  "R4-reduced-layers",
+                                     "levers":  {
+                                                    "decodePath":  "plain",
+                                                    "mmap":  "off",
+                                                    "ubatch":  512,
+                                                    "gpuLayers":  17
+                                                },
+                                     "status":  "measured",
+                                     "engineConfig":  {
+                                                          "decodePath":  "plain",
+                                                          "requested":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  2,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  512,
+                                                                            "gpuLayers":  17
+                                                                        },
+                                                          "effective":  {
+                                                                            "decodePath":  "plain",
+                                                                            "draftDepth":  null,
+                                                                            "mmap":  "off",
+                                                                            "ubatch":  512,
+                                                                            "gpuLayers":  17,
+                                                                            "modelLayers":  35
+                                                                        },
+                                                          "applied":  {
+                                                                          "decodePath":  true,
+                                                                          "draftDepth":  true,
+                                                                          "mmap":  true,
+                                                                          "ubatch":  true,
+                                                                          "gpuLayers":  true
+                                                                      },
+                                                          "notApplied":  [
+
+                                                                         ],
+                                                          "leverSource":  [
+                                                                              "FREDO_COMPANION_TEST_DECODE_PATH",
+                                                                              "FREDO_COMPANION_TEST_MMAP",
+                                                                              "FREDO_COMPANION_TEST_UBATCH",
+                                                                              "FREDO_COMPANION_TEST_GPU_LAYERS"
+                                                                          ]
+                                                      },
+                                     "repeats":  [
+                                                     {
+                                                         "repeat":  1,
+                                                         "ttftMicros":  41810305,
+                                                         "decodeTokPerSec":  0.741,
+                                                         "prefillTokPerSec":  572.31,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  40776842,
+                                                         "pooledDecodeMicros":  217412040,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  2,
+                                                         "ttftMicros":  40085422,
+                                                         "decodeTokPerSec":  0.74,
+                                                         "prefillTokPerSec":  597.36,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  39066871,
+                                                         "pooledDecodeMicros":  217590161,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     },
+                                                     {
+                                                         "repeat":  3,
+                                                         "ttftMicros":  41347970,
+                                                         "decodeTokPerSec":  0.76,
+                                                         "prefillTokPerSec":  578.639,
+                                                         "acceptanceRate":  null,
+                                                         "pooledPromptTokens":  23337,
+                                                         "pooledCompletionTokens":  161,
+                                                         "pooledPrefillMicros":  40330831,
+                                                         "pooledDecodeMicros":  211731158,
+                                                         "pooledDraftsProposed":  0,
+                                                         "pooledDraftsAccepted":  0,
+                                                         "pooledDraftCalls":  0,
+                                                         "fixturesPassed":  7,
+                                                         "fixturesTotal":  7
+                                                     }
+                                                 ],
+                                     "spread":  {
+                                                    "ttftMicros":  {
+                                                                       "min":  40085422,
+                                                                       "median":  41347970,
+                                                                       "max":  41810305
+                                                                   },
+                                                    "decodeTokPerSec":  {
+                                                                            "min":  0.74,
+                                                                            "median":  0.741,
+                                                                            "max":  0.76
+                                                                        }
+                                                },
+                                     "deltaVsPrevious":  {
+                                                             "decodeTokPerSec":  -2.79,
+                                                             "percent":  -79.014,
+                                                             "ttftMicros":  27081451
+                                                         },
+                                     "deltaVsShipped":  {
+                                                            "decodeTokPerSec":  -2.608,
+                                                            "percent":  -77.874,
+                                                            "ttftMicros":  13599683
+                                                        },
+                                     "fixtureScore":  {
+                                                          "passed":  7,
+                                                          "total":  7,
+                                                          "regressed":  [
+
+                                                                        ]
+                                                      },
+                                     "eligible":  true,
+                                     "ineligibilityReason":  null
+                                 }
+                             ]
+               },
+    "buildDrift":  {
+                       "from":  "b10689",
+                       "to":  "b10901",
+                       "toInProcess":  "llama.cpp 0.8.0-dev (llama-cpp-sys-4 0.11.0)",
+                       "status":  "blocked",
+                       "blockedReason":  "no b10901 Vulkan sidecar runtime is staged by any committed runner: the sidecar was retired by Spec #3148 and no script in this spec downloads b10901, so the b10689 -\u003e b10901 build-drift comparison has no measured input. The build ids are recorded in runtimes[]; no number is claimed for the drift."
+                   },
+    "decision":  {
+                     "rule":  "LR-1..LR-7",
+                     "eligibleRungs":  [
+                                           "R0-shipped",
+                                           "R1-plain",
+                                           "R2-mmap-off",
+                                           "R3-ubatch-512",
+                                           "R4-reduced-layers"
+                                       ],
+                     "winner":  "R2-mmap-off",
+                     "winnerReason":  "LR-3 (highest median pooled decode among the eligible rungs that beat R0-shipped by LR-7) selects R2-mmap-off at median 3.55 tok/s (3.537 / 3.601 min/max), beating R0-shipped\u0027s max of 3.36 tok/s with its own worst repeat.",
+                     "economics":  {
+                                       "draftDepth":  null,
+                                       "acceptanceRate":  null,
+                                       "expectedTokensPerStep":  1,
+                                       "alternative":  "plain = 1.0 tokens per decode step",
+                                       "reason":  "the selected path is plain (non-speculative): one token per decode step by construction, so no acceptance rate exists"
+                                   },
+                     "shippedDefault":  {
+                                            "decodePath":  "plain",
+                                            "draftDepth":  null,
+                                            "winner":  "R2-mmap-off",
+                                            "confirmationRun":  null
+                                        }
+                 },
+    "blocked":  [
+
+                ]
+}

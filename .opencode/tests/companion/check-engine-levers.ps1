@@ -286,6 +286,19 @@ function Invoke-Captured {
 # ---------------------------------------------------------------------------
 # The environment lever surface
 # ---------------------------------------------------------------------------
+
+# The Win32 entry point needed to set a PRESENT-BUT-EMPTY variable: .NET's managed
+# wrapper deletes on an empty value (see the repair note in Set-OneLever).
+if (-not ('FredoTestEnv' -as [type])) {
+  Add-Type -ErrorAction Stop -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class FredoTestEnv {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool SetEnvironmentVariable(string lpName, string lpValue);
+}
+'@
+}
+
 function Clear-LeverNamespace {
   # Removing the variable (never `VAR=`) is the ONLY way this instrument says "unset".
   $cleared = @()
@@ -308,10 +321,19 @@ function Clear-LeverNamespace {
 function Set-OneLever {
   param([string]$Name, [string]$Value)
   [void](Clear-LeverNamespace)
-  # SetEnvironmentVariable (never `$env:NAME = ''`) because Windows PowerShell 5.1
-  # REMOVES a variable assigned an empty string, while `SetEnvironmentVariable(name, '')`
-  # CREATES it with an empty value. "Present but blank" and "absent" must stay
-  # distinguishable or the -Malformed blank leg would silently measure the default.
+  # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1). The previous form used
+  # [System.Environment]::SetEnvironmentVariable(name, '', 'Process') on the belief
+  # that it CREATES an empty value; .NET Framework DOCUMENTS the opposite (a null OR
+  # EMPTY value DELETES the variable), so the `VAR=` blank leg never delivered a
+  # present-but-blank lever: the child saw an UNSET variable (`leverSource: []` in its
+  # own probe JSON) and started normally. The Win32 SetEnvironmentVariableW is called
+  # directly for the empty case, which sets `NAME=` (a present, empty value the child
+  # inherits) - "present but blank" and "absent" stay distinguishable, which is what
+  # the -Malformed blank leg exists to measure.
+  if ($Value.Length -eq 0) {
+    [FredoTestEnv]::SetEnvironmentVariable($Name, '')
+    return
+  }
   [System.Environment]::SetEnvironmentVariable($Name, $Value, 'Process')
 }
 
@@ -478,7 +500,12 @@ function Get-LeverSourceList {
     $text = [string]$value
     if (-not [string]::IsNullOrWhiteSpace($text)) { $list += $text }
   }
-  return $list
+  # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): a ONE-element list must not
+  # be UNROLLED by the PowerShell pipeline into a bare string. `$sources[0]` on a
+  # string is its FIRST CHARACTER, so every single-axis -Levers case read
+  # `$singleSource = $false` while the engine's own probe printed the correct
+  # one-element JSON array. The comma operator returns the array intact.
+  return ,$list
 }
 
 function Get-NotAppliedReason {

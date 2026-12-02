@@ -485,34 +485,45 @@ function Get-StagedServer {
     $slug = ($pattern -replace '[^A-Za-z0-9]', '_')
     $outPath = Join-Path $armStage ('gh-download-' + $slug + '.stdout.log')
     $errPath = Join-Path $armStage ('gh-download-' + $slug + '.stderr.log')
-    $download = Invoke-Captured -FilePath $gh -Arguments @('release', 'download', '--repo', $Repo, '--tag', $Tag, '--pattern', $pattern, '--dir', $armStage) -StdOutPath $outPath -StdErrPath $errPath -BoundSeconds 3600
+    # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): `--skip-existing` so a RE-RUN after a
+    # partially-successful stage does not fail with "already exists" and report a FALSE block —
+    # gh otherwise refuses to re-download an asset the previous attempt left on disk.
+    $download = Invoke-Captured -FilePath $gh -Arguments @('release', 'download', $Tag, '--repo', $Repo, '--pattern', $pattern, '--dir', $armStage, '--skip-existing') -StdOutPath $outPath -StdErrPath $errPath -BoundSeconds 3600
     $exitText = Format-Value $download.Exit
-    $transcript += ('gh release download --repo ' + $Repo + ' --tag ' + $Tag + ' --pattern ' + $pattern +
+    $transcript += ('gh release download ' + $Tag + ' --repo ' + $Repo + ' --pattern ' + $pattern +
       ' --dir ' + $armStage + ' -> exit ' + $exitText +
       ' | stdout: ' + $download.StdOut.Trim() +
       ' | stderr: ' + $download.StdErr.Trim())
     Emit ('STAGE ' + $Arm + ' pattern=' + $pattern + ' exit=' + $exitText)
     if ($null -eq $download.Exit -or [int]$download.Exit -ne 0) { continue }
-    $zip = Get-ChildItem -LiteralPath $armStage -Filter '*.zip' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $zip) {
+    # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): ONE glob can match SEVERAL assets — the
+    # b10689 windows set ships a CUDA *runtime* archive (`cudart-...zip`) beside the
+    # llama-server archive. Taking the FIRST .zip expanded the runtime archive, found no
+    # llama-server.exe and reported the arm BLOCKED even though the server archive had been
+    # downloaded. Expand EVERY zip present and take the one that actually carries the server.
+    $zips = @(Get-ChildItem -LiteralPath $armStage -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($zips.Count -eq 0) {
       $transcript += ('no .zip appeared in ' + $armStage + ' after a zero exit for pattern ' + $pattern)
       continue
     }
-    $extractRoot = Join-Path $armStage 'expanded'
-    if (Test-Path -LiteralPath $extractRoot) {
-      Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $server = $null
+    $zip = $null
+    foreach ($candidate in $zips) {
+      $extractRoot = Join-Path $armStage ('expanded-' + [System.IO.Path]::GetFileNameWithoutExtension($candidate.Name))
+      if (Test-Path -LiteralPath $extractRoot) {
+        Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      try {
+        Expand-Archive -LiteralPath $candidate.FullName -DestinationPath $extractRoot -Force -ErrorAction Stop
+      } catch {
+        $transcript += ('Expand-Archive failed for ' + $candidate.FullName + ': ' + $_.Exception.Message)
+        continue
+      }
+      $found = Get-ChildItem -LiteralPath $extractRoot -Filter 'llama-server.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($null -ne $found) { $server = $found; $zip = $candidate; break }
+      $transcript += ('no llama-server.exe was found under ' + $extractRoot + ' after expanding ' + $candidate.FullName)
     }
-    try {
-      Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extractRoot -Force -ErrorAction Stop
-    } catch {
-      $transcript += ('Expand-Archive failed for ' + $zip.FullName + ': ' + $_.Exception.Message)
-      continue
-    }
-    $server = Get-ChildItem -LiteralPath $extractRoot -Filter 'llama-server.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $server) {
-      $transcript += ('no llama-server.exe was found under ' + $extractRoot + ' after expanding ' + $zip.FullName)
-      continue
-    }
+    if ($null -eq $server) { continue }
     $result.Ok = $true
     $result.Exe = $server.FullName
     $result.Zip = $zip.FullName
@@ -726,6 +737,16 @@ function Invoke-ReferenceArm {
       Remove-Item -LiteralPath $expanded -Recurse -Force -ErrorAction SilentlyContinue
       Emit ('CLEANED ' + $Arm + ' ' + $expanded)
     }
+  }
+
+  # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): a MEASURED re-run must not leave a
+  # PRIOR attempt's block on the record. The reducer reads `<arm>/BLOCKED.txt`'s PRESENCE as
+  # the arm's blocked verdict, so a stale one (from an earlier, defective staging attempt)
+  # would make a measured arm read as blocked. Clear it and say so.
+  $staleBlock = Join-Path (Join-Path $baselineRoot $Arm) 'BLOCKED.txt'
+  if (Test-Path -LiteralPath $staleBlock) {
+    Remove-Item -LiteralPath $staleBlock -Force -ErrorAction SilentlyContinue
+    Emit ('CLEARED-STALE-BLOCK ' + $Arm + ' ' + $staleBlock)
   }
 
   $script:ArmOutcome = 'measured'
