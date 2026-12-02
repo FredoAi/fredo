@@ -298,6 +298,104 @@ function Read-ModelManifest {
 }
 
 # ---------------------------------------------------------------------------
+# The confirmation's OWN provenance (Spec #3281 round 3, ST-302 / 2a).
+#
+# The round-1 record stamp describes the LADDER run; it must never be inherited by
+# the confirmation block, which was measured at a different commit at a different
+# time by a different binary. So the run writes its own attribution, produced BY
+# the run (G-511): the commit it is on, the moment it started, and the sha256 of
+# the executable that produced the rate. A measurement is attributed to a commit it
+# ran, never to a commit it nearly ran - hence the fail-closed cleanliness check.
+# ---------------------------------------------------------------------------
+function Write-ConfirmationIdentity {
+  param(
+    [string]$FredoExe,
+    [string]$ModelsPath,
+    [int]$RepeatCount,
+    [string]$LogDir
+  )
+  $identityDir = Join-Path $confirmationDir 'identity'
+  if (-not (Test-Path -LiteralPath $identityDir)) {
+    [void](New-Item -ItemType Directory -Path $identityDir -Force)
+  }
+  if (-not (Test-Path -LiteralPath $LogDir)) {
+    [void](New-Item -ItemType Directory -Path $LogDir -Force)
+  }
+
+  $git = Resolve-Exe -Name 'git'
+  $commitLog = Join-Path $LogDir 'provenance-commit.stdout.log'
+  $commitErr = Join-Path $LogDir 'provenance-commit.stderr.log'
+  $commitRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'rev-parse', 'HEAD') -WorkingDirectory $repoRoot -StdOutPath $commitLog -StdErrPath $commitErr -BoundSeconds 120
+  if (-not $commitRun.Launched -or $commitRun.TimedOut) {
+    Refuse ('the commit probe could not run (launched=' + $commitRun.Launched + ' timedOut=' + $commitRun.TimedOut +
+      '): ' + $commitRun.StdErr.Trim() + '. A commit is never guessed.')
+  }
+  if ($null -eq $commitRun.Exit -or [int]$commitRun.Exit -ne 0) {
+    Refuse ('git rev-parse HEAD failed (exit ' + (Format-Value $commitRun.Exit) + '): ' + $commitRun.StdErr.Trim() +
+      '. A commit is never guessed.')
+  }
+  $testedCommit = $commitRun.StdOut.Trim()
+  if ($testedCommit -notmatch '^[0-9a-f]{40}$') {
+    Refuse ('git rev-parse HEAD returned a value that is not a full 40-hex commit: "' + $testedCommit + '". A commit is never guessed.')
+  }
+
+  $statusLog = Join-Path $LogDir 'provenance-status.stdout.log'
+  $statusErr = Join-Path $LogDir 'provenance-status.stderr.log'
+  $statusRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'status', '--porcelain') -WorkingDirectory $repoRoot -StdOutPath $statusLog -StdErrPath $statusErr -BoundSeconds 120
+  if (-not $statusRun.Launched -or $statusRun.TimedOut -or $null -eq $statusRun.Exit -or [int]$statusRun.Exit -ne 0) {
+    Refuse ('git status --porcelain could not be read (exit ' + (Format-Value $statusRun.Exit) + '): ' +
+      $statusRun.StdErr.Trim() + '. The tree state is part of the attribution.')
+  }
+  # The run's OWN outputs legitimately dirty the tree on a re-run; everything else
+  # must be clean or the rate would be attributed to a commit it did not run.
+  $dirtyExclusions = @('engine-baseline.json', 'engine-baseline/confirmation/', 'engine-baseline/identity/confirmation-')
+  $dirty = @()
+  foreach ($line in ($statusRun.StdOut -split "`r?`n")) {
+    $trimmed = $line.Trim()
+    if ($trimmed.Length -lt 4) { continue }
+    $path = $trimmed.Substring(3).Trim().Trim('"')
+    if ($path -match ' -> ') {
+      $path = ($path -split ' -> ')[-1].Trim().Trim('"')
+    }
+    $path = $path.Replace('\', '/')
+    $excluded = $false
+    foreach ($exclusion in $dirtyExclusions) {
+      if ($path -eq $exclusion -or $path.StartsWith($exclusion)) { $excluded = $true; break }
+    }
+    if (-not $excluded) { $dirty += $trimmed }
+  }
+  if ($dirty.Count -gt 0) {
+    Refuse ('the working tree is dirty outside the declared run outputs (' + ($dirty -join '; ') +
+      '); a measurement is attributed to a commit it ran, never to a commit it nearly ran. Nothing was measured.')
+  }
+
+  $measuredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+  $binaryBytes = (Get-Item -LiteralPath $FredoExe).Length
+  $binarySha = (Get-FileHash -LiteralPath $FredoExe -Algorithm SHA256).Hash.ToLowerInvariant()
+  $record = [ordered]@{
+    source            = 'confirm-shipped-config.ps1'
+    testedCommit      = $testedCommit
+    measuredAtUtc     = $measuredAtUtc
+    workingTreeClean  = ($dirty.Count -eq 0)
+    binary            = [ordered]@{
+      path   = $FredoExe
+      bytes  = [int64]$binaryBytes
+      sha256 = $binarySha
+    }
+    repeatCount       = $RepeatCount
+    modelsDir         = $ModelsPath
+    leverNamespace    = 'absent'
+    commitProbe       = 'git rev-parse HEAD'
+    dirtyExclusions   = $dirtyExclusions
+  }
+  $identityPath = Join-Path $identityDir 'binary.json'
+  Write-JsonFile -Record $record -Path $identityPath
+  Emit ('CONFIRMATION-PROVENANCE commit=' + $testedCommit + ' at=' + $measuredAtUtc +
+    ' binarySha256=' + $binarySha + ' clean=True')
+  return $record
+}
+
+# ---------------------------------------------------------------------------
 # 1. THE NAMESPACE CHECK RUNS FIRST, BEFORE ANYTHING IS CREATED OR WRITTEN.
 # ---------------------------------------------------------------------------
 Emit 'CONFIRMATION no-lever run'
@@ -426,6 +524,9 @@ for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
 # ---------------------------------------------------------------------------
 $logs = Join-Path $repoRoot '.opencode\tmp\3281\confirmation'
 [void](New-Item -ItemType Directory -Path $logs -Force -ErrorAction SilentlyContinue)
+
+# The confirmation's OWN attribution, captured before the first repeat runs.
+[void](Write-ConfirmationIdentity -FredoExe $fredo -ModelsPath $ModelsDir -RepeatCount $Repeats -LogDir $logs)
 
 for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
   $reportPath = Join-Path $confirmationDir ('repeat-' + $repeat + '.json')
