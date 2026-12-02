@@ -1,0 +1,23 @@
+{
+    "arm":  "A",
+    "repeat":  3,
+    "runtime":  "b10689 cuda-13.3",
+    "basis":  "ttftMicros = timings.prompt_ms * 1000; decodeTokPerSec = timings.predicted_per_second",
+    "ttftMicros":  285524,
+    "decodeTokPerSec":  15.616,
+    "promptMs":  285.524,
+    "predictedN":  40,
+    "promptN":  17,
+    "nPredict":  128,
+    "seed":  101,
+    "temperature":  1,
+    "topP":  0.95,
+    "topK":  64,
+    "cachePrompt":  false,
+    "timings":  {
+                    "promptMs":  285.524,
+                    "promptN":  17,
+                    "predictedN":  40,
+                    "predictedPerSecond":  15.615890730407262
+                }
+}

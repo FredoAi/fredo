@@ -38,6 +38,7 @@ use serde::Serialize;
 
 use crate::applications::llm_server::chat::LlmMessage;
 use crate::applications::llm_server::engine::device;
+use crate::applications::llm_server::engine::engine_config::EffectiveConfig;
 use crate::applications::llm_server::engine::handle::CompanionEngineHandle;
 use crate::applications::llm_server::engine::paths::{self, EnginePaths};
 use crate::applications::llm_server::engine::request::ChatTurn;
@@ -169,6 +170,15 @@ pub struct ProbeReport {
     pub model_id: String,
     /// Characters in the assistant reply (`0` when no reply was produced).
     pub reply_chars: usize,
+    /// The effective engine configuration the run used (Spec #3281, ST-4).
+    /// ABSENT KEY when the engine never started (no session to describe).
+    ///
+    /// This is a SEPARATE key from `gpuLayers` above: that one stays the load's
+    /// own projection echo for its existing consumers, and this one is the
+    /// per-axis `requested` / `effective` / `applied` report — including the
+    /// loaded model's own `modelLayers` read-back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_config: Option<EffectiveConfig>,
     /// The engine's detail string (curated failure detail, or the ready sentence).
     pub detail: String,
 }
@@ -185,6 +195,8 @@ impl ProbeReport {
             devices: Vec::new(),
             model_id,
             reply_chars: 0,
+            // A failed start has no session to describe.
+            engine_config: None,
             detail,
         }
     }
@@ -200,6 +212,7 @@ impl ProbeReport {
             devices: Vec::new(),
             model_id: String::new(),
             reply_chars: 0,
+            engine_config: None,
             detail,
         }
     }
@@ -324,6 +337,10 @@ async fn probe(args: &ProbeArgs) -> (ProbeReport, i32) {
     // The SAME projection the load used decides the reported offload count.
     let gpu_layers = projection_gpu_layers(CompanionBackendMode::Auto, &started.devices);
     let devices: Vec<ProbeDevice> = started.devices.iter().map(ProbeDevice::from).collect();
+    // Spec #3281, ST-4: the effective configuration the started session will run,
+    // carried on the START REPLY (which precedes the slot publication the engine
+    // thread performs, so reading the slot here would race it).
+    let engine_config = started.engine_config.clone();
 
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let turn = ChatTurn::text(vec![LlmMessage {
@@ -350,6 +367,7 @@ async fn probe(args: &ProbeArgs) -> (ProbeReport, i32) {
                 devices,
                 model_id,
                 reply_chars: 0,
+                engine_config,
                 detail,
             },
             EXIT_ENGINE_FAILURE,
@@ -388,6 +406,7 @@ async fn probe(args: &ProbeArgs) -> (ProbeReport, i32) {
             devices,
             model_id,
             reply_chars,
+            engine_config,
             detail,
         },
         exit_code,
@@ -463,6 +482,7 @@ mod tests {
             devices: vec![ProbeDevice::from(&cpu_device())],
             model_id: "gemma-4-E2B-it-qat-UD-Q4_K_XL".to_string(),
             reply_chars: 42,
+            engine_config: None,
             detail: "the companion engine is ready.".to_string(),
         };
         let value = serde_json::to_value(&report).expect("serialize a probe report");
@@ -491,6 +511,10 @@ mod tests {
         assert_eq!(value["gpuLayers"], serde_json::json!(0));
         assert_eq!(value["modelId"], serde_json::json!("gemma-4-E2B-it-qat-UD-Q4_K_XL"));
         assert_eq!(value["replyChars"], serde_json::json!(42));
+        assert!(
+            value.get("engineConfig").is_none(),
+            "a report with no session carries NO `engineConfig` key: {value}"
+        );
         assert!(value["detail"].is_string());
 
         let device = &value["devices"][0];
@@ -519,6 +543,42 @@ mod tests {
 
     /// ST-3: a typed engine failure adds the `code` token and reports the
     /// failure shape the artifact rows classify on (E-2).
+    /// Spec #3281, ST-4 (G-413): a started session's report carries `engineConfig`
+    /// — the PRESENT case the absent-key assertion above is paired with.
+    #[test]
+    fn companion_probe_report_carries_the_effective_config_when_a_session_ran() {
+        use crate::applications::llm_server::engine::engine_config::{
+            EngineConfig, GpuLayersSetting,
+        };
+
+        let config = EngineConfig::default().with_gpu_layers(GpuLayersSetting::Layers(65_535));
+        let report = ProbeReport {
+            success: true,
+            code: None,
+            backend: Some(CompanionBackendKind::Gpu),
+            backend_mode: CompanionBackendMode::Auto,
+            gpu_layers: u32::MAX,
+            devices: vec![ProbeDevice::from(&gpu_device())],
+            model_id: "gemma-4-E2B-it-qat-UD-Q4_K_XL".to_string(),
+            reply_chars: 12,
+            engine_config: Some(config.effective(42)),
+            detail: "the companion engine is ready.".to_string(),
+        };
+        let value = serde_json::to_value(&report).expect("serialize a probe report");
+
+        // The separate key is present, with its per-axis read-back.
+        assert_eq!(value["engineConfig"]["effective"]["gpuLayers"], serde_json::json!(42));
+        assert_eq!(value["engineConfig"]["effective"]["modelLayers"], serde_json::json!(42));
+        assert_eq!(value["engineConfig"]["requested"]["gpuLayers"], serde_json::json!(65_535));
+        assert_eq!(value["engineConfig"]["applied"]["gpuLayers"], serde_json::json!(false));
+        assert_eq!(
+            value["engineConfig"]["notApplied"][0]["axis"],
+            serde_json::json!("gpuLayers")
+        );
+        // The pre-existing projection echo is UNCHANGED by the new key.
+        assert_eq!(value["gpuLayers"], serde_json::json!(u32::MAX));
+    }
+
     #[test]
     fn companion_probe_failure_report_carries_the_typed_code() {
         let report = ProbeReport::failure(

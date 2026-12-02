@@ -1,0 +1,23 @@
+{
+    "arm":  "A-prime",
+    "repeat":  1,
+    "runtime":  "b10689 vulkan",
+    "basis":  "ttftMicros = timings.prompt_ms * 1000; decodeTokPerSec = timings.predicted_per_second",
+    "ttftMicros":  756300,
+    "decodeTokPerSec":  48.43,
+    "promptMs":  756.3,
+    "predictedN":  35,
+    "promptN":  17,
+    "nPredict":  128,
+    "seed":  101,
+    "temperature":  1,
+    "topP":  0.95,
+    "topK":  64,
+    "cachePrompt":  false,
+    "timings":  {
+                    "promptMs":  756.3,
+                    "promptN":  17,
+                    "predictedN":  35,
+                    "predictedPerSecond":  48.4298749654581
+                }
+}

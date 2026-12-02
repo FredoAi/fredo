@@ -145,6 +145,8 @@ pub fn measurements_from(
         completion_tokens: measurement.generated_tokens,
         prefill_micros: measurement.prefill_micros,
         decode_micros: measurement.decode_micros,
+        // Spec #3281, ST-6: the engine's own TTFT, carried on the terminal event.
+        ttft_micros: measurement.ttft_micros,
         mtp_drafts_proposed: mtp.0,
         mtp_drafts_accepted: mtp.1,
         mtp_draft_calls: mtp.2,
@@ -202,6 +204,8 @@ mod tests {
             prompt_tokens: 1_248,
             prefill_micros: 91_000,
             decode_micros: 40_000,
+            // Spec #3281, ST-6: the engine's own time-to-first-token.
+            ttft_micros: 337_591,
             // The engine generated 16 tokens; a consumer assembling DELTAS would
             // have counted a different (piece) number, which this pin forbids.
             generated_tokens: 16,
@@ -215,6 +219,7 @@ mod tests {
         assert_eq!(measurements.completion_tokens, 16);
         assert_eq!(measurements.prefill_micros, 91_000);
         assert_eq!(measurements.decode_micros, 40_000);
+        assert_eq!(measurements.ttft_micros, 337_591);
         assert_eq!(measurements.mtp_drafts_proposed, 5);
         assert_eq!(measurements.mtp_drafts_accepted, 3);
         assert_eq!(measurements.mtp_draft_calls, 2);

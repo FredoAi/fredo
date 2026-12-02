@@ -32,18 +32,34 @@
 //! both models before the backend, so Rust's declaration-order drop releases
 //! them before `llama_backend_free`.
 //!
-//! ## The generation half (ST-2 + ST-4)
+//! ## The generation half (ST-2 + ST-4, re-pointed by Spec #3281 ST-5)
 //!
-//! Every turn is generated SPECULATIVELY ([`super::mtp::generate_speculative`]):
-//! the draft model proposes tokens, the target verifies them, and the accepted
-//! prefix is committed — with both contexts rolled back when a draft is
-//! rejected. There is no non-speculative branch (R-19.5): a session that cannot
-//! be built is a typed start failure, so a turn can never silently run without
-//! speculative decoding.
+//! Every turn reaches ONE dispatcher ([`super::decode_path::generate_turn`]),
+//! which selects the decode path from the session's POLICY value:
 //!
-//! The draft model is loaded at start and its session is PROVEN constructible
-//! (and exercised by the warm-up) before the engine reports ready, so a broken
-//! pairing is an engine-start failure rather than a mid-conversation surprise.
+//! * `DecodePath::Speculative` — [`super::mtp::generate_speculative`]: the draft
+//!   model proposes tokens, the target verifies them, and the accepted prefix is
+//!   committed, with both contexts rolled back when a draft is rejected.
+//! * `DecodePath::Plain` — [`super::decode_path::generate_plain`]: one token per
+//!   step on the target context, no drafter and no session.
+//!
+//! A speculative session that cannot be built is a typed start refusal
+//! ([`CompanionEngineErrorCode::MtpInitFailed`]) — never a silent switch to the
+//! plain path (R-5.3). The plain path exists because the measurement selects it,
+//! not because a failure occurred.
+//!
+//! **The COMPILED default is the plain path (Spec #3281 ST-10 bake).** The
+//! committed measurement selects the winner `R2-mmap-off` — plain decode with
+//! mmap off — at a median 3.550 tok/s decode over 3 repeats, whose economics are
+//! `expectedTokensPerStep: 1`; [`super::decode_path::SHIPPED_DECODE_PATH`] and
+//! [`super::engine_config::SHIPPED_MMAP`] are that decision, and a lever is the
+//! only way to run the speculative arm.
+//!
+//! The draft model is loaded at start on both paths, so a broken pairing is still
+//! a typed START failure; on the speculative path its session is PROVEN
+//! constructible (and exercised by the warm-up) before the engine reports ready.
+//! On the plain path no session is proved, because one would construct exactly
+//! the speculative state the selected policy does not use.
 //!
 //! It emits NOTHING itself: the caller receives each completed text piece through
 //! a callback, so the event vocabulary stays owned by the streaming sub-task
@@ -135,6 +151,12 @@ pub struct EngineState {
     /// [`Self::snapshot`] so the status surface reports what the engine built
     /// rather than what it asked for.
     pub flash_attention: Option<CompanionFlashAttentionState>,
+    /// The lever's five axes, resolved ONCE at start (Spec #3281, ST-3).
+    ///
+    /// Every context and session this engine builds takes its construction inputs
+    /// from here — never a second environment read — so the reported effective
+    /// configuration cannot disagree with what ran.
+    pub config: super::engine_config::EngineConfig,
 }
 
 impl EngineState {
@@ -152,6 +174,13 @@ impl EngineState {
             mtp_stats: Some(self.mtp_stats),
             mtmd_capability: Some(self.mtmd_capability),
             flash_attention: self.flash_attention,
+            // Spec #3281, ST-4: the effective configuration is read back against
+            // the LOADED model's own layer count (`model.n_layer()`), so a
+            // `gpuLayers` request above the model's depth is reported clamped.
+            engine_config: Some(
+                self.config
+                    .effective(u32::try_from(self.model.n_layer()).unwrap_or(u32::MAX)),
+            ),
         }
     }
 
@@ -251,6 +280,11 @@ pub fn run(receiver: Receiver<EngineCommand>, slot: Arc<Mutex<EngineSlot>>) {
                         // its constructed attention state) intact, so the value
                         // follows the same keep-what-is-loaded rule as `backend`.
                         flash_attention: state.as_ref().and_then(|s| s.flash_attention),
+                        // Same rule: a failed start keeps the loaded engine's
+                        // effective configuration (the one that is still running).
+                        engine_config: state
+                            .as_ref()
+                            .and_then(|s| s.snapshot().engine_config),
                     };
                     publish(&slot, snapshot);
                 }
@@ -437,6 +471,9 @@ fn ensure_started<'s>(
                 mtp_stats: None,
                 mtmd_capability: None,
                 flash_attention: None,
+                // The failed start published no effective configuration: the key
+                // is ABSENT on the wire, never a default that reads as a reading.
+                engine_config: None,
             };
             publish(slot, snapshot);
         }
@@ -514,7 +551,10 @@ fn run_chat(
     // models/template are shared. A media turn needs the projector; a text turn
     // passes `None` (and never touches it).
     let projectors = engine.projector.as_mut();
-    let outcome = super::mtp::generate_speculative(
+    // Spec #3281, ST-5: the ONE dispatcher decides the generator from the
+    // session's POLICY value (resolved at start), never from a runtime failure.
+    let outcome = super::decode_path::generate_turn(
+        &engine.config,
         super::mtp::SpeculativeTurn {
             backend: &engine._backend,
             model: &engine.model,
@@ -552,6 +592,9 @@ fn run_chat(
         prompt_tokens: u64::from(outcome.prompt_tokens),
         prefill_micros: outcome.prefill_micros,
         decode_micros: outcome.decode_micros,
+        // Spec #3281, ST-6: the engine's OWN time-to-first-token, carried on the
+        // same terminal event so the harness reads it rather than timing the call.
+        ttft_micros: outcome.ttft_micros,
         generated_tokens: u64::from(outcome.tokens_generated),
         // Spec #3244, ST-6 (AC-4): the encoded image-token readout the projector
         // produced for this turn's screenshot leg (`0` for a text turn).
@@ -621,7 +664,8 @@ fn run_one_shot(
     log_reasoning_mode(&request.turn);
 
     let projectors = engine.projector.as_mut();
-    let outcome = super::mtp::generate_speculative(
+    let outcome = super::decode_path::generate_turn(
+        &engine.config,
         super::mtp::SpeculativeTurn {
             backend: &engine._backend,
             model: &engine.model,
@@ -678,6 +722,9 @@ fn start_engine(request: StartRequest) -> StartOutcome {
                 detail: "the companion engine is ready.".to_string(),
                 backend: state.backend_kind,
                 devices: state.devices.clone(),
+                // Spec #3281, ST-4: carried on the START REPLY so a diagnostic
+                // reading it cannot race the slot publication in the run loop.
+                engine_config: state.snapshot().engine_config,
             };
             // A dropped receiver means the caller gave up (its start budget
             // elapsed); the state is still valid, so keep it.
@@ -691,6 +738,8 @@ fn start_engine(request: StartRequest) -> StartOutcome {
                 detail: detail.clone(),
                 backend: None,
                 devices: Vec::new(),
+                // A failed start has no session to describe.
+                engine_config: None,
             });
             StartOutcome::Failed(code, detail)
         }
@@ -794,10 +843,27 @@ pub fn kv_cache_types() -> (GgmlType, GgmlType) {
 /// Build the context parameters from the relocated sampling defaults.
 ///
 /// The cache pair comes from the TEST-ONLY lever ([`kv_cache_types`]), so an
-/// unset lever reproduces the shipped `F16/F16` context exactly.
+/// unset lever reproduces the shipped `F16/F16` context exactly. Production
+/// passes the session's resolved configuration to [`context_params_with_config`];
+/// this entry exists for the pins that read the shipped axes directly.
+#[cfg(test)]
 pub fn context_params(settings: &SamplingSettings) -> LlamaContextParams {
+    context_params_with_config(settings, &super::engine_config::EngineConfig::default())
+}
+
+/// Build the context parameters with the session's resolved configuration (Spec
+/// #3281, ST-3).
+///
+/// Only the prefill batch comes from the configuration; every other axis (window,
+/// threads, cache pair, the decided flash-attention mode) is carried exactly as
+/// [`context_params_with_kv`] builds it, so an inert configuration is
+/// byte-identical to the pre-lever engine.
+pub fn context_params_with_config(
+    settings: &SamplingSettings,
+    config: &super::engine_config::EngineConfig,
+) -> LlamaContextParams {
     let (type_k, type_v) = kv_cache_types();
-    context_params_with_kv(settings, type_k, type_v)
+    build_context_params(settings, type_k, type_v, config.ubatch())
 }
 
 /// Build the context parameters with an EXPLICIT KV cache pair (Spec #3237,
@@ -814,11 +880,24 @@ pub fn context_params_with_kv(
     type_k: GgmlType,
     type_v: GgmlType,
 ) -> LlamaContextParams {
+    build_context_params(settings, type_k, type_v, COMPANION_N_UBATCH)
+}
+
+/// The ONE context-params builder.
+///
+/// Every axis is expressed exactly once here, so the lever's prefill-batch axis
+/// cannot drift from the shipped construction (NFR-6).
+fn build_context_params(
+    settings: &SamplingSettings,
+    type_k: GgmlType,
+    type_v: GgmlType,
+    ubatch: u32,
+) -> LlamaContextParams {
     LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(settings.ctx_size))
         .with_n_threads(settings.threads)
         .with_n_threads_batch(settings.threads_batch)
-        .with_n_ubatch(COMPANION_N_UBATCH)
+        .with_n_ubatch(ubatch)
         .with_cache_type_k(type_k)
         .with_cache_type_v(type_v)
         .with_flash_attn_type(COMPANION_FLASH_ATTENTION)
@@ -861,6 +940,13 @@ static START_LOCK: Mutex<()> = Mutex::new(());
 /// availability and weight placement are two different questions and only the
 /// second may be reported.
 fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErrorCode, String)> {
+    // Spec #3281, ST-3: resolve the five-axis lever ONCE, before anything is
+    // built. A malformed (or present-but-blank) value REFUSES the start with the
+    // typed `EngineConfigInvalid` — the engine never comes up on a configuration
+    // a run did not ask for, which is what keeps a measured number attributable.
+    let config = super::engine_config::engine_config_from_env()
+        .map_err(super::engine_config::ConfigError::into_parts)?;
+
     // Serialise with any other start in the process (NFR-2, process-once backend).
     let _guard = START_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // 0. Point llama.cpp's log at the companion dir (explicit path — no temp
@@ -888,9 +974,13 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
         )
     })?;
 
-    // 2. Load the main model with the offload the mode requests.
-    let layers = requested_offload_layers(request.mode);
-    let params = paths::model_params(layers);
+    // 2. Load the main model with the offload the mode requests. Spec #3281
+    //    (ST-3): the lever overrides the REQUESTED layer count only AFTER the mode
+    //    projection decided it, and carries the mmap axis into the same
+    //    construction — so backend POLICY (`device.rs`) is untouched.
+    let projection_layers = requested_offload_layers(request.mode);
+    let layers = config.requested_layers(projection_layers);
+    let params = paths::model_params_with(layers, config.use_mmap());
     let model = paths::load_model(&backend, &request.paths.model, &params)?;
 
     // 3. Read ggml's typed device set, then apply the TEST-ONLY seam. The
@@ -926,7 +1016,7 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
     // dropped builder call) therefore moves the reported value with the context
     // that was actually built. Scope: this is the CONSTRUCTED value; the binding
     // has no backend echo (see `CompanionFlashAttentionState`).
-    let params = context_params(&settings);
+    let params = context_params_with_config(&settings, &config);
     let flash_attention = CompanionFlashAttentionState::from(params.flash_attn_type());
     let (n_ctx, weight_bufts) = {
         let context = model.new_context(&backend, params).map_err(|error| {
@@ -975,17 +1065,27 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
     //    as a typed start failure instead of a mid-turn surprise.
     let format = ChatFormat::from_model(&model)?;
 
-    // 8b. Load the MTP DRAFT model (ST-4) from its manifest path and prove the
-    //     speculative session can be built over it — the R-19.5 gate. A draft
-    //     that cannot be loaded, or a pairing the checkpoint refuses, is a typed
-    //     `MtpInitFailed` START failure: the engine never comes up in a
-    //     non-speculative mode.
+    // 8b. Load the MTP DRAFT model (ST-4) from its manifest path and, on the
+    //     SPECULATIVE path, prove the session can be built over it — the R-19.5
+    //     gate. A draft that cannot be loaded is a typed `MtpInitFailed` START
+    //     failure on BOTH paths (the checkpoint is part of the shipped model set),
+    //     while a session the checkpoint refuses is only a failure of the path
+    //     that would use it.
+    //
+    //     Spec #3281 (ST-5): the session proof is gated on
+    //     `DecodePath::Speculative`. The plain path opens no session, so proving
+    //     one would construct exactly the speculative state the selected policy
+    //     does not use — and a failure there would be a failure of a path this
+    //     session never runs. The draft MODEL is still loaded, so `MtpInitFailed`
+    //     stays reachable and the engine state keeps its shape.
     let draft = super::mtp::load_draft_model(
         &backend,
         super::mtp::draft_path(&request.paths),
         layers,
     )?;
-    prove_mtp_session(&backend, &model, &draft, &settings)?;
+    if config.decode_path().is_speculative() {
+        prove_mtp_session(&backend, &model, &draft, &settings, &config)?;
+    }
 
     // 8c. Load the MULTIMODAL projector (ST-5) from the manifest's `vision` path
     //     and read what it reports. This is the AC-20/AC-21 load: the projector
@@ -1016,6 +1116,7 @@ fn try_start(request: &StartRequest) -> Result<EngineState, (CompanionEngineErro
         model_id,
         mtp_stats: super::mtp::MtpStats::default(),
         flash_attention: Some(flash_attention),
+        config,
     };
 
     // 9. Verify the request-shaping surface and warm up the generation half
@@ -1092,7 +1193,8 @@ fn warm_up(
     ])
     .with_max_tokens(WARMUP_MAX_TOKENS);
 
-    let outcome = super::mtp::generate_speculative(
+    let outcome = super::decode_path::generate_turn(
+        &state.config,
         super::mtp::SpeculativeTurn {
             backend: &state._backend,
             model: &state.model,
@@ -1126,20 +1228,27 @@ fn warm_up(
 
 /// Prove an MTP session can be built over the loaded pair of models (R-19.5).
 ///
-/// This runs at engine START, so a draft model that cannot be paired with the
-/// target (the wrong checkpoint, a mismatched width, a missing MTP head) is a
-/// typed [`CompanionEngineErrorCode::MtpInitFailed`] failure of the start rather
-/// than a mid-conversation error — and, critically, the engine never reports
-/// ready in a non-speculative mode.
+/// This runs at engine START **when the selected path is speculative**, so a
+/// draft model that cannot be paired with the target (the wrong checkpoint, a
+/// mismatched width, a missing MTP head) is a typed
+/// [`CompanionEngineErrorCode::MtpInitFailed`] failure of the start rather than a
+/// mid-conversation error — and, critically, a speculative session never reports
+/// ready without a session it can build.
+///
+/// Spec #3281 (ST-5): the caller gates this on the POLICY value, never on a
+/// failure. The plain path has no session to open, so it is not proved here; that
+/// is a property of the selected path, not a fallback taken because this proof
+/// failed.
 fn prove_mtp_session(
     backend: &LlamaBackend,
     model: &llama_cpp_4::model::LlamaModel,
     draft: &llama_cpp_4::model::LlamaModel,
     settings: &SamplingSettings,
+    config: &super::engine_config::EngineConfig,
 ) -> Result<(), (CompanionEngineErrorCode, String)> {
-    let mut target = super::mtp::create_target_context(backend, model, settings)?;
+    let mut target = super::mtp::create_target_context_with(backend, model, settings, config)?;
     let mut draft_context = super::mtp::create_draft_context(backend, draft, &target, settings)?;
-    let session = super::mtp::open_session(&mut target, &mut draft_context)?;
+    let session = super::mtp::open_session_with(&mut target, &mut draft_context, config)?;
     tracing::info!(
         target: "fredo::llm_server",
         n_draft_max = session.n_draft_max(),
@@ -1176,13 +1285,30 @@ pub fn decode_error(detail: String) -> (CompanionEngineErrorCode, String) {
     )
 }
 
-// ── Generation (ST-2 → ST-4) ─────────────────────────────────────────────────
+// ── Generation (ST-2 → ST-4, re-pointed by Spec #3281 ST-5) ─────────────────
 //
-// The non-speculative decode loop is GONE. Every turn — including the start-time
-// warm-up — runs through [`super::mtp::generate_speculative`], which is the only
-// generation path in the engine. That is deliberate (R-19.5): a migration that
-// could silently fall back to non-speculative decoding would look identical to a
-// working one, so no fallback exists to be taken.
+// Every turn — including the start-time warm-up — reaches a generator through
+// ONE dispatcher ([`super::decode_path::generate_turn`]), which selects the
+// decode path from the session's POLICY value: the COMPILED default, or the lever
+// when a harness set it. The compiled default is `DecodePath::Plain`
+// ([`super::decode_path::SHIPPED_DECODE_PATH`]): the measurement's winner
+// `R2-mmap-off` (median 3.550 tok/s decode over 3 repeats,
+// `expectedTokensPerStep: 1`) selects it, and mmap is baked off beside it
+// ([`super::engine_config::SHIPPED_MMAP`]). The lever is the only way to run the
+// speculative arm.
+//
+// * `DecodePath::Speculative` — the MTP loop ([`super::mtp::generate_speculative`]):
+//   a draft context is created, the session is opened, drafts are proposed and
+//   verified. A session that cannot be built is a TYPED failure that propagates;
+//   no fallback exists to be taken (R-19.5), which is why a speculative
+//   initialisation failure can never reach the plain generator.
+// * `DecodePath::Plain` — one token per step on the target context
+//   ([`super::decode_path::generate_plain`]): no drafter, no session, no draft
+//   counters.
+//
+// The path is a VALUE chosen before the first turn, never a consequence of a
+// failure (R-5.3): the plain path is not a fallback, it is the selected
+// configuration.
 
 #[cfg(test)]
 mod tests {

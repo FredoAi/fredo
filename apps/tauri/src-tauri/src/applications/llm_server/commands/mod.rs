@@ -101,6 +101,20 @@ pub struct LlamaServerStatus {
     /// is invisible here; only a throughput measurement can see it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flash_attention: Option<CompanionFlashAttentionState>,
+    /// The effective engine configuration the loaded session will run (Spec
+    /// #3281, ST-4). ABSENT KEY when no engine is loaded (NFR-9) — never a
+    /// default that would read as a measurement.
+    ///
+    /// **Read-back scope, per axis** (see
+    /// [`super::engine::engine_config::EngineConfig::effective`]): `decodePath`
+    /// is the value the turn dispatcher reads; `draftDepth` is the depth the
+    /// session is opened with (`null` on the plain path); `ubatch` is the value
+    /// passed to the constructed context params; `gpuLayers` / `modelLayers` come
+    /// from the loaded model's own `n_layer()`; and `mmap` is the **constructed**
+    /// `LlamaModelParams` value — NOT a backend echo (the binding exposes no
+    /// post-load mmap getter, exactly like `flashAttention` above).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_config: Option<super::engine::engine_config::EffectiveConfig>,
 }
 
 impl LlamaServerStatus {
@@ -125,6 +139,7 @@ impl LlamaServerStatus {
             model_id: snapshot.model_id.clone(),
             mtp_stats: snapshot.mtp_stats,
             flash_attention: snapshot.flash_attention,
+            engine_config: snapshot.engine_config.clone(),
         }
     }
 
@@ -148,6 +163,8 @@ impl LlamaServerStatus {
             // No context ⇒ no attention state. The key is ABSENT on the wire
             // (never `null`, never a default that reads as a measurement).
             flash_attention: None,
+            // No session ⇒ no effective configuration to describe.
+            engine_config: None,
         }
     }
 }
@@ -260,6 +277,12 @@ mod tests {
             value.get("flashAttention").is_none(),
             "no context loaded ⇒ NO `flashAttention` key: {value}"
         );
+        // Spec #3281 ST-4: an idle engine has no session, so no effective
+        // configuration is described.
+        assert!(
+            value.get("engineConfig").is_none(),
+            "no session loaded ⇒ NO `engineConfig` key: {value}"
+        );
 
         // The always-present additive fields are present.
         assert_eq!(value["backendMode"], "auto");
@@ -311,6 +334,11 @@ mod tests {
             // the expectation below IS derived, so a flip of
             // `COMPANION_FLASH_ATTENTION` reddens this pin.
             flash_attention: Some(CompanionFlashAttentionState::Auto),
+            // Spec #3281 ST-4: the effective configuration the loaded session
+            // reported (an inert session on a 42-layer model).
+            engine_config: Some(
+                super::super::engine::engine_config::EngineConfig::default().effective(42),
+            ),
         };
         let slot = EngineSlot {
             snapshot,
@@ -346,6 +374,23 @@ mod tests {
             value["flashAttention"], decided,
             "the status must carry the mapping of the DECIDED constant: {value}"
         );
+
+        // Spec #3281 ST-4: the effective configuration reaches the WIRE, per axis,
+        // and the compiled decode path is DERIVED (never a copied literal) so a
+        // bake reddens here instead of silently changing what the status claims.
+        let shipped_path = serde_json::to_value(
+            super::super::engine::decode_path::SHIPPED_DECODE_PATH,
+        )
+        .expect("serialize the shipped decode path");
+        assert_eq!(value["engineConfig"]["decodePath"], shipped_path);
+        assert_eq!(
+            value["engineConfig"]["effective"]["modelLayers"],
+            serde_json::json!(42)
+        );
+        assert!(value["engineConfig"]["leverSource"]
+            .as_array()
+            .expect("leverSource array")
+            .is_empty());
 
         // In-process: port and pid are ALWAYS null, never a number.
         assert!(value["port"].is_null());

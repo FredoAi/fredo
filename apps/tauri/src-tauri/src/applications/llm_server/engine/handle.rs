@@ -86,6 +86,13 @@ pub struct EngineStatusSnapshot {
     /// as a measurement. Read back from the params the start-time proof context
     /// was built with (never the request constant).
     pub flash_attention: Option<super::CompanionFlashAttentionState>,
+    /// The effective engine configuration the loaded session will run (Spec
+    /// #3281, ST-4): per-axis `requested` / `effective` / `applied` / `notApplied`
+    /// plus the lever source.
+    ///
+    /// `None` before a load and after a stop (the wire key is ABSENT then, never
+    /// an explicit null), because there is no session to describe.
+    pub engine_config: Option<super::engine_config::EffectiveConfig>,
 }
 
 /// The shared engine slot: the published snapshot + the requested mode.

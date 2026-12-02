@@ -1,0 +1,44 @@
+{
+    "measuredTip":  "ed72da1d8e2c436fbc64c0251ac77256604e0ac1",
+    "measuredAtUtc":  "2026-12-02T16:10:56.3722981Z",
+    "rungOrder":  [
+                      "R0-shipped",
+                      "R1-plain",
+                      "R2-mmap-off",
+                      "R3-ubatch-512",
+                      "R4-reduced-layers"
+                  ],
+    "declaredRungOrder":  [
+                              "R0-shipped",
+                              "R1-plain",
+                              "R2-mmap-off",
+                              "R3-ubatch-512",
+                              "R4-reduced-layers"
+                          ],
+    "repeatCount":  3,
+    "fixtureIds":  [
+                       "text-chat",
+                       "skill-open-app",
+                       "schema-doom-plan",
+                       "vision-screen-text",
+                       "vision-dense-text",
+                       "audio-clip",
+                       "long-prompt-recall"
+                   ],
+    "modelsDir":  "C:\\Users\\pktro\\fredo-models",
+    "reportRoot":  "C:\\Code\\fredo\\.opencode\\tests\\companion\\engine-baseline",
+    "storeEndpoint":  "pg-port:54419",
+    "r4GpuLayers":  17,
+    "host":  {
+                 "os":  "Microsoft Windows NT 10.0.19045.0",
+                 "cpu":  "AMD Ryzen 5 3600 6-Core Processor              ",
+                 "gpu":  "Vulkan0",
+                 "backend":  "gpu",
+                 "backendMode":  "auto",
+                 "projectedGpuLayers":  4294967295,
+                 "deviceFreeBytes":  10612592640,
+                 "deviceTotalBytes":  12927893504,
+                 "modelLayers":  35,
+                 "probeModelsDir":  "C:\\Users\\pktro\\fredo-models"
+             }
+}

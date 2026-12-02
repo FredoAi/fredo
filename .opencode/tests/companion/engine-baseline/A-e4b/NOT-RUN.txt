@@ -1,0 +1,1 @@
+A-e4b is out of scope for this spec: the E4B GGUF and its MTP drafter are not staged under the pinned E2B models dir, and the remembered E4B screenshot figure (TTFT 2.83 s, 8.97 s / 703 tokens) is provenance only. Normalization (decided at intake) runs every comparison arm on the pinned E2B bytes.
