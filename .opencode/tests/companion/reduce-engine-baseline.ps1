@@ -1,0 +1,1179 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+  Spec #3281 ST-9 - the deterministic reducer that WRITES engine-baseline.json.
+
+.DESCRIPTION
+  Reads the RAW artifacts committed by the runners, derives every rate FROM THE COUNTERS,
+  executes the pre-written rule LR-1..LR-7 and writes the ONE machine-readable record:
+
+      <Root>/engine-baseline/<rung>/repeat-<n>.json      the ladder's raw score reports
+      <Root>/engine-baseline/<arm>/repeat-<n>.json       the reference arms' timings
+      <Root>/engine-baseline/identity/<x>-repeat-<n>.json the measured model identity
+      <Root>/engine-baseline/<arm>/BLOCKED.txt           an arm's exact refusal text
+      <Root>/engine-baseline/<arm>/NOT-RUN.txt           an out-of-scope arm's reason
+      <Root>/engine-baseline/confirmation/repeat-<n>.json the no-lever confirmation run
+      <Root>/measured-at.json                            commit + order + host + repeats
+      <Root>/reference-launch.json                       the committed reference prompt/argv
+      <Root>/reference-launch.bat                        the reconstructed reference launch
+
+  RATES (never scraped from a log line, never typed):
+      pooledDecodeTokPerSec = SUM(completionTokens) / (SUM(decodeMicros) / 1e6)
+      pooledTtftMicros      = SUM(ttftMicros)                (see provenance.basis.ttft)
+      acceptanceRate        = SUM(mtpDraftsAccepted) / SUM(mtpDraftsProposed)
+      For A / A-prime the raw report already carries the reference runner's own numbers
+      (ttftMicros = timings.prompt_ms * 1000, decodeTokPerSec = predicted_per_second).
+
+  DETERMINISTIC: fixed rung order, fixed rounding (3 decimals), no timestamp outside
+  `provenance.measuredAtUtc`. Two runs over the same inputs are BYTE-IDENTICAL.
+
+  REFUSALS (exit 2, naming the offender):
+    * a missing repeat, a rung directory that is absent, or a directory that is not in the
+      declared arm/rung set
+    * a report whose fixture set is not `score-baseline.json`'s (the set is DERIVED from the
+       file, so a reduced scratch baseline refuses today's seven-fixture reports)
+    * a report whose `engineConfig` disagrees with its rung's declared levers, or an axis the
+      rung declares that the run reports as not applied
+    * per-repeat identity disagreement, or an identity that differs from
+      `infrastructure/companion/models.rs`'s declaration
+    * a zero denominator (decodeMicros / prefillMicros), a `ttftMicros` of 0 on a scored
+      turn, or counters violating the decode loop's structural bounds
+      (draftCalls <= completionTokens, accepted <= proposed, proposed <= calls * depth)
+    * a missing `measured-at.json`, `reference-launch.json` or `reference-launch.bat`
+
+  HONEST LIMITS (stated, not hidden):
+    * Arm B is the current in-process engine measured at rung `R0-shipped`'s configuration;
+      its `repeats` are those runs (one measurement, not two) and it is labelled as such.
+    * `buildDrift` needs a b10901 Vulkan sidecar RUNTIME, which no committed runner stages:
+      unless `<Root>/engine-baseline/sidecar/` carries run reports it is recorded `blocked`
+      with that exact reason and NO numbers.
+    * The llama.cpp build tag bundled by `llama-cpp-sys-4` has no runtime getter; the CRATE
+      version is derived live from `Cargo.lock`, the source tag is a documented constant.
+
+.PARAMETER Root
+  The committed test root (default: this script's directory).
+
+.PARAMETER Baseline
+  The fixture-set source (default `<Root>/score-baseline.json`). This is the documented
+  override QA-32's reduced-baseline leg uses: the expected set follows the FILE.
+
+.PARAMETER OutPath
+  The record to write (default `<Root>/engine-baseline.json`).
+
+.PARAMETER ModelsRs
+  The manifest declaration (default `infrastructure/companion/models.rs`).
+
+.PARAMETER CargoLock
+  The lock file the bundled llama.cpp crate versions are derived from.
+
+.EXAMPLE
+  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1
+
+.EXAMPLE
+  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1 -Baseline .opencode/tmp/3281/reduced-baseline.json
+#>
+param(
+  [string]$Root = '',
+  [string]$Baseline = '',
+  [string]$OutPath = '',
+  [string]$ModelsRs = '',
+  [string]$CargoLock = ''
+)
+
+$ErrorActionPreference = 'Continue'
+
+$scriptDir = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Root)) { $Root = $scriptDir }
+$repoRoot = (Resolve-Path (Join-Path $scriptDir '..\..\..')).Path
+$baselineRoot = Join-Path $Root 'engine-baseline'
+if ([string]::IsNullOrWhiteSpace($Baseline)) { $Baseline = Join-Path $Root 'score-baseline.json' }
+if ([string]::IsNullOrWhiteSpace($OutPath)) { $OutPath = Join-Path $Root 'engine-baseline.json' }
+if ([string]::IsNullOrWhiteSpace($ModelsRs)) { $ModelsRs = Join-Path $repoRoot 'apps\tauri\src-tauri\src\infrastructure\companion\models.rs' }
+if ([string]::IsNullOrWhiteSpace($CargoLock)) { $CargoLock = Join-Path $repoRoot 'apps\tauri\src-tauri\Cargo.lock' }
+
+$rungOrder = @('R0-shipped', 'R1-plain', 'R2-mmap-off', 'R3-ubatch-512', 'R4-reduced-layers')
+$armOrder = @('A', 'A-prime', 'A-e4b')
+$declaredDirectories = @($rungOrder) + @($armOrder) + @('confirmation', 'identity', 'sidecar')
+
+# The vendored llama.cpp source tag the pinned sys crate merges. There is no runtime getter
+# (ST-2 records the source of truth actually used); the CRATE version below IS derived.
+$llamaCppSourceTag = '0.8.0-dev'
+
+function Emit {
+  param([string]$Line)
+  [Console]::Out.WriteLine($Line)
+}
+
+function Fail {
+  param([string]$Message)
+  Emit ('REFUSED: ' + $Message)
+  exit 2
+}
+
+function Round3 {
+  param($Value)
+  if ($null -eq $Value) { return $null }
+  return [math]::Round([double]$Value, 3)
+}
+
+function Get-Field {
+  param($Record, [string]$Name)
+  if ($null -eq $Record) { return $null }
+  $property = $Record.PSObject.Properties[$Name]
+  if ($null -eq $property) { return $null }
+  return $property.Value
+}
+
+function Format-Value {
+  param($Value)
+  if ($null -eq $Value) { return 'null' }
+  $text = [string]$Value
+  if ([string]::IsNullOrWhiteSpace($text)) { return '""' }
+  return $text
+}
+
+function Read-SharedText {
+  param([string]$Path)
+  if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+  $stream = $null
+  $reader = $null
+  try {
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    $reader = New-Object System.IO.StreamReader($stream)
+    return $reader.ReadToEnd()
+  } catch {
+    return ''
+  } finally {
+    if ($null -ne $reader) { $reader.Dispose() } elseif ($null -ne $stream) { $stream.Dispose() }
+  }
+}
+
+function Read-JsonFile {
+  param([string]$Path, [string]$What)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Fail ('missing ' + $What + ': ' + $Path) }
+  $raw = Read-SharedText -Path $Path
+  if ([string]::IsNullOrWhiteSpace($raw)) { Fail ('empty ' + $What + ': ' + $Path) }
+  $parsed = $null
+  try { $parsed = $raw.Trim() | ConvertFrom-Json } catch { $parsed = $null }
+  if ($null -eq $parsed) { Fail ('unparsable ' + $What + ': ' + $Path) }
+  return $parsed
+}
+
+function Write-JsonFile {
+  param($Record, [string]$Path)
+  $json = ConvertTo-Json -InputObject $Record -Depth 16
+  $json = $json -replace "`r`n", "`n"
+  if (-not $json.EndsWith("`n")) { $json = $json + "`n" }
+  $parent = Split-Path -Parent $Path
+  if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+  [System.IO.File]::WriteAllText($Path, $json, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Get-Median {
+  param([double[]]$Values)
+  if ($null -eq $Values -or $Values.Count -eq 0) { return $null }
+  $sorted = @($Values | Sort-Object)
+  $count = $sorted.Count
+  if ($count % 2 -eq 1) { return [double]$sorted[[int][math]::Floor($count / 2)] }
+  return ([double]$sorted[($count / 2) - 1] + [double]$sorted[$count / 2]) / 2.0
+}
+
+function Get-Spread {
+  param([double[]]$Values, [string]$Name)
+  if ($null -eq $Values -or $Values.Count -eq 0) { return $null }
+  $sorted = @($Values | Sort-Object)
+  return [ordered]@{
+    min    = Round3 $sorted[0]
+    median = Round3 (Get-Median $Values)
+    max    = Round3 $sorted[$sorted.Count - 1]
+  }
+}
+
+function Read-ModelManifest {
+  param([string]$ModelsRsPath)
+  $result = [ordered]@{ Subdir = ''; Revision = ''; Files = @(); Reason = '' }
+  if (-not (Test-Path -LiteralPath $ModelsRsPath -PathType Leaf)) {
+    $result.Reason = 'the manifest declaration is missing: ' + $ModelsRsPath
+    return [pscustomobject]$result
+  }
+  $source = [System.IO.File]::ReadAllText($ModelsRsPath)
+  $subdirMatch = [regex]::Match($source, 'MODEL_SUBDIR:\s*&str\s*=\s*"([^"]+)"')
+  $revisionMatch = [regex]::Match($source, 'MODEL_REVISION:\s*&str\s*=\s*"([^"]+)"')
+  if (-not $subdirMatch.Success -or -not $revisionMatch.Success) {
+    $result.Reason = 'the manifest declaration carries no MODEL_SUBDIR / MODEL_REVISION constant: ' + $ModelsRsPath
+    return [pscustomobject]$result
+  }
+  $result.Subdir = $subdirMatch.Groups[1].Value
+  $result.Revision = $revisionMatch.Groups[1].Value
+  $blockStart = $source.IndexOf('static DEFAULT_MANIFEST')
+  if ($blockStart -lt 0) {
+    $result.Reason = 'the manifest declaration carries no DEFAULT_MANIFEST: ' + $ModelsRsPath
+    return [pscustomobject]$result
+  }
+  $blockEnd = $source.IndexOf('pub fn default_manifest', $blockStart)
+  if ($blockEnd -lt 0) { $blockEnd = $source.Length }
+  $block = $source.Substring($blockStart, $blockEnd - $blockStart)
+  $files = @()
+  $idMatches = [regex]::Matches($block, 'id:\s*"([^"]+)"')
+  for ($index = 0; $index -lt $idMatches.Count; $index++) {
+    $start = $idMatches[$index].Index
+    if ($index + 1 -lt $idMatches.Count) { $end = $idMatches[$index + 1].Index } else { $end = $block.Length }
+    $window = $block.Substring($start, $end - $start)
+    $pathMatch = [regex]::Match($window, 'path:\s*"([^"]+)"')
+    $bytesMatch = [regex]::Match($window, 'expected_bytes:\s*([0-9_]+)')
+    $shaMatch = [regex]::Match($window, '(?s)sha256:\s*Some\s*\(\s*"([0-9a-f]{64})"')
+    if (-not ($pathMatch.Success -and $bytesMatch.Success -and $shaMatch.Success)) {
+      $result.Reason = ('the DEFAULT_MANIFEST entry "' + $idMatches[$index].Groups[1].Value +
+        '" is missing path/expected_bytes/sha256: ' + $ModelsRsPath)
+      return [pscustomobject]$result
+    }
+    $files += [pscustomobject]@{
+      Id     = $idMatches[$index].Groups[1].Value
+      Path   = $pathMatch.Groups[1].Value
+      Bytes  = [int64]($bytesMatch.Groups[1].Value.Replace('_', ''))
+      Sha256 = $shaMatch.Groups[1].Value
+    }
+  }
+  if ($files.Count -lt 3) {
+    $result.Reason = 'the manifest declaration parsed ' + $files.Count + ' file entries (expected at least 3): ' + $ModelsRsPath
+    return [pscustomobject]$result
+  }
+  $result.Files = $files
+  return [pscustomobject]$result
+}
+
+function Get-CrateVersion {
+  param([string]$LockPath, [string]$CrateName)
+  if (-not (Test-Path -LiteralPath $LockPath -PathType Leaf)) { return '' }
+  $source = [System.IO.File]::ReadAllText($LockPath)
+  $match = [regex]::Match($source, '(?s)\[\[package\]\]\s*\r?\nname = "' + [regex]::Escape($CrateName) + '"\s*\r?\nversion = "([^"]+)"')
+  if (-not $match.Success) { return '' }
+  return $match.Groups[1].Value
+}
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+$manifest = Read-ModelManifest -ModelsRsPath $ModelsRs
+if (-not [string]::IsNullOrWhiteSpace($manifest.Reason)) { Fail $manifest.Reason }
+
+if (-not (Test-Path -LiteralPath $baselineRoot -PathType Container)) {
+  Fail ('the raw report root does not exist (run run-decode-ladder.ps1 first): ' + $baselineRoot)
+}
+
+# The fixture set is DERIVED from the baseline file, never a typed count (QA-32).
+$baselineRecord = Read-JsonFile -Path $Baseline -What 'fixture baseline'
+$fixtureIds = @()
+$fixtureSeeds = @()
+foreach ($fixture in @(Get-Field $baselineRecord 'fixtures')) {
+  if ($null -eq $fixture) { continue }
+  $id = [string](Get-Field $fixture 'id')
+  if ([string]::IsNullOrWhiteSpace($id)) { continue }
+  $fixtureIds += $id
+  $fixtureSeeds += [int](Get-Field $fixture 'seed')
+}
+if ($fixtureIds.Count -eq 0) { Fail ('the fixture baseline carries no fixture ids: ' + $Baseline) }
+$fixtureCount = $fixtureIds.Count
+
+$measuredAt = Read-JsonFile -Path (Join-Path $Root 'measured-at.json') -What 'measured-at provenance'
+$measuredTip = [string](Get-Field $measuredAt 'measuredTip')
+if ([string]::IsNullOrWhiteSpace($measuredTip)) { Fail 'measured-at.json carries no measuredTip' }
+$measuredAtUtc = [string](Get-Field $measuredAt 'measuredAtUtc')
+if ([string]::IsNullOrWhiteSpace($measuredAtUtc)) { Fail 'measured-at.json carries no measuredAtUtc' }
+$repeatCount = [int](Get-Field $measuredAt 'repeatCount')
+if ($repeatCount -lt 1) { Fail ('measured-at.json carries an unusable repeatCount: ' + $repeatCount) }
+$measuredRounds = @(Get-Field $measuredAt 'rungOrder')
+if ($measuredRounds.Count -eq 0) { Fail 'measured-at.json carries no rungOrder' }
+foreach ($rung in $measuredRounds) {
+  if ($rungOrder -notcontains [string]$rung) { Fail ('measured-at.json names an undeclared rung: ' + [string]$rung) }
+}
+foreach ($rung in $rungOrder) {
+  if (-not (Test-Path -LiteralPath (Join-Path $baselineRoot $rung) -PathType Container)) {
+    Fail ('the rung directory is missing, so the ladder is incomplete: ' + (Join-Path $baselineRoot $rung))
+  }
+}
+
+$referenceJsonPath = Join-Path $Root 'reference-launch.json'
+$referenceLaunch = Read-JsonFile -Path $referenceJsonPath -What 'committed reference launch'
+$referencePrompt = [string](Get-Field $referenceLaunch 'referencePromptText')
+$referenceNPredict = Get-Field $referenceLaunch 'nPredict'
+$referenceSeed = Get-Field $referenceLaunch 'seed'
+if ([string]::IsNullOrWhiteSpace($referencePrompt)) { Fail ('reference-launch.json carries no referencePromptText: ' + $referenceJsonPath) }
+if ($null -eq $referenceNPredict) { Fail ('reference-launch.json carries no nPredict: ' + $referenceJsonPath) }
+if ($null -eq $referenceSeed) { Fail ('reference-launch.json carries no seed: ' + $referenceJsonPath) }
+
+$batPath = Join-Path $Root 'reference-launch.bat'
+if (-not (Test-Path -LiteralPath $batPath -PathType Leaf)) {
+  Fail ('the reconstructed reference launch is missing: ' + $batPath)
+}
+$batSource = Read-SharedText -Path $batPath
+$batFlags = @([regex]::Matches($batSource, '--[A-Za-z0-9-]+') | ForEach-Object { $_.Value })
+$jsonFlags = @()
+foreach ($argument in @(Get-Field $referenceLaunch 'args')) {
+  $text = [string]$argument
+  if ($text.StartsWith('--')) { $jsonFlags += $text }
+}
+$matchedFlags = 0
+foreach ($flag in $batFlags) {
+  if ($jsonFlags -contains $flag) { $matchedFlags++ }
+}
+$functionalDoc = Join-Path (Split-Path -Parent $Root) 'llama-setup\functional.md'
+$functionalText = Read-SharedText -Path $functionalDoc
+$referenceBatBlock = [ordered]@{
+  path                  = $batPath
+  transcribedFrom       = 'maintainer screenshot (the REM lines state that no text file exists)'
+  remCarriesProvenance  = (($batSource -match '(?i)screenshot') -and ($batSource -match '(?i)no text file'))
+  crossCheck            = [ordered]@{
+    path           = $functionalDoc
+    row            = 'F-33'
+    rowPresent     = ($functionalText -match 'F-33')
+    flagsMatched   = ('' + $matchedFlags + '/' + $batFlags.Count)
+  }
+}
+
+# ---------------------------------------------------------------------------
+# The declared directory set (an unexpected directory is a refusal, by name)
+# ---------------------------------------------------------------------------
+foreach ($directory in @(Get-ChildItem -LiteralPath $baselineRoot -Directory -ErrorAction SilentlyContinue)) {
+  if ($declaredDirectories -notcontains $directory.Name) {
+    Fail ('the report root carries an undeclared directory "' + $directory.Name + '"; the declared set is ' +
+      ($declaredDirectories -join ', '))
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Identity (per repeat, per arm/rung) - the AC-3 "equal to the declaration" gate
+# ---------------------------------------------------------------------------
+function Read-Identity {
+  param([string]$Name)
+  $all = @()
+  for ($repeat = 1; $repeat -le $repeatCount; $repeat++) {
+    $path = Join-Path (Join-Path $baselineRoot 'identity') ($Name + '-repeat-' + $repeat + '.json')
+    $record = Read-JsonFile -Path $path -What ('model identity for ' + $Name + ' repeat ' + $repeat)
+    $files = @(Get-Field $record 'files')
+    if ($files.Count -ne @($manifest.Files).Count) {
+      Fail ('identity for ' + $Name + ' repeat ' + $repeat + ' carries ' + $files.Count +
+        ' file entries where the declaration carries ' + @($manifest.Files).Count)
+    }
+    $signature = @()
+    foreach ($file in $files) {
+      $id = [string](Get-Field $file 'id')
+      $sha = ([string](Get-Field $file 'sha256')).ToLowerInvariant()
+      if ([string]::IsNullOrWhiteSpace($sha)) {
+        Fail ('identity for ' + $Name + ' repeat ' + $repeat + ' carries no sha256 for ' + $id)
+      }
+      $declared = $null
+      foreach ($manifestFile in @($manifest.Files)) {
+        if ($manifestFile.Id -eq $id) { $declared = $manifestFile }
+      }
+      if ($null -eq $declared) {
+        Fail ('identity for ' + $Name + ' repeat ' + $repeat + ' names an undeclared model file "' + $id + '"')
+      }
+      if ($declared.Sha256 -ne $sha) {
+        Fail ('identity for ' + $Name + ' repeat ' + $repeat + ' file ' + $id +
+          ' measures sha256 ' + $sha + ' where the declaration pins ' + $declared.Sha256 +
+          '; the arm/rung is REFUSED rather than measured')
+      }
+      $signature += ($id + '=' + $sha)
+    }
+    $signatureText = ($signature -join '|')
+    if ($all.Count -gt 0 -and $all[0] -ne $signatureText) {
+      Fail ('per-repeat identity disagreement for ' + $Name + ': repeat ' + $repeat + ' records ' +
+        $signatureText + ' against repeat 1 ' + $all[0])
+    }
+    $all += $signatureText
+  }
+  return $signatureText
+}
+
+$identityBySubject = @{}
+foreach ($rung in $rungOrder) { [void](Read-Identity -Name $rung) }
+
+# ---------------------------------------------------------------------------
+# The ladder readings
+# ---------------------------------------------------------------------------
+$rungAxisLevers = [ordered]@{
+  'R0-shipped'        = [ordered]@{}
+  'R1-plain'          = [ordered]@{ 'decodePath' = 'plain' }
+  'R2-mmap-off'       = [ordered]@{ 'decodePath' = 'plain'; 'mmap' = 'off' }
+  'R3-ubatch-512'     = [ordered]@{ 'decodePath' = 'plain'; 'mmap' = 'off'; 'ubatch' = 512 }
+  'R4-reduced-layers' = [ordered]@{ 'decodePath' = 'plain'; 'mmap' = 'off'; 'ubatch' = 512 }
+}
+$rungEnvLevers = [ordered]@{
+  'R0-shipped'        = @()
+  'R1-plain'          = @('FREDO_COMPANION_TEST_DECODE_PATH')
+  'R2-mmap-off'       = @('FREDO_COMPANION_TEST_DECODE_PATH', 'FREDO_COMPANION_TEST_MMAP')
+  'R3-ubatch-512'     = @('FREDO_COMPANION_TEST_DECODE_PATH', 'FREDO_COMPANION_TEST_MMAP', 'FREDO_COMPANION_TEST_UBATCH')
+  'R4-reduced-layers' = @('FREDO_COMPANION_TEST_DECODE_PATH', 'FREDO_COMPANION_TEST_MMAP', 'FREDO_COMPANION_TEST_UBATCH', 'FREDO_COMPANION_TEST_GPU_LAYERS')
+}
+
+$rungReadings = [ordered]@{}
+$modelLayersSeen = $null
+
+function Read-Rung {
+  param([string]$Rung)
+  $levers = [ordered]@{}
+  foreach ($key in @($rungAxisLevers[$Rung].Keys)) { $levers[$key] = $rungAxisLevers[$Rung][$key] }
+
+  $repeats = @()
+  $decodeValues = @()
+  $ttftValues = @()
+  $regressed = @()
+  $allPassed = $true
+  $minPassed = $fixtureCount
+  $engineConfig = $null
+  $sumAcceptedAll = 0.0
+  $sumProposedAll = 0.0
+
+  for ($repeat = 1; $repeat -le $repeatCount; $repeat++) {
+    $reportPath = Join-Path (Join-Path $baselineRoot $Rung) ('repeat-' + $repeat + '.json')
+    $report = Read-JsonFile -Path $reportPath -What ('report for rung ' + $Rung + ' repeat ' + $repeat)
+
+    $status = [string](Get-Field $report 'status')
+    if ($status -ne 'scored') {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' is not a scored run (status "' + $status + '"): ' +
+        [string](Get-Field $report 'detail'))
+    }
+    $total = Get-Field $report 'total'
+    $records = @(Get-Field $report 'fixtures')
+    if ($null -eq $total -or [int]$total -ne $fixtureCount -or $records.Count -ne $fixtureCount) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' scored ' + (Format-Value $total) + ' fixtures (' +
+        $records.Count + ' records) where the baseline file declares ' + $fixtureCount +
+        '; the fixture set follows score-baseline.json')
+    }
+    $recordIds = @($records | ForEach-Object { [string](Get-Field $_ 'fixtureId') })
+    if (($recordIds -join '|') -ne ($fixtureIds -join '|')) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' carries fixture ids (' + ($recordIds -join ', ') +
+        ') that are not the committed set (' + ($fixtureIds -join ', ') + ')')
+    }
+
+    $config = Get-Field $report 'engineConfig'
+    if ($null -eq $config) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' carries no engineConfig, so it cannot be attributed to its levers')
+    }
+    if ($null -eq $engineConfig) { $engineConfig = $config }
+    $effective = Get-Field $config 'effective'
+    $appliedSection = Get-Field $config 'applied'
+
+    $sources = @()
+    foreach ($value in @(Get-Field $config 'leverSource')) {
+      if ($null -eq $value) { continue }
+      if (-not [string]::IsNullOrWhiteSpace([string]$value)) { $sources += [string]$value }
+    }
+    $declaredSet = (@($rungEnvLevers[$Rung]) | Sort-Object) -join ','
+    $reportedSet = (@($sources) | Sort-Object) -join ','
+    if ($declaredSet -ne $reportedSet) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports leverSource (' + ($sources -join ', ') +
+        ') where the rung declares exactly (' + (@($rungEnvLevers[$Rung]) -join ', ') + ')')
+    }
+    foreach ($axis in @($rungAxisLevers[$Rung].Keys)) {
+      $expected = $rungAxisLevers[$Rung][$axis]
+      $observed = Get-Field $effective $axis
+      $appliedFlag = Get-Field $appliedSection $axis
+      if ([string]$observed -ne [string]$expected) {
+        Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports effective.' + $axis + ' = ' +
+          (Format-Value $observed) + ' where the rung declares ' + (Format-Value $expected))
+      }
+      if ($null -eq $appliedFlag -or -not [bool]$appliedFlag) {
+        Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports applied.' + $axis + ' = ' +
+          (Format-Value $appliedFlag) + ' where the rung declares the lever as applied')
+      }
+    }
+
+    # R4's gpuLayers is the RUNG's declared value, read back from the run itself: the reducer
+    # never types it (the ladder derived it from the live modelLayers).
+    $modelLayers = Get-Field $effective 'modelLayers'
+    if ($null -eq $modelLayers -or [double]$modelLayers -le 0) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports no positive modelLayers')
+    }
+    if ($null -eq $script:modelLayersSeen) { $script:modelLayersSeen = [int64]$modelLayers }
+    elseif ([int64]$script:modelLayersSeen -ne [int64]$modelLayers) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports modelLayers ' + $modelLayers +
+        ' where the first rung read ' + $script:modelLayersSeen + '; the model is not one model')
+    }
+    if ($Rung -eq 'R4-reduced-layers') {
+      $declaredLayers = Get-Field $effective 'gpuLayers'
+      $levers['gpuLayers'] = [int64]$declaredLayers
+      $layersApplied = Get-Field $appliedSection 'gpuLayers'
+      if ($null -eq $layersApplied -or -not [bool]$layersApplied) {
+        Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports applied.gpuLayers = ' +
+          (Format-Value $layersApplied) + ' where the rung declares the layer lever')
+      }
+    }
+
+    $depthValue = Get-Field $effective 'draftDepth'
+    $depth = 0
+    if ($null -ne $depthValue) { $depth = [int64]$depthValue }
+
+    $sumPrompt = 0.0
+    $sumCompletion = 0.0
+    $sumPrefill = 0.0
+    $sumDecode = 0.0
+    $sumTtft = 0.0
+    $sumProposed = 0.0
+    $sumAccepted = 0.0
+    $sumCalls = 0.0
+    $passed = 0
+
+    foreach ($record in $records) {
+      $fixtureId = [string](Get-Field $record 'fixtureId')
+      $promptTokens = Get-Field $record 'promptTokens'
+      $completionTokens = Get-Field $record 'completionTokens'
+      $prefillMicros = Get-Field $record 'prefillMicros'
+      $decodeMicros = Get-Field $record 'decodeMicros'
+      $ttftMicros = Get-Field $record 'ttftMicros'
+      $proposed = Get-Field $record 'mtpDraftsProposed'
+      $accepted = Get-Field $record 'mtpDraftsAccepted'
+      $calls = Get-Field $record 'mtpDraftCalls'
+      foreach ($pair in @(
+        @('promptTokens', $promptTokens), @('completionTokens', $completionTokens),
+        @('prefillMicros', $prefillMicros), @('decodeMicros', $decodeMicros),
+        @('ttftMicros', $ttftMicros), @('mtpDraftsProposed', $proposed),
+        @('mtpDraftsAccepted', $accepted), @('mtpDraftCalls', $calls))) {
+        if ($null -eq $pair[1]) {
+          Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId + ' carries no ' + $pair[0])
+        }
+      }
+      if ([double]$decodeMicros -eq 0) {
+        Fail ('zero denominator: rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' has decodeMicros = 0, so no decode rate exists over it')
+      }
+      if ([double]$prefillMicros -eq 0) {
+        Fail ('zero denominator: rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' has prefillMicros = 0, so no prefill rate exists over it')
+      }
+      if ([double]$ttftMicros -le 0) {
+        Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' records ttftMicros ' + $ttftMicros + '; a scored turn must carry the engine clock reading')
+      }
+      if ([double]$calls -gt [double]$completionTokens) {
+        Fail ('counter corruption: rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' records mtpDraftCalls ' + $calls + ' over completionTokens ' + $completionTokens)
+      }
+      if ([double]$accepted -gt [double]$proposed) {
+        Fail ('counter corruption: rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' records mtpDraftsAccepted ' + $accepted + ' over mtpDraftsProposed ' + $proposed)
+      }
+      if ([double]$proposed -gt ([double]$calls * [double]$depth)) {
+        Fail ('counter corruption: rung ' + $Rung + ' repeat ' + $repeat + ' fixture ' + $fixtureId +
+          ' records mtpDraftsProposed ' + $proposed + ' over ' + $calls + ' calls at depth ' + $depth)
+      }
+      if ([bool](Get-Field $record 'passed')) {
+        $passed++
+      } else {
+        if ($regressed -notcontains $fixtureId) { $regressed += $fixtureId }
+        $allPassed = $false
+      }
+      $sumPrompt += [double]$promptTokens
+      $sumCompletion += [double]$completionTokens
+      $sumPrefill += [double]$prefillMicros
+      $sumDecode += [double]$decodeMicros
+      $sumTtft += [double]$ttftMicros
+      $sumProposed += [double]$proposed
+      $sumAccepted += [double]$accepted
+      $sumCalls += [double]$calls
+    }
+
+    if ($depth -eq 0 -and $sumProposed -gt 0) {
+      Fail ('rung ' + $Rung + ' repeat ' + $repeat + ' reports a null draftDepth but ' + $sumProposed +
+        ' proposed drafts; a plain run cannot draft')
+    }
+    if ($depth -gt 0 -and $sumProposed -eq 0) {
+      Fail ('zero denominator: rung ' + $Rung + ' repeat ' + $repeat + ' is speculative (depth ' + $depth +
+        ') but proposed no draft at all, so no acceptance rate exists over it')
+    }
+
+    $decodeRate = Round3 ($sumCompletion / ($sumDecode / 1000000.0))
+    $prefillRate = Round3 ($sumPrompt / ($sumPrefill / 1000000.0))
+    $acceptance = $null
+    if ($sumProposed -gt 0) { $acceptance = Round3 ($sumAccepted / $sumProposed) }
+
+    $decodeValues += [double]$decodeRate
+    $ttftValues += [double]$sumTtft
+    $sumAcceptedAll += $sumAccepted
+    $sumProposedAll += $sumProposed
+    if ($passed -lt $minPassed) { $minPassed = $passed }
+
+    $repeats += [ordered]@{
+      repeat                 = $repeat
+      ttftMicros             = [int64]$sumTtft
+      decodeTokPerSec        = $decodeRate
+      prefillTokPerSec       = $prefillRate
+      acceptanceRate         = $acceptance
+      pooledPromptTokens     = [int64]$sumPrompt
+      pooledCompletionTokens = [int64]$sumCompletion
+      pooledPrefillMicros    = [int64]$sumPrefill
+      pooledDecodeMicros     = [int64]$sumDecode
+      pooledDraftsProposed   = [int64]$sumProposed
+      pooledDraftsAccepted   = [int64]$sumAccepted
+      pooledDraftCalls       = [int64]$sumCalls
+      fixturesPassed         = $passed
+      fixturesTotal          = $fixtureCount
+    }
+  }
+
+  $eligible = $true
+  $reason = $null
+  if (-not $allPassed) {
+    $eligible = $false
+    $reason = ('LR-2: fixture(s) regressed in at least one repeat (' + ($regressed -join ', ') + ')')
+  }
+
+  return [ordered]@{
+    id                 = $Rung
+    levers             = $levers
+    status             = 'measured'
+    engineConfig       = $engineConfig
+    repeats            = $repeats
+    spread             = [ordered]@{
+      ttftMicros      = (Get-Spread -Values $ttftValues -Name 'ttftMicros')
+      decodeTokPerSec = (Get-Spread -Values $decodeValues -Name 'decodeTokPerSec')
+    }
+    decodeValues       = $decodeValues
+    fixtureScore       = [ordered]@{ passed = $minPassed; total = $fixtureCount; regressed = @($regressed) }
+    eligible           = $eligible
+    ineligibilityReason = $reason
+    acceptance         = $(if ($sumProposedAll -gt 0) { Round3 ($sumAcceptedAll / $sumProposedAll) } else { $null })
+    pooledProposed     = $sumProposedAll
+    pooledAccepted     = $sumAcceptedAll
+  }
+}
+
+foreach ($rung in $rungOrder) {
+  $rungReadings[$rung] = Read-Rung -Rung $rung
+}
+
+# R4's gpuLayers is derived from the LIVE modelLayers read-back, never typed (R-4.1).
+if ($null -eq $modelLayersSeen) { Fail 'no rung reported modelLayers, so R4''s layer value cannot be checked' }
+$expectedR4Layers = [int64][math]::Max(1, [math]::Floor([double]$modelLayersSeen / 2.0))
+$observedR4Layers = [int64]$rungReadings['R4-reduced-layers'].levers['gpuLayers']
+if ($observedR4Layers -ne $expectedR4Layers) {
+  Fail ('R4-reduced-layers ran gpuLayers ' + $observedR4Layers + ' where max(1, floor(' + $modelLayersSeen +
+    '/2)) = ' + $expectedR4Layers + '; the rung''s layer count is derived from the LIVE read-back, never typed')
+}
+
+# ---------------------------------------------------------------------------
+# Deltas (both against the previous rung and against R0)
+# ---------------------------------------------------------------------------
+function Get-Delta {
+  param($Current, $Other)
+  if ($null -eq $Other) { return $null }
+  $decodeDelta = Round3 ([double]$Current.spread.decodeTokPerSec.median - [double]$Other.spread.decodeTokPerSec.median)
+  $percent = $null
+  if ([double]$Other.spread.decodeTokPerSec.median -ne 0) {
+    $percent = Round3 (((([double]$Current.spread.decodeTokPerSec.median - [double]$Other.spread.decodeTokPerSec.median) /
+      [double]$Other.spread.decodeTokPerSec.median) * 100.0))
+  }
+  $ttftDelta = [int64]([double]$Current.spread.ttftMicros.median - [double]$Other.spread.ttftMicros.median)
+  return [ordered]@{
+    decodeTokPerSec = $decodeDelta
+    percent         = $percent
+    ttftMicros      = $ttftDelta
+  }
+}
+
+$previous = $null
+foreach ($rung in $rungOrder) {
+  $reading = $rungReadings[$rung]
+  $reading['deltaVsPrevious'] = (Get-Delta -Current $reading -Other $previous)
+  $reading['deltaVsShipped'] = (Get-Delta -Current $reading -Other $rungReadings['R0-shipped'])
+  $previous = $reading
+}
+
+# ---------------------------------------------------------------------------
+# LR-1..LR-7 (the rule written BEFORE the first run)
+# ---------------------------------------------------------------------------
+$shipped = $rungReadings['R0-shipped']
+$eligibleRungs = @()
+foreach ($rung in $rungOrder) {
+  if ([bool]$rungReadings[$rung].eligible) { $eligibleRungs += $rung }
+}
+
+$qualifying = @()
+foreach ($rung in $eligibleRungs) {
+  if ($rung -eq 'R0-shipped') { continue }
+  # LR-7: a rung "beats" R0 only when min(its decode over N) > max(R0's decode over N).
+  if ([double]$rungReadings[$rung].spread.decodeTokPerSec.min -gt [double]$shipped.spread.decodeTokPerSec.max) {
+    $qualifying += $rung
+  }
+}
+
+$winner = 'R0-shipped'
+$winnerReason = ''
+if ($qualifying.Count -eq 0) {
+  # LR-6: no measurable improvement. The best candidate's numbers are REQUIRED (QA-15).
+  $bestRung = $null
+  $bestMedian = $null
+  foreach ($rung in $rungOrder) {
+    if ($rung -eq 'R0-shipped') { continue }
+    if (-not [bool]$rungReadings[$rung].eligible) { continue }
+    $median = [double]$rungReadings[$rung].spread.decodeTokPerSec.median
+    if ($null -eq $bestMedian -or $median -gt $bestMedian) {
+      $bestMedian = $median
+      $bestRung = $rung
+    }
+  }
+  if ($null -eq $bestRung) {
+    $winnerReason = ('LR-6: no eligible rung exists to compare against R0-shipped, so R0-shipped ships. ' +
+      'No measurable improvement was found; no candidate carried an eligible measurement.')
+  } else {
+    $shortfall = Round3 ([double]$shipped.spread.decodeTokPerSec.max - [double]$rungReadings[$bestRung].spread.decodeTokPerSec.min)
+    $winnerReason = ('LR-6: no eligible rung beats R0-shipped by LR-7 (a rung beats only when its worst repeat ' +
+      'strictly exceeds the baseline''s best). No measurable improvement was found: the best candidate was ' +
+      $bestRung + ' at min ' + $rungReadings[$bestRung].spread.decodeTokPerSec.min + ' tok/s against ' +
+      'R0-shipped''s max ' + $shipped.spread.decodeTokPerSec.max + ' tok/s (a ' + $shortfall +
+      ' tok/s shortfall), so R0-shipped ships.')
+  }
+} else {
+  # LR-3 (highest median pooled decode), then LR-5's deterministic tie-break.
+  $winner = $qualifying[0]
+  foreach ($rung in $qualifying) {
+    $median = [double]$rungReadings[$rung].spread.decodeTokPerSec.median
+    $bestMedian = [double]$rungReadings[$winner].spread.decodeTokPerSec.median
+    if ($median -gt $bestMedian) {
+      $winner = $rung
+    } elseif ($median -eq $bestMedian) {
+      $minCandidate = [double]$rungReadings[$rung].spread.decodeTokPerSec.min
+      $minBest = [double]$rungReadings[$winner].spread.decodeTokPerSec.min
+      if ($minCandidate -gt $minBest) {
+        $winner = $rung
+      } elseif ($minCandidate -eq $minBest) {
+        # FEWER lever deviations from R0-shipped wins the tie, then R0-shipped.
+        if (@($rungReadings[$rung].levers.Keys).Count -lt @($rungReadings[$winner].levers.Keys).Count) {
+          $winner = $rung
+        }
+      }
+    }
+  }
+  $winnerReason = ('LR-3 (highest median pooled decode among the eligible rungs that beat R0-shipped by LR-7) ' +
+    'selects ' + $winner + ' at median ' + $rungReadings[$winner].spread.decodeTokPerSec.median +
+    ' tok/s (' + $rungReadings[$winner].spread.decodeTokPerSec.min + ' / ' +
+    $rungReadings[$winner].spread.decodeTokPerSec.max + ' min/max), beating R0-shipped''s max of ' +
+    $shipped.spread.decodeTokPerSec.max + ' tok/s with its own worst repeat.')
+}
+
+# The economics of the SELECTED path (LR-4: TTFT is recorded, never gating).
+$winnerReading = $rungReadings[$winner]
+$winnerEffective = Get-Field $winnerReading.engineConfig 'effective'
+$winnerDecodePath = [string](Get-Field $winnerEffective 'decodePath')
+$winnerDraftDepth = Get-Field $winnerEffective 'draftDepth'
+$expectedTokensPerStep = 1.0
+$acceptanceRate = $null
+$economicsReason = $null
+if ($winnerDecodePath -eq 'plain') {
+  $expectedTokensPerStep = 1.0
+  $economicsReason = 'the selected path is plain (non-speculative): one token per decode step by construction, so no acceptance rate exists'
+} else {
+  $acceptanceRate = $winnerReading.acceptance
+  if ($null -eq $acceptanceRate) {
+    $economicsReason = 'the selected path is speculative but no draft was proposed, so no acceptance rate exists'
+  } else {
+    $expectedTokensPerStep = Round3 (1.0 + [double]$acceptanceRate + ([double]$acceptanceRate * [double]$acceptanceRate))
+  }
+}
+$economics = [ordered]@{
+  draftDepth           = $(if ($null -eq $winnerDraftDepth) { $null } else { [int64]$winnerDraftDepth })
+  acceptanceRate       = $acceptanceRate
+  expectedTokensPerStep = $expectedTokensPerStep
+  alternative          = 'plain = 1.0 tokens per decode step'
+  reason               = $economicsReason
+}
+
+# ---------------------------------------------------------------------------
+# Arms A / A-prime / A-e4b, and B (= rung R0-shipped's own runs)
+# ---------------------------------------------------------------------------
+$modelId = ''
+foreach ($file in @($manifest.Files)) {
+  if ($file.Id -eq 'model') {
+    $leaf = $file.Path
+    $slash = $leaf.LastIndexOf('/')
+    if ($slash -ge 0) { $leaf = $leaf.Substring($slash + 1) }
+    $modelId = $leaf
+    if ($modelId.ToLowerInvariant().EndsWith('.gguf')) {
+      $modelId = $modelId.Substring(0, $modelId.Length - 5)
+    }
+  }
+}
+
+$modelDeclaration = ('every comparison arm runs the pinned E2B bytes declared in ' +
+  'infrastructure/companion/models.rs (' + $manifest.Subdir + ' @ ' + $manifest.Revision +
+  '). The remembered E4B reference figure is provenance only, and the A-prime gate is only ' +
+  'meaningful when the backend is the sole variable between A and A-prime.')
+
+$modelBlock = [ordered]@{
+  subdir      = [string]$manifest.Subdir
+  revision    = [string]$manifest.Revision
+  modelId     = $modelId
+  files       = @(foreach ($file in @($manifest.Files)) {
+    [ordered]@{ id = $file.Id; path = $file.Path; bytes = $file.Bytes; sha256 = $file.Sha256 }
+  })
+  declaration = $modelDeclaration
+}
+
+$armEntries = @()
+$blockedEntries = @()
+
+foreach ($arm in $armOrder) {
+  $armDir = Join-Path $baselineRoot $arm
+  $blockedFile = Join-Path $armDir 'BLOCKED.txt'
+  $notRunFile = Join-Path $armDir 'NOT-RUN.txt'
+  $firstRepeat = Join-Path $armDir 'repeat-1.json'
+
+  if (Test-Path -LiteralPath $firstRepeat -PathType Leaf) {
+    $reason = ''
+    if ($arm -eq 'A') { $reason = 'the reference flags on the pinned E2B bytes, CUDA b10689 (the remembered configuration)' }
+    elseif ($arm -eq 'A-prime') { $reason = 'the same flags and the same E2B bytes on Vulkan b10689: the decision gate, backend the only variable' }
+    else { $reason = 'the optional E4B arm' }
+    [void](Read-Identity -Name $arm)
+    $binaryPath = Join-Path (Join-Path $armDir 'identity') 'binary.json'
+    $binary = $null
+    if (Test-Path -LiteralPath $binaryPath -PathType Leaf) {
+      $binary = Read-JsonFile -Path $binaryPath -What ('staged binary identity for arm ' + $arm)
+    }
+    $repeats = @()
+    $ttftValues = @()
+    $decodeValues = @()
+    $entryFirst = $null
+    for ($repeat = 1; $repeat -le $repeatCount; $repeat++) {
+      $path = Join-Path $armDir ('repeat-' + $repeat + '.json')
+      $entry = Read-JsonFile -Path $path -What ('report for arm ' + $arm + ' repeat ' + $repeat)
+      if ($repeat -eq 1) { $entryFirst = $entry }
+      $ttft = Get-Field $entry 'ttftMicros'
+      $rate = Get-Field $entry 'decodeTokPerSec'
+      if ($null -eq $ttft -or $null -eq $rate) {
+        Fail ('arm ' + $arm + ' repeat ' + $repeat + ' carries no ttftMicros / decodeTokPerSec')
+      }
+      if ([double]$ttft -le 0 -or [double]$rate -le 0) {
+        Fail ('arm ' + $arm + ' repeat ' + $repeat + ' carries a non-positive rate (' + $ttft + ' micros, ' +
+          $rate + ' tok/s); a zero is a non-measurement')
+      }
+      $ttftValues += [double]$ttft
+      $decodeValues += [double]$rate
+      $repeats += [ordered]@{
+        repeat          = $repeat
+        ttftMicros      = [int64]$ttft
+        decodeTokPerSec = Round3 $rate
+        predictedN      = [int64](Get-Field $entry 'predictedN')
+        promptN         = [int64](Get-Field $entry 'promptN')
+      }
+    }
+    $armEntries += [ordered]@{
+      id             = $arm
+      label          = $reason
+      status         = 'measured'
+      modelId        = $modelId
+      modelReason    = $modelDeclaration
+      engineConfig   = $null
+      runtimeConfig  = $(if (@($repeats).Count -gt 0) {
+        [ordered]@{
+          executable = 'llama-server'
+          template   = 'raw referencePromptText (the reference runtime applies no chat template)'
+          sampling   = [ordered]@{
+            temperature  = 1.0
+            topP         = 0.95
+            topK         = 64
+            nPredict     = [int64](Get-Field $entryFirst 'nPredict')
+            seed         = [int64](Get-Field $entryFirst 'seed')
+            cachePrompt  = $false
+          }
+        } } else { $null })
+      binary         = $(if ($null -eq $binary) { $null } else {
+        [ordered]@{ asset = [string](Get-Field $binary 'asset'); zipSha256 = [string](Get-Field $binary 'zipSha256');
+                    zipBytes = [int64](Get-Field $binary 'zipBytes'); exeSha256 = [string](Get-Field $binary 'exeSha256');
+                    exeBytes = [int64](Get-Field $binary 'exeBytes') } })
+      repeats        = $repeats
+      spread         = [ordered]@{
+        ttftMicros      = (Get-Spread -Values $ttftValues -Name 'ttftMicros')
+        decodeTokPerSec = (Get-Spread -Values $decodeValues -Name 'decodeTokPerSec')
+      }
+      source         = ('engine-baseline/' + $arm + '/repeat-1..' + $repeatCount + '.json')
+    }
+  } elseif (Test-Path -LiteralPath $blockedFile -PathType Leaf) {
+    $text = (Read-SharedText -Path $blockedFile).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) {
+      Fail ('arm ' + $arm + ' carries an EMPTY BLOCKED record: ' + $blockedFile)
+    }
+    $armEntries += [ordered]@{
+      id            = $arm
+      status        = 'blocked'
+      blockedReason = $text
+    }
+    $blockedEntries += [ordered]@{ subject = $arm; reason = $text }
+  } elseif (Test-Path -LiteralPath $notRunFile -PathType Leaf) {
+    $text = (Read-SharedText -Path $notRunFile).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) {
+      Fail ('arm ' + $arm + ' carries an EMPTY NOT-RUN record: ' + $notRunFile)
+    }
+    $armEntries += [ordered]@{
+      id     = $arm
+      status = 'not-run'
+      reason = $text
+    }
+  } else {
+    $reason = ('no reports and no BLOCKED / NOT-RUN record were staged for arm ' + $arm +
+      ' (run-reference-arms.ps1 writes one of them); no number is claimed for it')
+    $armEntries += [ordered]@{
+      id            = $arm
+      status        = 'not-run'
+      reason        = $reason
+      blockedReason = $reason
+    }
+    $blockedEntries += [ordered]@{ subject = $arm; reason = $reason }
+  }
+}
+
+# Arm B = the current in-process engine, measured at R0-shipped's configuration. The repeats
+# ARE R0's runs: one measurement, labelled, never a second synthetic set.
+$bRepeats = @()
+$bTtft = @()
+$bDecode = @()
+foreach ($repeat in @($rungReadings['R0-shipped'].repeats)) {
+  $bRepeats += [ordered]@{
+    repeat          = [int]$repeat.repeat
+    ttftMicros      = [int64]$repeat.ttftMicros
+    decodeTokPerSec = $repeat.decodeTokPerSec
+    fixturesPassed  = [int]$repeat.fixturesPassed
+    fixturesTotal   = [int]$repeat.fixturesTotal
+  }
+  $bTtft += [double]$repeat.ttftMicros
+  $bDecode += [double]$repeat.decodeTokPerSec
+}
+$bArm = [ordered]@{
+  id           = 'B'
+  label        = 'current in-process engine (the shipped configuration, measured as rung R0-shipped)'
+  status       = 'measured'
+  modelId      = $modelId
+  modelReason  = $modelDeclaration
+  engineConfig = $rungReadings['R0-shipped'].engineConfig
+  repeats      = $bRepeats
+  spread       = [ordered]@{
+    ttftMicros      = (Get-Spread -Values $bTtft -Name 'ttftMicros')
+    decodeTokPerSec = (Get-Spread -Values $bDecode -Name 'decodeTokPerSec')
+  }
+  source       = 'engine-baseline/R0-shipped/repeat-1..' + $repeatCount + '.json (the same runs)'
+}
+$orderedArms = @()
+foreach ($arm in $armOrder) {
+  foreach ($entry in $armEntries) {
+    if ($entry.id -eq $arm) { $orderedArms += $entry }
+  }
+}
+$orderedArms += $bArm
+
+# ---------------------------------------------------------------------------
+# Runtimes (A / A-prime / B) - the build ids the record pins
+# ---------------------------------------------------------------------------
+$sysVersion = Get-CrateVersion -LockPath $CargoLock -CrateName 'llama-cpp-sys-4'
+if ([string]::IsNullOrWhiteSpace($sysVersion)) {
+  Fail ('Cargo.lock carries no llama-cpp-sys-4 version, so arm B''s bundled build cannot be attributed: ' + $CargoLock)
+}
+$runtimeEntries = @()
+foreach ($arm in @('A', 'A-prime')) {
+  $binaryPath = Join-Path (Join-Path (Join-Path $baselineRoot $arm) 'identity') 'binary.json'
+  $binaryBlock = $null
+  $armTag = 'b10689'
+  if (Test-Path -LiteralPath $binaryPath -PathType Leaf) {
+    $binary = Read-JsonFile -Path $binaryPath -What ('staged binary identity for arm ' + $arm)
+    $reportedTag = [string](Get-Field $binary 'tag')
+    if (-not [string]::IsNullOrWhiteSpace($reportedTag)) { $armTag = $reportedTag }
+    $binaryBlock = [ordered]@{
+      asset    = [string](Get-Field $binary 'asset')
+      sha256   = [string](Get-Field $binary 'zipSha256')
+      bytes    = [int64](Get-Field $binary 'zipBytes')
+      exeSha256 = [string](Get-Field $binary 'exeSha256')
+      exeBytes = [int64](Get-Field $binary 'exeBytes')
+    }
+  }
+  $backend = 'vulkan'
+  if ($arm -eq 'A') { $backend = 'cuda-13.3' }
+  $runtimeEntries += [ordered]@{
+    id           = $arm
+    llamaCppBuild = $armTag
+    backend      = $backend
+    binary       = $binaryBlock
+  }
+}
+$runtimeEntries += [ordered]@{
+  id            = 'B'
+  llamaCppBuild = ('llama.cpp ' + $llamaCppSourceTag + ' (llama-cpp-sys-4 ' + $sysVersion + ')')
+  backend       = 'vulkan'
+  binary        = $null
+}
+
+# ---------------------------------------------------------------------------
+# buildDrift - a b10901 Vulkan sidecar runtime that nothing in this spec stages
+# ---------------------------------------------------------------------------
+$buildDriftReason = ('no b10901 Vulkan sidecar runtime is staged by any committed runner: the sidecar was retired ' +
+  'by Spec #3148 and no script in this spec downloads b10901, so the b10689 -> b10901 build-drift comparison has ' +
+  'no measured input. The build ids are recorded in runtimes[]; no number is claimed for the drift.')
+
+# ---------------------------------------------------------------------------
+# The confirmation run (folded only when it exists AND is lever-free)
+# ---------------------------------------------------------------------------
+$confirmationBlock = $null
+$confirmationDir = Join-Path $baselineRoot 'confirmation'
+if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
+  $confirmationRepeats = @()
+  $confirmTtft = @()
+  $confirmDecode = @()
+  $winnerConfigEffective = Get-Field $winnerReading.engineConfig 'effective'
+  for ($repeat = 1; $repeat -le $repeatCount; $repeat++) {
+    $path = Join-Path $confirmationDir ('repeat-' + $repeat + '.json')
+    $report = Read-JsonFile -Path $path -What ('confirmation report repeat ' + $repeat)
+    $config = Get-Field $report 'engineConfig'
+    if ($null -eq $config) { Fail ('confirmation repeat ' + $repeat + ' carries no engineConfig') }
+    $sources = @(Get-Field $config 'leverSource')
+    $nonEmpty = @()
+    foreach ($value in $sources) {
+      if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) { $nonEmpty += [string]$value }
+    }
+    if ($nonEmpty.Count -gt 0) {
+      Fail ('confirmation repeat ' + $repeat + ' reports a NON-EMPTY leverSource (' + ($nonEmpty -join ', ') +
+        '); a levered run must never be folded into shippedDefault')
+    }
+    $effective = Get-Field $config 'effective'
+    foreach ($axis in @('decodePath', 'draftDepth', 'mmap', 'ubatch', 'gpuLayers', 'modelLayers')) {
+      $observed = Get-Field $effective $axis
+      $expected = Get-Field $winnerConfigEffective $axis
+      if ([string]$observed -ne [string]$expected) {
+        Fail ('confirmation repeat ' + $repeat + ' reports effective.' + $axis + ' = ' + (Format-Value $observed) +
+          ' where the recorded winner ' + $winner + ' ran ' + (Format-Value $expected) +
+          '; identity, not proximity')
+      }
+    }
+    $records = @(Get-Field $report 'fixtures')
+    if ($records.Count -ne $fixtureCount) {
+      Fail ('confirmation repeat ' + $repeat + ' scored ' + $records.Count + ' fixtures where the baseline declares ' + $fixtureCount)
+    }
+    $sumTtft = 0.0
+    $sumCompletion = 0.0
+    $sumDecode = 0.0
+    foreach ($record in $records) {
+      $sumTtft += [double](Get-Field $record 'ttftMicros')
+      $sumCompletion += [double](Get-Field $record 'completionTokens')
+      $sumDecode += [double](Get-Field $record 'decodeMicros')
+    }
+    if ($sumDecode -eq 0) { Fail ('confirmation repeat ' + $repeat + ' carries a zero decodeMicros denominator') }
+    $confirmTtft += $sumTtft
+    $confirmDecode += (Round3 ($sumCompletion / ($sumDecode / 1000000.0)))
+    $confirmationRepeats += [ordered]@{
+      repeat          = $repeat
+      ttftMicros      = [int64]$sumTtft
+      decodeTokPerSec = (Round3 ($sumCompletion / ($sumDecode / 1000000.0)))
+      leverSource     = @()
+    }
+  }
+  [void](Read-Identity -Name 'confirmation')
+  $confirmationBlock = [ordered]@{
+    status       = 'measured'
+    basis        = 'no FREDO_COMPANION_TEST_* variable set; the shipped configuration only'
+    engineConfig = $winnerReading.engineConfig
+    repeats      = $confirmationRepeats
+    spread       = [ordered]@{
+      ttftMicros      = (Get-Spread -Values $confirmTtft -Name 'ttftMicros')
+      decodeTokPerSec = (Get-Spread -Values $confirmDecode -Name 'decodeTokPerSec')
+    }
+    vsShipped    = [ordered]@{
+      decodeTokPerSec = (Round3 ([double](Get-Spread -Values $confirmDecode -Name 'x').median - [double]$shipped.spread.decodeTokPerSec.median))
+      percent         = $(if ([double]$shipped.spread.decodeTokPerSec.median -ne 0) {
+        Round3 ((([double](Get-Spread -Values $confirmDecode -Name 'x').median - [double]$shipped.spread.decodeTokPerSec.median) /
+          [double]$shipped.spread.decodeTokPerSec.median) * 100.0) } else { $null })
+      ttftMicros      = [int64]([double](Get-Spread -Values $confirmTtft -Name 'x').median - [double]$shipped.spread.ttftMicros.median)
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# The record
+# ---------------------------------------------------------------------------
+$ladderRungs = @()
+foreach ($rung in $rungOrder) {
+  $reading = $rungReadings[$rung]
+  $ladderRungs += [ordered]@{
+    id                  = $reading.id
+    levers              = $reading.levers
+    status              = $reading.status
+    engineConfig        = $reading.engineConfig
+    repeats             = $reading.repeats
+    spread              = $reading.spread
+    deltaVsPrevious     = $reading.deltaVsPrevious
+    deltaVsShipped      = $reading.deltaVsShipped
+    fixtureScore        = $reading.fixtureScore
+    eligible            = $reading.eligible
+    ineligibilityReason = $reading.ineligibilityReason
+  }
+}
+
+$record = [ordered]@{
+  schemaVersion = 1
+  issue         = 3281
+  provenance    = [ordered]@{
+    testedCommit  = $measuredTip
+    measuredAtUtc = $measuredAtUtc
+    host          = (Get-Field $measuredAt 'host')
+    repeatCount   = $repeatCount
+    basis         = [ordered]@{
+      armPrompt       = 'the committed text-chat fixture turn (seed 101) for arm B / the in-process ladder'
+      referencePrompt = [ordered]@{
+        source = $referenceJsonPath
+        path   = $referenceJsonPath
+        text   = $referencePrompt
+        nPredict = [int]$referenceNPredict
+        seed     = [int]$referenceSeed
+      }
+      ttft    = ('B / ladder: SUM of per-fixture ttftMicros over the committed fixture set (the engine''s own ' +
+        'clock, prompt preparation -> first released token), milliseconds = micros / 1000. ' +
+        'A / A-prime: timings.prompt_ms * 1000 from the /completion response.')
+      decode  = ('B / ladder: SUM(completionTokens) / (SUM(decodeMicros) / 1e6) - pooled SUMS, never a mean of ' +
+        'ratios. A / A-prime: timings.predicted_per_second.')
+      template = ('B renders the chat template over the fixture turn; A / A-prime receive the raw ' +
+        'referencePromptText. The difference is a property of the runtimes and is recorded here, not hidden.')
+    }
+  }
+  referenceBat  = $referenceBatBlock
+  runtimes      = @($runtimeEntries)
+  model         = $modelBlock
+  arms          = @($orderedArms)
+  ladder        = [ordered]@{
+    order       = @($rungOrder)
+    fixtureSet  = [ordered]@{
+      source = $Baseline
+      ids    = @($fixtureIds)
+      seeds  = @($fixtureSeeds)
+    }
+    rungs       = @($ladderRungs)
+  }
+  buildDrift    = [ordered]@{
+    from          = 'b10689'
+    to            = 'b10901'
+    toInProcess   = ('llama.cpp ' + $llamaCppSourceTag + ' (llama-cpp-sys-4 ' + $sysVersion + ')')
+    status        = 'blocked'
+    blockedReason = $buildDriftReason
+  }
+  decision      = [ordered]@{
+    rule          = 'LR-1..LR-7'
+    eligibleRungs = @($eligibleRungs)
+    winner        = $winner
+    winnerReason  = $winnerReason
+    economics     = $economics
+    shippedDefault = [ordered]@{
+      decodePath      = $winnerDecodePath
+      draftDepth      = $(if ($null -eq $winnerDraftDepth) { $null } else { [int64]$winnerDraftDepth })
+      winner          = $winner
+      confirmationRun = $confirmationBlock
+    }
+  }
+  blocked       = @($blockedEntries)
+}
+
+Write-JsonFile -Record $record -Path $OutPath
+
+Emit ('WINNER: ' + $winner + ' (' + $rungReadings[$winner].spread.decodeTokPerSec.median + ' tok/s, ' +
+  $rungReadings[$winner].spread.decodeTokPerSec.min + '/' + $rungReadings[$winner].spread.decodeTokPerSec.max + ')')
+Emit ('DECISION ' + $winnerReason)
+Emit ('RUNGS ' + ((@($rungOrder) | ForEach-Object {
+  $_ + '=' + $rungReadings[$_].spread.decodeTokPerSec.median + ' tok/s' }) -join ' '))
+Emit ('ARMS ' + ((@($orderedArms) | ForEach-Object { $_.id + '=' + $_.status }) -join ' '))
+Emit ('RECORD ' + $OutPath)
+exit 0
