@@ -5275,3 +5275,447 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
     still a SUCCESSOR, so the permitted set does not grow.
   - **Edge:** `.opencode/tests/**` is OUTSIDE the product subtree by construction, so R-104 (the suite
     append) is not this row's subject — do not fold it in.
+
+---
+
+## #3281 extension — the measured baseline, the no-rebuild lever, and the decode path the evidence selects
+
+> Rows **F-273..F-305** are keyed 1:1 to the plan's `QA-1..QA-33` in `.opencode/tmp/3281/triage.md`
+> `## QA Expert` (REQ ids `R-1.1`…`R-6.2`). Every pre-existing row (`F-1..F-272`) is untouched and must
+> survive the merge (R-114 / `#3235` R-99's merge-proof clause is the model).
+>
+> **Verification policy: live** — the lever, the effective read-back, the measured rates, the hash refusal
+> and the plain path are all runtime readings of a real engine start. The plan-level runtime receipt is a
+> real `telemetry_spans` query for `event_type='companion.score'` (F-303) plus the committed
+> `engine-baseline.json` (F-275) and the POSTED `## Tests Runs` verdict. A static-only PASS is a FALSE PASS.
+>
+> **Serving checkout:** the spec branch, `fredo` CLI built from it (`[[bin]] name = "fredo"`). **No app, no
+> webview, no MCP driver** — the `fredo companion probe`/`score` shape (`#3232` F-179..F-191). The
+> `b10689` staging rows additionally need `gh release download`.
+>
+> **Instruments (all COMMITTED, `.opencode/tests/companion/`)** — no row may be driven by an improvised
+> one-off: `reference-launch.bat` + `reference-launch.json` (ST-1); `check-engine-levers.ps1` (ST-7, the
+> fast P1 probe set); `run-decode-ladder.ps1` (ST-7); `run-reference-arms.ps1` (ST-8);
+> `reduce-engine-baseline.ps1` (ST-9); `confirm-shipped-config.ps1` (ST-11).
+>
+> **P1 gates P2.** F-273, F-274, F-277..F-283, F-289, F-290, F-292, F-296, F-297, F-299, F-300, F-305 are
+> minutes-scale and run FIRST — a P1 FAIL stops the round before the sweep hours are spent.
+>
+> **A BLOCKED arm is VISIBLE, never satisfied.** The binding wording (plan criteria §3): per arm
+> `A: BLOCKED — <exact text>. No number recorded for this arm.`, then once
+> `AC-1 / AC-3: PARTIAL — …`. A `BLOCKED` arm satisfies neither the "N repeats + spread + sha256 identity"
+> clause (F-276) nor "comparable by construction" (F-284). `PASS (AC-1/AC-3 PARTIAL)` is pre-authorized
+> when AC-4/5/6 are fully met.
+
+## F-273 (R-1.1 / ST-1, ST-2 — QA-1) — the harness argv equals the committed `.bat`, order-sensitively
+
+- [ ] **F-273.** From `apps/tauri/src-tauri/`: `cargo test --locked reference_argv_matches_the_committed_bat reference_tuning_matches_engine_defaults a_drifted_flag_is_named a_reordered_flag_is_named`. Quote the FOUR result lines.
+  **Expected:** all four PASS with a non-zero executed count (no `models_or_skip` early return). The parity
+  pin compares the `.bat` tokenizer's tokens to `reference-launch.json`'s ordered `args` and names the
+  first differing token on any added/removed/reordered/value-changed flag; the two reddening controls prove
+  the comparator can say "different" (G-520); `reference_tuning_matches_engine_defaults` asserts the SHARED
+  tuning axes equal `SamplingSettings::default` + `MTP_N_DRAFT_MAX`.
+  **FAIL if:** any of the four is absent/skipped, or the parity pin passes while a control is red (a broken
+  comparator), or a summary count is offered instead of the four lines.
+  **Mutation that MUST redden it:** drop `--fit off` from the `.bat` (or swap two flags) → the parity pin
+  names the first differing token.
+  - **Edge:** the test reads committed files resolved from `CARGO_MANIFEST_DIR` — it must not normalise away
+    `--load-mode none` / `--fit off` / `--reasoning on` (deliberate divergences).
+  - **Receipt (non-draft, G-415):** the four lines in the POSTED `## Tests Runs` + `file:line`.
+
+## F-274 (R-1.4 / ST-1 — QA-2) — provenance recorded; `--kv-unified` is the bare switch
+
+- [ ] **F-274.** Read `.opencode/tests/companion/reference-launch.bat` + `reference-launch.json`; cross-read `.opencode/tests/llama-setup/functional.md` row **F-33**.
+  **Expected:** `REM` lines state "transcribed from the maintainer's screenshot", "no text file exists", and
+  the F-33 cross-check; the flags are transcribed VERBATIM from the issue's *Reference .bat* block (the flag
+  COUNT is not the gate — F-273's order-sensitive parity is); `--kv-unified` carries **no value token**;
+  the JSON twin has `executable`, `binDir`, an ordered `args`, and `{model}`/`{mmproj}`/`{mtp}` placeholders;
+  `referencePromptText`, `nPredict` and `seed` are committed there (QA-D3) so A/A′ are reproducible before
+  the record exists.
+  **FAIL if:** a flag is "fixed" in transcription; `--kv-unified` has a value; a model path is a real path
+  rather than a placeholder; the prompt/seed live only in the script.
+  **Mutation that MUST redden it:** give `--kv-unified` a value → F-273's order-sensitive parity reddens;
+  delete the provenance `REM` lines → this row reddens with no parity change (why it is a separate row).
+  - **Receipt:** the `.bat` head (with `REM`) + the JSON key list.
+
+## F-275 (R-1.2 / ST-9 — QA-3) — the record pins the runtimes, the bytes, and WHY
+
+- [ ] **F-275.** Read the committed `.opencode/tests/companion/engine-baseline.json`.
+  **Expected:** `schemaVersion: 1`, `issue: 3281`; `runtimes[]` = `A`/`A-prime`/`B` with `llamaCppBuild`
+  `b10689`/`b10689`/`llama.cpp 0.8.0-dev (llama-cpp-sys-4 0.11.0)` and `backend`
+  `cuda-13.3`/`vulkan`/`vulkan`; `model.files[]` carries all three pinned files with `path` + `sha256`;
+  `provenance.repeatCount: 3`; `model.declaration` states the E2B normalisation and why in words.
+  **FAIL if:** a build id is a bare version with no sys-crate attribution; a `sha256` is absent/masked; the
+  declaration is missing or generic ("best model").
+  **Mutation that MUST redden it:** change one `sha256` byte → F-284's identity agreement and F-277's
+  refusal both redden; drop `model.declaration` → this row alone.
+  - **Receipt:** the `model` + `runtimes` blocks verbatim.
+
+## F-276 (R-1.3 / ST-7, ST-8, ST-9 — QA-4) — measured means 3 repeats + a recomputable spread; blocked means no numbers
+
+- [ ] **F-276.** For every `arms[]` and `ladder.rungs[]` entry read `status`, `repeats[]`, `spread`, `blockedReason`.
+  **Expected:** `status` ∈ {`measured`, `blocked`, `not-run`}. A **measured** entry has exactly **3**
+  `repeats[]`, each with numeric `ttftMicros` + `decodeTokPerSec`, and a `spread` triple EQUAL to the
+  min/median/max of those three numbers (recompute by hand and quote the arithmetic). A **blocked** entry
+  has a NON-EMPTY `blockedReason` and NO `repeats` / NO `spread` / NO `ttftMicros` / NO `decodeTokPerSec`.
+  **FAIL if:** a blocked entry carries a number; a measured entry has 2 or 4 repeats; a spread that does not
+  equal its own repeats; `blockedReason` of `""`/`"n/a"`.
+  **Mutation that MUST redden it:** give a `blocked` arm a `decodeTokPerSec`; drop one repeat.
+  - **Edge:** this is the row that stops a BLOCKED arm from reading as satisfied — the verdict wording rule
+    is in the block header.
+  - **Receipt:** the per-arm table (status, 3 numbers, spread, reason).
+
+## F-277 (R-3.1 + R-1.3 / ST-7 — QA-5) — a tampered model is REFUSED before it is measured
+
+- [ ] **F-277.** `powershell -File .opencode/tests/companion/check-engine-levers.ps1 -HashRefusal`. The script builds `.opencode/tmp/3281/hash-refusal/` with the two large GGUFs HARDLINKED, the `mtp` drafter COPIED and one byte overwritten with the length preserved, then attempts one rung-0 measurement.
+  **Expected:** the three resolved paths with measured `size` + `sha256`; the **untampered control arm
+  measures**; the tampered arm prints `REFUSED <arm> <path> declared=<sha> measured=<sha>`, exits non-zero;
+  **no report file exists** for the offending arm and no `companion.score` span is produced for it.
+  **FAIL if:** the tampered arm measures; there is no control arm (a refuse-everything script is not a pass);
+  the check is size-only (the corruption preserves length on purpose — `paths.rs:131-149` is size-based).
+  **Mutation that MUST redden it:** compare the file against its own measured hash (a tautology) → the
+  tampered arm measures and the "no report exists" clause reddens.
+  - **Receipt:** the printed path/size/hash table + the refusal line + `Test-Path` = `False`.
+
+## F-278 (R-2.1 / ST-3, ST-4 — QA-6) — five levers, applied with no rebuild, effective reported
+
+- [ ] **F-278.** `check-engine-levers.ps1 -Levers`: one engine start per axis, exactly one variable set — `FREDO_COMPANION_TEST_DECODE_PATH=plain`, `_DRAFT_DEPTH=3`, `_MMAP=off`, `_UBATCH=1024`, `_GPU_LAYERS=all`. Read each `fredo companion probe` JSON `engineConfig`.
+  **Expected:** per axis `requested.<axis>` == `effective.<axis>` == the set value, `applied.<axis>` is
+  `true`, and `leverSource` is exactly that ONE variable name. `_GPU_LAYERS=all` ⇒
+  `effective.gpuLayers == effective.modelLayers` with `modelLayers > 0`. The script prints the `fredo`
+  binary's path + `LastWriteTimeUtc` before and after — **identical** (the "no rebuild" reading).
+  **FAIL if:** `effective` disagrees with `requested` while `applied` is `true`; `leverSource` lists a
+  variable that was not set; the binary's write time moved (a rebuild happened).
+  **Mutation that MUST redden it:** parse `_UBATCH` into `EngineConfig` but leave `context_params` on
+  `COMPANION_N_UBATCH` → `effective.ubatch` ≠ `requested.ubatch` with `leverSource` still naming it.
+  - **Edge:** a SECOND env read at build time (instead of the one `EngineConfig` on `EngineState`).
+  - **Receipt:** the five `engineConfig` blocks + the two binary timestamps.
+
+## F-279 (R-2.2 / ST-3, ST-4 — QA-7) — a value the engine did not honour is `applied:false`
+
+- [ ] **F-279.** `check-engine-levers.ps1 -Levers` case `gpu-layers-clamp`: `FREDO_COMPANION_TEST_GPU_LAYERS=65535` on the pinned E2B.
+  **Expected:** `effective.gpuLayers == effective.modelLayers` (the loaded model's `n_layer`, read back —
+  never typed); `applied.gpuLayers == false`; `notApplied[]` has `{axis:"gpuLayers", reason:<non-empty,
+  names the layer count>}`; `requested.gpuLayers` is still `65535`. Control in the same run: `all` ⇒
+  `applied.gpuLayers == true`.
+  **FAIL if:** the requested value appears in `effective`; `applied:true` after a clamp; `modelLayers` typed
+  rather than read.
+  **Mutation that MUST redden it:** report `requested` in the `effective` slot; always answer `applied:false`.
+  - **Edge (QA-D1, plan-blocking):** the `ubatch` clamp is **UNREACHABLE** — `§A`'s domain caps at 2048 and
+    `n_batch` is the same 2048 (`thread.rs:730`, `:821`). This row does **not** require a ubatch
+    `notApplied` leg; if the Architect widens the domain, add that leg here.
+  - **Receipt:** the `gpuLayers` case + the `all` control case.
+
+## F-280 (R-2.3 / ST-3 — QA-8) — a malformed lever refuses the start (typed), never an inert start
+
+- [ ] **F-280.** `check-engine-levers.ps1 -Malformed`, one run per value: `_DECODE_PATH=speculative2`, `_DRAFT_DEPTH=0`, `_DRAFT_DEPTH=5`, `_MMAP=maybe`, `_UBATCH=abc`, `_UBATCH=16`, `_GPU_LAYERS=0`, `_GPU_LAYERS=-1`.
+  **Expected:** each run: the engine does NOT start; the wire code is **`engineConfigInvalid`** (never
+  `engineStartFailed`, never a raw library string); the detail NAMES the variable and the accepted domain;
+  `fixtures: []` and `total: 0`; exit code non-zero and RECORDED. Control: `_DECODE_PATH=plain` **with**
+  `_UBATCH=abc` still refuses.
+  **FAIL if:** any value starts the engine; a fixture is scored; the code is generic; the detail omits the
+  variable or the domain; the exit code is not recorded.
+  **Mutation that MUST redden it:** make one axis fail inert → that run scores fixtures.
+  - **Edge (QA-D2):** a BLANK value has no declared rule — record its observed behaviour for all five and
+    FAIL a blank that yields a scored run with no accounting.
+  - **Receipt:** eight refusal lines + the plain-path control.
+
+## F-281 (R-2.4 / ST-3 — QA-9) — unset ⇒ today's constants, byte-identically (equality with a non-vacuity control)
+
+- [ ] **F-281.** `check-engine-levers.ps1 -InertUnset` (it clears and PRINTS the `FREDO_COMPANION_TEST_*` namespace it cleared) + `cargo test --locked engine_config_is_inert_when_no_lever_is_set context_params_carry_the_reference_defaults`.
+  **Expected:** unset reading = `leverSource: []` and `effective.{decodePath,draftDepth,mmap,ubatch,gpuLayers}`
+  = {compiled `SHIPPED_DECODE_PATH`, `2`, `on`, `2048`, `modelLayers`}, each `applied: true`. The
+  pre-existing pins `thread.rs:1221-1238` and `:1351` PASS with their assertions **byte-identical** (quote
+  both lines) — the INDEPENDENT second source (G-469).
+  **FAIL if:** either reading is empty (two empty readings are equal); `modelLayers` is 0/absent; a default
+  moved; the pins' assertion text changed.
+  **Mutation that MUST redden it:** change a default (mmap off / ubatch 1024) → the unset reading AND the
+  pre-existing pin both move; aim the probe at a scratch config → `modelLayers` = 0/absent.
+  - **Receipt:** both readings side by side + the two pin lines + the cleared-namespace print.
+
+## F-282 (R-3.2 / ST-6, ST-4 — QA-10) — `ttftMicros` is the engine's own clock
+
+- [ ] **F-282.** `cargo test --locked result_serializes_the_contract_field_set`; then one scored run `fredo companion score --report .opencode/tmp/3281/p1/ttft.json` (via `run-exitcode.ps1`); read the report. Static leg: read the first-sample site in `engine/mtp.rs`.
+  **Expected:** the sorted-key pin's expected vector INCLUDES `ttftMicros` (widened, not relaxed — quote
+  the 13-key list); every fixture record carries `ttftMicros > 0`; `prefillMicros` and `latencyMs` are still
+  present/positive; the report carries `engineConfig`; the capture site uses the SAME `Instant` as
+  `prefill_micros` (quote `file:line`).
+  **FAIL if:** the key is absent from the pin (a widened pin that drops a key is a relaxation); a record
+  carries `ttftMicros: 0` on a scored turn; the field is computed in the CLI from a wall clock.
+  **Mutation that MUST redden it:** revert the field → the key-set pin reddens; move the capture to the
+  caller → the static leg fails while the number stays `>0` (which is why the static leg exists).
+  - **Edge:** a typed-failure turn leaves the field at its default — that must never become a rate.
+  - **Receipt:** the pin line + one report record + the `mtp.rs` `file:line`.
+
+## F-283 (R-3.3 / ST-9 — QA-11) — every rate is derived from counters; one repeat count; zero-denominator refusal
+
+- [ ] **F-283.** `reduce-engine-baseline.ps1` over the committed raw reports; recompute by hand per arm/rung from `completionTokens` / `decodeMicros` / `promptTokens` / `prefillMicros`. Then the mutation on a `.opencode/tmp/3281/` scratch copy: `decodeMicros: 0` on one repeat.
+  **Expected:** every published rate equals the recomputation to 3 decimals (pooled SUMS, never a mean of
+  ratios); every arm and rung carries the SAME `repeatCount` (3); the reducer refuses (exit 2, naming the
+  offender) on a missing repeat, a zero denominator, an `engineConfig`/lever disagreement, or per-repeat
+  identity disagreement; the scratch mutation produces that refusal and no rate.
+  **FAIL if:** a rate cannot be reproduced; a legitimate `0.0` acceptance with a non-zero denominator is
+  refused (G-271); the mutation publishes `Infinity`/`0`.
+  **Mutation that MUST redden it:** hand-write a rate into the record → recomputation diverges.
+  - **Edge:** the MTP counters are process-CUMULATIVE — a second run must not double-count.
+  - **Receipt:** the recomputation table + the refusal transcript (exit code, named repeat).
+
+## F-284 (R-3.4 / ST-9, ST-8 — QA-12) — A / A′ / B comparable by construction, each number attributed
+
+- [ ] **F-284.** Read `model`, every entry's `engineConfig.effective`, `provenance.basis`; cross-read each arm's `engine-baseline/<arm>/identity/repeat-<n>.json`.
+  **Expected:** one sha256 set across every arm and rung, equal to `model.files[]`; every `effective` shows
+  `ctx 131072` and `temp 1.0 / top_p 0.95 / top_k 64` (quote the run's `settings: …` echo, asserted in-run);
+  `provenance.basis` names the TTFT and decode basis per runtime (`ttftMicros` / `completionTokens per
+  decodeMicros` for `B`; `timings.prompt_ms` / `timings.predicted_per_second` for `A`/`A-prime`) and states
+  the template difference; every number traces to a raw report that EXISTS.
+  **FAIL if:** two arms claim different sha256 sets; a value differs from the four reference values; a
+  rate's basis is unstated; a measured number has no raw report behind it.
+  **Mutation that MUST redden it:** an identity file whose sha differs from `model.files[]` → the reducer
+  refuses; a hand-typed `A` number → no report, red.
+  - **Edge:** with `A`/`A-prime` BLOCKED this row asserts the sha-set/values/basis over the arms that RAN and
+    the AC-3 clause is recorded **PARTIAL** — never widened to cover an unrun arm.
+  - **Receipt:** the sha-set table + the four reference values + the basis block.
+
+## F-285 (R-4.1 / ST-7, ST-9 — QA-13) — one rung at a time, cumulative, both deltas recorded
+
+- [ ] **F-285.** Read `ladder.order`, each rung's `levers`, `deltaVsPrevious`, `deltaVsShipped`; cross-read each repeat's `engineConfig`.
+  **Expected:** `order` = `["R0-shipped","R1-plain","R2-mmap-off","R3-ubatch-512","R4-reduced-layers"]`;
+  rung k = rung k−1 plus exactly ONE lever (`R1` `decodePath:"plain"`; `R2` `mmap:"off"`; `R3`
+  `ubatch:512`; `R4` `gpuLayers = max(1, floor(modelLayers/2))` from the LIVE read-back); both deltas carry
+  `decodeTokPerSec`, `percent`, `ttftMicros`; every repeat's `effective` agrees with its rung's levers.
+  **FAIL if:** a rung moves two levers; a delta is missing; `R4`'s layer count is a typed literal; a repeat's
+  config disagrees with its declared levers.
+  **Mutation that MUST redden it:** run `R3` with mmap still on while declaring `R2`'s levers → the reducer's
+  disagreement refusal.
+  - **Edge:** build drift is NOT a lever rung (no lever changes the binary) — it is `buildDrift` (F-288); no
+    `R5` is required.
+  - **Receipt:** the rung/lever table + both delta blocks.
+
+## F-286 (R-4.2 / ST-9 — QA-14) — the shipped configuration is the recomputed winner
+
+- [ ] **F-286.** Recompute LR-1…LR-7 from the record's own numbers; compare with `decision.winner` and the reducer's printed `WINNER:` line.
+  **Expected:** eligibility per LR-1 (3 repeats, identity equal, `fixturesTotal` == the committed set, no
+  BLOCKED) and LR-2 (`passed == total` in EVERY repeat); winner = highest MEDIAN pooled decode (LR-3); the
+  printed line names the same rung with median + min/max; `winnerReason` states the rule applied.
+  **FAIL if:** the winner is not the recomputed median winner; a rung with one failed fixture in one repeat
+  ships; the record asserts a winner without `winnerReason`.
+  **Mutation that MUST redden it:** name the second-best rung → the median comparison reddens.
+  - **Receipt:** the recomputation table + the `WINNER:` line + `decision.winner`.
+
+## F-287 (R-4.3 / ST-9 — QA-15) — "no rung wins" is a complete outcome
+
+- [ ] **F-287.** Recompute LR-7 (`min` of the rung's 3 > `max` of the other's 3) and read the `decision` block.
+  **Expected:** if no eligible rung beats `R0-shipped`, then `winner == "R0-shipped"` AND the record contains
+  an explicit "no measurable improvement was found" sentence WITH the best candidate's numbers and how far
+  it missed. That is a **PASS**.
+  **FAIL if:** a winner whose `min` ≤ `R0-shipped`'s `max`; a "no change" record with no candidate numbers.
+  **Mutation that MUST redden it:** claim a winner whose min does not exceed the baseline's max.
+  - **Receipt:** the LR-7 arithmetic + the decision block.
+
+## F-288 (R-4.4 / ST-8, ST-9 — QA-16) — an unstaged reference is BLOCKED with its own text
+
+- [ ] **F-288.** Read `arms[]` `A`, `A-prime`, `A-e4b` and `buildDrift`: `status`, the refusal text, and whether numbers exist.
+  **Expected:** each is `measured` or `blocked` (`A-e4b`: `not-run` naming the unstaged E4B GGUF + drafter);
+  `blocked` ⇒ NON-EMPTY `blockedReason` quoting the tool's own stderr/stdout (VRAM/fit refusal, absent asset
+  name, network error) and **no numbers**; `buildDrift` likewise. A `measured` entry traces to a raw report.
+  **FAIL if:** a synthesised `A-prime` number; the remembered E4B figure (`2.83 s` / `8.97 s`) appears as an
+  arm number; `blockedReason` paraphrased to "unavailable".
+  **Mutation that MUST redden it:** copy the E4B figure into an arm → no raw report → red.
+  - **Edge:** with `A`/`A-prime` blocked the AC-1/AC-3 wording rule applies (`PARTIAL`).
+  - **Receipt:** the four statuses + the exact refusal text(s).
+
+## F-289 (R-5.1 + R-5.3 — POSITIVE / ST-5 — QA-23) — the plain path EXISTS behind the policy (the G-526 replacement for R-86)
+
+- [ ] **F-289.** `check-engine-levers.ps1 -PlainPath` leg `plain-scored`: one scored run with `_DECODE_PATH=plain`.
+  **Expected:** `status:"scored"`, `total: 7`, `failed: 0`; `ΣmtpDraftsProposed == 0` **and**
+  `ΣmtpDraftsAccepted == 0`; `decodeTokPerSec > 0`; `engineConfig.decodePath == "plain"`. CONTROL in the same
+  invocation: the `R0` speculative run's `ΣmtpDraftsProposed > 0`.
+  **FAIL if:** the plain run drafts anything; the control run also reports zero (a script that reports zero
+  for both worlds proves nothing, G-520); `total != 7`.
+  **Mutation that MUST redden it:** the plain path still calls `session.draft()` (the #3235 `ref-nonspec`
+  mistake) → `ΣdraftsProposed > 0`.
+  - **Why this row exists in this shape:** `regression.md` **R-86** and
+    `companion-embedded-engine/functional.md` **F-7(c)** assert the ABSENCE of a non-speculative path. That
+    absence is **INVERTED** by this spec (G-526) — the surviving requirement is the narrower "no
+    FAILURE-DRIVEN fallback" (F-292). Do not execute R-86/F-7(c) as written.
+  - **Receipt:** the plain report + the `R0` control's drafts sum.
+
+## F-290 (R-5.1 / ST-5, ST-10, ST-4 — QA-17) — a no-lever start reports the COMPILED default
+
+- [ ] **F-290.** `check-engine-levers.ps1 -InertUnset`: read `engineConfig.decodePath` + `draftDepth`; grep `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH` in `engine/decode_path.rs`; read `decision.shippedDefault`.
+  **Expected:** the wire values EQUAL the compiled constants (quote the constant's line and the wire value
+  side by side); `decision.shippedDefault` agrees; `leverSource: []`.
+  **FAIL if:** the constants do not exist; the wire value is a hardcoded literal that disagrees with them;
+  the record's `shippedDefault` disagrees with the constants.
+  **Mutation that MUST redden it:** after ST-10 flips the constant, leave the wire value a literal → the
+  side-by-side disagrees.
+  - **Deliberately not asserted:** the constant's VALUE (ST-10 may flip it — asserting a literal would redden
+    a correct flip). **And no row asserts the ABSENCE of the plain path** (G-526; see F-289/F-292).
+  - **Receipt:** the constant line + the wire value + `shippedDefault`.
+
+## F-291 (R-5.2 / ST-10 — QA-18) — the winner is baked, or the NO-OP is explicit and named
+
+- [ ] **F-291.** Read `decision.winner` + `decision.shippedDefault`; read `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH`; check the bake commit (`git show --stat`).
+  **Expected:** EITHER the constants equal the winner's `decodePath`/`draftDepth` and `shippedDefault` names
+  the confirmation run, OR the record carries an explicit NO-OP naming the winner. No third state.
+  **FAIL if:** a recorded winner the constants do not reflect; a NO-OP with no winner named; a bake with no
+  `shippedDefault` update.
+  **Mutation that MUST redden it:** record `R1-plain` while the constant is `Speculative`.
+  - **Receipt:** the constant lines + the winner + the record's `shippedDefault`.
+
+## F-292 (R-5.3 / ST-5 — QA-19) — an init failure is typed, and the plain path is NOT a fallback (two channels)
+
+- [ ] **F-292.** `check-engine-levers.ps1 -PlainPath` leg `speculative-init-fail` + the dispatcher count assertion ST-5 authors (quote its RESOLVED test id and output — this row names the assertion, never an invented id, G-419). Induction: `.opencode/tmp/3281/init-fail/` = the three GGUFs with the `mtp` drafter a same-LENGTH copy whose GGUF magic is zeroed (the size precheck passes, the load fails).
+  **Expected (TWO INDEPENDENT CHANNELS, G-500):** (a) the live run reports the typed **`mtpInitFailed`** with
+  `total: 0` / `fixtures: []` (never a generic start error, never a scored run); (b) the count assertion
+  PASSES, asserting **the plain generator was invoked 0 times on a speculative init failure**. Control: with
+  `_DECODE_PATH=plain` the path is a POLICY value read at start — no failed-speculative step precedes it.
+  **FAIL if:** a generic/raw error is the primary copy; a fixture is scored; the assertion is missing; a
+  `plain` selection is reached BECAUSE the speculative one failed.
+  **Mutation that MUST redden it:** make a speculative failure silently call `generate_plain` → the count
+  assertion reddens while the live token may stay identical (this is why two channels are mandatory).
+  - **Edge:** `MtpInitFailed` keeps its meaning for the speculative path (`engine/mod.rs:163`).
+  - **Receipt:** the live refusal + the pin output + the corruption method.
+
+## F-293 (R-5.4 / ST-9 — QA-20) — the selected path's economics, recomputable
+
+- [ ] **F-293.** Read `decision.economics`; recompute the acceptance rate from the winner's counters.
+  **Expected:** `draftDepth`, `acceptanceRate`, `expectedTokensPerStep`, and the alternative
+  (`plain = 1.0 tokens per decode step`); `acceptanceRate` == `Σaccepted / Σproposed` over the winner's
+  repeats (quote the arithmetic), or `null` with a stated reason on the plain path;
+  `expectedTokensPerStep` == `1 + p + p²` with that `p`, or `1.0` for plain.
+  **FAIL if:** `1.0` claimed for a speculative winner; economics with no acceptance source.
+  **Mutation that MUST redden it:** publish `1.0` tokens/step beside a speculative path.
+  - **Receipt:** the economics block + the recomputation.
+
+## F-294 (R-6.1 / ST-11, ST-9 — QA-21) — the claim is a rate, not an impression
+
+- [ ] **F-294.** Read `decision.shippedDefault.confirmationRun` and the SELECTED `## Tests Runs` verdict text.
+  **Expected:** TTFT (ms) and decode tok/s for the shipped configuration AGAINST `R0-shipped`, with
+  `repeatCount: 3` and the spread (`min`/`median`/`max`) for BOTH, naming each number's basis.
+  **FAIL if:** "feels snappier"/"feels faster"/"noticeably" appears; a rate without a repeat count or a
+  spread; a claim with no baseline comparator.
+  **Mutation that MUST redden it:** replace the numbers with a qualitative sentence.
+  - **Edge:** a within-noise result stated as "no measurable improvement, R0 ships" WITH both spreads is a
+    PASS, not a FAIL.
+  - **Receipt:** the verdict paragraph + the confirmation block.
+
+## F-295 (R-6.2 / ST-11 — QA-22) — the shipped numbers come from a NO-LEVER run, and a levered run is REFUSED
+
+- [ ] **F-295.** `powershell -File .opencode/tests/companion/confirm-shipped-config.ps1` with the `FREDO_COMPANION_TEST_*` namespace verified absent; then the CONTROL leg with `FREDO_COMPANION_TEST_UBATCH=1024` exported in the ambient environment.
+  **Expected:** leg 1 — `leverSource` EMPTY in every repeat, every repeat's `engineConfig.effective`
+  IDENTICAL to the winner's configuration, `shippedDefault.confirmationRun` carries 3 repeats + spread, and
+  the record was regenerated by the reducer. Leg 2 — the script REFUSES, names the ambient variable, and
+  writes no confirmation block.
+  **FAIL if:** leg 1 has any non-empty `leverSource`; the effective config is merely "close"; leg 2 measures.
+  **Mutation that MUST redden it:** drop the `leverSource` refusal → a levered run is folded into
+  `shippedDefault`.
+  - **Edge:** the script must PRINT the namespace it cleared (a stale shell export is the commonest accident).
+  - **Receipt:** both legs' output + the confirmation block.
+
+## F-296 (NFR / ST-3, ST-4 — QA-24) — engine start does not regress; no start-time hashing
+
+- [ ] **F-296.** `cargo test --locked` the start-budget pin; measure engine-ready wall time from three probe starts; read the start path (`models.rs`, `paths.rs`, `thread.rs`) for a hash call.
+  **Expected:** `DEFAULT_START_BUDGET` is still `120 s` (`handle.rs:40`); three measured starts inside the
+  budget and not materially above the pre-slice reading (record all three + the reference); NO `sha256` of a
+  model file on the start path (the only verification stays at download time, `model_download.rs:376`).
+  **FAIL if:** the budget moved; a start exceeds it; a start-time hash appears.
+  **Mutation that MUST redden it:** hash the 2.6 GB model at start → the budget is exceeded.
+  - **Receipt:** the three durations + the pin line + the hash-grep hit list.
+
+## F-297 (NFR — QA-25) — build clean, zero warnings, no `#[allow]`
+
+- [ ] **F-297.** From `apps/tauri/src-tauri/`: `cargo check --locked`, `cargo clippy --locked -- -D warnings`; grep the changed Rust files for `#[allow(`; confirm each new pin EXECUTES.
+  **Expected:** both commands exit 0 with ZERO warnings; no `#[allow(...)]` in the changed files; the new
+  pins report a NON-ZERO executed count (G-435 — a filter that selects nothing is not a pass).
+  **FAIL if:** any warning; any new `#[allow]`; a new pin that early-returns without the GGUFs.
+  **Mutation that MUST redden it:** `#[allow(dead_code)]` on `engine_config.rs`; gate a pure-rule pin behind
+  the models lever.
+  - **Receipt:** both command summaries + the grep hit list + the executed counts.
+
+## F-298 (NFR / ST-9 — QA-26) — the record is byte-deterministic
+
+- [ ] **F-298.** `Get-FileHash` the committed `engine-baseline.json`; re-run `reduce-engine-baseline.ps1` over the same raw reports; `Get-FileHash` again.
+  **Expected:** the two hashes are IDENTICAL (quote both); the reducer emits a fixed rung order and fixed
+  rounding, with no timestamp outside `provenance.measuredAtUtc`.
+  **FAIL if:** the hashes differ; a clock value appears in the decision block.
+  **Mutation that MUST redden it:** hand-edit one digit in the record; add `DateTime.Now` to the decision.
+  - **Receipt:** the two hashes + the re-run's printed `WINNER:` line.
+
+## F-299 (NFR / ST-8 — QA-27) — the staging disk floor refuses
+
+- [ ] **F-299.** `run-reference-arms.ps1 -MinFreeBytes <a value above the host's free bytes>`, then the default run.
+  **Expected:** the script prints `deviceFreeBytes` and REFUSES (non-zero, naming the floor and the shortfall)
+  below the floor; with the default floor (~10.6 GB free) it proceeds to the stage step.
+  **FAIL if:** the forced-above-free run stages anyway; the free-byte reading is absent.
+  **Mutation that MUST redden it:** remove the floor check → the forced run stages.
+  - **Edge:** a `BLOCKED` stage AFTER a passing floor is legitimate (F-288), not a failure of this row.
+  - **Receipt:** both runs' output + the printed free bytes.
+
+## F-300 (NFR — QA-28) — the sampler values and the window do not move
+
+- [ ] **F-300.** `cargo test --locked` the sampler/window pins; read the score run's in-run echo; `git diff origin/main...spec/3281 -- apps/tauri/src-tauri/src/applications/llm_server/engine/sampling.rs`.
+  **Expected:** `temp 1.0`, `top_p 0.95`, `top_k 64`, `ctx_size 131_072` unchanged (quote the pin lines); the
+  run echoes `temp=1.0 top_p=0.95 top_k=64 ctx=131072`; `sampling.rs`'s value lines are byte-identical
+  (comment-only hunks allowed).
+  **FAIL if:** any value moves; the echo is absent (then "asserted in the run" is a source-only claim).
+  **Mutation that MUST redden it:** `top_k` 64→48 → the in-run assertion refuses before the engine starts.
+  - **Receipt:** the pin lines + the echo + the diff.
+
+## F-301 (NFR — QA-29) — the pipeline harness total does not drop
+
+- [ ] **F-301.** `powershell -File .opencode/scripts/test-scripts.ps1` (the gate's own command).
+  **Expected:** total ≥ **316** with `0 failed` (the `origin/main` baseline is 316/316; this spec may grow
+  it, never shrink it). Quote the harness's total/passed/failed line — the POPULATION is the whole harness
+  (G-524), not a filtered subset.
+  **FAIL if:** total < 316; any failure; a filtered subset offered as the population.
+  **Mutation that MUST redden it:** delete a harness action / a suite fixture → the total drops.
+  - **Edge:** a run REFUSED by the harness run-lock (`.opencode/tmp/harness-run.lock`) is not a reading —
+    report the holder; never record a lock refusal as a total.
+  - **Receipt:** the harness summary line.
+
+## F-302 (NFR / ST-7, ST-9 — QA-32) — the fixture set is SEVEN and DERIVED from the baseline
+
+- [ ] **F-302.** Read `ladder.fixtureSet` + `.opencode/tests/companion/score-baseline.json`; run the reducer against a scratch baseline copy with one fixture REMOVED.
+  **Expected:** `ladder.fixtureSet.ids` equals the file's seven ids verbatim (`text-chat`, `skill-open-app`,
+  `schema-doom-plan`, `vision-screen-text`, `vision-dense-text`, `audio-clip`, `long-prompt-recall`);
+  against the reduced scratch baseline the expected set follows the FILE (6) and the seven-fixture reports
+  are refused rather than silently re-counted.
+  **FAIL if:** a hardcoded six (the `mtp-ab.ps1:33-34` shape) refuses today's seven; a hardcoded seven
+  survives the reduced-baseline leg.
+  **Mutation that MUST redden it:** hardcode 6; and hardcode 7.
+  - **Receipt:** the `fixtureSet` block + the two reducer runs' output.
+
+## F-303 (Runtime receipt / ST-7, ST-11 — QA-33) — the live leg
+
+- [ ] **F-303.** After the sweep, in a SEPARATE process, query `telemetry_spans` via the telemetry-query skill: `SELECT span_id, start_time_ns, attributes_json FROM telemetry_spans WHERE event_type = 'companion.score'`. Disclose the resolved store port/manifest.
+  **Expected:** NON-ZERO count, recent `max(start_time_ns)`, one row per fixture per repeat, `attributes_json`
+  carrying `fixtureId`/`passed`/`seed`/`promptTokens`/`completionTokens`/`prefillMicros`/`decodeMicros`/
+  `ttftMicros`. Keep the output VERBATIM in `## Tests Runs`.
+  **FAIL if:** zero rows; a run with no store endpoint (which prints the persistence-skipped sentence) is
+  cited as having spans; a fabricated query.
+  **Mutation that MUST redden it:** run the sweep without `--pg-port`/`--manifest` → zero rows.
+  - **Edge:** if the pool refuses `psql`, use the named telemetry fallback and DISCLOSE it.
+  - **Receipt:** the query output (the runtime receipt).
+
+## F-304 (Regression / ST-9 — QA-30) — `mtp-ab.ps1` is not re-pointed (byte-unchanged, with a control)
+
+- [ ] **F-304.** `Get-FileHash` `.opencode/tests/companion/mtp-ab.ps1` and `mtp-ab-decision.json`; `git diff origin/main...spec/3281 --` both paths; read the script's five-arm set + its DR-7 line. Compare a scratch copy with one character changed.
+  **Expected:** both files BYTE-UNCHANGED (empty diff) and the five-arm set `{d2-q4, d2-q8, d4-q4, d4-q8,
+  ref-nonspec}` + `DR-7` still present; both paths resolve and print a NON-EMPTY sha256; the scratch copy
+  compares UNEQUAL (G-469 non-vacuity).
+  **FAIL if:** a sixth arm or a DR-7 edit lands; both readings are empty (two empty readings are equal); the
+  script is asserted "green" — its `total == 6` shape is ALREADY stale against the seven-fixture tree
+  (#3235's committed contract), which is pre-existing and NOT this spec's subject.
+  **Mutation that MUST redden it:** extend the arm set → non-empty diff.
+  - **Receipt:** the two hashes + the empty diff + the inequality control.
+
+## F-305 (Regression / ST-3 — QA-31) — the backend policy is untouched; the layer lever cannot silently become CPU
+
+- [ ] **F-305.** `git diff origin/main...spec/3281 -- .../engine/device.rs` (must be empty); `cargo test --locked` the device/refusal pins; `check-engine-levers.ps1 -Levers` case `gpu-layers-zero` (`_GPU_LAYERS=0`).
+  **Expected:** the `device.rs` diff is EMPTY (mode projection, `GpuUnavailable`, `gpu_layers_for` unchanged);
+  `_GPU_LAYERS=0` is out of the declared domain (`1..=65535`) ⇒ typed `engineConfigInvalid`, never a silent
+  CPU run; the full-offload-lands-entirely-on-host refusal still fires.
+  **FAIL if:** `device.rs` moved; `_GPU_LAYERS=0` produces a CPU-scored run.
+  **Mutation that MUST redden it:** let `0` through as a CPU run; add a fallback in `device.rs`.
+  - **Receipt:** the empty diff + the refusal line + the device pins.
