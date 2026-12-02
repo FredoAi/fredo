@@ -1110,11 +1110,17 @@ foreach ($entry in $orderedArms) {
 }
 $aMedian = $null
 $aPrimeMedian = $null
-if ($null -ne $aArmEntry) {
-  $aMedian = Get-Field (Get-Field (Get-Field $aArmEntry 'spread') 'decodeTokPerSec') 'median'
+# Round-3 instrument fix (tester, disclosed): the arm entries above are IN-MEMORY
+# `[ordered]@{}` dictionaries, and on Windows PowerShell 5.1 `PSObject.Properties`
+# exposes only an OrderedDictionary's CLR properties, never its keys - so the old
+# `Get-Field (Get-Field (Get-Field ...))` chain returned $null here and the derived
+# reconciliation published null medians. Dot access reaches the keys; no expected
+# value, formula or threshold changes.
+if ($null -ne $aArmEntry -and $null -ne $aArmEntry.spread) {
+  $aMedian = $aArmEntry.spread.decodeTokPerSec.median
 }
-if ($null -ne $aPrimeArmEntry) {
-  $aPrimeMedian = Get-Field (Get-Field (Get-Field $aPrimeArmEntry 'spread') 'decodeTokPerSec') 'median'
+if ($null -ne $aPrimeArmEntry -and $null -ne $aPrimeArmEntry.spread) {
+  $aPrimeMedian = $aPrimeArmEntry.spread.decodeTokPerSec.median
 }
 $inversionRatio = $null
 if ($null -ne $aMedian -and $null -ne $aPrimeMedian -and [double]$aMedian -gt 0) {

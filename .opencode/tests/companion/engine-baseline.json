@@ -170,15 +170,15 @@
                             {
                                 "id":  "cuda-vulkan-inversion",
                                 "status":  "explained",
-                                "statement":  "A observed cpu and A-prime observed vulkan: the two arms did not run on comparable backends, so the nullx decode difference (null vs null tok/s) is a cpu-vs-vulkan difference and NOT evidence about CUDA-vs-Vulkan.",
+                                "statement":  "A observed cpu and A-prime observed vulkan: the two arms did not run on comparable backends, so the 3.101x decode difference (15.616 vs 48.43 tok/s) is a cpu-vs-vulkan difference and NOT evidence about CUDA-vs-Vulkan.",
                                 "arms":  {
                                              "A":  {
                                                        "observed":  "cpu",
-                                                       "decodeTokPerSec":  null
+                                                       "decodeTokPerSec":  15.616
                                                    },
                                              "A-prime":  {
                                                              "observed":  "vulkan",
-                                                             "decodeTokPerSec":  null
+                                                             "decodeTokPerSec":  48.43
                                                          }
                                          }
                             }
