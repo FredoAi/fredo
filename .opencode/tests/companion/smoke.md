@@ -575,3 +575,47 @@
       value → the junk run's verdicts/memory readout differ from the unset run.
   - **Edge:** a blank value and an unset variable are the SAME to the pure rule (`None` vs `Some("")`),
     so the row must show both, not one.
+
+---
+
+# Companion — Smoke (APPEND block for #3281 — the measured baseline, the lever, the plain path)
+
+> **Delivery:** APPENDED to `.opencode/tests/companion/smoke.md` after **S-70**. These are the measurement
+> slice's quick paths — **no app, no webview, no MCP driver** (the `fredo companion probe`/`score` CLI
+> shape, the #3232 S-51..S-54 precedent). **Verification policy: live.**
+> Full matrix: `functional.md` F-273..F-305 / `regression.md` R-107..R-114.
+> **Models absent** is the S-53 skip path (exit `3`) — never a PASS and never a product FAIL.
+
+- [ ] S-71: **The lever moves and the status tells the truth.** `powershell -File
+      .opencode/tests/companion/check-engine-levers.ps1 -Levers` and `-InertUnset`.
+      **Expected:** unset ⇒ `leverSource: []` and the five axes at the compiled defaults; each set axis ⇒
+      `requested == effective`, `applied: true`, `leverSource` naming exactly that variable; the `fredo`
+      binary's path + `LastWriteTimeUtc` identical before/after (no rebuild); `_GPU_LAYERS=65535` ⇒
+      `effective.gpuLayers == modelLayers` with `applied: false` and a `notApplied` reason.
+      **FAIL if:** any axis reports `requested` as effective; any run rebuilds the binary; a clamp reports
+      `applied: true`.
+- [ ] S-72: **A malformed lever refuses the start.** `check-engine-levers.ps1 -Malformed`.
+      **Expected:** every bad value (`speculative2`, `0`, `5`, `maybe`, `abc`, `16`, `0`, `-1`) ⇒ the engine
+      does not start, wire code `engineConfigInvalid`, the detail names the variable AND the domain,
+      `total: 0`, no fixture scored, exit code recorded; `_DECODE_PATH=plain` + `_UBATCH=abc` still refuses.
+      **FAIL if:** any value starts the engine or scores a fixture.
+- [ ] S-73: **The plain path scores, and drafts nothing.** `check-engine-levers.ps1 -PlainPath`.
+      **Expected:** with `_DECODE_PATH=plain` ⇒ `status:"scored"`, `total: 7`, `failed: 0`,
+      `ΣmtpDraftsProposed == 0`, `decodeTokPerSec > 0`; the `R0` speculative control in the same invocation
+      shows `ΣmtpDraftsProposed > 0`.
+      **FAIL if:** the plain run drafts; the control also reports zero.
+- [ ] S-74: **The record regenerates byte-identically and names a winner.** Re-run
+      `reduce-engine-baseline.ps1`; `Get-FileHash` before/after.
+      **Expected:** identical hashes; the printed `WINNER: <rung> (<median> tok/s, min/max)` line matches
+      `engine-baseline.json`'s `decision.winner`; the record carries `schemaVersion: 1`, `issue: 3281`,
+      `provenance.repeatCount: 3`.
+      **FAIL if:** the hashes differ; the winner line and the record disagree.
+- [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.** `confirm-shipped-config.ps1`
+      once clean, once with `FREDO_COMPANION_TEST_UBATCH=1024` exported.
+      **Expected:** leg 1 ⇒ `leverSource` empty, `effective` identical to the winner's configuration, the
+      confirmation block written; leg 2 ⇒ REFUSED, naming the ambient variable, nothing written.
+      **FAIL if:** a levered run is folded into `shippedDefault`.
+- [ ] S-76: **Gates + the harness.** `cargo check --locked`, `cargo clippy --locked -- -D warnings`,
+      `powershell -File .opencode/scripts/test-scripts.ps1`.
+      **Expected:** zero warnings, no new `#[allow]`, harness total ≥ **316** with `0 failed`.
+      **FAIL if:** a warning, a suppression, or a total below 316.
