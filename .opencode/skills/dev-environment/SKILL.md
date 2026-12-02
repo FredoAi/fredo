@@ -187,7 +187,8 @@ The bash sandbox forbids command chaining (`;`, `&&`, `|`) and multi-statement l
 Notes:
 - Pass the WHOLE command as the single `-Command` string; the inner sequence runs INSIDE the script file, so the caller's no-chaining rule does not apply.
 - Use it for `fredo open-terminal` exit-code rows (`opened`/`started`=0, `invalid-*`=1, app-not-running=2). The numeric mapping is also statically pinned by `cargo test` (`exit_code_for_response`), so a wrapper failure never re-FAILs a round on its own.
-- Read-only wrapper: it adds no behaviour to the command it runs.
+- **GUI-subsystem children ARE waited for (#3237).** Windows PowerShell 5.1 does not wait for a GUI-subsystem child and leaves `$LASTEXITCODE` null — a RELEASE `fredo.exe` is built `windows_subsystem = "windows"`, so a bare `fredo companion probe` used to return immediately and the wrapper captured 0 bytes while printing `EXITCODE=0`. The wrapper now pipes the inner command through `Out-String`, which drains the child's stdout to EOF: the child is waited for, its stdout is captured, and its real exit code reaches `EXITCODE=`.
+- **An empty capture is NAMED, never folded into a green (#3237, G-469).** When the child produces no stdout, the wrapper prints `STDOUT_EMPTY: no stdout bytes were captured …` instead of nothing. An empty capture is therefore visible and can never satisfy an output assertion by accident — a "it parses as ONE JSON object" check that passes on the empty string is a vacuous PASS. The marker does NOT change the exit code (a genuinely silent command still exits with its own code), so it is safe for callers that only assert `EXITCODE=`.
 - **Quoting caveat (G-342):** the inner command runs with PowerShell expression
   semantics, so a **double-quoted SQL identifier** (`SELECT "sessionId" …`) is mis-parsed
   (`NamedParameterNotFound`/`PositionalParameterNotFound`). Keep SQL inside a helper that

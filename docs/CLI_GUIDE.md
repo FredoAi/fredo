@@ -223,7 +223,7 @@ fredo companion probe [--prompt <TEXT>]
 Scores the committed companion **fixture set** and reports per-fixture pass/fail — the harness that turns an engine tuning change into a **measured delta** instead of an anecdote. Each fixture is scored against its OWN declared, structural expectation (an expected skill call, or a schema-validity predicate); the run's pass set is compared against a committed baseline, and any **regression** (a fixture that passed and now fails) is named and exits non-zero. Like `probe`, it is self-contained: it spawns its OWN in-process engine and needs no running app.
 
 ```bash
-fredo companion score [--baseline <PATH>] [--pg-port <N> | --manifest <PATH>] [--report <PATH>] [--fixtures <PATH>]
+fredo companion score [--baseline <PATH>] [--pg-port <N> | --manifest <PATH>] [--report <PATH>] [--fixtures <PATH>] [--kv-cache-spike]
 ```
 
 | Argument | Required | Description |
@@ -233,6 +233,7 @@ fredo companion score [--baseline <PATH>] [--pg-port <N> | --manifest <PATH>] [-
 | `--manifest` | No | The environment process-manifest path recording `ports.pg`, used to resolve the store port (the store seam's manifest lever). |
 | `--report` | No | Write the run's report JSON to this path, in addition to stdout. |
 | `--fixtures` | No | Override committed fixtures from a scratch JSON file — the deliberate-wrong-expectation seam used to drive a forced failure/regression. Each entry names a COMMITTED fixture id and replaces its expectation (and optionally its `seed`); the turn stays the committed one. An unknown id is a usage error (exit `2`). |
+| `--kv-cache-spike` | No | **Maintainer measurement probe (test-only).** Instead of scoring the fixture set, create one context per KV-cache candidate at the shipped 131,072-token window — `f16`, `q8_0`, `q4_0` — and print ONE JSON object carrying, per candidate, the typed creation outcome and `memory_breakdown()`'s per-buffer `model`/`context`/`compute` bytes, beside the device set and the model geometry. The candidate is selected by the test-only `FREDO_COMPANION_TEST_KV_CACHE` lever; the lever and this flag change **no shipped default** (see [the spike record](../../research/spikes/3237-quantized-kv-cache.md)). |
 
 **Behaviour.** It resolves the models directory from `FREDO_COMPANION_MODELS_DIR` (a non-blank value wins, else `<home>/fredo-models`), and with any of the three GGUF files absent it takes a **named skip** (see below). With the files present it starts its own engine, runs one turn per fixture through the SAME request path the chat command drives, scores each turn against the fixture's own expectation, diffs the process-cumulative MTP counters per fixture, compares the pass set against the baseline, and prints ONE JSON object on stdout.
 

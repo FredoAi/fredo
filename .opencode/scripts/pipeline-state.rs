@@ -1977,9 +1977,11 @@ fn mock_git(args: &[&str]) -> anyhow::Result<String> {
     mock_git_in("", args)
 }
 
-/// The mock's status-shaped git surface — for the one caller that reads git's exit
-/// status as a VERDICT rather than as success/failure (`git diff --quiet` over the
-/// product subtree: 0 = UNCHANGED, 1 = CHANGED, anything else = could not measure).
+/// The mock's status-shaped git surface — for the callers that read git's exit
+/// status as a VERDICT rather than as success/failure: `git diff --quiet` over the
+/// product subtree (0 = UNCHANGED, 1 = CHANGED, anything else = could not measure)
+/// and `git check-ignore` over a suite's paths (0 = some are ignored, 1 = none is,
+/// anything else = the question could not be answered — #3237).
 ///
 /// `mock_git` answers in `Result`, which cannot express "the command ran fine and the
 /// answer is NO" — folding "they differ" into an error is exactly the G-523 collapse
@@ -1999,8 +2001,14 @@ fn mock_git(args: &[&str]) -> anyhow::Result<String> {
 /// turn that pin green and prove nothing (G-520). Every other command routes through
 /// `mock_git` and reports its own outcome honestly.
 fn mock_git_status(args: &[&str]) -> anyhow::Result<(i32, String, String)> {
-    let sub = args.first().copied().unwrap_or("");
-    if sub == "diff" && args.iter().any(|a| *a == "--quiet") {
+    // A leading `-C <dir>` is resolved by the mock ADAPTER (the simulated world has no
+    // checkout directories), so the MODELLED arms below must look at the effective
+    // (dir-stripped) argv — otherwise `git -C <root> <sub>` never reaches them and the
+    // answer would depend on whether the caller prefixed a directory. The full argv is
+    // still what `mock_git` receives, so every other command keeps its routing.
+    let eff: &[&str] = if args.first() == Some(&"-C") { &args[args.len().min(2)..] } else { args };
+    let sub = eff.first().copied().unwrap_or("");
+    if sub == "diff" && eff.iter().any(|a| *a == "--quiet") {
         if mock_file(&["diff-fail"]).exists() {
             // 2 = the probe itself failed (a bad revision / a ref that will not
             // resolve) — the third state the predicate must not collapse.
@@ -2010,6 +2018,39 @@ fn mock_git_status(args: &[&str]) -> anyhow::Result<(i32, String, String)> {
             return Ok((0, String::new(), String::new()));
         }
         return Ok((1, String::new(), String::new()));
+    }
+    // `git check-ignore -- <paths>` (#3237): `tests-commit` asks the repository which
+    // suite paths its ignore rules exclude. The simulated world answers from a store
+    // file (`check-ignore`, one repo-relative path per line = the EXCLUDED set), and
+    // models all THREE arms so the offline harness can drive both directions plus the
+    // measurement failure:
+    //   0 (stdout names the ignored subset) — at least one path is excluded;
+    //   1 (empty stdout)                   — a MEASURED ZERO, nothing is excluded;
+    //   2 (stderr)                         — the question could not be answered
+    //                                        (`check-ignore-fail`), which must never
+    //                                        read as "nothing is ignored".
+    if sub == "check-ignore" {
+        if mock_file(&["check-ignore-fail"]).exists() {
+            return Ok((2, String::new(), "fatal: not a git repository (mock)".to_string()));
+        }
+        let requested = eff.iter().skip_while(|a| **a != "--").skip(1).copied().collect::<Vec<_>>();
+        let excluded = mock_read(&mock_file(&["check-ignore"]))
+            .map(|raw| {
+                raw.lines()
+                    .map(|l| l.trim().replace('\\', "/"))
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let hits: Vec<String> = requested
+            .iter()
+            .map(|p| p.trim().replace('\\', "/"))
+            .filter(|p| excluded.iter().any(|e| e == p))
+            .collect();
+        if hits.is_empty() {
+            return Ok((1, String::new(), String::new()));
+        }
+        return Ok((0, hits.join("\n"), String::new()));
     }
     // Every other command: its own result, mapped. A modelled failure carries the
     // failure code so the caller's third arm sees it (never a false verdict).
@@ -5032,7 +5073,14 @@ fn declared_staging_set(issue: u32, explicit: &[String]) -> anyhow::Result<Vec<S
 /// A declaration may only name paths inside the landing surface. Without this a caller
 /// could declare `apps/ui/src/App.tsx` and sweep PRODUCT code into a pipeline landing —
 /// the declared set would be doing the widening the allowlist exists to prevent.
-fn assert_declared_in_domain(issue: u32, actor: &str, phase: &str, declared: &[String], pathspec: &[&str]) -> anyhow::Result<()> {
+///
+/// The refusal is recorded through the CALLER'S sink (`EventSink`), because the two gates
+/// record evidence in different stores: the SPEC gate's refusal belongs to its issue log,
+/// while the MACHINE gate's belongs in the machine ledger. Passing an issue number made the
+/// machine verb's refusal land in `issues/0.jsonl` — a declared harness FIXTURE id whose log
+/// the validation run writes and sweeps (G-540 / G1) — so a real refusal could be erased by
+/// the next harness run while the gate that refused left no durable trace (#3237).
+fn assert_declared_in_domain(sink: EventSink, actor: &str, phase: &str, declared: &[String], pathspec: &[&str]) -> anyhow::Result<()> {
     let outside: Vec<String> = declared
         .iter()
         .filter(|p| !path_in_set(p, pathspec))
@@ -5041,8 +5089,8 @@ fn assert_declared_in_domain(issue: u32, actor: &str, phase: &str, declared: &[S
     if outside.is_empty() {
         return Ok(());
     }
-    append_event_attrs(
-        issue,
+    append_landing_event(
+        sink,
         "staging.refused",
         actor,
         phase,
@@ -5050,12 +5098,32 @@ fn assert_declared_in_domain(issue: u32, actor: &str, phase: &str, declared: &[S
         &format!("refused a declared staging set with {} out-of-domain path(s)", outside.len()),
         &[("paths", &outside.join(", ")), ("reason", "out-of-domain")],
     )?;
+    // A path that IS on the OTHER surface is the instructive case, and saying which one
+    // turns a bare refusal into a route: `research/spikes/**` is a SPEC record (corrected
+    // through `maint-pr`), while `.opencode/tests/**` belongs to the machine surface and
+    // the sole test author. Naming the surface is what stops the reader from concluding
+    // the path has no landing path at all (#3237's "no landing surface" finding).
+    let spec_only: Vec<String> = outside
+        .iter()
+        .filter(|p| path_in_set(p, MAINT_LANDING_PATHS) && !path_in_set(p, pathspec))
+        .cloned()
+        .collect();
+    let route = if spec_only.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n{} of them sit on the SPEC post-audit surface but NOT on this gate's: {}. That family is landed by the SPEC gate (`maint-pr`) for the spec that owns the record — this gate deliberately cannot carry it, because its review contract covers only the paths its required CI legs measure.",
+            spec_only.len(),
+            spec_only.join(", ")
+        )
+    };
     anyhow::bail!(
         "REFUSED: {} declared path(s) sit OUTSIDE the landing surface ({}): {}.\n\
-         A landing may only carry the pipeline's own edits and the product docs. Declaring a product path would make the DECLARATION the widening — the allowlist exists so no landing can reach product code, and it is not negotiable by naming the path.",
+         A landing may only carry the pipeline's own edits and the product docs. Declaring a product path would make the DECLARATION the widening — the allowlist exists so no landing can reach product code, and it is not negotiable by naming the path.{}",
         outside.len(),
         pathspec.join(", "),
-        outside.join(", ")
+        outside.join(", "),
+        route
     );
 }
 
@@ -5159,7 +5227,7 @@ fn last_staging_refusal(issue: u32) -> Option<String> {
 //
 //   * `MAINT_LANDING_PATHS` — the SPEC post-audit gate's surface (`maint-pr`): the
 //     pipeline's own edits, `.opencode/scripts`/`.opencode/skills`/the pipeline
-//     config, and the five product docs.
+//     config, the five product docs, and the merged SPEC RECORD (`research/spikes`).
 //   * the MACHINE landing surface (`machine_landing_paths()`, used by
 //     `land-machine-pr`) = the SAME set plus the durable test suites
 //     (`.opencode/tests`).
@@ -5172,6 +5240,30 @@ fn last_staging_refusal(issue: u32) -> Option<String> {
 // widen the very gate the closed-world declaration exists to bound. The extra entry
 // therefore lives in `machine_landing_paths()` and nowhere else, and `maint-pr`
 // refuses a declared `.opencode/tests/**` path as out-of-domain.
+//
+// WHY `research/spikes` GOES THE OTHER WAY — SPEC SURFACE ONLY (#3237, audit F-1/R-1).
+// `research/spikes/<N>-*.md` is the DELIVERABLE of a spike spec: it ships on the spec
+// branch, merges at `testing → audit`, and then lives on `main` as a merged record. When
+// the audit finds a wrong figure in it, NOTHING could land the correction: `MAINT_LANDING_PATHS`
+// did not name `research/`, and `machine_landing_paths()` = that set + `.opencode/tests`,
+// so BOTH gates refused by name and the erratum sat uncommittable. The correction a merged
+// spec record needs is its OWN spec gate's business — so the family is added HERE, to the
+// spec surface, and deliberately NOT to the machine surface.
+//
+// The machine surface is not merely a semantic mismatch for it, it is UNLANDABLE for it,
+// and that is the decisive reason: `land-machine-pr` merges ONLY on a green required check
+// and its `REQUIRED_LEGS` is `docs-validate`, which the `docs` path filter in
+// `.github/workflows/validate.yml` triggers on `docs/**`, `.opencode/tests/**`, the guard
+// scripts and `pipeline-state.rs` — NOT on `research/**`. A research-only machine landing
+// therefore reaches the keep with `docs-validate: SKIPPED` and is refused as
+// not-reviewable-green, correctly but uselessly: a surface that exists and cannot be
+// landed is not a correction path. The spec gate carries no such dependency (it is the
+// privileged writer, `--admin`, for the closing spec's own record).
+//
+// The widening stays BOUNDED: `maint-pr` still lands only a DECLARED set that must be
+// SET-EQUAL to the dirty in-domain paths, and every path must still attribute to this run
+// or to the trunk. Naming the family the spec actually produces — never `research/` as a
+// class — is exactly the "enumerate the justified members" rule (G-522).
 
 /// The in-domain allowlist for the SPEC post-audit gate (`maint-pr`), and the base set
 /// of the machine landing surface. Directory entries are prefix matches
@@ -5187,14 +5279,37 @@ const MAINT_LANDING_PATHS: &[&str] = &[
     "docs/SETUP.md",
     "docs/SECURITY.md",
     "docs/FAQ.md",
+    // #3237: a merged SPEC RECORD — the spike document a spike spec produces — must be
+    // correctable after the merge. Directory-prefix entry, so `research/spikes/<file>`
+    // matches and a sibling research note does not. See the module note above for why
+    // this rides the SPEC surface rather than the machine one.
+    "research/spikes",
 ];
 
-/// The MACHINE landing surface (`land-machine-pr`): `MAINT_LANDING_PATHS` plus the
-/// durable test suites. Composed at run time from the ONE spec list, never written as
-/// a second literal list, so an entry added there is on the machine surface too and
-/// the two cannot drift.
+/// Spec-surface families the MACHINE gate must NOT inherit. A named SUBTRACTION, not a
+/// second literal list, so the composition stays one-directional and an entry added to
+/// `MAINT_LANDING_PATHS` cannot silently become a machine path as well.
+///
+/// `research/spikes` (#3237): the machine surface's review contract is that every path it
+/// accepts is covered by the `docs` CI path filter, because its ONLY substantive required
+/// leg is `docs-validate` and that leg is triggered by `docs/**`, `.opencode/tests/**`, the
+/// guard scripts and `pipeline-state.rs` — **not** by `research/**`. Accepting a
+/// research-only landing here would build a PR that reaches the keep with
+/// `docs-validate: SKIPPED` and is then refused as not-reviewable-green, after minutes of
+/// waiting and with a stray `maint/*` PR left open. The domain boundary is where that
+/// refusal belongs: immediate, before any write, and naming the surface that DOES carry it.
+const MACHINE_SURFACE_EXCLUSIONS: &[&str] = &["research/spikes"];
+
+/// The MACHINE landing surface (`land-machine-pr`): `MAINT_LANDING_PATHS` minus
+/// `MACHINE_SURFACE_EXCLUSIONS`, plus the durable test suites. Composed at run time from
+/// the ONE spec list, never written as a second literal list, so an entry added there is
+/// on the machine surface too (unless it is a named exclusion) and the two cannot drift.
 fn machine_landing_paths() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = MAINT_LANDING_PATHS.to_vec();
+    let mut v: Vec<&'static str> = MAINT_LANDING_PATHS
+        .iter()
+        .copied()
+        .filter(|p| !MACHINE_SURFACE_EXCLUSIONS.contains(p))
+        .collect();
     v.push(".opencode/tests");
     v
 }
@@ -5766,10 +5881,12 @@ fn post_audit_maint_pr(
     body_file: Option<&str>,
 ) -> anyhow::Result<()> {
     // ALL post-audit SPEC paths ride the ONE PR: the pipeline's own edits + the
-    // product docs. This is the SPEC surface (`MAINT_LANDING_PATHS`), deliberately
-    // WITHOUT `.opencode/tests`: a suite change belongs to the sole test author /
-    // `tests-commit`, never to a spec's post-audit sweep. The machine verb composes
-    // the extra entry itself (`machine_landing_paths()`).
+    // product docs + the merged SPEC RECORD (`research/spikes/**`, which #3237 gave a
+    // correction path here — a spike document is the spec's own deliverable). This is the
+    // SPEC surface (`MAINT_LANDING_PATHS`), deliberately WITHOUT `.opencode/tests`: a
+    // suite change belongs to the sole test author / `tests-commit`, never to a spec's
+    // post-audit sweep. The machine verb composes the extra entry itself
+    // (`machine_landing_paths()`).
     let paths = MAINT_LANDING_PATHS;
     // Anything to commit at all?
     let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
@@ -5834,7 +5951,7 @@ fn post_audit_maint_pr(
     // needed: three files that no declaration named, one of which was attributable to
     // no branch at all.
     let declared = declared_staging_set(issue, &[])?;
-    assert_declared_in_domain(issue, actor, phase, &declared, paths)?;
+    assert_declared_in_domain(EventSink::Issue(issue), actor, phase, &declared, paths)?;
     // --- OWNERSHIP: never sweep ANOTHER live branch's deliverable into a merge -----
     // Independent of the declaration: content-loss is silent about authorship, and
     // this gate merges with `--admin`, skipping the required check. It also refuses an
@@ -6095,11 +6212,14 @@ fn pr_checks(pr: &str) -> anyhow::Result<Vec<CheckEntry>> {
     Ok(out)
 }
 
-/// The legs that must have RUN for this landing. Every path `land-machine-pr` accepts
-/// is inside its machine landing surface (`machine_landing_paths()` = the spec surface
-/// plus `.opencode/tests`), and every entry there is the `docs` path filter's territory
-/// — so `docs-validate` is the leg whose absence or skip means "the check said yes
-/// without measuring anything".
+/// The legs that must have RUN for this landing. Every path `land-machine-pr` accepts is
+/// inside its machine landing surface (`machine_landing_paths()` = the spec surface, MINUS
+/// the named `MACHINE_SURFACE_EXCLUSIONS` it cannot review, plus `.opencode/tests`), and
+/// every entry that survives that composition is the `docs` path filter's territory — so
+/// `docs-validate` is the leg whose absence or skip means "the check said yes without
+/// measuring anything". `research/spikes` is excluded from the surface for exactly this
+/// reason: the `docs` filter does not cover it, so a landing carrying it could never be
+/// reviewable-green (#3237).
 const REQUIRED_LEGS: &[&str] = &["docs-validate"];
 
 /// **A `skipped` leg is NOT a green.** `validate` is a rollup that explicitly accepts
@@ -6250,8 +6370,9 @@ fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyhow::Result<(
         anyhow::bail!("--branch must not contain whitespace: `{}`", branch);
     }
     // The machine landing surface COMPOSES the spec surface plus the durable test
-    // suites, so a suite row asserting a machine-owned guard can land without
-    // widening the spec gate (`maint-pr` keeps `MAINT_LANDING_PATHS`).
+    // suites, MINUS the named `MACHINE_SURFACE_EXCLUSIONS` (spec records whose CI legs
+    // this gate cannot run), so a suite row asserting a machine-owned guard can land
+    // without widening the spec gate (`maint-pr` keeps `MAINT_LANDING_PATHS`).
     let machine_paths = machine_landing_paths();
     let paths: &[&str] = &machine_paths;
     // The declared set is `--path` (or a manifest keyed by the optional anchor).
@@ -6261,7 +6382,7 @@ fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyhow::Result<(
             "REFUSED: land-machine-pr stages ONLY a DECLARED path set and none was declared. Pass `--path <repo-relative>` once per path this PR carries (repeatable), or write `.opencode/tmp/<N>/staging-claim.txt`. A verb that stages 'every dirty in-domain path' is what swept three foreign files onto `main` in #3271."
         );
     }
-    assert_declared_in_domain(0, actor, phase, &declared, paths)?;
+    assert_declared_in_domain(EventSink::Machine, actor, phase, &declared, paths)?;
     let root = project_root()?;
     // GUARD A — FIRST, before any write: every dirty in-domain path must be declared.
     // A dirty tree contains paths this landing does not own, and committing them would
@@ -7373,16 +7494,86 @@ fn normalize_line_endings(bytes: Vec<u8>) -> Vec<u8> {
     out
 }
 
+/// Which of the suite's repo-relative paths the repository's OWN ignore rules exclude.
+///
+/// THE DEFECT THIS CLOSES (#3237). The machine persists suite files through the GitHub
+/// Contents API, which never consults git — so `tests-commit` walked the feature directory
+/// and published whatever it found, `.gitignore` or not. Measured: three ~2 MB
+/// `console.log` llama.cpp transcripts under
+/// `.opencode/tests/companion/kv-cache/verify/<arm>/` (correctly covered by the repo's
+/// `*.log`) were committed to `main` while the SAME action's local-sync leg then reported
+/// `git add … failed: The following paths are ignored` — the rules were visible to git and
+/// bypassed by the action's own directory walk.
+///
+/// The persisted set must therefore be the set `git add` would accept, so the question is
+/// asked OF GIT (`check-ignore`) rather than re-implemented here: a second copy of git's
+/// ignore semantics would drift, and a drifted predicate silently changes what ships.
+///
+/// THREE STATES, never two (G-523): exit `0` = at least one path is ignored (stdout names
+/// them), exit `1` = a MEASURED ZERO (the rules exclude none of them), anything else (a
+/// signal kill reports `-1`) = the question could not be answered. "Could not ask" must
+/// never read as "nothing is ignored" — that collapse is precisely the bug — so it is an
+/// `Err` the caller fails closed on, naming the failed step.
+///
+/// Paths are BATCHED: `check-ignore` is invoked once per chunk, because a fixture-heavy
+/// suite can exceed the platform's argv limit, and a truncated argv would silently leave
+/// the tail of the set unmeasured.
+fn git_ignored_paths(root: &Path, rel_paths: &[String]) -> anyhow::Result<Vec<String>> {
+    const CHUNK: usize = 200;
+    let mut ignored: Vec<String> = Vec::new();
+    for chunk in rel_paths.chunks(CHUNK) {
+        let mut owned: Vec<String> = vec![
+            "-C".to_string(),
+            root.to_string_lossy().to_string(),
+            "check-ignore".to_string(),
+            "--".to_string(),
+        ];
+        owned.extend(chunk.iter().cloned());
+        let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+        let (code, out, err) = run_cmd_exit("git", &refs).map_err(|e| {
+            anyhow::anyhow!("`git check-ignore` could not be run ({}), so the persistable suite set is UNKNOWN", e)
+        })?;
+        match code {
+            0 => {
+                for line in out.lines() {
+                    let p = line.trim().replace('\\', "/");
+                    if !p.is_empty() && !ignored.iter().any(|i| *i == p) {
+                        ignored.push(p);
+                    }
+                }
+            }
+            // 1 = a MEASURED ZERO: the repository's rules exclude none of these paths.
+            1 => {}
+            other => anyhow::bail!(
+                "`git check-ignore` exited {} ({}), so whether the repository excludes these suite paths is UNKNOWN — refusing to persist rather than committing files the repo excludes",
+                other,
+                err.trim()
+            ),
+        }
+    }
+    Ok(ignored)
+}
+
 /// Persist one feature-domain test suite `.opencode/tests/<feature>/` to `main`.
 /// Returns the number of files persisted (0 when the suite does not exist yet).
 /// Reused by the `tests-commit` action and the transition side-effect.
 ///
-/// The WHOLE feature directory is persisted — every regular file at any depth, not
-/// just top-level `*.md`. A QA suite legitimately carries executable levers
-/// (`scripts/*.ps1`) and fixtures (`fixtures/**`); persisting only markdown dropped
-/// them from `main` SILENTLY and forced a developer to commit them on the spec
-/// branch instead (#3197). Silence is the defect: anything that cannot be persisted
-/// is collected and the call REFUSES LOUDLY, naming every unpersisted path.
+/// The WHOLE feature directory is persisted — every regular file at any depth that the
+/// REPOSITORY'S IGNORE RULES DO NOT EXCLUDE — not just top-level `*.md`. A QA suite
+/// legitimately carries executable levers (`scripts/*.ps1`) and fixtures (`fixtures/**`);
+/// persisting only markdown dropped them from `main` SILENTLY and forced a developer to
+/// commit them on the spec branch instead (#3197). Silence is the defect: anything that
+/// cannot be persisted is collected and the call REFUSES LOUDLY, naming every unpersisted
+/// path.
+///
+/// **The ignore filter (#3237).** `git check-ignore` decides which paths are excluded
+/// (`git_ignored_paths` documents why the question must be asked of git), and every
+/// EXCLUDED path is NAMED in the action's output. Dropping them silently would make the
+/// "the whole feature dir is persisted" claim untrue without saying so — an ignored
+/// evidence log is a legitimate resident of the suite directory, so the set difference is
+/// information, not noise. There is deliberately NO bypass switch: the persisted set is
+/// the set `git add` would accept, and a flag that commits ignored files would restore the
+/// exact defect (`main` tracking 2 MB transcripts the spec branch does not).
 ///
 /// TEXT content is persisted LF-normalized (CRLF→LF) and BINARY content is persisted
 /// byte-exact — `normalize_line_endings` documents why. The Contents API write bypasses
@@ -7390,7 +7581,8 @@ fn normalize_line_endings(bytes: Vec<u8>) -> Vec<u8> {
 /// CRLF blobs on `main` while every git-committed blob on `spec/<N>` carries LF, and
 /// `sync-spec-branch` then conflicted on EOL alone across whole files (#3145).
 fn persist_tests(feature: &str) -> anyhow::Result<usize> {
-    let dir = project_root()?.join(".opencode").join("tests").join(feature);
+    let root = project_root()?;
+    let dir = root.join(".opencode").join("tests").join(feature);
     if !dir.is_dir() {
         return Ok(0);
     }
@@ -7412,19 +7604,51 @@ fn persist_tests(feature: &str) -> anyhow::Result<usize> {
     if files.is_empty() {
         return Ok(0);
     }
+    // (absolute path, repo-relative path) — the repo-relative form is what the Contents
+    // API writes AND what `git check-ignore` must be asked about, so both derive from ONE
+    // computation and cannot disagree.
+    let entries: Vec<(std::path::PathBuf, String)> = files
+        .iter()
+        .map(|path| {
+            let rel_suffix = path.strip_prefix(&dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
+            (path.clone(), format!(".opencode/tests/{}/{}", feature, rel_suffix))
+        })
+        .collect();
+    // THE IGNORE FILTER: ask the repository which of these it excludes. A measurement
+    // failure propagates (fail closed — see `git_ignored_paths`).
+    let rels: Vec<String> = entries.iter().map(|(_, rel)| rel.clone()).collect();
+    let ignored = git_ignored_paths(&root, &rels)?;
+    let (excluded, included): (Vec<(std::path::PathBuf, String)>, Vec<(std::path::PathBuf, String)>) =
+        entries.into_iter().partition(|(_, rel)| ignored.iter().any(|i| i == rel));
+    if !excluded.is_empty() {
+        println!(
+            "IGNORED (NOT persisted — excluded by the repository's own ignore rules, as `git check-ignore` reports; named so the persisted set is never silently smaller than the directory): {}",
+            excluded.iter().map(|(_, rel)| rel.as_str()).collect::<Vec<_>>().join(", ")
+        );
+    }
+    if included.is_empty() {
+        println!(
+            "TESTS COMMITTED: feature '{}' (0 file(s)) to main — every path in the suite directory ({}) is excluded by the repository's ignore rules",
+            feature,
+            excluded.len()
+        );
+        return Ok(0);
+    }
     let repo = gh_repo()?;
-    let mut persisted: Vec<std::path::PathBuf> = Vec::with_capacity(files.len());
+    let mut persisted: Vec<std::path::PathBuf> = Vec::with_capacity(included.len());
     let mut failed: Vec<String> = Vec::new();
-    for path in &files {
-        let rel_suffix = path.strip_prefix(&dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
-        let rel = format!(".opencode/tests/{}/{}", feature, rel_suffix);
+    for (path, rel) in &included {
+        let rel_suffix = rel
+            .strip_prefix(&format!(".opencode/tests/{}/", feature))
+            .unwrap_or(rel.as_str())
+            .to_string();
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => { failed.push(format!("{} (read failed: {})", rel, e)); continue; }
         };
         let bytes = normalize_line_endings(bytes);
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        match upsert_file(&repo, "main", &rel, &encoded, &format!("tests({}): update {}", feature, rel_suffix)) {
+        match upsert_file(&repo, "main", rel, &encoded, &format!("tests({}): update {}", feature, rel_suffix)) {
             Ok(()) => persisted.push(path.clone()),
             Err(e) => failed.push(format!("{} ({})", rel, e)),
         }
@@ -7432,20 +7656,28 @@ fn persist_tests(feature: &str) -> anyhow::Result<usize> {
     if !failed.is_empty() {
         anyhow::bail!(
             "{} of {} suite path(s) under .opencode/tests/{} were NOT persisted to main — nothing below is on `main`: {}",
-            failed.len(), files.len(), feature, failed.join(", ")
+            failed.len(), included.len(), feature, failed.join(", ")
         );
     }
-    println!("TESTS COMMITTED: feature '{}' ({} file(s)) to main", feature, files.len());
+    println!("TESTS COMMITTED: feature '{}' ({} file(s)) to main", feature, included.len());
     // G-200: the Contents-API write advances `origin/main` while the ROOT
     // checkout keeps the seeded suite files dirty (and, on `main`, its local ref
     // lagging). A later branch switch then aborts with "Your local changes /
     // untracked working tree files would be overwritten" even when the content is
     // byte-identical upstream. Best-effort safe reconcile. Never fatal — the
     // upstream suite is already persisted.
+    //
+    // The note states BOTH facts in one clause: the delivery SUCCEEDED (the writes above
+    // are already on `main`) and ONLY the local reconcile was skipped. The earlier
+    // wording ("local checkout sync skipped: <git error>") read as a failure of the
+    // delivery, one screen under a success line (#3237).
     if let Err(e) = sync_root_checkout_after_tests_commit(&persisted) {
-        println!("NOTE: local checkout sync skipped: {}", e);
+        println!(
+            "NOTE: delivery to `main` SUCCEEDED ({} file(s) persisted); only the best-effort local checkout sync was skipped: {}",
+            persisted.len(), e
+        );
     }
-    Ok(files.len())
+    Ok(included.len())
 }
 
 /// G-200: reconcile the ROOT checkout after a `tests-commit` write to
@@ -10831,7 +11063,7 @@ fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
             let phase = phase_of(a)?;
             let count = persist_tests(feature)?;
             if count == 0 {
-                anyhow::bail!("tests-commit: {} is empty — the whole feature directory (markdown, `scripts/**`, `fixtures/**`) is persisted, so seed at least one file", dir.display());
+                anyhow::bail!("tests-commit: {} is empty — the whole feature directory (markdown, `scripts/**`, `fixtures/**`) is persisted, so seed at least one file. (If it is NOT empty, every path in it is excluded by the repository's ignore rules — the action's `IGNORED` line names them, and an ignored file is deliberately not persisted.)", dir.display());
             }
             append_event(issue, "tests-commit", &a.actor, phase.as_str(), "success", &format!("feature '{}' ({} file(s)) -> main", feature, count))?;
         }

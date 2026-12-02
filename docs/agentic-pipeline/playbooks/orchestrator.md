@@ -133,6 +133,28 @@ that condition is the premise the receipt must be taken under and is never deriv
 constant. Confusing the two is what silently moved the condition in #3236 — the round's own
 derive-from-the-constant discipline, applied one step too far.
 
+### A plan that aged across a landed spec is refreshed on VALUES, not locations (G-550)
+
+A converged plan can wait days before it runs, and a sibling spec landing in between does not make the plan's
+section text wrong — it makes some of its **pinned values** false. On #3237 the refresh re-pointed every
+`file:line` against the moved trunk and the plan then read *"every pin re-verified at this tree"*; two QA rows
+were still false against the pre-existing tree (one asserted ZERO call sites of a symbol the intervening landing
+had shipped two of, one enumerated a registry that had gained a member) and a third named a different typed error
+than the branch it guards actually builds. A literal tester reddens a **correct** implementation on those rows.
+
+At convergence (and whenever you trust a refreshed plan), three checks, each cheap:
+
+- **The base is named and it is the REMOTE trunk**, not the served checkout — this round the root stood far behind
+  its remote for the whole planning window, so a fact checked against the root tree could not be told from a fact
+  checked against the trunk. Align the root, or state the base everything was read at.
+- **Each row's expected value is re-derived or marked carried.** "Locations re-pointed, values carried" is a
+  truthful refresh; "all pins re-verified" is not, and it is the phrase that makes the false row unread.
+- **A refresh is also a re-reservation point (G-549).** The same intervening promotions that invalidate a pinned
+  literal consume the durable-suite id namespace: re-read the parked ranges in the same pass, not only at
+  promotion time. This round's four ranges were entirely taken.
+
+Return a plan whose pins were carried but not re-derived, rather than discovering it at implementation.
+
 ### Retry rounds (tester FAIL → implementation)
 
 When the tester verdict is FAIL, the fix scope is designed by the **Software Architect**, not by you — you orchestrate the loop, never author it:

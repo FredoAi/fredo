@@ -2842,7 +2842,7 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
       offer is rebuilt FRESH each turn by the zero-argument `companion_skill_registry()`; no restart
       and no reload is needed because nothing is published. **(FALLBACK-F):** the same three-name
       contract is asserted on the Rust side by the shipped pin
-      `the_turn_offer_is_exactly_the_three_static_skills` (`status.rs:1462`), and the row MUST state
+      `the_turn_offer_is_exactly_the_four_static_skills` (`status.rs:1654`), and the row MUST state
       `model-turn not exercised`.
   - **Edge:** an application opening or closing mid-session must NOT change the offer (there is no
     publishing path to re-read); a second turn offers the identical three names byte-for-byte.
@@ -2953,9 +2953,10 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Expected:** `apps/ui/src/shared/companion/fixtures/wireframe.companion.golden.json` and
       `apps/tauri/src-tauri/tests/companion_manifest.rs` do not exist (the parity fixture and its two
       readers were deleted with the manifest). The shipped equivalent is the Rust pin
-      `the_turn_offer_is_exactly_the_three_static_skills` (`status.rs:1462`), which asserts the offer
-      is exactly `["open_app","close_app","doom_mode"]` and that the accessor is zero-argument; run it
-      and record PASS.
+      `the_turn_offer_is_exactly_the_four_static_skills` (`status.rs:1654`), which asserts the offer
+      is the ordered FOUR `["open_app","close_app","doom_mode","order"]` — its first three
+      byte-identical to the shipped baseline literals and `len() == 4` — and that the accessor is
+      zero-argument; run it and record PASS.
   - **Edge:** a re-introduced fixture file is a finding (a second source of truth); the pin must read
     the accessor, never a hand-built list.
 

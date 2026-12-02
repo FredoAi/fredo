@@ -717,11 +717,14 @@ function Clear-StagingClaim([int]$IssueNum) {
   Remove-Item (Join-Path (Get-Location) ".opencode\tmp\$IssueNum\staging-claim.txt") -Force -ErrorAction SilentlyContinue
 }
 
-# The ten in-domain landing paths, in the SAME order the machine's
+# The eleven in-domain landing paths, in the SAME order the machine's
 # `MAINT_LANDING_PATHS` carries them. The `maint-dirty` marker makes the mock report
 # every one of them as modified, so a pin that drives that marker declares exactly
-# this list. `.opencode/tests` is NOT in this list: it belongs to the MACHINE verb's
-# surface (`machine_landing_paths()`), which composes this list plus the suites; a
+# this list. `research/spikes` is the ELEVENTH (#3237): a merged SPEC RECORD gets its
+# correction path through this gate, so a `maint-dirty` round makes it dirty too and a
+# pin that omitted it would be refused as an undeclared path. `.opencode/tests` is NOT
+# in this list: it belongs to the MACHINE verb's surface (`machine_landing_paths()`,
+# which composes this list plus the suites and subtracts the spec-record family); a
 # `maint-pr` pin that declared it would be asserting the widening the gate forbids.
 $MaintAll = @(
   "docs/agentic-pipeline",
@@ -733,7 +736,8 @@ $MaintAll = @(
   "docs/CLI_GUIDE.md",
   "docs/SETUP.md",
   "docs/SECURITY.md",
-  "docs/FAQ.md"
+  "docs/FAQ.md",
+  "research/spikes"
 )
 
 $ErrorActionPreference = "Continue"
@@ -8646,6 +8650,87 @@ Test-Script "maint-pr REFUSES a declared .opencode/tests path (the spec gate mus
   }
 }
 
+# #3237 (audit F-1/R-1): a MERGED SPEC RECORD must be correctable. The spike document
+# `research/spikes/3237-quantized-kv-cache.md` shipped on `main`, the audit found a wrong
+# figure in it, and NEITHER gate could land the correction: `MAINT_LANDING_PATHS` did not
+# name `research/`, and `machine_landing_paths()` is that set + `.opencode/tests`. ONE
+# surface now carries it and the other refuses it BY NAME, and both halves are pinned — an
+# accepted-but-unreachable path would be the same defect restated:
+#   - GREEN: the SPEC gate (`maint-pr`) LANDS a declared `research/spikes/...` path — the
+#     correction route the finding asked for;
+#   - RED  : the MACHINE gate (`land-machine-pr`) REFUSES it by name. Deliberately: that
+#     gate's only substantive required leg is `docs-validate`, triggered by the `docs` CI
+#     path filter, which does NOT cover `research/**` — a research-only machine landing
+#     could never be reviewable-green, so the refusal belongs at the domain boundary,
+#     before any write, not minutes later at the keep with a stray `maint/*` PR open;
+#   - RED  : the SET-EQUALITY arm still holds, so the widening cannot be read as a general
+#     loosening — an undeclared dirty path is still refused by name.
+Test-Script "a merged SPEC RECORD has a correction path: maint-pr lands research/spikes, land-machine-pr refuses it by name" {
+  $url = Mock-IssueCreate "temp: spec record landing" "spec record scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Mock-StorePath "dirty-content"
+  $machineLog = Mock-MachineLog
+  $record = "research/spikes/scratch-$issueNum.md"
+  $other = "docs/FAQ.md"
+  $branch = "maint/mrecord$issueNum"
+  try {
+    Clear-StagingClaim $issueNum
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    # --- GREEN: the SPEC gate carries a DECLARED record correction. ---
+    [System.IO.File]::WriteAllText($dirtyContent, $record, [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($record)
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a declared research/spikes correction must be landable by the SPEC gate, got exit ${LASTEXITCODE}: $okStr" }
+    if ($okStr -notmatch "STAGING SET DECLARED") { throw "the record correction must pass the declared-set gate, got: $okStr" }
+    if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the record correction must MERGE, got: $okStr" }
+    if ($okStr -match "OUTSIDE the landing surface") { throw "research/spikes must be ON the spec landing surface, got: $okStr" }
+    # --- RED: the MACHINE gate refuses the SAME declared path, by name. ---
+    $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $record 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "the machine gate must REFUSE a spec-record path, got exit 0: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($record)) { throw "the refusal must NAME the record path, got: $badStr" }
+    if ($badStr -notmatch "OUTSIDE the landing surface") { throw "expected the out-of-domain refusal, got: $badStr" }
+    # The refusal says WHERE it CAN land: a bare refusal would leave the reader concluding
+    # the merged record has no route at all — the finding this pin closes.
+    if ($badStr -notmatch "SPEC post-audit surface") { throw "the refusal must name the surface that DOES carry it, got: $badStr" }
+    if ($badStr -notmatch "maint-pr") { throw "the refusal must name the verb that lands it, got: $badStr" }
+    if (@(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "mrecord" }).Count -ne 0) { throw "a refused machine landing must open NO PR" }
+    $rf = Get-Content -LiteralPath $machineLog -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" -and $_.attributes.reason -eq "out-of-domain" } | Select-Object -Last 1
+    if (-not $rf) { throw "the refusal must record staging.refused reason=out-of-domain on the machine ledger" }
+    $global:LASTEXITCODE = 0
+    # --- RED: the closed-world arm is unchanged: an undeclared dirty path still refuses.
+    # The second path is made ATTRIBUTABLE (this run's own tip carries it, exactly like a
+    # post-audit edit to a file the round already pushed), so the refusal under test is the
+    # DECLARATION gate and not the attribution gate.
+    [System.IO.Directory]::CreateDirectory((Split-Path -Parent (Mock-StorePath "branch-paths\spec\$issueNum"))) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Mock-StorePath "refs\spec")) | Out-Null
+    [System.IO.File]::WriteAllText((Mock-StorePath "branch-paths\spec\$issueNum"), $other, [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType File -Path (Mock-StorePath "refs\spec\$issueNum") -Force | Out-Null
+    [System.IO.File]::WriteAllText($dirtyContent, "$record`n$other", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($record)
+    $extra = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $extraStr = if ($extra -is [array]) { $extra -join "`n" } else { "$extra" }
+    if ($LASTEXITCODE -eq 0) { throw "an undeclared dirty path must still REFUSE, got: $extraStr" }
+    if ($extraStr -notmatch "SET-EQUAL") { throw "the widening must not relax set equality, got: $extraStr" }
+    if ($extraStr -notmatch [regex]::Escape($other)) { throw "the refusal must NAME the undeclared path, got: $extraStr" }
+    return "research/spikes rides the SPEC gate (declared correction MERGED); the machine gate refuses it by name, names maint-pr as the route, records out-of-domain, opens no PR; set equality still refuses an undeclared path (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "branch-paths\spec") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mrecord$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mrecord$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim $issueNum
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # --- The ports seam guard (check-ports-seam.ps1) is a VERIFIED tool --------------------
 # The guard OWNS a three-valued contract: 0 = both properties hold, 1 = a property is
 # violated, 2 = the guard could not run. It is only a contract if the harness MEASURES
@@ -9398,6 +9483,72 @@ if (Test-Path ".opencode/scripts/verify-env-isolation.ps1") {
 foreach ($script in $scripts) {
   $path = ".opencode/scripts/$script"
   Test-Script-Syntax $script $path
+}
+
+# --- run-exitcode.ps1: GUI-subsystem capture + empty-capture visibility (#3237) ---
+# Measured twice on #3237: `run-exitcode.ps1` reported EXITCODE=0 while capturing
+# 0 bytes of a GUI-subsystem child's stdout. Windows PowerShell 5.1 does not wait
+# for a GUI-subsystem child (a RELEASE `fredo.exe` is built with
+# `windows_subsystem = "windows"`) and leaves `$LASTEXITCODE` null, so the wrapper
+# read (and deleted) the stdout file before the child wrote. A vacuous "it parses
+# as ONE JSON object" check then passed on the EMPTY string (G-469). This control
+# drives BOTH directions through the REAL wrapper, using a GUI-subsystem fixture
+# compiled here -- `Add-Type -OutputType WindowsApplication` sets the same PE
+# subsystem flag the release build uses, so no product build is needed.
+Write-Host "run-exitcode wrapper (#3237):" -ForegroundColor Cyan
+Test-Script "run-exitcode: GUI-subsystem stdout is captured and an empty capture is NAMED (#3237)" {
+  $src = @'
+using System;
+public class RunExitcodeGuiFixture
+{
+    public static void Main(string[] args)
+    {
+        int code = 0;
+        bool silent = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--exit" && i + 1 < args.Length) { int.TryParse(args[i + 1], out code); i++; }
+            else if (args[i] == "--silent") { silent = true; }
+        }
+        System.Threading.Thread.Sleep(300);
+        if (!silent) { Console.WriteLine("GUI_FIXTURE_OUTPUT"); Console.Out.Flush(); }
+        Environment.Exit(code);
+    }
+}
+'@
+  $exe = Join-Path $env:TEMP ("fredo-rxgui-" + [Guid]::NewGuid().ToString('N') + ".exe")
+  $wrapper = ".opencode/scripts/run-exitcode.ps1"
+  function Invoke-RxWrapper([string]$Cmd) {
+    $o = & powershell -NoProfile -File $wrapper -Command $Cmd 2>&1
+    $t = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+    return [pscustomobject]@{ Text = $t; Exit = $LASTEXITCODE }
+  }
+  try {
+    Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType WindowsApplication
+    # Direction 1 (capture): a GUI child that PRINTS must reach the caller, and its
+    # real (non-zero) exit code must survive -- a stale 0 would mean the wrapper
+    # never waited for it.
+    $printed = Invoke-RxWrapper ("`"$exe`" --exit 7")
+    if ($printed.Text -notmatch 'GUI_FIXTURE_OUTPUT') { throw "GUI child stdout was NOT captured: [$($printed.Text -replace "`r?`n", ' | ')]" }
+    if ($printed.Text -match 'STDOUT_EMPTY') { throw "a printing GUI child was wrongly reported STDOUT_EMPTY" }
+    if ($printed.Exit -ne 7) { throw "GUI child exit code not propagated: wrapper exited $($printed.Exit), expected 7" }
+    # Direction 2 (visibility): a GUI child that prints NOTHING must be NAMED, never
+    # silently folded into a green. The exit code is still the child's own.
+    $silent = Invoke-RxWrapper ("`"$exe`" --silent")
+    if ($silent.Text -notmatch 'STDOUT_EMPTY') { throw "an empty GUI capture was NOT named: [$($silent.Text -replace "`r?`n", ' | ')]" }
+    if ($silent.Text -match 'GUI_FIXTURE_OUTPUT') { throw "a silent GUI child produced the fixture's output (impossible)" }
+    if ($silent.Exit -ne 0) { throw "the STDOUT_EMPTY marker changed the exit code: $($silent.Exit)" }
+    # Direction 3 (no regression): a console child still captures its output and its
+    # exit code, and a printing child never draws the empty marker.
+    $console = Invoke-RxWrapper 'cmd.exe /c echo CONSOLE_OK'
+    if ($console.Text -notmatch 'CONSOLE_OK') { throw "console child stdout was NOT captured: [$($console.Text -replace "`r?`n", ' | ')]" }
+    if ($console.Text -match 'STDOUT_EMPTY') { throw "a printing console child was wrongly reported STDOUT_EMPTY" }
+    if ($console.Exit -ne 0) { throw "console child exit code not propagated: $($console.Exit)" }
+    return "GUI stdout captured (exit 7), silent GUI capture NAMED, console capture unchanged"
+  } finally {
+    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
 }
 
 # --- The fixture `opencode` PATH lever SHADOWS the host runtime (Spec #3198, L-1) ---
@@ -11823,6 +11974,68 @@ Test-Script "tests-commit refuses loudly, naming the unpersisted suite paths" {
     return "unpersistable suite path refused loudly with the path named"
   } finally {
     if ($locked) { $locked.Dispose() }
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests\$feat") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3237: `tests-commit` walked the feature directory and persisted WHATEVER it found,
+# because the Contents-API write never consults git. Three ~2 MB `console.log` llama.cpp
+# transcripts under `.opencode/tests/<feat>/verify/<arm>/` (correctly covered by the repo's
+# `*.log`) were committed to `main` — and the SAME action's local-sync leg then reported
+# `git add … failed: The following paths are ignored`. The rules were visible to git and
+# bypassed by the action's own walk.
+#
+# The persisted set must be the set `git add` would accept, so the machine asks git
+# (`check-ignore`) and NAMES every excluded path. All three arms are pinned, and a
+# happy-path-only pin would prove nothing:
+#   - an IGNORED file under the feature dir is NOT persisted and IS named in the output;
+#   - a NON-ignored file BESIDE it IS persisted (the same run — both directions at once);
+#   - `check-ignore` failing is a MEASUREMENT FAILURE (G-523): the action REFUSES rather
+#     than reading "could not ask" as "nothing is ignored", which is the original defect.
+Test-Script "tests-commit respects the repository's ignore rules: excludes and NAMES ignored paths, persists the sibling" {
+  $url = Mock-IssueCreate "temp: tests ignore" "tests ignore scratch" ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $feat = "scratchignore-$issueNum"
+  $dir = ".opencode/tests/$feat"
+  $ignoreList = Mock-StorePath "check-ignore"
+  $ignoreFail = Mock-StorePath "check-ignore-fail"
+  $ignoredRel = ".opencode/tests/$feat/verify/f16/console.log"
+  $keptRel = ".opencode/tests/$feat/verify/f16/summary.json"
+  try {
+    New-Item -ItemType Directory -Path "$dir/verify/f16" -Force | Out-Null
+    [System.IO.File]::WriteAllText("$dir/functional.md", "- [ ] F-1: ignore case`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$dir/verify/f16/console.log", "llama.cpp transcript`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$dir/verify/f16/summary.json", "{`"vram`":1}`n", [System.Text.UTF8Encoding]::new($false))
+    # The repository's ignore rules, as git would report them.
+    [System.IO.File]::WriteAllText($ignoreList, "$ignoredRel`n", [System.Text.UTF8Encoding]::new($false))
+    Remove-Item -LiteralPath $ignoreFail -Force -ErrorAction SilentlyContinue
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "tests-commit failed (exit $LASTEXITCODE): $outStr" }
+    if ($outStr -notmatch "IGNORED") { throw "the excluded set must be printed, got: $outStr" }
+    if ($outStr -notmatch [regex]::Escape($ignoredRel)) { throw "the ignored path must be NAMED in the output, got: $outStr" }
+    if ($outStr -notmatch "2 file\(s\)") { throw "expected 2 files persisted (md + sibling), got: $outStr" }
+    $mainTree = Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests\$feat"
+    if (Test-Path (Join-Path $mainTree "verify\f16\console.log")) { throw "an IGNORED suite path must NOT be persisted to main" }
+    foreach ($rel in @("functional.md", "verify\f16\summary.json")) {
+      if (-not (Test-Path (Join-Path $mainTree $rel))) { throw "a NON-ignored suite path beside it must be persisted: $rel" }
+    }
+    # --- FAIL CLOSED: the question cannot be answered → REFUSE (G-523). ---
+    New-Item -ItemType File -Path $ignoreFail -Force | Out-Null
+    $bad = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "an unanswerable ignore question must REFUSE, got exit 0: $badStr" }
+    if ($badStr -notmatch "check-ignore") { throw "the refusal must name the failed step, got: $badStr" }
+    if ($badStr -notmatch "UNKNOWN") { throw "the refusal must say the persistable set is UNKNOWN, got: $badStr" }
+    return "ignored suite path EXCLUDED and named; its non-ignored sibling persisted; an unanswerable check-ignore refuses (never a silent 'nothing is ignored')"
+  } finally {
+    Remove-Item -LiteralPath $ignoreList -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ignoreFail -Force -ErrorAction SilentlyContinue
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests\$feat") -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
