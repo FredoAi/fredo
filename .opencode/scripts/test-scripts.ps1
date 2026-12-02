@@ -14,13 +14,55 @@
   [switch]$PinMatrix
 )
 
+# ── The machine SOURCE TREE (Spec #3202) ──────────────────────────────────────
+#
+# The machine is a cargo crate (`.opencode/scripts/pipeline/src/**`, one file per
+# concern) behind a dependency-free shim at the documented path
+# (`.opencode/scripts/pipeline-state.rs`). Every CONTENT pin therefore reads the
+# TREE, never the shim: a pin aimed at the shim would read GREEN on text that no
+# longer exists (the vacuous-green failure this repoint removes).
+#
+# DETERMINISTIC (sorted by full path) and JOINED WITH A NEWLINE, so:
+#   * every `(?s)fn X.*?\n\}` regex still spans a complete function - functions
+#     never straddle two files;
+#   * the uniqueness counts stay meaningful (a second definition anywhere in the
+#     tree still shows up as a second occurrence);
+#   * the run-lock scan sees every module;
+#   * a `-PinMatrix` fixture can be ONE file (`<dir>/.opencode/scripts/pipeline/src/all.rs`)
+#     so the pin body it extracts VERBATIM runs unchanged against a mutated copy.
+#
+# An EMPTY population THROWS: a pin whose subject vanished must be a failed
+# instrument, never a clean bill (G-524). The relative root is resolved against the
+# CURRENT location first (that is what makes the matrix fixtures work), then against
+# this script's own directory, so the harness is cwd-independent.
+function Get-MachineSource {
+  param([string]$Root = '.opencode/scripts/pipeline/src')
+  $dir = $Root
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+    $alt = Join-Path $PSScriptRoot 'pipeline\src'
+    if (Test-Path -LiteralPath $alt -PathType Container) { $dir = $alt }
+  }
+  $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.rs | Sort-Object -Property FullName)
+  if ($files.Count -eq 0) { throw "no machine sources under $Root (the pin would read an empty tree)" }
+  return (($files | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n")
+}
+
 if ($PinMatrix) {
   # --- The V2 reddening matrix (Spec #3200 ST-8) ---------------------------------
   # Runs BEFORE any fixture/lock work: this mode is a pure source transform over two
   # files and must never touch the mock store, the event log or the real repo (G-540).
   $script:mRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
   $pinFile = Join-Path $PSScriptRoot "test-scripts.ps1"
-  $srcFile = Join-Path $PSScriptRoot "pipeline-state.rs"
+  # C1's subject is a FIXED HISTORICAL FACT: the last commit on which the credential
+  # strip lived in the upload ARM rather than the adapter, so the shipped pin must read
+  # RED there. It must NOT be `origin/main`: the moment #3202 merges, origin/main's
+  # `pipeline-state.rs` is a ~35-line SHIM that never contained the property, so the row
+  # would be red for the wrong reason; and reading the post-move TREE at origin/main
+  # would read GREEN, contradicting this row's ExpectGreen=$false. Nor may it be the
+  # PRE-MOVE tip: #3200 had already moved the strip into the adapter by then, so that
+  # commit reads GREEN too (measured). `5b288bd` is #3200's parent - the last pre-arm
+  # world, which is the world the pin exists to redden on.
+  $armEraSha = '5b288bda63f221d17e826c3ce4c8cf1491c3f5aa'
   $work = Join-Path $script:mRoot ".opencode\tmp\3200\pin-matrix"
   if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
   New-Item -ItemType Directory -Path $work -Force | Out-Null
@@ -41,22 +83,27 @@ if ($PinMatrix) {
   $pinBody = ($pinLines[($start + 1)..($end - 1)]) -join "`n"
   if ($pinBody -notmatch 'A5: BOTH upload call sites') { Write-Host "PIN MATRIX: FAIL - the extracted body is not the CURRENT (method-scoped) pin"; exit 2 }
 
-  $src = [System.IO.File]::ReadAllText($srcFile)
+  $src = Get-MachineSource
   $NL = if ($src.Contains("`r`n")) { "`r`n" } else { "`n" }
 
-  $stripLine = '            cmd.env_remove("GH_SESSION_TOKEN");'
+  # The mutation anchors are the tree's own indentation (Spec #3202 moved `impl
+  # GithubApi for GhCliApi` out of `mod adapters`, so its members sit one level in).
+  $stripLine = '        cmd.env_remove("GH_SESSION_TOKEN");'
   $call1  = 'ports().gh.raw_unshadowed(&["image", "check-token"])'
   $call1p = 'ports().gh.raw(&["image", "check-token"])'
   $call2  = 'ports().gh.raw_unshadowed(&["image", image, "--repo", &repo])'
   $call2p = 'ports().gh.raw(&["image", image, "--repo", &repo])'
-  $rawHead = '        fn raw(&self, args: &[&str]) -> anyhow::Result<String> {' + $NL + '            let mut cmd = Command::new("gh");' + $NL + '            cmd.args(args);'
-  $ruHead  = '        fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String> {'
+  $rawHead = '    fn raw(&self, args: &[&str]) -> anyhow::Result<String> {' + $NL + '        let mut cmd = Command::new("gh");' + $NL + '        cmd.args(args);'
+  $ruHead  = '    fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String> {'
 
   function Invoke-PinOn([string]$Text, [string]$Name) {
     $dir = Join-Path $work $Name
-    $sd = Join-Path $dir '.opencode\scripts'
+    # The pin body reads the machine through `Get-MachineSource`, which is
+    # cwd-relative: the fixture is a ONE-FILE TREE at the same layout the real pin
+    # scans, so the extracted body runs unchanged against the mutated copy.
+    $sd = Join-Path $dir '.opencode\scripts\pipeline\src'
     New-Item -ItemType Directory -Path $sd -Force | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $sd 'pipeline-state.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText((Join-Path $sd 'all.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
     Push-Location -LiteralPath $dir
     try { & ([scriptblock]::Create($pinBody)) | Out-Null; return @{ Green = $true; Msg = '' } }
     catch { return @{ Green = $false; Msg = $_.Exception.Message } }
@@ -87,7 +134,7 @@ if ($PinMatrix) {
   # H1 — the strip MOVED into the sibling raw(): a region-scoped count still saw 1,
   # so the round-1 pin read GREEN here. A2 must redden.
   $h1 = $src.Replace($stripLine + $NL, '').Replace($stripLine, '')
-  $h1 = $h1.Replace($rawHead, $rawHead + $NL + '            cmd.env_remove("GH_SESSION_TOKEN");')
+  $h1 = $h1.Replace($rawHead, $rawHead + $NL + '        cmd.env_remove("GH_SESSION_TOKEN");')
   Add-Row 'H1' 'strip MOVED into raw()' $h1 $false ($h1 -ne $src)
 
   # H2 — BOTH sites plain raw, plus a comment naming the token twice: a raw-comment
@@ -97,26 +144,26 @@ if ($PinMatrix) {
 
   # H3 — the strip present but UNREACHABLE behind an early return: a bare count was
   # satisfied. A3 must redden.
-  $h3 = $src.Replace($ruHead, $ruHead + $NL + '            return self.raw(args);')
+  $h3 = $src.Replace($ruHead, $ruHead + $NL + '        return self.raw(args);')
   Add-Row 'H3' 'strip unreachable above an early return' $h3 $false ($h3 -ne $src)
 
   # A4' — a strip added to raw() WHILE one remains in raw_unshadowed: the upload route
   # is still correct, so only A4 names this. Its own control.
-  $a4 = $src.Replace($rawHead, $rawHead + $NL + '            cmd.env_remove("GH_SESSION_TOKEN");')
+  $a4 = $src.Replace($rawHead, $rawHead + $NL + '        cmd.env_remove("GH_SESSION_TOKEN");')
   Add-Row "A4'" 'strip added to raw() as well' $a4 $false ($a4 -ne $src)
 
   # C1 — the pre-#3200 world: the property lived in the ARM, not the adapter, so the
-  # shipped pin must redden on it. Read from the merge base ref when it is available;
-  # when the ref cannot be read, the row is reported as UNMEASURED, never assumed.
+  # shipped pin must redden on it. Read from the PINNED PRE-MOVE commit; when that
+  # commit cannot be read, the row is reported as UNMEASURED, never assumed.
   $c1Text = $null
   try {
-    $prev = & git -C $script:mRoot rev-parse --verify --quiet 'origin/main:.opencode/scripts/pipeline-state.rs' 2>$null
+    $prev = & git -C $script:mRoot rev-parse --verify --quiet ($armEraSha + '^{commit}') 2>$null
     if ($LASTEXITCODE -eq 0 -and $prev) {
-      $c1Text = (& git -C $script:mRoot show 'origin/main:.opencode/scripts/pipeline-state.rs' 2>$null) -join "`n"
+      $c1Text = (& git -C $script:mRoot show ($armEraSha + ':.opencode/scripts/pipeline-state.rs') 2>$null) -join "`n"
     }
   } catch { $c1Text = $null }
-  if ($c1Text) { Add-Row 'C1' 'origin/main (property was in the arm)' $c1Text $false $true }
-  else { $script:rows += [pscustomobject]@{ Id='C1'; Label='origin/main source'; Mutated=$false; Green=$null; ExpectGreen=$false; Ok=$false; Msg='UNMEASURED: origin/main ref not readable' } }
+  if ($c1Text) { Add-Row 'C1' 'pinned pre-#3200 commit (property was in the arm)' $c1Text $false $true }
+  else { $script:rows += [pscustomobject]@{ Id='C1'; Label='pinned pre-#3200 commit source'; Mutated=$false; Green=$null; ExpectGreen=$false; Ok=$false; Msg=('UNMEASURED: ' + $armEraSha + ' not readable') } }
 
   Write-Output ""
   Write-Output "=== ST-8 REDDENING MATRIX (pin body extracted verbatim from test-scripts.ps1) ==="
@@ -165,9 +212,17 @@ if ($PinMatrix) {
       $fnOldOn = {
         param([string]$Text, [string]$Name)
         $dir = Join-Path $work ("old-" + $Name)
-        $sd = Join-Path $dir '.opencode\scripts'
+        # The OLD pin body (HEAD, pre-#3202) reads the legacy single-file path; the
+        # CURRENT pin reads the tree. The fixture carries the SAME mutated text at
+        # BOTH shapes, so each body is driven against the shape it actually reads -
+        # otherwise the old pin's legs read RED for "file not found", which would
+        # dress a broken comparison up as "the premise is not confirmed".
+        $legacyDir = Join-Path $dir '.opencode\scripts'
+        New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $legacyDir 'pipeline-state.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
+        $sd = Join-Path $dir '.opencode\scripts\pipeline\src'
         New-Item -ItemType Directory -Path $sd -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $sd 'pipeline-state.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::WriteAllText((Join-Path $sd 'all.rs'), $Text, (New-Object System.Text.UTF8Encoding($false)))
         Push-Location -LiteralPath $dir
         try { & ([scriptblock]::Create($oldBody)) | Out-Null; return $true }
         catch { return $false }
@@ -187,7 +242,13 @@ if ($PinMatrix) {
       if ($falseGreens.Count -gt 0) {
         Write-Output ("FALSE GREENS REPRODUCED ON THE OLD PIN: " + ($falseGreens -join ', ') + " - the rework reddens each of these (see the matrix above)")
       } else {
-        Write-Output "OLD PIN: no false green reproduced - the rework's premise is NOT confirmed on this tree"
+        # NOT A REGRESSION, and said so explicitly: the pre-rework pin is a REGION-scoped
+        # body, and Spec #3202 moved `impl GithubApi for GhCliApi` out of `mod adapters`
+        # (one indentation level shallower). Its region anchors no longer bind on the
+        # moved text, so every mutated row reddens for "could not locate" rather than for
+        # the hole it was written to miss. The historical claim lives in references.md;
+        # this replay is kept only as a control that the OLD body still reddens.
+        Write-Output "OLD PIN: no false green reproduced on TODAY'S tree - EXPECTED after #3202 re-indented the adapter (the pre-rework pin is region-scoped and its anchors no longer bind). The historical claim is recorded in references.md, not re-derived here."
       }
     }
   }
@@ -1027,7 +1088,7 @@ Test-Script "run lock: EXACTLY ONE lock path exists in the tree (two spellings i
   # COUNT the distinct lock-path spellings across the two files that can take a lock.
   # Prints the population it visited (G-524: an empty match is a failed instrument).
   $harness = Get-Content ".opencode/scripts/test-scripts.ps1" -Raw
-  $machine = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $machine = Get-MachineSource
   # Only LOCK-PATH spellings in CODE count — `pnpm-lock.yaml`/`Cargo.lock` are product
   # files and `lock_reason` is the GitHub issue lock; matching those would inflate the
   # count with things that are not run locks (G-524's dimension rule). COMMENT lines
@@ -1035,7 +1096,7 @@ Test-Script "run lock: EXACTLY ONE lock path exists in the tree (two spellings i
   # the rule must not be mistaken for a second lock (this pin's own note names both
   # paths, so counting comments made the pin fail on itself).
   $spellings = @()
-  foreach ($pair in @(@{ src = $harness; name = "test-scripts.ps1" }, @{ src = $machine; name = "pipeline-state.rs" })) {
+  foreach ($pair in @(@{ src = $harness; name = "test-scripts.ps1" }, @{ src = $machine; name = ".opencode/scripts/pipeline/src/**" })) {
     foreach ($line in ($pair.src -split "`n")) {
       $t = $line.Trim()
       if ($t.StartsWith('#') -or $t.StartsWith('//') -or $t.StartsWith('*') -or $t.StartsWith('/*')) { continue }
@@ -1783,7 +1844,7 @@ Test-Script "upload-evidence uploads via gh image (user-attachments URL)" {
 #   (4) it points at the working route (live DOM/store receipts) instead of inviting
 #       a per-round retry — a retry cannot change the reading and costs a round.
 Test-Script "upload-evidence diagnoses the REAL cause (credential precedence, not extension/SAML)" {
-  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $src = Get-MachineSource
 
   # ── A1 — the instrument: comment-blind, METHOD-scoped, brace-matched ─────────
   # This pin's own history is why the shape is this careful. It once counted the
@@ -7132,7 +7193,7 @@ Test-Script "close-dependabot-prs closes Dependabot PRs and leaves human PRs ope
 Write-Host "Env-isolation contract pins (Spec #2944):" -ForegroundColor Cyan
 
 $devEnvSrc = Get-Content ".opencode/scripts/dev-env.ps1" -Raw
-$psSrc = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+$psSrc = Get-MachineSource
 
 # R-3.3: no global image-name kill anywhere in the lifecycle. Every kill is
 # PID-scoped to the target environment's manifest (image-guarded).
@@ -7588,7 +7649,7 @@ Test-Script "maint-pr-waive: a SECOND waiver is refused (single-use, like a supe
 }
 
 Test-Script "trunk-bypass: it is a METRIC - pins prove the classifier AND that it never gates" {
-  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $src = Get-MachineSource
   # (1) THE BOUNDARY IS A METRIC, NOT A GATE. Measured by the user: 10 references,
   # prints only, never fails, 0 pins. A report that nobody pinned can be quietly
   # promoted into a gate by a later edit, so this pin fixes the property: no
@@ -7618,7 +7679,7 @@ Test-Script "trunk-bypass: it is a METRIC - pins prove the classifier AND that i
 }
 
 Test-Script "maint_pr_merged: waived:true satisfies; merged:false ALONE does not; neither does neither" {
-  $src = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $src = Get-MachineSource
   $m = [regex]::Match($src, '(?s)fn maint_pr_merged.*?\n\}')
   if (-not $m.Success) { throw "could not locate fn maint_pr_merged" }
   $body = $m.Value
@@ -8780,19 +8841,32 @@ Test-Script "seam guard: ten invocations hold the 0/1/2 contract (population pri
   # Constructed, not spelled: the planted fixture must be a REAL occurrence of the banned
   # predicate, and this harness is not its subject (G-431 applies to the guard).
   $mockToken = 'mock' + '_' + 'mode'
-  $clean = Join-Path $scratchRoot "pipeline-state.clean.rs"
-  $planted = Join-Path $scratchRoot "pipeline-state.planted.rs"
+  # The fixtures are TREES (Spec #3202): the guard's subject is now the crate layout,
+  # so a planted predicate must sit in a FILE outside `adapters/` - a concatenated
+  # single file would lose the very layout the guard reads.
+  $clean = Join-Path $scratchRoot "clean-tree"
+  $planted = Join-Path $scratchRoot "planted-tree"
   $readings = @()
   try {
     if (Test-Path -LiteralPath $scratchRoot) { Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue }
     New-Item -ItemType Directory -Path $scratchRoot -Force | Out-Null
-    $src = [System.IO.File]::ReadAllText(".opencode/scripts/pipeline-state.rs")
-    [System.IO.File]::WriteAllText($clean, $src, [System.Text.UTF8Encoding]::new($false))
-    # A simulated-world predicate planted OUTSIDE the adapter modules and outside every
+    $srcTree = (Resolve-Path ".opencode/scripts/pipeline/src").Path
+    foreach ($dest in @($clean, $planted)) {
+      New-Item -ItemType Directory -Path $dest -Force | Out-Null
+      foreach ($f in @(Get-ChildItem -LiteralPath $srcTree -Recurse -File -Filter *.rs | Sort-Object -Property FullName)) {
+        $rel = $f.FullName.Substring($srcTree.Length).TrimStart('\', '/')
+        $target = Join-Path $dest $rel
+        $parent = Split-Path -Parent $target
+        if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+        Copy-Item -LiteralPath $f.FullName -Destination $target -Force
+      }
+    }
+    # A simulated-world predicate planted OUTSIDE the adapter tree and outside every
     # named survivor. The AC4 leg must redden it; a guard that answered exit 2 for this
     # would be conflating "violated" with "could not run".
-    $plantedText = $src + "`n" + "fn rogue_seam_probe() -> bool {" + "`n    " + $mockToken + "()" + "`n}" + "`n"
-    [System.IO.File]::WriteAllText($planted, $plantedText, [System.Text.UTF8Encoding]::new($false))
+    $plantedText = "fn rogue_seam_probe() -> bool {" + "`n    " + $mockToken + "()" + "`n}" + "`n"
+    $plantedFile = Join-Path $planted "app\rogue_seam_probe.rs"
+    [System.IO.File]::WriteAllText($plantedFile, $plantedText, [System.Text.UTF8Encoding]::new($false))
 
     $cases = @(
       @{ Name = "plain";                Args = @();                                           Expect = 0; Must = @("PORTS SEAM: OK") },
@@ -9663,8 +9737,8 @@ Test-Script "product-subtree-diff: -SelfTest passes both controls" {
 #      (proves the exemption is load-bearing, not decorative: if the list were
 #       dropped from the script, control 1 flips red here first)
 Test-Script "C1 generated-artefact exemption: schemas-only accepted, real product change rejected" {
-  $psSrc = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
-  $block = [regex]::Match($psSrc, '(?s)const GENERATED_SCHEMA_ARTEFACTS: \[&str; \d+\] = \[(.*?)\];')
+  $psSrc = Get-MachineSource
+  $block = [regex]::Match($psSrc, '(?s)pub\(crate\) const GENERATED_SCHEMA_ARTEFACTS: \[&str; \d+\] = \[(.*?)\];')
   if (-not $block.Success) { throw "GENERATED_SCHEMA_ARTEFACTS is missing from pipeline-state.rs (the C1 exemption was removed)" }
   $exempt = @([regex]::Matches($block.Groups[1].Value, '"(:\(exclude\)[^"]+)"') | ForEach-Object { $_.Groups[1].Value })
   if ($exempt.Count -ne 3) { throw "expected exactly 3 exempt paths, parsed $($exempt.Count): $($exempt -join ', ')" }
@@ -10801,7 +10875,7 @@ Write-Host "Close guard: ONE shared product-subtree predicate (#3243):" -Foregro
 #     and BOTH consumers call it by name. If a second implementation is ever
 #     introduced (a shell call site with its own exit-code mapping), this reddens.
 Test-Script "close guard and C1 call ONE product-subtree predicate (no second mapping)" {
-  $psSrc = Get-Content ".opencode/scripts/pipeline-state.rs" -Raw
+  $psSrc = Get-MachineSource
   $defs = [regex]::Matches($psSrc, 'fn\s+product_subtree_unchanged\s*\(')
   if ($defs.Count -ne 1) { throw "expected exactly ONE definition of product_subtree_unchanged, found $($defs.Count) - a second implementation is the failure this guards" }
   $all = [regex]::Matches($psSrc, 'product_subtree_unchanged\s*\(').Count
@@ -10818,14 +10892,17 @@ Test-Script "close guard and C1 call ONE product-subtree predicate (no second ma
   # that actually holds the call — a pin matching the wrapper would pass on a wrapper
   # that no longer delegates to anything.
   foreach ($consumer in @("check_env_evidence", "verification_status_with_notes")) {
-    $m = [regex]::Match($psSrc, "(?s)fn\s+$consumer\b.*?(?=\nfn\s|\z)")
+    # The tree is a CONCATENATION of module files, so the "next function" boundary has
+    # to accept the `pub(crate) ` prefix the crate uses - otherwise the capture would
+    # run past the end of the function and a call in a LATER file could satisfy it.
+    $m = [regex]::Match($psSrc, "(?s)fn\s+$consumer\b.*?(?=\n(?:pub\(crate\)\s+)?fn\s|\z)")
     if (-not $m.Success) { throw "could not locate fn $consumer" }
     if ($m.Value -notmatch 'product_subtree_unchanged') { throw "$consumer does not call the shared product_subtree_unchanged predicate" }
     if ($m.Value -match 'product-subtree-diff\.ps1') { throw "$consumer shells out to product-subtree-diff.ps1 - that is a SECOND exit-code mapping" }
   }
   # …and the wrapper must DELEGATE, or every leg reading `verification_status` would
   # silently lose the gate the pin above proves exists.
-  if ($psSrc -notmatch '(?s)fn\s+verification_status\s*\([^)]*\)[^{]*\{.*?verification_status_with_notes\s*\(') {
+  if ($psSrc -notmatch '(?s)fn\s+verification_status\s*\([^)]*\)[^{]*\{(?:(?!(?:\n(?:pub\(crate\)\s+)?fn\s)).)*?verification_status_with_notes\s*\(') {
     throw "verification_status must delegate to verification_status_with_notes - otherwise the legs reading it lose the product-subtree gate"
   }
   return "one definition, $calls call sites, neither shells out, 0/1 mapped once"

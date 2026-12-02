@@ -1,0 +1,377 @@
+//! Document rules — section surgery, the PO-intake template, feature-test
+//! declarations, effort parsing and the plan keys.
+
+use crate::prelude::*;
+
+
+/// Extract the text under a `## Heading` in a markdown body (until the next heading).
+pub(crate) fn section(body: &str, heading: &str) -> String {
+    let mut out = String::new();
+    let mut capture = false;
+    for line in body.lines() {
+        let t = line.trim_start();
+        if t.starts_with("## ") {
+            if t == heading {
+                capture = true;
+            } else if capture {
+                break;
+            }
+        } else if capture {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+
+/// The number of leading `#` on a markdown line (0 for non-heading lines).
+pub(crate) fn heading_level(line: &str) -> usize {
+    line.trim_start().chars().take_while(|&c| c == '#').count()
+}
+
+
+/// Normalize a section key / heading for case-insensitive matching: lowercase and
+/// drop all non-alphanumerics, so `software-architect` matches `Software Architect`
+/// and `ui-ux` matches `UI/UX Expert`.
+pub(crate) fn normalize_section_key(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+
+/// Whether a heading (without the leading `#`) matches a normalized section key.
+pub(crate) fn section_key_matches(heading: &str, key_norm: &str) -> bool {
+    let h = normalize_section_key(heading);
+    h == key_norm || h.starts_with(key_norm)
+}
+
+
+/// Replace the block under the first top-level `## <key>` heading (matched
+/// case-insensitively) with `new_text`, keeping the heading line. The block runs
+/// until the next same-or-higher-level heading (`# ` or `## `) — nested `###`
+/// subsections are part of the block and are replaced too. Errors when no
+/// matching heading exists. Idempotent: re-running replaces the same section.
+pub(crate) fn replace_section(body: &str, key: &str, new_text: &str) -> anyhow::Result<String> {
+    let key_norm = normalize_section_key(key);
+    let mut out: Vec<String> = Vec::new();
+    let mut found = false;
+    let mut in_block = false;
+    for line in body.lines() {
+        let level = heading_level(line);
+        if in_block {
+            // Skip everything until the next same-or-higher-level heading.
+            if level >= 1 && level <= 2 {
+                in_block = false;
+                out.push(line.to_string());
+            }
+            continue;
+        }
+        if !found && level == 2 {
+            let heading = line.trim_start().trim_start_matches('#').trim();
+            if section_key_matches(heading, &key_norm) {
+                found = true;
+                in_block = true;
+                out.push(line.to_string());
+                out.push(String::new());
+                out.extend(new_text.lines().map(|l| l.to_string()));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    if !found {
+        anyhow::bail!("update-plan: no '## ' section matching '{}' in the issue body", key);
+    }
+    if body.ends_with('\n') {
+        out.push(String::new());
+    }
+    Ok(out.join("\n"))
+}
+
+
+/// The heading-line marker the QA Expert uses in its A2A section to declare which
+/// feature-domain test suites were seeded (`**Feature tests:** a, b`).
+pub(crate) const FEATURE_TESTS_PREFIX: &str = "**Feature tests:**";
+
+
+/// The raw tokens after the QA Expert's `**Feature tests:**` marker, wherever the
+/// marker appears on a line (see `parse_feature_names` for the position rationale).
+/// One token per comma-separated entry, backticks trimmed.
+pub(crate) fn feature_test_marker_tokens(a2a: &str) -> Vec<String> {
+    section(a2a, "## QA Expert")
+        .lines()
+        .map(|l| l.trim().trim_start_matches(|c: char| c == '>' || c == ' ').trim())
+        .filter_map(|l| l.find(FEATURE_TESTS_PREFIX).map(|i| &l[i + FEATURE_TESTS_PREFIX.len()..]))
+        .flat_map(|rest| rest.split(','))
+        .map(|s| s.trim().trim_matches('`').trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+
+/// True when the token is the sanctioned **"no suites, deliberately"** declaration:
+/// the literal `none`, case-insensitive, optionally parenthesised (`(none)`), with
+/// optional surrounding backticks and trailing punctuation. A docs-only spec seeds
+/// no durable suite, and without this form QA wrote bare `none`, which the token
+/// parser read as a suite NAME and the G-240 shape warning then fired on (#3196).
+pub(crate) fn feature_tests_none_token(token: &str) -> bool {
+    let t = token.trim().trim_matches(|c: char| matches!(c, '(' | ')' | '`' | '.' | ';'));
+    t.eq_ignore_ascii_case("none")
+}
+
+
+/// True when the QA declaration says this spec deliberately seeds NO feature suite.
+/// Only an all-`none` declaration counts: `none, foo` is a genuinely mixed/malformed
+/// declaration and keeps warning (the G-240 shape check) rather than discarding `foo`.
+pub(crate) fn feature_tests_declared_none(a2a: &str) -> bool {
+    let tokens = feature_test_marker_tokens(a2a);
+    !tokens.is_empty() && tokens.iter().all(|t| feature_tests_none_token(t))
+}
+
+
+/// Parse feature-domain names from the QA Expert's A2A section so the
+/// `planning → implementation` transition can persist each suite automatically.
+pub(crate) fn parse_feature_names(a2a: &str) -> Vec<String> {
+    // Accept the declaration wherever it appears on a line — inside a
+    // blockquote (`> **Feature tests:** …`) AND appended after other prose on
+    // the same line. Requiring the marker to LEAD the line silently skipped
+    // EVERY suite in the planning -> implementation transition when the QA
+    // Expert appended the declaration to the end of a paragraph (observed
+    // #2877 for the blockquote case and #2897 for the mid-line case).
+    feature_test_marker_tokens(a2a)
+        .into_iter()
+        .filter(|s| !feature_tests_none_token(s))
+        .filter(|s| s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'))
+        .collect()
+}
+
+
+/// The `## ` heading each plan section key maps to in the A2A file / template.
+pub(crate) fn plan_heading(key: &str) -> &'static str {
+    match key {
+        "software-architect" => "## Software Architect",
+        "ui-ux" => "## UI/UX Expert",
+        "qa" => "## QA Expert",
+        "summary" => "## Summary",
+        "staffing" => "## Staffing Plan",
+        "deployment" => "## Deployment Notes",
+        "risks" => "## Risks & Mitigations",
+        _ => unreachable!("unknown plan key"),
+    }
+}
+
+
+/// Plan section keys, in display order, matching the triage-plan template.
+pub(crate) const PLAN_KEYS: &[&str] = &["software-architect", "ui-ux", "qa", "summary", "staffing", "deployment", "risks"];
+
+
+/// A1: parse the plan's `- **Effort:** N story points` line from text (the A2A
+/// plan draft) for the planning size cap. Tolerates the bold marker anywhere on
+/// the line and a trailing parenthetical.
+///
+/// SCOPE PRECEDENCE (shared with `regex_lite_find`; documented, not accidental): a
+/// plan legitimately carries MORE THAN ONE effort line — the Architect's
+/// decomposition ends with a per-TASK estimate and `## Staffing Plan` carries the
+/// spec TOTAL, in the same `- **Effort:** N story points` shape. The plan's size is
+/// the Staffing Plan total, so when that section exists only its lines are read;
+/// the whole-text scan is the fallback for a plan with no Staffing Plan section
+/// (#3193: first-match read the Architect's 6 for a 15-point plan).
+pub(crate) fn parse_effort_points(text: &str) -> Option<u32> {
+    let staffing = staffing_plan_section(text);
+    let scope = staffing.as_deref().unwrap_or(text);
+    for line in scope.lines() {
+        let t = line.trim();
+        let Some(pos) = t.find("**Effort:**").or_else(|| t.find("Effort:")) else { continue };
+        let rest = &t[pos..];
+        let digits: String = rest.chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(n) = digits.parse::<u32>() { return Some(n); }
+    }
+    None
+}
+
+
+// ── Fold-in: po-intake validation ─────────────────────────────────────────────
+
+pub(crate) const INTAKE_SECTIONS: &[&str] = &[
+    "## Title",
+    "## Problem / Why now",
+    "## Intended users",
+    "## Proposed behavior / Scope",
+    "## Success metrics",
+    "## Acceptance criteria",
+    "## Out of scope",
+    "## Priority",
+];
+
+
+pub(crate) fn intake_missing_sections(body: &str) -> Vec<&'static str> {
+    // Strip a UTF-8 BOM so line-anchored matching isn't broken by a leading
+    // zero-width marker on the first heading.
+    let body = body.strip_prefix('\u{feff}').unwrap_or(body);
+    INTAKE_SECTIONS
+        .iter()
+        .copied()
+        .filter(|s| !has_section(body, s))
+        .collect()
+}
+
+
+/// Canonical form used ONLY for `edit-issue` idempotence comparison and hashing:
+/// BOM stripped, CRLF → LF, trailing whitespace per line trimmed, trailing blank
+/// lines dropped. It never rewrites what is posted (the caller's file is sent
+/// as-is) — it just makes "identical content" mean content, not line endings.
+pub(crate) fn normalize_body(body: &str) -> String {
+    let body = body.strip_prefix('\u{feff}').unwrap_or(body);
+    body.replace("\r\n", "\n")
+        .lines()
+        .map(|l| l.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end()
+        .to_string()
+}
+
+
+/// Stable, dependency-free body hash recorded on `issue.edited` (FNV-1a 64, hex).
+/// It identifies WHICH body was written without storing the body in the record.
+pub(crate) fn body_hash_hex(body: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in body.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{:016x}", hash)
+}
+
+
+/// Match a `## Heading` on its own line, allowing a continuation suffix where the
+/// next char after the heading is one of: space, `/`, `&`, `[`, `(`. This covers
+/// template variants like `## Out of scope / constraints`, `## Priority & value`,
+/// and the PO template's `[REQUIRED ...]` annotations (e.g. `## Success metrics
+/// [REQUIRED]`, `## Acceptance criteria  [REQUIRED — 3-5...]`). Avoids substring
+/// false-positives like a body mention of a heading inside prose.
+pub(crate) fn has_section(body: &str, heading: &str) -> bool {
+    let heading_norm = normalize_section_key(heading);
+    body.lines().any(|l| {
+        let t = l.trim();
+        if !t.starts_with('#') { return false; }
+        let name = t.trim_start_matches('#').trim();
+        !name.is_empty() && normalize_section_key(name).starts_with(&heading_norm)
+    })
+}
+
+
+/// Spec size, parsed deterministically from the posted plan (no agent input): the
+/// `## Staffing Plan` section of the `## Triage Plan` comment carries
+/// `- **Effort:** N story points (...)`. Recorded as an `audit.verdict` attribute
+/// so rounds/rework can be NORMALIZED BY SIZE in trend analysis (the #2756-audit
+/// confounder: big specs burn more rounds regardless of pipeline quality).
+/// The Staffing Plan section is authoritative — the Architect section carries a
+/// per-task estimate in the same shape (#3193 recorded 6 for a 15-point plan);
+/// see `regex_lite_find`'s precedence note.
+/// Best-effort: None when no plan/effort line exists.
+pub(crate) fn parse_story_points(issue: u32) -> Option<u32> {
+    let json = run_gh(&["issue", "view", &issue.to_string(), "--comments", "--json", "comments"]).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let arr = v.get("comments").and_then(|c| c.as_array())?;
+    for c in arr {
+        let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
+        if !body.trim_start().starts_with("## Triage Plan") { continue; }
+        if let Some(m) = regex_lite_find(body) {
+            return m.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+
+/// The plan's `## Staffing Plan` section body: everything under that heading until
+/// the next LEVEL-2 heading (`## ` — an `###` sub-heading stays inside it). `None`
+/// when the plan carries no such heading (the section is optional in prose but
+/// required by the planning exit guard, so a plan normally has one). The heading
+/// match is prefix-tolerant (`## Staffing Plan (3 developers)` counts) and
+/// case-insensitive.
+///
+/// This is the documented home of the spec's TOTAL effort, and the scope both
+/// effort parsers prefer — see `regex_lite_find`'s precedence note.
+pub(crate) fn staffing_plan_section(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut capture = false;
+    let mut found = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("## ") {
+            if !found && t[3..].trim().to_lowercase().starts_with("staffing plan") {
+                found = true;
+                capture = true;
+                continue;
+            }
+            if capture {
+                break;
+            }
+        } else if capture {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if found { Some(out) } else { None }
+}
+
+
+/// The CANONICAL `- **Effort:** N story points` line inside `scope`: the marker
+/// must be immediately followed by the digit run and then `story point(s)`.
+pub(crate) fn canonical_effort_line(scope: &str) -> Option<String> {
+    const CANONICAL: &str = "**effort:**";
+    for line in scope.lines() {
+        let lower = line.to_lowercase();
+        let pos = match lower.find(CANONICAL) {
+            Some(p) => p,
+            None => continue,
+        };
+        let rest = line[pos + CANONICAL.len()..].trim_start();
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let after = rest[digits.len()..].trim_start().to_lowercase();
+        if !digits.is_empty() && after.starts_with("story point") {
+            return Some(digits);
+        }
+    }
+    None
+}
+
+
+/// The original loose capture inside `scope`: the first `**Effort:**` marker's
+/// digit run, whether or not the canonical `N story points` tail follows.
+pub(crate) fn first_effort_line(scope: &str) -> Option<String> {
+    let marker = "**Effort:**";
+    let idx = scope.find(marker)?;
+    let rest = &scope[idx + marker.len()..];
+    let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() { None } else { Some(digits) }
+}
+
+
+/// Tiny capture helper for the posted plan's Effort line (avoids pulling a regex
+/// crate dependency into rust-script for one call site).
+///
+/// PRECEDENCE (documented, not accidental): the `## Staffing Plan` section is the
+/// ONLY place the spec's TOTAL lives — the Architect's decomposition carries a
+/// per-TASK estimate in the very same `- **Effort:** N story points` shape (#3193:
+/// a 15-point plan's Architect section also read `- **Effort:** 6 story points`, so
+/// a first-match scan recorded 6 and every multi-task plan silently recorded a task
+/// estimate instead of the spec total). Therefore: when the plan HAS a Staffing
+/// Plan section, ONLY that section is scanned; the whole-plan scan is the fallback
+/// for a plan with no such section — the previous first-match behaviour.
+///
+/// WITHIN a scope the CANONICAL form wins over a loose marker: the Architect also
+/// writes `**Effort:** ST-1 3 + ST-2 5 + ST-3 3 = **11 story points**`, and the old
+/// first-marker behaviour captured `1` from `ST-1` (observed #2870: an 11-point spec
+/// was recorded as 1). A miss returns None — the caller only skips the trend
+/// attribute.
+pub(crate) fn regex_lite_find(haystack: &str) -> Option<String> {
+    let staffing = staffing_plan_section(haystack);
+    let scope = staffing.as_deref().unwrap_or(haystack);
+    canonical_effort_line(scope).or_else(|| first_effort_line(scope))
+}

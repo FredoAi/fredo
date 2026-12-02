@@ -1,11 +1,12 @@
 <#
   check-ports-seam.ps1 - committed seam guard (spec #3200, AC3/AC4/SM-1/SM-2)
 
-  Proves the two properties the ports refactor exists to hold, over the ONE file
-  that hosts the machine:
+  Proves the two properties the ports refactor exists to hold, over the machine
+  SOURCE TREE (Spec #3202 moved the machine into `.opencode/scripts/pipeline/src`,
+  one module per concern, behind the `pipeline-state.rs` shim):
 
     AC4 - the mock is an IMPLEMENTATION, not a branch.  The simulated-world
-          predicate appears only inside `mod mock_adapters` plus the three NAMED
+          predicate appears only under `src/adapters/mock/**` plus the three NAMED
           SURVIVORS the spec's forbidden-changes list protects
           (`guard_worktree_simulation`, `is_hex_sha`, `main`'s mock-verb gate).
           The set is asserted, not a bare zero: a bare zero is satisfied by
@@ -13,17 +14,27 @@
 
     AC4'S SECOND LEG (F-20) is asserted too, and it is a separate assertion
     because the survivor set cannot carry it: the mock must be REACHABLE AS A
-    TRAIT IMPLEMENTATION.  All three impls must exist inside the structurally
-    located `mod mock_adapters` body (`impl GithubApi for MockGithubApi`,
-    `impl Git for MockGit`, `impl Workspace for MockWorkspace`), the module body
-    must be non-empty, and `fn select()` must live in that module and TAKE A
-    REFERENCE to each of the three mock types.  Measured gap this closes:
+    TRAIT IMPLEMENTATION.  All three impls must exist under `src/adapters/mock/**`
+    (`impl GithubApi for MockGithubApi`, `impl Git for MockGit`,
+    `impl Workspace for MockWorkspace`), that module must be non-empty, and
+    `fn select()` must live there and TAKE A REFERENCE to each of the three mock
+    types.  Measured gap this closes:
     deleting `impl GithubApi for MockGithubApi` left the survivor-only guard at
     UNACCOUNTED 0 / SM-2 0 / exit 0 - a forbidden delete-the-mock world passing.
 
     SM-2 - no raw process spawn escapes the adapters.  Every `Command::new(`
-          and every `.spawn()` in the file sits inside an adapter module, so no
+          and every `.spawn()` in the tree sits under `src/adapters/**`, so no
           phase decision can reach an undeclared `gh`/`git` call.
+
+  SCOPING IS BY LAYOUT (Spec #3202).  The DEFAULT target is the crate tree
+  `.opencode/scripts/pipeline/src`, so the BARE run - what CI executes and what the
+  harness's `plain` case runs - measures the real machine.  In tree mode a hit is
+  classified by the file it sits in (`src/adapters/**` for SM-2,
+  `src/adapters/mock/**` for the world predicate and the reachability leg).
+  `-Target <file>` keeps the pre-#3202 SINGLE-FILE mode verbatim: the adapter
+  modules are located by their DECLARATION lines and matched by brace depth, which
+  is what the seven `-SelfTest` controls still exercise.  A tree with ZERO source
+  files exits 2 (could not run), never 0 - an empty scan is not a clean bill.
 
   THE TOKENS ARE CONSTRUCTED AT RUN TIME from character codes.  This script is
   itself a greppable artifact: spelled literally it would be the first hit of its
@@ -37,12 +48,14 @@
   comment-stripping pass, by design (G-419 governs a symbolic purity ban; this is
   a raw source scan and says so).
 
-  STRUCTURAL SCOPING, not line arithmetic: the script locates the two adapter
-  modules by their DECLARATION lines and matches every closing brace depth from
-  there, so a hit's classification follows the brace structure rather than a
+  STRUCTURAL SCOPING, not line arithmetic: in FILE mode the script locates the two
+  adapter modules by their DECLARATION lines and matches every closing brace depth
+  from there, so a hit's classification follows the brace structure rather than a
   hardcoded line range.  A file whose braces do not balance is reported and
   exits 2 - a permissive fallback would turn a broken guard into a green one
-  (G-468).
+  (G-468).  TREE mode (the default) needs no brace walk for classification: the
+  FILE PATH is the structure, so one concern per file is what makes the reading
+  follow the layout.
 
   CALLER CONTRACT for `-Ac3Trace`: it runs a caller-named child command (the ONE
   place a command string is handed in) and is NOT a general runner. The command is
@@ -53,9 +66,14 @@
 
   USAGE
     powershell -File .opencode/scripts/check-ports-seam.ps1
+        Scans the crate TREE (`.opencode/scripts/pipeline/src`) by default.
         Exit 0 = both properties hold; prints the counts and every surviving hit.
         Exit 1 = a property is violated (the offending hits are named).
-        Exit 2 = the guard could not run (file missing, unbalanced braces).
+        Exit 2 = the guard could not run (target missing, zero source files,
+                 unbalanced braces in a file-mode target).
+
+    -Target <path>  a DIRECTORY scans that tree (layout-scoped); a FILE keeps the
+                    pre-#3202 single-file brace-scoped mode (the -SelfTest fixtures).
 
     ARGUMENT CONTRACT (every mode). The guard OWNS these exit codes; it never lets
     the host decide. An invocation it does not understand is exit 2 - "could not
@@ -376,8 +394,17 @@ if (-not [string]::IsNullOrWhiteSpace($TimeoutSecs)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Target)) {
-    $Target = Join-Path $PSScriptRoot 'pipeline-state.rs'
+    # DEFAULT = the machine SOURCE TREE (Spec #3202). The bare run is what CI
+    # executes, so it must measure the crate, not the ~35-line shim at the
+    # documented path: a guard aimed at the shim finds no adapter module, no mock
+    # implementation and no spawn, i.e. a green that measures nothing.
+    $Target = Join-Path $PSScriptRoot 'pipeline/src'
 }
+
+# Tree mode vs file mode. A DIRECTORY is scanned by LAYOUT (one concern per file is
+# what makes the path the structure); a FILE keeps the pre-#3202 single-file
+# brace-scoped scan, so every -SelfTest fixture keeps its exact meaning.
+$TreeMode = Test-Path -LiteralPath $Target -PathType Container
 
 # Constructed, never spelled (G-431). The two halves are given as ASCII codes so
 # not even a concatenation of literals appears in this file: this script is a
@@ -485,10 +512,10 @@ function Get-EnclosingFn {
 # ── The scan ─────────────────────────────────────────────────────────────────
 
 function Invoke-SeamScan {
-    param([string[]]$Lines)
+    param([string[]]$Lines, $Layout = $null)
 
     $struct = Get-Structure -Lines $Lines
-    if ($struct.Last -ne 0) {
+    if ($null -eq $Layout -and $struct.Last -ne 0) {
         return @{ Ok = $false; Fatal = "unbalanced braces (final depth $($struct.Last)) - the guard refuses to guess"; Hits = @() }
     }
 
@@ -496,8 +523,9 @@ function Invoke-SeamScan {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if ($line.Contains($MockToken)) {
-            $mod = Get-EnclosingMod -Struct $struct -LineIndex $i
-            $inAdapter = $AdapterModules -contains $mod
+            # TREE mode: classification is the FILE's path ($Layout.InAdapter), not a
+            # brace-located module - there is no `mod mock_adapters` in the crate.
+            $inAdapter = if ($null -ne $Layout) { [bool]$Layout.InAdapter } else { $AdapterModules -contains (Get-EnclosingMod -Struct $struct -LineIndex $i) }
             if (-not $inAdapter) {
                 $fn = Get-EnclosingFn -Lines $Lines -LineIndex $i
                 $isSurvivor = $Survivors -contains $fn
@@ -513,8 +541,8 @@ function Invoke-SeamScan {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if ($line.Contains($SpawnToken) -or $line.Contains($ChildToken)) {
-            $mod = Get-EnclosingMod -Struct $struct -LineIndex $i
-            if (-not ($AdapterModules -contains $mod)) {
+            $inAdapter = if ($null -ne $Layout) { [bool]$Layout.InAdapter } else { $AdapterModules -contains (Get-EnclosingMod -Struct $struct -LineIndex $i) }
+            if (-not $inAdapter) {
                 $fn = Get-EnclosingFn -Lines $Lines -LineIndex $i
                 $spawns += [pscustomobject]@{
                     Kind = 'raw-spawn'; Line = ($i + 1); Fn = $fn
@@ -604,14 +632,26 @@ function Get-BlockRange {
 # Assert the mock is reachable AS A TRAIT IMPLEMENTATION inside the structurally
 # located `mod mock_adapters` body, and that `fn select` reaches each type.
 function Invoke-ReachabilityScan {
-    param([string[]]$Lines, $Struct)
+    param([string[]]$Lines, $Struct, [switch]$UseWholeText)
 
     $problems = @()
     $impls = @()
     $selected = @()
     $selectLine = -1
 
-    if (-not $Struct.Ranges.ContainsKey('mock_adapters')) {
+    if ($UseWholeText) {
+        # TREE mode: the mock's home is `src/adapters/mock/**`, already concatenated
+        # by the caller. The body IS the text; an empty one is the deleted mock.
+        if ($Lines.Count -lt 2) {
+            return @{
+                Ok = $false
+                Problems = @('structural: the adapters/mock/** tree is EMPTY - the mock was deleted')
+                Impls = @(); Selected = @(); SelectLine = -1
+            }
+        }
+        $startLine = 0
+        $endLine = $Lines.Count - 1
+    } elseif (-not $Struct.Ranges.ContainsKey('mock_adapters')) {
         return @{
             Ok = $false
             Problems = @("structural: 'mod mock_adapters' was not located - the mock is not an adapter module at all")
@@ -619,14 +659,16 @@ function Invoke-ReachabilityScan {
         }
     }
 
-    $r = $Struct.Ranges['mock_adapters']
-    $startLine = [int]$r[0]
-    $endLine = [int]$r[1]
+    if (-not $UseWholeText) {
+        $r = $Struct.Ranges['mock_adapters']
+        $startLine = [int]$r[0]
+        $endLine = [int]$r[1]
+    }
 
     if (($endLine - $startLine) -lt 2) {
         return @{
             Ok = $false
-            Problems = @(("structural: 'mod mock_adapters' body is EMPTY (lines " + ($startLine + 1) + ".." + ($endLine + 1) + ") - the mock was deleted"))
+            Problems = @(("structural: the mock body is EMPTY (lines " + ($startLine + 1) + ".." + ($endLine + 1) + ") - the mock was deleted"))
             Impls = @(); Selected = @(); SelectLine = -1
         }
     }
@@ -639,7 +681,7 @@ function Invoke-ReachabilityScan {
         if ([regex]::IsMatch($bodyText, $t.HeaderPattern)) {
             $impls += $t.Name
         } else {
-            $problems += ("missing trait impl inside mod mock_adapters: " + $t.Display + " - the mock is not reachable as a " + $t.Trait + " implementation")
+            $problems += ("missing trait impl under adapters/mock/** (mod mock_adapters in file mode): " + $t.Display + " - the mock is not reachable as a " + $t.Trait + " implementation")
         }
     }
 
@@ -819,16 +861,23 @@ function Test-F23 {
 
     $filterGuard = $false
     $filterState = $false
+    $filterTree = $false
     foreach ($e in $docs) {
         if ($e -match 'check-ports-seam\.ps1') { $filterGuard = $true }
         if ($e -match 'pipeline-state\.rs') { $filterState = $true }
+        if ($e -match '\.opencode/scripts/pipeline/\*\*') { $filterTree = $true }
     }
 
     $facts = [ordered]@{
         'a check step naming the guard'          = $guardStep
         'a -SelfTest step'                       = $guardSelfTest
         'the docs filter naming the guard'       = $filterGuard
-        'the docs filter naming pipeline-state.rs' = $filterState
+        # Re-cut by Spec #3202: the machine is a crate behind a shim, so the filter
+        # entry that makes the guard run on a MACHINE change is the TREE glob. The
+        # shim entry stays in the filter (a shim edit must still start this job) but
+        # it is no longer the fact that carries the property - a filter naming only
+        # the shim would run the guard on the one file the guard does not read.
+        'the docs filter naming the machine tree' = $filterTree
     }
     $n = 0
     foreach ($k in $facts.Keys) { if ($facts[$k]) { $n++ } }
@@ -844,8 +893,10 @@ function New-PatchedWorkflow {
     $out = New-Object System.Collections.ArrayList
     foreach ($l in $Lines) { [void]$out.Add($l) }
 
-    # (i)+(ii) the two `docs` filter entries, before the validate.yml entry in the
-    # SAME filter (that path appears in three filters, so the anchor pair matters).
+    # (i)+(ii)+(iii) the THREE `docs` filter entries, before the validate.yml entry in
+    # the SAME filter (that path appears in three filters, so the anchor pair matters).
+    # THREE since Spec #3202: the guard, the shim at the documented path, and the
+    # crate tree the guard scans.
     $anchor = -1
     for ($i = 0; $i -lt $out.Count; $i++) {
         if ($out[$i] -match "^\s*-\s*'.*check-navigation-prose-retired\.ps1'\s*$") { $anchor = $i; break }
@@ -870,6 +921,7 @@ function New-PatchedWorkflow {
     # 600-line document a human owns, so a re-indent must change the expected text
     # honestly rather than be papered over by a fixed 14 spaces.
     $filterIndent = ([regex]::Match($out[$insAt], '^(\s*)-\s*')).Groups[1].Value
+    $out.Insert($insAt, ($filterIndent + "- '.opencode/scripts/pipeline/**'"))
     $out.Insert($insAt, ($filterIndent + "- '.opencode/scripts/pipeline-state.rs'"))
     $out.Insert($insAt, ($filterIndent + "- '.opencode/scripts/check-ports-seam.ps1'"))
 
@@ -1531,15 +1583,16 @@ if ($CiPatch) {
         $rGuardSteps = @($rJob | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
         $rGuardEntries = @($rDocs | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
         $rStateEntries = @($rDocs | Where-Object { $_ -match 'pipeline-state\.rs' }).Count
+        $rTreeEntries = @($rDocs | Where-Object { $_ -match '\.opencode/scripts/pipeline/\*\*' }).Count
         $rNonStrings = @(($rJob + $rDocs) | Where-Object { $_ -isnot [string] }).Count
         $sJob = @(Get-LineList (Get-JobLines -Lines $shippedFixture -JobName 'docs-validate'))
         $sDocs = @(Get-LineList (Get-FilterEntries -Lines $shippedFixture -Name 'docs'))
         $sGuard = @($sJob | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count +
                   @($sDocs | Where-Object { $_ -match 'check-ports-seam\.ps1' }).Count
-        if (($rGuardSteps -eq 2) -and ($rGuardEntries -eq 1) -and ($rStateEntries -eq 1) -and ($rNonStrings -eq 0) -and ($sGuard -eq 0)) {
-            Write-Output '  CIPATCH CONTROL 4 (READER) : the reader returns the LINES it means (2 guard steps, 1 guard entry, 1 state entry, 0 non-strings; 0 on the unpatched text) - PASS'
+        if (($rGuardSteps -eq 2) -and ($rGuardEntries -eq 1) -and ($rStateEntries -eq 1) -and ($rTreeEntries -eq 1) -and ($rNonStrings -eq 0) -and ($sGuard -eq 0)) {
+            Write-Output '  CIPATCH CONTROL 4 (READER) : the reader returns the LINES it means (2 guard steps, 1 guard entry, 1 shim entry, 1 tree entry, 0 non-strings; 0 on the unpatched text) - PASS'
         } else {
-            Write-Output ('  CIPATCH CONTROL 4 (READER) : FAIL (guard steps=' + $rGuardSteps + '/2, guard entries=' + $rGuardEntries + '/1, state entries=' + $rStateEntries + '/1, non-strings=' + $rNonStrings + '/0, unpatched=' + $sGuard + '/0)')
+            Write-Output ('  CIPATCH CONTROL 4 (READER) : FAIL (guard steps=' + $rGuardSteps + '/2, guard entries=' + $rGuardEntries + '/1, shim entries=' + $rStateEntries + '/1, tree entries=' + $rTreeEntries + '/1, non-strings=' + $rNonStrings + '/0, unpatched=' + $sGuard + '/0)')
             $ctlFail++
         }
 
@@ -1628,6 +1681,16 @@ if ($CiPatch) {
     if (-not (Test-Path -LiteralPath $PendingPath -PathType Leaf)) {
         Write-Output ('PENDING : (none - already applied, shipped workflow is 4/4)')
         $pendingLines = $shippedLines
+    } elseif ($alreadyApplied) {
+        # APPLIED + a staged file still on disk: the staged copy is a HISTORICAL
+        # artefact (it predates this landing's third filter entry), so it is REDUNDANT
+        # by definition - the shipped workflow already carries every fact. Judging the
+        # shipped state by a stale copy would redden a correctly-wired tree, which is
+        # the same false-red the exact-match leg is a NO-OP for. The real subject of
+        # the F-23 legs is therefore the SHIPPED text; the staged file is named as
+        # ignored, never silently skipped.
+        Write-Output ('PENDING : ' + $PendingPath + ' (IGNORED - the shipped workflow is already 4/4, so the staged copy is redundant)')
+        $pendingLines = $shippedLines
     } else {
         $pendingLines = @([System.IO.File]::ReadAllLines($PendingPath) | ForEach-Object { $_ })
         $sha256 = 'unavailable'
@@ -1703,16 +1766,17 @@ if ($CiPatch) {
     } else {
         Write-Output ('F-23(c) on SHIPPED : ' + $fShipped.Count + '/4 shipped (reddening control)')
     }
-    if ($fPending.Count -ne 4) { $failures++ }
     if ($alreadyApplied) {
         # The reddening control has no subject once the patch is applied: the
         # shipped text IS the patched text, so 4/4 on both is correct here and
         # asserting 0/4 would redden a correctly-applied tree. The control is then
         # carried by the CIPATCH SELFTEST in-memory fixtures instead, which still
         # run on the shipped shape and still have a guard-free text to read 0/4 on.
+        if ($fPending.Count -ne 4) { $failures++ }
         if ($fShipped.Count -ne 4) { $failures++ }
         Write-Output '       (already applied: 4/4 on both is the correct reading; the reddening control is the in-memory fixture pair)'
     } else {
+        if ($fPending.Count -ne 4) { $failures++ }
         if ($fShipped.Count -ne 0) { $failures++ }
     }
 
@@ -1896,44 +1960,92 @@ if ($Ac3Trace) {
 }
 
 # ── Real run ─────────────────────────────────────────────────────────────────
+#
+# TWO SHAPES, one reading. TREE mode (a directory: the DEFAULT, and what CI runs)
+# classifies by FILE LAYOUT. FILE mode (an explicit -Target file) keeps the
+# pre-#3202 single-file brace-scoped scan the -SelfTest fixtures exercise.
 
-if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) {
-    Write-Output ('ERROR: not found: ' + $Target)
-    exit 2
+$sourceFiles = @()
+if ($TreeMode) {
+    $sourceFiles = @(Get-ChildItem -LiteralPath $Target -Recurse -File -Filter *.rs | Sort-Object -Property FullName)
+    if ($sourceFiles.Count -eq 0) {
+        Write-Output ('ERROR: no machine sources under ' + $Target + ' - nothing to scan, so nothing is proven')
+        exit 2
+    }
+    Write-Output ('Scanning: ' + $Target + ' (' + $sourceFiles.Count + ' source file(s), tree mode, RAW text mode)')
+} else {
+    if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) {
+        Write-Output ('ERROR: not found: ' + $Target)
+        exit 2
+    }
+    $lines = [System.IO.File]::ReadAllLines($Target)
+    if ($lines.Count -eq 0) {
+        Write-Output ('ERROR: the target is EMPTY (' + $Target + ') - nothing to scan, so nothing is proven')
+        exit 2
+    }
+    Write-Output ('Scanning: ' + $Target + ' (' + $lines.Count + ' lines, RAW text mode)')
+    $scan = Invoke-SeamScan -Lines $lines
+    if (-not $scan.Ok) {
+        Write-Output ('ERROR: ' + $scan.Fatal)
+        exit 2
+    }
+    Write-Output ('Adapter modules located: ' + (($scan.Ranges.Keys | Sort-Object) -join ', '))
+    $unaccounted = @($scan.Hits | Where-Object { -not $_.Survivor })
+    $survivorHits = @($scan.Hits | Where-Object { $_.Survivor })
+    $spawnHits = @($scan.Spawns)
+    $reach = Invoke-ReachabilityScan -Lines $lines -Struct $scan
 }
 
-$lines = [System.IO.File]::ReadAllLines($Target)
-if ($lines.Count -eq 0) {
-    Write-Output ('ERROR: the target is EMPTY (' + $Target + ') - nothing to scan, so nothing is proven')
-    exit 2
+if ($TreeMode) {
+    $survivorHits = @()
+    $unaccounted = @()
+    $spawnHits = @()
+    $mockLines = @()
+    $adaptersSeen = @()
+    foreach ($f in $sourceFiles) {
+        # The FILE PATH is the structure: `src/adapters/**` is the seam,
+        # `src/adapters/mock/**` is the simulated world's home.
+        $rel = $f.FullName.Substring($Target.Length).TrimStart('\', '/').Replace('\', '/')
+        $inAdapter = $rel -match '^adapters/'
+        if ($inAdapter) { $adaptersSeen += $rel }
+        $fileLines = [System.IO.File]::ReadAllLines($f.FullName)
+        $r = Invoke-SeamScan -Lines $fileLines -Layout @{ InAdapter = $inAdapter }
+        if (-not $r.Ok) {
+            Write-Output ('ERROR: ' + $rel + ': ' + $r.Fatal)
+            exit 2
+        }
+        foreach ($h in $r.Hits) { $h | Add-Member -NotePropertyName File -NotePropertyValue $rel -Force; }
+        foreach ($h in $r.Spawns) { $h | Add-Member -NotePropertyName File -NotePropertyValue $rel -Force; }
+        $unaccounted += @($r.Hits | Where-Object { -not $_.Survivor })
+        $survivorHits += @($r.Hits | Where-Object { $_.Survivor })
+        $spawnHits += @($r.Spawns)
+        if ($rel -match '^adapters/mock/') {
+            foreach ($l in $fileLines) { $mockLines += $l }
+            $mockLines += ''
+        }
+    }
+    Write-Output ('Adapter files located: ' + (($adaptersSeen | Sort-Object) -join ', '))
+    $reach = Invoke-ReachabilityScan -Lines $mockLines -Struct $null -UseWholeText
 }
-Write-Output ('Scanning: ' + $Target + ' (' + $lines.Count + ' lines, RAW text mode)')
-
-$scan = Invoke-SeamScan -Lines $lines
-if (-not $scan.Ok) {
-    Write-Output ('ERROR: ' + $scan.Fatal)
-    exit 2
-}
-Write-Output ('Adapter modules located: ' + (($scan.Ranges.Keys | Sort-Object) -join ', '))
-
-$unaccounted = @($scan.Hits | Where-Object { -not $_.Survivor })
-$survivorHits = @($scan.Hits | Where-Object { $_.Survivor })
 
 Write-Output ''
-Write-Output ('AC4  mock-predicate sites outside the adapters: ' + $scan.Hits.Count)
+Write-Output ('AC4  mock-predicate sites outside the adapters: ' + ($unaccounted.Count + $survivorHits.Count))
 Write-Output ('     - named survivors   : ' + $survivorHits.Count + ' (expected 3)')
 Write-Output ('     - UNACCOUNTED       : ' + $unaccounted.Count + ' (expected 0)')
 foreach ($h in $survivorHits) {
-    Write-Output ('       survivor  ' + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
+    $where = if ($h.PSObject.Properties['File']) { $h.File + ':' } else { 'line ' }
+    Write-Output ('       survivor  ' + $where + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
 }
 foreach ($h in $unaccounted) {
-    Write-Output ('       VIOLATION line ' + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
+    $where = if ($h.PSObject.Properties['File']) { $h.File + ':' } else { 'line ' }
+    Write-Output ('       VIOLATION ' + $where + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
 }
 
 Write-Output ''
-Write-Output ('SM-2 raw spawn sites outside the adapters: ' + $scan.Spawns.Count + ' (expected 0)')
-foreach ($h in $scan.Spawns) {
-    Write-Output ('       VIOLATION line ' + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
+Write-Output ('SM-2 raw spawn sites outside the adapters: ' + $spawnHits.Count + ' (expected 0)')
+foreach ($h in $spawnHits) {
+    $where = if ($h.PSObject.Properties['File']) { $h.File + ':' } else { 'line ' }
+    Write-Output ('       VIOLATION ' + $where + $h.Line + '  fn ' + $h.Fn + '  | ' + $h.Text)
 }
 
 Write-Output ''
@@ -1950,10 +2062,9 @@ $survivorSetOk = ($survivorHits.Count -eq 3) -and
 # This is a separate reading from the survivor set, and the round's measured hole
 # is exactly the gap between them: with `impl GithubApi for MockGithubApi` deleted
 # the survivor count stayed 3 / UNACCOUNTED 0 and the guard said OK.
-$reach = Invoke-ReachabilityScan -Lines $lines -Struct $scan
 Write-Output ''
 Write-Output ('MOCK REACHABILITY: ' + $(if ($reach.Ok) { 'OK' } else { 'FAIL' }))
-Write-Output ('     - trait impls in mod mock_adapters : ' + $reach.Impls.Count + '/3 (' + ($reach.Impls -join ', ') + ')')
+Write-Output ('     - trait impls in the mock body    : ' + $reach.Impls.Count + '/3 (' + ($reach.Impls -join ', ') + ')')
 Write-Output ('     - reached by select()             : ' + $reach.Selected.Count + '/3 (' + ($reach.Selected -join ', ') + ')')
 if ($reach.SelectLine -ge 0) {
     Write-Output ('     - fn select at line               : ' + ($reach.SelectLine + 1))
@@ -1962,7 +2073,7 @@ foreach ($p in $reach.Problems) {
     Write-Output ('       VIOLATION ' + $p)
 }
 
-$ok = ($unaccounted.Count -eq 0) -and ($scan.Spawns.Count -eq 0) -and $survivorSetOk -and $reach.Ok
+$ok = ($unaccounted.Count -eq 0) -and ($spawnHits.Count -eq 0) -and $survivorSetOk -and $reach.Ok
 if ($ok) {
     Write-Output ''
     Write-Output 'PORTS SEAM: OK - the mock is an adapter, is reachable as a trait implementation, and no raw spawn escapes the seam'

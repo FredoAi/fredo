@@ -69,9 +69,13 @@ jobs:
               # The ports seam guard (Spec #3200) must run on ANY PR that changes the
               # file it inspects, or it is decorative on exactly the PR that changes
               # its subject. `validate` accepts `skipped`, so without this entry a
-              # pipeline-state.rs change passes green with the guard unexecuted.
+              # machine change passes green with the guard unexecuted. THREE entries,
+              # because the machine is now a crate behind a shim (Spec #3202): the
+              # guard, the shim at the documented path, and the crate tree the guard
+              # actually scans.
               - '.opencode/scripts/check-ports-seam.ps1'
               - '.opencode/scripts/pipeline-state.rs'
+              - '.opencode/scripts/pipeline/**'
               - '.github/workflows/validate.yml'
               - '.github/workflows/validate-fast.yml'
 
@@ -134,9 +138,11 @@ jobs:
       - name: Navigation prose absence guard (self-test)
         run: pwsh -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1 -SelfTest
       # The ports seam guard (Spec #3200): asserts the mock is an ADAPTER and that no
-      # raw spawn escapes the adapter modules. It runs here so a pipeline-state.rs
-      # change cannot merge with the property unverified - `validate` accepts
-      # `skipped`, so the filter entries above are load-bearing, not documentation.
+      # raw spawn escapes `src/adapters/**`. It runs here so a machine change cannot
+      # merge with the property unverified - `validate` accepts `skipped`, so the
+      # filter entries above are load-bearing, not documentation. Since Spec #3202 the
+      # guard's DEFAULT target is the crate tree (`.opencode/scripts/pipeline/src`),
+      # not the shim: a guard pointed at the shim would find none of its subject.
       - name: Ports seam guard
         run: pwsh -NoProfile -File .opencode/scripts/check-ports-seam.ps1
       - name: Ports seam guard (self-test)

@@ -1,0 +1,43 @@
+pipeline-state — actions (actor gate)
+
+  context                      any
+  create-issue                 product-owner | orchestrator
+  edit-issue                   product-owner | orchestrator
+  link-revision                orchestrator | product-owner
+  comment                      any
+  post-comments                orchestrator | tester
+  reconcile-verdict            tester | orchestrator
+  record-improvement           curator
+  transition                   orchestrator
+  block                        orchestrator | developer | tester
+  unblock                      orchestrator | developer | tester
+  close-issue                  orchestrator
+  create-worktree              developer
+  remove-worktree              developer
+  update-plan                  orchestrator
+  triage-init                  orchestrator
+  tests-commit                 tester | orchestrator
+  prune                        orchestrator
+  metrics                      any
+  audit                        any
+  audit-record                 auditor
+  upload-evidence              tester | orchestrator
+  health                       any
+  trunk-bypass                 any
+  improvement                  any
+  verify                       any
+  hardening-lock-open-issues   machinist
+  interaction-limit            machinist
+  close-dependabot-prs         machinist
+  set-permission               machinist
+  human.review                 product-owner
+  dispatch                     orchestrator
+  dispatch-superseded          orchestrator
+  maint-pr-waive               orchestrator
+  maint-pr                     orchestrator
+  land-machine-pr              orchestrator | machinist
+  sync-spec-branch             orchestrator
+  align-root                   orchestrator
+
+Usage: pipeline-state.rs --issue <N> --agent <role> --action <action> [args]
+Run without --action (plus --issue <N> --agent <role>) for the phase context block.
