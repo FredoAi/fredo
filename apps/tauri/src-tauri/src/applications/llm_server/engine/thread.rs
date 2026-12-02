@@ -48,10 +48,18 @@
 //! plain path (R-5.3). The plain path exists because the measurement selects it,
 //! not because a failure occurred.
 //!
-//! The draft model is loaded at start on both paths, and on the speculative path
-//! its session is PROVEN constructible (and exercised by the warm-up) before the
-//! engine reports ready, so a broken pairing is an engine-start failure rather
-//! than a mid-conversation surprise.
+//! **The COMPILED default is the plain path (Spec #3281 ST-10 bake).** The
+//! committed measurement selects the winner `R2-mmap-off` — plain decode with
+//! mmap off — at a median 3.550 tok/s decode over 3 repeats, whose economics are
+//! `expectedTokensPerStep: 1`; [`super::decode_path::SHIPPED_DECODE_PATH`] and
+//! [`super::engine_config::SHIPPED_MMAP`] are that decision, and a lever is the
+//! only way to run the speculative arm.
+//!
+//! The draft model is loaded at start on both paths, so a broken pairing is still
+//! a typed START failure; on the speculative path its session is PROVEN
+//! constructible (and exercised by the warm-up) before the engine reports ready.
+//! On the plain path no session is proved, because one would construct exactly
+//! the speculative state the selected policy does not use.
 //!
 //! It emits NOTHING itself: the caller receives each completed text piece through
 //! a callback, so the event vocabulary stays owned by the streaming sub-task
@@ -1281,8 +1289,13 @@ pub fn decode_error(detail: String) -> (CompanionEngineErrorCode, String) {
 //
 // Every turn — including the start-time warm-up — reaches a generator through
 // ONE dispatcher ([`super::decode_path::generate_turn`]), which selects the
-// decode path from the session's POLICY value (the compiled
-// `SHIPPED_DECODE_PATH`, or the lever when a harness set it):
+// decode path from the session's POLICY value: the COMPILED default, or the lever
+// when a harness set it. The compiled default is `DecodePath::Plain`
+// ([`super::decode_path::SHIPPED_DECODE_PATH`]): the measurement's winner
+// `R2-mmap-off` (median 3.550 tok/s decode over 3 repeats,
+// `expectedTokensPerStep: 1`) selects it, and mmap is baked off beside it
+// ([`super::engine_config::SHIPPED_MMAP`]). The lever is the only way to run the
+// speculative arm.
 //
 // * `DecodePath::Speculative` — the MTP loop ([`super::mtp::generate_speculative`]):
 //   a draft context is created, the session is opened, drafts are proposed and

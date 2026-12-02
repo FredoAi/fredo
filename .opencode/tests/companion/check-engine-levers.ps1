@@ -10,9 +10,15 @@
   sweep is spent.
 
   MODES (exactly one per invocation; any other combination is REFUSED with exit 2):
-    -Levers      One engine start per axis with exactly ONE lever set, reading the
-                 engine's own `engineConfig`: `requested` == `effective` == the set
-                 value, `applied` true, `leverSource` exactly that one variable.
+    -Levers      One engine start per case with exactly the case's lever variables
+                 set, reading the engine's own `engineConfig`: `requested` ==
+                 `effective` == the set value, `applied` true, `leverSource`
+                 exactly the declared set. Every case exercises the NON-DEFAULT
+                 direction (`speculative`, `on`, `3`, `1024`, `all`) because the
+                 Spec #3281 ST-10 bake made `plain`/`off` the compiled defaults -
+                 a case that set those would assert the default against itself.
+                 The depth case also selects `_DECODE_PATH=speculative` (a depth
+                 lever on the plain path is applied:false by design).
                  Plus the gpuLayers clamp case (`_GPU_LAYERS=65535`), its positive
                  control (`_GPU_LAYERS=all`), and the out-of-domain refusal
                  (`_GPU_LAYERS=0`). Prints the `fredo` binary path +
@@ -20,7 +26,8 @@
                  that is the "measurable without a rebuild" reading.
     -InertUnset  Clears the whole `FREDO_COMPANION_TEST_*` namespace (and PRINTS what
                  it cleared), then reads the unset configuration: `leverSource: []`,
-                 the shipped defaults on every axis, `modelLayers > 0`.
+                 the BAKED shipped defaults (`decodePath: plain`, `mmap: off`,
+                 ubatch 2048, gpu layers = modelLayers), `modelLayers > 0`.
     -Malformed   Eight out-of-domain values PLUS the present-but-blank case for ALL
                  FIVE variables (`VAR=` and `VAR=   `). Each must produce the typed
                  `engineConfigInvalid` refusal naming the variable and its domain, with
@@ -318,9 +325,8 @@ function Clear-LeverNamespace {
   return $cleared
 }
 
-function Set-OneLever {
+function Set-LeverValue {
   param([string]$Name, [string]$Value)
-  [void](Clear-LeverNamespace)
   # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1). The previous form used
   # [System.Environment]::SetEnvironmentVariable(name, '', 'Process') on the belief
   # that it CREATES an empty value; .NET Framework DOCUMENTS the opposite (a null OR
@@ -335,6 +341,20 @@ function Set-OneLever {
     return
   }
   [System.Environment]::SetEnvironmentVariable($Name, $Value, 'Process')
+}
+
+function Set-LeverValues {
+  # One case may need MORE than one variable (the depth case must also select the
+  # speculative path - a depth lever on the shipped plain path is applied:false by
+  # design). Clear once, then set the case's whole declared set.
+  param([object[]]$Pairs)
+  [void](Clear-LeverNamespace)
+  foreach ($pair in $Pairs) { Set-LeverValue -Name $pair.Name -Value $pair.Value }
+}
+
+function Set-OneLever {
+  param([string]$Name, [string]$Value)
+  Set-LeverValues -Pairs @([pscustomobject]@{ Name = $Name; Value = $Value })
 }
 
 # ---------------------------------------------------------------------------
@@ -698,18 +718,37 @@ Write-Output ('INFO binaryLastWriteTimeUtcBefore=' + $binaryBefore)
 # -Levers
 # ---------------------------------------------------------------------------
 if ($Levers) {
+  # EVERY case exercises the NON-DEFAULT direction (G-520). After the Spec #3281
+  # ST-10 bake the compiled defaults are `decodePath: plain` and `mmap: off`, so a
+  # case that set THOSE would compare the default against itself and could not
+  # fail. The pre-bake matrix set `plain` / `off`; it now sets `speculative` /
+  # `on`. The depth case additionally selects `_DECODE_PATH=speculative`, because
+  # a depth lever on the shipped (plain) path is reported `applied:false` by
+  # design - so it sets BOTH axes and expects BOTH sources.
   $cases = @(
-    @{ Suffix = 'decode-path'; Var = 'FREDO_COMPANION_TEST_DECODE_PATH'; Axis = 'decodePath'; Value = 'plain' },
-    @{ Suffix = 'draft-depth'; Var = 'FREDO_COMPANION_TEST_DRAFT_DEPTH'; Axis = 'draftDepth'; Value = '3' },
-    @{ Suffix = 'mmap';       Var = 'FREDO_COMPANION_TEST_MMAP';        Axis = 'mmap';       Value = 'off' },
-    @{ Suffix = 'ubatch';     Var = 'FREDO_COMPANION_TEST_UBATCH';      Axis = 'ubatch';     Value = '1024' },
-    @{ Suffix = 'gpu-layers'; Var = 'FREDO_COMPANION_TEST_GPU_LAYERS';  Axis = 'gpuLayers';  Value = 'all' }
+    @{ Suffix = 'decode-path'; Axis = 'decodePath'; Value = 'speculative';
+       Set = @(@{ Name = 'FREDO_COMPANION_TEST_DECODE_PATH'; Value = 'speculative' });
+       Sources = @('FREDO_COMPANION_TEST_DECODE_PATH') },
+    @{ Suffix = 'draft-depth'; Axis = 'draftDepth'; Value = '3';
+       Set = @(
+         @{ Name = 'FREDO_COMPANION_TEST_DECODE_PATH'; Value = 'speculative' },
+         @{ Name = 'FREDO_COMPANION_TEST_DRAFT_DEPTH'; Value = '3' });
+       Sources = @('FREDO_COMPANION_TEST_DECODE_PATH', 'FREDO_COMPANION_TEST_DRAFT_DEPTH') },
+    @{ Suffix = 'mmap';       Axis = 'mmap';       Value = 'on';
+       Set = @(@{ Name = 'FREDO_COMPANION_TEST_MMAP'; Value = 'on' });
+       Sources = @('FREDO_COMPANION_TEST_MMAP') },
+    @{ Suffix = 'ubatch';     Axis = 'ubatch';     Value = '1024';
+       Set = @(@{ Name = 'FREDO_COMPANION_TEST_UBATCH'; Value = '1024' });
+       Sources = @('FREDO_COMPANION_TEST_UBATCH') },
+    @{ Suffix = 'gpu-layers'; Axis = 'gpuLayers';  Value = 'all';
+       Set = @(@{ Name = 'FREDO_COMPANION_TEST_GPU_LAYERS'; Value = 'all' });
+       Sources = @('FREDO_COMPANION_TEST_GPU_LAYERS') }
   )
 
   $allApplied = $true
   $allSingleSource = $true
   foreach ($case in $cases) {
-    Set-OneLever -Name $case.Var -Value $case.Value
+    Set-LeverValues -Pairs $case.Set
     $label = 'levers-' + $case.Suffix
     $probe = Invoke-FredoProbe -Fredo $fredo -Label $label
     $config = Get-EngineConfig $probe.Report
@@ -734,19 +773,25 @@ if ($Levers) {
       $valueMatches = Test-ScalarEqual $requested $case.Value
       $effectiveMatches = Test-ScalarEqual $effective $requested
     }
-    $singleSource = ($sources.Count -eq 1 -and $sources[0] -eq $case.Var)
+    # The source set is exactly the case's declared set (no neighbours, none missing).
+    $sourceSetMatches = ($sources.Count -eq $case.Sources.Count)
+    foreach ($expected in $case.Sources) {
+      if ($sources -notcontains $expected) { $sourceSetMatches = $false }
+    }
     $axisApplied = ($null -ne $applied -and [bool]$applied)
+    $setText = (@($case.Set | ForEach-Object { $_.Name + '=' + $_.Value }) -join ',')
 
-    $pass = ($null -ne $probe.Report) -and $axisApplied -and $valueMatches -and $singleSource -and $effectiveMatches
+    $pass = ($null -ne $probe.Report) -and $axisApplied -and $valueMatches -and $sourceSetMatches -and $effectiveMatches
 
     Write-Case -Id ('lever-' + $case.Suffix) -Pass $pass -Detail (
       'axis=' + $case.Axis +
-      ' set=' + $case.Value +
+      ' set=' + $setText +
       ' requested=' + (Format-Value $requested) +
       ' effective=' + (Format-Value $effective) +
       ' applied=' + (Format-Value $applied) +
       ' modelLayers=' + (Format-Value $modelLayers) +
       ' leverSource=' + (Format-Value ($sources -join ',')) +
+      ' expectedSources=' + (Format-Value ($case.Sources -join ',')) +
       ' probeExit=' + (Format-Value $probe.Invocation.Exit))
   }
 
@@ -845,20 +890,27 @@ if ($InertUnset) {
     'leverSource=' + (Format-Value ($sources -join ',')) +
     ' probeExit=' + (Format-Value $probe.Invocation.Exit))
 
-  # The shipped defaults on the lever axes. `draftDepth` is PRINTED and only bounded to a
-  # positive integer when the shipped path is speculative: ST-10 may flip the compiled
-  # default, so a literal here would redden a correct flip (F-290's deferred value).
+  # The shipped defaults on the lever axes. Spec #3281 ST-10 baked the record's
+  # winner: the compiled default decode path is `plain` and the compiled mmap
+  # default is `off` (PRE-bake these were `speculative` + `on`). The mmap
+  # expectation follows the baked default, and the case PRINTS what it asserted,
+  # so a stale `on` cannot read as a reading.
+  # `draftDepth` is PRINTED and only bounded to a positive integer when the
+  # shipped path is speculative: on the baked (plain) default the effective depth
+  # is null by design, so a literal here would redden a correct flip (F-290).
+  $expectedMmapDefault = 'off'
   $depthOk = $true
   if ((Test-ScalarEqual $decodePath 'speculative')) {
     $depthOk = ($null -ne $draftDepth) -and ([double]$draftDepth -ge 1)
   }
   $defaultsPass = $readOk -and
-                  (Test-ScalarEqual $mmap 'on') -and
+                  (Test-ScalarEqual $mmap $expectedMmapDefault) -and
                   (Test-ScalarEqual $ubatch '2048') -and
                   $depthOk -and
                   (Test-ScalarEqual $gpuLayers $modelLayers)
   Write-Case -Id 'inert-effective-defaults' -Pass $defaultsPass -Detail (
-    'decodePath=' + (Format-Value $decodePath) +
+    'assertedMmapDefault=' + $expectedMmapDefault +
+    ' decodePath=' + (Format-Value $decodePath) +
     ' draftDepth=' + (Format-Value $draftDepth) +
     ' mmap=' + (Format-Value $mmap) +
     ' ubatch=' + (Format-Value $ubatch) +
@@ -1141,7 +1193,10 @@ if ($PlainPath) {
     'engineConfig.decodePath=' + (Format-Value $plainDecodePath))
 
   # --- the SPECULATIVE control, same invocation: the zero must be discriminating ----
-  [void](Clear-LeverNamespace)
+  # The compiled default is now PLAIN (ST-10 bake), so the speculative arm must be
+  # REQUESTED explicitly; clearing the namespace would run the default (plain) and
+  # the control would read zero drafts for the wrong reason.
+  Set-OneLever -Name 'FREDO_COMPANION_TEST_DECODE_PATH' -Value 'speculative'
   $specReport = Join-Path $p1Root 'plain-path\speculative.json'
   $specRun = Invoke-FredoScore -Fredo $fredo -Label 'plain-path-speculative' -ReportPath $specReport
   $specProposed = Get-FixtureDraftSums -Report $specRun.Report -CounterName 'mtpDraftsProposed'
@@ -1193,7 +1248,10 @@ if ($PlainPath) {
   }
 
   $env:FREDO_COMPANION_MODELS_DIR = $initFailModels
-  [void](Clear-LeverNamespace)
+  # The induction is the SPECULATIVE session proof, so it must be requested: on the
+  # baked plain default no session is constructed (by design) and the leg would
+  # measure nothing.
+  Set-OneLever -Name 'FREDO_COMPANION_TEST_DECODE_PATH' -Value 'speculative'
   $initFailReport = Join-Path $p1Root 'plain-path\speculative-init-fail.json'
   $initFailRun = Invoke-FredoScore -Fredo $fredo -Label 'plain-path-speculative-init-fail' -ReportPath $initFailReport
   $initFailTotal = Get-Field $initFailRun.Report 'total'

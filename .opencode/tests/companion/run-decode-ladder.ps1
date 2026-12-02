@@ -16,6 +16,16 @@
   So rung k = rung k-1 plus EXACTLY ONE lever, which is what makes "measured against the
   previous rung" literal (R-4.1).
 
+  PRE-BAKE DEFAULTS - THE FROZEN RECORD'S MEANING (Spec #3281 ST-10, added after the bake):
+  the recorded ladder was taken against the PRE-BAKE compiled defaults (no lever set meant
+  speculative depth 2, mmap on). Post-bake the compiled default is plain + mmap off, so
+  `R1-plain`'s `_DECODE_PATH=plain` is now a no-op and `R0-shipped` no longer names today's
+  defaults. The record is FROZEN and this sweep is NOT re-run this round: in
+  `engine-baseline.json`, `R0-shipped` keeps its PRE-BAKE meaning, and every rung's meaning
+  is the one recorded with it. A future re-bake that re-runs the ladder must re-cut R0/R1's
+  levers (R0 would have to REQUEST `_DECODE_PATH=speculative` + `_MMAP=on` to reproduce the
+  pre-bake baseline). No behaviour, rung table, lever, or recorded value changes here.
+
   WHAT IT WRITES (all under `.opencode/tests/companion/engine-baseline/`, nothing else):
     <rung>/repeat-<n>.json              the verbatim `fredo companion score --report` output
     identity/<rung>-repeat-<n>.json     the measured model identity (path + bytes + sha256)

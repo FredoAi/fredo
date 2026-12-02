@@ -81,18 +81,35 @@ impl DecodePath {
 
 /// The COMPILED default decode path — what a normal user run uses.
 ///
-/// This is the value AC-5's bake moves (or explicitly reports as a NO-OP): the
-/// record's `decision.winner` is compared against this constant, so the artefact
-/// and the product cannot silently disagree. It is read by
-/// [`super::engine_config::EngineConfig::decode_path`] and reported on the status
-/// surface, so a lever-less start can never claim a path the code does not ship.
-pub const SHIPPED_DECODE_PATH: DecodePath = DecodePath::Speculative;
+/// ## The ST-10 bake: the measured winner IS this path
+///
+/// The committed record (`.opencode/tests/companion/engine-baseline.json`)
+/// selects the winner **`R2-mmap-off`** — the plain decode path with mmap off —
+/// at a median **3.550 tok/s** decode (3.537 / 3.601 min/max over 3 repeats),
+/// against `R0-shipped`'s 3.349 tok/s. The record's
+/// `decision.shippedDefault.decodePath` is `plain`, so the compiled default is
+/// [`DecodePath::Plain`]: the artefact and the product cannot silently disagree.
+///
+/// The selected path's economics are `expectedTokensPerStep: 1` — one token per
+/// decode step by construction, so no acceptance rate exists (the record's
+/// `decision.economics` states exactly that). The PRE-BAKE default was
+/// `DecodePath::Speculative`; the bake is the record's decision, never a
+/// re-measurement.
+///
+/// It is read by [`super::engine_config::EngineConfig::decode_path`] and reported
+/// on the status surface, so a lever-less start can never claim a path the code
+/// does not ship.
+pub const SHIPPED_DECODE_PATH: DecodePath = DecodePath::Plain;
 
 /// The COMPILED default draft depth (the speculative path's session depth).
 ///
-/// Kept as its own constant (rather than read from
-/// [`super::mtp::MTP_N_DRAFT_MAX`] at each site) so the bake owns ONE symbol per
-/// axis while the module's own pin asserts the two agree.
+/// **Unchanged by the ST-10 bake, deliberately.** The winner is the PLAIN path,
+/// where the effective draft depth is `null` (no session exists), so the record
+/// has no depth value to bake. This constant is only what a POLICY-selected
+/// speculative session — the lever, or a future default — opens with; it stays
+/// `MTP_N_DRAFT_MAX` (2). Reading it as a missed bake is the wrong reading: the
+/// two `R2` axes that moved are here (`SHIPPED_DECODE_PATH`) and in
+/// [`super::engine_config::SHIPPED_MMAP`].
 pub const SHIPPED_DRAFT_DEPTH: u32 = mtp::MTP_N_DRAFT_MAX as u32;
 
 /// TEST-ONLY entry counter for the plain generator.
@@ -563,7 +580,10 @@ mod tests {
     /// is compared against, and the depth agrees with the module's own default.
     #[test]
     fn the_shipped_path_and_depth_are_the_compiled_defaults() {
-        assert_eq!(SHIPPED_DECODE_PATH, DecodePath::Speculative);
+        // Spec #3281 ST-10 bake: this was `DecodePath::Speculative` BEFORE the
+        // bake; the record's winner `R2-mmap-off` selects the plain path, so the
+        // literal pin moves with the record (a later re-bake must move it again).
+        assert_eq!(SHIPPED_DECODE_PATH, DecodePath::Plain);
         assert_eq!(SHIPPED_DRAFT_DEPTH, mtp::MTP_N_DRAFT_MAX as u32);
         assert_eq!(SHIPPED_DRAFT_DEPTH, 2);
         // The lever's absent-value resolution reads THESE constants, so a bake

@@ -15,9 +15,25 @@
 //! |---|---|---|
 //! | `FREDO_COMPANION_TEST_DECODE_PATH` | `speculative` \| `plain` | `SHIPPED_DECODE_PATH` |
 //! | `FREDO_COMPANION_TEST_DRAFT_DEPTH` | `1..=4` (`MTP_N_RS_SEQ`) | `SHIPPED_DRAFT_DEPTH` |
-//! | `FREDO_COMPANION_TEST_MMAP` | `on` \| `off` | `on` (today's behaviour) |
+//! | `FREDO_COMPANION_TEST_MMAP` | `on` \| `off` | [`SHIPPED_MMAP`] (`off` since ST-10; the crate default remains `on`) |
 //! | `FREDO_COMPANION_TEST_UBATCH` | `32..=2048` | `COMPANION_N_UBATCH` |
 //! | `FREDO_COMPANION_TEST_GPU_LAYERS` | `all` \| `1..=65535` | the mode projection |
+//!
+//! ## What "absent" now means (Spec #3281 ST-10 bake)
+//!
+//! The plan's R-2.4 requirement and its lever table (§A) were written pre-bake,
+//! so their "absent ⇒ today's constants (`mmap` ON)" reading is SUPERSEDED by the
+//! record's decision. With no variable set the engine resolves the **NEW compiled
+//! defaults** — `decodePath: plain`, `mmap: off`, `ubatch: 2048`, gpu layers
+//! `all`, `draftDepth: 2` on a lever-selected speculative session — and the
+//! PRE-bake defaults were `speculative` + `mmap on`. Both halves are stated here
+//! because the plan comment is an immutable artefact: the current meaning lives
+//! with the default it describes, not in a re-worded plan.
+//!
+//! The bake does NOT change the lever's mechanism: a set variable still applies,
+//! a malformed value still refuses, and the harness now exercises the NON-default
+//! direction (`speculative`, `on`) so a case cannot assert the default against
+//! itself.
 //!
 //! ## Blank is NOT absent — the one rule that makes the instrument honest
 //!
@@ -103,7 +119,8 @@ const GPU_LAYERS_DOMAIN: &str = "the domain `all` | 1..=65535";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MmapSetting {
-    /// Memory-map the weights (the crate default, and today's behaviour).
+    /// Memory-map the weights (the crate default; NOT the baked shipped default —
+    /// see [`SHIPPED_MMAP`]).
     On,
     /// Load the weights without mapping (`--load-mode none`).
     Off,
@@ -123,6 +140,25 @@ impl MmapSetting {
         }
     }
 }
+
+/// The COMPILED default model-load mapping mode — what a normal user run uses.
+///
+/// ## The ST-10 bake: the winner's second axis
+///
+/// The committed record's winner `R2-mmap-off` is **plain + mmap off** (median
+/// 3.550 tok/s decode over 3 repeats); BEFORE the bake this module had no shipped
+/// mmap constant at all and [`EngineConfig::mmap`] fell back to
+/// [`MmapSetting::On`], so the winner's second axis had nothing to bake. It is
+/// `Off` now: the production load reads it through
+/// [`EngineConfig::use_mmap`] (`thread::build_engine` → `paths::model_params_with`)
+/// and the convenience entry [`super::paths::model_params`] delegates to the SAME
+/// lever-aware form, so the kv-cache probe and the test contexts cannot keep
+/// mapping weights while the engine does not.
+///
+/// The crate's own default is still `on` — [`MmapSetting::On`] is the crate
+/// default ([`llama_cpp_4::model::params::LlamaLoadMode::Auto`]) and the lever's
+/// absent value is `off`; those are different facts.
+pub const SHIPPED_MMAP: MmapSetting = MmapSetting::Off;
 
 /// The GPU-layer request the lever selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,9 +253,9 @@ impl EngineConfig {
         self.draft_depth.unwrap_or(SHIPPED_DRAFT_DEPTH)
     }
 
-    /// The model-load mapping mode (`on` unless the lever turned it off).
+    /// The model-load mapping mode (the lever, else the baked [`SHIPPED_MMAP`]).
     pub fn mmap(&self) -> MmapSetting {
-        self.mmap.unwrap_or(MmapSetting::On)
+        self.mmap.unwrap_or(SHIPPED_MMAP)
     }
 
     /// Whether the main model load should map its weights.
@@ -640,11 +676,16 @@ mod tests {
         }
     }
 
-    // ── R-2.4: unset is today's constants, byte-for-byte ─────────────────────
+    // ── R-2.4: unset is the NEW compiled defaults (the ST-10 bake) ───────────
 
     /// R-2.4: with NO variable present the resolved configuration is the shipped
     /// one on every axis, and the constructed parameters are byte-identical to
     /// the pre-lever builders.
+    ///
+    /// **Re-conditioned by the ST-10 bake.** The PRE-bake "today's constants" were
+    /// `speculative` + `mmap on`; the shipped defaults are now the record's winner
+    /// (`decodePath: plain`, `mmap: off`), so this test follows the SYMBOLS rather
+    /// than any copied literal — a later bake moves it again for free.
     ///
     /// The comparison is against the PRE-LEVER functions
     /// ([`super::super::thread::context_params`],
@@ -656,7 +697,7 @@ mod tests {
         assert_eq!(config, EngineConfig::default());
         assert_eq!(config.decode_path(), SHIPPED_DECODE_PATH);
         assert_eq!(config.draft_depth(), SHIPPED_DRAFT_DEPTH);
-        assert_eq!(config.mmap(), MmapSetting::On);
+        assert_eq!(config.mmap(), SHIPPED_MMAP);
         assert_eq!(config.ubatch(), COMPANION_N_UBATCH);
         assert!(config.gpu_layers().is_none());
         assert!(
@@ -678,10 +719,33 @@ mod tests {
         assert_eq!(via_config.flash_attn_type(), shipped.flash_attn_type());
 
         // And the model params: the projection's request, with the shipped mmap.
+        // The MAP axis is compared too — the convenience entry
+        // (`paths::model_params`) delegates to the baked lever, so a reverted
+        // hardcoded `true` here reddens instead of silently mapping weights.
         let shipped_layers = super::super::paths::model_params(u32::MAX);
         let via_config_layers = super::super::paths::model_params_with(u32::MAX, config.use_mmap());
         assert_eq!(via_config_layers.n_gpu_layers(), shipped_layers.n_gpu_layers());
         assert_eq!(via_config_layers.load_mtp(), shipped_layers.load_mtp());
+        assert_eq!(
+            shipped_layers.use_mmap(),
+            SHIPPED_MMAP.is_on(),
+            "the convenience model-params entry must carry the baked shipped mmap mode"
+        );
+        assert_eq!(via_config_layers.use_mmap(), shipped_layers.use_mmap());
+    }
+
+    /// Spec #3281 ST-10: the shipped mapping mode is the record's winner
+    /// (`R2-mmap-off`, median 3.550 tok/s decode). It was `MmapSetting::On`
+    /// BEFORE the bake; pinning the VALUE (not only the symbol) is what makes
+    /// the bake failable, exactly as the decode-path pin does.
+    #[test]
+    fn the_shipped_mmap_default_is_the_baked_winner() {
+        assert_eq!(SHIPPED_MMAP, MmapSetting::Off);
+        assert!(!SHIPPED_MMAP.is_on());
+        // The inert resolution reads the constant, so a bake moved on one side
+        // cannot leave the reported default on the other.
+        assert_eq!(EngineConfig::default().mmap(), SHIPPED_MMAP);
+        assert!(!EngineConfig::default().use_mmap());
     }
 
     // ── R-2.3: malformed AND present-but-blank REFUSE ────────────────────────
@@ -799,7 +863,7 @@ mod tests {
         assert_eq!(config.ubatch(), 1024);
         assert_eq!(config.decode_path(), SHIPPED_DECODE_PATH);
         assert_eq!(config.draft_depth(), SHIPPED_DRAFT_DEPTH);
-        assert_eq!(config.mmap(), MmapSetting::On);
+        assert_eq!(config.mmap(), SHIPPED_MMAP);
 
         let all = engine_config_with(lookup(&[
             (DECODE_PATH_ENV, "plain"),
@@ -876,15 +940,24 @@ mod tests {
     }
 
     /// The inert reading: with no lever set the reported configuration is the
-    /// compiled default on every axis, all applied, and (for a speculative
-    /// session) the depth is the shipped constant.
+    /// compiled default on every axis, all applied, and the depth follows the
+    /// SHIPPED path's shape (`Some` only when that path is speculative).
+    ///
+    /// Re-conditioned by the ST-10 bake: the shipped path is now plain, where the
+    /// effective depth is legitimately `null` (no session exists) while the
+    /// REQUEST stays the compiled [`SHIPPED_DRAFT_DEPTH`]. Deriving both sides
+    /// from the symbol keeps this correct for either shipped path.
     #[test]
     fn the_effective_config_of_an_inert_session_is_the_shipped_one() {
         let effective = EngineConfig::default().effective(42);
         assert_eq!(effective.decode_path, SHIPPED_DECODE_PATH);
         assert_eq!(effective.requested.draft_depth, SHIPPED_DRAFT_DEPTH);
-        assert_eq!(effective.effective.draft_depth, Some(SHIPPED_DRAFT_DEPTH));
-        assert_eq!(effective.effective.mmap, MmapSetting::On);
+        assert_eq!(
+            effective.effective.draft_depth,
+            SHIPPED_DECODE_PATH.is_speculative().then_some(SHIPPED_DRAFT_DEPTH),
+            "the effective depth exists only on a speculative shipped path"
+        );
+        assert_eq!(effective.effective.mmap, SHIPPED_MMAP);
         assert_eq!(effective.effective.ubatch, COMPANION_N_UBATCH);
         assert_eq!(effective.effective.gpu_layers, 42);
         assert_eq!(effective.effective.model_layers, 42);

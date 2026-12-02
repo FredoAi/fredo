@@ -751,10 +751,18 @@ fn a_session_that_cannot_be_built_fails_with_the_typed_mtp_code() {
 ///      VALUE (`DecodePath`) and never by a failure; and
 ///   2. the SPECULATIVE path still cannot be reached without a draft context:
 ///      `create_draft_context` → `open_session`, in that order, each
-///      `?`-propagating, with no `.ok()` between them.
+///      `?`-propagating, with no `.ok()` between them — and the speculative
+///      generator never CALLS the plain generator, so no failure site can route
+///      into it.
+///
+/// The scan universe for (2) is the generator's OWN BODY, brace-matched by
+/// [`function_body`] — not "the signature to end of file", where a doc comment
+/// naming the plain generator would redden the pin on prose instead of a call.
 ///
 /// The non-vacuity guard runs FIRST: both sources must be present and
-/// non-trivial, so a zero-population scan cannot satisfy the inverted form.
+/// non-trivial, so a zero-population scan cannot satisfy the inverted form; the
+/// extracted body is then checked non-trivial too, and the absence assertion
+/// carries a reddening control.
 #[test]
 fn the_decode_path_is_policy_selected_and_the_speculative_construction_still_propagates() {
     let source = include_str!("mtp.rs");
@@ -783,16 +791,27 @@ fn the_decode_path_is_policy_selected_and_the_speculative_construction_still_pro
         "the dispatcher must select the path from the resolved configuration"
     );
     // (2) The speculative path keeps its construction order and its `?`s.
-    let generator_start = source
-        .find("pub fn generate_speculative_with")
-        .expect("the speculative generator must exist");
-    let generator = &source[generator_start..];
+    //
+    // The scan universe is the generator's OWN BODY (`function_body` is
+    // brace-matched), never "from the signature to end of file": the file carries
+    // doc comments that NAME the plain generator, and a scan to EOF reddened on
+    // prose instead of on a call (G-468 — name the call, assert the property).
+    let generator = function_body(source, "pub fn generate_speculative_with");
+    // NON-VACUITY: the extracted slice must be a real body and carry BOTH
+    // construction sites, so an extraction that grabbed the wrong range cannot
+    // pass by scanning nothing.
+    assert!(
+        generator.len() > 500,
+        "the extracted generator body must be the real body, not a stray slice \
+         ({} bytes)",
+        generator.len()
+    );
     let create = generator
         .find("create_draft_context(backend, draft_model, &target, settings)?")
-        .expect("the generator must create the draft context with `?`");
+        .expect("the generator body must create the draft context with `?`");
     let session = generator
         .find("open_session_with(&mut target, &mut draft, config)?")
-        .expect("the generator must open the session with `?`");
+        .expect("the generator body must open the session with `?`");
     assert!(
         create < session,
         "the draft context must be created before the session"
@@ -801,13 +820,78 @@ fn the_decode_path_is_policy_selected_and_the_speculative_construction_still_pro
         !generator[create..session].contains(".ok()"),
         "a construction failure must never be swallowed with `.ok()`"
     );
-    // The plain generator is never a fallback: the speculative generator does not
-    // mention it, so no failure site can route into it.
+    // The plain generator is never a fallback: the speculative generator never
+    // CALLS it, in any branch, so no failure site can route into it.
     assert!(
-        !generator.contains("generate_plain"),
-        "the speculative generator must not mention the plain generator — a failure \
+        !calls_the_plain_generator(generator),
+        "the speculative generator must not CALL the plain generator — a failure \
          must never route into it"
     );
+    // REDDENING CONTROL (G-520): the same predicate FIRES on a body that calls it,
+    // so the absence above is a reading rather than an unreadable zero.
+    assert!(
+        calls_the_plain_generator(
+            "fn injected() { let _ = super::decode_path::generate_plain(); }"
+        ),
+        "the plain-call predicate must be able to redden"
+    );
+}
+
+/// Extract the BRACE-MATCHED body of the function whose signature starts with
+/// `signature`, so a source pin scans the function itself and nothing after it.
+///
+/// Braces inside string literals and line comments are not structure; the
+/// scanner skips them (a comment naming a symbol must never decide a pin — the
+/// defect this helper removes).
+fn function_body<'source>(source: &'source str, signature: &str) -> &'source str {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("the function `{signature}` must exist"));
+    let open = source[start..]
+        .find('{')
+        .map(|offset| start + offset)
+        .unwrap_or_else(|| panic!("the function `{signature}` must have a body"));
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open;
+    let mut in_string = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'{' {
+            depth += 1;
+        } else if byte == b'}' {
+            depth = depth
+                .checked_sub(1)
+                .unwrap_or_else(|| panic!("the function `{signature}` has an unbalanced body"));
+            if depth == 0 {
+                return &source[open..=index];
+            }
+        }
+        index += 1;
+    }
+    panic!("the function `{signature}` has an unbalanced body");
+}
+
+/// The property the speculative path must hold: it never CALLS the plain
+/// generator (a textual mention in a doc comment is not a call).
+fn calls_the_plain_generator(body: &str) -> bool {
+    body.contains("generate_plain(")
 }
 
 /// A model that is present but is not the pinned drafter surfaces the typed code

@@ -192,11 +192,14 @@ pub fn model_id_for(path: &Path) -> Option<String> {
 ///
 /// `gpu_layers` is the caller's projection (`0` for CPU-only, `u32::MAX` for
 /// full offload), so the offload request is decided by [`super::device::project`]
-/// — never re-derived here. This is the INERT entry (weights mapped, today's
-/// behaviour); production passes the session's resolved configuration to
-/// [`model_params_with`].
+/// — never re-derived here. This is the INERT entry the production load does NOT
+/// use (it passes the session's resolved configuration to [`model_params_with`]),
+/// and it carries the BAKED shipped mapping mode
+/// ([`super::engine_config::SHIPPED_MMAP`]) — so the convenience path (the
+/// kv-cache probe and test contexts) cannot keep mapping weights while the engine
+/// does not.
 pub fn model_params(gpu_layers: u32) -> LlamaModelParams {
-    model_params_with(gpu_layers, true)
+    model_params_with(gpu_layers, super::engine_config::SHIPPED_MMAP.is_on())
 }
 
 /// Build the model parameters with the resolved mapping mode (Spec #3281, ST-3).
@@ -360,6 +363,31 @@ mod tests {
         assert!(!off.use_mlock(), "`off` is not the mlock arm");
         assert_eq!(off.n_gpu_layers(), i32::MAX);
         assert!(off.load_mtp());
+    }
+
+    /// Spec #3281 ST-10: the convenience entry carries the BAKED shipped mapping
+    /// mode, so it cannot silently keep mapping weights while the engine does not.
+    /// Before the bake this entry hardcoded `true`; the assertion follows the
+    /// SYMBOL, and the opposite arm is derived from it (never spelled `true`), so
+    /// a later re-bake does not turn this into a booby trap.
+    ///
+    /// The discriminating control is the OTHER arm of the same builder: it must
+    /// disagree, so a builder that ignores its argument cannot pass both rows.
+    #[test]
+    fn model_params_carry_the_shipped_mmap_mode() {
+        let shipped = model_params(u32::MAX);
+        assert_eq!(
+            shipped.use_mmap(),
+            super::super::engine_config::SHIPPED_MMAP.is_on(),
+            "the convenience entry must read the shipped mmap default, not a literal"
+        );
+        let opposite = model_params_with(u32::MAX, !super::super::engine_config::SHIPPED_MMAP.is_on());
+        assert_ne!(
+            opposite.use_mmap(),
+            shipped.use_mmap(),
+            "the builder must honour its argument (the mode is discriminating)"
+        );
+        assert!(shipped.load_mtp(), "the shipped entry still loads MTP weights");
     }
 
     // ── The companion directory (moved from the retired process.rs) ──────────
