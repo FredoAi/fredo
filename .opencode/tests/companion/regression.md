@@ -1252,6 +1252,14 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 
 ## R-86 — the non-speculative fallback stays ABSENT (the product's own pin governs)
 
+> **#3281 INVERTS THIS ROW — READ BEFORE EXECUTING IT (G-526).** The ABSENCE of a non-speculative path is
+> **no longer a requirement**: Spec #3281 ships a plain decode path selected by POLICY (AC-5), so executing
+> this row as written would redden a correct implementation. The surviving property is narrower and lives at
+> **R-107**: no **FAILURE-DRIVEN** fallback — a speculative init failure stays the typed `MtpInitFailed` and
+> the plain generator is never entered as a consequence. The text below is kept as the record of the #3235
+> requirement; **do not delete it, and do not execute its "a guarded non-speculative branch is a FAIL"
+> clause** against an implementation that ships the policy-selected plain path.
+
 - [ ] R-86: run the source pin `mtp_tests.rs:729-736`.
   **Expected:** green — the `mtp.rs` source contains neither `non_speculative` nor
   `fallback_generate`, and the generator's only session path `?`-propagates each construction
@@ -1711,3 +1719,138 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
     offer clause with it.
   - **Edge:** the lever is "never on the status wire, never rendered, never persisted" — the exact
     contract `COMPANION_FORCE_CPU` carries at `engine/device.rs:24-31`.
+
+---
+
+## #3281 extension — the measurement slice must not disturb the shipped engine, the harness, or the device rule
+
+> Rows **R-107..R-114** are ADDITIVE; `R-1..R-106` above remain in force **except R-86, which this spec
+> INVERTS** (see R-107 — read that row before executing anything in the "non-speculative" family).
+> Plan cross-reference: `.opencode/tmp/3281/triage.md` `## QA Expert` `QA-1..QA-33` (`F-273..F-305`).
+> **Verification policy: live.**
+
+> **G-526 INVERSION NOTICE (binding).** `R-86` ("the non-speculative fallback stays ABSENT … a
+> 'harmless' guarded non-speculative branch added 'for the baseline' is a FAIL") was correct for Spec
+> **#3235**, where the plain path was a scratch measurement device. Spec **#3281** REQUIRES that path as a
+> shipped, POLICY-SELECTED decode path (AC-5). Executed as written, **R-86 would redden a correct
+> implementation.** Its surviving half is narrower and is re-cut as **R-107**: no **FAILURE-DRIVEN**
+> fallback (`MtpInitFailed` stays typed; the plain generator is never entered as a consequence of a
+> speculative failure). `companion-embedded-engine/functional.md` F-7(c) carries the same re-point.
+> **Do not delete the R-86 text** — a past requirement that changed is a record, not an error.
+
+## R-107 — the plain path exists behind POLICY; no FAILURE-driven fallback (replaces R-86)
+
+- [ ] R-107: (a) run the plain-path existence row `functional.md` **F-289**; (b) run the dispatcher count assertion ST-5 authors (the plan names the ASSERTION — *the plain generator is invoked 0 times on a speculative init failure* — quote its resolved test id, never an invented one, G-419) and the inverted `mtp_tests.rs` property pin; (c) read `engine/mtp.rs`'s `mtp_tests.rs:742-746` property.
+  **Expected:** the plain path EXISTS and is selected by policy (`_DECODE_PATH=plain` scores 7/7 with
+  `ΣdraftsProposed == 0`), while a speculative init failure still returns the typed **`MtpInitFailed`** and
+  the plain generator is invoked **0** times. `mtp_tests.rs`'s old `non_speculative` BAN is **INVERTED over
+  the required property** (the plain path exists behind the policy resolver AND the speculative path's
+  `create_draft_context → open_session` ordering plus its no-`.ok()` rule still hold) — never deleted.
+  **FAIL if:** a `.ok()`/`unwrap_or` swallows a construction failure into the plain path; the plain path is
+  reached BECAUSE a speculative init failed; the pin still bans the plain path outright (that state reddens
+  F-289's correct implementation).
+  **Mutation that MUST redden it:** make a speculative failure silently call `generate_plain` → the count
+  pin reddens.
+  - **Edge:** `mtp_tests.rs`'s four direct `generate_speculative` call sites stay direct (they are the
+    rollback/induction pins and must keep exercising that loop regardless of shipped policy).
+  - **Receipt:** the plain-run report + the two pin outputs + the `mtp_tests.rs` `file:line`.
+
+## R-108 — the sampling values and the context window are untouched
+
+- [ ] R-108: `[UNIT]` run the sampler/window pins and `context_params_carry_the_reference_defaults`; read the score run's in-run echo; diff `engine/sampling.rs`.
+  **Expected:** `temp 1.0`, `top_p 0.95`, `top_k 64`, `ctx_size 131_072` unchanged; the run echoes
+  `temp=1.0 top_p=0.95 top_k=64 ctx=131072`; `SAMPLER_CHAIN_ORDER` unchanged; `sampling.rs` value lines
+  byte-identical (comment-only hunks allowed).
+  **FAIL if:** any value or the chain order moves — a measurement spec may record values, never tune them.
+  **Mutation that MUST redden it:** `top_k` 64→48 ⇒ the in-run assertion refuses the run.
+  - **Cross-link, do not duplicate:** R-88/R-93 own the same values for #3236/#3237 — confirm them green
+    rather than re-minting the assertions.
+  - **Receipt:** the pin lines + the echo.
+
+## R-109 — `engine/device.rs` is untouched: the layer lever cannot reach 0 or a silent CPU run
+
+- [ ] R-109: `git diff origin/main...spec/3281 -- apps/tauri/src-tauri/src/applications/llm_server/engine/device.rs`; `[UNIT]` the device/refusal pins; `check-engine-levers.ps1 -Levers` case `gpu-layers-zero`.
+  **Expected:** the diff is EMPTY (`project`, `gpu_layers_for`, `GpuUnavailable` unchanged);
+  `FREDO_COMPANION_TEST_GPU_LAYERS=0` is OUT of the declared domain (`1..=65535`) ⇒ typed
+  `engineConfigInvalid`, never a silent CPU run; the full-offload-lands-entirely-on-host refusal still fires;
+  the `R4` rung's count is `max(1, floor(modelLayers/2))` (never `0`).
+  **FAIL if:** `device.rs` moved; `0` produces a scored CPU run; a lever changes the backend POLICY.
+  **Mutation that MUST redden it:** let `_GPU_LAYERS=0` through; add a CPU fallback branch in `device.rs`.
+  - **Receipt:** the empty diff + the refusal line + the device pin output.
+
+## R-110 — the #3235 harness contract is byte-unchanged (`mtp-ab.ps1` / `mtp-ab-decision.json`)
+
+- [ ] R-110: `Get-FileHash` both paths; `git diff origin/main...spec/3281 --` both; read the five-arm set + `DR-7`; compare a one-character-changed scratch copy.
+  **Expected:** both BYTE-UNCHANGED (empty diff); the five-arm set `{d2-q4, d2-q8, d4-q4, d4-q8,
+  ref-nonspec}` and `DR-7` ("reported, never a candidate") still present; the non-vacuity control (scratch
+  copy unequal) holds.
+  **FAIL if:** a sixth arm, a re-pointed arm set, or an edited DR-7 lands; the readings are empty.
+  **Not asserted:** that the script is *green* over a current run — its `total == 6` shape is already stale
+  against the seven-fixture tree. This row protects a committed contract from being re-pointed by a
+  newcomer spec, nothing more.
+  **Mutation that MUST redden it:** extend the arm set ⇒ non-empty diff.
+  - **Receipt:** the two hashes + the empty diff + the inequality control.
+
+## R-111 — the fixture set stays SEVEN and `score-baseline.json` is not regenerated by this spec
+
+- [ ] R-111: read `.opencode/tests/companion/score-baseline.json`; `git diff origin/main...spec/3281 --` that path; read `engine/score/fixtures.rs`.
+  **Expected:** the seven fixture ids and their seeds are unchanged; the `score-baseline.json` diff is EMPTY
+  (this spec measures with the committed baseline, it does not re-record it); the reducer derives its
+  expected set from the FILE (F-302), so a hardcoded count cannot creep back in.
+  **FAIL if:** the baseline is regenerated; an eighth fixture appears; the reducer hardcodes 6 or 7.
+  **Mutation that MUST redden it:** regenerate the baseline from a levered arm ⇒ non-empty diff.
+  - **Receipt:** the file's ids + the empty diff.
+
+## R-112 — build gates, no new dependency, no `#[allow]`, harness total not dropped
+
+- [ ] R-112: `cargo check --locked`, `cargo clippy --locked -- -D warnings`, `git diff` the manifests, `powershell -File .opencode/scripts/test-scripts.ps1`; grep the changed Rust for `#[allow(` / `unwrap()` on the new paths.
+  **Expected:** zero warnings; no new crate in `Cargo.toml`/`Cargo.lock`; no `#[allow(...)]`; the new
+  instrument paths (`engine_config.rs`, `decode_path.rs`, `reference_config.rs`) use `anyhow::Result` +
+  `?` with no `unwrap()`; the pipeline harness reports total ≥ **316** with `0 failed`.
+  **FAIL if:** a warning, a new dependency, a suppression, an `unwrap()` on a new path, or a harness total
+  below 316.
+  **Mutation that MUST redden it:** add `#[allow(dead_code)]`; add a crate for JSON (the tree already uses
+  `serde_json`); delete a harness action.
+  - **Receipt:** the three command summaries + the grep hit lists.
+
+## R-113 — the score report's field set is widened by ONE key and its meanings do not drift
+
+- [ ] R-113: read the sorted-key pin (`score/mod.rs:304-348`); run one scored run; read `prefillMicros`, `decodeMicros`, `latencyMs`, `ttftMicros`, and the exit codes; run the absent-models skip leg.
+  **Expected:** the only added key is `ttftMicros`; `prefillMicros` still covers prefill + `session.begin`
+  (its value and meaning unchanged); `latencyMs` unchanged; the skip shape (exit `3`, `status:"skipped"`,
+  no total) is unchanged; exit codes `0/1/2/3` keep their meanings; `mtp-ab.ps1`'s by-name field reads still
+  resolve (the additive field cannot break the #3235 reducer).
+  **FAIL if:** a second key is added or a field is renamed; `prefillMicros` is redefined to include the
+  first-token release; a skip shape grows a total.
+  **Mutation that MUST redden it:** fold ttft into `prefillMicros` ⇒ the value drifts from the pre-slice
+  reading and the pin's expectation no longer matches.
+  - **Receipt:** the 13-key list + one record + the skip run's output.
+
+## R-114 — the durable companion suites are only APPENDED (merge-proof)
+
+- [ ] R-114: `git diff origin/main...spec/3281 -- .opencode/tests/companion/`; read the R-86 inversion notice and the appended `#3281` blocks.
+  **Expected:** every pre-existing row (`F-1..F-272`, `R-1..R-106`, `E-1..E-112`, `S-1..S-70`) is still
+  present and unmodified (hunks are additions only, except the R-86 inversion NOTICE which is additive prose
+  and leaves R-86's text intact); the new rows are `F-273..F-305`, `R-107..R-114`, `S-71..S-76`,
+  `E-113..E-120`.
+  **FAIL if:** a prior row is deleted or rewritten; an inversion deletes history instead of recording it.
+  **Mutation that MUST redden it:** delete one prior `R-` row ⇒ the merge-proof reading fails.
+  - **Receipt:** the diffstat + the row-count census.
+
+## Cross-links to overlapping suites
+
+- `.opencode/tests/companion/functional.md` F-179..F-191 — the #3232 scoring harness's own rows; this spec
+  consumes it and does not re-specify it.
+- `.opencode/tests/companion/functional.md` F-192..F-216 — the #3235 A/B's rows; its arm set and DR-1..DR-7
+  are a committed contract this spec must not re-point (R-110).
+- `.opencode/tests/companion/functional.md` F-273..F-305 — this spec's rows (the 1:1 twin of the plan's
+  `QA-1..QA-33`).
+- `.opencode/tests/companion-embedded-engine/functional.md` — the engine-path invariants: **F-5** (drafts
+  actually happen — the control that makes F-289's zero discriminating), **F-6** (the draft context is
+  `LlamaContextType::Mtp`, `n_rs_seq >= n_draft_max`, the manifest `mtp` path), **F-7** (now RE-POINTED:
+  rollback + typed `MtpInitFailed` + **no failure-driven fallback**, not "no plain path").
+- `.opencode/tests/companion-embedded-engine/regression.md` + `smoke.md` — the "engine starts and answers"
+  baseline the lever rows must not disturb.
+- `docs/ENGINEERING_RULES.md` — the companion engine's in-process/Vulkan-only and no-TLS invariants: this
+  spec adds no process, no sidecar and no new binary to the product, so those hold by construction and are
+  recorded here so the next reader does not wonder.
