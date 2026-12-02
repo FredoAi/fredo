@@ -189,6 +189,14 @@ fredo companion probe [--prompt <TEXT>]
   "gpuLayers": 0,
   "devices": [],
   "modelId": "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+  "engineConfig": {
+    "requested": { "decodePath": "plain", "draftDepth": null, "mmap": "off", "ubatch": 2048, "gpuLayers": 35 },
+    "effective": { "decodePath": "plain", "draftDepth": null, "mmap": "off", "ubatch": 2048, "gpuLayers": 35 },
+    "applied": { "decodePath": true, "draftDepth": true, "mmap": true, "ubatch": true, "gpuLayers": true },
+    "notApplied": [],
+    "leverSource": [],
+    "modelLayers": 35
+  },
   "replyChars": 42,
   "detail": "the companion engine is ready."
 }
@@ -202,6 +210,7 @@ fredo companion probe [--prompt <TEXT>]
 | `gpuLayers` | GPU layers the load's own projection resolves to: `0` on the CPU arm; `4294967295` (`u32::MAX`, "every layer") on the full-offload arm |
 | `devices` | The device set the start reported (name, class, free/total bytes) |
 | `modelId` | The main model's id (the manifest model file stem) |
+| `engineConfig` | The configuration the engine actually started with: `requested` (what a lever asked for), `effective` (what it ran with), `applied` (per-axis boolean), `notApplied` (each axis that could not be honoured, with its reason), `leverSource` (exactly the test-only variables that were set — **empty on a normal run**), and `modelLayers` (the loaded model's own layer count, read back) |
 | `replyChars` | Characters in the assistant reply (`0` on a failure) |
 | `detail` | The engine's curated detail string |
 | `code` | Present only on a typed engine failure (e.g. `modelMissing`, `gpuUnavailable`, `startTimeout`) |
@@ -217,6 +226,20 @@ fredo companion probe [--prompt <TEXT>]
 | `2` | A usage or local precondition error (e.g. a blank `--prompt`); the app-not-running fallback does not apply |
 
 > `fredo companion probe` runs entirely in this process: no app instance is needed, and nothing is written to the app's persisted companion state.
+
+### Test-only engine levers (maintainer / QA)
+
+Five environment variables select one engine axis for a single process **without a rebuild** (Spec #3281). They are a measurement seam, never user settings: the app neither reads nor writes them, and a normal run has none set. (The KV-cache spike's `FREDO_COMPANION_TEST_KV_CACHE` is a separate, spike-only lever.)
+
+| Variable | Axis | Accepted values |
+|----------|------|-----------------|
+| `FREDO_COMPANION_TEST_DECODE_PATH` | decode path | `plain` \| `speculative` |
+| `FREDO_COMPANION_TEST_DRAFT_DEPTH` | draft tokens per step (speculative path only) | an integer |
+| `FREDO_COMPANION_TEST_MMAP` | weight mapping | `on` \| `off` |
+| `FREDO_COMPANION_TEST_UBATCH` | ubatch size | `32`–`2048` |
+| `FREDO_COMPANION_TEST_GPU_LAYERS` | layers offloaded | an integer, or `all` |
+
+With none set the reading is the **compiled default** — and since Spec #3281 that default is the configuration the committed measurement selected: the **plain** decode path with weight mapping **off** (`SHIPPED_DECODE_PATH`, `SHIPPED_MMAP`). A value outside an axis's domain, a malformed value, and a variable that is present-but-blank all REFUSE with the typed `engineConfigInvalid` (exit `1` on `probe`), never a silent fallback to the default. A request the loaded model cannot honour stays visible as what was ASKED for (`requested`) while `effective` reports what ran, `applied` is `false` for that axis, and `notApplied` carries the reason — e.g. asking for more GPU layers than the model has clamps to the model's own layer count.
 
 ### `fredo companion score`
 
@@ -277,7 +300,7 @@ fredo companion score [--baseline <PATH>] [--pg-port <N> | --manifest <PATH>] [-
 | `fixtures[].seed` | The committed per-fixture seed the turn ran with |
 | `fixtures[].latencyMs` | Wall-clock latency of the fixture's turn |
 | `fixtures[].promptTokens` / `completionTokens` | Token counts where the streaming engine seam exposes them (`promptTokens` is `0` on today's seam) |
-| `fixtures[].mtpDraftsProposed` / `mtpDraftsAccepted` / `mtpDraftCalls` | The speculative-decoding counters for THIS fixture (the process-cumulative counters diffed per turn) |
+| `fixtures[].mtpDraftsProposed` / `mtpDraftsAccepted` / `mtpDraftCalls` | The speculative-decoding counters for THIS fixture (the process-cumulative counters diffed per turn). All three are `0` on the **shipped plain path by construction** — no draft session exists there — so a non-zero value is the signal that the speculative path ran |
 | `fixtures[].detail` | The failure detail (empty on a pass) |
 | `total` / `passed` / `failed` | The pass/fail total — **absent on the skip path** |
 | `regressions` | Fixture ids that passed in the baseline and FAIL now (AC-3) |

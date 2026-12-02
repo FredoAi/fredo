@@ -323,6 +323,14 @@ Yes. Type or dictate a request that names a Fredo app — for example `open Miss
 
 Open **Settings → Companion**. If the companion is not fully set up, the panel shows a guided setup wizard (instead of the normal companion controls). Because the installer delivers the inference runtime with the app (the `engine-payload/` DLLs beside `fredo.exe`), there is **nothing for the user to install extra**: the **Model files** step is the only prerequisite, and it lists the three required files individually, downloads them in-app with per-file progress (skipping files already present), resumes an interrupted transfer, and names exactly which file(s) are missing. The second row, **Companion engine**, starts the built-in engine and confirms it is ready. Once the model files are present and the engine is running, the normal companion controls appear. See the [Setup Guide](SETUP.md#companion-setup).
 
+### How fast is the companion, and why is it still slower than a standalone `llama.cpp`?
+
+Since Spec #3281 the companion ships the configuration its own committed benchmark measured fastest on a representative GPU: a **plain** (non-speculative) decode path with weight mapping **off**. Three no-lever repeats measured a median **3.89 tok/s** decode and **9.85 s** to the first token, against the previous speculative default's 3.35 tok/s and 27.7 s — about **+16 %** decode and **−17.9 s** to first token. That improvement comes from the decode path and weight mapping, not from a hidden setting.
+
+**What the remaining gap is measured against.** A standalone `llama.cpp` build (`llama-server`) running the **same model bytes at the same 131,072-token window on the same machine** reaches about 48.4 tok/s, against ~3.9 tok/s for the companion's in-process engine — a measured ratio of about **12.5×**, and that is the honest measured figure. The comparison is scoped to that standalone build on that hardware; it is not a claim about the companion against other desktop apps, and each comparison arm is committed in the repo with its own observed backend so the numbers can be re-read rather than taken on trust.
+
+**It is a named open item under active work, not a permanent limitation.** The gap is per-token overhead in the in-process path — not the decode path, which the bake above already took — and it is tracked as a follow-up item for a future release. This release does not claim to have closed it.
+
 ### How does the Tic-Tac-Toe AI work?
 
 The companion takes a screenshot of the board via `capture_screen_region`, sends it to the LLM with a vision prompt ("reply with single digit 0-8"), and parses the first digit from the response. Falls back to the first empty cell on error.
