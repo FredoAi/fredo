@@ -1,0 +1,19 @@
+# One arm of the #3237 quantized-KV-cache measurement.
+# The report JSON carries NO cache-type field: the arm's identity is THIS file.
+arm: f16
+set: verify
+commit: e18109d8145d17f19cea9ab9f1efd457744ae11a
+cwd: C:\Code\fredo
+env:
+  FREDO_COMPANION_TEST_KV_CACHE=f16
+  FREDO_COMPANION_MODELS_DIR=(unset: product default <home>/fredo-models)
+  CARGO_TARGET_DIR=C:\Code\fredo\apps\tauri\src-tauri\target
+argv:
+  cargo run --release --quiet --manifest-path apps/tauri/src-tauri/Cargo.toml --bin fredo -- companion score --report C:\Code\fredo\.opencode\tests\companion\kv-cache\verify\f16\report.json --baseline C:\Code\fredo\.opencode\tests\companion\score-baseline.json
+report: C:\Code\fredo\.opencode\tests\companion\kv-cache\verify\f16\report.json
+exitcode: 0
+report_status: scored
+total: 7
+passed: 7
+failed: 0
+detail: settings: temp=1.0 top_p=0.95 top_k=64 ctx=131072; 7 of 7 fixtures passed; persistence skipped (no store endpoint; pass --pg-port or --manifest)

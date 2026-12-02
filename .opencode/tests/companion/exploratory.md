@@ -762,3 +762,89 @@
       recorded" plus AC2's "asserted in the run" plus the pipeline's live-evidence need make a
       persistence-less arm a disclosed limitation at best. Record the exact shape (promotes to
       F-246 if the omission is invisible).
+
+## #3237 extension — quantized-KV-cache probes
+
+- [ ] E-105: **Does a quantized cache degrade only BEYOND N tokens?** Once an arm loses
+      `long-prompt-recall`, is the loss a cliff or a gradient? Run the same needle fixture at
+      several `LONG_PROMPT_DISTRACTOR_REPEAT` values (below and above `2 × n_swa`) under the losing
+      candidate, keeping the seed fixed. Record the smallest repeat count at which the verdict flips.
+      A quantized cache that holds to the SWA boundary and collapses just past it is a finding
+      (promotes to `functional.md` beside F-258; feeds the AC4 finding's wording). Record the
+      observed transition, never an interpolation.
+  - **Named blocker risk:** each extra repeat count is a full prefill of a long prompt; if the time
+    box cannot afford more than two points, record the two and say the transition is UNBOUNDED in
+    this round rather than claiming a cliff.
+
+- [ ] E-106: **Does the DRAFT context tolerate a different cache type than the TARGET?** The engine
+      takes ONE pair for the whole session (`context_params_with_kv` feeds the target;
+      `draft_context_params` inherits it; `with_ctx_other` makes the draft a view of the target's
+      cells). Read what the spike's arms actually emitted and probe: is any arm able to set the two
+      independently, and what does the build do if it tries?
+      **Expected:** the draft's cache type cannot be varied independently — one pair governs the
+      target, its SWA half, and the draft's view. An arm that appears to vary them is a defect in the
+      lever's plumbing (promotes to `functional.md` beside F-266).
+  - **Design consequence to record:** any future "quantize the draft only" idea is not available
+    upstream without changing the pairing; a record that proposes it is contradicting the mechanism.
+
+- [ ] E-107: **Is VRAM even the binding constraint on the test host?** The backlog says measure this
+      FIRST because it may end the spike early. Read `LlamaServerStatus.devices` (`memory_free_bytes`
+      / `memory_total_bytes` per device) on the measurement host and the per-candidate KV total.
+      **Expected:** a recorded statement of whether the KV cache is a material share of the host's
+      free device memory at 131K. If it is not — the host has ample headroom — record that as a
+      finding that bounds the decision's applicability (the AC3 decision must then say the saving is
+      real but not binding here, rather than implying a user-visible win).
+  - **Why this is exploratory and not a row:** the ACs do not require it, but the backlog's own risk
+    table does. A round that skips it ships a number with no answer to "does this matter on the
+    target host?"
+
+- [ ] E-108: **A cache type the binding refuses — recorded, not forced.** Point the lever at a value
+      the crate's `GgmlType` cannot express for a cache (e.g. a block-quantized type whose
+      `ggml_blck_size` fails the `n_embd_head_v` divisibility gate), or at a value outside the
+      documented set. **Expected:** an unknown/unexpressible value either (a) falls through the pure
+      rule to `(F16, F16)` and the record says so, or (b) surfaces the upstream block-size refusal as
+      its own typed outcome (`not available for this model`). **Never** a crash, never a silent
+      quantized cache, never a `NullReturn` mislabelled "blocked on #3236" (a dependency that has
+      already landed — the honest cause is the device declining FA on this host).
+  - **Anti-vacuity:** confirm the SAME probe run also produced at least one context that DID create,
+    so a blanket refusal from an unrelated cause cannot read as this probe's answer.
+
+- [ ] E-109: **Two arms cannot run concurrently in one process.** The `LlamaBackend` is a
+      process-once gate and `START_LOCK` serialises starts. Run two `fredo companion score`
+      invocations with different cache arms at the same time.
+      **Expected:** they are distinct PROCESSES (each spawns its own handle, `companion_score.rs:232`),
+      so both may run — but if they contend on the backend or the store, the second must fail closed
+      with a named error, not interleave records. Record the resolved discipline (extends `E-86` to
+      the cache arms).
+  - **Why it matters:** the spike's comparison is only meaningful if arms are measured in the same
+    session on the same host; a concurrency discipline that silently interleaves writes would corrupt
+    the record's provenance.
+
+- [ ] E-110: **`companion-engine.log` carries no llama/ggml INFO lines** (the retired log-parse method).
+      Confirm it on the tested build: run an arm and grep the companion log for any
+      `llama_context` / `KV buffer size` line.
+      **Expected:** ZERO such lines — `set_file` routes to `common_log_main`, but only `common_init()`
+      re-points the llama/ggml sink and the binding never calls it, so those lines go to **stderr**.
+      A future round that "parses the engine log for the KV size" is reading a file those lines never
+      reach; recording this here stops it being re-invented.
+  - **Finding either way is useful:** if the lines DO appear, that changes the available method and
+    must be recorded as a finding against the plan's `S-5` premise.
+
+- [ ] E-111: **What happens at the window boundary with a quantized cache?** Drive a turn whose prompt
+      is close to `ctx_size = 131_072` under the most aggressive candidate and under `f16`, and read
+      the typed outcome.
+      **Expected:** both either complete or refuse with the same typed truncation/size error class; a
+      quantization-only failure at the boundary (a `NullReturn` at creation or a `ContextCreateFailed`
+      on the first turn while `f16` succeeds) is a finding that bounds the decision much harder than
+      any fixture score.
+  - **Named blocker risk:** a full-window prefill is expensive; if it cannot be driven inside the
+    time box, record it as an explicit OPEN with the experiment, never as "no difference observed".
+
+- [ ] E-112: **Is the memory delta linear in the bit-width, or does the rotation matrix dominate at
+      small caches?** `memory_breakdown()`'s `context` field sums the cache cells AND the rotation
+      matrices. Compare the observed delta between `f16`/`q8_0`/`q4_0` at 131K against the naive
+      bit-width ratio. **Expected:** a recorded observation — if `q4_0`'s saving is much smaller than
+      the 4× a naive ratio predicts, the rotation buffers are a material share and the record must say
+      so (it changes what a future shippable lever would buy).
+  - **Why it belongs here:** it is the one reading that can make the AC3 decision *surprising*, and it
+    costs nothing beyond arithmetic on numbers the spike already produced.

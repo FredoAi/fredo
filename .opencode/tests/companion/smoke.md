@@ -502,3 +502,76 @@
 - [ ] S-65: **The record exists and states a verdict.** `.opencode/tests/companion/sampler-order-spike.md`
       is committed (not under `.opencode/tmp/`), and its decision line is either "the default stays"
       or "the reordered chain ships" — never blank, never "to be decided".
+
+## #3237 extension — quantized-KV spike quick paths
+
+> Quick paths only — the full matrix lives in `functional.md` F-249..F-272 and
+> `regression.md` R-100..R-106. These run the **CLI harness** and the Rust test binary; they need no
+> running Fredo desktop app. **Models absent is a named blocker** (exit `3`), never a PASS and never
+> a product FAIL.
+
+- [ ] S-66: **The shipped default still runs green with the lever unset.** With
+      `FREDO_COMPANION_TEST_KV_CACHE` **unset** (verify the variable is genuinely absent, then repeat
+      with it set to an EMPTY string — `None` and `Some("")` must behave identically), run
+      `powershell -NoProfile -File .opencode/scripts/run-exitcode.ps1 -Command "fredo companion score --report .opencode/tmp/3237/arm-f16.json"`
+      and read the printed JSON.
+  **Expected:** `EXITCODE=0`; `status: "scored"`; `total == 7`; `failed == 0`; `regressions == []`;
+      the report names seven fixture records including `long-prompt-recall`; `arm-f16.json` exists and
+      holds the same object. (With models absent the run is S-68 instead.)
+  **FAIL if:** exit `1`, a non-empty `regressions`, `total != 7`, `long-prompt-recall` missing from the
+    report, or the empty-string repeat behaving differently from the absent variable.
+  **Mutation that MUST redden it:** make `kv_cache_types()` default to `(Q8_0, Q8_0)` when the variable
+    is absent → the "shipped default" run is a quantized run and the row's premise is false.
+  - **Edge:** `run-exitcode.ps1` is required because the sandbox cannot chain a follow-up
+    `$LASTEXITCODE` read; the printed `EXITCODE=` line is the assertion.
+  - **Edge:** this is ALSO the arm that F-268 regenerates the baseline from — do not overwrite
+    `.opencode/tests/companion/score-baseline.json` from a candidate arm.
+
+- [ ] S-67: **The probe builds three contexts and reports a typed outcome per candidate.** Run the
+      probe's own test target and record its **resolved** test name beside the output (ST-1 authors it
+      in `engine/kv_cache_spike.rs`; a name this row invented would be a G-419 defect, so the row binds
+      the OUTPUT, not the test id): `cargo test --locked --lib kv_cache -- --nocapture` from
+      `apps/tauri/src-tauri/`, and read the machine-readable probe output it prints.
+  **Expected:** three entries (one per candidate `f16`/`q8_0`/`q4_0`), each carrying an outcome
+      (`Ok` or a typed error), and for `Ok` a per-buffer-type `context` byte total; `f16` is `Ok` on
+      any host where `fredo companion score` also starts the engine; the executed test count is
+      NON-ZERO (a filter that selects nothing exits 0 and proves nothing — G-435).
+  **FAIL if:** the filter selects zero tests; fewer than three entries; `f16` not `Ok` while
+      `fredo companion score` runs (the control must succeed whenever the engine can start); or a
+      `context` figure is missing for an `Ok` arm.
+  **Mutation that MUST redden it:** have the probe report only the `f16` arm → two entries.
+  - **Edge:** if `f16` is NOT `Ok` the environment cannot start the engine at all — record
+    BLOCKED-environment with `fredo companion probe`'s own detail; do not evaluate anything downstream.
+
+- [ ] S-68: **The skip path is honest when models are absent** (unchanged from `S-53`, re-asserted
+      because every row above depends on it). Point `FREDO_COMPANION_MODELS_DIR` at an EMPTY scratch
+      directory ⇒ exit `3`, `status: "skipped"`, a non-empty `missingFiles` list naming the lever, and
+      **NO** `total`/`passed`/`failed` field.
+  **Expected:** exactly that, with the lever named in the report.
+  **FAIL if:** a scored report is produced, or a total appears on the skip shape.
+  **Mutation that MUST redden it:** make the missing-models check fall through to the scored path → a
+    scored report with a total appears.
+  - **Edge:** the skip must win over every later precondition — a store error must never turn a skip
+    into a usage failure (test it by ALSO passing a refused `--pg-port`: the skip must still win).
+
+- [ ] S-69: **Build + suite gates.** `cargo check --locked`, `cargo clippy --locked -- -D warnings`,
+      `cargo test` (the new pins must execute, not skip), and `pnpm --filter @fredo/ui build`.
+  **Expected:** zero warnings, no new `#[allow(...)]`, the new unit pins report a non-zero executed
+      count, and the UI build exits `0` with zero TypeScript errors.
+  **FAIL if:** any warning, any new `#[allow]`, a zero executed count on a new pin, or a TS error.
+  **Mutation that MUST redden it:** add `#[allow(dead_code)]` on the new probe module, or gate a new pin
+      behind the models lever so it early-returns without the pinned GGUFs (G-435).
+  - **Edge:** the pre-existing `motion() is deprecated` WARN and the chunk-size WARN are exempt (they
+    are not errors and predate this spec). A gated pin that early-returns on absent models proves
+    nothing (G-435) — the pure-rule pins must be ungated.
+
+- [ ] S-70: **The lever is inert when blank/junk.** With `FREDO_COMPANION_TEST_KV_CACHE` set to a blank
+      string and again to `garbage`, run `fredo companion score` and read the report.
+  **Expected:** both runs behave exactly like the unset run (exit `0`, `total == 7`, `failed == 0`) —
+      the pure rule maps both to `(F16, F16)`.
+  **FAIL if:** either value produces a quantized arm (a changed verdict set, or an error), which would
+      mean an unknown value silently selected a cache.
+  **Mutation that MUST redden it:** make `kv_cache_types_with` fall through to `(Q8_0, Q8_0)` on a junk
+      value → the junk run's verdicts/memory readout differ from the unset run.
+  - **Edge:** a blank value and an unset variable are the SAME to the pure rule (`None` vs `Some("")`),
+    so the row must show both, not one.

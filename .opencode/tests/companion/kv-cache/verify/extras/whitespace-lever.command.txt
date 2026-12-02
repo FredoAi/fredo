@@ -1,0 +1,8 @@
+# S-70 / S-66 -- the lever with a BLANK (whitespace-only) value.
+# Windows cannot hold an EMPTY env value (Set-Item -Value "" removes the variable),
+# so "blank" is driven as three spaces: a real env var the pure rule trims to inert.
+lever:       FREDO_COMPANION_TEST_KV_CACHE="   " (len 3)
+commit:      e18109d8145d17f19cea9ab9f1efd457744ae11a
+run set:     verify (tester scratch leg; identity recorded here)
+argv:        cargo run --release --quiet --target-dir C:\Code\fredo\apps\tauri\src-tauri\target --manifest-path apps/tauri/src-tauri/Cargo.toml --bin fredo -- companion score --report C:\Code\fredo\.opencode\tests\companion\kv-cache\verify\extras\whitespace-lever.json --baseline C:\Code\fredo\.opencode\tests\companion\score-baseline.json
+exitcode:    0

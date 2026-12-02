@@ -1530,3 +1530,166 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   `E-87..E-98`, `S-55..S-61` were promoted by other specs (#3292 et al., `0a32602`, 2026-12-01 12:24)
   before this suite's promotion. They are **not** #3238's rows: do not judge this spec against them,
   and R-99's merge-proof set is the re-cut set above.
+
+## #3237 extension — the quantized-KV spike must not change shipped behaviour (G-136)
+
+> Issue #3237 is a RECORD-ONLY spike. AC5 as amended by the human on 2026-11-27 permits exactly ONE
+> test-only, env-gated selection lever (`FREDO_COMPANION_TEST_KV_CACHE`) and **no change to shipped
+> behaviour**. These invariants MUST hold after the slice — any FAIL is a regression. The spike's own
+> rows live in `functional.md` F-249..F-272. **Both probe branches (blocked / open) must leave every
+> row below green.**
+
+## R-100 — the KV cache is cleared per turn and rolled back on rejected drafts — unchanged
+
+- [ ] R-100: Static-read `engine/mtp.rs` around `:677-678`, `:786-788`, `:810-830` and diff against
+      `main`. Then read the per-fixture MTP counters in the arms the tester ran.
+  **Expected (structural half — complete on its own):** `session.target_context_mut().clear_kv_cache()`
+      and the draft twin still run at the turn boundary (`:677-678`); the pre-verify draft rollback is
+      still unconditional (`:786-788`); the rejected-suffix branch still clears the TARGET first
+      (`:811-813`) and propagates a `false` as a typed `MtpInitFailed` refusal (`:814-819`), then clears
+      the draft (`:820-822`), and
+      `accept()` still runs **after** both clears (`:826-830`). No line in `:677-830` changed in the
+      diff except an observation-only addition (a read, a log, a counter).
+  **Expected (runtime half — the branch was EXERCISED):** at least one fixture record in at least one
+      candidate arm shows `0 < mtpDraftsAccepted < mtpDraftsProposed` (both ARE on
+      `CompanionScoreResult` — `score/mod.rs:163-165` — so the tester reads them straight off the arm's
+      `--report` JSON and quotes them in the `## Tests Runs` verdict). Then the same fixture re-run at
+      the same seed reports the identical counters and the identical verdict.
+  **FAIL if:** any clear/rollback call is removed, reordered relative to `accept()`, made conditional,
+      or its `false` no longer propagates; the pairing constant `MTP_PAIRING_SHARED_TARGET_KV` (`:137`),
+      `MTP_N_DRAFT_MAX` (`:95`) or `MTP_N_RS_SEQ` (`:101`) moved; or — runtime half — a re-run at the
+      same seed produces DIFFERENT counters or a different verdict for that fixture.
+  **Mutation that MUST redden it (structural half):** move `session.accept(...)` above the
+      `n_accepted < drafts.len()` clears, or turn the `!target_cleared` return into `let _ =`.
+  **Mutation that MUST redden it (runtime half):** make the rejected-suffix clear a no-op (skip the
+      `clear_target_kv_cache_seq` call when `n_accepted < drafts.len()`) → the re-run's decode drifts
+      and/or its verdict flips.
+  - **DISCLOSED LIMIT (state it in the verdict, G-511 shape).** The runtime half reddens only when a
+    fixture actually exercises the partial-acceptance branch. If **every** fixture in **every** arm
+    shows `mtpDraftsAccepted == mtpDraftsProposed` (all drafts accepted, every turn), the branch never
+    ran and the row records **`not exercised — no fixture showed partial acceptance`**, which is
+    **never a PASS**. That outcome is itself information for ST-4 (whose dedicated leg drives 2 turns
+    of a partially-accepting fixture on demand); report it to the round rather than papering over it.
+  - **Also disclosed:** a corruption that is deterministic AND structure-preserving escapes both the
+    same-seed repeat and the structural expectation; the value-level detector is `long-prompt-recall`
+    (F-256/F-260), which is why the AC2 leg is the real corruption alarm.
+  - **Edge:** under the shared-target-KV pairing `seq_rm` returns `true` immediately for the draft
+    (a sharing cache), so the load-bearing clear is the TARGET one — a row that only proves the draft
+    clear is vacuous.
+
+## R-101 — the shipped context params are byte-identical on the readable axes (+ the rest by construction)
+
+- [ ] R-101: Read `context_params` and `draft_context_params`, run the inert-default pin, and diff the
+      builder chain against `main`.
+  **Expected:** with the lever unset, `context_params(&SamplingSettings::default())` returns params
+      whose `cache_type_k()` and `cache_type_v()` are both `GgmlType::F16` (the crate's getters,
+      `params/mod.rs:578` / `:602`) and which, when used to create a context, yields
+      `context.n_ctx() == 131_072` (the read the shipped start path already performs at
+      `engine/thread.rs:866` — re-verified 2026-12-01); the builder chain still passes `with_n_ctx(settings.ctx_size)`,
+      `with_n_threads(settings.threads)`, `with_n_threads_batch(settings.threads_batch)` and
+      `with_n_ubatch(COMPANION_N_UBATCH)` **unchanged**, plus the two new `with_cache_type_*` calls routed
+      through the lever's reader; the SHIPPED `.with_flash_attn_type(COMPANION_FLASH_ATTENTION)`
+      (`engine/thread.rs:754`) is carried through **unchanged** (the policy stays `Auto` at `:745`);
+      `draft_context_params` (`engine/mtp.rs:250-258`) still carries its FULL shipped chain —
+      `LlamaContextType::Mtp` (`:255`), `n_rs_seq = MTP_N_RS_SEQ = 4` (`:256`, const `:101`) **and**
+      `with_flash_attn_type(super::thread::COMPANION_FLASH_ATTENTION)` (`:257`) — that three-call set is
+      the UNCHANGED BASELINE and this spike adds nothing to it (plus
+      `with_ctx_other(target)` under the pairing, `:288-292`), inheriting the same cache pair.
+  **FAIL if:** a cache type is set outside the lever's reader; a flash-attention argument is forced or
+      re-pointed; a numeric
+      builder argument in the chain moved; any of the draft's three shipped builder calls is added,
+      removed or re-pointed by this spec; the draft context gains an independent cache type.
+  **Mutation that MUST redden it:** delete the lever routing and hard-code
+      `.with_cache_type_k(GgmlType::Q8_0)` → the inert-default pin reads `Q8_0`.
+  - **METHOD NOTE (state it in the verdict, G-460/G-509).** THREE axes are proven here, by three
+    different instruments, and the row must say which: (i) **cache type** by getter equality;
+    (ii) **context length** by the realised `context.n_ctx()`; (iii) **threads / `n_threads_batch` /
+    `n_ubatch`** by **construction** (the builder-chain diff). I did not verify whether the pinned crate
+    exposes getters for the third axis — my sandbox denies the registry path — so if a getter exists the
+    tester USES it and discloses the substitution. Do NOT write a row claiming a field-by-field byte
+    comparison of the whole `LlamaContextParams`: that literal is unsatisfiable and would create a
+    G-520 mirror-direction defect (a criterion no correct build can pass).
+
+## R-102 — the 131,072 window, the sampler values and the depth are untouched
+
+- [ ] R-102: Read `SamplingSettings::default()` and `COMPANION_N_UBATCH`, and run their pins.
+  **Expected:** `ctx_size = 131_072`, `temp = 1.0`, `top_p = 0.95`, `top_k = 64`, `max_tokens = 1024`,
+      `threads = 6`, `threads_batch = 12`; `COMPANION_N_UBATCH = 2048`; `MAX_FIXTURES = 20`;
+      `DEFAULT_SEED = 0`. `docs/ARCHITECTURE.md:541`'s `ctx 131072` statement is unchanged
+      (re-verified 2026-12-01).
+  **FAIL if:** any value moved, or the spike's record implies the window was reduced/considered for
+    reduction as a saving.
+  **Mutation that MUST redden it:** change `ctx_size` to `65_536` → the pin reddens AND F-252's
+    creation-length clause becomes unsatisfiable.
+  - **Edge:** the spike separates "the cache costs X at 131K" from "the window should shrink" — the
+    second is out of scope and must not appear as a recommendation.
+
+## R-103 — the fixture registry grows by exactly one, and the pre-existing six are untouched
+
+- [ ] R-103: Read `engine/score/fixtures.rs` and diff against `main`.
+  **Expected:** `FIXTURE_IDS` is `[&str; 7]` with the six pre-existing ids (`text-chat`/101,
+      `skill-open-app`/202, `schema-doom-plan`/303, `vision-screen-text`/404,
+      `vision-dense-text`/606, `audio-clip`/505) in their committed order plus
+      `long-prompt-recall`/707; the six pre-existing fixtures' turns, seeds and expectations are
+      byte-identical; `MAX_FIXTURES` stays `20`; `expect.rs`'s comparison rule is unchanged;
+      `Expectation` gains no variant; the committed media assets
+      (`fixtures/screen-small-text.png`, `fixtures/screen-dense-text.png`, `fixtures/audio-clip.wav`)
+      are byte-identical and `DENSE_FIXTURE_GENERATOR` still ships beside the dense asset.
+  **FAIL if:** a pre-existing seed/id/expectation changed; `MAX_FIXTURES` moved; a media asset
+    changed; the dense fixture's generator path was dropped.
+  **Mutation that MUST redden it:** bump `text-chat`'s seed from 101 → 102.
+  - **Edge:** a fixture ABSENT from the baseline is neither a regression nor newly-passing
+    (`baseline.rs:22-29`) — adding the 7th must not redden a 6-entry baseline by itself.
+
+## R-104 — the durable suites are APPENDED, never replaced (merge-proof)
+
+- [ ] R-104: After the promotion, `git diff --stat main..HEAD -- .opencode/tests/companion/` and read
+      every pre-existing row id.
+  **Expected:** line-growth only (no file shrinks); every pre-existing id (`F-1..F-248`,
+      `R-1..R-99`, `E-1..E-104`, `S-1..S-65` — the live maxima at this refresh) is still present with
+      its checkbox/status unchanged;
+      the appended ids are `F-249..F-272`, `R-100..R-106`, `S-66..S-70`, `E-105..E-112`;
+      `score-baseline.json` is the ONE
+      permitted in-place rewrite (a run-derived artifact, F-268), with `provenance.commit` naming
+      the tested commit.
+  **FAIL if:** a file shrank; any row id is dropped, renumbered or rewritten; a re-cut beyond the
+    appended block and the baseline rewrite is present.
+  **Mutation that MUST redden it:** copy the parked delta over `.opencode/tests/companion/functional.md`
+    → the file shrinks from ~3,500 lines to the delta and every `F-1..F-248` disappears.
+  - **Edge:** the historical PASS records must survive verbatim — a "cleaned up" row body is a FAIL
+    even when its meaning is preserved.
+
+## R-105 — build gates, no new dependency, no `#[allow]`, probe unchanged
+
+- [ ] R-105: Run the CI-parity set and diff the manifests.
+  **Expected:** `cargo check --locked` + `cargo clippy --locked -- -D warnings` clean, and `cargo test`
+      green with the new pins executed (non-zero counts, not skipped); `pnpm --filter @fredo/ui build`
+      exit `0`; ZERO new `#[allow(...)]`; ZERO `unwrap()` on a fallible path; no new entry in
+      `Cargo.toml` / `Cargo.lock` / `package.json` / `pnpm-lock.yaml`; the crate pin
+      `llama-cpp-4 = "0.11.0"` and its feature set are unchanged; `fredo companion probe` still
+      prints ONE JSON object and exits `0`; `docs/CLI_GUIDE.md`'s probe section is unchanged.
+  **FAIL if:** a new dependency appears (the lever needs none — the crate already exposes
+    `with_cache_type_k`/`_v`), a warning is suppressed, `cargo check` warns, or the probe's args /
+    output shape / exit codes changed.
+  **Mutation that MUST redden it:** add `#[allow(dead_code)]` on the new module → the clippy gate (and
+    NFR-6) reddens.
+  - **Edge:** a gated pin that returns early when the models are absent proves nothing (G-435) — the
+    pure-rule pins must be ungated; the model-dependent legs name their producer and skip by name.
+
+## R-106 — the `llm-*` event vocabulary and the companion's shipped surfaces are untouched
+
+- [ ] R-106: Static-grep the changed Rust files for new `llm-` event names / `Transport` variants /
+      Tauri commands, and confirm the companion surfaces are unchanged.
+  **Expected:** ZERO new event name, ZERO new `Transport` variant, ZERO new Tauri command or
+    `command_manifest.rs` entry, ZERO new Postgres table/DDL (the score records keep using
+    `telemetry_spans` at `event_type='companion.score'`); `companion_skill_registry()` still returns
+    exactly `open_app, close_app, doom_mode` (the zero-argument accessor, `status.rs:691`);
+    `LlamaServerStatus` carries no new field (in particular no cache-type and no memory field);
+    `Fredo_companion_visible` / `Fredo_companion_idle_timeout` and the other persisted keys are
+    unread and unwritten by this slice; the companion UI tree is untouched.
+  **FAIL if:** any wire surface, event, command, table or persisted key is added, or a status field
+    exposes the cache type (which would let a HUD claim a cache the engine did not use).
+  **Mutation that MUST redden it:** add `cache_type: String` to `LlamaServerStatus` → the wire-shape
+    pin and F-266 both redden.
+  - **Edge:** the lever is "never on the status wire, never rendered, never persisted" — the exact
+    contract `COMPANION_FORCE_CPU` carries at `engine/device.rs:24-31`.
