@@ -3,7 +3,7 @@
   "provenance": {
     "measured": true,
     "tool": "fredo companion score",
-    "commit": "c5321dae9e4d32d56907121e72676bea384a8d4f"
+    "commit": "525a3ca26a6bfad3518e89850637b597eb778608"
   },
   "fixtures": [
     { "id": "text-chat", "passed": true, "seed": 101 },
@@ -11,6 +11,7 @@
     { "id": "schema-doom-plan", "passed": true, "seed": 303 },
     { "id": "vision-screen-text", "passed": true, "seed": 404 },
     { "id": "vision-dense-text", "passed": true, "seed": 606 },
-    { "id": "audio-clip", "passed": true, "seed": 505 }
+    { "id": "audio-clip", "passed": true, "seed": 505 },
+    { "id": "long-prompt-recall", "passed": true, "seed": 707 }
   ]
 }

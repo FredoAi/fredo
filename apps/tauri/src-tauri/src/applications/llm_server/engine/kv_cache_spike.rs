@@ -556,3 +556,348 @@ mod tests {
         }
     }
 }
+
+// ── ST-4: the KV-rollback regression, observed under each candidate cache ─────
+
+/// The rollback observation the cache lever must not break (Spec #3237, ST-4).
+///
+/// ## What this observes, per candidate (`f16`, `q8_0`, `q4_0`)
+///
+/// 1. The PARTIAL-VERIFICATION branch was **EXERCISED**: the turn proposed drafts,
+///    at least one was REJECTED, and at least one SURVIVED
+///    (`0 < drafts_accepted < drafts_proposed`). That is the only shape that runs
+///    the rejected-suffix rollback (`engine/mtp.rs:810-823`) and, on every step,
+///    the pre-verify draft rollback (`:786-788`). A turn that proposed nothing, or
+///    that accepted everything, does NOT exercise it — this gate then prints a
+///    named `NOT EXERCISED` line instead of passing vacuously.
+/// 2. The same-seed REPEAT is byte-identical: the MTP counters, the generated-token
+///    count and the released reply text all match between two independent turns
+///    (each turn creates its own contexts), so the clear-and-re-decode loop leaks
+///    no state between turns.
+/// 3. The fixture's own structural expectation still PASSES on both turns.
+/// 4. The REFUSED-PARTIAL-REMOVAL branch (`engine/mtp.rs:814-819`) never fires: a
+///    typed failure whose detail carries "refused a partial sequence removal" is a
+///    hard failure here.
+///
+/// ## Disclosure: the typed CODE on that branch is not the plan's literal
+///
+/// The QA row for this observation (Q-25) names `ContextCreateFailed` as the code
+/// the removed-partial-removal refusal would surface. In the shipped code that
+/// branch builds its failure with `mtp_failure` (`engine/mtp.rs:190-198`), which
+/// always maps to [`CompanionEngineErrorCode::MtpInitFailed`] — `ContextCreateFailed`
+/// is NOT what arrives. The detail text is therefore the discriminator, and this
+/// gate asserts on it. Recorded as a disclosure, not as a licence to weaken the
+/// row: a refusal on that branch fails this test whatever code accompanies it.
+///
+/// ## The disclosed limit (and the value-level detector that covers it)
+///
+/// A corruption that is DETERMINISTIC and STRUCTURE-PRESERVING escapes (2) and
+/// (3): two identical wrong answers are identical, and a schema-shaped reply can
+/// carry a wrong value. This gate therefore bounds the ORDERING / rollback /
+/// determinism path — never "the cache content is correct". The value-level
+/// detector is the suite's `long-prompt-recall` fixture (retrieval of a needle
+/// past the sliding window, scored by an exact `app` argument VALUE); it is where
+/// a value corruption would surface.
+///
+/// ## Process-global state
+///
+/// The cache type is selected by `FREDO_COMPANION_TEST_KV_CACHE`, a process-global
+/// env lever. This test holds [`ENV_LOCK`] and the engine serial lock for its whole
+/// duration, and a [`LeverGuard`] restores the lever on EVERY exit path, including
+/// a panic. The knob is the only process-global it touches.
+#[cfg(test)]
+mod rollback {
+    use std::sync::Mutex;
+
+    use llama_cpp_4::llama_backend::LlamaBackend;
+    use llama_cpp_4::LlamaModel;
+
+    use crate::applications::llm_server::engine::chat_format::ChatFormat;
+    use crate::applications::llm_server::engine::mtp::{
+        generate_speculative, load_draft_model, SpeculativeOutcome, SpeculativeTurn, VerifyPolicy,
+    };
+    use crate::applications::llm_server::engine::paths;
+    use crate::applications::llm_server::engine::request::ChatTurn;
+    use crate::applications::llm_server::engine::sampling::{SamplingSettings, DEFAULT_SEED};
+    use crate::applications::llm_server::engine::score::expect::{evaluate, ObservedTurn};
+    use crate::applications::llm_server::engine::score::fixtures;
+    use crate::applications::llm_server::engine::thread;
+    use crate::applications::llm_server::engine::{CompanionBackendMode, CompanionEngineErrorCode};
+    use crate::infrastructure::companion::models::default_manifest;
+
+    use super::{models_dir_from_env, CANDIDATE_PAIRS};
+
+    /// Serialises the tests here that mutate the process-global cache lever, so no
+    /// two can observe each other's value — the same shape the shipped
+    /// `FREDO_COMPANION_FORCE_CPU` seam tests use (`engine/integration.rs:45`).
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// The reply budget for the observed turns. Only the BUDGET is reduced so three
+    /// candidates x two turns fit a test budget; the prompt (the fixture's own
+    /// turn), the depth, the pairing, the sampler and the cache lever are the
+    /// shipped ones.
+    const TURN_BUDGET: u32 = 96;
+
+    /// The context window these turns run at.
+    ///
+    /// Deliberately NOT the 131,072 shipped window: this gate observes the
+    /// ROLLBACK path, and the cache TYPE is what must vary. The shipped window is
+    /// measured by [`super::SPIKE_N_CTX`]'s probe and by the score runs, so
+    /// allocating 2.4 GiB of `f16` cache three times here would buy nothing and
+    /// could not run alongside them.
+    const TEST_CTX: u32 = 4_096;
+
+    /// Restores the cache lever on every exit path, including a panic.
+    struct LeverGuard;
+
+    impl LeverGuard {
+        fn set(cache: &str) -> Self {
+            std::env::set_var(thread::COMPANION_TEST_KV_CACHE_ENV, cache);
+            Self
+        }
+    }
+
+    impl Drop for LeverGuard {
+        fn drop(&mut self) {
+            std::env::remove_var(thread::COMPANION_TEST_KV_CACHE_ENV);
+        }
+    }
+
+    /// The pinned trio, or `None` with the NAMED skip printed (G-172).
+    struct LiveModels {
+        backend: LlamaBackend,
+        model: LlamaModel,
+        draft: LlamaModel,
+    }
+
+    fn load_models_or_skip() -> Option<LiveModels> {
+        let manifest = default_manifest();
+        let models_dir = models_dir_from_env();
+        let engine_paths = match paths::resolve_for_app(&models_dir, &manifest) {
+            Ok(paths) => paths,
+            Err((code, detail)) => {
+                eprintln!(
+                    "ST-4 KV-ROLLBACK GATE SKIPPED (named blocker: {code:?}) — {detail}. \
+                     Provide the pinned GGUF trio under {} to run this gate. \
+                     Nothing was asserted on this path.",
+                    models_dir.display()
+                );
+                return None;
+            }
+        };
+        let backend = match LlamaBackend::init() {
+            Ok(backend) => backend,
+            Err(error) => {
+                eprintln!("ST-4 KV-ROLLBACK GATE SKIPPED (named blocker: backend) — {error}");
+                return None;
+            }
+        };
+        // The SHIPPED offload, not a test-only projection: the observation must run
+        // on the configuration the product runs — and on the device whose flash
+        // attention decides whether a quantized V cache is accepted at all.
+        let layers = thread::requested_offload_layers(CompanionBackendMode::Auto);
+        let model = match paths::load_model(&backend, &engine_paths.model, &paths::model_params(layers)) {
+            Ok(model) => model,
+            Err((code, detail)) => {
+                eprintln!("ST-4 KV-ROLLBACK GATE SKIPPED (named blocker: {code:?}) — {detail}");
+                return None;
+            }
+        };
+        let draft = match load_draft_model(&backend, &engine_paths.mtp, layers) {
+            Ok(draft) => draft,
+            Err((code, detail)) => {
+                eprintln!("ST-4 KV-ROLLBACK GATE SKIPPED (named blocker: {code:?}) — {detail}");
+                return None;
+            }
+        };
+        Some(LiveModels { backend, model, draft })
+    }
+
+    fn rollback_settings() -> SamplingSettings {
+        SamplingSettings {
+            ctx_size: TEST_CTX,
+            ..SamplingSettings::default()
+        }
+    }
+
+    /// Whether a typed failure is the DEVICE declining the quantized cache — the
+    /// plan's BLOCKED branch, which is a legitimate named skip here (the record,
+    /// not this test, decides blocked vs eligible).
+    ///
+    /// Both upstream reason texts are matched verbatim (`llama-context.cpp:4136-4137`
+    /// and `:568-571`), so a reworded reason shows up as an UNEXPECTED failure
+    /// rather than being absorbed silently.
+    fn is_device_declining_flash_attention(detail: &str) -> bool {
+        detail.contains("quantized V cache was requested, but this requires Flash Attention")
+            || detail.contains("quantized V cache requires flash_attn to be enabled")
+    }
+
+    /// Whether a typed failure is the rejected-suffix rollback refusing its target
+    /// clear — the exact defect this gate exists to catch.
+    fn is_refused_partial_removal(detail: &str) -> bool {
+        detail.contains("refused a partial sequence removal")
+    }
+
+    /// Run one fixture turn at `seed` under the CURRENT lever value.
+    fn run_turn(
+        models: &LiveModels,
+        format: &ChatFormat,
+        settings: &SamplingSettings,
+        turn: &ChatTurn,
+        seed: u32,
+    ) -> Result<SpeculativeOutcome, (CompanionEngineErrorCode, String)> {
+        generate_speculative(
+            SpeculativeTurn {
+                backend: &models.backend,
+                model: &models.model,
+                draft_model: &models.draft,
+                format,
+                settings,
+                turn,
+                seed,
+                policy: VerifyPolicy::LongestMatchingPrefix,
+                projector: None,
+            },
+            |_piece| {},
+        )
+    }
+
+    #[test]
+    fn the_rejected_draft_rollback_holds_under_every_candidate_cache() {
+        // Serialise against every other engine initialisation in this process (the
+        // backend is a process-once gate), then against this module's lever.
+        let _serial = thread::lock_engine_serial();
+        let _env = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(models) = load_models_or_skip() else {
+            return;
+        };
+        let format = match ChatFormat::from_model(&models.model) {
+            Ok(format) => format,
+            Err((code, detail)) => {
+                eprintln!("ST-4 KV-ROLLBACK GATE SKIPPED (named blocker: {code:?}) — {detail}");
+                return;
+            }
+        };
+        let settings = rollback_settings();
+
+        let set = fixtures::fixtures();
+        let fixture = set
+            .iter()
+            .find(|fixture| fixture.id == fixtures::TEXT_CHAT)
+            .expect("the committed text-chat fixture is part of the set");
+        // The fixture's PROMPT is driven unchanged; only the reply budget is bounded.
+        let turn = fixture.turn.clone().with_max_tokens(TURN_BUDGET);
+
+        let mut exercised: Vec<&str> = Vec::new();
+        let mut skipped: Vec<&str> = Vec::new();
+
+        for (cache, _, _) in CANDIDATE_PAIRS {
+            let _lever = LeverGuard::set(cache);
+
+            let first = match run_turn(&models, &format, &settings, &turn, DEFAULT_SEED) {
+                Ok(outcome) => outcome,
+                Err((code, detail)) => {
+                    if is_refused_partial_removal(&detail) {
+                        panic!(
+                            "{cache}: the rejected-suffix rollback REFUSED its target clear — \
+                             this is the defect this gate exists to catch: {code:?} {detail}"
+                        );
+                    }
+                    if is_device_declining_flash_attention(&detail) {
+                        eprintln!(
+                            "ST-4 KV-ROLLBACK {cache}: NAMED SKIP — the device declined flash \
+                             attention for this cache pair, so the rollback branch could not be \
+                             observed on this host ({code:?}): {detail}"
+                        );
+                        skipped.push(cache);
+                        continue;
+                    }
+                    panic!("{cache}: the speculative turn failed unexpectedly: {code:?} {detail}");
+                }
+            };
+            let second = match run_turn(&models, &format, &settings, &turn, DEFAULT_SEED) {
+                Ok(outcome) => outcome,
+                Err((code, detail)) => panic!(
+                    "{cache}: the same-seed REPEAT of the turn failed unexpectedly: \
+                     {code:?} {detail}"
+                ),
+            };
+
+            eprintln!(
+                "ST-4 KV-ROLLBACK {cache}: turn1 proposed={} accepted={} calls={} tokens={} | \
+                 turn2 proposed={} accepted={} calls={} tokens={}",
+                first.stats.drafts_proposed,
+                first.stats.drafts_accepted,
+                first.stats.draft_calls,
+                first.tokens_generated,
+                second.stats.drafts_proposed,
+                second.stats.drafts_accepted,
+                second.stats.draft_calls,
+                second.tokens_generated
+            );
+
+            // The same-seed repeat is byte-identical on the counters AND the text,
+            // whether or not this candidate happened to exercise partial acceptance.
+            assert_eq!(
+                (
+                    first.stats.drafts_proposed,
+                    first.stats.drafts_accepted,
+                    first.stats.draft_calls,
+                    first.tokens_generated,
+                    &first.content,
+                ),
+                (
+                    second.stats.drafts_proposed,
+                    second.stats.drafts_accepted,
+                    second.stats.draft_calls,
+                    second.tokens_generated,
+                    &second.content,
+                ),
+                "{cache}: a same-seed repeat must reproduce the counters and the reply \
+                 byte-for-byte"
+            );
+
+            let partially_verified = first.stats.drafts_proposed > 0
+                && first.stats.drafts_accepted > 0
+                && first.stats.drafts_accepted < first.stats.drafts_proposed;
+
+            if partially_verified {
+                // The branch really ran: a rejected draft AND a surviving one.
+                exercised.push(cache);
+                // The fixture's own structural expectation still passes, twice.
+                for (label, outcome) in [("first", &first), ("second", &second)] {
+                    let observed = ObservedTurn {
+                        calls: Vec::new(),
+                        content: outcome.content.clone(),
+                        failure: None,
+                    };
+                    let verdict = evaluate(&fixture.expect, &observed);
+                    assert!(
+                        verdict.passed,
+                        "{cache}: the {label} turn must still satisfy the fixture's structural \
+                         expectation after a partial-verification step: {} (content: {})",
+                        verdict.detail, outcome.content
+                    );
+                }
+            } else {
+                eprintln!(
+                    "ST-4 KV-ROLLBACK {cache}: NOT EXERCISED — proposed={} accepted={} (a turn \
+                     that proposed nothing, accepted everything, or rejected everything does \
+                     not run the rejected-suffix branch)",
+                    first.stats.drafts_proposed, first.stats.drafts_accepted
+                );
+            }
+        }
+
+        eprintln!(
+            "ST-4 KV-ROLLBACK summary: exercised={exercised:?} named_skip={skipped:?} \
+             candidates={}",
+            CANDIDATE_PAIRS.len()
+        );
+        assert!(
+            !exercised.is_empty() || skipped.len() == CANDIDATE_PAIRS.len(),
+            "the rejected-draft rollback was NOT exercised for any candidate and no candidate \
+             was a device-declined skip — this gate would be vacuous, which is never a PASS"
+        );
+    }
+}
