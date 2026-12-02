@@ -1,0 +1,13 @@
+# The #3237 KV-cache memory probe, VERIFICATION set (the tester's own run).
+
+run set:     verify (the tester's reproduction of the authoring set)
+commit:      e18109d8145d17f19cea9ab9f1efd457744ae11a
+cwd:         C:\Code\fredo
+env:
+  FREDO_COMPANION_TEST_KV_CACHE=(unset: the probe builds every candidate pair explicitly)
+  FREDO_COMPANION_MODELS_DIR=(unset: product default <home>/fredo-models)
+  CARGO_TARGET_DIR=C:\Code\fredo\apps\tauri\src-tauri\target
+argv:
+  cargo run --release --quiet --target-dir C:\Code\fredo\apps\tauri\src-tauri\target --manifest-path apps/tauri/src-tauri/Cargo.toml --bin fredo -- companion score --kv-cache-spike --report C:\Code\fredo\.opencode\tests\companion\kv-cache\verify\probe.json
+exitcode:    0
+report:      .opencode/tests/companion/kv-cache/verify/probe.json
