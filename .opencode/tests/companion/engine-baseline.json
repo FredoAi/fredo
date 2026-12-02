@@ -971,7 +971,85 @@
                                             "decodePath":  "plain",
                                             "draftDepth":  null,
                                             "winner":  "R2-mmap-off",
-                                            "confirmationRun":  null
+                                            "confirmationRun":  {
+                                                                    "status":  "measured",
+                                                                    "basis":  "no FREDO_COMPANION_TEST_* variable set; the shipped configuration only",
+                                                                    "engineConfig":  {
+                                                                                         "decodePath":  "plain",
+                                                                                         "requested":  {
+                                                                                                           "decodePath":  "plain",
+                                                                                                           "draftDepth":  2,
+                                                                                                           "mmap":  "off",
+                                                                                                           "ubatch":  2048,
+                                                                                                           "gpuLayers":  35
+                                                                                                       },
+                                                                                         "effective":  {
+                                                                                                           "decodePath":  "plain",
+                                                                                                           "draftDepth":  null,
+                                                                                                           "mmap":  "off",
+                                                                                                           "ubatch":  2048,
+                                                                                                           "gpuLayers":  35,
+                                                                                                           "modelLayers":  35
+                                                                                                       },
+                                                                                         "applied":  {
+                                                                                                         "decodePath":  true,
+                                                                                                         "draftDepth":  true,
+                                                                                                         "mmap":  true,
+                                                                                                         "ubatch":  true,
+                                                                                                         "gpuLayers":  true
+                                                                                                     },
+                                                                                         "notApplied":  [
+
+                                                                                                        ],
+                                                                                         "leverSource":  [
+                                                                                                             "FREDO_COMPANION_TEST_DECODE_PATH",
+                                                                                                             "FREDO_COMPANION_TEST_MMAP"
+                                                                                                         ]
+                                                                                     },
+                                                                    "repeats":  [
+                                                                                    {
+                                                                                        "repeat":  1,
+                                                                                        "ttftMicros":  9853414,
+                                                                                        "decodeTokPerSec":  3.878,
+                                                                                        "leverSource":  [
+
+                                                                                                        ]
+                                                                                    },
+                                                                                    {
+                                                                                        "repeat":  2,
+                                                                                        "ttftMicros":  9853878,
+                                                                                        "decodeTokPerSec":  3.888,
+                                                                                        "leverSource":  [
+
+                                                                                                        ]
+                                                                                    },
+                                                                                    {
+                                                                                        "repeat":  3,
+                                                                                        "ttftMicros":  9832917,
+                                                                                        "decodeTokPerSec":  3.907,
+                                                                                        "leverSource":  [
+
+                                                                                                        ]
+                                                                                    }
+                                                                                ],
+                                                                    "spread":  {
+                                                                                   "ttftMicros":  {
+                                                                                                      "min":  9832917,
+                                                                                                      "median":  9853414,
+                                                                                                      "max":  9853878
+                                                                                                  },
+                                                                                   "decodeTokPerSec":  {
+                                                                                                           "min":  3.878,
+                                                                                                           "median":  3.888,
+                                                                                                           "max":  3.907
+                                                                                                       }
+                                                                               },
+                                                                    "vsShipped":  {
+                                                                                      "decodeTokPerSec":  0.539,
+                                                                                      "percent":  16.094,
+                                                                                      "ttftMicros":  -17894873
+                                                                                  }
+                                                                }
                                         }
                  },
     "blocked":  [
