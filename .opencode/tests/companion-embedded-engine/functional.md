@@ -144,6 +144,14 @@
 - [ ] **F-7 (R-19.4/R-19.5, LIVE + CI-bound).** (a) Drive the ST-4 forced-rejection leg; (b)
       drive the typed-failure leg; (c) static Read that no non-speculative fallback branch
       exists.
+  - **#3281 RE-POINT of (c) — read before executing (G-526).** Spec #3281 ships a plain
+    (non-speculative) decode path selected by **POLICY** (its AC-5), so "(c) no non-speculative
+    fallback branch exists" must be read as **(c′) no FAILURE-DRIVEN fallback**: a speculative
+    `create_draft_context`/`open_session` failure returns the typed `MtpInitFailed` and the plain
+    generator is invoked **0** times (the dispatcher count pin, #3281's
+    `companion/functional.md` F-292). A shipped, policy-selected plain path is **NOT** a fallback
+    and must not fail this row. The expected text below is kept as the record of the #3141
+    requirement.
   - **Expected:** after a rejected draft the **both** contexts are rolled back to the last
     accepted position and generation continues to a normal `llm-done`; a failed
     `MtpSession` construction produces the typed `MtpInitFailed` (never a silent
