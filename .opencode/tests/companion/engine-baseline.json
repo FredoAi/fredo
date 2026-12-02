@@ -4,6 +4,7 @@
     "provenance":  {
                        "testedCommit":  "ed72da1d8e2c436fbc64c0251ac77256604e0ac1",
                        "measuredAtUtc":  "2026-12-02T16:10:56.3722981Z",
+                       "appliesTo":  "the ladder rungs and the reference arms (A, A-prime, B)",
                        "host":  {
                                     "os":  "Microsoft Windows NT 10.0.19045.0",
                                     "cpu":  "AMD Ryzen 5 3600 6-Core Processor              ",
@@ -46,7 +47,56 @@
                      {
                          "id":  "A",
                          "llamaCppBuild":  "b10689",
-                         "backend":  "cuda-13.3",
+                         "backend":  "cuda-12.4",
+                         "backendObserved":  {
+                                                 "source":  "persisted-run-log",
+                                                 "observed":  "cpu",
+                                                 "verdict":  "contradicts-declaration",
+                                                 "devices":  [
+                                                                 "0.01.771.403 I cmn  common_param:   - CPU     : AMD Ryzen 5 3600 6-Core Processor               (32680 MiB, 20484 MiB free)"
+                                                             ],
+                                                 "usingDevice":  "",
+                                                 "bufferFamilies":  [
+                                                                        "CPU",
+                                                                        "CPU_REPACK"
+                                                                    ],
+                                                 "offloadClaims":  [
+                                                                       "0.02.673.006 I load_tensors: offloading output layer to GPU",
+                                                                       "0.02.673.010 I load_tensors: offloading 34 repeating layers to GPU",
+                                                                       "0.02.673.011 I load_tensors: offloaded 36/36 layers to GPU",
+                                                                       "0.04.933.642 I load_tensors: offloading output layer to GPU",
+                                                                       "0.04.933.645 I load_tensors: offloading 3 repeating layers to GPU",
+                                                                       "0.04.933.646 I load_tensors: offloaded 5/5 layers to GPU"
+                                                                   ],
+                                                 "clipBackend":  "CPU",
+                                                 "logPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\llama-server.stderr.log",
+                                                 "logSha256":  "e3b6db68e798e0afece612c2b741dacae84b9b5b6d52b41e8c16a6f0e36842c3",
+                                                 "runtimeDependenciesBesideExe":  {
+                                                                                      "cudaRuntimeDllsBesideExe":  false,
+                                                                                      "searched":  [
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64",
+                                                                                                           "cudaRuntimeDlls":  false
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded",
+                                                                                                           "cudaRuntimeDlls":  true
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-12.4-x64",
+                                                                                                           "cudaRuntimeDlls":  true
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-13.3-x64",
+                                                                                                           "cudaRuntimeDlls":  true
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-13.4-arm64",
+                                                                                                           "cudaRuntimeDlls":  true
+                                                                                                       }
+                                                                                                   ]
+                                                                                  }
+                                             },
                          "binary":  {
                                         "asset":  "llama-b10689-bin-win-cuda-12.4-x64.zip",
                                         "sha256":  "1c98e0c4eb7f8cbaec0349a57cf7ab2f3f8bfd41743e56bdd1d27e21b5738cf0",
@@ -59,6 +109,40 @@
                          "id":  "A-prime",
                          "llamaCppBuild":  "b10689",
                          "backend":  "vulkan",
+                         "backendObserved":  {
+                                                 "source":  "persisted-run-log",
+                                                 "observed":  "vulkan",
+                                                 "verdict":  "matches-declaration",
+                                                 "devices":  [
+                                                                 "0.00.621.736 I cmn  common_param:   - Vulkan0 : NVIDIA GeForce RTX 3060 (12329 MiB, 11228 MiB free)",
+                                                                 "0.00.621.743 I cmn  common_param:   - CPU     : AMD Ryzen 5 3600 6-Core Processor               (32680 MiB, 20613 MiB free)"
+                                                             ],
+                                                 "usingDevice":  "Vulkan0",
+                                                 "bufferFamilies":  [
+                                                                        "Vulkan0",
+                                                                        "Vulkan_Host"
+                                                                    ],
+                                                 "offloadClaims":  [
+                                                                       "0.01.785.495 I load_tensors: offloading output layer to GPU",
+                                                                       "0.01.785.501 I load_tensors: offloading 34 repeating layers to GPU",
+                                                                       "0.01.785.501 I load_tensors: offloaded 36/36 layers to GPU",
+                                                                       "0.09.224.931 I load_tensors: offloading output layer to GPU",
+                                                                       "0.09.224.935 I load_tensors: offloading 3 repeating layers to GPU",
+                                                                       "0.09.224.935 I load_tensors: offloaded 5/5 layers to GPU"
+                                                                   ],
+                                                 "clipBackend":  "Vulkan0",
+                                                 "logPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\llama-server.stderr.log",
+                                                 "logSha256":  "5a941024dcdb7c0e054ab7d89bb8fa084bc43f425c21cda53da1dfdc8d716900",
+                                                 "runtimeDependenciesBesideExe":  {
+                                                                                      "cudaRuntimeDllsBesideExe":  false,
+                                                                                      "searched":  [
+                                                                                                       {
+                                                                                                           "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\expanded",
+                                                                                                           "cudaRuntimeDlls":  false
+                                                                                                       }
+                                                                                                   ]
+                                                                                  }
+                                             },
                          "binary":  {
                                         "asset":  "llama-b10689-bin-win-vulkan-x64.zip",
                                         "sha256":  "3da600ff52a746d82e32a2ba3f0382e3bf782bd3a8fece661b646e1dee7ac1c6",
@@ -71,9 +155,34 @@
                          "id":  "B",
                          "llamaCppBuild":  "llama.cpp 0.8.0-dev (llama-cpp-sys-4 0.11.0)",
                          "backend":  "vulkan",
+                         "backendObserved":  {
+                                                 "source":  "measured-at.json",
+                                                 "devices":  [
+                                                                 "Vulkan0"
+                                                             ],
+                                                 "backendMode":  "auto",
+                                                 "observed":  "vulkan"
+                                             },
                          "binary":  null
                      }
                  ],
+    "reconciliations":  [
+                            {
+                                "id":  "cuda-vulkan-inversion",
+                                "status":  "explained",
+                                "statement":  "A observed cpu and A-prime observed vulkan: the two arms did not run on comparable backends, so the nullx decode difference (null vs null tok/s) is a cpu-vs-vulkan difference and NOT evidence about CUDA-vs-Vulkan.",
+                                "arms":  {
+                                             "A":  {
+                                                       "observed":  "cpu",
+                                                       "decodeTokPerSec":  null
+                                                   },
+                                             "A-prime":  {
+                                                             "observed":  "vulkan",
+                                                             "decodeTokPerSec":  null
+                                                         }
+                                         }
+                            }
+                        ],
     "model":  {
                   "subdir":  "gemma-4-e2b-it-qat",
                   "revision":  "66a399f68ddd113b06dff02fca9523e55465d11d",
@@ -98,7 +207,7 @@
                                     "sha256":  "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"
                                 }
                             ],
-                  "declaration":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime."
+                  "declaration":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only. Each arm\u0027s EFFECTIVE backend is recorded in runtimes[].backendObserved and judged once in reconciliations[]; the A vs A-prime comparison is not asserted to be a backend-only comparison."
               },
     "arms":  [
                  {
@@ -106,7 +215,7 @@
                      "label":  "the reference flags on the pinned E2B bytes, CUDA b10689 (the remembered configuration)",
                      "status":  "measured",
                      "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
-                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only. Each arm\u0027s EFFECTIVE backend is recorded in runtimes[].backendObserved and judged once in reconciliations[]; the A vs A-prime comparison is not asserted to be a backend-only comparison.",
                      "engineConfig":  null,
                      "runtimeConfig":  {
                                            "executable":  "llama-server",
@@ -166,10 +275,10 @@
                  },
                  {
                      "id":  "A-prime",
-                     "label":  "the same flags and the same E2B bytes on Vulkan b10689: the decision gate, backend the only variable",
+                     "label":  "the same flags and the same E2B bytes on the Vulkan b10689 asset; the arm\u0027s own observed backend is recorded in runtimes[].backendObserved",
                      "status":  "measured",
                      "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
-                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only. Each arm\u0027s EFFECTIVE backend is recorded in runtimes[].backendObserved and judged once in reconciliations[]; the A vs A-prime comparison is not asserted to be a backend-only comparison.",
                      "engineConfig":  null,
                      "runtimeConfig":  {
                                            "executable":  "llama-server",
@@ -237,7 +346,7 @@
                      "label":  "current in-process engine (the shipped configuration, measured as rung R0-shipped)",
                      "status":  "measured",
                      "modelId":  "gemma-4-E2B-it-qat-UD-Q4_K_XL",
-                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only, and the A-prime gate is only meaningful when the backend is the sole variable between A and A-prime.",
+                     "modelReason":  "every comparison arm runs the pinned E2B bytes declared in infrastructure/companion/models.rs (gemma-4-e2b-it-qat @ 66a399f68ddd113b06dff02fca9523e55465d11d). The remembered E4B reference figure is provenance only. Each arm\u0027s EFFECTIVE backend is recorded in runtimes[].backendObserved and judged once in reconciliations[]; the A vs A-prime comparison is not asserted to be a backend-only comparison.",
                      "engineConfig":  {
                                           "decodePath":  "speculative",
                                           "requested":  {
@@ -960,6 +1069,13 @@
                                        ],
                      "winner":  "R2-mmap-off",
                      "winnerReason":  "LR-3 (highest median pooled decode among the eligible rungs that beat R0-shipped by LR-7) selects R2-mmap-off at median 3.55 tok/s (3.537 / 3.601 min/max), beating R0-shipped\u0027s max of 3.36 tok/s with its own worst repeat.",
+                     "winnerCaveat":  {
+                                          "previousRung":  "R1-plain",
+                                          "incrementTokPerSec":  0.021,
+                                          "incrementPercent":  0.595,
+                                          "insideWorstBeatsBestBand":  true,
+                                          "statement":  "shipping R2-mmap-off over R1-plain is LR-3\u0027s median outcome, not a separately established win: the median moved 0.021 tok/s (0.595%) and the winner\u0027s worst repeat (3.537) does not exceed R1-plain\u0027s best (3.54), so the increment sits inside the worst-beats-best noise band."
+                                      },
                      "economics":  {
                                        "draftDepth":  null,
                                        "acceptanceRate":  null,
@@ -974,6 +1090,19 @@
                                             "confirmationRun":  {
                                                                     "status":  "measured",
                                                                     "basis":  "no FREDO_COMPANION_TEST_* variable set; the shipped configuration only",
+                                                                    "provenance":  {
+                                                                                       "testedCommit":  "16ed16d9f68f1b7f9fb020dae0c9829db4174124",
+                                                                                       "measuredAtUtc":  "2026-12-02T22:33:05.7378105Z",
+                                                                                       "workingTreeClean":  true,
+                                                                                       "binary":  {
+                                                                                                      "path":  "C:\\Code\\fredo\\apps\\tauri\\src-tauri\\target\\debug\\fredo.exe",
+                                                                                                      "bytes":  81197568,
+                                                                                                      "sha256":  "0ed7410308840680bceb46d83e7179cf147a8611705d749f147f74acde75787f"
+                                                                                                  },
+                                                                                       "source":  "confirm-shipped-config.ps1",
+                                                                                       "modelsDir":  "C:\\Users\\pktro\\fredo-models",
+                                                                                       "repeatCount":  3
+                                                                                   },
                                                                     "engineConfig":  {
                                                                                          "decodePath":  "plain",
                                                                                          "requested":  {
@@ -1002,31 +1131,30 @@
 
                                                                                                         ],
                                                                                          "leverSource":  [
-                                                                                                             "FREDO_COMPANION_TEST_DECODE_PATH",
-                                                                                                             "FREDO_COMPANION_TEST_MMAP"
+
                                                                                                          ]
                                                                                      },
                                                                     "repeats":  [
                                                                                     {
                                                                                         "repeat":  1,
-                                                                                        "ttftMicros":  9853414,
-                                                                                        "decodeTokPerSec":  3.878,
+                                                                                        "ttftMicros":  9866430,
+                                                                                        "decodeTokPerSec":  3.94,
                                                                                         "leverSource":  [
 
                                                                                                         ]
                                                                                     },
                                                                                     {
                                                                                         "repeat":  2,
-                                                                                        "ttftMicros":  9853878,
-                                                                                        "decodeTokPerSec":  3.888,
+                                                                                        "ttftMicros":  9817261,
+                                                                                        "decodeTokPerSec":  3.946,
                                                                                         "leverSource":  [
 
                                                                                                         ]
                                                                                     },
                                                                                     {
                                                                                         "repeat":  3,
-                                                                                        "ttftMicros":  9832917,
-                                                                                        "decodeTokPerSec":  3.907,
+                                                                                        "ttftMicros":  9842667,
+                                                                                        "decodeTokPerSec":  3.937,
                                                                                         "leverSource":  [
 
                                                                                                         ]
@@ -1034,20 +1162,26 @@
                                                                                 ],
                                                                     "spread":  {
                                                                                    "ttftMicros":  {
-                                                                                                      "min":  9832917,
-                                                                                                      "median":  9853414,
-                                                                                                      "max":  9853878
+                                                                                                      "min":  9817261,
+                                                                                                      "median":  9842667,
+                                                                                                      "max":  9866430
                                                                                                   },
                                                                                    "decodeTokPerSec":  {
-                                                                                                           "min":  3.878,
-                                                                                                           "median":  3.888,
-                                                                                                           "max":  3.907
+                                                                                                           "min":  3.937,
+                                                                                                           "median":  3.94,
+                                                                                                           "max":  3.946
                                                                                                        }
                                                                                },
                                                                     "vsShipped":  {
-                                                                                      "decodeTokPerSec":  0.539,
-                                                                                      "percent":  16.094,
-                                                                                      "ttftMicros":  -17894873
+                                                                                      "decodeTokPerSec":  0.591,
+                                                                                      "percent":  17.647,
+                                                                                      "ttftMicros":  -17905620,
+                                                                                      "comparator":  {
+                                                                                                         "rung":  "R0-shipped",
+                                                                                                         "testedCommit":  "ed72da1d8e2c436fbc64c0251ac77256604e0ac1",
+                                                                                                         "measuredAtUtc":  "2026-12-02T16:10:56.3722981Z",
+                                                                                                         "statement":  "the confirmation run was measured at 16ed16d9f68f1b7f9fb020dae0c9829db4174124 where the R0-shipped baseline was measured at ed72da1d8e2c436fbc64c0251ac77256604e0ac1; the headline therefore spans a build/session change, and the ladder\u0027s isolated lever effect is the rung\u0027s deltaVsPrevious."
+                                                                                                     }
                                                                                   }
                                                                 }
                                         }

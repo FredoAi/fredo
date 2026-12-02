@@ -1,0 +1,20 @@
+{
+    "source":  "confirm-shipped-config.ps1",
+    "testedCommit":  "16ed16d9f68f1b7f9fb020dae0c9829db4174124",
+    "measuredAtUtc":  "2026-12-02T22:33:05.7378105Z",
+    "workingTreeClean":  true,
+    "binary":  {
+                   "path":  "C:\\Code\\fredo\\apps\\tauri\\src-tauri\\target\\debug\\fredo.exe",
+                   "bytes":  81197568,
+                   "sha256":  "0ed7410308840680bceb46d83e7179cf147a8611705d749f147f74acde75787f"
+               },
+    "repeatCount":  3,
+    "modelsDir":  "C:\\Users\\pktro\\fredo-models",
+    "leverNamespace":  "absent",
+    "commitProbe":  "git rev-parse HEAD",
+    "dirtyExclusions":  [
+                            "engine-baseline.json",
+                            "engine-baseline/confirmation/",
+                            "engine-baseline/identity/confirmation-"
+                        ]
+}
