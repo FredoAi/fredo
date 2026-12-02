@@ -1,0 +1,140 @@
+{
+  "spike": "3237-quantized-kv-cache",
+  "nCtxRequested": 131072,
+  "flashAttention": "auto",
+  "model": {
+    "id": "gemma-4-E2B-it-qat-UD-Q4_K_XL",
+    "nCtxTrain": 131072,
+    "nLayer": 35,
+    "nSwa": 512,
+    "nHead": 8,
+    "nHeadKv": 1,
+    "nEmbd": 1536,
+    "nEmbdHeadDerived": 192
+  },
+  "devices": [
+    {
+      "name": "Vulkan0",
+      "description": "NVIDIA GeForce RTX 3060",
+      "deviceType": "gpu",
+      "memoryFreeBytes": 10612592640,
+      "memoryTotalBytes": 12927893504
+    }
+  ],
+  "candidates": [
+    {
+      "cache": "f16",
+      "typeK": "F16",
+      "typeV": "F16",
+      "outcome": "created",
+      "nCtx": 131072,
+      "error": null,
+      "buffers": [
+        {
+          "buftName": "CPU_Mapped",
+          "model": 1547698176,
+          "context": 0,
+          "compute": 0,
+          "total": 1547698176
+        },
+        {
+          "buftName": "Vulkan0",
+          "model": 1283349040,
+          "context": 2415919104,
+          "compute": 3647053824,
+          "total": 7346321968
+        },
+        {
+          "buftName": "Vulkan_Host",
+          "model": 0,
+          "context": 0,
+          "compute": 1197604928,
+          "total": 1197604928
+        }
+      ],
+      "totals": {
+        "model": 2831047216,
+        "context": 2415919104,
+        "compute": 4844658752,
+        "total": 10091625072
+      },
+      "kvTotalBytes": 2415919104
+    },
+    {
+      "cache": "q8_0",
+      "typeK": "Q8_0",
+      "typeV": "Q8_0",
+      "outcome": "created",
+      "nCtx": 131072,
+      "error": null,
+      "buffers": [
+        {
+          "buftName": "CPU_Mapped",
+          "model": 1547698176,
+          "context": 0,
+          "compute": 0,
+          "total": 1547698176
+        },
+        {
+          "buftName": "Vulkan0",
+          "model": 1283349040,
+          "context": 1289994240,
+          "compute": 3720454144,
+          "total": 6293797424
+        },
+        {
+          "buftName": "Vulkan_Host",
+          "model": 0,
+          "context": 0,
+          "compute": 1197604928,
+          "total": 1197604928
+        }
+      ],
+      "totals": {
+        "model": 2831047216,
+        "context": 1289994240,
+        "compute": 4918059072,
+        "total": 9039100528
+      },
+      "kvTotalBytes": 1289994240
+    },
+    {
+      "cache": "q4_0",
+      "typeK": "Q4_0",
+      "typeV": "Q4_0",
+      "outcome": "created",
+      "nCtx": 131072,
+      "error": null,
+      "buffers": [
+        {
+          "buftName": "CPU_Mapped",
+          "model": 1547698176,
+          "context": 0,
+          "compute": 0,
+          "total": 1547698176
+        },
+        {
+          "buftName": "Vulkan0",
+          "model": 1283349040,
+          "context": 686014464,
+          "compute": 3720454144,
+          "total": 5689817648
+        },
+        {
+          "buftName": "Vulkan_Host",
+          "model": 0,
+          "context": 0,
+          "compute": 1197604928,
+          "total": 1197604928
+        }
+      ],
+      "totals": {
+        "model": 2831047216,
+        "context": 686014464,
+        "compute": 4918059072,
+        "total": 8435120752
+      },
+      "kvTotalBytes": 686014464
+    }
+  ]
+}
