@@ -13,7 +13,10 @@
   command output and a machine-readable `EXITCODE=<n>` line, then exits with the
   command's own code so the caller can assert it.
 
-  It is a thin wrapper -- it adds no behaviour to the command it runs.
+  It adds no behaviour to the command itself: the command's output is captured
+  (piped through `Out-String` so a GUI-subsystem child is waited for) and its exit
+  code is propagated. An empty stdout capture is NAMED (`STDOUT_EMPTY:`) rather
+  than silently omitted.
 
   NO END-OF-FILE DEPENDENCE (Spec #3181 round 3, guardrail G-450). The command is
   written VERBATIM (no re-quoting across the transport, G-447) to a temp .ps1 with
@@ -22,6 +25,21 @@
   a bounded Wait-DetachedChild, so a grandchild that holds the child's output pipe
   can never block this wrapper: a COMPLETED child always yields both its captured
   text and its `EXITCODE=` line, and a runaway child is bounded by -TimeoutSecs.
+
+  GUI-SUBSYSTEM CHILDREN ARE WAITED FOR (#3237). Windows PowerShell 5.1 does not
+  wait for a GUI-subsystem child and leaves `$LASTEXITCODE` null -- a RELEASE
+  `fredo.exe` is built `windows_subsystem = "windows"`, so a bare
+  `fredo companion probe` statement used to return immediately, this wrapper read
+  (and deleted) the stdout file before the child wrote, and the caller saw a silent
+  0-byte capture with `EXITCODE=0`. The inner command's output is now piped through
+  `Out-String`, which drains the child's stdout to EOF: the child is WAITED for and
+  its real exit code reaches `EXITCODE=`.
+
+  AN EMPTY CAPTURE IS NAMED (#3237, G-469). When the child produces no stdout
+  bytes, the wrapper prints a `STDOUT_EMPTY:` warning line instead of nothing. An
+  empty capture is therefore visible and can never be read as a passing output
+  check; it does NOT change the exit code (a genuinely silent command still exits
+  with its own code).
 
 .PARAMETER Command
   The command line to execute (e.g. `fredo open-terminal --cli bogus`). Written
@@ -64,8 +82,21 @@ $stderrPath = Join-Path $tempRoot ('fredo-run-exitcode-' + $stamp + '.stderr.log
 # Verbatim transport (G-447): append the exit propagation line without rewriting
 # the caller's command string. UTF-8 WITH BOM so PowerShell 5.1 decodes non-ASCII
 # content correctly (G-315).
+#
+# GUI-SUBSYSTEM CHILD CAPTURE (#3237): Windows PowerShell 5.1 does NOT wait for a
+# GUI-subsystem child (a RELEASE `fredo.exe` is built `windows_subsystem = "windows"`)
+# and leaves `$LASTEXITCODE` null. A bare `fredo companion probe` statement therefore
+# returns immediately, the trailer exits 0, and this wrapper reads (and deletes) the
+# stdout file BEFORE the child writes -- a silent 0-byte capture reported as
+# `EXITCODE=0`. Piping the command's output into Out-String forces PowerShell to drain
+# the child's stdout stream to EOF, which WAITS for the child and populates
+# `$LASTEXITCODE` with its real code. The pipe is appended to the caller's LAST
+# statement (never re-quoted, G-447); a trailing `;` is dropped so the pipe stays
+# syntactically valid.
+$cmdText = $Command.TrimEnd()
+while ($cmdText.EndsWith(';')) { $cmdText = $cmdText.Substring(0, $cmdText.Length - 1).TrimEnd() }
 $trailer = "`r`nif (`$null -ne `$LASTEXITCODE) { exit `$LASTEXITCODE } else { exit 0 }`r`n"
-[System.IO.File]::WriteAllText($scriptPath, ($Command + $trailer), (New-Object System.Text.UTF8Encoding($true)))
+[System.IO.File]::WriteAllText($scriptPath, ($cmdText + ' | Out-String' + $trailer), (New-Object System.Text.UTF8Encoding($true)))
 
 $hostExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $argString = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
@@ -110,7 +141,14 @@ $stdoutText = Read-SharedText -Path $stdoutPath
 $stderrText = Read-SharedText -Path $stderrPath
 
 # ALWAYS surface the captured transcript, completed or bounded-out.
-if (-not [string]::IsNullOrEmpty($stdoutText)) { Write-Output $stdoutText }
+# An EMPTY stdout is NAMED, never silently folded into a green (#3237, G-469): a
+# caller that asserts on output must SEE that nothing was captured, so an empty
+# string can never satisfy an output check by accident.
+if ([string]::IsNullOrWhiteSpace($stdoutText)) {
+    Write-Output 'STDOUT_EMPTY: no stdout bytes were captured from the child (this is NOT a pass -- an empty capture cannot satisfy an output assertion)'
+} else {
+    Write-Output $stdoutText
+}
 if (-not [string]::IsNullOrEmpty($stderrText)) { Write-Output $stderrText }
 
 if ($null -eq $code) {

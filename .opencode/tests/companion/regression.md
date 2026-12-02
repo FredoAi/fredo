@@ -1012,14 +1012,21 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 
 ## R-70 — `open_app` / `close_app` / `doom_mode`: offer + validation zero drift
 
-- [ ] R-70: Run the durable pin **`the_turn_offer_is_exactly_the_three_static_skills`**
-      (`status.rs:1462` — it asserts the accessor is zero-argument and the offer is exactly the three
-      names in order), diff the declarations/validator
+- [ ] R-70: Run the durable pin **`the_turn_offer_is_exactly_the_four_static_skills`**
+      (`status.rs:1654` — RE-CUT by Spec #3243 ST-3 from the three-name pin this row was written
+      against: it asserts the accessor is zero-argument, that the offer is FOUR names in offer order,
+      and that the first three are byte-identical to the shipped baseline literals), diff the
+      declarations/validator
       (`git diff main..HEAD -- apps/tauri/src-tauri/src/`), then dispatch each of the three skills live
       (valid + invalid).
   **Expected:** the durable pin is the PRIMARY proof (it does not depend on reading a diff); no
-      per-application skill is offered or constructed anywhere; offer order is exactly
-      `open_app, close_app, doom_mode`; `{app:string}` required for open/close, `{action:string}` for
+      per-application skill is offered or constructed anywhere; the three shipped skills remain
+      non-goals and their order among themselves is exactly `open_app, close_app, doom_mode` —
+      **date-stamped: that three-name offer was the offer AT Spec #3152. The CURRENT offer is the
+      FOUR-name ordered list `open_app, close_app, doom_mode, order` (the `order` slice, #3243 ST-3),
+      whose baseline R-106 owns. The live pin therefore reads FOUR names: record all four and treat the
+      fourth as INHERITED — not as a drift finding for this row.** `{app:string}` required for
+      open/close, `{action:string}` for
       `doom_mode` (`enter`/`exit` domain enforced frontend-side); the same validation errors
       (`missing required argument 'app'`, `unexpected argument 'force'`,
       `argument 'action' must be a string`); live dispatch opens/closes/enters-exits exactly as before.
@@ -1031,7 +1038,7 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 - [ ] R-71: Read the `companion_skill_registry()` call sites; run the rewritten
       `tests/voice_invariants.rs` scan.
   **Expected:** every live offer site resolves the ONE **zero-argument** accessor
-      `companion_skill_registry()` (`status.rs:691`) — a `companion_skill_registry(app)` arity is a
+      `companion_skill_registry()` (`status.rs:738`) — a `companion_skill_registry(app)` arity is a
       FAIL; the audio body's `tools` deep-equals the typed body's `tools`; the rewritten scan is
       POSITIVE-CONTROLLED (it must SEE the builder / accessor), so a scan matching nothing cannot pass;
       no second `SkillRegistry::with_*` construction of a companion offer exists in production.
@@ -1682,14 +1689,25 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
       Tauri commands, and confirm the companion surfaces are unchanged.
   **Expected:** ZERO new event name, ZERO new `Transport` variant, ZERO new Tauri command or
     `command_manifest.rs` entry, ZERO new Postgres table/DDL (the score records keep using
-    `telemetry_spans` at `event_type='companion.score'`); `companion_skill_registry()` still returns
-    exactly `open_app, close_app, doom_mode` (the zero-argument accessor, `status.rs:691`);
+    `telemetry_spans` at `event_type='companion.score'`); the zero-argument accessor
+    `companion_skill_registry()` (`applications/llm_server/status.rs:738`; one body line,
+    `SkillRegistry::with_order_support()`) returns the base tree's FOUR static skills and this slice
+    adds no fifth: offer order is exactly `open_app`, `close_app`, `doom_mode`, `order` — the shipped
+    three first, registered by the SAME constructors and therefore byte-identical, then `order` (the
+    composition **Spec #3243** landed: `SkillRegistry::with_order_support()`,
+    `infrastructure/companion/skills.rs:208` — four static skills, nothing generated per application) —
+    an ordered list, not a count, pinned by `the_turn_offer_is_exactly_the_four_static_skills`
+    (`status.rs:1654`), which also asserts `len() == 4`;
     `LlamaServerStatus` carries no new field (in particular no cache-type and no memory field);
     `Fredo_companion_visible` / `Fredo_companion_idle_timeout` and the other persisted keys are
     unread and unwritten by this slice; the companion UI tree is untouched.
-  **FAIL if:** any wire surface, event, command, table or persisted key is added, or a status field
-    exposes the cache type (which would let a HUD claim a cache the engine did not use).
+  **FAIL if:** any wire surface, event, command, table or persisted key is added; the offered skill set
+    moves off that ordered four — a FIFTH name registered, one of the four renamed or reordered, or a
+    `len() != 4` offer; or a status field exposes the cache type (which would let a HUD claim a cache
+    the engine did not use).
   **Mutation that MUST redden it:** add `cache_type: String` to `LlamaServerStatus` → the wire-shape
-    pin and F-266 both redden.
+    pin and F-266 both redden; register a fifth skill in `SkillRegistry::with_order_support()`
+    (`infrastructure/companion/skills.rs:208`) → the ordered four-name pin reddens, and this row's
+    offer clause with it.
   - **Edge:** the lever is "never on the status wire, never rendered, never persisted" — the exact
     contract `COMPANION_FORCE_CPU` carries at `engine/device.rs:24-31`.

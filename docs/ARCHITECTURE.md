@@ -193,6 +193,7 @@ src-tauri/src/
 |   |   +-- commands/           — engine lifecycle + status (`engine.rs`), chat turns (`chat.rs`), capability read (`capability.rs`)
 |   |   +-- engine/             — the ONE owned engine thread: backend/model load, device enumeration, request shaping, sampling, streaming, MTP, mtmd, detokenization
 |   |   +-- engine/score/       — the companion scoring harness (Spec #3232): the committed fixture set, the structural expectation evaluator, the measured baseline + regression diff, and the persistence path
+|   |   +-- engine/kv_cache_spike.rs — the KV-cache measurement spike (Spec #3237): one context per cache candidate at the shipped window, reading `memory_breakdown()`'s `context` axis; driven by `fredo companion score --kv-cache-spike` behind the test-only `FREDO_COMPANION_TEST_KV_CACHE` lever (no shipped default moves)
 |   |   +-- skills.rs           — tool-call buffering/validation + the terminal-event plan
 |   |   +-- status.rs           — model-driven reply-status extraction (`llm-status`)
 |   |   +-- doom_agent.rs       — companion autonomous Doom play (one-shot engine generation)
