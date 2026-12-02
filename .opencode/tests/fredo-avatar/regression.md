@@ -22,16 +22,36 @@
     with `Glob` is a false negative (G-024) — read the exact path; `scripts/generate-app-icons.mjs`
     still writes nothing under `fredo-avatar/`.
 
-## R-AV-2 `[GUARD]` — `fredoAvatarIdle.css` (WRAPPER motion) survives
+## R-AV-2 `[GUARD]` — `fredoAvatarIdle.css` (WRAPPER motion) survives, now CONDITIONED per `#3283`
 
-- [ ] R-AV-2: SHA-256 `apps/ui/src/shared/components/fredo-avatar/fredoAvatarIdle.css` and compare
-      with the pre-change digest; confirm `FredoAvatar.tsx` still imports it; read
-      `getComputedStyle(.fredo-avatar-idle).animationName` on the launcher seat.
-  **Expected:** the file is byte-identical **and its import is kept**; the wrapper reports
-      `fredo-idle-bob, fredo-idle-glow` (the shipped bob/glow still run); a reduced-motion pass still
-      suppresses them via the file's own rule.
+> **#3283 RE-CUT (both halves — a re-cut, not a regression).** Old contract, quoted: *"the file is
+> byte-identical **and** its import is kept; the wrapper reports `fredo-idle-bob, fredo-idle-glow` (the
+> shipped bob/glow still run)".* Both halves are unachievable after this spec and neither is a defect:
+> **ST-3 edits this file** (it conditions the mascot's rules on `data-avatar-anim`), so "byte-identical"
+> is falsified by construction; and the wrapper's `animation-name` becomes **conditional on the animation
+> source**. What is retained is the *motion itself* — the keyframes, the timing, and the import.
+
+- [ ] R-AV-2: Read `apps/ui/src/shared/components/fredo-avatar/fredoAvatarIdle.css` and confirm
+      `FredoAvatar.tsx` still imports it. On the launcher seat (companion OFF) read
+      `getComputedStyle(.fredo-avatar-idle).animationName` **twice** — once while the wrapper reports
+      `data-avatar-anim="css"` and once while it reports `"renderer"` (poster host vs live host, or the
+      asset lever from F-AV-2 to force the poster path).
+  **Expected:** the import is kept; the two `@keyframes` this file owns (`fredo-idle-bob`,
+      `fredo-idle-glow`) are still declared with their shipped bodies; **under
+      `data-avatar-anim="css"`** the wrapper reports `fredo-idle-bob, fredo-idle-glow` at
+      `2.4s ease-in-out infinite` (the shipped bob/glow provably still run — unchanged string, unchanged
+      duration); **under `"renderer"`** it reports `none` and `getAnimations()` holds no `CSSAnimation`
+      (the renderer/mixer is the only animator); a reduced-motion pass still suppresses them via the
+      file's own rule (both readings).
+  - **Why this is stronger, not weaker:** the old row could pass while the mascot double-animated (the
+    CSS bob *and* the mixer), which is the defect `#3283` fixes. The new row asserts the shipped motion
+    is retained **and** that it is the only animator on the poster path. A `none` under `"css"` is the
+    defect the old row was protecting against ("deleting this file would silently kill shipped motion")
+    and is still a FAIL.
   - **Edge:** deleting this file would silently kill shipped motion in a green build — only
-    `fredo-avatar.css` (the SVG expression overlay stylesheet) is this spec's deletion target.
+    `fredo-avatar.css` (the SVG expression overlay stylesheet) was `#3210`'s deletion target; a
+    per-state keyframe deleted instead of gated is a FAIL (`.opencode/tests/avatar-motion/`
+    F-AM-9 leg (c) is the committed half).
 
 ## R-AV-3 `[RETAINED]` — click / double-click / Ctrl+right-click are byte-identical
 
@@ -131,13 +151,23 @@
   - **Edge:** re-run the sweep after any row is edited (correcting one subject changes the next
     search); a row whose expectation this round falsified is re-cut, never shipped.
 
-## R-AV-10 `[NEW]` — a wrapper re-key (`animKey`) never blanks the seat
+## R-AV-10 `[SUPERSEDED by #3283]` — a wrapper re-key (`animKey`) never blanks the seat
 
-- [ ] R-AV-10: Install the F-AV-1 recorder, then drive a teleport (which bumps `animKey` and
-      remounts the wrapper) and one non-teleport state change; read every recorded frame.
-  **Expected:** every frame shows ink inside the avatar box (poster or canvas) — the seat never
-      collapses to background for even one frame; the box rect is constant across the remount.
-  - **Edge:** a remount mid-crossfade; a remount while the asset is still loading.
+> **SUPERSEDED, not deleted.** Old contract, quoted: *"drive a teleport (which bumps `animKey` and
+> remounts the wrapper) and one non-teleport state change; every frame shows ink inside the avatar box
+> (poster or canvas) — the seat never collapses."* Its **subject** is the `animKey` re-key, which
+> `#3283` ST-2 deletes — after ST-2 no re-key exists, so the row cannot be driven and must not be run
+> (a run would be a vacuous PASS). **The invariant it protected is re-pointed, not dropped:** "the seat
+> never blanks" is carried by `functional.md` **F-AV-1 leg 2** (re-cut) and by
+> `.opencode/tests/avatar-motion/` **F-AM-1** (no poster sample across a change) and **F-AM-14**
+> (no poster sample across the teleport pair). The row stays in the file so the suite keeps counting the
+> guard instead of losing it (G-444 polarity).
+
+- [ ] R-AV-10 (**do not run — superseded**): confirm the three re-pointed rows exist and are executable,
+      and record the pointer. If a future change reintroduces a wrapper remount in the state-change path,
+      this row's subject returns and it must be un-superseded rather than silently re-derived.
+  - **Edge:** a remount mid-crossfade; a remount while the asset is still loading — both are F-AM-14's
+    and F-AM-19's edges now.
 
 ## R-AV-11 `[NEW]` (REQ-10 — UX-17) — click / double-click / Ctrl+right-click with Doom ENGAGED
 
