@@ -1,0 +1,1 @@
+{"success":true,"backend":"gpu","backendMode":"auto","gpuLayers":4294967295,"devices":[{"name":"Vulkan0","deviceType":"gpu","memoryFreeBytes":10612592640,"memoryTotalBytes":12927893504}],"modelId":"gemma-4-E2B-it-qat-UD-Q4_K_XL","replyChars":22,"detail":"the companion engine is ready."}
