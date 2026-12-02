@@ -5298,6 +5298,16 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > fast P1 probe set); `run-decode-ladder.ps1` (ST-7); `run-reference-arms.ps1` (ST-8);
 > `reduce-engine-baseline.ps1` (ST-9); `confirm-shipped-config.ps1` (ST-11).
 >
+> **Post-bake compiled defaults (round 2 — read before executing ANY lever row).** The measured winner
+> (`R2-mmap-off`) was baked into the engine: **`SHIPPED_DECODE_PATH = DecodePath::Plain`** and a new
+> **`SHIPPED_MMAP = MmapSetting::Off`**; depth `2`, ubatch `2048` and all-layers are unchanged. The committed
+> record is **FROZEN**, and `R0-shipped` keeps its name as the **PRE-BAKE** baseline rung (speculative + mmap
+> on) — that is the rung's identity IN THE RECORD, not the shipped default. **Consequence for every lever
+> row:** a lever exercised at its own default value asserts the default against itself (a vacuous pass,
+> G-520), so `-Levers` / `-PlainPath` rows name the **NON-DEFAULT** direction (`speculative`, `on`) and
+> require the printed `requested.<axis>` to DIFFER from the unset reading's `effective.<axis>`. **F-281
+> carries the pre/post-bake map.**
+>
 > **P1 gates P2.** F-273, F-274, F-277..F-283, F-289, F-290, F-292, F-296, F-297, F-299, F-300, F-305 are
 > minutes-scale and run FIRST — a P1 FAIL stops the round before the sweep hours are spent.
 >
@@ -5379,13 +5389,21 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 
 ## F-278 (R-2.1 / ST-3, ST-4 — QA-6) — five levers, applied with no rebuild, effective reported
 
-- [ ] **F-278.** `check-engine-levers.ps1 -Levers`: one engine start per axis, exactly one variable set — `FREDO_COMPANION_TEST_DECODE_PATH=plain`, `_DRAFT_DEPTH=3`, `_MMAP=off`, `_UBATCH=1024`, `_GPU_LAYERS=all`. Read each `fredo companion probe` JSON `engineConfig`.
+- [ ] **F-278.** `check-engine-levers.ps1 -Levers`: one engine start per axis, exactly one variable set. The
+  script's case table names the value per axis — read it from the printed `requested.<axis>`. **Post-bake
+  every axis must be exercised in its NON-DEFAULT direction** (`FREDO_COMPANION_TEST_DECODE_PATH=speculative`,
+  `_MMAP=on`, `_DRAFT_DEPTH=3`, `_UBATCH=1024`, `_GPU_LAYERS=<an integer BELOW modelLayers>`), and each
+  `requested.<axis>` must DIFFER from the unset reading's `effective.<axis>` (F-281). `_GPU_LAYERS=all` is the
+  DEFAULT and belongs to F-279's control, not to this matrix. Read each `fredo companion probe` JSON
+  `engineConfig`.
   **Expected:** per axis `requested.<axis>` == `effective.<axis>` == the set value, `applied.<axis>` is
-  `true`, and `leverSource` is exactly that ONE variable name. `_GPU_LAYERS=all` ⇒
-  `effective.gpuLayers == effective.modelLayers` with `modelLayers > 0`. The script prints the `fredo`
-  binary's path + `LastWriteTimeUtc` before and after — **identical** (the "no rebuild" reading).
+  `true`, and `leverSource` is exactly that ONE variable name. The integer `gpuLayers` request satisfies
+  `effective.gpuLayers <= effective.modelLayers` with `applied.gpuLayers == true` (`modelLayers > 0`). The
+  script prints the `fredo` binary's path + `LastWriteTimeUtc` before and after — **identical** (the "no
+  rebuild" reading).
   **FAIL if:** `effective` disagrees with `requested` while `applied` is `true`; `leverSource` lists a
-  variable that was not set; the binary's write time moved (a rebuild happened).
+  variable that was not set; the binary's write time moved (a rebuild happened); **a case requests the value
+  that is already the default** (it would assert the default against itself — G-520).
   **Mutation that MUST redden it:** parse `_UBATCH` into `EngineConfig` but leave `context_params` on
   `COMPANION_N_UBATCH` → `effective.ubatch` ≠ `requested.ubatch` with `leverSource` still naming it.
   - **Edge:** a SECOND env read at build time (instead of the one `EngineConfig` on `EngineState`).
@@ -5396,14 +5414,17 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 - [ ] **F-279.** `check-engine-levers.ps1 -Levers` case `gpu-layers-clamp`: `FREDO_COMPANION_TEST_GPU_LAYERS=65535` on the pinned E2B.
   **Expected:** `effective.gpuLayers == effective.modelLayers` (the loaded model's `n_layer`, read back —
   never typed); `applied.gpuLayers == false`; `notApplied[]` has `{axis:"gpuLayers", reason:<non-empty,
-  names the layer count>}`; `requested.gpuLayers` is still `65535`. Control in the same run: `all` ⇒
-  `applied.gpuLayers == true`.
+  names the layer count>}`; `requested.gpuLayers` is still `65535`. Control in the same run: an integer
+  request EQUAL to `modelLayers` ⇒ `effective.gpuLayers == modelLayers` with `applied.gpuLayers == true` (the
+  clamp is not always-on).
   **FAIL if:** the requested value appears in `effective`; `applied:true` after a clamp; `modelLayers` typed
   rather than read.
   **Mutation that MUST redden it:** report `requested` in the `effective` slot; always answer `applied:false`.
-  - **Edge (QA-D1, plan-blocking):** the `ubatch` clamp is **UNREACHABLE** — `§A`'s domain caps at 2048 and
-    `n_batch` is the same 2048 (`thread.rs:730`, `:821`). This row does **not** require a ubatch
-    `notApplied` leg; if the Architect widens the domain, add that leg here.
+  - **Edge (QA-D1, SETTLED — option (b), clause dropped):** the `ubatch` domain (`32..=2048`) IS the reachable
+    set (`n_batch` is the same 2048 — `thread.rs:730`, `:821`), so `notApplied` for `ubatch` is **not a
+    reachable state by design**; no ubatch `notApplied` leg exists and none is required. R-2.2's "not honoured"
+    clause is carried by THIS row's `gpuLayers` clamp and by `draftDepth` reported `notApplied` when a depth is
+    requested on the plain path ("not used by the plain path").
   - **Receipt:** the `gpuLayers` case + the `all` control case.
 
 ## F-280 (R-2.3 / ST-3 — QA-8) — a malformed lever refuses the start (typed), never an inert start
@@ -5411,27 +5432,46 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 - [ ] **F-280.** `check-engine-levers.ps1 -Malformed`, one run per value: `_DECODE_PATH=speculative2`, `_DRAFT_DEPTH=0`, `_DRAFT_DEPTH=5`, `_MMAP=maybe`, `_UBATCH=abc`, `_UBATCH=16`, `_GPU_LAYERS=0`, `_GPU_LAYERS=-1`.
   **Expected:** each run: the engine does NOT start; the wire code is **`engineConfigInvalid`** (never
   `engineStartFailed`, never a raw library string); the detail NAMES the variable and the accepted domain;
-  `fixtures: []` and `total: 0`; exit code non-zero and RECORDED. Control: `_DECODE_PATH=plain` **with**
-  `_UBATCH=abc` still refuses.
+  `fixtures: []` and `total: 0`; exit code non-zero and RECORDED. Control (a path with no consumer for the
+  axis): the **default** path **with** `_DRAFT_DEPTH=abc` still refuses — a malformed value never falls
+  through because the active path does not use it; second control: the default path with `_UBATCH=abc`.
   **FAIL if:** any value starts the engine; a fixture is scored; the code is generic; the detail omits the
   variable or the domain; the exit code is not recorded.
   **Mutation that MUST redden it:** make one axis fail inert → that run scores fixtures.
-  - **Edge (QA-D2):** a BLANK value has no declared rule — record its observed behaviour for all five and
-    FAIL a blank that yields a scored run with no accounting.
-  - **Receipt:** eight refusal lines + the plain-path control.
+  - **Edge (QA-D2, SETTLED — binding):** a **present-but-empty / whitespace-only** value (`VAR=` / `VAR=   `)
+    is **MALFORMED**, not unset — the same `-Malformed` mode covers it for **ALL FIVE** variables, and each
+    must produce the typed `engineConfigInvalid` refusal naming the variable and its domain (never an inert
+    start, never a scored run). A harness means "unset" only by `Remove-Item Env:<VAR>`. **Non-vacuity
+    control:** the SAME variable removed entirely must START and report `leverSource: []` (F-281's reading) —
+    a script that also refuses on absence is not a pass.
+  - **Receipt:** eight refusal lines + the present-but-empty matrix + the two controls.
 
 ## F-281 (R-2.4 / ST-3 — QA-9) — unset ⇒ today's constants, byte-identically (equality with a non-vacuity control)
 
 - [ ] **F-281.** `check-engine-levers.ps1 -InertUnset` (it clears and PRINTS the `FREDO_COMPANION_TEST_*` namespace it cleared) + `cargo test --locked engine_config_is_inert_when_no_lever_is_set context_params_carry_the_reference_defaults`.
   **Expected:** unset reading = `leverSource: []` and `effective.{decodePath,draftDepth,mmap,ubatch,gpuLayers}`
-  = {compiled `SHIPPED_DECODE_PATH`, `2`, `on`, `2048`, `modelLayers`}, each `applied: true`. The
-  pre-existing pins `thread.rs:1221-1238` and `:1351` PASS with their assertions **byte-identical** (quote
-  both lines) — the INDEPENDENT second source (G-469).
-  **FAIL if:** either reading is empty (two empty readings are equal); `modelLayers` is 0/absent; a default
-  moved; the pins' assertion text changed.
-  **Mutation that MUST redden it:** change a default (mmap off / ubatch 1024) → the unset reading AND the
-  pre-existing pin both move; aim the probe at a scratch config → `modelLayers` = 0/absent.
-  - **Receipt:** both readings side by side + the two pin lines + the cleared-namespace print.
+  = {`plain` (compiled `SHIPPED_DECODE_PATH`), `2` (compiled `SHIPPED_DRAFT_DEPTH`), `off` (compiled
+  **`SHIPPED_MMAP`**), `2048` (compiled `COMPANION_N_UBATCH`), `modelLayers`}, each `applied: true`. **These
+  are the POST-BAKE defaults:** round 2 baked the measured winner (`R2-mmap-off`) into
+  `DecodePath::Plain` + `MmapSetting::Off`; the **PRE-BAKE** values were `speculative` and `on` — which is
+  exactly what `R0-shipped` keeps in the FROZEN record. Quote the four constant lines beside the wire values
+  (a side-by-side, never a literal). The pre-existing pins `thread.rs:1221-1238` and `:1351` PASS with their
+  assertions **byte-identical** (quote both lines), and the `SHIPPED_MMAP` read-back pin (ST-3/ST-4) PASSES
+  quoting its resolved id — the INDEPENDENT second sources (G-469).
+  **FAIL if:** either reading is empty (two empty readings are equal); `modelLayers` is 0/absent; the wire
+  value disagrees with its constant on ANY axis that HAS one (`decodePath`, `draftDepth`, `mmap`, `ubatch`) —
+  `gpuLayers` is compared against `modelLayers`, the fifth axis; a pre-existing pin's assertion text changed.
+  **Mutation that MUST redden it (two prongs, because a coordinated move is a deliberate re-bake):**
+  (a) **drift** — make the wire report `on`/`speculative` while `SHIPPED_MMAP`/`SHIPPED_DECODE_PATH` say
+  `Off`/`Plain` (a hardcoded literal or a second env read) → the side-by-side disagrees → red; (b) **a moved
+  parameter** — set `COMPANION_N_UBATCH` to `1024`, or `SHIPPED_MMAP` back to `On` → the corresponding
+  pre-existing pin (`thread.rs:1351`) reddens. A coordinated constant+wire move is a RE-BAKE, not a defect:
+  this row records it as a diff in the pre/post map below instead of failing it.
+  - **Pre/post-bake map (do not redden a deliberate bake):** `decodePath` `speculative`→`plain`; `mmap`
+    `on`→`off` (both round 2, from the winner `R2-mmap-off`); `draftDepth 2`, `ubatch 2048`, `gpuLayers` all
+    unchanged. The record is FROZEN — re-running it is not how this map changes.
+  - **Receipt:** both readings side by side + the four constant lines + the two pin lines + the
+    cleared-namespace print.
 
 ## F-282 (R-3.2 / ST-6, ST-4 — QA-10) — `ttftMicros` is the engine's own clock
 
@@ -5526,50 +5566,63 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 
 ## F-289 (R-5.1 + R-5.3 — POSITIVE / ST-5 — QA-23) — the plain path EXISTS behind the policy (the G-526 replacement for R-86)
 
-- [ ] **F-289.** `check-engine-levers.ps1 -PlainPath` leg `plain-scored`: one scored run with `_DECODE_PATH=plain`.
-  **Expected:** `status:"scored"`, `total: 7`, `failed: 0`; `ΣmtpDraftsProposed == 0` **and**
-  `ΣmtpDraftsAccepted == 0`; `decodeTokPerSec > 0`; `engineConfig.decodePath == "plain"`. CONTROL in the same
-  invocation: the `R0` speculative run's `ΣmtpDraftsProposed > 0`.
-  **FAIL if:** the plain run drafts anything; the control run also reports zero (a script that reports zero
-  for both worlds proves nothing, G-520); `total != 7`.
+- [ ] **F-289.** `check-engine-levers.ps1 -PlainPath` leg `plain-scored`: one scored run with **NO lever set** — post-bake the default decode path IS plain, so this leg needs none, and setting `_DECODE_PATH=plain` would assert the default against itself (G-520). Quote the printed `leverSource` and `engineConfig.decodePath`.
+  **Expected:** `status:"scored"`, `total: 7`, `failed: 0`; `leverSource: []`; `ΣmtpDraftsProposed == 0`
+  **and** `ΣmtpDraftsAccepted == 0`; `decodeTokPerSec > 0`; `engineConfig.decodePath == "plain"`. CONTROL in
+  the same invocation: a scored run with **`_DECODE_PATH=speculative`** (the NON-default direction) whose
+  `ΣmtpDraftsProposed > 0` — that is what makes the zero discriminating.
+  **FAIL if:** the default run drafts anything; the control run also reports zero (a script that reports zero
+  for both worlds proves nothing, G-520); the default run reports a non-empty `leverSource`; `total != 7`.
   **Mutation that MUST redden it:** the plain path still calls `session.draft()` (the #3235 `ref-nonspec`
   mistake) → `ΣdraftsProposed > 0`.
   - **Why this row exists in this shape:** `regression.md` **R-86** and
     `companion-embedded-engine/functional.md` **F-7(c)** assert the ABSENCE of a non-speculative path. That
     absence is **INVERTED** by this spec (G-526) — the surviving requirement is the narrower "no
     FAILURE-DRIVEN fallback" (F-292). Do not execute R-86/F-7(c) as written.
-  - **Receipt:** the plain report + the `R0` control's drafts sum.
+  - **Receipt:** the default (no-lever) report + the `speculative` control's drafts sum.
 
 ## F-290 (R-5.1 / ST-5, ST-10, ST-4 — QA-17) — a no-lever start reports the COMPILED default
 
-- [ ] **F-290.** `check-engine-levers.ps1 -InertUnset`: read `engineConfig.decodePath` + `draftDepth`; grep `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH` in `engine/decode_path.rs`; read `decision.shippedDefault`.
-  **Expected:** the wire values EQUAL the compiled constants (quote the constant's line and the wire value
-  side by side); `decision.shippedDefault` agrees; `leverSource: []`.
-  **FAIL if:** the constants do not exist; the wire value is a hardcoded literal that disagrees with them;
-  the record's `shippedDefault` disagrees with the constants.
-  **Mutation that MUST redden it:** after ST-10 flips the constant, leave the wire value a literal → the
-  side-by-side disagrees.
-  - **Deliberately not asserted:** the constant's VALUE (ST-10 may flip it — asserting a literal would redden
-    a correct flip). **And no row asserts the ABSENCE of the plain path** (G-526; see F-289/F-292).
+- [ ] **F-290.** `check-engine-levers.ps1 -InertUnset`: read `engineConfig.decodePath` + `draftDepth` + `mmap`; grep `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH` / `SHIPPED_MMAP` in `engine/decode_path.rs`; read `decision.shippedDefault`.
+  **Expected:** the wire values EQUAL the compiled constants on all three axes (quote each constant's line and
+  the wire value side by side); `decision.shippedDefault` agrees; `leverSource: []`.
+  **FAIL if:** a constant does not exist (in particular `SHIPPED_MMAP`, which round 2 introduced — an `mmap`
+  default that lives only as an implicit crate fallback has no compiled value to report); the wire value is a
+  hardcoded literal that disagrees with its constant; the record's `shippedDefault` disagrees with the
+  constants.
+  **Mutation that MUST redden it:** after a re-bake, leave the wire value a literal → the side-by-side
+  disagrees; hardcode `mmap: "on"` in the status projection while `SHIPPED_MMAP` is `Off` → same.
+  - **Asserted as a SIDE-BY-SIDE, never as a literal:** the constants ARE `Plain` / `2` / `Off` after round
+    2's bake, but a future deliberate re-bake must not redden this row — only DRIFT (constant moved, wire did
+    not) can. **And no row asserts the ABSENCE of the plain path** (G-526; see F-289/F-292).
   - **Receipt:** the constant line + the wire value + `shippedDefault`.
 
 ## F-291 (R-5.2 / ST-10 — QA-18) — the winner is baked, or the NO-OP is explicit and named
 
-- [ ] **F-291.** Read `decision.winner` + `decision.shippedDefault`; read `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH`; check the bake commit (`git show --stat`).
-  **Expected:** EITHER the constants equal the winner's `decodePath`/`draftDepth` and `shippedDefault` names
-  the confirmation run, OR the record carries an explicit NO-OP naming the winner. No third state.
-  **FAIL if:** a recorded winner the constants do not reflect; a NO-OP with no winner named; a bake with no
-  `shippedDefault` update.
-  **Mutation that MUST redden it:** record `R1-plain` while the constant is `Speculative`.
-  - **Receipt:** the constant lines + the winner + the record's `shippedDefault`.
+- [ ] **F-291.** Read `decision.winner` + `decision.shippedDefault`; read `SHIPPED_DECODE_PATH` / `SHIPPED_DRAFT_DEPTH` / `SHIPPED_MMAP`; check the bake commit (`git show --stat`).
+  **Expected:** EITHER the three constants equal the winner's `decodePath` / `draftDepth` / `mmap` and
+  `shippedDefault` names the confirmation run, OR the record carries an explicit NO-OP naming the winner. No
+  third state. The winner is `R2-mmap-off`, so the baked pair is `Plain` + `Off` — **the mmap axis is half
+  the winner and a decode-only bake is the defect this row exists to catch.**
+  **FAIL if:** a recorded winner the constants do not reflect (ANY of the three axes, mmap included); a NO-OP
+  with no winner named; a bake with no `shippedDefault` update.
+  **Mutation that MUST redden it:** leave `SHIPPED_MMAP` at the pre-bake `On` (or an implicit crate fallback)
+  while the winner is `R2-mmap-off` → the mmap axis disagrees; record a winner whose `decodePath` disagrees
+  with `SHIPPED_DECODE_PATH` → the decode axis disagrees.
+  - **Edge:** the record is FROZEN — `R0-shipped` still reads speculative + mmap on. Comparing the constants
+    against `R0-shipped` instead of against `decision.winner` is a FAILED reading of this row.
+  - **Receipt:** the three constant lines + the winner + the record's `shippedDefault`.
 
 ## F-292 (R-5.3 / ST-5 — QA-19) — an init failure is typed, and the plain path is NOT a fallback (two channels)
 
-- [ ] **F-292.** `check-engine-levers.ps1 -PlainPath` leg `speculative-init-fail` + the dispatcher count assertion ST-5 authors (quote its RESOLVED test id and output — this row names the assertion, never an invented id, G-419). Induction: `.opencode/tmp/3281/init-fail/` = the three GGUFs with the `mtp` drafter a same-LENGTH copy whose GGUF magic is zeroed (the size precheck passes, the load fails).
+- [ ] **F-292.** `check-engine-levers.ps1 -PlainPath` leg `speculative-init-fail` **with `_DECODE_PATH=speculative` set** (post-bake the default is plain and would never open the MTP session) + the dispatcher count assertion ST-5 authors (quote its RESOLVED test id and output — this row names the assertion, never an invented id, G-419). Induction: `.opencode/tmp/3281/init-fail/` = the three GGUFs with the `mtp` drafter a same-LENGTH copy whose GGUF magic is zeroed (the size precheck passes, the load fails).
   **Expected (TWO INDEPENDENT CHANNELS, G-500):** (a) the live run reports the typed **`mtpInitFailed`** with
   `total: 0` / `fixtures: []` (never a generic start error, never a scored run); (b) the count assertion
-  PASSES, asserting **the plain generator was invoked 0 times on a speculative init failure**. Control: with
-  `_DECODE_PATH=plain` the path is a POLICY value read at start — no failed-speculative step precedes it.
+  PASSES, asserting **the plain generator was invoked 0 times on a speculative init failure**. **The leg must
+  set `_DECODE_PATH=speculative` explicitly** — post-bake the DEFAULT is plain, which never opens the MTP
+  session, so the induction needs the non-default direction. Control: the **NO-LEVER** run (default = plain)
+  starts and scores 7/7 with `leverSource: []` — the path is a POLICY value read at start, with no
+  failed-speculative step preceding it (same run as F-289's `plain-scored` leg).
   **FAIL if:** a generic/raw error is the primary copy; a fixture is scored; the assertion is missing; a
   `plain` selection is reached BECAUSE the speculative one failed.
   **Mutation that MUST redden it:** make a speculative failure silently call `generate_plain` → the count

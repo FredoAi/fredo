@@ -588,22 +588,27 @@
 
 - [ ] S-71: **The lever moves and the status tells the truth.** `powershell -File
       .opencode/tests/companion/check-engine-levers.ps1 -Levers` and `-InertUnset`.
-      **Expected:** unset ⇒ `leverSource: []` and the five axes at the compiled defaults; each set axis ⇒
-      `requested == effective`, `applied: true`, `leverSource` naming exactly that variable; the `fredo`
-      binary's path + `LastWriteTimeUtc` identical before/after (no rebuild); `_GPU_LAYERS=65535` ⇒
-      `effective.gpuLayers == modelLayers` with `applied: false` and a `notApplied` reason.
+      **Expected:** unset ⇒ `leverSource: []` and the five axes at the compiled defaults (post-bake:
+      `decodePath=plain`, `draftDepth=2`, `mmap=off`, `ubatch=2048`, `gpuLayers=modelLayers` — F-281 carries
+      the pre/post-bake map); each set axis ⇒ `requested == effective`, `applied: true`, `leverSource` naming
+      exactly that variable, and **the requested value DIFFERS from the unset reading** (a case at the default
+      value proves nothing — G-520); the `fredo` binary's path + `LastWriteTimeUtc` identical before/after (no
+      rebuild); `_GPU_LAYERS=65535` ⇒ `effective.gpuLayers == modelLayers` with `applied: false` and a
+      `notApplied` reason.
       **FAIL if:** any axis reports `requested` as effective; any run rebuilds the binary; a clamp reports
-      `applied: true`.
+      `applied: true`; a `-Levers` case requests a value that is already the default.
 - [ ] S-72: **A malformed lever refuses the start.** `check-engine-levers.ps1 -Malformed`.
       **Expected:** every bad value (`speculative2`, `0`, `5`, `maybe`, `abc`, `16`, `0`, `-1`) ⇒ the engine
       does not start, wire code `engineConfigInvalid`, the detail names the variable AND the domain,
-      `total: 0`, no fixture scored, exit code recorded; `_DECODE_PATH=plain` + `_UBATCH=abc` still refuses.
-      **FAIL if:** any value starts the engine or scores a fixture.
+      `total: 0`, no fixture scored, exit code recorded; a **present-but-empty / whitespace-only** value
+      (`VAR=` / `VAR=   `) refuses the same way for all five variables, while the SAME variable REMOVED starts
+      with `leverSource: []`; the default path + `_DRAFT_DEPTH=abc` still refuses.
+      **FAIL if:** any value starts the engine or scores a fixture; an empty/whitespace value is read as unset.
 - [ ] S-73: **The plain path scores, and drafts nothing.** `check-engine-levers.ps1 -PlainPath`.
-      **Expected:** with `_DECODE_PATH=plain` ⇒ `status:"scored"`, `total: 7`, `failed: 0`,
-      `ΣmtpDraftsProposed == 0`, `decodeTokPerSec > 0`; the `R0` speculative control in the same invocation
-      shows `ΣmtpDraftsProposed > 0`.
-      **FAIL if:** the plain run drafts; the control also reports zero.
+      **Expected:** with **NO lever set** (post-bake the default IS plain) ⇒ `status:"scored"`, `total: 7`,
+      `failed: 0`, `ΣmtpDraftsProposed == 0`, `leverSource: []`, `decodeTokPerSec > 0`; the control run sets
+      `_DECODE_PATH=speculative` (the non-default direction) and must show `ΣmtpDraftsProposed > 0`.
+      **FAIL if:** the default run drafts; the control also reports zero.
 - [ ] S-74: **The record regenerates byte-identically and names a winner.** Re-run
       `reduce-engine-baseline.ps1`; `Get-FileHash` before/after.
       **Expected:** identical hashes; the printed `WINNER: <rung> (<median> tok/s, min/max)` line matches

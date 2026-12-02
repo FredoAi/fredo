@@ -1741,11 +1741,14 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 ## R-107 — the plain path exists behind POLICY; no FAILURE-driven fallback (replaces R-86)
 
 - [ ] R-107: (a) run the plain-path existence row `functional.md` **F-289**; (b) run the dispatcher count assertion ST-5 authors (the plan names the ASSERTION — *the plain generator is invoked 0 times on a speculative init failure* — quote its resolved test id, never an invented one, G-419) and the inverted `mtp_tests.rs` property pin; (c) read `engine/mtp.rs`'s `mtp_tests.rs:742-746` property.
-  **Expected:** the plain path EXISTS and is selected by policy (`_DECODE_PATH=plain` scores 7/7 with
-  `ΣdraftsProposed == 0`), while a speculative init failure still returns the typed **`MtpInitFailed`** and
-  the plain generator is invoked **0** times. `mtp_tests.rs`'s old `non_speculative` BAN is **INVERTED over
-  the required property** (the plain path exists behind the policy resolver AND the speculative path's
-  `create_draft_context → open_session` ordering plus its no-`.ok()` rule still hold) — never deleted.
+  **Expected:** the plain path EXISTS and is the **shipped default** — a **NO-LEVER** run scores 7/7 with
+  `ΣdraftsProposed == 0` and `leverSource: []` (round 2 baked `SHIPPED_DECODE_PATH = DecodePath::Plain`;
+  setting `_DECODE_PATH=plain` would only assert the default against itself, G-520) — while the `speculative`
+  direction stays reachable **by policy** (`_DECODE_PATH=speculative` drafts: F-289's control), and a
+  speculative init failure still returns the typed **`MtpInitFailed`** with the plain generator invoked **0**
+  times. `mtp_tests.rs`'s old `non_speculative` BAN is **INVERTED over the required property** (the plain path
+  exists behind the policy resolver AND the speculative path's `create_draft_context → open_session` ordering
+  plus its no-`.ok()` rule still hold) — never deleted.
   **FAIL if:** a `.ok()`/`unwrap_or` swallows a construction failure into the plain path; the plain path is
   reached BECAUSE a speculative init failed; the pin still bans the plain path outright (that state reddens
   F-289's correct implementation).
