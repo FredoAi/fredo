@@ -47,6 +47,11 @@ use super::CompanionEngineErrorCode;
 
 /// Reference sampling + context defaults (the retired `--temp 1.0 --top-p 0.95
 /// --top-k 64 --ctx-size 131072 --threads 6 --threads-batch 12 --parallel 1` set).
+///
+/// The KV cache TYPE is deliberately NOT one of these defaults (Spec #3237): the
+/// shipped cache is the binding's own `F16/F16`, and the only way to vary it is
+/// the TEST-ONLY lever in [`super::thread::COMPANION_TEST_KV_CACHE_ENV`], so a cache
+/// choice can never be persisted as a setting or rendered as one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SamplingSettings {
     /// Sampling temperature (`--temp`).
@@ -56,6 +61,9 @@ pub struct SamplingSettings {
     /// Top-k sampling cutoff (`--top-k`).
     pub top_k: u32,
     /// Context size in tokens (`--ctx-size`).
+    ///
+    /// This is the window at which a cache change must be measured: every
+    /// quantized-KV-cache candidate is created at exactly this size (Spec #3237).
     pub ctx_size: u32,
     /// Generation threads (`--threads`).
     pub threads: i32,

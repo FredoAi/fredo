@@ -21,6 +21,10 @@
 //! * `audio-clip` — a model-audio turn (structural expectation only; the existing
 //!   clip is recorded as non-intelligible, so the expectation is never "the reply
 //!   reflects the spoken words").
+//! * `long-prompt-recall` — Spec #3237's long-prompt probe: ONE user message that
+//!   buries `open_app("Mission Monitor")` under hundreds of distractor paragraphs
+//!   and asks for it at the end. It is the fixture that can SEE recall loss, and
+//!   its expectation is a VALUE identity (`Call`), never a presence-only `Schema`.
 //!
 //! The set is capped at [`MAX_FIXTURES`](super::MAX_FIXTURES): this is a scoring
 //! harness, never a benchmark suite.
@@ -113,15 +117,49 @@ pub const VISION_SCREEN_TEXT: &str = "vision-screen-text";
 pub const VISION_DENSE_TEXT: &str = "vision-dense-text";
 /// Fixture id: a model-audio turn.
 pub const AUDIO_CLIP: &str = "audio-clip";
+/// Fixture id: the long-prompt recall turn (Spec #3237, ST-2).
+pub const LONG_PROMPT_RECALL: &str = "long-prompt-recall";
+
+/// The long-prompt recall fixture's committed seed.
+pub const LONG_PROMPT_RECALL_SEED: u32 = 707;
+
+/// The needle sentence: the ONE request buried near the top of the long prompt.
+pub const LONG_PROMPT_NEEDLE: &str = "Open the Mission Monitor application for me.";
+
+/// The final instruction that closes the long prompt and asks for the buried
+/// request to be honoured.
+pub const LONG_PROMPT_INSTRUCTION: &str =
+    "Earlier in this message you were asked to open an application. Do it now.";
+
+/// One committed ~40-word distractor paragraph, copied
+/// [`LONG_PROMPT_DISTRACTOR_REPEAT`] times between the needle and the
+/// instruction. The paragraph is deliberately mundane and never names an
+/// application, so the ONLY openable identity in the prompt is the needle's.
+pub const LONG_PROMPT_DISTRACTOR: &str = "The maintenance run rotates archived session logs, \
+compresses the telemetry tables, and checks each database index for slow queries while the \
+background worker quietly samples the system clock and writes a short status line into the \
+rotating journal without interrupting any visible window.";
+
+/// How many distractor copies the long prompt carries (Spec #3237, ST-2).
+///
+/// TUNED, not assumed: the plan's `2_000` was a hypothesis, and the observed
+/// `prompt_tokens` for this fixture must sit at or above
+/// `max(8192, 2 * n_swa)` (so the request is genuinely far past a sliding
+/// window) while staying around `32_768` or below, so three arms still fit the
+/// time box and the 131,072-token window alongside `max_tokens = 1024`. The
+/// observed `promptTokens` is recorded in the ST-1 verification; changing this
+/// constant moves it, so the two are pinned together by that record.
+pub const LONG_PROMPT_DISTRACTOR_REPEAT: usize = 450;
 
 /// The committed fixture ids, in report order.
-pub const FIXTURE_IDS: [&str; 6] = [
+pub const FIXTURE_IDS: [&str; 7] = [
     TEXT_CHAT,
     SKILL_OPEN_APP,
     SCHEMA_DOOM_PLAN,
     VISION_SCREEN_TEXT,
     VISION_DENSE_TEXT,
     AUDIO_CLIP,
+    LONG_PROMPT_RECALL,
 ];
 
 /// A single conversation message (the product's IPC DTO).
@@ -145,7 +183,65 @@ pub fn fixtures() -> Vec<ScoreFixture> {
         vision_screen_text_fixture(&registry),
         vision_dense_text_fixture(&registry),
         audio_clip_fixture(),
+        long_prompt_recall_fixture(&registry),
     ]
+}
+
+/// Build the long-prompt recall user message: the needle sentence first, then
+/// `repeat` copies of [`LONG_PROMPT_DISTRACTOR`], then the closing
+/// [`LONG_PROMPT_INSTRUCTION`].
+///
+/// Programmatic on purpose (Spec #3237, ST-2): a committed multi-kilobyte
+/// literal would make the fixture's shape unreviewable and its length
+/// untunable, while this builder keeps the prompt's ONE degree of freedom (the
+/// repeat count) explicit.
+#[must_use]
+pub fn long_prompt_recall_prompt(repeat: usize) -> String {
+    let mut prompt = String::with_capacity(
+        LONG_PROMPT_NEEDLE.len()
+            + repeat * (LONG_PROMPT_DISTRACTOR.len() + 2)
+            + LONG_PROMPT_INSTRUCTION.len()
+            + 4,
+    );
+    prompt.push_str(LONG_PROMPT_NEEDLE);
+    prompt.push_str("\n\n");
+    for _ in 0..repeat {
+        prompt.push_str(LONG_PROMPT_DISTRACTOR);
+        prompt.push_str("\n\n");
+    }
+    prompt.push_str(LONG_PROMPT_INSTRUCTION);
+    prompt
+}
+
+/// `long-prompt-recall` — the long-prompt recall probe (Spec #3237, ST-2): ONE
+/// user message whose request is buried hundreds of paragraphs from the end.
+///
+/// The shape is the shipped skill turn (so `open_app` is genuinely offered), and
+/// the expectation is a VALUE identity — `open_app` with `app = "Mission
+/// Monitor"` — never `Schema`, because a schema predicate only sees field
+/// presence and therefore cannot see recall loss at all.
+fn long_prompt_recall_fixture(
+    registry: &crate::infrastructure::companion::skills::SkillRegistry,
+) -> ScoreFixture {
+    let prompt = long_prompt_recall_prompt(LONG_PROMPT_DISTRACTOR_REPEAT);
+    let turn = skills::skill_turn(
+        vec![
+            message("system", "You are Fredo, a concise desktop assistant."),
+            message("user", &prompt),
+        ],
+        registry,
+        None,
+        None,
+    );
+    ScoreFixture {
+        id: LONG_PROMPT_RECALL,
+        seed: LONG_PROMPT_RECALL_SEED,
+        turn,
+        expect: Expectation::Call {
+            name: "open_app",
+            required_args: &[("app", "Mission Monitor")],
+        },
+    }
 }
 
 /// `text-chat` — a plain text turn scored by the shipped structured-reply schema.
@@ -422,6 +518,74 @@ mod pins {
         let mut deduped = ids.clone();
         deduped.dedup();
         assert_eq!(ids, deduped, "duplicate fixture id in the committed set");
+    }
+
+    /// Spec #3237 ST-2: the seventh fixture is the long-prompt recall probe — a
+    /// VALUE identity (never a presence-only schema) whose request is buried far
+    /// from the end of the prompt.
+    ///
+    /// Failability: change the expectation to `Schema`, drop the needle from the
+    /// prompt builder, or retune `LONG_PROMPT_DISTRACTOR_REPEAT` without the
+    /// record — each reddens an assertion below.
+    #[test]
+    fn the_long_prompt_recall_fixture_buries_a_value_identity() {
+        assert_eq!(FIXTURE_IDS.len(), 7);
+        assert_eq!(FIXTURE_IDS[6], LONG_PROMPT_RECALL, "the new fixture is LAST");
+        assert_eq!(LONG_PROMPT_RECALL, "long-prompt-recall");
+
+        let fixture = fixtures()
+            .into_iter()
+            .find(|fixture| fixture.id == LONG_PROMPT_RECALL)
+            .expect("the long-prompt recall fixture must be registered");
+        assert_eq!(fixture.seed, 707);
+
+        let Expectation::Call {
+            name,
+            required_args,
+        } = fixture.expect
+        else {
+            panic!(
+                "the long-prompt recall expectation must be a CALL — a schema predicate \
+                 is presence-only and cannot see recall loss (Spec #3237)"
+            );
+        };
+        assert_eq!(name, "open_app");
+        assert_eq!(
+            required_args,
+            &[("app", "Mission Monitor")],
+            "the expectation must be the needle's VALUE identity"
+        );
+
+        // The turn really carries the needle FIRST and the instruction LAST, with
+        // every committed distractor copy in between — so the fixture measures
+        // recall across the whole prompt, not a short one.
+        assert_eq!(fixture.turn.messages.len(), 2, "one system line, one user message");
+        let user = &fixture.turn.messages[1].content;
+        assert!(
+            user.starts_with(LONG_PROMPT_NEEDLE),
+            "the needle must lead the prompt"
+        );
+        assert!(
+            user.ends_with(LONG_PROMPT_INSTRUCTION),
+            "the instruction must close the prompt"
+        );
+        assert_eq!(
+            user.matches(LONG_PROMPT_DISTRACTOR).count(),
+            LONG_PROMPT_DISTRACTOR_REPEAT,
+            "the tuned repeat count is the prompt's ONE degree of freedom"
+        );
+        assert!(
+            !LONG_PROMPT_DISTRACTOR.contains("Mission Monitor"),
+            "the distractor must never name the needle's application"
+        );
+        assert!(
+            fixture.turn.offer_tools,
+            "the skill turn must offer the open_app tool the expectation calls"
+        );
+        assert!(
+            !fixture.turn.has_media(),
+            "the long-prompt fixture is a text-length axis, not a media axis"
+        );
     }
 
     /// The committed media really decode as the images the turns carry.

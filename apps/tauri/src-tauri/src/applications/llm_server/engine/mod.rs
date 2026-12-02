@@ -36,6 +36,9 @@
 //!   the generation loop.
 //! * [`handle`] — the bounded command channel, the bounded start, the status
 //!   snapshot, and the process-scoped engine slot.
+//! * [`kv_cache_spike`] — the quantized-KV-cache prerequisite probe (Spec #3237,
+//!   ST-1): creates one context per candidate cache pair at the shipped window
+//!   and records ggml's own per-buffer memory accounting.
 //!
 //! Later sub-tasks extend this module (ST-3 streaming, ST-4 MTP, ST-5
 //! multimodal) without redefining the names published here.
@@ -44,6 +47,7 @@ pub mod chat_format;
 pub mod detokenize;
 pub mod device;
 pub mod handle;
+pub mod kv_cache_spike;
 pub mod mtp;
 pub mod multimodal;
 pub mod paths;
