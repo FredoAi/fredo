@@ -848,3 +848,62 @@
       so (it changes what a future shippable lever would buy).
   - **Why it belongs here:** it is the one reading that can make the AC3 decision *surprising*, and it
     costs nothing beyond arithmetic on numbers the spike already produced.
+
+---
+
+## #3281 extension — measurement-instrument failure probes
+
+> Unscripted probes for spec #3281 (the committed baseline, the no-rebuild lever, the plain decode path).
+> A confirmed finding **PROMOTES** to `functional.md` as a new `F-` row (keep the origin note); a
+> confirmed regression-free probe is recorded here (no promotion). **Verification policy: live.** An
+> undrivable lever is a **named blocker** with a static/unit pin — never fabricated.
+>
+> Appended rows **E-113..E-120**; `E-1..E-112` are untouched and must survive the merge.
+>
+> **The standing question here:** this spec's whole value is that a NUMBER is a value with a run behind
+> it. Any probe that finds a number the record asserts and the raw tree cannot reproduce is a finding of
+> the highest order.
+
+- [ ] E-113: **A number that survives its own instrument.** Take the record's best-looking figure (the
+      winner's median decode), find its raw repeat reports, and recompute it by hand. Then delete ONE raw
+      report from a scratch copy and re-run the reducer. **Expected:** the recomputation closes to 3
+      decimals; with the report missing the reducer REFUSES and names the arm/repeat — it must never
+      silently reduce over the survivors (that is how a lucky run becomes a winner). A record that still
+      produces a winner from an incomplete set is a finding (promotes to F-283/F-286).
+- [ ] E-114: **A lever that moves nothing but reports `applied: true`.** Set each of the five levers in
+      turn and diff the constructed context/model params on the READABLE axes (`n_ubatch`, `n_layer`/
+      gpu-layers request, mmap flag, `n_draft_max`). **Expected:** every `applied: true` axis has a
+      corresponding observable in the constructed params (the `precision` of the read-back matters more
+      than its presence). A lever whose `effective` value is a restatement of the REQUEST while the params
+      are unchanged is a finding — the "a number attributed to a config the run did not use" class
+      (promotes to F-278/F-279).
+- [ ] E-115: **The reference arm that half-works.** Stage `b10689` and let `llama-server` start but refuse
+      the model at `ctx 131072` (VRAM), or crash mid-request. **Expected:** `run-reference-arms.ps1` writes
+      `BLOCKED` with the process's own text and NO number for that arm, and the reducer folds it in as
+      blocked. A partially-successful arm that yields "some numbers" (e.g. 2 of 3 repeats) must be BLOCKED,
+      not averaged — a 2-of-3 arm that ships a spread is a finding (promotes to F-276/F-288).
+- [ ] E-116: **The occupied port.** With another process holding the reference port, run the reference
+      arms. **Expected:** an explicit refusal naming the port (no scanning, no silent fallback port), and a
+      `BLOCKED` entry. A run that "found another port" and measured is a finding (it changes the run's
+      environment without saying so; promotes to F-288/F-299).
+- [ ] E-117: **The reducer meets a report from a DIFFERENT configuration.** Copy a committed repeat report,
+      change its `engineConfig.ubatch` to a value the rung does not declare, and reduce. **Expected:** a
+      refusal naming the rung and the axis. A reducer that accepts it is the exact hole that would let a
+      levered run masquerade as `R0` (promotes to F-285).
+- [ ] E-118: **The confirmation run in a dirty shell.** Export one `FREDO_COMPANION_TEST_*` variable, run
+      `confirm-shipped-config.ps1`, then unset it and run again. **Expected:** refused with the variable
+      named, then a clean run whose `leverSource` is empty. **Also record** whether the script PRINTS the
+      namespace it cleared — without that print, a stale export in a future round is invisible (promotes to
+      F-295).
+- [ ] E-119: **Two rungs, one process — is the second reading polluted?** Ask whether anything in the
+      harness's per-run state (the process-cumulative MTP counters, a cached context, a warm file cache)
+      can carry across rungs. **Expected:** each rung is its own process, or the record says it is not and
+      the delta is attributed accordingly. A `R3` reading that inherits `R2`'s warm cache without disclosure
+      is a finding about the apparatus, not the product — record it either way (promotes to F-283).
+- [ ] E-120: **What does the record read like to a stranger in six months?** Read `engine-baseline.json`
+      cold: can you tell (a) which model each arm ran and why, (b) that the reference `.bat` is a
+      transcription and where it was cross-checked, (c) which numbers are BLOCKED and what stopped them,
+      (d) which rung ships and by what rule, and (e) what the claim is in tok/s against what baseline? Write
+      down the ONE sentence that is missing. A record that reads as "we measured it and it is faster" with
+      no rule, no blocked arm and no basis is the failure this whole spec exists to end (promotes to
+      F-275/F-294).
