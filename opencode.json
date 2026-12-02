@@ -494,6 +494,8 @@
                 { "action": "edit", "resource": "docs/agentic-pipeline/permissions.md", "effect": "allow" },
                 { "action": "shell", "resource": "git worktree list*", "effect": "allow" },
                 { "action": "shell", "resource": "git rev-parse*", "effect": "allow" },
+                { "action": "edit", "resource": ".opencode/scripts/pipeline/**", "effect": "allow" },
+                { "action": "edit", "resource": ".opencode/scripts/check-ports-seam.ps1", "effect": "allow" },
                 { "action": "shell", "resource": "* && *", "effect": "deny" },
                 { "action": "shell", "resource": "*&*", "effect": "deny" },
                 { "action": "shell", "resource": "*;*", "effect": "deny" },
