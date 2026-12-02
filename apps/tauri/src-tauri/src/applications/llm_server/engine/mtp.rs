@@ -54,13 +54,18 @@
 //! the draft's recurrent carry-over. A rejected step therefore costs one
 //! verification pass, never a corrupted position sequence.
 //!
-//! ## No non-speculative fallback (R-19.5)
+//! ## The plain path exists; a failure never falls into it (R-19.5, Spec #3281)
 //!
-//! A session that cannot be built is a TYPED
-//! [`CompanionEngineErrorCode::MtpInitFailed`] failure: the engine start fails
-//! and the turn never runs. There is deliberately no "continue without drafts"
-//! branch — a migration that silently dropped speculative decoding would look
-//! identical to a working one.
+//! A speculative session that cannot be built is still a TYPED
+//! [`CompanionEngineErrorCode::MtpInitFailed`] failure — the engine start fails
+//! and the turn never runs. What changed with Spec #3281 is that a second,
+//! NON-speculative generator now exists
+//! ([`super::decode_path::generate_plain`]), and the engine may run it — but only
+//! as a **policy** value chosen before the first turn
+//! ([`super::decode_path::DecodePath`]). There is deliberately **no branch from a
+//! failure into it**: a migration that silently dropped speculative decoding
+//! would look identical to a working one, so the choice lives in ONE dispatcher
+//! that reads the configured path and nothing else.
 
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -262,13 +267,30 @@ pub fn draft_context_params(settings: &SamplingSettings) -> LlamaContextParams {
 /// It is the engine's `Default` context (the same parameters every non-media
 /// turn uses), so the verifier sees exactly the context a non-speculative turn
 /// would.
+///
+/// Test-only entry: production always passes the resolved configuration to
+/// [`create_target_context_with`], so a second (unconfigured) construction path
+/// does not exist in the shipped binary.
+#[cfg(test)]
 pub fn create_target_context<'m>(
     backend: &LlamaBackend,
     model: &'m LlamaModel,
     settings: &SamplingSettings,
 ) -> Result<LlamaContext<'m>, (CompanionEngineErrorCode, String)> {
+    create_target_context_with(backend, model, settings, &super::engine_config::EngineConfig::default())
+}
+
+/// The target context built with the session's resolved configuration (Spec
+/// #3281, ST-3) — the prefill-batch lever is a context-construction input, so it
+/// has to reach THIS call rather than a second env read.
+pub fn create_target_context_with<'m>(
+    backend: &LlamaBackend,
+    model: &'m LlamaModel,
+    settings: &SamplingSettings,
+    config: &super::engine_config::EngineConfig,
+) -> Result<LlamaContext<'m>, (CompanionEngineErrorCode, String)> {
     model
-        .new_context(backend, super::thread::context_params(settings))
+        .new_context(backend, super::thread::context_params_with_config(settings, config))
         .map_err(|error| mtp_failure("create its verification context", error))
 }
 
@@ -298,9 +320,22 @@ pub fn create_draft_context<'m>(
 /// The single MTP session configuration: `n_seq = 1`, `n_draft_max = 2`.
 ///
 /// Built in ONE place so no caller can vary it (the non-goal is "n_draft_max
-/// stays 2").
+/// stays 2") — the lever's draft-depth axis is the ONE documented exception, and
+/// it reaches the session only through [`session_config_with`]. Test-only entry;
+/// production always resolves the depth from the configuration.
+#[cfg(test)]
 pub fn session_config() -> MtpSessionConfig {
-    MtpSessionConfig::new(1, MTP_N_DRAFT_MAX)
+    session_config_with(&super::engine_config::EngineConfig::default())
+}
+
+/// The session configuration carrying the resolved draft depth (Spec #3281, ST-3).
+///
+/// The depth is the shipped `MTP_N_DRAFT_MAX` unless a lever set it, and the
+/// crate's own `n_rs_seq >= n_draft_max` rule is enforced by the lever's declared
+/// domain (`1..=MTP_N_RS_SEQ`), so an out-of-range depth is refused at parse time
+/// rather than opening an invalid session.
+pub fn session_config_with(config: &super::engine_config::EngineConfig) -> MtpSessionConfig {
+    MtpSessionConfig::new(1, config.draft_depth() as i32)
         .with_n_min(MTP_N_MIN)
         .with_p_min(MTP_P_MIN)
 }
@@ -309,11 +344,24 @@ pub fn session_config() -> MtpSessionConfig {
 ///
 /// A failure here is the R-19.5 typed refusal: the caller surfaces
 /// [`CompanionEngineErrorCode::MtpInitFailed`] and the engine start fails.
+///
+/// Test-only entry; production always passes the resolved configuration to
+/// [`open_session_with`].
+#[cfg(test)]
 pub fn open_session<'ctx, 'model>(
     target: &'ctx mut LlamaContext<'model>,
     draft: &'ctx mut LlamaContext<'model>,
 ) -> Result<MtpSession<'ctx, 'model>, (CompanionEngineErrorCode, String)> {
-    let config = session_config();
+    open_session_with(target, draft, &super::engine_config::EngineConfig::default())
+}
+
+/// Open the session with the resolved configuration (the draft-depth lever).
+pub fn open_session_with<'ctx, 'model>(
+    target: &'ctx mut LlamaContext<'model>,
+    draft: &'ctx mut LlamaContext<'model>,
+    config: &super::engine_config::EngineConfig,
+) -> Result<MtpSession<'ctx, 'model>, (CompanionEngineErrorCode, String)> {
+    let config = session_config_with(config);
     MtpSession::new_with_config(target, draft, config)
         .map_err(|error| mtp_failure("open a speculative session", error))
 }
@@ -431,6 +479,12 @@ pub struct SpeculativeOutcome {
     /// Wall-clock time the token-sampling loop took, in microseconds (Spec #3234,
     /// ST-5) — the decode cost; the decode rate is `tokens_generated` over this.
     pub decode_micros: u64,
+    /// Time to FIRST token, in microseconds (Spec #3281, ST-6) — elapsed from the
+    /// SAME [`Instant`] `prefill_micros` is measured from, captured at the first
+    /// sample. This is the engine's own clock: a caller-side wall clock would
+    /// measure the caller, not the turn, and could never be the TTFT of a
+    /// generation whose prefill is already inside it.
+    pub ttft_micros: u64,
     /// Whether the model ended the turn itself rather than the budget running out.
     pub stopped_on_eog: bool,
     /// Whether the prompt had to be truncated to fit the context window.
@@ -449,7 +503,10 @@ pub struct SpeculativeOutcome {
 
 /// Microseconds elapsed since `started`, saturating at `u64::MAX` (never a
 /// panic, never an `unwrap` on a fallible conversion).
-fn elapsed_micros(started: Instant) -> u64 {
+///
+/// Shared with [`super::decode_path`], so both generators measure their spans
+/// with ONE rule.
+pub(super) fn elapsed_micros(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
@@ -559,7 +616,35 @@ pub struct SpeculativeTurn<'a, 'model> {
 ///
 /// `policy` is [`VerifyPolicy::LongestMatchingPrefix`] in production; the
 /// forced-rejection test passes [`VerifyPolicy::RejectAllDrafts`].
+///
+/// This is the INERT-configuration entry (the shipped parameters). Production
+/// reaches the same body through [`super::decode_path::generate_turn`], which
+/// passes the session's resolved configuration to
+/// [`generate_speculative_with`].
+///
+/// Test-only entry: the shipped binary has exactly ONE generation entry
+/// ([`super::decode_path::generate_turn`]), so no second, unconfigured path
+/// exists to be called by mistake.
+#[cfg(test)]
 pub fn generate_speculative<'model>(
+    turn: SpeculativeTurn<'_, 'model>,
+    on_text: impl FnMut(&str),
+) -> Result<SpeculativeOutcome, (CompanionEngineErrorCode, String)> {
+    generate_speculative_with(
+        &super::engine_config::EngineConfig::default(),
+        turn,
+        on_text,
+    )
+}
+
+/// Run one speculative turn with the session's resolved configuration (Spec
+/// #3281, ST-3/ST-5).
+///
+/// The only difference from the inert entry is WHERE the construction inputs
+/// come from: the resolved [`super::engine_config::EngineConfig`] (ubatch, draft
+/// depth) instead of a second environment read.
+pub fn generate_speculative_with<'model>(
+    config: &super::engine_config::EngineConfig,
     turn: SpeculativeTurn<'_, 'model>,
     mut on_text: impl FnMut(&str),
 ) -> Result<SpeculativeOutcome, (CompanionEngineErrorCode, String)> {
@@ -578,89 +663,18 @@ pub fn generate_speculative<'model>(
     } = turn;
     let mut projector = projector;
 
-    // A media turn renders the projector's marker where its attachment sits; a
-    // text turn renders the text-only projection (the empty marker).
-    let shaped = match projector.as_deref_mut() {
-        Some(projector) => {
-            format.apply_with_media_marker(turn, settings, projector.marker())?
-        }
-        None => format.apply(turn, settings)?,
-    };
-
-    // Grammar triggers must outlive the sampler borrow, and the translation is
-    // the ONE rule ([`super::sampling::translate_triggers`]). The templates'
-    // TYPED triggers are handed to `GrammarSpec::Lazy` — never a raw `value`
-    // string, which was the engine-thread panic (a raw `<|tool_call>` is a regex
-    // meaning `<` OR `tool_call>`).
-    let triggers = shaped.grammar_triggers();
-    let grammar_spec = shaped.active_grammar().map(|grammar| {
-        if shaped.grammar_is_lazy() && !triggers.is_empty() {
-            GrammarSpec::Lazy { grammar, triggers }
-        } else {
-            GrammarSpec::Strict(grammar)
-        }
-    });
-
-    // Tokenise the rendered prompt. A model template always prefixes its own
-    // beginning-of-sequence marker, so the tokeniser must not add a second. A
-    // MEDIA prompt is tokenised by the projector instead (the marker is a media
-    // splice point, not text).
-    let budget = shaped.max_tokens;
-    let mut media_plan: Option<super::multimodal::MediaPlan> = match projector.as_deref_mut() {
-        Some(projector) if turn.has_media() => {
-            Some(super::multimodal::plan_turn(projector, turn, &shaped.prompt)?)
-        }
-        _ => {
-            // A MEDIA turn with no projector is the typed refusal — never a silent
-            // text-only answer (R-20.1's negative clause). A text turn needs none.
-            super::multimodal::require_projector(!turn.has_media())?;
-            None
-        }
-    };
-
-    // Defensive context sizing for the TEXT path: keep room for the completion
-    // and drop the OLDEST turns when the conversation does not fit. A prompt that
-    // cannot fit at all is a typed refusal, never a silently empty generation.
-    // A multimodal prompt is NOT truncated (dropping its head would drop template
-    // structure or the attachment itself): it is refused when it does not fit.
-    let mut prompt_truncated = false;
-    let prompt_tokens = match &media_plan {
-        Some(plan) => {
-            // The media-path fit guard is the ONE pure rule (multimodal.rs,
-            // R-5c): a plan that does not fit with its reply is the EXISTING
-            // typed `ContextCreateFailed`, never a silently truncated media turn.
-            super::multimodal::plan_fits_context(
-                plan.n_tokens() as u64,
-                budget,
-                settings.ctx_size,
-            )?;
-            Vec::new()
-        }
-        None => {
-            let mut tokens = model
-                .str_to_token(&shaped.prompt, AddBos::Never)
-                .map_err(|error| {
-                    (
-                        CompanionEngineErrorCode::ContextCreateFailed,
-                        format!("the companion prompt could not be tokenised: {error}"),
-                    )
-                })?;
-            prompt_truncated = truncate_prompt(&mut tokens, settings.ctx_size, budget);
-            if tokens.is_empty() {
-                return Err((
-                    CompanionEngineErrorCode::ContextCreateFailed,
-                    "the companion prompt does not fit the engine's context window.".to_string(),
-                ));
-            }
-            tokens
-        }
-    };
+    // THE shared prologue: shaping, grammar selection, tokenising, the media
+    // plan and the truncation rule are ONE implementation
+    // ([`prepare_turn`]) for BOTH generators (NFR-6).
+    let prepared = prepare_turn(format, model, settings, turn, projector.as_deref_mut())?;
+    let budget = prepared.budget;
+    let prompt_truncated = prepared.prompt_truncated;
 
     // The paired contexts, then the session over them. Every failure here is the
     // R-19.5 typed refusal — there is no fallback branch.
-    let mut target = create_target_context(backend, model, settings)?;
+    let mut target = create_target_context_with(backend, model, settings, config)?;
     let mut draft = create_draft_context(backend, draft_model, &target, settings)?;
-    let mut session = open_session(&mut target, &mut draft)?;
+    let mut session = open_session_with(&mut target, &mut draft, config)?;
 
     tracing::debug!(
         target: "fredo::llm_server",
@@ -686,8 +700,8 @@ pub fn generate_speculative<'model>(
     // The engine's encoded image-token readout (Spec #3244, ST-6; AC-4): taken
     // from the media plan the projector built, `0` for a text turn.
     let mut image_tokens_observed = 0usize;
-    let (tracked_tokens, prompt_positions, prompt_token_count) = match media_plan.take() {
-        Some(plan) => {
+    let (tracked_tokens, prompt_positions, prompt_token_count) = match &prepared.material {
+        PreparedMaterial::Media(plan) => {
             let unavailable = || {
                 (
                     CompanionEngineErrorCode::MmprojInitFailed,
@@ -698,7 +712,7 @@ pub fn generate_speculative<'model>(
             let Some(projector) = projector.as_mut() else {
                 return Err(unavailable());
             };
-            let evaluated = super::multimodal::prefill_plan(&mut session, projector, &plan)?;
+            let evaluated = super::multimodal::prefill_plan(&mut session, projector, plan)?;
             // The plan's chunk token count is the MEDIA-INCLUSIVE prompt token
             // count (text + the projector's visual/audio tokens) — the number the
             // 1120-budget cost is priced from.
@@ -715,14 +729,14 @@ pub fn generate_speculative<'model>(
                 prompt_positions = evaluated.n_pos,
                 "companion multimodal prompt evaluated"
             );
-            (plan.text_tokens, evaluated.n_pos, token_count)
+            (plan.text_tokens.clone(), evaluated.n_pos, token_count)
         }
-        None => {
-            prefill(&mut session, &prompt_tokens)?;
+        PreparedMaterial::Text(tokens) => {
+            prefill(&mut session, tokens)?;
             (
-                prompt_tokens.clone(),
-                prompt_tokens.len() as i32,
-                u32::try_from(prompt_tokens.len()).unwrap_or(u32::MAX),
+                tokens.clone(),
+                tokens.len() as i32,
+                u32::try_from(tokens.len()).unwrap_or(u32::MAX),
             )
         }
     };
@@ -736,7 +750,7 @@ pub fn generate_speculative<'model>(
     let prefill_micros = elapsed_micros(prefill_started);
 
     let mut sampler: LlamaSampler =
-        super::sampling::build_sampler(model, settings, grammar_spec, seed)?;
+        super::sampling::build_sampler(model, settings, prepared.grammar_spec(), seed)?;
     let mut decoder = TokenStreamDecoder::new(model);
     let mut content = String::new();
     let mut stats = MtpStats::default();
@@ -750,6 +764,10 @@ pub fn generate_speculative<'model>(
     let mut last_token = sampler
         .try_sample(session.target_context(), -1)
         .map_err(|error| sampling_failure("sample the companion reply", error))?;
+    // Spec #3281, ST-6: TTFT is captured HERE, from the SAME `Instant` the prefill
+    // span is measured from — so the number is the engine's own clock and covers
+    // exactly "prompt preparation through the first released token".
+    let ttft_micros = elapsed_micros(prefill_started);
     let mut n_past = prompt_positions;
 
     if model.is_eog_token(last_token) {
@@ -891,9 +909,138 @@ pub fn generate_speculative<'model>(
         prompt_tokens: prompt_token_count,
         prefill_micros,
         decode_micros,
+        ttft_micros,
         stopped_on_eog,
         prompt_truncated,
         image_tokens: image_tokens_observed,
         stats,
+    })
+}
+
+// ── The shared prologue (both generators) ───────────────────────────────────
+
+/// The prompt material one turn will evaluate.
+pub enum PreparedMaterial {
+    /// A media turn's tokenised plan (the projector evaluates its chunks).
+    Media(super::multimodal::MediaPlan),
+    /// A text turn's tokenised prompt, already truncated to the window.
+    Text(Vec<LlamaToken>),
+}
+
+/// Everything the shared prologue resolved for one turn.
+///
+/// Both generators ([`generate_speculative_with`] and
+/// [`super::decode_path::generate_plain`]) consume this, so prompt shaping,
+/// grammar selection, tokenising, the media plan and the truncation rule are ONE
+/// rule for the whole engine (NFR-6).
+pub struct PreparedTurn {
+    /// The template render: the grammar, its triggers and the markers live here.
+    pub shaped: super::chat_format::AppliedChatFormat,
+    /// The prompt material to evaluate.
+    pub material: PreparedMaterial,
+    /// The completion budget this turn runs under.
+    pub budget: u32,
+    /// Whether the text prompt had to be truncated to fit the window.
+    pub prompt_truncated: bool,
+}
+
+impl PreparedTurn {
+    /// The grammar this turn is decoded under, borrowing the shaped record.
+    ///
+    /// Grammar triggers must outlive the sampler borrow, and the translation is
+    /// the ONE rule ([`super::sampling::translate_triggers`]). The templates'
+    /// TYPED triggers are handed to [`GrammarSpec::Lazy`] — never a raw `value`
+    /// string, which was the engine-thread panic (a raw `<|tool_call>` is a regex
+    /// meaning `<` OR `tool_call>`).
+    pub fn grammar_spec(&self) -> Option<GrammarSpec<'_>> {
+        let shaped = &self.shaped;
+        let triggers = shaped.grammar_triggers();
+        shaped.active_grammar().map(|grammar| {
+            if shaped.grammar_is_lazy() && !triggers.is_empty() {
+                GrammarSpec::Lazy { grammar, triggers }
+            } else {
+                GrammarSpec::Strict(grammar)
+            }
+        })
+    }
+}
+
+/// The shared prologue: render the template, select the grammar, tokenise (or
+/// plan the media), and size the prompt to the context window.
+///
+/// A MEDIA turn renders the projector's marker where its attachment sits and is
+/// tokenised by the projector; a text turn is tokenised by the model and
+/// truncated from the OLDEST end. A media prompt is never truncated (dropping its
+/// head would drop template structure or the attachment itself) — it is REFUSED
+/// when it does not fit.
+pub fn prepare_turn(
+    format: &ChatFormat,
+    model: &LlamaModel,
+    settings: &SamplingSettings,
+    turn: &ChatTurn,
+    projector: Option<&mut MtmdContext>,
+) -> Result<PreparedTurn, (CompanionEngineErrorCode, String)> {
+    let mut projector = projector;
+
+    let shaped = match projector.as_deref_mut() {
+        Some(projector) => format.apply_with_media_marker(turn, settings, projector.marker())?,
+        None => format.apply(turn, settings)?,
+    };
+
+    // A MEDIA prompt is tokenised by the projector instead (the marker is a media
+    // splice point, not text).
+    let budget = shaped.max_tokens;
+    let media_plan: Option<super::multimodal::MediaPlan> = match &mut projector {
+        Some(projector) if turn.has_media() => {
+            Some(super::multimodal::plan_turn(projector, turn, &shaped.prompt)?)
+        }
+        _ => {
+            // A MEDIA turn with no projector is the typed refusal — never a silent
+            // text-only answer (R-20.1's negative clause). A text turn needs none.
+            super::multimodal::require_projector(!turn.has_media())?;
+            None
+        }
+    };
+
+    let mut prompt_truncated = false;
+    let material = match media_plan {
+        Some(plan) => {
+            // The media-path fit guard is the ONE pure rule (multimodal.rs, R-5c):
+            // a plan that does not fit with its reply is the EXISTING typed
+            // `ContextCreateFailed`, never a silently truncated media turn.
+            super::multimodal::plan_fits_context(
+                plan.n_tokens() as u64,
+                budget,
+                settings.ctx_size,
+            )?;
+            PreparedMaterial::Media(plan)
+        }
+        None => {
+            // A model template always prefixes its own beginning-of-sequence
+            // marker, so the tokeniser must not add a second.
+            let mut tokens = model
+                .str_to_token(&shaped.prompt, AddBos::Never)
+                .map_err(|error| {
+                    (
+                        CompanionEngineErrorCode::ContextCreateFailed,
+                        format!("the companion prompt could not be tokenised: {error}"),
+                    )
+                })?;
+            prompt_truncated = truncate_prompt(&mut tokens, settings.ctx_size, budget);
+            if tokens.is_empty() {
+                return Err((
+                    CompanionEngineErrorCode::ContextCreateFailed,
+                    "the companion prompt does not fit the engine's context window.".to_string(),
+                ));
+            }
+            PreparedMaterial::Text(tokens)
+        }
+    };
+
+    Ok(PreparedTurn {
+        shaped,
+        material,
+        budget,
+        prompt_truncated,
     })
 }

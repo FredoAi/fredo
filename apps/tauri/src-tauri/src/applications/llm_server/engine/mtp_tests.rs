@@ -707,9 +707,9 @@ fn a_session_that_cannot_be_built_fails_with_the_typed_mtp_code() {
         "the pinned target model has no MTP heads, so an Mtp context over it must be refused"
     );
 
-    // The defect can never be a silent non-speculative continue: the refusal has
-    // no successful branch in `generate_speculative` — it propagates as the
-    // typed MtpInitFailed from `create_draft_context` / `open_session`.
+    // The defect can never be a silent continue: the refusal has no successful
+    // branch in the speculative generator — it propagates as the typed
+    // MtpInitFailed from `create_draft_context` / `open_session`.
     let error = refusal.err().map(|error| error.to_string());
     eprintln!(
         "ST-4 TYPED FAILURE: Mtp context over the non-MTP target refused: {:?}",
@@ -736,23 +736,62 @@ fn a_session_that_cannot_be_built_fails_with_the_typed_mtp_code() {
         detail.starts_with("the speculative draft model could not create its draft context:"),
         "detail: {detail}"
     );
-    // And there is no non-speculative fallback to reach: the generator's only
-    // session path is `create_target_context` → `create_draft_context` →
-    // `open_session`, each `?`-propagating the typed failure.
+}
+
+/// R-19.5, RESTATED over the REQUIRED property (Spec #3281, ST-5) — and run
+/// WITHOUT model files, so the inverted pin always EXECUTES.
+///
+/// The pin this replaces BANNED the token `non_speculative` from `mtp.rs`, which
+/// was the right shape while no plain path existed. The design now REQUIRES that
+/// path (AC-5 selects it when the evidence does), so an absence pin there would be
+/// green on the defect and red on the fix (G-526). It is INVERTED — never
+/// deleted — over the two properties that must hold instead:
+///
+///   1. the plain generator EXISTS behind the ONE policy resolver, selected by a
+///      VALUE (`DecodePath`) and never by a failure; and
+///   2. the SPECULATIVE path still cannot be reached without a draft context:
+///      `create_draft_context` → `open_session`, in that order, each
+///      `?`-propagating, with no `.ok()` between them.
+///
+/// The non-vacuity guard runs FIRST: both sources must be present and
+/// non-trivial, so a zero-population scan cannot satisfy the inverted form.
+#[test]
+fn the_decode_path_is_policy_selected_and_the_speculative_construction_still_propagates() {
     let source = include_str!("mtp.rs");
+    let decode_source = include_str!("decode_path.rs");
     assert!(
-        !source.contains("non_speculative") && !source.contains("fallback_generate"),
-        "mtp.rs must not contain a non-speculative fallback path"
+        source.len() > 1_000 && decode_source.len() > 1_000,
+        "the scan universe must be the real sources, not empty ones \
+         (mtp.rs {} bytes, decode_path.rs {} bytes)",
+        source.len(),
+        decode_source.len()
     );
+
+    // (1) The plain path exists, is a named generator, and is reached through the
+    //     ONE dispatcher from the policy value.
+    assert!(
+        decode_source.contains("pub enum DecodePath"),
+        "the plain decode path must exist as a selectable policy value"
+    );
+    assert!(
+        decode_source.contains("pub fn generate_plain"),
+        "the plain generator must exist"
+    );
+    assert!(
+        decode_source.contains("pub fn generate_turn")
+            && decode_source.contains("config.decode_path()"),
+        "the dispatcher must select the path from the resolved configuration"
+    );
+    // (2) The speculative path keeps its construction order and its `?`s.
     let generator_start = source
-        .find("pub fn generate_speculative")
-        .expect("the generator must exist");
+        .find("pub fn generate_speculative_with")
+        .expect("the speculative generator must exist");
     let generator = &source[generator_start..];
     let create = generator
         .find("create_draft_context(backend, draft_model, &target, settings)?")
         .expect("the generator must create the draft context with `?`");
     let session = generator
-        .find("open_session(&mut target, &mut draft)?")
+        .find("open_session_with(&mut target, &mut draft, config)?")
         .expect("the generator must open the session with `?`");
     assert!(
         create < session,
@@ -761,6 +800,13 @@ fn a_session_that_cannot_be_built_fails_with_the_typed_mtp_code() {
     assert!(
         !generator[create..session].contains(".ok()"),
         "a construction failure must never be swallowed with `.ok()`"
+    );
+    // The plain generator is never a fallback: the speculative generator does not
+    // mention it, so no failure site can route into it.
+    assert!(
+        !generator.contains("generate_plain"),
+        "the speculative generator must not mention the plain generator — a failure \
+         must never route into it"
     );
 }
 

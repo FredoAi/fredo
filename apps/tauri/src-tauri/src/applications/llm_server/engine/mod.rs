@@ -39,18 +39,37 @@
 //! * [`kv_cache_spike`] — the quantized-KV-cache prerequisite probe (Spec #3237,
 //!   ST-1): creates one context per candidate cache pair at the shipped window
 //!   and records ggml's own per-buffer memory accounting.
+//! * [`engine_config`] — the no-rebuild configuration lever (Spec #3281, ST-3):
+//!   five `FREDO_COMPANION_TEST_*` axes, one pure rule each, resolved once at
+//!   start, plus the effective-configuration read-back.
+//! * [`decode_path`] — the ONE decode-path dispatcher (Spec #3281, ST-5):
+//!   `DecodePath::Speculative` (the MTP loop) or `DecodePath::Plain` (one token
+//!   per step), selected by POLICY and never by a failure.
+//! * [`reference_config`] — the committed reference launch and its argv parity
+//!   pin (Spec #3281, ST-2).
 //!
 //! Later sub-tasks extend this module (ST-3 streaming, ST-4 MTP, ST-5
 //! multimodal) without redefining the names published here.
 
 pub mod chat_format;
+pub mod decode_path;
 pub mod detokenize;
 pub mod device;
+pub mod engine_config;
 pub mod handle;
 pub mod kv_cache_spike;
 pub mod mtp;
 pub mod multimodal;
 pub mod paths;
+/// The shared reference-launch artifacts and their argv parity pin (Spec #3281,
+/// ST-2).
+///
+/// Test-only: the production engine never parses the record — the maintainer's
+/// `.bat`, its machine twin and this module's comparator exist so the committed
+/// record cannot rot into prose, and the tester's PowerShell runner reads the
+/// JSON directly.
+#[cfg(test)]
+pub mod reference_config;
 pub mod request;
 pub mod sampling;
 pub mod score;
@@ -171,6 +190,12 @@ pub enum CompanionEngineErrorCode {
     EmptyReply,
     /// Engine start exceeded its wall-clock budget.
     StartTimeout,
+    /// A configuration lever value could not be used (Spec #3281, ST-3).
+    ///
+    /// The engine REFUSES to start rather than ignoring the value: a silently
+    /// inert lever produces a number attributed to a configuration the run did
+    /// not use.
+    EngineConfigInvalid,
 }
 
 impl CompanionEngineErrorCode {
@@ -221,6 +246,35 @@ impl CompanionEngineErrorCode {
             Self::StartTimeout => {
                 "The companion took too long to start. Try again, or restart Fredo."
             }
+            // The lever's own detail is built by the refusal that knows the
+            // variable and the domain; this is the fallback sentence for a code
+            // that reached a surface without its lever context.
+            Self::EngineConfigInvalid => {
+                "The companion engine configuration could not be used. Unset the FREDO_COMPANION_TEST_* variables, or pass a value in their documented domain."
+            }
+        }
+    }
+
+    /// The camelCase wire token — the SAME string `serde` emits.
+    ///
+    /// Exists so a CLI diagnostic can carry the typed code inside a prose detail
+    /// (the score report's start-failure line) without a second serde pass. The
+    /// equivalence with the serialised form is pinned by
+    /// [`tests::engine_error_codes_serialize_camel_case`], so the two spellings
+    /// cannot drift.
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            Self::GpuUnavailable => "gpuUnavailable",
+            Self::BackendInitFailed => "backendInitFailed",
+            Self::ModelMissing => "modelMissing",
+            Self::ModelLoadFailed => "modelLoadFailed",
+            Self::MtpInitFailed => "mtpInitFailed",
+            Self::MmprojInitFailed => "mmprojInitFailed",
+            Self::ContextCreateFailed => "contextCreateFailed",
+            Self::Busy => "busy",
+            Self::EmptyReply => "emptyReply",
+            Self::StartTimeout => "startTimeout",
+            Self::EngineConfigInvalid => "engineConfigInvalid",
         }
     }
 }
@@ -284,6 +338,14 @@ pub struct CompanionEngineStartResult {
     pub backend: Option<CompanionBackendKind>,
     /// The device set ggml reports for the loaded model (empty before a load).
     pub devices: Vec<CompanionDeviceInfo>,
+    /// The effective configuration the started session will run (Spec #3281,
+    /// ST-4).
+    ///
+    /// Carried on the START REPLY deliberately: the reply is the terminal outcome
+    /// the caller already waits for, so a diagnostic that reads it cannot race the
+    /// engine thread's own slot publication. `None` on every failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_config: Option<engine_config::EffectiveConfig>,
 }
 
 impl CompanionEngineStartResult {
@@ -295,6 +357,7 @@ impl CompanionEngineStartResult {
             detail: code.detail().to_string(),
             backend: None,
             devices: Vec::new(),
+            engine_config: None,
         }
     }
 
@@ -306,6 +369,7 @@ impl CompanionEngineStartResult {
             detail: detail.into(),
             backend: None,
             devices: Vec::new(),
+            engine_config: None,
         }
     }
 }
@@ -424,12 +488,19 @@ mod tests {
             (CompanionEngineErrorCode::Busy, "\"busy\""),
             (CompanionEngineErrorCode::EmptyReply, "\"emptyReply\""),
             (CompanionEngineErrorCode::StartTimeout, "\"startTimeout\""),
+            (CompanionEngineErrorCode::EngineConfigInvalid, "\"engineConfigInvalid\""),
         ];
         for (code, wire) in codes {
             assert_eq!(
                 serde_json::to_string(&code).expect("serialize code"),
                 wire,
                 "code {code:?} wire name"
+            );
+            // The prose-detail token and the serde token are ONE spelling.
+            assert_eq!(
+                format!("\"{}\"", code.wire_token()),
+                wire,
+                "code {code:?} wire_token must match its serialised form"
             );
             // Every code carries a non-empty curated detail (never a raw string).
             assert!(!code.detail().trim().is_empty(), "code {code:?} has no detail");

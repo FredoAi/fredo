@@ -113,6 +113,10 @@ pub struct TurnMeasurement {
     pub prefill_micros: u64,
     /// Wall-clock token-loop time, in microseconds.
     pub decode_micros: u64,
+    /// Time to FIRST token, in microseconds (Spec #3281, ST-6) — the engine's own
+    /// clock, measured from the same instant as `prefill_micros` to the first
+    /// released token. Never wall-clock in a caller.
+    pub ttft_micros: u64,
     /// How many tokens the turn generated.
     pub generated_tokens: u64,
     /// The ENCODED token count of the turn's image chunk(s) (Spec #3244, ST-6;

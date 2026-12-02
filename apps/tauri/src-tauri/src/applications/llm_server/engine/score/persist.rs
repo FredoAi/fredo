@@ -292,6 +292,7 @@ mod tests {
                     completion_tokens: 8,
                     prefill_micros: 4_000,
                     decode_micros: 9_000,
+                    ttft_micros: 337_591,
                     mtp_drafts_proposed: 5,
                     mtp_drafts_accepted: 3,
                     mtp_draft_calls: 2,

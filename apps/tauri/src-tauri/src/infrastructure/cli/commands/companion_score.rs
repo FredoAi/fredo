@@ -60,6 +60,7 @@ use crate::applications::llm_server::engine::score::{
     MODELS_DIR_LEVER,
 };
 use crate::applications::llm_server::engine::CompanionBackendMode;
+use crate::applications::llm_server::engine::CompanionEngineErrorCode;
 use crate::infrastructure::companion::models::{default_manifest, missing_files};
 
 /// The password-file seam the store endpoint reads (the product's documented
@@ -320,16 +321,31 @@ async fn score_with_models_dir(
     let started = handle.start(engine_paths.clone(), CompanionBackendMode::Auto);
     if !started.success {
         handle.stop();
+        // Spec #3281, ST-4/QA-8: the typed code crosses the CLI boundary INSIDE the
+        // detail, so a refusal names its wire token (`engineConfigInvalid`, …) and
+        // never a generic start failure.
+        let code = started
+            .code
+            .unwrap_or(CompanionEngineErrorCode::BackendInitFailed);
         return (
             ScoreOutcome::Scored(CompanionScoreReport::scored(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
-                format!("the companion engine did not start: {}", started.detail),
+                format!(
+                    "the companion engine did not start: {} — {}",
+                    code.wire_token(),
+                    started.detail
+                ),
             )),
             EXIT_FAIL,
         );
     }
+
+    // Spec #3281, ST-4: the effective configuration the run ACTUALLY used, carried
+    // on the start reply (the reply precedes the engine thread's slot publication,
+    // so reading the slot here would race it).
+    let engine_config = started.engine_config.clone();
 
     let results = runner::score_fixtures(&handle, &set, &engine_paths, CompanionBackendMode::Auto)
         .await;
@@ -366,6 +382,10 @@ async fn score_with_models_dir(
         "{settings_echo}; {passed} of {total} fixtures passed{comparison}{persist_note}"
     );
     let report = CompanionScoreReport::scored(results, regressions, newly_passing, detail);
+    let mut report = report;
+    // The configuration the run used travels with its numbers (R-3.2), so the
+    // reducer can refuse a rung whose report disagrees with its declared levers.
+    report.engine_config = engine_config;
     let exit_code = if report.failed > 0 || !report.regressions.is_empty() {
         EXIT_FAIL
     } else {

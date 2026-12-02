@@ -129,6 +129,10 @@ pub struct ScoreMeasurements {
     /// Wall-clock token-loop time, in microseconds (Spec #3234, ST-5). The decode
     /// rate is `completion_tokens` over this span.
     pub decode_micros: u64,
+    /// Time to FIRST token, in microseconds (Spec #3281, ST-6) — the engine's own
+    /// number, measured from the same instant as `prefill_micros` to the first
+    /// released token.
+    pub ttft_micros: u64,
     /// MTP draft tokens proposed during the turn (diffed for this fixture).
     pub mtp_drafts_proposed: u64,
     /// MTP draft tokens accepted during the turn (diffed for this fixture).
@@ -159,6 +163,13 @@ pub struct CompanionScoreResult {
     pub prefill_micros: u64,
     /// Wall-clock token-loop time, in microseconds (Spec #3234, ST-5).
     pub decode_micros: u64,
+    /// Time to FIRST token, in microseconds (Spec #3281, ST-6) — the engine's own
+    /// `SpeculativeOutcome::ttft_micros`, never a caller-side wall clock.
+    ///
+    /// `0` on a turn that settled WITHOUT a measurement (a typed failure): the
+    /// default is the truthful "not measured", and it must never be published as a
+    /// rate.
+    pub ttft_micros: u64,
     /// MTP draft tokens proposed during the turn (diffed for this fixture).
     pub mtp_drafts_proposed: u64,
     /// MTP draft tokens accepted during the turn (diffed for this fixture).
@@ -182,6 +193,7 @@ impl CompanionScoreResult {
             completion_tokens: measurements.completion_tokens,
             prefill_micros: measurements.prefill_micros,
             decode_micros: measurements.decode_micros,
+            ttft_micros: measurements.ttft_micros,
             mtp_drafts_proposed: measurements.mtp_drafts_proposed,
             mtp_drafts_accepted: measurements.mtp_drafts_accepted,
             mtp_draft_calls: measurements.mtp_draft_calls,
@@ -236,6 +248,14 @@ pub struct CompanionScoreReport {
     pub regressions: Vec<String>,
     /// Fixture ids that newly PASS versus the committed baseline.
     pub newly_passing: Vec<String>,
+    /// The effective engine configuration this run actually used (Spec #3281,
+    /// ST-4). ABSENT KEY when the run produced no session (a start failure or a
+    /// usage error), so a report can never claim a configuration it did not run.
+    ///
+    /// Every raw repeat report carries it, which is what lets the reducer refuse
+    /// a rung whose repeats disagree with the rung's declared levers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_config: Option<super::engine_config::EffectiveConfig>,
     /// A human-readable summary line.
     pub detail: String,
 }
@@ -259,6 +279,9 @@ impl CompanionScoreReport {
             fixtures,
             regressions,
             newly_passing,
+            // Filled by the CLI from the started engine's slot; a report that
+            // never started has no configuration to describe.
+            engine_config: None,
             detail: detail.into(),
         }
     }
@@ -301,6 +324,10 @@ mod tests {
 
     /// The result record serializes with the contract's camelCase field set, so
     /// the persisted span attributes and the printed report share one wire shape.
+    ///
+    /// Spec #3281, ST-6 WIDENS this key set with `ttftMicros` (it previously held
+    /// twelve keys). Removing the field reddens here, and the positive assertion
+    /// below pins that its VALUE is the engine's own reading — never the default.
     #[test]
     fn result_serializes_the_contract_field_set() {
         let record = CompanionScoreResult::passed(
@@ -312,6 +339,7 @@ mod tests {
                 completion_tokens: 12,
                 prefill_micros: 4_000,
                 decode_micros: 9_000,
+                ttft_micros: 337_591,
                 mtp_drafts_proposed: 5,
                 mtp_drafts_accepted: 4,
                 mtp_draft_calls: 2,
@@ -340,11 +368,22 @@ mod tests {
                 "prefillMicros",
                 "promptTokens",
                 "seed",
+                "ttftMicros",
             ]
         );
         assert_eq!(value["fixtureId"], serde_json::json!("text-chat"));
         assert_eq!(value["passed"], serde_json::json!(true));
         assert_eq!(value["detail"], serde_json::json!(""));
+        // The engine's own number reaches the wire, and it is POSITIVE on a scored
+        // turn — a zero would mean the capture site was never reached.
+        assert_eq!(value["ttftMicros"], serde_json::json!(337_591));
+        assert!(
+            value["ttftMicros"].as_u64().is_some_and(|micros| micros > 0),
+            "a scored turn's ttftMicros must be positive: {value}"
+        );
+        // The pre-existing quantities keep their meaning and their presence.
+        assert!(value["prefillMicros"].as_u64().is_some_and(|micros| micros > 0));
+        assert!(value["latencyMs"].as_u64().is_some_and(|millis| millis > 0));
     }
 
     /// A failure record carries its detail and `passed: false`.
