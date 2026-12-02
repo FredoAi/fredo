@@ -338,15 +338,19 @@ impl EngineConfig {
     ///   retained for the reader and never presented as what ran.
     pub fn effective(&self, model_layers: u32) -> EffectiveConfig {
         let decode_path = self.decode_path();
+        // `all` (and no lever) means "every layer this model has"; an explicit
+        // count is reported verbatim, so a clamped request stays readable as what
+        // was ASKED for (audit requirement R-2.2).
+        let requested_layers = match self.gpu_layers {
+            Some(GpuLayersSetting::Layers(count)) => count,
+            Some(GpuLayersSetting::All) | None => model_layers,
+        };
         let requested = RequestedConfig {
             decode_path,
             draft_depth: self.draft_depth(),
             mmap: self.mmap(),
             ubatch: self.ubatch(),
-            gpu_layers: match self.gpu_layers {
-                Some(GpuLayersSetting::Layers(count)) => Some(count),
-                _ => None,
-            },
+            gpu_layers: requested_layers,
         };
 
         let mut not_applied = Vec::new();
@@ -375,21 +379,21 @@ impl EngineConfig {
 
         // gpuLayers: an integer request above the loaded model's layer count is
         // clamped and reported, never presented as what ran.
-        let (effective_layers, layers_applied) = match (requested.gpu_layers, model_layers) {
-            (Some(count), layers) if layers > 0 && count > layers => {
-                not_applied.push(NotAppliedAxis {
-                    axis: "gpuLayers".to_string(),
-                    reason: format!(
-                        "requested {count} exceeds the model's {layers} layers; clamped to {layers}"
-                    ),
-                });
-                (layers, false)
-            }
-            (Some(count), _) => (count, true),
-            // `all`, or no lever: the loaded model's own layer count is what the
-            // full-offload request resolved to.
-            (None, layers) => (layers, true),
-        };
+        let (effective_layers, layers_applied) =
+            match (self.gpu_layers, requested_layers, model_layers) {
+                (Some(GpuLayersSetting::Layers(count)), _, layers)
+                    if layers > 0 && count > layers =>
+                {
+                    not_applied.push(NotAppliedAxis {
+                        axis: "gpuLayers".to_string(),
+                        reason: format!(
+                            "requested {count} exceeds the model's {layers} layers; clamped to {layers}"
+                        ),
+                    });
+                    (layers, false)
+                }
+                _ => (requested_layers, true),
+            };
 
         EffectiveConfig {
             decode_path,
@@ -567,9 +571,14 @@ pub struct RequestedConfig {
     pub mmap: MmapSetting,
     /// The requested prefill batch.
     pub ubatch: u32,
-    /// The requested GPU-layer count; `null` when the request was `all` (or no
-    /// lever was set) — an "every layer" request has no integer to report.
-    pub gpu_layers: Option<u32>,
+    /// The requested GPU-layer count.
+    ///
+    /// Always an integer, because that is the form the load sees: an explicit
+    /// lever count is reported verbatim (so a clamped request is still readable as
+    /// what was ASKED for), and `all` — like no lever at all — reports the loaded
+    /// model's own layer count, which is what "every layer" means once the model
+    /// is known.
+    pub gpu_layers: u32,
 }
 
 /// The effective value of every axis.
@@ -814,7 +823,7 @@ mod tests {
         let config = EngineConfig::default().with_gpu_layers(GpuLayersSetting::Layers(65_535));
         let effective = config.effective(42);
 
-        assert_eq!(effective.requested.gpu_layers, Some(65_535));
+        assert_eq!(effective.requested.gpu_layers, 65_535);
         assert_eq!(effective.effective.gpu_layers, 42);
         assert_eq!(effective.effective.model_layers, 42);
         assert!(!effective.applied.gpu_layers);
@@ -835,6 +844,9 @@ mod tests {
             .effective(42);
         assert!(all.applied.gpu_layers);
         assert_eq!(all.effective.gpu_layers, 42);
+        // `all` reports the model's own layer count as the REQUEST (the form the
+        // harness accepts), never a null.
+        assert_eq!(all.requested.gpu_layers, 42);
         assert!(all.not_applied.is_empty());
     }
 
