@@ -1,0 +1,958 @@
+//! The mock `gh` store — issues, PRs, API, GraphQL and `jq`.
+
+use crate::prelude::*;
+use crate::adapters::mock::{mock_file, mock_next_counter, mock_read, mock_repo_name, mock_write};
+
+
+pub(crate) fn mock_issue_path(n: u32) -> PathBuf {
+    mock_file(&["issues", &format!("{}.json", n)])
+}
+
+
+pub(crate) fn mock_issue_exists(n: u32) -> bool {
+    mock_issue_path(n).exists()
+}
+
+
+pub(crate) fn mock_read_issue(n: u32) -> serde_json::Value {
+    let mut v = mock_read(&mock_issue_path(n))
+        .and_then(|c| serde_json::from_str(&c).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    // PS 5.1 ConvertTo-Json collapses empty arrays to `{}` and single-element
+    // arrays to a bare object; normalize both so the machine always sees real
+    // arrays for `labels` and `comments`.
+    for key in ["labels", "comments"] {
+        if let Some(val) = v.get_mut(key) {
+            if !val.is_array() {
+                *val = serde_json::json!([]);
+            }
+        }
+    }
+    v
+}
+
+
+pub(crate) fn mock_write_issue(n: u32, issue: &serde_json::Value) -> anyhow::Result<()> {
+    mock_write(&mock_issue_path(n), &serde_json::to_string(issue)?)
+}
+
+
+pub(crate) fn mock_pr_path(n: u32) -> PathBuf {
+    mock_file(&["prs", &format!("{}.json", n)])
+}
+
+
+pub(crate) fn mock_read_pr(n: u32) -> serde_json::Value {
+    mock_read(&mock_pr_path(n))
+        .and_then(|c| serde_json::from_str(&c).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+
+pub(crate) fn mock_write_pr(n: u32, pr: &serde_json::Value) -> anyhow::Result<()> {
+    mock_write(&mock_pr_path(n), &serde_json::to_string(pr)?)
+}
+
+
+pub(crate) fn mock_ref_exists(branch: &str) -> bool {
+    mock_file(&["refs", branch]).exists()
+}
+
+
+pub(crate) fn mock_ref_write(branch: &str) -> anyhow::Result<()> {
+    mock_write(&mock_file(&["refs", branch]), "")
+}
+
+
+pub(crate) fn mock_ref_delete(branch: &str) -> anyhow::Result<()> {
+    let _ = std::fs::remove_file(mock_file(&["refs", branch]));
+    Ok(())
+}
+
+
+/// Local-branch refs (`refs/heads/*`) are stored separately from remote refs
+/// (`refs/*`) so the mock can represent a local branch whose upstream is GONE —
+/// the state `prune` must clean. `git branch`/`checkout -b` write here; `git push`
+/// writes the remote store; `git push origin --delete` removes the remote only.
+pub(crate) fn mock_local_ref_path(branch: &str) -> PathBuf {
+    mock_file(&["local-refs", branch])
+}
+
+
+pub(crate) fn mock_local_ref_exists(branch: &str) -> bool {
+    mock_local_ref_path(branch).exists()
+}
+
+
+pub(crate) fn mock_local_ref_write(branch: &str) -> anyhow::Result<()> {
+    mock_write(&mock_local_ref_path(branch), "")
+}
+
+
+pub(crate) fn mock_local_ref_delete(branch: &str) -> anyhow::Result<()> {
+    let _ = std::fs::remove_file(mock_local_ref_path(branch));
+    Ok(())
+}
+
+
+/// Resolve a ref for the mock. A remote-tracking ref (`origin/...` or
+/// `refs/remotes/...`) resolves to `remote-tracking-sha` when that marker is
+/// present — the refresh model behind the stale-base harness leg: `git fetch`
+/// copies `remote-tip-sha` into it, so a pre-fetch resolve sees the stale value
+/// and a post-fetch resolve sees the fresh one. Every other ref is `mock-sha`.
+pub(crate) fn mock_tracking_sha(raw: &str) -> String {
+    if raw.starts_with("origin/") || raw.starts_with("refs/remotes/") {
+        if let Some(sha) = mock_read(&mock_file(&["remote-tracking-sha"])) {
+            let sha = sha.trim().to_string();
+            if !sha.is_empty() {
+                return sha;
+            }
+        }
+    }
+    "mock-sha".to_string()
+}
+
+
+/// Recursively list ref files under a store dir, returning `a/b`-joined names
+/// (the store nests `spec/5` as `spec/5` on disk).
+pub(crate) fn mock_list_refs(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            let name = p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()).unwrap_or_default();
+            if name.is_empty() { continue; }
+            if p.is_dir() {
+                for sub in mock_list_refs(&p) {
+                    out.push(format!("{}/{}", name, sub));
+                }
+            } else {
+                out.push(name);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+
+pub(crate) fn mock_commits_ahead(branch: &str) -> u64 {
+    mock_read(&mock_file(&["commits", branch]))
+        .and_then(|c| c.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+
+pub(crate) fn mock_set_commits_ahead(branch: &str, count: u64) -> anyhow::Result<()> {
+    mock_write(&mock_file(&["commits", branch]), &count.to_string())
+}
+
+
+// ── Mock branch PROVENANCE (#3243) ───────────────────────────────────────────
+// The ownership guard asks git two questions that the mock's placeholder refs
+// cannot answer: which paths a branch's tip carries, and which blob it stores for
+// one of them. `branch-paths/<branch>` declares a synthetic tree (one path per
+// line), and every derived id is a function of (branch, path) — so two branches
+// holding the SAME bytes still produce different ids, and "the blob equals that
+// branch's copy" is a discriminating reading rather than a tautology (G-520).
+
+/// `origin/spec/3201` / `refs/remotes/origin/spec/3201` / `spec/3201` → `spec/3201`.
+pub(crate) fn mock_normalize_branch(rev: &str) -> String {
+    rev.strip_prefix("refs/remotes/")
+        .or_else(|| rev.strip_prefix("refs/heads/"))
+        .or_else(|| rev.strip_prefix("origin/"))
+        .unwrap_or(rev)
+        .to_string()
+}
+
+
+/// Split a `<rev>:<path>` spec. A Windows drive letter (`C:/…`) is not a rev, but
+/// nothing here is ever handed one — rev specs are repo-relative paths only.
+pub(crate) fn mock_split_rev_path(spec: &str) -> (String, String) {
+    match spec.split_once(':') {
+        Some((rev, path)) => (mock_normalize_branch(rev), path.to_string()),
+        None => (String::new(), spec.to_string()),
+    }
+}
+
+
+/// The synthetic tree `branch` carries (from `branch-paths/<branch>`); empty when
+/// the harness never declared one — i.e. that branch carries nothing.
+pub(crate) fn mock_branch_paths(branch: &str) -> Vec<String> {
+    mock_read(&mock_file(&["branch-paths", branch]))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+
+pub(crate) fn mock_branch_carries(branch: &str, path: &str) -> bool {
+    if branch.is_empty() {
+        return false;
+    }
+    if mock_branch_paths(branch).iter().any(|p| p == path) {
+        return true;
+    }
+    // A BRANCH CARRIES THE WHOLE TREE, NOT ITS DELTA (the model fix). Real git answers
+    // `cat-file -e <rev>:<path>` TRUE for every tracked path on every branch, which is
+    // why a trunk path must never be read as an ownership signal. The mock previously
+    // modelled a branch as exactly the paths its fixture CHANGED, so it could not
+    // produce that reading at all — a pin built on it would have "measured" a branch
+    // that git never produces (G-539: the instrument, not the subject). `branch-paths/main`
+    // is the modelled trunk; its path set is on every other branch.
+    branch != "main" && mock_branch_paths("main").iter().any(|p| p == path)
+}
+
+
+/// The blob id `branch` stores for `path` — a function of the PAIR, so two
+/// branches holding the same path never share an id unless the harness says so.
+pub(crate) fn mock_branch_blob(branch: &str, path: &str) -> Option<String> {
+    if !mock_branch_carries(branch, path) {
+        return None;
+    }
+    Some(mock_synth_tip_sha(&format!("{}:{}", branch, path)))
+}
+
+
+/// A deterministic 40-hex id derived from `seed` (FNV-1a, repeated to length).
+pub(crate) fn mock_synth_tip_sha(seed: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut out = String::new();
+    while out.len() < 40 {
+        for b in seed.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        out.push_str(&format!("{:016x}", h));
+        h = h.wrapping_add(0x9e3779b97f4a7c15);
+    }
+    out.truncate(40);
+    out
+}
+
+
+pub(crate) fn mock_contents_path(branch: &str, path: &str) -> PathBuf {
+    mock_file(&["contents", branch, path])
+}
+
+
+/// Emulate the `gh` CLI surface the state machine uses, against the mock store.
+/// Returns exactly what `gh` would print (URLs, JSON) so the machine's parsers
+/// (`rsplit('/')` on created-issue URLs, `--jq`-style field reads, array length
+/// counts) work unchanged.
+pub(crate) fn mock_gh(args: &[&str]) -> anyhow::Result<String> {
+    let sub = args.first().copied().unwrap_or("");
+    match sub {
+        "repo" => {
+            if args[1..].iter().any(|a| *a == "nameWithOwner") {
+                Ok(mock_repo_name())
+            } else {
+                Ok(String::new())
+            }
+        }
+        "issue" => mock_gh_issue(args),
+        "pr" => mock_gh_pr(args),
+        "api" => mock_gh_api(args),
+        "image" => mock_gh_image(args),
+        _ => anyhow::bail!("mock gh: unsupported subcommand `{}` ({})", sub, args.join(" ")),
+    }
+}
+
+
+/// Emulate `gh image <file> [--repo owner/repo]` (the gh-image extension) — returns
+/// the same reference shape it prints for an image so `upload-evidence` can parse the
+/// `user-attachments` URL offline without touching the network.
+pub(crate) fn mock_gh_image(args: &[&str]) -> anyhow::Result<String> {
+    let file = args.get(1).copied().unwrap_or("image.png");
+    let name = std::path::Path::new(file).file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "image.png".to_string());
+    let n = mock_next_counter("asset");
+    Ok(format!("![{}](https://github.com/user-attachments/assets/mock-{})", name, n))
+}
+
+
+pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
+    let op = args.get(1).copied().unwrap_or("");
+    match op {
+        "create" => {
+            let mut title = String::new();
+            let mut body = String::new();
+            let mut label = String::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i] {
+                    "--title" => { title = args.get(i + 1).copied().unwrap_or("").to_string(); i += 2; }
+                    "--body-file" => {
+                        if let Some(f) = args.get(i + 1) {
+                            body = mock_read(&PathBuf::from(f)).unwrap_or_default();
+                        }
+                        i += 2;
+                    }
+                    "--label" => { label = args.get(i + 1).copied().unwrap_or("").to_string(); i += 2; }
+                    _ => { i += 1; }
+                }
+            }
+            let n = mock_next_counter("issue");
+            let issue = serde_json::json!({
+                "number": n,
+                "title": title,
+                "body": body,
+                "state": "OPEN",
+                "labels": if label.is_empty() { serde_json::json!([]) } else { serde_json::json!([{"name": label}]) },
+                "comments": [],
+            });
+            mock_write_issue(n, &issue)?;
+            Ok(format!("https://github.com/{}/issues/{}", mock_repo_name(), n))
+        }
+        "view" => {
+            let n = args.get(2).and_then(|a| a.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("mock gh issue view: no issue number"))?;
+            // Unknown issue numbers (e.g. the harness fixture #633, which exists on
+            // real GitHub but not in a fresh mock store) resolve to a default OPEN
+            // issue with no labels — mirrors gh's behavior for a real-but-empty issue.
+            let issue = if mock_issue_exists(n) { mock_read_issue(n) } else {
+                serde_json::json!({ "number": n, "title": "", "body": "", "state": "OPEN", "labels": [], "comments": [] })
+            };
+            let with_comments = args.iter().any(|a| *a == "--comments");
+            let json_fields = args.windows(2).find(|w| w[0] == "--json").and_then(|w| w.get(1)).copied();
+            let jq = args.windows(2).find(|w| w[0] == "--jq").and_then(|w| w.get(1)).copied();
+            if with_comments {
+                let comments = issue.get("comments").cloned().unwrap_or_else(|| serde_json::json!([]));
+                let out = serde_json::json!({ "comments": comments });
+                if let Some(q) = jq {
+                    return Ok(mock_jq(&out, q));
+                }
+                return Ok(serde_json::to_string(&out)?);
+            }
+            let fields: Vec<&str> = json_fields.map(|f| f.split(',').collect()).unwrap_or_default();
+            if fields.iter().any(|f| *f == "body") && fields.len() == 1 {
+                return Ok(issue.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string());
+            }
+            let mut out = serde_json::json!({});
+            for f in fields {
+                match f {
+                    "state" => { out["state"] = issue.get("state").cloned().unwrap_or_else(|| serde_json::json!("OPEN")); }
+                    "labels" => { out["labels"] = issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([])); }
+                    "title" => { out["title"] = issue.get("title").cloned().unwrap_or_else(|| serde_json::json!("")); }
+                    "body" => { out["body"] = issue.get("body").cloned().unwrap_or_else(|| serde_json::json!("")); }
+                    _ => {}
+                }
+            }
+            if let Some(q) = jq {
+                return Ok(mock_jq(&out, q));
+            }
+            Ok(serde_json::to_string(&out)?)
+        }
+        "comment" => {
+            let n = args.get(2).and_then(|a| a.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("mock gh issue comment: no issue number"))?;
+            let body_file = args.windows(2).find(|w| w[0] == "--body-file").and_then(|w| w.get(1)).copied();
+            let body = body_file.map(|f| mock_read(&PathBuf::from(f)).unwrap_or_default()).unwrap_or_default();
+            // The pipeline's posting principal is a write-access role (`OWNER` in the
+            // mock — the real machine runs as the maintainer / bot-mannequin). Each
+            // comment carries its `authorAssociation` so the trusted-author filter
+            // (ST-4) can distinguish the pipeline's own comments from external ones.
+            let author = env::var("FREDO_MOCK_COMMENT_AUTHOR").unwrap_or_else(|_| "OWNER".into());
+            let mut issue = mock_read_issue(n);
+            let mut comments = issue.get("comments").cloned().unwrap_or_else(|| serde_json::json!([]));
+            comments.as_array_mut().map(|a| a.push(serde_json::json!({ "body": body, "authorAssociation": author })));
+            issue["comments"] = comments;
+            mock_write_issue(n, &issue)?;
+            Ok(String::new())
+        }
+        "edit" => {
+            let n = args.get(2).and_then(|a| a.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("mock gh issue edit: no issue number"))?;
+            let mut issue = mock_read_issue(n);
+            let mut labels: Vec<serde_json::Value> = issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([]))
+                .as_array().cloned().unwrap_or_default();
+            let mut i = 3;
+            while i < args.len() {
+                match args[i] {
+                    "--add-label" => {
+                        if let Some(l) = args.get(i + 1) {
+                            if !labels.iter().any(|x| x["name"].as_str() == Some(*l)) {
+                                labels.push(serde_json::json!({ "name": l }));
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--remove-label" => {
+                        if let Some(l) = args.get(i + 1) {
+                            labels.retain(|x| x["name"].as_str() != Some(*l));
+                        }
+                        i += 2;
+                    }
+                    "--body-file" => {
+                        if let Some(f) = args.get(i + 1) {
+                            issue["body"] = serde_json::json!(mock_read(&PathBuf::from(f)).unwrap_or_default());
+                        }
+                        i += 2;
+                    }
+                    _ => { i += 1; }
+                }
+            }
+            issue["labels"] = serde_json::json!(labels);
+            mock_write_issue(n, &issue)?;
+            Ok(String::new())
+        }
+        "close" => {
+            let n = args.get(2).and_then(|a| a.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("mock gh issue close: no issue number"))?;
+            let mut issue = mock_read_issue(n);
+            issue["state"] = serde_json::json!("CLOSED");
+            mock_write_issue(n, &issue)?;
+            Ok(String::new())
+        }
+        "list" => {
+            // gh issue list --state open --label blocked --json number
+            // gh issue list --state open --search "Parent: Implementation Plan #N" --json number
+            // gh issue list --state open --json number,labels,title   (hardening enumeration, ST-1)
+            let state = args.windows(2).find(|w| w[0] == "--state").and_then(|w| w.get(1)).copied().unwrap_or("");
+            let label = args.windows(2).find(|w| w[0] == "--label").and_then(|w| w.get(1)).copied();
+            let search = args.windows(2).find(|w| w[0] == "--search").and_then(|w| w.get(1)).copied();
+            let json_fields: Vec<String> = args.windows(2).find(|w| w[0] == "--json")
+                .and_then(|w| w.get(1))
+                .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+                .unwrap_or_default();
+            let mut items: Vec<serde_json::Value> = Vec::new();
+            let dir = mock_file(&["issues"]);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    let file = e.path();
+                    let Some(name) = file.file_stem().and_then(|s| s.to_str()) else { continue; };
+                    let Ok(n) = name.parse::<u32>() else { continue; };
+                    let issue = mock_read_issue(n);
+                    let is_open = issue.get("state").and_then(|s| s.as_str()).unwrap_or("") == "OPEN";
+                    let has_label = label.map(|l| issue.get("labels").and_then(|v| v.as_array()).map(|a| a.iter().any(|x| x["name"].as_str() == Some(l))).unwrap_or(false)).unwrap_or(true);
+                    let matches_search = search.map(|q| {
+                        let q = q.trim_matches('"');
+                        let q = q.trim_start_matches("Parent: Implementation Plan #");
+                        let haystack = format!("{} {}", issue.get("title").and_then(|v| v.as_str()).unwrap_or(""), issue.get("body").and_then(|v| v.as_str()).unwrap_or(""));
+                        haystack.contains(q)
+                    }).unwrap_or(true);
+                    if state == "open" && is_open && has_label && matches_search {
+                        let full = serde_json::json!({
+                            "number": n,
+                            "title": issue.get("title").cloned().unwrap_or_else(|| serde_json::json!("")),
+                            "labels": issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([])),
+                            "body": issue.get("body").cloned().unwrap_or_else(|| serde_json::json!("")),
+                        });
+                        items.push(full);
+                    }
+                }
+            }
+            if args.iter().any(|a| *a == "--json") {
+                // Project each item onto the requested `--json` fields (default: number).
+                let frame: Vec<serde_json::Value> = items.iter().map(|it| {
+                    let mut out = serde_json::json!({});
+                    for f in &json_fields {
+                        if let Some(v) = it.get(f.as_str()) {
+                            out[f.as_str()] = v.clone();
+                        }
+                    }
+                    out
+                }).collect();
+                Ok(serde_json::to_string(&serde_json::json!(frame))?)
+            } else {
+                Ok(items.iter().map(|n| n["number"].as_u64().unwrap_or(0).to_string()).collect::<Vec<_>>().join("\n"))
+            }
+        }
+        _ => anyhow::bail!("mock gh issue: unsupported op `{}`", op),
+    }
+}
+
+
+pub(crate) fn mock_gh_pr(args: &[&str]) -> anyhow::Result<String> {
+    let op = args.get(1).copied().unwrap_or("");
+    match op {
+        "list" => {
+            // gh pr list --head spec/N --state open|merged --json number
+            let head = args.windows(2).find(|w| w[0] == "--head").and_then(|w| w.get(1)).copied().unwrap_or("");
+            let state = args.windows(2).find(|w| w[0] == "--state").and_then(|w| w.get(1)).copied().unwrap_or("open");
+            // MEASUREMENT-FAILURE MODEL (#3241) — the sibling defect lives HERE, in
+            // how an unreadable response is turned into a count:
+            //   `gh-list-garbage`   → a 2xx with an unparseable payload (a truncated/
+            //                         garbled response). MUST become a measurement
+            //                         error, never "no merged PR".
+            //   `gh-list-not-array` → valid JSON of the wrong shape (an object where
+            //                         an array was promised).
+            //   `gh-list-fail`      → a hard `gh` failure (non-zero exit).
+            // State-scoped so a test can break ONE read without breaking the other.
+            let marker = |name: &str| -> bool {
+                let base = mock_file(&[name]);
+                if !base.exists() {
+                    return false;
+                }
+                // Content (optional) narrows the marker to one --state value.
+                match mock_read(&base) {
+                    Some(c) if !c.trim().is_empty() => c.trim() == state,
+                    _ => true,
+                }
+            };
+            if marker("gh-list-fail") {
+                anyhow::bail!("gh pr list failed: HTTP 502: Bad Gateway");
+            }
+            if marker("gh-list-garbage") {
+                return Ok("<<< not json: the connection was reset mid-response".to_string());
+            }
+            if marker("gh-list-not-array") {
+                return Ok("{\"message\":\"Bad credentials\"}".to_string());
+            }
+            let mut nums = Vec::new();
+            let dir = mock_file(&["prs"]);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    let file = e.path();
+                    let Some(name) = file.file_stem().and_then(|s| s.to_str()) else { continue; };
+                    let Ok(n) = name.parse::<u32>() else { continue; };
+                    let pr = mock_read_pr(n);
+                    let pr_head = pr.get("head").and_then(|v| v.as_str()).unwrap_or("");
+                    let pr_state = pr.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                    let match_state = if state == "merged" { pr_state == "MERGED" } else { pr_state == "OPEN" };
+                    if pr_head == head && match_state {
+                        // `headRefOid` is gh's durable record of the branch tip that
+                        // was merged — the anchor `verification_status` falls back to
+                        // when `prune` already deleted the `spec/<N>` ref (#3197).
+                        let oid = pr.get("headRefOid").and_then(|v| v.as_str()).unwrap_or("mock-sha");
+                        // `url` is what `maint-pr`'s merged-PR reconciliation records
+                        // on the `maint-pr` event (#3192).
+                        nums.push(serde_json::json!({
+                            "number": n,
+                            "headRefOid": oid,
+                            "url": format!("https://github.com/{}/pull/{}", mock_repo_name(), n),
+                        }));
+                    }
+                }
+            }
+            Ok(serde_json::to_string(&serde_json::json!(nums))?)
+        }
+        "view" => {
+            let p = args.get(2).ok_or_else(|| anyhow::anyhow!("mock gh pr view: no pr number"))?.to_string();
+            let n = p.trim_start_matches('#').parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh pr view: bad pr `{}`", p))?;
+            if !mock_pr_path(n).exists() {
+                anyhow::bail!("mock gh pr view #{}: not found", n);
+            }
+            let pr = mock_read_pr(n);
+            // `mergeable` follows the `spec-merge-conflict` marker so the
+            // `sync-spec-branch` post-merge verification is exercisable offline.
+            let mergeable = if mock_file(&["spec-merge-conflict"]).exists() { "CONFLICTING" } else { "MERGEABLE" };
+            // CHECK ROLLUP (`land-machine-pr`, Delta 3). The stored rollup is the
+            // DEFAULT; the `validate-check` marker overrides it so a pin can drive every
+            // arm — and the DEFAULT is the EMPTY rollup, never a synthetic green. A mock
+            // whose default were "validate: SUCCESS" would make the green pin
+            // indistinguishable from an always-true branch (G-520).
+            //
+            // Content: `success` | `failure` | `pending` | `skipped` | `absent` |
+            // `all-skipped` | `empty`. `all-skipped` is the Delta-3 shape that must
+            // REDDEN: the aggregate `validate` is SUCCESS while every leg SKIPPED.
+            let rollup = if let Some(raw) = mock_read(&mock_file(&["validate-check"])) {
+                let mode = raw.trim();
+                let entry = |name: &str, status: &str, conclusion: &str| serde_json::json!({
+                    "name": name, "status": status, "conclusion": conclusion
+                });
+                match mode {
+                    "absent" | "empty" => serde_json::json!([]),
+                    "success" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SUCCESS"),
+                    ]),
+                    "failure" => serde_json::json!([
+                        entry("validate", "COMPLETED", "FAILURE"),
+                        entry("docs-validate", "COMPLETED", "FAILURE"),
+                    ]),
+                    "pending" => serde_json::json!([
+                        entry("validate", "IN_PROGRESS", ""),
+                        entry("docs-validate", "IN_PROGRESS", ""),
+                    ]),
+                    "skipped" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SKIPPED"),
+                    ]),
+                    "all-skipped" => serde_json::json!([
+                        entry("validate", "COMPLETED", "SUCCESS"),
+                        entry("paths", "COMPLETED", "SUCCESS"),
+                        entry("docs-validate", "COMPLETED", "SKIPPED"),
+                        entry("rust-validate", "COMPLETED", "SKIPPED"),
+                        entry("ui-validate", "COMPLETED", "SKIPPED"),
+                    ]),
+                    _ => pr.get("statusCheckRollup").cloned().unwrap_or_else(|| serde_json::json!([])),
+                }
+            } else {
+                pr.get("statusCheckRollup").cloned().unwrap_or_else(|| serde_json::json!([]))
+            };
+            let out = serde_json::json!({
+                "state": pr.get("state").cloned().unwrap_or_else(|| serde_json::json!("OPEN")),
+                "mergeable": mergeable,
+                "mergeStateStatus": pr.get("mergeStateStatus").cloned().unwrap_or_else(|| serde_json::json!("CLEAN")),
+                "statusCheckRollup": rollup,
+            });
+            Ok(serde_json::to_string(&out)?)
+        }
+        "create" => {
+            // gh pr create --base main --head spec/N --title T --body B
+            let mut base = "main";
+            let mut head = "";
+            let mut title = "";
+            let mut body = "";
+            let mut i = 2;
+            while i < args.len() {
+                match args[i] {
+                    "--base" => { base = args.get(i + 1).copied().unwrap_or("main"); i += 2; }
+                    "--head" => { head = args.get(i + 1).copied().unwrap_or(""); i += 2; }
+                    "--title" => { title = args.get(i + 1).copied().unwrap_or(""); i += 2; }
+                    "--body" => { body = args.get(i + 1).copied().unwrap_or(""); i += 2; }
+                    _ => { i += 1; }
+                }
+            }
+            let n = mock_next_counter("pr");
+            // `headRefOid` mirrors what mock git reports for the branch tip
+            // (`mock-sha`) — the merged-PR anchor for the #3197 close-guard fallback.
+            // `pr-head-sha` overrides it so a test can model a superseded head.
+            let head_oid = mock_read(&mock_file(&["pr-head-sha"]))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "mock-sha".to_string());
+            let pr = serde_json::json!({
+                "number": n,
+                "head": head,
+                "headRefOid": head_oid,
+                "base": base,
+                "title": title,
+                "body": body,
+                "state": "OPEN",
+                "mergeStateStatus": "CLEAN",
+                "statusCheckRollup": [],
+            });
+            mock_write_pr(n, &pr)?;
+            Ok(format!("https://github.com/{}/pull/{}", mock_repo_name(), n))
+        }
+        "close" => {
+            // gh pr close <n> — the maint-pr failed-attempt recovery path closes a
+            // stale OPEN `maint/<N>` PR before recreating it (#3075).
+            let p = args.get(2).ok_or_else(|| anyhow::anyhow!("mock gh pr close: no pr number"))?.to_string();
+            let n = p.trim_start_matches('#').parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh pr close: bad pr `{}`", p))?;
+            if !mock_pr_path(n).exists() {
+                anyhow::bail!("mock gh pr close #{}: not found", n);
+            }
+            let mut pr = mock_read_pr(n);
+            pr["state"] = serde_json::json!("CLOSED");
+            mock_write_pr(n, &pr)?;
+            Ok(String::new())
+        }
+        "merge" => {
+            let p = args.get(2).ok_or_else(|| anyhow::anyhow!("mock gh pr merge: no pr number"))?.to_string();
+            let n = p.trim_start_matches('#').parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh pr merge: bad pr `{}`", p))?;
+            // The machine FORCE-merges the SPEC MAINT PR with `--admin` (the repo has
+            // auto-merge disabled, so `--auto` is not used). A privileged merge applies
+            // immediately; the markers drive the failure branches deterministically:
+            // `maint-merge-closed` → CLOSED (verification errors) and `maint-merge-pending`
+            // → OPEN (the poll times out). Plain `--squash` merges (spec PRs) always merge.
+            let forced = args.iter().any(|a| *a == "--admin" || *a == "--auto");
+            // The MERGE ARGV is recorded so a pin can assert the ABSENCE of `--admin`
+            // — the property that makes `land-machine-pr` reviewed. Reading it off the
+            // source text instead would be a grep, not a measurement of what ran.
+            let _ = mock_write(&mock_file(&["last-pr-merge-args"]), &args.join(" "));
+            let mut pr = mock_read_pr(n);
+            if forced {
+                if mock_file(&["maint-merge-closed"]).exists() {
+                    pr["state"] = serde_json::json!("CLOSED");
+                } else if mock_file(&["maint-merge-pending"]).exists() {
+                    pr["state"] = serde_json::json!("OPEN");
+                } else {
+                    pr["state"] = serde_json::json!("MERGED");
+                }
+            } else {
+                // A non-forced merge (the reviewed route) honours its OWN markers, so a
+                // pin can drive "the merge did not land" without touching the forced
+                // path's levers.
+                if mock_file(&["pr-merge-closed"]).exists() {
+                    pr["state"] = serde_json::json!("CLOSED");
+                } else if mock_file(&["pr-merge-pending"]).exists() {
+                    pr["state"] = serde_json::json!("OPEN");
+                } else {
+                    pr["state"] = serde_json::json!("MERGED");
+                }
+            }
+            mock_write_pr(n, &pr)?;
+            // #3192: model the exact live shape — the merge LANDED remotely but the
+            // command still exited non-zero on its LOCAL post-merge step (gh's
+            // `--delete-branch` checkout refused). The machine must verify the PR's
+            // STATE, not trust the exit code.
+            if mock_file(&["maint-merge-command-error"]).exists() {
+                anyhow::bail!(
+                    "failed to run git: error: Your local changes to the following files would be overwritten by checkout:\n\tapps/tauri/src-tauri/Cargo.toml"
+                );
+            }
+            Ok(String::new())
+        }
+        _ => anyhow::bail!("mock gh pr: unsupported op `{}`", op),
+    }
+}
+
+
+pub(crate) fn mock_gh_api(args: &[&str]) -> anyhow::Result<String> {
+    // gh api repos/owner/repo/contents/PATH?ref=B   (GET, returns {sha} or 404)
+    // gh api -X PUT repos/.../contents/PATH --input F (upsert)
+    // gh api repos/owner/repo/git/ref/heads/B       (GET, returns {ref,object.sha} or 404)
+    let mut rest = &args[1..];
+    let mut method = "GET";
+    if rest.first().map(|a| *a == "-X").unwrap_or(false) {
+        method = rest.get(1).copied().unwrap_or("GET");
+        rest = &rest[2..];
+    }
+    let url = rest.first().map(|s| s.to_string()).unwrap_or_default();
+    let repo = mock_repo_name();
+    // Normalize the URL: repos/<owner>/<repo>/<api-path>
+    let api = url.strip_prefix(&format!("repos/{}/", repo)).unwrap_or(&url);
+    // `gh api graphql …` (the project-status sync). Emulated so the harness can
+    // exercise the real query/mutation shapes offline AND enforce `gh`'s `-F`
+    // type inference (#3071) — see `mock_gh_graphql`.
+    if api == "graphql" {
+        return mock_gh_graphql(rest.get(1..).unwrap_or(&[]));
+    }
+    if api.starts_with("contents/") {
+        let path_and_branch = &api["contents/".len()..];
+        // path may carry `?ref=<branch>`
+        let (path, branch) = match path_and_branch.split_once("?ref=") {
+            Some((p, b)) => (p.to_string(), b.to_string()),
+            None => (path_and_branch.to_string(), "main".to_string()),
+        };
+        let cp = mock_contents_path(&branch, &path);
+        if method == "GET" {
+            if !cp.exists() {
+                anyhow::bail!("HTTP 404 (Not Found): {}", path);
+            }
+            let content = mock_read(&cp).unwrap_or_default();
+            let sha = format!("mock{}", path.len());
+            let encoded = base64::engine::general_purpose::STANDARD.encode(content);
+            return Ok(serde_json::json!({ "sha": sha, "content": encoded }).to_string());
+        }
+        if method == "PUT" {
+            // payload JSON: { message, content (b64), branch, sha? } from --input
+            let input = rest.windows(2).find(|w| w[0] == "--input").and_then(|w| w.get(1)).map(|s| PathBuf::from(s));
+            let payload: serde_json::Value = input
+                .and_then(|p| mock_read(&p))
+                .and_then(|c| serde_json::from_str(&c).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            let content_b64 = payload.get("content").and_then(|c| c.as_str()).unwrap_or("");
+            let content = base64::engine::general_purpose::STANDARD.decode(content_b64).unwrap_or_default();
+            mock_write(&cp, &String::from_utf8_lossy(&content))?;
+            return Ok(serde_json::json!({ "content": { "sha": format!("mock{}", path.len()), "name": path } }).to_string());
+        }
+        if method == "DELETE" {
+            let _ = std::fs::remove_file(&cp);
+            return Ok(String::new());
+        }
+    }
+    if api.starts_with("git/ref/heads/") {
+        let branch = &api["git/ref/heads/".len()..];
+        if method == "GET" {
+            if !mock_ref_exists(branch) {
+                anyhow::bail!("HTTP 404 (Not Found): {}", api);
+            }
+            return Ok(serde_json::json!({ "ref": format!("refs/heads/{}", branch), "object": { "sha": "mock1" } }).to_string());
+        }
+    }
+    if api.starts_with("git/refs/heads/") {
+        let branch = &api["git/refs/heads/".len()..];
+        if method == "DELETE" {
+            mock_ref_delete(branch)?;
+            return Ok(String::new());
+        }
+    }
+    // `-F`/`-f key=value` form fields (used by the lock + interaction-limit calls).
+    let mut form = HashMap::new();
+    {
+        let mut i = 0;
+        while i < rest.len() {
+            if rest[i] == "-f" || rest[i] == "-F" {
+                if let Some(kv) = rest.get(i + 1) {
+                    if let Some((k, v)) = kv.split_once('=') {
+                        form.insert(k.to_string(), v.to_string());
+                    }
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    // Per-conversation lock (ST-1/ST-2): PUT repos/<r>/issues/<n>/lock
+    // gh: gh api -X PUT repos/<r>/issues/<n>/lock -f lock_reason=off-topic
+    // The GitHub "Lock an issue" endpoint is PUT-only (DELETE unlocks); POST 404s.
+    // `lock_reason` is one of GitHub's enum values with a HYPHEN: off-topic, too
+    // heated, resolved, spam. `off_topic` (underscore) is rejected with HTTP 422.
+    // Gates on PUT in LOCKSTEP with `lock_issue` — a mismatch falls through to the
+    // `unsupported path` bail below and silently never exercises the corrected path.
+    if let Some(prefix) = api.strip_prefix("issues/") {
+        let parts: Vec<&str> = prefix.split('/').collect();
+        if parts.len() == 2 && parts[1] == "lock" && method == "PUT" {
+            let n = parts[0].parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh api: bad issue number `{}`", parts[0]))?;
+            let reason = form.get("lock_reason").cloned().unwrap_or_else(|| "off-topic".into());
+            let mut issue = mock_read_issue(n);
+            issue["locked"] = serde_json::json!(true);
+            issue["active_lock_reason"] = serde_json::json!(reason);
+            mock_write_issue(n, &issue)?;
+            return Ok(serde_json::json!({ "locked": true, "active_lock_reason": reason }).to_string());
+        }
+        // Read lock state (ST-1/AC verification): GET repos/<r>/issues/<n>
+        if parts.len() == 1 && method == "GET" {
+            let n = parts[0].parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh api: bad issue number `{}`", parts[0]))?;
+            let issue = if mock_issue_exists(n) { mock_read_issue(n) } else {
+                serde_json::json!({ "number": n, "title": "", "body": "", "state": "OPEN", "labels": [], "comments": [], "locked": false, "active_lock_reason": serde_json::Value::Null })
+            };
+            return Ok(serde_json::to_string(&issue)?);
+        }
+    }
+    // Repo interaction limit (ST-3): PUT repos/<r>/interaction-limits
+    // gh: gh api -X PUT repos/<r>/interaction-limits -f limit=collaborators_only -f expiry=six_months
+    // GitHub's `expiry` enum is one_day/three_days/one_week/one_month/six_months;
+    // `6_months` is rejected with HTTP 422.
+    if api.starts_with("interaction-limits") {
+        if method == "PUT" {
+            let limit = form.get("limit").cloned().unwrap_or_default();
+            let expiry = form.get("expiry").cloned().unwrap_or_default();
+            mock_write(&mock_file(&["interaction-limit.json"]), &serde_json::json!({ "limit": limit, "expiry": expiry }).to_string())?;
+            return Ok(serde_json::json!({ "limit": limit, "expiry": expiry }).to_string());
+        }
+        if method == "GET" {
+            let v = mock_read(&mock_file(&["interaction-limit.json"]))
+                .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+                .unwrap_or_else(|| serde_json::json!({ "limit": "", "expiry": "" }));
+            return Ok(serde_json::to_string(&v)?);
+        }
+    }
+    // Pull requests (ST-2 close-dependabot-prs):
+    //   GET   repos/<r>/pulls?state=open&per_page=100  -> list open PRs (author filter is
+    //                                                     applied client-side by the action)
+    //   PATCH repos/<r>/pulls/<n> -f state=closed       -> close one PR (state enum open|closed)
+    // Gates on GET for the list and PATCH for the close in LOCKSTEP with the action's
+    // `close_pr` helper so a method regression falls through to the bail below.
+    if api == "pulls" || api.starts_with("pulls?") {
+        if method != "GET" {
+            anyhow::bail!("mock gh api: pulls list requires GET, got `{}`", method);
+        }
+        let query = api.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let state_filter: String = query.split('&').find_map(|kv| kv.strip_prefix("state=")).unwrap_or("open").to_string();
+        let mut out = Vec::new();
+        let dir = mock_file(&["prs"]);
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let file = e.path();
+                let Some(name) = file.file_stem().and_then(|s| s.to_str()) else { continue; };
+                let Ok(n) = name.parse::<u32>() else { continue; };
+                let pr = mock_read_pr(n);
+                let pr_state = pr.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                let state_ok = if state_filter == "merged" { pr_state == "MERGED" } else { pr_state == "OPEN" };
+                if !state_ok { continue; }
+                out.push(pr);
+            }
+        }
+        return Ok(serde_json::to_string(&out)?);
+    }
+    if let Some(n_str) = api.strip_prefix("pulls/") {
+        if method != "PATCH" {
+            anyhow::bail!("mock gh api: pulls/<n> close requires PATCH, got `{}`", method);
+        }
+        let n = n_str.parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh api: bad PR number `{}`", n_str))?;
+        let state = form.get("state").cloned().unwrap_or_default();
+        let mut pr = mock_read_pr(n);
+        let new_state = if state == "closed" { "CLOSED" } else { "OPEN" };
+        pr["state"] = serde_json::json!(new_state);
+        mock_write_pr(n, &pr)?;
+        return Ok(serde_json::to_string(&pr)?);
+    }
+    anyhow::bail!("mock gh api: unsupported path `{}`", url)
+}
+
+
+/// Emulate `gh api graphql -f query=… [-f k=v | -F k=v]…` against the mock.
+///
+/// The one behavior that matters here is `gh`'s **`-F` type inference** (#3071):
+/// `-F k=v` coerces an all-digit `v` to a JSON Int, while `-f k=v` always sends a
+/// raw string. GitHub then validates each value against its GraphQL variable's
+/// declared type — an Int against a `String!` variable is rejected
+/// (`Could not coerce value 98236657 to String`). The `canceled` Status
+/// option id (`98236657`) is all digits, so passing it with `-F o=` failed the
+/// whole canceled leg silently; the machine now passes every id with `-f`. This mock
+/// enforces the rule so the regression test FAILS if the machine regresses to `-F`
+/// and PASSES with `-f`. It also returns the JSON shape each project-status query
+/// parses, so the full sync runs offline.
+pub(crate) fn mock_gh_graphql(rest: &[&str]) -> anyhow::Result<String> {
+    // Test hook (#3071 Change 2): force every project-status graphql call to fail
+    // so the harness can exercise the best-effort + failure-recording path.
+    if std::env::var("FREDO_MOCK_GRAPHQL_FAIL").map(|v| v == "1").unwrap_or(false) {
+        anyhow::bail!("mock gh api graphql forced failure (FREDO_MOCK_GRAPHQL_FAIL=1)");
+    }
+    let mut query = String::new();
+    // (variable name, value, passed-via-`-F`) — `-F` values get type inference.
+    let mut vars: Vec<(String, String, bool)> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let flag = rest[i];
+        if flag == "-f" || flag == "-F" {
+            if let Some(kv) = rest.get(i + 1) {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k == "query" {
+                        query = v.to_string();
+                    } else if k != "operationName" {
+                        vars.push((k.to_string(), v.to_string(), flag == "-F"));
+                    }
+                }
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+
+    // Simulate `gh -F` coercion: an all-digit value becomes a JSON number, and a
+    // number against a `String` (or `[String]`) variable is what GitHub rejects.
+    for (name, value, inferred) in &vars {
+        if !*inferred || value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let needle = format!("${}:", name);
+        if let Some(pos) = query.find(&needle) {
+            let base: String = query[pos + needle.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '!' || *c == '[' || *c == ']')
+                .filter(|c| *c != '[' && *c != ']' && *c != '!')
+                .collect();
+            if base == "String" {
+                anyhow::bail!("Could not coerce value {} to String", value);
+            }
+        }
+    }
+
+    // Return the JSON shape each project-status query parses.
+    if query.contains("updateProjectV2ItemFieldValue") {
+        return Ok(serde_json::json!({
+            "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": "PVTI_mock_item" } } }
+        }).to_string());
+    }
+    if query.contains("addProjectV2ItemById") {
+        return Ok(serde_json::json!({
+            "data": { "addProjectV2ItemById": { "item": { "id": "PVTI_mock_item" } } }
+        }).to_string());
+    }
+    if query.contains("items(first:100)") {
+        return Ok(serde_json::json!({
+            "data": { "node": { "items": { "nodes": [] } } }
+        }).to_string());
+    }
+    anyhow::bail!("mock gh api graphql: unrecognized query")
+}
+
+
+/// Minimal `--jq` support for the handful of selectors the machine/harness use.
+pub(crate) fn mock_jq(v: &serde_json::Value, query: &str) -> String {
+    match query {
+        ".body" => v.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string(),
+        ".state" => v.get("state").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+        ".nameWithOwner" => mock_repo_name(),
+        ".comments[].body" => v.get("comments").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|c| c["body"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
+        ".labels[].name" => v.get("labels").and_then(|l| l.as_array()).map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
+        _ => v.to_string(),
+    }
+}

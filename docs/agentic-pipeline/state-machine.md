@@ -1,6 +1,6 @@
 # State Machine Skill (Implemented as Rust Scripts)
 
-> **Status: IMPLEMENTED** as a cross-platform `rust-script` binary: `.opencode/scripts/pipeline-state.rs` (the state machine, metrics reader, audit engine, and integrity verifier all in one). This document is the contract it implements. Agents reach it through the `pipeline-state` skill.
+> **Status: IMPLEMENTED** as a standalone cargo crate (`.opencode/scripts/pipeline/**`) behind a stable `rust-script` shim at `.opencode/scripts/pipeline-state.rs` — the state machine, metrics reader, audit engine, and integrity verifier live in the crate's modules (see [Source layout](#source-layout-the-binding-module-map)); the invocation path is unchanged. This document is the contract it implements. Agents reach it through the `pipeline-state` skill.
 
 ---
 
@@ -25,9 +25,24 @@ Two pieces, working together. The split is deliberate and non-negotiable: **all 
 | Piece | Location | Role |
 |-------|----------|------|
 | **State Machine Skill** | `.opencode/skills/pipeline-state/SKILL.md` | **Minimal.** Does NOT encode the phase model, transition rules, or guard logic — those live only in the script + this doc. It carries how to *invoke* the script and *read* its output (action reference + an operational summary of the exit gates so an agent knows what a transition requires), and is loaded at agent start. |
-| **State Machine Script** | `.opencode/scripts/pipeline-state.rs` | **Does all the work.** Reads real signals (issues, labels, branches, worktrees, templates, comments), computes the current phase, validates guards (prior-phase completeness), **executes the GitHub writes agents request**, appends the metric event, and prints the context block the agent consumes. |
+| **State Machine Script** | `.opencode/scripts/pipeline-state.rs` (the `rust-script` shim) → `.opencode/scripts/pipeline/**` (the crate's modules) | **Does all the work.** Reads real signals (issues, labels, branches, worktrees, templates, comments), computes the current phase, validates guards (prior-phase completeness), **executes the GitHub writes agents request**, appends the metric event, and prints the context block the agent consumes. |
 
 The script is the source of truth for state logic; the skill is static glue. The agent combines both: the skill tells it *how to invoke and read* the script, and the script tells it *where it is right now*. **If the skill ever grows phase descriptions or transition rules, that is a bug** — the skill must never duplicate (and thereby drift from) the script.
+
+### Source layout (the binding module map)
+
+The machine is one standalone cargo crate — `.opencode/scripts/pipeline/` (its own `Cargo.toml` with a `[workspace]` table, a committed `Cargo.lock`, a gitignored `target/`; it is NOT a member of the Tauri workspace). `.opencode/scripts/pipeline-state.rs` is a dependency-free, std-only shim that resolves the manifest, execs `cargo run --quiet --manifest-path <found> -- <argv[1..]>` and propagates the child's exit code verbatim (0/1/2/3). **The invocation path is unchanged:** `rust-script .opencode/scripts/pipeline-state.rs ...` is still the one documented command.
+
+| Module | Owns |
+|--------|------|
+| `src/main.rs` | CLI entry: argv parsing, `main`, the mock-verb gate, `log_error` |
+| `src/ports.rs` | The outward seams: `GithubApi` / `Git` / `Workspace` / `Clock`, `Ports`, `ports()` (the one world-selection point) |
+| `src/domain/` | `config`, `phase` (the phase model — exactly ONE owner), `guards`, `verdict`, `round`, `evidence`, `doc`, `measured` |
+| `src/app/` | `transitions`, `branches`, `comments`, `issues`, `worktree`, `landing`, `root_lease`, `measured`, `dispatch`, `metrics`, `audit`, `verify`, `health`, `improvement` |
+| `src/adapters/` | The only `Command::new(`/`.spawn()` sites: `mod` (the spawn funnel), `gh_cli`, `git_cli`, `fs_workspace`, `clock`, and `mock/` (`mod`, `github`, `git`) — the offline simulator, whose world predicate lives there and nowhere else |
+| `src/commands/` | The verb handlers: `run_action` (kept verbatim until SPEC-2b dissolves it, with a header census naming every verb and its owner), the standalone handler files (`sync_spec_branch`, `align_root`, `maint_pr`, `land_machine_pr`, `dispatch`, `tests_commit`, `triage_init`, and the read verbs), plus `mod` / `help` / `context` / `set_permission` |
+
+**Warm build.** The first invocation in a checkout is a cold compile of the crate and its six dependencies; after that every invocation reuses `.opencode/scripts/pipeline/target/` (per checkout, per worktree, gitignored), so a run costs a cargo fingerprint check plus the action. A module edit takes effect on the very next run — no `--force` is needed.
 
 ---
 
@@ -485,7 +500,7 @@ From the Goodhart research. These are signals, never targets, and never agent re
 ### Loop guards (subagent tool-loop hardening, #2694)
 
 The state machine defends the pipeline against agents that loop on a tool call instead of acting.
-Two guards live in `pipeline-state.rs`. V2 has no `doom_loop` permission action, so they replace
+Two guards live in the machine tree (`.opencode/scripts/pipeline/`, behind the `pipeline-state.rs` shim). V2 has no `doom_loop` permission action, so they replace
 the V1 `doom_loop` recovery layer (see `permissions.md` "Loop mitigation"):
 
 - **`context`-read streak guard:** the `context` action refuses a streak of ≥ `CONTEXT_READ_STREAK_LIMIT` (8)
@@ -524,7 +539,7 @@ the V1 `doom_loop` recovery layer (see `permissions.md` "Loop mitigation"):
 
 ## Build Status
 
-**Implemented:** `pipeline-state.rs` (phase model, transitions, exit guards, Action API, context block, metric append, metrics readers, audit engine, health report, `verify` integrity gate) as a cross-platform `rust-script`. The `pipeline-state` skill is the loader.
+**Implemented:** the machine as a standalone Rust crate (`.opencode/scripts/pipeline/**`) behind the stable `rust-script` shim `.opencode/scripts/pipeline-state.rs` — its modules own the phase model, transitions, exit guards, Action API, context block, metric append, metrics readers, audit engine, health report, and the `verify` integrity gate (see [Source layout](#source-layout-the-binding-module-map)). The `pipeline-state` skill is the loader.
 
 **Remaining:**
 1. **Agent permissions (done):** the single-writer rule is **enforced at the config level**, not just guardrailed. `opencode.json` gives every agent an ordered `agents.<role>.permissions` array (V2) that starts with a catch-all `{ "action": "*", "resource": "*", "effect": "deny" }` — a **default-deny allowlist** — then denies direct pipeline-write commands (`gh issue create/edit/close`, `gh pr merge/close`, `gh label create/edit/delete`, `git push origin main/master`, `git merge main/master`) and explicitly allows only read/execute operations (reads, running the state machine via `rust-script`). Because the state machine runs `gh`/`git` *internally* inside `rust-script`, denying the agent's direct calls does not block the machine. **The spec-branch push (`git push origin HEAD:spec/<N>`, never `main`/`master`/force) is held by exactly two roles**: the `developer` (which delivers the implementation) and the `qa-expert` (the **sole test author**, which must be able to LAND the code-hosted test it authored — the #3201 AC2 second half; see `permissions.md`). Neither holds a tree verb (`checkout`/`reset`/`restore`/`merge`/`worktree`) or a bare `git push`, because the landing cycle runs from a root the machine already aligned. The orchestrator's `git push origin main` is **denied**; the post-audit gate uses `maint-pr` (the machine opens the single `maint/<N>` SPEC MAINT PR) instead. Guardrails now live in the playbooks — the agent `.md` files carry no guardrail text, and the playbooks are the behavioral backstop.

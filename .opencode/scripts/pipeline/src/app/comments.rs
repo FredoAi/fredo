@@ -1,0 +1,585 @@
+//! The comment surface — the timeline drafts, author attribution, comments cache
+//! and the final record.
+
+use crate::prelude::*;
+
+
+/// Fetch the issue's comments carrying `authorAssociation` and partition them into
+/// (trusted, flagged). Trusted = the pipeline's write-capable roles; flagged =
+/// any comment whose author is not a write role. The flagged set is surfaced and
+/// recorded via `flag_untrusted_comments` so an untrusted comment is NEVER silently
+/// treated as agent context (AC5 / REQ-05).
+///
+/// NOTE: `gh issue view`'s `--json` accepted fields do NOT include `authorAssociation`
+/// at the issue level. With `--comments`, each comment object in the `comments`
+/// array already carries `authorAssociation` (GitHub's comment shape), so we request
+/// `--json comments` and read the field per comment. Requesting
+/// `--json comments,authorAssociation` would fail real gh with "unknown field".
+/// Process-level comment cache (F2): one action can read the timeline several
+/// times (phase, entry, verification, verdict round). Cache the raw list per
+/// issue and invalidate it after any comment post (see `clear_comment_cache`).
+pub(crate) static COMMENT_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u32, Vec<serde_json::Value>>>> = std::sync::OnceLock::new();
+
+
+pub(crate) fn comment_cache() -> &'static std::sync::Mutex<HashMap<u32, Vec<serde_json::Value>>> {
+    COMMENT_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+
+/// Drop the cached timeline for an issue after a write (post/close).
+pub(crate) fn clear_comment_cache(issue: u32) {
+    comment_cache().lock().unwrap_or_else(|p| p.into_inner()).remove(&issue);
+}
+
+
+pub(crate) fn issue_comments_partitioned(issue: u32) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let comments: Vec<serde_json::Value> = {
+        let cache = comment_cache();
+        let hit = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&issue).cloned();
+        match hit {
+            Some(v) => v,
+            None => {
+                let json = run_gh(&[
+                    "issue", "view", &issue.to_string(), "--comments", "--json", "comments",
+                ])
+                .unwrap_or_else(|_| "{\"comments\":[]}".to_string());
+                let parsed: serde_json::Value = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
+                let arr = parsed.get("comments").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+                cache.lock().unwrap_or_else(|p| p.into_inner()).insert(issue, arr.clone());
+                arr
+            }
+        }
+    };
+    let mut trusted = Vec::new();
+    let mut flagged = Vec::new();
+    for c in &comments {
+        let assoc = c.get("authorAssociation").and_then(|a| a.as_str()).unwrap_or("");
+        // Fail-closed: an absent/unknown authorAssociation is treated as untrusted.
+        if is_trusted_comment_author(assoc) {
+            trusted.push(c.clone());
+        } else {
+            flagged.push(c.clone());
+        }
+    }
+    (trusted, flagged)
+}
+
+
+/// Record + surface a flagged untrusted comment (AC5). Emits a `guard.fired` metric
+/// event and prints a surfaced note for each unique flagged comment, so the
+/// exclusion from agent context is never silent. The machine's own posting
+/// principal is trusted, so a legit pipeline comment is never flagged here.
+pub(crate) fn flag_untrusted_comments(issue: u32, flagged: &[serde_json::Value]) {
+    let mut seen = flagged_comments_set().lock().unwrap_or_else(|p| p.into_inner());
+    for c in flagged {
+        let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
+        let assoc = c.get("authorAssociation").and_then(|a| a.as_str()).unwrap_or("NONE");
+        let key = format!("{}:{}", issue, body);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let _ = append_event_attrs(issue, "guard.fired", "pipeline-state", "unknown", "blocked",
+            &format!("untrusted comment author ({}) excluded from agent context", assoc),
+            &[("guardId", "untrusted_comment_filter"), ("guardKey", "untrusted_comment_filter"), ("failureClass", "untrusted_comment_excluded_from_context"), ("site", "comment-read")]);
+        println!("GUARD.FIRED: #{} comment by {} excluded from agent context (author not write-capable)", issue, assoc);
+    }
+}
+
+
+/// Title-case a hyphenated agent name for the `*Authored by <Agent>*` footer
+/// (`orchestrator` → `Orchestrator`, `software-architect` → `Software Architect`).
+pub(crate) fn agent_title(agent: &str) -> String {
+    agent
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+
+/// Anti-spoofing (G-223): ensure a machine-posted comment carries its
+/// `*Authored by <Agent>*` footer. Idempotent — a body that already carries a
+/// footer is returned unchanged (the machine is the single writer; the footer
+/// attributes the post to the agent the machine posted it for, never the human
+/// whose `gh` auth was used).
+pub(crate) fn ensure_author_footer(body: &str, agent: &str) -> String {
+    if body.to_lowercase().contains("*authored by") {
+        body.to_string()
+    } else {
+        format!("{}\n\n*Authored by {}*", body.trim_end(), agent_title(agent))
+    }
+}
+
+
+/// Strip a leading machine-owned `## <heading>` header (and the blank lines after
+/// it) from an agent-authored draft, so the machine can prepend its own header
+/// without duplicating one the agent included.
+pub(crate) fn strip_leading_heading(body: &str, heading: &str) -> String {
+    let text = body.strip_prefix('\u{feff}').unwrap_or(body).trim();
+    match text.strip_prefix(heading) {
+        Some(rest) => rest.trim_start().to_string(),
+        None => text.to_string(),
+    }
+}
+
+
+/// Post the ONE `## Final Status` closing comment for a completed issue (the
+/// `close-issue --to-phase done` path). It folds the Orchestrator's outcome/doc-sync
+/// draft (`--body-file`, else the conventional `.opencode/tmp/<issue>/final-status.md`)
+/// and the machine's final metrics into a single message — replacing the former
+/// separate metrics `## Status` comment. The machine owns the header + the metrics
+/// block + the footer (anti-spoofing); the Orchestrator owns the outcome/doc-sync prose.
+pub(crate) fn post_final_status(issue: u32, body_file: Option<&str>) -> anyhow::Result<()> {
+    let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("final-status.md");
+    let raw = match body_file {
+        Some(f) => std::fs::read_to_string(f)
+            .map_err(|e| anyhow::anyhow!("cannot read --body-file {}: {}", f, e))?,
+        None => {
+            if conventional.exists() { std::fs::read_to_string(&conventional)? } else { String::new() }
+        }
+    };
+    let mut content = strip_leading_heading(&raw, "## Final Status");
+    let metrics = final_metrics_text(issue);
+    // Fold the machine metrics into the single `## Metrics` section: replace the
+    // Orchestrator's (template) section in place when present, else append it.
+    if content.lines().any(|l| l.trim() == "## Metrics") {
+        content = replace_section(&content, "metrics", &metrics)?;
+    } else if content.trim().is_empty() {
+        content = format!("## Metrics\n\n{}", metrics);
+    } else {
+        content = format!("{}\n\n## Metrics\n\n{}", content.trim_end(), metrics);
+    }
+    // Machine-computed ad-hoc-script inventory (#3077): a deterministic closing note
+    // listing scripts improvised under the issue's scratch dir. Folded in place when
+    // the Orchestrator's draft already carries the section, else appended.
+    let adhoc = final_adhoc_text(issue);
+    if content.lines().any(|l| l.trim() == "## Ad-hoc Scripts") {
+        content = replace_section(&content, "ad-hoc-scripts", &adhoc)?;
+    } else {
+        content = format!("{}\n\n## Ad-hoc Scripts\n\n{}", content.trim_end(), adhoc);
+    }
+    let body = ensure_author_footer(&format!("## Final Status\n\n{}", content), "orchestrator");
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("final-status-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, body)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+        clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    // Consume the conventional draft so a re-run never re-posts it.
+    if body_file.is_none() && conventional.exists() {
+        let _ = std::fs::remove_file(&conventional);
+    }
+    println!("FINAL STATUS POSTED: #{}", issue);
+    Ok(())
+}
+
+
+/// Verification status of a feature's tester evidence, shared by the testing exit
+/// gate, the audit bundle, `audit-record`, and the `done` close path (Spec #1499
+/// false-PASS hardening). Returns:
+///   (has_evidence, verdict_is_pass, policy, live_evidence, ok, reason)
+/// Rules:
+///   - Only `## Tests Runs` comments count (a Status/Question comment must never be
+///     able to plant the `telemetry_spans` token; the legacy `## Evidence` alias was
+///     removed — G-006/G-029 bug class).
+///   - The verdict must be a clear PASS (a FAIL evidence never advances to audit).
+///   - Under the plan's verification policy (default LIVE), live evidence means a
+///     `## Tests Runs` comment that references `telemetry_spans` (a live query).
+///     `ok` is false unless ALL three hold.
+/// The LATEST `## Tests Runs` comment across the feature issue AND
+/// its plan issue, ordered by GitHub `created_at` (comments arrive oldest-first;
+/// explicit timestamp sort makes the two issues comparable). Returns the body and
+/// the round parsed from a `## Tests Runs (round N)` header (1 when untagged), or
+/// None when no evidence comment exists on either issue. Fixes the cross-issue
+/// stale-mask: a newer FAIL on one issue always beats an older PASS on the other.
+/// Round-aware: the caller (verification_status) uses the round to reject stale
+/// prior-round evidence.
+///
+/// Selection rule: prefer the LATEST comment that carries a `Verdict:` line.
+/// A newer FAIL still beats an older PASS because both carry verdict lines.
+/// When no evidence comment carries a verdict line, fall back to the literal
+/// latest (so the "no `Verdict: PASS` line" fail-closed error still fires).
+pub(crate) fn latest_evidence_comment(issue: u32, plan: Option<u32>) -> Option<(String, u32)> {
+    let mut items: Vec<(String, String, u32)> = Vec::new();
+    let mut issues: Vec<u32> = vec![issue];
+    if let Some(p) = plan { issues.push(p); }
+    for id in issues {
+        // Trusted-author filter (ST-4 / AC5): only write-capable authors can be a
+        // `## Tests Runs` verdict or the latest evidence — an untrusted comment is
+        // excluded (and flagged) so it never becomes trusted input.
+        let (comments, flagged) = issue_comments_partitioned(id);
+        flag_untrusted_comments(id, &flagged);
+        for c in comments {
+            let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
+            // ONE header parser (audit fix C3): match the `## Tests Runs` header on
+            // ANY line, BOM- and leading-whitespace tolerant — mirroring the flush's
+            // already-headed check. Requiring the header at the very start made a
+            // posted verdict invisible to the reader while the flush considered it
+            // headed, which deadlocked the round-advance on #3152.
+            let header = body.lines().find(|l| {
+                l.trim_start_matches('\u{feff}').trim_start().starts_with("## Tests Runs")
+            });
+            if let Some(header) = header {
+                // `## Tests Runs (round N)` → round N; anything else → 1.
+                let round = header.split("round").nth(1)
+                    .and_then(|s| s.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok())
+                    .unwrap_or(1);
+                let ts = c.get("createdAt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                items.push((ts, body.to_string(), round));
+            }
+        }
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    // Latest verdict-carrying comment wins. Fallback to the literal latest
+    // preserves fail-closed when NO comment has a verdict line.
+    items.iter().rev()
+        .find(|(_, b, _)| has_verdict_line(b))
+        .or_else(|| items.last())
+        .map(|(_, b, r)| (b.clone(), *r))
+}
+
+
+/// Post any pending timeline-comment drafts in `.opencode/tmp/<issue>/` as GitHub
+/// comments. Each draft file maps to a titled comment (the triage plan, the
+/// Architect-authored fix plan, the development summary, the tests runs). The file
+/// is consumed (deleted) after posting so a draft is
+/// never posted twice. Runs as a transition side-effect and via the `post-comments`
+/// action. **Best-effort:** a failed comment post is logged, never fatal — a comment
+/// failure must not undo an already-applied phase transition or issue close.
+/// True when a `## Fix Plan (round N)` comment for the CURRENT rework round already
+/// exists on the issue. Makes the retry-compaction idempotent so a manual
+/// `post-comments` flush (or any repeated flush) never posts a SECOND fallback
+/// Fix Plan for a round whose Fix Plan was already authored + posted (G-344).
+pub(crate) fn fix_plan_round_posted(issue: u32, round: u32) -> bool {
+    let needle = format!("## Fix Plan (round {})", round);
+    get_issue_comments(issue).iter().any(|b| b.trim_start().starts_with(&needle))
+}
+
+
+/// True when the feature issue already carries its governing `## Triage Plan`
+/// comment. Used to recover a plan comment that was lost when the
+/// `planning → implementation` transition's comment write failed (e.g. a GitHub
+/// API outage) — the machine must never compact a rework-shaped draft into a
+/// `## Fix Plan` when no governing plan exists to fix (G-259 family; observed
+/// on #3036).
+pub(crate) fn triage_plan_posted(issue: u32) -> bool {
+    get_issue_comments(issue)
+        .iter()
+        .any(|b| b.trim_start().starts_with("## Triage Plan"))
+}
+
+
+/// Recovery for a LOST `## Triage Plan` comment. The plan comment can vanish when
+/// the `planning → implementation` transition's comment write fails during an API
+/// outage, and its assembled `triage-plan.md` draft is then consumed by a manual
+/// `post-comments` flush — which compacts a rework-shaped draft into a spurious
+/// `## Fix Plan`, losing the plan entirely (#3036). When the governing plan comment
+/// is ABSENT and no `triage-plan.md` draft remains, re-assemble it from the
+/// CONVERGED A2A file and post the FULL plan, restoring the issue's single plan
+/// artifact. Idempotent: a present plan comment or a present draft (owned by the
+/// generic flush) short-circuits; a non-converged A2A is never posted. Never fatal
+/// — a recovery failure is surfaced as a warning only.
+pub(crate) fn recover_missing_triage_plan(issue: u32, actor: &str, phase: &str) {
+    if triage_plan_posted(issue) {
+        return;
+    }
+    let dir = match project_root() {
+        Ok(r) => r.join(".opencode").join("tmp").join(issue.to_string()),
+        Err(_) => return,
+    };
+    let draft = dir.join("triage-plan.md");
+    if draft.exists() {
+        return; // a present draft is owned by the generic flush
+    }
+    let a2a = std::fs::read_to_string(triage_a2a_path(issue).unwrap_or_default()).unwrap_or_default();
+    if !a2a.contains("## Convergence: agreed") {
+        return; // never re-post a non-converged plan
+    }
+    if assemble_impl_plan(issue, actor).is_err() {
+        return;
+    }
+    let body = match std::fs::read_to_string(&draft) {
+        Ok(b) => b,
+        Err(_) => return,
+    };
+    match post_one_timeline_comment(issue, actor, phase, &draft, "Triage Plan", &body, 0) {
+        Ok(()) => println!("RECOVERY: re-posted the missing `## Triage Plan` comment on #{}", issue),
+        Err(e) => println!("WARNING: could not re-post the missing Triage Plan on #{}: {}", issue, e),
+    }
+}
+
+
+/// The per-developer verification draft convention: a file named
+/// `dev-verify-<ST-id>.md` maps to the comment title
+/// `Developer <ST-id> — verification`. Shared by the transition flush AND the
+/// `comment` action so both documented channels produce the SAME documented
+/// top-level header (G-405 — the `comment` action's Status-only prefix gate
+/// cannot otherwise reach it). `None` when `name` is not a dev-verify draft.
+pub(crate) fn dev_verify_title(name: &str) -> Option<String> {
+    name.strip_prefix("dev-verify-")
+        .and_then(|s| s.strip_suffix(".md"))
+        .filter(|st| !st.is_empty())
+        .map(|st| format!("Developer {} — verification", st))
+}
+
+
+/// Discover the per-developer verification drafts
+/// (`.opencode/tmp/<issue>/dev-verify-<ST-id>.md`) for the timeline flush. The
+/// `<ST-id>` varies per developer, so the flush list cannot be a static const;
+/// the comment title is DERIVED from the filename (`dev_verify_title`). Sorted by
+/// filename so the flush order is deterministic (and therefore idempotent across
+/// repeated flushes).
+pub(crate) fn dev_verify_drafts(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(title) = dev_verify_title(&name) {
+            out.push((name, title));
+        }
+    }
+    out.sort();
+    out
+}
+
+
+/// True when the issue already carries a per-developer verification comment with
+/// this title. Makes the `dev-verify-*.md` flush idempotent against a draft
+/// already posted through the documented `comment` action — the two channels
+/// never double-post the same developer's record (G-405).
+///
+/// The match is LINE-ANCHORED, not only at the body start: an older
+/// `## Status`-headed verification carries the documented header NESTED on its
+/// own line below `## Status` (observed on #3080, where the `comment` action
+/// prepended `## Status` and the developer's
+/// `## Developer <ST-id> — verification` heading sat under it). A body-start-only
+/// check would miss it and re-post the stale draft as a duplicate.
+pub(crate) fn dev_verify_posted(issue: u32, title: &str) -> bool {
+    let needle = format!("## {}", title);
+    get_issue_comments(issue)
+        .iter()
+        .any(|b| b.lines().any(|l| l.trim_start().starts_with(&needle)))
+}
+
+
+pub(crate) fn post_pending_comments(issue: u32, actor: &str, phase: &str, from: Option<&str>, dest: Option<&str>) -> anyhow::Result<()> {
+    let dir = project_root()?.join(".opencode").join("tmp").join(issue.to_string());
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    // ONE round authority (audit fix B1): `round_authority` derives both the ending
+    // round (Tests Runs) and the entering round (Fix Plan + Development Summary)
+    // from a single event-log read, so the artifacts can never disagree (G-427).
+    let (ending_round, entering_round) = round_authority(issue);
+    // The flush work list: the static phase drafts in fixed order, with the
+    // per-developer verification drafts (`dev-verify-<ST-id>.md`, discovered
+    // dynamically — the `<ST-id>` varies) inserted BEFORE the assembled roll-up so
+    // each developer's record precedes `## Development Summary`. G-405: the
+    // `comment` action posts the per-developer verification at implementation
+    // (the primary channel), and this flush is the transition-time safety net —
+    // both produce the documented `## Developer <ST-id> — verification` header,
+    // and `dev_verify_posted` keeps them idempotent (never a duplicate).
+    let mut work: Vec<(String, String)> = vec![
+        ("triage-plan.md".to_string(), "Triage Plan".to_string()),
+        ("fix-plan.md".to_string(), "Fix Plan".to_string()),
+    ];
+    work.extend(dev_verify_drafts(&dir));
+    work.push(("dev-summary.md".to_string(), "Development Summary".to_string()));
+    work.push(("tests-runs.md".to_string(), "Tests Runs".to_string()));
+    for (fname, title) in &work {
+        let fname = fname.as_str();
+        let title = title.as_str();
+        let p = dir.join(fname);
+        if !p.exists() {
+            continue;
+        }
+        let body = match std::fs::read_to_string(&p) {
+            Ok(b) => b,
+            Err(e) => { println!("WARNING: could not read {} ({}) — skipping", fname, e); continue; }
+        };
+        // Anti-spoofing: a timeline draft must carry the template's `*Authored by
+        // <Agent>*` footer, else it is never auto-posted as a bot comment.
+        if !body.to_lowercase().contains("*authored by") {
+            let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", &format!("anti-spoofing: {} lacks an '*Authored by <Agent>*' footer — not posting", fname), &[("guardId", "G-223"), ("guardKey", "draft_author_footer_absent"), ("failureClass", "unattributed_draft_posted"), ("site", "post-comments")]);
+            println!("WARNING: {} lacks an '*Authored by <Agent>*' footer — not posting (anti-spoofing)", fname);
+            continue;
+        }
+        // G-405 idempotency: a per-developer draft already posted through the
+        // documented `comment` action is consumed, never re-posted as a duplicate.
+        if fname.starts_with("dev-verify-") && dev_verify_posted(issue, title) {
+            let _ = std::fs::remove_file(&p);
+            println!("SKIPPED: {} — the `{}` comment is already posted", fname, title);
+            continue;
+        }
+        // PO feedback (#2688) + evidence renderability (#2756): a `## Tests Runs` draft
+        // MUST carry a literal `Verdict:` line and MUST reference every screenshot by
+        // an `https://` URL. REFUSED (draft kept for the tester to fix) so the timeline
+        // never receives an unparseable verdict or unviewable evidence. The gate is
+        // shared with `reconcile-verdict` (one implementation, no bypass).
+        if fname == "tests-runs.md" {
+            if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&body) {
+                let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", msg, &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "post-comments")]);
+                if gid == "G-013" {
+                    println!("WARNING: tests-runs.md lacks a `Verdict:` line — not posting (template format). Fix the draft, then re-run post-comments.");
+                } else {
+                    println!("WARNING: tests-runs.md references a screenshot by bare filename or local path — not posting (unviewable evidence). Run `upload-evidence --image <screenshot>` PER AC and paste the returned https:// user-attachment URL into that AC's Screenshot cell; write `n/a — not visually observable` for backend-only ACs. Then re-run post-comments.");
+                }
+                continue;
+            }
+        }
+        // Retry-round compaction (PO feedback, #2688; Architect-authored Fix Plan,
+        // #2756): a rework re-entry into implementation (prior `phase.started` for
+        // implementation exists) does NOT re-post the full plan. The Software
+        // Architect authors `.opencode/tmp/<issue>/fix-plan.md` (root-cause +
+        // fix scope from the tester's FAIL verdict) and the machine posts it as the
+        // round's `## Fix Plan (round N)`; only when no authored draft exists does
+        // the machine fall back to compacting the plan draft (checklist + risks).
+        // The full `## Triage Plan` is posted once at the first triage →
+        // implementation. A RESCOPE re-entry (`implementation → planning →
+        // implementation`, source phase `planning`) re-posts the FULL re-converged
+        // plan — the scope changed, so the old plan comment is superseded, not
+        // "unchanged" (the Fix Plan preamble says the full plan is unchanged, which
+        // is false after a rescope). Manual flushes (`from == None`) keep the
+        // prior-implementation behavior.
+        // The rework re-entry into implementation: a tester-FAIL rework
+        // (`testing → implementation`) or an audit restart
+        // (`audit → post-audit → implementation`). `post-audit` is a rework source
+        // too — the fix plan authored during the post-audit is posted on the
+        // post-audit → implementation transition. A manual flush (`from == None`)
+        // or the `audit-record` flush keeps the prior-implementation heuristic.
+        // B2: when the source phase is known (a transition flush), require the
+        // DESTINATION to be implementation — a `testing -> audit` PASS leg shares
+        // `from == testing` and must not post a stray Fix Plan (G-095/G-339). A
+        // manual / audit-record flush (`from == None`) keeps the prior-implementation
+        // heuristic.
+        let is_rework_reentry = match from {
+            Some(src) => dest == Some("implementation") && (src == "testing" || src == "post-audit"),
+            None => prior_phase_entries(issue, "implementation") > 0, // manual flush / audit-record flush
+        };
+        let authored_fix_plan = dir.join("fix-plan.md").exists();
+        let (post_title, post_body) =         if fname == "fix-plan.md" {
+            if !is_rework_reentry {
+                let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", "stray fix-plan.md on a first implementation entry — not posting", &[("guardId", "G-339"), ("guardKey", "stray_fix_plan_first_entry"), ("failureClass", "spurious_fix_plan_posted"), ("site", "post-comments")]);
+                println!("WARNING: fix-plan.md present but this is not a rework re-entry — not posting (kept on disk)");
+                continue;
+            }
+            // Per-round root-cause classification (audit follow-up): the Architect
+            // MUST declare `Root cause class: defect|technique|environment|scope` in
+            // the fix plan — the tester-FAIL loop is where most rounds burn, and
+            // without this line the SI cannot trend WHY. Fail-closed: an unclassified
+            // draft is kept (never posted) until the Architect classifies it.
+            match parse_root_cause_class(&body) {
+                None => {
+                    let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", "fix-plan refused: missing/invalid 'Root cause class:' line", &[("guardId", "fix_plan_unclassified"), ("guardKey", "fix_plan_root_cause_class"), ("failureClass", "unclassified_rework_round"), ("site", "post-comments")]);
+                    println!("WARNING: fix-plan.md lacks a valid 'Root cause class: defect|technique|environment|scope' line — not posting. The Architect must classify this round's failure; fix the draft, then re-run.");
+                    continue;
+                }
+                Some(class) => {
+                    append_event_attrs(issue, "rework.rootcause", actor, phase, "success",
+                        &format!("fix plan classifies this round's root cause as {}", class),
+                        &[("rootCause", class)])?;
+                }
+            }
+            (format!("Fix Plan (round {})", entering_round), body)
+        } else if fname == "triage-plan.md" {
+            if is_rework_reentry {
+                // H2: ONE fix-plan channel. A rework round's scope must be the
+                // Architect-authored `fix-plan.md`; the machine no longer derives a
+                // Fix Plan from the plan draft. Consume the stale plan draft when the
+                // authored Fix Plan exists; otherwise keep it and warn.
+                if authored_fix_plan || fix_plan_round_posted(issue, entering_round) {
+                    let _ = std::fs::remove_file(&p);
+                    println!("SKIPPED: triage-plan.md compaction — the authored Fix Plan replaces it");
+                } else {
+                    println!("WARNING: triage-plan.md present on a rework re-entry — not posting. The Software Architect must author `.opencode/tmp/{}/fix-plan.md` (root-cause classified) for round {} (H2: fallback compaction removed).", issue, entering_round);
+                }
+                continue;
+            }
+            (title.to_string(), body)
+        } else {
+            (title.to_string(), body)
+        };
+        let stamp_round = if post_title == "Tests Runs" {
+            ending_round
+        } else if post_title == "Development Summary" {
+            entering_round
+        } else {
+            0
+        };
+        match post_one_timeline_comment(issue, actor, phase, &p, &post_title, &post_body, stamp_round) {
+            Ok(()) => {}
+            Err(e) => {
+                // A failed timeline post must be OBSERVABLE, not silent: a lost
+                // plan/verdict comment is otherwise invisible until an agent
+                // notices the gap (observed #3036 — the `## Triage Plan` post
+                // failed during an API outage and the loss was never surfaced).
+                let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked",
+                    &format!("timeline comment post failed for {}: {}", fname, e),
+                    &[("guardId", "G-359"), ("guardKey", "timeline_post_failed"), ("failureClass", "timeline_comment_lost"), ("site", "post-comments")]);
+                println!("WARNING: could not post {} comment ({}): {}", post_title, fname, e);
+            }
+        }
+    }
+    Ok(())
+}
+
+
+/// Post a single timeline-comment draft (writes `## <title>` + body, posts it,
+/// consumes the file). Retry-relevant timeline comments (Development Summary,
+/// Tests Runs) get a machine-stamped `(round N)` header — the round is
+/// derived from the event log (`retry_state` / the testing-entry count), never
+/// written by the drafting agent, so the GitHub timeline is unambiguously
+/// round-tagged and round-1/round-2 verdicts never collide. The Development
+/// Summary stamps the round whose testing entry is being created (count + 1);
+/// Tests Runs stamps the round that is ending. Triage Plan is a round-1-only
+/// artifact and stays untagged.
+pub(crate) fn post_one_timeline_comment(issue: u32, actor: &str, phase: &str, p: &std::path::Path, title: &str, body: &str, round: u32) -> anyhow::Result<()> {
+    const ROUND_TAGGED: &[&str] = &["Development Summary", "Tests Runs"];
+    // G-020 on the timeline path (audit fix): the `comment` action refuses a second
+    // verdict-carrying comment per round, but this path bypassed it — two
+    // tests-runs.md flushes in one round BOTH posted. A verdict-carrying
+    // `## Tests Runs` post is refused when the round already has one (the draft is
+    // KEPT so the tester can reconcile, mirroring the other draft-refusal guards).
+    if title == "Tests Runs" && has_verdict_line(body) {
+        if count_verdict_comments_in_round(issue, round) > 0 {
+            append_event_attrs(issue, "guard.fired", actor, phase, "blocked", "G-020 timeline dedup: refusing a second verdict-carrying ## Tests Runs post in this round", &[("guardId", "G-020"), ("guardKey", "timeline_dedup"), ("failureClass", "tester_duplicate_verdict_posting"), ("site", "post-comments")])?;
+            println!("WARNING: a verdict-carrying ## Tests Runs comment already exists for round {} — not posting (G-020). Reconcile into the existing verdict, then re-run.", round);
+            return Ok(());
+        }
+    }
+    let header = if ROUND_TAGGED.contains(&title) {
+        // The round is supplied by the caller (ONE round authority, B1) — never
+        // re-derived here. Tests Runs receives the ending round; Development Summary
+        // receives the round being entered.
+        format!("{} (round {})", title, round)
+    } else {
+        title.to_string()
+    };
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("timeline-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    // G-405 no-double-head: never prepend a header the draft already carries on
+    // its own line. A `dev-verify-<ST-id>.md` draft may include the documented
+    // `## Developer <ST-id> — verification` heading itself; unconditionally
+    // prepending it produced a doubled header on #3080
+    // (`## Developer ST-1 — verification` twice).
+    let already_headed = body.lines().any(|l| l.trim_start().starts_with(&format!("## {}", header)));
+    let content = if already_headed { body.to_string() } else { format!("## {}\n\n{}", header, body) };
+    std::fs::write(&tmp, content)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+        clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(p);
+    println!("COMMENTED: {} on #{}", header, issue);
+    append_event(issue, "comment", actor, phase, "success", &format!("posted {} comment", header))?;
+    Ok(())
+}

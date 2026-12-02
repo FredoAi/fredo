@@ -219,6 +219,11 @@ apps/browser-extension-svelte
 # OpenCode agent runtime state
 .opencode/state/
 
+# The pipeline state machine's OWN cargo crate (Spec #3202). The build target lives
+# beside the crate (per-checkout, per-worktree) and is never committed; Cargo.toml +
+# Cargo.lock are.
+.opencode/scripts/pipeline/target/
+
 # Agentic-pipeline scratch (not committed). Test evidence is uploaded to GitHub as
 # user-attachments (`gh image`); the evidence ignore stays for legacy committed
 # evidence already on main / old spec branches.

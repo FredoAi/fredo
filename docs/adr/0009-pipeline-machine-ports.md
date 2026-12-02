@@ -4,8 +4,12 @@
 
 ## Context
 
-`.opencode/scripts/pipeline-state.rs` is one compilation unit that contains the pipeline's phase
-model AND every outward dependency it has: the `gh` CLI, git, the filesystem and the wall clock. Two
+The pipeline machine is reached through one stable entry point — `.opencode/scripts/pipeline-state.rs`,
+invoked as a `rust-script` — and at the time of this decision that entry point was a single
+compilation unit that contained the pipeline's phase model AND every outward dependency it had: the
+`gh` CLI, git, the filesystem and the wall clock. (Slice #3202 later restates it as a cargo crate of
+modules under `.opencode/scripts/pipeline/` behind that unchanged entry point; the shape this record
+fixes is what made that move a relocation rather than a redesign.) Two
 of those dependencies were chosen by a boolean evaluated inside the call itself — `fn run_gh` and
 `fn run_cmd` each began `if mock_mode() { ... }`. The consequence was that "which world am I in" was
 not a decision the program made once; it was re-made at every external call, and a phase decision
