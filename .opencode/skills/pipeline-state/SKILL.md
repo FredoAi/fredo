@@ -7,7 +7,7 @@ description: Loader for the pipeline state machine. Run this skill FIRST wheneve
 
 This is a **thin loader**. It does NOT contain the phase model, transition rules, guard logic, or metrics — all of that lives in the script (`.opencode/scripts/pipeline-state.rs`) and `docs/agentic-pipeline/state-machine.md`. The action table below includes an operational summary of the exit gates so an agent knows what a transition requires; the authoritative definitions remain in the script + state-machine.md.
 
-> **One script owns the pipeline.** `pipeline-state.rs` is a `rust-script` (Rust, cross-platform). It is the state machine AND the metrics/audit/health engine — all deterministic pipeline operations live here. Run it via `rust-script`; it compiles on first use, then is cached.
+> **One machine owns the pipeline.** It is invoked as `rust-script .opencode/scripts/pipeline-state.rs ...` — a dependency-free shim over a standalone cargo crate at `.opencode/scripts/pipeline/` (one module per concern, e.g. `domain/`, `app/`, `adapters/`, `commands/`). It is the state machine AND the metrics/audit/health engine — all deterministic pipeline operations live there. The first invocation in a checkout is a cold build; later invocations reuse `pipeline/target/`.
 
 ## What to do at wake (always)
 

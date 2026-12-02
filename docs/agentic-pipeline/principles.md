@@ -135,7 +135,7 @@ Every issue ends with an **independent audit**, performed by the **Auditor** —
 The state machine (the `pipeline-state` script, `pipeline.json`, `state-machine.md`, and the `pipeline-state` skill) is both the pipeline's referee and a pipeline asset. Two distinct relationships, kept separate:
 
 - **Runtime authority is non-negotiable.** During a run, the state machine is the single writer and phase authority (principle 2 point 8), and that authority applies to the Machinist exactly like every other agent. No agent bypasses it — no direct `gh`/`git` pipeline writes, no improvised transitions, no hand-editing the state. The single-writer rule has no owner exemption.
-- **Maintenance is the Machinist's.** The state machine is a pipeline script, and the Machinist owns its code: it fixes, hardens, and extends `pipeline-state.rs`, `pipeline.json`, `state-machine.md`, and the `pipeline-state` skill. It is the *only* agent that edits the state machine's logic.
+- **Maintenance is the Machinist's.** The state machine is a pipeline asset, and the Machinist owns its code: it fixes, hardens, and extends the machine tree — the `pipeline-state.rs` shim and the `.opencode/scripts/pipeline/**` crate it fronts — plus `pipeline.json`, `state-machine.md`, and the `pipeline-state` skill. It is the *only* agent that edits the state machine's logic.
 
 This document — **the principles themselves — are above every agent**, including the Orchestrator, Auditor, SelfImprover, Toolsmith, and Machinist. They *follow* these principles; they do not own them. A role may flag a principle-level problem (a rule that caused a failure) to the human, but it cannot rewrite the rules to make a failure pass.
 
