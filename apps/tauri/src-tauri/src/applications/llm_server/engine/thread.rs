@@ -330,15 +330,20 @@ pub fn run(receiver: Receiver<EngineCommand>, slot: Arc<Mutex<EngineSlot>>) {
                         },
                     );
                 }
-                // The clone must be released so the consumer's channel CLOSES and
-                // the turn always terminates — a caught panic no longer leaves the
-                // reader waiting for a `Finished` that will never come.
-                drop(events);
                 // Publish the cumulative MTP counters (R-19.1's observable) and
-                // the terminal state of this turn. The process-cumulative total is
-                // carried forward so a later restart does not reset it.
+                // the terminal state of this turn BEFORE the channel closes. The
+                // process-cumulative total is carried forward so a later restart
+                // does not reset it.
                 carried_mtp = engine.mtp_stats;
                 publish(&slot, engine.snapshot());
+                // The clone is released LAST: the channel CLOSE is the consumer's
+                // settle signal, so this turn's counters are published into the
+                // slot BEFORE it — a consumer that observes the settle must observe
+                // the counters it settles with (the score runner diffs them across
+                // the close). Releasing it last also guarantees the turn always
+                // terminates: a caught panic no longer leaves the reader waiting
+                // for a `Finished` that will never come.
+                drop(events);
             }
             EngineCommand::OneShot(request) => {
                 let request = *request;

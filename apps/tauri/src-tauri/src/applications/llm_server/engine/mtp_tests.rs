@@ -837,6 +837,135 @@ fn the_decode_path_is_policy_selected_and_the_speculative_construction_still_pro
     );
 }
 
+/// AC-5's MODEL-FREE half (Spec #3281 round 3, ST-301 / 1b).
+///
+/// `sumMtpDraftsProposed == 0` on the plain leg is NECESSARY BUT NOT SUFFICIENT:
+/// the plain generator hard-codes its outcome stats to `MtpStats::default()`, so a
+/// plain path that still opened and drove a draft session would report 0 as well.
+/// This pin proves the stronger property without any model files: the plain
+/// generator's own body cannot reach a drafter — none of the four call forms that
+/// construct or drive one appears inside `generate_plain`.
+///
+/// The scan universe is the brace-matched BODY ([`function_body`]), never
+/// "signature to end of file": the file's own doc prose names the drafter, and a
+/// scan to EOF would redden on prose instead of on a call (G-468).
+#[test]
+fn the_plain_generator_never_constructs_a_draft_session() {
+    let source = include_str!("decode_path.rs");
+    let body = function_body(source, "pub fn generate_plain");
+    // NON-VACUITY FIRST: the extracted slice must be the REAL generator body and
+    // must carry the two sites that prove it, so an extraction that grabbed the
+    // wrong range cannot pass by scanning nothing.
+    assert!(
+        body.len() > 1_000,
+        "the extracted plain-generator body must be the real body, not a stray \
+         slice ({} bytes)",
+        body.len()
+    );
+    assert!(
+        body.contains("model.new_context("),
+        "the plain generator's target-context construction must be inside the \
+         extracted body"
+    );
+    assert!(
+        body.contains("MtpStats::default()"),
+        "the plain generator's zeroed outcome stats must be inside the extracted body"
+    );
+    // THE PROPERTY: the plain body never reaches a drafter.
+    if let Some(form) = constructs_a_draft_session(body) {
+        panic!(
+            "the plain generator must never reach a drafter, but its body calls \
+             `{form}` — the plain path is only non-speculative if it cannot \
+             construct or drive a draft session"
+        );
+    }
+    // REDDENING CONTROL (G-520): the same predicate FIRES on an injected call, so
+    // the absence above is a reading rather than an unreadable zero.
+    assert_eq!(
+        constructs_a_draft_session(
+            "fn injected() { let s = create_draft_context(b, m, &t, settings)?; }"
+        ),
+        Some("create_draft_context("),
+        "the drafter predicate must be able to redden on a real draft call"
+    );
+}
+
+/// The four call forms in this engine that construct or drive a drafter. A plain
+/// generator that contains any of them is speculative in substance even if its
+/// stats read zero.
+fn constructs_a_draft_session(body: &str) -> Option<&'static str> {
+    const DRAFT_CALL_FORMS: [&str; 4] = [
+        "create_draft_context(",
+        "open_session_with(",
+        "draft_context_mut(",
+        ".draft(",
+    ];
+    DRAFT_CALL_FORMS.iter().copied().find(|form| body.contains(*form))
+}
+
+/// The MTP-counter ORDERING pin (Spec #3281 round 3, ST-301 / 1c).
+///
+/// The channel CLOSE is the consumer's settle signal: the score runner drains the
+/// event channel and only THEN reads the published counters. So the chat arm must
+/// publish this turn's counters BEFORE it releases the clone — otherwise the
+/// consumer's post-close read races a slot write that has not happened yet and
+/// every per-fixture delta reads 0 (the round-2 defect this pin exists for).
+///
+/// The scan universe is the ARM ([`function_body`] over the arm's own braces),
+/// never the file: the `OneShot` arm publishes too, so a file-wide `find` would
+/// silently pass on the wrong one (G-468).
+#[test]
+fn the_chat_arm_publishes_its_counters_before_the_turn_settles() {
+    let source = include_str!("thread.rs");
+    // NON-VACUITY: the source must be the real engine thread, and the extracted
+    // slice must be the whole chat arm rather than a stray sub-block.
+    assert!(
+        source.len() > 10_000,
+        "the scan universe must be the real engine thread source ({} bytes)",
+        source.len()
+    );
+    let arm = function_body(source, "EngineCommand::Chat(request) => {");
+    assert!(
+        arm.len() > 500,
+        "the extracted chat arm must be the real arm, not a stray slice ({} bytes)",
+        arm.len()
+    );
+    assert!(
+        arm.contains("publish(&slot, engine.snapshot());"),
+        "the chat arm must publish this turn's snapshot"
+    );
+    assert!(
+        arm.contains("drop(events);"),
+        "the chat arm must release its clone so the consumer's channel closes"
+    );
+    assert!(
+        publishes_before_closing(arm),
+        "the chat arm must publish this turn's counters BEFORE it closes the \
+         channel — the close IS the consumer's settle signal"
+    );
+    // REDDENING CONTROL (G-520): the same predicate returns FALSE when the two
+    // statements are swapped, so the ordering above is a computed reading.
+    assert!(
+        !publishes_before_closing(
+            "carried_mtp = engine.mtp_stats;\n drop(events);\n publish(&slot, engine.snapshot());"
+        ),
+        "the publish-before-close predicate must be able to redden on the \
+         pre-fix ordering"
+    );
+}
+
+/// Whether `publish(&slot, engine.snapshot());` precedes `drop(events);` in the
+/// given arm body. A missing statement is not a pass.
+fn publishes_before_closing(arm: &str) -> bool {
+    match (
+        arm.find("publish(&slot, engine.snapshot());"),
+        arm.find("drop(events);"),
+    ) {
+        (Some(publish), Some(close)) => publish < close,
+        _ => false,
+    }
+}
+
 /// Extract the BRACE-MATCHED body of the function whose signature starts with
 /// `signature`, so a source pin scans the function itself and nothing after it.
 ///

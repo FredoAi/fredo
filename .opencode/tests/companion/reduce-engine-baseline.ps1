@@ -86,6 +86,7 @@ $scriptDir = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Root)) { $Root = $scriptDir }
 $repoRoot = (Resolve-Path (Join-Path $scriptDir '..\..\..')).Path
 $baselineRoot = Join-Path $Root 'engine-baseline'
+$confirmationDir = Join-Path $baselineRoot 'confirmation'
 if ([string]::IsNullOrWhiteSpace($Baseline)) { $Baseline = Join-Path $Root 'score-baseline.json' }
 if ([string]::IsNullOrWhiteSpace($OutPath)) { $OutPath = Join-Path $Root 'engine-baseline.json' }
 if ([string]::IsNullOrWhiteSpace($ModelsRs)) { $ModelsRs = Join-Path $repoRoot 'apps\tauri\src-tauri\src\infrastructure\companion\models.rs' }
@@ -252,6 +253,18 @@ function Get-CrateVersion {
   return $match.Groups[1].Value
 }
 
+# The backend FAMILY a runtime's own device name names: Vulkan0 -> vulkan,
+# CUDA0 -> cuda, CPU / CPU_REPACK -> cpu. Digits are stripped (a device index is
+# not a family), and every CPU-ish prefix collapses to `cpu`.
+function Get-DeviceFamily {
+  param([string]$Device)
+  $name = ([string]$Device).Trim().ToLowerInvariant()
+  if ([string]::IsNullOrWhiteSpace($name)) { return '' }
+  $name = [regex]::Replace($name, '[0-9]+$', '')
+  if ($name.StartsWith('cpu')) { return 'cpu' }
+  return $name
+}
+
 # ---------------------------------------------------------------------------
 # Inputs
 # ---------------------------------------------------------------------------
@@ -339,6 +352,41 @@ foreach ($directory in @(Get-ChildItem -LiteralPath $baselineRoot -Directory -Er
   if ($declaredDirectories -notcontains $directory.Name) {
     Fail ('the report root carries an undeclared directory "' + $directory.Name + '"; the declared set is ' +
       ($declaredDirectories -join ', '))
+  }
+}
+
+# ---------------------------------------------------------------------------
+# The confirmation's OWN attribution (Spec #3281 round 3, ST-302 / 2b).
+#
+# The confirmation block is folded only when `confirmation/` exists, and from then
+# on it must carry the provenance of the run that produced it - never the root
+# `measured-at.json` stamp, which describes the LADDER. Fail closed: with the
+# directory present and the artifact missing, empty, unparsable or incomplete, the
+# record is REFUSED rather than mis-attributed. This gate runs BEFORE the arm-side
+# backend gate so the first gap a reader must fix is the confirmation's own.
+# ---------------------------------------------------------------------------
+$confirmationIdentity = $null
+if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
+  $confirmationIdentityPath = Join-Path (Join-Path $confirmationDir 'identity') 'binary.json'
+  if (-not (Test-Path -LiteralPath $confirmationIdentityPath -PathType Leaf)) {
+    Fail ('missing confirmation binary identity: ' + $confirmationIdentityPath +
+      ' (run confirm-shipped-config.ps1 at the measured tip; the block is attributed to the run that produced it, never to the ladder stamp)')
+  }
+  $confirmationIdentity = Read-JsonFile -Path $confirmationIdentityPath -What 'confirmation binary identity'
+  $confirmationIdentityCommit = [string](Get-Field $confirmationIdentity 'testedCommit')
+  $confirmationIdentityAt = [string](Get-Field $confirmationIdentity 'measuredAtUtc')
+  $confirmationIdentityBinary = Get-Field $confirmationIdentity 'binary'
+  $confirmationIdentitySha = [string](Get-Field $confirmationIdentityBinary 'sha256')
+  if ($confirmationIdentityCommit -notmatch '^[0-9a-f]{40}$') {
+    Fail ('confirmation binary identity carries no usable testedCommit (got "' + $confirmationIdentityCommit +
+      '"): ' + $confirmationIdentityPath)
+  }
+  if ([string]::IsNullOrWhiteSpace($confirmationIdentityAt)) {
+    Fail ('confirmation binary identity carries no measuredAtUtc: ' + $confirmationIdentityPath)
+  }
+  if ($confirmationIdentitySha -notmatch '^[0-9a-f]{64}$') {
+    Fail ('confirmation binary identity carries no usable binary.sha256 (got "' + $confirmationIdentitySha +
+      '"): ' + $confirmationIdentityPath)
   }
 }
 
@@ -798,8 +846,9 @@ foreach ($file in @($manifest.Files)) {
 
 $modelDeclaration = ('every comparison arm runs the pinned E2B bytes declared in ' +
   'infrastructure/companion/models.rs (' + $manifest.Subdir + ' @ ' + $manifest.Revision +
-  '). The remembered E4B reference figure is provenance only, and the A-prime gate is only ' +
-  'meaningful when the backend is the sole variable between A and A-prime.')
+  '). The remembered E4B reference figure is provenance only. Each arm''s EFFECTIVE backend is ' +
+  'recorded in runtimes[].backendObserved and judged once in reconciliations[]; the A vs A-prime ' +
+  'comparison is not asserted to be a backend-only comparison.')
 
 $modelBlock = [ordered]@{
   subdir      = [string]$manifest.Subdir
@@ -823,7 +872,7 @@ foreach ($arm in $armOrder) {
   if (Test-Path -LiteralPath $firstRepeat -PathType Leaf) {
     $reason = ''
     if ($arm -eq 'A') { $reason = 'the reference flags on the pinned E2B bytes, CUDA b10689 (the remembered configuration)' }
-    elseif ($arm -eq 'A-prime') { $reason = 'the same flags and the same E2B bytes on Vulkan b10689: the decision gate, backend the only variable' }
+    elseif ($arm -eq 'A-prime') { $reason = 'the same flags and the same E2B bytes on the Vulkan b10689 asset; the arm''s own observed backend is recorded in runtimes[].backendObserved' }
     else { $reason = 'the optional E4B arm' }
     [void](Read-Identity -Name $arm)
     $binaryPath = Join-Path (Join-Path $armDir 'identity') 'binary.json'
@@ -969,6 +1018,7 @@ if ([string]::IsNullOrWhiteSpace($sysVersion)) {
   Fail ('Cargo.lock carries no llama-cpp-sys-4 version, so arm B''s bundled build cannot be attributed: ' + $CargoLock)
 }
 $runtimeEntries = @()
+$armBackendObservations = @{}
 foreach ($arm in @('A', 'A-prime')) {
   $binaryPath = Join-Path (Join-Path (Join-Path $baselineRoot $arm) 'identity') 'binary.json'
   $binaryBlock = $null
@@ -985,21 +1035,122 @@ foreach ($arm in @('A', 'A-prime')) {
       exeBytes = [int64](Get-Field $binary 'exeBytes')
     }
   }
-  $backend = 'vulkan'
-  if ($arm -eq 'A') { $backend = 'cuda-13.3' }
+  # ST-303 / 3b: the arm's OWN backend banner, captured by
+  # capture-reference-backend.ps1. The declared backend is DERIVED there from the
+  # asset name (its ONE derivation site); a measured arm with no capture REFUSES,
+  # and only the committed artifact is read (never the staging logs).
+  $backendArtifactPath = Join-Path (Join-Path (Join-Path $baselineRoot $arm) 'identity') 'backend.json'
+  $backendObserved = $null
+  $declaredBackend = ''
+  if (Test-Path -LiteralPath $backendArtifactPath -PathType Leaf) {
+    $banner = Read-JsonFile -Path $backendArtifactPath -What ('backend banner capture for arm ' + $arm)
+    $declaredBackend = [string](Get-Field $banner 'declaredBackend')
+    if ([string]::IsNullOrWhiteSpace($declaredBackend)) {
+      Fail ('arm ' + $arm + ' backend capture carries no declaredBackend: ' + $backendArtifactPath)
+    }
+    $bannerObserved = [string](Get-Field $banner 'observed')
+    if ([string]::IsNullOrWhiteSpace($bannerObserved)) {
+      Fail ('arm ' + $arm + ' backend capture carries no observed backend: ' + $backendArtifactPath)
+    }
+    $backendObserved = [ordered]@{
+      source                       = [string](Get-Field $banner 'source')
+      observed                     = $bannerObserved
+      verdict                      = [string](Get-Field $banner 'verdict')
+      devices                      = @(Get-Field $banner 'devices')
+      usingDevice                  = [string](Get-Field $banner 'usingDevice')
+      bufferFamilies               = @(Get-Field $banner 'bufferFamilies')
+      offloadClaims                = @(Get-Field $banner 'offloadClaims')
+      clipBackend                  = [string](Get-Field $banner 'clipBackend')
+      logPath                      = [string](Get-Field $banner 'logPath')
+      logSha256                    = [string](Get-Field $banner 'logSha256')
+      runtimeDependenciesBesideExe = (Get-Field $banner 'runtimeDependenciesBesideExe')
+    }
+  } elseif (Test-Path -LiteralPath (Join-Path (Join-Path $baselineRoot $arm) 'repeat-1.json') -PathType Leaf) {
+    Fail ('arm ' + $arm + ' carries no backend capture: ' + $backendArtifactPath +
+      ' (run capture-reference-backend.ps1 -Arms ' + $arm + ' and commit engine-baseline/' + $arm + '/identity/backend.json)')
+  }
+  $armBackendObservations[$arm] = $backendObserved
   $runtimeEntries += [ordered]@{
-    id           = $arm
-    llamaCppBuild = $armTag
-    backend      = $backend
-    binary       = $binaryBlock
+    id              = $arm
+    llamaCppBuild   = $armTag
+    backend         = $(if ([string]::IsNullOrWhiteSpace($declaredBackend)) { $null } else { $declaredBackend })
+    backendObserved = $backendObserved
+    binary          = $binaryBlock
   }
 }
+$hostGpu = [string](Get-Field (Get-Field $measuredAt 'host') 'gpu')
+$hostBackendMode = [string](Get-Field (Get-Field $measuredAt 'host') 'backendMode')
+$bObservedFamily = Get-DeviceFamily $hostGpu
 $runtimeEntries += [ordered]@{
   id            = 'B'
   llamaCppBuild = ('llama.cpp ' + $llamaCppSourceTag + ' (llama-cpp-sys-4 ' + $sysVersion + ')')
   backend       = 'vulkan'
+  backendObserved = [ordered]@{
+    source      = 'measured-at.json'
+    devices     = @($hostGpu)
+    backendMode = $hostBackendMode
+    observed    = $(if ([string]::IsNullOrWhiteSpace($bObservedFamily)) { 'unknown' } else { $bObservedFamily })
+  }
   binary        = $null
 }
+
+# ---------------------------------------------------------------------------
+# ST-303 / 3c: the CUDA-vs-Vulkan inversion, judged in ONE place (G-466). The
+# status is DERIVED from the two arms' own observed backends, never typed.
+# ---------------------------------------------------------------------------
+$aObserved = ''
+$aPrimeObserved = ''
+if ($null -ne $armBackendObservations['A']) { $aObserved = [string]$armBackendObservations['A'].observed }
+if ($null -ne $armBackendObservations['A-prime']) { $aPrimeObserved = [string]$armBackendObservations['A-prime'].observed }
+$aArmEntry = $null
+$aPrimeArmEntry = $null
+foreach ($entry in $orderedArms) {
+  if ($entry.id -eq 'A') { $aArmEntry = $entry }
+  if ($entry.id -eq 'A-prime') { $aPrimeArmEntry = $entry }
+}
+$aMedian = $null
+$aPrimeMedian = $null
+# Round-3 instrument fix (tester, disclosed): the arm entries above are IN-MEMORY
+# `[ordered]@{}` dictionaries, and on Windows PowerShell 5.1 `PSObject.Properties`
+# exposes only an OrderedDictionary's CLR properties, never its keys - so the old
+# `Get-Field (Get-Field (Get-Field ...))` chain returned $null here and the derived
+# reconciliation published null medians. Dot access reaches the keys; no expected
+# value, formula or threshold changes.
+if ($null -ne $aArmEntry -and $null -ne $aArmEntry.spread) {
+  $aMedian = $aArmEntry.spread.decodeTokPerSec.median
+}
+if ($null -ne $aPrimeArmEntry -and $null -ne $aPrimeArmEntry.spread) {
+  $aPrimeMedian = $aPrimeArmEntry.spread.decodeTokPerSec.median
+}
+$inversionRatio = $null
+if ($null -ne $aMedian -and $null -ne $aPrimeMedian -and [double]$aMedian -gt 0) {
+  $inversionRatio = Round3 ([double]$aPrimeMedian / [double]$aMedian)
+}
+$inversionExplained = ($aObserved -ne '' -and $aPrimeObserved -ne '' -and $aObserved -ne 'unknown' -and
+  $aPrimeObserved -ne 'unknown' -and $aObserved -ne $aPrimeObserved)
+if ($inversionExplained) {
+  $inversionStatus = 'explained'
+  $inversionStatement = ('A observed ' + $aObserved + ' and A-prime observed ' + $aPrimeObserved +
+    ': the two arms did not run on comparable backends, so the ' + (Format-Value $inversionRatio) +
+    'x decode difference (' + (Format-Value $aMedian) + ' vs ' + (Format-Value $aPrimeMedian) +
+    ' tok/s) is a ' + $aObserved + '-vs-' + $aPrimeObserved + ' difference and NOT evidence about CUDA-vs-Vulkan.')
+} else {
+  $inversionStatus = 'bounded'
+  $inversionStatement = ('the declared backend difference is not echoed by the runtimes (A observed ' +
+    $(if ([string]::IsNullOrWhiteSpace($aObserved)) { 'unavailable' } else { $aObserved }) + ', A-prime observed ' +
+    $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { 'unavailable' } else { $aPrimeObserved }) +
+    '); the ' + (Format-Value $inversionRatio) + 'x inversion (' + (Format-Value $aMedian) + ' vs ' +
+    (Format-Value $aPrimeMedian) + ' tok/s) is recorded as measured and is NOT attributable to the backend.')
+}
+$reconciliationEntries = @([ordered]@{
+  id        = 'cuda-vulkan-inversion'
+  status    = $inversionStatus
+  statement = $inversionStatement
+  arms      = [ordered]@{
+    A         = [ordered]@{ observed = $(if ([string]::IsNullOrWhiteSpace($aObserved)) { $null } else { $aObserved }); decodeTokPerSec = $aMedian }
+    'A-prime' = [ordered]@{ observed = $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { $null } else { $aPrimeObserved }); decodeTokPerSec = $aPrimeMedian }
+  }
+})
 
 # ---------------------------------------------------------------------------
 # buildDrift - a b10901 Vulkan sidecar runtime that nothing in this spec stages
@@ -1012,17 +1163,22 @@ $buildDriftReason = ('no b10901 Vulkan sidecar runtime is staged by any committe
 # The confirmation run (folded only when it exists AND is lever-free)
 # ---------------------------------------------------------------------------
 $confirmationBlock = $null
-$confirmationDir = Join-Path $baselineRoot 'confirmation'
 if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
   $confirmationRepeats = @()
   $confirmTtft = @()
   $confirmDecode = @()
+  $confirmationEffectiveList = @()
+  # The confirmation's OWN configuration, captured from the raw reports (F-c). The
+  # winner rung's config carries the levers that DROVE that rung; the confirmation
+  # ran lever-free, and the block must say so from its own data, not the winner's.
+  $confirmationConfig = $null
   $winnerConfigEffective = Get-Field $winnerReading.engineConfig 'effective'
   for ($repeat = 1; $repeat -le $repeatCount; $repeat++) {
     $path = Join-Path $confirmationDir ('repeat-' + $repeat + '.json')
     $report = Read-JsonFile -Path $path -What ('confirmation report repeat ' + $repeat)
     $config = Get-Field $report 'engineConfig'
     if ($null -eq $config) { Fail ('confirmation repeat ' + $repeat + ' carries no engineConfig') }
+    if ($repeat -eq 1) { $confirmationConfig = $config }
     $sources = @(Get-Field $config 'leverSource')
     $nonEmpty = @()
     foreach ($value in $sources) {
@@ -1042,6 +1198,7 @@ if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
           '; identity, not proximity')
       }
     }
+    $confirmationEffectiveList += $effective
     $records = @(Get-Field $report 'fixtures')
     if ($records.Count -ne $fixtureCount) {
       Fail ('confirmation repeat ' + $repeat + ' scored ' + $records.Count + ' fixtures where the baseline declares ' + $fixtureCount)
@@ -1064,11 +1221,51 @@ if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
       leverSource     = @()
     }
   }
+  # The block-level config must be the run's own and must agree with every repeat
+  # (the exact QA-22 defect: a block that contradicts its own repeats).
+  if ($null -eq $confirmationConfig) {
+    Fail 'the confirmation reports yielded no engineConfig to fold into the block'
+  }
+  $blockSources = @(Get-Field $confirmationConfig 'leverSource')
+  $blockNonEmpty = @()
+  foreach ($value in $blockSources) {
+    if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) { $blockNonEmpty += [string]$value }
+  }
+  if ($blockNonEmpty.Count -gt 0) {
+    Fail ('the folded confirmation engineConfig carries a NON-EMPTY leverSource (' + ($blockNonEmpty -join ', ') +
+      ') while every repeat reports []; the block would contradict its own repeats')
+  }
+  $blockEffective = Get-Field $confirmationConfig 'effective'
+  for ($index = 0; $index -lt $confirmationEffectiveList.Count; $index++) {
+    foreach ($axis in @('decodePath', 'draftDepth', 'mmap', 'ubatch', 'gpuLayers', 'modelLayers')) {
+      $blockValue = [string](Get-Field $blockEffective $axis)
+      $repeatValue = [string](Get-Field $confirmationEffectiveList[$index] $axis)
+      if ($blockValue -ne $repeatValue) {
+        Fail ('the folded confirmation engineConfig effective.' + $axis + ' = ' + (Format-Value $blockValue) +
+          ' where repeat ' + ($index + 1) + ' reports ' + (Format-Value $repeatValue) +
+          '; the block must be the run''s own configuration')
+      }
+    }
+  }
   [void](Read-Identity -Name 'confirmation')
+  $confirmationBinary = Get-Field $confirmationIdentity 'binary'
   $confirmationBlock = [ordered]@{
     status       = 'measured'
     basis        = 'no FREDO_COMPANION_TEST_* variable set; the shipped configuration only'
-    engineConfig = $winnerReading.engineConfig
+    provenance   = [ordered]@{
+      testedCommit     = [string](Get-Field $confirmationIdentity 'testedCommit')
+      measuredAtUtc    = [string](Get-Field $confirmationIdentity 'measuredAtUtc')
+      workingTreeClean = [bool](Get-Field $confirmationIdentity 'workingTreeClean')
+      binary           = [ordered]@{
+        path   = [string](Get-Field $confirmationBinary 'path')
+        bytes  = [int64](Get-Field $confirmationBinary 'bytes')
+        sha256 = [string](Get-Field $confirmationBinary 'sha256')
+      }
+      source           = [string](Get-Field $confirmationIdentity 'source')
+      modelsDir        = [string](Get-Field $confirmationIdentity 'modelsDir')
+      repeatCount      = [int](Get-Field $confirmationIdentity 'repeatCount')
+    }
+    engineConfig = $confirmationConfig
     repeats      = $confirmationRepeats
     spread       = [ordered]@{
       ttftMicros      = (Get-Spread -Values $confirmTtft -Name 'ttftMicros')
@@ -1080,8 +1277,60 @@ if (Test-Path -LiteralPath $confirmationDir -PathType Container) {
         Round3 ((([double](Get-Spread -Values $confirmDecode -Name 'x').median - [double]$shipped.spread.decodeTokPerSec.median) /
           [double]$shipped.spread.decodeTokPerSec.median) * 100.0) } else { $null })
       ttftMicros      = [int64]([double](Get-Spread -Values $confirmTtft -Name 'x').median - [double]$shipped.spread.ttftMicros.median)
+      comparator      = [ordered]@{
+        rung          = 'R0-shipped'
+        testedCommit  = $measuredTip
+        measuredAtUtc = $measuredAtUtc
+        statement     = ('the confirmation run was measured at ' + [string](Get-Field $confirmationIdentity 'testedCommit') +
+          ' where the R0-shipped baseline was measured at ' + $measuredTip +
+          '; the headline therefore spans a build/session change, and the ladder''s isolated lever effect is the rung''s deltaVsPrevious.')
+      }
     }
   }
+}
+
+# ---------------------------------------------------------------------------
+# ST-302 / 2d: the winner caveat is DERIVED from the winner rung and its
+# predecessor's spread, never a typed sentence (reconciliation 6).
+# ---------------------------------------------------------------------------
+$winnerIndex = [array]::IndexOf($rungOrder, $winner)
+$winnerPreviousRung = $null
+$winnerIncrement = $null
+$winnerIncrementPercent = $null
+$winnerInsideBand = $null
+if ($winnerIndex -gt 0) {
+  $winnerPreviousRung = $rungOrder[$winnerIndex - 1]
+  $previousReading = $rungReadings[$winnerPreviousRung]
+  $winnerMedian = [double]$winnerReading.spread.decodeTokPerSec.median
+  $previousMedian = [double]$previousReading.spread.decodeTokPerSec.median
+  $winnerIncrement = Round3 ($winnerMedian - $previousMedian)
+  if ($previousMedian -ne 0) {
+    $winnerIncrementPercent = Round3 ((($winnerMedian - $previousMedian) / $previousMedian) * 100.0)
+  }
+  $winnerInsideBand = ([double]$winnerReading.spread.decodeTokPerSec.min -le [double]$previousReading.spread.decodeTokPerSec.max)
+}
+if ($null -eq $winnerPreviousRung) {
+  $winnerCaveatStatement = ('the winner is the baseline rung ' + $winner + ', so there is no previous rung to caveat.')
+} else {
+  $bandClause = 'sits inside the worst-beats-best noise band'
+  $bandVerb = 'does not exceed'
+  if (-not $winnerInsideBand) {
+    $bandClause = 'clears the worst-beats-best noise band'
+    $bandVerb = 'exceeds'
+  }
+  $winnerCaveatStatement = ('shipping ' + $winner + ' over ' + $winnerPreviousRung +
+    ' is LR-3''s median outcome, not a separately established win: the median moved ' + $winnerIncrement +
+    ' tok/s (' + $winnerIncrementPercent + '%) and the winner''s worst repeat (' +
+    $winnerReading.spread.decodeTokPerSec.min + ') ' + $bandVerb + ' ' + $winnerPreviousRung +
+    '''s best (' + $rungReadings[$winnerPreviousRung].spread.decodeTokPerSec.max + '), so the increment ' +
+    $bandClause + '.')
+}
+$winnerCaveat = [ordered]@{
+  previousRung               = $winnerPreviousRung
+  incrementTokPerSec         = $winnerIncrement
+  incrementPercent           = $winnerIncrementPercent
+  insideWorstBeatsBestBand   = $winnerInsideBand
+  statement                  = $winnerCaveatStatement
 }
 
 # ---------------------------------------------------------------------------
@@ -1111,6 +1360,7 @@ $record = [ordered]@{
   provenance    = [ordered]@{
     testedCommit  = $measuredTip
     measuredAtUtc = $measuredAtUtc
+    appliesTo     = 'the ladder rungs and the reference arms (A, A-prime, B)'
     host          = (Get-Field $measuredAt 'host')
     repeatCount   = $repeatCount
     basis         = [ordered]@{
@@ -1133,6 +1383,7 @@ $record = [ordered]@{
   }
   referenceBat  = $referenceBatBlock
   runtimes      = @($runtimeEntries)
+  reconciliations = @($reconciliationEntries)
   model         = $modelBlock
   arms          = @($orderedArms)
   ladder        = [ordered]@{
@@ -1156,6 +1407,7 @@ $record = [ordered]@{
     eligibleRungs = @($eligibleRungs)
     winner        = $winner
     winnerReason  = $winnerReason
+    winnerCaveat  = $winnerCaveat
     economics     = $economics
     shippedDefault = [ordered]@{
       decodePath      = $winnerDecodePath
