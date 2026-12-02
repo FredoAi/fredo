@@ -39,20 +39,38 @@
 
 ## F-AV-1 `[NEW]` (R-4a) — the poster is painted before the character asset is available
 
-- [ ] F-AV-1: Install an in-page recorder on the avatar root before forcing a remount:
-      a `MutationObserver` on `[data-avatar-render]` plus a `requestAnimationFrame` loop that, per
-      frame, records `{render, canvasCount, posterRect}`. Then force a remount (companion toggle
-      OFF→ON) and, separately, a state change that re-keys the wrapper (`key={animKey}`,
-      `CompanionEntity.tsx:1858` — a teleport). Capture the FIRST recorded frame
-      (`r4a-poster-first-frame.jpeg`) and the settled frame (`r4a-settled.jpeg`).
-  **Expected:** the FIRST recorded entry after each remount is `data-avatar-render="poster"` with
+- [ ] F-AV-1 **leg 1 (RE-CUT #3283 — retained, and now the ONLY legitimate poster re-presentation):**
+      Install an in-page recorder on the avatar root before forcing a **mount**: a `MutationObserver` on
+      `[data-avatar-render]` plus a `requestAnimationFrame` loop that, per frame, records
+      `{render, canvasCount, posterRect}`. Force a mount (companion toggle OFF→ON) and a fresh window.
+      Capture the FIRST recorded frame (`r4a-poster-first-frame.jpeg`) and the settled frame
+      (`r4a-settled.jpeg`).
+  **Expected:** the FIRST recorded entry after each **mount** is `data-avatar-render="poster"` with
       `[data-avatar-poster-layer]` mounted and `posterRect` equal to the avatar root's box; the
       `live` entry (if any) comes later and is accompanied by `[data-avatar-canvas]`; **no recorded
       frame is blank** (the poster layer's rect never collapses and is never 0×0).
       **Control (pre-change):** the recorder's first entry is `null` — the attribute does not exist
       — so the row reddens on the pre-change tree.
+- [ ] F-AV-1 **leg 2 (RE-CUT by #3283 — was: "a state change that re-keys the wrapper")**: repeat the
+      same recorder (or read `window.__fredoAvatarMotionProbe`, the shipped per-frame probe) across a
+      **state change on a live surface** — `idle → talk → thinking → idle` and a same-window teleport
+      pair — and across the same-value re-entry (a second joke click during a joke).
+  **Expected (the AC-1 invariant, post-change):** on a `live` surface **every** recorded sample across a
+      state change (the teleport pair included) reads `data-avatar-render === "live"` with the poster
+      layer's declared `visibility: hidden` / `opacity: 0`; the wrapper node is the **same** DOM node
+      before and after (stamp a nonce on it and re-read it), and the seat never blanks for even one frame.
+      **Old contract, quoted (now unachievable and therefore retired):** *"a state change that re-keys
+      the wrapper (`key={animKey}`, `CompanionEntity.tsx:1858` — a teleport)"* — `key={animKey}` is
+      deleted by #3283 ST-2 and the `:1858` pointer was already stale. **Why the re-cut is not a
+      weakening:** the old leg asserted the *mechanism* (a re-key) caused a poster re-presentation; the
+      new leg asserts the *forbidden outcome* (any poster presentation caused by a state change) across
+      every sample, and it fails on the pre-change tree by construction (the remount presents the poster
+      for ~150 ms).
   - **Edge:** the asset already cached (module scope) still paints the poster on the first frame
-    after a remount; the poster→live crossfade must not move the box; a remount mid-crossfade.
+    after a **mount**; the poster→live crossfade must not move the box; a remount mid-crossfade.
+    Owning executable rows for the post-change contract: `.opencode/tests/avatar-motion/` F-AM-1
+    (the sweep), **F-AM-14** (the teleport pair's explicit assertion), F-AM-19 (a mount legitimately
+    presents the poster — do not invert this).
 
 ## F-AV-2 `[NEW]` (R-4b) — live 3D unavailable ⇒ the poster for the whole mount (asset lever)
 
@@ -357,6 +375,13 @@
   - **Edge:** live→poster fallback (asset error / `webglcontextlost`) shows the poster again
     **instantly**; the handoff is opacity-only and 150 ms (no transform, no reflow); under reduced
     motion every boundary is instant.
+  - **#3283 re-cut of the (b) capture (not a weakening — a stronger precondition):** after ST-2 the
+    emptying is caused by the **clip alone**, because the wrapper's shrink/fade is gated off on the 3D
+    path, so the mid-dissolve capture must be taken with the wrapper reporting
+    `data-avatar-anim="renderer"` **and** must show **no wrapper transform** (`getComputedStyle(wrapper).transform`
+    is `none` in the same `execute_js` task). A capture that shows the box shrinking *and* the body
+    dissolving is the doubled animator AC-3 removes, i.e. a FAIL. On the **poster** path the wrapper
+    shrink/fade is still load-bearing and this precondition does not apply.
   - **Control (pre-change):** no `[data-avatar-poster-layer]`, no canvas → the row cannot be driven
     → red.
 
