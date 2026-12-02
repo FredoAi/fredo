@@ -1,16 +1,19 @@
 # #3237 — Is a quantized KV cache worth the memory it frees at a 131,072-token window?
 
 **Status:** measurement spike, OPEN branch (the probe created all three candidates on the measured
-host). **Runs made at** commit `525a3ca26a6bfad3518e89850637b597eb778608`; the evidence and this
-record are committed on top of it, so `git log <provenance commit>` shows the exact tree that ran.
+host). **Runs made at** commit `525a3ca26a6bfad3518e89850637b597eb778608` (authoring set) and
+`e18109d8145d17f19cea9ab9f1efd457744ae11a` (the tester's verification set — both sets are declared in
+§ 8); the evidence and this record are committed on top of them, so `git log <provenance commit>`
+shows the exact tree that ran.
 **Instrument:** `LlamaContext::memory_breakdown()`, the `context` axis, summed over every buffer
 type, read immediately after a context is **created** at 131,072 tokens.
 **Headline:** **`no change`.** Both quantized pairs clear the memory bar by a wide margin
 (`q8_0` −46.60 %, `q4_0` −71.60 % of the `context` bytes at 131,072) and change **no** fixture
-verdict (§ 4), but each fails the pre-committed throughput floor on **pooled prefill** — 0.355 ×
-and 0.349 × of `f16`'s rate, against a required ≥ 0.90 × (§ 5). The long-prompt fixture alone,
-where quantization matters most, prefills at 0.72 × / 0.70 × of `f16`. The shipped companion
-configuration is unchanged.
+verdict (§ 4) — in **either** run set (§ 8) — but each fails the pre-committed throughput floor on
+**pooled prefill**: 0.355 × and 0.349 × of `f16`'s rate in the authoring set, 0.753 × and 0.732 ×
+in the independent verification set, against a required ≥ 0.90 × (§ 5). The long-prompt fixture
+alone, where quantization matters most, prefills at 0.72 × / 0.70 × of `f16` (0.71 × / 0.69 × on
+the verification set). The shipped companion configuration is unchanged.
 
 ## 1. The question, and the rule that decides it (fixed before the first run)
 
@@ -188,9 +191,14 @@ vision-density axis (many small visual tokens), not a large text prefill.
 The reports carry **counters, not rates**. Every rate below is
 `promptTokens / (prefillMicros / 1e6)` (prefill) and `completionTokens / (decodeMicros / 1e6)`
 (decode) computed from the committed report of that arm. The pooled figure is the same derivation
-over the summed components.
+over the summed components. Two full run sets exist (§ 8): the **AUTHORING** set, whose reports sit
+in `run/<arm>/`, and the tester's **VERIFY** set, whose reports sit in `verify/<arm>/` (both under
+`.opencode/tests/companion/kv-cache/`). Every rate is derived from **its own** set's committed
+report — no rate is carried across the two.
 
 ### 5.1 Per fixture (tok/s)
+
+**AUTHORING set** — `.opencode/tests/companion/kv-cache/run/<arm>/report.json`:
 
 | Fixture | `f16` prefill | `q8_0` prefill | `q4_0` prefill | `f16` decode | `q8_0` decode | `q4_0` decode |
 |---|---|---|---|---|---|---|
@@ -200,9 +208,33 @@ over the summed components.
 | `vision-screen-text` | 644.43 | 654.30 | 623.79 | 4.709 | 4.794 | 4.831 |
 | `vision-dense-text` | 926.47 | 888.45 | 938.03 | 4.704 | 4.703 | 4.709 |
 | `audio-clip` | 102.21 | 91.97 | 96.87 | 3.285 | 3.470 | 3.334 |
-| **`long-prompt-recall`** | **1 914.42** | **1 372.16** | **1 341.47** | 4.703 | 4.590 | 4.347 |
+| **`long-prompt-recall`** | **1 913.97** | **1 372.16** | **1 341.47** | 4.703 | 4.590 | 4.347 |
+
+The `f16` long-prompt rate is re-derived from that arm's committed component (`21 444 /
+11.203914 s`); an earlier value of 1 914.42 did not re-derive from it and is corrected here. The
+long-prompt ratio is **0.717 × / 0.701 ×** either way, so nothing downstream moves.
+
+**VERIFY set** — `.opencode/tests/companion/kv-cache/verify/<arm>/report.json` (committed on this
+branch):
+
+| Fixture | `f16` prefill | `q8_0` prefill | `q4_0` prefill | `f16` decode | `q8_0` decode | `q4_0` decode |
+|---|---|---|---|---|---|---|
+| `text-chat` | 96.30 | 91.35 | 79.04 | 3.720 | 3.576 | 3.609 |
+| `skill-open-app` | 690.76 | 625.50 | 629.35 | 4.325 | 4.313 | 4.354 |
+| `schema-doom-plan` | 760.93 | 764.23 | 801.28 | 4.535 | 4.577 | 4.525 |
+| `vision-screen-text` | 636.54 | 659.12 | 639.25 | 4.821 | 4.769 | 4.702 |
+| `vision-dense-text` | 966.52 | 932.26 | 940.00 | 4.759 | 4.718 | 4.771 |
+| `audio-clip` | 106.35 | 95.37 | 99.07 | 3.217 | 3.439 | 3.280 |
+| **`long-prompt-recall`** | **1 942.31** | **1 378.87** | **1 335.71** | 4.689 | 4.611 | 4.298 |
+
+The per-fixture *shape* reproduces across the two sets with one exception: in the authoring set the
+first two fixtures of each quantized arm collapse (2.95 / 3.01 and 25.41 / 23.86 tok/s), while the
+verification set shows the same fixtures at normal speed. § 5.2 (item 4) names that cost and does
+**not** attribute it to the candidate.
 
 ### 5.2 Pooled, with the raw components beside every rate
+
+**AUTHORING set** — `.opencode/tests/companion/kv-cache/run/<arm>/report.json`:
 
 | Arm | Σ promptTokens | Σ prefillMicros (s) | **pooled prefill tok/s** | Σ completionTokens | Σ decodeMicros (s) | **pooled decode tok/s** |
 |---|---|---|---|---|---|---|
@@ -210,24 +242,49 @@ over the summed components.
 | `q8_0` | 23 337 | 40 601 598 (40.6016) | **574.78** | 155 | 37 573 390 (37.5734) | **4.1252** |
 | `q4_0` | 23 337 | 41 297 621 (41.2976) | **565.09** | 162 | 40 429 177 (40.4292) | **4.0069** |
 
-**Two things the columns say, and one they do not.**
+**VERIFY set** — `.opencode/tests/companion/kv-cache/verify/<arm>/report.json`:
 
-1. **Decode is at parity** (`q8_0` 1.023 ×, `q4_0` 0.994 × of `f16`) — the quantized cache costs
-   nothing measurable per decoded token here.
-2. **Prefill is not.** `q8_0` 0.355 × and `q4_0` 0.349 × of `f16`'s pooled rate. The gap is far
-   outside run-to-run noise: the `f16` arm was run **twice** and its own pooled prefill moved
-   1 629.06 → 1 617.60 tok/s (**0.7 %**), decode 4.0528 → 4.0305 (0.55 %).
-3. **The gap is not only a start-up artefact.** The first two fixtures of *each* quantized arm pay
-   ~11 s of prefill where `f16` pays ~0.4 s, and that pattern reproduces across both quantized arms,
-   so it is a **first-use cost of the quantized path in a fresh process** — not noise. Setting it
-   entirely aside, the **long-prompt fixture** — the one this spike exists for — still prefills at
-   **1 372.16 / 1 914.42 = 0.717 ×** (`q8_0`) and **1 341.47 / 1 914.42 = 0.701 ×** (`q4_0`). A ~28-30 %
-   prefill slowdown on the long prompt is therefore a **steady-state** finding on this host, not a
-   warm-up warm-down.
+| Arm | Σ promptTokens | Σ prefillMicros (s) | **pooled prefill tok/s** | Σ completionTokens | Σ decodeMicros (s) | **pooled decode tok/s** |
+|---|---|---|---|---|---|---|
+| `f16` | 23 337 | 14 134 537 (14.1345) | **1 651.06** | 161 | 40 035 824 (40.0358) | **4.0214** |
+| `q8_0` | 23 337 | 18 771 941 (18.7719) | **1 243.19** | 155 | 37 664 871 (37.6649) | **4.1152** |
+| `q4_0` | 23 337 | 19 299 797 (19.3000) | **1 209.18** | 162 | 40 667 099 (40.6671) | **3.9836** |
 
-This record does **not** claim a steady-state pooled rate it did not measure. The rule is applied to
-the pooled figure the run produced (§ 9), and the per-fixture long-prompt comparison is given so a
-reader can see the refusal is not an artefact of the first-use cost alone.
+**What the two sets say together.**
+
+1. **The quality-side inputs are identical across the sets.** Both carry the same Σ promptTokens
+   (23 337) and the same Σ completionTokens per arm (161 / 155 / 162), the same `promptTokens` per
+   fixture, and the same 21/21 PASS verdicts (§ 4; each verification report carries `total: 7,
+   passed: 7, failed: 0, regressions: []`) — the same-fill discriminator agrees across independent
+   processes.
+2. **Decode is at parity in both.** `q8_0` 1.023 × (authoring) / 1.023 × (verify) and `q4_0`
+   0.994 × / 0.991 × of their **own** set's `f16`: the quantized cache costs nothing measurable per
+   decoded token here, in either set.
+3. **Prefill fails the floor in both — but its pooled ratio is run-dependent, and the record says
+   so.** `q8_0` **0.355 ×** (authoring) vs **0.753 ×** (verify); `q4_0` **0.349 ×** vs **0.732 ×**.
+   Both sets are far below the rule's 0.90 ×, so clause (iii) fails in both; but a ratio that moves
+   by more than 2 × between two runs of the same script on the same host is **not a stable
+   statistic**, and it is not presented as one. The control side is not the source of that swing:
+   the authoring `f16` arm was run **twice** and moved 1 629.06 → 1 617.60 tok/s (**0.7 %**), decode
+   4.0528 → 4.0305 (0.55 %), and the two sets' `f16` pooled rates are 1 617.60 and 1 651.06.
+4. **The authoring set's ~11 s first-use cost was a property of THAT RUN, not of the quantized
+   path.** The authoring set saw a one-off ~11 s prefill on the **first two fixtures of each**
+   quantized arm — 11 539 593 / 10 901 641 µs (`q8_0`) and 11 301 778 / 11 607 969 µs (`q4_0`),
+   against ~0.4-0.5 s for `f16`. The verification set — **fresh processes, same host, same tree** —
+   paid **no such cost** on the same two fixtures: 372 212 / 442 847 µs (`q8_0`) and 430 181 /
+   440 137 µs (`q4_0`). The cliff did not reproduce, so it is not a general first-use cost of the
+   quantized path; it is what the **authoring** pooled figure inherits, which is why that figure is
+   run-dependent rather than a steady-state rate.
+5. **The steady-state comparison is the stable reading.** The long-prompt fixture — the one this
+   spike exists for — prefills at **1 372.16 / 1 913.97 = 0.717 ×** (`q8_0`) and **1 341.47 /
+   1 913.97 = 0.701 ×** (`q4_0`) in the authoring set, and at **1 378.87 / 1 942.31 = 0.710 ×** and
+   **1 335.71 / 1 942.31 = 0.688 ×** in the verification set. A ~28-31 % prefill slowdown on the
+   long prompt therefore **reproduces across both sets**, which is the claim the refusal rests on.
+
+This record applies the rule to the pooled figure each run produced — as pre-committed, not chosen —
+and reports **both** sets (§ 9). It does **not** claim the pooled prefill ratio is a stable
+throughput statistic: the two sets differ by more than 2 × on it, so the steady-state reading is the
+per-fixture long-prompt comparison, and that comparison is what reproduces.
 
 ## 6. AC4 — the shared-KV / SWA interaction, stated correctly
 
@@ -313,22 +370,31 @@ contents are correct".
 
 ## 8. The leg count (NFR-8), with BOTH run sets declared
 
-| Leg | This round (the AUTHORING set, this developer) |
-|---|---|
-| Memory probe (AC1) | **1 probe run → 3 context builds** (one per candidate) at 131 072, read at creation. |
-| Score runs (AC2/AC3) | **3 candidate arms × 7 fixtures = 21 fixture evaluations** — `f16`, `q8_0`, `q4_0`, one run each, at the single shipped depth (`MTP_N_DRAFT_MAX 2`, `MTP_N_RS_SEQ 4`). |
-| `f16` reproduction run | **1 extra arm run = 7 evaluations, not committed** — re-run against the regenerated baseline to prove it reproduces (7/7, `regressions: []`, exit 0). It replaced the first `f16` report in place, so **28 evaluations were executed and 21 are committed**. |
-| Rollback leg (ST-4) | **2 turns × 3 candidates = 6 turns**, its own gate; it does **not** re-run the score suite. |
+| Leg | AUTHORING set (this developer) | VERIFY set (the tester) |
+|---|---|---|
+| Memory probe (AC1) | **1 probe run → 3 context builds** (one per candidate) at 131 072, read at creation. | **1 probe run → 3 context builds** at 131 072 (`verify/probe.json`), the probe file **byte-identical** to the authoring one (same SHA-256, `7f9f60c6…41fa`). |
+| Score runs (AC2/AC3) | **3 candidate arms × 7 fixtures = 21 fixture evaluations** — `f16`, `q8_0`, `q4_0`, one run each, at the single shipped depth (`MTP_N_DRAFT_MAX 2`, `MTP_N_RS_SEQ 4`). | **3 candidate arms × 7 fixtures = 21 fixture evaluations**, one run each at the same depth (`verify/<arm>/report.json` + `command.txt`). |
+| `f16` reproduction run | **1 extra arm run = 7 evaluations, not committed** — re-run against the regenerated baseline to prove it reproduces (7/7, `regressions: []`, exit 0). It replaced the first `f16` report in place, so **28 evaluations were executed and 21 are committed**. | **none declared** — the verification set's single `f16` arm is its control, and no second `f16` run is committed with it. |
+| Rollback leg (ST-4) | **2 turns × 3 candidates = 6 turns**, its own gate; it does **not** re-run the score suite. | **no second turn-pair is committed** for this set; the round's rollback receipt (§ 7) is the one run of that gate. |
 
-**The second set — the tester's VERIFICATION set — has NOT run yet.** When it runs it is the same
-script writing `.opencode/tests/companion/kv-cache/verify/<arm>/`, and it is a *second* full set of
-the shape above. Per the plan's evidence convention, memory totals and fixture verdicts must agree
-**exactly** across the two sets; throughput is the only tolerated axis (it is a rate).
+**Both sets have now RUN, and they are two full sets of the shape above.** The verification set is a
+second **1 probe run → 3 context builds + 3 × 7 = 21 fixture evaluations**, executed as fresh
+processes on the same host against the tree committed at `e18109d` (the authoring tree plus this
+record and the rollback gate's test module) and landed in
+`.opencode/tests/companion/kv-cache/verify/`; it also carries the tester's own lever/control legs in
+`verify/extras/` (unset, blank, junk and whitespace lever values, an override, and absent models).
 
-**No leg was left OPEN** in this set. One bound is declared rather than left implicit: the AC4
+Per the plan's evidence convention, memory totals and fixture verdicts must agree **exactly** across
+the two sets — and they do: the same `context` bytes at 131 072, the same `promptTokens`, and the
+same 21/21 PASS verdicts. Throughput is the **only** tolerated axis (it is a rate), and the measured
+divergence is exactly there: pooled prefill **0.355 × / 0.349 ×** (authoring) vs **0.753 × / 0.732 ×**
+(verification), with the long-prompt comparison at **0.717 × / 0.701 ×** vs **0.710 × / 0.688 ×**.
+§ 5.2 attributes that divergence rather than smoothing it.
+
+**No leg was left OPEN** in either set. One bound is declared rather than left implicit: the AC4
 "beyond 21 444 prompt tokens" question (§ 6.3) is **not measured**, and the experiment that would
 settle it is the same comparison at a fill near the shipped window (a ~100 K-token prompt), which
-this round did not run.
+neither set ran.
 
 ## 9. The decision — `no change`, derived from the pre-committed rule
 
@@ -347,10 +413,13 @@ The rule from § 1, applied to the numbers:
 **Decision: `no change`.**
 
 Both candidates are refused by **clause (iii) on pooled prefill**, and the memory clauses are never
-reached — which is why this is not a close call between `q8_0` and `q4_0`: neither is eligible. The
-refusal survives the strongest counter-argument the numbers offer: removing the quantized path's
-first-use cost entirely (the ~11 s the first two fixtures of each quantized arm pay) still leaves the
-long-prompt prefill at 0.717 × / 0.701 × of `f16` (§ 5.2), below the 0.90 floor.
+reached — which is why this is not a close call between `q8_0` and `q4_0`: neither is eligible. **The
+refusal is reproduced, not inherited:** it holds at **both** sets' pooled figures (0.355 × / 0.349 ×
+authoring; **0.753 × / 0.732 ×** verification) and at **both** steady-state long-prompt comparisons
+(authoring 0.717 × / 0.701 ×; **verification 0.710 × / 0.688 ×**), so no reading of the tolerated
+throughput axis reaches the 0.90 floor. The authoring set's one-off ~11 s first-use cost (§ 5.2) is
+not needed to sustain the refusal: the verification set, which paid no such cost, still fails by the
+same margin.
 
 **What `no change` means, plainly and in the product's terms:**
 
@@ -372,22 +441,31 @@ long-prompt prefill at 0.717 × / 0.701 × of `f16` (§ 5.2), below the 0.90 flo
    committed seven changed state at a long-prompt fill of 21 444 tokens**, on this host, with this
    model. Beyond that length is unmeasured (§ 6.3).
 3. **Not** a process-memory or VRAM statement of any kind (§ 2.2).
-4. **Not** a steady-state throughput claim beyond the runs listed; the one-off first-use cost is
-   named and quantified rather than smoothed away (§ 5.2).
+4. **Not** a steady-state throughput claim beyond the runs listed — and **not** a claim that the
+   pooled prefill ratio is a stable statistic: two full sets of the same script on the same host
+   differ by more than 2 × on it (§ 5.2). The ~11 s prefill the authoring set paid is named as a
+   property of **that run**, not of the quantized path; the steady-state reading rests on the
+   long-prompt fixture, which reproduces across both sets.
 5. **Not** a multi-GPU, multi-device or driver-fragmentation result: one `Vulkan0` device was used.
 
 ## 11. Provenance — the artifacts behind every figure
 
 | Artifact | Path | What it proves |
 |---|---|---|
-| AC1 probe report | `.opencode/tests/companion/kv-cache/probe.json` (+ `probe-command.txt`) | the three `context` totals, the typed outcomes, `flashAttention`, `devices[]`, model geometry |
-| `f16` arm | `.opencode/tests/companion/kv-cache/run/f16/report.json` (+ `command.txt`) | the control's verdicts, counters and (via `command.txt`) its exact env value/argv |
-| `q8_0` arm | `.opencode/tests/companion/kv-cache/run/q8_0/report.json` (+ `command.txt`) | same, for `q8_0` |
-| `q4_0` arm | `.opencode/tests/companion/kv-cache/run/q4_0/report.json` (+ `command.txt`) | same, for `q4_0` |
-| Baseline | `.opencode/tests/companion/score-baseline.json` | regenerated from the **`f16` arm only**; `provenance.commit` = the run commit `525a3ca`; 7 entries with the committed seeds |
+| AC1 probe report — AUTHORING | `.opencode/tests/companion/kv-cache/probe.json` (+ `probe-command.txt`) | the three `context` totals, the typed outcomes, `flashAttention`, `devices[]`, model geometry |
+| `f16` arm — AUTHORING | `.opencode/tests/companion/kv-cache/run/f16/report.json` (+ `command.txt`) | the control's verdicts, counters and (via `command.txt`) its exact env value/argv |
+| `q8_0` arm — AUTHORING | `.opencode/tests/companion/kv-cache/run/q8_0/report.json` (+ `command.txt`) | same, for `q8_0` |
+| `q4_0` arm — AUTHORING | `.opencode/tests/companion/kv-cache/run/q4_0/report.json` (+ `command.txt`) | same, for `q4_0` |
+| AC1 probe report — VERIFY | `.opencode/tests/companion/kv-cache/verify/probe.json` (+ `probe-command.txt`) | the verification set's three `context` totals; the file is **byte-identical** to the authoring probe, same SHA-256 (`7f9f60c6b14329783e782e584c2d8de1834de7b86ec50197ffc9363b0b5d41fa` on both) |
+| `f16` arm — VERIFY | `.opencode/tests/companion/kv-cache/verify/f16/report.json` (+ `command.txt`) | the verification control's 7 verdicts and counters; `command.txt` records `set: verify`, commit `e18109d`, env and argv |
+| `q8_0` arm — VERIFY | `.opencode/tests/companion/kv-cache/verify/q8_0/report.json` (+ `command.txt`) | same, for `q8_0` |
+| `q4_0` arm — VERIFY | `.opencode/tests/companion/kv-cache/verify/q4_0/report.json` (+ `command.txt`) | same, for `q4_0` |
+| Baseline | `.opencode/tests/companion/score-baseline.json` | regenerated from the **`f16` arm only**; `provenance.commit` = the authoring run commit `525a3ca`; 7 entries with the committed seeds (the verification set scored against the same file) |
 | Rollback gate | `engine/kv_cache_spike.rs` (`mod rollback`) | the ST-4 observation, its disclosures and its limit |
 
 The arm reports carry **no** cache-type field, by design: each arm's identity is the `command.txt`
-beside it. The run commit is `525a3ca26a6bfad3518e89850637b597eb778608`; this record and the raw
-reports are committed on top of it, so `git log 525a3ca` shows the tree that produced every number.
+beside it. The authoring set ran at `525a3ca26a6bfad3518e89850637b597eb778608`; the verification set
+ran at `e18109d8145d17f19cea9ab9f1efd457744ae11a` (its own `command.txt` records the commit and cwd
+for every arm). This record and the raw reports are committed on top of both, so `git log 525a3ca`
+and `git log e18109d` show the trees that produced every number.
 
