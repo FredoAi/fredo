@@ -1,0 +1,62 @@
+{
+    "arm":  "A",
+    "source":  "persisted-run-log",
+    "capturedAtUtc":  "2026-12-02T22:18:42.3332805Z",
+    "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
+    "declaredAsset":  "llama-b10689-bin-win-cuda-12.4-x64.zip",
+    "declaredBackend":  "cuda-12.4",
+    "observed":  "cpu",
+    "verdict":  "contradicts-declaration",
+    "devices":  [
+                    "0.01.771.403 I cmn  common_param:   - CPU     : AMD Ryzen 5 3600 6-Core Processor               (32680 MiB, 20484 MiB free)"
+                ],
+    "usingDevice":  "",
+    "bufferFamilies":  [
+                           "CPU",
+                           "CPU_REPACK"
+                       ],
+    "offloadClaims":  [
+                          "0.02.673.006 I load_tensors: offloading output layer to GPU",
+                          "0.02.673.010 I load_tensors: offloading 34 repeating layers to GPU",
+                          "0.02.673.011 I load_tensors: offloaded 36/36 layers to GPU",
+                          "0.04.933.642 I load_tensors: offloading output layer to GPU",
+                          "0.04.933.645 I load_tensors: offloading 3 repeating layers to GPU",
+                          "0.04.933.646 I load_tensors: offloaded 5/5 layers to GPU"
+                      ],
+    "backendMarkers":  {
+                           "cuda":  0,
+                           "vulkan":  0,
+                           "opencl":  0,
+                           "metal":  0
+                       },
+    "clipBackend":  "CPU",
+    "logPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\llama-server.stderr.log",
+    "logBytes":  44945,
+    "logSha256":  "e3b6db68e798e0afece612c2b741dacae84b9b5b6d52b41e8c16a6f0e36842c3",
+    "runtimeDependenciesBesideExe":  {
+                                         "cudaRuntimeDllsBesideExe":  false,
+                                         "searched":  [
+                                                          {
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64",
+                                                              "cudaRuntimeDlls":  false
+                                                          },
+                                                          {
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded",
+                                                              "cudaRuntimeDlls":  true
+                                                          },
+                                                          {
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-12.4-x64",
+                                                              "cudaRuntimeDlls":  true
+                                                          },
+                                                          {
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-13.3-x64",
+                                                              "cudaRuntimeDlls":  true
+                                                          },
+                                                          {
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-cudart-llama-bin-win-cuda-13.4-arm64",
+                                                              "cudaRuntimeDlls":  true
+                                                          }
+                                                      ]
+                                     },
+    "causeHypothesis":  "no cudart*/cublas* DLL sits beside the server executable; a CUDA build that cannot load its side-by-side runtime would fall back to the CPU backend (recorded as a hypothesis, never a measured fact)"
+}
