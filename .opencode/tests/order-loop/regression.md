@@ -209,3 +209,24 @@ the webview's platform voice). `docs/ARCHITECTURE.md`'s "no companion audio/TTS 
   moved (A.1 #32, #33); their deletion claims (no publish path, no relay, no manifest) are untouched.
 - `.opencode/tests/doom-mode/` — Doom Mode suppression is now the repaired claim (B-1).
 - `.opencode/tests/voice-input/` + `voice-dictation/` — the INPUT path is untouched (B-3).
+
+---
+
+## G. The composer relayout (#3285) must not disturb the order loop
+
+> Spec **#3285** restructures the away-mode composer (the order field IS that composer). The order loop's
+> gate, confirmation, undo, one-action rule and reply copy are NON-GOALS. **Verification policy: live.**
+> Ranges read at tip `545d0d7` (PROVISIONAL per G-549).
+
+- [ ] **R-9 (the order surfaces are unchanged by the relayout).** Re-run the gate, confirmation, undo,
+  one-action and reply rows (F-1/F-2/F-24..F-37) under the 3-row card, and read the shipped testids
+  (`fredo-order-ticker` + `data-order-state`/`data-order-target-app`, `fredo-order-undo`, the
+  `fredo-order-confirmation*` set, the composer `…-input`/`…-submit`/`…-dismiss`/`…-target`) plus the
+  field's `data-order-capture`.
+  **Expected:** every order-loop surface and its testids are byte/behaviour-identical; the ticker keeps its
+  own row (A-4 is a preserve-check) and `data-order-capture` keeps its value set; the relayout adds NO
+  second dispatch route and NO new persisted key. **FAIL if:** a shipped order testid is renamed/moved,
+  the confirmation dialog's computed name changes, or `data-order-capture` semantics move.
+  **Mutation that MUST redden it:** rename `fredo-order-ticker` in the relayout → reddens.
+  - **Edge:** the order row present/absent; the composer maxed (152 px) with an order active.
+  - **Cross-ref:** `order-loop` R-6/F-43 (the shipped surfaces) + `companion` R-117/R-118.
