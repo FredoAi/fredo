@@ -11,10 +11,15 @@ import {
   FREDO_AVATAR_STATUS_STATES,
   isFredoAvatarState,
 } from '../fredoAvatarStates';
+import { FREDO_IDLE_POOL } from '../fredoIdleBeats';
 import {
   QA_AVATAR_FLOW_GLOBAL,
+  QA_DOOM_ENGAGED_GLOBAL,
+  QA_REDUCED_MOTION_GLOBAL,
   clearQaAvatarFlowOverrideForTests,
   readQaAvatarFlowOverride,
+  readQaDoomEngagedOverride,
+  readQaReducedMotionOverride,
 } from '../qaAvatarFlowLever';
 
 /**
@@ -40,8 +45,20 @@ const setLever = (value: unknown): void => {
   (globalThis as Record<string, unknown>)[QA_AVATAR_FLOW_GLOBAL] = value;
 };
 
+/** Write a boolean-seam global (reduced motion / Doom cadence) by its shipped key. */
+const setGlobal = (key: string, value: unknown): void => {
+  (globalThis as Record<string, unknown>)[key] = value;
+};
+
+/** Drop the two #3286 seam globals so a stale lever cannot poison a sibling row. */
+const clearCadenceLevers = (): void => {
+  delete (globalThis as Record<string, unknown>)[QA_REDUCED_MOTION_GLOBAL];
+  delete (globalThis as Record<string, unknown>)[QA_DOOM_ENGAGED_GLOBAL];
+};
+
 afterEach(() => {
   clearQaAvatarFlowOverrideForTests();
+  clearCadenceLevers();
   vi.unstubAllEnvs();
 });
 
@@ -142,6 +159,34 @@ describe('#2917 ST-4 — resolveCompanionAvatarState priority conflicts', () => 
   it('resting playful tints an idle flow but never a status flow', () => {
     expect(resolveCompanionAvatarState(signals({ flow: 'idle', resting: 'playful' }))).toBe('playful');
     expect(resolveCompanionAvatarState(signals({ flow: 'talk', resting: 'idle' }))).toBe('talk');
+  });
+
+  it('#3286 — EVERY non-idle pool member tints an idle flow (the beat is a pool draw)', () => {
+    for (const state of FREDO_IDLE_POOL) {
+      if (state === 'idle') continue;
+      expect(
+        resolveCompanionAvatarState(signals({ flow: 'idle', resting: state })),
+        `beat "${state}" must render itself over an idle flow`,
+      ).toBe(state);
+    }
+    // The pool's `idle` draw is a continuation of the resting figure, never a tint.
+    expect(resolveCompanionAvatarState(signals({ flow: 'idle', resting: 'idle' }))).toBe('idle');
+  });
+
+  it('#3286 — a higher-priority flow status still outranks the drawn beat', () => {
+    expect(resolveCompanionAvatarState(signals({ flow: 'happy', resting: 'sad' }))).toBe('happy');
+    expect(resolveCompanionAvatarState(signals({ flow: 'thinking', resting: 'angry' }))).toBe('thinking');
+  });
+
+  it('#3286 — the drawn beat is suppressed by streaming / a pending skill / live capture', () => {
+    expect(resolveCompanionAvatarState(signals({ flow: 'idle', resting: 'sad', streaming: true }))).toBe('idle');
+    // A pending skill owns the expression — the beat must not mask `working`.
+    expect(
+      resolveCompanionAvatarState(signals({ flow: 'idle', resting: 'sad', skillPending: true })),
+    ).toBe('working');
+    expect(
+      resolveCompanionAvatarState(signals({ flow: 'idle', resting: 'sad', captureActive: true })),
+    ).toBe('listening');
   });
 
   it('resolves every adjacent pair in the declared order to the higher-priority state', () => {
@@ -355,5 +400,42 @@ describe('#3224 ST-2 — the DEV-only QA flow lever', () => {
     clearQaAvatarFlowOverrideForTests();
     expect(readQaAvatarFlowOverride()).toBeUndefined();
     expect(resolveCompanionAvatarState(signals({ flow: 'idle' }))).toBe('idle');
+  });
+});
+
+describe('#3286 ST-3 — the DEV-only reduced-motion and Doom cadence levers', () => {
+  it('exposes the exact DEV-only keys', () => {
+    expect(QA_REDUCED_MOTION_GLOBAL).toBe('__FREDO_QA_REDUCED_MOTION__');
+    expect(QA_DOOM_ENGAGED_GLOBAL).toBe('__FREDO_QA_DOOM_ENGAGED__');
+  });
+
+  it('read `undefined` while the page globals are unset', () => {
+    expect(readQaReducedMotionOverride()).toBeUndefined();
+    expect(readQaDoomEngagedOverride()).toBeUndefined();
+  });
+
+  it('read a boolean and reject every non-boolean (no truthiness coercion)', () => {
+    setGlobal(QA_REDUCED_MOTION_GLOBAL, true);
+    expect(readQaReducedMotionOverride()).toBe(true);
+    setGlobal(QA_REDUCED_MOTION_GLOBAL, false);
+    expect(readQaReducedMotionOverride()).toBe(false);
+    for (const value of ['true', 'false', 1, 0, null, undefined, {}, ['true']]) {
+      setGlobal(QA_REDUCED_MOTION_GLOBAL, value);
+      expect(readQaReducedMotionOverride(), `"${String(value)}" must be rejected`).toBeUndefined();
+    }
+
+    setGlobal(QA_DOOM_ENGAGED_GLOBAL, true);
+    expect(readQaDoomEngagedOverride()).toBe(true);
+    setGlobal(QA_DOOM_ENGAGED_GLOBAL, 'yes');
+    expect(readQaDoomEngagedOverride()).toBeUndefined();
+  });
+
+  it('is inert in a production build (both readers return `undefined`)', () => {
+    setGlobal(QA_REDUCED_MOTION_GLOBAL, true);
+    setGlobal(QA_DOOM_ENGAGED_GLOBAL, true);
+    vi.stubEnv('DEV', false);
+    expect(readQaReducedMotionOverride()).toBeUndefined();
+    expect(readQaDoomEngagedOverride()).toBeUndefined();
+    vi.unstubAllEnvs();
   });
 });

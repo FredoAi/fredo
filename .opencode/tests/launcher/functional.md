@@ -1925,8 +1925,8 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
 > rect mask, `seeThrough`/`leak`) that the 3D cut-over **DELETES**. **They are RETIRED as executable
 > rows — do not run them.** The opaque-body property is true by construction; the launcher's surviving
 > rows are F-111 (CLS/console) + `fredo-avatar/functional.md` F-AV-3/F-AV-6/F-AV-11. The reachable
-> state set for the seat (`idle`/`thinking`/`happy`/`playful`) is still binding and is quoted by
-> F-AV-12.
+> state set for the seat (`idle`/`thinking`/`happy` + **any of the 16 `FREDO_IDLE_POOL` members on
+> the 12 s rest beat**, #3286) is still binding.
 
 > Issue #2922 revises #2917: the interior fill covered the head + mouth void only; the BODY
 > (viewBox `y ≈ 812–1234`) is still see-through. This file owns the LAUNCHER surface — the decorative
@@ -1935,15 +1935,17 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
 > `functional.md` F-135..F-143 (`#2922 extension`) — run these rows with the SAME metric/constants.
 > Rows map 1:1 to the QA Plan `Q-2/Q-4/Q-6/Q-8/Q-9` in `.opencode/tmp/2922/triage.md` `## QA Expert`.
 > **Verification policy: live** — a property-existence check is never a PASS. **Launcher reachable
-> states:** the seat mascot renders only `idle` / `thinking` (bar engaged or a non-empty query) /
-> `happy` (a feature-tile-open beat) / `playful` (the 12 s rest cadence) — `LauncherShell.tsx:582-585`
-> + `fredoAvatarResolver`; all other states are companion-only.
+> states (RE-CUT #3286):** the seat mascot renders `idle` / `thinking` (bar engaged or a non-empty
+> query) / `happy` (a feature-tile-open beat) / **any of the 16 `FREDO_IDLE_POOL` members on the 12 s
+> rest beat** (`IDLE_BEAT_DELAY_MS` 12000, held for that state's own authored clip) —
+> `LauncherShell.tsx:582-585` + `fredoAvatarResolver`; only the six activity-only states
+> (`talk`/`teleport-out`/`teleport-in`/`working`/`listening`/`error`) are companion-only now.
 
 ## F-113 (Q-2 / R1 / AC1) — the launcher seat mascot's body renders solid in every reachable state
 
 - [ ] F-113: Companion OFF (so `.fredo-avatar-idle` renders at the centre seat); per reachable state
       (`idle`; `thinking` = engage the bar / type a non-empty query; `happy` = open a feature tile;
-      `playful` = 12 s sustained rest) freeze motion and capture frames A + D (+ C for the leak leg)
+      a `FREDO_IDLE_POOL` member = the 12 s rest beat, #3286) freeze motion and capture frames A + D (+ C for the leak leg)
       of the `.fredo-avatar-idle` crop in dark base + `light-default` and run the binding `seeThrough`
       metric (mask `M` = `union(58 base rects) ∪ union(17 interior bands)`, `E = 2 px`, `T = 8`;
       probe `B1` = `#ffffff` dark / `#000000` light-default) plus the corroborating 1014×1264 leg; the
@@ -1953,7 +1955,10 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
   **Expected:** `seeThroughCount == 0` in EVERY reachable state × both themes — no mask pixel changes
       when `B1` is inserted behind the figure (no backdrop shows through the body: bow tie, arms,
       buttons, legs, feet); BOTH the native 80×100 leg AND the 1014×1264 leg report 0; the seat
-      renders exactly one Fredo; the state set reached is exactly `{idle, thinking, happy, playful}`
+      renders exactly one Fredo; the state set reached is `idle`/`thinking`/`happy` plus **any
+      `FREDO_IDLE_POOL` member on the rest beat** (`{idle, thinking, happy} ∪ FREDO_IDLE_POOL`, #3286
+      re-cut of *"exactly `{idle, thinking, happy, playful}`"*) — **control:** a seat reading outside
+      that set (e.g. a seventh activity-only state, or `talk`/`working`) reddens
       (quote `data-state` per leg).
   - **Edge:** open/close churn across captures (the mascot remounts); a capture mid-bob is frozen
     first (`getAnimations` paused); the companion toggled ON mid-capture swaps the surface to

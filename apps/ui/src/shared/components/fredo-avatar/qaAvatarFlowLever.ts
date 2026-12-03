@@ -17,11 +17,16 @@
  *    candidate path, so a teleport still outranks it and the conflict order is
  *    unchanged even in DEV.
  *  - NOT in a production build: the module body is gated on `import.meta.env.DEV`,
- *    which the bundler constant-folds to `false`, so the key literal is collected
- *    and the resolver's call collapses to its flow fallback. The committed build
- *    pin (`__tests__/avatarAssetContract.test.ts`) greps the built chunks for the
- *    token and asserts zero hits; the token itself is also assigned through the
- *    DEV-gated expression below, so a future re-export cannot resurrect it.
+ *    which the bundler constant-folds to `false`, so each key literal is collected
+ *    and the readers collapse to `undefined`. The inertness procedure is the
+ *    fredo-avatar functional suite's F-AV-35 (a real `build`, then grep the built
+ *    chunks for the key with the `data-avatar-clip` non-zero control); each key is
+ *    also assigned through the DEV-gated expression below, so a future re-export
+ *    cannot resurrect it.
+ *
+ * #3286 extended this module (never a second lever module) with the reduced-motion
+ * and Doom-cadence overrides — same contract: DEV-only, page-global only, inert in
+ * a production build.
  *
  * ## Usage (DEV only)
  *   window.__FREDO_QA_AVATAR_FLOW__ = 'uwu';   // must be an exact vocabulary member
@@ -37,6 +42,19 @@ import { isFredoAvatarState, type FredoAvatarState } from './fredoAvatarStates';
 export const QA_AVATAR_FLOW_GLOBAL = import.meta.env.DEV ? '__FREDO_QA_AVATAR_FLOW__' : '';
 
 /**
+ * #3286 — the DEV-only reduced-motion page-global key. Empty in a production build
+ * (the gate is constant-folded), so the literal can never reach a shipped chunk.
+ */
+export const QA_REDUCED_MOTION_GLOBAL = import.meta.env.DEV ? '__FREDO_QA_REDUCED_MOTION__' : '';
+
+/**
+ * #3286 — the DEV-only Doom-engagement page-global key. Feeds the resting-cadence
+ * gate ONLY; `isDoomVisualEngaged()` / the renderer's `doomEngaged` prop are never
+ * touched by this seam. Empty in a production build.
+ */
+export const QA_DOOM_ENGAGED_GLOBAL = import.meta.env.DEV ? '__FREDO_QA_DOOM_ENGAGED__' : '';
+
+/**
  * The requested flow override, or `undefined` when there is none.
  *
  * Inert unless `import.meta.env.DEV` AND the global holds an EXACT vocabulary
@@ -49,6 +67,32 @@ export function readQaAvatarFlowOverride(): FredoAvatarState | undefined {
   const value = (globalThis as Record<string, unknown>)[QA_AVATAR_FLOW_GLOBAL];
   if (typeof value !== 'string') return undefined;
   return isFredoAvatarState(value) ? value : undefined;
+}
+
+/**
+ * #3286 — the requested reduced-motion override, or `undefined` when there is none.
+ *
+ * A BOOLEAN wins over the OS `prefers-reduced-motion` media query; any non-boolean
+ * (and a production build) is inert. Wired into `useReducedMotion`'s preference read
+ * so it forces the existing still-frame path and the cadence's reduced-motion gate.
+ */
+export function readQaReducedMotionOverride(): boolean | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const value = (globalThis as Record<string, unknown>)[QA_REDUCED_MOTION_GLOBAL];
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/**
+ * #3286 — the requested Doom-engagement override, or `undefined` when there is none.
+ *
+ * Feeds the CADENCE gate only (`cadenceDoomEngaged`); the Doom store read and the
+ * renderer's `doomEngaged` prop are never touched by this seam, so a simulated pause
+ * never engages the armour renderer. Any non-boolean is inert.
+ */
+export function readQaDoomEngagedOverride(): boolean | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const value = (globalThis as Record<string, unknown>)[QA_DOOM_ENGAGED_GLOBAL];
+  return typeof value === 'boolean' ? value : undefined;
 }
 
 /**

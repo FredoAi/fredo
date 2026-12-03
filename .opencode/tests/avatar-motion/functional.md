@@ -60,7 +60,7 @@
 > t ≥ 1500 ms after `GREETING_BEAT_MS`),
 > `S2 talk→thinking` (bar send, before the first token), `S3 thinking→joking` (first token),
 > `S4 joking→happy` (completion settle), `S5 happy→idle` (`HAPPY_HOLD_MS = 5000` release),
-> `S6 idle→playful` (12 s sustained rest, `useFredoRestingCadence`),
+> `S6 idle→<pool draw>` (12 s sustained rest draws ONE `FREDO_IDLE_POOL` member — #3286; `useFredoRestingCadence`),
 > `S7 any→error` (bar send `open NotARealApp`), `S8 error→idle` (hold release).
 > Plus `P1`/`P2` = the teleport pair legs (F-AM-14). A state whose recipe is unreachable in the round
 > is a **NAMED BLOCKED-harness** for that leg — never a static PASS, and never dropped silently from
@@ -100,8 +100,9 @@
 
 - [ ] F-AM-2: Repeat F-AM-1's predicate on **C-overlay** (drag the companion off the seat, or teleport
       it away and use the overlay) and on **L1** (companion OFF, the decorative mascot).
-      **Population:** 5 transitions on C-overlay (S1, S2, S3, S5, S7) + 4 on L1 (`thinking`, `happy`,
-      `playful` and `idle` are the only states the launcher selects — `LauncherShell.tsx:687-690`).
+      **Population:** 5 transitions on C-overlay (S1, S2, S3, S5, S7) + 4 on L1 (`idle`, `thinking`,
+      `happy` and a `FREDO_IDLE_POOL` rest-beat draw are what the launcher selects — `LauncherShell.tsx:687-690`
+      + the #3286 rest-variety cadence).
   **Expected:** `0` offending samples on both paths; on L1 the poster leg is a **[GUARD]**, not `[NEW]`
       — that surface has **no** `animKey` remount today, so its poster samples are already clean
       pre-change. Say so in the receipt instead of claiming it as discrimination: L1's discriminating
@@ -284,8 +285,9 @@
       asset `fetch` stub and `setAvatarRendererFactoryForTests`; `LauncherShell.tsx:1784` is the wrapper).
   - **Mutation:** condition the `thinking`/`happy`/`playful` rules but not the base `.fredo-avatar-idle`
     rule — the mascot double-animates exactly as today → red. Leave the attribute off the wrapper → red.
-  - **Edge:** the launcher's product state set is 4 (`thinking`/`happy`/`playful`/`idle`,
-    `LauncherShell.tsx:687-690`) — do not manufacture the other members here; `.opencode/tests/avatar-motion/`
+  - **Edge (RE-CUT #3286):** the launcher's product selection is `idle`/`thinking`/`happy` **plus any
+    of the 16 `FREDO_IDLE_POOL` members on the 12 s rest beat** (`LauncherShell.tsx:687-690` + the
+    rest-variety cadence) — do not manufacture the six activity-only states here; `.opencode/tests/avatar-motion/`
     F-AM-10 reads the live computed values on this path.
 
 ## F-AM-10 `[NEW]` (R5 / R6 / AC-3) — the computed animator reading on the running app
@@ -309,8 +311,9 @@
     unconditional) — so pre-change this row is `11/11` wrong on the renderer side.
   - **Channel (G-538):** this one **requires execution**; the refutation lives in the read tuple, not in
     any plan artifact.
-  - **Edge:** a `playful` resting beat landing mid-read (a FAILED DRIVE — re-read in the ~10.2 s
-    resting-idle window); the teleport read must be taken mid-window, not after the settle.
+  - **Edge (RE-CUT #3286):** a rest-beat `FREDO_IDLE_POOL` draw landing mid-read (a FAILED DRIVE —
+    re-read in the ≈10.67 s resting-idle window); the teleport read must be taken mid-window, not
+    after the settle.
 
 ## F-AM-11 `[NEW]` (R5 / R6 / AC-3) — the wrapper moves only on the `css` path
 
@@ -474,9 +477,9 @@
   - **Control that MUST redden:** an implementation that suppressed *every* re-application of a state id
     (the over-read of R11) records **no** transition here → red. This is the row that keeps
     "no replay" from being over-generalised.
-  - **Edge:** the second joke while the first reply is still on screen (the in-flight guard, not this
-    row); a `playful` restore beat landing between the two (a FAILED DRIVE — re-drive in the resting
-    window).
+  - **Edge (RE-CUT #3286):** the second joke while the first reply is still on screen (the in-flight
+    guard, not this row); a rest-beat `FREDO_IDLE_POOL` draw landing between the two (a FAILED DRIVE —
+    re-drive in the resting-idle window).
 
 ## F-AM-18 `[NEW]` — the source-level absence proof (static), with its allowlist
 

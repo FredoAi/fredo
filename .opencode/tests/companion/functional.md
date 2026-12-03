@@ -544,15 +544,18 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
     `happy` on the companion AND the mascot surface (F-36); a joke that ends in an error
     does not falsely show `happy`. Reference #2850 F-7/F-8.
 
-## F-35 (REQ-3 / AC-3, Q3) — `playful` renders on the defined resting trigger
+## F-35 (REQ-3 / AC-3, Q3) — the rest beat renders on the defined resting trigger (RE-CUT #3286)
 
 - [ ] F-35: Let the companion rest (no interaction) past its status moment and probe; repeat
       on the mascot with the companion OFF/auto-hidden.
-  **Expected:** on the `useFredoRestingCadence` resting trigger (delay ≈12 s sustained rest →
-      `playful` for ≈1.8 s, then back to `idle`) `data-state="playful"` + `data-avatar-clip="playful"`
-      render, visually distinguishable from `idle` and `happy` per F-30.
-  - **Edge:** playful-vs-idle semantics keyed to the drafted definition (Discussion #1);
-    grounded in the real resting lifecycle, not a hardcoded class. Reference F-30.
+  **Expected:** on the `useFredoRestingCadence` resting trigger (delay ≈12 s sustained rest → ONE
+      `FREDO_IDLE_POOL` draw, held for that state's own authored clip (1333 ms today), then back to
+      `idle`) a `data-state` + `data-avatar-clip` pair for the drawn member renders — since #3286 the
+      beat is **any of the 16 pool members**, not a fixed `playful` (score "a pool member", never
+      `playful`; the variety contract is `fredo-avatar/functional.md` F-AV-40), visually
+      distinguishable from `idle` per F-30.
+  - **Edge:** a drawn `idle` is a legal beat (a rest within rest — never a FAIL); the beat is keyed to
+    the rest-variety pool, not a hardcoded class. Reference F-30.
 
 ## F-36 (REQ-3 / AC-3, PO amendment, Q3) — BOTH surfaces wired to the shared vocabulary
 
@@ -646,8 +649,8 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 - **F-32 PASS (live).** First token → `joking` (4 rects); `llm-done` → `happy` (8 rects) for 4998 ms (`HAPPY_HOLD_MS` 5000) → `idle`. Real joke streamed; console clean.
 - **F-33 PASS (live).** TicTacToe companion turn → `thinking` (6 rects) each O move (recorder).
 - **F-34 PASS (live).** Terminal board `XOO.O.XXX` (X wins 6-7-8) → `happy` (5 mouth + 3 star) 3993 ms (`TALK_HOLD_MS` 4000) → idle. (Companion O-move intermittently no-ops on the vision path — pre-existing, see exploratory E-26; the happy render was reached.)
-- **F-35 PASS (live).** Companion + desktop mascot rest cadence: `playful` every 12000 ms for 1800 ms (`delayMs`/`holdMs`), returning to idle.
-- **F-36 PASS (live).** `.fredo-companion-avatar` (all 8 states) and `.fredo-avatar-idle` (`thinking` on command-query, `happy` on tile-open 1618 ms, `playful` rest) both carry `data-state` + the shared overlay; exactly one Fredo per surface.
+- **F-35 PASS (live).** Companion + desktop mascot rest cadence: ONE `FREDO_IDLE_POOL` draw every `IDLE_BEAT_DELAY_MS` 12000 ms, held for that state's own authored clip (`FREDO_IDLE_BEAT_HOLD_MS`, 1333 ms), returning to idle (#3286 re-cut; the spec/2854 reading was `playful` every 12000 ms for a flat `holdMs` 1800 ms — the beat contract is `fredo-avatar/functional.md` F-AV-40…F-AV-49).
+- **F-36 PASS (live).** `.fredo-companion-avatar` (all 8 states) and `.fredo-avatar-idle` (`thinking` on command-query, `happy` on tile-open 1618 ms, **any `FREDO_IDLE_POOL` member on the rest beat** — #3286 re-cut of *"`playful` rest"*) both carry `data-state` + the shared overlay; exactly one Fredo per surface.
 - **F-37 PASS (live).** 16/16 (sm+md × 8 states) `baseCount=58`, `bytesEq=true`, `firstDiff=-1` vs `expandFredoRects(FREDO_AVATAR_SOURCE_RECTS)`.
 - **F-38 PASS (static).** `matchMedia reduce=false` (driver cannot flip it — named blocker); CSS verified: `companion.css:112-129` all status states `animation:none` + teleport 400 ms opacity crossfade; `fredoAvatarIdle.css:42-49` mascot states `animation:none`; `fredo-avatar.css:109-127` thinking dots/bubbles + joking mouth `animation:none` with resting frames kept (never `opacity:0`).
 - **F-39 PASS (live).** Joke `happy→idle` 4998 ms; TicTacToe `happy→idle` 3993 ms; teleport out 0→460 ms, in 460→920 ms, clamp (400,400)→(360,350); `ANIM_DURATION` unchanged.
@@ -2305,9 +2308,11 @@ clean.
       reduced-motion correctness / shortfall / change).
   **Expected:** the table is COMPLETE (8/8) and evidence-backed; each shortfalling state is named with
       `delta_frac`/`delta_mean` before→after; every state clears its declared per-state floor AFTER; no
-      animation-property-only claim. Consumer behaviour/timing is unchanged (teleport out ≈400 ms /
-      in ≈400 ms + ~50 ms settle; joke/think/happy holds; resting cadence; idle watchdog bounds;
-      launcher idle DOM).
+      animation-property-only claim. Consumer behaviour/timing is unchanged **except the resting
+      cadence, which #3286 deliberately re-cuts** (teleport out ≈400 ms /
+      in ≈400 ms + ~50 ms settle; joke/think/happy holds; idle watchdog bounds;
+      launcher idle DOM all unchanged; the resting cadence is now a `FREDO_IDLE_POOL` draw held per
+      state — `fredo-avatar/functional.md` F-AV-40 — and is NOT part of this unchanged-baseline).
   - **Edge:** a BEFORE capture unavailable ⇒ a checked-in `before-*` artifact + a named blocker (never a
     fabricated before); a state left unchanged still carries an explicit "audited, no change needed"
     verdict with its metric.
@@ -2581,7 +2586,7 @@ Verdict: **FAIL** — the ST-6 fix clears **R-63** (skills restored: `llm_chat_w
 
 Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-cancelling path. **F-134 PASSES (was the round-2 blocker):**
 
-- **F-134 PASS (live).** Typed turn `askActiveCompanion('We shipped it — celebrate with me!')` → settle `happy` at 9529 ms; same-window teleport dispatched 1004 ms after the settle (teleportAt 10510). State trace `playful(4961) → thinking(6565) → joking(7761) → happy(9529) → teleport-out(10561) → idle(11010)`; a 20 ms trace confirmed `teleport-out → teleport-in → idle` (in-flight ~464/463 ms). Post-settle samples at +5 s / +13 s / +20 s / +27 s = `idle` throughout (∈ {idle, playful}); no `happy` after `teleport-in`; the reply bubble is cleared. Control (R2, no teleport): `happy(3625) → idle(8619)` = settle + ~5012 ms (the shipped `HAPPY_HOLD_MS`).
+- **F-134 PASS (live).** Typed turn `askActiveCompanion('We shipped it — celebrate with me!')` → settle `happy` at 9529 ms; same-window teleport dispatched 1004 ms after the settle (teleportAt 10510). State trace `playful(4961) → thinking(6565) → joking(7761) → happy(9529) → teleport-out(10561) → idle(11010)`; a 20 ms trace confirmed `teleport-out → teleport-in → idle` (in-flight ~464/463 ms). Post-settle samples at +5 s / +13 s / +20 s / +27 s = `idle` throughout (the only admissible non-`idle` value is a `FREDO_IDLE_POOL` rest-beat draw — #3286 re-cut of *"∈ {idle, playful}"*); no `happy` after `teleport-in`; the reply bubble is cleared. Control (R2, no teleport): `happy(3625) → idle(8619)` = settle + ~5012 ms (the shipped `HAPPY_HOLD_MS`).
 - **R1 (teleport-after-settle release) / R2 (control) / R3 (skill-turn teleport) all PASS.** R3: `thinking → teleport-out → idle`; exactly one `llm-skill-call` + one `llm-done`, **zero `llm-status`**, reply bubble cleared.
 - **Re-confirmed green:** T1/R-63, T2/AC-1 (`happy` vs `working` distinct), T3, T4, T5(b-i) ambient `talk` (`greeting → talk` with no generation), T5(b-ii) `thinking → joking → settle`, T5(c) `error` beats an injected status, T5(d), T6, Q-1/Q-2/Q-3/Q-5/Q-7/Q-8. Q-4 keeps its named G-053 blocker; the T1 dictation-selection sub-leg keeps its named G-172/G-009 in-repo-fixture blocker.
 
@@ -2670,8 +2675,9 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > (welcome ambient message), sample `t < GREETING_BEAT_MS = 1500` (`CompanionEntity.tsx:70,760-763`);
 > `talk` = the same turn-on at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
 > send/joke before the first token; `joking` = first token of a joke stream; `happy` = the completion
-> settle (`HAPPY_HOLD_MS = 5000`); `playful` = 12 s sustained rest (`useFredoRestingCadence`
-> delayMs 12000/holdMs 1800); `listening` = hold Space on the focused EMPTY bar (held `down` →
+> settle (`HAPPY_HOLD_MS = 5000`); the rest beat = 12 s sustained rest (`IDLE_BEAT_DELAY_MS` 12000)
+> draws ONE `FREDO_IDLE_POOL` member held for that state's own clip (1333 ms) — scored as "any pool
+> member", never as `playful` (#3286); `listening` = hold Space on the focused EMPTY bar (held `down` →
 > ≥300 ms → `up`); `working` = bar send **`open Mission Monitor`** (live `llm-skill-call` →
 > `working` for `WORKING_BEAT_MS = 900`); `error` = bar send **`open NotARealApp`** (non-success
 > pushed reply → `error`, `ERROR_HOLD_MS = 8000`) OR `invoke('stop_llama_server')` + a bar send
