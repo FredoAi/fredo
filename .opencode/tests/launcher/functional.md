@@ -409,12 +409,13 @@
 > `.opencode/wireframes/fredo-avatar.png`.
 > Map 1:1 to `.opencode/tmp/2852/triage.md` `## QA Expert` (REQ-1..REQ-4 / F-44..F-47).
 
-## F-44 (REQ-1/AC1) — Desktop mascot renders 80 × 100 in the reserved seat
+## F-44 (REQ-1/AC1) — Desktop mascot renders 160 × 160 in the reserved HOME seat
 
-- [ ] F-44: Open the launcher's resting desktop surface on the running `spec/<N>` build (no window covering). Locate the avatar above `input[role="searchbox"]` (`LauncherShell.tsx:1765-1773`) and read the avatar root's `data-avatar-render`/`data-avatar-clip`, `offsetWidth`/`offsetHeight` (G-040 — NOT the transform-scaled `getBoundingClientRect`, which the idle bob would perturb), and the source constants `AVATAR_SM`/`AVATAR_SM_CSS`.
-  **Expected:** ONE `[data-avatar-render]` with `offsetWidth = 80`, `offsetHeight = 100`; a painted figure (`fredo-avatar/functional.md` F-AV-5's ink metric); NO `size="md"` / 132×165 in the launcher.
+- [ ] F-44: Open the launcher's resting desktop surface on the running `spec/<N>` build (no window covering). Locate the avatar above `input[role="searchbox"]` (`LauncherShell.tsx:1765-1773`) and read the avatar root's `data-avatar-render`/`data-avatar-clip`, `offsetWidth`/`offsetHeight` (G-040 — NOT the transform-scaled `getBoundingClientRect`, which the idle bob would perturb), and the source constants `AVATAR_HOME_SEAT`/`AVATAR_HOME_SEAT_CSS` (the `size="home"` seat).
+  **Expected:** ONE `[data-avatar-render]` with `offsetWidth = 160`, `offsetHeight = 160` (1:1 — `|w−h| ≤ 1`); a painted figure (`fredo-avatar/functional.md` F-AV-5's ink metric); NO `size="md"` / 132×165 in the launcher.
+  - **`#3284` re-cut (old text, quoted):** *"ONE `[data-avatar-render]` with `offsetWidth = 80`, `offsetHeight = 100`"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); the 80 × 100 pair is the away/floating OVERLAY (`AVATAR_SEAT.overlay` / `AVATAR_SM`, asserted by `fredo-avatar` F-AV-39). **Control:** a seat read that measures 80 × 100 is a FAIL — that is the pre-#3284 tree, and a `size="sm"` seat read is the same defect.
   **#3210 re-point:** the SVG `width`/`height`/`viewBox` attributes and the 58-rect clause are DELETED; the footprint + render hook are the observables.
-  - **Edge:** narrow viewport (700×900) — still 80×100, fully visible, not clipped/cropped/scaled; fractional OS scale/zoom; light preset AND the dark base; the height still derives from the ONE shared aspect constant (never a separate height literal). Reference #2850 F-4 / companion F-4.
+  - **Edge:** narrow viewport (700×900) — still 160×160, fully visible, not clipped/cropped/scaled; fractional OS scale/zoom; light preset AND the dark base; the height still derives from the ONE shared aspect constant (never a separate height literal). Reference #2850 F-4 / companion F-4.
 
 ## F-45 (REQ-2/AC2) — Resting mascot plays the companion's EXACT idle bob + glow, on the wrapper
 
@@ -435,13 +436,15 @@
 ## F-46 (REQ-3/AC3) — prefers-reduced-motion: reduce suppresses the idle animation; size persists
 
 - [ ] F-46: Force `prefers-reduced-motion: reduce` (jsdom stub — the MCP driver cannot emulate it, G-053) and re-inspect the resting mascot (computed style + `offsetWidth`/`offsetHeight`); in jsdom assert `data-avatar-motion="still"` and one rendered frame. If only the stylesheet can be read live, record the tooling limitation and verify the `@media (prefers-reduced-motion: reduce)` suppression rule PLUS re-measure the live size.
-  **Expected:** under reduce, the wrapper `animation-name = none` (bob + glow suppressed → static mascot) while `offsetWidth/offsetHeight` STILL = 80×100 and the resolved clip's still frame is painted (the figure is still VISIBLE, not hidden/faded); no layout shift; console clean.
+  **Expected:** under reduce, the wrapper `animation-name = none` (bob + glow suppressed → static mascot) while `offsetWidth/offsetHeight` STILL = 160 × 160 and the resolved clip's still frame is painted (the figure is still VISIBLE, not hidden/faded); no layout shift; console clean.
+  - **`#3284` re-cut (old text, quoted):** *"`offsetWidth/offsetHeight` STILL = 80×100"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`), not this surface.
   - **Edge:** toggling reduce while the mascot is mounted produces no geometry jump; reduced-motion OFF → animation returns; no `Error:`/`Uncaught`/`Maximum update depth exceeded`; do NOT convert a static CSS check into a live PASS without recording the limitation (`fredo-avatar/functional.md` F-AV-4 is the render-level row).
 
-## F-47 (REQ-4/AC4) — the reserved footprint + clip identity; companion unchanged at 80×100 — **INVERTED #3210**
+## F-47 (REQ-4/AC4) — the reserved footprint + clip identity; companion OVERLAY unchanged at 80 × 100 — **INVERTED #3210**
 
 - [ ] F-47: Read the launcher avatar root's `offsetWidth`/`offsetHeight`, `data-avatar-render` and `data-avatar-clip` at several animation frames, in a light preset and the dark base, and under reduced motion; compare with the companion `sm` avatar. Then measure `.fredo-companion-avatar` (`offsetWidth`/`offsetHeight`) and read its idle `animation-name` **twice — under `data-avatar-anim="css"` and under `"renderer"`**.
-  **Expected:** the launcher seat renders ONE `[data-avatar-render]` at 80×100 with the resolved clip, invariant across frames/themes/reduced-motion; no `<svg>` inside the avatar root; the footprint never changes. The companion `.fredo-companion-avatar` remains `offsetWidth = 80` / `offsetHeight = 100`, and its idle motion is UNCHANGED **in the `css` reading** (`fredo-idle-bob`/`fredo-idle-glow`, 2.4 s) while under `"renderer"` its wrapper `animation-name` is `none` and the mixer is the only animator (`#3283` re-cut of this row's last clause — the old text, quoted, was *"its `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle UNCHANGED"*, asserted unconditionally; it is now conditional because the same renderer draws both surfaces, so an unconditional keyframe would be the doubled animator AC-3 removes).
+  **Expected:** the launcher seat renders ONE `[data-avatar-render]` at **160 × 160** (1:1, `AVATAR_SEAT.home`) with the resolved clip, invariant across frames/themes/reduced-motion; no `<svg>` inside the avatar root; the footprint never changes. The companion `.fredo-companion-avatar` is the away/floating **OVERLAY** and remains `offsetWidth = 80` / `offsetHeight = 100` (`AVATAR_SEAT.overlay`), and its idle motion is UNCHANGED **in the `css` reading** (`fredo-idle-bob`/`fredo-idle-glow`, 2.4 s) while under `"renderer"` its wrapper `animation-name` is `none` and the mixer is the only animator (`#3283` re-cut of this row's last clause — the old text, quoted, was *"its `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle UNCHANGED"*, asserted unconditionally; it is now conditional because the same renderer draws both surfaces, so an unconditional keyframe would be the doubled animator AC-3 removes).
+  - **`#3284` re-cut (old text, quoted):** *"the launcher seat renders ONE `[data-avatar-render]` at 80×100"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); the 80 × 100 pair is the away/floating OVERLAY (`AVATAR_SEAT.overlay` / `AVATAR_SM`), so the companion clause above is retained verbatim and re-labelled OVERLAY. **Control:** a launcher seat read of 80 × 100 is a FAIL.
   **INVERTED (#3210):** the previous expectation — "exactly the 58 base rects byte-identical … the geometry suite passes UNMODIFIED" — is RETIRED with the SVG/geometry table (a rect assertion would be a false red). Replacement rows: `fredo-avatar/functional.md` F-AV-3 / F-AV-11 / F-AV-12 + `regression.md` R-AV-1 (the icon-provenance guard).
   - **Edge:** compare both surfaces in the SAME theme (same clip when the same state resolves); launcher open/close cycles do not change the footprint; the companion is visually identical to its pre-cut-over render apart from the character itself. Reference #2850 R-26/R-28 + companion R-10.
 
@@ -1053,10 +1056,13 @@ is verified live. Chip visible with the companion OFF. BEFORE frames (pre-change
       notch/clock rects, seat-slot wrapper (`offsetWidth`/`offsetHeight` + `margin-bottom`), field
       height.
   **Expected:** equal within **±1 px** — the earlier launcher constant-`y` invariant (R-38/R-40) and
-      the seat-slot 80×100 + `mb="4"` footprint (R-35) HOLD for the short/empty/companion-off
+      the seat-slot **160 × 160** + `mb="4"` footprint (R-35) HOLD for the short/empty/companion-off
       states; the field is exactly **48 px** with no new scrollbar; the bar grows ONLY while the
       input is actually long (F-72, up to the 108 px cap) and returns to 48 px when cleared. (A
       700-wide viewport is a dev-viewport advisory only, never a scoring bound.)
+  - **`#3284` re-cut (old text, quoted):** *"the seat-slot 80×100 + `mb="4"` footprint (R-35)"*. The HOME
+    seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat this row measures.
   - **Edge:** companion OFF/away; a short query then cleared; a theme switch; a query cleared right
     after being at the cap (no residual height).
   - **Receipt:** the BEFORE/AFTER geometry pairs + the cleared-state re-measure.
@@ -1891,9 +1897,12 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
       `offsetWidth`/`offsetHeight`/`margin-bottom`, and `scrollHeight` vs `clientHeight` at the default
       size and the shipped minimum 900×600; read the console after every leg; run
       `pnpm --filter @fredo/ui build` + `pnpm --filter @fredo/ui test:run`.
-  **Expected:** `|Δy| ≤ 1 px` vs the pre-change baseline; the wrapper exactly 80×100 + 16 px; no new
+  **Expected:** `|Δy| ≤ 1 px` vs the pre-change baseline; the wrapper exactly **160 × 160** + 16 px; no new
       scrollbar/overflow/clip; no `Error:`/`Uncaught`/`Maximum update depth exceeded`; no re-render loop
       (#523); build exit 0 with zero TS errors; suite green.
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper exactly 80×100 + 16 px"*. The HOME seat wrapper
+    is **160 × 160 at 1:1** (`AVATAR_SEAT.home` / `AVATAR_HOME_SEAT_CSS`); 80 × 100 is the
+    away/floating OVERLAY, not the reserved seat.
   - **Edge:** the fill layer must not add a per-frame computation or a mount-time state write; the
     pre-existing `motion() is deprecated` WARN is exempt.
 
@@ -1986,10 +1995,13 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
       `offsetWidth`/`offsetHeight`/`margin-bottom` with the companion OFF / ON-at-home / ON-away and
       after an idle auto-return, at the default size and the shipped minimum 900×600; read the console
       after every leg; run `pnpm --filter @fredo/ui build` + `pnpm --filter @fredo/ui test:run`.
-  **Expected:** the wrapper stays exactly 80×100 + `margin-bottom: 16px`; `|Δy| ≤ 1 px` in every state;
+  **Expected:** the wrapper stays exactly **160 × 160** + `margin-bottom: 16px`; `|Δy| ≤ 1 px` in every state;
       no new scrollbar/overflow/clip; no `Error:`/`Uncaught`/`Maximum update depth exceeded`; no
       re-render loop (#523); build exit 0; suite green without weakening an assertion (the
       band-count refresh is the one named refresh, G-125).
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper stays exactly 80×100 + `margin-bottom: 16px`"*.
+    The HOME seat wrapper is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating
+    OVERLAY (`AVATAR_SEAT.overlay`), not the reserved seat measured here.
   - **Edge:** the fill layer must not participate in the launcher column's layout; open/close churn
     around the animating mascot; the pre-existing `motion() is deprecated` WARN is exempt.
 

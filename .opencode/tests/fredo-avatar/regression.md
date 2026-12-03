@@ -85,9 +85,10 @@
       poster layer's box, and `scrollWidth/scrollHeight`.
   **Expected:** 132×165, undistorted (the 0.8 portrait aspect), the poster fills it exactly, no
       overflow.
-  - **Edge:** **do not hunt a 132×165 live box.** Both shipped surfaces are `sm` 80×100
-    (`LauncherShell.tsx:1765,1773`; `CompanionEntity.tsx:1875,1882`) — the plan's SC-1 `md` clause
-    is bound to this row (see `## Discussion`).
+  - **Edge:** **do not hunt a 132×165 live box.** The shipped surfaces are per SEAT — the HOME seat
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`) and the away/floating OVERLAY **80 × 100**
+    (`AVATAR_SEAT.overlay`; `LauncherShell.tsx:1765,1773`; `CompanionEntity.tsx:1875,1882`) — the
+    plan's SC-1 `md` clause is bound to this row (see `## Discussion`).
   - **`#3284` SUPERSEDE:** *"Both shipped surfaces are `sm` 80×100"* is now HALF true — the SEAT is
     **160 × 160 at 1:1** (`AVATAR_SEAT.home`) and only the away/floating OVERLAY is 80 × 100
     (`AVATAR_SEAT.overlay`). The `md` component leg stays a component-only row (no shipped surface

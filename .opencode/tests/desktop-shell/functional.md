@@ -192,9 +192,13 @@
       (`[data-testid="fredo-reply-surface"]`) + avatar (`.fredo-companion-avatar`) rects.
   **Expected:** the reply has ZERO intersection with the shell chrome it can reach (notch / clock /
       rounded frame), `intersectionArea(avatar, surface) === 0`, the seat wrapper stays exactly
-      **80×100 + 16 px**, and the command-bar `y` is within **±1 px** of the no-reply baseline — a
+      **160 × 160 + 16 px**, and the command-bar `y` is within **±1 px** of the no-reply baseline — a
       displayed message never displaces or covers the shell. `scrollHeight == clientHeight` (no new
       scrollbar). Reference #2870 R-35 + launcher R-45 / R-48.
+  - **`#3284` re-cut (old text, quoted):** *"the seat wrapper stays exactly **80×100 + 16 px**"*. The
+    HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the seat this row probes. The round-1/round-2 PASS records below stand
+    as history and are not rewritten.
   - **Edge:** at the shipped minimum 900×600; companion teleported near the shell frame; a theme
     switch mid-reply; the game card open (208×268 unchanged).
 

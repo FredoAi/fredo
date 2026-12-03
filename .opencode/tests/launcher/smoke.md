@@ -43,10 +43,13 @@
 > UNCHANGED.
 
 - [ ] S-11: The launcher still renders the avatar — open the launcher; ONE `[data-avatar-render]`
-      (a painted figure) appears above the command bar at 80 × 100 (the historical 132×165 `md` size
-      is SUPERSEDED by the #2852 note below; #3210 deletes the SVG viewBox/58-rect clause), and
-      `tauri_webview_screenshot` succeeds; console clean of
-      `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+      (a painted figure) appears above the command bar at **160 × 160** (the HOME seat, 1:1 —
+      `AVATAR_SEAT.home` / `size="home"`), and the historical 132×165 `md` size stays SUPERSEDED by
+      the #2852 note below (#3210 deletes the SVG viewBox/58-rect clause); `tauri_webview_screenshot`
+      succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+  - **Control:** a seat read of 80 × 100 is a FAIL — that is the pre-#3284 tree. `80 × 100` is the
+    away/floating OVERLAY (`AVATAR_SEAT.overlay` / `AVATAR_SM`), asserted by `fredo-avatar` F-AV-39,
+    never the seat this row opens.
   - **PASS (live, spec/2850).** The launcher rendered the shared `FredoAvatar size="md"` SVG (`viewBox="0 0 1014 1264"`, crispEdges, 58 rects, accent-token fill `var(--accent-primary)`/`currentColor`, `aria-hidden`) above the `>` command bar at `offsetWidth`=132/`offsetHeight`=165. `tauri_webview_screenshot` succeeded; console clean (no `Error:`/`Uncaught`/`Maximum update depth exceeded`).
 
 ## #2852 extension — desktop mascot 80×100 + idle animation smoke
@@ -305,8 +308,11 @@
       update depth exceeded`.
 - [ ] S-34: **Launcher geometry unchanged.** Measure the command-bar `getBoundingClientRect().y` and the
       seat-slot WRAPPER `offsetWidth`/`offsetHeight`/`margin-bottom`. **Expected:** `y` within ±1 px of the
-      pre-change baseline; wrapper exactly 80×100 + 16 px; no new scrollbar/overflow; screenshot succeeds;
+      pre-change baseline; wrapper exactly **160 × 160** + 16 px; no new scrollbar/overflow; screenshot succeeds;
       console clean.
+  - **`#3284` re-cut (old text, quoted):** *"wrapper exactly 80×100 + 16 px"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat.
 
 ## #2922 extension — whole-body solid Fredo quick paths on the launcher
 

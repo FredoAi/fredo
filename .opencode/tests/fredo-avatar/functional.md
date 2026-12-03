@@ -96,15 +96,20 @@
       `scrollWidth/scrollHeight`, the seat slot wrapper's rect, and the launcher command bar's `y`
       — once while `data-avatar-render="poster"` and once when it is `live`. Capture
       `r4c-footprint-poster.jpeg` + `r4c-footprint-live.jpeg`.
-  **Expected:** both surfaces `offsetWidth=80`, `offsetHeight=100`; `scrollWidth/scrollHeight` never
-      exceed the client box; the rect is IDENTICAL between the poster and live readings (Δ = 0 on
-      x/y/w/h); the seat slot stays 80×100 + the `mb="4"` band; the command-bar `y` is constant
+  **Expected:** per surface, at its OWN box — the HOME seat **160 × 160** (1:1,
+      `|w−h| ≤ 1`) and the away/floating OVERLAY **80 × 100** — the observed offsets equal the
+      declared seat box; `scrollWidth/scrollHeight` never
+      exceed the client box; each surface's rect is IDENTICAL between the poster and live readings (Δ = 0 on
+      x/y/w/h); the seat slot stays 160 × 160 + the `mb="4"` band; the command-bar `y` is constant
       within ±1 px; no new scrollbar/overflow.
+  - **`#3284` re-cut (old text, quoted):** *"both surfaces `offsetWidth=80`, `offsetHeight=100` … the
+    seat slot stays 80×100 + the `mb="4"` band"*. The HOME seat is **160 × 160 at 1:1**
+    (`AVATAR_SEAT.home`); the 80 × 100 pair is the away/floating OVERLAY (`AVATAR_SEAT.overlay`).
   - **Edge:** window at the 900×600 minimum; companion OFF / ON-at-home / away; resize mid-idle; the
     poster→live crossfade; the re-keyed wrapper (F-AV-1).
   - **`md` 132×165 is NOT a live leg** — no shipped surface renders `size="md"` (verified:
-    `LauncherShell.tsx:1765,1773` and `CompanionEntity.tsx:1875,1882` are all `sm`). The `md` leg is
-    `regression.md` R-AV-5 (component).
+    `LauncherShell.tsx:1765,1773` and `CompanionEntity.tsx:1875,1882` take the per-seat mapping; the
+    home seat resolves `size="home"`). The `md` leg is `regression.md` R-AV-5 (component).
 
 ## F-AV-4 `[NEW]` (R-4c) — reduced motion renders one still frame and runs no animation loop
 
@@ -257,10 +262,16 @@
       ON-at-home ⇒ `.fredo-companion-avatar`; away ⇒ `EmptySeat`) and the away overlay surface;
       per surface count `[data-avatar-render]`, read `offsetWidth/Height`, the seat slot's box and
       the command bar's `y`. Capture `sc1-seat.jpeg` + `sc1-overlay.jpeg`.
-  **Expected:** exactly ONE `[data-avatar-render]` per mounted surface; each is 80×100; the seat
+  **Expected:** exactly ONE `[data-avatar-render]` per mounted surface, and a painted figure on each;
+      per surface the box is its OWN seat — the HOME seat **160 × 160** (1:1, `|w−h| ≤ 1`) and the
+      away/floating OVERLAY **80 × 100**; the seat
       slot + command-bar `y` are unchanged vs the pre-change tree (±1 px); the away overlay renders
       the same character (never blank, never the SVG). **Control (pre-change):**
-      `[data-avatar-render]` count 0 → red.
+      `[data-avatar-render]` count 0 → red; a home-seat read of 80 × 100 → red.
+  - **`#3284` re-cut (old text, quoted):** *"exactly ONE `[data-avatar-render]` per mounted surface;
+    each is 80×100"*. The painted-figure and one-per-surface clauses stand; the single `80 × 100` box
+    does not — per surface it is the HOME seat **160 × 160 at 1:1** (`AVATAR_SEAT.home`) or the
+    away/floating OVERLAY **80 × 100** (`AVATAR_SEAT.overlay`).
   - **Edge:** exactly one Fredo at a time (#2853/#2870); `EmptySeat` is `data-state="away"` and is
     OUT of the avatar class.
 
