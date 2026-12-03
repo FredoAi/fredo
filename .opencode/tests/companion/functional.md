@@ -5816,3 +5816,313 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **FAIL if:** `device.rs` moved; `_GPU_LAYERS=0` produces a CPU-scored run.
   **Mutation that MUST redden it:** let `0` through as a CPU run; add a fallback in `device.rs`.
   - **Receipt:** the empty diff + the refusal line + the device pins.
+
+---
+
+## #3282 extension — the CUDA-vs-Vulkan comparison gate (measured, pre-registered, closed on its own record)
+
+> Rows **F-306..F-322** are keyed 1:1 to `.opencode/tmp/3282/triage.md` `## QA Expert` `QA-34..QA-50`
+> (REQ-1..REQ-12, the ST-1 non-goals and the NFR). Every pre-existing row (`F-1..F-305`) is untouched
+> and must survive the merge — R-114 is the model and **R-115** is this round's merge-proof.
+>
+> **Verification policy: live.** AC1 measures two RUNNING binaries on this host; AC2's unconditional half
+> is a live probe plus a real `telemetry_spans` result (F-315). The remaining rows read committed records.
+> A static-only PASS is a FALSE PASS.
+>
+> **Serving checkout:** the spec branch, `fredo` CLI built from it. **No app, no webview, no MCP driver**
+> for every row except F-315, which boots the isolated dev env ONCE
+> (`dev-env.ps1 -Action Up -Spec 3282 -EnvId spec3282 -EnvSlot <free n> -RequireIsolation`).
+>
+> **Host safety (binding):** ONE staging run, `-Repeats 3`, no ladder, no CUDA compile, no build. F-315 runs
+> AFTER the arm run has exited — never concurrently with it. Scratched legs always pass
+> `-Root .opencode/tmp/3282/neg-<case>` + `-StagingDir .opencode/tmp/3282/neg-<case>/arms`, never the
+> committed record root (a leg that writes `engine-baseline/A/BLOCKED.txt` destroys the arm F-307 measures).
+>
+> **Instruments (all COMMITTED):** `reference-assets.json` (ST-1), `run-reference-arms.ps1`,
+> `capture-reference-backend.ps1`, `reduce-engine-baseline.ps1` (now with `-RuleCommit`),
+> `reference-launch.json`.
+
+## F-306 (REQ-1 / ST-1 — QA-34) — the assets are PINNED by exact name, and a mismatched byte never launches
+
+- [ ] **F-306.** Read `.opencode/tests/companion/reference-assets.json`; search `run-reference-arms.ps1` for any asset glob (`win-cuda`, `win-vulkan`, `cuda*bin-win`); then the poisoned-staging leg under `.opencode/tmp/3282/neg-sha/`: `gh release download b10689 --repo ggml-org/llama.cpp --pattern llama-b10689-bin-win-vulkan-x64.zip --output <neg>/A/llama-b10689-bin-win-cuda-12.4-x64.zip`, prove with `Get-FileHash` that the placed sha256 DIFFERS from the CUDA pin, then `powershell -File .opencode/tests/companion/run-reference-arms.ps1 -Arms A -Repeats 1 -Root <neg> -StagingDir <neg>/arms`.
+  **Expected:** `tag: "b10689"`, `repo: "ggml-org/llama.cpp"`, and **exactly 3** `assets[]` whose
+  `{arm,role,name,bytes,sha256}` equal the pins VERBATIM — A/server `llama-b10689-bin-win-cuda-12.4-x64.zip`
+  250542232 / `1c98e0c4eb7f8cbaec0349a57cf7ab2f3f8bfd41743e56bdd1d27e21b5738cf0`; A/runtime
+  `cudart-llama-bin-win-cuda-12.4-x64.zip` 391443627 /
+  `8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6`; A-prime/server
+  `llama-b10689-bin-win-vulkan-x64.zip` 34905903 /
+  `3da600ff52a746d82e32a2ba3f0382e3bf782bd3a8fece661b646e1dee7ac1c6`; `role` is only `server` or `runtime`;
+  no glob survives in the runner. The poisoned arm prints `ARM A BLOCKED` and a `BLOCKED-TEXT` carrying
+  `declared=<cuda pin sha256>` AND `measured=<vulkan sha256>`; `<neg>/engine-baseline/A/BLOCKED.txt` exists;
+  `tasklist` shows no `llama-server.exe`; no `repeat-*.json` is written for A.
+  **FAIL if:** a glob remains (the runner stages an unpinned asset); the placed sha256 equals the pin (the
+  drive was not poisoned — G-447); the poisoned arm LAUNCHES (`SERVER A pid=` appears) or writes a repeat;
+  the block text names neither side of the pair.
+  **Mutation that MUST redden it:** restore `$armPatterns` glob resolution → the runner stages whatever a
+  glob matches and writes a repeat, and this row's "no repeat" clause reddens.
+  - **Edge:** #3281's glob staged a `cuda-13.3` tree while the record claimed 12.4, and `repeat-1..3.json:4`
+    still said `"runtime": "b10689 cuda-13.3"` — that is the defect world this row must differ from.
+  - **Receipt:** the asset table + the placed-file hash vs the pin + the `BLOCKED.txt` text + the empty
+    `tasklist` + the absent repeat files.
+
+## F-307 (REQ-2 / ST-1 — QA-35) — the cudart runtime sits BESIDE the exe, and the copy is inventoried
+
+- [ ] **F-307.** Read `engine-baseline/A/identity/binary.json`; `Test-Path` every entry of `runtimeDllsBesideExe[]` beside `exePath`; read the folded `runtimes[A].binary.runtime` in `engine-baseline.json`.
+  **Expected:** `runtimeAsset` is `{name:"cudart-llama-bin-win-cuda-12.4-x64.zip", bytes:391443627,
+  sha256:"8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"}`; `runtimeDllsBesideExe[]` is
+  NON-EMPTY and every entry carries `{name,bytes,sha256}` with `Test-Path` TRUE for
+  `(Split-Path -Parent exePath)\<name>`; the folded `runtimes[A].binary.runtime.{asset,sha256,bytes}` equals
+  the pin; `runtimes[A].backend` reads `cuda-12.4`.
+  **FAIL if:** the list is empty; a named DLL is absent beside the exe (a record that only CLAIMS the copy);
+  `runtimeAsset` names the `cuda-13.3`/`cuda-13.4-arm64` archive; the folded `runtimes[A].backend` disagrees
+  with the asset the archive name encodes.
+  **Mutation that MUST redden it:** skip the copy step but keep the record shape → the `Test-Path` leg
+  reddens with the list still populated (record-only truth is not enough).
+  - **Edge:** #3281 recorded `cudaRuntimeDllsBesideExe: false` with a FIVE-path glob inventory
+    (`engine-baseline.json:74-98`) — the empty list reddens this row on its own, before any speed number.
+  - **Receipt:** the `binary.json` inventory + the `Test-Path` table + the folded `runtimes[A]` block.
+
+## F-308 (REQ-3 / ST-3 — QA-36) — three repeats, a recomputable spread, and the SAME bytes and flags on both arms
+
+- [ ] **F-308.** Read `arms[A]` and `arms[A-prime]` in `engine-baseline.json`; recompute every `spread` triple by hand; compare `runtimeConfig.sampling` across the two arms; compare `engine-baseline/identity/A-repeat-N.json` `files[].sha256` against `A-prime-repeat-N.json` and against `model.files[].sha256`.
+  **Expected:** both `status:"measured"` with exactly **3** `repeats[]`, each carrying numeric `ttftMicros`
+  and `decodeTokPerSec`; each `spread` triple EQUAL to the hand-recomputed min/median/max (quote the
+  arithmetic for both arms); `sampling` identical field-for-field between the arms (`temperature 1`,
+  `topP 0.95`, `topK 64`, `nPredict 128`, `seed 101`, `cachePrompt false`); every identity `files[].sha256`
+  equals the pinned trio `e5310072…6889` (model) / `38b33846…efe02` (vision) / `586f2460…aae0` (mtp);
+  `provenance.testedCommit` is a commit on `spec/3282`.
+  **FAIL if:** 2 or 4 repeats; a spread that does not equal its own repeats; a sampling value differs
+  between the arms (different flags ⇒ not an arm comparison); an identity sha differs from the pin
+  (different GGUF bytes ⇒ the comparison is void); a repeat dropped after the fact with no recorded reason.
+  **Mutation that MUST redden it:** drop one repeat → the count clause reddens; change `nPredict` on one arm
+  → the sampling-equality clause reddens.
+  - **Edge:** the record schema has NO per-repeat disposition field (SETTLED): the three repeats are the
+    three taken, in order, and a dropped repeat without its reason is a FAIL — the reducer neither re-rolls
+    nor silently selects; an arm that cannot keep all three is `blocked`, not trimmed.
+  - **Receipt:** the per-arm table (3 numbers + spread), the spread arithmetic, the sampling blocks, the
+    identity sha table.
+
+## F-309 (REQ-4 / ST-2, ST-3 — QA-37) — the `cancel` branch: the pack is cancelled and the issue closes with the record
+
+- [ ] **F-309.** Read `decision.cudaGate`; recompute arm validity from `runtimes[].backendObserved` (`observed` + `usingDevice`), then `decodeRatio = round(cudaMedian / vulkanMedian, 3)` and the non-overlap leg (`cudaWorstDecodeTokPerSec > vulkanBestDecodeTokPerSec`) from the record's OWN numbers.
+  **Expected:** **IF** `verdict == "cancel"`, then `validity.armsValid: true`,
+  `observed.cudaMedianDecodeTokPerSec` / `vulkanMedianDecodeTokPerSec` / `decodeRatio` are all numeric and
+  the ratio recomputes from the two medians, `spreadsCleared: false` (the non-overlap leg is the one that
+  failed), and `statement` says the pack is cancelled and the issue closes with the record. F-310 and F-311
+  are recorded `N/A — decision.cudaGate.verdict = "cancel"`.
+  **FAIL if:** `cancel` is recorded while the record's own inputs select `open` or `blocked`; a median is
+  null; `armsValid: false` (that is `blocked`, not `cancel`); the statement claims the pack ships, or the
+  issue closes without the record.
+  **Mutation that MUST redden it:** stamp a constant verdict in the reducer → the recomputation disagrees
+  and this row reddens (in the defect world a `cancel` could be recorded off the ratio the invalid CPU arm
+  produced).
+  - **Edge:** a cancelled outcome is AC1's SUCCESS — do not report it as an incomplete round.
+  - **Receipt:** the `decision.cudaGate` block + the recomputed ratio + the `statement` sentence.
+
+## F-310 (REQ-5 / ST-2, ST-3 — QA-38) — the `open` branch: both legs cleared, non-overlapping spreads
+
+- [ ] **F-310.** Same read as F-309, scoring the second branch.
+  **Expected:** **IF** `verdict == "open"`, then both arms are valid (`observed` `cuda` / `vulkan`,
+  `usingDevice` starting `CUDA0` / `Vulkan0`), `decodeRatio >= 1.10`, `spreadsCleared: true`
+  (`cudaWorstDecodeTokPerSec > vulkanBestDecodeTokPerSec`), and `statement` names the deciding leg. F-316,
+  F-317 and F-319 come into scope (and still record N/A against the ST-5 blocker if no prebuilt module
+  exists). F-309 and F-311 are recorded N/A with the verdict quoted.
+  **FAIL if:** `open` on the ratio alone with overlapping spreads (the non-overlap leg is the noise guard);
+  `open` while an arm observed `cpu`; `open` with `decodeRatio < 1.10`.
+  **Mutation that MUST redden it:** drop the non-overlap leg from the rule → an overlapping pair opens.
+  - **Edge:** the threshold `1.10` is the LOW end of the documented 10-30% CUDA band, pre-registered before
+    the run — a threshold that moved after the reading reddens F-312's ancestry leg instead.
+  - **Receipt:** the `decision.cudaGate` block + the recomputed validity/ratio/overlap table.
+
+## F-311 (REQ-6 / ST-1, ST-3 — QA-39) — the `blocked` branch carries the tool's own text and NO number
+
+- [ ] **F-311.** Same read as F-309, scoring the third branch; read `engine-baseline/A/BLOCKED.txt`.
+  **Expected:** **IF** `verdict == "blocked"`, then `arms[A].status == "blocked"` with a NON-EMPTY
+  `blockedReason` carrying the tool's exact staging/launch lines AND the DLL inventory; NO `repeats`, NO
+  `spread`, NO `ttftMicros`, NO `decodeTokPerSec` for arm A; **every** `decision.cudaGate.observed.*` is
+  null; `validity.armsValid: false`. `engine-baseline/A/BLOCKED.txt` exists and carries the same inventory.
+  This is a PASSING reading. F-309 and F-310 are recorded N/A with the verdict quoted.
+  **FAIL if:** any number appears for arm A; `observed.*` is non-null; the reason is a paraphrase
+  (`"could not run CUDA"`) instead of the tool's lines; the block text omits the DLL inventory.
+  **Mutation that MUST redden it:** give the blocked arm a `decodeTokPerSec` → this row reddens.
+  - **Edge:** the defect world is #3281 EXACTLY — A observed `cpu` with `usingDevice: ""` and still folded
+    a 15.616 median into a "3.101x" sentence (`reconciliations[]`), asserting a comparison it had no right
+    to make. This row is the one #3281 lacked.
+  - **Receipt:** the arm-A status + `blockedReason` + the null `observed` block + `BLOCKED.txt`.
+
+## F-312 (REQ-7 / ST-2 — QA-40) — the rule is PRE-REGISTERED, and the gate REFUSES without its commit
+
+- [ ] **F-312.** Read `decision.cudaGate.{rule,threshold,ruleCommit,ruleStatement}`; grep `reduce-engine-baseline.ps1` for the committed constant; run `powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1` once with NO `-RuleCommit` and once with `-RuleCommit abc`, hashing `engine-baseline.json` before and after each; then re-run with the real `-RuleCommit` and re-hash.
+  **Expected:** `rule: "CG-1"`, `threshold: 1.10`, `ruleCommit` is 40 lowercase hex and
+  `git merge-base --is-ancestor <ruleCommit> <provenance.testedCommit>` exits 0 (the rule PREDATES the
+  reading), and `ruleStatement` equals the committed constant. Both bad invocations print `REFUSED:` naming
+  `-RuleCommit`, exit non-zero, and leave `engine-baseline.json`'s hash UNCHANGED. The re-run with the real
+  `-RuleCommit` reproduces the record byte-identically (`Get-FileHash` before/after equal).
+  **FAIL if:** `ruleCommit` is absent, not a sha, or EQUAL to `provenance.testedCommit` (a rule written in
+  the same commit as its reading was fitted — G-548); the gate is evaluated with no `-RuleCommit`; a re-run
+  moves the hash.
+  **Mutation that MUST redden it:** inline the threshold as a literal after the run (no `-RuleCommit`, no
+  refusal path) → the missing-refusal leg reddens.
+  - **Edge:** the sha is posted in `## Developer ST-2 — verification`; when it is not, derive it with
+    `git log -S'cudaGateThreshold' --format=%H origin/spec/3282 -- .opencode/tests/companion/reduce-engine-baseline.ps1`
+    and quote the command — never improvise a value.
+  - **Edge:** `decision.cudaGate.ruleCommit` and the `provenance.extendedBy[]` entry's `ruleCommit` are two
+    copies of ONE sha and must be equal (F-320).
+  - **Receipt:** the `cudaGate` block + the two refusals + the ancestry exit code + the two hashes.
+
+## F-313 (REQ-7 copy, TRUE claim / ST-4 — QA-41) — the record never claims Fredo ships CUDA
+
+- [ ] **F-313.** Read `decision.cudaGate.statement`, `reconciliations[]`, and `docs/ARCHITECTURE.md` (as re-cut by ST-4); quote every sentence that mentions CUDA or the shipped build.
+  **Expected:** the record and the doc state that Vulkan remains the only GPU inference backend Fredo
+  compiles and ships, that the measurement does not change the shipped build, and that the CUDA arm is an
+  **external** prebuilt runtime — separately obtained, never an installer dependency, never linked into
+  `fredo.exe`.
+  **FAIL if:** any sentence claims Fredo ships, bundles or fetches a CUDA runtime, or presents the CUDA arm
+  as part of the install.
+  **Mutation that MUST redden it:** add "Fredo ships an optional CUDA runtime" to the doc → this row reddens
+  while F-314's scan of the same text stays green (why they are two rows).
+  - **Edge:** the allowlist for each claim is the UI/UX contract's items (a) and (b); a sentence with no
+    allowlist item is a finding, not a PASS (G-477).
+  - **Receipt:** the quoted sentences with their `file:line`.
+
+## F-314 (REQ-7 copy, FALSE claim / ST-4 — QA-42) — no arm-less comparative sentence, no shipping claim, no number-less settlement
+
+- [ ] **F-314.** Same read as F-313; enumerate every COMPARATIVE speed sentence.
+  **Expected:** each comparative sentence names BOTH arms (`A` / `A-prime`), their exact `b10689` asset
+  identities, and the environment (RTX 3060, Ryzen 5 3600, Windows); no sentence claims the pack ships in
+  this spec; no sentence settles the question without numbers.
+  **FAIL if:** an unqualified "CUDA is faster/slower" appears; a comparison omits the `observed` backend
+  identity; the text claims shipping or a number-less settlement.
+  **Mutation that MUST redden it:** replace a qualified sentence with "CUDA is faster on NVIDIA" → reddens.
+  - **Edge:** the allowlist is the UI/UX items (d) and (e); an unqualified claim that still names the
+    hardware is exactly the #3153 failure this row guards.
+  - **Receipt:** the enumerated comparative sentences + the allowlist item each one satisfies.
+
+## F-315 (REQ-8 / ST-1, ST-3 — QA-43) — the RUNTIME RECEIPT: the shipped engine answers on Vulkan0, and `telemetry_spans` proves it
+
+- [ ] **F-315.** **One serialized step, AFTER the arm run has exited.** `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3282 -EnvId spec3282 -EnvSlot <free n> -RequireIsolation`; resolve the store port with the telemetry-query skill (never a guessed port, G-307); `fredo companion score --pg-port <resolved>`; `fredo companion probe`; then in a SEPARATE process query `telemetry_spans`: `SELECT span_id, start_time_ns, attributes_json FROM telemetry_spans WHERE event_type = 'companion.score'`.
+  **Expected:** the probe's ONE JSON object has `success: true`, `devices[]` containing a `name` with
+  `Vulkan0`, `backend: "gpu"` (reported, NEVER the discriminator), and `gpuLayers > 0`; the score run prints
+  `persisted <N> record(s)` with N equal to the fixture count; the query returns a NON-ZERO
+  `companion.score` row set — quote span ids, `start_time_ns` and per-row
+  `fixtureId`/`passed`/`seed` VERBATIM in `## Tests Runs`. Read-only installer bound (no build required):
+  `payload-manifest.json` `core` still carries NO CUDA module, both gate scan universes are unchanged
+  (F-318), and the probe reports `Vulkan0` on this NVIDIA host.
+  **FAIL if:** `devices[]` has no `Vulkan0` (a CPU fallback reports `["CPU"]` with `gpuLayers: 0`); zero
+  span rows; a run whose output says `persistence skipped (no store endpoint)` is cited as having spans; the
+  store port was guessed or read as `0` without a re-resolve.
+  **Mutation that MUST redden it:** run `fredo companion score` with no `--pg-port`/`--manifest` → zero rows
+  and the persistence-skipped sentence, so the row cannot pass.
+  - **Edge:** models absent is a NAMED precondition, never a PASS — the probe exits `1` with `modelMissing`
+    and the score run exits `3`; the pinned trio must be present under `C:\Users\pktro\fredo-models`.
+  - **Edge:** set the models lever for NEITHER command (a levered `score` against a default `probe`
+    compares two trees — the #3235 instrument asymmetry).
+  - **Receipt:** the query output (the runtime receipt) + the probe JSON + the score summary line.
+
+## F-316 (REQ-9 / ST-5 — QA-44) — CONDITIONAL: a healthy pack reports `CUDA0`
+
+- [ ] **F-316.** **Only if `open` AND a healthy pack exists** on this NVIDIA host: `fredo companion probe`; read `devices[].name`. Otherwise record the disposition.
+  **Expected:** `devices[].name` contains `CUDA0`; `backend` reads `gpu` in BOTH worlds and is never
+  asserted as the family.
+  **FAIL if:** the row is satisfied on `backend` alone (it passes on the defect — G-476); `devices[]` names
+  `CPU` only.
+  **Mutation that MUST redden it:** install the pack but assert `backend == "gpu"` → green in both worlds,
+  so an assertion on that field alone is not evidence.
+  - **Disposition (binding):** `cancel`/`blocked` ⇒ `N/A — decision.cudaGate.verdict = "<x>"`; under `open`
+    with no prebuilt module ⇒ `N/A — ST-5 blocked: no prebuilt ggml-cuda.dll for the vendored llama.cpp
+    revision`. Never a silent skip, never a PASS on a pack that was correctly not built.
+  - **Receipt:** the probe `devices[]` block (when runnable) or the quoted verdict.
+
+## F-317 (REQ-10 / ST-5 — QA-45) — CONDITIONAL: an integrity mismatch fails closed, and the thread survives
+
+- [ ] **F-317.** **Only if `open`:** copy one pack file into `.opencode/tmp/3282/pack-tamper/`, overwrite ONE byte with the LENGTH preserved, point the manifest at the copy (the step that READS it is the engine start — nothing regenerates that path), then start the engine and probe; probe a SECOND time in the same install.
+  **Expected:** the engine stays on Vulkan (`devices[]` `Vulkan0`), reports a typed
+  `CudaPackIntegrityFailed`, never half-loads a backend, and the second probe succeeds — no panic on the
+  engine thread.
+  **FAIL if:** the engine starts CUDA on mismatched bytes; a panic or abort instead of a typed code; the
+  first probe leaves the install unusable for the second.
+  **Mutation that MUST redden it:** check byte count only (the corruption preserves length) → the tampered
+  pack loads and this row reddens.
+  - **Disposition (binding):** `N/A — decision.cudaGate.verdict = "<x>"`; under `open` without a prebuilt
+    module ⇒ N/A with ST-5's blocker.
+  - **Receipt:** the probe pair + the typed code + the manifest entry the tamper targeted.
+
+## F-318 (REQ-11 / ST-5 — QA-46) — the gate family covers a pack, and the installer gate still passes with the pack ABSENT
+
+- [ ] **F-318.** **Unconditional half, every branch (read-only):** read `.opencode/scripts/payload-manifest.json` and enumerate `core`, `excluded` and `importClosure`; read both gate scripts' scan universes (`.opencode/scripts/stage-engine-payload.ps1`, `.opencode/scripts/verify-installer-payload.ps1`). **Conditional half, only if `open`:** enumerate every module a staged pack tree carries.
+  **Expected:** `core` is exactly the 8 Vulkan-only names and NONE matches `ggml-cuda`/`cublas`/`cudart`/
+  `libssl`/`libcrypto`; `excluded` lists `ggml-cuda.dll`; `importClosure.forbiddenImportPrefixes` contains
+  BOTH `libssl` and `libcrypto`; both gates import-scan EVERY staged DLL (load-time AND delay-load,
+  `importClosure.roots` = literal `all-staged`) and `verify-installer-payload.ps1` still asserts
+  present-in-artifact with the pack absent. Report the enumerated counts (G-524).
+  **FAIL if:** a pack module appears in `core`; either forbidden prefix is dropped; a gate is narrowed to a
+  hand-picked list; the installer gate needs an artifact that a pack-absent install cannot produce.
+  **Mutation that MUST redden it:** add `ggml-cuda.dll` to `core` → the pack silently rides the installer
+  and this row reddens.
+  - **Edge:** reading the manifest and the gates is the whole unconditional half — never build a release
+    installer to satisfy this row.
+  - **Receipt:** the three manifest blocks + the two gates' scan-universe lines + the counts.
+
+## F-319 (REQ-12 / ST-5 — QA-47) — CONDITIONAL: removing the pack returns Vulkan without a reinstall; the gain must clear the threshold
+
+- [ ] **F-319.** **Only if `open`:** with a healthy pack, probe (`CUDA0`); delete the pack files in the SAME install; probe again; read the shipped-path gain against `SHIPPED_GAIN_THRESHOLD`.
+  **Expected:** the second probe reports `Vulkan0` with `success: true`, with no reinstall and no uninstall
+  step; the shipped-path gain measured after #3281's configuration EXCEEDS
+  `SHIPPED_GAIN_THRESHOLD = 1.10` before any user-facing offer exists.
+  **FAIL if:** removal requires a reinstall; the second probe still reports `CUDA0`; an offer exists with no
+  measured gain, or the gain is quoted from the reference arm instead of the shipped path.
+  **Mutation that MUST redden it:** leave a stale manifest entry after removal → the second probe reports
+  `CUDA0`.
+  - **Disposition (binding):** `N/A — decision.cudaGate.verdict = "<x>"`; under `open` without a prebuilt
+    module ⇒ N/A with ST-5's blocker. This row records the blocker, never a number.
+  - **Receipt:** the probe pair + the deleted-path list + the gain reading or the named blocker.
+
+## F-320 (ST-4 — QA-48) — the prose that cites the superseded surface is re-cut, including `provenance.extendedBy`
+
+- [ ] **F-320.** Read `docs/ARCHITECTURE.md` around the #3281 sentence; read `functional.md` **F-275** and `smoke.md` **S-74** at the tested commit; read `provenance` in `engine-baseline.json`.
+  **Expected:** the doc states BOTH readings — #3281 observed CPU; #3282 repaired the staging and the gate
+  verdict is the recorded decision — and no longer asserts only "turned out to be a CPU-vs-GPU difference";
+  F-275 is re-cut to `schemaVersion: 2`, **`issue: 3281` UNCHANGED** (the record is #3281's single artifact;
+  mutating it would misattribute the ladder), the `cuda-vulkan-comparability` reconciliation id, AND at least
+  one `provenance.extendedBy[]` entry whose `issue` is `3282` carrying `ruleCommit` +
+  `addedFields: ["decision.cudaGate"]`, with that entry's `ruleCommit` EQUAL to
+  `decision.cudaGate.ruleCommit`; S-74's command carries `-RuleCommit`.
+  **FAIL if:** the doc keeps the single-reading sentence; a suite row still asserts `schemaVersion: 1` or the
+  retired `cuda-vulkan-inversion` id; `issue` is rewritten to 3282 (an identity mutation instead of the
+  additive attribution); no `provenance.extendedBy[]` entry exists (the round's attribution is unpinned);
+  S-74's re-run command omits `-RuleCommit` (it would be refused at run time).
+  **Mutation that MUST redden it:** rewrite `issue` to 3282 → this row reddens while the record still loads;
+  drop the `extendedBy` entry → a later reader cannot tell what #3282 added.
+  - **Edge:** quote each re-cut sentence; a paraphrase of what it "should say" is not the reading.
+  - **Receipt:** the quoted doc sentences + the F-275/S-74 literals + the `provenance.extendedBy` block.
+
+## F-321 (ST-1 non-goals — QA-49) — the staging refusals keep their EXACT behaviour
+
+- [ ] **F-321.** (a) while the isolated env is up, `powershell -File .opencode/tests/companion/run-reference-arms.ps1 -Port <the env's listening ports.pg>`; (b) `… -MinFreeBytes 999999999999`; (c) `… -Tag b99999 -Arms A -Root .opencode/tmp/3282/neg-tag -StagingDir .opencode/tmp/3282/neg-tag/arms`; (d) the tampered-GGUF refusal already owned by **F-277** (`check-engine-levers.ps1 -HashRefusal`).
+  **Expected:** (a) `REFUSED: port <p> is already listening on 127.0.0.1; pick another -Port (never a scan,
+  never a retry loop)`, exit 2, nothing downloaded; (b) `REFUSED: the staging disk floor is not met: need …
+  have … (shortfall …)`, exit 2, nothing downloaded, and a normal invocation prints
+  `INFO … minFreeBytes=6442450944` (the new default); (c) `ARM A BLOCKED` with the `gh release download`
+  transcript inside `.opencode/tmp/3282/neg-tag/engine-baseline/A/BLOCKED.txt` and no server launched;
+  (d) `REFUSED <arm> <path> declared= measured=`, exit 2, no report file for the arm.
+  **FAIL if:** any leg proceeds past its refusal; the floor default is still `3221225472`; (b) downloads
+  before judging the floor; (c) writes into the committed `engine-baseline/A/` instead of the scratch root.
+  **Mutation that MUST redden it:** restore the 3 GiB default → the printed `minFreeBytes` disagrees; move
+  the floor check after the download → (b) downloads.
+  - **Edge:** (a) needs a LISTENING port and the dev env's PG port is one — never start a listener of your
+    own, and never use a port you did not prove open.
+  - **Receipt:** the four refusal lines + exit codes + the printed default + the `Test-Path` on the scratch
+    record.
+
+## F-322 (NFR / ST-5 — QA-50) — CONDITIONAL: build hygiene, only if the pack branch lands Rust
+
+- [ ] **F-322.** **Only if ST-5 landed Rust code:** `cargo check --locked`, `cargo clippy --locked -- -D warnings`, and a search of the changed Rust for new `#[allow(`.
+  **Expected:** zero warnings, no new `#[allow]`, and the engine thread survives the typed integrity
+  failure (F-317) with the CLI's own exit code — no panic, no abort.
+  **FAIL if:** a warning; a suppression; a panic or abort path; a `tokio::spawn` where the tree requires
+  `tauri::async_runtime::spawn`.
+  **Mutation that MUST redden it:** add `#[allow(dead_code)]` → the zero-warning clause reddens.
+  - **Disposition (binding):** `N/A — decision.cudaGate.verdict = "<x>"` — ST-5 is the only Rust in this
+    spec, so no build hygiene is owed when the pack is not built. Never mark this row PASS on an unbuilt
+    branch.
+  - **Receipt:** the three command summaries + the grep hit list.
