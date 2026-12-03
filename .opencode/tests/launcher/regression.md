@@ -133,7 +133,17 @@
 
 ## R-24 — Avatar still renders at the Architect-bound display size in the launcher
 
-- [ ] R-24: The avatar renders at the Architect-bound display size (`DISPLAY_WIDTH` ∈ [112, 168] px, recommended 132×165, aspect 1014:1264), undistorted, centered above the command bar, fully visible (no clipping/overflow) in BOTH a light preset and the dark base via the shipped `ThemePresetSelector`. Reference #2827 F-30/E-20 + #2824 F-23 + #2837 F-39b.
+- [ ] R-24: The avatar renders in the launcher seat at the DECLARED Home box — **160 × 160 px ±1**,
+      **1:1** (aspect square, `FREDO_AVATAR_ASPECT_SQUARE`), height DERIVED through
+      `AVATAR_SEAT.home.aspect` (never a free portrait literal), undistorted, centered above the command
+      bar, fully visible (no clipping/overflow) in both shipped presets (`turbo`, `classic` — both dark).
+      `#3284` supersedes the old bound below; the display size is no longer a `DISPLAY_WIDTH` range
+      decision. Reference #3284 F-168 + `fredo-avatar/functional.md` F-AV-36.
+  - **`#3284` re-cut (old text, quoted):** *"The avatar renders at the Architect-bound display size
+    (`DISPLAY_WIDTH` ∈ [112, 168] px, recommended 132×165, aspect 1014:1264)"* — the portrait `md`
+    `132×165` seat is retired (it was already superseded at the `sm` step; the square box replaces it
+    outright), so an assertion of 132×165 reddens a correct implementation. Reference #2827 F-30/E-20 +
+    #2824 F-23 + #2837 F-39b (historical).
 
 ## R-25 — Launcher interaction surface unchanged
 
@@ -156,6 +166,12 @@
       UNCHANGED by the shared move (git diff scope: the launcher change is the import/wrapper
       swap only). Reference #2837 R-22 + desktop-shell R-6/R-10.
   - **PASS (live, spec/2850).** Launcher md avatar SVG `offsetWidth`=132, `offsetHeight`=165 (aspect 1014:1264, undistorted), 58 rects, crispedges, accent-token fill, `aria-hidden` — unchanged from the pre-refactor render. `git diff --stat main spec/2850 -- launcher/` = `LauncherShell.tsx +2/-2` (import swap), `PixelButler.tsx` deleted, geometry/test deleted — the ONLY launcher change is the import/wrapper swap. The launcher layout (notch, command bar, app grid, keyboard hints, clock/LED) is unchanged (verified live DOM: the launcher renders its full chrome + the md avatar at the same position).
+  - **`#3284` SUPERSEDE:** the `md` render this row pins is retired from the SEAT — the Home seat is now
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`), so a live read of 132 × 165 on the seat is a FAIL, not a
+    pass. What this row still protects is its OTHER half: the shared move changed no launcher chrome —
+    the command bar, app grid, keyboard hints, clock/LED chrome and open/close lifecycle are unchanged,
+    and the seat slot's footprint comes from the seat table rather than a local literal. The historical
+    PASS above is preserved as a record of the pre-#3284 render.
 
 ## R-27 — Geometry table DELETED; the icon-provenance guard is the surviving net — **INVERTED #3210**
 
@@ -194,17 +210,26 @@
 
 - [ ] R-29: The rework touches only the launcher mascot size prop + the wrapper motion (git diff scope). The command bar, app grid + keyboard nav, keyboard-hints row, ESC keycap, clock/LED chrome, side ticks, dot-grid, rounded frame and the open/close lifecycle are UNCHANGED. The avatar container (`Box mb="4"`, LauncherShell.tsx:501) keeps the mascot centered above the command bar with no layout shift/clip and no new scrollbar — at default AND narrow (700×900) widths. Reference #2808 F-4 + #2850 R-26.
   - **Edge:** the −2px idle bob must not shift the command bar/grid (it is a compositor transform on the avatar only); engaged (grid open) vs resting both hold their layout.
+  - **`#3284` SUPERSEDE (`+60 px` is INTENDED):** the seat grows 100 → 160 tall, so `barrierTop` moves
+    344 → 404 at 900 × 600 and the command bar sits ~60 px lower. That displacement is THIS spec's
+    deliverable (`launcher/functional.md` F-169 measures it), not a layout-shift failure — score "no
+    layout shift" as *no shift WITHIN a render state* (idle bob, grid engaged, ON/OFF at a fixed seat),
+    never as a comparison against the pre-#3284 bar `y`.
 
 ## R-30 — Frozen FOOTPRINT + clip identity (geometry table retired) — **INVERTED #3210**
 
 - [ ] R-30: Confirm `fredoAvatarGeometry.ts` + `__tests__/fredoAvatarGeometry.test.ts` are ABSENT;
       read the launcher avatar root's `offsetWidth`/`offsetHeight` + `data-avatar-render` /
       `data-avatar-clip` in the resting and engaged launcher states.
-  **Expected:** ONE `[data-avatar-render]` at 80×100 in both states, `data-avatar-clip` = the resolved
-      state; no `<svg>` inside the avatar root; the idle animation never resizes the box.
+  **Expected:** ONE `[data-avatar-render]` at **160 × 160 ±1** on the seat (1:1 — `#3284` re-cut; the
+      80 × 100 pair below is the OVERLAY box, not the seat), `data-avatar-clip` = the resolved state; no
+      `<svg>` inside the avatar root; the idle animation never resizes the box.
   **INVERTED (#3210):** the previous "58 expanded rects / mirror math / geometry suite UNMODIFIED"
       expectation is RETIRED with the module. Replacement rows: `fredo-avatar/functional.md` F-AV-3 /
       F-AV-11 / F-AV-12.
+  - **`#3284` note:** the seat footprint is no longer 80 × 100 (old text, quoted: *"ONE
+    `[data-avatar-render]` at 80×100 in both states"*); the seat now reads 160 × 160 and the away
+    overlay keeps 80 × 100 (`fredo-avatar/functional.md` F-AV-39).
   - **Edge:** grep confirms `<FredoAvatar size="sm" state={desktopState} />` at `LauncherShell.tsx:1773`
     with no local geometry; a footprint drift = FAIL.
 
