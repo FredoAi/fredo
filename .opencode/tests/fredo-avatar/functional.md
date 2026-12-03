@@ -1168,3 +1168,108 @@
   - **Why not `live`:** driving the built app to prove the lever is gone would use the very surface
     claimed absent (G-408). This row is a static-by-artifact clause INSIDE the live policy.
 
+---
+
+## #3284 extension — per-seat aspect, `contain` poster, square-box framing, overlay unchanged
+
+> Issue #3284 — the Home seat is 160 × 160 at 1:1 from a DECLARED per-seat aspect; the poster switches
+> from `fill` to `contain`; the 3D framing gets a square fraction set; the away overlay keeps 80 × 100.
+> The five consumers of the architect's contract are `AVATAR_SEAT` (ST-1), `AvatarPoster`'s fit rule
+> (ST-3), `AVATAR_FRAMING_SQUARE` + `framingContainsBody` + the declared-aspect fallback (ST-4), and
+> `AVATAR_CLEARANCE` (ST-5) — every row below names the seam it reads. Live policy; evidence record is
+> the POSTED `## Tests Runs` comment (G-415).
+
+- [ ] **F-AV-36 (R2/AC1, `**static**`) — ONE declared per-seat aspect supplies the Home height; no free portrait literal does.**
+  **Steps:** read `apps/ui/src/shared/components/fredo-avatar/fredoAvatarSizes.ts` and evaluate the seat
+  table in a node/vitest context (import the module — do not re-implement it):
+  `AVATAR_SEAT.home.aspect`, `.width`, `.height`, `aspectHeight(160, FREDO_AVATAR_ASPECT_SQUARE)`,
+  `AVATAR_HOME_SEAT`, `AVATAR_SIZE.home`, and `AVATAR_SEAT.overlay`. Then scan the avatar/companion/
+  launcher product subtree for any OTHER declaration of either seat's box (report the executed file
+  count), and run `pnpm --filter @fredo/ui build` (exit code).
+  **Expected:** `AVATAR_SEAT.home.aspect === FREDO_AVATAR_ASPECT_SQUARE` (`{width:1,height:1}`);
+  `AVATAR_SEAT.home.height === aspectHeight(AVATAR_SEAT.home.width, AVATAR_SEAT.home.aspect)` = **160**;
+  `AVATAR_SIZE.home === AVATAR_HOME_SEAT`; the scan finds **zero** second seat declarations; the build
+  exits 0 with zero TypeScript errors — so a new `FredoAvatarSeat`/`FredoAvatarSize` member without its
+  entry cannot compile.
+  **Control (pre-change):** `fredoAvatarSizes.ts:15-21` holds ONE module-private
+  `FREDO_AVATAR_ASPECT = {1014,1264}` and derives every seat's height through it — the pre-change tree
+  cannot express a square seat, so evaluating `AVATAR_SEAT` reddens. **Non-vacuity mutation:** write
+  `height: 100` as a free literal on the `home` entry → the derivation assertion fails (160 ≠ 100); a
+  mutated `aspect` that is not square fails the aspect assertion.
+  - **Edge:** `AVATAR_MD` (132×165) legitimately survives with no production consumer — its presence is
+    NOT a half-migration and must never be the Home height; the module-private portrait constant may
+    remain for the overlay/md legs (only the *Home* height must not come from it).
+  - **Receipt:** E-STATIC (the evaluated values + the scan count + the build exit).
+
+- [ ] **F-AV-37 (R3/AC2) — the poster preserves the source raster's aspect inside the square box.**
+  **Steps:** with the 3D asset unavailable so the poster holds the mount (the shipped poster path — the
+  launcher seat with the companion OFF/ON displays the poster until the live figure takes over), read
+  (a) the BODY pass's computed `mask-size`/`mask-position` and the DETAIL pass's computed `object-fit`
+  on the Home seat, and (b) the DETAIL `<img>`'s intrinsic `naturalWidth`/`naturalHeight` and its
+  `getBoundingClientRect()` (the DRAWN content box). Capture the seat.
+  **Expected:** both passes carry **`contain`** (body `mask-size: contain`, detail `object-fit:
+  contain`) and `center` alignment — `fill`/`cover` anywhere is a FAIL; intrinsic = **420 × 525**
+  (aspect 0.800, pinned by `avatarAssetContract.test.ts:517-531`); drawn box = **128 × 160 ±1**
+  (aspect 0.800) inside the 160 px square, i.e. **16 px transparent gutters per side** with no plate, no
+  fill, no border (the launcher desktop shows through).
+  **Control (pre-change):** `AvatarPoster.tsx:133` sets `objectFit:'fill'`, so a square box stretches
+  the raster to **160 × 160** (aspect 1.000) — the drawn-width reading differs by 32 px between the
+  worlds, which is what makes this row evidence. **Non-vacuity mutation:** set
+  `AVATAR_POSTER_FIT = 'fill'` (or the detail pass's `objectFit`) → drawn width 160 → red.
+  - **Edge:** score the poster→live HANDOFF on **shading change**, never on silhouette shift — the two
+    sides coincide within 0.3 px (0.28 %) at the square box; a visible double edge means ST-3 and ST-4
+    shipped mismatched fits. The 0-measured-canvas hazard (`avatarRenderer.ts:365-366` `|| 1` → aspect
+    1.0) applies to the LIVE figure, not the poster — read the poster's drawn box, never the
+    container's nominal size.
+  - **Receipt:** E-DOM (computed fit + intrinsic + drawn rect) + E-SHOT of the seat.
+
+- [ ] **F-AV-38 (R4/AC3) — no state of the stamped 12 is clipped by the square frame.**
+  **Steps:** (unit) import `AVATAR_FRAMING_CLIPS`, `framingFractionsFor`, `computeOrthoFraming` and
+  `framingContainsBody`; assert `framingFractionsFor(1) === AVATAR_FRAMING_SQUARE`
+  (`contentWidthFraction` ≈ **0.6646**, `contentHeightFraction` ≈ **0.9233**, `bottomMarginFraction` ≈
+  **0.0237**, `anchorXFraction` 0.5) and, for EACH clip's measured body box, that
+  `framingContainsBody(bodyBox, computeOrthoFraming(bodyBox, 1.0, 1))` is TRUE — report the executed
+  count. (live) capture each of the 12 states at the final 160 box (or read the frame-bounds
+  assertion), scoring one ROTATED (`playful`/`joking`), one LIFTED (`happy`) and one LOW
+  (`thinking`/`working`) explicitly.
+  **Expected:** the set read from the module is exactly **12** members (pinned equal to
+  `FREDO_AVATAR_STATUS_STATES`, `avatarAssetContract.test.ts:280-283`) and **12/12 contained**; the drawn
+  body spans ≈ `0.6646 × 160 = 106.3 px` of width (a shrunken figure with wide shoulders is a FAIL even
+  though "nothing is clipped"); zero clipped states in the captures.
+  **Control (pre-change):** the portrait `contentWidthFraction` **0.8284** in a 1.0-aspect viewport
+  claims 132.5 px of a 160 px frame while the body spans 106.3 — the square frame makes HEIGHT binding,
+  so the stale fraction over-magnifies horizontally and the rotated/lifted states leave the frame → red.
+  **Comparator control (G-520):** a body box inflated 5 % must report `framingContainsBody` **FALSE** —
+  an always-true comparator cannot pass. **Fallback (R8):** a degenerate 0 × 0 canvas must use the
+  DECLARED aspect (1.0 at Home), never the retired `FALLBACK_BOX_ASPECT` 0.8.
+  - **Edge:** the 12 STATUS clips only — never the 23-state emotion vocabulary, never the Doom clips;
+    whole-element CSS sweeps (`playful`/`joking` `rotate`, `happy` `scale`) are WRAPPER transforms, not
+    canvas clipping, so they must not be scored as clipped states; reduced motion must hold the same
+    containment on the still frame.
+  - **Receipt:** E-STATIC/E-UNIT (the fractions + the 12/12 count + the comparator control) + E-SHOT per
+    state.
+
+- [ ] **F-AV-39 (R6+R7/AC5) — the away/floating overlay is UNCHANGED at 80 × 100, and the two seats are independently configured.**
+  **Steps:** (live) with the companion ON, trigger the away overlay (Ctrl+right-click teleport) and
+  before the idle auto-return read `.fredo-companion-avatar` `offsetWidth`/`offsetHeight`, its computed
+  `position`, the reply surface's placement side and the separation on the placement axis vs the avatar's
+  LAYOUT box; confirm the overlay renders UNCLIPPED. (unit) evaluate
+  `AVATAR_SEAT.overlay`, `AVATAR_SM`, `avatarClearanceFor('overlay')` and
+  `avatarClearanceFor('home')`, and assert the two seat entries are NOT equal. Then run the independence
+  mutation on a SCRATCH copy: set `AVATAR_SEAT.home.width = 200` and re-evaluate both entries.
+  **Expected:** overlay box = **80 × 100 ±1** with aspect 1014:1264; `position: fixed`;
+  `avatarClearanceFor('overlay') = {clearance 14, reserve 8, placementOffset 22}` and
+  `avatarClearanceFor('home') = {clearance 14, reserve 10, placementOffset 24}` — **14 unchanged in
+  both** (it is `REPLY_TAIL + 4`, not a function of the box); live separation ∈ [14, 22] on the overlay;
+  `AVATAR_SEAT.overlay !== AVATAR_SEAT.home` and `AVATAR_SM = {80,100}` (the retained alias stays the
+  OVERLAY box); the mutation moves ONLY the home entry (200 × 200) while the overlay stays 80 × 100.
+  **Control (pre-change):** the single frozen aspect plus `CompanionEntity.tsx:2514-2515` sizing both
+  surfaces from `AVATAR_SM` means the pre-change tree has no `AVATAR_SEAT`/`AVATAR_CLEARANCE` at all (the
+  unit legs redden) and one reserve (8, offset 22) for every seat (the home leg reddens). A row expecting
+  **14 to change** is authored-wrong — reject it (the architect's correction).
+  - **Edge:** measure BEFORE the 5 s auto-return; the away composer (`CompanionComposer.tsx:741-747`,
+    `deriveAwayRegion`) must be untouched; the OVERLAY poster is byte-equivalent under `contain` (its
+    raster aspect 0.8 EQUALS its box aspect) — a change there is an AC5 regression, not a tidying.
+  - **Receipt:** E-DOM (the overlay rect + clearance values + the mutation result) + E-SHOT of the
+    overlay.
+
