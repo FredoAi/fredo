@@ -650,3 +650,51 @@
       `powershell -File .opencode/scripts/test-scripts.ps1`.
       **Expected:** zero warnings, no new `#[allow]`, harness total ≥ **316** with `0 failed`.
       **FAIL if:** a warning, a suppression, or a total below 316.
+
+---
+
+# Companion — Smoke (APPEND block for #3282 — the comparison gate's quick paths)
+
+> **Delivery:** APPENDED to `.opencode/tests/companion/smoke.md` after **S-76**. These are the measurement
+> slice's quick paths — **no app, no webview, no MCP driver** except S-79's single isolated-env boot.
+> **Verification policy: live.**
+> Full matrix: `functional.md` F-306..F-322 / `regression.md` R-115..R-116.
+> **Models absent** is F-315's precondition path (probe exit `1` `modelMissing`, score exit `3`) — never a
+> PASS and never a product FAIL.
+> **Host safety:** one staging run, `-Repeats 3`, no ladder, no CUDA compile, no build; S-79 runs AFTER the
+> arm run has exited, never concurrently.
+
+- [ ] S-77: **The assets are pinned, and the gate refuses without its rule commit.** Read
+      `.opencode/tests/companion/reference-assets.json`; then `powershell -File
+      .opencode/tests/companion/reduce-engine-baseline.ps1` once with NO `-RuleCommit`, once with
+      `-RuleCommit abc`, and once with the real 40-hex sha; `Get-FileHash engine-baseline.json` around each.
+      **Expected:** the table carries exactly 3 `assets[]` — `llama-b10689-bin-win-cuda-12.4-x64.zip`
+      250542232 / `1c98e0c4…38cf0`, `cudart-llama-bin-win-cuda-12.4-x64.zip` 391443627 / `8c79a9b2…e1d6`,
+      `llama-b10689-bin-win-vulkan-x64.zip` 34905903 / `3da600ff…1c6` — with `role` only `server`/`runtime`;
+      both bad invocations print `REFUSED:` naming `-RuleCommit`, exit non-zero, and leave the record's hash
+      UNCHANGED; the real run reproduces the record byte-identically.
+      **FAIL if:** a pin's bytes or sha256 differs from the table above; a gate is evaluated with no
+      `-RuleCommit`; a refusal writes to the record; the re-run moves the hash.
+- [ ] S-78: **The gate block is DERIVED, not stamped.** Read `decision.cudaGate`; recompute the median
+      ratio and both arms' validity from `arms[].spread.decodeTokPerSec.median` +
+      `runtimes[].backendObserved`; re-run the reducer and `Get-FileHash` before/after.
+      **Expected:** every key is present (`rule`, `threshold`, `ruleCommit`, `ruleStatement`, `validity`,
+      `observed`, `verdict`, `statement`) with `rule: "CG-1"` and `threshold: 1.10`; `verdict` is one of
+      `open`/`cancel`/`blocked` AND is the one CG-1's own inputs select; `observed.*` is ALL null iff
+      `validity.armsValid` is false; exactly one of F-309/F-310/F-311 is scored and the other two are
+      recorded `N/A — decision.cudaGate.verdict = "<x>"`; `provenance.extendedBy[]` carries one entry whose
+      `issue` is `3282` with `ruleCommit` equal to `decision.cudaGate.ruleCommit`; hashes identical.
+      **FAIL if:** a key is missing; the verdict disagrees with its own inputs; a blocked arm carries a
+      number; the two `ruleCommit` copies differ; the re-run moves the hash.
+- [ ] S-79: **The engine answers on Vulkan0, and the store proves the run.** One serialized step:
+      `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3282 -EnvId spec3282 -EnvSlot <free n>
+      -RequireIsolation`; resolve the store port with the telemetry-query skill; `fredo companion score
+      --pg-port <resolved>`; `fredo companion probe`; then `SELECT span_id, start_time_ns, attributes_json
+      FROM telemetry_spans WHERE event_type = 'companion.score'`.
+      **Expected:** the probe prints `success: true` with `devices[]` naming `Vulkan0` (`backend:"gpu"` is
+      reported and is NEVER the discriminator) and `gpuLayers > 0`; the score run prints
+      `persisted <N> record(s)` with N equal to the fixture count; the query returns a NON-ZERO row set with
+      span ids and timestamps, kept VERBATIM in `## Tests Runs`; `payload-manifest.json` `core` still carries
+      no CUDA module (a read-only bound — never build a release installer for this row).
+      **FAIL if:** `devices[]` has no `Vulkan0`; zero span rows; a `persistence skipped (no store endpoint)`
+      run is cited as having spans; the port was guessed or read as `0` with no re-resolve.
