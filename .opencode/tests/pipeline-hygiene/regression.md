@@ -162,3 +162,44 @@ regression here is a silent behaviour change that `test-scripts.ps1` would not s
   **Mutation that must redden it:** cache the `Err` → the second call succeeds silently or returns a
   memorised error while the tree is fine → red. **If git cannot be removed from `PATH` in the test
   sandbox**, disclose the substitution and mark the leg UNVERIFIED — do not record it as PASS.
+
+---
+
+# #3304 rows — the "must not change" baseline for the design-record gate (ADDED by Spec #3304)
+
+The slice adds one read-only check, its harness pins, the census composition and prose — **no
+permission change**. **Verification policy: `static`.** Ids continue from R-25.
+
+- [ ] R-26 (N-1 — existing `check-*.ps1` self-tests and existing harness pins stay green; NO-DROP).
+  **Expected:** `powershell -File .opencode/scripts/test-scripts.ps1` (tester grant) exits **0**,
+  `Passed:` equals `Total:`, there is **no `Failed:` line**, and `Total:` is **not lower** than the
+  pre-change baseline quoted in the posted `## Developer ST-2 — verification` comment. The FIVE
+  existing `check-*.ps1` scripts still carry `-SelfTest` (`check-plan-drivability.ps1`,
+  `check-ports-seam.ps1`, `check-navigation-retired.ps1`, `check-navigation-prose-retired.ps1`,
+  `check-companion-commands-retired.ps1`), and the NEW `check-ui-surface-declared.ps1` joins them
+  with its own `-SelfTest` pin — six scripts, six self-tests, none dropped.
+  **Edge:** a `Total:` that SHRINKS is an unconditional FAIL (a pin was deleted, not added).
+  **Mutation that must redden it:** delete one existing `Test-Script` block → `Total:` drops below the
+  baseline → red.
+- [ ] R-27 (N-2 — the new script is READ-ONLY). **Expected:** after a full F-24..F-38 run,
+  `git status --short .opencode/tests/pipeline-hygiene/fixtures` prints **nothing**, and the new
+  script's source contains no write verb that targets the repo (`Set-Content`, `Out-File`,
+  `Add-Content`, `[IO.File]::WriteAllText` against a repo path). Temp-path writes only.
+  **Mutation that must redden it:** have the check rewrite a fixture → `git status` red.
+- [ ] R-28 (N-3 — NO permission change at all). **Expected:** `git diff --name-only origin/main...HEAD`
+  contains **no `opencode.json`** (issue Out-of-scope); the `pipeline-checks` grant enumeration stays at
+  FOUR scripts with the `"4 scripts"` receipt unchanged (`test-scripts.ps1:3990`); the new
+  `check-ui-surface-declared.ps1` holds **no direct grant** in any agent's permission array — it is
+  reached as a CHILD of the already-granted census (`opencode.json:772-773`), and a child process is
+  not a shell-command grant. **Mutation that must redden it:** add a rule for the new script to any
+  agent (or edit `opencode.json` at all) → the zero-diff leg reddens.
+- [ ] R-29 (N-4 — the prose carriers are not falsified, and `permissions.md` is left alone).
+  **Expected:** `docs/agentic-pipeline/permissions.md` is **not edited** — its "four `pipeline-checks`
+  script grants" prose (`:135`) and the auditor's "all four" exclusion (`:137`) stay TRUE, because no
+  fifth grant exists; `.opencode/skills/pipeline-checks/SKILL.md` no longer carries a brittle count
+  (its line 8 reads `These committed instruments turn prose guardrails into deterministic checks.`)
+  and its new section 5 states that the census runs the UI gate as its child; `machinist.md:58` /
+  `references.md:359` / `research/49-pipeline-ui-ux-changes.md:149` remain HISTORICAL and are NOT
+  edited. **Mutation that must redden it:** edit `permissions.md` (or restate a count there) → the
+  no-edit leg reddens; leave SKILL.md claiming a stale count → red.
+
