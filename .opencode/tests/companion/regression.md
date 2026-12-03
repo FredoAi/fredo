@@ -60,7 +60,7 @@
 - [x] **R-8 (no re-render loop / no console errors):** The new state-expression code introduces no
       `Maximum update depth exceeded`; the state transitions remain timer-driven as today. Console
       clean after every interaction. Reference functional F-19.
-  - **PASS (live, console).** No `Maximum update depth exceeded`/`Uncaught`/`Error:` in any leg in either window; state transitions are timer-driven (`useRef` timers + `animKey`).
+  - **PASS (live, console).** No `Maximum update depth exceeded`/`Uncaught`/`Error:` in any leg in either window; state transitions are timer-driven (`useRef` timers + `animKey`). **#3283 correction (prose only):** the parenthetical "(useRef timers + `animKey`)" is stale — `animKey` is deleted by #3283 ST-2, so transitions are timer-driven by `useRef` timers **plus** `playAnim`'s state write, with no wrapper re-key. The assertion (no loop, timer-driven) is unchanged.
 - [x] **R-9 (settings Companion section survives):** The model-missing warning banner + the
       visibility toggle + the teleport tip survive the bubble-color section deletion; the settings
       modal (ProfileSettingsModal Companion nav item) still mounts `CompanionSettingsPanel`
@@ -101,13 +101,20 @@
 > byte/behaviour-identical. Run alongside R-1..R-10 AND the launcher `#2852` regression
 > R-29..R-32.
 
-## R-11 — Companion avatar stays exactly 80×100 with its idle animation unchanged
+## R-11 — Companion avatar stays exactly 80×100 with its idle animation unchanged — **#3283 re-cut (conditional)**
 
-> **Round 1 (spec/2852 @ 1677eca8) — PASS.** `.fredo-companion-avatar` `offsetWidth=80`/`offsetHeight=100`; 58-rect set byte-identical to the shared source (and to the launcher sm render); `animationName="fredo-idle-bob, fredo-idle-glow"` 2.4s ease-in-out infinite. The only companion diff is the planned `@keyframes` relocation in `companion.css` (selector + reduced-motion rule retained → computed animation byte-equivalent).
+> **#3283 RE-CUT (one clause — not a weakening).** Old contract, quoted: *"idle `animation-name` still
+> includes `fredo-idle-bob` + `fredo-idle-glow` at `2.4s ease-in-out infinite`"*, asserted
+> **unconditionally**. After #3283 ST-2/ST-3 the companion wrapper carries `data-avatar-anim`, and on the
+> live 3D path the mixer is the only animator — so the assertion becomes *the shipped string under
+> `data-avatar-anim="css"`, `none` under `"renderer"`*. Every other value (80×100, the rect set's
+> retirement, the talk/teleport states, the clamp/anchor math) is unchanged.
 
-- [ ] R-11: Measure the companion `.fredo-companion-avatar` (`offsetWidth`/`offsetHeight`, G-040) and read its computed idle `animation-name`/`animation-duration`; read its full `<rect>` set and diff against the launcher sm avatar + `expandFredoRects(FREDO_AVATAR_SOURCE_RECTS)`.
-  **Expected:** companion `offsetWidth = 80` / `offsetHeight = 100` (unchanged, aspect 1014:1264); its 58-rect set byte-identical to the shared source (and now also to the launcher sm render); idle `animation-name` still includes `fredo-idle-bob` + `fredo-idle-glow` at `2.4s ease-in-out infinite`; the talk/teleport states, gestures, clamp/bubble-anchor `AVATAR_SM` math are UNCHANGED. git diff for #2852 shows NO companion file change.
-  - **Edge:** the shared-size module must still resolve `AVATAR_SM = {80,100}` (no drift); a launcher change must not alternatively alter the companion's size, animation, or rect set; reduced-motion companion behavior (F-19) still holds. Reference #2850 R-5 + companion F-4/F-19 + launcher R-32.
+> **Round 1 (spec/2852 @ 1677eca8) — PASS.** `.fredo-companion-avatar` `offsetWidth=80`/`offsetHeight=100`; 58-rect set byte-identical to the shared source (and to the launcher sm render); `animationName="fredo-idle-bob, fredo-idle-glow"` 2.4s ease-in-out infinite. The only companion diff is the planned `@keyframes` relocation in `companion.css` (selector + reduced-motion rule retained → computed animation byte-equivalent). **Superseded as an assertion by `#3283`**: that computed reading is now the `css` half only.
+
+- [ ] R-11: Measure the companion `.fredo-companion-avatar` (`offsetWidth`/`offsetHeight`, G-040) and read its computed idle `animation-name`/`animation-duration` **under both `data-avatar-anim` values** (poster host or the `fredo-avatar/functional.md` F-AV-2 asset lever for `css`; a live host for `renderer`); read its full `<rect>` set only if a suite still pins one.
+  **Expected:** companion `offsetWidth = 80` / `offsetHeight = 100` (unchanged, aspect 1014:1264); **under `data-avatar-anim="css"`** idle `animation-name` is `fredo-idle-bob, fredo-idle-glow` at `2.4s ease-in-out infinite` (the shipped motion provably retained); **under `"renderer"`** it is `none` with no `CSSAnimation` in `getAnimations()` (the mixer owns the motion); the talk/teleport states, gestures, clamp/bubble-anchor `AVATAR_SM` math are UNCHANGED. The `#2852` "git diff shows NO companion file change" clause is **superseded for `#3283`** — this spec deliberately edits `CompanionEntity.tsx`, `companion.css` and `FredoAvatar.tsx`.
+  - **Edge:** the shared-size module must still resolve `AVATAR_SM = {80,100}` (no drift); a launcher change must not alternatively alter the companion's size, animation, or clip set; reduced-motion companion behavior (F-19) still holds — under reduce the source is `css` and the reduce block suppresses the mood keyframes while the teleport keeps its two opacity fades. Reference #2850 R-5 + companion F-4/F-19 + launcher R-32 + `.opencode/tests/avatar-motion/` F-AM-10 (the live animator read).
 
 ---
 
@@ -180,9 +187,13 @@
       `data-state`/`data-streaming`, the avatar root's `data-avatar-clip` + `data-avatar-motion`, and
       the consumer wrapper's computed `animationName`; timestamp a same-window teleport.
   **Expected:** the four states still resolve to themselves (`data-avatar-clip` equals the resolved
-      state) and the wrapper motion is unchanged (`companion.css`); teleport out ≈400 ms / in
-      ≈400 ms + ~50 ms settle (the one-shot clip is normalised into that window); `ANIM_DURATION`
-      unchanged; the click discriminator (250 ms), the joke, and TicTacToe still work.
+      state) and the wrapper's whole-element motion is unchanged **on the path it belongs to** — the
+      authored `companion.css` keyframe under `data-avatar-anim="css"`, and **no** keyframe (mixer only)
+      under `"renderer"` (`#3283` re-cut of this clause; old text, quoted: *"the wrapper motion is
+      unchanged (`companion.css`)"* — asserted unconditionally, which after ST-2 would redden the very
+      change that removes the doubled animator); teleport out ≈400 ms / in ≈400 ms + ~50 ms settle (the
+      one-shot clip is normalised into that window); `ANIM_DURATION` unchanged; the click discriminator
+      (250 ms), the joke, and TicTacToe still work.
   - **#3210 re-point:** the `#fredo-expression` overlay rect set and the SVG are DELETED — the
     per-state discriminator is now `data-avatar-clip` (the mixer's applied clip), never an overlay
     rect count. Executable rows: `fredo-avatar/functional.md` F-AV-12 + `regression.md` R-AV-3.
@@ -781,8 +792,11 @@
       ~50 ms settle; `ANIM_DURATION` unchanged; the 250 ms click discriminator, the joke, and
       TicTacToe still work. (**#3210:** the overlay rect set is deleted — read the applied clip.)
       Reference R-19/R-33 + F-118.
-  - **Edge:** a state change mid-one-shot crossfades (no stranded pose); whole-element motion stays on
-    the consumer wrapper.
+  - **Edge:** a state change mid-one-shot crossfades (no stranded pose). **#3283 re-cut:** the old edge
+    sentence *"whole-element motion stays on the consumer wrapper"* is true **only on the `css` path**
+    (`data-avatar-anim="css"`); on the 3D path the renderer/mixer owns whole-element motion and the
+    wrapper's computed `animationName` is `none` (this is the same sentence ST-4 corrects in
+    `docs/ARCHITECTURE.md:1007`). Reduced motion degrades the teleport to the two opacity fades.
 
 ## R-59 — Footprint + clip identity (retired geometry table) — **INVERTED #3210**
 
