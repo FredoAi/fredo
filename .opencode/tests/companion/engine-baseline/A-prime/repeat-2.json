@@ -3,9 +3,9 @@
     "repeat":  2,
     "runtime":  "b10689 vulkan",
     "basis":  "ttftMicros = timings.prompt_ms * 1000; decodeTokPerSec = timings.predicted_per_second",
-    "ttftMicros":  64939,
-    "decodeTokPerSec":  48.957,
-    "promptMs":  64.939,
+    "ttftMicros":  44877,
+    "decodeTokPerSec":  83.834,
+    "promptMs":  44.877,
     "predictedN":  35,
     "promptN":  17,
     "nPredict":  128,
@@ -15,9 +15,9 @@
     "topK":  64,
     "cachePrompt":  false,
     "timings":  {
-                    "promptMs":  64.939,
+                    "promptMs":  44.877,
                     "promptN":  17,
                     "predictedN":  35,
-                    "predictedPerSecond":  48.957140902971261
+                    "predictedPerSecond":  83.834490989025085
                 }
 }

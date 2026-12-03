@@ -14,6 +14,8 @@
       <Root>/engine-baseline/<arm>/NOT-RUN.txt           an out-of-scope arm's reason
       <Root>/engine-baseline/confirmation/repeat-<n>.json the no-lever confirmation run
       <Root>/measured-at.json                            commit + order + host + repeats
+      <Root>/arms-run.json                              the REFERENCE ARMS run's own identity
+                                                        (commit, start, arms, tree, free bytes)
       <Root>/reference-launch.json                       the committed reference prompt/argv
       <Root>/reference-launch.bat                        the reconstructed reference launch
 
@@ -24,8 +26,17 @@
       For A / A-prime the raw report already carries the reference runner's own numbers
       (ttftMicros = timings.prompt_ms * 1000, decodeTokPerSec = predicted_per_second).
 
-  DETERMINISTIC: fixed rung order, fixed rounding (3 decimals), no timestamp outside
-  `provenance.measuredAtUtc`. Two runs over the same inputs are BYTE-IDENTICAL.
+  DETERMINISTIC: fixed rung order, fixed rounding (3 decimals), and NO timestamp minted at reduce
+  time - only two RUN-PRODUCED pairs, copied from their run artifacts: `provenance.measuredAtUtc`
+  (arms run, with `provenance.testedCommit`) and `provenance.ladderMeasuredAtUtc` (#3281 ladder,
+  with `provenance.ladderTestedCommit`). Two runs over the same inputs are BYTE-IDENTICAL.
+
+  CG-1 (Spec #3282): the CUDA-vs-Vulkan decision rule lives in THIS file as three committed
+  constants and is echoed into `decision.cudaGate`. Its inputs are the two reference arms'
+  OWN recorded data - the banner each arm captured and the numbers its repeats produced -
+  never a declaration, never a stamped constant. `-RuleCommit`, the 40-hex sha of the commit
+  that introduced the rule, is REQUIRED input: the record must show the rule predated the
+  reading it judges. TTFT is recorded and never gates.
 
   REFUSALS (exit 2, naming the offender):
     * a missing repeat, a rung directory that is absent, or a directory that is not in the
@@ -40,6 +51,11 @@
       turn, or counters violating the decode loop's structural bounds
       (draftCalls <= completionTokens, accepted <= proposed, proposed <= calls * depth)
     * a missing `measured-at.json`, `reference-launch.json` or `reference-launch.bat`
+    * a missing `arms-run.json`, a `testedCommit` that is not 40-hex, an empty `measuredAtUtc`,
+      or a folded arm that is `measured` yet absent from its `arms[]` (the reference arms are
+      attributed to the run that produced them, never to the ladder's stamp)
+    * an absent or malformed `-RuleCommit` (the gate is always evaluated, so the rule's own
+      commit is required input; the refusal names the parameter and writes NOTHING)
 
   HONEST LIMITS (stated, not hidden):
     * Arm B is the current in-process engine measured at rung `R0-shipped`'s configuration;
@@ -66,18 +82,25 @@
 .PARAMETER CargoLock
   The lock file the bundled llama.cpp crate versions are derived from.
 
-.EXAMPLE
-  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1
+.PARAMETER RuleCommit
+  The 40-character lowercase hex sha of the commit that introduced CG-1 (REQUIRED: the gate is
+  evaluated on every run). It is echoed into `decision.cudaGate.ruleCommit` and into
+  `provenance.extendedBy[]`, so a reader can prove the rule predated the reading. A blank or
+  malformed value is REFUSED by name and the record is left untouched.
 
 .EXAMPLE
-  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1 -Baseline .opencode/tmp/3281/reduced-baseline.json
+  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1 -RuleCommit 5f2c8d3a9b1e4f60728c9d0a1b2c3d4e5f607182
+
+.EXAMPLE
+  powershell -File .opencode/tests/companion/reduce-engine-baseline.ps1 -RuleCommit <40-hex sha> -Baseline .opencode/tmp/3281/reduced-baseline.json
 #>
 param(
   [string]$Root = '',
   [string]$Baseline = '',
   [string]$OutPath = '',
   [string]$ModelsRs = '',
-  [string]$CargoLock = ''
+  [string]$CargoLock = '',
+  [string]$RuleCommit = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -99,6 +122,18 @@ $declaredDirectories = @($rungOrder) + @($armOrder) + @('confirmation', 'identit
 # The vendored llama.cpp source tag the pinned sys crate merges. There is no runtime getter
 # (ST-2 records the source of truth actually used); the CRATE version below IS derived.
 $llamaCppSourceTag = '0.8.0-dev'
+
+# ---------------------------------------------------------------------------
+# CG-1 (Spec #3282 ST-2) - the CUDA-vs-Vulkan decision rule, committed BEFORE the
+# reading exists. These three constants are the ONE place the rule lives: the record
+# echoes them verbatim, and `-RuleCommit` names the commit that introduced them, so a
+# reader can prove the rule was pre-registered rather than fitted to the number it
+# judges (G-548). Changing the threshold means changing this line, which moves the sha.
+# ---------------------------------------------------------------------------
+$cudaGateRule = 'CG-1'
+$cudaGateThreshold = 1.10
+$cudaGateRuleStatement = ('open iff both arms valid AND medianDecode(cuda)/medianDecode(vulkan) >= 1.10 ' +
+  'AND cudaWorst > vulkanBest; else cancel; blocked iff either arm invalid')
 
 function Emit {
   param([string]$Line)
@@ -265,6 +300,44 @@ function Get-DeviceFamily {
   return $name
 }
 
+# A value read from EITHER a parsed-JSON object (PSCustomObject) or an ORDERED
+# dictionary built in memory. `Get-Field` can only read the former: on Windows
+# PowerShell 5.1 `PSObject.Properties` exposes an OrderedDictionary's CLR properties
+# and never its keys (the round-3 instrument fix recorded at the arm section), so the
+# gate's inputs are read through THIS helper and never through a dot-access chain.
+function Get-DictValue {
+  param($Dictionary, [string]$Name)
+  if ($null -eq $Dictionary) { return $null }
+  if ($Dictionary -is [System.Collections.IDictionary]) {
+    if ($Dictionary.Contains($Name)) { return $Dictionary[$Name] }
+    return $null
+  }
+  return (Get-Field $Dictionary $Name)
+}
+
+# The backend FAMILY a DECLARATION names: 'cuda-12.4' -> cuda, 'vulkan' -> vulkan.
+# A declared build string carries its version, and a version is not a family.
+function Get-DeclaredFamily {
+  param([string]$Declared)
+  $text = ([string]$Declared).Trim().ToLowerInvariant()
+  if ([string]::IsNullOrWhiteSpace($text)) { return '' }
+  $dash = $text.IndexOf('-')
+  if ($dash -ge 0) { $text = $text.Substring(0, $dash) }
+  return $text
+}
+
+# ---------------------------------------------------------------------------
+# CG-1's commit (Spec #3282 ST-2). This reducer ALWAYS evaluates the gate, so the
+# commit that introduced the rule is required input: without it the record could not
+# show the rule predated the reading. The check runs BEFORE any input is read, and
+# every write in this script happens at the end (`Write-JsonFile`), so a refusal can
+# never leave a partial record behind.
+# ---------------------------------------------------------------------------
+if ($RuleCommit -notmatch '^[0-9a-f]{40}$') {
+  Fail ('-RuleCommit must be the 40-character lowercase hex sha of the commit that introduced CG-1 ' +
+    '(got "' + $RuleCommit + '"); the gate is evaluated by this reducer, so the rule''s own commit is required')
+}
+
 # ---------------------------------------------------------------------------
 # Inputs
 # ---------------------------------------------------------------------------
@@ -305,6 +378,42 @@ foreach ($rung in $rungOrder) {
   if (-not (Test-Path -LiteralPath (Join-Path $baselineRoot $rung) -PathType Container)) {
     Fail ('the rung directory is missing, so the ladder is incomplete: ' + (Join-Path $baselineRoot $rung))
   }
+}
+
+# ---------------------------------------------------------------------------
+# The REFERENCE ARMS' own provenance (Spec #3282 pre-test fix, ST-2b).
+#
+# `measured-at.json` is the LADDER's stamp (#3281): it names the commit the decode ladder ran
+# at. The reference arms A / A-prime are RE-RUN later, at a different commit, and
+# `run-reference-arms.ps1` writes that run's own identity to `arms-run.json` (a sibling of
+# `measured-at.json`). The headline `provenance.testedCommit` is therefore the ARMS run's
+# commit and the ladder's pair is kept beside it (`ladderTestedCommit` /
+# `ladderMeasuredAtUtc`), so no stamp claims to cover both runs. Fail closed, and NEVER fall
+# back to `measured-at.json`: a reader must not inherit an attribution the arms never had.
+# ---------------------------------------------------------------------------
+$armsRunPath = Join-Path $Root 'arms-run.json'
+if (-not (Test-Path -LiteralPath $armsRunPath -PathType Leaf)) {
+  Fail ('missing the reference arms run identity: ' + $armsRunPath +
+    ' (run run-reference-arms.ps1 for arms A / A-prime: the arms are attributed to THAT run''s ' +
+    'commit, never to the ladder''s measured-at.json stamp)')
+}
+$armsRun = Read-JsonFile -Path $armsRunPath -What 'reference arms run identity'
+$armsRunTestedCommit = ([string](Get-Field $armsRun 'testedCommit')).ToLowerInvariant()
+if ($armsRunTestedCommit -notmatch '^[0-9a-f]{40}$') {
+  Fail ('arms-run.json carries no usable testedCommit (got "' + $armsRunTestedCommit +
+    '"): ' + $armsRunPath)
+}
+$armsRunMeasuredAtUtc = [string](Get-Field $armsRun 'measuredAtUtc')
+if ([string]::IsNullOrWhiteSpace($armsRunMeasuredAtUtc)) {
+  Fail ('arms-run.json carries an empty measuredAtUtc ("' + $armsRunMeasuredAtUtc +
+    '"): ' + $armsRunPath)
+}
+$armsRunArms = @()
+foreach ($armsRunArm in @(Get-Field $armsRun 'arms')) {
+  if ($null -eq $armsRunArm) { continue }
+  $armsRunArmText = ([string]$armsRunArm).Trim()
+  if ([string]::IsNullOrWhiteSpace($armsRunArmText)) { continue }
+  $armsRunArms += $armsRunArmText
 }
 
 $referenceJsonPath = Join-Path $Root 'reference-launch.json'
@@ -972,6 +1081,24 @@ foreach ($arm in $armOrder) {
   }
 }
 
+# ---------------------------------------------------------------------------
+# The STALE-STAMP guard (Spec #3282 pre-test fix, ST-2b): a folded arm read as `measured`
+# must be one the stamped run actually selected. `arms-run.json` is written by the run that
+# produced `engine-baseline/<arm>/repeat-*.json`, so a measured arm absent from its `arms[]`
+# was produced by a DIFFERENT run and folding it under this stamp would attribute it to a
+# commit it never ran at. There is no fallback to `measured-at.json`.
+# ---------------------------------------------------------------------------
+foreach ($foldedArm in $armEntries) {
+  $foldedStatus = [string](Get-DictValue $foldedArm 'status')
+  if ($foldedStatus -ne 'measured') { continue }
+  $foldedId = [string](Get-DictValue $foldedArm 'id')
+  if ($armsRunArms -notcontains $foldedId) {
+    Fail ('arm ' + $foldedId + ' is folded `measured` but is absent from arms-run.json''s arms[] [' +
+      ($armsRunArms -join ', ') + ']: ' + $armsRunPath +
+      '; its reports were produced by a run other than the stamped one, so the stamp would be false')
+  }
+}
+
 # Arm B = the current in-process engine, measured at R0-shipped's configuration. The repeats
 # ARE R0's runs: one measurement, labelled, never a second synthetic set.
 $bRepeats = @()
@@ -1019,6 +1146,8 @@ if ([string]::IsNullOrWhiteSpace($sysVersion)) {
 }
 $runtimeEntries = @()
 $armBackendObservations = @{}
+$armDeclaredBackends = @{}
+$armAssetNames = @{}
 foreach ($arm in @('A', 'A-prime')) {
   $binaryPath = Join-Path (Join-Path (Join-Path $baselineRoot $arm) 'identity') 'binary.json'
   $binaryBlock = $null
@@ -1027,12 +1156,32 @@ foreach ($arm in @('A', 'A-prime')) {
     $binary = Read-JsonFile -Path $binaryPath -What ('staged binary identity for arm ' + $arm)
     $reportedTag = [string](Get-Field $binary 'tag')
     if (-not [string]::IsNullOrWhiteSpace($reportedTag)) { $armTag = $reportedTag }
+    $armAssetNames[$arm] = [string](Get-Field $binary 'asset')
+    # Spec #3282 ST-1: the arm's RUNTIME archive (the cudart tree the runner copies
+    # beside the staged executable). Folded from the arm's own identity file, never
+    # typed here; an arm with no runtime archive records `null` (A-prime stages none).
+    $runtimeAsset = Get-Field $binary 'runtimeAsset'
+    $runtimeBlock = $null
+    if ($null -ne $runtimeAsset) {
+      $runtimeName = [string](Get-Field $runtimeAsset 'name')
+      $runtimeSha = ([string](Get-Field $runtimeAsset 'sha256')).ToLowerInvariant()
+      $runtimeBytes = Get-Field $runtimeAsset 'bytes'
+      if ([string]::IsNullOrWhiteSpace($runtimeName) -or $runtimeSha -notmatch '^[0-9a-f]{64}$' -or $null -eq $runtimeBytes) {
+        Fail ('arm ' + $arm + ' identity carries an unusable runtimeAsset (need name + a 64-hex sha256 + bytes): ' + $binaryPath)
+      }
+      $runtimeBlock = [ordered]@{
+        asset  = $runtimeName
+        sha256 = $runtimeSha
+        bytes  = [int64]$runtimeBytes
+      }
+    }
     $binaryBlock = [ordered]@{
       asset    = [string](Get-Field $binary 'asset')
       sha256   = [string](Get-Field $binary 'zipSha256')
       bytes    = [int64](Get-Field $binary 'zipBytes')
       exeSha256 = [string](Get-Field $binary 'exeSha256')
       exeBytes = [int64](Get-Field $binary 'exeBytes')
+      runtime  = $runtimeBlock
     }
   }
   # ST-303 / 3b: the arm's OWN backend banner, captured by
@@ -1070,6 +1219,7 @@ foreach ($arm in @('A', 'A-prime')) {
       ' (run capture-reference-backend.ps1 -Arms ' + $arm + ' and commit engine-baseline/' + $arm + '/identity/backend.json)')
   }
   $armBackendObservations[$arm] = $backendObserved
+  $armDeclaredBackends[$arm] = $declaredBackend
   $runtimeEntries += [ordered]@{
     id              = $arm
     llamaCppBuild   = $armTag
@@ -1095,62 +1245,286 @@ $runtimeEntries += [ordered]@{
 }
 
 # ---------------------------------------------------------------------------
-# ST-303 / 3c: the CUDA-vs-Vulkan inversion, judged in ONE place (G-466). The
-# status is DERIVED from the two arms' own observed backends, never typed.
+# Spec #3282 ST-2 - the arm comparison and CG-1, judged in ONE place (G-466).
+#
+# EVERY input below comes from the arms' OWN recorded data: the banner each arm
+# captured (runtimes[].backendObserved) and the numbers its repeats produced
+# (arms[].spread). Nothing is a declaration and nothing is stamped - `validity`,
+# `observed`, `verdict` and both sentences are DERIVED - so a record whose verdict
+# disagrees with its own inputs is impossible to produce here (F-309/F-310/F-311).
 # ---------------------------------------------------------------------------
-$aObserved = ''
-$aPrimeObserved = ''
-if ($null -ne $armBackendObservations['A']) { $aObserved = [string]$armBackendObservations['A'].observed }
-if ($null -ne $armBackendObservations['A-prime']) { $aPrimeObserved = [string]$armBackendObservations['A-prime'].observed }
 $aArmEntry = $null
 $aPrimeArmEntry = $null
 foreach ($entry in $orderedArms) {
   if ($entry.id -eq 'A') { $aArmEntry = $entry }
   if ($entry.id -eq 'A-prime') { $aPrimeArmEntry = $entry }
 }
+
+$aObserved = ''
+$aPrimeObserved = ''
+$aUsingDevice = ''
+$aPrimeUsingDevice = ''
+$aDeclared = ''
+$aPrimeDeclared = ''
+$aArmAsset = ''
+$aPrimeArmAsset = ''
+if ($armBackendObservations.ContainsKey('A') -and $null -ne $armBackendObservations['A']) {
+  $aObserved = [string](Get-DictValue $armBackendObservations['A'] 'observed')
+  $aUsingDevice = [string](Get-DictValue $armBackendObservations['A'] 'usingDevice')
+}
+if ($armBackendObservations.ContainsKey('A-prime') -and $null -ne $armBackendObservations['A-prime']) {
+  $aPrimeObserved = [string](Get-DictValue $armBackendObservations['A-prime'] 'observed')
+  $aPrimeUsingDevice = [string](Get-DictValue $armBackendObservations['A-prime'] 'usingDevice')
+}
+if ($armDeclaredBackends.ContainsKey('A')) { $aDeclared = [string]$armDeclaredBackends['A'] }
+if ($armDeclaredBackends.ContainsKey('A-prime')) { $aPrimeDeclared = [string]$armDeclaredBackends['A-prime'] }
+if ($armAssetNames.ContainsKey('A')) { $aArmAsset = [string]$armAssetNames['A'] }
+if ($armAssetNames.ContainsKey('A-prime')) { $aPrimeArmAsset = [string]$armAssetNames['A-prime'] }
+
+# The arm entries are IN-MEMORY `[ordered]@{}` dictionaries: read them through
+# `Get-DictValue`, never a `PSObject.Properties` chain (PS 5.1 exposes only an
+# OrderedDictionary's CLR properties there) and never a dot chain.
 $aMedian = $null
+$aWorst = $null
+$aTtftMedian = $null
 $aPrimeMedian = $null
-# Round-3 instrument fix (tester, disclosed): the arm entries above are IN-MEMORY
-# `[ordered]@{}` dictionaries, and on Windows PowerShell 5.1 `PSObject.Properties`
-# exposes only an OrderedDictionary's CLR properties, never its keys - so the old
-# `Get-Field (Get-Field (Get-Field ...))` chain returned $null here and the derived
-# reconciliation published null medians. Dot access reaches the keys; no expected
-# value, formula or threshold changes.
-if ($null -ne $aArmEntry -and $null -ne $aArmEntry.spread) {
-  $aMedian = $aArmEntry.spread.decodeTokPerSec.median
+$aPrimeBest = $null
+$aPrimeTtftMedian = $null
+if ($null -ne $aArmEntry) {
+  $aSpread = Get-DictValue $aArmEntry 'spread'
+  $aDecodeSpread = Get-DictValue $aSpread 'decodeTokPerSec'
+  $aTtftSpread = Get-DictValue $aSpread 'ttftMicros'
+  $aMedian = Get-DictValue $aDecodeSpread 'median'
+  $aWorst = Get-DictValue $aDecodeSpread 'min'
+  $aTtftMedian = Get-DictValue $aTtftSpread 'median'
 }
-if ($null -ne $aPrimeArmEntry -and $null -ne $aPrimeArmEntry.spread) {
-  $aPrimeMedian = $aPrimeArmEntry.spread.decodeTokPerSec.median
+if ($null -ne $aPrimeArmEntry) {
+  $aPrimeSpread = Get-DictValue $aPrimeArmEntry 'spread'
+  $aPrimeDecodeSpread = Get-DictValue $aPrimeSpread 'decodeTokPerSec'
+  $aPrimeTtftSpread = Get-DictValue $aPrimeSpread 'ttftMicros'
+  $aPrimeMedian = Get-DictValue $aPrimeDecodeSpread 'median'
+  $aPrimeBest = Get-DictValue $aPrimeDecodeSpread 'max'
+  $aPrimeTtftMedian = Get-DictValue $aPrimeTtftSpread 'median'
 }
-$inversionRatio = $null
-if ($null -ne $aMedian -and $null -ne $aPrimeMedian -and [double]$aMedian -gt 0) {
-  $inversionRatio = Round3 ([double]$aPrimeMedian / [double]$aMedian)
+
+# Arm validity: the arm's OWN banner names its family and its device, and the arm
+# recorded at least three repeats with a positive ttft AND decode. A CUDA arm that
+# observed `cpu` with an empty `usingDevice` (#3281's exact defect) is INVALID - its
+# numbers are never read into a comparison.
+$cudaProblems = @()
+$vulkanProblems = @()
+$cudaPositives = 0
+$vulkanPositives = 0
+if ($null -ne $aArmEntry) {
+  foreach ($repeat in @(Get-DictValue $aArmEntry 'repeats')) {
+    if ($null -eq $repeat) { continue }
+    $ttft = Get-DictValue $repeat 'ttftMicros'
+    $rate = Get-DictValue $repeat 'decodeTokPerSec'
+    if ($null -ne $ttft -and $null -ne $rate -and [double]$ttft -gt 0 -and [double]$rate -gt 0) { $cudaPositives++ }
+  }
 }
-$inversionExplained = ($aObserved -ne '' -and $aPrimeObserved -ne '' -and $aObserved -ne 'unknown' -and
-  $aPrimeObserved -ne 'unknown' -and $aObserved -ne $aPrimeObserved)
-if ($inversionExplained) {
-  $inversionStatus = 'explained'
-  $inversionStatement = ('A observed ' + $aObserved + ' and A-prime observed ' + $aPrimeObserved +
-    ': the two arms did not run on comparable backends, so the ' + (Format-Value $inversionRatio) +
-    'x decode difference (' + (Format-Value $aMedian) + ' vs ' + (Format-Value $aPrimeMedian) +
-    ' tok/s) is a ' + $aObserved + '-vs-' + $aPrimeObserved + ' difference and NOT evidence about CUDA-vs-Vulkan.')
+if ($null -ne $aPrimeArmEntry) {
+  foreach ($repeat in @(Get-DictValue $aPrimeArmEntry 'repeats')) {
+    if ($null -eq $repeat) { continue }
+    $ttft = Get-DictValue $repeat 'ttftMicros'
+    $rate = Get-DictValue $repeat 'decodeTokPerSec'
+    if ($null -ne $ttft -and $null -ne $rate -and [double]$ttft -gt 0 -and [double]$rate -gt 0) { $vulkanPositives++ }
+  }
+}
+if ($aObserved -ne 'cuda') {
+  $cudaProblems += ('its own banner observed "' +
+    $(if ([string]::IsNullOrWhiteSpace($aObserved)) { 'nothing' } else { $aObserved }) +
+    '" where CG-1 needs "cuda"')
+}
+if (-not $aUsingDevice.StartsWith('CUDA0')) {
+  $cudaProblems += ('its own banner reports usingDevice "' + $aUsingDevice + '" where CG-1 needs a device starting "CUDA0"')
+}
+if ($cudaPositives -lt 3) {
+  $cudaProblems += ('it recorded ' + $cudaPositives + ' repeat(s) with a positive ttft and decode where CG-1 needs at least 3')
+}
+if ($aPrimeObserved -ne 'vulkan') {
+  $vulkanProblems += ('its own banner observed "' +
+    $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { 'nothing' } else { $aPrimeObserved }) +
+    '" where CG-1 needs "vulkan"')
+}
+if (-not $aPrimeUsingDevice.StartsWith('Vulkan0')) {
+  $vulkanProblems += ('its own banner reports usingDevice "' + $aPrimeUsingDevice + '" where CG-1 needs a device starting "Vulkan0"')
+}
+if ($vulkanPositives -lt 3) {
+  $vulkanProblems += ('it recorded ' + $vulkanPositives + ' repeat(s) with a positive ttft and decode where CG-1 needs at least 3')
+}
+$cudaArmValid = ($cudaProblems.Count -eq 0)
+$vulkanArmValid = ($vulkanProblems.Count -eq 0)
+$armsValid = ($cudaArmValid -and $vulkanArmValid)
+
+# The gate's numbers. `decodeRatio` is cuda/vulkan (the CG-1 direction); `ttftRatio`
+# is vulkan/cuda and is RECORDED, never gating (LR-4's discipline, mirrored).
+$decodeRatio = $null
+if ($null -ne $aMedian -and $null -ne $aPrimeMedian -and [double]$aPrimeMedian -gt 0) {
+  $decodeRatio = Round3 ([double]$aMedian / [double]$aPrimeMedian)
+}
+$spreadsCleared = $null
+if ($null -ne $aWorst -and $null -ne $aPrimeBest) {
+  $spreadsCleared = ([double]$aWorst -gt [double]$aPrimeBest)
+}
+$ttftRatio = $null
+if ($null -ne $aTtftMedian -and $null -ne $aPrimeTtftMedian -and [double]$aTtftMedian -gt 0) {
+  $ttftRatio = Round3 ([double]$aPrimeTtftMedian / [double]$aTtftMedian)
+}
+
+# The verdict: total, no third state. Blocked is checked FIRST, so an invalid arm can
+# never contribute a number to a comparison.
+$cudaGateVerdict = 'blocked'
+if ($armsValid) {
+  if ($null -ne $decodeRatio -and [double]$decodeRatio -ge $cudaGateThreshold -and $spreadsCleared -eq $true) {
+    $cudaGateVerdict = 'open'
+  } else {
+    $cudaGateVerdict = 'cancel'
+  }
+}
+
+$hostOsName = [string](Get-Field (Get-Field $measuredAt 'host') 'os')
+$hostCpuName = ([string](Get-Field (Get-Field $measuredAt 'host') 'cpu')).Trim()
+$hostEnvironment = ('the measured host (' + $hostOsName + ', ' + $hostCpuName + ')')
+$aObservedText = $(if ([string]::IsNullOrWhiteSpace($aObserved)) { 'nothing' } else { $aObserved })
+$aPrimeObservedText = $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { 'nothing' } else { $aPrimeObserved })
+$armSides = ('A (' + (Format-Value $aArmAsset) + ') observed ' + $aObservedText + ' on "' + $aUsingDevice +
+  '" at median ' + (Format-Value $aMedian) + ' tok/s against A-prime (' + (Format-Value $aPrimeArmAsset) +
+  ') observed ' + $aPrimeObservedText + ' on "' + $aPrimeUsingDevice + '" at median ' +
+  (Format-Value $aPrimeMedian) + ' tok/s, measured on ' + $hostEnvironment)
+$externalArmClause = (' The CUDA arm is an EXTERNAL prebuilt reference runtime, obtained separately from Fredo: ' +
+  'it is never an installer dependency and it is never linked into fredo.exe, and Vulkan remains the only GPU ' +
+  'inference backend Fredo compiles and ships.')
+
+if ($cudaGateVerdict -eq 'blocked') {
+  $blockedParts = @()
+  if (-not $cudaArmValid) { $blockedParts += ('arm A ' + ($cudaProblems -join '; ')) }
+  if (-not $vulkanArmValid) { $blockedParts += ('arm A-prime ' + ($vulkanProblems -join '; ')) }
+  $cudaGateStatement = ('CG-1 is BLOCKED: ' + ($blockedParts -join ' and ') +
+    '. The comparison is therefore NOT made: every observed field is null, no decode and no TTFT number is ' +
+    'claimed for the invalid arm, and the arm''s own tool text and DLL inventory are recorded in its blocked ' +
+    'entry. The pack question stays open rather than settled.' + $externalArmClause)
+} elseif ($cudaGateVerdict -eq 'cancel') {
+  $cancelLegs = @()
+  if ($null -eq $decodeRatio) {
+    $cancelLegs += 'the median decode ratio could not be computed from the two medians'
+  } elseif ([double]$decodeRatio -lt $cudaGateThreshold) {
+    $cancelLegs += ('the median decode ratio ' + (Format-Value $decodeRatio) + 'x (CUDA/vulkan) is below the ' +
+      $cudaGateThreshold + ' threshold')
+  }
+  if ($spreadsCleared -ne $true) {
+    $cancelLegs += ('the CUDA arm''s worst repeat (' + (Format-Value $aWorst) +
+      ') does not strictly exceed the Vulkan arm''s best (' + (Format-Value $aPrimeBest) +
+      '), so the difference sits inside the worst-beats-best noise band')
+  }
+  $cudaGateStatement = ('CG-1 CANCELS the pack: both arms are valid (' + $armSides + '), but ' +
+    ($cancelLegs -join ' and ') + '. The pack is cancelled and the issue closes with this record; TTFT is ' +
+    'recorded and never gating.' + $externalArmClause)
 } else {
-  $inversionStatus = 'bounded'
-  $inversionStatement = ('the declared backend difference is not echoed by the runtimes (A observed ' +
-    $(if ([string]::IsNullOrWhiteSpace($aObserved)) { 'unavailable' } else { $aObserved }) + ', A-prime observed ' +
-    $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { 'unavailable' } else { $aPrimeObserved }) +
-    '); the ' + (Format-Value $inversionRatio) + 'x inversion (' + (Format-Value $aMedian) + ' vs ' +
-    (Format-Value $aPrimeMedian) + ' tok/s) is recorded as measured and is NOT attributable to the backend.')
+  $cudaGateStatement = ('CG-1 OPENS the pack track: both arms are valid (' + $armSides +
+    '), the median decode ratio ' + (Format-Value $decodeRatio) + 'x (CUDA/vulkan) is at or above the ' +
+    $cudaGateThreshold + ' threshold, and the CUDA arm''s worst repeat (' + (Format-Value $aWorst) +
+    ') strictly exceeds the Vulkan arm''s best (' + (Format-Value $aPrimeBest) +
+    ') - so the comparison clears the worst-beats-best noise band. TTFT ratio ' + (Format-Value $ttftRatio) +
+    'x is recorded and never gates.' + $externalArmClause)
+}
+
+# ---------------------------------------------------------------------------
+# Contract D (Spec #3282 ST-2) - the arms' COMPARABILITY, judged once.
+#
+# The id was re-cut from its old "inversion" spelling to `cuda-vulkan-comparability`
+# because #3281's sentence asserted a CUDA-vs-Vulkan answer from a CPU-vs-Vulkan pair;
+# that sentence is FALSE once a real CUDA arm exists, so the id and the vocabulary move
+# together. Statuses (total):
+#   attributed-to-backend  both arms observed DIFFERENT families and neither
+#                          contradicts its declaration - the comparison CG-1 needs
+#   explained             they differ because at least one CONTRADICTS its own
+#                          declaration (#3281's meaning: the variable that moved is
+#                          not the one the asset pins)
+#   bounded               either observation is unknown, or both agree: no backend
+#                          difference is attributable
+# ---------------------------------------------------------------------------
+$bothFamiliesKnown = ($aObserved -ne '' -and $aObserved -ne 'unknown' -and
+  $aPrimeObserved -ne '' -and $aPrimeObserved -ne 'unknown')
+$aContradicts = ($aDeclared -ne '' -and $aObserved -ne '' -and $aObserved -ne 'unknown' -and
+  $aObserved -ne (Get-DeclaredFamily $aDeclared))
+$aPrimeContradicts = ($aPrimeDeclared -ne '' -and $aPrimeObserved -ne '' -and $aPrimeObserved -ne 'unknown' -and
+  $aPrimeObserved -ne (Get-DeclaredFamily $aPrimeDeclared))
+if ($bothFamiliesKnown -and $aObserved -ne $aPrimeObserved) {
+  if ($aContradicts -or $aPrimeContradicts) {
+    $comparabilityStatus = 'explained'
+  } else {
+    $comparabilityStatus = 'attributed-to-backend'
+  }
+} else {
+  $comparabilityStatus = 'bounded'
+}
+if ($comparabilityStatus -eq 'attributed-to-backend') {
+  $comparabilityStatement = ('A (' + (Format-Value $aArmAsset) + ') observed ' + $aObserved + ' and A-prime (' +
+    (Format-Value $aPrimeArmAsset) + ') observed ' + $aPrimeObserved + ' on ' + $hostEnvironment +
+    ': both arms ran on the backend family their asset pins, so the ' + (Format-Value $decodeRatio) +
+    'x median decode difference (' + (Format-Value $aMedian) + ' vs ' + (Format-Value $aPrimeMedian) +
+    ' tok/s, CUDA/vulkan) is an arm-level CUDA-vs-Vulkan reading of those two b10689 assets.' + $externalArmClause)
+} elseif ($comparabilityStatus -eq 'explained') {
+  $comparabilityStatement = ('A (' + (Format-Value $aArmAsset) + ') was declared ' +
+    $(if ([string]::IsNullOrWhiteSpace($aDeclared)) { 'with no declared backend' } else { $aDeclared }) +
+    ' and observed ' + $aObservedText + ', A-prime (' + (Format-Value $aPrimeArmAsset) + ') was declared ' +
+    $(if ([string]::IsNullOrWhiteSpace($aPrimeDeclared)) { 'with no declared backend' } else { $aPrimeDeclared }) +
+    ' and observed ' + $aPrimeObservedText + ': at least one arm CONTRADICTS its own declaration, so the ' +
+    (Format-Value $decodeRatio) + 'x median decode difference (' + (Format-Value $aMedian) + ' vs ' +
+    (Format-Value $aPrimeMedian) + ' tok/s) is a ' + $aObservedText + '-vs-' + $aPrimeObservedText +
+    ' difference and NOT a CUDA-vs-Vulkan reading.')
+} else {
+  $comparabilityStatement = ('the two arms do not report two known, differing backends (A observed ' +
+    $aObservedText + ', A-prime observed ' + $aPrimeObservedText + '), so the ' +
+    (Format-Value $decodeRatio) + 'x median decode difference (' + (Format-Value $aMedian) + ' vs ' +
+    (Format-Value $aPrimeMedian) + ' tok/s) is recorded as measured and is NOT attributable to a backend.')
 }
 $reconciliationEntries = @([ordered]@{
-  id        = 'cuda-vulkan-inversion'
-  status    = $inversionStatus
-  statement = $inversionStatement
+  id        = 'cuda-vulkan-comparability'
+  status    = $comparabilityStatus
+  statement = $comparabilityStatement
   arms      = [ordered]@{
-    A         = [ordered]@{ observed = $(if ([string]::IsNullOrWhiteSpace($aObserved)) { $null } else { $aObserved }); decodeTokPerSec = $aMedian }
-    'A-prime' = [ordered]@{ observed = $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { $null } else { $aPrimeObserved }); decodeTokPerSec = $aPrimeMedian }
+    A         = [ordered]@{ declared = $(if ([string]::IsNullOrWhiteSpace($aDeclared)) { $null } else { $aDeclared }); observed = $(if ([string]::IsNullOrWhiteSpace($aObserved)) { $null } else { $aObserved }); decodeTokPerSec = $aMedian }
+    'A-prime' = [ordered]@{ declared = $(if ([string]::IsNullOrWhiteSpace($aPrimeDeclared)) { $null } else { $aPrimeDeclared }); observed = $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { $null } else { $aPrimeObserved }); decodeTokPerSec = $aPrimeMedian }
   }
 })
+
+# The record block. When the verdict is `blocked`, EVERY observed field stays null
+# (a blocked arm carries no number); a derived number is never written before the
+# verdict that licenses it.
+$cudaGateObserved = [ordered]@{
+  cudaMedianDecodeTokPerSec   = $null
+  vulkanMedianDecodeTokPerSec = $null
+  decodeRatio                 = $null
+  cudaWorstDecodeTokPerSec    = $null
+  vulkanBestDecodeTokPerSec   = $null
+  spreadsCleared              = $null
+  ttftRatio                   = $null
+}
+if ($cudaGateVerdict -ne 'blocked') {
+  $cudaGateObserved['cudaMedianDecodeTokPerSec'] = $aMedian
+  $cudaGateObserved['vulkanMedianDecodeTokPerSec'] = $aPrimeMedian
+  $cudaGateObserved['decodeRatio'] = $decodeRatio
+  $cudaGateObserved['cudaWorstDecodeTokPerSec'] = $aWorst
+  $cudaGateObserved['vulkanBestDecodeTokPerSec'] = $aPrimeBest
+  $cudaGateObserved['spreadsCleared'] = $spreadsCleared
+  $cudaGateObserved['ttftRatio'] = $ttftRatio
+}
+$cudaGate = [ordered]@{
+  rule          = $cudaGateRule
+  threshold     = $cudaGateThreshold
+  ruleCommit    = $RuleCommit
+  ruleStatement = $cudaGateRuleStatement
+  validity      = [ordered]@{
+    cudaArmObserved   = $(if ([string]::IsNullOrWhiteSpace($aObserved)) { $null } else { $aObserved })
+    vulkanArmObserved = $(if ([string]::IsNullOrWhiteSpace($aPrimeObserved)) { $null } else { $aPrimeObserved })
+    armsValid         = $armsValid
+  }
+  observed      = $cudaGateObserved
+  verdict       = $cudaGateVerdict
+  statement     = $cudaGateStatement
+}
 
 # ---------------------------------------------------------------------------
 # buildDrift - a b10901 Vulkan sidecar runtime that nothing in this spec stages
@@ -1354,13 +1728,26 @@ foreach ($rung in $rungOrder) {
   }
 }
 
+# The HEADLINE provenance pair is the REFERENCE ARMS run's own identity (arms-run.json): the arms
+# were re-run at a different commit, so inheriting the ladder's stamp here would be false (and
+# would place the CG-1 rule after the reading it judges). The ladder's pair is kept beside it and
+# each pair NAMES the block it covers, so neither claims to settle both runs. `$measuredTip` and
+# `$measuredAtUtc` keep their LADDER meaning - the confirmation comparator at
+# `decision.shippedDefault.confirmationRun.vsShipped.comparator` is a ladder-vs-confirmation
+# comparison and is deliberately untouched.
 $record = [ordered]@{
-  schemaVersion = 1
+  schemaVersion = 2
   issue         = 3281
   provenance    = [ordered]@{
-    testedCommit  = $measuredTip
-    measuredAtUtc = $measuredAtUtc
-    appliesTo     = 'the ladder rungs and the reference arms (A, A-prime, B)'
+    testedCommit        = $armsRunTestedCommit
+    measuredAtUtc       = $armsRunMeasuredAtUtc
+    ladderTestedCommit  = $measuredTip
+    ladderMeasuredAtUtc = $measuredAtUtc
+    appliesTo           = ('testedCommit / measuredAtUtc cover the REFERENCE ARMS A / A-prime ' +
+      '(arms[A], arms[A-prime], runtimes[A], runtimes[A-prime], decision.cudaGate) and come from ' +
+      'arms-run.json; ladderTestedCommit / ladderMeasuredAtUtc cover the decode ladder rungs ' +
+      'R0-shipped..R4-reduced-layers and arm B (ladder.rungs, arms[B], runtimes[B], ' +
+      'decision.winner) and come from measured-at.json')
     host          = (Get-Field $measuredAt 'host')
     repeatCount   = $repeatCount
     basis         = [ordered]@{
@@ -1380,6 +1767,15 @@ $record = [ordered]@{
       template = ('B renders the chat template over the fixture turn; A / A-prime receive the raw ' +
         'referencePromptText. The difference is a property of the runtimes and is recorded here, not hidden.')
     }
+    # APPEND-ONLY attribution (Spec #3282 ST-2). The record is #3281's single artifact
+    # - `issue` stays 3281 so the ladder is never misattributed - and every later
+    # extension names itself here, with the commit that introduced its rule and the
+    # field it added. This round adds exactly one entry.
+    extendedBy    = @([ordered]@{
+      issue       = 3282
+      ruleCommit  = $RuleCommit
+      addedFields = @('decision.cudaGate')
+    })
   }
   referenceBat  = $referenceBatBlock
   runtimes      = @($runtimeEntries)
@@ -1415,6 +1811,10 @@ $record = [ordered]@{
       winner          = $winner
       confirmationRun = $confirmationBlock
     }
+    # The ONLY additive decision surface (Spec #3282 ST-2). Every #3281 decision field
+    # above is byte-stable for the same inputs; this block never mutates the ladder
+    # decision, it only judges the two reference arms.
+    cudaGate      = $cudaGate
   }
   blocked       = @($blockedEntries)
 }
@@ -1427,5 +1827,7 @@ Emit ('DECISION ' + $winnerReason)
 Emit ('RUNGS ' + ((@($rungOrder) | ForEach-Object {
   $_ + '=' + $rungReadings[$_].spread.decodeTokPerSec.median + ' tok/s' }) -join ' '))
 Emit ('ARMS ' + ((@($orderedArms) | ForEach-Object { $_.id + '=' + $_.status }) -join ' '))
+Emit ('CUDA-GATE ' + $cudaGateVerdict + ' (rule ' + $cudaGateRule + ', threshold ' + $cudaGateThreshold +
+  ', ratio ' + (Format-Value $decodeRatio) + ', armsValid ' + $armsValid + ')')
 Emit ('RECORD ' + $OutPath)
 exit 0

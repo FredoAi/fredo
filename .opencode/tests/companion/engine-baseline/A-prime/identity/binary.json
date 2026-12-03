@@ -3,11 +3,11 @@
     "tag":  "b10689",
     "repo":  "ggml-org/llama.cpp",
     "asset":  "llama-b10689-bin-win-vulkan-x64.zip",
-    "zipPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\llama-b10689-bin-win-vulkan-x64.zip",
+    "zipPath":  ".opencode\\tmp\\3282\\reference-arms\\A-prime\\llama-b10689-bin-win-vulkan-x64.zip",
     "zipBytes":  34905903,
     "zipSha256":  "3da600ff52a746d82e32a2ba3f0382e3bf782bd3a8fece661b646e1dee7ac1c6",
-    "exePath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\expanded\\llama-server.exe",
+    "exePath":  "C:\\Code\\fredo\\.opencode\\tmp\\3282\\reference-arms\\A-prime\\expanded-llama-b10689-bin-win-vulkan-x64\\llama-server.exe",
     "exeBytes":  9216,
     "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
-    "extractRoot":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\expanded"
+    "extractRoot":  ".opencode\\tmp\\3282\\reference-arms\\A-prime\\expanded-llama-b10689-bin-win-vulkan-x64"
 }

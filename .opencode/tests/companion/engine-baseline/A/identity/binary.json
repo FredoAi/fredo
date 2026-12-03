@@ -3,11 +3,33 @@
     "tag":  "b10689",
     "repo":  "ggml-org/llama.cpp",
     "asset":  "llama-b10689-bin-win-cuda-12.4-x64.zip",
-    "zipPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\llama-b10689-bin-win-cuda-12.4-x64.zip",
+    "zipPath":  ".opencode\\tmp\\3282\\reference-arms\\A\\llama-b10689-bin-win-cuda-12.4-x64.zip",
     "zipBytes":  250542232,
     "zipSha256":  "1c98e0c4eb7f8cbaec0349a57cf7ab2f3f8bfd41743e56bdd1d27e21b5738cf0",
-    "exePath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64\\llama-server.exe",
+    "exePath":  "C:\\Code\\fredo\\.opencode\\tmp\\3282\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64\\llama-server.exe",
     "exeBytes":  9216,
     "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
-    "extractRoot":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64"
+    "extractRoot":  ".opencode\\tmp\\3282\\reference-arms\\A\\expanded-llama-b10689-bin-win-cuda-12.4-x64",
+    "runtimeAsset":  {
+                         "name":  "cudart-llama-bin-win-cuda-12.4-x64.zip",
+                         "bytes":  391443627,
+                         "sha256":  "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+                     },
+    "runtimeDllsBesideExe":  [
+                                 {
+                                     "name":  "cublas64_12.dll",
+                                     "bytes":  100033536,
+                                     "sha256":  "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c"
+                                 },
+                                 {
+                                     "name":  "cublasLt64_12.dll",
+                                     "bytes":  473551360,
+                                     "sha256":  "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f"
+                                 },
+                                 {
+                                     "name":  "cudart64_12.dll",
+                                     "bytes":  553984,
+                                     "sha256":  "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc"
+                                 }
+                             ]
 }

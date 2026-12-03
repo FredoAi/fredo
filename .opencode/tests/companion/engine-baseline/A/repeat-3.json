@@ -1,12 +1,12 @@
 {
     "arm":  "A",
     "repeat":  3,
-    "runtime":  "b10689 cuda-13.3",
+    "runtime":  "b10689 cuda-12.4",
     "basis":  "ttftMicros = timings.prompt_ms * 1000; decodeTokPerSec = timings.predicted_per_second",
-    "ttftMicros":  285524,
-    "decodeTokPerSec":  15.616,
-    "promptMs":  285.524,
-    "predictedN":  40,
+    "ttftMicros":  28076,
+    "decodeTokPerSec":  133.595,
+    "promptMs":  28.076,
+    "predictedN":  53,
     "promptN":  17,
     "nPredict":  128,
     "seed":  101,
@@ -15,9 +15,9 @@
     "topK":  64,
     "cachePrompt":  false,
     "timings":  {
-                    "promptMs":  285.524,
+                    "promptMs":  28.076,
                     "promptN":  17,
-                    "predictedN":  40,
-                    "predictedPerSecond":  15.615890730407262
+                    "predictedN":  53,
+                    "predictedPerSecond":  133.59469937338946
                 }
 }

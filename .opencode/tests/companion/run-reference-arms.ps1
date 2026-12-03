@@ -12,16 +12,40 @@
   **A number with no run behind it is never written** - an absent asset or an unreachable
   release is a legitimate BLOCKED outcome, never a synthesized number.
 
+  THE ASSETS ARE PINNED BY EXACT NAME, NEVER BY PATTERN (Spec #3282 ST-1): the committed
+  `reference-assets.json` names each arm's `server` asset (and, where the arm needs one, its
+  `runtime` asset) with its byte count and sha256. This script downloads exactly those names,
+  and verifies EVERY staged zip's byte count AND sha256 BEFORE anything is launched; a
+  mismatch makes the arm BLOCKED with `declared=<pin sha256>` and `measured=<actual sha256>`
+  and the tool's own text, and nothing is launched. A pattern cannot do this: #3281 resolved
+  arm A by pattern, staged a tree the record called `cuda-12.4`, and the arm still ran on the
+  CPU because the CUDA runtime DLLs were never placed beside `llama-server.exe`.
+
   WHAT IT WRITES (all under `.opencode/tests/companion/engine-baseline/`):
     identity/<arm>-repeat-<n>.json    the three pinned GGUFs' measured identity (per repeat)
-    <arm>/identity/binary.json        the staged zip + llama-server.exe size/sha256
+    <arm>/identity/binary.json        the staged zip + llama-server.exe size/sha256, plus the
+                                      verified `runtimeAsset` and the invented-by-measurement
+                                      `runtimeDllsBesideExe[]` inventory for a runtime-bearing arm
     <arm>/repeat-<n>.json             one run's timings (ttftMicros + decodeTokPerSec + raw)
     <arm>/BLOCKED.txt                 the tool's exact stdout/stderr on ANY staging/launch/fit
                                       failure (no numbers are written for a BLOCKED arm)
     A-e4b/NOT-RUN.txt                 the reason the optional E4B arm did not run
 
+  THE RUN WRITES ITS OWN IDENTITY, ONCE, BEFORE ANY ARM IS STAGED (Spec #3282 pre-test fix):
+  `<Root>/arms-run.json` is a SIBLING of `measured-at.json` (never a member of
+  `engine-baseline/`) and carries `{schemaVersion, tag, repo, testedCommit, measuredAtUtc, arms,
+  workingTreeClean, deviceFreeBytes}`. `testedCommit` is `git -C <repoRoot> rev-parse HEAD`
+  (trimmed, lowercased); a value that is not 40-hex REFUSES here, before an arm is staged, so no
+  record can be attributed to a commit this run was not on. The reducer folds THIS stamp for the
+  reference arms and keeps `measured-at.json`'s ladder stamp for the ladder - a re-run's arms are
+  never attributed to the #3281 ladder commit.
+
   THE DISK FLOOR REFUSES BEFORE ANY DOWNLOAD: `deviceFreeBytes` is printed and a value below
-  `-MinFreeBytes` REFUSES (exit 2) naming the floor and the shortfall (QA-27).
+  `-MinFreeBytes` REFUSES (exit 2) naming the floor and the shortfall (QA-27). The default
+  floor is 6 GiB because an arm with a runtime archive stages BOTH zips (~642 MB compressed
+  for arm A: a 250 MB server archive plus a 391 MB runtime archive) and expands them to
+  ~1.3 GB BESIDE the 3.66 GB pinned model trio - a smaller floor would let the download start
+  and then fail on a full volume.
 
   THE PORT IS EXPLICIT, NEVER SCANNED: `-Port` names one loopback port; an occupied port
   REFUSES by name (no retry loop, no scan).
@@ -31,9 +55,10 @@
   `seed`. Nothing about the prompt or the flags is typed here, so the record is not circular.
 
   HONEST LIMITS (stated, not hidden):
-    * `gh release view` is NOT in the tester's sandbox allowlist, so the asset name is
-      resolved by ATTEMPTING `gh release download --pattern <glob>` over an ordered candidate
-      list and recording EVERY attempt's exact stdout/stderr. No match => BLOCKED with them.
+    * `gh release view` is NOT in the tester's sandbox allowlist, so each asset is fetched by
+      ATTEMPTING `gh release download --pattern <exact name>` for the name the pin table
+      carries, and recording EVERY attempt's exact stdout/stderr. An absent asset or a
+      rejected download form => BLOCKED with that transcript, never an improvisation.
     * `llama-server` is a long-lived child: it is launched through the committed
       handle-whitelist spawn helper (`.opencode/scripts/detach-process.psm1`, G-450) with
       EXPLICIT stdio files - never `Start-Process -RedirectStandardOutput`, which inherits the
@@ -59,8 +84,10 @@
   The explicit loopback port `llama-server` binds (default 8081). Refused when occupied.
 
 .PARAMETER MinFreeBytes
-  The declared disk floor for staging, bytes (default 3221225472 = 3 GiB). The actual free
-  bytes are printed; below the floor the script refuses and stages nothing.
+  The declared disk floor for staging, bytes (default 6442450944 = 6 GiB: the server archive
+  plus a runtime archive, ~642 MB compressed / ~1.3 GB expanded, beside the 3.66 GB model
+  trio). The actual free bytes are printed; below the floor the script refuses and stages
+  nothing.
 
 .PARAMETER StagingDir
   Where the release zip is downloaded and expanded (default
@@ -96,7 +123,7 @@ param(
   [string]$Tag = 'b10689',
   [string]$Repo = 'ggml-org/llama.cpp',
   [int]$Port = 8081,
-  [int64]$MinFreeBytes = 3221225472,
+  [int64]$MinFreeBytes = 6442450944,
   [string]$StagingDir = '',
   [string]$Root = '',
   [string]$ModelsDir = '',
@@ -114,17 +141,6 @@ $repoRoot = (Resolve-Path (Join-Path $scriptDir '..\..\..')).Path
 $baselineRoot = Join-Path $Root 'engine-baseline'
 $identityRoot = Join-Path $baselineRoot 'identity'
 if ([string]::IsNullOrWhiteSpace($StagingDir)) { $StagingDir = Join-Path $repoRoot '.opencode\tmp\3281\reference-arms' }
-
-$armRuntime = @{
-  'A'       = [ordered]@{ llamaCppBuild = $Tag; backend = 'cuda-13.3' }
-  'A-prime' = [ordered]@{ llamaCppBuild = $Tag; backend = 'vulkan' }
-}
-# Ordered candidates: the first pattern that downloads anything wins; every attempt is
-# recorded so a BLOCKED arm carries the tool's own text for each one.
-$armPatterns = @{
-  'A'       = @('*win-cuda-13*x64.zip', '*win-cuda*x64.zip', '*cuda*bin-win*.zip')
-  'A-prime' = @('*win-vulkan*x64.zip', '*win-vulkan*.zip', '*vulkan*bin-win*.zip')
-}
 
 $script:ArmOutcome = 'blocked'
 
@@ -333,6 +349,68 @@ function Read-ModelManifest {
 }
 
 # ---------------------------------------------------------------------------
+# The committed asset pins (Spec #3282 ST-1). Every asset this script stages is named
+# EXACTLY here - there is no pattern, no candidate list, no per-arm backend literal. The
+# `runtime` a repeat records is derived from the staged ASSET NAME (see Get-AssetBackend),
+# which is the same rule `capture-reference-backend.ps1` derives the record's backend with.
+# ---------------------------------------------------------------------------
+$assetsPath = Join-Path $Root 'reference-assets.json'
+if (-not (Test-Path -LiteralPath $assetsPath -PathType Leaf)) {
+  Refuse ('the committed asset pins are missing: ' + $assetsPath)
+}
+$assetTable = ConvertFrom-JsonText (Read-SharedText -Path $assetsPath)
+if ($null -eq $assetTable) { Refuse ('the committed asset pins could not be parsed: ' + $assetsPath) }
+if ([int](Get-Field $assetTable 'schemaVersion') -ne 1) {
+  Refuse ('the committed asset pins carry schemaVersion ' + (Format-Value (Get-Field $assetTable 'schemaVersion')) +
+    '; this script reads 1: ' + $assetsPath)
+}
+$pinTag = [string](Get-Field $assetTable 'tag')
+$pinRepo = [string](Get-Field $assetTable 'repo')
+if ([string]::IsNullOrWhiteSpace($pinTag) -or [string]::IsNullOrWhiteSpace($pinRepo)) {
+  Refuse ('the committed asset pins carry no tag/repo: ' + $assetsPath)
+}
+# arm -> its pinned assets, in the order the file lists them (server first, then runtime).
+$armAssets = @{}
+foreach ($entry in @(Get-Field $assetTable 'assets')) {
+  $pinArm = [string](Get-Field $entry 'arm')
+  $pinRole = [string](Get-Field $entry 'role')
+  $pinName = [string](Get-Field $entry 'name')
+  $pinBytes = Get-Field $entry 'bytes'
+  $pinSha = ([string](Get-Field $entry 'sha256')).ToLowerInvariant()
+  if ([string]::IsNullOrWhiteSpace($pinArm) -or [string]::IsNullOrWhiteSpace($pinName)) {
+    Refuse ('an asset pin in ' + $assetsPath + ' carries no arm/name')
+  }
+  if ($pinRole -ne 'server' -and $pinRole -ne 'runtime') {
+    Refuse ('asset pin ' + $pinName + ' carries role "' + $pinRole + '"; role is server or runtime')
+  }
+  if ($null -eq $pinBytes -or [int64]$pinBytes -le 0) {
+    Refuse ('asset pin ' + $pinName + ' carries no positive byte count')
+  }
+  if ($pinSha -notmatch '^[0-9a-f]{64}$') {
+    Refuse ('asset pin ' + $pinName + ' carries no 64-hex sha256 (got "' + $pinSha + '")')
+  }
+  if (-not $armAssets.ContainsKey($pinArm)) { $armAssets[$pinArm] = @() }
+  $armAssets[$pinArm] += [pscustomobject]@{
+    Arm    = $pinArm
+    Role   = $pinRole
+    Name   = $pinName
+    Bytes  = [int64]$pinBytes
+    Sha256 = $pinSha
+  }
+}
+if ($armAssets.Count -eq 0) { Refuse ('the committed asset pins carry no assets: ' + $assetsPath) }
+foreach ($pinnedArm in @($armAssets.Keys)) {
+  $serverCount = @($armAssets[$pinnedArm] | Where-Object { $_.Role -eq 'server' }).Count
+  $runtimeCount = @($armAssets[$pinnedArm] | Where-Object { $_.Role -eq 'runtime' }).Count
+  if ($serverCount -ne 1) {
+    Refuse ('arm ' + $pinnedArm + ' carries ' + $serverCount + ' pinned server asset(s); exactly 1 is required: ' + $assetsPath)
+  }
+  if ($runtimeCount -gt 1) {
+    Refuse ('arm ' + $pinnedArm + ' carries ' + $runtimeCount + ' pinned runtime assets; at most 1 is supported: ' + $assetsPath)
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Preconditions (every one prints the value it judged)
 # ---------------------------------------------------------------------------
 if ($Repeats -lt 1 -or $Repeats -gt 9) { Refuse ('-Repeats must be 1..9 (got ' + $Repeats + ')') }
@@ -344,8 +422,9 @@ $selectedArms = @()
 foreach ($token in @($Arms -split ',')) {
   $name = $token.Trim()
   if ([string]::IsNullOrWhiteSpace($name)) { continue }
-  if (-not $armPatterns.ContainsKey($name)) {
-    Refuse ('unknown arm "' + $name + '"; the arms this script runs are A and A-prime (A-e4b is out of scope)')
+  if (-not $armAssets.ContainsKey($name)) {
+    Refuse ('unknown arm "' + $name + '"; the arms ' + $assetsPath + ' pins are ' + (@($armAssets.Keys) -join ', ') +
+      ' (A-e4b is out of scope)')
   }
   $selectedArms += $name
 }
@@ -419,10 +498,71 @@ Emit ('INFO port=' + $Port + ' state=free')
 
 Emit 'REFERENCE-ARMS BEGIN'
 Emit ('INFO repo=' + $Repo + ' tag=' + $Tag)
+if ($Tag -ne $pinTag -or $Repo -ne $pinRepo) {
+  Emit ('INFO pin-table tag=' + $pinTag + ' repo=' + $pinRepo +
+    ' differs from the requested -Tag/-Repo; the pinned names are still the only assets staged')
+}
 Emit ('INFO reference=' + $referenceJsonPath + ' args=' + $referenceArgs.Count +
   ' nPredict=' + $nPredict + ' seed=' + $seed)
 Emit ('INFO prompt=' + $referencePrompt)
 Emit ('INFO modelsDir=' + $ModelsDir)
+
+# ---------------------------------------------------------------------------
+# The run's OWN identity (Spec #3282 pre-test fix, ST-2b) - captured ONCE, here, after the
+# preconditions and BEFORE the first arm is staged or launched. The reference arms are RE-RUN
+# long after #3281's ladder, so the ladder's `measured-at.json` stamp cannot attribute them:
+# this run names the commit it is ON (`git rev-parse HEAD`, trimmed + lowercased), the moment
+# it started, the arms it selected, the tree state at that moment and the disk it measured
+# into. A commit that is not 40-hex REFUSES here - nothing is staged, no arm runs, no number
+# is written - because a measurement is attributed to a commit it ran, never to one it nearly
+# ran. The stamp is written at `$Root`, a sibling of `measured-at.json`, never under
+# `engine-baseline/` (which the reducer reads as the declared report tree).
+# ---------------------------------------------------------------------------
+$git = Resolve-Exe -Name 'git'
+$provenanceDir = Join-Path $StagingDir 'provenance'
+if (-not (Test-Path -LiteralPath $provenanceDir)) { New-Item -ItemType Directory -Path $provenanceDir -Force | Out-Null }
+$measuredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+
+$commitStdout = Join-Path $provenanceDir 'rev-parse.stdout.log'
+$commitStderr = Join-Path $provenanceDir 'rev-parse.stderr.log'
+$commitRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'rev-parse', 'HEAD') -WorkingDirectory $repoRoot -StdOutPath $commitStdout -StdErrPath $commitStderr -BoundSeconds 120
+if (-not $commitRun.Launched -or $commitRun.TimedOut -or $null -eq $commitRun.Exit -or [int]$commitRun.Exit -ne 0) {
+  Refuse ('git rev-parse HEAD could not be read (launched=' + $commitRun.Launched + ' timedOut=' + $commitRun.TimedOut +
+    ' exit ' + (Format-Value $commitRun.Exit) + '): ' + $commitRun.StdErr.Trim() +
+    '. The run identity is captured before an arm is staged, and a commit is never guessed.')
+}
+$testedCommit = $commitRun.StdOut.Trim().ToLowerInvariant()
+if ($testedCommit -notmatch '^[0-9a-f]{40}$') {
+  Refuse ('git rev-parse HEAD returned a value that is not a full 40-hex commit: "' + $testedCommit +
+    '". Nothing was staged and no arm ran: the arms are attributed to a commit this run is ON.')
+}
+
+$statusStdout = Join-Path $provenanceDir 'status.stdout.log'
+$statusStderr = Join-Path $provenanceDir 'status.stderr.log'
+$statusRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'status', '--porcelain') -WorkingDirectory $repoRoot -StdOutPath $statusStdout -StdErrPath $statusStderr -BoundSeconds 120
+if (-not $statusRun.Launched -or $statusRun.TimedOut -or $null -eq $statusRun.Exit -or [int]$statusRun.Exit -ne 0) {
+  Refuse ('git status --porcelain could not be read (launched=' + $statusRun.Launched + ' timedOut=' + $statusRun.TimedOut +
+    ' exit ' + (Format-Value $statusRun.Exit) + '): ' + $statusRun.StdErr.Trim() +
+    '. The tree state is part of the run identity, so an unreadable tree is never recorded as clean.')
+}
+$workingTreeClean = [string]::IsNullOrWhiteSpace($statusRun.StdOut)
+$cleanText = 'false'
+if ($workingTreeClean) { $cleanText = 'true' }
+
+$armsRunPath = Join-Path $Root 'arms-run.json'
+Write-JsonFile -Record ([ordered]@{
+  schemaVersion    = 1
+  tag              = $Tag
+  repo             = $Repo
+  testedCommit     = $testedCommit
+  measuredAtUtc    = $measuredAtUtc
+  arms             = @($selectedArms)
+  workingTreeClean = $workingTreeClean
+  deviceFreeBytes  = [int64]$deviceFreeBytes
+}) -Path $armsRunPath
+Emit ('ARMS-RUN-IDENTITY testedCommit=' + $testedCommit + ' measuredAtUtc=' + $measuredAtUtc +
+  ' clean=' + $cleanText)
+Emit ('ARMS-RUN-RECORD ' + $armsRunPath + ' arms=' + ($selectedArms -join ','))
 
 # ---------------------------------------------------------------------------
 # The model identity gate (the same harness half of AC-3 the ladder uses)
@@ -471,81 +611,202 @@ function Write-ModelIdentity {
 # ---------------------------------------------------------------------------
 # Staging
 # ---------------------------------------------------------------------------
+# The backend family a staged ASSET NAME encodes. This is the same rule
+# `capture-reference-backend.ps1` derives the record's backend with (its ONE derivation
+# site): a `-cuda-<major>.<minor>` token names the CUDA toolkit line, a `-vulkan` token names
+# Vulkan, anything else names nothing. No arm's backend is ever typed here - a name that
+# encodes none is a BLOCKED arm, not a guess.
+function Get-AssetBackend {
+  param([string]$Asset)
+  if ([string]::IsNullOrWhiteSpace($Asset)) { return '' }
+  $cuda = [regex]::Match($Asset, '-cuda-([0-9]+\.[0-9]+)')
+  if ($cuda.Success) { return ('cuda-' + $cuda.Groups[1].Value) }
+  if ($Asset -match '-vulkan') { return 'vulkan' }
+  return ''
+}
+
 function Get-StagedServer {
   <#
-    Resolve the arm's release asset by ATTEMPTING ordered patterns. Returns Ok / Exe / Zip /
-    Asset / Transcript. Emits progress through Emit, never the pipeline.
+    Stage the arm's pinned assets by EXACT name, verify every staged zip's byte count AND
+    sha256 BEFORE anything is launched, then expand the server archive, copy every runtime
+    `*.dll` beside `llama-server.exe`, and record the verified inventory.
+    Returns Ok / Exe / Zip / Asset / Backend / RuntimeAsset / Transcript / Reason.
+    Emits progress through Emit, never the pipeline.
   #>
   param([string]$Arm)
-  $result = [ordered]@{ Ok = $false; Exe = ''; Zip = ''; Asset = ''; Transcript = '' }
+  $result = [ordered]@{
+    Ok           = $false
+    Exe          = ''
+    Zip          = ''
+    Asset        = ''
+    Backend      = ''
+    RuntimeAsset = ''
+    Transcript   = ''
+    Reason       = ''
+  }
   $armStage = Join-Path $StagingDir $Arm
   if (-not (Test-Path -LiteralPath $armStage)) { New-Item -ItemType Directory -Path $armStage -Force | Out-Null }
   $transcript = @()
-  foreach ($pattern in @($armPatterns[$Arm])) {
-    $slug = ($pattern -replace '[^A-Za-z0-9]', '_')
-    $outPath = Join-Path $armStage ('gh-download-' + $slug + '.stdout.log')
-    $errPath = Join-Path $armStage ('gh-download-' + $slug + '.stderr.log')
-    # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): `--skip-existing` so a RE-RUN after a
-    # partially-successful stage does not fail with "already exists" and report a FALSE block —
-    # gh otherwise refuses to re-download an asset the previous attempt left on disk.
-    $download = Invoke-Captured -FilePath $gh -Arguments @('release', 'download', $Tag, '--repo', $Repo, '--pattern', $pattern, '--dir', $armStage, '--skip-existing') -StdOutPath $outPath -StdErrPath $errPath -BoundSeconds 3600
+
+  # --- 1) download every pinned asset for this arm, by its EXACT name -------------
+  $staged = @()
+  foreach ($pin in @($armAssets[$Arm])) {
+    $outPath = Join-Path $armStage ('gh-download-' + $pin.Role + '.stdout.log')
+    $errPath = Join-Path $armStage ('gh-download-' + $pin.Role + '.stderr.log')
+    $arguments = @('release', 'download', $Tag, '--repo', $Repo, '--pattern', $pin.Name, '--dir', $armStage, '--skip-existing')
+    $download = Invoke-Captured -FilePath $gh -Arguments $arguments -StdOutPath $outPath -StdErrPath $errPath -BoundSeconds 3600
     $exitText = Format-Value $download.Exit
-    $transcript += ('gh release download ' + $Tag + ' --repo ' + $Repo + ' --pattern ' + $pattern +
+    $transcript += ('gh release download ' + $Tag + ' --repo ' + $Repo + ' --pattern ' + $pin.Name +
       ' --dir ' + $armStage + ' -> exit ' + $exitText +
       ' | stdout: ' + $download.StdOut.Trim() +
       ' | stderr: ' + $download.StdErr.Trim())
-    Emit ('STAGE ' + $Arm + ' pattern=' + $pattern + ' exit=' + $exitText)
-    if ($null -eq $download.Exit -or [int]$download.Exit -ne 0) { continue }
-    # SCRIPT DEFECT REPAIR (Spec #3281 testing round 1): ONE glob can match SEVERAL assets — the
-    # b10689 windows set ships a CUDA *runtime* archive (`cudart-...zip`) beside the
-    # llama-server archive. Taking the FIRST .zip expanded the runtime archive, found no
-    # llama-server.exe and reported the arm BLOCKED even though the server archive had been
-    # downloaded. Expand EVERY zip present and take the one that actually carries the server.
-    $zips = @(Get-ChildItem -LiteralPath $armStage -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object Name)
-    if ($zips.Count -eq 0) {
-      $transcript += ('no .zip appeared in ' + $armStage + ' after a zero exit for pattern ' + $pattern)
-      continue
+    Emit ('STAGE ' + $Arm + ' role=' + $pin.Role + ' asset=' + $pin.Name + ' exit=' + $exitText)
+    $stagedPath = Join-Path $armStage $pin.Name
+    if (-not (Test-Path -LiteralPath $stagedPath -PathType Leaf)) {
+      $result.Reason = ('the pinned ' + $pin.Role + ' asset ' + $pin.Name + ' is not present in ' + $armStage +
+        ' after its download attempt')
+      $result.Transcript = ($transcript -join "`n")
+      return [pscustomobject]$result
     }
-    $server = $null
-    $zip = $null
-    foreach ($candidate in $zips) {
-      $extractRoot = Join-Path $armStage ('expanded-' + [System.IO.Path]::GetFileNameWithoutExtension($candidate.Name))
-      if (Test-Path -LiteralPath $extractRoot) {
-        Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
-      }
-      try {
-        Expand-Archive -LiteralPath $candidate.FullName -DestinationPath $extractRoot -Force -ErrorAction Stop
-      } catch {
-        $transcript += ('Expand-Archive failed for ' + $candidate.FullName + ': ' + $_.Exception.Message)
-        continue
-      }
-      $found = Get-ChildItem -LiteralPath $extractRoot -Filter 'llama-server.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($null -ne $found) { $server = $found; $zip = $candidate; break }
-      $transcript += ('no llama-server.exe was found under ' + $extractRoot + ' after expanding ' + $candidate.FullName)
-    }
-    if ($null -eq $server) { continue }
-    $result.Ok = $true
-    $result.Exe = $server.FullName
-    $result.Zip = $zip.FullName
-    $result.Asset = $zip.Name
-    $binaryRecord = [ordered]@{
-      arm         = $Arm
-      tag         = $Tag
-      repo        = $Repo
-      asset       = $zip.Name
-      zipPath     = $zip.FullName
-      zipBytes    = [int64]$zip.Length
-      zipSha256   = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-      exePath     = $server.FullName
-      exeBytes    = [int64]$server.Length
-      exeSha256   = (Get-FileHash -LiteralPath $server.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-      extractRoot = $extractRoot
-    }
-    Write-JsonFile -Record $binaryRecord -Path (Join-Path (Join-Path $baselineRoot $Arm) 'identity\binary.json')
-    Emit ('STAGED ' + $Arm + ' asset=' + $zip.Name + ' exe=' + $server.FullName +
-      ' exeSha256=' + $binaryRecord.exeSha256)
-    break
+    $staged += [pscustomobject]@{ Pin = $pin; Path = $stagedPath }
   }
+
+  # --- 2) verify EVERY staged zip (bytes AND sha256) BEFORE anything is launched ---
+  $verified = @()
+  foreach ($item in $staged) {
+    $actualBytes = [int64](Get-Item -LiteralPath $item.Path).Length
+    $actualSha = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $pinOk = (($actualBytes -eq $item.Pin.Bytes) -and ($actualSha -eq $item.Pin.Sha256))
+    Emit ('VERIFY ' + $Arm + ' role=' + $item.Pin.Role + ' asset=' + $item.Pin.Name +
+      ' bytes=' + $actualBytes + ' declaredBytes=' + $item.Pin.Bytes +
+      ' sha256=' + $actualSha + ' declaredSha256=' + $item.Pin.Sha256 +
+      ' matches=' + (Format-Value $pinOk))
+    if (-not $pinOk) {
+      $result.Reason = ('the staged ' + $item.Pin.Role + ' asset ' + $item.Pin.Name +
+        ' does not match its committed pin, so nothing was launched. declared=' + $item.Pin.Sha256 +
+        ' measured=' + $actualSha + ' | declaredBytes=' + $item.Pin.Bytes + ' measuredBytes=' + $actualBytes)
+      $transcript += ('STAGED ASSET MISMATCH ' + $item.Path + ': declared=' + $item.Pin.Sha256 +
+        ' measured=' + $actualSha + ' declaredBytes=' + $item.Pin.Bytes + ' measuredBytes=' + $actualBytes)
+      $result.Transcript = ($transcript -join "`n")
+      return [pscustomobject]$result
+    }
+    $verified += [pscustomobject]@{ Pin = $item.Pin; Path = $item.Path; Bytes = $actualBytes; Sha256 = $actualSha }
+  }
+
+  # --- 3) expand the server archive and take the llama-server.exe it carries ------
+  $serverItem = @($verified | Where-Object { $_.Pin.Role -eq 'server' })[0]
+  $extractRoot = Join-Path $armStage ('expanded-' + [System.IO.Path]::GetFileNameWithoutExtension($serverItem.Pin.Name))
+  if (Test-Path -LiteralPath $extractRoot) {
+    Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  try {
+    Expand-Archive -LiteralPath $serverItem.Path -DestinationPath $extractRoot -Force -ErrorAction Stop
+  } catch {
+    $result.Reason = ('Expand-Archive failed for the verified server archive ' + $serverItem.Path + ': ' + $_.Exception.Message)
+    $result.Transcript = ($transcript -join "`n")
+    return [pscustomobject]$result
+  }
+  $server = Get-ChildItem -LiteralPath $extractRoot -Filter 'llama-server.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -eq $server) {
+    $result.Reason = ('the verified server archive expanded to no llama-server.exe under ' + $extractRoot)
+    $result.Transcript = ($transcript -join "`n")
+    return [pscustomobject]$result
+  }
+
+  # --- 4) the backend family comes from the staged ASSET NAME (never a typed literal) ---
+  $backend = Get-AssetBackend -Asset $serverItem.Pin.Name
+  if ([string]::IsNullOrWhiteSpace($backend)) {
+    $result.Reason = ('the staged server asset name "' + $serverItem.Pin.Name +
+      '" encodes no backend family (no -cuda-<major>.<minor> or -vulkan token), so the run ' +
+      'could not be attributed; nothing was launched')
+    $result.Transcript = ($transcript -join "`n")
+    return [pscustomobject]$result
+  }
+
+  # --- 5) copy EVERY runtime *.dll BESIDE the exe (the loader's implicit search root) ---
+  $runtimeItems = @($verified | Where-Object { $_.Pin.Role -eq 'runtime' })
+  $runtimeDlls = @()
+  $runtimeAssetRecord = $null
+  if ($runtimeItems.Count -gt 0) {
+    $runtimeItem = $runtimeItems[0]
+    $runtimeExtract = Join-Path $armStage ('expanded-' + [System.IO.Path]::GetFileNameWithoutExtension($runtimeItem.Pin.Name))
+    if (Test-Path -LiteralPath $runtimeExtract) {
+      Remove-Item -LiteralPath $runtimeExtract -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    try {
+      Expand-Archive -LiteralPath $runtimeItem.Path -DestinationPath $runtimeExtract -Force -ErrorAction Stop
+    } catch {
+      $result.Reason = ('Expand-Archive failed for the verified runtime archive ' + $runtimeItem.Path + ': ' + $_.Exception.Message)
+      $result.Transcript = ($transcript -join "`n")
+      return [pscustomobject]$result
+    }
+    $dlls = @(Get-ChildItem -LiteralPath $runtimeExtract -Filter '*.dll' -File -Recurse -ErrorAction SilentlyContinue)
+    if ($dlls.Count -eq 0) {
+      $result.Reason = ('the verified runtime archive expanded to no *.dll under ' + $runtimeExtract +
+        '; a runtime that places nothing beside the exe cannot back the arm')
+      $result.Transcript = ($transcript -join "`n")
+      return [pscustomobject]$result
+    }
+    $exeDir = Split-Path -Parent $server.FullName
+    $copied = @{}
+    foreach ($dll in $dlls) {
+      $key = $dll.Name.ToLowerInvariant()
+      if ($copied.ContainsKey($key)) { continue }
+      $target = Join-Path $exeDir $dll.Name
+      try {
+        Copy-Item -LiteralPath $dll.FullName -Destination $target -Force -ErrorAction Stop
+      } catch {
+        $result.Reason = ('copying the runtime DLL ' + $dll.Name + ' beside the exe failed: ' + $_.Exception.Message)
+        $result.Transcript = ($transcript -join "`n")
+        return [pscustomobject]$result
+      }
+      $copied[$key] = $true
+      $dllBytes = [int64](Get-Item -LiteralPath $target).Length
+      $dllSha = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+      $runtimeDlls += [ordered]@{
+        name   = [string]$dll.Name
+        bytes  = $dllBytes
+        sha256 = $dllSha
+      }
+      Emit ('RUNTIME-DLL ' + $Arm + ' name=' + $dll.Name + ' beside=' + $exeDir + ' bytes=' + $dllBytes + ' sha256=' + $dllSha)
+    }
+    $runtimeAssetRecord = [ordered]@{
+      name   = [string]$runtimeItem.Pin.Name
+      bytes  = [int64]$runtimeItem.Bytes
+      sha256 = [string]$runtimeItem.Sha256
+    }
+  }
+
+  # --- 6) the record: the staged zip, the exe, the runtime asset and the copied inventory ---
+  $binaryRecord = [ordered]@{
+    arm         = $Arm
+    tag         = $Tag
+    repo        = $Repo
+    asset       = $serverItem.Pin.Name
+    zipPath     = $serverItem.Path
+    zipBytes    = [int64]$serverItem.Bytes
+    zipSha256   = [string]$serverItem.Sha256
+    exePath     = $server.FullName
+    exeBytes    = [int64]$server.Length
+    exeSha256   = (Get-FileHash -LiteralPath $server.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    extractRoot = $extractRoot
+  }
+  if ($null -ne $runtimeAssetRecord) {
+    $binaryRecord['runtimeAsset'] = $runtimeAssetRecord
+    $binaryRecord['runtimeDllsBesideExe'] = $runtimeDlls
+  }
+  Write-JsonFile -Record $binaryRecord -Path (Join-Path (Join-Path $baselineRoot $Arm) 'identity\binary.json')
+  Emit ('STAGED ' + $Arm + ' asset=' + $serverItem.Pin.Name + ' backend=' + $backend +
+    ' runtimeAsset=' + (Format-Value $runtimeAssetRecord.name) +
+    ' runtimeDlls=' + $runtimeDlls.Count +
+    ' exe=' + $server.FullName + ' exeSha256=' + $binaryRecord.exeSha256)
+
+  $result.Ok = $true
+  $result.Exe = $server.FullName
+  $result.Zip = $serverItem.Path
+  $result.Asset = $serverItem.Pin.Name
+  $result.Backend = $backend
+  if ($null -ne $runtimeAssetRecord) { $result.RuntimeAsset = [string]$runtimeAssetRecord.name }
   $result.Transcript = ($transcript -join "`n")
   return [pscustomobject]$result
 }
@@ -578,16 +839,19 @@ function Stop-Server {
 function Invoke-ReferenceArm {
   param([string]$Arm)
   $script:ArmOutcome = 'blocked'
-  Emit ('ARM-BEGIN ' + $Arm + ' backend=' + $armRuntime[$Arm].backend + ' build=' + $armRuntime[$Arm].llamaCppBuild)
+  Emit ('ARM-BEGIN ' + $Arm + ' build=' + $Tag)
 
   Write-ModelIdentity -Arm $Arm
 
   $staged = Get-StagedServer -Arm $Arm
   if (-not $staged.Ok) {
-    Write-Blocked -Arm $Arm -Text ('the ' + $Tag + ' release asset for arm ' + $Arm + ' could not be staged. ' +
-      'Every attempt, verbatim:' + "`n" + $staged.Transcript)
+    Write-Blocked -Arm $Arm -Text ('the pinned assets for arm ' + $Arm + ' could not be staged/verified: ' +
+      $staged.Reason + "`n" + $staged.Transcript)
     return
   }
+  # The arm's runtime is the staged asset's own identity - the tag plus the backend family the
+  # ASSET NAME encodes (Get-AssetBackend). No per-arm backend is typed anywhere.
+  $armRuntimeText = ($Tag + ' ' + $staged.Backend)
 
   # The argv: the committed reference flags with the pinned E2B trio substituted, plus the
   # one explicit loopback endpoint this script owns.
@@ -700,7 +964,7 @@ function Invoke-ReferenceArm {
     $record = [ordered]@{
       arm             = $Arm
       repeat          = $repeat
-      runtime         = ($armRuntime[$Arm].llamaCppBuild + ' ' + $armRuntime[$Arm].backend)
+      runtime         = $armRuntimeText
       basis           = 'ttftMicros = timings.prompt_ms * 1000; decodeTokPerSec = timings.predicted_per_second'
       ttftMicros      = $ttftMicros
       decodeTokPerSec = $decodeRate

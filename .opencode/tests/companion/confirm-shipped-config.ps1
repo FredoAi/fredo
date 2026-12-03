@@ -21,7 +21,8 @@
     4. Asserts every repeat reports `leverSource: []` and an `engineConfig.effective` IDENTICAL
        (identity, not proximity) to the recorded winner's configuration.
     5. Re-runs `reduce-engine-baseline.ps1` as a CHILD PROCESS (an in-process `exit` would
-       terminate this script too) and prints its `WINNER:` line.
+       terminate this script too), forwarding `-RuleCommit` when it is supplied, and prints its
+       `WINNER:` line.
     6. Prints TTFT and decode tok/s with the observed spread against `R0-shipped`.
 
   HONEST LIMITS (stated, not hidden):
@@ -59,12 +60,19 @@
 .PARAMETER TimeoutSecs
   Per-run bound on a `fredo companion score` child, seconds (default 3600).
 
+.PARAMETER RuleCommit
+  The 40-character lowercase hex sha of the commit that introduced CG-1 (Spec #3282), forwarded to
+  the reducer re-run in step 5. `reduce-engine-baseline.ps1` REFUSES to evaluate the CUDA gate
+  without it, so the fold cannot complete unless this script is given the value; it is never
+  defaulted here and a missing value is reported by the reducer's own `REFUSED:` line, not by this
+  script.
+
 .EXAMPLE
-  powershell -File .opencode/tests/companion/confirm-shipped-config.ps1 -PgPort 5433
+  powershell -File .opencode/tests/companion/confirm-shipped-config.ps1 -PgPort 5433 -RuleCommit <40-hex sha>
 
 .EXAMPLE
   # The control leg: an ambient lever must be REFUSED and write nothing.
-  powershell -Command "$env:FREDO_COMPANION_TEST_UBATCH='1024'; powershell -File .opencode/tests/companion/confirm-shipped-config.ps1"
+  powershell -Command "$env:FREDO_COMPANION_TEST_UBATCH='1024'; powershell -File .opencode/tests/companion/confirm-shipped-config.ps1 -RuleCommit <40-hex sha>"
 #>
 param(
   [string]$FredoPath = '',
@@ -73,7 +81,8 @@ param(
   [int]$Repeats = 3,
   [int]$PgPort = 0,
   [string]$Manifest = '',
-  [int]$TimeoutSecs = 3600
+  [int]$TimeoutSecs = 3600,
+  [string]$RuleCommit = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -607,7 +616,14 @@ for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
 # ---------------------------------------------------------------------------
 $reducer = Join-Path $scriptDir 'reduce-engine-baseline.ps1'
 if (-not (Test-Path -LiteralPath $reducer -PathType Leaf)) { Refuse ('the committed reducer is missing: ' + $reducer) }
-$reducerRun = Invoke-Captured -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Arguments @('-NoProfile', '-File', $reducer, '-Root', $Root) -StdOutPath (Join-Path $logs 'reducer.stdout.log') -StdErrPath (Join-Path $logs 'reducer.stderr.log') -BoundSeconds 600
+# CG-1 (Spec #3282): the reducer REFUSES to evaluate the gate without -RuleCommit, so the commit
+# is FORWARDED when this script is given one. It is never defaulted and never re-refused here -
+# the reducer's own `REFUSED:` line stays the one surface for a missing commit.
+$reducerArgs = @('-NoProfile', '-File', $reducer, '-Root', $Root)
+if (-not [string]::IsNullOrWhiteSpace($RuleCommit)) {
+  $reducerArgs += @('-RuleCommit', $RuleCommit)
+}
+$reducerRun = Invoke-Captured -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Arguments $reducerArgs -StdOutPath (Join-Path $logs 'reducer.stdout.log') -StdErrPath (Join-Path $logs 'reducer.stderr.log') -BoundSeconds 600
 if ($null -eq $reducerRun.Exit -or [int]$reducerRun.Exit -ne 0) {
   Emit ('REDUCER-OUTPUT ' + $reducerRun.StdOut.Trim())
   Refuse ('the reducer refused the folded record (exit ' + (Format-Value $reducerRun.Exit) + '): ' +

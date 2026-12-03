@@ -5395,15 +5395,29 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 ## F-275 (R-1.2 / ST-9 — QA-3) — the record pins the runtimes, the bytes, and WHY
 
 - [ ] **F-275.** Read the committed `.opencode/tests/companion/engine-baseline.json`.
-  **Expected:** `schemaVersion: 1`, `issue: 3281`; `runtimes[]` = `A`/`A-prime`/`B` with `llamaCppBuild`
+  **Expected:** `schemaVersion: 2` (the record gained `decision.cudaGate`), `issue: 3281` **UNCHANGED** —
+  the record is #3281's single artifact, so mutating the literal would misattribute the ladder; this
+  round's extension is attributed additively; `runtimes[]` = `A`/`A-prime`/`B` with `llamaCppBuild`
   `b10689`/`b10689`/`llama.cpp 0.8.0-dev (llama-cpp-sys-4 0.11.0)` and `backend`
-  `cuda-13.3`/`vulkan`/`vulkan`; `model.files[]` carries all three pinned files with `path` + `sha256`;
-  `provenance.repeatCount: 3`; `model.declaration` states the E2B normalisation and why in words.
+  `cuda-12.4`/`vulkan`/`vulkan` (the arm's declared backend is derived from the pinned asset name —
+  `cuda-12.4`, never the retired `cuda-13.3`); `model.files[]` carries all three pinned files with `path` +
+  `sha256`; `provenance.repeatCount: 3`; `provenance.extendedBy[]` carries at least one entry whose
+  `issue` is `3282` with a 40-hex `ruleCommit` **EQUAL to `decision.cudaGate.ruleCommit`** (two copies of
+  one sha must not disagree) and `addedFields: ["decision.cudaGate"]`; `reconciliations[].id` reads
+  `cuda-vulkan-comparability` with a status in `{attributed-to-backend, explained, bounded}`;
+  `decision.cudaGate` carries `rule: "CG-1"`, `threshold: 1.10`, `ruleCommit`, `ruleStatement`,
+  `validity`, `observed`, `verdict` and `statement`; `model.declaration` states the E2B normalisation and
+  why in words.
   **FAIL if:** a build id is a bare version with no sys-crate attribution; a `sha256` is absent/masked; the
-  declaration is missing or generic ("best model").
+  declaration is missing or generic ("best model"); `issue` is rewritten to `3282` (an identity mutation
+  instead of the additive attribution); no `provenance.extendedBy[]` entry exists (this round's
+  attribution is unpinned, so a later reader cannot tell what it added); the retired
+  `cuda-vulkan-inversion` id or `schemaVersion: 1` survives.
   **Mutation that MUST redden it:** change one `sha256` byte → F-284's identity agreement and F-277's
-  refusal both redden; drop `model.declaration` → this row alone.
-  - **Receipt:** the `model` + `runtimes` blocks verbatim.
+  refusal both redden; drop `model.declaration` → this row alone; rewrite `issue` to `3282` → the
+  identity-mutation clause reddens while the record still loads; drop the `extendedBy` entry → the
+  attribution clause reddens.
+  - **Receipt:** the `model` + `runtimes` + `provenance.extendedBy` + `reconciliations[].id` blocks verbatim.
 
 ## F-276 (R-1.3 / ST-7, ST-8, ST-9 — QA-4) — measured means 3 repeats + a recomputable spread; blocked means no numbers
 
@@ -5732,12 +5746,20 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 
 ## F-298 (NFR / ST-9 — QA-26) — the record is byte-deterministic
 
-- [ ] **F-298.** `Get-FileHash` the committed `engine-baseline.json`; re-run `reduce-engine-baseline.ps1` over the same raw reports; `Get-FileHash` again.
+- [ ] **F-298.** `Get-FileHash` the committed `engine-baseline.json`; re-run `reduce-engine-baseline.ps1` over the same raw reports; `Get-FileHash` again. Then grep `provenance` for clock-shaped values and read where each one came from.
   **Expected:** the two hashes are IDENTICAL (quote both); the reducer emits a fixed rung order and fixed
-  rounding, with no timestamp outside `provenance.measuredAtUtc`.
-  **FAIL if:** the hashes differ; a clock value appears in the decision block.
-  **Mutation that MUST redden it:** hand-edit one digit in the record; add `DateTime.Now` to the decision.
-  - **Receipt:** the two hashes + the re-run's printed `WINNER:` line.
+  rounding; the ONLY timestamps in the record are the TWO RUN-PRODUCED pairs —
+  `provenance.measuredAtUtc` (the reference arms run) and `provenance.ladderMeasuredAtUtc` (the #3281 decode
+  ladder) — and `provenance.testedCommit` / `provenance.ladderTestedCommit` are their commit halves; each pair
+  is COPIED from a run artifact (`arms-run.json`, `measured-at.json`), never minted with `Get-Date` at reduce
+  time; `provenance.appliesTo` names which pair covers which block.
+  **FAIL if:** the hashes differ; a clock value appears in the decision block; a timestamp appears that is
+  NEITHER of the two run-produced pairs; either pair is written by the reducer (`Get-Date` at reduce time) —
+  that pair would move between two runs of the same inputs.
+  **Mutation that MUST redden it:** hand-edit one digit in the record; add `DateTime.Now` to the decision;
+  mint `ladderMeasuredAtUtc` with `Get-Date` at reduce time → the two runs disagree and this row reddens.
+  - **Receipt:** the two hashes + the re-run's printed `WINNER:` line + both provenance pairs with the
+    artifact each was copied from.
 
 ## F-299 (NFR / ST-8 — QA-27) — the staging disk floor refuses
 
@@ -5890,10 +5912,14 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   arithmetic for both arms); `sampling` identical field-for-field between the arms (`temperature 1`,
   `topP 0.95`, `topK 64`, `nPredict 128`, `seed 101`, `cachePrompt false`); every identity `files[].sha256`
   equals the pinned trio `e5310072…6889` (model) / `38b33846…efe02` (vision) / `586f2460…aae0` (mtp);
-  `provenance.testedCommit` is a commit on `spec/3282`.
+  `provenance.testedCommit` EQUALS `arms-run.json.testedCommit` and is on `spec/3282`;
+  `provenance.ladderTestedCommit` EQUALS `measured-at.json.measuredTip` (`ed72da1d…`);
+  `arms-run.json` is committed in the SAME commit as the regenerated `engine-baseline.json`.
   **FAIL if:** 2 or 4 repeats; a spread that does not equal its own repeats; a sampling value differs
   between the arms (different flags ⇒ not an arm comparison); an identity sha differs from the pin
-  (different GGUF bytes ⇒ the comparison is void); a repeat dropped after the fact with no recorded reason.
+  (different GGUF bytes ⇒ the comparison is void); a repeat dropped after the fact with no recorded reason;
+  the headline `testedCommit` EQUALS `ladderTestedCommit` (ONE stamp covering both — the borrowed-provenance
+  defect this fix removes); `arms-run.json` is absent from the committed tree.
   **Mutation that MUST redden it:** drop one repeat → the count clause reddens; change `nPredict` on one arm
   → the sampling-equality clause reddens.
   - **Edge:** the record schema has NO per-repeat disposition field (SETTLED): the three repeats are the

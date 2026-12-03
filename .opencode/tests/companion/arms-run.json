@@ -1,0 +1,13 @@
+{
+    "schemaVersion":  1,
+    "tag":  "b10689",
+    "repo":  "ggml-org/llama.cpp",
+    "testedCommit":  "ebb8e771e67c327552647dd3a26494d580153158",
+    "measuredAtUtc":  "2026-12-03T09:29:14.6276088Z",
+    "arms":  [
+                 "A",
+                 "A-prime"
+             ],
+    "workingTreeClean":  true,
+    "deviceFreeBytes":  162258563072
+}

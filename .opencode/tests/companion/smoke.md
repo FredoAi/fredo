@@ -636,16 +636,26 @@
       `_DECODE_PATH=speculative` (the non-default direction) and must show `ΣmtpDraftsProposed > 0`.
       **FAIL if:** the default run drafts; the control also reports zero.
 - [ ] S-74: **The record regenerates byte-identically and names a winner.** Re-run
-      `reduce-engine-baseline.ps1`; `Get-FileHash` before/after.
+      `reduce-engine-baseline.ps1 -RuleCommit <40-hex sha of the commit that introduced CG-1>`;
+      `Get-FileHash` before/after. The parameter is REQUIRED — a bare re-run is REFUSED (exit 2) and
+      writes nothing, so it can never stand in for this row.
       **Expected:** identical hashes; the printed `WINNER: <rung> (<median> tok/s, min/max)` line matches
-      `engine-baseline.json`'s `decision.winner`; the record carries `schemaVersion: 1`, `issue: 3281`,
-      `provenance.repeatCount: 3`.
-      **FAIL if:** the hashes differ; the winner line and the record disagree.
-- [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.** `confirm-shipped-config.ps1`
-      once clean, once with `FREDO_COMPANION_TEST_UBATCH=1024` exported.
+      `engine-baseline.json`'s `decision.winner`; the record carries `schemaVersion: 2`, `issue: 3281`
+      (unchanged — the record is #3281's single artifact and #3282 is attributed additively in
+      `provenance.extendedBy[]`), `provenance.repeatCount: 3`.
+      **FAIL if:** the hashes differ; the winner line and the record disagree; the re-run is invoked
+      without `-RuleCommit` (the "identical" hash would then be the untouched file, not a regenerated one).
+- [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.**
+      `confirm-shipped-config.ps1 -RuleCommit <40-hex sha of the CG-1 commit>` once clean, once with
+      `FREDO_COMPANION_TEST_UBATCH=1024` exported. Its step 5 re-runs `reduce-engine-baseline.ps1` as a
+      child, and that reducer REFUSES to evaluate the gate without `-RuleCommit`; the confirmation script
+      only FORWARDS the value when it is supplied (never defaults it), so a bare invocation fails inside
+      the reducer's own `REFUSED:` line naming `-RuleCommit`, not in the caller.
       **Expected:** leg 1 ⇒ `leverSource` empty, `effective` identical to the winner's configuration, the
-      confirmation block written; leg 2 ⇒ REFUSED, naming the ambient variable, nothing written.
-      **FAIL if:** a levered run is folded into `shippedDefault`.
+      confirmation block written, and the child's `REDUCER WINNER:` line printed; leg 2 ⇒ REFUSED, naming
+      the ambient variable, nothing written, and the reducer is never reached.
+      **FAIL if:** a levered run is folded into `shippedDefault`; leg 1 cannot complete because the child
+      reducer refused (that is a missing `-RuleCommit`, never a passing fold).
 - [ ] S-76: **Gates + the harness.** `cargo check --locked`, `cargo clippy --locked -- -D warnings`,
       `powershell -File .opencode/scripts/test-scripts.ps1`.
       **Expected:** zero warnings, no new `#[allow]`, harness total ≥ **316** with `0 failed`.
@@ -683,9 +693,13 @@
       `open`/`cancel`/`blocked` AND is the one CG-1's own inputs select; `observed.*` is ALL null iff
       `validity.armsValid` is false; exactly one of F-309/F-310/F-311 is scored and the other two are
       recorded `N/A — decision.cudaGate.verdict = "<x>"`; `provenance.extendedBy[]` carries one entry whose
-      `issue` is `3282` with `ruleCommit` equal to `decision.cudaGate.ruleCommit`; hashes identical.
+      `issue` is `3282` with `ruleCommit` equal to `decision.cudaGate.ruleCommit`; `provenance.testedCommit`
+      equals `arms-run.json.testedCommit` (the ARMS run — not the ladder's) while
+      `provenance.ladderTestedCommit` is retained and equals `measured-at.json.measuredTip`; hashes
+      identical.
       **FAIL if:** a key is missing; the verdict disagrees with its own inputs; a blocked arm carries a
-      number; the two `ruleCommit` copies differ; the re-run moves the hash.
+      number; the two `ruleCommit` copies differ; the re-run moves the hash; the headline `testedCommit`
+      EQUALS `ladderTestedCommit` (one stamp covering both — the borrowed-provenance defect).
 - [ ] S-79: **The engine answers on Vulkan0, and the store proves the run.** One serialized step:
       `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3282 -EnvId spec3282 -EnvSlot <free n>
       -RequireIsolation`; resolve the store port with the telemetry-query skill; `fredo companion score
