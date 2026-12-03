@@ -220,11 +220,16 @@
 - [ ] R-AV-12: Re-run **F-AV-12**'s 12 recipes on BOTH surfaces (the recipe table at
       `functional.md:17-36`), reading `data-avatar-clip`, wrapper `data-state` and `aria-label` per
       state; then read the timings: `AVATAR_CLIP_TIME_SCALE` (only the two teleports),
-      `resolveAvatarMotion`'s `talk`-without-stream rule, `HAPPY_HOLD_MS`,
-      `AVATAR_ONE_SHOT_CLIPS`, and the resting cadence constants.
+      `resolveAvatarMotion`'s `talk`-without-stream rule, `HAPPY_HOLD_MS` and
+      `AVATAR_ONE_SHOT_CLIPS`. The resting cadence's constants are NOT part of this baseline: #3286
+      re-cuts them — `IDLE_BEAT_DELAY_MS` 12000 stays, the flat `holdMs` 1800 is retired for
+      `FREDO_IDLE_BEAT_HOLD_MS[state]` (1333 ms today) and the beat becomes a `FREDO_IDLE_POOL` draw.
+      That contract is owned by F-AV-40…F-AV-49 in `functional.md`, never by this row.
   **Expected:** every one of the 12 reports the SAME applied clip and `data-state` as on the
-      pre-change tree; `idle` is still the only state whose applied clip is `idle`;
-      `aria-label="Fredo companion -- <state>"`; every timing value unchanged.
+      pre-change tree when driven by its own recipe — except the rest-drawn beat, which is one of 16
+      pool draws and is scored as "any pool member" (F-AV-40), never as `playful`; `idle` is still
+      the only state whose applied clip is `idle` when no beat is in flight;
+      `aria-label="Fredo companion -- <state>"`; the four timings above unchanged.
   - **Edge:** an emotion whose new rank STEALS one of the 12's sole triggers is a FAIL of this row
     (the 12's recipes must remain reachable — G-220); the launcher seat still reports only its 4-state
     product selection when no lever is set (`LauncherShell.tsx:687-690`).
