@@ -47,3 +47,31 @@ each is one command and one reading, and each is designed to fail loudly rather 
   no `AGENTS.md`, no `opencode.json`, and no new directory under `.opencode/scripts/` other than the two
   named files (the new guard script). (R-20/R-21 fast form.) **Reddens when:** a capsule "tidied" the
   tree — the exact forbidden change.
+
+---
+
+# #3304 smoke — the fast sanity pass for the design-record gate (ADDED by Spec #3304)
+
+Run these THREE before the functional set. **Verification policy: `static`** (no product runtime, no
+`telemetry_spans`). The tester reaches the check only through the committed runner under
+`.opencode/tests/` — it holds no grant for `.opencode/scripts/*`, and the census composition
+(REQ-10) is the granted entry point, not a new permission.
+
+- [ ] S-13: The new check exists, parses, and self-tests —
+  `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest`
+  exits **0** (`EXIT: 0`) and prints a `CONTROL` line per control (exactly ELEVEN, counted — F-30).
+  **Reddens when:** ST-1 was not delivered (the runner prints `ERROR: runner could not find …` and
+  exits 2) or a control stopped asserting.
+- [ ] S-14: The check refuses the planted bad fixture and accepts the clean one —
+  `-Fixture .opencode/tests/pipeline-hygiene/fixtures/ac1-bare-na.md` exits **1** naming
+  `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`, and
+  `-Fixture .opencode/tests/pipeline-hygiene/fixtures/ac1-reasoned.md` exits **0**.
+  **Reddens when:** the check always exits 0 (nothing is refused) or always exits 1 (a correct plan
+  cannot converge). This is the smoke form of F-31; both readings must come from the shipped executable.
+- [ ] S-15: The census composes the gate and refuses through the GRANTED entry point —
+  `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Census -Fixture .opencode/tests/pipeline-hygiene/fixtures/ac1-bare-na.md`
+  exits **1**, streams `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`, and
+  prints **no** `RESULT: DRIVABLE`. **Reddens when:** the census does not invoke the child (it
+  reports its own QA half only), or it drops the child's exit code. Fast form of F-36's census
+  leg (d).
+
