@@ -57,6 +57,8 @@ import { LauncherCommandBar } from './LauncherCommandBar';
 import type { HoldCue, LauncherEnterMode } from './LauncherCommandBar';
 import { EmptySeat } from './EmptySeat';
 import { AVATAR_SM_CSS, FredoAvatar, resolveCompanionAvatarState, useAvatarParallax, type FredoAvatarState } from '../../../../shared/components/fredo-avatar';
+import type { FredoAvatarRenderReport } from '../../../../shared/components/fredo-avatar/FredoAvatar';
+import type { AvatarAnimationSource } from '../../../../shared/components/fredo-avatar/avatarAnimationSource';
 import {
   CompanionEntity,
   askActiveCompanion,
@@ -693,6 +695,14 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   // Subtle pointer parallax, wrapper-owned (whole-element motion never lives in
   // the shared FredoAvatar — see `fredoAvatarIdle.css` / `companion.css`, #2850).
   const avatarParallaxRef = useAvatarParallax<HTMLDivElement>();
+  // Spec #3283 ST-3 — the companion-OFF mascot is the THIRD surface: it renders
+  // the same 3D clip through the same renderer, so it carries the same
+  // `data-avatar-anim` gate. `css` is the initial value (a mount starts on the
+  // poster); the shell reports the applied source from `onRenderStatusChange`.
+  const [mascotAnimationSource, setMascotAnimationSource] = useState<AvatarAnimationSource>('css');
+  const handleMascotRenderStatusChange = useCallback((report: FredoAvatarRenderReport) => {
+    setMascotAnimationSource(report.animationSource);
+  }, []);
   // ── Spec #2883 ST-2 — the launcher-measured reply band ─────────────────────
   // The launcher owns the geometry the seat reply surface must stay inside, so it
   // measures the band and passes it launcher → entity → bubble. Refs (never
@@ -1781,8 +1791,18 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
                 only the mascot's INTERNAL expression (`data-state` + avatar
                 `state`): thinking/happy/playful/idle — surface-local, never context. */}
             {!companionVisible && (
-              <Box ref={avatarParallaxRef} className="fredo-avatar-idle" data-state={desktopState}>
-                <FredoAvatar size="sm" state={desktopState} doomEngaged={doomEngaged} />
+              <Box
+                ref={avatarParallaxRef}
+                className="fredo-avatar-idle"
+                data-state={desktopState}
+                data-avatar-anim={mascotAnimationSource}
+              >
+                <FredoAvatar
+                  size="sm"
+                  state={desktopState}
+                  doomEngaged={doomEngaged}
+                  onRenderStatusChange={handleMascotRenderStatusChange}
+                />
               </Box>
             )}
             {/* ON + away: the static vacated-seat placeholder (no motion, inert). */}
