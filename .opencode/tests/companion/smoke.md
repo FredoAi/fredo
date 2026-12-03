@@ -645,11 +645,17 @@
       `provenance.extendedBy[]`), `provenance.repeatCount: 3`.
       **FAIL if:** the hashes differ; the winner line and the record disagree; the re-run is invoked
       without `-RuleCommit` (the "identical" hash would then be the untouched file, not a regenerated one).
-- [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.** `confirm-shipped-config.ps1`
-      once clean, once with `FREDO_COMPANION_TEST_UBATCH=1024` exported.
+- [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.**
+      `confirm-shipped-config.ps1 -RuleCommit <40-hex sha of the CG-1 commit>` once clean, once with
+      `FREDO_COMPANION_TEST_UBATCH=1024` exported. Its step 5 re-runs `reduce-engine-baseline.ps1` as a
+      child, and that reducer REFUSES to evaluate the gate without `-RuleCommit`; the confirmation script
+      only FORWARDS the value when it is supplied (never defaults it), so a bare invocation fails inside
+      the reducer's own `REFUSED:` line naming `-RuleCommit`, not in the caller.
       **Expected:** leg 1 ⇒ `leverSource` empty, `effective` identical to the winner's configuration, the
-      confirmation block written; leg 2 ⇒ REFUSED, naming the ambient variable, nothing written.
-      **FAIL if:** a levered run is folded into `shippedDefault`.
+      confirmation block written, and the child's `REDUCER WINNER:` line printed; leg 2 ⇒ REFUSED, naming
+      the ambient variable, nothing written, and the reducer is never reached.
+      **FAIL if:** a levered run is folded into `shippedDefault`; leg 1 cannot complete because the child
+      reducer refused (that is a missing `-RuleCommit`, never a passing fold).
 - [ ] S-76: **Gates + the harness.** `cargo check --locked`, `cargo clippy --locked -- -D warnings`,
       `powershell -File .opencode/scripts/test-scripts.ps1`.
       **Expected:** zero warnings, no new `#[allow]`, harness total ≥ **316** with `0 failed`.
