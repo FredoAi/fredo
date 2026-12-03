@@ -384,3 +384,326 @@ pub(crate) fn seed_triage_plan_body(title: &str) -> anyhow::Result<String> {
         .replace("{{backlog}}", "#<TBD>")
         .replace("<backlog>", "#<TBD>"))
 }
+
+
+/// Apply a phase transition — the orchestration MOVED VERBATIM out of the
+/// `run_action` dispatcher (ST-3 / AC2). The dispatcher's `transition` arm is now
+/// `transition::run`, which applies the actor gate and calls this.
+///
+/// ORDERING IS THE ROUND and MUST NOT BE REORDERED:
+/// guards -> leg predicates -> side-effects -> label swap -> lease release -> print ->
+/// project sync -> events -> pending-comment flush -> `phase.started` LAST (pin A5).
+pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?;
+    // `--to-phase` is optional: infer the unique legal next phase; require
+    // it only when the phase has several exits (testing, audit).
+    let to = match a.to_phase.as_deref() {
+        Some(s) => Phase::from_str(s).ok_or_else(|| anyhow::anyhow!("invalid --to-phase: {}", s))?,
+        None => next_phase(phase)
+            .ok_or_else(|| anyhow::anyhow!("transition requires --to-phase ({} has no unique next phase)", phase.as_str()))?,
+    };
+    if !is_legal_transition(phase, to) {
+        append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &format!("illegal transition {} -> {}", phase.as_str(), to.as_str()))?;
+        println!("BLOCKED: illegal transition {} -> {}", phase.as_str(), to.as_str());
+        return Ok(());
+    }
+    // `done` is reached only through the cleanup close
+    // (`close-issue --to-phase done`), after the audit verdict moved the issue
+    // audit → post-audit and the post-audit ran; a bare `transition` to `done`
+    // would relabel without closing — refuse it.
+    if to == Phase::Done {
+        let msg = "transition to done is not allowed — use audit-record --verdict success (audit → post-audit), then transition post-audit → cleanup, then close-issue --to-phase done to close as done".to_string();
+        append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    // A backward rescope (`implementation → planning`) is the pipeline's
+    // sanctioned scope-redesign loop-back ("if an AC is blocked by
+    // infrastructure or architectural constraints, loop back to Phase 2
+    // (Architect) and redesign the spec scope"). The FORWARD exit gate —
+    // "spec branch has commits beyond main" — governs the forward handoff
+    // to testing only; a human-authorized rescope back to planning must
+    // not be blocked by it (the event log records the transition as the
+    // authority, and entering planning re-seeds the A2A fresh so the
+    // planning cluster re-converges the new scope). All other transitions
+    // keep their normal exit guard.
+    //
+    // There is NO `done → planning` reopen leg: a post-merge defect is
+    // handled by a follow-up spec linked to the finished one via the PO's
+    // `revises: #N` (`feature.revised`) — the revised issue is never
+    // reopened. `done` is terminal in the machine; only the human closes it.
+    // Serving-currency guard (G-052): entering testing requires the repo
+    // root (the serving checkout) to sit on spec/<N> at the origin tip.
+    // Checked BEFORE the exit gate — a wrong-branch/stale root is the most
+    // fundamental precondition for any live testing.
+    if to == Phase::Testing {
+        serving_currency_ok(issue)?;
+    }
+    // Human-authorized pre-verdict rework (SI hardening). A binding human
+    // directive may add scope to a feature whose testing entry was aborted
+    // before any tester verdict and require the dev work to precede
+    // testing. The rework leg's normal precondition is a tester FAIL
+    // verdict, which cannot exist yet, so the standard `has_evidence`
+    // guard would strand the directive. Allow ONLY `testing ->
+    // implementation`, ONLY when `--human-authorized` is passed together
+    // with a non-empty `--reason`; the authorization is recorded as an
+    // auditable `human.authorization` event. Every other leg keeps its
+    // normal exit guard.
+    let human_authorized_rework = phase == Phase::Testing
+        && to == Phase::Implementation
+        && a.human_authorized
+        && a.reason.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false)
+        && a.authorization_ref.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false);
+    // H3 provenance: `--human-authorized` is self-asserted by whoever runs
+    // the transition. Require the recorded human directive reference so the
+    // flag is auditable rather than an arbitrary bypass.
+    if a.human_authorized
+        && phase == Phase::Testing
+        && to == Phase::Implementation
+        && a.authorization_ref.as_deref().map(|r| r.trim().is_empty()).unwrap_or(true)
+    {
+        let reason = "human-authorized rework requires --authorization-ref <url|comment-id> (H3 provenance)".to_string();
+        append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &reason)?;
+        println!("BLOCKED: {}", reason);
+        return Ok(());
+    }
+    // The Testing exit guard requires a POSTED tester verdict comment (a FAIL
+    // routes to rework, a PASS to audit). The tester leaves that verdict as a
+    // `tests-runs.md` draft and the transition's own flush runs AFTER the guard,
+    // so post pending timeline drafts BEFORE evaluating the guard for any leg
+    // leaving Testing. Idempotent (a no-op when nothing is pending); the normal
+    // end-of-transition flush then finds them consumed. This removes the manual
+    // `post-comments` step — and its duplicate-Fix-Plan hazard — from the
+    // retry/PASS workflow (G-344).
+    if phase == Phase::Testing {
+        let _ = post_pending_comments(issue, &a.actor, phase.as_str(), Some(phase.as_str()), Some(to.as_str()));
+        // FAIL CLOSED on a refused verdict draft (#3152). The flush above
+        // REFUSES a `tests-runs.md` draft that fails the verdict content gate
+        // and keeps it on disk. Completing this transition anyway would advance
+        // the round stamp (a rework re-entry counts) while the round's verdict
+        // stays unposted: the corrected verdict then posts under the ADVANCED
+        // round and collides with the next round's legitimate verdict under
+        // G-020 — a permanent deadlock with no reconcile affordance. So while
+        // the ENDING round has no verdict-carrying comment AND a refused
+        // verdict draft is pending, the leg is BLOCKED (the draft is kept).
+        // Remedy (documented): fix the draft so it passes the gate, or hold it
+        // aside, then re-run the transition. EXEMPT: the human-authorized
+        // pre-verdict rework (a binding directive that overrides the evidence
+        // guard for an aborted round) must not be stranded by a leftover draft.
+        let (ending_round, _) = retry_state(issue);
+        if !human_authorized_rework && count_verdict_comments_in_round(issue, ending_round) == 0 {
+            if let Some((gid, msg)) = pending_tests_runs_content_refusal(issue) {
+                let reason = format!(
+                    "a pending `## Tests Runs` verdict draft was refused by the content gate ({}) and round {} has no posted verdict — completing this transition would advance the round while the verdict stays unposted (the corrected verdict would then collide with the next round's under G-020, #3152). Fix the draft (or hold it aside), then re-run the transition",
+                    msg, ending_round);
+                let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", &reason,
+                    &[("guardId", gid.as_str()), ("guardKey", "verdict_draft_refused_counter_advance"), ("failureClass", "round_advanced_without_verdict"), ("site", "transition")]);
+                append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &reason)?;
+                println!("BLOCKED: {}", reason);
+                return Ok(());
+            }
+        }
+    }
+    let (ok, reason) = if (phase == Phase::Implementation && to == Phase::Planning)
+        || human_authorized_rework
+    {
+        (true, String::new())
+    } else {
+        exit_guard_passes(phase, issue)
+    };
+    if !ok {
+        append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &reason)?;
+        println!("BLOCKED: {}", reason);
+        return Ok(());
+    }
+    // Success-only post-audit gate: `post-audit → cleanup` (the road to
+    // `done`) ADDITIONALLY requires the SPEC MAINT PR to have MERGED. A
+    // restart exit (`post-audit → <phase>`) does NOT require it — the run is
+    // not done. Net effect: `done` is unreachable unless the maintenance PR
+    // merged. Enforced here (not in `exit_guard_passes`) because only this
+    // leg is the success path.
+    if phase == Phase::PostAudit && to == Phase::Cleanup {
+        // G-421 descent at the GATE (M5): the SAME "a branch behind
+        // origin/main is refused" rule that guards `implementation → testing`
+        // applies to the success exit too — same predicate, same hard
+        // refusal, same remedy. A PASS round never re-enters `testing`, so a
+        // branch that fell behind mid-round reached the gate unchecked
+        // (#3145: round 3 passed, main advanced, and the stale branch was
+        // only discovered inside the gate). A PASS is the COMMON case — the
+        // leg the deferral assumed must not be the only one that checks
+        // descent. `sync-spec-branch` (the remedy the refusal names) is now
+        // callable in the gate phases.
+        spec_branch_descends_from_main(issue)?;
+        // B4: the SUCCESS exit is the only one that still requires the
+        // Curator's recorded lesson. A restart exit does not (curation may run
+        // concurrently with the rework).
+        let recorded = read_issue_events(issue)
+            .iter()
+            .any(|e| e.event_name == "pipeline.improvement");
+        if !recorded {
+            let reason = "no Curator improvement recorded — the success exit (post-audit → cleanup) requires record-improvement".to_string();
+            append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &reason)?;
+            println!("BLOCKED: {}", reason);
+            return Ok(());
+        }
+        if let Err(e) = maint_pr_merged(issue) {
+            let reason = e.to_string();
+            append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &reason)?;
+            println!("BLOCKED: {}", reason);
+            return Ok(());
+        }
+    }
+    if human_authorized_rework {
+        append_event_attrs(issue, "human.authorization", &a.actor, phase.as_str(), "success",
+            &format!("human-authorized rework {} -> {}: {} (ref: {})", phase.as_str(), to.as_str(),
+                a.reason.as_deref().unwrap_or("").trim(),
+                a.authorization_ref.as_deref().unwrap_or("").trim()),
+            &[("authorizationRef", a.authorization_ref.as_deref().unwrap_or(""))])?;
+        println!("HUMAN-AUTHORIZED REWORK: {} -> {} (bypasses the tester-evidence exit guard; reason recorded)",
+            phase.as_str(), to.as_str());
+    }
+    // Testing → audit requires the FULL verification (verdict PASS + live
+    // evidence per the plan's policy, fail-closed) — a FAIL verdict may
+    // leave testing only to rework (testing → implementation).
+    if phase == Phase::Testing && to == Phase::Audit {
+        let (_, _, _, _, vok, vreason) = verification_status(issue);
+        if !vok {
+            append_event(issue, "transition", &a.actor, phase.as_str(), "blocked", &vreason)?;
+            println!("BLOCKED: {}", vreason);
+            return Ok(());
+        }
+    }
+    let to_label = phase_label(to);
+    // Deterministic side-effects of entering each phase (idempotent). Run
+    // before mutating labels so a failed side-effect leaves no half-state.
+    let mut notes: Vec<String> = Vec::new();
+    match to {
+        Phase::Planning => {
+            // Auto-seed the A2A deliberation file (idempotent) so the planning
+            // cluster has a place to draft before the SI dispatches it.
+            // On an `audit → planning` restart or an `implementation →
+            // planning` rescope, back up the stale converged file and
+            // re-seed fresh — the retry/rescope cluster must not inherit
+            // the previous round's converged drafts (the fix round
+            // re-converges a new plan from scratch). An audit restart now
+            // routes `audit → post-audit → planning`, so `post-audit` is a
+            // restart source too.
+            if phase == Phase::Audit || phase == Phase::PostAudit || phase == Phase::Implementation {
+                let p = triage_a2a_path(issue)?;
+                if p.exists() {
+                    let ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
+                    let backup = p.with_file_name(format!("triage.restart-{}.md", ts));
+                    if std::fs::rename(&p, &backup).is_ok() {
+                        notes.push(format!("A2A re-seeded (previous file backed up as `{}`)", backup.display()));
+                    }
+                }
+            }
+            if let Some(n) = ensure_triage_a2a(issue, &a.actor)? { notes.push(n); }
+        }
+        Phase::Implementation => {
+            // Assemble the Implementation Plan from the converged A2A file
+            // and persist the QA-seeded test suites — both deterministic,
+            // both before the label swap. No sub-issues are generated: all
+            // work is tracked directly on the plan issue + the spec branch.
+            if assemble_impl_plan(issue, &a.actor)?.is_some() {
+                // Persist the QA-seeded suites to main ONLY on the FIRST entry
+                // into implementation. On a rework (`testing → implementation`)
+                // or rescope (`implementation → planning → implementation`)
+                // re-entry the root checkout may still sit on a spec branch whose
+                // `.opencode/tests/**` copies predate the tester's later suite
+                // extensions; re-running `persist_tests` from that stale tree
+                // REVERTS main's suite guidance (the G-038 hazard; observed on
+                // #2878's round 1→2 re-entry, where it silently dropped 107 lines
+                // of tester-extended rows). The tester owns suite persistence
+                // during testing, so a re-entry has nothing new to add.
+                if prior_phase_entries(issue, "implementation") == 0 {
+                    let a2a = std::fs::read_to_string(triage_a2a_path(issue)?).unwrap_or_default();
+                    let features = parse_feature_names(&a2a);
+                    // G-240: the QA marker line must carry ONLY bare comma-separated
+                    // lowercase-kebab feature names. A marker embedded in a comma-rich
+                    // sentence parses to ZERO valid tokens, and the suites would be
+                    // silently skipped — the parser is lenient about POSITION but
+                    // strict about TOKEN SHAPE (same family as #2877/#2897, whose
+                    // fixes only covered position). Surface it loudly instead.
+                    // The sanctioned exception is the deliberate no-suite form:
+                    // `**Feature tests:** none` (case-insensitive, optional
+                    // parentheses) means "nothing to seed on purpose" — print an
+                    // explicit note and fire no guard. A genuinely EMPTY marker
+                    // still warns: it is a forgotten declaration, not a decision.
+                    if features.is_empty() && section(&a2a, "## QA Expert").contains(FEATURE_TESTS_PREFIX) {
+                        if feature_tests_declared_none(&a2a) {
+                            notes.push("NO SUITES (declared none)".to_string());
+                        } else {
+                            let msg = "QA `**Feature tests:**` marker present but no valid feature names parsed — no suites persisted (write `**Feature tests:** <lowercase-kebab>[, <name>]`, `**Feature tests:** none` for a deliberately suite-less spec, and put any prose on a following line)";
+                            notes.push(format!("WARNING: {}", msg));
+                            let _ = append_event_attrs(issue, "guard.fired", &a.actor, to.as_str(), "blocked", msg, &[("guardId", "G-240"), ("guardKey", "feature_tests_marker_token_shape"), ("failureClass", "suite_persistence_silently_skipped"), ("site", "transition")]);
+                        }
+                    }
+                    for feat in features {
+                        match persist_tests(&feat) {
+                            Ok(n) => { if n > 0 { notes.push(format!("tests for '{}' → main", feat)); } }
+                            // A declared-but-unseeded suite must surface, not vanish:
+                            // the QA Expert seeds the files, and a silent skip here hides
+                            // a brief/QA gap until the tester finds it mid-round.
+                            Err(e) => { notes.push(format!("tests for '{}' NOT persisted: {}", feat, e)); }
+                        }
+                    }
+                } else {
+                    notes.push("test-suite persistence skipped (rework re-entry — suites already on main)".to_string());
+                }
+            }
+            if let Some(n) = ensure_spec_branch(issue)? { notes.push(n); }
+        }
+        Phase::Testing => {
+            // G-421 descent RE-CHECK (#3198): a stale spec branch must not
+            // enter a test round — sync it with the trunk first (the machine
+            // action, since no agent holds `git merge`).
+            spec_branch_descends_from_main(issue)?;
+            if let Some(n) = ensure_spec_pr(issue)? { notes.push(n); }
+        }
+        Phase::Audit => { if phase == Phase::Testing { if let Some(n) = ensure_spec_pr_merged(issue)? { notes.push(n); } } }
+        Phase::Cleanup => {
+            // Deterministic ad-hoc-script surfacing (the #3077 lesson): at the
+            // cleanup boundary list every script an agent improvised under
+            // `.opencode/tmp/<issue>/` and record it, so the Orchestrator can
+            // route recurring ones to the Toolsmith before the run closes.
+            // Best-effort and additive — it never blocks the transition.
+            surface_adhoc_scripts(issue, &a.actor, to.as_str());
+        }
+        _ => {}
+    }
+    swap_phase_label(issue, phase, to)?;
+    // M1 ROOT LEASE: the round's end RELEASES the root lease — a verdict is
+    // now posted. Explicit by construction, never inferred from branch state.
+    if phase == Phase::Testing && release_root_lease(issue) {
+        println!(
+            "ROOT LEASE RELEASED: #{} no longer holds the repo root (round ended: {} -> {})",
+            issue, phase.as_str(), to.as_str()
+        );
+    }
+    println!("TRANSITIONED: {} -> {} (label: {})", phase.as_str(), to.as_str(), to_label);
+    // Mirror the new phase onto the GitHub project Status field (best-effort).
+    let _ = sync_project_status(issue, to.as_str());
+    append_event(issue, "transition", &a.actor, to.as_str(), "success", &format!("transitioned {} -> {}", phase.as_str(), to.as_str()))?;
+    // Phase lifecycle events feed the duration metrics (cycle/lead time).
+    append_event_attrs(issue, "phase.completed", &a.actor, phase.as_str(), "success", &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", to.as_str())])?;
+    // Side-effect notes are printed (no auto Status comment is posted — the
+    // feature issue is the single source of truth, agents comment explicitly).
+    if !notes.is_empty() {
+        println!("SIDE-EFFECTS: {}", notes.join("; "));
+    }
+    // Post any pending timeline-comment drafts (`.opencode/tmp/<issue>/*.md`):
+    // Triage Plan, Fix Plan, Development Summary, Tests Runs.
+    // NOTE ordering: this MUST run BEFORE the destination `phase.started` is
+    // appended — the plan-comment decision counts prior `phase.started`
+    // entries for the destination phase (prior_phase_entries), so appending
+    // the new phase first makes a FIRST entry look like a rework and
+    // collapses the full `## Triage Plan` into a `## Fix Plan (round 2)`
+    // (bug observed on #2694). Re-entries (rework) still see the prior
+    // round's phase.started in the log, so they correctly get the compact
+    // Fix Plan.
+    post_pending_comments(issue, &a.actor, to.as_str(), Some(phase.as_str()), Some(to.as_str()))?;
+    append_event_attrs(issue, "phase.started", &a.actor, to.as_str(), "success", &format!("started {}", to.as_str()), &[("phase", to.as_str()), ("from", phase.as_str())])?;
+    Ok(())
+}

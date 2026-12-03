@@ -1288,6 +1288,25 @@ Test-Script "round derivation exists exactly once (round_basis) and both readers
   return "one round_basis; one testing filter; one rework filter; retry_state + round_authority delegate to it"
 }
 
+# Pin A5 (ST-3 / R-1.6 ordering): in the extracted `apply_transition`, the pending-draft
+# flush MUST precede the destination `phase.started` append. The plan-comment decision
+# counts prior `phase.started` entries for the destination phase, so appending the new
+# phase first makes a FIRST entry look like a rework and collapses the full `## Triage
+# Plan` into a `## Fix Plan (round 2)` (the #2694/#3244 class). Reads the extracted flow
+# module through Get-MachineSource; an absent `apply_transition` is a FAILED instrument.
+Test-Script "apply_transition flushes pending comments BEFORE phase.started (ST-3 A5)" {
+  $src = Get-MachineSource
+  $m = [regex]::Match($src, '(?s)fn apply_transition\(.*?\n\}')
+  if (-not $m.Success) { throw "could not locate fn apply_transition in the tree" }
+  $body = $m.Value
+  $flush = $body.LastIndexOf('post_pending_comments(', [System.StringComparison]::Ordinal)
+  $phaseStarted = $body.IndexOf('"phase.started"', [System.StringComparison]::Ordinal)
+  if ($flush -lt 0) { throw "apply_transition has no post_pending_comments( call -- the pending-draft flush is missing" }
+  if ($phaseStarted -lt 0) { throw "apply_transition has no phase.started append -- the destination phase event is missing" }
+  if ($flush -ge $phaseStarted) { throw "ORDERING VIOLATED: post_pending_comments( at offset $flush must precede the phase.started append at offset $phaseStarted" }
+  return "flush at $flush precedes the phase.started append at $phaseStarted"
+}
+
 # Retry state: the context block must surface attempt/retry derived from the event
 # log (failed audit verdicts) so agents know they are completing missed ACs, not
 # re-doing the feature. Round 1 on first pass; round N + reason after a restart.

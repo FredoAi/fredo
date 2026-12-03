@@ -1,6 +1,7 @@
 //! The verb helpers shared by the command modules (`req_issue`).
 
 pub(crate) mod run_action;
+pub(crate) mod transition;
 pub(crate) mod link_revision;
 pub(crate) mod post_comments;
 pub(crate) mod block;
