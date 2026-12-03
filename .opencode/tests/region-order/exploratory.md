@@ -38,3 +38,14 @@
 - The `refused` and `selecting` overlay states at the narrowest viewport — legible in both presets?
 - Screen-reader traversal of the composer with the region control present — does the control announce its
   name and state without adding a second live region?
+
+## #3285 composer relayout (#3285)
+
+> The region control moved to an always-present context row and grew 20 → 24 px. Probe beyond `functional.md`.
+
+- With the composer's context row present but NO resolvable target, does the region control still render
+  (or is it correctly absent), and does its hit area stay ≥ 24×24?
+- Tab-order with the region control in the context row — does focus land on the toggle BEFORE the textarea
+  (region-toggle → textarea → Send → Close → Undo), and on Clear first when a region is scoped?
+- A region scoped while the field is maxed (152 px) — does the card's clearance still hold against the
+  companion with the context row charged? (Calibrate on `composerBoxHeight` 188/216, never 184.)
