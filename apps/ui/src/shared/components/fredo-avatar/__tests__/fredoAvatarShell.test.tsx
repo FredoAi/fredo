@@ -21,12 +21,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AVATAR_CLIPS, resolveAvatarMotion } from '../avatarClips';
+import { resetAvatarAssetCacheForTests } from '../avatarAsset';
+import type { AvatarRenderedClip } from '../doomClips';
 import { FredoAvatar } from '../FredoAvatar';
 import { FREDO_AVATAR_STATES } from '../fredoAvatarStates';
+import {
+  setAvatarRendererFactoryForTests,
+  type AvatarRenderer,
+} from '../three/avatarRenderer';
 
 /** vitest runs with cwd = apps/ui (the package root). */
 const AVATAR_DIR = 'src/shared/components/fredo-avatar';
@@ -174,3 +180,77 @@ describe('#3210 one render path — the SVG avatar code stays deleted', () => {
     expect(Object.keys(AVATAR_CLIPS)).toHaveLength(23);
   });
 });
+
+/**
+ * Spec #3283 ST-2 — F-AM-4: a state-prop change must NOT re-mount the live shell.
+ *
+ * The defect being pinned: a `key` in the state-change path unmounts
+ * `FredoAvatar`, so the renderer's cleanup resets `data-avatar-render` to
+ * `'poster'` (the flash), the canvas instance is replaced (a fresh mixer, so the
+ * authored crossfade never runs — the cut) and the asset is re-created (the
+ * 150 ms handoff runs again).
+ *
+ * The rig is the shipped factory seam (`setAvatarRendererFactoryForTests`) plus a
+ * WebGL2 global stub — the same shape `fredoAvatarDoom.test.tsx` uses. A `key`
+ * added to the avatar in the state-change path reddens every assertion below.
+ */
+describe('#3283 a state change never re-mounts the live shell (F-AM-4)', () => {
+  const ASSET_BYTES = new ArrayBuffer(8);
+
+  function installLiveRig(): { factory: ReturnType<typeof vi.fn> } {
+    let onClipChange: ((clip: AvatarRenderedClip) => void) | null = null;
+    const renderer: AvatarRenderer = {
+      setState: vi.fn((state: string) => onClipChange?.(state as AvatarRenderedClip)),
+      setStreaming: vi.fn(),
+      setMotion: vi.fn(),
+      setPalette: vi.fn(),
+      setDoomPerformance: vi.fn(),
+      getAppliedClip: vi.fn(() => 'idle' as AvatarRenderedClip),
+      getAppliedBodyColor: vi.fn(() => ''),
+      dispose: vi.fn(),
+    };
+    const factory = vi.fn(
+      async (_canvas: HTMLCanvasElement, _asset: ArrayBuffer, opts: { onReady: () => void; onClipChange: (clip: AvatarRenderedClip) => void }) => {
+        onClipChange = opts.onClipChange;
+        opts.onReady();
+        return renderer;
+      },
+    );
+    setAvatarRendererFactoryForTests(factory as never);
+    return { factory };
+  }
+
+  afterEach(() => {
+    setAvatarRendererFactoryForTests(null);
+    resetAvatarAssetCacheForTests();
+  });
+
+  it('leaves the shell live, on the SAME canvas, with ONE factory create', async () => {
+    vi.stubGlobal('WebGL2RenderingContext', class WebGL2RenderingContextStub {});
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(ASSET_BYTES, { status: 200 })));
+    resetAvatarAssetCacheForTests();
+    const { factory } = installLiveRig();
+
+    const { container, rerender } = render(<FredoAvatar size="sm" state="idle" />);
+    await waitFor(() => expect(root(container).getAttribute('data-avatar-render')).toBe('live'));
+    const canvas = container.querySelector('[data-avatar-canvas]');
+    expect(canvas).not.toBeNull();
+    await waitFor(() => expect(root(container).getAttribute('data-avatar-clip')).toBe('idle'));
+
+    rerender(<FredoAvatar size="sm" state="thinking" />);
+    await waitFor(() => expect(root(container).getAttribute('data-avatar-clip')).toBe('thinking'));
+
+    expect(root(container).getAttribute('data-avatar-render')).toBe('live');
+    expect(container.querySelector('[data-avatar-canvas]')).toBe(canvas);
+    expect(factory).toHaveBeenCalledTimes(1);
+
+    // POSITIVE CONTROL, same file: a genuine fresh MOUNT still reads `poster`
+    // before the asset resolves — so "live across a state change" is not a scan
+    // that can only pass, and AC-1's boundary (a mount may present the poster) is
+    // preserved rather than forbidden.
+    const fresh = render(<FredoAvatar size="sm" state="idle" />);
+    expect(root(fresh.container).getAttribute('data-avatar-render')).toBe('poster');
+    fresh.unmount();
+  });
+});
+

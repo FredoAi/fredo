@@ -7,6 +7,8 @@ import type { ReplyAvatarRect, ReplySurfaceBounds } from './replySurfaceLayout';
 import { TicTacToe } from './features/tictactoe';
 import { AVATAR_SM, FredoAvatar, resolveCompanionAvatarState, useAvatarParallax } from '../fredo-avatar';
 import type { FredoAvatarState } from '../fredo-avatar';
+import type { FredoAvatarRenderReport } from '../fredo-avatar/FredoAvatar';
+import type { AvatarAnimationSource } from '../fredo-avatar/avatarAnimationSource';
 import { isDoomVisualEngaged, subscribeDoomVisual } from '../../doom-mode';
 import { useFredoRestingCadence } from '../../hooks/useFredoRestingCadence';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
@@ -608,8 +610,16 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // LOCAL flow can hold thinking/joking/happy/playful WITHOUT touching the
     // presence reducer (`CompanionState` / `ANIM_DURATION` stay untouched).
     const [currentAnim, setCurrentAnim] = useState<FredoAvatarState>('idle');
-    // animKey forces the wrapper to remount and restart the CSS animation cleanly
-    const [animKey, setAnimKey] = useState(0);
+    // #3283 ST-2 — the APPLIED animation source, published by the shared shell
+    // (`onRenderStatusChange`) and mirrored onto the wrapper as `data-avatar-anim`.
+    // `css` is the initial value: a mount starts on the poster. The wrapper is NOT
+    // keyed/remounted by a state change any more (the retired remount reset the
+    // shell to the poster, disposed the mixer and replayed the CSS keyframes — the
+    // flash, the cut and the double animation this spec removes).
+    const [animationSource, setAnimationSource] = useState<AvatarAnimationSource>('css');
+    const handleRenderStatusChange = useCallback((report: FredoAvatarRenderReport) => {
+      setAnimationSource(report.animationSource);
+    }, []);
     // Subtle pointer parallax on the wrapper (whole-element motion belongs to
     // the consumer, never inside the shared FredoAvatar — see the header of
     // `fredoAvatarIdle.css` / `companion.css`, #2850).
@@ -1011,8 +1021,11 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     }, [clearReplyOrDefer, hideMessage]);
 
     const playAnim = useCallback((anim: FredoAvatarState) => {
+      // #3283 ST-2 — a state change writes ONLY the resolved state. A same-value
+      // write is a React no-op and the renderer's push effect never re-fires, so
+      // re-applying the state the entity already holds CONTINUES the running
+      // performance (R11) instead of restarting it.
       setCurrentAnim(anim);
-      setAnimKey((k) => k + 1);
     }, []);
 
     // #2854 — a teleport OWNS the expression while in flight; a status flow must
@@ -1082,8 +1095,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // clobbered by the context broadcast. `talk` is honored ONLY when a context
     // message is actually present (message-driven talk, e.g. Home's showMessage);
     // `idle` is honored only when no flow owns the expression and the resting
-    // playful beat is not mid-flight (replaying idle would remount the wrapper and
-    // cut the beat short).
+    // playful beat is not mid-flight (re-applying idle would clobber the beat).
     useEffect(() => {
       if (isTeleportingRef.current) return;
       if (animState === 'talk') {
@@ -2473,23 +2485,25 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
 
         {/* Interactive avatar wrapper — real click box is the avatar's layout
             width AND height (sm = 80 wide x 100 tall). The wrapper carries the
-            state + streaming marks and the animKey remount that restarts the
-            CSS motion keyframes (companion.css). Whole-element motion (idle bob,
-            talk pulse, teleport shrink/fade + grow/settle) lives HERE on the
-            wrapper — never inside the shared FredoAvatar. For the overlay the
-            wrapper is viewport-fixed at the host-supplied (x, y); at the launcher
-            seat it is in-flow inside the consumer's slot. */}
+            state + streaming marks and the APPLIED animation source
+            (`data-avatar-anim`): `renderer` while the mixer owns whole-element
+            motion, `css` on the poster / still / reduced-motion presentations,
+            where `companion.css`'s keyframes are the only animator. Whole-element
+            motion lives HERE on the wrapper — never inside the shared FredoAvatar.
+            The node is NOT keyed: a state change never unmounts it (Spec #3283).
+            For the overlay the wrapper is viewport-fixed at the host-supplied
+            (x, y); at the launcher seat it is in-flow inside the consumer's slot. */}
         <div
-          key={animKey}
           ref={(node) => {
             // Merge: the wrapper owns positioning/measurement, the parallax hook
-            // needs the same node. The hook reads it lazily, so a remount (keyed
-            // on `animKey`) is picked up without rebinding listeners.
+            // needs the same node. The hook reads it lazily, so a replaced node is
+            // picked up without rebinding listeners.
             wrapperRef.current = node;
             avatarParallaxRef.current = node;
           }}
           onClick={handleSpriteClick}
           data-state={displayAnim}
+          data-avatar-anim={animationSource}
           data-streaming={isStreaming || undefined}
           title="Click to chat | Double-click to play Tic-Tac-Toe | Ctrl+right-click to teleport"
           aria-label={`Fredo companion -- ${displayAnim}`}
@@ -2504,7 +2518,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             cursor: isGeneratingRef.current ? 'default' : 'pointer',
           }}
         >
-          <FredoAvatar size="sm" state={displayAnim} streaming={isStreaming} doomEngaged={doomEngaged} />
+          <FredoAvatar
+            size="sm"
+            state={displayAnim}
+            streaming={isStreaming}
+            doomEngaged={doomEngaged}
+            onRenderStatusChange={handleRenderStatusChange}
+          />
         </div>
       </>
     );
