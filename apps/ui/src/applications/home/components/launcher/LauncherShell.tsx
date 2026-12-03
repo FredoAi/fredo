@@ -437,11 +437,11 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   // transcript and no local transcription mode (`voiceHandling` is gone from
   // CompanionContext — R-4), so the bar is rendered in model-audio mode.
 
-  // #2870 ST-3: the home seat slot is ALWAYS reserved at a fixed 80×100 + 16px
-  // band (the wrapper below owns the size + `mb="4"`), so the command bar's
-  // geometry is identical across every state. The slot CONTENT is chosen from
-  // the two transient presence booleans — primitive reads only (never an object
-  // identity / array `.length`, AGENTS.md #523):
+  // #2870 ST-3: the home seat slot is ALWAYS reserved at the HOME seat's fixed
+  // 160×160 (`AVATAR_HOME_SEAT_CSS`) + 16px band (the wrapper below owns the size
+  // + `mb="4"`), so the command bar's geometry is identical across every state.
+  // The slot CONTENT is chosen from the two transient presence booleans —
+  // primitive reads only (never an object identity / array `.length`, AGENTS.md #523):
   //   OFF  (`!isVisible`)                  → the decorative idle mascot (unchanged)
   //   ON + at home (`isVisible && !isAway`) → the interactive companion in the seat
   //   ON + away (`isVisible && isAway`)     → the static EmptySeat placeholder
@@ -1801,7 +1801,7 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
                 data-avatar-anim={mascotAnimationSource}
               >
                 <FredoAvatar
-                  size="sm"
+                  size="home"
                   state={desktopState}
                   doomEngaged={doomEngaged}
                   onRenderStatusChange={handleMascotRenderStatusChange}
