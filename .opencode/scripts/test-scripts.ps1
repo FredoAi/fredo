@@ -2069,8 +2069,8 @@ Test-Script "upload-evidence diagnoses the REAL cause (credential precedence, no
   # bare `raw` prefix, because `raw_unshadowed(` begins with the same characters and
   # a bare-prefix test would redden the CORRECT tree. `let repo = gh_repo()?;` is a
   # gh read that is NOT an upload route and is deliberately not counted.
-  $arm = [regex]::Match(($textLines -join "`n"), '(?s)"upload-evidence" =>.*?\n        "health" =>').Value
-  if (-not $arm) { throw "A5: could not locate the upload-evidence arm (comment-stripped)" }
+  $arm = [regex]::Match(($textLines -join "`n"), '(?s)fn upload_evidence_flow\(.*?\n\}').Value
+  if (-not $arm) { throw "A5: could not locate the upload-evidence flow (fn upload_evidence_flow, comment-stripped)" }
   $routed = [regex]::Matches($arm, 'raw_unshadowed').Count
   if ($routed -ne 2) {
     throw "A5: BOTH upload call sites must route through the credential-stripped port method (raw_unshadowed), found $routed - one plain route would still shadow the browser session (H2)"

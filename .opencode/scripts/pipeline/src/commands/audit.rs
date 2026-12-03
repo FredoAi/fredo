@@ -1,8 +1,13 @@
 //! The `audit` read verb's root-cause reader. The evidence bundle it feeds is
-//! built in `app/audit.rs`; the `audit-record` arm itself stays inline in
-//! `commands/run_action.rs` until SPEC-2b dissolves it.
+//! built in `app/audit.rs`; the `audit` verb now calls `app::audit::audit_flow`.
 
 use crate::prelude::*;
+
+
+/// `audit` — thin command module (ST-5 / AC2). UNGATED (`ACTION_SPECS` = any).
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    audit_flow(a)
+}
 
 
 /// Root cause of the most recent failed audit verdict (`--root-cause` on

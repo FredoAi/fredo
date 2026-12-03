@@ -851,3 +851,100 @@ clear_comment_cache(issue);
     append_event_attrs(issue, "pipeline.improvement", &a.actor, &phase, "success", &msg, &attrs)?;
     Ok(())
 }
+
+
+/// `close-issue` — moved VERBATIM out of the dispatcher (ST-5 / AC2). The command
+/// module applies the actor gate; this is the flow body.
+pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?;
+    let to_str = a.to_phase.as_deref().ok_or_else(|| anyhow::anyhow!("close-issue requires --to-phase done|canceled"))?;
+    if to_str != "done" && to_str != "canceled" {
+        anyhow::bail!("close-issue --to-phase must be done|canceled");
+    }
+    if to_str == "done" {
+        // A feature closes as done from the Cleanup phase (teardown complete;
+        // the SI's success audit verdict was already recorded as the audit →
+        // post-audit gate, and the post-audit ran before cleanup). Sub-issues
+        // were removed — the plan issue is closed alongside
+        // the feature by the cleanup close only (it never holds a phase label).
+        if phase != Phase::Cleanup {
+            let msg = format!("issue is in {}, only cleanup-phase features can close as done", phase.as_str());
+            append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        let (ok, reason) = exit_guard_passes(Phase::Cleanup, issue);
+        if !ok {
+            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &reason)?;
+            println!("BLOCKED: {}", reason);
+            return Ok(());
+        }
+        // Guardrail (Spec #1499 false-PASS): the `done` close path must not
+        // bypass the verification checks that audit-record enforces.
+        let (_, _, _, _, verification_ok, vreason, vnotes) = verification_status_with_notes(issue);
+        if !verification_ok {
+            let msg = format!("cannot close as done: {}", vreason);
+            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        // A tolerance that passes SILENTLY is indistinguishable from a check
+        // that never ran (#3243): state the acceptance in the output.
+        for n in &vnotes {
+            println!("NOTE: {}", n);
+        }
+    } else if phase == Phase::Done {
+        // canceled: allowed from any phase except done.
+        let msg = "issue is in done, cannot cancel a completed issue".to_string();
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    let reason = if to_str == "done" { "completed" } else { "not planned" };
+    if to_str == "done" {
+        // Swap cleanup → done so the issue carries the `done` label, and
+        // record the phase transition (cleanup → done). The issue is NOT
+        // closed by the machine — the human closes it manually after human
+        // review (done = pipeline-complete + awaiting human close).
+        swap_phase_label(issue, Phase::Cleanup, Phase::Done)?;
+        // M1 ROOT LEASE: the spec closed — release (never inferred).
+        if release_root_lease(issue) {
+            println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
+        }
+        append_event_attrs(issue, "phase.completed", &a.actor, "cleanup", "success", "completed cleanup", &[("phase", "cleanup"), ("to", "done")])?;
+        append_event_attrs(issue, "phase.started", &a.actor, "done", "success", "started done", &[("phase", "done"), ("from", "cleanup")])?;
+        // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
+        // so the printed list + the `ad-hoc-scripts` event reflect the final
+        // scratch tree even when the cleanup entry predates it. Additive and
+        // best-effort — it never blocks the close.
+        surface_adhoc_scripts(issue, &a.actor, phase.as_str());
+        // Post the ONE `## Final Status` closing comment: the Orchestrator's
+        // outcome/doc-sync draft (`--body-file`) + the machine's final metrics.
+        let _ = post_final_status(issue, a.body_file.as_deref());
+        // G2: prune the issue's scratch dir at the done close (the final
+        // status already consumed the ad-hoc inventory). Best-effort.
+        if let Ok(root) = project_root() {
+            let _ = std::fs::remove_dir_all(root.join(".opencode").join("tmp").join(issue.to_string()));
+        }
+        // Mirror the done status onto the project Status field (issue stays OPEN).
+        let _ = sync_project_status(issue, "done");
+        println!("CLEANUP -> DONE: #{} labeled done (issue left OPEN for human close)", issue);
+        // Log the phase transition event; no `gh issue close` — the human closes manually.
+        append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("labeled done, awaiting human close ({})", to_str), &[("closed_as", to_str)])?;
+        return Ok(());
+    }
+    // canceled: the machine closes the issue (a canceled feature is not
+    // awaiting human review — it is abandoned).
+    let _ = sync_project_status(issue, "canceled");
+    // M1 ROOT LEASE: the spec closed — release (never inferred).
+    if release_root_lease(issue) {
+        println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as canceled)", issue);
+    }
+    run_gh(&["issue", "close", &issue.to_string(), "--reason", reason])?;
+    println!("CLOSED: #{} as {}", issue, to_str);
+    // Log the event under the issue's actual phase (canceled is an outcome,
+    // not a phase — it would pollute the per-phase aggregates otherwise).
+    append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("closed as {}", to_str), &[("closed_as", to_str)])?;
+    Ok(())
+}

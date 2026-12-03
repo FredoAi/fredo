@@ -35,6 +35,7 @@ mod app {
     pub(crate) mod improvement;
     pub(crate) mod actor_gate;
     pub(crate) mod verb_flows;
+    pub(crate) mod upload;
 }
 
 mod adapters;
