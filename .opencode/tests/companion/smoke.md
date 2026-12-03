@@ -712,3 +712,17 @@
       no CUDA module (a read-only bound — never build a release installer for this row).
       **FAIL if:** `devices[]` has no `Vulkan0`; zero span rows; a `persistence skipped (no store endpoint)`
       run is cited as having spans; the port was guessed or read as `0` with no re-resolve.
+
+---
+
+## #3285 extension — composer command-card quick paths
+
+- [ ] S-80: **The composer renders as a 3-band command card.** With the away overlay open (Ctrl+right-click)
+  and the composer open, `tauri_webview_dom_snapshot`/`execute_js` shows the card root
+  `[data-testid="fredo-companion-composer"]` carrying `data-composer-placement`/`data-composer-clearance`,
+  with the target chip in a CONTEXT row above the textarea row; `tauri_webview_screenshot` succeeds;
+  console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+- [ ] S-81: **The input row is roomy.** The textarea `…-input` measures `offsetWidth ≥ 328` /
+  `offsetHeight ≥ 56`; the input row's children are textarea + `…-submit` + `…-dismiss` only (no chip).
+- [ ] S-82: **The order row + capture hook survive.** With an order active the ticker renders in its own
+  row; `data-order-capture` is present on the root at rest; screenshot succeeds; console clean.
