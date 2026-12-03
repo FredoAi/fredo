@@ -270,21 +270,25 @@
 
 - [ ] R-AV-14: Cold-reload the app (**`window.__FREDO_QA_AVATAR_FLOW__` must be `undefined`** afterwards
       — verify it by value, not by presence of the module). Then: (a) with the companion OFF, sample
-      the L1 seat's `data-state`/`data-avatar-clip` across ≥12 s of rest including at least one
-      `playful` beat; (b) with the companion ON at the seat, drive one joke turn, one skill turn
+      the L1 seat's `data-state`/`data-avatar-clip` across ≥12 s of rest including at least one rest
+      **beat** (a `FREDO_IDLE_POOL` draw, #3286 — no longer a fixed `playful`); (b) with the companion
+      ON at the seat, drive one joke turn, one skill turn
       (`open Mission Monitor`) and one error turn (`open NotARealApp`), sampling throughout.
   **Expected:** every sampled `data-state` / `data-avatar-clip` is one of the **12 status states**
-      (`FREDO_AVATAR_STATUS_STATES`); the lever global is `undefined` after the reload (no
-      persistence, not reachable from a URL/query/hash — UX-23).
+      (`FREDO_AVATAR_STATUS_STATES`) **or a `FREDO_IDLE_POOL` member drawn by the rest beat** — the
+      deliberate rest beat IS the emotion's product reason (alongside a model-declared status,
+      F-AV-34 leg B), so an emotion at rest is EXPECTED, not a FAIL (#3286 re-cut); the lever global is
+      `undefined` after the reload (no persistence, not reachable from a URL/query/hash — UX-23).
   - **Polarity (UX-22 — do NOT invert this row):** this row does **not** ban an emotion id from
     `aria-label`. The wrapper label is a state-id echo (`Fredo companion -- ${displayAnim}`,
     `CompanionEntity.tsx:1882`) that already yields `teleport-out` / `joking`; an emotion id there is
     the **intended** consequence of R-1b. The checkable form of the no-new-copy rule is: zero authored
     strings naming an emotion, zero new focusable nodes, zero `[data-state='<emotion>']` CSS rules
     (asserted statically in `F-AV-35`), never a token ban in the live DOM.
-  - **Scope (G-466 — this row must not contradict F-AV-34):** the clause covers the shipped **FLOW
-    derivation** only. A **model-declared** status may legitimately settle to an emotion (F-AV-34
-    leg B) — that is the product reason this spec exists — so no turn with a model status in flight
+  - **Scope (G-466 — this row must not contradict F-AV-34; RE-CUT #3286):** the clause covers the
+    shipped **FLOW derivation** only, **plus** the deliberate **rest beat** (the #3286 second product
+    reason). A **model-declared** status may legitimately settle to an emotion (F-AV-34
+    leg B) — that is the product reason #3224 exists — so no turn with a model status in flight
     is part of this row, and none of the three turns above declares one (a joke/skill/error turn
     settles to `happy`/`working`/`error`).
   - **Edge:** the launcher's `desktopState` derivation passes no `modelStatus` at all

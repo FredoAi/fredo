@@ -290,10 +290,13 @@
     perceptibility is AC1 = #3224's row** — here distinctness is clip identity + a vision read of
     the captures; do NOT bind an uncommitted pixel-delta instrument (a Toolsmith gap owned by
     #3224). An unreachable recipe is a BLOCKED-harness (named), never a static PASS. **Perceptibility pointer for the 23-state round: `F-AV-30`.**
-   - **#3224 note:** the 11 emotion ids deliberately have **no recipe in the table above** — they
-     are not selectable by a shipped product signal on this surface; `F-AV-30` drives them with the
-     DEV lever (`window.__FREDO_QA_AVATAR_FLOW__`) and `F-AV-34` proves their product reachability
-     (a model-declared status). Do not invent a recipe for them here.
+   - **#3224 note — RE-CUT #3286:** the 11 emotion ids deliberately have **no recipe in the table
+     above**; `F-AV-30` drives them with the DEV lever (`window.__FREDO_QA_AVATAR_FLOW__`) and
+     `F-AV-34` proves their product reachability (a model-declared status). **Additionally**, since
+     #3286 a rest **beat** draws one of the 16 `FREDO_IDLE_POOL` members (the 11 emotions among them)
+     by a shipped product signal, so an emotion CAN arrive on this surface at rest — that beat contract
+     is `fredo-avatar/functional.md` F-AV-40…F-AV-49, never a table recipe. Do not invent a recipe for
+     them here.
   - **UI/UX §4 / UX-6 binding:** the 12 captures are read against §4's table (clip motion + prop
     marker + "how it differs from idle at a glance"). **Six states carry props** — `greeting` hat,
     `thinking` bubble + monocle, `working` tray + glasses, `error` exclamation, `teleport-out`/
@@ -935,11 +938,15 @@
       matching `idle` (that is AC1's "no silent fallback" clause); (v) the duplicate control split.
       A failed PAIR is recorded **by name** as an asset-legibility finding for the PO — never a
       source change, never a relaxed criterion.
-  - **Drive substitutions, named (not hidden):** the launcher seat (S2) reaches only 4 states by
-    product signal (`LauncherShell.tsx:687-690`), so **19 of 23 are lever-driven there**; the 11
-    emotions on **every** surface are lever-driven (their product reach is F-AV-34's); the two
-    teleports use their shipped Ctrl+right-click recipe, captured ~150 ms into the dissolve.
-  - **Edge:** a sheet taken during a resting `playful` beat is a **FAILED DRIVE** (re-capture); a sheet
+  - **Drive substitutions, named (not hidden) — RE-CUT #3286.** The launcher seat (S2) reaches
+    `idle`/`thinking`/`happy` by product signal **plus any of the 16 `FREDO_IDLE_POOL` members on the
+    12 s rest beat** (`LauncherShell.tsx:687-690` + the rest-variety cadence), so only the six
+    activity-only states (`talk`/`teleport-out`/`teleport-in`/`working`/`listening`/`error`) stay
+    lever-driven there; the 11 emotions reach the pixel on **every** surface through that rest beat as
+    well as through a model-declared status (F-AV-34 leg B). The two teleports use their shipped
+    Ctrl+right-click recipe, captured ~150 ms into the dissolve.
+  - **Edge:** a sheet taken during a resting **beat** is a **FAILED DRIVE** (re-capture — since #3286
+    the beat is ANY `FREDO_IDLE_POOL` member, not a fixed `playful`); a sheet
     taken while `data-avatar-render !== "live"` is a FAILED DRIVE **except** on a poster host, where
     the run asserts `data-state` only and records it (UX-24: the poster is state-blind for all 23 —
     `data-avatar-clip` is absent by contract, `FredoAvatar.tsx:161`); clear Q-1 at the end and re-read
