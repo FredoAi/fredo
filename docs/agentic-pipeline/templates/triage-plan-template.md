@@ -25,12 +25,22 @@
 
 <affected systems + event/data flow, every claim cited `file:line`>
 
-> **A set of files to be swept is the EXECUTED search and its output — never an asserted one (G-444).**
-> When the work visits a set of existing files (a prose retirement, a reference purge, every document
-> that still teaches a retired mechanism), write the search you will run, run it, and paste the command
-> and its output here. Every line of that output carries an owning sub-task, or an explicit disposition
-> with a reason. "Re-derived by grep" without the command and its output is a claim, not a derivation,
-> and it is returned at convergence.
+**Stale-set search (required when this spec retires or renames a value, symbol or surface):**
+
+> **The set of files to be swept is the EXECUTED search and its output — never an asserted one
+> (G-444, G-555).** Write the search you will run, run it, and paste **the command and its full
+> output** here. Every output line carries an owning sub-task, or an explicit disposition with a
+> reason, stated **by row id and by surface**. A plan that retires a value and carries no executed
+> search is returned at convergence and refused at the plan-assembly transition. "Re-derived by
+> grep" — or "I re-derived the set" — without the command and its output is a **claim**, not a
+> derivation.
+>
+> **Match on both keys:** the retired value in its rendered spellings **and** the retired symbol.
+> **Disposition three ways, by surface:** retired-and-wrong (inverted in place); still-correct on a
+> neighbouring surface (**byte-identical, and named as this round's control**); a row that cites a
+> stale row (the cited row is read, and both are re-cut). **A re-cut is a rewrite** of the falsified
+> sentence — an appended note beside a sentence that still states the retired value is not a re-cut,
+> because the row then asserts both and a reader follows the first.
 
 ### Requirements
 
