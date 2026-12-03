@@ -908,3 +908,24 @@
       down the ONE sentence that is missing. A record that reads as "we measured it and it is faster" with
       no rule, no blocked arm and no basis is the failure this whole spec exists to end (promotes to
       F-275/F-294).
+
+---
+
+## #3285 extension — composer command-card edge probes
+
+> Unscripted probes for spec #3285 (the 3-row away-mode composer). A confirmed finding **PROMOTES** to
+> `functional.md` as a new `F-` row (keep the origin note); a regression-free probe is recorded here.
+> **Verification policy: live.** Ranges read at tip `545d0d7` (PROVISIONAL per G-549).
+
+- [ ] E-121: **A long app name in the chip.** Resolve a target whose `for <AppName>` copy is unusually long.
+  Does the chip's Accessible Name + `title` carry the FULL string while `lineClamp={1}` clips only PAINT
+  (never a hard `maxWidth` clip)? A name that is truncated in the DOM text node or the accessible name is a
+  finding (promotes to F-328).
+- [ ] E-122: **The context row with no resolvable target.** Open the composer with NO app in front (chip
+  `No app in front of Fredo`). Is the context row STILL present (it is always present, the chip names the
+  state), and does the card height still charge it? A collapsed context row that changes the derived height
+  is a finding (promotes to F-330 / F-326).
+- [ ] E-123: **A rapid window resize while maxed.** Grow the field to 152 px, then resize default → 900×600
+  → default with the order row present. Does the placement re-derive on each commit with no overlap, no
+  console churn, and no card exceeding its derived `composerBoxHeight`? Any overlap, stale placement, or
+  re-render loop is a finding (promotes to F-326/F-327).
