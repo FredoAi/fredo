@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "surface": "settings-app/appearance",
+  "removals": [
+    { "key": "data-testid=export-link", "reason": "superseded by the Download menu" }
+  ]
+}
