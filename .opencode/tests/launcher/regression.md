@@ -242,10 +242,11 @@
 - [ ] R-31: The changed launcher files carry ZERO hardcoded `#[0-9a-fA-F]{3,8}` / `rgba(` / `rgb(` / `var(--x)NN` alpha-append; the glow is `color-mix`/`tint()` on `var(--accent-primary)` (no new hardcoded color / no new semantic token without a `system.ts` mapping); the animation is CSS-only (no JS state per frame, no effect on array `.length` / fresh object refs) → console clean of `Maximum update depth exceeded`. Reference R-5/R-9/R-23 + companion R-7/R-8 + #2770 (no alpha-append on `var()`).
   - **Edge:** re-theme while animating re-tints the glow token-native with no stale color; the SVG stays `aria-hidden` decorative (no new focusable element).
 
-## R-32 — Companion surface unchanged at 80×100
+## R-32 — Companion OVERLAY surface unchanged at 80 × 100 (the HOME seat is 160 × 160)
 
-- [ ] R-32: The companion is OUT of scope and UNCHANGED: `.fredo-companion-avatar` stays `offsetWidth = 80`/`offsetHeight = 100`; the 58-rect set, the `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle, the talk/teleport states, the click/teleport gestures and the clamp/bubble-anchor math (AVATAR_SM) are byte/behaviour-identical to the pre-#2852 render. git diff shows NO companion file change. Reference companion R-11 + `.opencode/tests/companion/`.
-  - **Edge:** a shared-size refactor must not alter `AVATAR_SM` (80×100); the launcher adopting sm must not introduce a second/duplicated size literal.
+- [ ] R-32: The companion is OUT of scope and UNCHANGED at its **away/floating OVERLAY** box: `.fredo-companion-avatar` stays `offsetWidth = 80`/`offsetHeight = 100` (`AVATAR_SEAT.overlay`); the 58-rect set, the `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle, the talk/teleport states, the click/teleport gestures and the clamp/bubble-anchor math (AVATAR_SM) are byte/behaviour-identical to the pre-#2852 render. The launcher's HOME seat is a DIFFERENT box — **160 × 160 at 1:1** (`AVATAR_SEAT.home`), measured by functional F-44. git diff shows NO companion file change. Reference companion R-11 + `.opencode/tests/companion/`.
+  - **`#3284` re-cut (old text, quoted):** *"Companion surface unchanged at 80×100"* as a whole-surface claim. The companion's overlay box IS 80 × 100 — that stays byte-identical; what the old heading missed is that the HOME seat the same component renders is **160 × 160 at 1:1**. This row scores the OVERLAY only.
+  - **Edge:** the two seats are distinct and both come from the ONE seat table — a shared-size refactor must not collapse `AVATAR_SEAT.overlay` (80 × 100) into `AVATAR_SEAT.home` (160 × 160); the seat values must not be re-literalled in a second place (`AVATAR_SM` is the retained overlay alias, not the seat).
 
 ---
 
@@ -332,7 +333,10 @@
 - [ ] R-38: Measure the command-bar `getBoundingClientRect().y` with the companion OFF,
       ON-home, ON-away, and while a reply streams; `scrollHeight`/overflow at 700×900.
   **Expected:** `y` constant within ±1 px in every state; no new scrollbar/overflow/clip; the
-      seat slot (80×100 + `mb="4"`) never unmounts. Reference R-35/R-36 + #2870 R-35.
+      seat slot (**160 × 160** + `mb="4"`) never unmounts. Reference R-35/R-36 + #2870 R-35.
+  - **`#3284` re-cut (old text, quoted):** *"the seat slot (80×100 + `mb="4"`)"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat.
 
 ## R-39 — Console clean, listeners once, no re-render loop from the chat state
 
@@ -464,10 +468,13 @@
       at the default size AND the shipped minimum **900×600**.
   **Expected:** the EMPTY/short values are constant within ±1 px across those states and within
       ±2 px of the BEFORE tip (no permanent growth/shift); the field is exactly **48 px** at one
-      visual line; the seat wrapper stays 80×100 + 16px (`AVATAR_SM_CSS`, the #2870 R-35
+      visual line; the seat wrapper stays **160 × 160** + 16px (`AVATAR_HOME_SEAT_CSS`, the #2870 R-35
       numeric-token pin); no new scrollbar. The bar height grows ONLY while the input is actually
       long (up to the bound **108 px** cap — it is NOT a permanent height increase). Reference
       R-35/R-36/R-37 + companion F-64 + #2870 R-35/R-36.
+  - **`#3284` re-cut (old text, quoted):** *"the seat wrapper stays 80×100 + 16px (`AVATAR_SM_CSS` …)"*.
+    The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home` / `AVATAR_HOME_SEAT_CSS`); 80 × 100
+    (`AVATAR_SM_CSS`) is the away/floating OVERLAY box.
 
 ## R-46 — Console clean / no re-render loop / token-native after the wrap + newline change
 
@@ -507,9 +514,12 @@
 - [ ] R-48: Measure the command-bar `y`/height + the field height + the seat-slot WRAPPER
       `offsetWidth`/`offsetHeight`/`margin-bottom` in the reply-shown vs. reply-cleared states
       (companion ON, at the default size AND the shipped minimum 900×600).
-  **Expected:** `|Δy| ≤ 1 px`, the field exactly **48 px** at rest, and the wrapper exactly 80×100 +
+  **Expected:** `|Δy| ≤ 1 px`, the field exactly **48 px** at rest, and the wrapper exactly **160 × 160** +
       16 px — a displayed reply must be layout-neutral for the launcher (the #2870 R-35 / R-45 pin).
       Reference R-45 + companion R-48.
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper exactly 80×100 + 16 px"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat.
 
 ## R-49 — Console clean / token-native / no re-render loop after the placement change
 
@@ -571,10 +581,13 @@
       ON-home / ON-away) at the default size AND the shipped minimum 900×600; re-read the (hint,
       action) pairs for a typed match / an unmatched query / a dictated transcript (#2882/#2883); press
       Ctrl+Space twice from rest.
-  **Expected:** `|Δy| ≤ 1 px`, field exactly 48 px at one visual line, seat wrapper exactly 80×100
+  **Expected:** `|Δy| ≤ 1 px`, field exactly 48 px at one visual line, seat wrapper exactly **160 × 160**
       + 16 px; the hint NAMES the app Enter will open / reads as sending to Fredo otherwise, and the
       dictated hint reads `↵ send transcript to Fredo`; Ctrl+Space shows+focuses ONCE, never closes,
       never listens; no new scrollbar/overflow.
+  - **`#3284` re-cut (old text, quoted):** *"seat wrapper exactly 80×100 + 16 px"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`).
   - **Edge:** a reply shown; a long wrapped query; re-theme mid-state; 900×600.
 
 ## R-53 — Console clean / token-native / no re-render loop with the resident readiness active
@@ -689,11 +702,14 @@
 
 ## R-59 — Launcher geometry / seat geometry unchanged (no CLS from the queue indicator)
 
-- [ ] R-59: measure the command-bar `getBoundingClientRect().y`, the seat wrapper 80×100 + `mb="4"`,
+- [ ] R-59: measure the command-bar `getBoundingClientRect().y`, the seat wrapper **160 × 160** + `mb="4"`,
       and `scrollHeight` vs `clientHeight` with the queue indicator present vs absent, and across
       ON/OFF/away states.
-  **Expected:** the bar `y` stays within ±1 px; the seat slot stays 80×100 + 16 px; no new
+  **Expected:** the bar `y` stays within ±1 px; the seat slot stays **160 × 160** + 16 px; no new
       scrollbar/overflow; the indicator renders inside the existing status slot without relayout.
+  - **`#3284` re-cut (old text, quoted):** *"the seat wrapper 80×100 + `mb="4"`"* / *"the seat slot stays
+    80×100 + 16 px"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the
+    away/floating OVERLAY (`AVATAR_SEAT.overlay`).
   - **Edge:** 1 vs N queued; indicator + alert; resize.
 
 ## R-60 — Voice/dictation and the resident-hold contracts unchanged
@@ -754,9 +770,12 @@
       WRAPPER `offsetWidth`/`offsetHeight`/`margin-bottom`.
   **Expected:** ZERO colour literals / no alpha-append (#2770); no `Error:`/`Uncaught`/
       `Maximum update depth exceeded`; no effect/memo on an array `.length` or a fresh object
-      (#523); command-bar `y` within ±1px across states and the seat wrapper 80×100 + 16px
+      (#523); command-bar `y` within ±1px across states and the seat wrapper **160 × 160** + 16px
       unchanged (#2870 R-35); no new scrollbar at the shipped minimum 900×600. Reference
       R-43/R-46/R-53/R-61.
+  - **`#3284` re-cut (old text, quoted):** *"the seat wrapper 80×100 + 16px unchanged"*. The HOME seat
+    is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`).
 
 ### #2904 testing round 1 (spec/2904 @ 027bbf1f) — results
 
@@ -796,9 +815,12 @@
       `offsetWidth`/`offsetHeight`/`margin-bottom`, and `scrollHeight` vs `clientHeight` with the
       companion OFF / ON-at-home / ON-away and after an idle auto-return, at the default size and
       900×600.
-  **Expected:** the wrapper stays exactly 80×100 + 16 px; the command-bar `y` is constant within ±1 px
+  **Expected:** the wrapper stays exactly **160 × 160** + 16 px; the command-bar `y` is constant within ±1 px
       in every state; no new scrollbar/overflow/clip. The fill layer does not participate in the
       launcher column's layout. Reference R-35/R-48/R-59 + launcher F-111.
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper stays exactly 80×100 + 16 px"*. The HOME seat
+    wrapper is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat measured here.
   - **Edge:** a resize mid-idle must not shift the bar or the seat; the resting DOM identity holds for
     the idle frame (transform:0).
 
@@ -848,9 +870,12 @@
       `offsetWidth`/`offsetHeight`/`margin-bottom`, and `scrollHeight` vs `clientHeight` with the
       companion OFF / ON-at-home / ON-away and after an idle auto-return, at the default size and
       900×600.
-  **Expected:** the wrapper stays exactly 80×100 + 16 px; the command-bar `y` is constant within ±1 px
+  **Expected:** the wrapper stays exactly **160 × 160** + 16 px; the command-bar `y` is constant within ±1 px
       in every state; no new scrollbar/overflow/clip; the fill layer does not participate in the
       launcher column's layout. Reference R-35/R-48/R-59/R-65 + launcher F-116.
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper stays exactly 80×100 + 16 px"*. The HOME seat
+    wrapper is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat measured here.
   - **Edge:** a resize mid-idle must not shift the bar or the seat; the resting DOM identity holds for
     the idle frame (transform:0).
 

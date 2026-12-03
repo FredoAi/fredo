@@ -305,8 +305,11 @@
       update depth exceeded`.
 - [ ] S-34: **Launcher geometry unchanged.** Measure the command-bar `getBoundingClientRect().y` and the
       seat-slot WRAPPER `offsetWidth`/`offsetHeight`/`margin-bottom`. **Expected:** `y` within ±1 px of the
-      pre-change baseline; wrapper exactly 80×100 + 16 px; no new scrollbar/overflow; screenshot succeeds;
+      pre-change baseline; wrapper exactly **160 × 160** + 16 px; no new scrollbar/overflow; screenshot succeeds;
       console clean.
+  - **`#3284` re-cut (old text, quoted):** *"wrapper exactly 80×100 + 16 px"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat.
 
 ## #2922 extension — whole-body solid Fredo quick paths on the launcher
 

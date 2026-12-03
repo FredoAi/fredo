@@ -483,7 +483,11 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
       include `thinking`/`happy`/`playful`/`joking`; each state reports `data-avatar-clip === <state>`
       (the mixer's APPLIED clip) and `data-state === <state>`; **`idle` is the only state whose
       applied clip is `idle`** (no new state collapses to `idle`/`talk`); each is distinguishable at
-      the 80×100 render; probe at the mounted companion + mascot AND the component at `md` in jsdom.
+      each surface's own box (**160 × 160** at the HOME seat / **80 × 100** on the away/floating
+      OVERLAY); probe at the mounted companion + mascot AND the component at `md` in jsdom.
+  - **`#3284` re-cut (old text, quoted):** *"each is distinguishable at the 80×100 render"*. The HOME
+    seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), so the clause is now per-surface.
   - **#3210 re-point:** the `#fredo-expression` overlay rect set and its "overlay rect count" probe
     contract are DELETED. The per-state discriminator is `data-avatar-clip` + the capture (fast
     states via the in-page recorder). Pairwise pixel-delta perceptibility is **AC1 = #3224's** row.
@@ -2658,8 +2662,10 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 >   `leakCount == 0`.** No silhouette, no enclosure, no flood fill.
 > - **Do NOT probe the backlog's literal `x ≈ 460`** — that is the left inner leg's own left edge
 >   (`{460,1097,28,103}`; mirror 526) and lies OUTSIDE `N` once the binding per-box inset is applied.
-> **Both shipped surfaces are `sm` 80×100** (no surface renders `size="md"`; `AVATAR_MD` is only
-> exported) — the md 132×165 leg is a shared-component RTL pin only.
+> **`#3284` supersede (one line):** the two boxes are now DIFFERENT — the HOME seat is **160 × 160 at
+> 1:1** (`AVATAR_SEAT.home`) and the away/floating OVERLAY is **80 × 100** (`AVATAR_SEAT.overlay`);
+> no surface renders `size="md"` (`AVATAR_MD` is only exported) — the md 132×165 leg is a
+> shared-component RTL pin only.
 > **State recipes (validated; G-220/G-223):** `idle` = rest; `greeting` = companion switch OFF→ON
 > (welcome ambient message), sample `t < GREETING_BEAT_MS = 1500` (`CompanionEntity.tsx:70,760-763`);
 > `talk` = the same turn-on at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
@@ -2685,8 +2691,12 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
       legs) — no mask pixel changes when the solid probe `B1` is inserted behind the figure; the R1
       statement ("no surface behind the figure is visible through the torso, arms, legs or feet")
       holds by the metric, not by source inspection. Report the per-sub-band `seeThroughCount` and
-      the token-invariance assertion (A vs D byte-identical). BOTH the native 80×100 leg AND the
-      1014×1264 corroborating leg must report 0.
+      the token-invariance assertion (A vs D byte-identical). BOTH the native **160 × 160** HOME-seat leg
+      AND the 1014×1264 corroborating leg must report 0.
+  - **`#3284` re-cut (old text, quoted):** *"BOTH the native 80×100 leg AND the 1014×1264 corroborating
+    leg must report 0"*. The native leg measures the HOME seat, which is **160 × 160 at 1:1**
+    (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`), whose own
+    overlay legs above stay as written.
   - **Edge:** `greeting` (1500 ms) / `working` (900 ms) are sub-second — recorder only, never a
       serial driver round-trip; a state sampled mid-bob is frozen first (`getAnimations` paused);
       the accent changed mid-state; the theme whose tint is nearest the backdrop — report the

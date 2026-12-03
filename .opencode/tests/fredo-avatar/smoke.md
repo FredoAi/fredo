@@ -13,7 +13,11 @@
       `smoke-seat.jpeg`); no `<svg>` inside the avatar root; console clean.
 - [ ] S-AV-4: The companion renders — toggle the companion ON (Settings → Companion): exactly one
       Fredo at the centre seat (`.fredo-companion-avatar`), `[data-avatar-render]` present at
-      80×100, the wrapper `aria-label="Fredo companion -- <state>"` set (capture `smoke-companion.jpeg`).
+      **160 × 160** (the HOME seat — S-AV-3's pair must agree), the wrapper
+      `aria-label="Fredo companion -- <state>"` set (capture `smoke-companion.jpeg`).
+  - **`#3284` re-cut (old text, quoted):** *"`[data-avatar-render]` present at 80×100"*. The centre/home
+    seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`).
 - [ ] S-AV-5: The character animates — single-click the companion: `data-avatar-clip` becomes
       `talk`/`joking` during the reply and returns to the resting clip afterwards (capture
       `smoke-talk.jpeg`); console clean.

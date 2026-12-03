@@ -68,7 +68,8 @@
 
 ## E-11 — Reduced-motion parity across both surfaces
 
-- [ ] E-11: Under `prefers-reduced-motion: reduce` (jsdom stub — G-053), compare the launcher sm mascot and the companion sm avatar — is the idle bob/glow suppressed on BOTH (static), while both stay 80×100 and paint their resolved still frame (`data-avatar-motion="still"`)? Is the companion's teleport unaffected by the launcher change? Any asymmetry (one surface still animating, a size drift) is a finding. Reference companion F-19/R-11 + launcher F-46 + `fredo-avatar/functional.md` F-AV-4.
+- [ ] E-11: Under `prefers-reduced-motion: reduce` (jsdom stub — G-053), compare the launcher mascot and the companion avatar — is the idle bob/glow suppressed on BOTH (static), while each stays at ITS OWN box (launcher mascot **160 × 160** at the HOME seat / companion away overlay **80 × 100**) and paints its resolved still frame (`data-avatar-motion="still"`)? Is the companion's teleport unaffected by the launcher change? Any asymmetry (one surface still animating, a size drift) is a finding. Reference companion F-19/R-11 + launcher F-46 + `fredo-avatar/functional.md` F-AV-4.
+  - **`#3284` re-cut (old text, quoted):** *"compare the launcher sm mascot and the companion sm avatar … while both stay 80×100"*. The launcher mascot no longer shares the `sm` box: the HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`).
   - **#3210:** "render their 58 rects" is replaced by "paint the resolved clip's still frame" — the rect table is deleted.
 
 ## #2853 extension — presence-lifecycle edge probes

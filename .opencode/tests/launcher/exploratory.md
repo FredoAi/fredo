@@ -178,15 +178,18 @@
 
 ## E-31 — Rapid open/close churn around the animating mascot
 
-- [ ] E-31: Rapidly cycle the launcher open/engaged → ESC → resting around the animating 80×100 mascot (and open/close a feature window over it). Does the idle loop restart cleanly (no stuck/frozen mid-bob frame, no ghost), does the size stay 80×100, and does the console stay clean (no `Maximum update depth exceeded` / no re-render loop)? Any frozen animation, size drift, or console error is a finding. Reference F-45 + R-31.
+- [ ] E-31: Rapidly cycle the launcher open/engaged → ESC → resting around the animating **160 × 160** mascot (and open/close a feature window over it). Does the idle loop restart cleanly (no stuck/frozen mid-bob frame, no ghost), does the size stay **160 × 160**, and does the console stay clean (no `Maximum update depth exceeded` / no re-render loop)? Any frozen animation, size drift, or console error is a finding. Reference F-45 + R-31.
+  - **`#3284` re-cut (old text, quoted):** *"around the animating 80×100 mascot … does the size stay 80×100"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`).
 
 ## E-32 — Reduced-motion flip while the mascot is mounted
 
-- [ ] E-32: If the environment can drive it, flip `prefers-reduced-motion` reduce ↔ no-preference while the launcher mascot is mounted (or toggle the OS animation setting). Does the animation stop/start WITHOUT any geometry jump (still 80×100), with the figure staying visible and no console error? Any size shift, hidden figure, or stuck animation is a finding. Reference F-46.
+- [ ] E-32: If the environment can drive it, flip `prefers-reduced-motion` reduce ↔ no-preference while the launcher mascot is mounted (or toggle the OS animation setting). Does the animation stop/start WITHOUT any geometry jump (still **160 × 160**), with the figure staying visible and no console error? Any size shift, hidden figure, or stuck animation is a finding. Reference F-46.
+  - **`#3284` re-cut (old text, quoted):** *"WITHOUT any geometry jump (still 80×100)"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`).
 
 ## E-33 — Fractional-DPI / narrow-viewport bob clipping
 
-- [ ] E-33: Resize the webview small/narrow (e.g. 700×900) and run at a fractional OS scale/zoom while the mascot bobs. Does the −2px lift stay inside the avatar container (no clipping, no creep into the command bar, no scrollbar), with the size still 80×100 and the 58 cells crisp (no anti-alias fill-in)? Any clip, subpixel smear, or layout shift is a finding. Reference F-44/F-45 + E-27/E-28.
+- [ ] E-33: Resize the webview small/narrow (e.g. 700×900) and run at a fractional OS scale/zoom while the mascot bobs. Does the −2px lift stay inside the avatar container (no clipping, no creep into the command bar, no scrollbar), with the size still **160 × 160** and the 58 cells crisp (no anti-alias fill-in)? Any clip, subpixel smear, or layout shift is a finding. Reference F-44/F-45 + E-27/E-28.
+  - **`#3284` re-cut (old text, quoted):** *"with the size still 80×100"*. The HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY (`AVATAR_SEAT.overlay`).
 
 ## E-34 — Glow re-tint across presets while animating
 
@@ -545,11 +548,14 @@
       fully solid every time (no partial/stale fill after a remount, no stale colour, no half-painted
       body), and does the open/close animation frame where the mascot is mid-bob still measure 0? Any
       partial fill / stale frame is a finding (promotes to launcher F-113).
-- [ ] E-75: **Worst-case accent vs the seat fill.** With the accent nearest the launcher page
-      background, is the seat mascot's body still distinguishable as a filled region at the sm 80×100
-      scale (fill-vs-backdrop delta > `4×T = 32`) and does the figure read as one solid shape? Any
-      body region merging with the surface is a finding (promotes to launcher F-114 + the QA
-      Discussion Q-2).
+- [ ] E-75: **RETIRED — do not run (`#3284`).** *"Worst-case accent vs the seat fill. With the accent
+      nearest the launcher page background, is the seat mascot's body still distinguishable as a filled
+      region at the sm 80×100 scale (fill-vs-backdrop delta > `4×T = 32`) …"* — this row measures the
+      `#fredo-interior` fill metric that the `#3210` cut-over **DELETED**; the `sm 80 × 100` reference is
+      the away/floating OVERLAY's box, not the HOME seat (**160 × 160 at 1:1**). It is RETIRED with
+      launcher F-113/F-114 (the `#3210` retirement list) rather than re-scaled: a 160-scale re-write would
+      keep asserting a metric with no producer. The surviving seat-solidity evidence is
+      `launcher/functional.md` F-AV-3/F-AV-6/F-AV-11 (`fredo-avatar`), on the 3D clip.
 - [ ] E-76: **Leak probe on the seat mascot's negative-space boxes.** Evaluate `leakCount` over the
       UI/UX-bound boxes `N` (frames A + C, `T = 8`), inset per box by the binding NON-UNIFORM tuck rule
       `inset = min(6, floor(w/4), floor(h/4))` (every box 6 except the bow-tie notch 2); walk the

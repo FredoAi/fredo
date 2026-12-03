@@ -56,10 +56,14 @@
 
 - [ ] R-AM-3: Read `offsetWidth`/`offsetHeight` of `[data-avatar-render]` on all three mount paths
       (G-040 — the offset box, never the transform-scaled rect), in poster and live phase.
-  **Expected:** 80×100 on every shipped surface, identical between poster and live (Δ = 0), no
-      scrollbar/overflow, the launcher command-bar `y` constant within ±1 px. Owning durable rows:
-      `fredo-avatar/functional.md` F-AV-3, `fredo-avatar/regression.md` R-AV-7 (sizes are not edited by
-      this spec).
+  **Expected:** each surface at its OWN seat box — the HOME seat **160 × 160** (1:1, `|w−h| ≤ 1`) and
+      the away/floating OVERLAY **80 × 100** — identical between poster and live per surface
+      (Δ = 0), no scrollbar/overflow, the launcher command-bar `y` constant within ±1 px. Owning
+      durable rows: `fredo-avatar/functional.md` F-AV-3, `fredo-avatar/regression.md` R-AV-7 (sizes are
+      not edited by this spec).
+  - **`#3284` re-cut (old text, quoted):** *"80×100 on every shipped surface"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), so the assertion is per surface.
   - **Edge:** the 900×600 minimum window; companion OFF / ON-home / away; a state change mid-read
     (the wrapper no longer remounts, so the box should be *more* stable than today — a delta is a FAIL).
 

@@ -37,8 +37,9 @@
       math source (80/80 → real dims) changes. Reference functional F-6/F-9/F-10.
   - **PASS (live, spec/2850).** Same-window teleport: state sequence `idle→teleport-out→teleport-in→idle` at preserved ~400ms+50ms timing. Cross-window (main↔terminal): source plays out + hides (`present:false`), destination plays in + settles, hidden elsewhere. `isTeleportingRef` guard + `+50` settle + the `IS_TAURI` broadcast/local split all unchanged.
 - [ ] **R-5 (launcher seat avatar unchanged):** The launcher renders ONE avatar in its reserved
-      seat (80×100 — `LauncherShell.tsx:1765,1773`; the historical `md` 132×165 render was retired by
-      #2852) with the launcher layout (app grid, command bar, keyboard hints, clock/LED chrome,
+      seat (**160 × 160 at 1:1** — the HOME seat, `AVATAR_SEAT.home`; the historical `md` 132×165
+      render was retired by #2852, and the `80 × 100` pair belongs to the away/floating OVERLAY, not
+      this seat) with the launcher layout (app grid, command bar, keyboard hints, clock/LED chrome,
       open/close lifecycle) unchanged. Cross-reference `.opencode/tests/launcher/` regression
       R-16/R-22..R-25 + functional F-39b/F-39c.
   - **#3210 SUPERSEDE:** the avatar markup is now the 3D shell. Re-pointed assertion: ONE
@@ -213,11 +214,8 @@
 
 - [ ] R-20: In every state read the avatar root's `offsetWidth`/`offsetHeight` and the wrapper's
       `data-avatar-clip`; confirm no `<svg>` exists inside the avatar root.
-  **Expected:** the reserved footprint is 80×100 in EVERY state (the "frozen geometry" invariant
-      becomes a frozen footprint: the figure never changes the box); the applied clip is the resolved
-      state; no legacy SVG node survives. **INVERTED (#3210)** — the 58-rect byte-identity and the
-      `fredoAvatarGeometry.test.ts` requirement are retired with the module (see R-10). Reference
-      F-37 + `fredo-avatar/functional.md` F-AV-12.
+  **Expected:** the reserved footprint is **per SEAT** — the HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`) and the away/floating OVERLAY is 80 × 100 (`AVATAR_SEAT.overlay`); within a given seat the figure never changes the box in ANY state (the "frozen geometry" invariant becomes a frozen PER-SEAT footprint); the applied clip is the resolved state; no legacy SVG node survives. **INVERTED (#3210)** — the 58-rect byte-identity and the `fredoAvatarGeometry.test.ts` requirement are retired with the module (see R-10). Reference F-37 + `fredo-avatar/functional.md` F-AV-12.
+  - **`#3284` re-cut (old text, quoted):** *"the reserved footprint is 80×100 in EVERY state"*. One `80 × 100` for both surfaces is the retired reading: the footprint is per SEAT (**home 160 × 160 / overlay 80 × 100**), and "never changes" is asserted within each state of a given seat — a home-seat read of 80 × 100 is a FAIL.
 
 ## R-21 — Joke / TicTacToe / speech-bubble behaviors untouched
 
@@ -561,9 +559,12 @@
       5 s and let it auto-return; read `Fredo_companion_visible` / `Fredo_companion_idle_timeout`
       and confirm `isAway` is not persisted.
   **Expected:** R-33..R-41 still hold — the joke/vision flows, the 250 ms discriminator, the teleport
-      timing (~400 ms out / ~400 ms in + ~50 ms settle), one-Fredo-at-home, the seat wrapper 80×100 +
+      timing (~400 ms out / ~400 ms in + ~50 ms settle), one-Fredo-at-home, the seat wrapper **160 × 160** +
       `mb="4"`, and the persisted keys/ranges are byte/behaviour-identical. The reply-surface change
       must not perturb the presence lifecycle or the idle timer. Reference R-33..R-41 + #2870 R-35/R-36.
+  - **`#3284` re-cut (old text, quoted):** *"the seat wrapper 80×100 + `mb="4"`"*. The HOME seat wrapper
+    is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the reserved seat.
 
 ## R-44 — Auto-dismiss / welcome-bubble timing still fires when nothing hovers or holds focus
 

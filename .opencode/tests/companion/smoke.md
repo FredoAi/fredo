@@ -236,10 +236,13 @@
       `Reply with exactly: Hi there!` from the bar. **Expected:**
       `[data-testid="fredo-reply-surface"]` renders the reply and
       `intersectionArea(.fredo-companion-avatar, [data-testid="fredo-reply-surface"]) === 0` (both
-      rects read in the SAME `execute_js` task) with a visible gap ≥ the bound `S`; Fredo's 80×100
-      footprint is untouched; the command-bar `y` is within ±1 px of the no-reply baseline;
+      rects read in the SAME `execute_js` task) with a visible gap ≥ the bound `S`; Fredo's **160 × 160**
+      home-seat footprint is untouched; the command-bar `y` is within ±1 px of the no-reply baseline;
       screenshot (ONE frame containing both the surface and Fredo) succeeds; console clean of
       `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+  - **`#3284` re-cut (old text, quoted):** *"Fredo's 80×100 footprint is untouched"*. The HOME seat is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
+    (`AVATAR_SEAT.overlay`), not the home seat this row sends from.
 
 ## #2893 extension — open-app quick paths
 
