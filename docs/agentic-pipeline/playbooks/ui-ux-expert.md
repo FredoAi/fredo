@@ -48,10 +48,16 @@ the section's first NON-HEADING content line, so the `### Design Assets` heading
 `N/A` line (or the design content) directly under it.
 
 - **Routing (AC1/AC2).** If the plan's file list names any `apps/ui/` path, a bare `N/A` is
-  refused naming the offending path. Either design the surface, record
-  `**N/A reason:** <one sentence naming the property that makes the work non-visual>`, or record
-  an approved override:
+  refused naming the offending path. Either design the surface, or write `N/A` as the section's
+  FIRST content line and follow it with
+  `**N/A reason:** <one sentence naming the property that makes the work non-visual>`, or follow
+  that same `N/A` line with an approved override:
   `**Design override:** <repo-relative path> | why: <why a user can never SEE that path's effect>`.
+  **The `N/A` line comes first and the record comes second** — the check reads the FIRST content
+  line as the disposition, so a section whose first content line is `**N/A reason:**` reads as a
+  PINNED section with no direction and is refused. (Observed #3282: a triage brief instructed
+  exactly that order and the planner caught it; this bullet and the plan template now say the
+  order once, in the same words.)
   An override with no `why:` value is NO override — the check treats it as absent, and an override
   beside design assets is refused as a contradiction (one surface, one answer).
   **The `why:` is a claim about SEEING, not about rendering:** a path can render nothing and still

@@ -140,6 +140,26 @@ that condition is the premise the receipt must be taken under and is never deriv
 constant. Confusing the two is what silently moved the condition in #3236 — the round's own
 derive-from-the-constant discipline, applied one step too far.
 
+### Re-conditioning an acceptance clause is argued on its PREMISE, never on a reading (G-557)
+
+A backlog's absolute trigger — a remembered band, a target rate, a floor — is often a **proxy** for a
+goal, and triage may legitimately replace it with a derived rule (a paired same-session ratio, a
+noise-band leg) pre-registered before any reading exists. That shape is correct and is **not** G-548's
+case: nothing shipped moved, and the clause was replaced at plan time. The trap is the *argument*.
+
+Write the argument in two parts, and nothing else. **Name the premise** the old clause assumed — the
+remembered figure, the build/model/session it came from, and why it cannot be compared with this
+round's readings — and say plainly that the premise, not a number, is what is being retired. **Name
+the replacement's footing** — the property that makes it invariant (same session, same host, same
+bytes, paired arms) — and never its current value. Then apply one test to every sentence: *would this
+still be true if this round's numbers came out differently?* A sentence that would not is a reading,
+and a reading cannot retire a clause, because it moves. On #3282 the plan retired a remembered band
+with "the measured arm is 48.43, so ~80 is unreachable"; the run measured that same arm, on the same
+bytes, at 83.834 — inside the band — while the pre-registered rule governed correctly, so the round
+had to disclose a narrowing its own justification had created. When no premise can be stated, the
+honest form is the narrowing: the trigger is undefined for this measurement, the rule governs, and
+the record AND the verdict say so with what it costs that clause.
+
 ### A plan that aged across a landed spec is refreshed on VALUES, not locations (G-550)
 
 A converged plan can wait days before it runs, and a sibling spec landing in between does not make the plan's
