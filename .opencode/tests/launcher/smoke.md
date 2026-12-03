@@ -43,10 +43,13 @@
 > UNCHANGED.
 
 - [ ] S-11: The launcher still renders the avatar — open the launcher; ONE `[data-avatar-render]`
-      (a painted figure) appears above the command bar at 80 × 100 (the historical 132×165 `md` size
-      is SUPERSEDED by the #2852 note below; #3210 deletes the SVG viewBox/58-rect clause), and
-      `tauri_webview_screenshot` succeeds; console clean of
-      `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+      (a painted figure) appears above the command bar at **160 × 160** (the HOME seat, 1:1 —
+      `AVATAR_SEAT.home` / `size="home"`), and the historical 132×165 `md` size stays SUPERSEDED by
+      the #2852 note below (#3210 deletes the SVG viewBox/58-rect clause); `tauri_webview_screenshot`
+      succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+  - **Control:** a seat read of 80 × 100 is a FAIL — that is the pre-#3284 tree. `80 × 100` is the
+    away/floating OVERLAY (`AVATAR_SEAT.overlay` / `AVATAR_SM`), asserted by `fredo-avatar` F-AV-39,
+    never the seat this row opens.
   - **PASS (live, spec/2850).** The launcher rendered the shared `FredoAvatar size="md"` SVG (`viewBox="0 0 1014 1264"`, crispEdges, 58 rects, accent-token fill `var(--accent-primary)`/`currentColor`, `aria-hidden`) above the `>` command bar at `offsetWidth`=132/`offsetHeight`=165. `tauri_webview_screenshot` succeeded; console clean (no `Error:`/`Uncaught`/`Maximum update depth exceeded`).
 
 ## #2852 extension — desktop mascot 80×100 + idle animation smoke
