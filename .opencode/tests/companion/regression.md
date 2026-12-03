@@ -1961,3 +1961,50 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
     empty here.
   - **Receipt:** the trio table + the three manifest blocks + the two gates' scan-universe lines + the empty
     diff.
+
+---
+
+## #3285 extension — the composer redesign must not disturb the companion
+
+> Spec **#3285** restructures the away-mode composer into a 3-row card. The companion's avatar,
+> gestures, presence lifecycle, persisted keys and the reply surface are NON-GOALS. R-1..R-116 remain
+> in force. **Verification policy: live.** Ranges read at tip `545d0d7` (PROVISIONAL per G-549).
+
+- [ ] **R-117 — the `COMPANION_COMPOSER_*` test ids stay on the SAME controls (AC-5).**
+  Read every id off the live composer DOM: `…-input` (textarea), `…-submit` (send), `…-dismiss`
+  (close), `…-target` (chip), `…-region` (toggle), `…-region-badge` (badge), `…-region-clear` (Clear).
+  **Expected:** each id marks the SAME control it named before the redesign; none moved, none dropped;
+  the pinned consumer suites (`CompanionComposer.test.tsx`, `CompanionComposer.region.test.tsx`,
+  `CompanionComposer.orderGesture.test.tsx`, `CompanionEntity.*`) stay green with their MEANING
+  unchanged. **FAIL if:** a shipped id is renamed, moved to a different control, or removed.
+  **Mutation that MUST redden it:** move `…-submit` onto the close control → reddens.
+  - **Edge:** the scoped region (badge + Clear present, toggle absent).
+
+- [ ] **R-118 — the layout-independent hooks keep their meaning (AC-5 / REQ-5.2).**
+  Compare `data-composer-placement`, `data-composer-clearance`, `data-region-scope`, `data-region-rect`,
+  `data-order-capture` against their pre-change contracts.
+  **Expected:** each hook carries the same MEANING (placement ∈ ranking; clearance = rounded separation
+  ≥ 14; region scope + rect; capture state); the redesign adds no new meaning and drops none.
+  **FAIL if:** a hook is re-pointed at a different datum or a value semantics changes.
+  **Mutation that MUST redden it:** have `data-composer-clearance` read the raw float → reddens.
+  - **Edge:** each placement; the away overlay.
+
+- [ ] **R-119 — send / close / subject semantics are behaviourally unchanged (REQ-5.3 parity).**
+  Drive Enter (submit + clear), Shift+Enter (newline), Escape + close (dismiss), and an empty submit
+  (no-op + focus retained).
+  **Expected:** parity with the shipped `CompanionComposer.tsx:413-423,608-624`; this is a PARITY check,
+  not a rewrite. **FAIL if:** Enter newlines, Escape/close stop dismissing, or an empty submit
+  dispatches/blurs. **Mutation that MUST redden it:** swap the Enter/Shift+Enter branches → reddens.
+  - **Edge:** IME composition; a trailing newline.
+
+- [ ] **R-120 — the placement algorithm + rank/bound constants are untouched.**
+  Read `computeComposerPlacement` / `acceptsComposerCandidate` and the constants
+  (`REPLY_AVATAR_CLEARANCE`, `COMPOSER_GAP`, `ORDER_TICKER_ROW_H`) in `replySurfaceLayout.ts`.
+  **Expected:** the ONE placement decision and its acceptance rule are logic-identical; the rank order
+  `above > right > left` (never `below`) is untouched; `REPLY_AVATAR_CLEARANCE` (14), `COMPOSER_GAP` (8)
+  and `ORDER_TICKER_ROW_H` (24) are UNCHANGED — only `COMPOSER_W`/`COMPOSER_H`/`COMPOSER_MAX_H` are
+  re-derived (AC-5), with their pinned suites re-pointed in the SAME change. **FAIL if:** a rank/bound
+  constant moves, or a pinned geometry suite is left asserting 96/`=== 120`.
+  **Mutation that MUST redden it:** move `REPLY_AVATAR_CLEARANCE` below 14 → F-326/R-120 redden.
+  - **Edge:** the `hasSubjectRow:false` branch retained for pure-function generality; `composerMaxHeight()`
+    (160/184) unchanged in shape.
