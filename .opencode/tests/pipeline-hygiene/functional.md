@@ -401,3 +401,223 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   failed row, not a pass). Make one `-SelfTest` control stop asserting (e.g. return `$true`
   unconditionally) → (b) red, provided (b) is read as exit status **and** the printed control lines are
   counted.
+
+---
+
+# #3304 rows — the design-record planning-exit gate (ADDED by Spec #3304)
+
+Scope: the new committed check `.opencode/scripts/check-ui-surface-declared.ps1` (refuses a
+plan whose `## UI/UX Expert` design decision was SKIPPED), its committed plan fixtures, the
+harness pins in `.opencode/scripts/test-scripts.ps1`, the census composition in
+`.opencode/scripts/check-plan-drivability.ps1` (REQ-10), and the prose carriers (template +
+three playbooks). **No permission change**: `opencode.json` is untouched and the new script
+holds no direct grant.
+**Verification policy: `static`** — every reading below is an **executed exit code** over a
+committed plan fixture, or a source/config read. There is **no product runtime, no webview, no
+`telemetry_spans` span and no screenshot** in this slice; a `live` leg would be unsatisfiable.
+
+**HOW THE TESTER RUNS THE GATE — this is the executability contract (G-476).** The tester
+holds **no grant** for `powershell -File .opencode/scripts/*`; it holds
+`powershell -File .opencode/tests/*` and `powershell -File .opencode/tmp/*`. So BOTH halves are
+reached ONLY through the committed thin runner, which invokes the target and propagates its
+exit code (0 clean / 1 refused / 2 could not run) and prints a final `EXIT: <n>` line:
+
+```
+powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Fixture .opencode/tests/pipeline-hygiene/fixtures/<fixture>.md
+powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest
+powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Census -Fixture .opencode/tests/pipeline-hygiene/fixtures/<fixture>.md
+```
+
+Run from the repo root. **`-Fixture` and the runner path are single commands — never piped**
+(the compound-command deny family refuses `|`, `;`, `&&`). ST-3 was DELETED: REQ-10's census
+composition — the check invoked as a CHILD of the already-granted
+`check-plan-drivability.ps1` (`opencode.json:772-773`) — is the sanctioned route, and `-Census`
+drives it.
+
+**Fixture inventory (COMMITTED, non-draft — `.gitignore:230` excludes only `.opencode/tmp/`,
+so `tests-commit` persists these at `planning -> implementation`):**
+`ac1-bare-na.md`, `ac1-bare-na-nopath.md`, `ac1-reasoned.md`, `ac2-override.md`,
+`ac2-override-no-why.md`, `ac2-override-placeholder.md`, `ac3-one-direction.md`,
+`ac3-two-directions.md`, `ac3-zero-directions.md`, `ac4-generic-row.md`,
+`ac4-name-mismatch.md`, `ac5-no-reason.md`, `ac5-docs-no-contract.md`,
+`ac5-docs-contract.md`, `edge-placeholder-reason.md`, `edge-fenced-direction.md`,
+`edge-contradiction.md` — all under `.opencode/tests/pipeline-hygiene/fixtures/`.
+
+**Mutation recipe (SCRATCH, gitignored):** to plant a mutation, copy the named COMMITTED
+fixture's text to `.opencode/tmp/3304/mut/<name>.md` (tester-writable; copy via the `edit`
+tool), apply the one stated edit, and run the same runner with
+`-Fixture .opencode/tmp/3304/mut/<name>.md`. The committed fixture stays pristine; never edit
+it in place.
+
+---
+
+- [ ] F-24 (AC1 — a UI-touching plan cannot return a bare `N/A`; the refusal NAMES the path).
+  **Legs, in one session, from the repo root:**
+  (a) `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Fixture .opencode/tests/pipeline-hygiene/fixtures/ac1-bare-na.md`
+  → **exit 1**, output contains a `PROBLEM:` line carrying the verbatim path
+  `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`, and `EXIT: 1`;
+  (b) same with `-Fixture .../ac1-bare-na-nopath.md` → **exit 1**, and the output contains
+  **no** `apps/ui/` token (the refusal is REQ-6's, not REQ-1's);
+  (c) same with `-Fixture .../ac1-reasoned.md` → **exit 0**, output contains `RESULT: CLEAN`
+  and `EXIT: 0`.
+  **FAILABILITY:** the reason is the pass discriminator ((c) → 0 only with a valid
+  `**N/A reason:**`), the path is the message discriminator ((a) names it, (b) does not).
+  **DIFFERENCE (G-520):** the defect world (a check that ignores the file list) reads (a) as
+  exit 1 **without** the path — identical to (b) — so (a)+(b) together distinguish it; a check
+  that ignores the section reads (a) as exit 0. **Mutation that must redden (a):** remove the
+  `uiPaths` branch from the check → (a) reads 0. Remove the `N/A reason` requirement → (b)
+  reads 0. **NOTE (plan correction, recorded in the A2A `## Discussion`):** deleting the path
+  alone cannot yield exit 0 under C3/REQ-6 (a bare `N/A` is refused on its own), so the two
+  legs above are the satisfiable form of "the path is the discriminator".
+- [ ] F-25 (AC2 — a reasoned override is honoured, an unreasoned one is not).
+  **Legs:** `-Fixture .../ac2-override.md` → **exit 0**, `RESULT: CLEAN`;
+  `-Fixture .../ac2-override-no-why.md` → **exit 1** naming
+  `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`;
+  `-Fixture .../ac2-override-placeholder.md` → **exit 1** naming the same path (a `<...>`
+  value is ABSENT); `-Fixture .../edge-contradiction.md` → **exit 1** and the output names
+  BOTH the override and the design assets (REQ-8, one surface / one answer).
+  **FAILABILITY:** (valid) → 0 while (no-why) → 1 is the whole AC; remove the `why:`
+  validation from the override parser → the no-why leg reads 0. **Mutation that must redden
+  the placeholder leg:** make `<...>` a valid value → it reads 0.
+- [ ] F-26 (AC2/AC3 — the record survives into the POSTED plan; G-415 non-draft).
+  **Command:** `gh issue view 3304 --json comments --jq ".comments[].body"` (the tester holds
+  `gh issue view*`). **Expected:** the posted `## Triage Plan` comment body contains, verbatim,
+  the `## UI/UX Expert` section's **first non-empty line** (which C3 requires to be `N/A`) and
+  its literal `**N/A reason:**` line, with the same sentence the A2A section
+  `.opencode/tmp/3304/triage.md` carries — i.e. the section is posted by the same assembly
+  (`orchestrator.md` step 5) that would carry a pin or an override. **FAILABILITY:** the
+  assembly is a template fill; a `## Triage Plan` posted without the section body reads the
+  two literals as absent. **PRODUCIBILITY:** the posted comment is the durable record; the
+  `.opencode/tmp/3304/triage-plan.md` draft is consumed by the transition and may never be
+  used (G-415). **Mutation that must redden it:** drop the `## UI/UX Expert` section from the
+  assembly key set → the literals vanish from the comment.
+- [ ] F-27 (AC3 — exactly ONE named direction + its derived-from artefact).
+  **Legs:** `-Fixture .../ac3-one-direction.md` → **exit 0**, `RESULT: CLEAN`;
+  `-Fixture .../ac3-two-directions.md` → **exit 1** and BOTH `Quiet Ledger` and `Amber Frame`
+  appear in the output (a defect report printing each conflicting line);
+  `-Fixture .../ac3-zero-directions.md` → **exit 1** and the output names
+  `A single settings surface with no new widget.` (the section's first non-heading content line,
+  per C3 as amended) as the unpinned subject.
+  **FAILABILITY:** a check that accepts the first direction reads the two-direction fixture as
+  0. **Mutation that must redden the zero leg:** treat a fenced/absent direction as present →
+  0. **DIFFERENCE:** zero and two both refuse, but with DIFFERENT literals (unpinned subject
+  vs both lines), so the two readings are distinguishable.
+- [ ] F-28 (AC4 — the QA row is BOUND to the pin, not a generic expectation).
+  **Legs:** `-Fixture .../ac3-one-direction.md` → **exit 0** (the qualifying `[pin]` row
+  contains `[pin]`, `Quiet Ledger`, and `fails if:`); `-Fixture .../ac4-generic-row.md` →
+  **exit 1**; `-Fixture .../ac4-name-mismatch.md` → **exit 1** naming `Copper Grid` (the row
+  carries `[pin]` + `fails if:` but a DIFFERENT direction name).
+  **FAILABILITY / DIFFERENCE:** the generic row passes on a Chakra default and the mismatch row
+  passes on any `[pin]` row; a check that only looks for `[pin]` reads the mismatch fixture as
+  0. **Mutation that must redden the qualifying leg:** remove `fails if:` from
+  `ac3-one-direction.md`'s row → red; rename the direction in the UI/UX section only → red
+  (the carrier-drift control).
+- [ ] F-29 (AC5 — every `N/A` states its reason; a docs slice carries a copy contract).
+  **Legs:** `-Fixture .../ac5-no-reason.md` → **exit 1** (no path present, so REQ-6 is the
+  only possible cause); `-Fixture .../edge-placeholder-reason.md` → **exit 1** (a `<...>`
+  reason is ABSENT); `-Fixture .../ac5-docs-no-contract.md` → **exit 1** naming the missing
+  copy-contract half; `-Fixture .../ac5-docs-contract.md` → **exit 0** (`RESULT: CLEAN`).
+  **Mutation that must redden the pass leg:** delete the `- false: ... | row: ...` claim line
+  from a scratch copy → red; delete the `row: F-24` from the true claim → red (a row-less
+  claim is not a contract). **Mutation that must redden the no-contract leg:** treat an empty
+  copy contract as complete → 0.
+- [ ] F-30 (AC1 observability / REQ-9 — the instrument self-tests, and the count is asserted).
+  **Command:** `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest`
+  **Expected:** exit **0** (`EXIT: 0`); **exactly ELEVEN** numbered lines matching `CONTROL <n>`
+  each ending `PASS` — count them in the pasted output (G-524: a control that stops asserting must
+  move the count or the exit). **Edge:** the C6 `(guard)` row is UNNUMBERED and must be asserted
+  INSIDE one of the eleven; a 12th numbered control reddens this row and the ST-2 pin (whose
+  literal is "all eleven controls") — report it as the drift, do not re-count to fit. The count is
+  ELEVEN at the plan's current tip (C6 rows 1-11; C5's skeleton comment carries the same eleven).
+  **Mutation that must redden it:** make one control return `$true` unconditionally → its
+  planted bad fixture is no longer refused → the control's line moves to FAIL or the count
+  drops.
+- [ ] F-31 (the INSTRUMENT control, both directions in one session — G-520 non-vacuity).
+  **Commands, back to back:** `-Fixture .../ac1-reasoned.md` → **exit 0**, then
+  `-Fixture .../ac1-bare-na.md` → **exit 1**, then `-Fixture .../ac1-reasoned.md` → **exit 0**
+  again. **Expected:** `0, 1, 0` — a clean fixture stays clean and a planted bad fixture IS
+  refused by the same executable. **Mutation that must redden it:** a check that always exits
+  0 reads `0, 0, 0`; a check that always exits 1 reads `1, 1, 1`. Neither reading is
+  acceptable. This is the leg that makes F-24..F-29 evidence rather than shape.
+- [ ] F-32 (non-functional — a record inside a FENCED block does not count).
+  **Command:** `-Fixture .../edge-fenced-direction.md` → **exit 1** and the output names the
+  section's first non-heading content line (`A single settings surface with no new widget.`) — the
+  fenced `**Design direction:** Quiet Ledger` was stripped, so the direction count is ZERO.
+  **Mutation that must redden it:** stop stripping fenced blocks → the fixture reads 0 (clean)
+  → red. **Second leg:** a record inside an HTML comment (`<!-- ... -->`) is likewise ignored.
+- [ ] F-33 (error path — exit 2 is "could not run", never a refusal).
+  **Command:** `-Fixture .opencode/tests/pipeline-hygiene/fixtures/absent-fixture.md` (a path
+  that does not exist) → **exit 2** (`EXIT: 2`) and the output contains `ERROR:` and does
+  **not** contain `RESULT: REFUSED`. **Mutation that must redden it:** conflate "could not
+  run" into 1 → red; print `RESULT: REFUSED` on an unreadable input → red (that is the false
+  refusal G-524's distinction exists to stop).
+- [ ] F-34 (non-functional — `-WarnOnly` reports without failing).
+  **Command:** `-Fixture .../ac1-bare-na.md -WarnOnly` → **exit 0** (`EXIT: 0`) AND the output
+  still contains a `PROBLEM:` line naming the `apps/ui/...` path. **Mutation that must redden
+  it:** make `-WarnOnly` suppress the problems instead of the exit code → no `PROBLEM:` line →
+  red; make it exit 1 → red.
+- [ ] F-35 (ST-2 — the harness pins the new script; NO literal total is pinned).
+  **Command:** `powershell -File .opencode/scripts/test-scripts.ps1` (tester grant).
+  **BASELINE:** the pre-change `Total:` quoted in the POSTED `## Developer ST-2 —
+  verification` comment (G-405 non-draft). **Expected at the tested tip:** exit **0**;
+  `Passed:` equals `Total:`; **no `Failed:` line** (absence, not `Failed: 0`); THREE lines
+  ending `PASS`: `  check-ui-surface-declared.ps1 ... PASS` (the syntax entry),
+  `  ui-surface-declared: -SelfTest passes all eleven controls ... PASS` (the new pin), and
+  `  plan-drivability: composes the UI-surface gate as a child (REQ-10) ... PASS` (the wiring
+  assertion); and **`Total:` is strictly GREATER than the baseline** (`>`, never a literal
+  number). **Why no delta is pinned:** P7 adds THREE `Test-Script`-family calls (the syntax-list
+  entry, the `-SelfTest` pin and the REQ-10 wiring assertion), so the shipped delta is +3 — a
+  fixed number or a literal total would be stale by construction. **Mutation that must redden
+  it:** delete an EXISTING `Test-Script` block → `Total:` no longer exceeds the baseline → red;
+  remove any of the three new lines → its name line is absent → red. If the developer comment
+  carries no `Total:` baseline, this row is **UNVERIFIED**, never PASS.
+- [ ] F-36 (REQ-10 — the census COMPOSES the gate as a child; `opencode.json` unchanged).
+  **Legs:** (a) with `Read`, `.opencode/scripts/check-plan-drivability.ps1` (i) resolves the
+  child — `$uiScript = Join-Path $PSScriptRoot "check-ui-surface-declared.ps1"`; (ii) invokes it
+  — `& powershell -NoProfile -File $uiScript @uiArgs`; (iii) STREAMS its lines —
+  `foreach ($line in @($uiOut)) { Write-Output ([string]$line) }`; (iv) folds the child's code
+  into ONE verdict — `if ($uiCode -ne 0) { $problems += ... }`, with exit 2 propagated on its own
+  arm; and the composition sits AFTER the census's own predicate and BEFORE its
+  `RESULT: DRIVABLE` branch; (b) in F-35's run the line
+  `  plan-drivability: composes the UI-surface gate as a child (REQ-10) ... PASS` is present;
+  (c) `git diff --name-only origin/main...HEAD` contains **no** `opencode.json` (the backlog's
+  Out-of-scope), and the harness's grant-enumeration pin still reports its population at FOUR
+  scripts with the `"4 scripts"` receipt unchanged; (d) the EXECUTED census leg —
+  `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Census -Fixture .opencode/tests/pipeline-hygiene/fixtures/ac1-bare-na.md`
+  → `EXIT: 1`, the output streams
+  `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`, and the output contains
+  **no** `RESULT: DRIVABLE`; then the same with `ac1-reasoned.md` → `EXIT: 0`.
+  **FAILABILITY:** delete the child invocation (or the `$uiCode` merge) → the wiring assertion
+  throws → the harness exits 1 → red, AND leg (d) reads `0` / `DRIVABLE` on the bad fixture.
+  **DIFFERENCE:** a census with only its own QA predicate is still green on its own rows and
+  prints `RESULT: DRIVABLE` for `ac1-bare-na.md`; only the wiring assertion and leg (d) observe
+  the missing half. **PRODUCIBILITY:** the tester cannot run the census directly; the runner's
+  `-Census` switch drives the SHIPPED entry point. **Mutation that must redden (c):** add a
+  permission rule to `opencode.json` → (c) red.
+- [ ] F-37 (the prose carriers — the record formats are authored where each role looks).
+  Static reads; no execution. Each row names its file and the literal that must be present.
+
+  | Carrier file | Literals that must be present | Mutation that must redden |
+  |---|---|---|
+  | `docs/agentic-pipeline/templates/triage-plan-template.md` | `**N/A reason:**`, `**Design override:**`, `**Design direction:**`, `**Copy contract:**` (inside `## UI/UX Expert`, led by the FIRST non-heading content line) | delete one marker → red |
+  | `docs/agentic-pipeline/playbooks/ui-ux-expert.md` | heading `### The design record (what every plan must carry)`, all four markers, AND the census sentence `check-plan-drivability.ps1`, which now runs `.opencode/scripts/check-ui-surface-declared.ps1` as its child | drop the heading, a marker, or the census sentence → red |
+  | `docs/agentic-pipeline/playbooks/qa-expert.md` | `[pin]` AND `fails if:` inside the inserted paragraph | delete the paragraph → red |
+  | `docs/agentic-pipeline/playbooks/orchestrator.md` | the AMENDED existing step: `the planning-exit census now covers the UI gate too.` AND `check-plan-drivability.ps1 -Issue <N>` in Workflow step 5 | revert to the pre-#3304 census step → red |
+
+  **Carrier-drift control:** the four markers in the template and the UI/UX playbook must be
+  byte-identical to the literals the check's own `-SelfTest` clean fixture carries
+  (`ac3-one-direction.md`'s `**Design direction:**` line and `ac1-reasoned.md`'s
+  `**N/A reason:**` line). **Mutation that must redden:** change `derived from:` to
+  `derived-from:` in the template only → the carrier comparison reddens. `permissions.md` is
+  deliberately NOT a carrier: no grant changes, so its four-grant prose stays true.
+- [ ] F-38 (non-functional — the instrument is read-only and the slice touches no product code).
+  **Legs:** (a) `git status --short .opencode/tests/pipeline-hygiene/fixtures`
+  (`git status*` is granted) prints **nothing** after every run above — the runner and the
+  check wrote no file; (b) `git diff --name-only origin/main...HEAD` contains no `apps/**`
+  path, no `AGENTS.md`, and **no `opencode.json`** (Out-of-scope — no permission change at all);
+  (c) the check script's diff adds no `Set-Content`/`Out-File`/
+  `Add-Content` write to the repo (static `Read` of the script). **Mutation that must redden
+  it:** have the check write a scratch file into the fixtures directory → (a) red; edit a
+  product file, or touch `opencode.json` → (b) red. **Note:** the check MAY write only to the OS
+  temp path, and the row says so rather than banning temp writes outright.
+
