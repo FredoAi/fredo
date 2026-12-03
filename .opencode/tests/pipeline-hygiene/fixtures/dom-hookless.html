@@ -1,0 +1,15 @@
+<!doctype html>
+<!--
+  #3307 FIXTURE DOM — a surface carrying one control with NO hook and NO name-independent
+  discriminant: `<button class="x">Run</button>`. It has an accessible name ("Run") but its
+  key cannot be name-independent (the name is free to change), so the capture MUST record it in
+  `unassertable[]` and MUST NOT assume it retained (C3 / R-4).
+-->
+<html lang="en">
+  <body>
+    <main data-testid="appearance-pane">
+      <h2 data-testid="appearance-heading">Appearance</h2>
+      <button class="x">Run</button>
+    </main>
+  </body>
+</html>
