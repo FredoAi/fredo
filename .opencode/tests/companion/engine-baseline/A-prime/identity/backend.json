@@ -1,15 +1,15 @@
 {
     "arm":  "A-prime",
     "source":  "persisted-run-log",
-    "capturedAtUtc":  "2026-12-02T22:18:45.0016064Z",
+    "capturedAtUtc":  "2026-12-03T09:30:40.6411898Z",
     "exeSha256":  "4d229cd9e9dcb8b172a55ae8631c01c129e635f986167ed33d82e1c748ac50e2",
     "declaredAsset":  "llama-b10689-bin-win-vulkan-x64.zip",
     "declaredBackend":  "vulkan",
     "observed":  "vulkan",
     "verdict":  "matches-declaration",
     "devices":  [
-                    "0.00.621.736 I cmn  common_param:   - Vulkan0 : NVIDIA GeForce RTX 3060 (12329 MiB, 11228 MiB free)",
-                    "0.00.621.743 I cmn  common_param:   - CPU     : AMD Ryzen 5 3600 6-Core Processor               (32680 MiB, 20613 MiB free)"
+                    "0.00.534.791 I cmn  common_param:   - Vulkan0 : NVIDIA GeForce RTX 3060 (12329 MiB, 11554 MiB free)",
+                    "0.00.534.796 I cmn  common_param:   - CPU     : AMD Ryzen 5 3600 6-Core Processor               (32680 MiB, 24301 MiB free)"
                 ],
     "usingDevice":  "Vulkan0",
     "bufferFamilies":  [
@@ -17,12 +17,12 @@
                            "Vulkan_Host"
                        ],
     "offloadClaims":  [
-                          "0.01.785.495 I load_tensors: offloading output layer to GPU",
-                          "0.01.785.501 I load_tensors: offloading 34 repeating layers to GPU",
-                          "0.01.785.501 I load_tensors: offloaded 36/36 layers to GPU",
-                          "0.09.224.931 I load_tensors: offloading output layer to GPU",
-                          "0.09.224.935 I load_tensors: offloading 3 repeating layers to GPU",
-                          "0.09.224.935 I load_tensors: offloaded 5/5 layers to GPU"
+                          "0.01.348.073 I load_tensors: offloading output layer to GPU",
+                          "0.01.348.078 I load_tensors: offloading 34 repeating layers to GPU",
+                          "0.01.348.078 I load_tensors: offloaded 36/36 layers to GPU",
+                          "0.03.013.461 I load_tensors: offloading output layer to GPU",
+                          "0.03.013.466 I load_tensors: offloading 3 repeating layers to GPU",
+                          "0.03.013.467 I load_tensors: offloaded 5/5 layers to GPU"
                       ],
     "backendMarkers":  {
                            "cuda":  0,
@@ -31,14 +31,14 @@
                            "metal":  0
                        },
     "clipBackend":  "Vulkan0",
-    "logPath":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\llama-server.stderr.log",
-    "logBytes":  45707,
-    "logSha256":  "5a941024dcdb7c0e054ab7d89bb8fa084bc43f425c21cda53da1dfdc8d716900",
+    "logPath":  ".opencode\\tmp\\3282\\reference-arms\\A-prime\\llama-server.stderr.log",
+    "logBytes":  45706,
+    "logSha256":  "897a47b89b13ae13ca4b624c8e1181b25a2498b2862052ed237495c69f7f272a",
     "runtimeDependenciesBesideExe":  {
                                          "cudaRuntimeDllsBesideExe":  false,
                                          "searched":  [
                                                           {
-                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3281\\reference-arms\\A-prime\\expanded",
+                                                              "path":  "C:\\Code\\fredo\\.opencode\\tmp\\3282\\reference-arms\\A-prime\\expanded-llama-b10689-bin-win-vulkan-x64",
                                                               "cudaRuntimeDlls":  false
                                                           }
                                                       ]
