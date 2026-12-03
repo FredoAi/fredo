@@ -11,10 +11,14 @@ use crate::prelude::*;
 /// treated as agent context (AC5 / REQ-05).
 ///
 /// NOTE: `gh issue view`'s `--json` accepted fields do NOT include `authorAssociation`
-/// at the issue level. With `--comments`, each comment object in the `comments`
-/// array already carries `authorAssociation` (GitHub's comment shape), so we request
+/// at the issue level, but each comment object in the `comments` array already
+/// carries `authorAssociation` (GitHub's comment shape), so we request
 /// `--json comments` and read the field per comment. Requesting
 /// `--json comments,authorAssociation` would fail real gh with "unknown field".
+/// NEVER also pass `--comments`: real gh rejects the combination outright
+/// ("specify only one of --comments or --json", exit 1) and the error was swallowed
+/// into an EMPTY timeline, so the testing exit gate saw no tester verdict (#3304).
+/// `--json comments` alone returns the comments AND their `authorAssociation`.
 /// Process-level comment cache (F2): one action can read the timeline several
 /// times (phase, entry, verification, verdict round). Cache the raw list per
 /// issue and invalidate it after any comment post (see `clear_comment_cache`).
@@ -39,8 +43,11 @@ pub(crate) fn issue_comments_partitioned(issue: u32) -> (Vec<serde_json::Value>,
         match hit {
             Some(v) => v,
             None => {
+                // `--json comments` ONLY (#3304): gh rejects `--comments` together
+                // with `--json` ("specify only one of --comments or --json"), and the
+                // swallowed error read the whole timeline as empty.
                 let json = run_gh(&[
-                    "issue", "view", &issue.to_string(), "--comments", "--json", "comments",
+                    "issue", "view", &issue.to_string(), "--json", "comments",
                 ])
                 .unwrap_or_else(|_| "{\"comments\":[]}".to_string());
                 let parsed: serde_json::Value = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);

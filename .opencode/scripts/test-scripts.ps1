@@ -9352,6 +9352,55 @@ Test-Script "post-audit->implementation post-merge reseeds the stale ref onto ma
 #       string, so the pre-fix output fails both.
 #   (d) genuine no-merged-PR (real empty array) -> the same semantic arm, exit 0.
 #       CONTROL for (c): must stay green across the fix.
+# --- The comment reader's gh ARGUMENT SHAPE (#3304) --------------------------
+# `gh issue view <N> --comments --json comments` is REJECTED by real gh:
+#   specify only one of --comments or --json      (exit 1)
+# The reader swallowed that error into an empty comments array, so the testing exit
+# gate read the timeline as EMPTY while the tester's `## Tests Runs` PASS sat on the
+# issue (measured on #3304: two refusals, "no tester Evidence / Tests Runs comment
+# found"). The MOCK cannot catch this: adapters/mock/github.rs short-circuits on
+# `--comments` and never validates it against `--json` - which is exactly why the
+# regression passed a green harness. Pin the REAL command shape at the SOURCE, and
+# drive the predicate BOTH ways so a pin that measures nothing cannot read green.
+Write-Host "gh comment read argument shape (#3304):" -ForegroundColor Cyan
+
+Test-Script "no gh invocation passes BOTH --comments and --json (source pin, reddening control)" {
+  # The predicate: an ARGV line is a line carrying the two string literals gh receives.
+  # A doc comment that MENTIONS a switch is prose, not an invocation, so it is skipped
+  # by token kind (leading `//`) rather than by matching prose - the tree's own doc
+  # comments name both switches, and a blanket text search would redden on docs.
+  $scan = {
+    param([string]$text)
+    $lineNo = 0
+    foreach ($line in ($text -split "`n")) {
+      $lineNo++
+      $t = $line.Trim()
+      if ($t.StartsWith('//')) { continue }
+      if ($t.Contains('"--comments"') -and $t.Contains('"--json"')) {
+        "line {0}: {1}" -f $lineNo, $t
+      }
+    }
+  }
+  $src = Get-MachineSource
+  # The fix removes the redundant FLAG, never the DATA: the reader must still ask for
+  # the comments (and their authorAssociation) through --json.
+  if (-not $src.Contains('"--json", "comments"')) {
+    throw "the comment reader no longer requests comments via --json comments - the fix removed the data, not the flag"
+  }
+  $hits = @(& $scan $src)
+  if ($hits.Count -gt 0) {
+    throw ("a gh invocation passes BOTH --comments and --json (real gh rejects this, exit 1): " + ($hits -join ' | '))
+  }
+  # REDDENING CONTROL: the SAME predicate must flag the pre-fix shape. A pin green on
+  # the shipped tree AND green on the defect measures nothing (G-524).
+  $planted = 'let json = run_gh(&["issue", "view", &n, "--comments", "--json", "comments"]);'
+  $control = @(& $scan $planted)
+  if ($control.Count -ne 1) {
+    throw ("reddening control failed: the predicate flagged {0} hit(s) on the pre-fix shape (expected 1)" -f $control.Count)
+  }
+  "machine source {0} chars scanned; 0 both-flag invocations; control flagged 1" -f $src.Length
+}
+
 Write-Host "Failure-vs-zero measurement integrity (#3241):" -ForegroundColor Cyan
 
 # The two message strings this family must never confound, named ONCE so every pin
