@@ -3,6 +3,15 @@
 use crate::prelude::*;
 
 
+/// `tests-commit` — thin command module (ST-6 / AC2): actor gate (G1a), then the app flow.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    crate::app::verb_flows::tests_commit_flow(a)
+}
+
+
 /// Persist one feature-domain test suite `.opencode/tests/<feature>/` to `main`.
 /// Returns the number of files persisted (0 when the suite does not exist yet).
 /// Reused by the `tests-commit` action and the transition side-effect.

@@ -203,3 +203,198 @@ pub(crate) fn prune_logs() {
         println!("PRUNED LOGS: {} file(s) (older than 7d or >200MB)", removed);
     }
 }
+
+
+/// `create-issue` — moved VERBATIM out of the dispatcher (ST-4 / AC2). The command
+/// module applies the actor gate; this is the flow body.
+pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let title = a.title.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --title"))?;
+    let issue_type = a.issue_type.as_deref().ok_or_else(|| anyhow::anyhow!("create-issue requires --issue-type"))?;
+    let label = load_config()?
+        .issue_types
+        .get(issue_type)
+        .map(|t| t.label.clone())
+        .ok_or_else(|| anyhow::anyhow!("invalid --issue-type: {}", issue_type))?;
+    // Body source: an explicit --body-file, or (impl-plan only) the machine-
+    // seeded triage template when none is given. The template carries an
+    // `<issue>` placeholder that is patched with the real number post-create.
+    let seeded = if a.body_file.is_none() && issue_type == "impl-plan" {
+        Some(seed_triage_plan_body(title)?)
+    } else {
+        None
+    };
+    let body_path: String = match a.body_file.as_deref() {
+        Some(f) => f.to_string(),
+        None => match &seeded {
+            Some(body) => {
+                let tmp = project_root()?.join(".opencode").join("tmp").join(format!("impl-plan-seed-{}.md", uuid::Uuid::new_v4()));
+                std::fs::create_dir_all(tmp.parent().unwrap())?;
+                std::fs::write(&tmp, body)?;
+                tmp.to_str().unwrap().to_string()
+            }
+            None => anyhow::bail!("create-issue requires --body-file (impl-plan accepts the machine-seeded triage template)"),
+        },
+    };
+    // Fold-in of po-intake: for backlog intakes, validate required sections.
+    if issue_type == "backlog" {
+        let body = std::fs::read_to_string(&body_path)
+            .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", body_path, e))?;
+        let missing = intake_missing_sections(&body);
+        if !missing.is_empty() {
+            anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
+        }
+    }
+    // Revision linkage: validate the target BEFORE creating so a bad link
+    // cannot mint a new issue. The link is stored FORWARD on the new issue;
+    // the revised issue is never reopened or kept open.
+    if let Some(rev) = a.revises {
+        if !issue_exists(rev) {
+            anyhow::bail!("create-issue --revises {}: target issue does not exist or is unreadable", rev);
+        }
+    }
+    let out = run_gh(&[
+        "issue", "create", "--title", title, "--body-file", &body_path, "--label", &label,
+    ])?;
+    println!("CREATED: {}", out);
+    // Log the metric event under the real new issue number (from the created
+    // issue URL's trailing id), not phantom issue 0.
+    let new_issue = out
+        .trim()
+        .rsplit('/')
+        .next()
+        .and_then(|seg| seg.parse::<u32>().ok());
+    match new_issue {
+        Some(n) => {
+            // ST-2 lock-on-create (AC4 / REQ-04): a newly created pipeline issue is
+            // comment-safe at birth without a manual follow-up. NON-GOALS:
+            //   - do NOT lock `temp:` harness issues (they need comment + close
+            //     during a test run — the validation harness creates them) —
+            //   - the lock is best-effort (a failure is surfaced, never fatal to
+            //     creation; the one-shot `hardening-lock-open-issues` action is the
+            //     reconciling path).
+            // Reuses the issue number already parsed from the create URL.
+            if !title.trim_start().to_ascii_lowercase().starts_with("temp:") {
+                match lock_issue(&gh_repo()?, n) {
+                    Ok(()) => println!("LOCKED ON CREATE: #{}", n),
+                    Err(e) => {
+                        let _ = append_event_attrs(n, "guard.fired", &a.actor, "unknown", "blocked",
+                            &format!("lock-on-create failed for #{}: {}", n, e),
+                            &[("guardId", "lock_on_create"), ("guardKey", "lock_on_create_failed"), ("failureClass", "issue_born_unlocked"), ("site", "create-issue")]);
+                        println!("WARNING: lock-on-create failed for #{}: {}", n, e);
+                    }
+                }
+            }
+            // Record the start phase from the issue type's label so
+            // sub-issues (implementation) and tester issues (testing) get
+            // correct phase anchors instead of a blanket "backlog".
+            let start_phase = load_config()?.label_to_phase.get(&label).cloned().unwrap_or_else(|| "backlog".into());
+            // Coverage: EVERY create records the linkage decision (`--revises N`
+            // or `none`), so "what share of specs declared a revision or new"
+            // is measurable instead of silently missing.
+            let revises_attr = a.revises.map(|r| r.to_string()).unwrap_or_else(|| "none".into());
+            append_event_attrs(n, "create-issue", &a.actor, &start_phase, "success", &format!("created {} {}", issue_type, out), &[("revises", revises_attr.as_str())])?;
+            append_event(n, "phase.started", &a.actor, &start_phase, "success", &format!("started {}", start_phase))?;
+            if let Some(rev) = a.revises {
+                let intent = a.intent.as_deref().unwrap_or("unspecified");
+                append_event_attrs(n, "feature.revised", &a.actor, &start_phase, "success", &format!("revises #{}", rev), &[("revises", &rev.to_string()), ("intent", intent)])?;
+                println!("REVISES: #{} (intent {})", rev, intent);
+            }
+            // Mirror the start phase onto the GitHub project Status field
+            // (best-effort; adds the issue to the project on first sync).
+            let _ = sync_project_status(n, &start_phase);
+            // The template cannot know its own issue number at seed time;
+            // patch the `<issue>` placeholder with the real number now.
+            if let Some(body) = &seeded {
+                if body.contains("<issue>") || body.contains("{{issue}}") {
+                    let patched = body
+                        .replace("{{issue}}", &n.to_string())
+                        .replace("<issue>", &n.to_string());
+                    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("impl-plan-issue-{}.md", uuid::Uuid::new_v4()));
+                    std::fs::create_dir_all(tmp.parent().unwrap())?;
+                    std::fs::write(&tmp, &patched)?;
+                    run_gh(&["issue", "edit", &n.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+            // The agent now has an issue number; print its context block so it
+            // can proceed without a second --issue invocation. This is how Intake
+            // bridges the "no issue at wake" gap at the machine level.
+            // Single-issue deterministic PO output (PO feedback, #2688): the issue
+            // BODY is the single PO Backlog — no `## PO Backlog` comment is derived
+            // or posted (it duplicated the body).
+            println!();
+            print_context(n, &a.actor, false)?;
+        }
+        None => {
+            println!("WARNING: could not parse new issue number from '{}'; create-issue metric event skipped", out);
+        }
+    }
+    // The seeded body lives in a temp file; drop it after creation.
+    if seeded.is_some() {
+        let _ = std::fs::remove_file(&body_path);
+    }
+    Ok(())
+}
+
+
+/// `edit-issue` — moved VERBATIM out of the dispatcher (ST-4 / AC2).
+pub(crate) fn edit_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    // Explicit-body-file only: an implicit default could republish a draft
+    // left on disk by an earlier, withdrawn amendment.
+    let body_file = a.body_file.as_deref().ok_or_else(|| anyhow::anyhow!(
+        "edit-issue requires --body-file <path> — the replacement body must be named explicitly (there is no implicit default)"
+    ))?;
+    let new_body = std::fs::read_to_string(body_file)
+        .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", body_file, e))?;
+    let current = get_issue(issue)?
+        .ok_or_else(|| anyhow::anyhow!("edit-issue: issue #{} does not exist or is unreadable", issue))?;
+    let phase = current.labels.iter()
+        .find_map(|l| phase_from_label(&l.name))
+        .unwrap_or(Phase::Backlog);
+    // A closed spec (done = label on an OPEN issue awaiting human close;
+    // canceled = CLOSED) is revised by a NEW issue linked with `--revises`,
+    // never by editing history.
+    if phase == Phase::Done || current.state.eq_ignore_ascii_case("CLOSED") {
+        let msg = if phase == Phase::Done {
+            "issue is done — a closed spec is revised by a NEW issue with --revises, never by editing this one"
+        } else {
+            "issue is canceled — a closed spec is revised by a NEW issue with --revises, never by editing this one"
+        };
+        append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    // Triage must not silently rewrite the plan's contract mid-round: once a
+    // round is live (implementation/testing/audit) ONLY the Product Owner —
+    // the contract's author — may replace the body.
+    if matches!(phase, Phase::Implementation | Phase::Testing | Phase::Audit) && a.actor != "product-owner" {
+        let msg = format!(
+            "edit-issue is refused in the {} phase for actor {} — only product-owner may replace the body once a round is live (triage must not rewrite the plan's contract mid-round)",
+            phase.as_str(), a.actor
+        );
+        append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    // The replacement is still a PO backlog draft, so the SAME template gate
+    // `create-issue` applies runs here: an invalid draft names its missing
+    // sections and is never written.
+    let missing = intake_missing_sections(&new_body);
+    if !missing.is_empty() {
+        anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
+    }
+    // Idempotent: identical content records nothing (EOL/trailing-space
+    // insensitive so a CRLF round-trip is not mistaken for an edit).
+    if normalize_body(&current.body) == normalize_body(&new_body) {
+        println!("NO-OP: #{} body is unchanged (identical content); nothing recorded", issue);
+        return Ok(());
+    }
+    let hash = body_hash_hex(&normalize_body(&new_body));
+    run_gh(&["issue", "edit", &issue.to_string(), "--body-file", body_file])?;
+    append_event_attrs(issue, "issue.edited", &a.actor, phase.as_str(), "success",
+        &format!("replaced issue body (body hash {})", hash),
+        &[("issue", &issue.to_string()), ("body_hash", hash.as_str())])?;
+    println!("EDITED: #{} body replaced (body hash {})", issue, hash);
+    Ok(())
+}

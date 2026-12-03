@@ -3,6 +3,12 @@
 use crate::prelude::*;
 
 
+/// `improvement` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    improvement_report(a.json)
+}
+
+
 pub(crate) fn improvement_report(json: bool) -> anyhow::Result<()> {
     let dir = issue_logs_dir()?;
     if !dir.exists() { println!("No metrics recorded yet."); return Ok(()); }

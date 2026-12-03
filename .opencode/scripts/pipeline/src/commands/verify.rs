@@ -3,6 +3,12 @@
 use crate::prelude::*;
 
 
+/// `verify` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    verify_integrity(a.json)
+}
+
+
 /// Anti-tamper gate (principle 6 gate 3): report and fail on any tampering.
 pub(crate) fn verify_integrity(json: bool) -> anyhow::Result<()> {
     let state = log_integrity_state();

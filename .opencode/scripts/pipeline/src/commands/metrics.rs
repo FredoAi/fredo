@@ -3,6 +3,20 @@
 use crate::prelude::*;
 
 
+/// `metrics` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if a.all {
+        metrics_aggregate(a.json)?
+    } else {
+        match a.issue {
+            Some(issue) => metrics_per_issue(issue, a.json)?,
+            None => metrics_aggregate(a.json)?,
+        }
+    }
+    Ok(())
+}
+
+
 pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
     let events = read_issue_events(issue);
     if events.is_empty() {

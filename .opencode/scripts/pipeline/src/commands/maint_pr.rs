@@ -3,6 +3,27 @@
 use crate::prelude::*;
 
 
+/// `maint-pr` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?.as_str().to_string();
+    post_audit_maint_pr(issue, &a.actor, &phase, a.title.as_deref(), a.body_file.as_deref())
+}
+
+
+/// `maint-pr-waive` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run_waive(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    waive_maint_pr(issue, &a.actor, a)
+}
+
+
 /// The post-audit **SPEC MAINT PR** — replaces the orchestrator's former direct
 /// `git push origin main`. Opens ONE `maint/<N>` PR **based on the current
 /// `origin/main`** (never HEAD — the spec PR was squash-merged, so the spec tip is

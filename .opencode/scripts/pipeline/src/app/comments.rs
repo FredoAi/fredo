@@ -590,3 +590,361 @@ pub(crate) fn post_one_timeline_comment(issue: u32, actor: &str, phase: &str, p:
     append_event(issue, "comment", actor, phase, "success", &format!("posted {} comment", header))?;
     Ok(())
 }
+
+
+/// `comment` — moved VERBATIM out of the dispatcher (ST-4 / AC2). The command module
+/// applies the actor gate; this is the flow body.
+pub(crate) fn comment_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?;
+    let prefix = a.prefix.as_deref().ok_or_else(|| anyhow::anyhow!("comment requires --prefix"))?;
+    // Prefix simplification (PO decision, #2756 data): the agent-facing
+    // comment surface is `Status` ONLY (blockers/escalations/state changes).
+    // - `Evidence` was removed earlier: the canonical verdict is the
+    //   `## Tests Runs` timeline draft (machine round-stamped); screenshots
+    //   go through `upload-evidence` (upload-only).
+    // - `Question` is removed: genuine ambiguity IS a blocker until answered
+    //   — use the `block` action (label + SLA + Status reason) instead of a
+    //   parallel Q/A channel nobody reads (workers get answers via their
+    //   re-dispatch briefs, never by scanning threads).
+    // - `Decision` is MACHINE-ONLY: the `audit-record` action posts the
+    //   `## Audit Verdict` comment internally. Free-form Decision comments
+    //   are refused — a decision reaches the record through `audit-record`
+    //   or a PO amendment via `Status`, never as agent prose.
+    if prefix == "Evidence" {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", "refused --prefix Evidence (removed; verdict goes via tests-runs.md draft)", &[("guardId", "G-064"), ("guardKey", "evidence_prefix_removed"), ("failureClass", "removed_prefix_used"), ("site", "comment")]);
+        anyhow::bail!(
+            "the `Evidence` comment prefix is removed — post the verdict via the `.opencode/tmp/<issue>/tests-runs.md` draft (the machine posts it round-stamped as `## Tests Runs (round N)`); upload screenshots via `upload-evidence` and paste the raw URLs into the draft"
+        );
+    }
+    if prefix == "Question" {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", "refused --prefix Question (removed; ambiguity = block action)", &[("guardId", "G-065"), ("guardKey", "question_prefix_removed"), ("failureClass", "removed_prefix_used"), ("site", "comment")]);
+        anyhow::bail!(
+            "the `Question` comment prefix is removed — ambiguity blocks work until answered: request the `block` action with `--reason` (label + SLA + recorded reason), and the orchestrator resolves and re-dispatches with the answer inlined in the brief"
+        );
+    }
+    if prefix == "Decision" {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", "refused free-form Decision (machine-only via audit-record)", &[("guardId", "decision_prefix_machine_only"), ("guardKey", "decision_prefix_machine_only"), ("failureClass", "machine_only_prefix_used"), ("site", "comment")]);
+        anyhow::bail!(
+            "`Decision` comments are machine-only — the audit verdict is the machine-posted `## Audit Verdict` comment (via `audit-record`); decisions reach the record via `audit-record` or a PO amendment through `--prefix Status`"
+        );
+    }
+    if !["Status"].contains(&prefix) {
+        anyhow::bail!("invalid --prefix: {} (the only agent-facing prefix is `Status`)", prefix);
+    }
+    // RULE: **explicit `--body-file` only.** The implicit
+    // `.opencode/tmp/<issue>/status.md` default is RETIRED: a draft left on
+    // disk from an earlier (often withdrawn) amendment could be published by
+    // a later `comment` that never named its body — a retracted decision was
+    // republished exactly that way. The caller must name the body it authored
+    // for THIS call, so the machine can never pick up a foreign draft.
+    let body_file = match a.body_file.as_deref() {
+        Some(f) => f.to_string(),
+        None => anyhow::bail!(
+            "comment requires --body-file <path> — the implicit `.opencode/tmp/{}/status.md` default is retired (explicit-body-file rule) so a withdrawn/foreign draft can never be republished by accident; pass the draft you authored for this comment",
+            issue
+        ),
+    };
+    let body = std::fs::read_to_string(&body_file)?;
+    // A2A triage-file guard: the `.opencode/tmp/<issue>/triage.md` A2A
+    // deliberation file is NEVER a comment body. Triage planners draft the
+    // plan in that file (each under their own `## <Agent>` section); the
+    // orchestrator assembles and posts the plan. An agent that posts the raw
+    // A2A file as a Status/Question comment pollutes the issue timeline with
+    // the unfilled template (observed on #2694: 3 duplicate boilerplate
+    // comments). Reject basename `triage.md` AND the A2A header marker so a
+    // renamed/copied file is also caught.
+    let body_file_name = std::path::Path::new(&body_file)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let is_a2a_triage_file = body_file_name == "triage.md"
+        || body.contains("A2A working file for the triage cluster");
+    if is_a2a_triage_file {
+        anyhow::bail!(
+            "refusing to post the A2A triage file as a comment — planners edit `.opencode/tmp/{}/triage.md` under their own section; the orchestrator assembles and posts the plan",
+            issue
+        );
+    }
+    // Reject the `upload-pending` placeholder (a tester wrote it instead of
+    // the real raw URL returned by `upload-evidence`; the image never renders
+    // — observed #2717, where the per-AC table showed `![AC1](upload-pending)`).
+    if body.contains("upload-pending") {
+        anyhow::bail!(
+            "refusing to post a comment containing the literal 'upload-pending' placeholder — use the real raw URL returned by the `upload-evidence` action (or `n/a` for non-visual ACs)"
+        );
+    }
+    // Content validation per prefix (fail fast with a clear message so a
+    // malformed comment never reaches GitHub).
+    // G-020: ONE verdict-carrying comment per round — now prefix-independent
+    // (the `Evidence` alias is gone; verdicts arrive via the tests-runs.md
+    // draft). A second `Verdict:`-bearing comment in the same round is a
+    // duplicate (observed on #2707, #2717, #2728).
+    if has_verdict_line(&body) {
+        let (round, _) = retry_state(issue);
+        if count_verdict_comments_in_round(issue, round) > 0 {
+            let _ = append_event_attrs(issue, "guard.fired", &a.actor, phase.as_str(), "blocked", "G-020: refusing a second verdict-carrying comment in this round", &[("guardId", "G-020"), ("guardKey", "timeline_dedup"), ("failureClass", "tester_duplicate_verdict_posting"), ("site", "comment")]);
+            anyhow::bail!(
+                "refusing a second verdict-carrying comment in round {} — one `## Tests Runs` verdict per round; fold ALL receipts into the single verdict comment (G-020)",
+                round
+            );
+        }
+    }
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("comment-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    // Header selection. Normally the machine owns the `## <prefix>` heading
+    // (skip the prepend when the drafted body already starts with it — a
+    // duplicate header produced `## Status\n\n## Status\n\n...` on #2734's
+    // closing comment). G-405: the per-developer verification comment's
+    // DOCUMENTED header is `## Developer <ST-id> — verification`, which the
+    // Status-only prefix cannot produce — so honour it when the drafted body
+    // already carries a `## Developer …` heading, OR derive it from a
+    // `dev-verify-<ST-id>.md` body file. The prefix gate is UNCHANGED
+    // (arbitrary prose still gets `## Status`; a non-`Status` prefix is still
+    // refused) — only this one documented header bypasses the prepend.
+    let header = format!("## {}", prefix);
+    // G-405 no-double-head: the documented `## Developer …` header may
+    // already be present — at the body start (the developer authored it)
+    // OR nested (a legacy draft whose top line is `## Status`). Detect it
+    // on ANY line so the machine never prepends a second copy.
+    let has_dev_header = body.lines().any(|l| l.trim_start().starts_with("## Developer "));
+    let starts_status = body.trim_start().starts_with(&header);
+    let dev_title = dev_verify_title(&body_file_name);
+    let content = if has_dev_header {
+        body
+    } else if let Some(t) = dev_title {
+        format!("## {}\n\n{}", t, body)
+    } else if starts_status {
+        body
+    } else {
+        format!("## {}\n\n{}", prefix, body)
+    };
+    std::fs::write(&tmp, content)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    println!("COMMENTED: {} on #{}", prefix, issue);
+    append_event(issue, "comment", &a.actor, phase.as_str(), "success", &format!("posted {} comment from {}", prefix, body_file))?;
+    Ok(())
+}
+
+
+/// `reconcile-verdict` — moved VERBATIM out of the dispatcher (ST-4 / AC2).
+pub(crate) fn reconcile_verdict_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?.as_str().to_string();
+    let reason = a.reason.as_deref().unwrap_or("").trim().to_string();
+    if reason.is_empty() {
+        anyhow::bail!("reconcile-verdict requires --reason \"<why the existing verdict must be superseded>\" — the supersede is audited");
+    }
+    let (round, _) = retry_state(issue);
+    let existing = count_verdict_comments_in_round(issue, round);
+    if existing == 0 {
+        anyhow::bail!(
+            "no verdict-carrying `## Tests Runs` comment exists for round {} — post the first verdict through the normal channel (write `.opencode/tmp/{}/tests-runs.md` with a `Verdict:` line, then `post-comments`); reconcile-verdict only SUPERSEDES an existing verdict",
+            round, issue
+        );
+    }
+    if count_supersede_verdicts_in_round(issue, round) > 0 {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, &phase, "blocked",
+            "G-020 preserved: a reconciled (superseding) verdict already exists in this round",
+            &[("guardId", "G-020"), ("guardKey", "timeline_dedup"), ("failureClass", "tester_duplicate_verdict_posting"), ("site", "reconcile-verdict")]);
+        anyhow::bail!(
+            "round {} already carries a reconciled verdict — exactly ONE supersede per round (G-020 is not weakened into unlimited verdicts); a further correction needs a new round",
+            round
+        );
+    }
+    // Body: `--body-file`, else the conventional reconcile draft (never the
+    // pending `tests-runs.md` — that draft belongs to the normal flush and
+    // consuming it here would silently double-post or lose it).
+    let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("reconcile-verdict.md");
+    let raw = match a.body_file.as_deref() {
+        Some(f) => std::fs::read_to_string(f)
+            .map_err(|e| anyhow::anyhow!("cannot read --body-file {}: {}", f, e))?,
+        None if conventional.exists() => std::fs::read_to_string(&conventional)?,
+        None => anyhow::bail!(
+            "reconcile-verdict requires --body-file <verdict draft> (or `.opencode/tmp/{}/reconcile-verdict.md`) — the corrected `## Tests Runs` body, with a literal `Verdict:` line",
+            issue
+        ),
+    };
+    // The SAME content gate the draft flush applies — the supersede path is
+    // never a bypass of the verdict-line or evidence-renderability guards.
+    if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&raw) {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, &phase, "blocked", msg,
+            &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "reconcile-verdict")]);
+        anyhow::bail!("{} — the superseding verdict must pass the same content gate", msg);
+    }
+    let stripped = strip_leading_heading(&raw, "## Tests Runs");
+    let body = ensure_author_footer(
+        &format!(
+            "## Tests Runs (round {})\n\n<!-- {} round {} -->\n\nSupersedes the earlier verdict for round {} of this issue.\n\nReason: {}\n\n{}",
+            round, RECONCILE_MARKER, round, round, reason, stripped
+        ),
+        &a.actor,
+    );
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("reconcile-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, &body)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    if a.body_file.is_none() { let _ = std::fs::remove_file(&conventional); }
+    println!("RECONCILED: superseding `## Tests Runs (round {})` verdict posted on #{} (previous verdict kept on the timeline)", round, issue);
+    let round_s = round.to_string();
+    append_event_attrs(issue, "verdict.reconciled", &a.actor, &phase, "success",
+        &format!("superseded the round-{} verdict: {}", round, reason),
+        &[("round", round_s.as_str()), ("reason", reason.as_str())])?;
+    Ok(())
+}
+
+
+/// `record-improvement` — moved VERBATIM out of the dispatcher (ST-4 / AC2).
+pub(crate) fn record_improvement_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let reason = a.reason.as_deref().unwrap_or("").trim().to_string();
+    let body_file = a.body_file.as_deref();
+    // The structured body source: `--body-file`, else the conventional
+    // `.opencode/tmp/<issue>/pipeline-improvement.md` draft, else a bare
+    // `--reason`. At least one of `--reason`/`--body-file` is required; the
+    // conventional draft is only consulted when `--body-file` is absent.
+    let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("pipeline-improvement.md");
+    if reason.is_empty() && body_file.is_none() && !conventional.exists() {
+        anyhow::bail!("record-improvement requires --reason \"<what was improved>\" or --body-file <structured draft>");
+    }
+    let phase = current_phase(issue)?.as_str().to_string();
+    let (round, _) = retry_state(issue);
+    // 1) Post the ONE `## Pipeline Improvement` comment on the issue. The
+    //    machine owns the header + footer (anti-spoofing); the Curator owns
+    //    the structured body.
+    let (raw_body, from_conventional) = match body_file {
+        Some(f) => (std::fs::read_to_string(f)
+            .map_err(|e| anyhow::anyhow!("cannot read --body-file {}: {}", f, e))?, false),
+        None if conventional.exists() => (std::fs::read_to_string(&conventional)?, true),
+        None => (reason.clone(), false),
+    };
+    let body = ensure_author_footer(
+        &format!("## Pipeline Improvement\n\n{}", strip_leading_heading(&raw_body, "## Pipeline Improvement")),
+        "curator",
+    );
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("improvement-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, &body)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    if from_conventional {
+        let _ = std::fs::remove_file(&conventional);
+    }
+    println!("IMPROVEMENT COMMENTED: round {} on #{}", round, issue);
+    // 2) Allocate the next free guardrail id (deterministic) so it can be
+    //    stamped on the metric event — making `pipeline.improvement` /
+    //    `guard.fired` / `### G-NNN` joinable (guardrail identity for
+    //    effectiveness work). The machine allocates the id only; the
+    //    Curator authors the `### G-` record in the same pass.
+    let guard_id = allocate_guardrail_id(issue).ok().flatten();
+    // 3) Record the metric event (with guardrailId when an id was allocated).
+    let round_s = round.to_string();
+    let gid = guard_id.map(|g| format!("G-{:03}", g)).unwrap_or_default();
+    let mut attrs: Vec<(&str, &str)> = vec![("round", round_s.as_str())];
+    if !gid.is_empty() { attrs.push(("guardrailId", gid.as_str())); }
+    let msg = if reason.is_empty() { "pipeline improvement (structured body)".to_string() } else { reason };
+    append_event_attrs(issue, "pipeline.improvement", &a.actor, &phase, "success", &msg, &attrs)?;
+    Ok(())
+}
+
+
+/// `close-issue` — moved VERBATIM out of the dispatcher (ST-5 / AC2). The command
+/// module applies the actor gate; this is the flow body.
+pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let phase = current_phase(issue)?;
+    let to_str = a.to_phase.as_deref().ok_or_else(|| anyhow::anyhow!("close-issue requires --to-phase done|canceled"))?;
+    if to_str != "done" && to_str != "canceled" {
+        anyhow::bail!("close-issue --to-phase must be done|canceled");
+    }
+    if to_str == "done" {
+        // A feature closes as done from the Cleanup phase (teardown complete;
+        // the SI's success audit verdict was already recorded as the audit →
+        // post-audit gate, and the post-audit ran before cleanup). Sub-issues
+        // were removed — the plan issue is closed alongside
+        // the feature by the cleanup close only (it never holds a phase label).
+        if phase != Phase::Cleanup {
+            let msg = format!("issue is in {}, only cleanup-phase features can close as done", phase.as_str());
+            append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        let (ok, reason) = exit_guard_passes(Phase::Cleanup, issue);
+        if !ok {
+            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &reason)?;
+            println!("BLOCKED: {}", reason);
+            return Ok(());
+        }
+        // Guardrail (Spec #1499 false-PASS): the `done` close path must not
+        // bypass the verification checks that audit-record enforces.
+        let (_, _, _, _, verification_ok, vreason, vnotes) = verification_status_with_notes(issue);
+        if !verification_ok {
+            let msg = format!("cannot close as done: {}", vreason);
+            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        // A tolerance that passes SILENTLY is indistinguishable from a check
+        // that never ran (#3243): state the acceptance in the output.
+        for n in &vnotes {
+            println!("NOTE: {}", n);
+        }
+    } else if phase == Phase::Done {
+        // canceled: allowed from any phase except done.
+        let msg = "issue is in done, cannot cancel a completed issue".to_string();
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    let reason = if to_str == "done" { "completed" } else { "not planned" };
+    if to_str == "done" {
+        // Swap cleanup → done so the issue carries the `done` label, and
+        // record the phase transition (cleanup → done). The issue is NOT
+        // closed by the machine — the human closes it manually after human
+        // review (done = pipeline-complete + awaiting human close).
+        swap_phase_label(issue, Phase::Cleanup, Phase::Done)?;
+        // M1 ROOT LEASE: the spec closed — release (never inferred).
+        if release_root_lease(issue) {
+            println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
+        }
+        append_event_attrs(issue, "phase.completed", &a.actor, "cleanup", "success", "completed cleanup", &[("phase", "cleanup"), ("to", "done")])?;
+        append_event_attrs(issue, "phase.started", &a.actor, "done", "success", "started done", &[("phase", "done"), ("from", "cleanup")])?;
+        // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
+        // so the printed list + the `ad-hoc-scripts` event reflect the final
+        // scratch tree even when the cleanup entry predates it. Additive and
+        // best-effort — it never blocks the close.
+        surface_adhoc_scripts(issue, &a.actor, phase.as_str());
+        // Post the ONE `## Final Status` closing comment: the Orchestrator's
+        // outcome/doc-sync draft (`--body-file`) + the machine's final metrics.
+        let _ = post_final_status(issue, a.body_file.as_deref());
+        // G2: prune the issue's scratch dir at the done close (the final
+        // status already consumed the ad-hoc inventory). Best-effort.
+        if let Ok(root) = project_root() {
+            let _ = std::fs::remove_dir_all(root.join(".opencode").join("tmp").join(issue.to_string()));
+        }
+        // Mirror the done status onto the project Status field (issue stays OPEN).
+        let _ = sync_project_status(issue, "done");
+        println!("CLEANUP -> DONE: #{} labeled done (issue left OPEN for human close)", issue);
+        // Log the phase transition event; no `gh issue close` — the human closes manually.
+        append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("labeled done, awaiting human close ({})", to_str), &[("closed_as", to_str)])?;
+        return Ok(());
+    }
+    // canceled: the machine closes the issue (a canceled feature is not
+    // awaiting human review — it is abandoned).
+    let _ = sync_project_status(issue, "canceled");
+    // M1 ROOT LEASE: the spec closed — release (never inferred).
+    if release_root_lease(issue) {
+        println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as canceled)", issue);
+    }
+    run_gh(&["issue", "close", &issue.to_string(), "--reason", reason])?;
+    println!("CLOSED: #{} as {}", issue, to_str);
+    // Log the event under the issue's actual phase (canceled is an outcome,
+    // not a phase — it would pollute the per-phase aggregates otherwise).
+    append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success", &format!("closed as {}", to_str), &[("closed_as", to_str)])?;
+    Ok(())
+}

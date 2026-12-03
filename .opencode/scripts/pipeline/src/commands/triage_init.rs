@@ -3,6 +3,17 @@
 use crate::prelude::*;
 
 
+/// `triage-init` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    ensure_triage_a2a(issue, &a.actor)?;
+    Ok(())
+}
+
+
 /// Resolve the ephemeral A2A working file for a feature issue.
 pub(crate) fn triage_a2a_path(issue: u32) -> anyhow::Result<PathBuf> {
     Ok(project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("triage.md"))

@@ -87,3 +87,218 @@ pub(crate) fn audit_evidence(issue: u32, json: bool) -> anyhow::Result<()> {
     println!("Record verdict: pipeline-state.rs --action audit-record --issue {} --verdict success|restart [--phase <p> --reason <why>] [--body-file <audit-verdict.md>]", issue);
     Ok(())
 }
+
+
+/// `audit` — moved VERBATIM out of the dispatcher (ST-5 / AC2). UNGATED. The
+/// integrity gate runs first and FAILS CLOSED (exit 3) with no bundle.
+pub(crate) fn audit_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    // Fold-in of pipeline-audit.rs. The SI's judgment must never rest on a
+    // tampered record — always run the integrity gate as part of the bundle.
+    //
+    // FAIL CLOSED (#3243 harness defect (c)). This arm used to PRINT the
+    // tamper verdict and then fall straight through to `audit_evidence`,
+    // emitting a bundle (and, in `--json`, an `audit_ok` field) for a reader
+    // to consume. That is inverted: the one action whose stated purpose is
+    // "the SI's judgment must never rest on a tampered record" was the action
+    // that did not stop. Both refusal arms exit non-zero and emit NO bundle,
+    // so no downstream reader can consume a green result over a record the
+    // gate could not vouch for.
+    //
+    // TRI-STATE: `Unverified` (the scan could not complete) fails closed too.
+    // It is NOT "tampered" — the message says which it was, because
+    // "unreadable" and "altered" call for different operator responses.
+    let issue = req_issue(a)?;
+    match log_integrity_state() {
+        IntegrityState::Clean => {}
+        IntegrityState::Tampered(problems) => {
+            println!("RECORD INTEGRITY: TAMPER DETECTED ({}) — refusing the audit bundle", problems.len());
+            for p in &problems { println!("  {}", p); }
+            println!("FAILED CLOSED: no audit bundle was emitted. An audit must never rest on a tampered record — resolve the record (see REPORT) before re-running.");
+            append_event(issue, "audit", &a.actor, current_phase(issue).map(|p| p.as_str()).unwrap_or("audit"), "blocked", "record integrity gate refused the audit bundle: tamper detected")?;
+            std::process::exit(3);
+        }
+        IntegrityState::Unverified(why) => {
+            println!("RECORD INTEGRITY: COULD NOT VERIFY — refusing the audit bundle");
+            println!("  {}", why);
+            println!("FAILED CLOSED: no audit bundle was emitted. This is a MEASUREMENT failure, not evidence of tampering — an unreadable record is not a clean one. Restore the read (a concurrent writer, a lock, or a missing record dir) and retry; do NOT treat this as a tamper verdict.");
+            append_event(issue, "audit", &a.actor, current_phase(issue).map(|p| p.as_str()).unwrap_or("audit"), "blocked", "record integrity gate could not complete the scan; audit bundle refused")?;
+            std::process::exit(3);
+        }
+    }
+    audit_evidence(issue, a.json)?;
+    Ok(())
+}
+
+
+/// `audit-record` — moved VERBATIM out of the dispatcher (ST-5 / AC2).
+pub(crate) fn audit_record_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    // SI verdict: posts the `## Audit Verdict` comment AND records the metric
+    // event — one write path, one event, no separate `comment` step.
+    let issue = req_issue(a)?;
+    let verdict = a.verdict.as_deref().ok_or_else(|| anyhow::anyhow!("audit-record requires --verdict success|restart"))?;
+    // Guardrail (Spec #1499 false-PASS): `--verdict success` fails CLOSED
+    // unless the tester evidence substantiates a PASS under the plan's
+    // verification policy. A static-only PASS, a FAIL, or no Evidence
+    // comment cannot close a feature as done — the SI must restart instead.
+    if verdict == "success" {
+        // Spec #2944 CU-G (R-5.2): env-tagged evidence must be attributable
+        // to the intended environment — a forged/mismatched record blocks the
+        // success verdict (reject, never delete). Evaluated first so the
+        // rejection is surfaced independently of the comment verdict.
+        let env_check = check_env_evidence(req_issue(a)?);
+        if env_check.present && !env_check.valid {
+            let msg = format!("cannot record success: env evidence rejected — {}", env_check.reason);
+            append_event(req_issue(a)?, "audit-record", &a.actor, "audit", "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        let (_, _, _, _, verification_ok, reason, vnotes) = verification_status_with_notes(req_issue(a)?);
+        if !verification_ok {
+            let msg = format!("cannot record success: {}", reason);
+            append_event(req_issue(a)?, "audit-record", &a.actor, "audit", "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        for n in &vnotes {
+            println!("NOTE: {}", n);
+        }
+    }
+    // `phase` is derived from --phase for the Audit Verdict comment / event
+    // message — it is the RECORDED restart target (the phase the post-audit
+    // will exit to once the specialists have run). "audit" (the default)
+    // means a success verdict.
+    let phase = a.to_phase.as_deref().unwrap_or("audit");
+    let reason = a.reason.as_deref().unwrap_or("");
+    // Validate the restart target before any write: only the four real restart
+    // phases are legal, and they are the exits of the POST-AUDIT phase (the
+    // restart now routes audit → post-audit → <phase>; the Orchestrator runs
+    // the post-audit → <phase> transition after the specialists ran). `done`
+    // is rejected explicitly (a close, not a restart) — otherwise
+    // `--verdict restart --phase done` would leave the issue open in `done`
+    // with no close.
+    // Structured root cause (SI-decision data): restarts MUST classify WHY —
+    // defect (product code), technique (evidence/test method), environment
+    // (wedges/wedges-adjacent), scope (AC ambiguity/PO decision) — as an
+    // event attribute so improvement trends per category are queryable.
+    let mut root_cause_attr: Option<(&str, &str)> = None;
+    let restart_to = if verdict == "restart" {
+        let to = Phase::from_str(phase)
+            .ok_or_else(|| anyhow::anyhow!("audit-record restart requires --phase <backlog|planning|implementation|testing>"))?;
+        if to == Phase::Done {
+            anyhow::bail!("illegal restart phase: done");
+        }
+        if !is_legal_transition(Phase::PostAudit, to) {
+            anyhow::bail!("illegal restart phase: {}", phase);
+        }
+        if let Some(rc) = a.root_cause.as_deref() {
+            if !["defect", "technique", "environment", "scope"].contains(&rc) {
+                anyhow::bail!("invalid --root-cause: {} (expected defect|technique|environment|scope)", rc);
+            }
+            root_cause_attr = Some(("rootCause", rc));
+        }
+        Some(to)
+    } else {
+        None
+    };
+    // The Audit Verdict comment implies a label swap (audit → post-audit) —
+    // refuse to post it unless the issue is actually in the audit phase, so a
+    // failed label swap can never leave a posted verdict behind (no half-state).
+    let current = current_phase(issue)?;
+    if current != Phase::Audit {
+        let msg = format!("audit-record requires the issue to be in the audit phase (current: {})", current.as_str());
+        append_event(issue, "audit-record", &a.actor, current.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    // Machine-stamped round: the restart names the round the next dispatch is
+    // completing, so the timeline is round-tagged and the reason (missed-AC
+    // list) is scoped to that round.
+    let (round, _) = retry_state(issue);
+    // The Auditor's structured body: `--body-file` (the `## Audit Verdict`
+    // template draft, `.opencode/tmp/<issue>/audit-verdict.md`) if given, else
+    // the conventional draft path, else a machine-synthesized default. The
+    // machine owns the `## Audit Verdict` header + the `Verdict:` line +
+    // the footer (anti-spoofing); the Auditor owns the per-AC detail. The
+    // verdict is machine-known (`--verdict`), never parsed from the prose.
+    let default_body = if verdict == "success" {
+        format!("Verdict: **SUCCESS**\n\n{}", reason)
+    } else {
+        let rc_line = match a.root_cause.as_deref() {
+            Some(rc) => format!("Root cause: **{}**.\n\n", rc),
+            None => String::new(),
+        };
+        format!("Verdict: **RESTART → {} (round {})**\n\n{}Missed ACs to complete in round {}:\n{}", phase, round, rc_line, round, reason)
+    };
+    let raw_body = match a.body_file.as_deref() {
+        Some(f) => std::fs::read_to_string(f)
+            .map_err(|e| anyhow::anyhow!("cannot read --body-file {}: {}", f, e))?,
+        None => {
+            let conventional = project_root()?.join(".opencode").join("tmp").join(issue.to_string()).join("audit-verdict.md");
+            if conventional.exists() { std::fs::read_to_string(&conventional)? } else { default_body }
+        }
+    };
+    let detail = strip_leading_heading(&raw_body, "## Audit Verdict");
+    // Guarantee a machine-parseable verdict line (the template's first content
+    // line) so the audit/cleanup exit guards can read the verdict from the
+    // posted comment even when the Auditor's draft omitted it.
+    let detail = if detail.lines().any(line_has_audit_verdict) {
+        detail
+    } else {
+        let verdict_line = if verdict == "success" {
+            "Verdict: **SUCCESS**".to_string()
+        } else {
+            format!("Verdict: **RESTART → {} (round {})**", phase, round)
+        };
+        if detail.trim().is_empty() { verdict_line } else { format!("{}\n\n{}", verdict_line, detail) }
+    };
+    let body = ensure_author_footer(&format!("## Audit Verdict\n\n{}", detail), "auditor");
+    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("audit-{}.md", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(tmp.parent().unwrap())?;
+    std::fs::write(&tmp, body)?;
+    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+clear_comment_cache(issue);
+    let _ = std::fs::remove_file(&tmp);
+    let mut verdict_attrs: Vec<(&str, &str)> = vec![("verdict", verdict), ("phase", phase)];
+    if let Some(rc) = root_cause_attr { verdict_attrs.push(rc); }
+    // Spec size (best-effort): parsed from the posted plan's Effort line so
+    // rounds/rework can be normalized by size in trend analysis.
+    let sp = if verdict == "success" { parse_story_points(issue) } else { None };
+    let sp_str = sp.map(|pts| pts.to_string());
+    if let Some(s) = &sp_str {
+        verdict_attrs.push(("storyPoints", s.as_str()));
+        println!("SPEC SIZE RECORDED: {} story points", s);
+    } else if verdict == "success" {
+        println!("NOTE: no 'Effort: N story points' line found in the ## Triage Plan comment — spec size not recorded for trend normalization");
+    }
+    append_event_attrs(issue, "audit.verdict", &a.actor, phase,
+        if verdict == "success" { "passed" } else { "failed" },
+        reason, &verdict_attrs)?;
+    // Post any pending timeline-comment drafts (a restart's authored
+    // `fix-plan.md`, ...) BEFORE the destination
+    // `phase.started` is appended below. The plan-comment decision counts
+    // prior `implementation` `phase.started` entries to stamp
+    // `## Fix Plan (round N)`; flushing AFTER the destination entry
+    // double-counted it and stamped an off-by-one round (#2974). Mirror the
+    // `transition` handler's ordering.
+    post_pending_comments(issue, &a.actor, "audit", None, None)?;
+    // The verdict IS the decision — drive the audit → post-audit handoff.
+    // The post-audit phase is where the pipeline's self-improvement + the gate
+    // merge run: the Curator records the durable lesson (record-improvement),
+    // the specialists' pipeline edits are committed with the product-doc sync,
+    // and the product docs are synced. The RECORDED verdict (success, or
+    // restart + target phase — stamped on the `audit.verdict` event above and
+    // in the Audit Verdict comment) tells the Orchestrator where the post-audit
+    // exits to once the specialists have run: `transition post-audit →
+    // cleanup` on success, or `transition post-audit → <phase>` on a restart.
+    swap_phase_label(issue, Phase::Audit, Phase::PostAudit)?;
+    append_event(issue, "transition", &a.actor, "post-audit", "success", "audit -> post-audit (audit verdict recorded)")?;
+    append_event_attrs(issue, "phase.completed", &a.actor, "audit", "success", "completed audit", &[("phase", "audit"), ("to", "post-audit")])?;
+    append_event_attrs(issue, "phase.started", &a.actor, "post-audit", "success", "started post-audit", &[("phase", "post-audit"), ("from", "audit")])?;
+    if verdict == "success" {
+        println!("AUDIT PASS -> POST-AUDIT (auto): #{} entered post-audit", issue);
+    } else if let Some(to) = restart_to {
+        println!("AUDIT RESTART -> POST-AUDIT (auto): #{} entered post-audit (recorded target: {})", issue, to.as_str());
+    }
+    println!("AUDIT RECORDED: {} on #{}", verdict, issue);
+    Ok(())
+}
