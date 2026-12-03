@@ -261,34 +261,7 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                 &[("issue", &issue.to_string()), ("body_hash", hash.as_str())])?;
             println!("EDITED: #{} body replaced (body hash {})", issue, hash);
         }
-        "link-revision" => {
-            // Backfill a revision link the PO missed at intake (`feature.revised`
-            // on the NEW issue). Idempotent; validates the target. The SI runs this
-            // when a follow-up was filed without the `--revises` link.
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let issue = req_issue(a)?;
-            let rev = a.revises.ok_or_else(|| anyhow::anyhow!("link-revision requires --revises <N>"))?;
-            if !issue_exists(rev) {
-                anyhow::bail!("link-revision --revises {}: target issue does not exist or is unreadable", rev);
-            }
-            let rev_str = rev.to_string();
-            let already = read_issue_events(issue).iter().any(|e| {
-                e.event_name == "feature.revised"
-                    && e.attributes.get("revises").map(|v| v == &rev_str).unwrap_or(false)
-            });
-            if already {
-                println!("ALREADY LINKED: #{} already revises #{}", issue, rev);
-                return Ok(());
-            }
-            let phase = phase_of(a)?.as_str().to_string();
-            let intent = a.intent.as_deref().unwrap_or("unspecified");
-            append_event_attrs(issue, "feature.revised", &a.actor, &phase, "success", &format!("revises #{} (backfilled)", rev), &[("revises", rev_str.as_str()), ("intent", intent), ("backfilled", "true")])?;
-            println!("LINKED: #{} revises #{}", issue, rev);
-        }
+        "link-revision" => link_revision::run(a)?,
         "comment" => {
             if !actor_allowed(a.action.as_str(), &a.actor) {
                 append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
@@ -426,19 +399,7 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
             println!("COMMENTED: {} on #{}", prefix, issue);
             append_event(issue, "comment", &a.actor, phase.as_str(), "success", &format!("posted {} comment from {}", prefix, body_file))?;
         }
-        "post-comments" => {
-            // Manually trigger the timeline-comment posting (agents can flush
-            // pending drafts without a transition).
-            let issue = req_issue(a)?;
-            let phase = phase_of(a)?.as_str().to_string();
-            // Recovery: re-assemble + post a `## Triage Plan` comment that was lost
-            // to a failed transition-side post (API outage) BEFORE the generic
-            // flush — whose rework heuristic would otherwise compact a rework-shaped
-            // draft into a spurious `## Fix Plan` with no governing plan to fix
-            // (G-259 family; observed on #3036). Idempotent and non-fatal.
-            recover_missing_triage_plan(issue, &a.actor, &phase);
-            post_pending_comments(issue, &a.actor, &phase, None, None)?;
-        }
+        "post-comments" => post_comments::run(a)?,
         "reconcile-verdict" => {
             // SANCTIONED SUPERSEDE (#3152). The record can reach a state where a
             // round's verdict is posted but WRONG — e.g. a stale-by-head verdict, or a
@@ -912,42 +873,8 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
             post_pending_comments(issue, &a.actor, to.as_str(), Some(phase.as_str()), Some(to.as_str()))?;
             append_event_attrs(issue, "phase.started", &a.actor, to.as_str(), "success", &format!("started {}", to.as_str()), &[("phase", to.as_str()), ("from", phase.as_str())])?;
         }
-        "block" => {
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let issue = req_issue(a)?;
-            let phase = phase_of(a)?;
-            let reason = a.reason.as_deref().ok_or_else(|| anyhow::anyhow!("block requires --reason"))?;
-            let blocked_label = load_config()?.blocked.label.clone();
-            run_gh(&["issue", "edit", &issue.to_string(), "--add-label", &blocked_label])?;
-            let tmp = project_root()?.join(".opencode").join("tmp").join(format!("block-{}.md", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(tmp.parent().unwrap())?;
-            std::fs::write(&tmp, ensure_author_footer(&format!("## Status\n\nBlocked: {}", reason), &a.actor))?;
-            run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
-        clear_comment_cache(issue);
-            let _ = std::fs::remove_file(&tmp);
-            println!("BLOCKED: #{} ({})", issue, reason);
-            append_event_attrs(issue, "block", &a.actor, phase.as_str(), "success", &format!("blocked: {}", reason), &[("reason", reason)])?;
-        }
-        "unblock" => {
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let issue = req_issue(a)?;
-            let phase = phase_of(a)?;
-            let blocked_label = load_config()?.blocked.label.clone();
-            run_gh(&["issue", "edit", &issue.to_string(), "--remove-label", &blocked_label])?;
-            // No `## Status` comment on unblock — the block comment already recorded
-            // the reason, and a bare "Unblocked." adds no information (noise on #2734).
-            // The event log + label removal record the unblock.
-            println!("UNBLOCKED: #{}", issue);
-            append_event(issue, "unblock", &a.actor, phase.as_str(), "success", "unblocked")?;
-        }
+        "block" => block::run(a)?,
+        "unblock" => unblock::run(a)?,
         "close-issue" => {
             if !actor_allowed(a.action.as_str(), &a.actor) {
                 append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
@@ -1155,89 +1082,8 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
                     &[("worktree_path", &path), ("base", &base), ("commit", base_commit.as_str()), ("verified", "git-marker+toplevel")])?;
             }
         }
-        "remove-worktree" => {
-            // Removes a worktree after the developer has pushed. Plain removal
-            // refuses dirty worktrees — commit + push first.
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            guard_worktree_simulation("remove-worktree")?;
-            let issue = req_issue(a)?;
-            let path_arg = match a.worktree_path.as_deref() {
-                Some(p) => p.to_string(),
-                None => format!(".worktrees/{}", issue),
-            };
-            // Symmetric with create-worktree: anchor a relative path at the repo
-            // root so the same argument always names the same tree (#3197).
-            let path = resolve_worktree_path(&path_arg)?;
-            // Build artifacts (node_modules/dist — gitignored, created by pnpm
-            // install/build in the worktree) make plain `git worktree remove` fail
-            // with "Directory not empty" on Windows (observed on #2688/#633/#2700
-            // and every #2808 developer worktree). Pre-clean ONLY ignored files
-            // with `git clean -fdX` — tracked files and uncommitted changes
-            // survive, so the dirty-refusal guard below still protects uncommitted
-            // work. But pnpm leaves junction/symlink remnants in `node_modules`
-            // that `git clean -fdX` CANNOT remove, so a single pre-clean + remove
-            // still fails and leaks a deregistered physical dir on every pnpm-
-            // building developer worktree (G-018, re-observed 2026-09-05).
-            // Hardened: retry the pre-clean+remove, and on a second failure sweep
-            // the gitignored leftover debris directly (the deregistered worktree
-            // is scratch — tracked work is already committed+pushed, so removing
-            // the physical dir is safe), then `git worktree remove` again. This
-            // makes the recurring per-developer friction a one-shot no-op instead
-            // of a hand-cleaned error the dev must work around.
-            match remove_worktree_robust(&path) {
-                Ok(()) => {
-                    println!("WORKTREE REMOVED: {}", path);
-                    append_event(issue, "remove-worktree", &a.actor, phase_of(a)?.as_str(), "success", &format!("removed worktree {}", path))?;
-                }
-                Err(e) => {
-                    // Survived the dirty-refusal guard but the physical dir could
-                    // not be swept — surface the precise reason (do not swallow).
-                    append_event(issue, "remove-worktree", &a.actor, phase_of(a)?.as_str(), "failed", &format!("remove-worktree failed: {}", e))?;
-                    anyhow::bail!("remove-worktree failed: {}", e);
-                }
-            }
-        }
-        "update-plan" => {
-            // Single-issue model: the plan is the `## Triage Plan` timeline draft
-            // `.opencode/tmp/<issue>/triage-plan.md` (auto-posted on the feature
-            // issue). Replaces one whole `##` section of that draft with the new
-            // content, writing it back to the draft (idempotent per section — the
-            // machine reads it on the next `post-comments` flush / transition).
-            // Gated to the orchestrator.
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action))?;
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let issue = req_issue(a)?;
-            let phase = phase_of(a)?;
-            let section_key = a.section.as_deref().ok_or_else(|| anyhow::anyhow!("update-plan requires --section <key>"))?;
-            const PLAN_SECTIONS: &[&str] = &[
-                "software-architect", "ui-ux", "qa", "summary", "staffing", "deployment", "risks",
-            ];
-            if !PLAN_SECTIONS.contains(&section_key) {
-                anyhow::bail!("invalid --section: {} (expected one of {})", section_key, PLAN_SECTIONS.join(", "));
-            }
-            let draft = a.body_file.as_deref().ok_or_else(|| anyhow::anyhow!("update-plan requires --body-file <draft>"))?;
-            let raw_text = std::fs::read_to_string(draft)
-                .map_err(|e| anyhow::anyhow!("cannot read draft {}: {}", draft, e))?;
-            // Strip a UTF-8 BOM so `- [ ]` checkboxes keep their line-anchored shape.
-            let new_text = raw_text.strip_prefix('\u{feff}').unwrap_or(&raw_text).trim();
-            let draft_path = project_root()?
-                .join(".opencode").join("tmp").join(issue.to_string()).join("triage-plan.md");
-            let body = std::fs::read_to_string(&draft_path)
-                .map_err(|_| anyhow::anyhow!("triage-plan draft missing at {} — run the triage → implementation transition first", draft_path.display()))?;
-            // Strip a UTF-8 BOM so heading matching isn't broken on the first line.
-            let body = body.strip_prefix('\u{feff}').unwrap_or(&body);
-            let new_body = replace_section(body, section_key, new_text)?;
-            std::fs::write(&draft_path, &new_body)?;
-            println!("PLAN UPDATED: {} section '{}' replaced", draft_path.display(), section_key);
-            append_event(issue, "update-plan", &a.actor, phase.as_str(), "success", &format!("replaced section '{}' of triage-plan draft", section_key))?;
-        }
+        "remove-worktree" => remove_worktree::run(a)?,
+        "update-plan" => update_plan::run(a)?,
         "triage-init" => {
             // Creates the ephemeral A2A working file for the triage cluster at
             // `.opencode/tmp/<issue>/triage.md` (gitignored scratch) by seeding
@@ -1782,132 +1628,9 @@ this is a measurement, not a verdict."
             // Anti-tamper gate: the record is append-only and must never be rewritten.
             verify_integrity(a.json)?;
         }
-        "hardening-lock-open-issues" => {
-            // ST-1 one-shot hardening (AC1/AC2, REQ-01/REQ-02): lock every currently-
-            // OPEN pipeline issue the state machine tracks so no untrusted comment can
-            // land while the PR is PUBLIC. NON-GOALS: no close/cancel/unlabel; do NOT
-            // touch `temp:` harness issues; do NOT disable Issues; do NOT redact bodies.
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                let _ = append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action));
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let repo = gh_repo()?;
-            let json = run_gh(&["issue", "list", "--state", "open", "--json", "number,labels,title"])?;
-            let parsed: serde_json::Value = serde_json::from_str(&json)?;
-            let mut locked = 0u32;
-            let mut skipped = 0u32;
-            let mut failed = 0u32;
-            if let Some(arr) = parsed.as_array() {
-                for item in arr {
-                    let number = item.get("number").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    if number == 0 { skipped += 1; continue; }
-                    let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
-                    // The validation harness creates scratch issues titled `temp: <test>`,
-                    // which must stay commentable (they need comment + close during a run).
-                    if title.trim_start().to_ascii_lowercase().starts_with("temp:") { skipped += 1; continue; }
-                    let is_pipeline = item.get("labels").and_then(|l| l.as_array())
-                        .map(|a| a.iter().filter_map(|x| x["name"].as_str()).any(|n| PIPELINE_ISSUE_LABELS.contains(&n)))
-                        .unwrap_or(false);
-                    if !is_pipeline { skipped += 1; continue; }
-                    // Per-issue resilience: ONE lock failure must not abort the whole
-                    // hardening pass (a single 404/403 on one issue should not leave the
-                    // remaining OPEN pipeline issues unlocked). Record the diagnostic,
-                    // continue, and surface the aggregate counts at the end.
-                    match lock_issue(&repo, number) {
-                        Ok(()) => {
-                            locked += 1;
-                            println!("LOCKED: #{} ({})", number, title);
-                        }
-                        Err(e) => {
-                            failed += 1;
-                            println!("LOCK FAILED: #{} ({}) — {}", number, title, e);
-                        }
-                    }
-                }
-            }
-            println!("HARDENING: locked {} open pipeline issue(s); skipped {} non-pipeline/temp issue(s); failed {}", locked, skipped, failed);
-            append_event(req_issue(a).unwrap_or(0), "hardening.lock-open-issues", &a.actor, "unknown", "success",
-                &format!("locked {} open pipeline issue(s); skipped {} non-pipeline/temp; failed {}", locked, skipped, failed))?;
-        }
-        "interaction-limit" => {
-            // ST-3 temporal belt-and-suspenders (AC2/AC4, REQ-02/REQ-04): set the repo
-            // interaction limit to `collaborators_only` for the configured window.
-            // NON-GOALS: interaction limits are TEMPORARY by design — do NOT present
-            // this as permanent; do NOT disable Issues; do NOT use `contributors_only`
-            // /`existing_users` (both admit non-collaborators).
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                let _ = append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action));
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let repo = gh_repo()?;
-            set_repo_interaction_limit(&repo)?;
-            println!("INTERACTION LIMIT SET: collaborators_only (six_months) on {}", repo);
-            append_event(req_issue(a).unwrap_or(0), "interaction-limit", &a.actor, "unknown", "success",
-                &format!("repo interaction limit set to collaborators_only (six_months) on {}", repo))?;
-        }
-        "close-dependabot-prs" => {
-            // ST-2 one-shot (AC1/R-1, G-097): close every currently-OPEN pull request
-            // authored by the Dependabot bot (`app/dependabot`) so version-update
-            // noise exits the pipeline. NON-GOALS: no merge/branch edits; do NOT
-            // close human-authored PRs (author filter is the whole safety guarantee);
-            // do NOT disable issues or touch Dependabot **security** updates (a
-            // separate repo Security setting). Single-writer: the close write rides
-            // the state machine, never an agent `gh`.
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                let _ = append_event(req_issue(a).unwrap_or(0), a.action.as_str(), &a.actor, "unknown", "blocked", &format!("actor {} not allowed to {}", a.actor, a.action));
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let repo = gh_repo()?;
-            // Enumerate open PRs; only Dependabot-bot-authored ones are closed. The
-            // raw REST `/pulls` list reports the bot as `user.login = "dependabot[bot]"`
-            // (the GraphQL `author` projection, used by `gh pr list --json author`,
-            // normalizes it to `app/dependabot`). Match BOTH forms so the live-REST
-            // filter (the real contract, verified 2026-09-03 — G-097) never skips
-            // dependabot PRs while still never matching a human PR.
-            let json = gh_api_raw(&[format!("repos/{}/pulls?state=open&per_page=100", repo)])?;
-            let parsed: serde_json::Value = serde_json::from_str(&json)?;
-            let mut closed = 0u32;
-            let mut skipped = 0u32;
-            let mut failed = 0u32;
-            if let Some(arr) = parsed.as_array() {
-                for item in arr {
-                    let number = item.get("number").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    if number == 0 { skipped += 1; continue; }
-                    let author = item.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or("");
-                    // ONLY the Dependabot bot's version-update PRs are closed; a
-                    // human PR is never matched (author is the safety invariant).
-                    let is_dependabot = author == "dependabot[bot]" || author == "app/dependabot";
-                    if !is_dependabot { skipped += 1; continue; }
-                    // Per-PR resilience: one close failure must not abort the whole
-                    // pass. A 404 = wrong method/route, 422 = bad enum — both are
-                    // CONTRACT defects (G-097) and MUST abort (not be classed as an
-                    // environment wedge); a 403 is a permissions wedge (environment).
-                    match close_pr(&repo, number) {
-                        Ok(()) => {
-                            closed += 1;
-                            println!("CLOSED: #{} (app/dependabot)", number);
-                        }
-                        Err(e) => {
-                            let es = e.to_string();
-                            if es.contains("404") {
-                                anyhow::bail!("close-dependabot-prs: contract defect (G-097) — 404 wrong method/route on #{}: {}", number, es);
-                            }
-                            if es.contains("422") {
-                                anyhow::bail!("close-dependabot-prs: contract defect (G-097) — 422 bad enum on #{}: {}", number, es);
-                            }
-                            failed += 1;
-                            println!("CLOSE FAILED: #{} — {}", number, e);
-                        }
-                    }
-                }
-            }
-            println!("DEPENDABOT PRS: closed {} open dependabot PR(s); skipped {} non-dependabot/unknown PR(s); failed {}", closed, skipped, failed);
-            append_event(req_issue(a).unwrap_or(0), "close-dependabot-prs", &a.actor, "unknown", "success",
-                &format!("closed {}, skipped {}, failed {}", closed, skipped, failed))?;
-        }
+        "hardening-lock-open-issues" => hardening_lock_open_issues::run(a)?,
+        "interaction-limit" => interaction_limit::run(a)?,
+        "close-dependabot-prs" => close_dependabot_prs::run(a)?,
         "set-permission" => {
             // The SI-owned writer for `opencode.json` agent permission rules in
             // the V2 ordered `agents.<role>.permissions` array (the rest of the
@@ -1935,38 +1658,7 @@ this is a measurement, not a verdict."
                 append_event(issue, "set-permission", &a.actor, "unknown", "success", &summary)?;
             }
         }
-        "human.review" => {
-            // The operator's accept/reject at the `done` human-review window
-            // (research/27 §4.1b) — the ONLY action that records the outcome the
-            // acceptance metric pairs with. The human cannot invoke the machine
-            // directly (they have no `--agent` identity in the sandbox), so the
-            // Product Owner — the human-facing intake/hand-off proxy — records the
-            // decision on the operator's behalf. Additive and non-mutating: it never
-            // reopens the issue or changes its phase (a post-merge defect is a
-            // follow-up `revises: #N` spec, never a reopen). `accept` → outcome
-            // `success`; `reject` → outcome `failed` (a revealed rejection even when
-            // no follow-up spec is ever filed).
-            if !actor_allowed(a.action.as_str(), &a.actor) {
-                println!("BLOCKED: actor {} not allowed to {}", a.actor, a.action);
-                return Ok(());
-            }
-            let issue = req_issue(a)?;
-            let decision = a.decision.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-            if !matches!(decision.as_str(), "accept" | "reject") {
-                anyhow::bail!("human.review requires --decision accept|reject");
-            }
-            let phase = phase_of(a)?.as_str().to_string();
-            let note = a.note.as_deref().unwrap_or("").trim().to_string();
-            let reviewer = a.reviewer.as_deref().unwrap_or("").trim().to_string();
-            let outcome = if decision == "accept" { "success" } else { "failed" };
-            append_event_attrs(issue, "human.review", &a.actor, &phase, outcome,
-                &format!("human review: {} at the done window", decision),
-                &[("decision", decision.as_str()), ("note", note.as_str()), ("reviewer", reviewer.as_str())])?;
-            println!(
-                "HUMAN REVIEW RECORDED: {} on #{} (reviewer: {})",
-                decision, issue, if reviewer.is_empty() { "unspecified" } else { reviewer.as_str() }
-            );
-        }
+        "human.review" => human_review::run(a)?,
         "dispatch" => {
             // Record the commit a role was dispatched against, BEFORE it runs
             // (#3201): "the role is working" and "the dispatch never started" used

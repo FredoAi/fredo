@@ -33,6 +33,8 @@ mod app {
     pub(crate) mod verify;
     pub(crate) mod health;
     pub(crate) mod improvement;
+    pub(crate) mod actor_gate;
+    pub(crate) mod verb_flows;
 }
 
 mod adapters;
@@ -79,6 +81,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::verify::*;
     pub(crate) use crate::app::health::*;
     pub(crate) use crate::app::improvement::*;
+    pub(crate) use crate::app::actor_gate::*;
     pub(crate) use crate::adapters::gh_cli::*;
     pub(crate) use crate::adapters::git_cli::*;
     pub(crate) use crate::adapters::fs_workspace::*;

@@ -1,6 +1,16 @@
 //! The verb helpers shared by the command modules (`req_issue`).
 
 pub(crate) mod run_action;
+pub(crate) mod link_revision;
+pub(crate) mod post_comments;
+pub(crate) mod block;
+pub(crate) mod unblock;
+pub(crate) mod update_plan;
+pub(crate) mod human_review;
+pub(crate) mod interaction_limit;
+pub(crate) mod hardening_lock_open_issues;
+pub(crate) mod close_dependabot_prs;
+pub(crate) mod remove_worktree;
 pub(crate) mod help;
 pub(crate) mod context;
 pub(crate) mod set_permission;
