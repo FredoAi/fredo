@@ -544,3 +544,40 @@
   nominal sum. **The row must be run in EACH render state whose pinned stack differs** — with a ticker
   present and absent.
   **Edge:** a long outcome sentence (clip paint, not layout); reduced motion.
+
+---
+
+## #3285 extension — the order row in the 3-row composer
+
+> Spec **#3285** keeps the order ticker on its own row (AC-4 is a PRESERVE-check — the ticker was already
+> its own row) inside the redesigned card. The order LOOP (gate, confirmation, undo, one-action rule,
+> reply) is a NON-GOAL. **Verification policy: live.** Ranges read at tip `545d0d7` (PROVISIONAL per G-549).
+
+- [ ] **F-46 (R-4.1/R-4.2 / AC-4 — PRESERVE, LIVE) — the order row is its own bounded row and `data-order-capture` survives.**
+  With an active order (a running/needs-confirmation/done `orderFlight`), read the ticker
+  `[data-testid="fredo-order-ticker"]` (`data-order-state` / `data-order-target-app`), its parent band
+  relative to the input row, and the composer root's `data-order-capture`.
+  **Expected:** the ticker renders in its OWN bounded row BELOW the input row at `ORDER_TICKER_ROW_H`
+  (24 px) — distinct from the textarea's row; the hooks carry the order's state + target app; the Undo
+  control (`fredo-order-undo`) renders only when the order is `done` (removed from the tree, never
+  rendered-but-disabled); the root carries `data-order-capture` (`idle` at rest; `armed`/`starting`/
+  `listening` during a hold) on EVERY render.
+  **FAIL if:** the ticker renders inline with the textarea, the hooks are missing, or `data-order-capture`
+  is absent/changed.
+  **Mutation that MUST redden it:** re-inline the ticker into the input row → the "own row" clause reddens;
+  AC-4 is a PRESERVE-check, so an "exists" assertion is not evidence.
+  - **Edge:** no order (row ABSENT, no dead row); an order present; light + dark.
+  - **Capture point:** the away-overlay composer with an active `orderFlight`.
+  - **Cross-ref:** `companion` F-330/F-331.
+
+- [ ] **F-47 (layout / G-253, LIVE) — the order row is charged into the card height (no overlap).**
+  At the narrowest supported viewport, with a 5-line draft AND the order row present, measure the composer
+  card's rect against the avatar rect and the command bar.
+  **Expected:** zero intersection and the declared separation; the card's height is the DERIVED
+  `composerBoxHeight` — **92/120 empty, 188/216 maxed** with the context row charged ALWAYS — NOT
+  `COMPOSER_MAX_H + ORDER_TICKER_ROW_H` (which double-counts/omits the context row) and never a literal
+  `96`/`184`. **FAIL if:** any overlap at that state, or the assertion pins a nominal sum instead of the
+  derived `composerBoxHeight`. Run it in EACH render state whose pinned stack differs (order row present
+  and absent).
+  - **Edge:** a long outcome sentence (clip paint, not layout); reduced motion.
+  - **Cross-ref:** `companion` F-326; `region-order` F-23.
