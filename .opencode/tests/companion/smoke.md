@@ -693,9 +693,13 @@
       `open`/`cancel`/`blocked` AND is the one CG-1's own inputs select; `observed.*` is ALL null iff
       `validity.armsValid` is false; exactly one of F-309/F-310/F-311 is scored and the other two are
       recorded `N/A — decision.cudaGate.verdict = "<x>"`; `provenance.extendedBy[]` carries one entry whose
-      `issue` is `3282` with `ruleCommit` equal to `decision.cudaGate.ruleCommit`; hashes identical.
+      `issue` is `3282` with `ruleCommit` equal to `decision.cudaGate.ruleCommit`; `provenance.testedCommit`
+      equals `arms-run.json.testedCommit` (the ARMS run — not the ladder's) while
+      `provenance.ladderTestedCommit` is retained and equals `measured-at.json.measuredTip`; hashes
+      identical.
       **FAIL if:** a key is missing; the verdict disagrees with its own inputs; a blocked arm carries a
-      number; the two `ruleCommit` copies differ; the re-run moves the hash.
+      number; the two `ruleCommit` copies differ; the re-run moves the hash; the headline `testedCommit`
+      EQUALS `ladderTestedCommit` (one stamp covering both — the borrowed-provenance defect).
 - [ ] S-79: **The engine answers on Vulkan0, and the store proves the run.** One serialized step:
       `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3282 -EnvId spec3282 -EnvSlot <free n>
       -RequireIsolation`; resolve the store port with the telemetry-query skill; `fredo companion score
