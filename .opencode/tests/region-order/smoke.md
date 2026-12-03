@@ -20,3 +20,7 @@
       filePath=".opencode/tmp/3246/e2e/smoke.jpeg")` succeeds on Fredo's own window.
 - [ ] **S-7: Region receipt reaches telemetry** — after one region turn, the `telemetry-query` skill returns
       a `companion.injection` row with `regionScope="region"` (a blank result is a FAILED DRIVE, not a pass).
+- [ ] **S-8: Region control in the 3-row context row (#3285).** Place Fredo over Wireframe; the composer
+      root renders with `data-region-scope="app"`; the region control
+      `[data-testid="fredo-companion-composer-region"]` renders in the CONTEXT row (beside the chip, above
+      the textarea) and measures ≥ 24×24 CSS px; console clean.
