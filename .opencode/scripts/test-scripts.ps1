@@ -9586,6 +9586,7 @@ $scripts = @(
   "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
   "check-ui-surface-declared.ps1",
+  "check-a11y-rows-declared.ps1",
   "cargo-isolated.ps1",
   "window-a11y.ps1",
   "product-subtree-diff.ps1",
@@ -9780,6 +9781,20 @@ Test-Script "plan-drivability: composes the UI-surface gate as a child (REQ-10)"
     throw "the census no longer names check-ui-surface-declared.ps1 - the UI gate is unreachable (one command, one exit code is the whole design)"
   }
   return "census composes the UI-surface gate"
+}
+Test-Script "a11y-rows-declared: -SelfTest passes all ten controls" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-a11y-rows-declared.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "a11y-rows-declared self-test failed (exit $code): $text" }
+  return "a11y-rows-declared self-test passes"
+}
+Test-Script "plan-drivability: composes the a11y-row gate as a child (ST-5)" {
+  $src = [System.IO.File]::ReadAllText(".opencode/scripts/check-plan-drivability.ps1")
+  if ($src -notmatch 'check-a11y-rows-declared\.ps1') {
+    throw "the census no longer names check-a11y-rows-declared.ps1 - the a11y-row gate is unreachable (one command, one exit code is the whole design)"
+  }
+  return "census composes the a11y-row gate"
 }
 Test-Script "product-subtree-diff: -SelfTest passes both controls" {
   $out = & powershell -NoProfile -File ".opencode/scripts/product-subtree-diff.ps1" -SelfTest 2>&1

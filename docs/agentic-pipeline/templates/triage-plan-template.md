@@ -87,6 +87,12 @@ or, in place of the reason, an approved override:
     N/A
     **Design override:** <path> | why: <why a user can never SEE that path's effect>
 
+and, when the plan declares motion and/or interactive controls, the record also carries an
+ordinary UNINDENTED line (never the section's first content line):
+
+    **Motion/chrome:** present | <the animated surface(s) and/or interactive control(s)>
+    **Motion/chrome:** none | reason: <the surface has neither motion nor interactive chrome>
+
 and, when the plan's file list touches product docs/guidance (`docs/**.md`, excluding
 `docs/agentic-pipeline/`), the `N/A` also carries a **Copy contract:** block —
 `- true: <claim> | row: <id>` and `- false: <claim> | row: <id>`. A doc cited BY LINE RANGE is not
@@ -131,6 +137,14 @@ doc cited that way owes the contract by discipline and says so in the plan.>
 
 | REQ | Test case | Expected | Edge cases |
 |-----|-----------|----------|------------|
+
+> **Perceptual a11y rows (conditional — AC1/AC4).** When the `## UI/UX Expert` section declares
+> `**Motion/chrome:** present` (or the plan's file list names any `apps/ui/` path), this table MUST
+> carry one data row per id — `A11Y-FOCUS`, `A11Y-REDUCED-MOTION`, `A11Y-TARGET-SIZE` — with the id
+> as the LEADING token of the Test-case cell. A `**Motion/chrome:** none | reason: <why>` line
+> records the omission, so the rows are not required. The row DEFINITIONS are single-sourced in
+> `docs/agentic-pipeline/playbooks/qa-expert.md` ("### Perceptual a11y rows (single-sourced)") and
+> are NOT restated here (AC4).
 
 <plus pass/fail criteria, required test data, non-functional checks>
 

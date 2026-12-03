@@ -125,6 +125,31 @@ if ($uiCode -ne 0) {
   $problems += "the UI-surface gate refused (see the UI-surface PROBLEM lines above)"
 }
 
+# ST-5 (spec #3306): the a11y-row gate runs as a SECOND child of this census, mirroring the
+# UI-surface block above - ONE entry point, ONE merged verdict. No new permission grant: a
+# child process is not a shell-command grant, and opencode.json is human-owned.
+$a11yScript = Join-Path $PSScriptRoot "check-a11y-rows-declared.ps1"
+if (-not (Test-Path -LiteralPath $a11yScript)) {
+  Write-Output "PROBLEM: the a11y-row gate is missing ($a11yScript) - the planning exit cannot judge the motion/chrome declaration"
+  if ($WarnOnly) { Write-Output "RESULT: WARN (omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: NOT DRIVABLE"; exit 2
+}
+$a11yArgs = @()
+if ($WarnOnly) { $a11yArgs += '-WarnOnly' }
+if ($File) { $a11yArgs += @('-File', $File) } elseif ($Issue -gt 0) { $a11yArgs += @('-Issue', [string]$Issue) }
+$a11yOut = & powershell -NoProfile -File $a11yScript @a11yArgs 2>&1
+$a11yCode = $LASTEXITCODE
+foreach ($line in @($a11yOut)) { Write-Output ([string]$line) }
+if ($a11yCode -eq 2) {
+  # "could not run" must NEVER read as a refusal (1) or as clean (0) - exit 2 propagates.
+  if ($WarnOnly) { Write-Output "RESULT: WARN (the a11y-row gate could not run; omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: ERROR (the a11y-row gate could not run)"
+  exit 2
+}
+if ($a11yCode -ne 0) {
+  $problems += "the a11y-row gate refused (see the a11y-row PROBLEM lines above)"
+}
+
 if ($problems.Count -eq 0) {
   Write-Output "RESULT: DRIVABLE (no undrivable QA rows)"
   exit 0

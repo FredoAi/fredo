@@ -85,6 +85,22 @@ the section's first NON-HEADING content line, so the `### Design Assets` heading
   Precedent: this file's own "An N/A on a docs-only slice may still carry a verifiable copy
   contract" (#3153) — a name-only check passed an unqualified "Yes!" that named every right thing
   and still misled the user.
+- **The motion/chrome declaration (AC1/AC3).** When the plan ships motion or an interactive
+  control, record it as an ordinary UNINDENTED line — never the section's FIRST content line (that
+  line is the disposition, so a `**Motion/chrome:**` line there reads as a pinned section). Two
+  forms, copied verbatim (the planning-exit check `.opencode/scripts/check-a11y-rows-declared.ps1`
+  matches these literals):
+
+  ```
+  **Motion/chrome:** present | <the animated surface(s) and/or interactive control(s)>
+  **Motion/chrome:** none | reason: <one sentence: the surface has neither motion nor interactive chrome>
+  ```
+
+  A `present` declaration (or a plan that names any `apps/ui/` path) REQUIRES the three perceptual
+  a11y rows in the `## QA Expert` section; a `none` with a non-empty `reason:` RECORDS the omission,
+  so the rows are not required. The row definitions are single-sourced in
+  `playbooks/qa-expert.md` ("### Perceptual a11y rows (single-sourced)") — a plan references the ids
+  and never restates the row text.
 
 Record the direction because the capsule is discarded when the spec closes: the posted plan is the
 only durable statement of what the surface committed to (research/49, Gap B).
