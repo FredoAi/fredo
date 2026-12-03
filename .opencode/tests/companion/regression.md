@@ -361,8 +361,13 @@
 
 ## R-33 — Teleport choreography + joke/game/bubble/avatar behaviors unchanged after the entity extraction
 
-- [ ] R-33: Exercise a same-window and a cross-window teleport (timing), single-click joke, double-click TicTacToe (250 ms discriminator), and the speech-bubble side-choosing/anchoring; probe the avatar's 80×100 geometry + the 58-rect set.
+- [ ] R-33: Exercise a same-window and a cross-window teleport (timing), single-click joke, double-click TicTacToe (250 ms discriminator), and the speech-bubble side-choosing/anchoring; probe the avatar's per-seat geometry (Home seat **160 × 160**, away OVERLAY **80 × 100** — `#3284` re-cut, old text quoted below) + the 58-rect set.
   **Expected:** the extraction of `CompanionEntity` does not alter R-1..R-5 / R-13 / R-19..R-21 — teleport out ≈400 ms / in ≈400 ms + ~50 ms settle, the `isTeleportingRef` guard, the joke/vision flows, the 240×120 bubble + 208×268 game bubble, the `above > right > left > below` ranking, the frozen 58 base rects, and the `AVATAR_SM` clamp/anchor math are byte/behaviour-identical. Reference F-59/F-60 + #2853 R-13 + #2854 R-19..R-21.
+  - **`#3284` re-cut (old text, quoted):** *"probe the avatar's 80×100 geometry"*. The avatar's box is
+    PER SEAT now: the HOME seat is **160 × 160 at 1:1** (`AVATAR_SEAT.home`) and only the
+    away/floating OVERLAY is 80 × 100 (`AVATAR_SEAT.overlay`, the `AVATAR_SM` clamp/anchor alias, which
+    stays byte-identical). Read the box on the surface the leg mounts; never score an 80 × 100 seat as a
+    PASS. The frozen-58-rect clause is already DEAD under #3210 (see the row's own re-points).
   - **Edge:** a status/teleport mid-joke; the seat and overlay both consume the same entity without double-firing the joke/game.
 
 ## R-34 — Persisted keys/ranges untouched (`Fredo_companion_visible`, `Fredo_companion_idle_timeout`)
@@ -373,7 +378,14 @@
 ## R-35 — Seat slot always present ⇒ launcher column height constant (no CLS)
 
 - [ ] R-35: Measure the centred-column height + command-bar `getBoundingClientRect().y` in all three states — OFF, ON-home, ON-away — and after an auto-return settle, at default and 700×900 widths.
-  **Expected:** the seat slot (80×100 + `mb="4"`) is rendered UNCONDITIONALLY; the column height and the command-bar `y` are constant (≤1 px) across OFF / ON-home / ON-away / post-auto-return; no new scrollbar/overflow/clip. Reference F-64 + #2852 R-29.
+  **Expected:** the seat slot (**160 × 160** + `mb="4"` — `#3284` re-cut; old text quoted below) is rendered UNCONDITIONALLY; the column height and the command-bar `y` are constant (≤1 px) across OFF / ON-home / ON-away / post-auto-return; no new scrollbar/overflow/clip. Reference F-64 + #2852 R-29.
+  - **`#3284` re-cut (old text, quoted):** *"the seat slot (80×100 + `mb="4"`)"*. The slot is sized from
+    `AVATAR_HOME_SEAT_CSS` (`LauncherShell.tsx:1790`) — **160 × 160** at 1:1 — so the wrapper's
+    `offsetWidth`/`offsetHeight` read **160 / 160 ±1** in all three states and the `mb="4"` (16 px) band
+    is unchanged. `80 × 100` is the away/floating OVERLAY box only, never the slot's. The column height
+    and the command-bar `y` moved BY DESIGN (#3284: the seat grew 100 → 160 tall, so the bar sits ~60 px
+    lower) — take the constraint as *equality across the four states*, never as a comparison against a
+    pre-#3284 `y`.
 
 ## R-36 — Token-native + console clean / no re-render loop after the location state
 
@@ -493,10 +505,14 @@
 - [ ] R-40: Measure the seat-slot WRAPPER `offsetWidth`/`offsetHeight` + the command-bar
       `getBoundingClientRect().y` with the companion OFF, ON-at-home, ON-away, and DURING a hold
       (a Space `down` with the bar focused); check `scrollHeight`/overflow at default and 700×900.
-  **Expected:** the wrapper stays exactly 80×100 with `margin-bottom: 16px` and the column centre-x
+  **Expected:** the wrapper stays exactly **160 × 160** (`#3284` re-cut; old text quoted below) with `margin-bottom: 16px` and the column centre-x
       matches within ±1 px; the command-bar `y` is constant within ±1 px in every state INCLUDING
       during a hold (a listening cue must not shift the layout); no new scrollbar/overflow/clip.
       Reference R-35 + `launcher` R-35 (the Chakra numeric-token pin).
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper stays exactly 80×100"*. The slot wrapper reads
+    `offsetWidth` = **160** / `offsetHeight` = **160** ±1 in every state now (`AVATAR_HOME_SEAT_CSS`);
+    `80 × 100` belongs to the away floating OVERLAY, not to the slot. The Chakra numeric-token hazard
+    re-points with the magnitude: a bare numeric `width={160}` would resolve to `sizes.160` (640 px).
 
 ## R-41 — Console clean / no re-render loop / no leaked listeners from the new trigger
 
@@ -611,9 +627,13 @@
       `offsetWidth`/`offsetHeight`/`margin-bottom`, and `scrollHeight` vs `clientHeight` with a
       reply shown vs. not, at the default size AND the shipped minimum 900×600; include a resize
       and a re-anchor.
-  **Expected:** `|Δy| ≤ 1 px` and the wrapper exactly 80×100 + 16 px in every state; no new
+  **Expected:** `|Δy| ≤ 1 px` and the wrapper exactly **160 × 160** (`#3284` re-cut; old text quoted below) + 16 px in every state; no new
       scrollbar/overflow/clip; the surface does NOT participate in the launcher column's layout
       (a re-anchor must not move the seat or the bar). Reference R-35 + #2870 R-35 + launcher R-45.
+  - **`#3284` re-cut (old text, quoted):** *"the wrapper exactly 80×100 + 16 px"*. The slot wrapper is
+    **160 × 160** ±1 (`AVATAR_HOME_SEAT_CSS`) + the unchanged 16 px `mb="4"`; `80 × 100` is the away
+    floating OVERLAY box, not the slot's. The CLS claim is unchanged in shape (the wrapper owns the
+    footprint), only the magnitude moved.
 
 ## R-49 — Game card 208×268, on-screen containment, token-native, console clean
 
@@ -811,11 +831,17 @@
 
 - [ ] R-59: Read the avatar root's `offsetWidth`/`offsetHeight` and `data-avatar-clip` in every state
       (old + new); confirm no `<svg>` exists inside the avatar root.
-  **Expected:** the footprint is 80×100 in EVERY state; each state reports its own applied clip;
-      `fredoAvatarSizes.test.ts` passes UNMODIFIED (the size values do not move).
+  **Expected:** the footprint is PER SEAT in EVERY state — the HOME seat **160 × 160** and the
+      away/floating OVERLAY **80 × 100** (`#3284` re-cut; old text quoted below); each state reports its
+      own applied clip;
+      `fredoAvatarSizes.test.ts` asserts the two declared boxes (RE-POINTED by #3284 ST-6, not relaxed).
   **INVERTED (#3210):** the previous "58 base rects byte-identical / geometry suite UNMODIFIED"
       expectation is RETIRED with the module (R-20's inversion carries the same change). Replacement
       rows: `fredo-avatar/functional.md` F-AV-3 / F-AV-12.
+  - **`#3284` re-cut (old text, quoted):** *"the footprint is 80×100 in EVERY state"* / *"the size values
+    do not move"*. One box for both surfaces no longer holds: `AVATAR_SEAT` declares two (`home`
+    160 × 160 at 1:1, `overlay` 80 × 100 at 1014:1264) and the size suite was re-derived to assert
+    exactly that. A seat leg reading 80 × 100 is a FAIL.
   - **Edge:** a state that resizes the box = FAIL; reduced motion must not change the size.
 
 ## R-60 — Joke / TicTacToe / bubble / presence / persisted keys untouched
@@ -826,7 +852,8 @@
       is not persisted.
   **Expected:** R-1..R-5, R-13, R-21, R-33..R-49, R-53..R-57 still hold — the 240×120/grown reply,
       the 208×268 game card, the `above > right > left` placement, the streaming cursor, the
-      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper 80×100 + 16 px, and
+      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper **160 × 160** + 16 px
+      (`#3284` re-cut — was 80 × 100; the 80 × 100 box is the away OVERLAY only), and
       the persisted keys/ranges are byte/behaviour-identical. The vocabulary change adds no new
       persisted key and mutates none.
   - **Edge:** a status driven mid-joke/mid-stream; a teleport mid-status; an auto-return at the idle
@@ -839,8 +866,12 @@
       idle mascot's reduced-motion rule still resolves to a static, fully-visible figure.
   **Expected:** under `prefers-reduced-motion: reduce` motion is suppressed while the distinguishing
       frame stays legible — never `opacity:0`, never a strobe (WCAG 2.3.1); the pre-existing idle
-      bob/glow suppression and teleport crossfade are unchanged; the figure stays 80×100 and fully
+      bob/glow suppression and teleport crossfade are unchanged; the figure stays **160 × 160** on the
+      HOME seat (**80 × 100** on the away OVERLAY — `#3284` re-cut; old text quoted below) and fully
       opaque. Reference R-19/#2850 F-19 + F-122.
+  - **`#3284` re-cut (old text, quoted):** *"the figure stays 80×100 and fully opaque"*. The seat figure
+    is **160 × 160** at 1:1 now (`AVATAR_SEAT.home`); reduced motion suppresses ANIMATION only — it must
+    not change either box. The overlay figure stays 80 × 100.
   - **Edge:** the fill must not introduce a new animated element that bypasses the reduced-motion
     block; a `!important`-free rule that loses specificity to the fill is a FAIL.
 
@@ -912,7 +943,8 @@
       and confirm `isAway` is not persisted; let a short idle auto-return fire.
   **Expected:** R-33..R-49 / R-53..R-62 still hold — the 240×120 base / grown+scroll reply,
       the 208×268 game card, the `above > right > left` placement, the streaming cursor, the
-      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper 80×100 + 16 px, and
+      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper **160 × 160** + 16 px
+      (`#3284` re-cut — was 80 × 100; the 80 × 100 box is the away OVERLAY only), and
       the persisted keys/ranges are byte/behaviour-identical. The structured-reply slice adds NO
       persisted key and mutates none; the reply surface renders only the reply text (no markup).
   - **Edge:** a status driven mid-joke/mid-stream; a teleport mid-generation; an auto-return at the
@@ -997,7 +1029,8 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
       and confirm `isAway` is not persisted.
   **Expected:** R-1..R-5, R-33..R-49, R-53..R-65 still hold — the 240×120 base / grown+scroll reply,
       the 208×268 game card, the `above > right > left` placement, the streaming cursor, the
-      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper 80×100 + 16 px, and
+      joke/vision flows, the teleport timing, one-Fredo-at-home, the seat wrapper **160 × 160** + 16 px
+      (`#3284` re-cut — was 80 × 100; the 80 × 100 box is the away OVERLAY only), and
       the persisted keys/ranges are byte/behaviour-identical. A body band adds no persisted key and
       mutates none.
   - **Edge:** a status driven mid-joke/mid-stream; a teleport mid-status; an auto-return at the idle

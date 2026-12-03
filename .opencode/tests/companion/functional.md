@@ -49,12 +49,18 @@
 - [ ] F-3: Trigger each state and capture the avatar crop per state: idle, talk, teleport-out,
       teleport-in. Read `data-avatar-clip` beside each capture.
   **Expected:** each state reports its own applied clip and each capture is distinguishable from the
-      others; `idle` is the only state whose clip is `idle`; the footprint is 80×100 in every state.
+      others; `idle` is the only state whose clip is `idle`; the footprint is PER SEAT in every state —
+      the HOME seat **160 × 160** at 1:1, the away/floating OVERLAY **80 × 100** (`#3284` re-cut; old
+      text quoted in the note below).
+  - **`#3284` re-cut (old text, quoted):** *"the footprint is 80×100 in every state"*. One box for both
+    surfaces no longer holds: `AVATAR_SEAT` declares two (`home` 160 × 160 at 1:1, `overlay` 80 × 100),
+    so read the box on the surface the leg mounts and never score an 80 × 100 seat as a PASS.
   **INVERTED (#3210):** "the 58 base rects are byte-identical across ALL four states" and the
       expression-overlay DOM clause are RETIRED — the SVG, the rect table and the overlay are deleted
       (SC-2). Replacement row: `fredo-avatar/functional.md` F-AV-12.
-  - **Edge:** a state whose capture is indistinguishable from `idle` = FAIL; probe at the 80×100 sm
-    render; the teleport states are one-shots (sample via the in-page recorder).
+  - **Edge:** a state whose capture is indistinguishable from `idle` = FAIL; probe at the seat's
+    160 × 160 render (and the away overlay's 80 × 100 when away — `#3284` re-cut of *"probe at the
+    80×100 sm render"*); the teleport states are one-shots (sample via the in-page recorder).
   - **PASS (live, spec/2850).** Live DOM per-state rect-set probe: idle = 58 base rects ONLY (`baseRects:58`, `exprRects:0`, no `#fredo-expression`); talk = 58 base + 2 mouth overlay rects `(440,692,134,14)`/`(440,675,134,38)` (`totalRects:60`, `#fredo-expression[data-state=talk]`); teleport-out = 58 base + 3 rects `(323,564,68,14)`/`(623,564,68,14)`/`(499,180,16,520)` (`totalRects:61`); teleport-in = 58 base + 2 sparkles `(340,452,16,16)`/`(658,452,16,16)` (`totalRects:60`). **The 58 base rects are byte-identical across ALL 4 states** (frozen-geometry invariant). The expression is a separate `<g id="fredo-expression">` + whole-element wrapper motion (`companion.css` idles bob/glow 2.4s, talk scaleY, teleport-out shrink/fade 400ms, teleport-in grow+settle 400ms+50). The CSS overlay keyframes sit in `fredo-avatar.css` (scoped to `#fredo-expression`, never animating the base rects). During active talk streaming the 2×14px cursor blinked on `Fredo-cursor-blink` and the mouth overlay rendered. `aria-hidden` on the decorative `<svg>`; wrapper `aria-label="Fredo companion -- <state>"` + `data-state`.
   - **Edge:** the mouth (talk) must be legible at sm (no subpixel smear — crispEdges); the
     teleport-out brightness flash shows ≤1 frame; the mouth keyframe (~180 ms per half-cycle)
@@ -77,11 +83,15 @@
 
 ## F-5 (Q-7 / AC-3) — Click-target / teleport clamp / bubble anchor use the real rendered width AND height
 
-- [ ] F-5: (a) Click-target: the interactive wrapper's box = 80×100 sm. (b) Teleport clamp:
+- [ ] F-5: (a) Click-target: the interactive wrapper's box = the HOME seat **160 × 160** (`#3284`
+      re-cut — old text, quoted: *"the interactive wrapper's box = 80×100 sm"*; 80 × 100 is the away
+      overlay's box only). (b) Teleport clamp:
       Ctrl+right-click at `(innerWidth−1, innerHeight−1)` clamps so the FULL avatar stays
       on-screen — `y ≤ innerHeight − 100` (the +20 px sm height vs the old 80×80 square must be
       respected). (c) Bubble anchor: `companionWidth`/`companionHeight` passed to `SpeechBubble`
-      are the real dims (80/100), so the bubble tail tip sits at the avatar's TRUE vertical center
+      are the MEASURED dims of the surface in play (160/160 at the Home seat — `#3284` re-cut of
+      *"the real dims (80/100)"*; 80/100 on the away overlay), so the bubble tail tip sits at the
+      avatar's TRUE vertical center
       (`cy + 50` for sm, not `cy + 40`).
   - **PASS (live, spec/2850).** (a) Click-target: the interactive wrapper `.fredo-companion-avatar` `offsetWidth/offsetHeight` = 80×100 (the avatar's real dims, not 80×80). (b) Teleport clamp: Ctrl+right-click at `(innerWidth−1, innerHeight−1)` (1915,1012 in a 1920×1017 viewport) → companion rect (1840, 915), right=1920 ≤ 1920, bottom=1015 ≤ 1017 — `y ≤ innerHeight − 100` respected (the +20 px sm height is honored; the full avatar stays on-screen, not cut off by the old 80×80 math). (c) Bubble anchor: `FredoCompanion.tsx:307-308` passes `companionWidth={avatarWidth}`/`companionHeight={avatarHeight}` from the measured `getAvatarSize()` (offsetWidth/offsetHeight); `SpeechBubble` defaults `companionWidth=AVATAR_SM.width`/`companionHeight=AVATAR_SM.height`. Grep of `FredoCompanion.tsx` for a bare hardcoded `80` in the clamp/anchor/click-target → NONE (uses `AVATAR_SM` + measured offsetWidth/Height); the `handleMouseDown` clamp (lines 196-198) uses `getAvatarSize().width/height`. 
   - **Edge:** grep `FredoCompanion.tsx` + `SpeechBubble` call site for a bare hardcoded `80` in
@@ -335,14 +345,16 @@
 > `md` render — now BOTH surfaces render the identical `sm` geometry. The companion itself is
 > unchanged (see regression R-11).
 
-## F-20 (REQ-1/REQ-4) — Launcher seat and companion render the SAME character at 80×100
+## F-20 (REQ-1/REQ-4) — Launcher seat and companion render the SAME character at the HOME seat's box (160 × 160; `#3284` re-cut — was 80×100)
 
 - [ ] F-20: Render the launcher mascot and the companion in the SAME theme. `tauri_webview_execute_js`
       reads, per surface, the avatar root's `data-avatar-render`/`data-avatar-clip`/
       `data-avatar-body-color` and both `offsetWidth`/`offsetHeight`; screenshot both at the neutral
       (transform:0) frame.
-  **Expected:** both surfaces render ONE `[data-avatar-render]` at `offsetWidth = 80` /
-      `offsetHeight = 100`; when both resolve the same state they report the SAME `data-avatar-clip`;
+  **Expected:** both surfaces render ONE `[data-avatar-render]` at the HOME seat's
+      `offsetWidth = 160` / `offsetHeight = 160` ±1 (`#3284` re-cut — old text, quoted:
+      *"at `offsetWidth = 80` / `offsetHeight = 100`"*; the `80 × 100` pair now belongs to the
+      away/floating OVERLAY only); when both resolve the same state they report the SAME `data-avatar-clip`;
       both roots are `aria-hidden`; no `<svg>` inside either root; the away/overlay surface renders
       the same character. **#3210 re-point:** the 58-rect coordinate set, `shapeRendering` and the
       `color="var(--accent-primary)"` SVG attribute are DELETED — parity is now clip + footprint +
@@ -556,8 +568,11 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 
 - [ ] F-37: In each state read the avatar root's `offsetWidth`/`offsetHeight` and the WINDOW's
       `scrollWidth/Height`; on BOTH surfaces and at the 900×600 minimum.
-  **Expected:** the reserved footprint is 80×100 in EVERY state (idle/talk/teleport-out/teleport-in/
-      thinking/happy/playful/joking, and the #2917 states) — a state change never resizes the box, the
+  **Expected:** the reserved footprint is PER SEAT in EVERY state — the HOME seat **160 × 160**
+      (idle/talk/teleport-out/teleport-in/
+      thinking/happy/playful/joking, and the #2917 states) and the away/floating OVERLAY **80 × 100**
+      (`#3284` re-cut — old text, quoted: *"the reserved footprint is 80×100 in EVERY state"*) — a
+      state change never resizes the box, the
       seat slot, or the launcher column. **INVERTED (#3210):** the previous expectation — "the 58 base
       rects are byte-identical in every state" — is **retired** with the SVG: the rect table, the
       overlay and the geometry module are deleted (SC-2), so a rect-count assertion would be a false
@@ -853,7 +868,8 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 
 > **Binding corrected intent (human directive 2026-09-12):** one Fredo; companion enabling does NOT
 > relocate him (home = desktop centre, always); teleport is the only relocation; NO drag; when he is
-> away the centre renders an empty-seat placeholder at the exact 80×100 `AVATAR_SM` footprint so the
+> away the centre renders an empty-seat placeholder at the exact HOME-seat footprint (160 × 160 since
+> `#3284`; the 80 × 100 `AVATAR_SM` pair this line originally named is now the floating OVERLAY's) so the
 > launcher bar never shifts; every turn-on shows a ~4 s welcome bubble (no TTS); no corner state.
 > **G-136 supersede:** F-21's "companion ON ⇒ desktop mascot not rendered / OFF ⇒ mascot shown" gate is
 > SUPERSEDED — enabling the companion now keeps Fredo AT the centre seat (role active in place). The
@@ -876,12 +892,20 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 ## F-60 (R-1b/R-1c / AC1, Q-2/Q-3) — OFF ⇒ decorative mascot at the SAME seat; no corner state anywhere
 
 - [ ] F-60: Toggle the companion OFF; probe the seat. Then, after both an ON and an OFF, probe for any bottom-right/corner position state (DOM + grep the changed companion files for the removed corner default).
-  **Expected:** OFF ⇒ the decorative mascot (`.fredo-avatar-idle`, `<FredoAvatar size="sm">`, one
-      painted `[data-avatar-render]` at 80×100) renders at the SAME centre home seat; the interactive
+  **Expected:** OFF ⇒ the decorative mascot (`.fredo-avatar-idle`, `<FredoAvatar size="home">`, one
+      painted `[data-avatar-render]` on the painted root `.fredo-avatar-idle .fredo-avatar` at the HOME
+      seat's **160 × 160, 1:1** — `offsetWidth`/`offsetHeight` = **160 / 160 ±1** (`|w−h| ≤ 1`),
+      concentric with the seat slot (Δcentre ≤ 1 px on x and y; slot `margin-bottom` 16 px)) renders at
+      the SAME centre home seat; the interactive
       seat entity is gone; persisted `Fredo_companion_visible="false"`. No component reads/writes a
       bottom-right default position (the old `{x: innerWidth−120, y: innerHeight−160}` corner default
       is REMOVED, not merely unused); no corner wrapper node exists at settle; the centre-seat x/y is
       the slot's flow position, not fixed corner coords. (**#3210:** "58 rects" → the render hook.)
+      (**#3284 re-cut — old text, quoted:** *"`<FredoAvatar size="sm">`, one painted
+      `[data-avatar-render]` at 80×100"*. The Home seat is **160 × 160 at 1:1** from the ONE seat table
+      (`AVATAR_SEAT.home` → `AVATAR_SIZE.home`, `size="home"`); `80 × 100` is now the AWAY/FLOATING
+      OVERLAY box only — that control lives in `fredo-avatar/functional.md` F-AV-39, and the seat's own
+      box in `launcher/functional.md` F-168. **Never score an 80 × 100 seat as a PASS.**)
   - **Edge:** OFF with the terminal open; OFF immediately after an auto-return; OFF while a game bubble is open (bubble cleaned); grep the changed files for the corner default.
 
 ## F-61 (R-2a/R-2b/R-2c / AC2, Q-4/Q-5/Q-6) — Turn-on welcome bubble, ~4 s auto-hide, no TTS (G-140 transient capture)
@@ -890,10 +914,15 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
   **Expected:** a welcome bubble appears at the seat immediately on turn-on (`showMessage(WELCOME_TEXT, 4000)`) anchored ABOVE the slot (tail down, 240×120, `position:absolute` → zero layout participation) with the exact copy `At your service. How can I help?`; it auto-hides at ≈4 s (4000 ms ±500 ms), governed by the single cleared `dismissTimerRef` `setTimeout`; NO audio element/`speechSynthesis`/TTS call is made (visual only). If the async screenshot lands after the hide, the DOM capture + timestamped duration sampling is the evidence.
   - **Edge:** toggle OFF and ON again mid-bubble (timer cleared, new bubble re-armed); bubble at the narrow window stays on-screen; reduced motion does not remove the bubble (only motion). Reference #2850 F-7 (bubble) + the `Home.tsx` greeting precedent.
 
-## F-62 (R-3a / AC3, Q-7) — Away ⇒ empty-seat placeholder at the exact 80×100 footprint
+## F-62 (R-3a / AC3, Q-7) — Away ⇒ empty-seat placeholder at the exact HOME-seat footprint
 
 - [ ] F-62: Reach away-within-main (recipe a) and away-in-terminal (recipe b). Probe the main seat slot: placeholder `offsetWidth`/`offsetHeight` (G-040), the seat box's `mb`/margin, and the command-bar `getBoundingClientRect().y`.
-  **Expected:** WHILE away, the launcher centre column renders the empty-seat placeholder at EXACTLY `AVATAR_SM` 80×100 (`offsetWidth`=80, `offsetHeight`=100) at the SAME slot INCLUDING the existing `mb="4"` spacing (column height unchanged from the home states); the placeholder is token-native and visually distinguishable from Fredo; observable hooks `data-state="away"`, `role="img"`, `aria-label="Fredo is away"` (not focusable, not a button).
+  **Expected:** WHILE away, the launcher centre column renders the empty-seat placeholder at EXACTLY the HOME seat's **160 × 160** (`offsetWidth`=160, `offsetHeight`=160 ±1 — `EmptySeat.tsx:35-36` reads `AVATAR_HOME_SEAT_CSS`; `#3284` re-cut, old text quoted below) at the SAME slot INCLUDING the existing `mb="4"` spacing (column height unchanged from the home states); the placeholder is token-native and visually distinguishable from Fredo; observable hooks `data-state="away"`, `role="img"`, `aria-label="Fredo is away"` (not focusable, not a button).
+  - **`#3284` re-cut (old text, quoted):** *"the empty-seat placeholder at EXACTLY `AVATAR_SM` 80×100
+    (`offsetWidth`=80, `offsetHeight`=100)"*. This is the AWAY **SEAT** placeholder, not the away
+    OVERLAY — it fills the same 160 × 160 slot the seated companion does (ST-2 re-pointed
+    `EmptySeat` to `AVATAR_HOME_SEAT_CSS`), so a placeholder reading 80 × 100 is a FAIL. The
+    80 × 100 pair belongs to the floating OVERLAY (`fredo-avatar/functional.md` F-AV-39).
   - **Edge:** away at default AND 700×900; placeholder when the away overlay is itself auto-hidden (still shows at the main seat); reset then re-probe for determinism.
 
 ## F-63 (R-3b/R-3c / AC3, Q-8/Q-9) — Home ⇒ Fredo (interactive ON / decorative OFF), never placeholder; OFF is NOT the placeholder
@@ -1604,7 +1633,8 @@ Key receipts:
       (single-click) — sample the avatar + surface rects in the same task at ≥5 points across the
       display/stream; compute `intersectionArea` (QA Plan metric).
   **Expected:** `intersectionArea === 0` px² at EVERY sample of EVERY kind — reply, welcome AND joke
-      (the amendment's row (a)). Fredo's full 80×100 footprint is visible; nothing paints over him.
+      (the amendment's row (a)). Fredo's full **160 × 160** seat footprint is visible (`#3284` re-cut —
+      old text, quoted: *"Fredo's full 80×100 footprint"*); nothing paints over him.
   - **Edge:** welcome at its ~4 s hold; a live joke stream; the grown+scrolled maximum; a re-anchor
     while growing; companion toggled ON with a feature window open. Reference F-11 (containment
     only) — do NOT accept an F-11 containment PASS as evidence here.
@@ -1686,7 +1716,9 @@ Key receipts:
       for effect/memo deps; (c) Tab-reach the reply region + the labelled `Newest` button;
       (d) reduced-motion pass (else named blocker G-148 + static/product-unit pin); (e) grep the
       changed files for colour literals + `var(--x)NN`.
-  **Expected:** `|Δy| ≤ 1 px` and the wrapper exactly **80×100 + 16 px** in every state (a reply must
+  **Expected:** `|Δy| ≤ 1 px` and the wrapper exactly **160 × 160 + 16 px** in every state
+      (`#3284` re-cut — old text, quoted: *"the wrapper exactly **80×100 + 16 px**"*; 80 × 100 is the
+      away floating OVERLAY's box) (a reply must
       not displace the launcher — the #2870 R-35 pin); no `Error:`/`Uncaught`/`Maximum update depth
       exceeded`; no effect/memo on array `.length`/fresh objects (#523); the region is
       keyboard-reachable and `Newest` is a labelled `<button>`; under reduced motion the entry is
@@ -2303,7 +2335,9 @@ clean.
 
 - [ ] F-122: In EVERY state read the avatar root's footprint + `data-avatar-clip`; read where
       whole-element motion lives; drive the reduced-motion pass (jsdom stub, G-053).
-  **Expected:** the footprint is 80×100 in every state; **whole-element motion stays on the CONSUMER
+  **Expected:** the footprint is PER SEAT in every state — the HOME seat **160 × 160**, the
+      away/floating OVERLAY **80 × 100** (`#3284` re-cut — old text, quoted: *"the footprint is 80×100
+      in every state"*); **whole-element motion stays on the CONSUMER
       wrapper** (never inside `FredoAvatar` — the renderer animates only inside the canvas, #2850);
       under reduced motion the rendered still frame is legible with NO `opacity:0` and NO strobe
       (WCAG 2.3.1 — motion suppressed, the resolved clip's still frame retained).
