@@ -104,6 +104,16 @@ $script:ProductPaths = @("apps", "package.json", "pnpm-lock.yaml", "apps/tauri/s
 function Get-IsoNow {
   return ([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))
 }
+function Get-TempRoot {
+  # Cross-platform temp root. $env:TEMP is a WINDOWS-ONLY variable: on ubuntu/pwsh it
+  # is $null, and `Join-Path $env:TEMP <child>` then throws "Cannot bind argument to
+  # parameter 'Path' because it is null" -- the self-test's controls 9/10 failed on CI
+  # for exactly that. [System.IO.Path]::GetTempPath() is the contract on every host.
+  $t = [System.IO.Path]::GetTempPath()
+  if (-not [string]::IsNullOrWhiteSpace($t)) { return $t }
+  foreach ($v in @($env:TEMP, $env:TMPDIR, $env:TMP)) { if (-not [string]::IsNullOrWhiteSpace($v)) { return $v } }
+  return '.'
+}
 
 # --- JSON emission -----------------------------------------------------------------
 # A small deterministic serializer. The schema is fixed and PowerShell 5.1's
@@ -491,7 +501,7 @@ function MEM {
 function Test-ProvenanceControl {
   param([string]$Label)
   $ErrorActionPreference = 'Continue'
-  $dir = Join-Path $env:TEMP ("fredo-uistruct-" + [Guid]::NewGuid().ToString('N'))
+  $dir = Join-Path (Get-TempRoot) ("fredo-uistruct-" + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   Push-Location $dir
   try {
@@ -611,7 +621,7 @@ if ($SelfTest) {
 
   # Control 9: drive the REAL entry path -- a compare with an ABSENT baseline must
   # refuse (exit 1), never read as a clean run.
-  $ctl9Dir = Join-Path $env:TEMP ("fredo-uistruct-ctl9-" + [Guid]::NewGuid().ToString('N'))
+  $ctl9Dir = Join-Path (Get-TempRoot) ("fredo-uistruct-ctl9-" + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $ctl9Dir | Out-Null
   $why9 = ""
   $savedEap = $ErrorActionPreference
