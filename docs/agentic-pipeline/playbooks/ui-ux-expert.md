@@ -85,6 +85,7 @@ the section's first NON-HEADING content line, so the `### Design Assets` heading
   Precedent: this file's own "An N/A on a docs-only slice may still carry a verifiable copy
   contract" (#3153) — a name-only check passed an unqualified "Yes!" that named every right thing
   and still misled the user.
+  **A CITED product-doc path is not an EDITED one (workaround for a census false-positive, routed as M-SURFACE-CENSUS-CITED-VS-EDITED).** The check's census collects every BACKTICKED `docs/*.md` token in the `## Software Architect` section and cannot yet tell a citation from an edit, so merely naming a non-edited product doc (`docs/ENGINEERING_RULES.md`) as a READ forces a `## Copy contract:` block the slice does not owe. Until the census distinguishes cited from edited, do not backtick a cited-but-non-edited product-doc path in the architect section — write it un-backticked in prose, or put it where the census does not read it — so a citation is not read as an edit (observed #3307: one architect correction dispatch).
 - **The motion/chrome declaration (AC1/AC3).** When the plan ships motion or an interactive
   control, record it as an ordinary UNINDENTED line — never the section's FIRST content line (that
   line is the disposition, so a `**Motion/chrome:**` line there reads as a pinned section). Two
