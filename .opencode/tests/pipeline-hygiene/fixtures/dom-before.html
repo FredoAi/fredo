@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+  #3307 FIXTURE DOM — the served PRE-change surface `settings-app/appearance` (state `default`).
+
+  Four assertable members (hook-first identity via `data-testid`):
+    link    data-testid=export-link          name "Export"      destination /api/export
+    field   data-testid=search-field         name "Search"      controlKind search
+    heading data-testid=appearance-heading   name "Appearance"  level 2
+    handler data-testid=save-btn             name "Save"        action save (condition dirty)
+-->
+<html lang="en">
+  <body>
+    <main data-testid="appearance-pane">
+      <h2 data-testid="appearance-heading">Appearance</h2>
+      <input type="search" data-testid="search-field" aria-label="Search" />
+      <a data-testid="export-link" href="/api/export">Export</a>
+      <button data-testid="save-btn" data-action="save">Save</button>
+    </main>
+  </body>
+</html>
