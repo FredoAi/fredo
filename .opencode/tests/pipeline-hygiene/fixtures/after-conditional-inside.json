@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "surface": "settings-app/appearance",
+  "capturedFrom": {
+    "commit": "5555555555555555555555555555555555555555",
+    "method": "tauri_webview_dom_snapshot",
+    "capturedAt": "2026-12-03T11:00:00Z"
+  },
+  "states": [
+    {
+      "id": "default",
+      "unassertable": [],
+      "members": [
+        { "kind": "link", "key": "data-testid=export-link", "name": "Export", "data": { "destination": "/api/export", "label": "Export" }, "condition": null },
+        { "kind": "field", "key": "data-testid=search-field", "name": "Search", "data": { "controlKind": "search", "label": "Search" }, "condition": null },
+        { "kind": "heading", "key": "data-testid=appearance-heading", "name": "Appearance", "data": { "level": 2, "text": "Appearance" }, "condition": null }
+      ]
+    },
+    {
+      "id": "dirty",
+      "unassertable": [],
+      "members": []
+    }
+  ]
+}
