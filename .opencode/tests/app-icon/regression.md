@@ -91,8 +91,11 @@ policy is **static** (asset + config + build domain).
 ## R-4 — Other icon-like surfaces not disturbed
 
 - [ ] R-9: The in-app launcher/companion avatar renders in a dev run (dev-run DOM: ONE
-      `[data-avatar-render="live"]` with `data-avatar-clip="idle"` at 80×100 and a painted figure, no
+      `[data-avatar-render="live"]` with `data-avatar-clip="idle"` and a painted figure, no
       `<svg>` inside the avatar root; no console error). EXPECT: no regression from the asset work.
+      **`#3284` re-cut:** the box pair is **160 × 160** on the launcher SEAT and **80 × 100** on the
+      away OVERLAY (old text, quoted: *"at 80×100"* — one pair for both surfaces, which no longer holds);
+      read the pair on whichever surface the row mounts, and never score a 80 × 100 seat as a pass.
       **#3210 re-point:** "the shared `FredoAvatar` still paints its 58 rects" is DELETED — read the
       render/clip hooks. Executable detail rows: `fredo-avatar/functional.md` F-AV-11 / F-AV-14.
       **NOT RUN (#2930 r1) — NAMED BLOCKER:** the round brief prohibited launching the dev instance
