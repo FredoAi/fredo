@@ -9587,6 +9587,7 @@ $scripts = @(
   "check-plan-drivability.ps1",
   "check-ui-surface-declared.ps1",
   "check-a11y-rows-declared.ps1",
+  "check-ui-structure-retained.ps1",
   "cargo-isolated.ps1",
   "window-a11y.ps1",
   "product-subtree-diff.ps1",
@@ -9788,6 +9789,19 @@ Test-Script "a11y-rows-declared: -SelfTest passes all ten controls" {
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "a11y-rows-declared self-test failed (exit $code): $text" }
   return "a11y-rows-declared self-test passes"
+}
+# Spec #3307 (AC5): the structural-retention instrument's self-test is the load-bearing
+# proof that a UI redesign cannot silently drop a control AND that the detector can FAIL.
+# The pin asserts the exact `RESULT: CLEAN (10 controls)` line, so a control that stops
+# asserting (or a detector neutered to green) moves the reading -- a bare "a self-test
+# exists" pin would pass on a vacuous one (G-530/G-524).
+Test-Script "ui-structure-retained: -SelfTest passes all ten controls" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-ui-structure-retained.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "ui-structure-retained self-test failed (exit $code): $text" }
+  if ($text -notmatch 'RESULT: CLEAN \(10 controls\)') { throw "ui-structure-retained must print 'RESULT: CLEAN (10 controls)': $text" }
+  return "ui-structure-retained self-test passes (10 controls)"
 }
 Test-Script "plan-drivability: composes the a11y-row gate as a child (ST-5)" {
   $src = [System.IO.File]::ReadAllText(".opencode/scripts/check-plan-drivability.ps1")

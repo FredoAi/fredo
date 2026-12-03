@@ -76,6 +76,11 @@ jobs:
               - '.opencode/scripts/check-ports-seam.ps1'
               - '.opencode/scripts/pipeline-state.rs'
               - '.opencode/scripts/pipeline/**'
+              # The UI-structure-retention instrument (Spec #3307). It must run on any
+              # PR that changes the file it inspects, or its `docs-validate -SelfTest`
+              # step is skipped on exactly the PR that changes its subject; `validate`
+              # accepts `skipped`, so the filter entry is load-bearing alongside the step.
+              - '.opencode/scripts/check-ui-structure-retained.ps1'
               - '.github/workflows/validate.yml'
               - '.github/workflows/validate-fast.yml'
 
@@ -147,6 +152,14 @@ jobs:
         run: pwsh -NoProfile -File .opencode/scripts/check-ports-seam.ps1
       - name: Ports seam guard (self-test)
         run: pwsh -NoProfile -File .opencode/scripts/check-ports-seam.ps1 -SelfTest
+      # The UI-structure-retention instrument (Spec #3307, AC5). It proves, on every
+      # PR that touches `docs`/`.opencode/tests`/its own script, that a UI redesign
+      # cannot silently drop a link/field/handler/heading -- and that the instrument
+      # itself can fail (its `-SelfTest` reddens on a planted removal). CI runs ONLY
+      # `-SelfTest`: a real comparison needs a served DOM snapshot, which CI has none.
+      # The `docs` filter entry above names the script, so both arrive together.
+      - name: UI-structure-retention check (self-test)
+        run: pwsh -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 -SelfTest
       # Theme-parity fixture drift gate (Spec #3145, ST-1). The generator emits all
       # four committed fixture packages from `packages/fredo-theme/dist/`; this step
       # fails when a committed fixture has drifted from its generator or the theme

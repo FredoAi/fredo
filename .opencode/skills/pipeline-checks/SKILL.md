@@ -95,10 +95,60 @@ Run the census before `transition planning -> implementation`. `-SelfTest` runs 
 controls of this gate (the census keeps its own three). The record formats are the contract in
 `docs/agentic-pipeline/playbooks/ui-ux-expert.md` ("The design record").
 
+## 6. UI structure retained
+
+```
+powershell -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 -SelfTest
+
+# capture: DOM snapshot -> inventory JSON (pre-change; COMMIT the -Out file first)
+powershell -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 `
+  -Mode capture -Dom <snapshot.html> -Surface <surface-id> -State <state-id> `
+  -Commit <40-hex-served-commit> -Method tauri_webview_dom_snapshot -Out <inventory.json>
+
+# compare: two on-disk inventories (fixture), or baseline + a served DOM with provenance
+powershell -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 `
+  -Mode compare -Before <baseline.json> -After <after.json> [-Allowlist <allowlist.json>]
+powershell -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 `
+  -Mode compare -Before <baseline.json> -Dom <snapshot.html> -Surface <id> -TestedCommit <tip> `
+  [-Allowlist <allowlist.json>]
+```
+
+A deterministic, report-only instrument (Spec #3307) for a DECLARED UI redesign: it records a
+surface's structural inventory (links, fields, handlers, headings) BEFORE the change and fails
+naming every member the redesigned surface no longer offers — a redesign must not silently drop a
+working control. It reads a DOM snapshot (HTML) and inventory/allowlist JSON; it never drives the
+app. **The committed baseline/convention is**
+`.opencode/tests/ui-structure/<surface-slug>/baseline.json` + `allowlist.json`.
+
+- **Output:** one line per member — `RETAINED: <kind> <key>`, `CHANGED: <kind> "<old>" -> "<new>"`
+  (BOTH names), `LOST: <kind> <key> (<detail>)`, `UNASSERTABLE: <kind> <reason>` — then a
+  `PROBLEM:` line per malformed input / provenance refusal, then `RESULT: CLEAN|REFUSED`.
+- **Identity:** `data-testid=...` / `data-fredo-*=...` / `id=...` when a hook is present, else
+  `<role>|<kind-discriminant>`; a member with neither is `UNASSERTABLE`, never assumed retained.
+- **Exit codes (0/1/2):** **0 = CLEAN** (capture succeeded, or no lost/changed member);
+  **1 = REFUSED** (a LOST/CHANGED member, a missing/malformed baseline or allowlist, or a C6
+  provenance violation — a redesign cannot pass by deleting or reconstructing its baseline);
+  **2 = ERROR** (a missing/unreadable required input, an empty DOM snapshot, a bad argument combo).
+  A `CHANGED` member (the key survived, the accessible name did not) is REFUSED unless an allowlist
+  entry names that surviving `key` with a non-empty reason and authority.
+- **Provenance (`-TestedCommit`):** the baseline's captured commit must be an ancestor of the tested
+  commit, its introducing commit must be non-empty, and the product subtree must be UNCHANGED up to
+  the baseline and CHANGED after it — so a baseline reconstructed after the redesign is REFUSED.
+- **`-SelfTest`** runs **ten numbered controls** (a planted removal reddens; a pristine pair passes;
+  a rename reports CHANGED with both names; a conditional member absent outside/inside its condition
+  passes/fails; an identity-less member is UNASSERTABLE; an allowlist entry with reason+authority
+  passes; one missing authority is refused; an absent baseline is refused on the real entry path; a
+  reconstructed-after-change baseline is refused in a throwaway git fixture) and ends
+  `RESULT: CLEAN (10 controls)`. It is pinned by `test-scripts.ps1` and run by the CI
+  `docs-validate` leg.
+- **Reachability:** it holds no shell grant of its own. The tester reaches it through the committed
+  runner `.opencode/tests/pipeline-hygiene/fixtures/run-structure-retained.ps1` (which propagates
+  its exit code and prints `EXIT: <n>`); the harness `-SelfTest` pin and the CI `docs-validate`
+  `-SelfTest` step reach it directly. `opencode.json` is unchanged.
+
 ## Notes
 
-- Every script here is read-only — it never writes to the repo, the event log, or GitHub.
-- After editing either script, run `-SelfTest` and then the pipeline harness
+- Every script here is read-only — it never writes to the repo, the event log, or GitHub.- After editing either script, run `-SelfTest` and then the pipeline harness
   (`test-scripts.ps1`), which pins every self-test.
 - The plan census is a *pre-flight*: the state machine's A3 guard independently
   refuses the same placeholders at the planning exit, so the two agree by design.
