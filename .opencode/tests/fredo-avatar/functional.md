@@ -24,7 +24,7 @@
 | `thinking` | bar send / joke before the first token |
 | `joking` | first token of the joke stream |
 | `happy` | the completion settle (`HAPPY_HOLD_MS = 5000`) |
-| `playful` | 12 s sustained rest (`useFredoRestingCadence` 12000/1800) |
+| `playful` | 12 s sustained rest (`IDLE_BEAT_DELAY_MS` 12000) draws ONE beat from `FREDO_IDLE_POOL` (16 members, #3286), held for that state's own clip (1333 ms). `playful` is **one of 16** possible draws, so a rest reading is scored as "any pool member", never as `playful` — see F-AV-40 |
 | `listening` | hold Space on the focused EMPTY launcher bar (`down` → ≥300 ms → `up`) |
 | `working` | bar send `open Mission Monitor` (live `llm-skill-call`, 900 ms beat) |
 | `error` | bar send `open NotARealApp` (non-success reply, 8000 ms hold) |
@@ -785,11 +785,15 @@
 > emotions are unreachable on EVERY surface by a shipped product signal except a model-declared
 > status, so their matrix leg is lever-driven while F-AV-34 proves the product reach.
 >
-> **Two cadence edges — a FAILED DRIVE, never a product FAIL.** (a) `useFredoRestingCadence(12000/
-> 1800)` injects a `playful` CANDIDATE: an emotion outranks it (the band is above `playful`) but the
-> BASE state `talk` does not, so a levered `talk` reads `playful` during the 1.8 s beat — sample the
-> ≈10.2 s resting-idle window. (b) A levered `idle` reads `playful` in the same window, so `idle` is
-> captured only on an `idle` reading (poll ≤14 s; re-capture if the beat lands).
+> **Two cadence edges — a FAILED DRIVE, never a product FAIL (RE-CUT #3286).** The resting cadence
+> no longer emits one fixed `playful` beat for a flat 1800 ms: after `IDLE_BEAT_DELAY_MS` (12000 ms)
+> it draws ONE state from `FREDO_IDLE_POOL` (16 members) and holds it for `FREDO_IDLE_BEAT_HOLD_MS`
+> (1333 ms today). (a) A levered **emotion** outranks the beat candidate (the band sits above it), so
+> a levered emotion reads itself during a beat; a levered **`talk`** does not outrank the beat, so a
+> levered `talk` can read a pool member during the 1.333 s beat — sample the ≈10.67 s resting-idle
+> window. (b) A levered `idle` is indistinguishable from a beat drawn AS `idle` (both paint `idle`),
+> so capture `idle` only on an `idle` reading (poll ≤14 s; re-capture if a beat lands). The beat's
+> own variety contract is F-AV-40; this note exists only so a stale recipe is not scored as a FAIL.
 >
 > **Tag legend:** `[NEW]` must redden on the pre-change tree (the control is named in the row);
 > `[RETAINED]` / `[GUARD]` are green today and must stay green.
@@ -1067,8 +1071,10 @@
   **Expected:** all green. **The pre-change 9-member assertion at `:28-40` is RE-CUT to the
       subsequence form, NEVER deleted** — it is the only guard that the 12 did not move.
       **Control:** the 20-member length is red on the pre-change tree (9).
-  - **Edge:** an emotion placed BELOW `playful` (masked by the resting beat — G-220); an emotion
-    ABOVE `thinking` (steals `thinking`'s sole trigger); a duplicate rank; `talk` accidentally ranked.
+  - **Edge:** an emotion placed BELOW the beat-candidate rank (masked by a resting beat — G-220;
+    since #3286 the beat can be ANY pool member, so a mis-ranked emotion is masked by its own beat,
+    not only by `playful`); an emotion ABOVE `thinking` (steals `thinking`'s sole trigger); a
+    duplicate rank; `talk` accidentally ranked.
 
 - [ ] F-AV-33 **leg B (live — a teleport outranks a levered emotion).** C-overlay, **Q-1 set to
       `angry`**, **Q-3** running. Ctrl+right-click out of the main window, then Ctrl+right-click
@@ -1283,4 +1289,188 @@
     raster aspect 0.8 EQUALS its box aspect) — a change there is an AC5 regression, not a tidying.
   - **Receipt:** E-DOM (the overlay rect + clearance values + the mutation result) + E-SHOT of the
     overlay.
+
+---
+
+## #3286 extension — `resting variety`: the idle pool, the per-state hold, the gates
+
+> Issue #3286 — the resting cadence stops replaying one `playful` beat and draws from a declared,
+> exported 16-member pool (`fredoIdleBeats.ts`), holds each state for its OWN authored clip
+> (1333 ms today), never repeats within the 2-window, and yields to activity, Doom and reduced
+> motion. Both consumers of `useFredoRestingCadence` are covered: `CompanionEntity.tsx:714` (seat +
+> away overlay) and `LauncherShell.tsx:683` (the OFF mascot, `.fredo-avatar-idle`).
+> **Verification policy: live** (unit rows are marked `unit` and are the deterministic receipt the
+> live legs corroborate). Evidence record = the POSTED `## Tests Runs` comment (G-415).
+>
+> **Observables.** Requested beat: `.fredo-companion-avatar[data-state]`
+> (`CompanionEntity.tsx:2522`) / `.fredo-avatar-idle[data-state]` (`LauncherShell.tsx:1800`).
+> Applied beat: `.fredo-avatar[data-avatar-clip]` + `data-avatar-motion` (`FredoAvatar.tsx:224-227`;
+> `data-avatar-clip` exists only while `data-avatar-render="live"`). **An `idle` draw is
+> DOM-invisible** — `data-state` and the clip both read `idle`, identical to the between-beat rest —
+> so the live rows count VISIBLE beats and the unit rows carry the structural floor.
+>
+> **Control for every row:** the pre-change cadence — one `playful` beat every 12000 ms, held a flat
+> 1800 ms, repeating (`useFredoRestingCadence.ts:27,50`).
+
+- [ ] **F-AV-40 (AC1 live + AC2 live + AC3 live) — the companion's rest beats vary, stay in the pool, and never repeat back-to-back.**
+  **Steps:** companion ON and at home (`.fredo-companion-avatar` present, not away), no interaction.
+  Install the recorder with `tauri_webview_execute_js`: a `MutationObserver` on
+  `.fredo-companion-avatar[data-state]` plus the `data-avatar-clip` attribute, stamping
+  `performance.now()`. Leave the window untouched for **8 consecutive beats** (≈107 s). Upload the
+  capture as `s3286-ac1-variety.jpeg` and paste the recorded array into the posted comment.
+  **Expected:** the visible (non-`idle`) beat runs yield **≥3 distinct** `FREDO_IDLE_POOL` members;
+  every recorded `data-state`/`data-avatar-clip` value ∈ the pool and none begins `doom-`; no two
+  ADJACENT visible beats are equal. **K = 3** is structural (`FREDO_IDLE_RECENT_WINDOW = 2` makes any
+  3 consecutive selections pairwise distinct); the window is 8 because `idle` draws are invisible and
+  two of them can never be fewer than 3 selections apart, leaving ≥5 visible beats.
+  **Control (pre-change):** every beat reads `playful` → exactly 1 distinct, and the first adjacent
+  pair is equal → red. **Edge:** an auto-return (`markAway`) interrupts the run → re-run, never score;
+  a `greeting`/`talk` welcome beat after a toggle is not a rest beat (exclude the first 10 s).
+  **Receipt:** E-DOM (the recorded array) + E-SHOT.
+
+- [ ] **F-AV-41 (AC1 unit + AC3 unit) — the seeded selector's distinctness and no-repeat floor.**
+  **Steps:** in `__tests__/fredoIdleBeats.test.ts`, iterate `selectIdleBeat({ rng:
+  createSeededRng(20261203) })` **200** times, threading each result as the newest `history` entry;
+  repeat with seed `7`; then 500 beats for the no-repeat leg.
+  **Expected:** every 3 consecutive results are pairwise distinct; every 4-result window has ≥3
+  distinct; the 200-run holds ≥10 distinct members; the same seed reproduces the identical sequence
+  and seed `7` differs; for every n, `b(n) !== b(n-1)` AND `b(n) !== b(n-2)`.
+  **Control:** a constant selector (or one that excludes only the previous beat) reddens the 3-window
+  and `n-2` legs. **Edge:** `history` of length 0/1 → the shorter window applies (no throw); a
+  3-member `pool` with the 2-window still returns a member. **Receipt:** E-UNIT (the executed counts).
+
+- [ ] **F-AV-42 (AC2 unit) — the pool is EXACTLY the 23 authored states minus the seven, and Doom is disjoint.**
+  **Steps:** in `__tests__/fredoIdleBeats.test.ts`, assert `FREDO_IDLE_POOL` deep-equals, in
+  `FREDO_AVATAR_STATES` order, the **16** members `idle, happy, playful, joking, greeting, uwu, love,
+  sad, surprised, sleepy, skeptical, confused, silly, squint, angry, funny`; `FREDO_AVATAR_STATES.length
+  === 23` in the same read; `FREDO_IDLE_EXCLUDED_STATES` deep-equals `talk, teleport-out,
+  teleport-in, thinking, working, listening, error`; 16 + 7 = 23 with no overlap;
+  `Object.isFrozen(FREDO_IDLE_POOL)`; every member's own clip site exists (`AVATAR_CLIPS[m].loop ===
+  true`, `avatarClips.ts:61-87`); `isDoomClipName(m) === false` for all 16 and `DOOM_CLIPS` shares no
+  name with the pool.
+  **Expected:** all green, with the executed `FREDO_AVATAR_STATES.length` quoted.
+  **Control:** a pool of `['playful']` (length 1), a dropped emotion, or a carried `talk`/`working`
+  reddens the set equality; a Doom name reddens the disjointness leg. **Edge:** a 24th vocabulary
+  state added by a sibling spec reddens the exact-set row — re-execute the predicate at the branch tip
+  (G-550); the two teleport one-shots are excluded BY NAME, not by `loop`. **Receipt:** E-UNIT.
+
+- [ ] **F-AV-43 (AC4 unit + AC4 live) — the hold is the state's own authored clip length, never a flat 1800 ms.**
+  **Steps:** (unit) for all 16 assert `FREDO_IDLE_BEAT_HOLD_MS[s] === Math.round(AVATAR_CLIPS[s].
+  durationSeconds * 1000)` and `=== 1333`, and that no entry is `1800`; under `vi.useFakeTimers()`
+  with a seeded rng, assert each beat's advance equals `FREDO_IDLE_BEAT_HOLD_MS[thatState]`; assert a
+  passed `{ holdMs: 5000 }` no longer changes the hold (the option is retired). (live) from the F-AV-40
+  recorder, take every COMPLETE beat run's `data-state` entry→exit dwell.
+  **Expected:** unit: 1333 ms per state, no `1800` entry, `holdMs` inert. Live: every dwell ∈
+  **[1230, 1450] ms** (observer timestamps, not a poll); report the per-beat dwell table.
+  **Control:** a flat 1800 ms window reads ≈1800 ms → red on every beat; a 400 ms one-shot window
+  reads ≈400 ms → red. **Edge:** a beat cut by an activity signal is excluded (F-AV-44 owns it);
+  measure entry→exit only, never mount→exit. **Receipt:** E-UNIT + E-DOM (the dwell table).
+
+- [ ] **F-AV-44 (AC5 live) — activity preempts immediately, and the 12 s threshold restarts on return to rest.**
+  **Steps:** with a beat in flight, double-click the companion avatar (two clicks ≤250 ms apart — the
+  shipped toggle at `CompanionEntity.tsx:2193`) to open the Tic-Tac-Toe card; double-click again to
+  close it.
+  **Expected:** (a) `data-state` leaves the beat within **≤500 ms** of the opening double-click and
+  the card is present; (b) after closing, t0 = the first sample where `data-state === 'idle'` with the
+  card gone → **no beat before t0 + 10 s**, and a beat after t0 + 12 s is expected.
+  **Control:** no gate → the in-flight beat completes its hold after the double-click; no reset → a
+  beat within ≤1.4 s of t0. Both red. **Edge:** a degraded double-click (two single clicks → the joke
+  path) still sets `data-streaming="true"` → still activity; the 4 s game-outcome hold extends
+  `active`, so t0 comes from `idle`, never from the close event. **Receipt:** E-DOM (the timestamped
+  sequence).
+
+- [ ] **F-AV-45 (AC5 unit + wiring + live) — the Doom gate, BOTH consumers wired to it, and the DEV-only Doom lever.**
+  **Steps:** (unit) `renderHook(() => useFredoRestingCadence(false, { doomEngaged: true }))` under fake
+  timers: assert `'idle'` throughout, `vi.getTimerCount() === 0` after commit, no beat after
+  `delayMs + 1333 + 5000` ms, an in-flight beat ENDS when `doomEngaged` flips true, and a FULL
+  `delayMs` re-arm when it flips false. (wiring) grep `useFredoRestingCadence(` in `apps/ui/src` →
+  exactly **2** call sites (`CompanionEntity.tsx:714`, `LauncherShell.tsx:683`) + 1 definition, then
+  render both consumers with `setDoomVisualEngaged(true)` and `useReducedMotion` stubbed true and
+  assert each passes `doomEngaged` + `reducedMotion` into the hook (no beat), the launcher's `active`
+  including `desktopMoment !== null`, and the mascot's `data-state` never leaving `idle`. (live —
+  DEV-only lever) on the running DEV app with the companion ON and at rest, set
+  `window.__FREDO_QA_DOOM_ENGAGED__ = true`, then **force a render/remount** (a surface toggle — a
+  page global does not notify React); assert `data-state` stays `idle` past
+  `IDLE_BEAT_DELAY_MS + FREDO_IDLE_BEAT_HOLD_MS` (≈12 s + 1.333 s).
+  **Unset-global control:** clear the global, force a render, and a beat fires after the threshold →
+  `data-state` becomes a `FREDO_IDLE_POOL` member.
+  **Expected:** unit green; both consumers gated; the call-site count quoted; live set → no beat,
+  unset → a beat fires.
+  **Control:** the pre-change hook has no gate options and the launcher passes only `{ delayMs,
+  holdMs }` → a beat fires during Doom on the mascot alone → red; on the live lever, an unset control
+  that does NOT beat is a vacuous drive (never a PASS). **Edge:** the away overlay
+  (`surface="overlay"`) shares the hook path — a seat⇄overlay swap must re-read the same
+  module-scoped store (never a `useRef`).
+  **G-525 disclosure (live leg):** the seam (`QA_DOOM_ENGAGED_GLOBAL` / `readQaDoomEngagedOverride`,
+  `qaAvatarFlowLever.ts`, gated on `import.meta.env.DEV`) SUPPLIES the Doom engagement store input to
+  the **cadence gate only** — the renderer is never engaged, so the DOM clip need NOT be a `doom-*`
+  clip (`isDoomVisualEngaged()` / `<FredoAvatar doomEngaged>` are unchanged). The real-Doom-**engine**
+  route (`iddqd` → ready engine; `doom-stub` feature build or a staged `restful-doom.exe`, doom-mode
+  F-33/F-49) is OUT OF SCOPE and no longer blocks a live leg. A lever leg without its unset-global
+  control is UNVERIFIED. **Receipt:** E-UNIT + E-STATIC (the call-site list) + E-DOM (the recorded
+  `data-state` array) + E-SHOT (`s3286-ac5-doom.jpeg`).
+
+- [ ] **F-AV-46 (AC6 unit + live) — reduced motion schedules no beat, paints the still frame, and the DEV-only lever drives it live.**
+  **Steps:** (unit) `renderHook(() => useFredoRestingCadence(false, { reducedMotion: true }))` under
+  fake timers; `resolveAvatarMotion(s, false, true)` for every pool member; re-run the existing jsdom
+  shell pins (`useAvatarRenderer.reducedMotion.test.tsx`, `fredoAvatarShell.test.tsx`) whose
+  `matchMedia` stub answers `matches: true` for `(prefers-reduced-motion: reduce)`. (live — DEV-only
+  lever) on the running DEV app with the companion ON and at rest, set
+  `window.__FREDO_QA_REDUCED_MOTION__ = true`, then **force a render/remount**; assert
+  `data-avatar-motion="still"` AND `data-state` stays `idle` past `delayMs + hold`.
+  **Unset-global control:** clear the global (a reload clears it; or `delete
+  window.__FREDO_QA_REDUCED_MOTION__` + force a render) → a beat fires and `data-state` leaves `idle`.
+  **Expected:** `'idle'` past `delayMs + 1333 + 5000` ms with `vi.getTimerCount() === 0`; `'still'`
+  for all 16; `data-avatar-motion="still"` with no clip crossfade; live set → still + no beat, unset
+  → a beat fires.
+  **Control:** no gate → a beat at 12000 ms; the shell reporting `data-avatar-motion="play"` or a
+  changed clip → red; on the live lever, an unset control that does NOT beat is a vacuous drive
+  (never a PASS). **Edge:** a host without `matchMedia` fails safe to `false` (motion is NOT
+  suppressed — assert that documented fail-safe); reduced motion flipped mid-beat ends the beat.
+  **G-525 disclosure (live leg):** the seam (`QA_REDUCED_MOTION_GLOBAL` / `readQaReducedMotionOverride`,
+  `qaAvatarFlowLever.ts`, gated on `import.meta.env.DEV`) SUPPLIES the OS `prefers-reduced-motion`
+  preference; it is wired into `useReducedMotion.ts` (`readPreference`), where the override wins over
+  the media query. The global is app-wide in DEV while set — set it ONLY for this leg and **clear it
+  afterwards**. Requires the DEV app (inert in a production build — F-AV-35 procedure, zero lever-key
+  hits). A lever leg without its unset-global control is UNVERIFIED. **Receipt:** E-UNIT + E-DOM (the
+  recorded `data-avatar-motion`/`data-state` values) + E-SHOT (`s3286-ac6-still.jpeg`).
+
+- [ ] **F-AV-47 (AC1/AC3/AC4 — `[pin]` the pinned direction `resting variety`) — the APPLIED clip changes between beats, at a named post-reveal instant.**
+  **Steps:** companion seat, `data-avatar-render="live"`. Capture the pre-beat resting frame, then
+  sample **+400 ms and +800 ms after `data-avatar-clip` flips** (after the reveal, inside the 1333 ms
+  hold) for **3 consecutive beats**; compare each beat's samples to the resting frame (full-frame
+  delta) and to the previous beat's.
+  **Expected:** `data-avatar-clip` is a DIFFERENT value on each of the 3 consecutive beats; no two
+  consecutive beats share a clip; each beat's samples differ from the resting frame by a full-frame
+  delta the `idle`/still control does not clear. Captures
+  `s3286-pin-beat{1,2,3}-{rest,400,800}.jpeg` in the posted comment; judged area = the seat's
+  160×160 box (`CompanionEntity.tsx:2533-2534`).
+  **Control (fails if):** every `data-avatar-clip` observed across consecutive rests is the same value
+  (the pre-change `playful`-every-beat control), or two consecutive beats share the same applied clip.
+  **Edge:** an `idle` draw paints the resting figure unchanged → score it as a rest-within-rest and
+  take the next beat (never a variety PASS, never a FAIL); the poster/CSS fallback only keyframes
+  `idle/happy/joking/thinking/playful/error` (`companion.css:92-128`), so a fallback emotion beat is a
+  still frame — this row REQUIRES the live path. **Receipt:** E-SHOT ×9 + E-DOM (the clip names).
+
+- [ ] **F-AV-48 (AC1/AC4 live — the second consumer) — the launcher mascot also varies and holds per state.**
+  **Steps:** Settings → Companion → switch **"Show Fredo Companion"** OFF (`aria-label` at
+  `CompanionSettingsPanel.tsx:679`); assert `.fredo-avatar-idle` = 1 and `.fredo-companion-avatar` = 0
+  (the OFF surface, companion F-21). Record `.fredo-avatar-idle[data-state]` for 8 beats.
+  **Expected:** ≥3 distinct non-`idle` values, all ∈ `FREDO_IDLE_POOL`; each beat's dwell ∈ [1230,
+  1450] ms. **Control:** `playful` every beat (pre-change) or a flat 1800 ms hold → red.
+  **Edge:** the OFF mascot's `desktopState` also carries `thinking` when the bar is engaged — keep the
+  query empty and the bar unfocused; an open feature tile fires the `happy` moment → close all tiles
+  first. **Receipt:** E-DOM (the recorded array) + E-SHOT.
+
+- [ ] **F-AV-49 (NFR) — one timer, primitive deps, no leak.**
+  **Steps:** (unit, fake timers) mount → `vi.getTimerCount() === 1` and no `setInterval` in the module;
+  flip `active`/`doomEngaged`/`reducedMotion` true → `0`; unmount mid-delay and mid-beat → `0`, and
+  `vi.runAllTimers()` after unmount produces no state update. Re-render the hook 20 times passing a
+  FRESH options object and a fresh `rng` closure each render (identical values) and compare the beat
+  sequence against a single stable-options mount.
+  **Expected:** counts as stated; the 20-render sequence equals the stable-options sequence.
+  **Control:** a second timer per beat (2 after the first beat), a timer surviving unmount, or an
+  options object/`rng` in the deps array (re-arm per render → the beat never fires, or fires N times)
+  → red. **Edge:** 5 gate flips in one commit batch → still ≤1 armed; a genuinely changed `delayMs`
+  re-arms once; a changed `rng` takes effect on the NEXT selection. **Receipt:** E-UNIT.
 
