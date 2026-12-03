@@ -490,3 +490,42 @@
   **Edge:** long outcome sentence (clip paint, not layout); reduced motion.
   **Capsule:** C3 (`CompanionComposer.tsx` box-height + `computeComposerPlacement`); G-273 — C3's acceptance
   carries the behaviour.
+
+---
+
+## #3285 extension — the region control + hooks in the 3-row composer
+
+> Spec **#3285** moves the region control into an always-present **context row** and bumps the control's
+> hit area 20 → 24 px (`AC-5`). The region MODALITY (scope/rect, one-shot lifetime, refusals) is a
+> NON-GOAL — only its container and measurement move. **Verification policy: live.** Ranges read at tip
+> `545d0d7` (PROVISIONAL per G-549).
+
+- [ ] **F-24 (R-3.2 / AC-5, LIVE) — the region control lives in the context row and measures 24×24.**
+  Place Fredo over Wireframe (chip `for Wireframe`); read the composer layout: the context row contains
+  the target chip + the region control (`[data-testid="fredo-companion-composer-region"]`) ABOVE the
+  textarea row; scope a region (drag a rectangle) and read the badge + Clear sizes.
+  **Expected:** the region toggle (unscoped) / badge + Clear (scoped) render in the CONTEXT row beside the
+  chip, each measuring **24×24** CSS px (`offsetWidth`/`offsetHeight` ≥ 24, up from the shipped 20 px);
+  the ids `…-region` / `…-region-badge` / `…-region-clear` are unchanged in meaning; the root's
+  `data-region-scope` / `data-region-rect` are unchanged (scoped ⇒ `region` + rect; unscoped ⇒ `app` + rect
+  ABSENT, never `null`/`0`).
+  **FAIL if:** a region control renders at 20 px, leaves the context row, or a hook's meaning changes.
+  **Mutation that MUST redden it:** leave the toggle/badge/Clear at 20 px → the size clause reddens;
+  re-inline them into the input row → the context-row clause reddens.
+  - **Edge:** the installed tier (typed refusal); the too-small drag; light + dark.
+  - **Capture point:** the away-overlay composer; the region overlay for the scoped leg.
+  - **Cross-ref:** `companion` F-329/F-336; `.opencode/tests/order-loop/` F-46.
+
+- [ ] **F-25 (R-1.3/R-2.3 as amended, LIVE) — the region modality's one-shot lifetime is unchanged by the relayout.**
+  Commit a region, submit one order, let it settle, then submit a second order without re-selecting; and
+  separately open the composer with no region for the whole-app baseline.
+  **Expected:** `region-order` F-4's contract still holds under the 3-row card — the settled turn's
+  `clearPendingRegion()` ends the area's lifetime so the next order reads `app`; the scoped turn's
+  `companion.injection` span carries `regionScope="region"` + a `regionRect`; the relayout did not fork the
+  region store or the clear timing.
+  **FAIL if:** the relayout changes the region's lifetime (e.g. a second order inherits the region), or the
+  span's region fields move.
+  **Mutation that MUST redden it:** clear the region at SUBMIT instead of at the lifetime end → the
+  ask-answer turn reads `app` and both this row and F-4 redden.
+  - **Edge:** the ask-answer turn keeps the region (F-4b); a placement change clears it (F-4c).
+  - **Cross-ref:** `region-order` F-1..F-4 (the region modality, unchanged).
