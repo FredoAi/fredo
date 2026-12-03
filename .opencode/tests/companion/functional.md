@@ -6158,3 +6158,194 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
     spec, so no build hygiene is owed when the pack is not built. Never mark this row PASS on an unbuilt
     branch.
   - **Receipt:** the three command summaries + the grep hit list.
+
+---
+
+## #3285 extension — the away-mode composer is a 3-row command card (context / input / order)
+
+> Spec **#3285** redesigns the away-mode composer (`CompanionComposer.tsx` + `replySurfaceLayout.ts`):
+> the taught row grows 320→400 wide, the target chip leaves the input row for an always-present
+> **context row**, the input row is textarea + Send + Close only, and the order ticker keeps its own
+> **order row**. Re-derived constants: `COMPOSER_W=400`, `COMPOSER_H=64`, `COMPOSER_MAX_H=160`;
+> `ORDER_TICKER_ROW_H=24` unchanged. **AC-4 is a PRESERVE-check** (the ticker was already its own row).
+> **Verification policy: live** — every row is provable only on a running app. Evidence per case:
+> `tauri_webview_execute_js` DOM/geometry probes + `tauri_webview_screenshot` + `tauri_read_logs(source="console")`.
+> The mandatory live receipt is **F-339**; a static-only PASS is a FALSE PASS. Ranges read at tip
+> `545d0d7` (PROVISIONAL per G-549). Rows map 1:1 to `.opencode/tmp/3285/triage.md` `## QA Expert`.
+> **Capture point:** the away overlay (Ctrl+right-click) with the composer open — the ONLY mount site
+> (`CompanionEntity.tsx:2447-2499`, gate `surface === 'overlay' && composerOpen`).
+
+- [ ] **F-323 (REQ-1.1 / AC-1) — the resting input row is roomier and the input row holds no chip.**
+  Mount the away-overlay composer (empty field, no order, default window). `tauri_webview_execute_js`
+  measures the textarea `[data-testid="fredo-companion-composer-input"]` (`offsetWidth`/`offsetHeight`,
+  G-040) and lists the input row's own children.
+  **Expected:** textarea `offsetWidth ≥ 328` AND `offsetHeight ≥ 56`; the input row's children are
+  exactly the textarea + `…-submit` + `…-dismiss` (the target chip `…-target` is NOT among them);
+  Send/Close measure 28×28.
+  **FAIL if:** either dimension is below the floor, or the chip is still a child of the input row.
+  **Mutation that MUST redden it:** revert `COMPOSER_W` 400→320 → the textarea reads ≈140×32 AND the
+  chip is back in the row (both clauses redden).
+  - **Edge:** fractional DPI/zoom; narrow + wide window.
+
+- [ ] **F-324 (REQ-1.2 / AC-1) — auto-grow reaches the 152 px cap and then scrolls.**
+  Type a multi-line draft; sample the textarea's `clientHeight`/`scrollHeight`/computed `overflow-y`
+  and the card's derived height across growth.
+  **Expected:** text height grows ~56 → **152** then STOPS (`COMPOSER_MAX_H − 2·COMPOSER_PAD`); at the
+  cap `overflow-y` computes `auto`; `scrollHeight > clientHeight` past it; the card never exceeds its
+  derived `composerBoxHeight`.
+  **FAIL if:** the cap is below 152, growth continues past 152, or `overflow-y` stays `hidden`.
+  **Mutation that MUST redden it:** cap at the pre-change 96 → 152 is never reached.
+  - **Edge:** a 40-line paste; word-wrap changing the line count.
+
+- [ ] **F-325 (REQ-2.1 / AC-2) — placement rank `above > right > left`, never `below`.**
+  Place the companion at the bottom, the right and the left edges; read the root's
+  `data-composer-placement` on each.
+  **Expected:** the attribute is one of {`above`,`right`,`left`} and follows the rank order for the
+  available space; `below` NEVER appears.
+  **FAIL if:** `below` is emitted, or the rank order is violated.
+  **Mutation that MUST redden it:** admit `below` as a candidate → the bottom-edge read changes.
+  - **Edge:** the too-small window (⇒ F-327); the pinned geometry suite green.
+
+- [ ] **F-326 (REQ-2.2 / AC-2) — the card never intersects the companion and clears ≥ 14 px (calibrated on the TRUE derived height).**
+  At the default window AND the shipped 900×600 minimum, measure the composer card's rect vs the
+  companion avatar's rect and read `data-composer-clearance`.
+  **Expected:** the two rects do NOT intersect; `data-composer-clearance` is an integer ≥
+  `REPLY_AVATAR_CLEARANCE` (14) at EVERY sampled size; the reading is calibrated against the card's
+  TRUE derived height `composerBoxHeight` (**92/120 empty, 188/216 maxed**) — NEVER
+  `composerMaxHeight()` (160/184, which excludes the context row) (`[uiux-4]`).
+  **FAIL if:** any intersection, or a clearance assertion calibrated against 184.
+  **Mutation that MUST redden it:** paint the context row without charging it (G-253) → the card
+  overhangs and intersects.
+  - **Edge:** 900×600; a maxed 152 px field; an order row present (216).
+
+- [ ] **F-327 (REQ-2.3 / AC-2) — too small ⇒ shrink (`scrollable`) keeping ≥ 14, never covering.**
+  Drive a viewport where no full-size candidate fits; read the placement and the card's extent.
+  **Expected:** the composer shrinks to the available extent (the `scrollable` reading) while still
+  holding ≥ 14 px separation and never covering the companion.
+  **FAIL if:** an overlapping candidate is chosen, or a shrink drops below 14 px.
+  **Mutation that MUST redden it:** accept an overlapping candidate → the intersection clause reddens.
+  - **Edge:** the borderline window; a 5-line draft at the minimum.
+
+- [ ] **F-328 (REQ-3.1 / AC-3) — the target chip is legible, no fixed maxWidth.**
+  Resolve a target app (chip reads `for <AppName>`); measure the chip
+  `[data-testid="fredo-companion-composer-target"]` `offsetWidth`, its computed `max-width`, and read
+  its `title`.
+  **Expected:** the chip spans the row's available width (`flex:1`, `minWidth:0`); computed `max-width`
+  is NOT `104px`; the full `for <AppName>` copy is present in the DOM text node + `title` (no 104 px
+  paint clip); the chip lives in the CONTEXT row.
+  **FAIL if:** a 104 px clip, a clipped DOM text node, or the chip back in the input row.
+  **Mutation that MUST redden it:** restore `maxWidth="104px"` (`CompanionComposer.tsx:800`) → the chip
+  reads ≈104.
+  - **Edge:** a long app name; light + dark.
+
+- [ ] **F-329 (REQ-3.2 / AC-3) — region scope/rect hooks preserved in the context row.**
+  Scope a region (activate the region control, drag a rectangle) and, separately, leave it unscoped;
+  read the composer root's `data-region-scope` / `data-region-rect`.
+  **Expected:** scoped ⇒ `data-region-scope="region"` + `data-region-rect="x,y,w,h"` present and the
+  toggle replaced by the badge + Clear; unscoped ⇒ `data-region-scope="app"` and `data-region-rect`
+  ABSENT (never `null`/`0`).
+  **FAIL if:** `data-region-rect` reads `null`/`0` when unscoped, or is dropped when scoped.
+  **Mutation that MUST redden it:** always emit `data-region-rect` (null when unscoped) → the
+  absent-key clause reddens.
+  - **Edge:** the installed tier (typed refusal); a too-small drag. (Cross-ref `region-order` F-24.)
+
+- [ ] **F-330 (REQ-4.1 / AC-4 — PRESERVE) — the order ticker still renders on its OWN row.**
+  With an active order, read the ticker `[data-testid="fredo-order-ticker"]` (`data-order-state`,
+  `data-order-target-app`) and its parent band relative to the input row.
+  **Expected:** the ticker renders in its OWN bounded row BELOW the input row at `ORDER_TICKER_ROW_H`
+  (24 px), distinct from the textarea's row; the hooks carry the order state + target app; Undo renders
+  only when the order is `done`.
+  **FAIL if:** the ticker is inline with the textarea (a shared row), or the hooks are missing.
+  **Mutation that MUST redden it:** re-inline the ticker into the input row → the "own row" clause
+  reddens. **AC-4 is a PRESERVE-check** (`[architect-1]`) — "exists" alone is not fail-able evidence.
+  - **Edge:** no order (row ABSENT, no dead row); light + dark. (Cross-ref `order-loop` F-46.)
+
+- [ ] **F-331 (REQ-4.2 / AC-4) — `data-order-capture` unchanged and always present.**
+  Read the composer root's `data-order-capture` at rest and across an armed/starting/listening hold.
+  **Expected:** the root carries `data-order-capture` on EVERY render — `idle` at rest,
+  `armed`/`starting`/`listening` during a hold — meaning unchanged.
+  **FAIL if:** the attribute is absent on a fresh render, or its value set changed.
+  **Mutation that MUST redden it:** drop the attribute → the always-present clause reddens.
+  - **Edge:** a hold that never crosses the threshold; Escape mid-hold.
+
+- [ ] **F-332 (REQ-5.1 / AC-5) — the `COMPANION_COMPOSER_*` test ids stay on the SAME controls.**
+  Read each id off the live DOM: `…-input` (textarea), `…-submit` (send), `…-dismiss` (close),
+  `…-target` (chip), `…-region` (toggle), `…-region-badge` (badge), `…-region-clear` (Clear).
+  **Expected:** every id marks the SAME control it named before the redesign; no id moved to a
+  different control and none was dropped.
+  **FAIL if:** an id is missing, or attached to a different control (e.g. `…-submit` on close).
+  **Mutation that MUST redden it:** move `…-submit` onto the close control → reddens.
+  - **Edge:** the scoped region (badge + Clear present, toggle absent).
+
+- [ ] **F-333 (REQ-5.2 / AC-5) — the layout-independent hooks keep their meaning.**
+  Read `data-composer-placement`, `data-composer-clearance`, `data-region-scope`, `data-region-rect`,
+  `data-order-capture` off the live root and compare each against its pre-change contract.
+  **Expected:** each hook carries the same MEANING as before; the redesign adds no new meaning and
+  drops none.
+  **FAIL if:** a hook is re-pointed at a different datum (e.g. `data-composer-clearance` reading the
+  raw float, `data-composer-placement` emitting a numeric code).
+  **Mutation that MUST redden it:** change a hook's datum → reddens.
+  - **Edge:** each placement; the away overlay.
+
+- [ ] **F-334 (REQ-5.3 / AC-5) — field semantics are a PARITY check.**
+  Focus the textarea: type a line + Enter; type `a` + Shift+Enter + `b`; press Escape; press the close
+  control; submit empty.
+  **Expected:** Enter submits AND clears the field; Shift+Enter inserts a newline (text grows, no
+  submit); Escape and the close control both dismiss; an empty submit is a no-op and the field RETAINS
+  focus (no dispatch, no blur).
+  **FAIL if:** Enter inserts a newline, or an empty submit clears/blurs the field.
+  **Mutation that MUST redden it:** swap Enter/Shift+Enter handling → reddens. Baseline:
+  `CompanionComposer.tsx:413-423,608-624`.
+  - **Edge:** an IME composition (`isComposing`) mid-Enter; a trailing newline.
+
+- [ ] **F-335 (A11Y-FOCUS) — focus visibility + the confirmed focus order.**
+  (a) Keyboard-focus each interactive control in BOTH presets and read computed `outline`/`box-shadow`.
+  (b) Tab through the composer and record the focus sequence, in the default, scoped-region and
+  capture-live states.
+  **Expected:** (a) every focused control shows a VISIBLE focus indicator (2 px `accent.focusRing` +
+  offset) in light AND dark. (b) order **region-toggle → textarea → Send → Close → Undo**; scoped
+  region ⇒ first stop is **Clear**; capture live ⇒ **Send** is `disabled` and SKIPPED; no focus trap.
+  **FAIL if:** a ring is unpainted in either preset, or the order differs.
+  **Mutation that MUST redden it:** remove the focus ring → (a) reddens; re-inline the chip into the
+  input row → (b) reads `textarea → … → region-toggle`.
+  - **Edge:** light + dark; the scoped and capture-live sub-cases. (Definition single-sourced in the QA playbook.)
+
+- [ ] **F-336 (A11Y-TARGET-SIZE) — the interactive controls clear the 24×24 floor.**
+  Measure the rendered interactive controls: region toggle, region badge, Clear, Undo, Send, Close.
+  **Expected:** region toggle/badge/clear and Undo are **24×24** (bumped from the shipped 20 px, AC-5);
+  Send/Close are **28×28** — every interactive control ≥ 24×24.
+  **FAIL if:** a region/Undo control reads < 24×24.
+  **Mutation that MUST redden it:** leave a region/Undo control at 20 px → reddens. A decorative
+  non-interactive element of the same size must NOT be scored (AC5).
+  - **Edge:** theme-independent; both presets. (Definition single-sourced in the QA playbook.)
+
+- [ ] **F-337 (A11Y-REDUCED-MOTION) — the redesign adds no new motion.**
+  With `prefers-reduced-motion: reduce` in force (loaded CSSOM + `matchMedia`; the live flip is
+  undrivable, G-053), read the composer card's computed `animation`/`transition` and confirm the
+  owning sub-task's static/unit pin.
+  **Expected:** the composer introduces NO NEW motion of its own; the card still honors the app's
+  existing reduced-motion discipline; the owning sub-task carries the pin.
+  **FAIL if:** a storage `Animation`/`transition` or a new animated element bypasses the reduce rule,
+  or the static/unit pin is absent (fail-closed).
+  **Mutation that MUST redden it:** add a card transition not suppressed under reduce → reddens.
+  - **Edge:** both presets. (Definition single-sourced in the QA playbook.)
+
+- [ ] **F-338 (`[pin]` Command Deck / AC-5) — the rendered card is the pinned command-deck shape.**
+  Read the rendered card's structure + tokens: one opaque `bg.surface` panel (`borderRadius="md"`,
+  `boxShadow="dialog"`, accent border) laid out as THREE stacked bands top→bottom — **context** (target
+  chip + region control) / **input** (textarea + Send + Close) / **order** (ticker) — on a ~400 px width.
+  **Expected:** the three bands are present in that DOM/topological order; the card reads as one raised
+  `bg.surface` panel; a screenshot corroborates the shape. The pinned direction name is **Command Deck**.
+  **`fails if:`** a stock single-row Chakra card (default radius/shadow; chip + textarea + Send + Close
+  on ONE row) satisfies the reading — i.e. a default would pass.
+  - **Edge:** light + dark; the order row absent/present.
+
+- [ ] **F-339 (LIVE receipt) — mandatory live webview + telemetry receipt (same run as F-323..F-338).**
+  On the same run: capture a live webview receipt (a `tauri_webview_execute_js` DOM/geometry read of
+  the composer root + its hooks, or a `tauri_webview_screenshot` of the rendered card) AND a
+  `telemetry_spans` query result with a recent `max(ingested_at)`.
+  **Expected:** a genuine live rendered-DOM/screenshot receipt exists AND `telemetry_spans` returns a
+  NON-ZERO count with a recent `max(ingested_at)`.
+  **FAIL if:** no live rendered receipt, or a blank/stale `telemetry_spans` result.
+  **A static-only PASS with no live receipt is a FALSE PASS** under the live policy.
+  - **Edge:** re-run the receipt on the tested tip; keep output verbatim in `## Tests Runs`.
