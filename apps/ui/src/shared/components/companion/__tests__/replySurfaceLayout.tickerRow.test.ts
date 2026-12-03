@@ -1,10 +1,12 @@
 /**
  * Spec #3243 ST-8 — `replySurfaceLayout`'s ticker row geometry (G-253).
+ * Spec #3285 ST-1/ST-3 — the ceiling is RE-DERIVED (`96` → `160`); the rationale
+ * is re-cut so it names the retired ceiling rather than a live one.
  *
  * The card's ceiling is DERIVED from its parts. The defect world this rejects is
- * the stale nominal: an assertion (or a component) written against `96` after a
- * ticker row exists is wrong by the row's whole height, and `96` is exactly what
- * the pre-ticker card was bounded at, so the stale number reads plausible.
+ * the stale nominal: an assertion (or a component) written against the RETIRED
+ * ceiling after a ticker row exists is wrong by the row's whole height, and the
+ * retired number is exactly what the card WAS bounded at, so it reads plausible.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -23,7 +25,7 @@ describe('ORDER_TICKER_ROW_H — one named constant, one consumer', () => {
   it('is NOT the composer ceiling — the two are distinct facts', () => {
     // A row that let these coincide would pass while the sum was wrong.
     expect(ORDER_TICKER_ROW_H).not.toBe(COMPOSER_MAX_H);
-    expect(COMPOSER_MAX_H).toBe(96);
+    expect(COMPOSER_MAX_H).toBe(160);
   });
 });
 
@@ -36,7 +38,7 @@ describe('composerMaxHeight — derived, never a nominal sum', () => {
 
   it('is COMPOSER_MAX_H + ORDER_TICKER_ROW_H with the ticker row', () => {
     expect(composerMaxHeight({ withOrderTicker: true })).toBe(COMPOSER_MAX_H + ORDER_TICKER_ROW_H);
-    expect(composerMaxHeight({ withOrderTicker: true })).toBe(120);
+    expect(composerMaxHeight({ withOrderTicker: true })).toBe(184);
   });
 
   it('the ticker case is strictly larger — a no-op sum would be the defect', () => {

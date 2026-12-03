@@ -1,5 +1,7 @@
 /**
- * Spec #3246 C3 — the composer's region subject row (UI/UX §2 / §5 / §9).
+ * Spec #3246 C3 — the composer's region control (UI/UX §2 / §5 / §9).
+ * Spec #3285 — re-pointed at the 3-band card: the control now shares the
+ * ALWAYS-present CONTEXT row with the target chip (it was its own "subject row").
  *
  * What this suite binds:
  *
@@ -11,9 +13,9 @@
  *      attached;
  *   4. the root carries `data-region-scope` ALWAYS (`'app'` in every non-selected
  *      state — the no-silent-no-op proof) and `data-region-rect` only when scoped;
- *   5. the subject row is CHARGED into the card height (Q23 / G-253): the card
- *      grows by exactly one row + one gap, so it can never be painted shorter
- *      than its measurement and cover Fredo.
+ *   5. the context row is CHARGED into the card height ALWAYS (Q23 / G-253): the
+ *      card never grows by a row it does not charge, so it can never be painted
+ *      shorter than its measurement and cover Fredo.
  */
 
 import React from 'react';
@@ -27,6 +29,7 @@ import {
   COMPANION_COMPOSER_REGION_CLEAR_TESTID,
   COMPANION_COMPOSER_REGION_LABEL,
   COMPANION_COMPOSER_REGION_TESTID,
+  COMPANION_COMPOSER_TARGET_TESTID,
   COMPANION_COMPOSER_TESTID,
   REGION_RECT_ATTR,
   REGION_SCOPE_ATTR,
@@ -173,7 +176,36 @@ describe('an attached area replaces the toggle with the badge + Clear', () => {
   });
 });
 
-describe('the subject row is charged into the card height (Q23 / G-253)', () => {
+describe('the 3-band card: the context row hosts the chip and the region control (spec #3285)', () => {
+  it('keeps the chip and the region toggle on the SAME first band', () => {
+    const { getByTestId, root } = renderComposer();
+    const chip = getByTestId(COMPANION_COMPOSER_TARGET_TESTID);
+    const toggle = getByTestId(COMPANION_COMPOSER_REGION_TESTID);
+    // Same parent ⇒ same row; the region control now sits beside the chip.
+    expect(chip.parentElement).toBe(toggle.parentElement);
+    // The context row is the card's FIRST band (DOM order: context → input → order).
+    expect(root.firstElementChild).toBe(chip.parentElement);
+  });
+
+  it('charges the always-present context row even with no target (same band count)', () => {
+    // The defect world this rejects: the context row is painted AND charged only
+    // when a target resolves, so a NO_TARGET card lays out one band shorter. The
+    // row is charged unconditionally ⇒ the two cards render the SAME band count
+    // (jsdom cannot read the Chakra-applied height, so the rendered STRUCTURE is
+    // the oracle; `composerBoxHeight` proves a present band adds its row + gap).
+    const targeted = renderComposer(); // default TARGET
+    const targetedBands = targeted.root.children.length;
+    expect(targetedBands).toBe(2); // context + input, no order row
+    cleanup();
+    const untargeted = renderComposer({ target: NO_TARGET });
+    expect(untargeted.root.children.length).toBe(targetedBands);
+    expect(untargeted.root.firstElementChild).toBe(
+      untargeted.getByTestId(COMPANION_COMPOSER_TARGET_TESTID).parentElement,
+    );
+  });
+});
+
+describe('the context row is charged into the card height (Q23 / G-253)', () => {
   it('charges one row + one gap for the subject row', () => {
     const without = composerBoxHeight({ textHeight: 32, hasSubjectRow: false, hasTicker: false });
     const withRow = composerBoxHeight({ textHeight: 32, hasSubjectRow: true, hasTicker: false });

@@ -104,10 +104,10 @@ export function regionRectHookValue(region: ScreenRegion): string {
 // ── Spec #3243 ST-8 — the hold-Space gesture's own copy ──────────────────────
 //
 // The order field needs its OWN promise string, not the launcher bar's
-// (`HOLD_AVAILABLE_PLACEHOLDER = 'search, or hold Space to dictate'`): at
-// `COMPOSER_W = 320` the textarea has ~140 px after the chip and the two 28 px
-// controls, so a 40-character promise would be ellipsised in the placeholder —
-// the affordance would be invisible at the exact moment it is offered.
+// (`HOLD_AVAILABLE_PLACEHOLDER = 'search, or hold Space to dictate'`): the field
+// is a bounded single row, so a 40-character promise would be ellipsised in the
+// placeholder — the affordance would be invisible at the exact moment it is
+// offered.
 /** The gesture's promise. Short enough to paint inside the order field. */
 export const COMPANION_COMPOSER_HOLD_PROMISE = 'Hold Space to speak';
 /** The live-capture placeholder. `Listening…` is never used pre-capture. */
@@ -364,9 +364,10 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   } = props;
 
   const [value, setValue] = useState('');
-  // The textarea's content height (excludes the card padding). Resting 32 px so
-  // the whole card is COMPOSER_H (40 px) before any input; capped so the card is
-  // at most COMPOSER_MAX_H (96 px) and then scrolls (UIUX-D3).
+  // The textarea's content height (excludes the card padding). Resting
+  // `COMPOSER_H - 2*COMPOSER_PAD` (56 px) before any input; capped so the field
+  // is at most `COMPOSER_MAX_H - 2*COMPOSER_PAD` (152 px) and then scrolls
+  // (UIUX-D3 / spec #3285 AC-1).
   const [textHeight, setTextHeight] = useState(COMPOSER_H - COMPOSER_PAD * 2);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const preOpenFocusRef = useRef<HTMLElement | null>(null);
@@ -730,13 +731,18 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   // derive from the rendered stack, never a nominal sum).
   const hasTicker = orderFlight !== undefined && orderFlight !== null;
 
-  // Spec #3246 C3 — the subject row is a SECOND bounded row on the same geometry
-  // (`ORDER_TICKER_ROW_H`, no new constant), present iff there is a resolved
-  // target (UI/UX state 2: with no target the row is ABSENT, never a disabled
-  // toggle). It is charged into the card height so the card can never be painted
-  // taller than its measurement and cover Fredo (Q23 / G-253).
-  const hasSubjectRow = resolvedTarget.appId !== null;
-  const boxHeight = composerBoxHeight({ textHeight, hasSubjectRow, hasTicker });
+  // Spec #3285 — the CONTEXT row (target chip + region control) is the card's
+  // first band and is ALWAYS present: it always names the subject (the resolved
+  // app, or the honest `No app in front of Fredo`). It is therefore charged into
+  // the card height unconditionally (`hasSubjectRow: true`), so a row painted but
+  // not charged can never lay the card out shorter than its content and cover
+  // Fredo (Q23 / G-253, spec #3246 C3).
+  //
+  // The REGION control inside it stays conditional on a resolved target (there is
+  // nothing to scope without one): `hasTarget` gates it, and it is ABSENT (never a
+  // disabled dead control) with no target.
+  const hasTarget = resolvedTarget.appId !== null;
+  const boxHeight = composerBoxHeight({ textHeight, hasSubjectRow: true, hasTicker });
   const avatar = avatarRect ?? fallbackAvatar(viewport);
   const placement = computeComposerPlacement({
     avatar,
@@ -792,25 +798,111 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       borderRadius="md"
       boxShadow="dialog"
     >
-      <Box display="flex" alignItems="flex-end" gap="1">
-      <Text
-        data-testid={COMPANION_COMPOSER_TARGET_TESTID}
-        flexShrink={0}
-        alignSelf="center"
-        maxWidth="104px"
-        px="2"
-        py="2px"
-        bg="bg.subtle"
-        borderRadius="sm"
-        color="fg.muted"
-        fontSize="11px"
-        lineHeight="16px"
-        lineClamp={1}
-        title={targetCopy}
-      >
-        {targetCopy}
-      </Text>
+      {/* ── The CONTEXT row (spec #3285) — what the turn acts on ─────────────
+          ALWAYS present: the target chip names the resolved app (or the honest
+          `No app in front of Fredo`), and the region control shares the band. The
+          row is charged into the card height unconditionally (see `boxHeight`),
+          so a painted-but-uncharged row can never cover Fredo (G-253). DOM order
+          is context → input → order, so focus order is region-toggle → textarea →
+          Send → Close → Undo. */}
+      <Box display="flex" alignItems="center" gap="1" height={`${ORDER_TICKER_ROW_H}px`} minWidth={0}>
+        <Text
+          data-testid={COMPANION_COMPOSER_TARGET_TESTID}
+          flex="1"
+          minWidth={0}
+          alignSelf="center"
+          px="2"
+          py="2px"
+          bg="bg.subtle"
+          borderRadius="sm"
+          color="fg.muted"
+          fontSize="11px"
+          lineHeight="16px"
+          lineClamp={1}
+          title={targetCopy}
+        >
+          {targetCopy}
+        </Text>
 
+        {hasTarget && (region === null ? (
+          <chakra.button
+            ref={regionToggleRef}
+            type="button"
+            data-testid={COMPANION_COMPOSER_REGION_TESTID}
+            aria-label={COMPANION_COMPOSER_REGION_LABEL}
+            aria-pressed={pointing}
+            onClick={() => onTogglePointing?.()}
+            flexShrink={0}
+            display="flex"
+            alignItems="center"
+            gap="1"
+            px="1"
+            height="24px"
+            borderRadius="sm"
+            border="none"
+            bg="transparent"
+            color="fg.muted"
+            fontSize="11px"
+            lineHeight="24px"
+            cursor="pointer"
+            _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+            _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
+          >
+            <Icon as={LuScan} boxSize="13px" aria-hidden="true" />
+            <Text as="span" lineClamp={1}>{COMPANION_COMPOSER_REGION_LABEL}</Text>
+          </chakra.button>
+        ) : (
+          <>
+            <Box
+              data-testid={COMPANION_COMPOSER_REGION_BADGE_TESTID}
+              flexShrink={0}
+              display="flex"
+              alignItems="center"
+              px="2"
+              height="24px"
+              bg="accent.tint"
+              border="1px solid"
+              borderColor="accent.border"
+              borderRadius="sm"
+              color="fg.default"
+              fontSize="11px"
+              lineHeight="24px"
+              // The APP is in the accessible name because the chip naming it is
+              // a different node (the split-attention guard, UI/UX §2).
+              aria-label={`Area in ${resolvedTarget.appName ?? resolvedTarget.appId}, ${Math.round(region.width)} by ${Math.round(region.height)} pixels`}
+            >
+              {regionSizeLabel(region.width, region.height)}
+            </Box>
+            <chakra.button
+              type="button"
+              data-testid={COMPANION_COMPOSER_REGION_CLEAR_TESTID}
+              aria-label={REGION_CLEAR_LABEL}
+              onClick={() => onClearRegion?.()}
+              flexShrink={0}
+              display="flex"
+              alignItems="center"
+              justifyContent="center"
+              width="24px"
+              height="24px"
+              borderRadius="sm"
+              border="none"
+              bg="transparent"
+              color="fg.muted"
+              cursor="pointer"
+              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+              _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
+            >
+              <Icon as={LuX} boxSize="12px" aria-hidden="true" />
+            </chakra.button>
+          </>
+        ))}
+      </Box>
+
+      {/* ── The INPUT row (spec #3285) — what I say ──────────────────────────
+          The textarea owns the row; Send (28×28) and Close (28×28) sit beside it.
+          The target chip is NOT a child of this row (it lives in the context row
+          above), so the input no longer competes with the chip for width. */}
+      <Box display="flex" alignItems="flex-end" gap="1">
       <chakra.textarea
         ref={inputRef}
         data-testid={COMPANION_COMPOSER_INPUT_TESTID}
@@ -925,84 +1017,6 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       </chakra.button>
       </Box>
 
-      {/* ── Spec #3246 C3 — the subject row (24 px, the ticker's geometry) ────
-          `Point at an area` sharpens the subject the chip already names; it is
-          present whenever a placed app exists, and ABSENT (never disabled) with
-          no target. Once an area is attached the row shows the area + Clear. */}
-      {hasSubjectRow && (
-        <Box display="flex" alignItems="center" justifyContent="space-between" gap="1" height={`${ORDER_TICKER_ROW_H}px`} minWidth={0}>
-          {region === null ? (
-            <chakra.button
-              ref={regionToggleRef}
-              type="button"
-              data-testid={COMPANION_COMPOSER_REGION_TESTID}
-              aria-label={COMPANION_COMPOSER_REGION_LABEL}
-              aria-pressed={pointing}
-              onClick={() => onTogglePointing?.()}
-              display="flex"
-              alignItems="center"
-              gap="1"
-              px="1"
-              height="20px"
-              borderRadius="sm"
-              border="none"
-              bg="transparent"
-              color="fg.muted"
-              fontSize="11px"
-              lineHeight="20px"
-              cursor="pointer"
-              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-              _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
-            >
-              <Icon as={LuScan} boxSize="13px" aria-hidden="true" />
-              <Text as="span" lineClamp={1}>{COMPANION_COMPOSER_REGION_LABEL}</Text>
-            </chakra.button>
-          ) : (
-            <>
-              <Box
-                data-testid={COMPANION_COMPOSER_REGION_BADGE_TESTID}
-                display="flex"
-                alignItems="center"
-                px="2"
-                height="20px"
-                bg="accent.tint"
-                border="1px solid"
-                borderColor="accent.border"
-                borderRadius="sm"
-                color="fg.default"
-                fontSize="11px"
-                lineHeight="20px"
-                // The APP is in the accessible name because the chip naming it is
-                // a different node (the split-attention guard, UI/UX §2).
-                aria-label={`Area in ${resolvedTarget.appName ?? resolvedTarget.appId}, ${Math.round(region.width)} by ${Math.round(region.height)} pixels`}
-              >
-                {regionSizeLabel(region.width, region.height)}
-              </Box>
-              <chakra.button
-                type="button"
-                data-testid={COMPANION_COMPOSER_REGION_CLEAR_TESTID}
-                aria-label={REGION_CLEAR_LABEL}
-                onClick={() => onClearRegion?.()}
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                width="20px"
-                height="20px"
-                borderRadius="sm"
-                border="none"
-                bg="transparent"
-                color="fg.muted"
-                cursor="pointer"
-                _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-                _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
-              >
-                <Icon as={LuX} boxSize="12px" aria-hidden="true" />
-              </chakra.button>
-            </>
-          )}
-        </Box>
-      )}
-
       {/* ── Spec #3243 ST-8 — the order ticker (STATIC, never a live region) ──
           The durable record of the order, and the answer for a user who looks
           back after moving to another app. Its appearance is deliberately NOT an
@@ -1043,7 +1057,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
               onClick={onUndoOrder}
               flexShrink={0}
               px="2"
-              height="20px"
+              height="24px"
               borderRadius="sm"
               fontSize="11px"
               color="fg.muted"
