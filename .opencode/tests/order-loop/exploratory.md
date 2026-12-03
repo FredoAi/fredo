@@ -75,3 +75,12 @@
 
 - With the lever UNARMED, attempt `order_skill_lever_take`. Is it inert? (This is the control every
   lever-driven row depends on — an armed-by-default lever would make F-13b/F-21..F-28 prove nothing.)
+
+## The composer relayout (#3285)
+
+- With the field maxed (152 px) AND an order active, does the order row still render below the input row
+  and does the card stay clear of the avatar (derived `composerBoxHeight` 216, never 184)?
+- Does the ticker's `data-order-target-app` still name the ORIGINAL app while the chip names the NEW app
+  after a move (F-14's both-true pair) under the new context row?
+- With no order, is the order row fully ABSENT (no dead row / no padding hole), and does the derived
+  height drop to 92/188 accordingly?
