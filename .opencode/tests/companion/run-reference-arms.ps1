@@ -31,6 +31,15 @@
                                       failure (no numbers are written for a BLOCKED arm)
     A-e4b/NOT-RUN.txt                 the reason the optional E4B arm did not run
 
+  THE RUN WRITES ITS OWN IDENTITY, ONCE, BEFORE ANY ARM IS STAGED (Spec #3282 pre-test fix):
+  `<Root>/arms-run.json` is a SIBLING of `measured-at.json` (never a member of
+  `engine-baseline/`) and carries `{schemaVersion, tag, repo, testedCommit, measuredAtUtc, arms,
+  workingTreeClean, deviceFreeBytes}`. `testedCommit` is `git -C <repoRoot> rev-parse HEAD`
+  (trimmed, lowercased); a value that is not 40-hex REFUSES here, before an arm is staged, so no
+  record can be attributed to a commit this run was not on. The reducer folds THIS stamp for the
+  reference arms and keeps `measured-at.json`'s ladder stamp for the ladder - a re-run's arms are
+  never attributed to the #3281 ladder commit.
+
   THE DISK FLOOR REFUSES BEFORE ANY DOWNLOAD: `deviceFreeBytes` is printed and a value below
   `-MinFreeBytes` REFUSES (exit 2) naming the floor and the shortfall (QA-27). The default
   floor is 6 GiB because an arm with a runtime archive stages BOTH zips (~642 MB compressed
@@ -497,6 +506,63 @@ Emit ('INFO reference=' + $referenceJsonPath + ' args=' + $referenceArgs.Count +
   ' nPredict=' + $nPredict + ' seed=' + $seed)
 Emit ('INFO prompt=' + $referencePrompt)
 Emit ('INFO modelsDir=' + $ModelsDir)
+
+# ---------------------------------------------------------------------------
+# The run's OWN identity (Spec #3282 pre-test fix, ST-2b) - captured ONCE, here, after the
+# preconditions and BEFORE the first arm is staged or launched. The reference arms are RE-RUN
+# long after #3281's ladder, so the ladder's `measured-at.json` stamp cannot attribute them:
+# this run names the commit it is ON (`git rev-parse HEAD`, trimmed + lowercased), the moment
+# it started, the arms it selected, the tree state at that moment and the disk it measured
+# into. A commit that is not 40-hex REFUSES here - nothing is staged, no arm runs, no number
+# is written - because a measurement is attributed to a commit it ran, never to one it nearly
+# ran. The stamp is written at `$Root`, a sibling of `measured-at.json`, never under
+# `engine-baseline/` (which the reducer reads as the declared report tree).
+# ---------------------------------------------------------------------------
+$git = Resolve-Exe -Name 'git'
+$provenanceDir = Join-Path $StagingDir 'provenance'
+if (-not (Test-Path -LiteralPath $provenanceDir)) { New-Item -ItemType Directory -Path $provenanceDir -Force | Out-Null }
+$measuredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+
+$commitStdout = Join-Path $provenanceDir 'rev-parse.stdout.log'
+$commitStderr = Join-Path $provenanceDir 'rev-parse.stderr.log'
+$commitRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'rev-parse', 'HEAD') -WorkingDirectory $repoRoot -StdOutPath $commitStdout -StdErrPath $commitStderr -BoundSeconds 120
+if (-not $commitRun.Launched -or $commitRun.TimedOut -or $null -eq $commitRun.Exit -or [int]$commitRun.Exit -ne 0) {
+  Refuse ('git rev-parse HEAD could not be read (launched=' + $commitRun.Launched + ' timedOut=' + $commitRun.TimedOut +
+    ' exit ' + (Format-Value $commitRun.Exit) + '): ' + $commitRun.StdErr.Trim() +
+    '. The run identity is captured before an arm is staged, and a commit is never guessed.')
+}
+$testedCommit = $commitRun.StdOut.Trim().ToLowerInvariant()
+if ($testedCommit -notmatch '^[0-9a-f]{40}$') {
+  Refuse ('git rev-parse HEAD returned a value that is not a full 40-hex commit: "' + $testedCommit +
+    '". Nothing was staged and no arm ran: the arms are attributed to a commit this run is ON.')
+}
+
+$statusStdout = Join-Path $provenanceDir 'status.stdout.log'
+$statusStderr = Join-Path $provenanceDir 'status.stderr.log'
+$statusRun = Invoke-Captured -FilePath $git -Arguments @('-C', $repoRoot, 'status', '--porcelain') -WorkingDirectory $repoRoot -StdOutPath $statusStdout -StdErrPath $statusStderr -BoundSeconds 120
+if (-not $statusRun.Launched -or $statusRun.TimedOut -or $null -eq $statusRun.Exit -or [int]$statusRun.Exit -ne 0) {
+  Refuse ('git status --porcelain could not be read (launched=' + $statusRun.Launched + ' timedOut=' + $statusRun.TimedOut +
+    ' exit ' + (Format-Value $statusRun.Exit) + '): ' + $statusRun.StdErr.Trim() +
+    '. The tree state is part of the run identity, so an unreadable tree is never recorded as clean.')
+}
+$workingTreeClean = [string]::IsNullOrWhiteSpace($statusRun.StdOut)
+$cleanText = 'false'
+if ($workingTreeClean) { $cleanText = 'true' }
+
+$armsRunPath = Join-Path $Root 'arms-run.json'
+Write-JsonFile -Record ([ordered]@{
+  schemaVersion    = 1
+  tag              = $Tag
+  repo             = $Repo
+  testedCommit     = $testedCommit
+  measuredAtUtc    = $measuredAtUtc
+  arms             = @($selectedArms)
+  workingTreeClean = $workingTreeClean
+  deviceFreeBytes  = [int64]$deviceFreeBytes
+}) -Path $armsRunPath
+Emit ('ARMS-RUN-IDENTITY testedCommit=' + $testedCommit + ' measuredAtUtc=' + $measuredAtUtc +
+  ' clean=' + $cleanText)
+Emit ('ARMS-RUN-RECORD ' + $armsRunPath + ' arms=' + ($selectedArms -join ','))
 
 # ---------------------------------------------------------------------------
 # The model identity gate (the same harness half of AC-3 the ladder uses)

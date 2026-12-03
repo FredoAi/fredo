@@ -14,6 +14,8 @@
       <Root>/engine-baseline/<arm>/NOT-RUN.txt           an out-of-scope arm's reason
       <Root>/engine-baseline/confirmation/repeat-<n>.json the no-lever confirmation run
       <Root>/measured-at.json                            commit + order + host + repeats
+      <Root>/arms-run.json                              the REFERENCE ARMS run's own identity
+                                                        (commit, start, arms, tree, free bytes)
       <Root>/reference-launch.json                       the committed reference prompt/argv
       <Root>/reference-launch.bat                        the reconstructed reference launch
 
@@ -47,6 +49,9 @@
       turn, or counters violating the decode loop's structural bounds
       (draftCalls <= completionTokens, accepted <= proposed, proposed <= calls * depth)
     * a missing `measured-at.json`, `reference-launch.json` or `reference-launch.bat`
+    * a missing `arms-run.json`, a `testedCommit` that is not 40-hex, an empty `measuredAtUtc`,
+      or a folded arm that is `measured` yet absent from its `arms[]` (the reference arms are
+      attributed to the run that produced them, never to the ladder's stamp)
     * an absent or malformed `-RuleCommit` (the gate is always evaluated, so the rule's own
       commit is required input; the refusal names the parameter and writes NOTHING)
 
@@ -371,6 +376,42 @@ foreach ($rung in $rungOrder) {
   if (-not (Test-Path -LiteralPath (Join-Path $baselineRoot $rung) -PathType Container)) {
     Fail ('the rung directory is missing, so the ladder is incomplete: ' + (Join-Path $baselineRoot $rung))
   }
+}
+
+# ---------------------------------------------------------------------------
+# The REFERENCE ARMS' own provenance (Spec #3282 pre-test fix, ST-2b).
+#
+# `measured-at.json` is the LADDER's stamp (#3281): it names the commit the decode ladder ran
+# at. The reference arms A / A-prime are RE-RUN later, at a different commit, and
+# `run-reference-arms.ps1` writes that run's own identity to `arms-run.json` (a sibling of
+# `measured-at.json`). The headline `provenance.testedCommit` is therefore the ARMS run's
+# commit and the ladder's pair is kept beside it (`ladderTestedCommit` /
+# `ladderMeasuredAtUtc`), so no stamp claims to cover both runs. Fail closed, and NEVER fall
+# back to `measured-at.json`: a reader must not inherit an attribution the arms never had.
+# ---------------------------------------------------------------------------
+$armsRunPath = Join-Path $Root 'arms-run.json'
+if (-not (Test-Path -LiteralPath $armsRunPath -PathType Leaf)) {
+  Fail ('missing the reference arms run identity: ' + $armsRunPath +
+    ' (run run-reference-arms.ps1 for arms A / A-prime: the arms are attributed to THAT run''s ' +
+    'commit, never to the ladder''s measured-at.json stamp)')
+}
+$armsRun = Read-JsonFile -Path $armsRunPath -What 'reference arms run identity'
+$armsRunTestedCommit = ([string](Get-Field $armsRun 'testedCommit')).ToLowerInvariant()
+if ($armsRunTestedCommit -notmatch '^[0-9a-f]{40}$') {
+  Fail ('arms-run.json carries no usable testedCommit (got "' + $armsRunTestedCommit +
+    '"): ' + $armsRunPath)
+}
+$armsRunMeasuredAtUtc = [string](Get-Field $armsRun 'measuredAtUtc')
+if ([string]::IsNullOrWhiteSpace($armsRunMeasuredAtUtc)) {
+  Fail ('arms-run.json carries an empty measuredAtUtc ("' + $armsRunMeasuredAtUtc +
+    '"): ' + $armsRunPath)
+}
+$armsRunArms = @()
+foreach ($armsRunArm in @(Get-Field $armsRun 'arms')) {
+  if ($null -eq $armsRunArm) { continue }
+  $armsRunArmText = ([string]$armsRunArm).Trim()
+  if ([string]::IsNullOrWhiteSpace($armsRunArmText)) { continue }
+  $armsRunArms += $armsRunArmText
 }
 
 $referenceJsonPath = Join-Path $Root 'reference-launch.json'
@@ -1038,6 +1079,24 @@ foreach ($arm in $armOrder) {
   }
 }
 
+# ---------------------------------------------------------------------------
+# The STALE-STAMP guard (Spec #3282 pre-test fix, ST-2b): a folded arm read as `measured`
+# must be one the stamped run actually selected. `arms-run.json` is written by the run that
+# produced `engine-baseline/<arm>/repeat-*.json`, so a measured arm absent from its `arms[]`
+# was produced by a DIFFERENT run and folding it under this stamp would attribute it to a
+# commit it never ran at. There is no fallback to `measured-at.json`.
+# ---------------------------------------------------------------------------
+foreach ($foldedArm in $armEntries) {
+  $foldedStatus = [string](Get-DictValue $foldedArm 'status')
+  if ($foldedStatus -ne 'measured') { continue }
+  $foldedId = [string](Get-DictValue $foldedArm 'id')
+  if ($armsRunArms -notcontains $foldedId) {
+    Fail ('arm ' + $foldedId + ' is folded `measured` but is absent from arms-run.json''s arms[] [' +
+      ($armsRunArms -join ', ') + ']: ' + $armsRunPath +
+      '; its reports were produced by a run other than the stamped one, so the stamp would be false')
+  }
+}
+
 # Arm B = the current in-process engine, measured at R0-shipped's configuration. The repeats
 # ARE R0's runs: one measurement, labelled, never a second synthetic set.
 $bRepeats = @()
@@ -1667,13 +1726,26 @@ foreach ($rung in $rungOrder) {
   }
 }
 
+# The HEADLINE provenance pair is the REFERENCE ARMS run's own identity (arms-run.json): the arms
+# were re-run at a different commit, so inheriting the ladder's stamp here would be false (and
+# would place the CG-1 rule after the reading it judges). The ladder's pair is kept beside it and
+# each pair NAMES the block it covers, so neither claims to settle both runs. `$measuredTip` and
+# `$measuredAtUtc` keep their LADDER meaning - the confirmation comparator at
+# `decision.shippedDefault.confirmationRun.vsShipped.comparator` is a ladder-vs-confirmation
+# comparison and is deliberately untouched.
 $record = [ordered]@{
   schemaVersion = 2
   issue         = 3281
   provenance    = [ordered]@{
-    testedCommit  = $measuredTip
-    measuredAtUtc = $measuredAtUtc
-    appliesTo     = 'the ladder rungs and the reference arms (A, A-prime, B)'
+    testedCommit        = $armsRunTestedCommit
+    measuredAtUtc       = $armsRunMeasuredAtUtc
+    ladderTestedCommit  = $measuredTip
+    ladderMeasuredAtUtc = $measuredAtUtc
+    appliesTo           = ('testedCommit / measuredAtUtc cover the REFERENCE ARMS A / A-prime ' +
+      '(arms[A], arms[A-prime], runtimes[A], runtimes[A-prime], decision.cudaGate) and come from ' +
+      'arms-run.json; ladderTestedCommit / ladderMeasuredAtUtc cover the decode ladder rungs ' +
+      'R0-shipped..R4-reduced-layers and arm B (ladder.rungs, arms[B], runtimes[B], ' +
+      'decision.winner) and come from measured-at.json')
     host          = (Get-Field $measuredAt 'host')
     repeatCount   = $repeatCount
     basis         = [ordered]@{
