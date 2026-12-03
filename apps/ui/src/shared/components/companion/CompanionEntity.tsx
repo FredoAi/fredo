@@ -18,6 +18,8 @@ import type { FredoAvatarRenderReport } from '../fredo-avatar/FredoAvatar';
 import type { AvatarAnimationSource } from '../fredo-avatar/avatarAnimationSource';
 import { isDoomVisualEngaged, subscribeDoomVisual } from '../../doom-mode';
 import { useFredoRestingCadence } from '../../hooks/useFredoRestingCadence';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { readQaDoomEngagedOverride } from '../fredo-avatar/qaAvatarFlowLever';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import './companion.css';
 import { adapterBridge } from '../../utils/adapterBridge';
@@ -693,6 +695,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       isDoomVisualEngaged,
       isDoomVisualEngaged,
     );
+    // #3286 ST-3 — reduced motion is a HARD cadence gate (AC6): the hook schedules no
+    // beat and the renderer already holds the resolved clip's still frame.
+    const reducedMotion = useReducedMotion();
+    // #3286 ST-3 — the DEV-only Doom seam feeds the CADENCE gate ONLY. The product
+    // store read above is unchanged and still drives `<FredoAvatar doomEngaged>`; a
+    // simulated pause therefore never engages the armour renderer (G-525).
+    const cadenceDoomEngaged = doomEngaged || (readQaDoomEngagedOverride() ?? false);
     // Teleport ownership (declared above the resolver because the resolver reads
     // it as the always-wins signal below).
     const isTeleportingRef = useRef(false);
@@ -709,9 +718,6 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // message-keyed effect + the unmount cleanup (NEVER `clearTimer` — that is
     // generation-scoped and would strand `greetingBeatActive === true`).
     const greetingBeatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    // #2854 — resting cadence: while truly at rest (no stream / game / message)
-    // the companion emits a bounded `playful` beat, then returns to idle, repeating.
-    const resting = useFredoRestingCadence(isStreaming || showTicTacToe || message != null);
     // #2918 ST-5 (R-9) — the model status is admitted to the resolver ONLY while
     // no lifecycle/transient trigger owns the expression: it is `undefined` during
     // streaming, a teleport, a pending skill call, and live voice capture, and the
@@ -721,11 +727,28 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       isStreaming || isTeleportingRef.current || skillPendingRef.current || captureActive
         ? undefined
         : settledModelStatus;
+    // #3286 ST-3 — the resting cadence. `active` is every pre-cadence activity signal
+    // (a live stream, the Tic-Tac-Toe card, an ambient message, a pending skill, live
+    // voice capture, a non-idle flow expression, or a displayed model status), so a
+    // beat can never fire while the companion is doing anything; the 12 s threshold
+    // restarts on return to rest. Doom and reduced motion are HARD gates.
+    const restingActive =
+      isStreaming ||
+      showTicTacToe ||
+      message != null ||
+      skillPendingRef.current ||
+      captureActive ||
+      currentAnim !== 'idle' ||
+      modelStatusForDisplay !== undefined;
+    const resting = useFredoRestingCadence(restingActive, {
+      doomEngaged: cadenceDoomEngaged,
+      reducedMotion,
+    });
     // #2917 ST-4 — the ONE mapping seam (`fredoAvatarResolver`): the flow-owned
     // expression + the product signals resolve to the single expression state.
-    // The resting `playful` beat is a DERIVED display layer — it never mutates
-    // `currentAnim`, so a flow-owned working/error/happy/joking/thinking always
-    // wins and playful only tints idle. A teleport (`isTeleportingRef`) always
+    // The resting beat (a #3286 pool draw) is a DERIVED display layer — it never
+    // mutates `currentAnim`, so a flow-owned working/error/happy/joking/thinking
+    // always wins and the beat only tints idle. A teleport (`isTeleportingRef`) always
     // wins. `errored` is deliberately NOT signalled here: `onError`/the non-success
     // settle drive the flow to `error` directly, and the sticky
     // `generationErroredRef` would otherwise latch the expression past the hold.
@@ -1111,8 +1134,9 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // #2854 sync guard: a flow-owned expression (thinking/joking/happy) must NOT be
     // clobbered by the context broadcast. `talk` is honored ONLY when a context
     // message is actually present (message-driven talk, e.g. Home's showMessage);
-    // `idle` is honored only when no flow owns the expression and the resting
-    // playful beat is not mid-flight (re-applying idle would clobber the beat).
+    // `idle` is honored only when no flow owns the expression and no resting beat is
+    // in flight (re-applying idle would clobber the beat) — `resting === 'idle'`
+    // covers every drawn beat, not just the retired `'playful'` one (#3286).
     useEffect(() => {
       if (isTeleportingRef.current) return;
       if (animState === 'talk') {
@@ -1120,7 +1144,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         return;
       }
       if (animState === 'idle') {
-        if (!flowOwnsExpressionRef.current && resting !== 'playful') {
+        if (!flowOwnsExpressionRef.current && resting === 'idle') {
           playAnim('idle');
         }
       }

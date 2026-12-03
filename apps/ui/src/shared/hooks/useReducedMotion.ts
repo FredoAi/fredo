@@ -21,11 +21,21 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { readQaReducedMotionOverride } from '../components/fredo-avatar/qaAvatarFlowLever';
+
 /** The media query the host answers for reduced motion. */
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
-/** Fail-safe read of the media query: `false` whenever the host cannot answer. */
+/**
+ * Fail-safe read of the media query: `false` whenever the host cannot answer.
+ *
+ * #3286 — the DEV-only QA lever WINS when it is set, so the live AC6 row can force
+ * the reduced-motion path on a host the webview driver cannot emulate; it returns
+ * `undefined` in a production build and when unset, falling through to the query.
+ */
 function readPreference(): boolean {
+  const override = readQaReducedMotionOverride();
+  if (override !== undefined) return override;
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia(REDUCED_MOTION_QUERY).matches === true;
 }

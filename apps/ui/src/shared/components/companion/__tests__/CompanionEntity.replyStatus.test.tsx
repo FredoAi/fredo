@@ -36,6 +36,7 @@ import { CompanionProvider, useCompanion } from '@/shared/contexts/CompanionCont
 import { CompanionEntity } from '@/shared/components/companion/CompanionEntity';
 import type { CompanionEntityHandle } from '@/shared/components/companion/CompanionEntity';
 import { FREDO_AVATAR_STATES } from '@/shared/components/fredo-avatar/fredoAvatarStates';
+import { FREDO_IDLE_POOL } from '@/shared/components/fredo-avatar/fredoIdleBeats';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import type { LlmChatWithStatusOptions, LlmMessage, LlmSkillCall } from '@/app/adapters/HostAdapter';
 
@@ -336,13 +337,13 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
     expect(avatarState(container)).toBe('idle');
     expectAvatarShell(container);
 
-    // The settled status must NEVER come back. Past the 12 s rest delay the
-    // shipped resting cadence may tint `idle` with its bounded `playful` beat
-    // (`useFredoRestingCadence.ts:27`), so only those two are admissible.
+    // The settled status must NEVER come back. Past the 12 s rest delay the shipped
+    // resting cadence may tint `idle` with a beat drawn from `FREDO_IDLE_POOL`
+    // (#3286 — any of the 16 pooled states), so pool membership is the admissible set.
     for (let i = 0; i < 20; i += 1) {
       act(() => { vi.advanceTimersByTime(1000); });
       expect(avatarState(container)).not.toBe(settledStatus);
-      expect(['idle', 'playful']).toContain(avatarState(container) as string);
+      expect(FREDO_IDLE_POOL as readonly string[]).toContain(avatarState(container) as string);
     }
     expect(consoleError).not.toHaveBeenCalled();
   });
@@ -392,7 +393,7 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
 
     act(() => { vi.advanceTimersByTime(20000); });
     expect(avatarState(container)).not.toBe(settledStatus);
-    expect(['idle', 'playful']).toContain(avatarState(container) as string);
+    expect(FREDO_IDLE_POOL as readonly string[]).toContain(avatarState(container) as string);
     expect(consoleError).not.toHaveBeenCalled();
   });
 

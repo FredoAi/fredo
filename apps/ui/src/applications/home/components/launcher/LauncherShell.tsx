@@ -79,6 +79,8 @@ import {
   type ReplySurfaceBounds,
 } from '../../../../shared/components/companion/replySurfaceLayout';
 import { useFredoRestingCadence } from '../../../../shared/hooks/useFredoRestingCadence';
+import { useReducedMotion } from '../../../../shared/hooks/useReducedMotion';
+import { readQaDoomEngagedOverride } from '../../../../shared/components/fredo-avatar/qaAvatarFlowLever';
 // Spec #2877 ST-5 — the launcher-origin capture cue. Spec #2882 ST-4 retires the
 // context-dependent Ctrl+Space cascade. Spec #2914 ST-5 — the model-audio path is
 // the ONE speech path, so this hook carries `stt:state` only (no transcript).
@@ -485,6 +487,12 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
     isDoomVisualEngaged,
     isDoomVisualEngaged,
   );
+  // #3286 ST-3 — reduced motion is a HARD cadence gate (AC6): the mascot's beat is
+  // not scheduled and the renderer holds the resolved clip's still frame.
+  const reducedMotion = useReducedMotion();
+  // #3286 ST-3 — the DEV-only Doom seam feeds the CADENCE gate ONLY; the store read
+  // above still drives `<FredoAvatar doomEngaged>` (the renderer is never engaged).
+  const cadenceDoomEngaged = doomEngaged || (readQaDoomEngagedOverride() ?? false);
 
   // Spec #2882 ST-4 — Ctrl+Space shows/focuses the bar (see `selectCtrlSpaceAction`);
   // the launcher-origin listening cue (DR-7) is unchanged. `start`/`stop`/`cancel`
@@ -675,12 +683,20 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   // #2854 ST-4: the desktop mascot's SURFACE-LOCAL expression state (never the
   // companion context / `CompanionState` / presence payload — #2853 invariant).
   // `happy` is a bounded beat on a feature-tile open; `thinking` while the
-  // command bar is engaged OR a non-empty query is present; `playful` on the
-  // shared resting cadence. Priority: happy > thinking > playful > idle.
+  // command bar is engaged OR a non-empty query is present; a pool-drawn beat on
+  // the shared resting cadence (#3286). Priority: happy > thinking > beat > idle.
   const [desktopMoment, setDesktopMoment] = useState<'happy' | null>(null);
   const desktopMomentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commandActive = engaged || query.trim() !== '';
-  const restingPhase = useFredoRestingCadence(commandActive, { delayMs: 12000, holdMs: 1800 });
+  // #3286 ST-3 — `active` now also covers the bounded `happy` moment, so a beat can
+  // never fire over a tile-open beat; the Doom + reduced-motion gates are passed
+  // through and the retired flat `holdMs` is gone.
+  const desktopActive = commandActive || desktopMoment !== null;
+  const restingPhase = useFredoRestingCadence(desktopActive, {
+    delayMs: 12000,
+    doomEngaged: cadenceDoomEngaged,
+    reducedMotion,
+  });
   // #2917 ST-4 — route the mascot's 4-state mapping through the ONE shared
   // resolver (captureActive/modelStatus unset, teleporting unset). The output is
   // identical to the former inline ternary — happy moment > thinking while the

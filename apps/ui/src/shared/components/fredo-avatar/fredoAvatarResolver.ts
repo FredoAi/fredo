@@ -1,5 +1,6 @@
 import { isFredoAvatarState } from './fredoAvatarStates';
 import type { FredoAvatarState } from './fredoAvatarStates';
+import type { FredoIdleState } from './fredoIdleBeats';
 import { readQaAvatarFlowOverride } from './qaAvatarFlowLever';
 
 /**
@@ -23,10 +24,11 @@ export interface AvatarSignals {
    */
   flow: FredoAvatarState;
   /**
-   * The resting-cadence phase (`useFredoRestingCadence`). `'playful'` tints an
-   * otherwise-`idle` flow with the bounded resting beat.
+   * The resting-cadence phase (`useFredoRestingCadence`). Any pool member other
+   * than `'idle'` tints an otherwise-`idle` flow with this beat (since **#3286**
+   * the beat is drawn from `FREDO_IDLE_POOL`, not a fixed `'playful'`).
    */
-  resting: 'idle' | 'playful';
+  resting: FredoIdleState;
   /**
    * A teleport is in flight (`isTeleportingRef`) — a teleport ALWAYS wins: the
    * flow (the teleport base state) is passed straight through, untouched by any
@@ -75,12 +77,12 @@ export interface AvatarSignals {
  * always wins outright (see {@link resolveCompanionAvatarState}).
  *
  * `working > error > happy (holds) > joking > listening > greeting > thinking >
- * [the 11 emotion states, in authored order] > resting playful > idle`
+ * [the 11 emotion states, in authored order] > resting beat (#3286 pool draw) > idle`
  *
  * The emotion BAND is the only placement that cannot mask an existing state's sole
  * trigger: every emotion sits BELOW every lifecycle/flow status (so it can never
  * steal `thinking`'s or `working`'s trigger) and ABOVE the ambient floor (so the
- * resting `playful` beat can never mask a model-declared emotion).
+ * resting beat can never mask a model-declared emotion).
  *
  * `talk` and the teleport base states are deliberately NOT members: they are
  * base states (never conflict candidates) — `talk` is overridden by every status
@@ -155,7 +157,17 @@ export function resolveCompanionAvatarState(signals: AvatarSignals): FredoAvatar
   if (signals.ambientMessage && !signals.streaming && !signals.skillPending) {
     candidates.push('greeting');
   }
-  if (signals.resting === 'playful') candidates.push('playful');
+  // #3286 — the drawn beat is a candidate whenever no activity signal owns the
+  // expression (a live stream / pending skill / live capture suppresses it, exactly
+  // as the ambient `greeting` beat is suppressed); its own priority rank places it.
+  if (
+    signals.resting !== 'idle' &&
+    !signals.streaming &&
+    !signals.skillPending &&
+    !signals.captureActive
+  ) {
+    candidates.push(signals.resting);
+  }
   if (signals.modelStatus !== undefined && isFredoAvatarState(signals.modelStatus)) {
     candidates.push(signals.modelStatus);
   }
