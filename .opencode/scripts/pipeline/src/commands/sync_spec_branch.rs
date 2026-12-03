@@ -3,6 +3,16 @@
 use crate::prelude::*;
 
 
+/// `sync-spec-branch` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    sync_spec_branch(issue)
+}
+
+
 /// `sync-spec-branch` (#3198): merge `origin/main` into `spec/<issue>` in a
 /// throwaway detached worktree so the open spec PR becomes mergeable again.
 ///

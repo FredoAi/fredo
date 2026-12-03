@@ -3,6 +3,127 @@
 use crate::prelude::*;
 
 
+/// `prune` — moved VERBATIM out of the dispatcher (ST-6 / AC2). **G3 preserved:** the
+/// bespoke escalate-only compare (`a.actor != "orchestrator"`) lives HERE and records
+/// NO event — never unified with the shared gate helpers.
+pub(crate) fn prune_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    // Branch + worktree hygiene after merges. Idempotent. Gated to the
+    // orchestrator. Local by default; `--remote` also deletes `origin/spec/<N>`
+    // for every CLOSED spec (merged PRs auto-delete via the repo setting;
+    // this sweep catches abandoned/cancelled specs and stragglers).
+    // Local deletes: any local `spec/*`/`feat/*` whose remote counterpart is
+    // gone (already deleted upstream), plus legacy merged `feat/*`.
+    if a.actor != "orchestrator" {
+        println!("BLOCKED: actor {} not allowed to prune", a.actor);
+        return Ok(());
+    }
+    prune_logs();
+    // Refresh remote-tracking so the remote head set is current.
+    let _ = run_cmd("git", &["fetch", "--prune", "origin"]);
+    // One network call: the current remote head set.
+    let remote_heads_raw = run_cmd("git", &["ls-remote", "--heads", "origin"]).unwrap_or_default();
+    let remote_set: std::collections::HashSet<String> = remote_heads_raw.lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .filter_map(|r| r.strip_prefix("refs/heads/"))
+        .map(|s| s.to_string())
+        .collect();
+    // Remote sweep (opt-in): delete origin/spec/<N> for every spec whose issue
+    // is NOT open. FAIL-SAFE: a failed OR unparseable open-issue read skips the
+    // sweep entirely (never delete blind).
+    let mut pruned_remote: Vec<String> = Vec::new();
+    if a.remote {
+        match run_gh(&["issue", "list", "--state", "open", "--limit", "500", "--json", "number"]) {
+            Ok(out) => {
+                let parsed = serde_json::from_str::<serde_json::Value>(&out).ok()
+                    .and_then(|v| v.as_array().cloned());
+                match parsed {
+                    Some(arr) => {
+                        let open: std::collections::HashSet<u64> = arr.iter()
+                            .filter_map(|i| i.get("number").and_then(|n| n.as_u64()))
+                            .collect();
+                        let mut specs: Vec<String> = remote_set.iter()
+                            .filter(|n| n.starts_with("spec/"))
+                            .cloned()
+                            .collect();
+                        specs.sort();
+                        for branch in specs {
+                            let Ok(num) = branch.trim_start_matches("spec/").parse::<u64>() else { continue; };
+                            if open.contains(&num) { continue; }
+                            if run_cmd("git", &["push", "origin", "--delete", &branch]).is_ok() {
+                                pruned_remote.push(branch);
+                            }
+                        }
+                    }
+                    None => println!("WARNING: could not parse the open-issue list — skipping the remote sweep (never delete blind)"),
+                }
+            }
+            Err(e) => println!("WARNING: could not read open issues ({}) — skipping the remote sweep (never delete blind)", e),
+        }
+    }
+    // Local sweep: delete local `spec/*`/`feat/*` whose upstream is gone (not
+    // in the remote set, or just deleted by the sweep above) — plus legacy
+    // `feat/*` merged into main or a spec branch. Never main/master/other.
+    let branches = run_cmd("git", &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
+    let local: Vec<String> = branches.lines().map(|l| l.trim().to_string()).filter(|n| !n.is_empty()).collect();
+    let spec_branches: Vec<String> = local.iter().filter(|n| n.starts_with("spec/")).cloned().collect();
+    let mut pruned_local: Vec<String> = Vec::new();
+    for name in &local {
+        if name == "main" || name == "master" { continue; }
+        if !(name.starts_with("spec/") || name.starts_with("feat/")) { continue; }
+        let gone = !remote_set.contains(name) || pruned_remote.iter().any(|b| b == name);
+        let merged_legacy = name.starts_with("feat/") && (
+            run_cmd("git", &["merge-base", "--is-ancestor", name, "main"]).is_ok()
+            || spec_branches.iter().any(|sb| run_cmd("git", &["merge-base", "--is-ancestor", name, sb]).is_ok())
+        );
+        if (gone || merged_legacy) && run_cmd("git", &["branch", "-D", name]).is_ok() {
+            pruned_local.push(name.clone());
+        }
+    }
+    run_cmd("git", &["worktree", "prune"])?;
+    // Sweep orphaned worktree DIRECTORIES that `git worktree prune` leaves
+    // behind — prune clears the git metadata only, never the directory
+    // (observed: .worktrees/2688 lingered after its registration was pruned).
+    // Only pure debris is auto-removed: an unregistered `.worktrees/*` entry
+    // with NO `.git` marker (a real worktree always carries one). Anything
+    // with a `.git` marker is left for manual cleanup (it may hold work),
+    // with a warning. Registered worktrees are never touched.
+    let wt_root = project_root()?.join(".worktrees");
+    if wt_root.is_dir() {
+        let registered: std::collections::HashSet<String> = run_cmd("git", &["worktree", "list", "--porcelain"])
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("worktree "))
+            .map(|p| std::path::Path::new(p.trim()).canonicalize()
+                .map(|c| c.to_string_lossy().to_string())
+                .unwrap_or_else(|_| p.trim().to_string()))
+            .collect();
+        let mut swept: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&wt_root)? {
+            let entry = entry?;
+            if !entry.path().is_dir() { continue; }
+            let dir = entry.path();
+            let canon = dir.canonicalize().unwrap_or_else(|_| dir.clone()).to_string_lossy().to_string();
+            if registered.contains(&canon) { continue; }
+            if dir.join(".git").exists() {
+                println!("WARNING: orphaned worktree {} still has a .git marker — leaving for manual cleanup (may hold work)", dir.display());
+                continue;
+            }
+            std::fs::remove_dir_all(&dir)?;
+            swept.push(dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        }
+        if !swept.is_empty() {
+            println!("SWEPT: orphaned worktree dirs removed: {}", swept.join(", "));
+        }
+    }
+    println!(
+        "PRUNED: local=[{}] remote=[{}]",
+        if pruned_local.is_empty() { "none".to_string() } else { pruned_local.join(", ") },
+        if pruned_remote.is_empty() { "none".to_string() } else { pruned_remote.join(", ") }
+    );
+    Ok(())
+}
+
+
 /// Does `branch` exist on `origin`? — TRI-STATE (#3241).
 ///
 /// **Why not `git ls-remote --exit-code`:** its exit status conflates the two

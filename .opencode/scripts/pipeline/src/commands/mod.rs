@@ -2,6 +2,8 @@
 
 pub(crate) mod run_action;
 pub(crate) mod transition;
+pub(crate) mod create_worktree;
+pub(crate) mod prune;
 pub(crate) mod create_issue;
 pub(crate) mod edit_issue;
 pub(crate) mod comment;

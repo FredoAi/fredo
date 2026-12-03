@@ -95,16 +95,10 @@ pub(crate) mod prelude {
     pub(crate) use crate::commands::set_permission::*;
     pub(crate) use crate::commands::maint_pr::*;
     pub(crate) use crate::commands::land_machine_pr::*;
-    pub(crate) use crate::commands::dispatch::*;
     pub(crate) use crate::commands::metrics::*;
     pub(crate) use crate::commands::audit::*;
-    pub(crate) use crate::commands::health::*;
-    pub(crate) use crate::commands::improvement::*;
-    pub(crate) use crate::commands::verify::*;
     pub(crate) use crate::commands::trunk_bypass::*;
     pub(crate) use crate::commands::run_action::*;
-    pub(crate) use crate::commands::sync_spec_branch::*;
-    pub(crate) use crate::commands::align_root::*;
     pub(crate) use crate::commands::triage_init::*;
     pub(crate) use crate::commands::tests_commit::*;
     pub(crate) use crate::commands::*;

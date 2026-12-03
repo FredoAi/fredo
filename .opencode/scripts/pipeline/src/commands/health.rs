@@ -3,6 +3,12 @@
 use crate::prelude::*;
 
 
+/// `health` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    health_report(a.json)
+}
+
+
 // ── Fold-in: pipeline-health ──────────────────────────────────────────────────
 
 pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {

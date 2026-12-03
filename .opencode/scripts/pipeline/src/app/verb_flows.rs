@@ -10,6 +10,50 @@
 use crate::prelude::*;
 
 
+/// `tests-commit` — moved VERBATIM out of the dispatcher (ST-6 / AC2).
+pub(crate) fn tests_commit_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let issue = req_issue(a)?;
+    let feature = a.feature.as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'))
+        .ok_or_else(|| anyhow::anyhow!("tests-commit: --feature <name> required (lowercase-kebab, ascii) — resolves .opencode/tests/<feature>/"))?;
+    let dir = project_root()?.join(".opencode").join("tests").join(feature);
+    if !dir.is_dir() {
+        anyhow::bail!("tests-commit: no test suite at {} (create .opencode/tests/<feature>/ first)", dir.display());
+    }
+    let phase = current_phase(issue)?;
+    let count = persist_tests(feature)?;
+    if count == 0 {
+        anyhow::bail!("tests-commit: {} is empty — the whole feature directory (markdown, `scripts/**`, `fixtures/**`) is persisted, so seed at least one file. (If it is NOT empty, every path in it is excluded by the repository's ignore rules — the action's `IGNORED` line names them, and an ignored file is deliberately not persisted.)", dir.display());
+    }
+    append_event(issue, "tests-commit", &a.actor, phase.as_str(), "success", &format!("feature '{}' ({} file(s)) -> main", feature, count))?;
+    Ok(())
+}
+
+
+/// `set-permission` — moved VERBATIM out of the dispatcher (ST-6 / AC2). The G2 gate
+/// (print only, no event) is applied by the command module.
+pub(crate) fn set_permission_flow(a: &ActionArgs) -> anyhow::Result<()> {
+    let role = a.role.as_deref().ok_or_else(|| anyhow::anyhow!("set-permission requires --role <agent>"))?;
+    let tool = a.tool.as_deref().ok_or_else(|| anyhow::anyhow!("set-permission requires --tool <action>"))?;
+    // `--pattern` is the V2 rule resource. With it, the exact
+    // `(action, resource)` rule is set/removed; without it, a set uses
+    // resource `*` and a remove drops every rule for that action.
+    let pattern = a.pattern.as_deref();
+    let decision = a.decision.as_deref().ok_or_else(|| anyhow::anyhow!("set-permission requires --decision allow|ask|deny|remove"))?;
+    let path = match a.config_file.as_deref() {
+        Some(p) => PathBuf::from(p),
+        None => project_root()?.join("opencode.json"),
+    };
+    let summary = set_agent_permission(&path, role, tool, pattern, decision)?;
+    println!("{}", summary);
+    if let Some(issue) = a.issue {
+        append_event(issue, "set-permission", &a.actor, "unknown", "success", &summary)?;
+    }
+    Ok(())
+}
+
+
 /// `link-revision` — backfill a revision link the PO missed at intake.
 pub(crate) fn link_revision(a: &ActionArgs) -> anyhow::Result<()> {
     let issue = req_issue(a)?;

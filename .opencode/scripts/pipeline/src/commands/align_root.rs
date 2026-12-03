@@ -3,6 +3,16 @@
 use crate::prelude::*;
 
 
+/// `align-root` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    align_root(issue, &a.actor)
+}
+
+
 /// **`align-root`** — put the repo root ON the spec tip, safely, so the
 /// `implementation → testing` serving-currency guard (G-052) is satisfied without a
 /// hand-run preserve/align/restore dance.

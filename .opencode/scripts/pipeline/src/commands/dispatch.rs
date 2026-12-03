@@ -3,6 +3,26 @@
 use crate::prelude::*;
 
 
+/// `dispatch` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    record_dispatch(issue, &a.actor, a)
+}
+
+
+/// `dispatch-superseded` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run_superseded(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    record_dispatch_superseded(issue, &a.actor, a)
+}
+
+
 /// `dispatch` — record the commit a role was dispatched against, BEFORE it runs.
 pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
     let role = validated_role(a, "dispatch")?;

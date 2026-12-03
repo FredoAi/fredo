@@ -4,6 +4,16 @@
 use crate::prelude::*;
 
 
+/// `set-permission` — thin command module (ST-6 / AC2). G2 gate (print only, no event),
+/// then the app flow.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_silent(a) {
+        return Ok(());
+    }
+    crate::app::verb_flows::set_permission_flow(a)
+}
+
+
 
 // ── opencode.json agent-permission editor (`set-permission`) ─────────────────
 //

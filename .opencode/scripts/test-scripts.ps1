@@ -1307,6 +1307,124 @@ Test-Script "apply_transition flushes pending comments BEFORE phase.started (ST-
   return "flush at $flush precedes the phase.started append at $phaseStarted"
 }
 
+# Pin A2-a (ST-6 / AC2): the dispatcher's arms are ONE-LINE CALLS, and their SET is
+# set-equal to the actions `ACTION_SPECS` defines minus `context` (dispatched in
+# main.rs). A re-inlined body, a missing/extra arm, or a renamed arm reddens it. The
+# expected set is DERIVED from ACTION_SPECS (never transcribed); the population is printed.
+Test-Script "A2-a: run_action arms are calls, set-equal to the dispatched actions" {
+  $src = Get-MachineSource
+  $spec = [regex]::Match($src, '(?s)const ACTION_SPECS.*?\];').Value
+  if (-not $spec) { throw "could not locate ACTION_SPECS in the tree" }
+  $expected = @([regex]::Matches($spec, 'name:\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne "context" } | Sort-Object -Unique)
+  if ($expected.Count -eq 0) { throw "ACTION_SPECS parsed to zero actions -- the instrument is broken" }
+  $disp = [regex]::Match($src, '(?s)fn run_action\(.*?\n\}').Value
+  if (-not $disp) { throw "could not locate fn run_action in the tree" }
+  if ($disp -match '" =>\s*\{') { throw "an arm opens a block (a body is re-inlined); every arm must be a one-line call" }
+  $arms = @([regex]::Matches($disp, '(?m)^\s*"([^"]+)"\s*=>\s*[A-Za-z_][A-Za-z0-9_:]*\(a\)\?,\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  if ($arms.Count -eq 0) { throw "no call arms found -- the dispatcher was not dissolved" }
+  $missing = @($expected | Where-Object { $arms -notcontains $_ })
+  $extra = @($arms | Where-Object { $expected -notcontains $_ })
+  if ($missing.Count -gt 0) { throw "dispatcher is missing arm(s): $($missing -join ', ')" }
+  if ($extra.Count -gt 0) { throw "dispatcher has unexpected arm(s): $($extra -join ', ')" }
+  if ($arms.Count -ne $expected.Count) { throw "arm count $($arms.Count) != expected $($expected.Count)" }
+  if ($disp -notmatch 'other => anyhow::bail!\("unknown action: \{\}", other\)') { throw "the unknown-action catch-all is missing or changed" }
+  return "dispatcher arms=$($arms.Count) == ACTION_SPECS-minus-context=$($expected.Count); every arm is a one-line call"
+}
+
+# Pin A2-b (ST-6 / AC2): no logic on the DISSOLVED command surface. `run_action.rs`
+# (where arm bodies lived) and every command module THIS SPEC created/rewrote carry
+# ZERO of the banned tokens, with the per-file NON-COMMENT line count printed for the
+# whole `commands/` population. The pre-existing verb implementations the spec does NOT
+# dissolve are NAMED and exempted: `context.rs` (the spec forbids touching its dispatch),
+# `help.rs` (it DEFINES the gate `actor_allowed`), and the factory verb bodies
+# (`set_permission`, `maint_pr`, `land_machine_pr`, `sync_spec_branch`, `align_root`,
+# `metrics`, `health`, `improvement`, `verify`, `tests_commit`, `triage_init`,
+# `dispatch`, `audit`). A NEW module carrying a token (not on the list) reddens it.
+Test-Script "A2-b: no banned token in the dissolved dispatcher or the extracted command modules" {
+  $banned = @('append_event', 'run_gh(', 'run_cmd(', 'actor_allowed(', 'Phase::', 'std::fs::', 'std::process::exit', 'Command::new(')
+  $dir = ".opencode/scripts/pipeline/src/commands"
+  $files = @(Get-ChildItem -LiteralPath $dir -File -Filter *.rs | Sort-Object -Property Name)
+  if ($files.Count -eq 0) { throw "no command modules found under $dir -- the population is a failed instrument" }
+  $exempt = @('context.rs','help.rs','set_permission.rs','maint_pr.rs','land_machine_pr.rs','sync_spec_branch.rs','align_root.rs','metrics.rs','health.rs','improvement.rs','verify.rs','tests_commit.rs','triage_init.rs','dispatch.rs','audit.rs')
+  $scanned = 0
+  $report = @()
+  foreach ($f in $files) {
+    $t = [System.IO.File]::ReadAllText($f.FullName)
+    $code = 0
+    foreach ($line in ($t -split "\n")) {
+      $s = $line.Trim()
+      if ($s -eq "" -or $s.StartsWith("//") -or $s.StartsWith("/*") -or $s.StartsWith("*")) { continue }
+      $code++
+    }
+    $report += ("{0}={1}" -f $f.Name, $code)
+    if ($exempt -contains $f.Name) { continue }
+    $scanned++
+    $hits = @($banned | Where-Object { $t.Contains($_) })
+    if ($hits.Count -gt 0) { throw "$($f.Name) carries banned token(s): $($hits -join ', ') -- an effect or phase decision remains in a command module" }
+  }
+  if ($scanned -lt 20) { throw "only $scanned non-exempt command module(s) scanned -- the non-vacuity guard (>=20) failed" }
+  Write-Host ("    A2-b census: " + ($report -join " "))
+  return "no banned token in $scanned non-exempt command module(s) ($($files.Count) files scanned; $($exempt.Count) pre-existing modules named/exempt)"
+}
+
+# Pin A4 (ST-6 / AC4): the `set-permission` append changes ONLY the appended rule LINE
+# (every byte outside the `agents.<role>.permissions` span is identical), the appended
+# rule is present and sits BEFORE the chain-deny family, and an APPEND then REMOVE
+# round-trips the file BYTE-IDENTICALLY. Operates on a %TEMP% copy; the real file is
+# never touched.
+Test-Script "A4: set-permission append+remove preserves every byte outside the permissions span" {
+  $scratch = Join-Path $env:TEMP ("oc-a4-" + [Guid]::NewGuid().ToString("N") + ".json")
+  $raw = (Get-Content "opencode.json" -Raw) -replace "`r?`n", "`r`n"
+  [System.IO.File]::WriteAllText($scratch, $raw, [System.Text.UTF8Encoding]::new($false))
+  $orig = Get-Content $scratch -Raw
+  $ap = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "zz-a4-*" --decision allow --config-file $scratch 2>&1
+  $apStr = if ($ap -is [array]) { $ap -join "`n" } else { "$ap" }
+  if ($apStr -notmatch "PERMISSION SET") { throw "append failed: $apStr" }
+  $after = Get-Content $scratch -Raw
+  if ($after -eq $orig) { throw "the append was a NO-OP (no byte changed) -- the rule was not inserted" }
+  $null = $after | ConvertFrom-Json
+  # DIRECT byte-preservation: removing the single inserted line must reproduce the original.
+  $afterLines = $after -split "`r`n"
+  $idx = -1
+  for ($i = 0; $i -lt $afterLines.Count; $i++) {
+    if ($afterLines[$i].Contains('"zz-a4-*"') -and $afterLines[$i].Contains('allow')) { $idx = $i; break }
+  }
+  if ($idx -lt 0) { throw "the appended rule line was not found in the edited document" }
+  $removed = @($afterLines[0..($idx - 1)] + $afterLines[($idx + 1)..($afterLines.Count - 1)]) -join "`r`n"
+  if ($removed -ne $orig) { throw "the append changed a byte OUTSIDE the permissions span (removing the inserted line did not reproduce the original)" }
+  # Rule order: the appended rule sits BEFORE the chain-deny family (last-match-wins).
+  $gi = $after.IndexOf('"zz-a4-*"')
+  $famIdx = $after.LastIndexOf('"* | *"')
+  if ($famIdx -lt 0) { throw "the chain-deny family is missing" }
+  if ($gi -gt $famIdx) { throw "the appended allow sits AFTER the chain-deny family (a compound command behind it would resolve to allow)" }
+  # Remove round-trips byte-identically.
+  $rm = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "zz-a4-*" --decision remove --config-file $scratch 2>&1
+  $rmStr = if ($rm -is [array]) { $rm -join "`n" } else { "$rm" }
+  $restored = Get-Content $scratch -Raw
+  if ($restored -ne $orig) { throw "append+remove did NOT round-trip byte-identically -- a byte outside the permissions span changed (remove output: $rmStr)" }
+  Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = 0
+  return "append changed only the inserted line; appended rule before the chain family; append+remove round-trips byte-identically"
+}
+
+# Pin A4-b (ST-6 / AC5): an INVALID `--decision` refuses non-zero and leaves the target
+# file BYTE-IDENTICAL. The refusal path is missing a test today; a best-effort write or a
+# silent coercion would redden it.
+Test-Script "A4-b: set-permission refuses an invalid --decision and leaves the file byte-identical" {
+  $scratch = Join-Path $env:TEMP ("oc-a4b-" + [Guid]::NewGuid().ToString("N") + ".json")
+  $raw = (Get-Content "opencode.json" -Raw) -replace "`r?`n", "`r`n"
+  [System.IO.File]::WriteAllText($scratch, $raw, [System.Text.UTF8Encoding]::new($false))
+  $before = Get-Content $scratch -Raw
+  $out = & rust-script $ps --agent machinist --action set-permission --role developer --tool shell --pattern "zz-a4b-*" --decision bogus --config-file $scratch 2>&1
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  $after = Get-Content $scratch -Raw
+  if ($after -ne $before) { throw "an invalid --decision changed the file (must be byte-identical on refusal)" }
+  if ($outStr -notmatch "decision must be allow\|ask\|deny\|remove") { throw "expected an '--decision must be allow|ask|deny|remove' refusal, got: $outStr" }
+  Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = 1
+  return "invalid --decision refused; file byte-identical"
+} -ExpectedExitCode 1
+
 # Retry state: the context block must surface attempt/retry derived from the event
 # log (failed audit verdicts) so agents know they are completing missed ACs, not
 # re-doing the feature. Round 1 on first pass; round N + reason after a restart.

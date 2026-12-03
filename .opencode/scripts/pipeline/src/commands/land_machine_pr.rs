@@ -3,6 +3,17 @@
 use crate::prelude::*;
 
 
+/// `land-machine-pr` — thin command module (ST-6 / AC2): actor gate (G1a), then the app fn.
+pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    // NOT a spec phase: the machine is not a spec. `machine` is an honest value for
+    // the event's `phase` field rather than a borrowed spec phase.
+    land_machine_pr(&a.actor, "machine", a)
+}
+
+
 /// Every PR for `branch` in `state` (`merged` | `open`) as `(number, url)`, most recent
 /// wins. ONE reader for both the spec gate and the machine landing — a second copy of
 /// this parsing would be a second place for the "unparseable payload read as zero" bug
