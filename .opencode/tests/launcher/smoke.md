@@ -58,11 +58,13 @@
 > the required render is now 80×100.
 
 - [ ] S-12: The launcher renders the mascot with its idle animation — open the launcher; ONE
-      `[data-avatar-render]` (a painted figure, 80×100) appears above the command bar at
-      `offsetWidth`=80/`offsetHeight`=100 with no `<svg>` inside the avatar root, its wrapper carries
+      `[data-avatar-render]` (a painted figure) appears above the command bar at
+      `offsetWidth`=**160**/`offsetHeight`=**160** (±1, `#3284` re-cut — the seat is 1:1 now; the old
+      80×100 pair below is the OVERLAY box) with no `<svg>` inside the avatar root, its wrapper carries
       a running `fredo-idle-bob` + `fredo-idle-glow` 2.4 s animation, and `tauri_webview_screenshot`
       succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
-      (**#3210:** the shared-SVG/viewBox/58-rect clause is DELETED.)
+      (**#3210:** the shared-SVG/viewBox/58-rect clause is DELETED. **#3284:** the `80×100` clause is
+      DELETED — the seat is 160 × 160; the overlay keeps 80 × 100, `fredo-avatar` F-AV-39.)
 
 ## #2868 extension — Settings tile in the grid smoke
 
@@ -85,7 +87,7 @@
 > command bar never shifts. S-12 still describes the role-OFF seat (decorative sm mascot + idle motion) and
 > remains in force for that state. Live policy.
 
-- [ ] S-14: Seat stability across ON/OFF — open the launcher; record the command bar `getBoundingClientRect().y` with the companion OFF, then ON, then OFF again (and after a 5 s idle auto-return). `y` stays within ±1 px in every state; the 80×100 seat slot is present in all states (never unmounts); `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+- [ ] S-14: Seat stability across ON/OFF — open the launcher; record the command bar `getBoundingClientRect().y` with the companion OFF, then ON, then OFF again (and after a 5 s idle auto-return). `y` stays within ±1 px across those four states; the **160 × 160** seat slot (`#3284` re-cut — was 80 × 100) is present in all states (never unmounts); `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`. **Do not** compare `y` against a pre-#3284 baseline: the +60 px bar displacement is this spec's intended change (`launcher/functional.md` F-169).
 
 ## #2871 extension — command-bar companion chat smoke
 
