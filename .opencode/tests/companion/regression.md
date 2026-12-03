@@ -46,6 +46,15 @@
     **no `<svg>` inside the avatar root**, launcher layout unchanged. Executable rows:
     `fredo-avatar/functional.md` F-AV-11 + `fredo-avatar/regression.md` R-AV-3. The historical pass
     below is preserved as a record of the pre-cut-over render.
+  - **#3284 SUPERSEDE (seat only — the OVERLAY row R-11 is untouched):** the HOME seat is now
+    **160 × 160 at 1:1** from the declared per-seat table (`AVATAR_SEAT.home`,
+    `AVATAR_HOME_SEAT.width = 160`), so the `offsetWidth=80`/`offsetHeight=100` seat assertion above is
+    retired. Re-pointed assertion: ONE `[data-avatar-render]` on the seat with a painted figure,
+    `offsetWidth`/`offsetHeight` = **160 / 160 ±1**, no `<svg>` inside the avatar root, the slot wrapper
+    still `margin-bottom: 16px`, launcher layout unchanged (the command bar sits ~60 px lower BY DESIGN —
+    do not score that as a shift). The 80 × 100 pair above remains correct for the AWAY/FLOATING OVERLAY
+    and is asserted by companion R-11 + `fredo-avatar/functional.md` F-AV-39. Executable rows:
+    `launcher/functional.md` F-168 + `fredo-avatar/functional.md` F-AV-36.
   - **PASS (live, spec/2850).** md avatar 132×165, 58 rects, crispEdges, accent fill, `aria-hidden` — unchanged; launcher layout verified unchanged (only the import swap).
 - [x] **R-6 (persisted legacy keys tolerated):** A pre-existing install that carries
       `Fredo_companion_color` and/or `Fredo_companion_auto_walk` in its store must boot clean and
