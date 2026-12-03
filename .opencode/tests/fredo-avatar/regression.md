@@ -88,6 +88,11 @@
   - **Edge:** **do not hunt a 132×165 live box.** Both shipped surfaces are `sm` 80×100
     (`LauncherShell.tsx:1765,1773`; `CompanionEntity.tsx:1875,1882`) — the plan's SC-1 `md` clause
     is bound to this row (see `## Discussion`).
+  - **`#3284` SUPERSEDE:** *"Both shipped surfaces are `sm` 80×100"* is now HALF true — the SEAT is
+    **160 × 160 at 1:1** (`AVATAR_SEAT.home`) and only the away/floating OVERLAY is 80 × 100
+    (`AVATAR_SEAT.overlay`). The `md` component leg stays a component-only row (no shipped surface
+    renders it), and `AVATAR_MD` 132×165 must never be the Home height. Overlay control:
+    `functional.md` F-AV-39; seat: `functional.md` F-AV-36 + `launcher/functional.md` F-168.
 
 ## R-AV-6 `[INVERTED by #3224 — was a GUARD]` — the 11 emotion ids are now PRESENT; the still-banned names stay absent
 
@@ -117,9 +122,16 @@
 
 - [ ] R-AV-7: `vitest run …/fredoAvatarSizes.test.ts` (filter by file path) and report the executed
       count. Read `AVATAR_SM` / `AVATAR_MD` and the aspect constant.
-  **Expected:** `fredoAvatarSizes.test.ts` passes **UNCHANGED** (byte-identical test file) —
-      `AVATAR_SM` = 80×100, `AVATAR_MD` = 132×165, the 1014:1264 aspect constant inline and
-      unchanged.
+  **Expected:** `fredoAvatarSizes.test.ts` passes with a non-zero executed count and its **size values
+      are re-cut for `#3284`** (it is NO LONGER a byte-identical/"UNCHANGED" row — ST-6 rewrites it):
+      `AVATAR_SEAT.home` = **160 × 160 at 1:1**, `AVATAR_SEAT.overlay` = **80 × 100** (aspect
+      1014:1264), the two entries NOT equal, `aspectHeight(160, FREDO_AVATAR_ASPECT_SQUARE) === 160`,
+      and `AVATAR_MD` still 132×165 (component-only, no production consumer).
+  - **`#3284` SUPERSEDE (old text, quoted):** *"`fredoAvatarSizes.test.ts` passes **UNCHANGED**
+    (byte-identical test file) — `AVATAR_SM` = 80×100, `AVATAR_MD` = 132×165, the 1014:1264 aspect
+    constant inline and unchanged."* The declarations this spec requires (a per-seat aspect table) cannot
+    exist without editing that file, so a byte-identical assertion is a false red. `AVATAR_SM` survives
+    as the OVERLAY alias (80 × 100) — it is no longer the seat.
   - **#3224 NARROWING (was: "resolver + sizes pass UNCHANGED"):** `fredoAvatarResolver.test.ts` is
     **no longer** an unchanged-file row — widening the vocabulary to 20 ranked members is ST-2's
     deliberate change, and its 9-member order pin is re-cut to the 20-member subsequence form. The
