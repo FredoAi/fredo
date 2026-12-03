@@ -28,15 +28,32 @@ export { themes } from './app/types/theme';
 export { Provider } from './shared/components/ui/provider';
 export { Toaster } from './shared/components/ui/toaster';
 
-// ── Shared FREDO avatar (canonical mascot, Spec #2850; 3D cut-over #3210) ─────
+// ── Shared FREDO avatar (canonical mascot, Spec #2850; 3D cut-over #3210;
+//    per-seat geometry #3284) ─────────────────────────────────────────────────
 export { FredoAvatar } from './shared/components/fredo-avatar';
 export type { FredoAvatarProps, FredoAvatarState } from './shared/components/fredo-avatar';
 export {
+  FREDO_AVATAR_ASPECT_PORTRAIT,
+  FREDO_AVATAR_ASPECT_SQUARE,
+  aspectHeight,
+  AVATAR_SEAT,
+  AVATAR_HOME_SEAT,
+  AVATAR_OVERLAY,
   AVATAR_SM,
   AVATAR_MD,
   AVATAR_SIZE,
+  AVATAR_SIZE_ASPECT,
+  AVATAR_SEAT_CSS,
+  AVATAR_HOME_SEAT_CSS,
+  AVATAR_SM_CSS,
+  avatarSeatCss,
+  avatarSeatForSurface,
 } from './shared/components/fredo-avatar';
 export type {
+  FredoAvatarAspect,
+  FredoAvatarBox,
+  FredoAvatarSeat,
+  FredoAvatarSeatConfig,
   FredoAvatarSize,
 } from './shared/components/fredo-avatar';
 

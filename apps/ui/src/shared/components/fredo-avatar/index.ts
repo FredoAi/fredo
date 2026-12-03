@@ -7,5 +7,28 @@ export {
   resolveCompanionAvatarState,
 } from './fredoAvatarResolver';
 export type { AvatarSignals } from './fredoAvatarResolver';
-export { AVATAR_SM, AVATAR_MD, AVATAR_SIZE, AVATAR_SM_CSS, toCssPx } from './fredoAvatarSizes';
-export type { FredoAvatarSize } from './fredoAvatarSizes';
+export {
+  FREDO_AVATAR_ASPECT_PORTRAIT,
+  FREDO_AVATAR_ASPECT_SQUARE,
+  aspectHeight,
+  AVATAR_SEAT,
+  AVATAR_HOME_SEAT,
+  AVATAR_OVERLAY,
+  AVATAR_SM,
+  AVATAR_MD,
+  AVATAR_SIZE,
+  AVATAR_SIZE_ASPECT,
+  AVATAR_SEAT_CSS,
+  AVATAR_HOME_SEAT_CSS,
+  AVATAR_SM_CSS,
+  avatarSeatCss,
+  avatarSeatForSurface,
+  toCssPx,
+} from './fredoAvatarSizes';
+export type {
+  FredoAvatarAspect,
+  FredoAvatarBox,
+  FredoAvatarSeat,
+  FredoAvatarSeatConfig,
+  FredoAvatarSize,
+} from './fredoAvatarSizes';

@@ -87,6 +87,12 @@ export interface UseAvatarRendererOptions {
    * owns the engagement store read, so this hook imports nothing from it.
    */
   readonly doomEngaged?: boolean;
+  /**
+   * Spec #3284 R8 — the SEAT's declared aspect (width / height). The camera fit
+   * falls back to it when the canvas cannot be measured, so a square Home seat is
+   * never framed with a frozen portrait ratio.
+   */
+  readonly declaredAspect?: number;
 }
 
 /** Separator between the two hex values in the palette snapshot key. */
@@ -189,6 +195,7 @@ export function useAvatarRenderer({
   streaming = false,
   enabled = true,
   doomEngaged = false,
+  declaredAspect,
 }: UseAvatarRendererOptions): AvatarRendererStatus {
   const reducedMotion = useReducedMotion();
   const motion = resolveAvatarMotion(state, streaming, reducedMotion);
@@ -247,6 +254,8 @@ export function useAvatarRenderer({
       onDoomClipFinished: (finished) => {
         if (!cancelled) completeDoomOneShot(finished);
       },
+      // Spec #3284 R8 — the seat's DECLARED aspect is the camera fit's fallback.
+      declaredAspect,
     })
       .then((renderer) => {
         if (cancelled) {
@@ -276,7 +285,7 @@ export function useAvatarRenderer({
       setClip(null);
       setBodyColor(null);
     };
-  }, [enabled, canvas, asset]);
+  }, [enabled, canvas, asset, declaredAspect]);
 
   // Doom inputs are IMPERATIVE store writes (no React re-render per clip). They run
   // before the async renderer exists unless it is already bound; the bind then pushes

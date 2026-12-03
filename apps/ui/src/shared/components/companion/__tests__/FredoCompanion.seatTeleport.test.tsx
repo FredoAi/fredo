@@ -19,7 +19,8 @@
  *      switched to the active surface);
  *   3. when NO entity is mounted in the window (Fredo home in main, gesture fired
  *      in the terminal window), the host still dispatches the request itself so
- *      the cross-window hand-off starts (clamp uses the exact `AVATAR_SM` box).
+ *      the cross-window hand-off starts (clamp uses the declared away-overlay
+ *      `AVATAR_SM` box).
  */
 
 import React from 'react';
@@ -32,7 +33,7 @@ import { CompanionEntity, FredoCompanion } from '@/shared/components/companion';
 import { getActiveCompanionEntity } from '@/shared/components/companion/CompanionEntity';
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
-import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { AVATAR_HOME_SEAT, AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
 
 // The framer-motion mock needs React.createElement at render time; it is obtained
 // from the test file's React import (evaluated before any test renders).
@@ -78,13 +79,17 @@ vi.mock('framer-motion', () => ({
 }));
 
 // ── Environment pins (jsdom has no layout / is 1024×768 by default) ─────────────
+// The entity measures the avatar wrapper's `offsetWidth/offsetHeight`, so the pin is
+// the SEAT's declared box (spec #3284: the launcher seat is 160×160). The away
+// overlay's own 80×100 box comes from `AVATAR_SEAT.overlay`, and the host's no-entity
+// fallback clamp keeps `AVATAR_SM` (the overlay box, asserted below).
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
-  get: () => AVATAR_SM.width,
+  get: () => AVATAR_HOME_SEAT.width,
 });
 Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
   configurable: true,
-  get: () => AVATAR_SM.height,
+  get: () => AVATAR_HOME_SEAT.height,
 });
 Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
 Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 768 });
@@ -181,9 +186,11 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
     expect(avatars(container)).toHaveLength(1);
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
-    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 50, 0, 768 − 100) = 350.
-    expect(overlay.style.left).toBe('460px');
-    expect(overlay.style.top).toBe('350px');
+    // x = clamp(500 − 80, 0, 1024 − 80) = 420; y = clamp(400 − 80, 0, 768 − 100) = 320.
+    // The clamp uses the SEAT's declared 160×160 box (spec #3284 — the source avatar
+    // is the seat; the destination overlay keeps its own 80×100 box).
+    expect(overlay.style.left).toBe('420px');
+    expect(overlay.style.top).toBe('320px');
 
     // The registry switched to the OVERLAY: a further gesture moves it.
     //
@@ -213,9 +220,9 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
     expect(avatar(container)).toBe(wrapperBefore);
     expect(container.querySelector('[data-avatar-render]')).toBe(rootBefore);
     expect(avatar(container).getAttribute('data-avatar-anim')).toBe('css');
-    // x = clamp(200 − 40, 0, 1024 − 80) = 160; y = clamp(200 − 50, 0, 768 − 100) = 150.
-    expect(avatar(container).style.left).toBe('160px');
-    expect(avatar(container).style.top).toBe('150px');
+    // x = clamp(200 − 80, 0, 1024 − 80) = 120; y = clamp(200 − 80, 0, 768 − 100) = 120.
+    expect(avatar(container).style.left).toBe('120px');
+    expect(avatar(container).style.top).toBe('120px');
     act(() => {
       vi.advanceTimersByTime(450);
     });
@@ -246,12 +253,15 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
         new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 500, clientY: 400 }),
       );
     });
-    // Dev branch fallback settles the context directly at the clamped point.
+    // Dev branch fallback settles the context directly at the clamped point — the
+    // host uses the declared away-overlay box (`AVATAR_SM` 80×100), NOT the seat's
+    // 160×160 (there is no seat mounted in this window to measure).
     expect(avatars(container)).toHaveLength(1);
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
     expect(overlay.style.left).toBe('460px');
     expect(overlay.style.top).toBe('350px');
+    expect(AVATAR_SM).toEqual({ width: 80, height: 100 });
     expect(consoleError).not.toHaveBeenCalled();
   });
 

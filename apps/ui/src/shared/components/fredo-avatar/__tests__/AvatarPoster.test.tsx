@@ -3,28 +3,30 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 
 import {
+  AVATAR_POSTER_FIT,
   AVATAR_POSTER_HANDOFF_MS,
+  AVATAR_POSTER_LETTERBOX_FILL,
   AvatarPoster,
   isAvatarPosterPainted,
   type AvatarPosterPhase,
 } from '../AvatarPoster';
 import { AVATAR_POSTER_BODY_URL, AVATAR_POSTER_DETAIL_URL } from '../avatarAsset';
-import { AVATAR_MD, AVATAR_SM } from '../fredoAvatarSizes';
+import { AVATAR_HOME_SEAT, AVATAR_MD, AVATAR_SM } from '../fredoAvatarSizes';
 
 /**
  * Spec 3210 ST-2 — the poster's rendered contract.
  *
  * WHAT THIS SUITE CAN PROVE, AND WHAT IT CANNOT (stated so a green run is not
  * mistaken for more than it is). jsdom has NO LAYOUT ENGINE: every
- * `getBoundingClientRect()` is zero, so no unit test can measure "80x100" — the
+ * `getBoundingClientRect()` is zero, so no unit test can measure "160x160" — the
  * live pixel receipt is the tester's capture row. What is asserted here is the
  * mechanism that makes the footprint exact by construction: the poster layer is
  * out of flow (`position: absolute`) with `inset: 0`, so it adopts the reserved
- * box of whatever it is mounted in (80x100 CSS px on both shipped surfaces — the
- * component is size-agnostic and reserves nothing itself), and every layer inside
- * it fills that box at `100%`. Anything that could shift the seat (an intrinsic
- * size, a margin, a transform, a focusable node, a pointer target) is absent, and
- * that absence is what is pinned.
+ * box of whatever it is mounted in (the Home seat's square or the overlay's
+ * portrait — the component is size-agnostic and reserves nothing itself), and every
+ * layer inside it fills that box at `100%`. Anything that could shift the seat (an
+ * intrinsic size, a margin, a transform, a focusable node, a pointer target) is
+ * absent, and that absence is what is pinned.
  *
  * The rest of the suite pins the four render boundaries and the mask-decode gate
  * that keeps an undecoded mask from painting a solid accent rectangle.
@@ -79,7 +81,8 @@ afterEach(() => {
 
 describe('AvatarPoster — the reserved footprint (spec 3210 ST-2)', () => {
   it.each([
-    ['sm (both shipped surfaces)', AVATAR_SM],
+    ['home (the launcher seat, 160×160 square)', AVATAR_HOME_SEAT],
+    ['sm (the away overlay)', AVATAR_SM],
     ['md (component leg only)', AVATAR_MD],
   ])('fills the %s box from the reserved footprint, reserving nothing itself', (_label, box) => {
     const { layer, body, detail, loader } = renderPoster(box);
@@ -114,14 +117,35 @@ describe('AvatarPoster — the reserved footprint (spec 3210 ST-2)', () => {
     }
   });
 
-  it('fills rather than letterboxes the poster raster (never `contain`)', () => {
-    const { body, detail } = renderPoster();
-    expect(body.style.maskSize).toBe('100% 100%');
+  it('CONTAINS the poster raster on BOTH passes — never the 1.25× `fill` stretch (AC2)', () => {
+    const { body, detail } = renderPoster(AVATAR_HOME_SEAT);
+    expect(AVATAR_POSTER_FIT).toBe('contain');
+    // BODY pass: the accent mask is scaled uniformly and never letterboxed away.
+    expect(body.style.maskSize).toBe('contain');
     expect(body.style.maskRepeat).toBe('no-repeat');
+    expect(body.style.maskPosition).toBe('center');
+    // DETAIL pass: the SAME fit rule, so the two rasters can never decouple.
+    expect(detail.style.objectFit).toBe('contain');
+    expect(detail.style.objectPosition).toBe('center');
+    // The mutation that must redden: `fill` on either pass. In a square box it
+    // stretches the 0.8 raster to 160 × 160 — the exact defect AC2 forbids.
+    expect(body.style.maskSize).not.toBe('fill');
+    expect(detail.style.objectFit).not.toBe('fill');
+    expect(detail.style.objectFit).not.toBe('cover');
     // Crisp-edge scaling is the deleted flat avatar's idiom; the poster is
     // anti-aliased art and must never be pixelated.
-    expect(detail.style.objectFit).toBe('fill');
     expect(detail.style.imageRendering).toBe('auto');
+  });
+
+  it('letterboxes with a TRANSPARENT fill — no plate, no baked background', () => {
+    const { layer, detail } = renderPoster(AVATAR_HOME_SEAT);
+    expect(AVATAR_POSTER_LETTERBOX_FILL).toBe('transparent');
+    // The detail pass is the letterboxed layer: its own fill is transparent, so the
+    // launcher desktop shows through the gutters.
+    expect(detail.style.backgroundColor).toBe('transparent');
+    // Nothing paints a plate behind the character.
+    expect(layer.style.backgroundColor).toBe('');
+    expect(layer.style.background).toBe('');
   });
 
   it('is decorative and inert: no focusable node, no pointer target, nothing announced', () => {

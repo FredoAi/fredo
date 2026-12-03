@@ -12,9 +12,14 @@
 - [x] S-2: No console errors — `tauri_read_logs(source="console", lines=50)` shows no `Error:`/`Uncaught`/`Maximum update depth exceeded`.
   - **PASS.** Console across the run: only INFO/DEBUG + the pre-existing `motion() is deprecated` WARN (exempt); zero error-level entries in main AND run-cli-terminal.
 - [ ] S-3: Companion surface reachable — with the companion toggled on (Settings → Companion), the
-      companion renders in the main window as the shared character (`[data-avatar-render]` at
-      80×100, painted figure, no `<svg>` inside the avatar root); the avatar wrapper exposes an
+      companion renders in the main window as the shared character (`[data-avatar-render]` at the HOME
+      seat's **160 × 160** — `#3284` re-cut, see the note below — painted figure, no `<svg>` inside the
+      avatar root); the avatar wrapper exposes an
       accessible name describing the click/teleport gestures.
+  - **`#3284` re-cut (old text, quoted):** *"`[data-avatar-render]` at 80×100"*. With the companion ON
+    at home the seat paints `AVATAR_SEAT.home` — **160 × 160 at 1:1** — so read
+    `offsetWidth`/`offsetHeight` = **160 / 160 ±1**. The `80 × 100` pair is now the AWAY/FLOATING
+    OVERLAY box only (`fredo-avatar/functional.md` F-AV-39); never score an 80 × 100 seat as a PASS.
   - **#3210 re-point:** the previous probe (`<svg viewBox="0 0 1014 1264">`, crispEdges rects) is
     DELETED — read `[data-avatar-render]`/`[data-avatar-clip]`. The historical PASS below is a record
     of the pre-cut-over render.
@@ -40,10 +45,13 @@
 > smoke row confirms both surfaces still render the shared canonical avatar.
 
 - [ ] S-7: Launcher + companion both render the shared character — open the launcher and toggle the
-      companion on; each renders ONE `[data-avatar-render]` at `offsetWidth`=80/`offsetHeight`=100 with
+      companion on; each renders ONE `[data-avatar-render]` at `offsetWidth`=**160**/`offsetHeight`=**160**
+      (±1 — `#3284` re-cut; the Home seat is 1:1, the `80 × 100` pair below is the away OVERLAY only) with
       a painted figure (`fredo-avatar/smoke.md` S-AV-3/S-AV-4 own the detail rows), and
       `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth
       exceeded`. **#3210 re-point:** the shared SVG/viewBox/58-rect clause is deleted.
+      (**#3284** — old text, quoted: *"each renders ONE `[data-avatar-render]` at
+      `offsetWidth`=80/`offsetHeight`=100"*. Both rows mount the HOME seat, so both read 160 / 160 ±1.)
 
 ## #2853 extension — presence lifecycle smoke
 
@@ -68,10 +76,15 @@
 
 - [ ] S-11: Companion boots + statuses render — with the companion ON, the resting avatar renders; single-click → the avatar shows `thinking` during the wait then `joking` while the joke streams, and returns to rest; `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
 - [ ] S-12: Both surfaces render the shared character under the new vocabulary — with the companion ON
-      exactly one Fredo renders (`.fredo-companion-avatar`, 80×100, one `[data-avatar-render]`); toggle
+      exactly one Fredo renders (`.fredo-companion-avatar`, **160 × 160 ±1** at the Home seat, one
+      `[data-avatar-render]`); toggle
       it OFF and the desktop mascot (`.fredo-avatar-idle`) renders the same character
-      (`[data-avatar-render]`, 80×100); screenshot succeeds; console clean.
+      (`[data-avatar-render]`, **160 × 160 ±1**); screenshot succeeds; console clean.
       (**#3210:** the "shared SVG" clause is deleted — both surfaces render the same 3D shell.)
+      (**#3284 re-cut — old text, quoted:** *"(`.fredo-companion-avatar`, 80×100 …)"* and
+      *"(`[data-avatar-render]`, 80×100)"*. Both mount the HOME seat, which is **160 × 160 at 1:1**
+      (`AVATAR_SEAT.home`); `80 × 100` is now the AWAY/FLOATING OVERLAY box only
+      (`fredo-avatar/functional.md` F-AV-39). Never score an 80 × 100 seat as a PASS.)
 - [ ] S-13: No stuck state after a joke/TicTacToe moment — after a joke completes and after a TicTacToe turn, the avatar returns to its resting state (no lingering `thinking`/`joking`/`happy`); screenshot succeeds; console clean.
 
 ### Round 1 (spec/2854 @ 0e52c599) — results
@@ -128,11 +141,21 @@
 
 - [ ] S-20: Companion ON ⇒ Fredo at the centre seat — toggle ON (Settings → Companion); `execute_js` shows the interactive seat entity in the centre slot (role active in place), NO corner `position:fixed` wrapper, and the command-bar `getBoundingClientRect().y` unchanged (≤1 px) vs OFF; `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
 - [ ] S-21: Companion OFF ⇒ decorative mascot at the seat — toggle OFF; `.fredo-avatar-idle` renders
-      ONE `[data-avatar-render]` (80×100, painted) at the SAME centre seat and the interactive seat
+      ONE `[data-avatar-render]` (**160 × 160 ±1**, painted, on the painted root
+      `.fredo-avatar-idle .fredo-avatar`, concentric with the seat slot) at the SAME centre seat and the
+      interactive seat
       entity is gone (NOT the placeholder); persisted `Fredo_companion_visible="false"`; screenshot
       succeeds; console clean. (**#3210:** the "58 rects" discriminator is replaced by the render hook.)
+      (**#3284 re-cut — old text, quoted:** *"ONE `[data-avatar-render]` (80×100, painted)"*. The OFF
+      mascot now paints `AVATAR_SIZE.home` (`size="home"`) — **160 × 160 at 1:1**; `80 × 100` is the
+      AWAY/FLOATING OVERLAY box only. Reference `companion/functional.md` F-60 + `launcher/functional.md`
+      F-168.)
 - [ ] S-22: Turn-on welcome bubble — toggle ON; the welcome bubble appears at the seat and auto-hides at ~4 s (same-task capture per G-140); screenshot succeeds; console clean.
-- [ ] S-23: Away ⇒ empty seat — Ctrl+right-click in main (recipe a); the centre slot shows the 80×100 placeholder (not Fredo, not a corner Fredo); screenshot succeeds; console clean.
+- [ ] S-23: Away ⇒ empty seat — Ctrl+right-click in main (recipe a); the centre slot shows the
+      **160 × 160** placeholder (`#3284` re-cut — old text, quoted: *"the 80×100 placeholder"*; the
+      placeholder fills the same HOME-seat slot the seated companion does — `EmptySeat.tsx` reads
+      `AVATAR_HOME_SEAT_CSS`; 80 × 100 is the floating OVERLAY's box) (not Fredo, not a corner Fredo);
+      screenshot succeeds; console clean.
 
 ## #2871 extension — command-bar chat smoke
 

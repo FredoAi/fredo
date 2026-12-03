@@ -14,7 +14,7 @@
  *      data-avatar-clip="<applied clip>"      (live only)
  *      data-avatar-motion="play|still"
  *      data-avatar-body-color="#rrggbb"       (live only)
- *      aria-hidden="true" style="width:80px;height:100px;position:relative">
+ *      aria-hidden="true" style="width:160px;height:160px;position:relative">
  *   <span data-avatar-poster-layer />          (always mounted; hidden while live)
  *   <canvas data-avatar-canvas />              (mounted only on a WebGL2-capable host)
  * </div>
@@ -66,7 +66,7 @@ import {
 import type { AvatarMotion } from './avatarClips';
 import { AVATAR_POSTER_HANDOFF_MS, AvatarPoster, type AvatarPosterPhase } from './AvatarPoster';
 import { loadAvatarAsset, type AvatarAsset } from './avatarAsset';
-import { AVATAR_SIZE, type FredoAvatarSize } from './fredoAvatarSizes';
+import { AVATAR_SIZE, AVATAR_SIZE_ASPECT, type FredoAvatarSize } from './fredoAvatarSizes';
 import type { FredoAvatarState } from './fredoAvatarStates';
 import { probeAvatar3d } from './three/avatarCapability';
 import { useAvatarRenderer, type AvatarRenderMode } from './useAvatarRenderer';
@@ -91,7 +91,10 @@ export interface FredoAvatarRenderReport {
 }
 
 export interface FredoAvatarProps {
-  /** `sm` → 80×100 (both shipped surfaces); `md` → 132×165 (component-only). */
+  /**
+   * `home` → 160×160 (the square launcher seat); `sm` → 80×100 (the away
+   * overlay); `md` → 132×165 (component-only). Each box comes from `AVATAR_SIZE`.
+   */
   size: FredoAvatarSize;
   /** Resolved display state — the clip the renderer plays. Default `idle`. */
   state?: FredoAvatarState;
@@ -122,6 +125,10 @@ export const FredoAvatar: React.FC<FredoAvatarProps> = ({
   onRenderStatusChange,
 }) => {
   const { width, height } = AVATAR_SIZE[size];
+  // Spec #3284 R8 — the DECLARED aspect of the box this size paints (1:1 for the
+  // square Home seat, 1014:1264 for the portrait overlay), handed to the renderer so
+  // an unmeasurable canvas is framed at the seat's own ratio instead of a frozen 0.8.
+  const declaredAspect = AVATAR_SIZE_ASPECT[size];
   const reducedMotion = useReducedMotion();
 
   // A host capability, not a per-render decision: read once per mount.
@@ -149,7 +156,15 @@ export const FredoAvatar: React.FC<FredoAvatarProps> = ({
     };
   }, [capable]);
 
-  const status = useAvatarRenderer({ canvas, asset, state, streaming, enabled: capable, doomEngaged });
+  const status = useAvatarRenderer({
+    canvas,
+    asset,
+    state,
+    streaming,
+    enabled: capable,
+    doomEngaged,
+    declaredAspect: declaredAspect.width / declaredAspect.height,
+  });
   const live = status.render === 'live';
 
   // The poster -> live handoff is an opacity-only 150 ms crossfade; under reduced

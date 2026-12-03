@@ -1,16 +1,21 @@
 /**
- * #2886 — the avatar-clearance placement contract (`replySurfaceLayout`).
+ * #2886 — the avatar-clearance placement contract (`replySurfaceLayout`), revised by
+ * #3284 (per-seat clearance).
  *
  * STATIC / PRODUCT-UNIT pins for E1/E2/E4/E5/E6 (pure geometry, no DOM):
  *   - E1/E2: the placement NEVER intersects the measured avatar footprint and
  *            keeps `REPLY_AVATAR_CLEARANCE` on the placement axis.
- *   - E3:    the FACING edge is pinned at `footprint ± clearance` across the whole
- *            generation, so growth is one-directional and the strip is constant.
+ *   - E3:    the FACING edge is pinned at `footprint ± the SEAT's placementOffset`
+ *            across the whole generation, so growth is one-directional.
  *   - E4/E6: ranked `above > right > left` at the seat (`below` is the away
  *            overlay's last resort); a candidate that would intersect the avatar,
  *            break the clearance or leave the region is REJECTED.
  *   - E5:    when no candidate is viable the surface takes the reduced extent and
  *            scrolls — never an avatar-intersecting rect.
+ *
+ * #3284 — the SEAT is an INPUT (`ReplyPlacementInput.seat`): the Home seat is
+ * 160 × 160 and its placement offset is re-derived (14 + 10 = 24); the away overlay
+ * keeps the shipped 80 × 100 / 22. The bound itself (14 px) is box-independent.
  *
  * The legacy anchor-relative `computeReplyGeometry` path (the #2883 contract) is
  * pinned by the untouched `replySurfaceLayout.test.ts`; this suite pins the
@@ -22,6 +27,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
+  AVATAR_CLEARANCE,
   AVATAR_MOTION_RESERVE_PX,
   REPLY_AVATAR_CLEARANCE,
   REPLY_AVATAR_PLACEMENT_OFFSET,
@@ -35,6 +41,7 @@ import {
   REPLY_MIN_USABLE_W,
   REPLY_TAIL,
   acceptsReplyCandidate,
+  avatarClearanceFor,
   completeAvatarRect,
   computeReplyPlacement,
   deriveAwayRegion,
@@ -44,9 +51,13 @@ import {
   type ReplyRect,
   type ReplyRegion,
 } from '@/shared/components/companion/replySurfaceLayout';
+import { AVATAR_HOME_SEAT, AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
 
-const SEAT_W = 80;
-const SEAT_H = 100;
+/** The HOME seat's declared box (160 × 160). */
+const SEAT_W = AVATAR_HOME_SEAT.width;
+const SEAT_H = AVATAR_HOME_SEAT.height;
+/** The HOME seat's re-derived facing offset (14 + 10). */
+const SEAT_OFFSET = 24;
 /** Notch (58) + REPLY_MARGIN (8) — the region's already-inset top. */
 const SAFE_TOP = 66;
 const COLUMN_MAX_W = 960;
@@ -56,35 +67,45 @@ const COLUMN_GAP_ABOVE_BAR = 40;
 /** 34vh — the launcher column's `paddingTop`, i.e. the seat's viewport top. */
 const SEAT_TOP_FRACTION = 0.34;
 
-function avatarAt(left: number, top: number): ReplyAvatarRect {
+function avatarAt(left: number, top: number, size = { width: SEAT_W, height: SEAT_H }): ReplyAvatarRect {
   return {
     top,
     left,
-    right: left + SEAT_W,
-    bottom: top + SEAT_H,
-    width: SEAT_W,
-    height: SEAT_H,
+    right: left + size.width,
+    bottom: top + size.height,
+    width: size.width,
+    height: size.height,
   };
 }
 
 /** Mirrors the launcher's measurement: window + seat top → the region. */
-function regionFor(windowW: number, avatarTop: number): ReplyRegion {
+function regionFor(windowW: number, avatarTop: number, seatH = SEAT_H): ReplyRegion {
   const columnW = Math.min(windowW, COLUMN_MAX_W);
   const columnLeft = (windowW - columnW) / 2;
   return {
     safeTop: SAFE_TOP,
-    barrierTop: avatarTop + SEAT_H + COLUMN_GAP_ABOVE_BAR,
+    barrierTop: avatarTop + seatH + COLUMN_GAP_ABOVE_BAR,
     boundsLeft: columnLeft + COLUMN_PAD_X + REPLY_MARGIN,
     boundsRight: columnLeft + columnW - COLUMN_PAD_X - REPLY_MARGIN,
   };
 }
 
-/** The shipped seat: 80×100, centred in the column, 34vh down. */
+/** The shipped Home seat: 160×160, centred in the column, 34vh down. */
 function seatScene(windowW: number, windowH: number, offsetX = 0) {
   const avatarTop = Math.round(windowH * SEAT_TOP_FRACTION);
   return {
     avatar: avatarAt(windowW / 2 - SEAT_W / 2 + offsetX, avatarTop),
     region: regionFor(windowW, avatarTop),
+    viewport: { width: windowW, height: windowH },
+  };
+}
+
+/** The away overlay: the shipped 80×100 box at the same band top. */
+function overlayScene(windowW: number, windowH: number) {
+  const avatarTop = Math.round(windowH * SEAT_TOP_FRACTION);
+  return {
+    avatar: avatarAt(windowW / 2 - AVATAR_SM.width / 2, avatarTop, AVATAR_SM),
+    region: regionFor(windowW, avatarTop, AVATAR_SM.height),
     viewport: { width: windowW, height: windowH },
   };
 }
@@ -95,7 +116,7 @@ function intersectArea(a: ReplyRect, b: ReplyAvatarRect): number {
   return ix * iy;
 }
 
-describe('#2886 — the bound clearance', () => {
+describe('#3284 ST-5 — the per-seat clearance table', () => {
   it('binds 14 px = tail 10 + 4 and out-runs the card’s own spacing rhythm', () => {
     expect(REPLY_AVATAR_CLEARANCE).toBe(14);
     expect(REPLY_AVATAR_CLEARANCE).toBe(REPLY_TAIL + 4);
@@ -106,43 +127,68 @@ describe('#2886 — the bound clearance', () => {
     expect(REPLY_AVATAR_CLEARANCE - REPLY_TAIL).toBeGreaterThanOrEqual(4);
   });
 
-  // #2886 round 2 (F2) — the PLACEMENT offset is bound + reserve, and the reserve
-  // covers the whole documented avatar motion envelope. These are the pins that
-  // make the round-1 defect (a 6.00 px collapse to 8.00) un-reintroducible: the
-  // reserve is derived from the keyframes, and the facing edge is pinned at the
-  // SUM, so the LIVE separation can never fall below the bound.
-  it('pins the motion reserve as a separate additive placement term', () => {
-    expect(AVATAR_MOTION_RESERVE_PX).toBe(8);
-    expect(REPLY_AVATAR_PLACEMENT_OFFSET).toBe(22);
-    expect(REPLY_AVATAR_PLACEMENT_OFFSET).toBe(
-      REPLY_AVATAR_CLEARANCE + AVATAR_MOTION_RESERVE_PX,
-    );
-    expect(REPLY_AVATAR_PLACEMENT_OFFSET - AVATAR_MOTION_RESERVE_PX).toBe(
-      REPLY_AVATAR_CLEARANCE,
-    );
-    // The documented VERTICAL envelope: `happy` = 3 px translate + 100 × 0.03
-    // top-edge scale lift = 6.0 px. The reserve must cover it (the live measured
-    // separation is `offset − envelope` = 22 − 6.0 = 16.0 ≥ the bound).
-    expect(AVATAR_MOTION_RESERVE_PX).toBeGreaterThanOrEqual(6.0);
-    expect(REPLY_AVATAR_PLACEMENT_OFFSET - 6.0).toBeGreaterThanOrEqual(
-      REPLY_AVATAR_CLEARANCE,
-    );
-    // The bound itself must NOT grow: it stays the UI/UX-ratified 14 px strip the
-    // tester measures as `S`.
-    expect(REPLY_AVATAR_CLEARANCE).toBe(14);
+  it('re-derives the HOME reserve from the 160 px keyframe envelope (never a literal)', () => {
+    // The expression the module uses: ceil(3 + 160 × 0.03) + 2 = 10.
+    const derived = Math.ceil(3 + AVATAR_HOME_SEAT.height * 0.03) + 2;
+    expect(derived).toBe(10);
+    expect(AVATAR_CLEARANCE.home.reserve).toBe(derived);
+    // The mutation that must redden: carrying the overlay's reserve 8 gives 22.
+    expect(AVATAR_CLEARANCE.home.reserve).not.toBe(AVATAR_MOTION_RESERVE_PX);
+    expect(AVATAR_CLEARANCE.home.reserve).not.toBe(8);
   });
 
-  it('binds the shrink+scroll floor', () => {
+  it('pins the two seats exactly: home {14, 10, 24}, overlay {14, 8, 22}', () => {
+    expect(AVATAR_CLEARANCE.home).toEqual({ clearance: 14, reserve: 10, placementOffset: 24 });
+    expect(AVATAR_CLEARANCE.overlay).toEqual({ clearance: 14, reserve: 8, placementOffset: 22 });
+    expect(avatarClearanceFor('home')).toBe(AVATAR_CLEARANCE.home);
+    expect(avatarClearanceFor('overlay')).toBe(AVATAR_CLEARANCE.overlay);
+    // offset = clearance + reserve on BOTH seats.
+    for (const seat of ['home', 'overlay'] as const) {
+      expect(AVATAR_CLEARANCE[seat].placementOffset).toBe(
+        AVATAR_CLEARANCE[seat].clearance + AVATAR_CLEARANCE[seat].reserve,
+      );
+    }
+  });
+
+  it('keeps the overlay offset as the retained alias (22) — the away path is unchanged', () => {
+    expect(AVATAR_MOTION_RESERVE_PX).toBe(8);
+    expect(REPLY_AVATAR_PLACEMENT_OFFSET).toBe(22);
+    expect(REPLY_AVATAR_PLACEMENT_OFFSET).toBe(AVATAR_CLEARANCE.overlay.placementOffset);
+  });
+
+  it('keeps the bound BOX-INDEPENDENT: both seats share the 14 px floor', () => {
+    // A row expecting the bound to grow with the seat is an authoring defect by
+    // construction — the tail is 10 px of ink plus fixed clear air.
+    expect(AVATAR_CLEARANCE.home.clearance).toBe(REPLY_AVATAR_CLEARANCE);
+    expect(AVATAR_CLEARANCE.overlay.clearance).toBe(REPLY_AVATAR_CLEARANCE);
+  });
+
+  it('binds the shrink+scroll WIDTH floor to the Home seat’s declared width', () => {
     expect(REPLY_MIN_USABLE_W).toBe(160);
+    expect(REPLY_MIN_USABLE_W).toBe(AVATAR_HOME_SEAT.width);
     expect(REPLY_MIN_USABLE_H).toBe(48);
-    expect(REPLY_MIN_USABLE_W).toBeGreaterThanOrEqual(SEAT_W * 2);
+  });
+
+  it('pins the floor as a SOURCE assertion, not the retired `SEAT_W * 2` magnitude', () => {
+    // The rewritten pin: 160 === the Home seat's width. The retired form demanded
+    // 320 against a 338 px side budget at the 900×600 minimum (18 px of slack, i.e.
+    // no tolerance) and would silently delete both side placements.
+    expect(REPLY_MIN_USABLE_W).toBe(AVATAR_HOME_SEAT.width);
+    expect(REPLY_MIN_USABLE_W).not.toBe(SEAT_W * 2);
+    const floorSource = readFileSync(
+      resolve(process.cwd(), 'src/shared/components/companion/replySurfaceLayout.ts'),
+      'utf8',
+    );
+    expect(floorSource).toContain('export const REPLY_MIN_USABLE_W = AVATAR_HOME_SEAT.width;');
+    // …and the retired justification is gone from the module.
+    expect(floorSource).not.toContain("≥ 2× the avatar's 80 px width");
   });
 });
 
 describe('#2886 — completeAvatarRect (a degenerate box can never collapse the placement)', () => {
   it('passes a real measured rect through unchanged', () => {
     const rect = avatarAt(660, 306);
-    expect(completeAvatarRect(rect, { width: 80, height: 100 })).toEqual(rect);
+    expect(completeAvatarRect(rect, { width: 160, height: 160 })).toEqual(rect);
   });
 
   it('completes a zero-height/zero-width box from the declared avatar size', () => {
@@ -150,34 +196,42 @@ describe('#2886 — completeAvatarRect (a degenerate box can never collapse the 
     expect(
       completeAvatarRect(
         { top: 600, left: 460, right: 460, bottom: 600, width: 0, height: 0 },
-        { width: 80, height: 100 },
+        { width: 160, height: 160 },
       ),
-    ).toEqual({ top: 600, left: 460, right: 540, bottom: 700, width: 80, height: 100 });
+    ).toEqual({ top: 600, left: 460, right: 620, bottom: 760, width: 160, height: 160 });
 
     // A zero-HEIGHT-only box (a full-width in-flow wrapper) keeps its width.
     expect(
       completeAvatarRect(
-        { top: 600, left: 460, right: 540, bottom: 600, width: 80, height: 0 },
-        { width: 80, height: 100 },
+        { top: 600, left: 460, right: 620, bottom: 600, width: 160, height: 0 },
+        { width: 160, height: 160 },
+      ),
+    ).toEqual({ top: 600, left: 460, right: 620, bottom: 760, width: 160, height: 160 });
+
+    // The overlay path completes from its OWN declared box (AC5).
+    expect(
+      completeAvatarRect(
+        { top: 600, left: 460, right: 460, bottom: 600, width: 0, height: 0 },
+        AVATAR_SM,
       ),
     ).toEqual({ top: 600, left: 460, right: 540, bottom: 700, width: 80, height: 100 });
   });
 
   it('returns null for a missing or non-finite rect', () => {
-    expect(completeAvatarRect(null, { width: 80, height: 100 })).toBeNull();
-    expect(completeAvatarRect(undefined, { width: 80, height: 100 })).toBeNull();
+    expect(completeAvatarRect(null, { width: 160, height: 160 })).toBeNull();
+    expect(completeAvatarRect(undefined, { width: 160, height: 160 })).toBeNull();
     expect(
       completeAvatarRect(
         { top: Number.NaN, left: 0, right: 1, bottom: 1, width: 1, height: 1 },
-        { width: 80, height: 100 },
+        { width: 160, height: 160 },
       ),
     ).toBeNull();
   });
 });
 
 describe('#2886 — the acceptance rule (E4/E6)', () => {
-  const avatar = avatarAt(660, 306);
-  const region = regionFor(1400, 306);
+  const avatar = avatarAt(620, 204);
+  const region = regionFor(1400, 204);
   const viewport = { width: 1400, height: 900 };
 
   const REPLY_W_BUDGET = 880;
@@ -191,22 +245,22 @@ describe('#2886 — the acceptance rule (E4/E6)', () => {
   });
 
   it('accepts a rect pinned at the clearance, inside the region', () => {
-    const rect: ReplyRect = { left: 420, top: 66, right: 980, bottom: 292, width: 560, height: 226 };
-    expect(candidate(rect).clearance).toBe(REPLY_AVATAR_CLEARANCE);
+    const rect: ReplyRect = { left: 420, top: 66, right: 980, bottom: 180, width: 560, height: 114 };
+    expect(candidate(rect).clearance).toBe(avatar.top - rect.bottom);
     expect(acceptsReplyCandidate(candidate(rect), avatar, region, viewport, 'grown')).toBe(true);
   });
 
   it('rejects a rect that intersects the avatar, even when it looks contained', () => {
-    const rect: ReplyRect = { left: 660, top: 200, right: 900, bottom: 350, width: 240, height: 150 };
+    const rect: ReplyRect = { left: 620, top: 150, right: 900, bottom: 300, width: 280, height: 150 };
     expect(intersectArea(rect, avatar)).toBeGreaterThan(0);
     expect(acceptsReplyCandidate(candidate(rect), avatar, region, viewport, 'grown')).toBe(false);
   });
 
   it('rejects a rect that leaves the region (bar/tiles, column clip, notch) or the window', () => {
-    const base: ReplyRect = { left: 420, top: 100, right: 980, bottom: 292, width: 560, height: 192 };
-    const tooLow: ReplyRect = { ...base, bottom: region.barrierTop, top: region.barrierTop - 192 };
+    const base: ReplyRect = { left: 420, top: 100, right: 980, bottom: 180, width: 560, height: 80 };
+    const tooLow: ReplyRect = { ...base, bottom: region.barrierTop, top: region.barrierTop - 80 };
     const tooFarRight: ReplyRect = { ...base, right: region.boundsRight + 1 };
-    const tooHigh: ReplyRect = { ...base, top: region.safeTop - 1, bottom: region.safeTop - 1 + 192 };
+    const tooHigh: ReplyRect = { ...base, top: region.safeTop - 1, bottom: region.safeTop - 1 + 80 };
     const aboveWindow: ReplyRect = { ...base, left: -1, right: 559 };
     for (const rect of [tooLow, tooFarRight, tooHigh, aboveWindow]) {
       expect(acceptsReplyCandidate(candidate(rect), avatar, region, viewport, 'grown')).toBe(false);
@@ -214,13 +268,16 @@ describe('#2886 — the acceptance rule (E4/E6)', () => {
   });
 
   it('rejects a candidate with no usable width', () => {
-    const narrow: ReplyCandidate = { ...candidate({ left: 420, top: 66, right: 980, bottom: 292, width: 560, height: 226 }), widthBudget: REPLY_MIN_USABLE_W - 1 };
+    const narrow: ReplyCandidate = {
+      ...candidate({ left: 420, top: 66, right: 980, bottom: 180, width: 560, height: 114 }),
+      widthBudget: REPLY_MIN_USABLE_W - 1,
+    };
     expect(acceptsReplyCandidate(narrow, avatar, region, viewport, 'grown')).toBe(false);
   });
 });
 
-describe('#2886 — the two shipped viewports (the plan’s tables)', () => {
-  it('1400×900: `above`, bottom pinned at avatar.top − 22, height capped at 218 and scrolling', () => {
+describe('#3284 — the two shipped viewports at the 160 × 160 Home seat', () => {
+  it('1400×900: `above`, bottom pinned at avatar.top − 24, height capped at 218 and scrolling', () => {
     const { avatar, region, viewport } = seatScene(1400, 900);
     expect(avatar.top).toBe(306);
     const placement = computeReplyPlacement({
@@ -229,35 +286,34 @@ describe('#2886 — the two shipped viewports (the plan’s tables)', () => {
       viewport,
       contentHeightPx: 5000,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.placement).toBe('above');
-    // The facing edge is the bound (14) PLUS the motion reserve (8) — never the
-    // bound alone: the avatar's own `happy` lift (6.0 px) must not eat the strip.
-    expect(placement.bottom).toBe(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET); // 284
-    expect(placement.bottom).toBe(284);
-    expect(placement.height).toBe(218); // 284 − safeTop 66
+    // The facing edge is the bound (14) PLUS the SEAT's reserve (10).
+    expect(placement.bottom).toBe(avatar.top - SEAT_OFFSET); // 282
+    expect(placement.bottom).toBe(282);
+    expect(placement.height).toBe(282 - 66); // 216
     expect(placement.top).toBe(region.safeTop);
     expect(placement.width).toBe(REPLY_MAX_W);
     expect(placement.scrollable).toBe(true);
-    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.clearance).toBe(SEAT_OFFSET);
     // The live bar the tester measures: separation ∈ [bound, offset].
     expect(placement.clearance - 6.0).toBeGreaterThanOrEqual(REPLY_AVATAR_CLEARANCE);
     expect(placement.clearance).toBeGreaterThanOrEqual(REPLY_AVATAR_CLEARANCE);
     expect(intersectArea(placement, avatar)).toBe(0);
   });
 
-  it('900×600 (shipped minimum): the reserve flips the card to `right` — deliberate', () => {
+  it('900×600 (shipped minimum): `above` is non-viable, the sides take over', () => {
     const { avatar, region, viewport } = seatScene(900, 600);
     expect(avatar.top).toBe(204);
-    // The arithmetic that forces the flip: the facing edge moves to
-    // 204 − 22 = 182, so only 116 px of air remain above (< `REPLY_MIN_H` 120).
-    // The 120 px card needs 22 + 120 = 142 px and the shipped-minimum free air is
-    // 138 px. Do NOT “fix” this by shrinking `REPLY_MIN_H`.
-    expect(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET).toBe(182);
-    expect(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET - region.safeTop).toBeLessThan(
-      REPLY_MIN_H,
-    );
+    expect(avatar.width).toBe(160);
+    expect(avatar.height).toBe(160);
+    // 204 − 24 − 66 = 114 px of air < REPLY_MIN_H (120) → `above` is rejected.
+    // Do NOT “fix” this by shrinking REPLY_MIN_H.
+    expect(avatar.top - SEAT_OFFSET).toBe(180);
+    expect(avatar.top - SEAT_OFFSET - region.safeTop).toBe(114);
+    expect(avatar.top - SEAT_OFFSET - region.safeTop).toBeLessThan(REPLY_MIN_H);
 
     const placement = computeReplyPlacement({
       avatar,
@@ -265,43 +321,55 @@ describe('#2886 — the two shipped viewports (the plan’s tables)', () => {
       viewport,
       contentHeightPx: 5000,
       allowBelow: false,
+      seat: 'home',
     });
 
-    // `right` is in the seat candidate set (E6) and is the design's own fallback
-    // for “free air above < separation + the card's usable minimum”.
     expect(placement.placement).toBe('right');
-    expect(placement.left).toBe(avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.left).toBe(avatar.right + SEAT_OFFSET);
     expect(placement.left - avatar.right).toBeGreaterThanOrEqual(REPLY_AVATAR_CLEARANCE);
     expect(placement.bottom).toBe(region.barrierTop - REPLY_MARGIN);
     expect(placement.scrollable).toBe(true);
-    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.clearance).toBe(SEAT_OFFSET);
     expect(intersectArea(placement, avatar)).toBe(0);
-    // E5: the degraded/scrolling card is never narrower than the usable floor.
+    // The measured side band: taller than the 120 floor and at least the 160 width
+    // floor — the seat growth GREW the side band by 60 px (barrierTop 344 → 404).
+    expect(placement.height).toBeGreaterThanOrEqual(REPLY_MIN_H);
     expect(placement.width).toBeGreaterThanOrEqual(REPLY_MIN_USABLE_W);
+    // The measured side budget the 160 floor leaves room inside (338 px per the
+    // plan's arithmetic; this suite's column model gives 306 at 900 px wide).
+    expect(region.boundsRight - (avatar.right + SEAT_OFFSET)).toBeGreaterThanOrEqual(
+      REPLY_MIN_USABLE_W,
+    );
   });
 
   it('< 900 wide (dev viewport): the sides take over when `above` has no room', () => {
-    // Avatar high in a short window: above-air = 130 − 22 − 66 = 42 < 120.
-    const avatar = avatarAt(410, 130);
-    const region: ReplyRegion = { safeTop: 66, barrierTop: 270, boundsLeft: 40, boundsRight: 860 };
+    const avatar = avatarAt(370, 130);
+    const region: ReplyRegion = { safeTop: 66, barrierTop: 330, boundsLeft: 40, boundsRight: 860 };
     const viewport = { width: 900, height: 600 };
-    const placement = computeReplyPlacement({ avatar, region, viewport, contentHeightPx: 5000, allowBelow: false });
+    const placement = computeReplyPlacement({
+      avatar,
+      region,
+      viewport,
+      contentHeightPx: 5000,
+      allowBelow: false,
+      seat: 'home',
+    });
 
     expect(placement.placement).toBe('right');
-    expect(placement.left).toBe(avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET);
-    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.left).toBe(avatar.right + SEAT_OFFSET);
+    expect(placement.clearance).toBe(SEAT_OFFSET);
     expect(placement.bottom).toBe(region.barrierTop - REPLY_MARGIN);
     expect(placement.right).toBeLessThanOrEqual(region.boundsRight);
     expect(intersectArea(placement, avatar)).toBe(0);
   });
 
   it('mirrors to `left` when the right side has no horizontal room', () => {
-    const avatar = avatarAt(410, 130);
+    const avatar = avatarAt(370, 130);
     const region: ReplyRegion = {
       safeTop: 66,
-      barrierTop: 270,
+      barrierTop: 330,
       boundsLeft: 40,
-      boundsRight: avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET,
+      boundsRight: avatar.right + SEAT_OFFSET,
     };
     const placement = computeReplyPlacement({
       avatar,
@@ -309,17 +377,59 @@ describe('#2886 — the two shipped viewports (the plan’s tables)', () => {
       viewport: { width: 900, height: 600 },
       contentHeightPx: 5000,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.placement).toBe('left');
-    expect(placement.right).toBe(avatar.left - REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.right).toBe(avatar.left - SEAT_OFFSET);
     expect(placement.left).toBeGreaterThanOrEqual(region.boundsLeft);
     expect(intersectArea(placement, avatar)).toBe(0);
   });
 });
 
+describe('#3284 AC5 — the away overlay keeps its shipped 80 × 100 / 22 maths', () => {
+  it('places a side reply exactly 22 px from the overlay footprint', () => {
+    const { avatar, region, viewport } = overlayScene(900, 600);
+    expect(avatar.width).toBe(80);
+    expect(avatar.height).toBe(100);
+    const placement = computeReplyPlacement({
+      avatar,
+      region,
+      viewport,
+      contentHeightPx: 5000,
+      allowBelow: true,
+      seat: 'overlay',
+    });
+
+    expect(placement.placement).toBe('right');
+    expect(placement.left - avatar.right).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(intersectArea(placement, avatar)).toBe(0);
+  });
+
+  it('selects the OVERLAY offset for the same scene the HOME seat places at 24', () => {
+    const seat = seatScene(1400, 900);
+    const overlay = overlayScene(1400, 900);
+    const seatPlacement = computeReplyPlacement({
+      ...seat,
+      contentHeightPx: 5000,
+      allowBelow: false,
+      seat: 'home',
+    });
+    const overlayPlacement = computeReplyPlacement({
+      ...overlay,
+      contentHeightPx: 5000,
+      allowBelow: true,
+      seat: 'overlay',
+    });
+    expect(seatPlacement.bottom).toBe(seat.avatar.top - SEAT_OFFSET);
+    expect(overlayPlacement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(SEAT_OFFSET - REPLY_AVATAR_PLACEMENT_OFFSET).toBe(2);
+  });
+});
+
 describe('#2886 — a one-liner keeps today’s 240×120 (E5) at the placement offset', () => {
-  it('1400×900: the base card is centred on the avatar, 22 px above it, no scroller', () => {
+  it('1400×900: the base card is centred on the avatar, 24 px above it, no scroller', () => {
     const { avatar, region, viewport } = seatScene(1400, 900);
     const placement = computeReplyPlacement({
       avatar,
@@ -327,6 +437,7 @@ describe('#2886 — a one-liner keeps today’s 240×120 (E5) at the placement o
       viewport,
       contentHeightPx: 40,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.tier).toBe('base');
@@ -335,8 +446,8 @@ describe('#2886 — a one-liner keeps today’s 240×120 (E5) at the placement o
     expect(placement.height).toBe(REPLY_BASE_H);
     expect(placement.scrollable).toBe(false);
     expect(placement.left + placement.width / 2).toBe(avatar.left + avatar.width / 2);
-    expect(placement.bottom).toBe(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET);
-    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.bottom).toBe(avatar.top - SEAT_OFFSET);
+    expect(placement.clearance).toBe(SEAT_OFFSET);
     expect(placement.clearance).toBeGreaterThanOrEqual(REPLY_AVATAR_CLEARANCE);
   });
 
@@ -348,6 +459,7 @@ describe('#2886 — a one-liner keeps today’s 240×120 (E5) at the placement o
       viewport,
       contentHeightPx: 40,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.placement).toBe('right');
@@ -355,20 +467,27 @@ describe('#2886 — a one-liner keeps today’s 240×120 (E5) at the placement o
     expect(placement.width).toBe(REPLY_BASE_W);
     expect(placement.height).toBe(REPLY_BASE_H);
     expect(placement.scrollable).toBe(false);
-    expect(placement.left).toBe(avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.left).toBe(avatar.right + SEAT_OFFSET);
     expect(placement.left - avatar.right).toBeGreaterThanOrEqual(REPLY_AVATAR_CLEARANCE);
     expect(intersectArea(placement, avatar)).toBe(0);
   });
 });
 
 describe('#2886 — the facing edge is pinned across the whole generation (E3)', () => {
-  it('holds the bottom edge at avatar.top − 22 and grows only upward', () => {
+  it('holds the bottom edge at avatar.top − 24 and grows only upward', () => {
     const { avatar, region, viewport } = seatScene(1400, 900);
     const heights: number[] = [];
     for (const contentHeightPx of [0, 93, 150, 400, 5000]) {
-      const placement = computeReplyPlacement({ avatar, region, viewport, contentHeightPx, allowBelow: false });
+      const placement = computeReplyPlacement({
+        avatar,
+        region,
+        viewport,
+        contentHeightPx,
+        allowBelow: false,
+        seat: 'home',
+      });
       expect(placement.placement).toBe('above');
-      expect(placement.bottom).toBe(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET);
+      expect(placement.bottom).toBe(avatar.top - SEAT_OFFSET);
       expect(placement.top).toBeGreaterThanOrEqual(region.safeTop);
       expect(intersectArea(placement, avatar)).toBe(0);
       heights.push(placement.height);
@@ -378,7 +497,7 @@ describe('#2886 — the facing edge is pinned across the whole generation (E3)',
       expect(heights[i]).toBeGreaterThanOrEqual(heights[i - 1]);
     }
     expect(heights[0]).toBe(REPLY_BASE_H);
-    expect(heights[heights.length - 1]).toBe(218);
+    expect(heights[heights.length - 1]).toBe(216);
   });
 });
 
@@ -397,7 +516,14 @@ describe('#2886 — the never-cover invariant holds for every scene (E1/E4/E6)',
       for (const offset of [-250, -120, 0, 120, 250]) {
         for (const contentHeightPx of [0, 40, 93, 500, 5000]) {
           const { avatar, region, viewport } = seatScene(windowW, windowH, offset);
-          const placement = computeReplyPlacement({ avatar, region, viewport, contentHeightPx, allowBelow: false });
+          const placement = computeReplyPlacement({
+            avatar,
+            region,
+            viewport,
+            contentHeightPx,
+            allowBelow: false,
+            seat: 'home',
+          });
 
           expect(['above', 'right', 'left']).toContain(placement.placement);
           expect(intersectArea(placement, avatar)).toBe(0);
@@ -419,17 +545,33 @@ describe('#2886 — the never-cover invariant holds for every scene (E1/E4/E6)',
   });
 
   it('uses `below` only when the caller allows it (the away overlay)', () => {
-    // No room above (20 px) and both sides are narrower than the usable floor;
-    // the region itself is wide enough for the `below` candidate.
-    const avatar = avatarAt(660, 100);
+    // The shipped away scene: an 80 × 100 overlay footprint, no room above, and
+    // both side budgets narrower than the base card (240) — so the legacy `below`
+    // rank is the only viable candidate, exactly as before #3284.
+    const avatar = avatarAt(660, 100, AVATAR_SM);
     const region: ReplyRegion = { safeTop: 66, barrierTop: 400, boundsLeft: 500, boundsRight: 900 };
     const viewport = { width: 900, height: 600 };
 
-    const seat = computeReplyPlacement({ avatar, region, viewport, contentHeightPx: 5000, allowBelow: false });
+    const seat = computeReplyPlacement({
+      avatar,
+      region,
+      viewport,
+      contentHeightPx: 5000,
+      allowBelow: false,
+      seat: 'home',
+    });
     expect(['above', 'right', 'left']).toContain(seat.placement);
     expect(intersectArea(seat, avatar)).toBe(0);
+    expect(seat.placement).not.toBe('below');
 
-    const away = computeReplyPlacement({ avatar, region, viewport, contentHeightPx: 0, allowBelow: true });
+    const away = computeReplyPlacement({
+      avatar,
+      region,
+      viewport,
+      contentHeightPx: 0,
+      allowBelow: true,
+      seat: 'overlay',
+    });
     expect(away.placement).toBe('below');
     expect(away.top).toBe(avatar.bottom + REPLY_AVATAR_PLACEMENT_OFFSET);
     expect(away.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
@@ -449,12 +591,13 @@ describe('#2886 — no viable candidate ⇒ reduced extent + scroll, never an ov
       viewport: { width: 900, height: 600 },
       contentHeightPx: 5000,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.scrollable).toBe(true);
     expect(placement.placement).toBe('above');
-    expect(placement.bottom).toBe(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET);
-    expect(placement.clearance).toBe(REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.bottom).toBe(avatar.top - SEAT_OFFSET);
+    expect(placement.clearance).toBe(SEAT_OFFSET);
     expect(intersectArea(placement, avatar)).toBe(0);
     // The floor is honoured when the region can afford it; here the region itself
     // is smaller than the floor (the documented dev-only residual).
@@ -464,14 +607,14 @@ describe('#2886 — no viable candidate ⇒ reduced extent + scroll, never an ov
   });
 
   it('floors the degraded height at REPLY_MIN_USABLE_H when the region can afford it', () => {
-    // above-air 60 px (≥ the 48 px floor, < REPLY_MIN_H) and no side room at all;
+    // above-air 74 px (≥ the 48 px floor, < REPLY_MIN_H) and no side room at all;
     // short content so the floor — not the content — sets the height.
     const avatar = avatarAt(410, 140);
     const region: ReplyRegion = {
       safeTop: 66,
       barrierTop: 148,
-      boundsLeft: avatar.left - REPLY_AVATAR_PLACEMENT_OFFSET,
-      boundsRight: avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET,
+      boundsLeft: avatar.left - SEAT_OFFSET,
+      boundsRight: avatar.right + SEAT_OFFSET,
     };
     const placement = computeReplyPlacement({
       avatar,
@@ -479,12 +622,13 @@ describe('#2886 — no viable candidate ⇒ reduced extent + scroll, never an ov
       viewport: { width: 900, height: 600 },
       contentHeightPx: 10,
       allowBelow: false,
+      seat: 'home',
     });
 
     expect(placement.placement).toBe('above');
     expect(placement.height).toBe(REPLY_MIN_USABLE_H);
     expect(placement.scrollable).toBe(true);
-    expect(placement.bottom).toBe(avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET);
+    expect(placement.bottom).toBe(avatar.top - SEAT_OFFSET);
     expect(intersectArea(placement, avatar)).toBe(0);
   });
 });
@@ -543,7 +687,7 @@ describe('#2886 — the placement footprint is the MOTION-INVARIANT layout box (
   function measureAvatarRectSource(): string {
     const start = entitySource.indexOf('const measureAvatarRect = useCallback(');
     expect(start).toBeGreaterThanOrEqual(0);
-    const endMarker = '}, [surface, displayPos.x, displayPos.y]);';
+    const endMarker = '}, [surface, displayPos.x, displayPos.y, seatBox]);';
     const end = entitySource.indexOf(endMarker, start);
     expect(end).toBeGreaterThan(start);
     return entitySource.slice(start, end);
@@ -589,5 +733,13 @@ describe('#2886 — the placement footprint is the MOTION-INVARIANT layout box (
     expect(entitySource).toContain('nearAvatarRect(prev, next)');
     expect(entitySource).toContain('AVATAR_RECT_EPSILON_PX');
     expect(measureAvatarRectSource()).toContain('completeAvatarRect');
+  });
+
+  it('#3284 — completes a degenerate box from the SURFACE’S seat, never one frozen pair', () => {
+    const body = measureAvatarRectSource();
+    // The fallback is the seat table entry for THIS surface…
+    expect(body).toContain('completeAvatarRect(raw, seatBox)');
+    // …so the pre-change single-box fallback (AVATAR_SM for both surfaces) is gone.
+    expect(body).not.toContain('completeAvatarRect(raw, AVATAR_SM)');
   });
 });

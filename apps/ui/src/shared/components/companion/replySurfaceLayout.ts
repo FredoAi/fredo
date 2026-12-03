@@ -39,21 +39,25 @@
  * ANCHOR-RELATIVE path for callers that supply no measured avatar footprint (it is
  * what the #2883 unit suite pins). The production path is
  * `computeReplyPlacement`: it takes the MEASURED avatar footprint
- * (`.fredo-companion-avatar`, 80×100 at the seat) + the placement region as
+ * (`.fredo-companion-avatar` — the declared seat box) + the placement region as
  * first-class inputs and returns a VIEWPORT-px border box that
  *
  *   - never intersects the footprint (E1),
  *   - keeps the bound `REPLY_AVATAR_CLEARANCE` (14 px = tail 10 + 4) on the
  *     placement axis at every LIVE sample, with the FACING edge pinned at
- *     `footprint ± REPLY_AVATAR_PLACEMENT_OFFSET` — the bound PLUS
- *     `AVATAR_MOTION_RESERVE_PX` (8 px) — so the avatar's own whole-element CSS
- *     motion can never eat into the bound and growth stays one-directional with a
- *     constant strip at every size (E2/E3),
+ *     `footprint ± AVATAR_CLEARANCE[seat].placementOffset` — the bound PLUS that
+ *     seat's motion reserve — so the avatar's own whole-element CSS motion can
+ *     never eat into the bound and growth stays one-directional with a constant
+ *     strip at every size (E2/E3),
  *   - ranks `above > right > left` at the seat (`below` stays exclusive to the
  *     away overlay), rejecting any candidate that intersects the footprint, breaks
  *     the bound clearance, leaves the region or the viewport (E4/E6),
  *   - degrades to the reduced extent + `scrollable` — order height → width →
  *     NEVER the separation — when no candidate is viable (E5).
+ *
+ * #3284 — the offset is PER SEAT (`AVATAR_CLEARANCE`): the Home seat's 160 px box
+ * has a 7.8 px crown lift, so its placement offset is 24; the away overlay's 80 × 100
+ * box keeps the shipped 22. The BOUND is box-independent (14) and does not move.
  *
  * Round-2 supersede: round 1 justified the bound against a "≤ ~5 px per side"
  * motion envelope. That was under-counted. The shipped `happy` keyframe
@@ -61,12 +65,17 @@
  * 3 px translate + `100 × 0.03` = 3 px of top-edge scale lift = 6.0 px, and the
  * side sweeps (`joking` ±2.5°, `playful` ±3°) reach 4.4 px of corner sweep. The
  * bound is unchanged (it is the tester's `S`); the RESERVE absorbs the envelope —
- * see `AVATAR_MOTION_RESERVE_PX`.
+ * see `AVATAR_MOTION_RESERVE_PX` and `AVATAR_CLEARANCE`.
  *
  * The size formula is NOT duplicated: the grown size still comes from
  * `grownHeight` / `REPLY_MAX_W` / `REPLY_MIN_H`; only the anchor arithmetic
  * differs (the footprint replaces the empty bubble wrapper).
  */
+
+import {
+  AVATAR_HOME_SEAT,
+  type FredoAvatarSeat,
+} from '../fredo-avatar/fredoAvatarSizes';
 
 /** The bar's own `maxWidth` — the reply reads as "the bar's answer". */
 export const REPLY_MAX_W = 560;
@@ -306,17 +315,20 @@ export function computeReplyGeometry(input: ReplyGeometryInput): ReplyGeometry {
  * The minimum separation between the surface's border box and the avatar
  * footprint on the placement axis. BINDING value (PO decision 4): 14 px =
  * `REPLY_TAIL` (10) + 4 px of clear air at the tail tip. It out-runs the card's
- * own spacing rhythm (`REPLY_GAP` 10 > `REPLY_MARGIN` 8), and it is absolute —
- * the avatar is a constant 80×100 at the seat, so the strip is constant at every
- * surface size. This is the LIVE-separation FLOOR (`acceptsReplyCandidate`
- * rejects below it) and the tester's `S`; the PLACEMENT edge is pinned further
- * out by `AVATAR_MOTION_RESERVE_PX` so the floor survives the avatar's motion.
+ * own spacing rhythm (`REPLY_GAP` 10 > `REPLY_MARGIN` 8).
+ *
+ * BOX-INDEPENDENT, so it does NOT move with the seat (spec #3284): the strip is the
+ * tail's own length plus fixed clear air, not a proportion of the avatar. The value
+ * is the LIVE-separation FLOOR (`acceptsReplyCandidate` rejects below it) and the
+ * tester's `S`; the PLACEMENT edge is pinned further out per seat by
+ * `AVATAR_CLEARANCE[seat].placementOffset` (bound + the seat's motion reserve) so
+ * the floor survives the avatar's motion.
  */
 export const REPLY_AVATAR_CLEARANCE = REPLY_TAIL + 4; // 14
 
 /**
- * The avatar's whole-element CSS-motion envelope, absorbed by the PLACEMENT
- * offset (never by the bound). Derived from the shipped keyframes in
+ * The OVERLAY seat's whole-element CSS-motion envelope, absorbed by that seat's
+ * PLACEMENT offset (never by the bound). Derived from the shipped keyframes in
  * `companion.css` / `fredoAvatarIdle.css`, NOT asserted:
  *
  *  - VERTICAL 6.0 px — `happy` (`translateY(-3px) scale(1.03)`, origin
@@ -332,29 +344,82 @@ export const REPLY_AVATAR_CLEARANCE = REPLY_TAIL + 4; // 14
  *
  * 8 = ceil(6.0) + 2 px of sub-pixel headroom, so the LIVE measured separation on
  * the placement axis never drops below the bound (`22 − 6.0 = 16.0`).
+ *
+ * Retained as the OVERLAY reserve (spec #3284 AC5): the away overlay's box does not
+ * move, so its envelope does not move. The HOME seat's reserve is the same
+ * derivation at its own 160 px box — see `AVATAR_CLEARANCE.home`.
  */
 export const AVATAR_MOTION_RESERVE_PX = 8;
 
 /**
- * The facing-edge pin used by every candidate (`facingY` / `belowY`, the
- * horizontal span and the width budget): the bound PLUS the motion reserve. With
- * a motion-invariant LAYOUT-box anchor (the entity never samples the animated
- * rect — see `CompanionEntity.measureAvatarRect`) this makes the facing edge a
- * constant for the whole generation and keeps the live separation inside
- * `[bound, offset]`.
+ * The HOME seat's whole-element motion envelope (spec #3284 ST-5) — the same
+ * derivation the overlay's 8 uses, re-run at the declared 160 px seat:
+ *
+ *  - VERTICAL — `happy` = `translateY(-3px)` + `160 × 0.03` of top-edge scale = 7.8 px.
+ *  - HORIZONTAL — `playful` about `50% 85%`: `80·cos 3° + 136·sin 3° − 80 = 7.01 px`.
+ *
+ * The vertical term binds, so `ceil(7.8) + 2 = 10`. Written as an EXPRESSION over
+ * the seat's declared height (never the literal `10`) so the reserve re-derives if
+ * the box ever moves — the "re-derived, not carried" half of AC4.
  */
-export const REPLY_AVATAR_PLACEMENT_OFFSET =
-  REPLY_AVATAR_CLEARANCE + AVATAR_MOTION_RESERVE_PX; // 22
+const AVATAR_HOME_CROWN_LIFT_PX = 3 + AVATAR_HOME_SEAT.height * 0.03; // 7.8 at 160
+const AVATAR_HOME_MOTION_RESERVE_PX = Math.ceil(AVATAR_HOME_CROWN_LIFT_PX) + 2; // 10
+
+/** One seat's clearance contract: the bound, its motion reserve and their sum. */
+export interface AvatarClearance {
+  /** The binding separation floor (14 px on both seats). */
+  readonly clearance: number;
+  /** The seat's whole-element motion envelope, absorbed by the offset. */
+  readonly reserve: number;
+  /** The facing-edge pin: `clearance + reserve`. */
+  readonly placementOffset: number;
+}
+
+/**
+ * The per-seat clearance table (spec #3284 R5/AC5). The HOME entry is re-derived
+ * from the 160 px seat (`14 / 10 / 24`); the OVERLAY entry is the shipped
+ * `14 / 8 / 22`, byte-identical so `allowBelow: true` and the away composer do not
+ * move.
+ */
+export const AVATAR_CLEARANCE: Record<FredoAvatarSeat, AvatarClearance> = {
+  home: {
+    clearance: REPLY_AVATAR_CLEARANCE,
+    reserve: AVATAR_HOME_MOTION_RESERVE_PX,
+    placementOffset: REPLY_AVATAR_CLEARANCE + AVATAR_HOME_MOTION_RESERVE_PX,
+  },
+  overlay: {
+    clearance: REPLY_AVATAR_CLEARANCE,
+    reserve: AVATAR_MOTION_RESERVE_PX,
+    placementOffset: REPLY_AVATAR_CLEARANCE + AVATAR_MOTION_RESERVE_PX,
+  },
+};
+
+/** The ONE seat → clearance accessor (never a bare offset). */
+export function avatarClearanceFor(seat: FredoAvatarSeat): AvatarClearance {
+  return AVATAR_CLEARANCE[seat];
+}
+
+/**
+ * The OVERLAY seat's facing-edge pin, retained as a named alias (22 px): the away
+ * overlay's `below` candidate and every existing caller of the shipped constant.
+ * The SEAT path reads `avatarClearanceFor('home').placementOffset` instead.
+ */
+export const REPLY_AVATAR_PLACEMENT_OFFSET = AVATAR_CLEARANCE.overlay.placementOffset; // 22
 
 /**
  * The shrink+scroll FLOOR (E5): at/below these the surface keeps its size and
  * scrolls internally instead of growing over Fredo. The never-cover rule still
  * wins over the floor when the region itself is smaller (documented residual,
  * dev-only sub-900×600 viewports). 48 = one 19 px text line inside the card's
- * 2 × 14 px padding, rounded to the launcher field's own 48 px minimum; 160 keeps
- * ≥ 2× the avatar's 80 px width so a side card is never a sliver.
+ * 2 × 14 px padding, rounded to the launcher field's own 48 px minimum.
+ *
+ * Spec #3284 — the WIDTH floor is RE-SOURCED, not carried: it is the Home seat's
+ * declared width (`AVATAR_HOME_SEAT.width`, 160). The retired justification ("≥ 2×
+ * the avatar's 80 px width") would demand 320 at the new box, and the side band at
+ * the 900 × 600 minimum is 338 px — 18 px of slack, i.e. no tolerance, and both side
+ * placements would silently disappear.
  */
-export const REPLY_MIN_USABLE_W = 160;
+export const REPLY_MIN_USABLE_W = AVATAR_HOME_SEAT.width;
 export const REPLY_MIN_USABLE_H = 48;
 
 /**
@@ -401,6 +466,13 @@ export interface ReplyPlacementInput {
   contentHeightPx: number;
   /** The away overlay ranks `below` too; the seat never allows it. */
   allowBelow: boolean;
+  /**
+   * WHICH seat this surface is placed against (spec #3284 R5/R6) — REQUIRED, so a
+   * caller cannot silently inherit the wrong motion reserve: the Home seat's 160 px
+   * box absorbs a 7.8 px crown lift (offset 24) while the away overlay keeps the
+   * shipped 22. See `avatarClearanceFor`.
+   */
+  seat: FredoAvatarSeat;
 }
 
 /** The ONE placement decision, in viewport px (both surfaces consume it). */
@@ -501,10 +573,11 @@ function widthBudgetFor(
   placement: ReplySide,
   avatar: ReplyAvatarRect,
   region: ReplyRegion,
+  placementOffset: number,
 ): number {
   if (placement === 'above' || placement === 'below') return region.boundsRight - region.boundsLeft;
-  if (placement === 'right') return region.boundsRight - (avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET);
-  return avatar.left - REPLY_AVATAR_PLACEMENT_OFFSET - region.boundsLeft;
+  if (placement === 'right') return region.boundsRight - (avatar.right + placementOffset);
+  return avatar.left - placementOffset - region.boundsLeft;
 }
 
 /** The bar/tiles barrier: the lowest y any surface edge may reach. */
@@ -517,6 +590,7 @@ function horizontalSpan(
   avatar: ReplyAvatarRect,
   region: ReplyRegion,
   width: number,
+  placementOffset: number,
 ): { left: number; right: number } {
   if (placement === 'above' || placement === 'below') {
     const centred = avatar.left + avatar.width / 2 - width / 2;
@@ -525,10 +599,10 @@ function horizontalSpan(
     return { left, right: left + width };
   }
   if (placement === 'right') {
-    const left = avatar.right + REPLY_AVATAR_PLACEMENT_OFFSET;
+    const left = avatar.right + placementOffset;
     return { left, right: left + width };
   }
-  const right = avatar.left - REPLY_AVATAR_PLACEMENT_OFFSET;
+  const right = avatar.left - placementOffset;
   return { left: right - width, right };
 }
 
@@ -546,21 +620,22 @@ function buildCandidate(
   contentHeightPx: number,
   tier: ReplyTier,
   reduced: boolean,
+  placementOffset: number,
 ): ReplyCandidate {
-  const widthBudget = Math.max(0, widthBudgetFor(placement, avatar, region));
+  const widthBudget = Math.max(0, widthBudgetFor(placement, avatar, region, placementOffset));
   const naturalWidth = tier === 'base' ? REPLY_BASE_W : Math.min(REPLY_MAX_W, widthBudget);
   const width = Math.max(0, Math.min(REPLY_MAX_W, reduced ? widthBudget : naturalWidth));
   const content = normalizeContentHeight(contentHeightPx);
 
   const barrier = barrierBottom(region, viewport);
-  // #2886 round 2 — the FACING edge is pinned at the bound PLUS the motion reserve
-  // (see `REPLY_AVATAR_PLACEMENT_OFFSET`), so the avatar's own CSS bob/scale can
-  // never eat into the bound `REPLY_AVATAR_CLEARANCE` at a live sample. The
-  // acceptance rule below still tests the BOUND, not the offset.
-  const facingY = avatar.top - REPLY_AVATAR_PLACEMENT_OFFSET;
-  const belowY = avatar.bottom + REPLY_AVATAR_PLACEMENT_OFFSET;
+  // #2886 round 2 — the FACING edge is pinned at the bound PLUS the SEAT's motion
+  // reserve (see `AVATAR_CLEARANCE[seat].placementOffset`), so the avatar's own CSS
+  // bob/scale can never eat into the bound `REPLY_AVATAR_CLEARANCE` at a live
+  // sample. The acceptance rule below still tests the BOUND, not the offset.
+  const facingY = avatar.top - placementOffset;
+  const belowY = avatar.bottom + placementOffset;
 
-  const { left, right } = horizontalSpan(placement, avatar, region, width);
+  const { left, right } = horizontalSpan(placement, avatar, region, width, placementOffset);
   const maxHeight = placement === 'above' ? facingY - region.safeTop : placement === 'below' ? barrier - belowY : barrier - region.safeTop;
 
   let height: number;
@@ -644,19 +719,22 @@ function toResult(candidate: ReplyCandidate, tier: ReplyTier): ReplyPlacementRes
  * and `scrollable: true` — never an avatar-intersecting rect (E5/E6).
  */
 export function computeReplyPlacement(input: ReplyPlacementInput): ReplyPlacementResult {
-  const { avatar, region, viewport, contentHeightPx, allowBelow } = input;
+  const { avatar, region, viewport, contentHeightPx, allowBelow, seat } = input;
   const tier = chooseReplyTier(contentHeightPx);
   const sides = allowBelow ? AWAY_SIDES : SEAT_SIDES;
+  // The SEAT owns the facing offset (bound + that seat's motion reserve): 24 at the
+  // 160 px Home seat, the shipped 22 at the 80 × 100 away overlay.
+  const { placementOffset } = avatarClearanceFor(seat);
 
   for (const placement of sides) {
-    const candidate = buildCandidate(placement, avatar, region, viewport, contentHeightPx, tier, false);
+    const candidate = buildCandidate(placement, avatar, region, viewport, contentHeightPx, tier, false, placementOffset);
     if (acceptsReplyCandidate(candidate, avatar, region, viewport, tier)) {
       return toResult(candidate, tier);
     }
   }
 
   for (const placement of sides) {
-    const candidate = buildCandidate(placement, avatar, region, viewport, contentHeightPx, 'grown', true);
+    const candidate = buildCandidate(placement, avatar, region, viewport, contentHeightPx, 'grown', true, placementOffset);
     if (candidate.available <= 0 || candidate.rect.width <= 0 || candidate.rect.height <= 0) continue;
     if (rectsIntersect(candidate.rect, avatar)) continue;
     if (candidate.clearance < REPLY_AVATAR_CLEARANCE) continue;
@@ -667,7 +745,7 @@ export function computeReplyPlacement(input: ReplyPlacementInput): ReplyPlacemen
   // Enclosed region (never reachable at the shipped 900×600 minimum): keep the
   // top-ranked placement, pinned to the facing edge, at whatever extent is left —
   // still never overlapping the avatar.
-  const fallback = buildCandidate(sides[0], avatar, region, viewport, contentHeightPx, 'grown', true);
+  const fallback = buildCandidate(sides[0], avatar, region, viewport, contentHeightPx, 'grown', true, placementOffset);
   return toResult(fallback, 'grown');
 }
 

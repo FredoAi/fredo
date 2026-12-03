@@ -26,6 +26,10 @@ import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { setPerformanceGateActive } from '@/shared/doom-mode';
 import { resetAvatarAssetCacheForTests } from '@/shared/components/fredo-avatar/avatarAsset';
 import {
+  AVATAR_HOME_SEAT_CSS,
+  AVATAR_SM_CSS,
+} from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import {
   setAvatarRendererFactoryForTests,
   type AvatarRenderer,
 } from '@/shared/components/fredo-avatar/three/avatarRenderer';
@@ -178,5 +182,30 @@ describe('#3283 companion-OFF mascot — the wrapper reports the applied source'
     );
     // The pair is read from the SAME element.
     expect(mascot(container).getAttribute('data-state')).toBe('idle');
+  });
+
+  /**
+   * #3284 AC1/R1 (round 2) — the reading the OFF state could not satisfy before
+   * the fix. The seat SLOT was already re-pointed to `AVATAR_HOME_SEAT_CSS`, which
+   * is exactly why a slot-only read passed while the AC failed: the painted root
+   * comes from the CHILD's own `size` prop (`FredoAvatar` writes `AVATAR_SIZE[size]`
+   * as an inline box), so `size="sm"` painted the 80×100 overlay box inside a
+   * 160×160 slot — 40 px left of the slot centre.
+   *
+   * Mutation that must redden: reverting the OFF branch's `size` to `"sm"`.
+   */
+  it('paints the Home seat box on the OFF mascot root, not the overlay box (AC1)', () => {
+    const { container } = renderWithChakra(<LauncherShell showableFeatures={[]} onOpenFeature={vi.fn()} />);
+
+    const painted = container.querySelector<HTMLElement>('.fredo-avatar-idle .fredo-avatar');
+    expect(painted, 'the OFF branch must paint a `FredoAvatar` inside the idle wrapper').not.toBeNull();
+
+    // No second literal: the painted inline box IS the Home seat's declared pair.
+    expect(AVATAR_HOME_SEAT_CSS).toEqual({ width: '160px', height: '160px' });
+    expect(painted!.style.width).toBe(AVATAR_HOME_SEAT_CSS.width);
+    expect(painted!.style.height).toBe(AVATAR_HOME_SEAT_CSS.height);
+    // The overlay box stays the OVERLAY's (AC5) — the mascot must never paint it.
+    expect(painted!.style.width).not.toBe(AVATAR_SM_CSS.width);
+    expect(painted!.style.height).not.toBe(AVATAR_SM_CSS.height);
   });
 });

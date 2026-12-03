@@ -47,15 +47,16 @@ export interface SpeechBubbleProps {
   growth?: ReplySurfaceBounds;
   /**
    * #2886 ST-2/ST-4 — the MEASURED avatar footprint (viewport px: the
-   * `.fredo-companion-avatar` LAYOUT box, 80×100 at the seat; a transform-immune
-   * source — never the animated rect), supplied by the entity. When present, the
-   * placement is derived in viewport px from this box plus the region, so the
-   * surface can never be drawn over Fredo (`above` / `right` / `left` only at the
-   * seat). The facing edge is pinned at the bound `REPLY_AVATAR_CLEARANCE` plus
-   * `AVATAR_MOTION_RESERVE_PX`, so the LIVE separation never drops below the
-   * bound while the avatar animates. Absent ⇒ today's path exactly (the #2883
-   * anchor-relative geometry / CSS branch), which is what the shipped fixture
-   * asserts.
+   * `.fredo-companion-avatar` LAYOUT box — the declared seat box, 160×160 at the
+   * Home seat / 80×100 on the away overlay; a transform-immune source — never the
+   * animated rect), supplied by the entity. When present, the placement is derived
+   * in viewport px from this box plus the region, so the surface can never be drawn
+   * over Fredo (`above` / `right` / `left` only at the seat). The facing edge is
+   * pinned at the bound `REPLY_AVATAR_CLEARANCE` plus that SEAT's motion reserve
+   * (spec #3284: 24 at the Home seat, the shipped 22 on the overlay), so the LIVE
+   * separation never drops below the bound while the avatar animates. Absent ⇒
+   * today's path exactly (the #2883 anchor-relative geometry / CSS branch), which is
+   * what the shipped fixture asserts.
    */
   avatarRect?: ReplyAvatarRect;
   /**
@@ -111,7 +112,7 @@ interface SeatReplyLayout {
   /**
    * #2886 — true when the geometry came from the avatar-footprint + region
    * contract (viewport px). Such a layout is applied even at the base tier, so
-   * the FACING edge is `REPLY_AVATAR_PLACEMENT_OFFSET` from the avatar's layout
+   * the FACING edge is the seat's `placementOffset` from the avatar's layout
    * box and the live separation stays ≥ the bound `REPLY_AVATAR_CLEARANCE`.
    */
   regionBased: boolean;
@@ -245,6 +246,9 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
         viewport: awayViewport,
         contentHeightPx: 0,
         allowBelow: true,
+        // The away/floating overlay's seat: its 80 × 100 box and the shipped 22 px
+        // facing offset (spec #3284 AC5 — never the Home seat's re-derived 24).
+        seat: 'overlay',
       })
     : null;
 
@@ -378,6 +382,9 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
         viewport: viewportSize,
         contentHeightPx: measuredContent,
         allowBelow: false,
+        // The launcher seat: the Home seat's 160 × 160 box and its re-derived
+        // 24 px facing offset (spec #3284 R5).
+        seat: 'home',
       });
       anchor = footprint;
       regionBased = true;
