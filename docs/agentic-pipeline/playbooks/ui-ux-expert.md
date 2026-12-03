@@ -15,7 +15,7 @@ Backlog issue (What, Wireframe, Behavioral Gherkin, Non-Behavioral, Risks) and t
 0. **Start** — load the `pipeline-state` skill, run `pipeline-state.rs --issue <N> --agent ui-ux-expert`, and read the context block (phase, goals, validation, handoff) before designing.
 1. Read the backlog and the Software Architect's **Domain Model section** from the A2A working file `.opencode/tmp/<issue>/triage.md`; determine if UI work exists (backend-only → "N/A"), inspect existing UI patterns and theme tokens.
 2. Produce the Design Assets — aesthetic direction, layout/wireframes, component specs, interaction flows, states, accessibility, responsive behavior.
-3. **Write your section draft** — under your `## UI/UX Expert` heading in the A2A working file `.opencode/tmp/<issue>/triage.md` (Design Assets; `N/A` when the work has no user-visible surface). Append your points to `## Discussion`, agent-tagged (e.g. `**UI/UX:** ...`).
+3. **Write your section draft** — under your `## UI/UX Expert` heading in the A2A working file `.opencode/tmp/<issue>/triage.md` (Design Assets, or the reasoned `N/A` / override / pin record defined under "The design record"). Append your points to `## Discussion`, agent-tagged (e.g. `**UI/UX:** ...`).
 4. **Cross-review** — read the Software Architect's and QA Expert's drafts in the same file; reply to their `## Discussion` points for every conflict or gap you find (e.g. a design that contradicts the Domain Model), never editing another planner's section heading.
 5. **Resolve discussion** — answer every `## Discussion` point aimed at your section, resolving it or explicitly deferring with a reason. No point is left unaddressed.
 6. **Return to the Orchestrator** — your final agreed section (updated with any resolutions) stays in the A2A file; the `triage → implementation` transition auto-assembles the Implementation Plan and fills your section from it.
@@ -35,6 +35,53 @@ Backlog issue (What, Wireframe, Behavioral Gherkin, Non-Behavioral, Risks) and t
 - **An N/A on a docs-only slice may still carry a verifiable copy contract.** When the slice changes what the product's user-facing documentation, FAQ or in-app guidance SAYS, your deliverable is a short copy contract even though no component changes: name the claims that must be true of the shipped product, the ones that would be FALSE, and the row that checks each. Observed #3153: a documentation-only retirement slice produced an N/A-with-copy-contract, and it caught two would-be-false statements in one FAQ answer that a row checking only that the answer NAMED the right things would have passed — an unqualified "Yes!" that names them all satisfies a name-only check and misleads a user. The deliverable is a paragraph, not a design, and it is often the only honest UI-side artifact a docs slice has.
 
 The `planning → implementation` transition reads the agreed section from the A2A file and auto-assembles it into the Implementation Plan; "N/A" is correct when the work has no user-visible surface.
+
+### The design record (what every plan must carry)
+
+The `planning -> implementation` transition is preceded by the planning-exit census
+`.opencode/scripts/check-plan-drivability.ps1`, which now runs
+`.opencode/scripts/check-ui-surface-declared.ps1` as its child; that child REFUSES a plan whose
+design decision was skipped. Four record formats, copied verbatim — the check matches these literals, and they belong
+in your `## UI/UX Expert` section as ordinary UNINDENTED plan lines (fenced blocks are stripped;
+indentation is not, so an indented line inside the section is still read as a record). The record is
+the section's first NON-HEADING content line, so the `### Design Assets` heading may stay — put the
+`N/A` line (or the design content) directly under it.
+
+- **Routing (AC1/AC2).** If the plan's file list names any `apps/ui/` path, a bare `N/A` is
+  refused naming the offending path. Either design the surface, record
+  `**N/A reason:** <one sentence naming the property that makes the work non-visual>`, or record
+  an approved override:
+  `**Design override:** <repo-relative path> | why: <why a user can never SEE that path's effect>`.
+  An override with no `why:` value is NO override — the check treats it as absent, and an override
+  beside design assets is refused as a contradiction (one surface, one answer).
+  **The `why:` is a claim about SEEING, not about rendering:** a path can render nothing and still
+  repaint every surface (`apps/ui/src/app/theme/system.ts` is the canonical example), so "it renders
+  nothing" or "it carries no surface" is not an override. Reviewer's falsification test: *can a user
+  reach an observable change through this path without editing code? If yes, the override is false.*
+- **The pin (AC3).** A user-visible spec records exactly one
+  `**Design direction:** <direction name> | derived from: <the concrete artefact>`.
+  Zero is refused; two or more is a defect the check reports naming both lines. Keep the direction
+  name short and unique — the QA row matches it as a substring, so it is the one token that ties
+  the design to its test.
+- **The N/A reason (AC5).** Every `N/A` — UI-touching or not — carries `**N/A reason:** <one
+  sentence>`.
+- **The copy contract (AC5).** When the slice changes what product documentation, FAQ or in-app
+  guidance SAYS (the plan's file list touches `docs/**.md` outside `docs/agentic-pipeline/`), the
+  `N/A` also carries:
+
+  ```
+  **Copy contract:**
+  - true: <a claim that must be TRUE of the shipped product> | row: <QA row id>
+  - false: <a claim that would be FALSE> | row: <QA row id>
+  ```
+
+  At least one `true` and one `false`, and every claim line names the row that checks it.
+  Precedent: this file's own "An N/A on a docs-only slice may still carry a verifiable copy
+  contract" (#3153) — a name-only check passed an unqualified "Yes!" that named every right thing
+  and still misled the user.
+
+Record the direction because the capsule is discarded when the spec closes: the posted plan is the
+only durable statement of what the surface committed to (research/49, Gap B).
 
 ## Design principles: Cognitive Load & the Doherty Threshold
 

@@ -9536,6 +9536,7 @@ $scripts = @(
   "check-navigation-prose-retired.ps1",
   "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
+  "check-ui-surface-declared.ps1",
   "cargo-isolated.ps1",
   "window-a11y.ps1",
   "product-subtree-diff.ps1",
@@ -9716,6 +9717,20 @@ Test-Script "plan-drivability: -SelfTest passes all three controls" {
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "plan-drivability self-test failed (exit $code): $text" }
   return "plan-drivability self-test passes"
+}
+Test-Script "ui-surface-declared: -SelfTest passes all eleven controls" {
+  $out = & powershell -NoProfile -File ".opencode/scripts/check-ui-surface-declared.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "ui-surface-declared self-test failed (exit $code): $text" }
+  return "ui-surface-declared self-test passes"
+}
+Test-Script "plan-drivability: composes the UI-surface gate as a child (REQ-10)" {
+  $src = [System.IO.File]::ReadAllText(".opencode/scripts/check-plan-drivability.ps1")
+  if ($src -notmatch 'check-ui-surface-declared\.ps1') {
+    throw "the census no longer names check-ui-surface-declared.ps1 - the UI gate is unreachable (one command, one exit code is the whole design)"
+  }
+  return "census composes the UI-surface gate"
 }
 Test-Script "product-subtree-diff: -SelfTest passes both controls" {
   $out = & powershell -NoProfile -File ".opencode/scripts/product-subtree-diff.ps1" -SelfTest 2>&1
