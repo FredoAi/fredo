@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "surface": "settings-app/appearance",
+  "states": [
+    {
+      "id": "default",
+      "unassertable": [],
+      "members": [
+        { "kind": "link", "key": "data-testid=export-link", "name": "Export", "data": { "destination": "/api/export", "label": "Export" }, "condition": null }
+      ]
+    }
+  ]
+}
