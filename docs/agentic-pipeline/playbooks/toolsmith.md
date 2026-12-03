@@ -48,6 +48,7 @@ This is the promotion rule from the agent-skill-guide applied to scripts: the sa
 - **Bounded.** Every wait has a timeout; no unbounded polling or blocking call. Deterministic exit codes plus one concise structured result line — the agent reads the result, not a traceback.
 - **No write-and-execute-arbitrary-code primitive.** Never ship a seam that takes a caller-supplied code string and runs it, never a "run this arbitrary script" wrapper, never a generator that writes a script and then executes it. **A capability that writes and executes arbitrary code is not a tool** — it defeats the sandbox, the allowlist, and the audit, and it is refused however convenient it looks. A recurring need for *this* class of capability is reported to the human, not built.
 - **One default, not a menu.** One sanctioned invocation path; no "use helper A, or B, or C" choice the caller has to adjudicate.
+- **A test double is part of the instrument contract (G-556).** A committed gate or harness that emulates an external CLI models that CLI's input validation and refusals, not only its happy path — a double more permissive than its producer validates nothing and turns a production-only defect into a green regression (measured #3304: a simulated CLI accepted an argument pair the host rejects, and the real read's refusal was swallowed into an empty timeline). Pair it with a source pin on the argument shape the producer receives, driven in both directions: the pre-fix shape reddens and the shipped shape stays green.
 
 ## Artifacts produced
 
