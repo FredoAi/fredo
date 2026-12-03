@@ -98,6 +98,75 @@ pub(crate) fn context_read_streak(issue: u32, actor: &str) -> usize {
 }
 
 
+/// The ONE round basis — everything an issue's round position derives from, read in a
+/// SINGLE event-log read (ST-1 / AC3).
+///
+/// A round is a TESTING cycle, so the ONLY events that create one are a `testing`
+/// entry and a REWORK re-entry into implementation (`from` = `testing` or
+/// `post-audit`). A backward RESCOPE (`implementation -> planning -> implementation`,
+/// the "loop back to Phase 2" scope-redesign leg) is a RE-PLAN of the round that is
+/// already open — it creates no round and must not move any stamp.
+///
+/// WHY `impl_entries` is NOT a term (#3244): it counts every implementation entry, so
+/// every rescope inflated it by one, monotonically, for as long as the spec lived. On
+/// #3244 one rescope + one rework made `impl_entries` reach 3, so the Fix Plan stamped
+/// "round 3" and the Development Summary — flushed later again — stamped "round 4", on
+/// an issue whose round was 2. `testing_entries` and `rework_re_entries` are
+/// rescope-blind by construction (`planning` is not a rework source).
+pub(crate) struct RoundBasis {
+    pub(crate) testing_entries: u32,
+    pub(crate) rework_re_entries: u32,
+    /// The latest failed `audit.verdict` message, from the SAME read.
+    pub(crate) last_failure: String,
+}
+
+
+/// Read the ONE round basis for an issue (exactly ONE event-log read).
+pub(crate) fn round_basis(issue: u32) -> RoundBasis {
+    let events = read_issue_events(issue);
+    let testing_entries = events.iter()
+        .filter(|e| e.event_name == "phase.started" && e.phase == "testing")
+        .count() as u32;
+    let rework_re_entries = events.iter()
+        .filter(|e| e.event_name == "phase.started" && e.phase == "implementation"
+            && matches!(e.attributes.get("from").map(|s| s.as_str()), Some("testing") | Some("post-audit")))
+        .count() as u32;
+    // Most recent failed verdict = the one with the latest timestamp.
+    let last_failure = events.iter()
+        .filter(|e| e.event_name == "audit.verdict" && e.outcome == "failed")
+        .max_by_key(|e| e.ts.clone())
+        .map(|e| e.message.clone())
+        .unwrap_or_default();
+    RoundBasis { testing_entries, rework_re_entries, last_failure }
+}
+
+
+/// The ENDING round — the round whose verdict is being posted.
+///
+/// `ending = max(testing, rework + 1)`. It keeps its `rework + 1` term: a
+/// `post-audit -> implementation` restart opens a round by rework without a new
+/// testing entry, so the ending round can be one ahead of the testing count. Both
+/// terms are rescope-blind, so `ending` was correct for all three positions already.
+pub(crate) fn ending_round(b: &RoundBasis) -> u32 {
+    b.testing_entries.max(b.rework_re_entries + 1).max(1)
+}
+
+
+/// The ENTERING round — the round being started.
+///
+/// `entering = max(testing, rework) + 1`, NOT `rework + 1`: this flush runs BEFORE the
+/// leg's own `phase.started` is appended (see the ordering note in the `transition`
+/// arm — it must, or a first entry looks like a rework). At that moment the leg in
+/// flight is not yet counted, so on a first rework (`testing_entries == 1`,
+/// `rework_re_entries == 0`) the entered round is 2, which `rework + 1` alone would
+/// report as 1. The `max(...)` keeps BOTH positions right: the flush-time position
+/// (leg not yet in the log) and a later flush (leg now in the log — e.g. a
+/// Development Summary flushed after the rework entry).
+pub(crate) fn entering_round(b: &RoundBasis) -> u32 {
+    b.testing_entries.max(b.rework_re_entries) + 1
+}
+
+
 /// Retry state derived from the append-only event log — never from agent self-report.
 ///
 /// An issue is on a retry round when the audit gate has recorded one or more failed
@@ -149,47 +218,12 @@ pub(crate) fn context_read_streak(issue: u32, actor: &str) -> usize {
 /// round precisely because `entering` was derived from `impl_entries`, a base that
 /// counts re-plans of the same round and so grew without bound.
 pub(crate) fn round_authority(issue: u32) -> (u32, u32) {
-    let events = read_issue_events(issue);
-    let testing_entries = events.iter()
-        .filter(|e| e.event_name == "phase.started" && e.phase == "testing")
-        .count() as u32;
-    let rework_re_entries = events.iter()
-        .filter(|e| e.event_name == "phase.started" && e.phase == "implementation"
-            && matches!(e.attributes.get("from").map(|s| s.as_str()), Some("testing") | Some("post-audit")))
-        .count() as u32;
-    // `ending` keeps its `rework + 1` term: a `post-audit → implementation` restart
-    // opens a round by rework without a new testing entry, so the ending round can be
-    // one ahead of the testing count. Both terms are rescope-blind, so `ending` was
-    // correct for all three positions already — only `entering` had to change.
-    let ending = testing_entries.max(rework_re_entries + 1).max(1);
-    let entering = testing_entries.max(rework_re_entries) + 1;
-    (ending, entering)
+    let basis = round_basis(issue);
+    (ending_round(&basis), entering_round(&basis))
 }
 
 
 pub(crate) fn retry_state(issue: u32) -> (u32, String) {
-    // F2: ONE event-log read. `retry_state` used to re-read the whole file three
-    // times per call, and the context/health paths call it repeatedly.
-    let events = read_issue_events(issue);
-    let testing_entries = events.iter()
-        .filter(|e| e.event_name == "phase.started" && e.phase == "testing")
-        .count();
-    let rework_re_entries = events.iter()
-        .filter(|e| {
-            e.event_name == "phase.started"
-                && e.phase == "implementation"
-                && matches!(
-                    e.attributes.get("from").map(|s| s.as_str()),
-                    Some("testing") | Some("post-audit")
-                )
-        })
-        .count();
-    let round = testing_entries.max(rework_re_entries + 1).max(1) as u32;
-    // Most recent failed verdict = the one with the latest timestamp.
-    let last_failure = events.iter()
-        .filter(|e| e.event_name == "audit.verdict" && e.outcome == "failed")
-        .max_by_key(|e| e.ts.clone())
-        .map(|e| e.message.clone())
-        .unwrap_or_default();
-    (round, last_failure)
+    let basis = round_basis(issue);
+    (ending_round(&basis), basis.last_failure)
 }

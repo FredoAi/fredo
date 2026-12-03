@@ -1268,6 +1268,26 @@ Test-Script "Context block contract (all documented fields)" {
   return "context contract OK"
 }
 
+# Pin A3 (ST-1 / AC3): the round is derived in EXACTLY ONE place. A second formula
+# anywhere in the tree is the #3244 divergence class -- three numbers for one round.
+# Reads the whole machine tree (Get-MachineSource), so a duplicate in ANY module is
+# caught; the two preserved signatures must DELEGATE to the one basis.
+Test-Script "round derivation exists exactly once (round_basis) and both readers delegate (ST-1 A3)" {
+  $src = Get-MachineSource
+  $basis = ([regex]::Matches($src, 'fn round_basis\(')).Count
+  if ($basis -ne 1) { throw "expected exactly ONE 'fn round_basis(', found $basis" }
+  $testing = ([regex]::Matches($src, 'e\.phase == "testing"')).Count
+  if ($testing -ne 1) { throw "expected exactly ONE testing-entry filter in the tree, found $testing" }
+  $rework = ([regex]::Matches($src, 'Some\("post-audit"\)')).Count
+  if ($rework -ne 1) { throw "expected exactly ONE rework-source filter, found $rework" }
+  foreach ($fn in @('retry_state', 'round_authority')) {
+    $m = [regex]::Match($src, '(?s)fn ' + $fn + '\(.*?\n\}')
+    if (-not $m.Success) { throw "could not locate fn $fn in the tree" }
+    if ($m.Value -notmatch 'round_basis\(') { throw "fn $fn must delegate to round_basis -- it still carries its own formula" }
+  }
+  return "one round_basis; one testing filter; one rework filter; retry_state + round_authority delegate to it"
+}
+
 # Retry state: the context block must surface attempt/retry derived from the event
 # log (failed audit verdicts) so agents know they are completing missed ACs, not
 # re-doing the feature. Round 1 on first pass; round N + reason after a restart.
