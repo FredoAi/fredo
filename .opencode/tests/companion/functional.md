@@ -6179,7 +6179,11 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   Mount the away-overlay composer (empty field, no order, default window). `tauri_webview_execute_js`
   measures the textarea `[data-testid="fredo-companion-composer-input"]` (`offsetWidth`/`offsetHeight`,
   G-040) and lists the input row's own children.
-  **Expected:** textarea `offsetWidth ≥ 328` AND `offsetHeight ≥ 56`; the input row's children are
+  **Expected:** textarea `offsetWidth ≥ 326` AND `offsetHeight ≥ 56` (the floor is border-accounted:
+  `COMPOSER_W` 400 − **2·1 px border** − 2·`COMPOSER_PAD`(4) − 2·28 px controls − 2·`COMPOSER_ROW_GAP`(4)
+  = **326** — the card is `box-sizing: border-box` and carries the accent border F-338/AC-5 mandates, so
+  the border is an OPERAND of the width budget, never omitted; the round-1 plan row derived 328 by
+  dropping it and false-REDded the correct product); the input row's children are
   exactly the textarea + `…-submit` + `…-dismiss` (the target chip `…-target` is NOT among them);
   Send/Close measure 28×28.
   **FAIL if:** either dimension is below the floor, or the chip is still a child of the input row.

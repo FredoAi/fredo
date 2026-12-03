@@ -722,7 +722,9 @@
   `[data-testid="fredo-companion-composer"]` carrying `data-composer-placement`/`data-composer-clearance`,
   with the target chip in a CONTEXT row above the textarea row; `tauri_webview_screenshot` succeeds;
   console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
-- [ ] S-81: **The input row is roomy.** The textarea `…-input` measures `offsetWidth ≥ 328` /
-  `offsetHeight ≥ 56`; the input row's children are textarea + `…-submit` + `…-dismiss` only (no chip).
+- [ ] S-81: **The input row is roomy.** The textarea `…-input` measures `offsetWidth ≥ 326` /
+  `offsetHeight ≥ 56` (border-accounted floor: `COMPOSER_W` 400 − **2·1 px border** − 2·`COMPOSER_PAD`(4)
+  − 2·28 px controls − 2·`COMPOSER_ROW_GAP`(4) = 326); the input row's children are textarea + `…-submit`
+  + `…-dismiss` only (no chip).
 - [ ] S-82: **The order row + capture hook survive.** With an order active the ticker renders in its own
   row; `data-order-capture` is present on the root at rest; screenshot succeeds; console clean.
