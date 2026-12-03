@@ -84,3 +84,7 @@
       contract; the region rows read them, they do not change them.
 - [ ] **R-14.** `pnpm --filter @fredo/ui test:run` — the **full** UI unit run (the shared-literal owner,
       G-512) stays green; `cargo check` is warning-free after the `injection.rs` extension.
+      **#3285 note:** after the #3285 relayout the region control + its `data-region-*` hooks are
+      re-verified by `companion` F-329/F-336 and `region-order` F-24; this full-run row is where the
+      `CompanionComposer.region.test.tsx` pin is confirmed green with its MEANING unchanged (the contract
+      constants `ORDER_TICKER_ROW_H` etc. move only in the companion geometry suites).
