@@ -73,23 +73,33 @@ it satisfies, and the files it owns. Developers work these checklist items on th
 
 ### Design Assets (or the reasoned N/A / override)
 
-<Design assets, OR one of these records — write it as an ordinary unindented line (not inside a
-fence), as the FIRST non-heading content line of this section, so the planning-exit check can read
-it (formats and validity rules: `playbooks/ui-ux-expert.md`, "The design record"):
+<Design assets, OR the `N/A` line as the disposition followed by a record. Write the disposition as an
+ordinary unindented line (not inside a fence), as the FIRST non-heading content line of this
+section, so the planning-exit check can read it (formats and validity rules:
+`playbooks/ui-ux-expert.md`, "The design record"). The `N/A` line comes FIRST and the record comes
+SECOND — a section whose first content line is the reason reads as a pinned section:
 
+    N/A
     **N/A reason:** <one sentence naming the property that makes the work non-visual>
+
+or, in place of the reason, an approved override:
+
+    N/A
     **Design override:** <path> | why: <why a user can never SEE that path's effect>
-    **Design direction:** <direction name> | derived from: <concrete artefact>
 
 and, when the plan's file list touches product docs/guidance (`docs/**.md`, excluding
-`docs/agentic-pipeline/`), the N/A also carries a **Copy contract:** block —
-`- true: <claim> | row: <id>` and `- false: <claim> | row: <id>`.>
+`docs/agentic-pipeline/`), the `N/A` also carries a **Copy contract:** block —
+`- true: <claim> | row: <id>` and `- false: <claim> | row: <id>`. A doc cited BY LINE RANGE is not
+counted by the planning-exit census (it collects tokens ending in `.md`), so a slice that edits a
+doc cited that way owes the contract by discipline and says so in the plan.>
 
-<!-- The indented block above is an EXAMPLE. Indentation is NOT a marker: strip() removes fenced
+<!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
-     this block reads as a PINNED section with no valid direction. Every example value is also an
-     unfilled `<...>` placeholder, which the C1 validity rule rejects as ABSENT. A real record is
-     written as an ordinary UNINDENTED line under an `N/A` first line. -->
+     a block that opens with the reason reads as a PINNED section with no valid direction. Every
+     example value is also an unfilled `<...>` placeholder, which the C1 validity rule rejects as
+     ABSENT. A real record is written as ordinary UNINDENTED lines — `N/A` first, the record
+     second. Design content is the other branch, and it carries a `**Design direction:** <name> |
+     derived from: <artefact>` line because a pinned section records exactly one direction. -->
 
 ---
 
