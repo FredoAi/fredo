@@ -636,11 +636,15 @@
       `_DECODE_PATH=speculative` (the non-default direction) and must show `ΣmtpDraftsProposed > 0`.
       **FAIL if:** the default run drafts; the control also reports zero.
 - [ ] S-74: **The record regenerates byte-identically and names a winner.** Re-run
-      `reduce-engine-baseline.ps1`; `Get-FileHash` before/after.
+      `reduce-engine-baseline.ps1 -RuleCommit <40-hex sha of the commit that introduced CG-1>`;
+      `Get-FileHash` before/after. The parameter is REQUIRED — a bare re-run is REFUSED (exit 2) and
+      writes nothing, so it can never stand in for this row.
       **Expected:** identical hashes; the printed `WINNER: <rung> (<median> tok/s, min/max)` line matches
-      `engine-baseline.json`'s `decision.winner`; the record carries `schemaVersion: 1`, `issue: 3281`,
-      `provenance.repeatCount: 3`.
-      **FAIL if:** the hashes differ; the winner line and the record disagree.
+      `engine-baseline.json`'s `decision.winner`; the record carries `schemaVersion: 2`, `issue: 3281`
+      (unchanged — the record is #3281's single artifact and #3282 is attributed additively in
+      `provenance.extendedBy[]`), `provenance.repeatCount: 3`.
+      **FAIL if:** the hashes differ; the winner line and the record disagree; the re-run is invoked
+      without `-RuleCommit` (the "identical" hash would then be the untouched file, not a regenerated one).
 - [ ] S-75: **The confirmation run is lever-free and refuses a levered environment.** `confirm-shipped-config.ps1`
       once clean, once with `FREDO_COMPANION_TEST_UBATCH=1024` exported.
       **Expected:** leg 1 ⇒ `leverSource` empty, `effective` identical to the winner's configuration, the
