@@ -1914,3 +1914,50 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 - `docs/ENGINEERING_RULES.md` — the companion engine's in-process/Vulkan-only and no-TLS invariants: this
   spec adds no process, no sidecar and no new binary to the product, so those hold by construction and are
   recorded here so the next reader does not wonder.
+
+---
+
+## #3282 extension — the comparison gate must not disturb the record, the pinned bytes, or the payload gates
+
+> Rows **R-115..R-116** are ADDITIVE; `R-1..R-114` above remain in force. Plan cross-reference:
+> `.opencode/tmp/3282/triage.md` `## QA Expert` `QA-34..QA-50` (`F-306..F-322`, `S-77..S-79`).
+> **Verification policy: live.**
+> R-114's merge-proof clause stays SCOPED to the `origin/main...spec/3281` diff and is not re-cut — it is
+> the CONTROL for R-115, which applies the same reading to this round's diff.
+
+## R-115 — the durable companion suites are only APPENDED (merge-proof for #3282)
+
+- [ ] R-115: `git diff origin/main...spec/3282 -- .opencode/tests/companion/`; read the appended `#3282` blocks in `functional.md` / `smoke.md` / `regression.md`; take a row census of all four files.
+  **Expected:** every pre-existing row is still PRESENT and UNMODIFIED — hunks are additions only — and the
+  census shows `F-1..F-305`, `R-1..R-114`, `S-1..S-76`, `E-1..E-120` intact; the new rows are exactly
+  `F-306..F-322`, `R-115..R-116`, `S-77..S-79`, with NO new exploratory block (E-1..E-120 unchanged); R-114's
+  own census of the `spec/3281` diff still reads as written.
+  **FAIL if:** a prior row is deleted, renumbered or rewritten; the #3281 block's `F-273..F-305` census is
+  edited to cover this round; a row is added to an existing block instead of an appended one; a fifth suite
+  file appears.
+  **Mutation that MUST redden it:** delete one prior `F-` row → the census leg fails on the count as well as
+  on the diff.
+  - **Note:** R-114 is the model; do not "fix" its line numbers to point at this round — a past requirement
+    that changed is a record, not an error (G-555).
+  - **Receipt:** the diffstat + the per-file row census.
+
+## R-116 — the pinned model trio and both payload-gate scan universes are UNCHANGED
+
+- [ ] R-116: read `engine-baseline.json` → `model.files`; read `.opencode/scripts/payload-manifest.json` → `core`, `excluded`, `importClosure`; read the scan-universe lines of `.opencode/scripts/stage-engine-payload.ps1` and `.opencode/scripts/verify-installer-payload.ps1`; `git diff origin/main...spec/3282 --` all of those paths.
+  **Expected:** the pinned trio is byte-identical to `main` — `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`
+  2620370976 / `e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889`, `mmproj-BF16.gguf` 986833728
+  / `38b33846f56426cd650e0e574d78de125abdfcedf35c0d7f6929f6ffe26efe02`, `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf`
+  59235648 / `586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0`; `core` is the same 8
+  Vulkan-only names with no CUDA or TLS module added; `excluded` still lists `ggml-cuda.dll`;
+  `importClosure.forbiddenImportPrefixes` still contains BOTH `libssl` and `libcrypto`; `importClosure.roots`
+  is still the literal `all-staged`; the installer gate's present-in-artifact assertion is unchanged and
+  still passes with the pack absent.
+  **FAIL if:** any trio sha256 or byte count moves; `ggml-cuda.dll` leaves `excluded`; a forbidden prefix is
+  dropped; a gate's scan universe narrows to a hand-picked list; a pack module is added to `core`.
+  **Mutation that MUST redden it:** remove `libssl` from `importClosure.forbiddenImportPrefixes` → the TLS
+  scan goes blind and this row reddens while the gates still exit 0 on the staged payload.
+  - **Cross-link, do not duplicate:** F-318 owns the CONTENT of the gate block (what `core` may contain);
+    this row owns the NO-CHANGE property against `main`. Run F-318 for the reading, then confirm the diff is
+    empty here.
+  - **Receipt:** the trio table + the three manifest blocks + the two gates' scan-universe lines + the empty
+    diff.
