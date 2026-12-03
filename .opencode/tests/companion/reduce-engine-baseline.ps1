@@ -26,8 +26,10 @@
       For A / A-prime the raw report already carries the reference runner's own numbers
       (ttftMicros = timings.prompt_ms * 1000, decodeTokPerSec = predicted_per_second).
 
-  DETERMINISTIC: fixed rung order, fixed rounding (3 decimals), no timestamp outside
-  `provenance.measuredAtUtc`. Two runs over the same inputs are BYTE-IDENTICAL.
+  DETERMINISTIC: fixed rung order, fixed rounding (3 decimals), and NO timestamp minted at reduce
+  time - only two RUN-PRODUCED pairs, copied from their run artifacts: `provenance.measuredAtUtc`
+  (arms run, with `provenance.testedCommit`) and `provenance.ladderMeasuredAtUtc` (#3281 ladder,
+  with `provenance.ladderTestedCommit`). Two runs over the same inputs are BYTE-IDENTICAL.
 
   CG-1 (Spec #3282): the CUDA-vs-Vulkan decision rule lives in THIS file as three committed
   constants and is echoed into `decision.cudaGate`. Its inputs are the two reference arms'
