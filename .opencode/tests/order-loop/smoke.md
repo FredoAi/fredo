@@ -52,3 +52,7 @@
   surface (the pre-existing `motion() is deprecated` WARN is exempt). A re-render loop on the ticker or
   the composer is a FAIL (the ticker renders from the module store via `useSyncExternalStore`; nothing
   polls).
+
+- [ ] **S-7: The order row + capture hook survive the composer relayout (#3285).** With the composer open
+  and an order active, the ticker `[data-testid="fredo-order-ticker"]` renders in its OWN row below the
+  textarea row; the composer root carries `data-order-capture="idle"` at rest; console clean.
