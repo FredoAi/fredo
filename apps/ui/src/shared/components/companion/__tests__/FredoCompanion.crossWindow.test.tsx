@@ -28,7 +28,7 @@ import {
 } from '@/shared/components/companion/CompanionComposer';
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
-import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { AVATAR_HOME_SEAT } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
 
 // Force the Tauri branch BEFORE the companion modules are evaluated — with a
 // FUNCTIONAL internals stub, the same contract `CompanionContext.test.tsx:55-72`
@@ -152,13 +152,16 @@ vi.mock('framer-motion', () => ({
   useReducedMotion: () => false,
 }));
 
+// The entity measures the avatar wrapper's box: the fixture mounts the SEAT, so the
+// pin is the seat's declared 160×160 (spec #3284). The away overlay keeps its own
+// 80×100 box from the same table.
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
-  get: () => AVATAR_SM.width,
+  get: () => AVATAR_HOME_SEAT.width,
 });
 Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
   configurable: true,
-  get: () => AVATAR_SM.height,
+  get: () => AVATAR_HOME_SEAT.height,
 });
 Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
 Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 768 });
@@ -315,7 +318,7 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     });
 
     await waitFor(() =>
-      expect(tauri.emit).toHaveBeenCalledWith('companion-teleport', { toWindow: 'main', x: 460, y: 350 }),
+      expect(tauri.emit).toHaveBeenCalledWith('companion-teleport', { toWindow: 'main', x: 420, y: 320 }),
     );
     expect(consoleError).not.toHaveBeenCalled();
   });
@@ -327,8 +330,8 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     vi.useFakeTimers();
     act(() => {
       // The wire payload already carries the CLAMPED destination (the request
-      // clamps before emitting) — (500,400) → (460,350) for the 80×100 box.
-      cb({ payload: { toWindow: 'main', x: 460, y: 350 } });
+      // clamps before emitting) — (500,400) → (420,320) for the 160×160 seat box.
+      cb({ payload: { toWindow: 'main', x: 420, y: 320 } });
     });
     expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
 
@@ -338,8 +341,8 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1);
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
-    expect(overlay.style.left).toBe('460px');
-    expect(overlay.style.top).toBe('350px');
+    expect(overlay.style.left).toBe('420px');
+    expect(overlay.style.top).toBe('320px');
     expect(consoleError).not.toHaveBeenCalled();
   });
 

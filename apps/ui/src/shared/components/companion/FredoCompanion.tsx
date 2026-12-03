@@ -188,7 +188,7 @@ export const FredoCompanion: React.FC = () => {
   // the active entity surface. When NO entity is mounted in this window (e.g.
   // Fredo sits at the main-window seat and the gesture fires in the terminal
   // window), the host dispatches the request itself so the cross-window hand-off
-  // still starts — the clamp uses the exact declared `AVATAR_SM` box.
+  // still starts — the clamp uses the declared away-overlay `AVATAR_SM` box.
   const handleMouseDown = useCallback((e: MouseEvent) => {
     if (e.button !== 2 || !e.ctrlKey) return;
     e.preventDefault();

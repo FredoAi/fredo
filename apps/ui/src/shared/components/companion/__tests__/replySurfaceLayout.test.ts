@@ -402,8 +402,16 @@ describe('#2883 replySurfaceLayout — the module stays pure (no React / DOM / t
       .replace(/\/\/.*$/gm, '');
   }
 
-  it('imports nothing at all — no React, no DOM, no theme', () => {
-    expect(strippedSource()).not.toMatch(/\bimport\b/);
+  it('imports ONLY the pure seat-geometry table — no React, no DOM, no theme', () => {
+    // #3284 INVERTED this pin's subject: the module now imports exactly one pure
+    // constants module so `REPLY_MIN_USABLE_W` is RE-SOURCED from
+    // `AVATAR_HOME_SEAT.width` (160) instead of a bare literal. The forbidden set is
+    // unchanged — no React, no DOM, no Chakra/theme, no runtime module — so the pin
+    // asserts the EXACT import set (one module) rather than "no import at all": a
+    // zero-import assertion would now be red on the required design, and a relaxed
+    // "any import" rule would stop protecting the boundary.
+    const specifiers = [...strippedSource().matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
+    expect(specifiers).toEqual(['../fredo-avatar/fredoAvatarSizes']);
   });
 
   it('never reads the DOM at call time (bounds are passed in)', () => {

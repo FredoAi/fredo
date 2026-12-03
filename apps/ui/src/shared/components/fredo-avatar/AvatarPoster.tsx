@@ -43,12 +43,15 @@
  *   motion
  *
  * Layout: every layer is `position: absolute; inset: 0; pointer-events: none` and
- * exactly fills its parent, so the poster inherits the reserved footprint (80x100
- * CSS px on both shipped surfaces) with no intrinsic size of its own: it can
- * neither shift the seat nor capture the click/double-click/ctrl+right-click that
- * the consumer wrapper owns. Nothing here is focusable and nothing is announced —
- * the avatar root is `aria-hidden`, the detail image is `alt=""`, and the state is
- * announced once by the consumer wrapper's label.
+ * exactly fills its parent, so the poster inherits the reserved footprint (the
+ * Home seat's 160×160 square or the overlay's 80×100 portrait, from the
+ * `AVATAR_SEAT` table) with no intrinsic size of its own: it can neither shift the
+ * seat nor capture the click/double-click/ctrl+right-click that the consumer
+ * wrapper owns. The drawn content inside that box preserves the source raster's
+ * aspect (`AVATAR_POSTER_FIT`), so a square seat letterboxes rather than stretches.
+ * Nothing here is focusable and nothing is announced — the avatar root is
+ * `aria-hidden`, the detail image is `alt=""`, and the state is announced once by
+ * the consumer wrapper's label.
  */
 
 import { useState, type CSSProperties } from 'react';
@@ -64,6 +67,30 @@ export type AvatarPosterPhase = 'poster' | 'handoff' | 'live';
 
 /** The poster-to-live handoff duration (opacity only). */
 export const AVATAR_POSTER_HANDOFF_MS = 150;
+
+/**
+ * The poster's fit rule, applied to BOTH passes — `maskSize` on the BODY pass and
+ * `objectFit` on the DETAIL pass. Never `'fill'`.
+ *
+ * Spec #3284 AC2 / Q4: the committed rasters are 420 × 525 (aspect 0.8) while the
+ * Home seat is a square box, so `fill` would stretch the drawn content 1.25×
+ * horizontally (a visible silhouette jump at the poster→live handoff). `contain`
+ * is height-fitted on both sides at a square box, which is exactly what the live
+ * 3D camera fit also does — so the silhouettes coincide within ~0.3 px and the
+ * 150 ms handoff stays a shading change. At the overlay's 80 × 100 box the raster
+ * aspect EQUALS the box aspect, so `contain` renders it byte-identically to the
+ * old `fill` (AC5-neutral by construction).
+ */
+export type AvatarPosterFit = 'contain';
+export const AVATAR_POSTER_FIT: AvatarPosterFit = 'contain';
+
+/**
+ * The letterbox treatment inside the poster layer: NO plate, NO fill colour — the
+ * launcher desktop shows through the side gutters (16 px per side at the Home
+ * seat). `transparent` is a sanctioned literal; a baked background is forbidden by
+ * the poster's own asset contract.
+ */
+export const AVATAR_POSTER_LETTERBOX_FILL = 'transparent';
 
 /**
  * Whether the poster paints anything in a phase. `handoff` still paints (both
@@ -111,10 +138,14 @@ export function AvatarPoster({ phase = 'poster', className }: AvatarPosterProps)
     backgroundColor: 'var(--accent-primary)',
     maskImage: `url("${AVATAR_POSTER_BODY_URL}")`,
     WebkitMaskImage: `url("${AVATAR_POSTER_BODY_URL}")`,
-    maskSize: '100% 100%',
-    WebkitMaskSize: '100% 100%',
+    // Both passes share ONE fit rule (spec #3284 AC2): uniform scale, never the
+    // 1.25× horizontal stretch `fill` applies to a 0.8 raster in a square box.
+    maskSize: AVATAR_POSTER_FIT,
+    WebkitMaskSize: AVATAR_POSTER_FIT,
     maskRepeat: 'no-repeat',
     WebkitMaskRepeat: 'no-repeat',
+    // The two passes are rasters of the SAME framing, so they must scale and centre
+    // identically or the accent mask decouples from the authored detail.
     maskPosition: 'center',
     WebkitMaskPosition: 'center',
     // Instant on purpose (poster first paint): no fade-in, and nothing painted
@@ -128,9 +159,12 @@ export function AvatarPoster({ phase = 'poster', className }: AvatarPosterProps)
     inset: 0,
     width: '100%',
     height: '100%',
-    // `fill` (never `contain`): the pass is authored at the box's own aspect, so
-    // filling cannot letterbox it or make the crossfade jump.
-    objectFit: 'fill',
+    // The SAME fit rule as the BODY mask — matched passes, matched silhouettes.
+    objectFit: AVATAR_POSTER_FIT,
+    objectPosition: 'center',
+    // The letterbox gutters carry NOTHING: no plate, no fill, no gradient — the
+    // launcher desktop shows through (spec #3284 Q4).
+    backgroundColor: AVATAR_POSTER_LETTERBOX_FILL,
     imageRendering: 'auto',
     display: 'block',
     pointerEvents: 'none',

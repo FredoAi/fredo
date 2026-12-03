@@ -56,7 +56,7 @@ import { publishLauncherRegion } from '../../../../shared/components/companion/c
 import { LauncherCommandBar } from './LauncherCommandBar';
 import type { HoldCue, LauncherEnterMode } from './LauncherCommandBar';
 import { EmptySeat } from './EmptySeat';
-import { AVATAR_SM_CSS, FredoAvatar, resolveCompanionAvatarState, useAvatarParallax, type FredoAvatarState } from '../../../../shared/components/fredo-avatar';
+import { AVATAR_HOME_SEAT_CSS, FredoAvatar, resolveCompanionAvatarState, useAvatarParallax, type FredoAvatarState } from '../../../../shared/components/fredo-avatar';
 import type { FredoAvatarRenderReport } from '../../../../shared/components/fredo-avatar/FredoAvatar';
 import type { AvatarAnimationSource } from '../../../../shared/components/fredo-avatar/avatarAnimationSource';
 import {
@@ -1780,11 +1780,14 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
           }}
         >
           {/* #2870 ST-3: the seat slot is rendered UNCONDITIONALLY — the wrapper
-              owns the exact 80×100 footprint + the `mb="4"` band, so turning the
+              owns the seat's exact footprint + the `mb="4"` band, so turning the
               companion on/off (or Fredo teleporting away) never changes the
               command bar's geometry. Exactly one of the three states renders
-              inside it (see the predicate above). */}
-          <Box position="relative" width={AVATAR_SM_CSS.width} height={AVATAR_SM_CSS.height} mb="4">
+              inside it (see the predicate above).
+              #3284 ST-2: the footprint is the HOME seat's declared box (160×160,
+              1:1) from the ONE seat table — every one of the three states paints
+              the same square. */}
+          <Box position="relative" width={AVATAR_HOME_SEAT_CSS.width} height={AVATAR_HOME_SEAT_CSS.height} mb="4">
             {/* OFF: decorative desktop mascot — unchanged markup (no role/tabIndex/
                 click; the SVG keeps its own `aria-hidden="true"`), only the
                 wrapper-owned `mb="4"` moved up to the seat frame. #2854 ST-4 wires

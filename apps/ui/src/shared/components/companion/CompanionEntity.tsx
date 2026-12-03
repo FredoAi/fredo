@@ -5,7 +5,14 @@ import { SpeechBubble } from './SpeechBubble';
 import { completeAvatarRect } from './replySurfaceLayout';
 import type { ReplyAvatarRect, ReplySurfaceBounds } from './replySurfaceLayout';
 import { TicTacToe } from './features/tictactoe';
-import { AVATAR_SM, FredoAvatar, resolveCompanionAvatarState, useAvatarParallax } from '../fredo-avatar';
+import {
+  AVATAR_SEAT,
+  AVATAR_SM,
+  FredoAvatar,
+  avatarSeatForSurface,
+  resolveCompanionAvatarState,
+  useAvatarParallax,
+} from '../fredo-avatar';
 import type { FredoAvatarState } from '../fredo-avatar';
 import type { FredoAvatarRenderReport } from '../fredo-avatar/FredoAvatar';
 import type { AvatarAnimationSource } from '../fredo-avatar/avatarAnimationSource';
@@ -288,7 +295,8 @@ export function askActiveCompanionWithAudio(
 /**
  * Clamp a Ctrl+right-click point so the FULL avatar box stays on-screen. Shared
  * by the entity (its measured rendered box) and the host's no-entity fallback
- * (the exact declared `AVATAR_SM` box) so the clamp math has ONE source.
+ * (the declared `AVATAR_SM` box — the away overlay's 80×100) so the clamp math has
+ * ONE source.
  */
 export function computeTeleportTarget(
   clientX: number,
@@ -534,6 +542,14 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     } = useCompanion();
     const { animState, message, isVisible, isAutoHidden, isHosting } = state;
 
+    // Spec #3284 ST-2 / R7 — THIS surface's seat and its declared box, from the ONE
+    // table. Every box this entity paints or falls back to (the CSS wrapper, the
+    // pre-layout measurement fallbacks, the placement anchor's degenerate fill and
+    // the painting `FredoAvatar` size) reads these two values, so a half-migrated seat
+    // — an overlay that inherited the Home square — is unrepresentable.
+    const seat = avatarSeatForSurface(surface);
+    const seatBox = AVATAR_SEAT[seat];
+
     const [displayPos, setDisplayPos] = useState({ x: x ?? 0, y: y ?? 0 });
     const [streamingMessage, setStreamingMessage] = useState<string | null>(null);
     const [isStreaming, setIsStreaming] = useState(false);
@@ -732,17 +748,18 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
 
     // The interactive avatar wrapper — its live layout box (offsetWidth/offsetHeight,
     // immune to CSS transforms) is the runtime source of truth for the click-target,
-    // the teleport clamp, and the SpeechBubble anchor. Falls back to AVATAR_SM before
-    // the first layout (the declared sm size IS 80x100, so the fallback is exact).
+    // the teleport clamp, and the SpeechBubble anchor. Falls back to THIS seat's
+    // declared box (spec #3284: 160×160 home / 80×100 overlay) before the first
+    // layout, never to a single frozen pair.
     const wrapperRef = useRef<HTMLDivElement | null>(null);
 
     const getAvatarSize = useCallback(() => {
       const el = wrapperRef.current;
       return {
-        width: el ? el.offsetWidth : AVATAR_SM.width,
-        height: el ? el.offsetHeight : AVATAR_SM.height,
+        width: el ? el.offsetWidth : seatBox.width,
+        height: el ? el.offsetHeight : seatBox.height,
       };
-    }, []);
+    }, [seatBox]);
 
     // ── #2886 ST-2 — the ONE avatar-footprint measurement ──────────────────────
     // The same node whose box already feeds `getAvatarSize()` (above) and
@@ -758,20 +775,20 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // and the bound strip collapsed to 8.00 px (14 − the 6.0 px `happy` lift).
     //
     // Seat: the wrapper is `position: relative` in-flow inside the launcher's
-    // `position: relative` 80×100 seat slot, so its layout box is recovered from
-    // the offset chain — the `offsetParent`'s viewport box + its border
-    // (`clientTop`/`clientLeft`) + `offsetTop`/`offsetLeft` − its scroll. The seat
-    // slot IS the avatar's box, so the result is exactly the 80×100 footprint the
-    // placement needs (and it is transform-immune — the same source `getAvatarSize`
-    // already uses).
+    // `position: relative` seat slot (the declared HOME box), so its layout box is
+    // recovered from the offset chain — the `offsetParent`'s viewport box + its
+    // border (`clientTop`/`clientLeft`) + `offsetTop`/`offsetLeft` − its scroll.
+    // The seat slot IS the avatar's box, so the result is exactly the declared seat
+    // footprint the placement needs (and it is transform-immune — the same source
+    // `getAvatarSize` already uses).
     // Away overlay: the wrapper is `position: fixed` at the entity's own inline
     // `left`/`top` (`offsetParent === null`), so the layout box is `displayPos` +
     // the declared size.
     //
     // rAF-coalesced and epsilon-compared (no state write when no number changed —
-    // AGENTS.md #523), and a degenerate/hidden box is completed from the declared
-    // AVATAR_SM (80×100), so a zero-height measurement can never collapse the
-    // placement again.
+    // AGENTS.md #523), and a degenerate/hidden box is completed from THIS seat's
+    // declared box (spec #3284: 160×160 home / 80×100 overlay), so a zero-height
+    // measurement can never collapse the placement.
     const [avatarRect, setAvatarRect] = useState<ReplyAvatarRect | null>(null);
     const avatarRectRef = useRef<ReplyAvatarRect | null>(null);
     const avatarFrameRef = useRef<number | null>(null);
@@ -779,8 +796,8 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     const measureAvatarRect = useCallback(() => {
       const el = wrapperRef.current;
       if (!el) return;
-      const width = el.offsetWidth || AVATAR_SM.width;
-      const height = el.offsetHeight || AVATAR_SM.height;
+      const width = el.offsetWidth || seatBox.width;
+      const height = el.offsetHeight || seatBox.height;
 
       let raw: ReplyAvatarRect;
       if (surface === 'overlay') {
@@ -797,13 +814,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         raw = { top, left, right: left + width, bottom: top + height, width, height };
       }
 
-      const next = completeAvatarRect(raw, AVATAR_SM);
+      const next = completeAvatarRect(raw, seatBox);
       if (!next) return;
       const prev = avatarRectRef.current;
       if (prev && nearAvatarRect(prev, next)) return;
       avatarRectRef.current = next;
       setAvatarRect(next);
-    }, [surface, displayPos.x, displayPos.y]);
+    }, [surface, displayPos.x, displayPos.y, seatBox]);
 
     const scheduleAvatarMeasure = useCallback(() => {
       if (avatarFrameRef.current !== null) return;
@@ -1727,7 +1744,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             x: avatarRect.left + avatarRect.width / 2,
             y: avatarRect.top + avatarRect.height / 2,
           }
-        : { x: displayPos.x + AVATAR_SM.width / 2, y: displayPos.y + AVATAR_SM.height / 2 };
+        : { x: displayPos.x + seatBox.width / 2, y: displayPos.y + seatBox.height / 2 };
       return resolveCompanionTargetApp({
         requestedAppId: requestedAppIdRef.current,
         windowAppId: readWindowAppId(),
@@ -1735,7 +1752,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         point,
         focusedAppId: readFocusedAppId(),
       });
-    }, [avatarRect, displayPos.x, displayPos.y]);
+    }, [avatarRect, displayPos.x, displayPos.y, seatBox]);
 
     const buildTurnTarget = useCallback(
       (baseAppId: string | null, text: string): CompanionTurnTarget => {
@@ -2511,15 +2528,17 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           style={{
             position: surface === 'seat' ? 'relative' : 'fixed',
             ...(surface === 'overlay' ? { left: displayPos.x, top: displayPos.y } : {}),
-            width: AVATAR_SM.width,
-            height: AVATAR_SM.height,
+            // Spec #3284 ST-2 — the box is THIS seat's declared entry, so the seat
+            // paints 160×160 and the away overlay keeps 80×100 (AC5).
+            width: seatBox.width,
+            height: seatBox.height,
             zIndex: 100,
             pointerEvents: 'auto',
             cursor: isGeneratingRef.current ? 'default' : 'pointer',
           }}
         >
           <FredoAvatar
-            size="sm"
+            size={seatBox.size}
             state={displayAnim}
             streaming={isStreaming}
             doomEngaged={doomEngaged}

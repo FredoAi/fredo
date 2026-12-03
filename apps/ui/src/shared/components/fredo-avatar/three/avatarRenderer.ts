@@ -132,6 +132,13 @@ export interface AvatarRendererOptions {
   onClipChange(clip: AvatarRenderedClip): void;
   /** Fired when a Doom ONE-SHOT completes (`doom-in`/`doom-out`). */
   onDoomClipFinished?(clip: DoomClipName): void;
+  /**
+   * Spec #3284 R8 — the SEAT's declared aspect (width / height), used as the
+   * camera-fit fallback when the canvas cannot be measured (a degenerate 0×0
+   * read). It replaced the deleted `FALLBACK_BOX_ASPECT` 0.8, which assumed a
+   * portrait viewport and would have clipped a square Home seat.
+   */
+  declaredAspect?: number;
 }
 
 type AvatarRendererFactory = (
@@ -362,9 +369,17 @@ export async function createAvatarRenderer(
   // Transparent clear: an opaque clear paints a rectangle over the seat and over
   // whatever the floating companion hovers above.
   renderer.setClearAlpha(0);
-  const width = canvas.clientWidth || 1;
-  const height = canvas.clientHeight || 1;
+  // The renderer's own buffers still need a positive size, but the CAMERA FIT reads
+  // the raw measurement: a degenerate 0×0 canvas must fall through to the seat's
+  // DECLARED aspect (spec #3284 R8), never to a `|| 1` ratio of 1.0 that would
+  // square the overlay's framing.
+  const measuredWidth = canvas.clientWidth;
+  const measuredHeight = canvas.clientHeight;
+  const width = measuredWidth || 1;
+  const height = measuredHeight || 1;
   renderer.setSize(width, height, false);
+  const boxAspect =
+    measuredWidth > 0 && measuredHeight > 0 ? measuredWidth / measuredHeight : Number.NaN;
 
   // Lighting is deliberately colourless (the constructors' neutral defaults): the
   // avatar's colour comes from the accent palette and the authored materials, never
@@ -411,8 +426,11 @@ export async function createAvatarRenderer(
   }
 
   // One camera fit per mount, from the body silhouette over the authored clips.
+  // The declared aspect is the SEAT's ratio (spec #3284 R8): an unmeasurable canvas
+  // falls back to it instead of the deleted portrait 0.8, and the fraction set is
+  // selected from the render target's own aspect.
   const bodyBox = measureBodyBox(model, mixer, actions);
-  const framing = computeOrthoFraming(bodyBox, width / height);
+  const framing = computeOrthoFraming(bodyBox, boxAspect, opts.declaredAspect ?? 1);
   const centerX = framingCenterX(bodyBox);
   camera.left = framing.left;
   camera.right = framing.right;
