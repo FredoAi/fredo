@@ -99,6 +99,32 @@ if ($SelfTest) {
 $text = Get-PlanText -Issue $Issue -File $File
 $qa = Get-QaSection $text
 $problems = Test-QaSection $qa
+
+# REQ-10 (spec #3304): the UI-surface gate runs as a CHILD of this census, so the
+# planning exit has ONE entry point and ONE merged verdict. No new permission grant:
+# a child process is not a shell-command grant, and opencode.json is human-owned.
+$uiScript = Join-Path $PSScriptRoot "check-ui-surface-declared.ps1"
+if (-not (Test-Path -LiteralPath $uiScript)) {
+  Write-Output "PROBLEM: the UI-surface gate is missing ($uiScript) - the planning exit cannot judge the design record"
+  if ($WarnOnly) { Write-Output "RESULT: WARN (omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: NOT DRIVABLE"; exit 2
+}
+$uiArgs = @()
+if ($WarnOnly) { $uiArgs += '-WarnOnly' }
+if ($File) { $uiArgs += @('-File', $File) } elseif ($Issue -gt 0) { $uiArgs += @('-Issue', [string]$Issue) }
+$uiOut = & powershell -NoProfile -File $uiScript @uiArgs 2>&1
+$uiCode = $LASTEXITCODE
+foreach ($line in @($uiOut)) { Write-Output ([string]$line) }
+if ($uiCode -eq 2) {
+  # "could not run" must NEVER read as a refusal (1) or as clean (0) - exit 2 propagates.
+  if ($WarnOnly) { Write-Output "RESULT: WARN (the UI-surface gate could not run; omit -WarnOnly to fail the check)"; exit 0 }
+  Write-Output "RESULT: ERROR (the UI-surface gate could not run)"
+  exit 2
+}
+if ($uiCode -ne 0) {
+  $problems += "the UI-surface gate refused (see the UI-surface PROBLEM lines above)"
+}
+
 if ($problems.Count -eq 0) {
   Write-Output "RESULT: DRIVABLE (no undrivable QA rows)"
   exit 0

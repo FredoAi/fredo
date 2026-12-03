@@ -5,7 +5,7 @@ description: Runs the pipeline's committed audit checks — plan drivability (fl
 
 # Pipeline Checks
 
-Two committed instruments that turn prose guardrails into deterministic checks.
+These committed instruments turn prose guardrails into deterministic checks.
 
 ## 1. Plan drivability census
 
@@ -63,10 +63,42 @@ Reports the ledger's size and hygiene: **RECORDS**, **PENDING**, **STALE PENDING
 (`on_the_go_improvement`), and **DUPLICATE IDS**. Read-only — retiring a record
 remains a Curator judgment call. `-SelfTest` runs the four built-in controls.
 
+## 5. UI surface declared
+
+```
+powershell -NoProfile -File .opencode/scripts/check-plan-drivability.ps1 -Issue <N>
+```
+
+**Section 1's census now runs this gate too.** The census invokes
+`.opencode/scripts/check-ui-surface-declared.ps1` as a CHILD after its own QA predicate, streams
+the child's `PROBLEM:`/`RESULT:` lines, and merges the exit code — so ONE command judges both
+halves: exit **0** iff both are clean, **1** if either refuses, **2** if either could not run. A
+UI-only failure never prints `RESULT: DRIVABLE`. The UI script holds **no shell grant of its own by
+design** (a child process is not a grant); it is also driven by the harness `-SelfTest` pin and by
+the committed QA runner, and it can be called directly with `-File <path>` from a role that may
+execute the census.
+
+Reads the plan's `## Software Architect` file list against its `## UI/UX Expert` section and
+refuses a plan whose design decision was SKIPPED rather than recorded:
+
+- an `apps/ui/` path in the file list while the UI/UX section is a bare `N/A` with no
+  `**N/A reason:**` and no `**Design override:**` — the refusal names every offending path;
+- an `N/A` with no one-sentence `**N/A reason:**`;
+- a pinned spec (the section carries design content) recording zero or two-plus
+  `**Design direction:** <name> | derived from: <artefact>` lines;
+- a pinned spec whose QA section has no `[pin]` row carrying the direction name and a non-empty
+  `fails if:`;
+- an `N/A` over a product-doc slice with no `**Copy contract:**` block
+  (`- true: <claim> | row: <id>` / `- false: <claim> | row: <id>`).
+
+Run the census before `transition planning -> implementation`. `-SelfTest` runs the eleven built-in
+controls of this gate (the census keeps its own three). The record formats are the contract in
+`docs/agentic-pipeline/playbooks/ui-ux-expert.md` ("The design record").
+
 ## Notes
 
-- Both scripts are read-only — they never write to the repo, the event log, or GitHub.
+- Every script here is read-only — it never writes to the repo, the event log, or GitHub.
 - After editing either script, run `-SelfTest` and then the pipeline harness
-  (`test-scripts.ps1`), which pins both self-tests.
+  (`test-scripts.ps1`), which pins every self-test.
 - The plan census is a *pre-flight*: the state machine's A3 guard independently
   refuses the same placeholders at the planning exit, so the two agree by design.

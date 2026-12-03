@@ -318,7 +318,20 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
             let with_comments = args.iter().any(|a| *a == "--comments");
             let json_fields = args.windows(2).find(|w| w[0] == "--json").and_then(|w| w.get(1)).copied();
             let jq = args.windows(2).find(|w| w[0] == "--jq").and_then(|w| w.get(1)).copied();
-            if with_comments {
+            // FIDELITY (#3304): real gh REJECTS `--comments` together with `--json`
+            // ("specify only one of --comments or --json", exit 1). This simulator
+            // accepted the pair and answered with the comments, so the bad shape read
+            // as a healthy timeline here while every REAL read came back empty and the
+            // testing exit gate refused a verdict that was actually posted. Reproduce
+            // the refusal: the harness must see what the host's gh sees.
+            if with_comments && json_fields.is_some() {
+                return Err(anyhow::anyhow!("specify only one of --comments or --json"));
+            }
+            // A comments read is `--comments`, or the `comments` field of `--json`
+            // (real gh answers `{"comments": [...]}` either way; the machine uses the
+            // `--json comments` form, #3304).
+            let wants_comments = json_fields.map(|f| f.split(',').any(|x| x.trim() == "comments")).unwrap_or(false);
+            if with_comments || wants_comments {
                 let comments = issue.get("comments").cloned().unwrap_or_else(|| serde_json::json!([]));
                 let out = serde_json::json!({ "comments": comments });
                 if let Some(q) = jq {

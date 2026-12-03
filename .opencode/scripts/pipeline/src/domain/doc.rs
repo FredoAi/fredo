@@ -274,7 +274,10 @@ pub(crate) fn has_section(body: &str, heading: &str) -> bool {
 /// see `regex_lite_find`'s precedence note.
 /// Best-effort: None when no plan/effort line exists.
 pub(crate) fn parse_story_points(issue: u32) -> Option<u32> {
-    let json = run_gh(&["issue", "view", &issue.to_string(), "--comments", "--json", "comments"]).ok()?;
+    // `--json comments` ONLY (#3304): gh rejects `--comments` together with `--json`
+    // ("specify only one of --comments or --json"), so the redundant flag made this
+    // read return None on every real issue — silently skipping the size trend.
+    let json = run_gh(&["issue", "view", &issue.to_string(), "--json", "comments"]).ok()?;
     let v: serde_json::Value = serde_json::from_str(&json).ok()?;
     let arr = v.get("comments").and_then(|c| c.as_array())?;
     for c in arr {
