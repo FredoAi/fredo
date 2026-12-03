@@ -111,10 +111,12 @@
       ticks, dot-grid, rounded frame, app grid, command bar and the centre seat slot; measure the
       seat-slot WRAPPER (`offsetWidth`/`offsetHeight`/`margin-bottom`) and the command-bar
       `getBoundingClientRect().y` with a message shown vs. cleared, at the default size AND 900×600.
-  **Expected:** the shell chrome is visually/behaviourally unchanged; the seat wrapper stays exactly
-      **80×100 + 16 px**; the command-bar `y` is within **±1 px**; no new scrollbar/overflow/clip; no
-      corner Fredo appears; the message never paints over the shell chrome it can reach. Reference
-      R-13 + #2870 R-35 + launcher R-48.
+  **Expected:** the shell chrome is visually/behaviourally unchanged; the seat wrapper is
+      **160 × 160 ±1 + 16 px** margin (`#3284` re-cut — was 80 × 100); the command-bar `y` is stable
+      **±1 px** between the message-shown and message-cleared states (never compared against a pre-#3284
+      baseline — the +60 px bar displacement is this spec's intended change); no new
+      scrollbar/overflow/clip; no corner Fredo appears; the message never paints over the shell chrome it
+      can reach. Reference R-13 + #2870 R-35 + launcher R-48 + launcher F-169.
 
 ## R-15 — Token contract + no re-render loop across the placement change
 
