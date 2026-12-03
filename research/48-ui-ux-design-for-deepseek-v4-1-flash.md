@@ -186,7 +186,7 @@ Extending the `apps/ui/src/app/theme/contrast/` pattern from
 > `49-pipeline-ui-ux-changes.md`; this section covers the model-facing surfaces only.
 
 **Every agent is already on V4.1 Flash, and there is no pro tier.** `opencode.json`
-declares 11 agents; all 11 resolve to `opencode-go/deepseek-v4.1-flash`.
+declares 11 agents; all 11 resolve to `cline-pass/cline-pass/deepseek-v4.1-flash`.
 
 Consequences:
 
@@ -227,7 +227,7 @@ Consequences:
 **Internal — this repo**
 - `research/04-deepseek-v4-model-guidance.md` (V4 line; still valid except §5.11)
 - `research/47-agent-ui-ux-anti-slop.md` (design discipline this document assumes)
-- `opencode.json` (11 agents, all `opencode-go/deepseek-v4.1-flash`)
+- `opencode.json` (11 agents, all `cline-pass/cline-pass/deepseek-v4.1-flash`)
 
 **Not confirmed**
 - Multimodal-specific UI behaviours (e.g. whether the API returns grounding boxes from
