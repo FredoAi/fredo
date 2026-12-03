@@ -418,9 +418,19 @@
 
 ## F-45 (REQ-2/AC2) — Resting mascot plays the companion's EXACT idle bob + glow, on the wrapper
 
-- [ ] F-45: On the resting desktop (no window covering), read `getComputedStyle` of the mascot's CONSUMER wrapper AND of the avatar root; rAF-sample the wrapper `transform` and `filter` through ≥1 full 2.4 s cycle.
-  **Expected:** wrapper `animation-name` includes BOTH `fredo-idle-bob` AND `fredo-idle-glow` (identical names to `companion.css:14-29` — PO 2026-09-10: no distinct/calmer variant), `animation-duration: 2.4s`, `timing-function: ease-in-out`, `iteration-count: infinite`; sampled `matrix().f`/`translateY` varies 0 → −2px → 0 and `filter` varies `drop-shadow(0 0 0 …)` → `drop-shadow(0 0 6px …)` tinted from `var(--accent-primary)` (22% `color-mix`). The avatar ROOT's own `animation-name = none` (whole-element motion is on the wrapper, NEVER inside the avatar; the scene animates only inside the canvas, #2850). The command bar, grid, hints row and clock rects are unchanged; no layout shift; no clip/overflow/scrollbar.
-  - **Edge:** resting vs engaged (grid open) — the loop must not break either way; rapid launcher open/close restarts the loop cleanly (no stuck/ghost frame/flicker); CSS-only (no JS state per frame → no re-render loop); re-theme mid-animation keeps the glow on the live `var(--accent-primary)`. Reference companion F-3 idle + #2850 R-1.
+> **#3283 RE-CUT (conditional on the animation source — not a weakening).** Old contract, quoted:
+> *"wrapper `animation-name` includes BOTH `fredo-idle-bob` AND `fredo-idle-glow` … `animation-duration:
+> 2.4s`"*, asserted **unconditionally**. After ST-3 the mascot wrapper renders the same 3D clip through
+> the same renderer, so on a **live** host the wrapper must run **no** keyframe (one animator). The
+> assertion therefore becomes the same conditional the four sibling rows use: *the shipped string under
+> `data-avatar-anim="css"`, `none` under `"renderer"`.* Every other value in the old expectation is
+> unchanged.
+
+- [ ] F-45: On the resting desktop (no window covering), read `getComputedStyle` of the mascot's CONSUMER wrapper AND of the avatar root **twice** — once with the wrapper reporting `data-avatar-anim="css"` (force the poster path with the `fredo-avatar/functional.md` F-AV-2 asset lever if the host is live) and once with `"renderer"`; in the `css` reading rAF-sample the wrapper `transform` and `filter` through ≥1 full 2.4 s cycle.
+  **Expected (the `css` reading):** wrapper `animation-name` includes BOTH `fredo-idle-bob` AND `fredo-idle-glow` (identical names to `companion.css:19-23` — PO 2026-09-10: no distinct/calmer variant), `animation-duration: 2.4s`, `timing-function: ease-in-out`, `iteration-count: infinite`; sampled `transform` varies 0 → −2px → 0 and `filter` varies `drop-shadow(0 0 0 …)` → `drop-shadow(0 0 6px …)` tinted from `var(--accent-primary)` (22% `color-mix`).
+  **Expected (the `renderer` reading):** wrapper `animation-name = none`, `getAnimations()` holds no `CSSAnimation`, and the sampled wrapper `transform` is `none`/identity across the cycle while the canvas animates — the mixer is the only animator.
+  **Expected in BOTH readings:** the avatar ROOT's own `animation-name = none` (whole-element motion is never inside the avatar; the scene animates only inside the canvas, #2850); the inner root's `data-avatar-clip` tracks `data-state`; the command bar, grid, hints row and clock rects are unchanged; no layout shift; no clip/overflow/scrollbar.
+  - **Edge:** resting vs engaged (grid open) — the loop must not break either way; rapid launcher open/close restarts the loop cleanly (no stuck/ghost frame/flicker); CSS-only (no JS state per frame → no re-render loop); re-theme mid-animation keeps the glow on the live `var(--accent-primary)`. Reference companion F-3 idle + #2850 R-1 + `.opencode/tests/avatar-motion/` F-AM-9 leg (c) for the committed selector half.
 
 ## F-46 (REQ-3/AC3) — prefers-reduced-motion: reduce suppresses the idle animation; size persists
 
@@ -430,8 +440,8 @@
 
 ## F-47 (REQ-4/AC4) — the reserved footprint + clip identity; companion unchanged at 80×100 — **INVERTED #3210**
 
-- [ ] F-47: Read the launcher avatar root's `offsetWidth`/`offsetHeight`, `data-avatar-render` and `data-avatar-clip` at several animation frames, in a light preset and the dark base, and under reduced motion; compare with the companion `sm` avatar. Then measure `.fredo-companion-avatar` (`offsetWidth`/`offsetHeight`) and read its idle `animation-name`.
-  **Expected:** the launcher seat renders ONE `[data-avatar-render]` at 80×100 with the resolved clip, invariant across frames/themes/reduced-motion; no `<svg>` inside the avatar root; the footprint never changes. The companion `.fredo-companion-avatar` remains `offsetWidth = 80` / `offsetHeight = 100`, its `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle UNCHANGED.
+- [ ] F-47: Read the launcher avatar root's `offsetWidth`/`offsetHeight`, `data-avatar-render` and `data-avatar-clip` at several animation frames, in a light preset and the dark base, and under reduced motion; compare with the companion `sm` avatar. Then measure `.fredo-companion-avatar` (`offsetWidth`/`offsetHeight`) and read its idle `animation-name` **twice — under `data-avatar-anim="css"` and under `"renderer"`**.
+  **Expected:** the launcher seat renders ONE `[data-avatar-render]` at 80×100 with the resolved clip, invariant across frames/themes/reduced-motion; no `<svg>` inside the avatar root; the footprint never changes. The companion `.fredo-companion-avatar` remains `offsetWidth = 80` / `offsetHeight = 100`, and its idle motion is UNCHANGED **in the `css` reading** (`fredo-idle-bob`/`fredo-idle-glow`, 2.4 s) while under `"renderer"` its wrapper `animation-name` is `none` and the mixer is the only animator (`#3283` re-cut of this row's last clause — the old text, quoted, was *"its `fredo-idle-bob`/`fredo-idle-glow` 2.4 s idle UNCHANGED"*, asserted unconditionally; it is now conditional because the same renderer draws both surfaces, so an unconditional keyframe would be the doubled animator AC-3 removes).
   **INVERTED (#3210):** the previous expectation — "exactly the 58 base rects byte-identical … the geometry suite passes UNMODIFIED" — is RETIRED with the SVG/geometry table (a rect assertion would be a false red). Replacement rows: `fredo-avatar/functional.md` F-AV-3 / F-AV-11 / F-AV-12 + `regression.md` R-AV-1 (the icon-provenance guard).
   - **Edge:** compare both surfaces in the SAME theme (same clip when the same state resolves); launcher open/close cycles do not change the footprint; the companion is visually identical to its pre-cut-over render apart from the character itself. Reference #2850 R-26/R-28 + companion R-10.
 
