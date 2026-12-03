@@ -28,7 +28,12 @@
  * - It does NOT own whole-element motion. Idle bob/glow, the per-state wrapper
  *   motion, teleport shrink/fade and pointer parallax stay on the CONSUMER's
  *   wrapper (`fredoAvatarIdle.css`, `companion.css`, `useAvatarParallax.ts`);
- *   everything the renderer animates lives INSIDE the canvas (#2850).
+ *   everything the renderer animates lives INSIDE the canvas (#2850). Since
+ *   #3283 the wrapper keyframes are GATED on `data-avatar-anim`: they animate the
+ *   poster / still / reduced-motion presentations and are off while the mixer is
+ *   running, so exactly one animator owns whole-element motion at a time. The
+ *   shell reports the applied source through `onRenderStatusChange`; it never
+ *   writes the attribute itself.
  * - It does NOT read the engagement store. The Doom armour performance reaches the
  *   renderer as a plain `doomEngaged` boolean the CONSUMER passes in (plus the
  *   renderer's own palette read), so this shell imports nothing from that store and
@@ -51,20 +56,39 @@
  * every suite exercises the PRODUCTION poster path (U-1).
  */
 
-import React, { useEffect, useState, type CSSProperties } from 'react';
+import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { useReducedMotion } from '../../hooks/useReducedMotion';
+import {
+  resolveAvatarAnimationSource,
+  type AvatarAnimationSource,
+} from './avatarAnimationSource';
+import type { AvatarMotion } from './avatarClips';
 import { AVATAR_POSTER_HANDOFF_MS, AvatarPoster, type AvatarPosterPhase } from './AvatarPoster';
 import { loadAvatarAsset, type AvatarAsset } from './avatarAsset';
 import { AVATAR_SIZE, type FredoAvatarSize } from './fredoAvatarSizes';
 import type { FredoAvatarState } from './fredoAvatarStates';
 import { probeAvatar3d } from './three/avatarCapability';
-import { useAvatarRenderer } from './useAvatarRenderer';
+import { useAvatarRenderer, type AvatarRenderMode } from './useAvatarRenderer';
 // Wrapper motion (the shipped idle bob + accent glow + per-state desktop motion)
 // is NOT an expression overlay — it stays byte-identical and its import stays.
 import './fredoAvatarIdle.css';
 
 export type { FredoAvatarState } from './fredoAvatarStates';
+
+/**
+ * #3283 ST-2 — the shell's APPLIED render status, reported to the consumer so the
+ * consumer can own the `data-avatar-anim` wrapper attribute (whole-element motion
+ * belongs to the consumer, #2850 — the shell never writes it).
+ */
+export interface FredoAvatarRenderReport {
+  /** `'poster'` until the first frame of the asset is actually painted. */
+  readonly render: AvatarRenderMode;
+  /** `'play'` loops the mixer; `'still'` holds one frame (reduced motion / held `talk`). */
+  readonly motion: AvatarMotion;
+  /** `'renderer'` iff `render === 'live' && motion === 'play'`; else `'css'`. */
+  readonly animationSource: AvatarAnimationSource;
+}
 
 export interface FredoAvatarProps {
   /** `sm` → 80×100 (both shipped surfaces); `md` → 132×165 (component-only). */
@@ -80,6 +104,13 @@ export interface FredoAvatarProps {
   doomEngaged?: boolean;
   /** Passthrough class for the avatar root. */
   className?: string;
+  /**
+   * NEW (#3283 ST-2), optional: the shell's APPLIED render status. Fires on mount
+   * and whenever `render` or `motion` changes — never per frame, never on a state
+   * change while both are stable. Consumers MUST pass a stable (`useCallback`)
+   * handler; the report is a pure function of (render, motion).
+   */
+  onRenderStatusChange?: (report: FredoAvatarRenderReport) => void;
 }
 
 export const FredoAvatar: React.FC<FredoAvatarProps> = ({
@@ -88,6 +119,7 @@ export const FredoAvatar: React.FC<FredoAvatarProps> = ({
   streaming = false,
   doomEngaged = false,
   className,
+  onRenderStatusChange,
 }) => {
   const { width, height } = AVATAR_SIZE[size];
   const reducedMotion = useReducedMotion();
@@ -136,6 +168,23 @@ export const FredoAvatar: React.FC<FredoAvatarProps> = ({
   }, [live, reducedMotion]);
 
   const posterPhase: AvatarPosterPhase = !live ? 'poster' : handoff ? 'handoff' : 'live';
+
+  // #3283 ST-2 — publish the APPLIED source. The consumer owns the wrapper
+  // attribute (`data-avatar-anim`); the shell only reports. Guarded on the last
+  // reported (render, motion) pair so an unstable handler identity can never
+  // re-fire the report into a consumer state write (#523 re-render-loop class).
+  const lastReportedPair = useRef<string | null>(null);
+  const animationSource = resolveAvatarAnimationSource(status.render, status.motion);
+  useEffect(() => {
+    const pair = `${status.render}|${status.motion}`;
+    if (lastReportedPair.current === pair) return;
+    lastReportedPair.current = pair;
+    onRenderStatusChange?.({
+      render: status.render,
+      motion: status.motion,
+      animationSource,
+    });
+  }, [status.render, status.motion, animationSource, onRenderStatusChange]);
 
   const rootStyle: CSSProperties = {
     position: 'relative',

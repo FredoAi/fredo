@@ -51,8 +51,8 @@ export function useAvatarParallax<T extends HTMLElement>(
     const SETTLE = 0.001;
 
     const write = () => {
-      // Read the node lazily: consumers may remount the wrapper (the companion
-      // does, keyed on `animKey`), so a node captured at mount goes stale.
+      // Read the node lazily: a consumer may replace the wrapper node, so a node
+      // captured at mount goes stale.
       const el = ref.current;
       if (!el) return;
       // Standalone properties: they compose with a `transform` animation.

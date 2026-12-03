@@ -3,12 +3,18 @@
    Whole-element motion (idle bob/glow, talk pulse, teleport shrink/fade and
    grow/settle) lives HERE on the companion's own `.fredo-companion-avatar`
    wrapper — NEVER inside the shared `FredoAvatar` (#2850). The shared component
-   only renders the frozen 58 base rects + the state-expression overlay, so the
-   launcher's md idle DOM stays byte-identical to today's PixelButler.
+   only renders the poster + the canvas.
 
-   The wrapper is remounted by the preserved `animKey` (FredoCompanion), which
-   restarts the per-state keyframes cleanly; the state is exposed via
-   `data-state` + `aria-label` (machine-observable state probe).
+   Since Spec #3283 exactly ONE animator owns whole-element motion at a time. The
+   consumer mirrors the shell's applied render status onto the wrapper as
+   `data-avatar-anim="renderer|css"` (`resolveAvatarAnimationSource`); every state
+   rule below is gated on `[data-avatar-anim='css']`. On the renderer path the
+   mixer inside the canvas owns all whole-element motion and no keyframe runs;
+   the keyframes are RETAINED (not deleted) because the poster, the still canvas
+   (`talk` while not streaming, reduced motion) and a WebGL-less host have no
+   other animator. The state itself is exposed via `data-state` + `aria-label`
+   (the machine-observable state probe). A state change never remounts the
+   wrapper, so a running keyframe keeps its own clock.
  */
 
 /* ── idle: subtle vertical bob + soft accent glow (2.4 s loop) ───────────────
@@ -16,7 +22,7 @@
    source in `../fredo-avatar/fredoAvatarIdle.css` (imported by the shared
    `FredoAvatar`). The companion wrapper keeps its own selector + reduced-motion
    rule below, so its computed animation is byte-equivalent. */
-.fredo-companion-avatar[data-state='idle'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='idle'] {
   animation:
     fredo-idle-bob 2.4s ease-in-out infinite,
     fredo-idle-glow 2.4s ease-in-out infinite;
@@ -28,7 +34,7 @@
   50%      { transform: scaleY(1.02); }
 }
 
-.fredo-companion-avatar[data-state='talk'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='talk'] {
   transform-origin: 50% 100%;
   animation: fredo-talk-pulse 0.9s ease-in-out infinite;
 }
@@ -39,7 +45,7 @@
   100% { transform: scale(0.2)  translateY(-6px); opacity: 0; }
 }
 
-.fredo-companion-avatar[data-state='teleport-out'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-out'] {
   animation: fredo-teleport-out-motion 400ms cubic-bezier(0.55, 0, 1, 0.45) 1 forwards;
 }
 
@@ -52,7 +58,7 @@
   100% { transform: scale(1); }
 }
 
-.fredo-companion-avatar[data-state='teleport-in'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-in'] {
   animation: fredo-teleport-in-motion 400ms cubic-bezier(0, 0, 0.2, 1) 1 forwards;
 }
 
@@ -66,7 +72,7 @@
   50%      { transform: rotate(1.5deg) translateY(-1px); }
 }
 
-.fredo-companion-avatar[data-state='thinking'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='thinking'] {
   transform-origin: 50% 100%;
   animation: fredo-thinking-ponder 2.8s ease-in-out infinite;
 }
@@ -78,7 +84,7 @@
   75%      { transform: rotate(2.5deg) translateY(-1px); }
 }
 
-.fredo-companion-avatar[data-state='joking'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='joking'] {
   transform-origin: 50% 100%;
   animation: fredo-joking-jiggle 0.45s ease-in-out infinite;
 }
@@ -89,7 +95,7 @@
   50%      { transform: translateY(-3px) scale(1.03); }
 }
 
-.fredo-companion-avatar[data-state='happy'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='happy'] {
   transform-origin: 50% 100%;
   animation: fredo-happy-bounce 0.6s ease-in-out infinite;
 }
@@ -100,7 +106,7 @@
   50%      { transform: rotate(3deg); }
 }
 
-.fredo-companion-avatar[data-state='playful'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='playful'] {
   transform-origin: 50% 85%;
   animation: fredo-playful-wobble 1.8s ease-in-out infinite;
 }
@@ -117,30 +123,34 @@
   100% { transform: translateX(0); }
 }
 
-.fredo-companion-avatar[data-state='error'] {
+.fredo-companion-avatar[data-avatar-anim='css'][data-state='error'] {
   animation: fredo-error-shake 360ms ease-in-out 1 forwards;
 }
 
 /* ── Reduced motion: idle bob/glow + talk pulse off; teleport degrades to a
       pure opacity crossfade (still ~400 ms — timing preserved); the resolved
       state clip is drawn as a single still frame by the renderer. The #2854
-      status wrapper motion is suppressed too. ── */
+      status wrapper motion is suppressed too. Every selector carries the
+      `[data-avatar-anim='css']` qualifier for CONSISTENCY only: under reduce the
+      source is `css` by construction (motion resolves to `still`), so this block
+      is already unreachable from the renderer path — do not "fix" the redundant
+      condition. ── */
 @media (prefers-reduced-motion: reduce) {
-  .fredo-companion-avatar[data-state='idle'],
-  .fredo-companion-avatar[data-state='talk'],
-  .fredo-companion-avatar[data-state='thinking'],
-  .fredo-companion-avatar[data-state='joking'],
-  .fredo-companion-avatar[data-state='happy'],
-  .fredo-companion-avatar[data-state='playful'],
-  .fredo-companion-avatar[data-state='error'] {
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='idle'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='talk'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='thinking'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='joking'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='happy'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='playful'],
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='error'] {
     animation: none;
   }
 
-  .fredo-companion-avatar[data-state='teleport-out'] {
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-out'] {
     animation: fredo-teleport-out-fade 400ms ease-out 1 forwards;
   }
 
-  .fredo-companion-avatar[data-state='teleport-in'] {
+  .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-in'] {
     animation: fredo-teleport-in-fade 400ms ease-out 1 forwards;
   }
 

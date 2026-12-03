@@ -6,13 +6,20 @@
    companion (`.fredo-companion-avatar[data-state='idle']`) and the launcher
    mascot (`.fredo-avatar-idle`) the EXACT same bob + accent glow.
 
+   Since Spec #3283 every selector here is GATED on `[data-avatar-anim='css']`:
+   the consumer mirrors the shell's applied render status onto its wrapper, so
+   when the 3D renderer is mixing frames the mixer owns ALL whole-element motion
+   and these keyframes do not run (one animator, never two). The keyframes are
+   RETAINED, not deleted — the poster / still / reduced-motion presentation is a
+   still image whose only motion is this CSS.
+
    Token-native: the glow is `color-mix` on `var(--accent-primary)` — no
    hardcoded alpha-append (`var(--accent-primary)22` is invalid CSS).
  */
 @keyframes fredo-idle-bob  { 0%,100% { transform: translateY(0); }    50% { transform: translateY(-2px); } }
 @keyframes fredo-idle-glow { 0%,100% { filter: drop-shadow(0 0 0  color-mix(in srgb, var(--accent-primary)  0%, transparent)); }
                              50%     { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent-primary) 22%, transparent)); } }
-.fredo-avatar-idle { animation: fredo-idle-bob 2.4s ease-in-out infinite, fredo-idle-glow 2.4s ease-in-out infinite; }
+.fredo-avatar-idle[data-avatar-anim='css'] { animation: fredo-idle-bob 2.4s ease-in-out infinite, fredo-idle-glow 2.4s ease-in-out infinite; }
 
 /* ── #2854 ST-4 — the desktop mascot's per-state wrapper motion. `idle` keeps
       the shared bob/glow above; `thinking`/`happy`/`playful` swap in the mood
@@ -22,15 +29,15 @@
       the companion is mounted app-root in every webview, so those keyframes are
       in the bundle that renders this mascot. Only the selector is
       desktop-specific here (scoped by `data-state`). */
-.fredo-avatar-idle[data-state='thinking'] {
+.fredo-avatar-idle[data-avatar-anim='css'][data-state='thinking'] {
   transform-origin: 50% 100%;
   animation: fredo-thinking-ponder 2.8s ease-in-out infinite;
 }
-.fredo-avatar-idle[data-state='happy'] {
+.fredo-avatar-idle[data-avatar-anim='css'][data-state='happy'] {
   transform-origin: 50% 100%;
   animation: fredo-happy-bounce 0.6s ease-in-out infinite;
 }
-.fredo-avatar-idle[data-state='playful'] {
+.fredo-avatar-idle[data-avatar-anim='css'][data-state='playful'] {
   transform-origin: 50% 85%;
   animation: fredo-playful-wobble 1.8s ease-in-out infinite;
 }
@@ -38,12 +45,13 @@
 /* #2854 ST-4 — reduced motion suppresses the whole-element motion for EVERY
    mascot state (the `[data-state]` selectors are repeated so they out-specificity
    the state rules above) while the expression overlay in the shared component
-   stays legible. */
+   stays legible. The `[data-avatar-anim='css']` qualifier is redundant under
+   reduce (the source is `css` by construction) and is applied for consistency. */
 @media (prefers-reduced-motion: reduce) {
-  .fredo-avatar-idle,
-  .fredo-avatar-idle[data-state='thinking'],
-  .fredo-avatar-idle[data-state='happy'],
-  .fredo-avatar-idle[data-state='playful'] {
+  .fredo-avatar-idle[data-avatar-anim='css'],
+  .fredo-avatar-idle[data-avatar-anim='css'][data-state='thinking'],
+  .fredo-avatar-idle[data-avatar-anim='css'][data-state='happy'],
+  .fredo-avatar-idle[data-avatar-anim='css'][data-state='playful'] {
     animation: none;
   }
 }

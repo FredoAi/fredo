@@ -64,6 +64,10 @@ import {
   type AvatarMotion,
 } from '../avatarClips';
 import {
+  installAvatarMotionProbe,
+  recordAvatarMotionSample,
+} from '../avatarMotionProbe';
+import {
   DOOM_ONE_SHOT_CLIPS,
   isDoomClipName,
   isDoomSuppressingClip,
@@ -335,6 +339,17 @@ export async function createAvatarRenderer(
   const scene = new Scene();
   const camera = new OrthographicCamera(-1, 1, 1, -1, CAMERA_NEAR, CAMERA_FAR);
 
+  // #3283 ST-1 — the motion probe. Installed ONCE per webview (idempotent) and
+  // shipped in EVERY build mode: the acceptance rows are driven against this
+  // shipped surface, so a dev-only guard would make a release-path regression
+  // unmeasurable rather than passing. The two nodes the sampler reports on are
+  // resolved ONCE here (never per frame): the shell's own root and its poster
+  // layer, both stable for the life of this mount.
+  installAvatarMotionProbe();
+  const avatarRoot = canvas.parentElement;
+  const posterLayer =
+    avatarRoot?.querySelector<HTMLElement>('[data-avatar-poster-layer]') ?? null;
+
   let renderer: WebGLRenderer;
   try {
     renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true });
@@ -425,6 +440,17 @@ export async function createAvatarRenderer(
   let requested: AvatarClipName | null = null;
   /** The Doom clip the overlay is holding (null when the overlay is not applied). */
   let doomClip: DoomClipName | null = null;
+  /**
+   * #3283 ST-1 — the clip a transition is fading OUT of, or `null` once settled.
+   * Set by `applyClip`/`applyDoomClip` on every real switch and cleared by the
+   * sampler once the outgoing action's effective weight has decayed to 0.
+   */
+  let transitionFrom: AvatarRenderedClip | null = null;
+  /** Every action the `totalWeight` reading sums (allocated ONCE, never per frame). */
+  const sampledActions: AnimationAction[] = [...actions.values(), ...doomActions.values()];
+  /** Per-frame sampling scratch (module-object fields, so recording allocates nothing). */
+  let sampledFromClip = '';
+  let sampledFromWeight = 0;
   let motion: AvatarMotion = 'play';
   let streaming = false;
   let bodyColour: string | null = null;
@@ -455,6 +481,51 @@ export async function createAvatarRenderer(
   const actionFor = (clip: AvatarRenderedClip): AnimationAction | undefined =>
     isDoomClipForRender(clip) ? doomActions.get(clip) : actions.get(clip);
 
+  /** Sum of EVERY running action's effective weight (the neutral-frame reading). */
+  const totalEffectiveWeight = (): number => {
+    let total = 0;
+    for (let index = 0; index < sampledActions.length; index += 1) {
+      const action = sampledActions[index];
+      if (action.isRunning()) total += action.getEffectiveWeight();
+    }
+    return total;
+  };
+
+  /**
+   * #3283 ST-1 — record the frame that was just drawn.
+   *
+   * Allocation-free (in-place slot write, no style read, no layout read): the
+   * poster/root values are the DECLARED strings already on those nodes. The
+   * outgoing action is measured FIRST so a decayed fade clears `transitionFrom`
+   * before the sample is written — the sample carries `''`, never a stale name.
+   */
+  const recordSample = (): void => {
+    sampledFromClip = '';
+    sampledFromWeight = 0;
+    if (transitionFrom !== null) {
+      const outgoing = actionFor(transitionFrom);
+      const weight = outgoing && outgoing.isRunning() ? outgoing.getEffectiveWeight() : 0;
+      if (!outgoing || weight <= 0) {
+        transitionFrom = null;
+      } else {
+        sampledFromClip = transitionFrom;
+        sampledFromWeight = weight;
+      }
+    }
+
+    const incoming = applied ? actionFor(applied) : undefined;
+    recordAvatarMotionSample(
+      applied ?? '',
+      sampledFromClip,
+      incoming && incoming.isRunning() ? incoming.getEffectiveWeight() : 0,
+      sampledFromWeight,
+      totalEffectiveWeight(),
+      posterLayer?.style.visibility ?? '',
+      posterLayer?.style.opacity ?? '',
+      avatarRoot?.getAttribute('data-avatar-render') ?? '',
+    );
+  };
+
   /** Exactly one frame of the resolved clip at t = 0 — reduced motion, never a loop. */
   const drawStillFrame = (): void => {
     if (lastStillPoseKey === poseKey()) return;
@@ -468,6 +539,7 @@ export async function createAvatarRenderer(
     }
     mixer.setTime(0);
     renderer.render(scene, camera);
+    recordSample();
     lastStillPoseKey = poseKey();
     markReady();
   };
@@ -484,6 +556,9 @@ export async function createAvatarRenderer(
     lastDrawAt = now;
     mixer.update(delta);
     draw();
+    // Sampled at the END of the frame, after the mixer update and the paint, so
+    // the weights are the ones this frame actually presented.
+    recordSample();
   };
 
   const start = (): void => {
@@ -519,6 +594,8 @@ export async function createAvatarRenderer(
       action.crossFadeFrom(previous, CROSSFADE_SECONDS, false);
     }
 
+    // #3283 ST-1 — the sampler reads the outgoing clip while its fade decays.
+    transitionFrom = previous && previous !== action ? applied : null;
     applied = next;
     opts.onClipChange(next);
     if (motion === 'still') drawStillFrame();
@@ -544,6 +621,8 @@ export async function createAvatarRenderer(
       action.crossFadeFrom(previous, CROSSFADE_SECONDS, false);
     }
 
+    // #3283 ST-1 — same one-mixer path, same sampling contract as `applyClip`.
+    transitionFrom = previous && previous !== action ? applied : null;
     applied = next;
     opts.onClipChange(next);
     if (motion === 'still') drawStillFrame();

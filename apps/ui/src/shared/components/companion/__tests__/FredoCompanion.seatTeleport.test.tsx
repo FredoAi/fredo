@@ -186,16 +186,33 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
     expect(overlay.style.top).toBe('350px');
 
     // The registry switched to the OVERLAY: a further gesture moves it.
+    //
+    // Spec #3283 — AC-4's committed half: the teleport PAIR must not replace the
+    // motion wrapper or the avatar root. This suite does not stub WebGL2, so the
+    // surface stays on the poster presentation and legitimately reports
+    // `data-avatar-anim="css"` for the whole pair (the `"renderer"` half is pinned
+    // in `CompanionEntity.motionContinuity.test.tsx` with the WebGL2 rig).
+    const wrapperBefore = avatar(container);
+    const rootBefore = container.querySelector<HTMLElement>('[data-avatar-render]');
+    expect(rootBefore).not.toBeNull();
+    expect(wrapperBefore.getAttribute('data-avatar-anim')).toBe('css');
+
     act(() => {
       window.dispatchEvent(
         new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 200, clientY: 200 }),
       );
     });
     expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
+    expect(avatar(container)).toBe(wrapperBefore);
+    expect(container.querySelector('[data-avatar-render]')).toBe(rootBefore);
+    expect(avatar(container).getAttribute('data-avatar-anim')).toBe('css');
     act(() => {
       vi.advanceTimersByTime(450);
     });
     expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
+    expect(avatar(container)).toBe(wrapperBefore);
+    expect(container.querySelector('[data-avatar-render]')).toBe(rootBefore);
+    expect(avatar(container).getAttribute('data-avatar-anim')).toBe('css');
     // x = clamp(200 − 40, 0, 1024 − 80) = 160; y = clamp(200 − 50, 0, 768 − 100) = 150.
     expect(avatar(container).style.left).toBe('160px');
     expect(avatar(container).style.top).toBe('150px');
