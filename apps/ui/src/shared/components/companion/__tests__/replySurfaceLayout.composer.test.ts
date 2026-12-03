@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   COMPOSER_H,
+  COMPOSER_MAX_H,
   COMPOSER_W,
   REPLY_AVATAR_CLEARANCE,
   computeComposerPlacement,
@@ -158,7 +159,7 @@ describe('computeComposerPlacement', () => {
       avatar: footprint,
       region: REGION,
       viewport: VIEWPORT,
-      size: { width: COMPOSER_W, height: 96 },
+      size: { width: COMPOSER_W, height: COMPOSER_MAX_H },
     });
     expect(grown.clearance).toBe(resting.clearance);
     expect(grown.bottom).toBe(resting.bottom);

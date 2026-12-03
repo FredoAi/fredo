@@ -59,6 +59,7 @@ import { getActiveCompanionEntity } from '@/shared/components/companion/Companio
 import {
   COMPANION_COMPOSER_DISMISS_TESTID,
   COMPANION_COMPOSER_INPUT_TESTID,
+  COMPANION_COMPOSER_SUBMIT_TESTID,
   COMPANION_COMPOSER_TARGET_TESTID,
   COMPANION_COMPOSER_TESTID,
   COMPANION_COMPOSER_NO_TARGET_COPY,
@@ -579,5 +580,42 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     act(() => { requestCompanionComposerOpen({ source: 'teleport', focus: true }); });
     await waitFor(() => expect(queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
     expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(COMPANION_COMPOSER_NO_TARGET_COPY);
+  });
+});
+
+describe('the three-band command-deck structure (spec #3285)', () => {
+  it('puts the chip in the context row and keeps only the field + Send + Close in the input row', async () => {
+    const { getByTestId, queryByTestId } = renderWithChakra(
+      <CompanionProvider>
+        <AppRoot />
+        <OverlayHarness />
+      </CompanionProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('.fredo-companion-avatar')).not.toBeNull());
+    await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
+    act(() => {
+      requestCompanionComposerOpen({ source: 'command-bar-ask', appId: 'wireframe', focus: true });
+    });
+    await waitFor(() => expect(queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
+
+    const root = getByTestId(COMPANION_COMPOSER_TESTID);
+    const chip = getByTestId(COMPANION_COMPOSER_TARGET_TESTID);
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID);
+    const send = getByTestId(COMPANION_COMPOSER_SUBMIT_TESTID);
+    const close = getByTestId(COMPANION_COMPOSER_DISMISS_TESTID);
+
+    const contextRow = chip.parentElement;
+    const inputRow = input.parentElement;
+    // Context first, input second — reading order == DOM order.
+    expect(root.firstElementChild).toBe(contextRow);
+    expect(contextRow).not.toBe(inputRow);
+    // The input row holds ONLY the field + the two 28 px controls; the chip is
+    // NOT a child of it (moving the chip out is what frees the input's width).
+    expect(inputRow).toContainElement(input);
+    expect(inputRow).toContainElement(send);
+    expect(inputRow).toContainElement(close);
+    expect(inputRow).not.toContainElement(chip);
+    // The retired fixed 104 px clip is gone — the chip flexes to the row.
+    expect((chip as HTMLElement).style.maxWidth).not.toContain('104');
   });
 });

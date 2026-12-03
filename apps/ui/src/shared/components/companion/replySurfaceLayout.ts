@@ -752,18 +752,25 @@ export function computeReplyPlacement(input: ReplyPlacementInput): ReplyPlacemen
 /* ── #3120 ST-2 — the teleport-attached instruction composer ─────────────── */
 
 /**
- * The composer's resting/minimum width. The card is a single-line instruction
- * field; the target chip + input + send share this fixed 320 px block.
+ * The composer's resting/minimum width (spec #3285 AC-1/AC-5 — RE-DERIVED from
+ * the retired 320). The card is now a three-row command deck (context / input /
+ * order); the 400 px width lets the target chip and the input stop competing for
+ * one row. The pinned geometry suites move WITH this value (AC-5).
  */
-export const COMPOSER_W = 320;
+export const COMPOSER_W = 400;
 /**
- * The composer's RESTING/MINIMUM height (UIUX-D3). The textarea auto-grows to
- * `COMPOSER_MAX_H` and then scrolls; a placement is always computed at the
- * composer's CURRENT (measured) height so growth never drives it onto Fredo.
+ * The composer's RESTING/MINIMUM height (spec #3285 AC-1/AC-5 — RE-DERIVED from
+ * the retired 40). UIUX-D3: the textarea auto-grows to `COMPOSER_MAX_H` and then
+ * scrolls; a placement is always computed at the composer's CURRENT (measured)
+ * height so growth never drives it onto Fredo.
  */
-export const COMPOSER_H = 40;
-/** Auto-grow cap: beyond this the textarea scrolls (UIUX-D3). */
-export const COMPOSER_MAX_H = 96;
+export const COMPOSER_H = 64;
+/**
+ * Auto-grow cap (spec #3285 AC-1/AC-5 — RE-DERIVED from the retired 96): beyond
+ * this the textarea scrolls (UIUX-D3). A card whose textarea stopped growing at
+ * the old 96 would never reach the roomier input the redesign promises.
+ */
+export const COMPOSER_MAX_H = 160;
 /**
  * Spec #3243 ST-8 — the order ticker's single-line row height.
  *
@@ -772,10 +779,10 @@ export const COMPOSER_MAX_H = 96;
  * the card's MAXIMUM height grows by exactly this much while the row is present.
  *
  * It is a NAMED constant with exactly one consumer (`composerMaxHeight` below)
- * because a clearance or collision assertion written against a nominal `96`
- * would be wrong by this row's full height the moment a ticker exists — and `96`
- * is what the pre-ticker card was bounded at, so the stale number reads
- * plausible (G-253: derive, never assume a nominal sum).
+ * because a clearance or collision assertion written against `COMPOSER_MAX_H`
+ * alone would be wrong by this row's full height the moment a ticker exists —
+ * and the ceiling it replaces is exactly where the pre-ticker card was bounded,
+ * so the stale number reads plausible (G-253: derive, never assume a nominal sum).
  */
 export const ORDER_TICKER_ROW_H = 24;
 
