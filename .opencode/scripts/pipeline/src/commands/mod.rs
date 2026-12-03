@@ -2,6 +2,11 @@
 
 pub(crate) mod run_action;
 pub(crate) mod transition;
+pub(crate) mod create_issue;
+pub(crate) mod edit_issue;
+pub(crate) mod comment;
+pub(crate) mod reconcile_verdict;
+pub(crate) mod record_improvement;
 pub(crate) mod link_revision;
 pub(crate) mod post_comments;
 pub(crate) mod block;
