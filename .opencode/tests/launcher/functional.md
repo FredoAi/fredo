@@ -2679,3 +2679,60 @@ The FIXED composition suppresses the hint chip in model mode (REQ-3), so the mod
   - **Edge:** Wireframe focused (the old header case); a no-surface app focused; while a companion
     reply is displayed (still no transcript in the launcher); light + dark.
   - **Receipt:** E-DOM (structure + accessibility) + E-SHOT.
+
+---
+
+## #3284 extension — the Home seat grows to a square 160 × 160 (AC1/AC4)
+
+> Issue #3284 — the Home/launcher seat doubles in width and goes 1:1 (`AVATAR_SEAT.home` 160 × 160,
+> poster `contain`, framing re-derived). The away/floating overlay KEEPS 80 × 100 (that is `fredo-avatar`
+> F-AV-39's control — do NOT score the overlay here). Verification policy is `live`; evidence record is
+> the POSTED `## Tests Runs` comment (G-415), never a `.opencode/tmp/3284/` draft.
+
+- [ ] **F-168 (R1/AC1) — the seat renders 160 × 160 (1:1) in ALL THREE render states.**
+  **Steps:** on the tested tip, open the launcher and read, in ONE session:
+  (a) OFF — companion hidden (Settings → Companion toggle off): the slot `Box` and the decorative mascot
+  root `[data-avatar-render]`; (b) ON at home — companion shown: the slot and
+  `.fredo-companion-avatar`; (c) ON + away — Ctrl+right-click teleport: the slot and the
+  `[data-state="away"]` placeholder. For each, read `getBoundingClientRect().width/height` on the slot
+  and `offsetWidth`/`offsetHeight` on the painted root, plus the slot's computed `margin-bottom`.
+  **Expected:** slot AND painted root = **160 × 160 px ±1** in all three states (`|w−h| ≤ 1`); slot
+  `margin-bottom` = **16 px**; the away placeholder is inert (`pointerEvents:none`, `role="img"`, the
+  same label) — its corner radius/border are NOT scored (no AC owns them).
+  **Control (pre-change):** `LauncherShell.tsx:1787` sizes the slot from `AVATAR_SM_CSS` and
+  `CompanionEntity.tsx:2514-2515` sizes BOTH surfaces from `AVATAR_SM`, i.e. **80 × 100** — the same
+  read on the unfixed tree is 80 × 100, so a revert reddens this row by 80 px. A 160 × 100 reading means
+  only the width moved (aspect not declared).
+  - **Edge:** the slot is rendered UNCONDITIONALLY (`LauncherShell.tsx:1782-1787`) — an absent slot in any
+    state is a FAIL, never a skip; the away placeholder must not lag the other two; measure with the
+    companion mid-idle (the box must not move with motion).
+  - **Receipt:** E-DOM (six measured rects + the margin) + E-SHOT of the seat.
+
+- [ ] **F-169 (R5/AC4) — at 900 × 600 the reply and the bar never overlap and never leave the window; the band is RE-MEASURED.**
+  **Steps:** set the MAIN window's inner size to exactly **900 × 600** and verify
+  `window.innerWidth === 900 && window.innerHeight === 600` BEFORE measuring (a requested size is not a
+  measurement). Companion ON at the home seat; send a bar message so a reply is displayed (`insert-text`
+  into `input[role="searchbox"]` + `Enter`). In ONE `execute_js` task read
+  `getBoundingClientRect()` for the seat, the command bar, the reply surface
+  (`[data-testid="fredo-reply-surface"]`), the tiles grid, and the window bounds. Then read the reply's
+  placement side (which candidate was chosen).
+  **Expected:** (1) the bar and the reply are **pairwise non-overlapping** with each other, the seat and
+  the tiles, and each is **fully inside** the viewport; (2) the seat-bottom chain holds —
+  `seat.bottom + 16 (mb) + 24 (gap) ≤ bar.top`, and `bar.bottom ≤ 600`; (3) the live separation between
+  the reply's border box and the avatar's LAYOUT box on the placement axis ∈ **[14, 24]** px
+  (`REPLY_AVATAR_CLEARANCE` bound 14, `AVATAR_CLEARANCE.home.placementOffset` 24); (4) the chosen
+  placement is **`right` or `left`** and its band measures ≥ `REPLY_MIN_H` 120 tall × ≥
+  `REPLY_MIN_USABLE_W` 160 wide; (5) the measured band numbers are QUOTED in the receipt, including the
+  rejected `above` availability and the 120 px floor.
+  **Control (pre-change):** at the 80 × 100 seat the same probe reads a 100-tall slot and
+  `barrierTop` 344 (60 px higher) — the +60 px bar displacement IS this spec's intended change, so the
+  row's failure mode is the opposite one: a seat still 100 tall, or a bar/reply overlap introduced by the
+  growth. **Do NOT assert the reply lands `above`** — `above` is 114 px at this window against the 120 px
+  floor and was already 116 px before the change (non-viable either way); a row expecting `above` fails
+  for a reason this spec did not cause.
+  - **Edge:** measure the separation on the `[data-avatar-anim="css"]` presentation (poster/still) — the
+    one that can translate (UI/UX); while the mixer runs the wrapper carries no transform, so record which
+    presentation was read. Re-run the probe with the companion OFF (the decorative mascot seat must not
+    overlap the bar either). Tiles row present (engaged launcher) and absent (resting) are both required
+    (G-253).
+  - **Receipt:** E-DOM (the five rects + the chosen side + the band numbers) + E-SHOT at 900 × 600.
