@@ -28,6 +28,11 @@ export class SettingsFeature extends FredoApplicationClass {
   render(): ReactElement {
     return <SettingsSurface />;
   }
+
+  // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
+  override agentComponents() {
+    return [this.agentSurfaceComponent()];
+  }
 }
 
 export const settingsFeature = new SettingsFeature();

@@ -18,6 +18,10 @@ import { PlatformChordHost } from './shared/window-system/PlatformChordHost';
 import { DevAdapter } from './app/adapters/DevAdapter';
 import { TauriAdapter } from './app/adapters/TauriAdapter';
 import { adapterBridge } from './shared/utils/adapterBridge';
+// Spec #3289 Landing A — the ONE production call site of the app-agent seam. Its
+// module imports the `allApplications` barrel first, so every application is
+// registered before its agent-readable surface is registered here.
+import { registerAppAgents } from './shared/app-agent/register';
 
 // Use TauriAdapter when running inside the Tauri webview, DevAdapter otherwise
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -37,6 +41,11 @@ adapterBridge.setLlmChatWithAudio(adapter.llmChatWithAudio?.bind(adapter));
 // adapters (TauriAdapter/DevAdapter) implement it, so this is always registered
 // in practice.
 adapterBridge.setLlmChatWithStatus(adapter.llmChatWithStatus?.bind(adapter));
+
+// Spec #3289 Landing A — register every application's agent-readable surface with the
+// ONE seam. Runs synchronously BEFORE React renders, so the conformance check always
+// finds every registered application's source.
+registerAppAgents();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

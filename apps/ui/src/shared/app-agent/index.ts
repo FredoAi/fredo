@@ -1,25 +1,39 @@
 /**
- * The ONE Fredo-owned seam over the `@ui-sdk/*` agent bridge (Spec #3289, Landing A, ST-1).
+ * The ONE Fredo-owned seam over the committed agent-readable app surface
+ * (Spec #3289, Landing A, ST-1 + ST-2).
  *
- * This module is the ONLY place in the repo that imports `@ui-sdk/*`. It exists so that
- * every application is read through one committed interface — `registerAppAgent` gives the
- * host a way to reach an application's components, `readAppSnapshot` reads them back, and
- * `SDK_VERSION` mirrors the ONE pinned dependency version.
+ * This module is the ONLY place in the repo that imports `@ui-sdk/*`. It exists so
+ * that every application is read through one committed interface: `registerAppAgent`
+ * gives the host a way to reach an application's agent-readable components,
+ * `readAppSnapshot` reads them back, and `SDK_VERSION` mirrors the ONE pinned
+ * dependency version.
  *
- * It is a SEAM, not a second framework: it re-implements no SDK behaviour and no styling.
- * All reading is delegated to the `@ui-sdk/react/agent` bridge (`createAgent()` /
- * `agent.snapshot()`); this module only registers applications, scopes the bridge's page
- * snapshot to an application's DOM root, and re-shapes each entry into Fredo's committed
- * `AgentComponent` contract.
+ * # ST-1's flag, resolved (ST-2)
  *
- * The pin below is the ONE version declaration the interface was written against. It is
- * enforced by `apps/ui/scripts/sdk-pin-guard.mjs` (R-10/R-11), which fails the build when
- * the resolved `@ui-sdk/*` version differs, when a second declaration exists (R-13), or
- * when anything outside this module imports `@ui-sdk/*` (R-12).
+ * The dependency's bridge (`createAgent()` / `agent.snapshot()`) only registers
+ * components built from `@ui-sdk/*` primitives. Fredo's applications are built with
+ * Chakra UI and R-12 forbids ANY application — or the seam — from rendering a second
+ * framework behind the adapter: only this seam may import `@ui-sdk/*`, and AC4 says a
+ * second framework behind the adapter is a criterion failure. So an application
+ * cannot expose components to the bridge by rendering SDK primitives; the bridge's
+ * page snapshot reads `componentCount:0` for a Chakra app.
+ *
+ * The resolution sanctioned by the plan/brief is therefore taken: `AgentSource`
+ * carries the application's OWN component provider. The app-author contract
+ * (`FredoApplicationClass.agentComponents`, re-exported through the ONE registration
+ * site `registerAppAgents`) is the single read route; this seam re-shapes each
+ * declared entry into Fredo's committed `AgentComponent` (a strict projection of the
+ * bridge's `AgentComponent`, so a pin bump that changes the shape fails `tsc`).
+ *
+ * It is a SEAM, not a second framework: it re-implements no SDK behaviour and no
+ * styling, adds no command/capability, and touches no ACL.
+ *
+ * The pin below is the ONE version declaration the interface was written against. It
+ * is enforced by `apps/ui/scripts/sdk-pin-guard.mjs` (R-10/R-11), which fails the
+ * build when the resolved `@ui-sdk/*` version differs, when a second declaration
+ * exists (R-13), or when anything outside this module imports `@ui-sdk/*` (R-12).
  */
-import { createAgent } from '@ui-sdk/react/agent';
-import { elementOf } from '@ui-sdk/react/observe';
-import type { AgentComponent as UiSdkAgentComponent } from '@ui-sdk/react/agent';
+import type { AgentComponent as BridgeAgentComponent } from '@ui-sdk/react/agent';
 
 /**
  * The exact `@ui-sdk/*` beta this interface was written against.
@@ -31,11 +45,23 @@ import type { AgentComponent as UiSdkAgentComponent } from '@ui-sdk/react/agent'
 export const SDK_VERSION = '0.1.0-beta.24';
 
 /**
- * One application component as an agent reads it (the committed interface).
+ * The application-declared component shape — the bridge's `AgentComponent`, the
+ * source of truth for what an application exposes (Spec #3289).
  *
- * A thin projection of the SDK bridge's snapshot entry: the identity (`ref`,
- * `component`), the named label, the current value as text, and the actions an agent may
- * invoke (invocation itself is out of scope for Landing A — see #3291).
+ * Applications declare their agent-readable components in this shape through
+ * `FredoApplicationClass.agentComponents()`. Only `ref`, `component` and `actions`
+ * are required by the bridge's contract; `label` names the component (a `label` is
+ * what makes it "named" for the conformance check), and `value` carries its current
+ * value as text.
+ */
+export type AgentSurfaceComponent = BridgeAgentComponent;
+
+/**
+ * One application component as an agent reads it (Fredo's committed interface).
+ *
+ * A thin projection of the bridge's snapshot entry: the identity (`ref`,
+ * `component`), the named label, the current value as text, and the actions an agent
+ * may invoke (invocation itself is out of scope for Landing A — see #3291).
  */
 export interface AgentComponent {
   /** Stable component reference while the component stays on the page. */
@@ -59,26 +85,15 @@ export interface AppSnapshot {
 }
 
 /**
- * An application's registration source: how the host locates the app's DOM root.
+ * An application's registration source: the app-author contract's agent-readable
+ * components, reached through this ONE seam.
  *
- * An app's components are the bridge components rendered inside this root. The getter is
- * used (rather than a resolved element) so an application may register before it mounts.
+ * The provider is a getter (rather than a resolved list) so an application may
+ * register before its components exist and is re-read on every snapshot.
  */
 export interface AgentSource {
-  /** The DOM root the application renders into, or `null` when it is not mounted here. */
-  readonly root: () => Element | null;
-}
-
-/**
- * The one bridge for the host document, created lazily on first read.
- *
- * `createAgent()` finds the components already on the page when it is created and hears
- * new ones as they are made, so lazily creating it on first read still sees mounted
- * components. Importing this module alone starts no registration.
- */
-let bridge: ReturnType<typeof createAgent> | null = null;
-function agentBridge(): ReturnType<typeof createAgent> {
-  return (bridge ??= createAgent());
+  /** The application's agent-readable components. */
+  readonly components: () => readonly AgentSurfaceComponent[];
 }
 
 /** Registered applications, keyed by application id. */
@@ -87,8 +102,8 @@ const sources = new Map<string, AgentSource>();
 /**
  * Register an application's agent-readable surface (app-side call).
  *
- * Idempotent per id: a later registration replaces the earlier one, so a re-mount does
- * not stack registrations.
+ * Idempotent per id: a later registration replaces the earlier one, so a re-mount
+ * does not stack registrations.
  */
 export function registerAppAgent(appId: string, source: AgentSource): void {
   sources.set(appId, source);
@@ -97,39 +112,18 @@ export function registerAppAgent(appId: string, source: AgentSource): void {
 /**
  * Read an application's snapshot (host-side call).
  *
- * Returns `null` — the typed gap, never a throw — when the app is not registered, is not
- * mounted in this webview, or there is no DOM to read. An EMPTY component list is a legal
- * answer (the app exposes no components); the caller reports that as "exposes none".
+ * Returns `null` — the typed gap, never a throw — when the app is not registered in
+ * this webview. An EMPTY component list is a legal answer (the app exposes none); the
+ * caller reports that as "exposes none".
  */
 export function readAppSnapshot(appId: string): AppSnapshot | null {
-  if (typeof document === 'undefined') return null;
   const source = sources.get(appId);
   if (!source) return null;
-  const root = source.root();
-  if (!root) return null;
-
-  const components = agentBridge()
-    .snapshot()
-    .filter((entry) => withinRoot(entry.ref, root))
-    .map(toAgentComponent);
-
-  return { appId, components };
+  return { appId, components: source.components().map(toAgentComponent) };
 }
 
-/** Whether the bridge component `ref` renders inside `root`. */
-function withinRoot(ref: string, root: Element): boolean {
-  let el: Element | undefined;
-  try {
-    el = elementOf(ref);
-  } catch {
-    // A component the bridge no longer tracks is not inside any app root.
-    return false;
-  }
-  return !!el && (root === el || root.contains(el));
-}
-
-/** Project a bridge snapshot entry into the committed `AgentComponent` contract. */
-function toAgentComponent(entry: UiSdkAgentComponent): AgentComponent {
+/** Project a bridge-shaped component entry into the committed `AgentComponent`. */
+function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
   const value = entry.value;
   return {
     ref: entry.ref,

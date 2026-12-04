@@ -23,4 +23,9 @@ export class ThemingFeature extends FredoApplicationClass {
   renderSettings(): ReactElement {
     return React.createElement(ThemingSettings, null);
   }
+
+  // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
+  override agentComponents() {
+    return [this.agentSurfaceComponent()];
+  }
 }
