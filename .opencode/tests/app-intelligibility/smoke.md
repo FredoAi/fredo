@@ -20,3 +20,8 @@
       reachable in the main webview — a `tauri_webview_*` read of the check returns a `ConformanceReport`
       with a non-null `denominator` and at least one `AppReport` whose `snapshotObtained === true`. (No
       span is expected — this feature emits none; the receipt is the served-main-webview read.)
+- [ ] **S-8 (feature-specific, #3345):** The **cross-webview read** is reachable — render `wireframe`
+      in its own `app-wireframe` window and read `readHostingWebviewId()` there: it returns a NON-empty
+      identity that is **NOT** `'main'` (a `tauri_webview_*` read in the app window). The installed leg
+      additionally yields a host `telemetry_spans` row on the installed ingress channel when
+      `qa3244-untaught` is installed+opened (never a `tauri_webview_*` read against `installed-*`).
