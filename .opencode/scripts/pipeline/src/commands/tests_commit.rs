@@ -12,9 +12,20 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
+/// The result of a [`persist_tests`] run.
+pub(crate) struct PersistReport {
+    /// Number of commits added to `main` — one per CHANGED included path.
+    pub(crate) written: usize,
+    /// Number of included paths whose LF-normalized bytes already equal `main`.
+    pub(crate) unchanged: usize,
+}
+
+
 /// Persist one feature-domain test suite `.opencode/tests/<feature>/` to `main`.
-/// Returns the number of files persisted (0 when the suite does not exist yet).
-/// Reused by the `tests-commit` action and the transition side-effect.
+/// Returns a [`PersistReport`] counting the included paths COMMITTED (changed)
+/// and the included paths ALREADY equal to `main` (`written == 0 && unchanged == 0`
+/// when the suite does not exist yet). Reused by the `tests-commit` action and the
+/// transition side-effect.
 ///
 /// The WHOLE feature directory is persisted — every regular file at any depth that the
 /// REPOSITORY'S IGNORE RULES DO NOT EXCLUDE — not just top-level `*.md`. A QA suite
@@ -38,11 +49,11 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
 /// git's clean filter, so an un-normalized write of a Windows working tree (CRLF) put
 /// CRLF blobs on `main` while every git-committed blob on `spec/<N>` carries LF, and
 /// `sync-spec-branch` then conflicted on EOL alone across whole files (#3145).
-pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
+pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<PersistReport> {
     let root = project_root()?;
     let dir = root.join(".opencode").join("tests").join(feature);
     if !dir.is_dir() {
-        return Ok(0);
+        return Ok(PersistReport { written: 0, unchanged: 0 });
     }
     // Recursive, order-stable walk of the feature directory.
     fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -60,7 +71,7 @@ pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
     walk(&dir, &mut files);
     files.sort();
     if files.is_empty() {
-        return Ok(0);
+        return Ok(PersistReport { written: 0, unchanged: 0 });
     }
     // (absolute path, repo-relative path) — the repo-relative form is what the Contents
     // API writes AND what `git check-ignore` must be asked about, so both derive from ONE
@@ -90,11 +101,13 @@ pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
             feature,
             excluded.len()
         );
-        return Ok(0);
+        return Ok(PersistReport { written: 0, unchanged: 0 });
     }
     let repo = gh_repo()?;
     let mut persisted: Vec<std::path::PathBuf> = Vec::with_capacity(included.len());
     let mut failed: Vec<String> = Vec::new();
+    let mut written = 0usize;
+    let mut unchanged = 0usize;
     for (path, rel) in &included {
         let rel_suffix = rel
             .strip_prefix(&format!(".opencode/tests/{}/", feature))
@@ -105,9 +118,11 @@ pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
             Err(e) => { failed.push(format!("{} (read failed: {})", rel, e)); continue; }
         };
         let bytes = normalize_line_endings(bytes);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        match upsert_file(&repo, "main", rel, &encoded, &format!("tests({}): update {}", feature, rel_suffix)) {
-            Ok(()) => persisted.push(path.clone()),
+        // The remote copy is compared inside `upsert_file_if_changed`: a path whose
+        // LF-normalized bytes already equal `main` is NOT re-PUT (no commit).
+        match upsert_file_if_changed(&repo, "main", rel, &bytes, &format!("tests({}): update {}", feature, rel_suffix)) {
+            Ok(UpsertOutcome::Written) => { written += 1; persisted.push(path.clone()); }
+            Ok(UpsertOutcome::Unchanged) => { unchanged += 1; persisted.push(path.clone()); }
             Err(e) => failed.push(format!("{} ({})", rel, e)),
         }
     }
@@ -117,7 +132,11 @@ pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
             failed.len(), included.len(), feature, failed.join(", ")
         );
     }
-    println!("TESTS COMMITTED: feature '{}' ({} file(s)) to main", feature, included.len());
+    if written > 0 {
+        println!("TESTS COMMITTED: feature '{}' ({} file(s) committed, {} already current) to main", feature, written, unchanged);
+    } else if unchanged > 0 {
+        println!("TESTS ALREADY CURRENT: feature '{}' — all {} path(s) already equal main; zero commits added", feature, unchanged);
+    }
     // G-200: the Contents-API write advances `origin/main` while the ROOT
     // checkout keeps the seeded suite files dirty (and, on `main`, its local ref
     // lagging). A later branch switch then aborts with "Your local changes /
@@ -135,5 +154,5 @@ pub(crate) fn persist_tests(feature: &str) -> anyhow::Result<usize> {
             persisted.len(), e
         );
     }
-    Ok(included.len())
+    Ok(PersistReport { written, unchanged })
 }

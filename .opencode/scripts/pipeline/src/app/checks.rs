@@ -114,6 +114,97 @@ pub(crate) fn covering_required_legs(declared: &[String]) -> Vec<&'static str> {
 }
 
 
+/// The covering-leg VERDICT of a reviewed landing (T4/AC4, R-4). Computed at the
+/// reviewed-merge moment and recorded on the landing event, so a later reader of the
+/// RECORD can tell a leg-verified landing from one where only the `validate` rollup —
+/// which explicitly accepts `skipped` — was green.
+pub(crate) struct LegVerdict {
+    /// The covering set: the required leg names whose CI path filters cover this landing.
+    pub(crate) required: Vec<String>,
+    /// `"<leg>" -> conclusion` (upper-case) for each covering leg, or `"ABSENT"`.
+    pub(crate) per_leg: Vec<(String, String)>,
+    /// Every leg in the FINAL check population whose conclusion is `SKIPPED`/`NEUTRAL`.
+    pub(crate) skipped: Vec<String>,
+    /// The `validate` rollup conclusion, or `"ABSENT"` when NO check population was read
+    /// (the reconciliation paths). This is the ONE signal that distinguishes a
+    /// reconciliation record from an empty-covering landing on a READ population, so the
+    /// recorded `leg_verdicts` can be `unmeasured` (nothing read) rather than `none`.
+    pub(crate) rollup: String,
+}
+
+
+impl LegVerdict {
+    /// The recorded landing attributes — EXACTLY these four keys, recorded on EVERY
+    /// `maint-pr` and `land-machine-pr` event (including the reconciliation records).
+    pub(crate) fn attrs(&self) -> Vec<(&'static str, String)> {
+        let legs = if self.required.is_empty() {
+            "none".to_string()
+        } else {
+            self.required.join(", ")
+        };
+        let leg_verdicts = if !self.per_leg.is_empty() {
+            self.per_leg.iter().map(|(l, c)| format!("{}={}", l, c)).collect::<Vec<_>>().join(", ")
+        } else if self.rollup == "ABSENT" {
+            // No check population was read (a reconciliation record): the landing was
+            // NOT observed leg-verified. `unmeasured` is a distinct token — it must never
+            // be mistaken for `none` (a read population with no covering leg) or for a
+            // green leg.
+            "unmeasured".to_string()
+        } else {
+            "none".to_string()
+        };
+        // `rollup_only` is EXACTLY `legs == none` — the shape where no substantive leg is
+        // required and the `validate` rollup is the only gate.
+        let rollup_only = if self.required.is_empty() { "true" } else { "false" }.to_string();
+        let skipped_legs = if self.skipped.is_empty() {
+            "none".to_string()
+        } else {
+            self.skipped.join(", ")
+        };
+        vec![
+            ("legs", legs),
+            ("leg_verdicts", leg_verdicts),
+            ("rollup_only", rollup_only),
+            ("skipped_legs", skipped_legs),
+        ]
+    }
+}
+
+
+/// Compute the covering-leg verdict from the FINAL check population and the covering set.
+pub(crate) fn leg_verdict(checks: &[CheckEntry], legs: &[&str]) -> LegVerdict {
+    let required: Vec<String> = legs.iter().map(|l| l.to_string()).collect();
+    let per_leg: Vec<(String, String)> = legs.iter().map(|leg| {
+        match checks.iter().find(|c| c.name == *leg) {
+            None => (leg.to_string(), "ABSENT".to_string()),
+            Some(c) => (leg.to_string(), if c.conclusion.is_empty() { c.status.clone() } else { c.conclusion.clone() }),
+        }
+    }).collect();
+    let skipped: Vec<String> = checks.iter()
+        .filter(|c| c.is_skipped())
+        .map(|c| c.name.clone())
+        .collect();
+    let rollup = checks.iter().find(|c| c.name == "validate")
+        .map(|c| if c.conclusion.is_empty() { c.status.clone() } else { c.conclusion.clone() })
+        .unwrap_or_else(|| "ABSENT".to_string());
+    LegVerdict { required, per_leg, skipped, rollup }
+}
+
+
+/// The reconciliation verdict — for the paths that read NO check population (an
+/// already-merged `maint/<N>` / machine PR discovered with nothing left to commit). It
+/// asserts the landing was NOT observed leg-verified rather than claiming any verdict:
+/// `legs=none`, `leg_verdicts=unmeasured`, `rollup_only=true`, `skipped_legs=none`.
+pub(crate) fn unmeasured_leg_verdict() -> LegVerdict {
+    LegVerdict {
+        required: Vec::new(),
+        per_leg: Vec::new(),
+        skipped: Vec::new(),
+        rollup: "ABSENT".to_string(),
+    }
+}
+
+
 /// **A `skipped` leg is NOT a green.** `validate` is a rollup that explicitly accepts
 /// `skipped` for its legs, so an overall `validate == success` can mean every
 /// substantive leg skipped — `paths` decided nothing matched, `docs-validate` /
@@ -168,7 +259,12 @@ pub(crate) fn assert_required_legs_ran(pr: &str, checks: &[CheckEntry], legs: &[
 /// `REQUIRED_LEGS`, `maint-pr` passes `covering_required_legs(&declared)`. An EMPTY set
 /// still requires the `validate` rollup to be SUCCESS — it is never "no checks at all"
 /// (the empty POPULATION arm below refuses).
-pub(crate) fn await_checks(pr: &str, legs: &[&str]) -> anyhow::Result<()> {
+///
+/// Returns the covering-leg `LegVerdict` on the SUCCESS path (every refusal path still
+/// `bail!`s), and prints the ONE disclosure line
+/// `LEG VERDICT: legs=…; leg_verdicts=…; rollup_only=…; skipped_legs=…` so the recorded
+/// verdict is observable on stdout too.
+pub(crate) fn await_checks(pr: &str, legs: &[&str]) -> anyhow::Result<LegVerdict> {
     let attempts: u32 = std::env::var("FREDO_CHECK_ATTEMPTS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -188,7 +284,12 @@ pub(crate) fn await_checks(pr: &str, legs: &[&str]) -> anyhow::Result<()> {
         });
         if aggregate_ok && legs_ok {
             assert_required_legs_ran(pr, &last, legs)?;
-            return Ok(());
+            let verdict = leg_verdict(&last, legs);
+            println!(
+                "LEG VERDICT: {}",
+                verdict.attrs().iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("; ")
+            );
+            return Ok(verdict);
         }
         if any_failed {
             // A terminal failure is not a wait — refuse NOW with the leg detail.
@@ -225,8 +326,11 @@ pub(crate) fn await_checks(pr: &str, legs: &[&str]) -> anyhow::Result<()> {
     if aggregate_ok && !missing_legs.is_empty() {
         // The rollup said yes while a required leg never RAN. That is the Delta-3
         // defect exactly, so it refuses with the per-leg detail rather than a generic
-        // timeout — the leg had the whole window and did not run.
-        return assert_required_legs_ran(pr, &last, legs);
+        // timeout — the leg had the whole window and did not run. `assert_required_legs_ran`
+        // ALWAYS refuses here (a missing leg is absent or not-SUCCESS in a green
+        // population), so this `?` propagates its per-leg refusal and control never
+        // reaches the bail below.
+        assert_required_legs_ran(pr, &last, legs)?;
     }
     anyhow::bail!(
         "REFUSED: PR #{} did not reach a green required check within the timeout ({} poll(s); validate={}; legs still not SUCCESS: {}). A pending or skipped check is not a green — wait for the run to finish and re-run (the PR is left OPEN and reused), or fix what failed. Nothing was merged.",

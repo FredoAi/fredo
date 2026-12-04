@@ -68,19 +68,78 @@ pub(crate) fn resolve_base(issue: u32) -> anyhow::Result<(String, String)> {
 }
 
 
-/// Upsert a file (base64 content) on `branch` via the Contents API.
-pub(crate) fn upsert_file(repo: &str, branch: &str, path: &str, content_b64: &str, message: &str) -> anyhow::Result<()> {
+/// The outcome of an [`upsert_file_if_changed`] call.
+pub(crate) enum UpsertOutcome {
+    /// The remote copy already equals the local content — NO PUT was issued and
+    /// NO commit was created.
+    Unchanged,
+    /// A PUT was issued (the file was created, or its bytes differ from the
+    /// remote copy).
+    Written,
+}
+
+
+/// Decode the base64 `content` of a Contents-API GET payload into the remote
+/// bytes used as the comparison operand.
+///
+/// Returns `None` when the payload CANNOT be compared — a missing `content`
+/// field, an EMPTY `content`, a present-but-non-`base64` `encoding` (GitHub
+/// reports `"encoding": "none"` with an empty `content` for a file over 1 MB),
+/// or a base64 decode failure. A `None` is a fail-SAFE "cannot compare ⇒ WRITE":
+/// it must never be read as "unchanged".
+///
+/// An ABSENT `encoding` field is treated as comparable (the `content` still has
+/// to decode): GitHub's documented response always carries `"encoding":
+/// "base64"` for an inlinable file, so an absent field is a payload the model
+/// does not attribute a non-base64 meaning to.
+fn remote_content_bytes(v: &serde_json::Value) -> Option<Vec<u8>> {
+    let encoding = v.get("encoding").and_then(|e| e.as_str());
+    if encoding.is_some() && encoding != Some("base64") {
+        return None;
+    }
+    let b64 = v.get("content").and_then(|c| c.as_str())?;
+    // GitHub wraps the base64 body at ~60 columns with newlines; the STANDARD
+    // engine rejects embedded whitespace, so strip it before decoding.
+    let cleaned: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD.decode(cleaned.as_bytes()).ok()
+}
+
+
+/// Upsert `content` to `path` on `branch` via the Contents API, writing ONLY when
+/// the remote copy differs. `content` is the caller's LF-normalized bytes.
+///
+/// The GET is BOTH the comparison operand and the source of the PUT's `sha`, so
+/// the `Unchanged` case costs exactly ONE request (the GET) — no PUT and no
+/// commit. The comparison is fail-SAFE: a remote copy that is missing (404),
+/// empty, non-base64, or carries an `encoding` other than `base64` cannot be
+/// compared, and an uncomparable copy is always WRITTEN (never a silent skip).
+///
+/// The Contents API is eventually consistent: a PUT that lands immediately after
+/// a previous commit on the same branch can race a stale tip and fail with HTTP
+/// 409 ("Update is not a fast forward" / sha conflict). Each attempt re-GETs and
+/// re-decides; the loop is bounded at 3 attempts (observed on #2743 —
+/// back-to-back upload-evidence calls: 2 of 5 landed, 3 hit 409).
+pub(crate) fn upsert_file_if_changed(
+    repo: &str, branch: &str, path: &str, content: &[u8], message: &str,
+) -> anyhow::Result<UpsertOutcome> {
     let url = format!("repos/{}/contents/{}", repo, path);
-    // The Contents API is eventually consistent: a PUT that lands immediately
-    // after a previous commit on the same branch can race a stale tip and fail
-    // with HTTP 409 ("Update is not a fast forward" / sha conflict). Re-read the
-    // file sha and retry the PUT a bounded number of times (observed on #2743 —
-    // back-to-back upload-evidence calls: 2 of 5 landed, 3 hit 409).
+    let content_b64 = base64::engine::general_purpose::STANDARD.encode(content);
     for attempt in 0..3 {
         let existing = gh_api_raw_opt(&[format!("{}?ref={}", url, branch)])?;
-        let sha = existing
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
-            .and_then(|v| v["sha"].as_str().map(|s| s.to_string()));
+        let parsed = existing
+            .as_deref()
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok());
+        // `sha` updates an existing file; it is absent for a create.
+        let sha = parsed.as_ref().and_then(|v| v["sha"].as_str().map(|s| s.to_string()));
+        // The comparison operand. `None` = cannot compare ⇒ fall through to the PUT.
+        if let Some(remote) = parsed.as_ref().and_then(remote_content_bytes) {
+            if remote == content {
+                return Ok(UpsertOutcome::Unchanged);
+            }
+        }
         let mut payload = serde_json::json!({ "message": message, "content": content_b64, "branch": branch });
         if let Some(s) = sha {
             payload["sha"] = serde_json::Value::String(s);
@@ -91,7 +150,7 @@ pub(crate) fn upsert_file(repo: &str, branch: &str, path: &str, content_b64: &st
         let put = gh_api_raw(&["-X".to_string(), "PUT".to_string(), url.clone(), "--input".to_string(), tmp.to_str().unwrap().to_string()]);
         let _ = std::fs::remove_file(&tmp);
         match put {
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(UpsertOutcome::Written),
             Err(e) => {
                 let msg = format!("{}", e);
                 if msg.contains("409") && attempt < 2 {

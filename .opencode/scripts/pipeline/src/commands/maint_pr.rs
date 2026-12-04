@@ -110,6 +110,15 @@ pub(crate) fn post_audit_maint_pr(
                 "SPEC MAINT PR ALREADY MERGED: {} ({}) — no post-audit changes left to sync; recording the post-audit gate event (reconciled)",
                 pr_url, branch
             );
+            let leg_attrs = unmeasured_leg_verdict().attrs();
+            let mut attrs: Vec<(&str, &str)> = vec![
+                ("branch", branch.as_str()),
+                ("pr", pr_n.as_str()),
+                ("url", pr_url.as_str()),
+                ("merged", "true"),
+                ("reconciled", "true"),
+            ];
+            attrs.extend(leg_attrs.iter().map(|(k, v)| (*k, v.as_str())));
             append_event_attrs(
                 issue,
                 "maint-pr",
@@ -117,13 +126,7 @@ pub(crate) fn post_audit_maint_pr(
                 phase,
                 "success",
                 &format!("reconciled already-merged SPEC MAINT PR {} for #{}", pr_url, issue),
-                &[
-                    ("branch", branch.as_str()),
-                    ("pr", pr_n.as_str()),
-                    ("url", pr_url.as_str()),
-                    ("merged", "true"),
-                    ("reconciled", "true"),
-                ],
+                &attrs,
             )?;
             // M1 ROOT LEASE: the gate closed — release the lease (never inferred).
             if release_root_lease(issue) {
@@ -217,7 +220,7 @@ pub(crate) fn post_audit_maint_pr(
     } else {
         println!("REQUIRED LEGS for this landing: {}", covering.join(", "));
     }
-    await_checks(&pr_n, &covering)?;
+    let verdict = await_checks(&pr_n, &covering)?;
     let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
     await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
         Ok(_) => e,
@@ -245,6 +248,8 @@ pub(crate) fn post_audit_maint_pr(
     if merge_cmd_error {
         attrs.push(("merge_cmd_error", "true"));
     }
+    let leg_attrs = verdict.attrs();
+    attrs.extend(leg_attrs.iter().map(|(k, v)| (*k, v.as_str())));
     append_event_attrs(
         issue,
         "maint-pr",

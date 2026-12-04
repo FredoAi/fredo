@@ -155,9 +155,15 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
                 "MACHINE PR ALREADY MERGED: {} ({}) — no dirty paths left; recording the landing event (reconciled)",
                 url, branch
             );
+            let leg_attrs = unmeasured_leg_verdict().attrs();
+            let mut attrs: Vec<(&str, &str)> = vec![
+                ("branch", branch.as_str()), ("pr", n.as_str()), ("url", url.as_str()),
+                ("merged", "true"), ("reconciled", "true"), ("issue", anchor.as_str()),
+            ];
+            attrs.extend(leg_attrs.iter().map(|(k, v)| (*k, v.as_str())));
             append_machine_event("land-machine-pr", actor, phase, "success",
                 &format!("reconciled already-merged MACHINE PR {} ({})", url, branch),
-                &[("branch", branch.as_str()), ("pr", n.as_str()), ("url", url.as_str()), ("merged", "true"), ("reconciled", "true"), ("issue", anchor.as_str())])?;
+                &attrs)?;
             return Ok(());
         }
         println!(
@@ -237,7 +243,7 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
     let (pr_n, url) = open_or_replace_maint_pr(&branch, &title, &body)?;
     // The reviewed merge: wait for the REQUIRED check(s) to be green, then merge WITHOUT
     // `--admin` — the same reviewed route `maint-pr` now uses.
-    await_checks(&pr_n, REQUIRED_LEGS)?;
+    let verdict = await_checks(&pr_n, REQUIRED_LEGS)?;
     let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
     await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
         Ok(_) => e,
@@ -262,12 +268,13 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
         ("pr", pr_n.as_str()),
         ("url", url.as_str()),
         ("merged", "true"),
-        ("check", "validate:SUCCESS"),
         ("paths", declared_join.as_str()),
     ];
     if merge_cmd_error {
         attrs.push(("merge_cmd_error", "true"));
     }
+    let leg_attrs = verdict.attrs();
+    attrs.extend(leg_attrs.iter().map(|(k, v)| (*k, v.as_str())));
     append_machine_event("land-machine-pr", actor, phase, "success",
         &format!("merged reviewed MACHINE PR {} ({})", url, branch), &attrs)?;
     println!("MACHINE PR MERGED: {} ({})", url, branch);
