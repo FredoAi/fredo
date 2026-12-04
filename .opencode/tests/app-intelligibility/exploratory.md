@@ -26,3 +26,23 @@
 > Prompt: probe the boundary between "the pair is fresh and bounded" and "the pair is silently stale,
 > empty, or over-budget" — reported behaviour that looks fine but is a silent gap is the highest-value
 > finding here.
+
+## #3289 probes (the conformance check + the seam)
+
+- [ ] **E-8.** A **duplicate-registered** app (the #2826 double-registration) — does the check's
+      denominator dedupe to one, or count the duplicate (a silently inflated denominator)?
+- [ ] **E-9.** An app whose snapshot is **obtained but empty** (registers a snapshot with zero named
+      components) — does it read `snapshotObtained:false` (the R-5 path), or is an empty snapshot counted
+      as coverage?
+- [ ] **E-10.** The **installed tier** present at run time (a fixture installed app) — does `denominator`
+      track the larger registry while `scopedAgainst` stays 8, or do the two figures collapse?
+- [ ] **E-11.** A **second `@ui-sdk/*` import** added to an in-scope app via a **dynamic** `import(…)` or a
+      **type-only** import — does the census red it, or only a static value import?
+- [ ] **E-12.** The seam under a **bump** — change the pinned version and the interface's expected version
+      independently: does the build guard fail on the mismatch (R-11), or silently accept the drift?
+- [ ] **E-13.** A **per-app fallback** on the read path (an `if (appId === …)` branch) that still returns a
+      snapshot — does R-14's sweep red it even though R-1 stays green (a second source that the happy path
+      cannot see)?
+
+> Prompt: probe the line between "the contract is universal" and "an in-scope app is silently covered by a
+> second source" — a green conformance report over a per-app fallback is the highest-value finding.
