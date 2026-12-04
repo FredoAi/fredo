@@ -145,6 +145,9 @@ afterEach(() => {
 describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
   it('Ctrl+right-click at the home seat reaches the SEAT and leaves the away overlay at the clamped point', async () => {
     localStorage.setItem('Fredo_companion_visible', 'true');
+    // #3287 — suppress the first-run welcome (a returning user); these rows
+    // assert seat→away teleport dispatch, not the welcome moment.
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
     const { container } = renderWithChakra(
       <CompanionProvider>
         <SeatSlot />
@@ -236,6 +239,9 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
 
   it('dispatches the request itself when NO entity is mounted in this window (cross-window start)', async () => {
     localStorage.setItem('Fredo_companion_visible', 'true');
+    // #3287 — suppress the first-run welcome (a returning user); these rows
+    // assert seat→away teleport dispatch, not the welcome moment.
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
     // No SeatSlot here: this models a window that is not displaying Fredo (Fredo
     // sits at the main-window seat) — the host must still dispatch the request so
     // the cross-window hand-off starts instead of no-op'ing.
@@ -267,6 +273,9 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
 
   it('does not start a teleport on a right-click without Ctrl', async () => {
     localStorage.setItem('Fredo_companion_visible', 'true');
+    // #3287 — suppress the first-run welcome (a returning user); these rows
+    // assert seat→away teleport dispatch, not the welcome moment.
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
     const { container } = renderWithChakra(
       <CompanionProvider>
         <SeatSlot />

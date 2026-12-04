@@ -135,6 +135,9 @@ function stubReducedMotion(matches: boolean): void {
 
 beforeEach(() => {
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — suppress the first-run welcome (a returning user); these rows assert
+  // unrelated motion-continuity behaviour with the companion visible.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   // The capability probe short-circuits on a missing WebGL2 global; the stub is
   // what makes the shell mount its canvas at all (never a `getContext` call).

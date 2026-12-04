@@ -190,12 +190,14 @@ function AppRoot() {
 
 /** A provider already hosting the away overlay (no teleport choreography). */
 function OverlayHarness() {
-  const { state, setHosting, teleport } = useCompanion();
+  const { state, setHosting, teleport, visibleLoaded } = useCompanion();
   useEffect(() => {
-    if (!state.isVisible || state.isAway) return;
+    // #3287 — `state.isVisible` is true on the FIRST paint (the new default seed);
+    // a real teleport follows the settings load. Gate on `visibleLoaded`.
+    if (!visibleLoaded || !state.isVisible || state.isAway) return;
     setHosting(true);
     teleport(500, 400);
-  }, [state.isVisible, state.isAway, setHosting, teleport]);
+  }, [visibleLoaded, state.isVisible, state.isAway, setHosting, teleport]);
   if (!state.isVisible || !state.isAway || !state.isHosting || state.isAutoHidden) return null;
   return React.createElement(CompanionEntity, { surface: 'overlay' });
 }
@@ -219,6 +221,10 @@ beforeEach(() => {
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   localStorage.clear();
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — seed the "already greeted" flag so the first-run welcome does not
+  // fire; these rows assert unrelated composer/overlay behaviour with the
+  // companion visible (a returning user's state).
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
 
   resetApplicationRegistryForTests();
   resetCompanionComposerBridgeForTests();

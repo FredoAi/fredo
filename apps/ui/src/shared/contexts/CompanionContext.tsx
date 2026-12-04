@@ -10,6 +10,23 @@ export interface CompanionPosition {
   y: number;
 }
 
+// ── First-run visibility default (#3287) ─────────────────────────────────────
+// A fresh profile sees the companion (the retired default was the literal `false`
+// at the provider call). A stored value is honoured EXACTLY — the default applies
+// ONLY when the key is absent. `setVisible` remains the ONLY writer of the key;
+// the wire literal is byte-unchanged.
+
+export const COMPANION_VISIBLE_SETTING_KEY = 'Fredo_companion_visible';
+export const DEFAULT_COMPANION_VISIBLE = true;
+
+// ── First-run welcome "already seen" flag (#3287) ────────────────────────────
+// Persisted so the greeting fires exactly ONCE per profile — never inferred from
+// the OFF→ON transition. Written only by the welcome effect and the user-toggle
+// path; the persisted-load sync effect never greets.
+
+export const COMPANION_WELCOME_SEEN_SETTING_KEY = 'Fredo_companion_welcome_seen';
+export const DEFAULT_COMPANION_WELCOME_SEEN = false;
+
 // ── Idle auto-return timeout (persisted setting, integer seconds) ─────────────
 // #2853 ST-1: key sibling of `Fredo_companion_visible`; default 60 s, range
 // [5, 3600]. `setVisible` remains the ONLY writer of the visibility key — the
@@ -91,10 +108,13 @@ export const clampIdleTimeout = (s: number): number => {
   return Math.min(Math.max(Math.round(s), MIN_IDLE_TIMEOUT_S), MAX_IDLE_TIMEOUT_S);
 };
 
-// ── Welcome-on-turn-on (#2870 ST-1 / R-2) ─────────────────────────────────────
+// ── Welcome on the first-ever visible session (#3287; formerly #2870 ST-1 / R-2) ─
 // Exact copy (deterministic — no random variant) shown through `showMessage`
-// with an explicit 4000 ms duration on every OFF→ON turn-on. On-screen only;
-// no audio / TTS anywhere.
+// with an explicit 4000 ms duration. Since #3287 the trigger is the FIRST-EVER
+// VISIBLE session — a fresh-profile default or a manual OFF→ON while
+// `Fredo_companion_welcome_seen` is absent — NOT every OFF→ON turn-on. The seen
+// fact is persisted (`COMPANION_WELCOME_SEEN_SETTING_KEY`) so the greeting fires
+// exactly once. On-screen only; no audio / TTS anywhere.
 
 export const WELCOME_TEXT = 'At your service. How can I help?';
 
@@ -177,6 +197,12 @@ interface CompanionContextValue {
   showMessage: (text: string, duration?: number) => void;
   hideMessage: () => void;
   setVisible: (visible: boolean) => void;
+  /**
+   * #3287 — `false` until the persisted `Fredo_companion_visible` read resolves,
+   * then `true`. The seat render gates on it so a stored-off profile never paints
+   * the interactive companion during the settings-load window (AC-2/REQ-3).
+   */
+  visibleLoaded: boolean;
   teleport: (x: number, y: number) => void;
   /**
    * #2870 ST-1: mark Fredo away from the home seat in THIS window without a
@@ -370,8 +396,19 @@ const CompanionContext = createContext<CompanionContextValue | null>(null);
 
 export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // ── Persisted settings loaded from SQLite (with localStorage fallback) ──
-  const [persistedVisible, setPersistedVisible] = usePersistedSetting<boolean>(
-    'Fredo_companion_visible', false,
+  // #3287 — the visibility key has ONE owner (the constant above) and a
+  // first-run default of `true`; the 3rd tuple element (`visibleLoaded`) gates
+  // the seat render so a stored-off profile never flashes the interactive entity.
+  const [persistedVisible, setPersistedVisible, visibleLoaded] = usePersistedSetting<boolean>(
+    COMPANION_VISIBLE_SETTING_KEY, DEFAULT_COMPANION_VISIBLE,
+    (v) => String(v),
+    (r) => r === 'true',
+  );
+
+  // #3287 — the persisted "the first-run welcome has been shown" flag. Written
+  // ONLY by the welcome effect below (never by the OFF→ON transition).
+  const [welcomeSeen, setWelcomeSeen, welcomeSeenLoaded] = usePersistedSetting<boolean>(
+    COMPANION_WELCOME_SEEN_SETTING_KEY, DEFAULT_COMPANION_WELCOME_SEEN,
     (v) => String(v),
     (r) => r === 'true',
   );
@@ -484,6 +521,19 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     dispatch({ type: 'HIDE_MESSAGE' });
   }, []);
 
+  // #3287 AC-3/AC-5 — the first-ever visible session greets exactly once.
+  // Gates: never greet on a pre-load default (`visibleLoaded`/`welcomeSeenLoaded`),
+  // never greet a stored-'false' profile (`persistedVisible`), never re-greet once
+  // the flag is set (`welcomeSeen`). Deps are primitives + stable useCallbacks only
+  // — no array `.length`, no fresh object dep (AGENTS.md #523).
+  useEffect(() => {
+    if (!visibleLoaded || !welcomeSeenLoaded) return;
+    if (!persistedVisible) return;
+    if (welcomeSeen) return;
+    showMessage(WELCOME_TEXT, 4000);
+    setWelcomeSeen(true);
+  }, [visibleLoaded, welcomeSeenLoaded, persistedVisible, welcomeSeen, showMessage, setWelcomeSeen]);
+
   // Broadcast transient presence to every webview (global Tauri event). Guarded
   // so dev/jsdom never attempts the dynamic import.
   const emitPresence = useCallback((payload: Omit<CompanionPresencePayload, 'from'>) => {
@@ -494,17 +544,15 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const setVisible = useCallback((visible: boolean) => {
-    // #2870 ST-1 (R-2): fire the welcome bubble on the OFF→ON transition only
-    // (expressed as `visible && was not visible`). The persisted-load effect
-    // dispatches SET_VISIBLE directly, so a restored preference never greets.
-    const wasVisible = stateRef.current.isVisible;
+    // #3287 — `setVisible` is the ONLY writer of `Fredo_companion_visible`; the
+    // OFF→ON welcome fire was REMOVED (the greeting now belongs to the persisted
+    // first-ever-visible-session effect above).
     // Apply locally FIRST, then broadcast — the host companion unmounts before
     // any other window's mascot mounts (never two Fredos).
     dispatch({ type: 'SET_VISIBLE', payload: visible });
     setPersistedVisible(visible);
     emitPresence({ reason: visible ? 'show' : 'hide', visible, autoHidden: false, away: false });
-    if (visible && !wasVisible) showMessage(WELCOME_TEXT, 4000);
-  }, [setPersistedVisible, emitPresence, showMessage]);
+  }, [setPersistedVisible, emitPresence]);
 
   const teleport = useCallback((x: number, y: number) => {
     // #2853 ST-3: a teleport is a companion interaction — reset the idle timer.
@@ -600,7 +648,7 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => () => clearIdleTimer(), [clearIdleTimer]);
 
   const value = useMemo<CompanionContextValue>(() => ({
-    state, setState, showMessage, hideMessage, setVisible, teleport, markAway,
+    state, setState, showMessage, hideMessage, setVisible, visibleLoaded, teleport, markAway,
     notifyInteraction, idleTimeoutSeconds, setIdleTimeoutSeconds,
     confirmAutoReturn, setHosting, setInUse, voiceEnabled, setVoiceEnabled,
     voiceDeviceId, setVoiceDeviceId,
@@ -610,7 +658,7 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     teleportSeq: state.teleportSeq,
     composerRequestSeq: state.composerRequestSeq,
   }), [
-    state, setState, showMessage, hideMessage, setVisible, teleport, markAway,
+    state, setState, showMessage, hideMessage, setVisible, visibleLoaded, teleport, markAway,
     notifyInteraction, idleTimeoutSeconds, setIdleTimeoutSeconds,
     confirmAutoReturn, setHosting, setInUse, voiceEnabled, setVoiceEnabled,
     voiceDeviceId, setVoiceDeviceId,

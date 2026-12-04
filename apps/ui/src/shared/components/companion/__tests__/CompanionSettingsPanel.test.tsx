@@ -19,7 +19,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider, useCompanion, WELCOME_TEXT } from '@/shared/contexts/CompanionContext';
@@ -248,10 +248,10 @@ describe('CompanionSettingsPanel readiness gate (#2855 / #3141)', () => {
   });
 });
 
-// ── #2870 ST-1: the real turn-on control drives the welcome (R-2) ─────────────
+// ── #2870 ST-1 / #3287: the real turn-on control drives the first-ever greeting ─
 
 describe('CompanionSettingsPanel turn-on → canonical context (#2870 ST-1)', () => {
-  it('toggling the real Switch ON fires WELCOME_TEXT and leaves Fredo home', async () => {
+  it('toggling the real Switch ON from a stored-off profile fires WELCOME_TEXT (first-ever visible session) and leaves Fredo home', async () => {
     adapterBridge.setInvoke(async (command: string) => {
       if (command === 'check_companion_readiness') return bothInstalled;
       if (command === 'get_llama_server_status') {
@@ -259,6 +259,11 @@ describe('CompanionSettingsPanel turn-on → canonical context (#2870 ST-1)', ()
       }
       return undefined;
     });
+
+    // #3287 — a stored-off profile is now an EXPLICIT `'false'` (the absent default
+    // is `true`); seed it so the preference starts OFF, and leave `welcome_seen`
+    // absent so the manual OFF→ON is the first-ever visible session.
+    localStorage.setItem('Fredo_companion_visible', 'false');
 
     renderWithChakra(
       <CompanionProvider>
@@ -272,8 +277,17 @@ describe('CompanionSettingsPanel turn-on → canonical context (#2870 ST-1)', ()
     expect(screen.getByTestId('companion-state-probe').getAttribute('data-message')).toBe('');
     expect(screen.getByTestId('companion-state-probe').getAttribute('data-visible')).toBe('false');
 
-    fireEvent.click(toggle);
+    // #3287 — the visibility default is now `true`, so the controlled Switch
+    // paints ON for the pre-load frame and flips OFF when the stored `'false'`
+    // resolves. Let that settle before the user interaction (a real user clicks
+    // the settled control, not the reconciling frame).
+    await act(async () => {});
 
+    fireEvent.click(screen.getByLabelText('Show Fredo Companion'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('companion-state-probe').getAttribute('data-visible')).toBe('true');
+    });
     await waitFor(() => {
       expect(screen.getByTestId('companion-state-probe').getAttribute('data-message')).toBe(WELCOME_TEXT);
     });

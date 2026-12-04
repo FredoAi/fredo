@@ -12,13 +12,21 @@ import { settingsService, serializeValue } from '../../applications/settings';
 type Serialize<T> = (value: T) => string;
 type Deserialize<T> = (raw: string) => T;
 
+/**
+ * #3287 — the 3rd tuple element (`loaded`) is ADDITIVE: `false` until the async
+ * `settingsService.get` resolves (or the localStorage shadow read returns), then
+ * `true`. The ~11 existing 2-element destructuring call sites compile and behave
+ * unchanged (the new element is simply ignored). Consumers that must not act on
+ * the `useState(defaultValue)` seed before the stored value resolves read it.
+ */
 export function usePersistedSetting<T>(
   key: string,
   defaultValue: T,
   serialize: Serialize<T> = serializeValue,
   deserialize?: Deserialize<T>,
-): [T, (value: T) => void] {
+): [T, (value: T) => void, boolean] {
   const [value, setValueState] = useState<T>(defaultValue);
+  const [loaded, setLoaded] = useState(false); // #3287 — false until the async read resolves
   const dirtyRef = useRef(false); // true once the user has set a value — don't overwrite with async load
 
   // ── Load on mount (async via settingsService) ──────────────────────
@@ -28,9 +36,11 @@ export function usePersistedSetting<T>(
   useEffect(() => {
     dirtyRef.current = false; // reset dirty on key change so new key loads correctly
     let cancelled = false;
-    settingsService.get(key, defaultValue, deserialize).then((loaded) => {
+    settingsService.get(key, defaultValue, deserialize).then((loadedValue) => {
       // Skip if user already changed the value while we were loading
-      if (!cancelled && !dirtyRef.current) setValueState(loaded);
+      if (!cancelled && !dirtyRef.current) setValueState(loadedValue);
+      // #3287 — the read resolved; honour the cancelled gate for the loaded flag.
+      if (!cancelled) setLoaded(true);
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -46,5 +56,5 @@ export function usePersistedSetting<T>(
     [key, serialize],
   );
 
-  return [value, setValue];
+  return [value, setValue, loaded];
 }

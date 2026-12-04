@@ -139,11 +139,12 @@ Object.defineProperty(window, 'innerHeight', { configurable: true, writable: tru
 
 // ── Render helpers ───────────────────────────────────────────────────────────────
 //
-// Visibility starts false. Flip it through the REAL persisted-key path: seed
-// `Fredo_companion_visible = 'true'` and wait for the async settingsService/localStorage
-// load (CompanionContext.tsx:70-79 + usePersistedSetting.ts:28-37) to dispatch
-// SET_VISIBLE(true). Fake timers are installed AFTER the mount so the mount effects
-// (the async load) complete on real timers.
+// #3287 — the visibility default is now `true` (a stored-off profile is an
+// explicit `'false'`). This harness seeds `Fredo_companion_visible = 'true'` and
+// waits for the async settingsService/localStorage load (the CompanionContext
+// `usePersistedSetting` path) to dispatch SET_VISIBLE(true). Fake timers are
+// installed AFTER the mount so the mount effects (the async load) complete on
+// real timers.
 //
 // #2870 ST-2b removed the bottom-right corner default and scoped the overlay to
 // the AWAY location: the away overlay mounts only when `isAway` is true. In dev
@@ -153,19 +154,25 @@ const SEED_POS = { x: 300, y: 200 };
 
 /** Puts Fredo AWAY once the persisted `visible` preference has loaded. */
 function AwaySeeder() {
-  const { state, teleport } = useCompanion();
+  const { state, teleport, visibleLoaded } = useCompanion();
   const seeded = useRef(false);
   useEffect(() => {
-    if (state.isVisible && !seeded.current) {
+    // #3287 — `state.isVisible` is true on the FIRST paint (the new default seed);
+    // a real teleport follows the settings load. Gate on `visibleLoaded` so the
+    // away overlay is seeded from the SETTLED visibility, not the pre-load frame.
+    if (visibleLoaded && state.isVisible && !seeded.current) {
       seeded.current = true;
       teleport(SEED_POS.x, SEED_POS.y);
     }
-  }, [state.isVisible, teleport]);
+  }, [visibleLoaded, state.isVisible, teleport]);
   return null;
 }
 
 async function renderAwayCompanion() {
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — suppress the first-run welcome (a returning user); this harness
+  // asserts the away-overlay dev path, not the welcome moment.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   const view = renderWithChakra(
     <CompanionProvider>
       <AwaySeeder />
@@ -226,10 +233,10 @@ afterEach(() => {
 
 describe('FredoCompanion dev branch (Q-18/M10 jsdom evidence)', () => {
   it('renders the sm avatar shell idle and reads the persisted visible key', async () => {
-    // isVisible defaults false — the persisted `Fredo_companion_visible` key
-    // (CompanionContext.tsx:70-79 + usePersistedSetting.ts:28-37) flips visibility
-    // after the async settingsService/localStorage load; the seed then puts Fredo
-    // away so the #2870 ST-2b away overlay mounts.
+    // #3287 — the visibility default is now `true`; this harness seeds
+    // `Fredo_companion_visible = 'true'` explicitly and awaits the async
+    // settingsService/localStorage load, which dispatches SET_VISIBLE(true); the
+    // seeder then puts Fredo away so the #2870 ST-2b away overlay mounts.
     const { container } = await renderAwayCompanion();
 
     const el = avatar(container);

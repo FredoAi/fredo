@@ -120,6 +120,10 @@ const expectPosterShell = (container: HTMLElement): void => {
 
 async function mountEntity() {
   localStorage.clear();
+  // #3287 — suppress the first-run welcome greeting (a returning user); these
+  // rows assert the greeting-BEAT state machine for an AMBIENT message, not the
+  // context-owned first-run welcome.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   const ref = createRef<CompanionEntityHandle>();
   const view = renderWithChakra(
     React.createElement(

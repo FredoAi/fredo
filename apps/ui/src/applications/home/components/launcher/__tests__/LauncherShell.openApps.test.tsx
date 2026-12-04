@@ -37,6 +37,9 @@ vi.mock('@/shared/contexts/StreamContext', () => ({
 const companionMock = vi.hoisted(() => ({
   current: {
     state: { isVisible: false, isAway: false, isAutoHidden: false, isInUse: false },
+    // #3287 — the seat gate is `state.isVisible && visibleLoaded`; a mocked
+    // consumer must carry the loaded signal or the seat never renders the entity.
+    visibleLoaded: true,
     voiceEnabled: true,
     replyInFlight: false,
     queuedSendCount: 0,
@@ -119,6 +122,7 @@ beforeEach(() => {
   companionEntityMock.props = [];
   companionMock.current = {
     state: { isVisible: false, isAway: false, isAutoHidden: false, isInUse: false },
+    visibleLoaded: true,
     voiceEnabled: true,
     replyInFlight: false,
     queuedSendCount: 0,
