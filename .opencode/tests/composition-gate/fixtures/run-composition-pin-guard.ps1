@@ -31,19 +31,48 @@ if (-not (Test-Path -LiteralPath $Harness)) {
 
 $lines = [System.IO.File]::ReadAllLines($Harness)
 
-# The pin's two load-bearing lines, taken from the COMMITTED source (never restated here as if
-# they were the pin's own).
+# The pin's detector assignment, taken from the COMMITTED source (never restated here as if
+# it were the pin's own).
 $assign = @($lines | Where-Object { $_ -match '^\s*\$detector\s*=\s*"apps/ui/src/app/theme/composition/scanComposition\.ts"' })
-$guard  = @($lines | Where-Object { $_ -match 'if \(-not \(Test-Path -LiteralPath \$detector\)\)' })
-
 if ($assign.Count -ne 1) { Write-Output "REFUTED: the ui-composition pin's detector assignment is absent or ambiguous (count=$($assign.Count))"; exit 1 }
-if ($guard.Count  -ne 1) { Write-Output "REFUTED: the ui-composition pin's Test-Path guard is absent or ambiguous (count=$($guard.Count))"; exit 1 }
 
 # The real detector path, extracted from the pin's own assignment.
 $real = [regex]::Match($assign[0], '"(apps/ui/src/app/theme/composition/scanComposition\.ts)"').Groups[1].Value
 if (-not (Test-Path -LiteralPath $real)) { Write-Output "REFUTED: the detector is MISSING on the tip ($real)"; exit 1 }
 
-$guardExpr = $guard[0].Trim()
+# Locate the pin's Test-Path guard line, then BRACE-MATCH from it to its matching closing brace so
+# the COMPLETE `if (...) { throw ... }` statement is what we execute. Executing only the `if (...) {`
+# line would be an INCOMPLETE statement - a parse error the try/catch below would misread as "the
+# guard fired for a PRESENT detector" (G-476/G-520). The brace-match reads STRUCTURE, not the
+# message text, so it is independent of the guard/path/message wording.
+$guardIdx = -1
+$guardCount = 0
+for ($i = 0; $i -lt $lines.Length; $i++) {
+  if ($lines[$i] -match 'if \(-not \(Test-Path -LiteralPath \$detector\)\)') {
+    if ($guardCount -eq 0) { $guardIdx = $i }
+    $guardCount++
+  }
+}
+if ($guardCount -ne 1) { Write-Output "REFUTED: the ui-composition pin's Test-Path guard is absent or ambiguous (count=$guardCount)"; exit 1 }
+
+$block = New-Object System.Collections.Generic.List[string]
+$depth = 0
+$opened = $false
+for ($i = $guardIdx; $i -lt $lines.Length; $i++) {
+  $line = $lines[$i]
+  $block.Add($line)
+  $inStr = $false
+  foreach ($ch in $line.ToCharArray()) {
+    if ($ch -eq '"') { $inStr = -not $inStr; continue }
+    if ($inStr) { continue }
+    if ($ch -eq '{') { $depth++; $opened = $true }
+    elseif ($ch -eq '}') { $depth-- }
+  }
+  if ($opened -and $depth -le 0) { break }
+}
+if (-not $opened) { Write-Output "REFUTED: the pin's guard line carries no opening brace - cannot brace-match a complete statement"; exit 1 }
+
+$guardExpr = ($block -join "`n").Trim()
 $scratchAbsent = ".opencode/tmp/$Issue/__absent__/scanComposition.ts"
 if (Test-Path -LiteralPath $scratchAbsent) { Remove-Item -LiteralPath $scratchAbsent -Force }
 
