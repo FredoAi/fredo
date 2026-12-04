@@ -642,7 +642,7 @@ pub(crate) fn apply_transition(a: &ActionArgs) -> anyhow::Result<()> {
                     }
                     for feat in features {
                         match persist_tests(&feat) {
-                            Ok(n) => { if n > 0 { notes.push(format!("tests for '{}' → main", feat)); } }
+                            Ok(r) => { if r.written > 0 || r.unchanged > 0 { notes.push(format!("tests for '{}' → main", feat)); } }
                             // A declared-but-unseeded suite must surface, not vanish:
                             // the QA Expert seeds the files, and a silent skip here hides
                             // a brief/QA gap until the tester finds it mid-round.

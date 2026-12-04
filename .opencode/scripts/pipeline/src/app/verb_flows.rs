@@ -22,11 +22,21 @@ pub(crate) fn tests_commit_flow(a: &ActionArgs) -> anyhow::Result<()> {
         anyhow::bail!("tests-commit: no test suite at {} (create .opencode/tests/<feature>/ first)", dir.display());
     }
     let phase = current_phase(issue)?;
-    let count = persist_tests(feature)?;
-    if count == 0 {
+    let report = persist_tests(feature)?;
+    // Zero writes AND zero already-current paths: the directory is empty, or every
+    // path in it is excluded by the repository's ignore rules. Either way nothing
+    // was delivered — keep the loud bail.
+    if report.written == 0 && report.unchanged == 0 {
         anyhow::bail!("tests-commit: {} is empty — the whole feature directory (markdown, `scripts/**`, `fixtures/**`) is persisted, so seed at least one file. (If it is NOT empty, every path in it is excluded by the repository's ignore rules — the action's `IGNORED` line names them, and an ignored file is deliberately not persisted.)", dir.display());
     }
-    append_event(issue, "tests-commit", &a.actor, phase.as_str(), "success", &format!("feature '{}' ({} file(s)) -> main", feature, count))?;
+    let summary = if report.written > 0 {
+        format!("feature '{}' ({} file(s)) -> main", feature, report.written)
+    } else {
+        // written == 0 && unchanged > 0: every included path already equals `main`,
+        // so ZERO commits were added — report the suite already current.
+        format!("feature '{}' ({} path(s) already current) -> main", feature, report.unchanged)
+    };
+    append_event(issue, "tests-commit", &a.actor, phase.as_str(), "success", &summary)?;
     Ok(())
 }
 
