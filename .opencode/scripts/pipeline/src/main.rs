@@ -25,6 +25,7 @@ mod app {
     pub(crate) mod issues;
     pub(crate) mod worktree;
     pub(crate) mod landing;
+    pub(crate) mod checks;
     pub(crate) mod root_lease;
     pub(crate) mod measured;
     pub(crate) mod dispatch;
@@ -74,6 +75,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::issues::*;
     pub(crate) use crate::app::worktree::*;
     pub(crate) use crate::app::landing::*;
+    pub(crate) use crate::app::checks::*;
     pub(crate) use crate::app::root_lease::*;
     pub(crate) use crate::app::measured::*;
     pub(crate) use crate::app::dispatch::*;

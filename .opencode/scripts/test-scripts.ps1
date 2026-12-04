@@ -763,6 +763,11 @@ function Mock-Cleanup([int]$IssueNum) {
     $l = Get-Content $lease -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
     if ($l -and ([int]$l.holder -eq $IssueNum)) { Remove-Item $lease -Force -ErrorAction SilentlyContinue }
   }
+  # The `validate-check` marker is GLOBAL to the store (it is not namespaced by
+  # issue), so a per-pin seed LEAKS into every later `gh pr view` and makes the mock
+  # synthesize a green rollup the next pin never set. Sweep it here, the one
+  # per-test teardown hook, so fixture isolation is durable for every seed site.
+  Remove-Item (Join-Path $env:FREDO_MOCK_STORE "validate-check") -Force -ErrorAction SilentlyContinue
 }
 
 # THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
@@ -2556,8 +2561,11 @@ Test-Script "audit-record success -> cleanup, then close-issue -> done" {
     & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: post-audit lesson" 2>&1 | Out-Null
     # The success exit (post-audit -> cleanup) requires the SPEC MAINT PR to have
     # MERGED. Drive maint-pr with the working-tree marker so the mock opens the PR
-    # and force-merges it (--admin; the mock default), recording merged:true.
+    # and merges it through the reviewed route (no --admin), recording merged:true.
+    # ST-1: maint-pr consults the check population, so the covering `docs` leg must be
+    # green for the merge to be reachable (the mock's default rollup is EMPTY).
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
@@ -6491,7 +6499,9 @@ Test-Script "Cleanup phase: done-close gated to cleanup" {
     Copy-Item -LiteralPath $refs -Destination $refsBackup -Force
     & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: cleanup-gate lesson" 2>&1 | Out-Null
     # The success exit (post-audit -> cleanup) requires the SPEC MAINT PR to have MERGED.
+    # ST-1: seed the covering leg green or the reviewed merge refuses on "ZERO checks".
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
@@ -6678,7 +6688,9 @@ Test-Script "Reopen removed: done -> planning is refused (terminal)" {
     Copy-Item -LiteralPath $refs -Destination $refsBackup -Force
     & rust-script $ps --issue $issueNum --agent curator --action record-improvement --reason "harness: reopen-removed lesson" 2>&1 | Out-Null
     # The success exit (post-audit -> cleanup) requires the SPEC MAINT PR to have MERGED.
+    # ST-1: seed the covering leg green or the reviewed merge refuses on "ZERO checks".
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     $mp = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }
@@ -7850,13 +7862,16 @@ Test-Script "maint_pr_merged: waived:true satisfies; merged:false ALONE does not
 }
 
 
-Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
+Test-Script "maint-pr opens ONE SPEC MAINT PR and merges it through the reviewed route (no --admin)" {
   $url = Mock-IssueCreate "temp: maint-pr" "maint-pr scratch" "post-audit"
   $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
   $marker = Join-Path $env:FREDO_MOCK_STORE "maint-dirty"
-  $pending = Join-Path $env:FREDO_MOCK_STORE "maint-merge-pending"
-  $closed = Join-Path $env:FREDO_MOCK_STORE "maint-merge-closed"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $pending = Join-Path $env:FREDO_MOCK_STORE "pr-merge-pending"
+  $closed = Join-Path $env:FREDO_MOCK_STORE "pr-merge-closed"
+  $mergeArgs = Mock-StorePath "last-pr-merge-args"
   try {
+    $env:FREDO_CHECK_ATTEMPTS = "1"
     # Role gate: only the orchestrator may open the maintenance PR.
     $deny = & rust-script $ps --issue $issueNum --agent developer --action maint-pr 2>&1
     $denyStr = if ($deny -is [array]) { $deny -join "`n" } else { "$deny" }
@@ -7868,9 +7883,14 @@ Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
     if ($noopStr -notmatch "NO-OP: no post-audit changes") { throw "expected NO-OP, got: $noopStr" }
     # Make the working tree dirty for the post-audit paths (mock marker).
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    # ST-1: the reviewed merge consults the check population. `$MaintAll` includes
+    # `docs/agentic-pipeline`, so the covering leg is `docs-validate`; seed a green
+    # rollup (the mock default is EMPTY, which refuses as ZERO checks).
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
     # The DECLARED landing set must be SET-EQUAL to the dirty in-domain paths.
     Set-StagingClaim $issueNum $MaintAll
-    # Happy path: ONE PR off maint/<N>, force-merged with --admin → MERGED.
+    Remove-Item -LiteralPath $mergeArgs -Force -ErrorAction SilentlyContinue
+    # Happy path: ONE PR off maint/<N>, merged through the reviewed route → MERGED.
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "maint-pr failed: $outStr" }
@@ -7888,6 +7908,27 @@ Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
     if (-not $ev) { throw "no merged maint-pr event recorded" }
     if ($ev.attributes.branch -ne "maint/$issueNum") { throw "event branch wrong: $($ev.attributes.branch)" }
     if ($ev.attributes.pr -ne "$prN") { throw "event pr wrong: $($ev.attributes.pr)" }
+    # THE property that makes M1 reviewed (R-1c): the merge NEVER used `--admin`.
+    if (-not (Test-Path -LiteralPath $mergeArgs)) { throw "no merge argv was recorded - the --admin absence assertion would be vacuous" }
+    $argv = (Get-Content -LiteralPath $mergeArgs -Raw).Trim()
+    if ($argv -match "--admin") { throw "maint-pr must NEVER merge with --admin, got argv: $argv" }
+    if ($argv -match "--auto") { throw "maint-pr must NOT use --auto, got argv: $argv" }
+    if ($argv -notmatch "--squash") { throw "expected a squash merge, got argv: $argv" }
+    # R-1a negative: a covering leg that SKIPPED is not a green. `validate` accepts
+    # `skipped`, so an aggregate-SUCCESS rollup with `docs-validate` SKIPPED must refuse,
+    # naming the leg and its conclusion, and record no merged event.
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($validate, "skipped", [System.Text.UTF8Encoding]::new($false))
+    $skip = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $skipStr = if ($skip -is [array]) { $skip -join "`n" } else { "$skip" }
+    if ($LASTEXITCODE -eq 0) { throw "a SKIPPED covering leg must REFUSE, got: $skipStr" }
+    if ($skipStr -notmatch "docs-validate") { throw "the refusal must NAME the skipped leg, got: $skipStr" }
+    if ($skipStr -notmatch "SKIPPED") { throw "the refusal must state the leg SKIPPED, got: $skipStr" }
+    if ($skipStr -match "SPEC MAINT PR MERGED") { throw "a skipped covering leg must never merge, got: $skipStr" }
+    $global:LASTEXITCODE = 0
+    # Restore the green rollup; clear the PRs the R-1a leg opened.
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
     # Merge-await verification: an unmerged PR (mock marker) leaves the PR OPEN →
     # the bounded poll times out → maint-pr ERRORS (the gate fails, no merged event).
     New-Item -ItemType File -Path $pending -Force | Out-Null
@@ -7905,12 +7946,15 @@ Test-Script "maint-pr opens ONE SPEC MAINT PR and force-merges it (--admin)" {
     if ($LASTEXITCODE -eq 0) { throw "a closed-unmerged PR should fail the gate, got: $clStr" }
     if ($clStr -notmatch "closed unmerged") { throw "expected closed-unmerged error, got: $clStr" }
     $global:LASTEXITCODE = 0
-    return "maint-pr: ONE SPEC MAINT PR, force-merged (--admin); unmerged/closed fail the gate (#$issueNum)"
+    return "maint-pr: ONE SPEC MAINT PR merged through the reviewed route (argv has --squash, no --admin/--auto); a SKIPPED covering leg refuses; unmerged/closed fail the gate (#$issueNum)"
   } finally {
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $closed -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $mergeArgs -Force -ErrorAction SilentlyContinue
     Remove-Item Env:\FREDO_MAINT_MERGE_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
@@ -7926,11 +7970,14 @@ Test-Script "maint-pr recovers an open maint/<N> PR onto origin/main and merges"
   $url = Mock-IssueCreate "temp: maint-pr recovery" "maint-pr recovery scratch" "post-audit"
   $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
   $marker = Join-Path $env:FREDO_MOCK_STORE "maint-dirty"
-  $pending = Join-Path $env:FREDO_MOCK_STORE "maint-merge-pending"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $pending = Join-Path $env:FREDO_MOCK_STORE "pr-merge-pending"
   $diverged = Join-Path $env:FREDO_MOCK_STORE "maint-base-diverged"
   $baseFile = Join-Path $env:FREDO_MOCK_STORE "checkout-base"
   try {
+    $env:FREDO_CHECK_ATTEMPTS = "1"
     New-Item -ItemType File -Path $marker -Force | Out-Null
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     Remove-Item -LiteralPath $baseFile -Force -ErrorAction SilentlyContinue
     $env:FREDO_MAINT_MERGE_ATTEMPTS = "1"
@@ -7984,7 +8031,9 @@ Test-Script "maint-pr recovers an open maint/<N> PR onto origin/main and merges"
     Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $diverged -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $baseFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
     Remove-Item Env:\FREDO_MAINT_MERGE_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
@@ -8098,6 +8147,7 @@ Test-Script "maint-pr exempts EOL-only paths and names a real content-dirty path
     # The SAME path modelled as EOL-only → NOT refused; the action completes + merges.
     Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
     [System.IO.File]::WriteAllText($dirtyEol, $target, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "an EOL-only path must not refuse: $okStr" }
@@ -8169,6 +8219,7 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
     [System.IO.File]::WriteAllText($headDiverged, "$outside`n$target", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText($baseEqual, $target, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText($idxHead, $outside, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "base-equal paths must be reconciled, not refused: $okStr" }
@@ -8195,7 +8246,7 @@ Test-Script "maint-pr reconciles base-equal paths (inside and outside PATHS) bef
 # #3243: the TWO-SPEC sweep. `maint-pr` stages dirty paths BY PATH, never by BRANCH
 # AUTHORSHIP, so when the repo root is leased to another live spec (`align-root`) that
 # spec's uncommitted artefacts are indistinguishable from this round's post-audit
-# edits — and this gate merges with `--admin`, skipping the required check.
+# edits — a path carrying another spec's deliverable would be PUBLISHED by this merge.
 #
 # ATTRIBUTION, stated exactly, because this comment previously claimed more than its
 # author verified. The INCIDENT (a closing spec proposing to land
@@ -8288,6 +8339,7 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     [System.IO.File]::WriteAllText((Mock-StorePath "wt-blobs"), "$foreignDoc`t$ownDocBlob", [System.Text.UTF8Encoding]::new($false))
     # The closed-world declaration now names exactly what this leg makes dirty — the
     # ten `maint-dirty` paths (the untracked foreign guard is cleared for this leg).
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
@@ -8312,6 +8364,7 @@ Test-Script "maint-pr refuses another live spec's dirty paths, naming them and t
     # tree merges. That keeps this leg a reading of the OWNERSHIP guard, not of the
     # declaration (an undeclared path here would redden on the wrong mechanism).
     Set-StagingClaim $issueNum ($MaintAll + @($foreignGuard))
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $nof = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $nofStr = if ($nof -is [array]) { $nof -join "`n" } else { "$nof" }
     if ($nofStr -match "belonging to ANOTHER live") { throw "with NO other live spec the guard must not fire - the refusal is not caused by the foreign input: $nofStr" }
@@ -8400,6 +8453,7 @@ Test-Script "maint-pr refuses an UNDECLARED dirty path by name; a set-equal decl
     # --- GREEN-GREEN CONTROL (G-522): set-equal declaration → the ordinary round merges. ---
     Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
     Set-StagingClaim $issueNum @($unattributed, $onOwnTip)
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "a set-equal declaration must NOT be refused: $okStr" }
@@ -8516,6 +8570,7 @@ Test-Script "presence attribution is trunk-aware: a modified trunk file lands, a
     # --- GREEN: the modified trunk file is declared and must LAND. ---
     [System.IO.File]::WriteAllText($dirtyContent, $sharedDoc, [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum @($sharedDoc)
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "a modified TRUNK file must land, not be attributed to a live branch: $okStr" }
@@ -8868,6 +8923,193 @@ Test-Script "maint-pr REFUSES a declared .opencode/tests path (the spec gate mus
   }
 }
 
+# AC4 (M2, ST-1): a DECLARED path that is NOT dirty REFUSES by name — the `missing` arm
+# of the closed-world set-equality, brought to `land-machine-pr`. Without it a one-way
+# subset check would make the declaration a rubber stamp (a manifest written from memory
+# rather than from the diff).
+Test-Script "land-machine-pr refuses a declared-but-not-dirty path by name" {
+  $url = Mock-IssueCreate "temp: machine stale declaration" "machine stale declaration scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $machineLog = Mock-MachineLog
+  $dirty = "docs/FAQ.md"
+  $stale = "docs/SETUP.md"
+  $branch = "maint/mstale$issueNum"
+  try {
+    Clear-StagingClaim 0
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($dirtyContent, $dirty, [System.Text.UTF8Encoding]::new($false))
+    $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $dirty --path $stale 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "a declared-but-not-dirty path must REFUSE, got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($stale)) { throw "the refusal must NAME the not-dirty path, got: $badStr" }
+    if ($badStr -notmatch "NOT dirty") { throw "the refusal must state the declared-but-not-dirty rule, got: $badStr" }
+    if ($badStr -match "MACHINE PR MERGED") { throw "a refused landing must never merge, got: $badStr" }
+    $rf = Get-Content -LiteralPath $machineLog -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "staging.refused" -and $_.attributes.reason -eq "declared-but-not-dirty" } | Select-Object -Last 1
+    if (-not $rf) { throw "the refusal must record staging.refused reason=declared-but-not-dirty" }
+    if ("$($rf.attributes.paths)" -notmatch [regex]::Escape($stale)) { throw "the refusal event must name the not-dirty path, got: $($rf.attributes.paths)" }
+    if (@(Get-ChildItem (Mock-StorePath "prs") -Filter *.json -ErrorAction SilentlyContinue).Count -ne 0) { throw "a refused landing must open NO PR" }
+    return "land-machine-pr refuses a declared-but-not-dirty path by name (staging.refused reason=declared-but-not-dirty, no PR) (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim 0
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3305 shape (M2, ST-1): an UNTRACKED foreign `.opencode/tests/**` suite that no
+# declaration names must NOT block a `land-machine-pr` landing — but nothing foreign may
+# ride along: staging is scoped to the DECLARED set, so the foreign path appears in NO
+# add-argv and NO event `paths`. The negative control is a TRACKED dirty
+# `.opencode/tests/**` path: the carve-out is UNTRACKED-only, so a committed-suite
+# modification is still refused by GUARD A.
+Test-Script "land-machine-pr ignores an untracked foreign .opencode/tests suite but still refuses a tracked one (#3305)" {
+  $url = Mock-IssueCreate "temp: foreign suite" "foreign suite scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyUntracked = Mock-StorePath "dirty-untracked"
+  $dirtyContent = Mock-StorePath "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $machineLog = Mock-MachineLog
+  $addArgs = Mock-StorePath "last-git-add-args"
+  $foreign = ".opencode/tests/foreign-suite/functional.md"
+  $own = ".opencode/tests/pipeline-hygiene/functional.md"
+  $branch = "maint/mforeign$issueNum"
+  try {
+    Clear-StagingClaim 0
+    Remove-Item -LiteralPath $dirtyUntracked -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $addArgs -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    # The foreign suite is present UNTRACKED and is NOT declared; our own suite IS declared.
+    [System.IO.File]::WriteAllText($dirtyUntracked, "$foreign`n$own", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $own 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a foreign untracked suite must NOT block the landing, got exit ${LASTEXITCODE}: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    # The staging named ONLY the declared path (structural scoping).
+    if (-not (Test-Path -LiteralPath $addArgs)) { throw "no git add argv was recorded - the staged-set assertion would be vacuous" }
+    $argv = (Get-Content -LiteralPath $addArgs -Raw).Trim()
+    if ($argv -notmatch [regex]::Escape($own)) { throw "the add argv must name the declared suite path, got: $argv" }
+    if ($argv -match [regex]::Escape($foreign)) { throw "the FOREIGN suite must NOT be staged, got argv: $argv" }
+    # The event's `paths` named only the declared set.
+    $ev = Get-Content -LiteralPath $machineLog -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event recorded" }
+    if ("$($ev.attributes.paths)" -notmatch [regex]::Escape($own)) { throw "the event paths must name the declared suite path, got: $($ev.attributes.paths)" }
+    if ("$($ev.attributes.paths)" -match [regex]::Escape($foreign)) { throw "the FOREIGN suite must NOT be named in the event paths, got: $($ev.attributes.paths)" }
+    $global:LASTEXITCODE = 0
+    # NEGATIVE CONTROL: a TRACKED dirty `.opencode/tests/**` path is NOT exempt.
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dirtyUntracked -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($dirtyContent, "$foreign`n$own", [System.Text.UTF8Encoding]::new($false))
+    $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch "$branch-2" --path $own 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "a TRACKED dirty .opencode/tests path must still REFUSE (the carve-out is untracked-only), got: $badStr" }
+    if ($badStr -notmatch [regex]::Escape($foreign)) { throw "the refusal must NAME the tracked path, got: $badStr" }
+    if ($badStr -notmatch "does NOT declare") { throw "expected the GUARD A undeclared refusal, got: $badStr" }
+    $global:LASTEXITCODE = 0
+    return "land-machine-pr: an untracked foreign .opencode/tests suite does not block and is never staged (add-argv + event paths name only the declared path); a TRACKED dirty .opencode/tests path still refuses (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyUntracked -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $addArgs -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mforeign$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mforeign$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mforeign$issueNum-2") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mforeign$issueNum-2") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim 0
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Cross-artifact drift pin (ST-3): the `docs` CI path filter in `.github/workflows/validate.yml`
+# and the predicate `docs_validate_covers` (in `.opencode/scripts/pipeline/src/app/checks.rs`)
+# which decides the covering required leg for a `maint-pr` landing (R-1a/R-1b) must AGREE.
+# A drift — a filter entry added without the predicate, or a predicate literal edited
+# without the workflow — REDDENS. A fixed probe set spans every covered family and the
+# uncovered families (which must stay fail-closed).
+Test-Script "docs_validate_covers agrees with the validate.yml docs path filter (cross-artifact)" {
+  $wf = ".github/workflows/validate.yml"
+  $checks = ".opencode/scripts/pipeline/src/app/checks.rs"
+  if (-not (Test-Path -LiteralPath $wf)) { throw "fixture: $wf not found" }
+  if (-not (Test-Path -LiteralPath $checks)) { throw "fixture: $checks not found (the ST-1 module)" }
+  # 1. The workflow's `docs:` filter entries (skip blanks and `#` comments).
+  $entries = @()
+  $inDocs = $false
+  foreach ($l in ([System.IO.File]::ReadAllLines($wf))) {
+    if ($l -match '^\s+docs:\s*$') { $inDocs = $true; continue }
+    if (-not $inDocs) { continue }
+    if ($l -match "^\s+-\s*'([^']+)'\s*$") { $entries += $Matches[1]; continue }
+    if ($l -match '^\s*#') { continue }
+    if ($l -match '^\s+-\s') { throw "unparsed docs filter entry (single quotes expected): $l" }
+    if ($l.Trim() -eq "") { break }
+    break
+  }
+  if ($entries.Count -eq 0) { throw "could not parse any docs filter entries from $wf" }
+  # 2. The predicate's EXACT + PREFIXES literals (the ONE predicate).
+  $src = [System.IO.File]::ReadAllText($checks)
+  $mExact = [regex]::Match($src, '(?s)const EXACT: &\[&str\] = &\[(.*?)\];')
+  $mPrefix = [regex]::Match($src, '(?s)const PREFIXES: &\[&str\] = &\[(.*?)\];')
+  if (-not $mExact.Success) { throw "could not locate const EXACT in $checks" }
+  if (-not $mPrefix.Success) { throw "could not locate const PREFIXES in $checks" }
+  $exact = @([regex]::Matches($mExact.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  $prefixes = @([regex]::Matches($mPrefix.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  if ($exact.Count -eq 0 -or $prefixes.Count -eq 0) { throw "the predicate literals did not parse (exact=$($exact.Count), prefixes=$($prefixes.Count))" }
+  # 3. Coverage helpers (the predicate's literals vs a glob-translated workflow filter).
+  $predCovers = { param($probe)
+    if ($exact -contains $probe) { return $true }
+    foreach ($p in $prefixes) { if ($probe.StartsWith($p)) { return $true } }
+    return $false
+  }
+  $wfCovers = { param($probe)
+    foreach ($e in $entries) {
+      if ($e.EndsWith("/**")) { if ($probe.StartsWith($e.Substring(0, $e.Length - 2))) { return $true } }
+      elseif ($e.Contains("*")) { $p = $e.Substring(0, $e.IndexOf("*")); if ($probe.StartsWith($p)) { return $true } }
+      elseif ($probe -eq $e) { return $true }
+    }
+    return $false
+  }
+  # 4. A fixed probe set: every covered family, and the uncovered families (fail-closed).
+  $probes = @(
+    @{ p = "docs/ARCHITECTURE.md";                                 cover = $true },
+    @{ p = ".opencode/tests/pipeline-hygiene/functional.md";        cover = $true },
+    @{ p = ".opencode/scripts/pipeline-state.rs";                  cover = $true },
+    @{ p = ".opencode/scripts/pipeline/src/app/checks.rs";         cover = $true },
+    @{ p = ".opencode/scripts/check-navigation-prose-retired.ps1"; cover = $true },
+    @{ p = ".opencode/scripts/check-ports-seam.ps1";               cover = $true },
+    @{ p = ".opencode/scripts/check-ui-structure-retained.ps1";    cover = $true },
+    @{ p = ".github/workflows/validate.yml";                       cover = $true },
+    @{ p = ".github/workflows/validate-fast.yml";                  cover = $true },
+    @{ p = "research/spikes/3237-x.md";                            cover = $false },
+    @{ p = "opencode.json";                                        cover = $false },
+    @{ p = ".opencode/skills/pipeline-state/SKILL.md";             cover = $false },
+    @{ p = ".opencode/pipeline.json";                              cover = $false },
+    @{ p = ".opencode/scripts/verify-domain-boundary.ps1";         cover = $false }
+  )
+  foreach ($t in $probes) {
+    $pred = & $predCovers $t.p
+    if ([bool]$pred -ne $t.cover) { throw "the predicate disagrees with the expected coverage for [$($t.p)] (predicate=$pred expected=$($t.cover))" }
+    $wfHas = & $wfCovers $t.p
+    if ([bool]$wfHas -ne $t.cover) { throw "the validate.yml docs filter disagrees with the expected coverage for [$($t.p)] (workflow=$wfHas expected=$($t.cover))" }
+  }
+  # 5. Drift close: every workflow entry's family IS covered by the predicate (a NEW
+  #    workflow entry whose family the predicate does not know reddens here).
+  foreach ($e in $entries) {
+    if ($e.EndsWith("/**")) { $probe = $e.Substring(0, $e.Length - 2) + "PROBE.md" } else { $probe = $e }
+    if (-not (& $predCovers $probe)) { throw "a validate.yml docs filter entry is NOT covered by the predicate: [$e] (probe [$probe])" }
+  }
+  return "docs_validate_covers agrees with the validate.yml docs filter on $($probes.Count) probes ($($entries.Count) workflow entries, $($exact.Count) exact + $($prefixes.Count) prefix literals); the uncovered families stay fail-closed"
+}
+
 # #3237 (audit F-1/R-1): a MERGED SPEC RECORD must be correctable. The spike document
 # `research/spikes/3237-quantized-kv-cache.md` shipped on `main`, the audit found a wrong
 # figure in it, and NEITHER gate could land the correction: `MAINT_LANDING_PATHS` did not
@@ -8899,12 +9141,21 @@ Test-Script "a merged SPEC RECORD has a correction path: maint-pr lands research
     # --- GREEN: the SPEC gate carries a DECLARED record correction. ---
     [System.IO.File]::WriteAllText($dirtyContent, $record, [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum @($record)
+    # ST-1 R-1b: a `research/spikes`-only declared set is covered by NO required CI
+    # leg's path filter, so `maint-pr` requires only the `validate` rollup and DISCLOSES
+    # the skipped leg. Seed a green rollup so the reviewed merge is reachable.
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
     if ($LASTEXITCODE -ne 0) { throw "a declared research/spikes correction must be landable by the SPEC gate, got exit ${LASTEXITCODE}: $okStr" }
     if ($okStr -notmatch "STAGING SET DECLARED") { throw "the record correction must pass the declared-set gate, got: $okStr" }
     if ($okStr -notmatch "SPEC MAINT PR MERGED") { throw "the record correction must MERGE, got: $okStr" }
     if ($okStr -match "OUTSIDE the landing surface") { throw "research/spikes must be ON the spec landing surface, got: $okStr" }
+    # R-1b disclosure: the uncovered landing and the leg SKIPPED by design are named, so
+    # the weakness is visible rather than silent.
+    if ($okStr -notmatch "R-1b DISCLOSURE") { throw "an uncovered declared set must print the R-1b disclosure, got: $okStr" }
+    if ($okStr -notmatch "docs-validate") { throw "the R-1b disclosure must name the leg skipped by design, got: $okStr" }
+    if ($okStr -notmatch [regex]::Escape($record)) { throw "the R-1b disclosure must name the uncovered declared path, got: $okStr" }
     # --- RED: the MACHINE gate refuses the SAME declared path, by name. ---
     $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $record 2>&1
     $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
@@ -8943,6 +9194,7 @@ Test-Script "a merged SPEC RECORD has a correction path: maint-pr lands research
     Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "refs\maint\mrecord$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "local-refs\maint\mrecord$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "validate-check") -Force -ErrorAction SilentlyContinue
     Clear-StagingClaim $issueNum
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
@@ -9157,6 +9409,7 @@ Test-Script "porcelain parsing: a trimmed first status line still yields the rig
     Remove-Item -LiteralPath $reconciled -Force -ErrorAction SilentlyContinue
     [System.IO.File]::WriteAllText($headDiverged, "$first`nopencode.json", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText($baseEqual, "$first`nopencode.json", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "a trimmed first status line must still parse (exit $LASTEXITCODE): $outStr" }
@@ -9191,6 +9444,7 @@ Test-Script "maint-pr records success when the merge command errors but the PR i
     New-Item -ItemType File -Path $marker -Force | Out-Null
     New-Item -ItemType File -Path $cmdErr -Force | Out-Null
     Set-StagingClaim $issueNum $MaintAll
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "a MERGED PR must not fail the gate on a local checkout error: $outStr" }
@@ -9240,8 +9494,10 @@ Test-Script "post-audit -> cleanup requires the merged SPEC MAINT PR" {
     if ($blockedStr -notmatch "no merged SPEC MAINT PR recorded") { throw "Expected merged-gate block, got: $blockedStr" }
     $st = Mock-IssueState $issueNum
     if ($st.Labels -notcontains "post-audit") { throw "issue must stay post-audit after the blocked transition, got: $($st.Labels)" }
-    # Once the SPEC MAINT PR force-merges (--admin), the same transition succeeds.
+    # Once the SPEC MAINT PR merges through the reviewed route (no --admin), the same
+    # transition succeeds. ST-1: the covering `docs` leg must be green.
     New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
     Set-StagingClaim $issueNum $MaintAll
     & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1 | Out-Null
     $pout = & rust-script $ps --issue $issueNum --agent orchestrator --action transition --to-phase cleanup 2>&1
@@ -11015,6 +11271,8 @@ function Mock-DriveToCleanup([int]$IssueNum, [string]$TestedCommit) {
   if ($arStr -notmatch "AUDIT PASS -> POST-AUDIT") { throw "audit-record did not reach post-audit: $arStr" }
   & rust-script $ps --issue $IssueNum --agent curator --action record-improvement --reason "harness: close-guard scratch lesson" 2>&1 | Out-Null
   New-Item -ItemType File -Path (Join-Path $env:FREDO_MOCK_STORE "maint-dirty") -Force | Out-Null
+  # ST-1: maint-pr consults the check population; seed the covering `docs` leg green.
+  [System.IO.File]::WriteAllText((Join-Path $env:FREDO_MOCK_STORE "validate-check"), "success", [System.Text.UTF8Encoding]::new($false))
   Set-StagingClaim $IssueNum $MaintAll
   $mp = & rust-script $ps --issue $IssueNum --agent orchestrator --action maint-pr 2>&1
   $mpStr = if ($mp -is [array]) { $mp -join "`n" } else { "$mp" }

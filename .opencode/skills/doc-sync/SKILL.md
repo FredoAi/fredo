@@ -1,6 +1,6 @@
 ---
 name: doc-sync
-description: Syncs the product documentation and the pipeline's own run edits at the audit gate. Classifies the merged spec diff into the product-doc categories (ARCHITECTURE.md, CLI_GUIDE.md, SETUP.md, SECURITY.md, FAQ.md), patches the affected docs, then opens + force-merges (`--admin`) the consolidated SPEC MAINT PR through the machine (`maint-pr`). Use when the Orchestrator reaches the post-audit gate after a successful audit, or when the Auditor flags stale or missing product docs.
+description: Syncs the product documentation and the pipeline's own run edits at the audit gate. Classifies the merged spec diff into the product-doc categories (ARCHITECTURE.md, CLI_GUIDE.md, SETUP.md, SECURITY.md, FAQ.md), patches the affected docs, then opens + merges (reviewed, no `--admin`) the consolidated SPEC MAINT PR through the machine (`maint-pr`). Use when the Orchestrator reaches the post-audit gate after a successful audit, or when the Auditor flags stale or missing product docs.
 ---
 
 # Doc-Sync — The Gate Product-Doc + Pipeline Sync
@@ -11,7 +11,7 @@ At the audit gate the Orchestrator is the **product-doc owner**. The merged spec
 
 1. **Classify** the merged spec diff into the product-doc categories.
 2. **Patch** only the docs the diff actually affects.
-3. **Open the SPEC MAINT PR** through the machine's `maint-pr` action — a single `maint/<N>` PR carrying both the pipeline's own edits and the product docs — which the machine **force-merges** as the privileged writer (`--admin`, skipping the required `validate` status check — the repo has auto-merge disabled).
+3. **Open the SPEC MAINT PR** through the machine's `maint-pr` action — a single `maint/<N>` PR carrying both the pipeline's own edits and the product docs — which the machine **merges through the reviewed no-force route** (the covering required legs must have RUN and SUCCEEDED; `gh pr merge --squash`, no `--admin`).
 
 The **machine** performs the branch push, commit, PR, and merge. The Orchestrator has **no direct `main` write**; the single-writer rule has exactly **one** exception — the developer's `git push origin HEAD:spec/<N>` — and this skill adds none.
 
@@ -81,7 +81,7 @@ Edit only the categories Step 1 identified: `docs/ARCHITECTURE.md`, `docs/CLI_GU
 
 ### Step 4 — Open + merge the SPEC MAINT PR
 
-Run exactly this — the machine creates the branch `maint/<N>`, commits all the paths above, pushes, opens the PR, **force-merges it with `--admin`** (skipping the required `validate` check), and verifies the merge landed:
+Run exactly this — the machine creates the branch `maint/<N>`, commits all the paths above, pushes, opens the PR, **merges it through the reviewed no-force route** (the covering required legs must have RUN and SUCCEEDED; no `--admin`), and verifies the merge landed:
 
 ```
 rust-script .opencode/scripts/pipeline-state.rs --issue <N> --agent orchestrator --action maint-pr
