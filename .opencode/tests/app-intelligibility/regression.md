@@ -71,3 +71,35 @@
       per-turn pair) stay green — the new snapshot interface is additive to the description path.
 - [ ] **R-17.** `.opencode/tests/installable-apps/` — the installed-app install matrix and its frozen
       refusal codes stay unchanged (the snapshot path adds no install refusal code).
+
+## #3345 — Landing B (must not change)
+
+> The **must-not-change** baseline for the live snapshot + cross-webview read (#3345). These are the
+> plan's non-goals; a change to any of them is a FAIL. Landing A's `apps`/`AppReport` slice must stay
+> GREEN (G-514).
+
+- [ ] **R-18.** Landing A's `ConformanceReport.apps` / `AppReport` (the main-webview per-application
+      slice) is **UNCHANGED**: `buildConformanceReport` still produces `apps` with the same
+      `{appId, status, reason, snapshotObtained, componentCount}` shape and the same verdicts
+      (`conformance.ts`, `conformance.test.ts`); `hostings` is **ADDED**, not a replacement. The
+      Landing A assertions (`R-1`…`R-14` in that file) stay green.
+- [ ] **R-19.** The `AgentComponent` / `AppSnapshot` SHAPE is **unchanged** (exact field set,
+      `apps/ui/src/shared/app-agent/index.ts:66-85`) and the `@ui-sdk/*` pin
+      (`SDK_VERSION`, `sdk-pin-guard.mjs`) is untouched.
+- [ ] **R-20.** `MY_WINDOW` (`CompanionEntity.tsx:218`, `CompanionContext.tsx:125`) is **byte-identical**:
+      Landing B adds a NEW identity (`readHostingWebviewId`) and does NOT migrate teport/presence —
+      the `toWindow === MY_WINDOW` membership (`FredoCompanion.tsx:115`) is a preservation invariant
+      (the migration is #3293).
+- [ ] **R-21.** The installed tier's ACL surface is **unchanged**: no new command, no new capability,
+      no `core:*` for `installed-*` (`installed-app-commands.json:6-7`); `INSTALLED_APP_CSP`
+      (`scheme.rs:79`) is byte-identical; `default.json`'s grant set is unchanged.
+- [ ] **R-22.** The read path carries **NO per-app enablement branch** (`censusPerAppBranches` stays
+      empty, `conformance.ts:246-250`) and the declared `EXEMPT_SURFACES` set is unchanged — the
+      cross-webview gather adds no `if (appId === …)` branch.
+- [ ] **R-23.** `.opencode/tests/app-intelligibility/functional.md` F-1 … F-21 (the #3244 description +
+      per-turn pair AND the #3289 conformance check) stay green — Landing B is additive.
+
+## Neighbouring suites (run, do not duplicate) — #3345
+
+- [ ] **R-24.** `.opencode/tests/installable-apps/` — the install matrix and frozen refusal codes stay
+      unchanged (ST-4's beacon/route change adds no install refusal code).
