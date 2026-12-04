@@ -916,6 +916,8 @@ abstract class FredoApplicationClass<TProps = {}> {
 }
 ```
 
+**Agent-readable surface (Spec #3289, Landing A).** Every application also declares the components an agent may read, via `FredoApplicationClass.agentComponents()`. The declaration is published through the ONE Fredo-owned seam (`apps/ui/src/shared/app-agent/` — the sole `@ui-sdk/*` importer, where the beta is pinned), registered once per entry by `registerAppAgents()` (`apps/ui/src/main.tsx` and the served `apps/tauri/src/main.tsx`). A conformance check (`shared/app-agent/conformance.ts`) enumerates the application registry and reports, per application and per status, whether a snapshot with ≥1 named component is obtainable from the running app — reddening when an in-scope application exposes none, and never counting the ratified exemption set (`{ Doom, terminal, launcher }`) as coverage. The snapshot is the application's **own declaration** — the `@ui-sdk` agent bridge is **not** the read path (it can only see `@ui-sdk/*` primitives).
+
 ### Row Subscriptions
 
 Applications read live agent activity through the **RTDB row store** — a GraphQL-inspired typed query system over the canonical rows:
