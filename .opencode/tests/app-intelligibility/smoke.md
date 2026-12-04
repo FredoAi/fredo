@@ -16,3 +16,7 @@
 - [ ] **S-6 (feature-specific):** The per-turn **injection span** is emitted on a companion turn — a
       `telemetry_spans` query returns at least one record for the injection event on the tested head
       SHA.
+- [ ] **S-7 (feature-specific, #3289):** The **conformance check** runs and the app-author **seam** is
+      reachable in the main webview — a `tauri_webview_*` read of the check returns a `ConformanceReport`
+      with a non-null `denominator` and at least one `AppReport` whose `snapshotObtained === true`. (No
+      span is expected — this feature emits none; the receipt is the served-main-webview read.)
