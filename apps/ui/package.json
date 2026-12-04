@@ -11,7 +11,9 @@
         "build": "tsc && vite build",
         "typecheck": "tsc --noEmit",
         "test:run": "vitest run",
-        "contrast:gate": "vitest run src/app/theme/contrast"
+        "contrast:gate": "vitest run src/app/theme/contrast",
+        "composition:gate": "vitest run src/app/theme/composition",
+        "composition:selftest": "vitest run src/app/theme/composition/__tests__/selftest.test.ts"
     },
     "dependencies": {
         "@chakra-ui/react": "^3.2.2",
