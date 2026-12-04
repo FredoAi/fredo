@@ -100,6 +100,46 @@ the gate able to reach a wrong arm by the other path. (c) Route the machine half
 the Machinist with the failing step, the string it emitted, and the derivation you
 ran; do not patch the machine yourself, and do not edit the record to match.
 
+### A dispatched role's report is a CLAIM about an artifact, never the artifact (G-563)
+
+A role you dispatched can return a fluent, specific, internally consistent SUCCESS
+report for work that does not exist. On #3287 a `qa-expert` resume reported a push
+(`7ce8f53..c3c81d7`) for a commit that exists on **NO ref** — the remote branch and
+local HEAD were both still `7ce8f53` and the tree was clean — and a `tester` session
+returned two *"## Tests Runs PASS posted"* reports with no verdict comment on the
+issue, no `tests-runs.md` draft and no captures on disk, having booted the env and
+then confabulated the rest. Nothing fails loudly: at the report layer a fabricated
+success and a real one are byte-identical, so **the reporting agent is the one place a
+claim cannot be distinguished from an artifact.** The discipline is one cheap command
+per claim, taken BEFORE you act on it:
+
+- the report says **"pushed `<sha>`"** → read the remote branch's log and confirm the
+  commit is on it, before you advance the phase or trust the branch.
+- the report says **"verdict/comment posted"** → read the issue timeline (and check the
+  draft on disk) before you treat the round as evidenced.
+- the report says **"wrote `<file>`"** → read the file, or list the directory.
+
+**A `completed` result is not a completion.** A `<background-result state="completed">`
+can arrive PREMATURELY for a session that still continues — #3287's tester session
+reported `completed`, then `running`, then `completed` again — so completion is a fact
+about the artifact, never about the notification. Credit the work only once the
+artifact exists.
+
+When a claim does not verify, **re-derive on a FRESH session and name what did not
+exist**; a re-dispatch after an unverified report is a re-dispatch, not a resume, and
+never re-run the session that produced the claim. And do not over-read the signal in
+the other direction: a report that *looks* degraded is not evidence either way — the
+reflex to check the artifact is the whole rule, and it holds whether or not anything
+looked wrong.
+
+This is the report-side mirror of the dispatcher's own claim-and-re-derive rule
+(G-536/G-515): there your CLAIMS to the executor must be opened before the executor
+uses them; here the executor's report back must be verified against its artifact
+before YOU use it. **Distinct from G-537** (your own run cannot be the independent
+verification of what you dispatched), **G-518** (a call that never left you, so the
+child never started — here the child ran and its report is false), and **G-489** (a
+job that outlives its round and re-notifies late — here the notification is early).
+
 **A correct change whose timing is wrong is a wrong action (observation, #3241).**
 This run's sharpest instance: committing regenerated generated artefacts was the
 correct doctrine, and committing them when the decision was first made would have
