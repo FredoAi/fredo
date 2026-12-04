@@ -351,7 +351,8 @@
 ## #2870 extension — one-Fredo-at-home invariants (must-not-change)
 
 > Issue #2870 gives Fredo a home/away location: enabling the companion keeps him AT the centre seat; away
-> shows an empty-seat placeholder; every turn-on greets. **G-136 supersedes:** R-12's "companion ON ⇒
+> shows an empty-seat placeholder; the first-ever visible session greets (`#3287` — the per-turn-on fire
+> is retired). **G-136 supersedes:** R-12's "companion ON ⇒
 > mascot yields / OFF ⇒ mascot shown", R-14's "mascot presence gated by companion visibility", and
 > R-16/R-22's "main mascot suppressed" wording all pin the REMOVED `!companionPresent` gate — they are
 > superseded by the rows below (historical PASS records above are preserved, not deleted). R-24's control
