@@ -10,7 +10,8 @@
 #
 # MODES
 #   -Fixture <plan.md>   run check-ui-surface-declared.ps1 (the UI-surface gate) on that plan
-#   -SelfTest            run check-ui-surface-declared.ps1 -SelfTest (the eleven controls)
+#   -SelfTest            run check-ui-surface-declared.ps1 -SelfTest (the gate's own controls;
+#                        the count is read from the run's RESULT line, never a literal)
 #   -Census              run check-plan-drivability.ps1 (the ALREADY-GRANTED census, which now
 #                        invokes the UI-surface gate as a CHILD and merges the exit code -- REQ-10)
 #   -Issue <N>           pass an issue number instead of a fixture file

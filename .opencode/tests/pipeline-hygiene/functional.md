@@ -521,17 +521,20 @@ it in place.
   from a scratch copy → red; delete the `row: F-24` from the true claim → red (a row-less
   claim is not a contract). **Mutation that must redden the no-contract leg:** treat an empty
   copy contract as complete → 0.
-- [ ] F-30 (AC1 observability / REQ-9 — the instrument self-tests, and the count is asserted).
+- [ ] F-30 (AC1 observability / REQ-9 — the instrument self-tests, and the count is READ FROM THE RUN, not a literal).
   **Command:** `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest`
-  **Expected:** exit **0** (`EXIT: 0`); **exactly ELEVEN** numbered lines matching `CONTROL <n>`
-  each ending `PASS` — count them in the pasted output (G-524: a control that stops asserting must
-  move the count or the exit). **Edge:** the C6 `(guard)` row is UNNUMBERED and must be asserted
-  INSIDE one of the eleven; a 12th numbered control reddens this row and the ST-2 pin (whose
-  literal is "all eleven controls") — report it as the drift, do not re-count to fit. The count is
-  ELEVEN at the plan's current tip (C6 rows 1-11; C5's skeleton comment carries the same eleven).
-  **Mutation that must redden it:** make one control return `$true` unconditionally → its
-  planted bad fixture is no longer refused → the control's line moves to FAIL or the count
-  drops.
+  **Expected:** exit **0** (`EXIT: 0`) and the run's OWN `RESULT: CLEAN (N controls)` line; every
+  numbered `CONTROL <n>` line printed ends `PASS`. The count N is QUOTED FROM THE OUTPUT, never a
+  literal (G-524: a control that stops asserting must move the count or the exit). **At the #3308
+  tip ST-4 added controls 12/13**, so the run reads `RESULT: CLEAN (13 controls)` — but the row binds
+  the count the run ITSELF prints, not a number. **SUPERSESSION (#3308/ST-4):** the pre-#3308 literal
+  "exactly ELEVEN" is superseded — do NOT assert 11 (see F-45). **Edge:** the C6 `(guard)`
+  assertion is UNNUMBERED and is asserted INSIDE its numbered control; a control that silently stops
+  asserting reddens this row by moving the count or the exit. **Mutation that must redden it:** make
+  one control return `$true` unconditionally → its planted bad fixture is no longer refused → its
+  line moves to FAIL or the count drops. **Note:** the harness pin's label in
+  `.opencode/scripts/test-scripts.ps1` still reads "eleven controls" (ST-4 amended only the check) —
+  a cosmetic label, not this row's subject; its correction is ST-4's (outside the suite).
 - [ ] F-31 (the INSTRUMENT control, both directions in one session — G-520 non-vacuity).
   **Commands, back to back:** `-Fixture .../ac1-reasoned.md` → **exit 0**, then
   `-Fixture .../ac1-bare-na.md` → **exit 1**, then `-Fixture .../ac1-reasoned.md` → **exit 0**
@@ -561,8 +564,10 @@ it in place.
   **BASELINE:** the pre-change `Total:` quoted in the POSTED `## Developer ST-2 —
   verification` comment (G-405 non-draft). **Expected at the tested tip:** exit **0**;
   `Passed:` equals `Total:`; **no `Failed:` line** (absence, not `Failed: 0`); THREE lines
-  ending `PASS`: `  check-ui-surface-declared.ps1 ... PASS` (the syntax entry),
-  `  ui-surface-declared: -SelfTest passes all eleven controls ... PASS` (the new pin), and
+  ending `PASS`: `  check-ui-surface-declared.ps1 ... PASS` (the syntax entry), a
+  `  ui-surface-declared: -SelfTest passes … PASS` pin line (assert the LINE and its `PASS`
+  suffix — do NOT literalise the count word; quote the shipped label as it prints, which is
+  count-agnostic by this row's design), and
   `  plan-drivability: composes the UI-surface gate as a child (REQ-10) ... PASS` (the wiring
   assertion); and **`Total:` is strictly GREATER than the baseline** (`>`, never a literal
   number). **Why no delta is pinned:** P7 adds THREE `Test-Script`-family calls (the syntax-list
@@ -571,6 +576,10 @@ it in place.
   it:** delete an EXISTING `Test-Script` block → `Total:` no longer exceeds the baseline → red;
   remove any of the three new lines → its name line is absent → red. If the developer comment
   carries no `Total:` baseline, this row is **UNVERIFIED**, never PASS.
+  **Note (ST-4 count drift):** ST-4 amended ONLY `check-ui-surface-declared.ps1`, not
+  `test-scripts.ps1`, so this pin's label is unchanged; its count word is now STALE (the check
+  runs 13 controls, not eleven). This row asserts the pin line EXISTS and ends `PASS` — the
+  label's correction is ST-4's (outside the suite).
 - [ ] F-36 (REQ-10 — the census COMPOSES the gate as a child; `opencode.json` unchanged).
   **Legs:** (a) with `Read`, `.opencode/scripts/check-plan-drivability.ps1` (i) resolves the
   child — `$uiScript = Join-Path $PSScriptRoot "check-ui-surface-declared.ps1"`; (ii) invokes it
@@ -678,7 +687,8 @@ and is NOT touched.
   and `EXIT: 0`;
   (b) `... -Fixture .../dc-pinned-no-choices.md` → **exit 1**, output contains a `PROBLEM:` line
   NAMING the missing `**Design choices:**` marker, and `EXIT: 1`.
-  **FAILABILITY:** the two fixtures differ by EXACTLY the one `**Design choices:**` line, so
+  **FAILABILITY:** the two fixtures' `## UI/UX Expert` sections differ by EXACTLY the one
+  `**Design choices:**` line, so
   (a)→0 / (b)→1 is the whole AC.
   **DIFFERENCE (G-520):** a check that ignores the new rule reads (b) as `RESULT: CLEAN` /
   `EXIT: 0` — identical to (a) — so the pair is what makes the reading evidence; (a) alone also
@@ -691,17 +701,22 @@ and is NOT touched.
   without the UI/UX Expert's context.
 - [ ] F-40 (AC1 — the rule counts the three LABELS, not merely the marker token).
   **Legs:** `-Fixture .../dc-pinned-choices-missing-label.md` → **exit 1** (the line omits
-  `motion-or-state:`); `-Fixture .../dc-pinned-choices-placeholder.md` → **exit 1** (the values are
-  `<value>` placeholders); `-Fixture .../dc-pinned-with-choices.md` → **exit 0** (all three labels,
-  real values).
+  `motion-or-state:`, so it is a partial record — DEFINITE against ST-4's stated three-label rule);
+  `-Fixture .../dc-pinned-with-choices.md` → **exit 0** (all three labels, real values);
+  `-Fixture .../dc-pinned-choices-placeholder.md` → **PROBE** (all three labels, but `<value>`
+  values — its refusal depends on ST-4 validating the VALUES; quote whichever reading the run gives
+  and treat a `CLEAN`/exit-0 here as the FINDING, never a silent pass — see REQUIRES EXECUTION below).
   **FAILABILITY / DIFFERENCE:** a check satisfied by the marker token alone reads the missing-label
   fixture as 0; a check that does not validate values reads the placeholder fixture as 0.
   **Mutation that must redden the missing-label leg:** count the marker only → 0. **Mutation that
   must redden the placeholder leg:** drop the value-validity rule → 0.
-  **REQUIRES EXECUTION (G-538):** the placeholder leg's refusal depends on ST-4 validating each
-  label's SEMANTIC value (reusing the `Test-Value` placeholder rule). If ST-4 counts labels alone,
-  the placeholder fixture reads 0 — that reading IS the finding; the step that catches it is reading
-  the check's own `-SelfTest` output against this predicate.
+  **REQUIRES EXECUTION (G-538):** whether the SHIPPED `Test-Choices` (ST-4, landed at the #3308 tip)
+  validates each label's SEMANTIC value — reusing the `Test-Value` placeholder rule — is
+  UNCONFIRMED: the ST-1..ST-4 verification receipt exercised only the with/without-choices pair
+  (`dc-pinned-with-choices.md` → 0, `dc-pinned-no-choices.md` → 1), not the missing-label or
+  placeholder fixtures. If the shipped rule counts labels alone, the placeholder fixture reads
+  `CLEAN` — that reading IS the finding; the catching step is reading the shipped check's own
+  `-SelfTest` output against this predicate.
 - [ ] F-41 (AC2 — ONE mechanism + its per-task cost, in the POSTED plan).
   **Command / read:** `gh issue view 3308 --json comments --jq ".comments[].body"` (the tester holds
   `gh issue view*`) — find the posted `## Triage Plan`; read its `## Software Architect` → Mechanism
@@ -713,15 +728,30 @@ and is NOT touched.
   defect. **PRODUCIBILITY:** the posted comment is the durable record;
   `.opencode/tmp/3308/triage-plan.md` is consumed by the transition (G-415). **Mutation that must
   redden it:** drop the cost sentence from the plan → no cost statement remains to read.
-- [ ] F-42 (AC3 — the retired sentence is gone; the contradiction is resolved).
-  **Command:** `rg -n "no skill loading needed" .` (or the committed `Grep` tool). **Expected:** the
-  ONLY hit is the dated research control `research/49-pipeline-ui-ux-changes.md:64` (the architect's
-  S2); `.opencode/skills/frontend-design/SKILL.md` carries NO such literal, and its § Capsule
-  Integration states the carry obligation (ST-2).
-  **FAILABILITY:** the pre-change tree hits `SKILL.md:277`; post-fix a hit at `SKILL.md:277` IS the
-  defect. **Mutation that must redden it:** restore the literal at `SKILL.md:277` → the search
-  returns it. **Edge:** the genuine remaining hit (S2) is the byte-identical control named in the
-  plan's executed stale-set disposition table (G-444).
+- [ ] F-42 (AC3 — the retired sentence is gone from the CARRIERS; the contradiction is resolved).
+  **Legs, one session, from the repo root:**
+  (a) `rg -n "no skill loading needed" .opencode/skills docs/agentic-pipeline` → **ZERO hits** — the
+  two CARRIER roots (the `frontend-design` skill and the pipeline playbooks/templates). The retired
+  clause is absent from every carrier after ST-2's in-place re-cut of `SKILL.md:277`.
+  (b) `rg -n "skill loading needed" .opencode/skills/frontend-design/SKILL.md` → **ZERO hits** — the
+  PARTIAL form catches a survivor split across a line break inside the re-cut file (the phrase is
+  wrapped in the research record, so an exact-phrase search alone is not a whole-file proof).
+  (c) `Read` `.opencode/skills/frontend-design/SKILL.md` § Capsule Integration: the sentence at
+  `:277` now states the CARRY obligation (the direction + its derived choices live in the dispatch
+  artefact) and the "Orchestrator checks the PR" clause survives; the retired
+  "no skill loading needed at Developer level" clause is GONE.
+  **FAILABILITY:** the pre-change tree hits `SKILL.md:277`; post-fix ANY hit under either carrier
+  root IS the defect. **Mutation that must redden it:** restore the clause at `SKILL.md:277` → (a)
+  and (b) return it and (c) re-reads the retired wording.
+  **ALLOWLIST (G-430/G-431):** a spanning repo-wide search legitimately returns residuals that are
+  NOT carriers and NOT failures — the dated research RECORD `research/49-pipeline-ui-ux-changes.md`
+  (the phrase is wrapped across `:64-65`, so a line-based exact-phrase search does not even return
+  it; it documents the pre-#3308 state and is an evidence RECORD, not a doc asserting the mechanism)
+  and THIS suite's own row text. Neither asserts the weaker mechanism, so the repo-wide count is NOT
+  required to be zero — the CARRIER-scoped zero in (a) is the predicate. **Do NOT emit a repo-wide
+  search command string for the retired phrase in this suite** (that command re-creates the G-430
+  self-hit); keep every such command scoped to the carrier roots. (a)/(b) may equally be driven with
+  the committed `Grep` tool scoped to the same paths.
 - [ ] F-43 (AC4 — a NON-UI capsule pays nothing; the requirement is GATED, not unconditional).
   **Legs:** `-Fixture .../dc-non-ui-na.md` → **exit 0**, `RESULT: CLEAN`, `EXIT: 0` (no
   `**Design choices:**` line present or required); `-Fixture .../dc-pinned-no-choices.md` →
@@ -742,10 +772,10 @@ and is NOT touched.
 - [ ] F-45 (ST-4 — the amended gate's OWN self-test is green, and its control count is read from the RUN OUTPUT, not a literal).
   **Command:** `... -SelfTest` → **exit 0** (`EXIT: 0`); count the `CONTROL <n>` lines ending
   `PASS` in the pasted output.
-  **Expected:** exit 0 AND the run's own `RESULT: CLEAN (N controls)` line; the count is quoted from
-  the run, never asserted as a literal. **SUPERSESSION:** F-30's literal "exactly ELEVEN" is
-  superseded by ST-4 (which adds controls); F-30 must be re-read as "the count from the run output"
-  once ST-4 lands. **Mutation that must redden it:** make one control return clean unconditionally →
+  **Expected:** exit 0 AND the run's own `RESULT: CLEAN (13 controls)` line at the #3308 tip; the
+  count is quoted from the run, never asserted as a literal. **SUPERSESSION (RESOLVED):** F-30's
+  literal "exactly ELEVEN" was superseded by ST-4's added controls 12/13, and **F-30 has been
+  RE-CUT** to read the count from the run output — F-45 and F-30 now agree. **Mutation that must redden it:** make one control return clean unconditionally →
   its planted bad fixture is no longer refused → the control's line moves to FAIL or the count
   drops.
   **REQUIRES EXECUTION (G-538):** the count is only knowable from the amended script's output; the
