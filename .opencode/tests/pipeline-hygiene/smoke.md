@@ -59,7 +59,8 @@ Run these THREE before the functional set. **Verification policy: `static`** (no
 
 - [ ] S-13: The new check exists, parses, and self-tests —
   `powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest`
-  exits **0** (`EXIT: 0`) and prints a `CONTROL` line per control (exactly ELEVEN, counted — F-30).
+  exits **0** (`EXIT: 0`) and prints a `CONTROL` line per control; the count is read from the run's
+  own `RESULT: CLEAN (N controls)` line (13 at the #3308 tip — F-30/F-45), never a literal.
   **Reddens when:** ST-1 was not delivered (the runner prints `ERROR: runner could not find …` and
   exits 2) or a control stopped asserting.
 - [ ] S-14: The check refuses the planted bad fixture and accepts the clean one —
