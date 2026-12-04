@@ -247,7 +247,8 @@
 > registry in the **main webview** and reports, per application, whether a snapshot with ≥1 named
 > component is obtained **from the running app**; the dependency is **pinned behind ONE Fredo-owned
 > seam**; no second read source exists. **AC2 (liveness) and AC6 (cross-webview reachability +
-> addressability) are #3345 — Landing B, NOT tested here.**
+> addressability) are #3345 — Landing B: they ARE tested in this suite (see the `## #3345 — Landing B`
+> section below, rows F-22 … F-30).**
 >
 > **Policy:** this feature is **`live`** — AC1 (a snapshot from the running app) and AC3 (the check
 > reddens and passes) are runtime observables; AC4's import census / pin singularity and AC5's
@@ -359,3 +360,132 @@
 > module plus a build/test conformance check — nothing is seen or interacted with by a user), so the
 > single-sourced `A11Y-FOCUS` / `A11Y-REDUCED-MOTION` / `A11Y-TARGET-SIZE` rows are **not required** and are
 > **not carried**. This omission is recorded, not an unseen gap.
+
+## #3345 — Landing B: live state + cross-webview reachability + addressability
+
+> Added by spec **#3345** (Landing B = AC2 + AC6). Landing A's `## #3289` section asserted the
+> check reads the MAIN webview only; **these rows make the per-hosting read real** and re-cut the
+> stale sentence at the top of the `## #3289` section.
+>
+> **Sampled app (QA-picked, pending Architect confirm):** `wireframe` — `showable`, module-scoped
+> store populated before first render, client-only. **Installed-leg fixture:** the existing
+> `qa3244-untaught` (no generator change — ST-4's seam projects the live DOM generically).
+>
+> **Policy:** these rows live inside the **`live`** plan; AC2 and the two AC6 halves are runtime
+> observables. **R-2d is a prove-a-negative STATIC row** sitting inside the live plan (config/const
+> census, G-408). The installed-`<id>` leg's receipt is the **host `telemetry_spans` row** — NEVER
+> `tauri_webview_*` (an `installed-*` window is unreachable by design, `fixtures/README.md` §5);
+> the bundle hostings (main, `app-<appId>`) ARE reachable by `tauri_webview_*`.
+
+- [ ] **F-22 (R-1a, LIVE).** Open the sampled app **`wireframe`**; drive a visible state change via
+      its own control plane (click `[data-testid="wireframe-insert"]`, then a
+      `[data-testid="wireframe-insert-item"]`), then read the NEXT snapshot through the seam.
+  - **Expected:** the post-change snapshot's component set or a component `value` **DIFFERS** from
+    the pre-change read and reflects the new document state.
+  - **Control (FAIL, G-520):** the pre-change tree's `WireframeFeature.agentComponents()` returns the
+    static `[this.agentSurfaceComponent()]` (`WireframeFeature.tsx:38`) → the before/after reads are
+    **byte-identical** → RED. Revert ST-3 and the row MUST redden.
+  - **Population (G-524):** `wireframe` in ONE hosting (the main webview; the store is per-bundle).
+  - **Record:** `tauri_webview_*` `execute_js`/DOM read of the snapshot in the served main webview +
+    the committed report artifact. (NOT a `.opencode/tmp/3345/` draft — G-415.)
+  - **Edge:** a value-equal mutation is a legitimate no-op (`reduceDocument` → null,
+    `wireframeDocumentStore.ts:609`) — use a lever that commits; a snapshot that "changes" only by a
+    fresh object identity or a re-sampled clock FAILS.
+
+- [ ] **F-23 (R-1b, LIVE).** Freshly open `wireframe` and read the snapshot on the **FIRST** read
+      (no wait-one-render).
+  - **Expected:** ≥1 named component on the first read, with no delay.
+  - **Control (FAIL, G-520):** move the live source into post-commit state (a `useEffect`-set
+    `useRef`/`useState`) → the first read is empty → RED; the correct source is module-scoped and
+    populated before the first React commit (`wireframeDocumentStore.ts:209,248`).
+  - **Record:** `tauri_webview_*` read on open.
+  - **Edge:** the store survives open→close→open — a first read after **RE-open** must also be
+    populated; a read that succeeds only on the 2nd call FAILS.
+
+- [ ] **F-24 (R-2a, LIVE).** Render `wireframe` in the **main webview** AND its own `app-wireframe`
+      window; install+open the fixture **`qa3244-untaught`** in its own `installed-qa3244-untaught`
+      webview; run `gatherHostingSnapshots` / the conformance check; read `ConformanceReport.hostings`.
+  - **Expected:** one `HostingRow` per hosting with `snapshotObtained: true` and `componentCount >= 1`
+    — the main host, `app-wireframe`, and `installed-qa3244-untaught` (a third-party installed app).
+  - **Control (FAIL, G-520):** the pre-change tree has NO `hostings` field, each bundle reads only its
+    OWN module-scoped map (disjoint, `index.ts:100`), and the installed tier has no map → the
+    2-bundle + installed reading is unreachable → RED.
+  - **Evidence PER HOSTING (state which applies):** `main` + `app-wireframe` → a `tauri_webview_*`
+    read; `installed-qa3244-untaught` → the host `telemetry_spans` row on the installed ingress
+    channel (the generalised `installed.beacon.ingress` or the sibling `__fredo/` route's span —
+    ST-4's deliverable) + the committed report artifact. **Never `tauri_webview_*`, never a native
+    gesture, for the installed leg.**
+  - **Edge:** a missing expected webview must read not-obtained, not silently absent (the host
+    enumerates the EXPECTED hosting set — G-520); an app readable in main but not in its own window
+    is RED.
+
+- [ ] **F-25 (R-2b, LIVE).** Read the report's per-`(appId, hostingId)` rows; then drive F-28's
+      control (remove the seam from the app's own window) for `wireframe`.
+  - **Expected:** ONE row per `(appId, hostingId)`; the induced failure string **NAMES BOTH** — app
+    `wireframe` in hosting `app-wireframe`.
+  - **Control (FAIL):** a report collapsing to per-application only (the pre-change `apps` slice)
+    cannot name the hosting → RED.
+  - **Record:** report artifact + `tauri_webview_*` read.
+  - **Edge:** an app readable in main and unreadable in its window must be a failure naming both; a
+    report naming only the app FAILS; an unknown `hostingId` token FAILS.
+
+- [ ] **F-26 (R-2c, LIVE + STATIC pin).** (a) Pin: assert `hostingIdFromLabel` over the shipped label
+      space. (b) Live: open **TWO** app windows (`app-wireframe`, `app-mission-monitor`) and read each
+      window's `readHostingWebviewId()`.
+  - **Expected:** `hostingIdFromLabel('app-wireframe') === 'app-wireframe'` and `!== 'main'`;
+    `hostingIdFromLabel('app-wireframe') !== hostingIdFromLabel('app-mission-monitor')`; live: the two
+    RUNNING windows report **DISTINCT** identities, neither `'main'`.
+  - **Control (FAIL, G-520):** today's `MY_WINDOW` reads `'main'` for an `app-*` window
+    (`CompanionEntity.tsx:218`) → a row asserting the app-window identity is `'main'` **REDDENS**;
+    collapsing two windows onto one identity reddens the distinctness assertion.
+  - **Record:** the committed `apps/ui/src/shared/window-system/__tests__/windowIdentity.test.ts` pin
+    (the STATIC half) + a `tauri_webview_*` read of the reported identity in each window (the LIVE half).
+  - **Edge:** a pure pin alone is not the live proof — the live leg reads the identity from each
+    RUNNING window; `MY_WINDOW` must stay byte-identical (preservation, G-514); a window reading
+    `'main'` FAILS.
+
+- [ ] **F-27 (R-2d, STATIC + live corroboration).** Census `capabilities/**`, `permissions/**` and
+      `runtime/capability_guard.rs` against the Landing A base; assert `INSTALLED_APP_CSP`
+      (`scheme.rs:79`) byte-identical; confirm the seam is host-authored, `include_str!`-embedded and
+      injected via `Webview::eval`.
+  - **Expected:** NO new command, NO new capability — the installed tier's grant set is still exactly
+    `allow-installed-app-invoke` (`installed-app-commands.json:7`); `default.json`'s grant set
+    unchanged; `INSTALLED_APP_CSP` byte-identical.
+  - **Control (FAIL, G-408):** add ANY command/capability → the census reddens; the instrument parses
+    the capability JSON directly, independent of the claim.
+  - **Record:** the direct parse + the committed gate wrapper; live corroboration = the SAME run's
+    installed `telemetry_spans` row (F-24).
+  - **Edge:** a TEST-ONLY host inject/read path (REFUSED) must not be conflated with ST-4's shipped
+    product seam; a widened CSP directive FAILS.
+
+- [ ] **F-28 (R-2e-1, LIVE — reddening control).** Remove the read seam from **ONE** hosting (the
+      sampled app's own `app-wireframe` window) and run the check.
+  - **Expected:** that `(wireframe, app-wireframe)` row reads `snapshotObtained: false` AND the report
+    reads NOT conforming (`passed: false`), naming BOTH `appId` and `hostingId`.
+  - **Control (non-vacuity close):** restore the seam → the row reads obtained and the report IS
+    conforming.
+  - **Record:** report artifact + `tauri_webview_*` read.
+  - **Edge:** the removal must be confined to ONE hosting; a report that stays conforming under the
+    removal is a FAIL.
+
+- [ ] **F-29 (R-2e-2, LIVE + STATIC pin — reddening control).** Collapse two windows onto one
+      identity and run the check.
+  - **Expected:** the addressability (distinctness) assertion **REDDENS**, naming the collapsed identity.
+  - **Control (non-vacuity close):** distinct identities → the assertion is green.
+  - **Record:** the committed `windowIdentity.test.ts` control + report artifact.
+  - **Edge:** a distinctness assertion that passes with both windows reporting `'main'` is VACUOUS
+    (today's behaviour) → FAIL; the control MUST read the app-window identity, never `MY_WINDOW`.
+
+- [ ] **F-30 (R-2e-3, LIVE — non-vacuity).** Run the check on the conforming shipped tree.
+  - **Expected:** `passed: true`; every hosted `(appId, hostingId)` row `snapshotObtained: true`.
+  - **Control:** F-28 / F-29 make it RED.
+  - **Record:** report artifact + `tauri_webview_*` read (main/app hostings) + the installed
+    `telemetry_spans` row.
+  - **Edge:** a check that can only pass is a FAIL.
+
+## #3345 — perceptual a11y (OMITTED — recorded)
+
+> The `## UI/UX Expert` section declares `**Motion/chrome:** none` (the deliverable is a non-visual
+> seam + identity module + conformance check — nothing is seen or interacted with by a user), so the
+> single-sourced `A11Y-FOCUS` / `A11Y-REDUCED-MOTION` / `A11Y-TARGET-SIZE` rows are **not required**
+> and are **not carried**. This omission is recorded, not an unseen gap.
