@@ -195,8 +195,8 @@ pub(crate) fn reconcile_lossless_path(dir: &std::path::Path, path: &str, class: 
 // deliverable is not "work that would be lost", it is work that would be
 // PUBLISHED. While a second spec holds the root lease (`align-root`), the serving
 // checkout IS that spec's tree, so its artefacts are indistinguishable from the
-// closing spec's post-audit edits — and this gate force-merges with `--admin`,
-// skipping the required check. Three harms, in increasing severity:
+// closing spec's post-audit edits — and this gate stages the whole surface by path.
+// Three harms, in increasing severity:
 //   1. unreviewed work lands on `main` before that spec's own audit;
 //   2. the other spec's audit obligation is EMPTIED — its later merge is a no-op
 //      over a diff that no longer contains the change it is owed (the G-521 class
@@ -821,8 +821,9 @@ pub(crate) fn last_staging_refusal(issue: u32) -> Option<String> {
 // scripts and `pipeline-state.rs` — NOT on `research/**`. A research-only machine landing
 // therefore reaches the keep with `docs-validate: SKIPPED` and is refused as
 // not-reviewable-green, correctly but uselessly: a surface that exists and cannot be
-// landed is not a correction path. The spec gate carries no such dependency (it is the
-// privileged writer, `--admin`, for the closing spec's own record).
+// landed is not a correction path. The spec gate carries no such dependency: it requires
+// only the leg(s) its declared paths' filters cover (`docs-validate` for a `docs/**` set,
+// NONE for a `research/**` one) and merges reviewed, without `--admin`.
 //
 // The widening stays BOUNDED: `maint-pr` still lands only a DECLARED set that must be
 // SET-EQUAL to the dirty in-domain paths, and every path must still attribute to this run
@@ -894,6 +895,20 @@ pub(crate) struct MaintScan {
     /// Every dirty path under `pathspec` (porcelain, tracked or untracked). The strict
     /// reading of "dirty in-domain": the set a declaration must be equal to.
     pub(crate) dirty_scoped: Vec<String>,
+    /// The UNTRACKED (`??`) subset of `dirty_scoped` — the ONLY population the
+    /// foreign-suite carve-out may consult (a tracked modification is never exempt).
+    pub(crate) untracked_scoped: Vec<String>,
+}
+
+
+/// True iff `path` is the ONE exempt member of the machine landing surface: an
+/// **UNTRACKED** path under `.opencode/tests` that `untracked_scoped` names. A foreign
+/// spec's durable suite is not this landing's to carry and must not BLOCK it (#3305) —
+/// but the exemption is ONE enumerated member, never a class (G-522): the `??` code
+/// marks a path git does not track at all, so a TRACKED dirty `.opencode/tests/**` path
+/// is still refused, and nothing outside `.opencode/tests/` is ever exempt.
+pub(crate) fn is_foreign_untracked_suite(path: &str, untracked_scoped: &[String]) -> bool {
+    path.starts_with(".opencode/tests/") && untracked_scoped.iter().any(|p| p == path)
 }
 
 
@@ -918,8 +933,18 @@ pub(crate) fn maint_scan(root: &std::path::Path, pathspec: &[&str]) -> anyhow::R
     // path robustly (a fixed column offset mis-read the FIRST line — #3145).
     let mut st: Vec<&str> = vec!["status", "--porcelain", "--"];
     st.extend(pathspec.iter().copied());
-    let dirty_scoped: Vec<String> = run_cmd("git", &st)?
+    let porcelain_scoped = run_cmd("git", &st)?;
+    let dirty_scoped: Vec<String> = porcelain_scoped
         .lines()
+        .filter_map(porcelain_path)
+        .collect();
+    // The UNTRACKED subset — the ONE population the `.opencode/tests` carve-out may
+    // consult. A `??` code (or the whitespace-trimmed `?`) marks a path git does not
+    // track at all, so it has no committed copy at either rev; a tracked modification
+    // is NEVER exempt. Mirrors how `dirty_all` classifies untracked below.
+    let untracked_scoped: Vec<String> = porcelain_scoped
+        .lines()
+        .filter(|line| line.get(..2).unwrap_or("").trim().contains('?'))
         .filter_map(porcelain_path)
         .collect();
     let dirty_all_raw = run_cmd("git", &["status", "--porcelain"])?;
@@ -932,8 +957,8 @@ pub(crate) fn maint_scan(root: &std::path::Path, pathspec: &[&str]) -> anyhow::R
     let mut real_dirty: Vec<String> = Vec::new();
     // The OWNERSHIP set: the `Real` paths filtered to the PR's committed path set.
     // Distinct from `real_dirty` — that one is "blocks the switch" (the full dirty ×
-    // changed intersection, any path), this one is "would be PUBLISHED" (only what
-    // `git add -- <pathspec>` will stage).
+    // changed intersection, any path), this one is "would be PUBLISHED" (a path under
+    // the landing surface that staging could carry).
     let mut landing: Vec<String> = Vec::new();
     let mut exempt: Vec<(String, MaintDirty)> = Vec::new();
     for (code, path) in &dirty_all {
@@ -974,7 +999,10 @@ pub(crate) fn maint_scan(root: &std::path::Path, pathspec: &[&str]) -> anyhow::R
     let mut dirty_scoped = dirty_scoped;
     dirty_scoped.sort();
     dirty_scoped.dedup();
-    Ok(MaintScan { landing, real_dirty, exempt, dirty_scoped })
+    let mut untracked_scoped = untracked_scoped;
+    untracked_scoped.sort();
+    untracked_scoped.dedup();
+    Ok(MaintScan { landing, real_dirty, exempt, dirty_scoped, untracked_scoped })
 }
 
 
@@ -1074,14 +1102,19 @@ pub(crate) fn pathspec_clobber_guard(root: &std::path::Path, pathspec: &[&str], 
 }
 
 
-/// Create/reset `branch` on the CURRENT `origin/main`, stage exactly `pathspec`, and
-/// commit with `title` as the message. The message goes via a FILE (G-268: an inline
-/// `-m` carrying a `#` reference is sandbox-denied for agents; the file form is
-/// uniformly safe for the machine).
-pub(crate) fn commit_paths_on_branch(branch: &str, pathspec: &[&str], title: &str) -> anyhow::Result<()> {
+/// Create/reset `branch` on the CURRENT `origin/main`, stage EXACTLY `add_paths` (the
+/// DECLARED landing set — never the whole surface), and commit with `title` as the
+/// message. The message goes via a FILE (G-268: an inline `-m` carrying a `#` reference
+/// is sandbox-denied for agents; the file form is uniformly safe for the machine).
+///
+/// Scoping `git add` to the DECLARED set is the STRUCTURAL half of the closed-world
+/// boundary (M2): even where a refusal layer is bypassed, nothing foreign can ride
+/// along, because the staging names only the paths this run declared. `git checkout -B`
+/// bases the branch on `origin/main` and needs no pathspec.
+pub(crate) fn commit_paths_on_branch(branch: &str, add_paths: &[&str], title: &str) -> anyhow::Result<()> {
     run_cmd("git", &["checkout", "-B", branch, "origin/main"])?;
     let mut add: Vec<&str> = vec!["add", "--"];
-    add.extend(pathspec.iter().copied());
+    add.extend(add_paths.iter().copied());
     run_cmd("git", &add)?;
     let msg_file = project_root()?.join(".opencode").join("tmp").join(format!("maint-commit-{}.txt", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(msg_file.parent().unwrap())?;

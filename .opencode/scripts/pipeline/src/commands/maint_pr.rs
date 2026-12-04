@@ -32,10 +32,12 @@ pub(crate) fn run_waive(a: &ActionArgs) -> anyhow::Result<()> {
 ///   - the pipeline's own edits — `docs/agentic-pipeline/`, `.opencode/skills/`,
 ///     `.opencode/scripts/`, `.opencode/pipeline.json`, `opencode.json`; and
 ///   - the product docs — ARCHITECTURE/CLI_GUIDE/SETUP/SECURITY/FAQ.
-/// The PR is FORCE-merged as the privileged writer (`gh pr merge --admin --squash`)
-/// — the repo has auto-merge DISABLED (`allow_auto_merge: false`), so `--auto` fails
-/// outright, and the human chose the admin bypass (it SKIPS the required `validate`
-/// status check). `--delete-branch` is deliberately NOT passed: gh implements it with
+///
+/// The PR is merged through the SAME REVIEWED route `land-machine-pr` uses
+/// (`gh pr merge --squash`, NO `--admin`): the machine waits for the leg(s) whose CI
+/// path filters cover the DECLARED set to have RUN and SUCCEEDED (`await_checks` over
+/// `covering_required_legs`), then merges and verifies the PR's STATE. `--delete-branch`
+/// is deliberately NOT passed: gh implements it with
 /// a LOCAL checkout of the base branch in the SERVING checkout, and when that
 /// checkout refuses (an EOL-only artefact — #3192) gh exits non-zero AFTER the remote
 /// merge already landed, reporting failure for a merge that succeeded. The remote
@@ -152,9 +154,9 @@ pub(crate) fn post_audit_maint_pr(
     let declared = declared_staging_set(issue, &[])?;
     assert_declared_in_domain(EventSink::Issue(issue), actor, phase, &declared, paths)?;
     // --- OWNERSHIP: never sweep ANOTHER live branch's deliverable into a merge -----
-    // Independent of the declaration: content-loss is silent about authorship, and
-    // this gate merges with `--admin`, skipping the required check. It also refuses an
-    // UNATTRIBUTED path (no owner, no record) instead of noting it.
+    // Independent of the declaration: content-loss is silent about authorship, and a
+    // path carrying another spec's deliverable would be PUBLISHED by this merge. It also
+    // refuses an UNATTRIBUTED path (no owner, no record) instead of noting it.
     attribute_landing_paths(
         EventSink::Issue(issue),
         &format!("#{}", issue),
@@ -175,8 +177,12 @@ pub(crate) fn post_audit_maint_pr(
     let pr_title = title
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Spec #{}: maintenance sync", issue));
-    // Create/reset the branch on origin/main, carrying the working-tree edits.
-    commit_paths_on_branch(&branch, paths, &pr_title)?;
+    // Create/reset the branch on origin/main and stage EXACTLY the declared set — set-
+    // equal to the dirty in-domain paths by `assert_declared_landing` above, so this
+    // stages the same content as the whole surface while naming only what this run
+    // declared.
+    let declared_refs: Vec<&str> = declared.iter().map(|s| s.as_str()).collect();
+    commit_paths_on_branch(&branch, &declared_refs, &pr_title)?;
     let body = match body_file {
         Some(f) => std::fs::read_to_string(f).unwrap_or_else(|_| format!("Post-audit maintenance sync for #{}.", issue)),
         None => format!("Post-audit maintenance sync for #{}.", issue),
@@ -185,9 +191,11 @@ pub(crate) fn post_audit_maint_pr(
     // replays the stale commit — close it, drop the stale head, push the freshly-based
     // branch, open a clean PR (see `open_or_replace_maint_pr`).
     let (pr_n, url) = open_or_replace_maint_pr(&branch, &pr_title, &body)?;
-    // FORCE-merge as the privileged writer (`--admin`): the repo has auto-merge
-    // DISABLED (`allow_auto_merge: false`), so `--auto` fails outright. The admin
-    // bypass SKIPS the required `validate` status check — the human's call.
+    // REVIEWED merge (M1): wait for the leg(s) whose CI path filters cover the DECLARED
+    // set to have RUN and SUCCEEDED, then merge WITHOUT `--admin` (and without `--auto`
+    // — auto-merge is DISABLED, `allow_auto_merge: false`). An EMPTY covering set is
+    // R-1b: no leg's filter covers this landing (e.g. a `research/spikes/**`-only set),
+    // so only the `validate` rollup is required — DISCLOSED below, never silent.
     //
     // NOT `--delete-branch` (#3192): gh implements that flag with a LOCAL `git
     // checkout` of the base branch in the SERVING checkout to delete the head ref.
@@ -200,7 +208,17 @@ pub(crate) fn post_audit_maint_pr(
     // Fail-closed correctness: the command's exit status is NOT the verdict — the
     // PR's STATE is. `await_maint_pr_merged` verifies it; a MERGED PR records
     // success (flagged when the command complained), anything else errors.
-    let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--admin", "--squash"]);
+    let covering = covering_required_legs(&declared);
+    if covering.is_empty() {
+        println!(
+            "R-1b DISCLOSURE: the declared landing set is covered by NO required CI leg's path filter, so only the `validate` rollup is required to be SUCCESS for this SPEC MAINT PR — the leg normally required for a covered landing (`docs-validate`) is SKIPPED by design here. This is weaker than a covered landing and is stated, never silent. Declared set: {}.",
+            declared.join(", ")
+        );
+    } else {
+        println!("REQUIRED LEGS for this landing: {}", covering.join(", "));
+    }
+    await_checks(&pr_n, &covering)?;
+    let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
     await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
         Ok(_) => e,
         Err(me) => anyhow::anyhow!("{} (the merge command also failed: {})", e, me),
@@ -246,11 +264,11 @@ pub(crate) fn post_audit_maint_pr(
 
 
 /// Post-merge VERIFICATION: poll `gh pr view <pr> --json state,mergeStateStatus`
-/// on a bounded interval until the SPEC MAINT PR is MERGED. With the forced
-/// (`--admin`) merge this resolves on the FIRST poll; the loop + bounded timeout
-/// remain as a safety net (an unmerged PR, a CLOSED PR, or a timeout errors the
-/// gate). The attempt count + interval are env-overridable so the offline harness
-/// can drive the timeout branch deterministically.
+/// on a bounded interval until the SPEC MAINT PR is MERGED. The reviewed merge
+/// resolves on the FIRST poll once the covering required check is green; the loop +
+/// bounded timeout remain as a safety net (an unmerged PR, a CLOSED PR, or a timeout
+/// errors the gate). The attempt count + interval are env-overridable so the offline
+/// harness can drive the timeout branch deterministically.
 pub(crate) fn await_maint_pr_merged(pr: &str) -> anyhow::Result<()> {
     let attempts: u32 = std::env::var("FREDO_MAINT_MERGE_ATTEMPTS")
         .ok()
@@ -347,7 +365,7 @@ pub(crate) fn maint_pr_merged(issue: u32) -> anyhow::Result<()> {
         ));
     }
     Err(anyhow::anyhow!(
-        "no merged SPEC MAINT PR recorded — run `maint-pr` (it opens ONE `maint/<N>` PR, force-merges it as the privileged writer (`--admin`), and records a `maint-pr` event with merged:true). When a `maint/<N>` PR already MERGED but its event was never recorded, re-running `maint-pr` reconciles it: nothing left to commit + a merged maint PR records the event instead of a NO-OP. **When this spec owes no post-audit work of its own** (the product-doc diff against `origin/main` is measurably EMPTY and the only dirty paths belong to another live spec), the gate is correctly WAIVED instead: `--action maint-pr-waive --reason \"<why>\"` records `maint-pr.waived` (waived:true, merged:false) after verifying that emptiness itself. Required before `post-audit → cleanup`"
+        "no merged SPEC MAINT PR recorded — run `maint-pr` (it opens ONE `maint/<N>` PR, merges it through the reviewed no-force route once its covering required check is green, and records a `maint-pr` event with merged:true). When a `maint/<N>` PR already MERGED but its event was never recorded, re-running `maint-pr` reconciles it: nothing left to commit + a merged maint PR records the event instead of a NO-OP. **When this spec owes no post-audit work of its own** (the product-doc diff against `origin/main` is measurably EMPTY and the only dirty paths belong to another live spec), the gate is correctly WAIVED instead: `--action maint-pr-waive --reason \"<why>\"` records `maint-pr.waived` (waived:true, merged:false) after verifying that emptiness itself. Required before `post-audit → cleanup`"
     ))
 }
 

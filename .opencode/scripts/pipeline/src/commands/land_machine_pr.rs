@@ -56,19 +56,18 @@ pub(crate) fn find_pr_for_head(branch: &str, state: &str) -> anyhow::Result<Opti
 //
 // WHY THIS EXISTS. Machine changes (the state machine, the skills, the harness, the
 // pipeline docs) reach `main` today through the spec-scoped post-audit gate, which
-// stages "every dirty in-domain path" and force-merges with `--admin`. That is correct
-// for a spec's own deliverable and wrong for a machine edit that belongs to no spec:
-// there is nothing to attribute it TO, so `maint-pr` can neither name its owner nor
-// bound its set. Measured consequence (#3271): seven files, three of which were not
-// the closing spec's, swept from an uncommitted tree onto `main` in a commit labelled
-// "maintenance sync".
+// stages "every dirty in-domain path". That is correct for a spec's own deliverable and
+// wrong for a machine edit that belongs to no spec: there is nothing to attribute it TO,
+// so `maint-pr` can neither name its owner nor bound its set. Measured consequence
+// (#3271): seven files, three of which were not the closing spec's, swept from an
+// uncommitted tree onto `main` in a commit labelled "maintenance sync".
 //
 // This verb is the second route, and it is deliberately STRICTER rather than looser:
 //   - it stages ONLY a declared path set (`--path`, repeatable) and REFUSES any dirty
 //     in-domain path outside it — the same closed-world boundary as `maint-pr`, checked
 //     FIRST so a refusal leaves the tree exactly as it found it;
-//   - it merges ONLY on a green required check, never `--admin`. That is the whole
-//     difference between "reviewed" and "the privileged writer said yes";
+//   - it merges ONLY on a green required check, never `--admin` — the same reviewed
+//     route the post-audit gate (`maint-pr`) now uses;
 //   - it is not a rollup check on its own: `validate` accepts `skipped` for its legs,
 //     so `validate == success` is ALSO satisfied when every substantive leg skipped.
 //     The legs that should have run must have run (see `assert_required_legs_ran`);
@@ -80,189 +79,19 @@ pub(crate) fn find_pr_for_head(branch: &str, state: &str) -> anyhow::Result<Opti
 // "CI WIRING: NOT YET APPLIED" claim in `SKILL.md` is an OPERATOR-SIDE artefact, not a
 // spec's.
 
-/// One check in a PR's rollup, reduced to what the gate decides on.
-#[derive(Debug, Clone)]
-pub(crate) struct CheckEntry {
-    pub(crate) name: String,
-    /// `COMPLETED` / `IN_PROGRESS` / `QUEUED` / … (a CheckRun), or empty for a
-    /// StatusContext.
-    pub(crate) status: String,
-    /// `SUCCESS` / `FAILURE` / `SKIPPED` / `NEUTRAL` / … — normalised upper-case.
-    pub(crate) conclusion: String,
-}
-
-
-impl CheckEntry {
-    pub(crate) fn is_success(&self) -> bool { self.conclusion == "SUCCESS" }
-    pub(crate) fn is_skipped(&self) -> bool { self.conclusion == "SKIPPED" || self.conclusion == "NEUTRAL" }
-    pub(crate) fn is_pending(&self) -> bool {
-        matches!(self.status.as_str(), "IN_PROGRESS" | "QUEUED" | "PENDING") || self.conclusion.is_empty()
-    }
-}
-
-
-/// The PR's whole check population, printed so a green is never read off an empty scan
-/// (G-524). Garbage or a non-array rollup is an ERROR, never "no checks" — the state
-/// that would otherwise read as a clean pass.
-pub(crate) fn pr_checks(pr: &str) -> anyhow::Result<Vec<CheckEntry>> {
-    let json = run_gh(&["pr", "view", pr, "--json", "statusCheckRollup,state"])?;
-    let v: serde_json::Value = serde_json::from_str(&json)
-        .map_err(|e| anyhow::anyhow!("PR #{} checks: the `gh pr view` payload is unparseable ({}), so the check state is UNKNOWN — never 'all green'", pr, e))?;
-    let rollup = v.get("statusCheckRollup").and_then(|r| r.as_array()).ok_or_else(|| {
-        anyhow::anyhow!("PR #{} checks: `statusCheckRollup` is absent or not an array, so the check state is UNKNOWN — never 'all green'", pr)
-    })?;
-    let mut out: Vec<CheckEntry> = Vec::new();
-    for c in rollup {
-        let name = c.get("name").and_then(|n| n.as_str()).unwrap_or("").trim().to_string();
-        if name.is_empty() { continue; }
-        let status = c.get("status").and_then(|s| s.as_str()).unwrap_or("").to_ascii_uppercase();
-        let conclusion = c.get("conclusion").and_then(|s| s.as_str())
-            .or_else(|| c.get("state").and_then(|s| s.as_str()))
-            .unwrap_or("")
-            .to_ascii_uppercase();
-        out.push(CheckEntry { name, status, conclusion });
-    }
-    println!(
-        "CHECK population: {} check(s) inspected on PR #{}: {}",
-        out.len(),
-        pr,
-        if out.is_empty() { "(none — the scan is EMPTY)".to_string() } else {
-            out.iter().map(|c| format!("{}={}{}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }, if c.is_skipped() { "(skipped)" } else { "" })).collect::<Vec<_>>().join(", ")
-        }
-    );
-    Ok(out)
-}
-
-
-/// The legs that must have RUN for this landing. Every path `land-machine-pr` accepts is
-/// inside its machine landing surface (`machine_landing_paths()` = the spec surface, MINUS
-/// the named `MACHINE_SURFACE_EXCLUSIONS` it cannot review, plus `.opencode/tests`), and
-/// every entry that survives that composition is the `docs` path filter's territory — so
+/// The legs that must have RUN for a landing on THIS verb's surface. Every path
+/// `land-machine-pr` accepts is inside its machine landing surface
+/// (`machine_landing_paths()` = the spec surface, MINUS the named
+/// `MACHINE_SURFACE_EXCLUSIONS` it cannot review, plus `.opencode/tests`), and every
+/// entry that survives that composition is the `docs` path filter's territory — so
 /// `docs-validate` is the leg whose absence or skip means "the check said yes without
-/// measuring anything". `research/spikes` is excluded from the surface for exactly this
+/// measuring anything". This set is deliberately UNCONDITIONAL (a `.opencode/skills`-only
+/// machine landing's latent `docs-validate: SKIPPED` refusal is preserved — AC5, out of
+/// this round's scope). `research/spikes` is excluded from the surface for exactly this
 /// reason: the `docs` filter does not cover it, so a landing carrying it could never be
-/// reviewable-green (#3237).
+/// reviewable-green (#3237). The check engine itself lives in `app/checks.rs`
+/// (`await_checks`); this constant is the machine verb's wrapper set.
 pub(crate) const REQUIRED_LEGS: &[&str] = &["docs-validate"];
-
-
-/// **A `skipped` leg is NOT a green.** `validate` is a rollup that explicitly accepts
-/// `skipped` for its legs, so an overall `validate == success` can mean every
-/// substantive leg skipped — `paths` decided nothing matched, `docs-validate` /
-/// `rust-validate` / `ui-validate` all `skipped`, and the aggregate reports success.
-/// The gate therefore asserts, per leg, that the legs whose filters cover this landing
-/// RAN and SUCCEEDED. Anything else is refused with the leg names and conclusions
-/// printed, and an EMPTY check population is "could not run", never a pass.
-pub(crate) fn assert_required_legs_ran(pr: &str, checks: &[CheckEntry], legs: &[&str]) -> anyhow::Result<()> {
-    if checks.is_empty() {
-        anyhow::bail!(
-            "REFUSED: PR #{} reports ZERO checks. An empty population is a could-not-run reading, not a clean one — a landing is never merged on a scan that inspected nothing (G-524).",
-            pr
-        );
-    }
-    let mut problems: Vec<String> = Vec::new();
-    for leg in legs {
-        match checks.iter().find(|c| c.name == *leg) {
-            None => problems.push(format!("`{}` is ABSENT", leg)),
-            Some(c) if c.is_success() => {}
-            Some(c) if c.is_skipped() => problems.push(format!("`{}` SKIPPED (not run)", leg)),
-            Some(c) => problems.push(format!("`{}` {}", leg, if c.conclusion.is_empty() { c.status.clone() } else { c.conclusion.clone() })),
-        }
-    }
-    if problems.is_empty() {
-        println!(
-            "REQUIRED LEGS GREEN: {} all SUCCESS — this landing changed pipeline/docs paths, so the docs leg had to RUN, not skip",
-            legs.join(", ")
-        );
-        return Ok(());
-    }
-    let population = checks.iter()
-        .map(|c| format!("{}={}{}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }, if c.is_skipped() { "(skipped)" } else { "" }))
-        .collect::<Vec<_>>()
-        .join(", ");
-    anyhow::bail!(
-        "REFUSED: PR #{} is not reviewable-green. {}.\n\
-         A `validate` rollup reading success is NOT sufficient: `validate` accepts `skipped` for its legs, so an all-skipped run satisfies the aggregate while measuring nothing. The legs whose filters cover this landing must have RUN and PASSED.\n\
-         Check population inspected: {}.\n\
-         Remedy: wait for the run to finish and re-run (the PR is left OPEN and reused), or fix the leg that failed. Nothing was merged.",
-        pr,
-        problems.join("; "),
-        population
-    );
-}
-
-
-
-/// The required-check poll. Bounded, env-overridable (so the offline harness can drive
-/// every arm deterministically), and tri-state: SUCCESS is the only pass; a still-pending
-/// or never-registered check at the end of the window is a REFUSAL naming which it was.
-pub(crate) fn await_required_checks(pr: &str) -> anyhow::Result<()> {
-    let attempts: u32 = std::env::var("FREDO_CHECK_ATTEMPTS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(60);
-    let interval_ms: u64 = std::env::var("FREDO_CHECK_INTERVAL_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(10_000);
-    let mut last: Vec<CheckEntry> = Vec::new();
-    for i in 0..attempts {
-        last = pr_checks(pr)?;
-        let aggregate_ok = last.iter().find(|c| c.name == "validate").map(|c| c.is_success()).unwrap_or(false);
-        let legs_ok = REQUIRED_LEGS.iter().all(|leg| last.iter().any(|c| c.name == *leg && c.is_success()));
-        let any_failed = last.iter().any(|c| {
-            !c.is_success() && !c.is_skipped() && !c.is_pending() && c.status == "COMPLETED"
-        });
-        if aggregate_ok && legs_ok {
-            assert_required_legs_ran(pr, &last, REQUIRED_LEGS)?;
-            return Ok(());
-        }
-        if any_failed {
-            // A terminal failure is not a wait — refuse NOW with the leg detail.
-            assert_required_legs_ran(pr, &last, REQUIRED_LEGS).ok();
-            let population = last.iter()
-                .map(|c| format!("{}={}", c.name, if c.conclusion.is_empty() { c.status.as_str() } else { c.conclusion.as_str() }))
-                .collect::<Vec<_>>()
-                .join(", ");
-            anyhow::bail!(
-                "REFUSED: a check on PR #{} has conclusively FAILED, so the landing can never be green without a fix: {}. The PR is left OPEN.",
-                pr, population
-            );
-        }
-        if !last.is_empty() && aggregate_ok && !legs_ok {
-            // The rollup said yes while a required leg had not (yet) run. Keep waiting —
-            // the leg may still be queued — but do NOT merge on the rollup alone.
-        }
-        if i + 1 < attempts {
-            std::thread::sleep(std::time::Duration::from_millis(interval_ms));
-        }
-    }
-    // Timed out. Say WHICH condition never became true — "absent" and "still pending"
-    // are different facts and the remedy differs.
-    let aggregate_ok = last.iter().find(|c| c.name == "validate").map(|c| c.is_success()).unwrap_or(false);
-    let missing_legs: Vec<&str> = REQUIRED_LEGS.iter().copied()
-        .filter(|leg| !last.iter().any(|c| c.name == *leg && c.is_success()))
-        .collect();
-    if last.is_empty() {
-        anyhow::bail!(
-            "REFUSED: PR #{} reported ZERO checks within the timeout ({} poll(s)). The required `validate` check never registered, so a landing here could not have been reviewed — an EMPTY population is a could-not-run reading, not a clean one (G-524).",
-            pr, attempts
-        );
-    }
-    if aggregate_ok && !missing_legs.is_empty() {
-        // The rollup said yes while a required leg never RAN. That is the Delta-3
-        // defect exactly, so it refuses with the per-leg detail rather than a generic
-        // timeout — the leg had the whole window and did not run.
-        return assert_required_legs_ran(pr, &last, REQUIRED_LEGS);
-    }
-    anyhow::bail!(
-        "REFUSED: PR #{} did not reach a green required check within the timeout ({} poll(s); validate={}; legs still not SUCCESS: {}). A pending or skipped check is not a green — wait for the run to finish and re-run (the PR is left OPEN and reused), or fix what failed. Nothing was merged.",
-        pr,
-        attempts,
-        if aggregate_ok { "SUCCESS" } else { "not SUCCESS" },
-        if missing_legs.is_empty() { "(none)".to_string() } else { missing_legs.join(", ") }
-    )
-}
 
 
 /// **Land a reviewed MACHINE PR.** See the block comment above for why the verb exists.
@@ -311,7 +140,12 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
     let root = project_root()?;
     // GUARD A — FIRST, before any write: every dirty in-domain path must be declared.
     // A dirty tree contains paths this landing does not own, and committing them would
-    // re-commit #3271's exact error through a new door.
+    // re-commit #3271's exact error through a new door. The ONE exemption is the
+    // FOREIGN-SUITE CARVE-OUT (M2, #3305): an UNTRACKED path under `.opencode/tests`
+    // that this landing did not declare is another spec's durable suite — not this
+    // landing's to carry (staging is the declared set, below) and not this landing's to
+    // be BLOCKED by. It is ONE enumerated member, never a class: a TRACKED dirty
+    // `.opencode/tests/**` path is still refused.
     let scan = maint_scan(&root, paths)?;
     if scan.dirty_scoped.is_empty() {
         // Nothing to commit. Either a previous attempt already committed (a MERGED PR →
@@ -332,7 +166,11 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
         );
         return Ok(());
     }
-    let undeclared: Vec<String> = scan.dirty_scoped.iter().filter(|p| !declared.iter().any(|d| d == *p)).cloned().collect();
+    let undeclared: Vec<String> = scan.dirty_scoped.iter()
+        .filter(|p| !declared.iter().any(|d| d == *p))
+        .filter(|p| !is_foreign_untracked_suite(p, &scan.untracked_scoped))
+        .cloned()
+        .collect();
     if !undeclared.is_empty() {
         append_machine_event("staging.refused", actor, phase, "blocked",
             &format!("land-machine-pr refused {} undeclared dirty path(s) for `{}`", undeclared.len(), branch),
@@ -346,15 +184,47 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
             undeclared.join(" --path ")
         );
     }
+    // A DECLARED path that is NOT dirty is refused TOO (AC4): a one-way subset check
+    // would make the declaration a rubber stamp — a manifest written from memory rather
+    // than from the diff. This is the `missing` arm of `maint-pr`'s set-equality
+    // (`assert_declared_landing`), brought to this verb.
+    let missing: Vec<String> = declared.iter()
+        .filter(|d| !scan.dirty_scoped.iter().any(|p| p == *d))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        append_machine_event("staging.refused", actor, phase, "blocked",
+            &format!("land-machine-pr refused {} declared-but-not-dirty path(s) for `{}`", missing.len(), branch),
+            &[("paths", &missing.join(", ")), ("reason", "declared-but-not-dirty"), ("branch", branch.as_str()), ("issue", anchor.as_str())])?;
+        anyhow::bail!(
+            "REFUSED: this landing declares {} path(s) that are NOT dirty under the landing surface: {}.\n\
+             A landing is closed-world: the run states the paths it will land and the gate proves nothing extra and nothing missing. A one-way subset check would make the declaration a rubber stamp — a manifest written from memory rather than from the diff. Nothing was staged, committed or pushed; the tree is untouched.\n\
+             Remedy: drop the stale declared path(s) and re-run with a set that is set-equal to the dirty in-domain paths.",
+            missing.len(),
+            missing.join(", ")
+        );
+    }
     // GUARD B — independent ownership: a declared path another live branch owns is still
     // refused, and a declared path attributable to nobody is refused unless the
-    // declaration names it (which it does, by construction, from here on).
-    attribute_landing_paths(EventSink::Machine, &format!("`{}`", branch), actor, phase, &root, &scan.landing, None, Some(&branch), &declared)?;
+    // declaration names it (which it does, by construction, from here on). The
+    // foreign-suite carve-out is applied to the ATTRIBUTION population too: an undeclared
+    // untracked `.opencode/tests/**` path is visible to NO live branch the machine can
+    // see, so without this it would be refused as UNATTRIBUTED and the carve-out would be
+    // unreachable. A DECLARED `.opencode/tests/**` path STAYS in the population, so the
+    // ordinary suite landing is unchanged.
+    let attribution_landing: Vec<String> = scan.landing.iter()
+        .filter(|p| declared.iter().any(|d| d == *p) || !is_foreign_untracked_suite(p, &scan.untracked_scoped))
+        .cloned()
+        .collect();
+    attribute_landing_paths(EventSink::Machine, &format!("`{}`", branch), actor, phase, &root, &attribution_landing, None, Some(&branch), &declared)?;
     refuse_real_dirty(&format!("`{}`", branch), &scan.real_dirty)?;
     reconcile_lossless_set(&root, &scan.exempt)?;
     pathspec_clobber_guard(&root, paths, &scan.dirty_scoped)?;
     let title = a.title.clone().unwrap_or_else(|| format!("Machine: {} files (reviewed PR)", declared.len()));
-    commit_paths_on_branch(&branch, paths, &title)?;
+    // STAGE EXACTLY THE DECLARED SET (M2): `git add` names the declared paths only, so
+    // nothing foreign can ride along even where a refusal layer is bypassed.
+    let declared_refs: Vec<&str> = declared.iter().map(|s| s.as_str()).collect();
+    commit_paths_on_branch(&branch, &declared_refs, &title)?;
     let body = match a.body_file.as_deref() {
         Some(f) => std::fs::read_to_string(f).unwrap_or_else(|_| format!("Reviewed machine landing on `{}`.", branch)),
         None => format!(
@@ -365,9 +235,9 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
         ),
     };
     let (pr_n, url) = open_or_replace_maint_pr(&branch, &title, &body)?;
-    // The reviewed merge: wait for the REQUIRED check to be green, then merge WITHOUT
-    // `--admin`. That is the whole difference from `maint-pr`.
-    await_required_checks(&pr_n)?;
+    // The reviewed merge: wait for the REQUIRED check(s) to be green, then merge WITHOUT
+    // `--admin` — the same reviewed route `maint-pr` now uses.
+    await_checks(&pr_n, REQUIRED_LEGS)?;
     let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
     await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
         Ok(_) => e,
