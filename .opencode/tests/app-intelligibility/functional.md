@@ -240,3 +240,122 @@
     `.opencode/tests/app-intelligibility/fixtures/build-intelligibility-fixtures.mjs`; the beacon
     contract (`BEACON_PATH`, `BEACON_MAX_BYTES`, `BEACON_TIMEOUT_MS`, `BEACON_INGRESS_SPAN_NAME`) in
     `apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs`.
+
+## #3289 — the committed app-author interface + the conformance check (Landing A)
+
+> Added by spec **#3289** (Landing A = AC1, AC3, AC4, AC5). One check enumerates the application
+> registry in the **main webview** and reports, per application, whether a snapshot with ≥1 named
+> component is obtained **from the running app**; the dependency is **pinned behind ONE Fredo-owned
+> seam**; no second read source exists. **AC2 (liveness) and AC6 (cross-webview reachability +
+> addressability) are #3345 — Landing B, NOT tested here.**
+>
+> **Policy:** this feature is **`live`** — AC1 (a snapshot from the running app) and AC3 (the check
+> reddens and passes) are runtime observables; AC4's import census / pin singularity and AC5's
+> no-second-source are **static** rows sitting inside the `live` plan. **The check emits no span** —
+> the live receipt is a `tauri_webview_*` read of the check in the served **main** webview (a
+> `telemetry_spans` result is NOT a requirement for this feature, and none exists).
+>
+> **Data:** the fixtures these rows drive are authored by the conformance-check harness (ST-4) under
+> this folder; the 8 built-in ids are pinned by
+> `apps/ui/src/applications/__tests__/retainedApplicationSet.test.ts:22-31`.
+
+- [ ] **F-10 (R-1, LIVE).** Run the conformance check in the **main webview**; read its
+      `ConformanceReport`.
+  - **Expected:** the check enumerates the **deduped** registry (`dedupeByApplicationId(getApplications())`,
+    `applicationRegistry.ts:81-90`); `denominator` equals the deduped registry size **measured this run**;
+    every in-scope app's `snapshotObtained === true` with `componentCount >= 1` (≥1 named `AgentComponent`).
+  - **Record:** the check's report read live in the served main webview (`tauri_webview_*`) + the committed
+    report artifact.
+  - **Control (fail):** make `readAppSnapshot` return `null` for one in-scope app → that app reads
+    `snapshotObtained: false` and `passed: false`.
+  - **Edge:** duplicate registration must dedupe to one row per id; hidden-but-registered `theming`/`dev-mode`
+    (`showable=false`) are still enumerated.
+
+- [ ] **F-11 (R-2, LIVE).** Read every `AppReport` from the same run.
+  - **Expected:** each entry's `status ∈ {in-scope, out-of-scope, exempt}` and carries a **non-empty
+    `reason`**; an exempt surface reads `status:'exempt'` with its reason — never `in-scope`, never a bare
+    pass/fail.
+  - **Control (fail):** set an exempt surface's status to `'in-scope'` → reddens (F-12/F-16).
+  - **Edge:** an absent reason string FAILS; an unknown status token FAILS.
+
+- [ ] **F-12 (R-3, LIVE+STATIC).** Assert the check **declares** the ratified exemption set literally
+      `{ Doom, terminal, launcher }` and the report marks exactly those three `exempt`.
+  - **Expected:** the check SOURCE holds the set as a literal declaration (not inferred from the registry);
+    exactly three surfaces read `exempt` with reasons; none counted toward coverage. **Sites (G-509):**
+    `Doom` NOT registered (`doom/index.ts`; reached only via `?view=doom`, `Router.tsx:14-16`); `terminal`
+    REGISTERED (`terminal/index.ts:7`) → an **explicit carve-out, not an absence**; `launcher` NOT a registry
+    entry (`applications/home/components/launcher/LauncherShell.tsx`).
+  - **Control (fail):** remove `terminal` from the declared set → it becomes in-scope with no snapshot →
+    F-14 reddens; add a 4th entry → the exempt count reads 4 (a visible change).
+  - **Edge:** `terminal`'s exemption is **read-contract only** (no terminal-control path; Q7 = #3295); an
+    inferred/emptied exemption set FAILS; an exempt surface counted as coverage FAILS.
+
+- [ ] **F-13 (R-4, LIVE).** Read `scopedAgainst`, the in-scope count and `denominator` from the report.
+  - **Expected:** `scopedAgainst === 8` (built-ins the slice was scoped against) and in-scope `=== 7`,
+    **reported as figures on this run's report**; `denominator` is measured and DISTINCT from `scopedAgainst`.
+  - **Control (fail, G-520):** register a 9th built-in on a scratch branch → `denominator` reads 9 while
+    `scopedAgainst` stays 8 (in-scope 8); a check whose two figures **both stay 8** (hard-coded) or **both
+    move** (one echoes the other) is RED.
+  - **Edge:** 8 built-ins / 7 in scope ⇔ exactly `terminal` among the 8 is exempt; the installed tier is
+    measured at run time, so `denominator` may exceed `scopedAgainst`.
+
+- [ ] **F-14 (R-5, LIVE).** Register a fixture app `conforming-no-snapshot` (satisfies
+      `FredoApplicationClass`, exposes NO snapshot); run the check.
+  - **Expected:** `passed === false`; the report names that app (`status:'in-scope'`,
+    `snapshotObtained:false`) AND the check's own output/exit names it.
+  - **Control:** remove the fixture → `passed === true` (F-15).
+  - **Edge:** an app that registers a snapshot with **zero** named components counts as exposing none → FAILS.
+
+- [ ] **F-15 (R-6, LIVE).** Run the check on the conforming shipped tree.
+  - **Expected:** `passed === true`; every in-scope app `snapshotObtained === true`.
+  - **Non-vacuity control:** the F-14 fixture makes it RED — a check that can only pass is a FAIL.
+
+- [ ] **F-16 (R-7, LIVE).** Report Doom, terminal **or** the launcher as **conforming**
+      (`status:'in-scope'` / `snapshotObtained:true`); run the check.
+  - **Expected:** `passed === false` — a silent exemption reddens (the AC3 scenario).
+  - **Control:** the conforming report (exempt read `exempt`) passes (F-12).
+  - **Edge:** each of the three exempt surfaces, individually, reddens.
+
+- [ ] **F-17 (R-10, STATIC).** Read the ONE `@ui-sdk/*` version declaration.
+  - **Expected:** one exact version string, declared in exactly one place (the seam's dependency line /
+    `apps/ui/package.json` + the vendored path), **no floating range** (`^`/`~`/`*`/`x`/`>=`).
+  - **Population (G-524):** the set of `@ui-sdk/*` version declarations across the repo's manifests —
+    **exactly 1**.
+  - **Control (fail):** change the declaration to `^<v>` → the check/guard reddens.
+  - **Edge:** a vendored/transitive copy carrying its own version is still a declaration → F-20.
+
+- [ ] **F-18 (R-11, STATIC).** Read the build/version guard; drive it with a resolved version ≠ the one the
+      interface was written against.
+  - **Expected:** the build **FAILS**, naming the mismatch.
+  - **Control (fail):** mutate the resolved/vendored version → the build exits non-zero with the mismatch
+    named; restore → green.
+  - **Edge:** the guard is committed and wired into the build (not an ad-hoc `.opencode/tmp/` script).
+
+- [ ] **F-19 (R-12, STATIC).** Import census over `apps/ui/src/applications/**`.
+  - **Expected:** **zero** direct `@ui-sdk/*` imports in application source; the seam module is the ONLY
+    importer site. **Population (G-524):** every application source file — quote files scanned + hits.
+  - **Control (fail):** add `import … from '@ui-sdk/…'` to an application → the check reddens **and names
+    that application**.
+  - **Edge:** a **type-only** import counts; a dynamic `import('@ui-sdk/…')` counts too.
+
+- [ ] **F-20 (R-13, STATIC).** Add a **second** `@ui-sdk/*` version declaration; run the check.
+  - **Expected:** the check **FAILS**.
+  - **Control:** the single-declaration tree passes.
+  - **Edge:** a second declaration anywhere in the dependency graph (not just a second root `package.json`).
+
+- [ ] **F-21 (R-14, STATIC + census + LIVE corroboration).** Sweep the snapshot read path
+      (`readAppSnapshot` + its call sites) for a per-application enablement table.
+  - **Expected:** the ONE route is the seam; **zero** per-application enablement tables on the read path; the
+    exemption list is NOT such a table (it grants no alternate read). The same run's live read (F-10) takes
+    no per-app branch.
+  - **Control (fail):** add a per-app override / an `if (appId === …)` branch on the read path → the sweep
+    reddens.
+  - **Edge:** the sweep strips comments and string text before the token ban (G-419/G-445); a second read
+    source (a per-app fallback) FAILS even when F-10 passes.
+
+## #3289 — perceptual a11y (OMITTED — recorded)
+
+> The `## UI/UX Expert` section declares `**Motion/chrome:** none` (the deliverable is a non-visual seam
+> module plus a build/test conformance check — nothing is seen or interacted with by a user), so the
+> single-sourced `A11Y-FOCUS` / `A11Y-REDUCED-MOTION` / `A11Y-TARGET-SIZE` rows are **not required** and are
+> **not carried**. This omission is recorded, not an unseen gap.
