@@ -12628,6 +12628,325 @@ Test-Script "tests-commit respects the repository's ignore rules: excludes and N
   }
 }
 
+# ============================================================================
+# ST-3 (#3339) - offline harness pins for ST-1 (content-aware `tests-commit`)
+# and ST-2 (leg-verdict landing records).
+#
+# Every leg is fully offline against the mock GitHub store: no real issue, PR,
+# branch or commit is created. A scratch feature folder drives EVERY `tests-commit`
+# arm; the global `validate-check` mock marker drives EVERY landing arm. Each pin
+# names, in the comment above it, the pre-change behaviour that makes it REDDEN -
+# a pin that cannot fail is not evidence (G-499).
+# ============================================================================
+
+# Arrange hygiene for the landing arms: the reconcile arm is DEFINED by a CLEAN
+# dirty-tree and the merge arms set exactly ONE dirty-tree marker, so each landing
+# pin clears the harness's dirty-tree markers first and then sets the one it needs.
+# These markers are scratch of OTHER pins (all serial); clearing them here makes each
+# arm establish its OWN precondition instead of inheriting a neighbour's fixture.
+function Clear-DirtyTreeMarkers {
+  foreach ($m in @("maint-dirty", "dirty-content", "dirty-eol-only", "maint-base-equal", "maint-base-idx-head", "dirty-untracked")) {
+    Remove-Item -LiteralPath (Join-Path $env:FREDO_MOCK_STORE $m) -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# ST-1/#3339 R-1 (AC1) - a re-run over an UNCHANGED suite adds ZERO commits.
+# ST-1 compares each included path's LF-normalized bytes with `main`'s copy and
+# writes ONLY the changed paths, so a second run with no file change takes the
+# already-current arm and prints `TESTS ALREADY CURRENT:` instead of re-committing.
+# REDDENING (pre-ST-1): `persist_tests` issued one Contents-API PUT per included
+# path unconditionally, so the SECOND run re-committed every path and printed
+# `TESTS COMMITTED: ... N file(s)` - it could NEVER emit `TESTS ALREADY CURRENT:`,
+# so the already-current assertion reddens and the mock tree is rewritten.
+Test-Script "tests-commit: a re-run over an unchanged suite adds ZERO commits (TESTS ALREADY CURRENT)" {
+  $url = Mock-IssueCreate "temp: tests noop" "tests noop scratch" ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $feat = "scratchnoop-$issueNum"
+  $dir = ".opencode/tests/$feat"
+  $testsRoot = Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests"
+  $mainTree = Join-Path $testsRoot $feat
+  try {
+    New-Item -ItemType Directory -Path "$dir/scripts" -Force | Out-Null
+    [System.IO.File]::WriteAllText("$dir/functional.md", "- [ ] F-1: noop case`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$dir/scripts/lever.ps1", "Write-Output 'lever'`n", [System.Text.UTF8Encoding]::new($false))
+    # R-3 baseline: what already exists under the mock `.opencode/tests` tree.
+    $testsBefore = if (Test-Path $testsRoot) { @(Get-ChildItem -Path $testsRoot | Select-Object -ExpandProperty Name) } else { @() }
+    # FIRST run - nothing on `main` yet, so BOTH included paths take the write arm.
+    $first = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $firstStr = if ($first -is [array]) { $first -join "`n" } else { "$first" }
+    if ($LASTEXITCODE -ne 0) { throw "first tests-commit failed (exit $LASTEXITCODE): $firstStr" }
+    if ($firstStr -notmatch "TESTS COMMITTED:") { throw "the FIRST (create) run must take the write arm, got: $firstStr" }
+    if ($firstStr -notmatch "2 file\(s\) committed") { throw "the first run must commit both paths, got: $firstStr" }
+    # Snapshot the persisted bytes BEFORE the re-run.
+    $before = @{}
+    foreach ($rel in @("functional.md", "scripts\lever.ps1")) {
+      $p = Join-Path $mainTree $rel
+      if (-not (Test-Path -LiteralPath $p)) { throw "the first run did not persist $rel" }
+      $before[$rel] = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p))
+    }
+    # SECOND run - NO file changed.
+    $second = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $secondStr = if ($second -is [array]) { $second -join "`n" } else { "$second" }
+    if ($LASTEXITCODE -ne 0) { throw "the unchanged re-run failed: $secondStr" }
+    if ($secondStr -notmatch "TESTS ALREADY CURRENT:") { throw "an unchanged re-run must report TESTS ALREADY CURRENT:, got: $secondStr" }
+    if ($secondStr -match "TESTS COMMITTED:") { throw "an unchanged re-run must add ZERO commits (no TESTS COMMITTED:), got: $secondStr" }
+    if ($secondStr -notmatch "zero commits added") { throw "the already-current report must state zero commits added, got: $secondStr" }
+    # The mock `main` tree is BYTE-IDENTICAL across the re-run (nothing was rewritten).
+    foreach ($rel in @("functional.md", "scripts\lever.ps1")) {
+      $afterB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $mainTree $rel)))
+      if ($afterB64 -ne $before[$rel]) { throw "the mock main tree changed across the no-op re-run for $rel" }
+    }
+    # R-3 (additive): the run wrote NOTHING outside the declared feature folder.
+    $testsAfter = @(Get-ChildItem -Path $testsRoot | Select-Object -ExpandProperty Name)
+    $added = @($testsAfter | Where-Object { $testsBefore -notcontains $_ })
+    if ($added.Count -ne 1 -or $added[0] -ne $feat) { throw "the run wrote a path outside the declared feature folder: $($added -join ', ')" }
+    return "tests-commit re-run over an unchanged suite: TESTS ALREADY CURRENT, ZERO commits, main tree byte-identical, nothing foreign written (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests\$feat") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ST-1/#3339 R-2 (AC2) - a PARTIAL change commits EXACTLY the changed-path count,
+# never the file count. One changed path + one unchanged: the write-arm report's
+# committed count is 1 (not 2), the changed path's NEW bytes are on `main`, and the
+# unchanged path's ORIGINAL bytes survive byte-for-byte.
+# REDDENING (pre-ST-1): every included path was re-PUT, so the committed count was
+# the FILE count (2) and the unchanged path was rewritten - the `1 file(s) committed`
+# assertion reddens. The CRLF edge proves the comparison runs on LF-NORMALIZED bytes:
+# a CRLF-on-disk file whose LF-normalized bytes already equal `main` is NOT a change
+# (a raw-byte comparator would wrongly re-commit it - the #3145 defect class).
+Test-Script "tests-commit: a partial change commits EXACTLY the changed-path count" {
+  $url = Mock-IssueCreate "temp: tests partial" "tests partial scratch" ""
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+  $feat = "scratchpart-$issueNum"
+  $dir = ".opencode/tests/$feat"
+  $testsRoot = Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests"
+  $mainTree = Join-Path $testsRoot $feat
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    [System.IO.File]::WriteAllText("$dir/changed.md", "- [ ] F-1: original`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$dir/stable.md", "- [ ] F-2: stable`n", [System.Text.UTF8Encoding]::new($false))
+    $testsBefore = if (Test-Path $testsRoot) { @(Get-ChildItem -Path $testsRoot | Select-Object -ExpandProperty Name) } else { @() }
+    # FIRST run: both create.
+    $first = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $firstStr = if ($first -is [array]) { $first -join "`n" } else { "$first" }
+    if ($LASTEXITCODE -ne 0) { throw "first tests-commit failed: $firstStr" }
+    if ($firstStr -notmatch "2 file\(s\) committed") { throw "the first run must commit both paths, got: $firstStr" }
+    $stableBefore = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $mainTree "stable.md")))
+    # Change EXACTLY ONE path (a real content change).
+    [System.IO.File]::WriteAllText("$dir/changed.md", "- [ ] F-1: changed v2`n", [System.Text.UTF8Encoding]::new($false))
+    $second = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $secondStr = if ($second -is [array]) { $second -join "`n" } else { "$second" }
+    if ($LASTEXITCODE -ne 0) { throw "the partial run failed: $secondStr" }
+    if ($secondStr -notmatch "TESTS COMMITTED:") { throw "a partial change must take the write arm, got: $secondStr" }
+    if ($secondStr -notmatch "1 file\(s\) committed") { throw "the committed count must equal the changed count (1), got: $secondStr" }
+    if ($secondStr -notmatch "1 already current") { throw "the unchanged path must be reported already current, got: $secondStr" }
+    # The changed path's NEW bytes landed; the unchanged path's ORIGINAL bytes survive.
+    if ([System.IO.File]::ReadAllText((Join-Path $mainTree "changed.md")) -notmatch "changed v2") {
+      throw "the changed path's new bytes must be persisted to main"
+    }
+    $stableAfter = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $mainTree "stable.md")))
+    if ($stableAfter -ne $stableBefore) { throw "the UNCHANGED path must be byte-identical across a partial run" }
+    # CRLF edge: an EOL-only difference is NOT a change (LF-normalized comparison).
+    [System.IO.File]::WriteAllText("$dir/stable.md", "- [ ] F-2: stable`r`n", [System.Text.UTF8Encoding]::new($false))
+    $third = & rust-script $ps --issue $issueNum --agent orchestrator --action tests-commit --feature $feat 2>&1
+    $thirdStr = if ($third -is [array]) { $third -join "`n" } else { "$third" }
+    if ($LASTEXITCODE -ne 0) { throw "the EOL-only run failed: $thirdStr" }
+    if ($thirdStr -notmatch "TESTS ALREADY CURRENT:") { throw "a CRLF-only edit (LF-normalized equals main) must NOT commit, got: $thirdStr" }
+    if ($thirdStr -match "TESTS COMMITTED:") { throw "a CRLF-only edit must add ZERO commits, got: $thirdStr" }
+    # R-3 (additive): nothing outside the declared feature folder was written.
+    $testsAfter = @(Get-ChildItem -Path $testsRoot | Select-Object -ExpandProperty Name)
+    $added = @($testsAfter | Where-Object { $testsBefore -notcontains $_ })
+    if ($added.Count -ne 1 -or $added[0] -ne $feat) { throw "the run wrote a path outside the declared feature folder: $($added -join ', ')" }
+    return "tests-commit partial change: committed count == changed count (1); changed bytes landed, unchanged bytes survived; CRLF-only edit is not a change (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "contents\main\.opencode\tests\$feat") -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ST-2/#3339 R-4 (AC4) covered landing - a conforming `maint-pr` records the
+# covering-leg verdict. Declaring `$MaintAll` (which includes `docs/agentic-pipeline`)
+# makes `docs-validate` the covering leg; a green `validate-check` rollup records the
+# covered shape, and the `LEG VERDICT:` disclosure line names it on stdout too.
+# REDDENING (pre-ST-2): the event carried only branch/pr/url/merged, so
+# `$ev.attributes.legs` was null and the `-ne "docs-validate"` assertion reddens.
+Test-Script "maint-pr records the covering-leg verdict on a covered landing (docs-validate=SUCCESS)" {
+  $url = Mock-IssueCreate "temp: maint legs covered" "maint legs covered scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $marker = Join-Path $env:FREDO_MOCK_STORE "maint-dirty"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  try {
+    Clear-DirtyTreeMarkers
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    New-Item -ItemType File -Path $marker -Force | Out-Null
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum $MaintAll
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "maint-pr failed: $outStr" }
+    if ($outStr -notmatch "SPEC MAINT PR MERGED") { throw "expected SPEC MAINT PR MERGED, got: $outStr" }
+    if ($outStr -notmatch "LEG VERDICT: legs=docs-validate; leg_verdicts=docs-validate=SUCCESS; rollup_only=false; skipped_legs=none") {
+      throw "the LEG VERDICT disclosure line must name the covered shape, got: $outStr"
+    }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged maint-pr event recorded" }
+    if ($ev.attributes.legs -ne "docs-validate") { throw "event legs wrong: '$($ev.attributes.legs)'" }
+    if ($ev.attributes.leg_verdicts -ne "docs-validate=SUCCESS") { throw "event leg_verdicts wrong: '$($ev.attributes.leg_verdicts)'" }
+    if ($ev.attributes.rollup_only -ne "false") { throw "event rollup_only wrong: '$($ev.attributes.rollup_only)'" }
+    if ($ev.attributes.skipped_legs -ne "none") { throw "event skipped_legs wrong: '$($ev.attributes.skipped_legs)'" }
+    return "maint-pr covered landing records legs=docs-validate, leg_verdicts=docs-validate=SUCCESS, rollup_only=false, skipped_legs=none (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim $issueNum
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ST-2/#3339 R-4 (AC4) empty covering - a landing covered by NO leg must NAME the
+# facts instead of reading as leg-verified. A single `.opencode/skills/...` declared
+# path is covered by NO required leg (`docs_validate_covers` excludes `.opencode/skills`),
+# so `maint-pr` merges on the `validate` rollup alone while `docs-validate` SKIPPED.
+# The recorded event must carry `legs=none`, `leg_verdicts=none`, `rollup_only=true`,
+# and `skipped_legs` NAMING `docs-validate`, and the PR must still MERGE.
+# The single-path `dirty-content` marker declares EXACTLY one dirty path (never the
+# 11-path `maint-dirty`, which would make the declared set non-set-equal).
+# REDDENING (pre-ST-2): no named fact was recorded (the R-1b disclosure was
+# stdout-only), so `$ev.attributes.rollup_only` was null and the assertion reddens.
+Test-Script "maint-pr records the empty-covering named facts (legs=none, skipped_legs=docs-validate)" {
+  $url = Mock-IssueCreate "temp: maint legs empty" "maint legs empty scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $declared = ".opencode/skills/scratch-$issueNum.md"
+  try {
+    Clear-DirtyTreeMarkers
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "skipped", [System.Text.UTF8Encoding]::new($false))
+    Set-StagingClaim $issueNum @($declared)
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "the empty-covering landing must merge: $outStr" }
+    if ($outStr -notmatch "SPEC MAINT PR MERGED") { throw "expected SPEC MAINT PR MERGED, got: $outStr" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged maint-pr event recorded" }
+    if ($ev.attributes.legs -ne "none") { throw "empty covering must record legs=none, got: '$($ev.attributes.legs)'" }
+    if ($ev.attributes.leg_verdicts -ne "none") { throw "empty covering must record leg_verdicts=none, got: '$($ev.attributes.leg_verdicts)'" }
+    if ($ev.attributes.rollup_only -ne "true") { throw "empty covering must record rollup_only=true, got: '$($ev.attributes.rollup_only)'" }
+    if ($ev.attributes.skipped_legs -ne "docs-validate") { throw "empty covering must NAME the skipped leg (docs-validate), got: '$($ev.attributes.skipped_legs)'" }
+    return "maint-pr empty-covering landing records legs=none, leg_verdicts=none, rollup_only=true, skipped_legs=docs-validate; still MERGED (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim $issueNum
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ST-2/#3339 R-4 (AC4) machine landing - `land-machine-pr`'s `REQUIRED_LEGS` is
+# unconditional (`docs-validate`), so a green rollup records the SAME covered shape
+# AND the retired `check` attr is GONE. The retirement is asserted in BOTH directions
+# (the four keys present AND `check` absent), so a partial change that adds the keys
+# but leaves `check` reddens.
+# REDDENING (pre-ST-2): the event hardcoded `check=validate:SUCCESS` (the ROLLUP, not
+# the leg) and recorded NO leg key, so both assertions redden.
+Test-Script "land-machine-pr records the covering-leg verdicts and RETIRES the check attr" {
+  $url = Mock-IssueCreate "temp: machine leg record" "machine leg record scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $branch = "maint/mlegrec$issueNum"
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $declared = "docs/FAQ.md"
+  try {
+    Clear-DirtyTreeMarkers
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a declared, green machine landing must merge: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    $ev = Get-Content (Mock-MachineLog) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event recorded" }
+    if ($ev.attributes.legs -ne "docs-validate") { throw "event legs wrong: '$($ev.attributes.legs)'" }
+    if ($ev.attributes.leg_verdicts -ne "docs-validate=SUCCESS") { throw "event leg_verdicts wrong: '$($ev.attributes.leg_verdicts)'" }
+    if ($ev.attributes.rollup_only -ne "false") { throw "event rollup_only wrong: '$($ev.attributes.rollup_only)'" }
+    if ($ev.attributes.skipped_legs -ne "none") { throw "event skipped_legs wrong: '$($ev.attributes.skipped_legs)'" }
+    # The retirement, asserted in the OTHER direction: the old rollup-named attr is GONE.
+    if ($null -ne $ev.attributes.check) { throw "the retired 'check' attr must NOT be recorded, got: '$($ev.attributes.check)'" }
+    return "land-machine-pr covered landing records legs=docs-validate, leg_verdicts=docs-validate=SUCCESS, rollup_only=false, skipped_legs=none; the retired check attr is ABSENT (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mlegrec$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mlegrec$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# ST-2/#3339 R-4 (AC4) reconciliation record - a reconcile reads NO check population
+# (nothing is left to commit and an already-MERGED `maint/<N>` PR is discovered), so
+# it must record the explicit `unmeasured` shape rather than claiming a leg verified
+# the landing: `legs=none`, `leg_verdicts=unmeasured`, `rollup_only=true`,
+# `skipped_legs=none`. `unmeasured` is the DISTINCT token from a covered landing's
+# `leg_verdicts=docs-validate=SUCCESS`.
+# REDDENING (pre-ST-2): the reconciled event carried no leg key, so
+# `$ev.attributes.leg_verdicts` was null and the `unmeasured` assertion reddens.
+Test-Script "maint-pr reconciliation records the unmeasured leg verdict" {
+  $url = Mock-IssueCreate "temp: maint reconcile legs" "maint reconcile legs scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $prDir = Join-Path $env:FREDO_MOCK_STORE "prs"
+  $prN = 9000 + $issueNum
+  try {
+    Clear-DirtyTreeMarkers
+    # Nothing dirty AND a MERGED maint/<N> PR on record -> the reconcile path.
+    New-Item -ItemType Directory -Path $prDir -Force | Out-Null
+    $pr = @{ number = $prN; head = "maint/$issueNum"; base = "main"; title = "Spec $issueNum maintenance sync"; body = ""; state = "MERGED"; mergeStateStatus = "CLEAN"; headRefOid = "mock-sha" } | ConvertTo-Json
+    [System.IO.File]::WriteAllText((Join-Path $prDir "$prN.json"), $pr, [System.Text.UTF8Encoding]::new($false))
+    $out = & rust-script $ps --issue $issueNum --agent orchestrator --action maint-pr 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "reconciliation should succeed: $outStr" }
+    if ($outStr -notmatch "ALREADY MERGED") { throw "expected the merged-PR reconcile line, got: $outStr" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "maint-pr" } | Select-Object -Last 1
+    if (-not $ev) { throw "reconciliation recorded no maint-pr event" }
+    if ($ev.attributes.merged -ne "true") { throw "reconciled event must carry merged:true, got '$($ev.attributes.merged)'" }
+    if ($ev.attributes.legs -ne "none") { throw "reconcile must record legs=none, got: '$($ev.attributes.legs)'" }
+    if ($ev.attributes.leg_verdicts -ne "unmeasured") { throw "reconcile must record leg_verdicts=unmeasured, got: '$($ev.attributes.leg_verdicts)'" }
+    if ($ev.attributes.rollup_only -ne "true") { throw "reconcile must record rollup_only=true, got: '$($ev.attributes.rollup_only)'" }
+    if ($ev.attributes.skipped_legs -ne "none") { throw "reconcile must record skipped_legs=none, got: '$($ev.attributes.skipped_legs)'" }
+    return "maint-pr reconciliation records legs=none, leg_verdicts=unmeasured, rollup_only=true, skipped_legs=none (#$issueNum)"
+  } finally {
+    Remove-Item $prDir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # The run lock stays HELD through the store sweep and the remaining pins, and is
 # released only at the single exit below. An earlier form released it HERE, before
 # the "Skills:" and webview pins still ran — so a second run could start while this
