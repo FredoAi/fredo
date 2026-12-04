@@ -15,6 +15,10 @@
 
 - **Issue**, **branch / worktree**, and the **plan source** (the POSTED `## Triage Plan`, or the plan text pasted
   if the executor cannot read the comment — never a consumed draft).
+- **For a UI capsule, the plan's design records** — the pinned `**Design direction:** <name> | derived from:
+  <artefact>` line AND its `**Design choices:** spacing/radius: <v> | typography: <v> | motion-or-state: <v>`
+  line — NAMED in the brief. The brief POINTS at the plan (G-518), so the implementer reads the direction and
+  its three derived choices from the dispatch artefact, never from a capsule mention alone.
 - **What you own** and **what you must NOT touch**, by FILE (G-493/G-207: never by sub-task id alone).
 - **Root lease** state beside the branch fact (G-519), in one of the two literal forms.
 - The timeline draft's **exact author-footer line** (G-223).

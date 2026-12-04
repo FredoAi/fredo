@@ -97,7 +97,18 @@ and, when the plan's file list touches product docs/guidance (`docs/**.md`, excl
 `docs/agentic-pipeline/`), the `N/A` also carries a **Copy contract:** block —
 `- true: <claim> | row: <id>` and `- false: <claim> | row: <id>`. A doc cited BY LINE RANGE is not
 counted by the planning-exit census (it collects tokens ending in `.md`), so a slice that edits a
-doc cited that way owes the contract by discipline and says so in the plan.>
+doc cited that way owes the contract by discipline and says so in the plan.
+
+The other branch is a PINNED section with design content: it records exactly one direction AND one
+derived-choices line, both ordinary UNINDENTED lines and neither the section's first content line:
+
+    **Design direction:** <short unique direction name> | derived from: <concrete artefact>
+    **Design choices:** spacing/radius: <value> | typography: <value> | motion-or-state: <value>
+
+The three labels in `**Design choices:**` (`spacing/radius:`, `typography:`, `motion-or-state:`) are
+literal and required — a pinned section without the line is REFUSED by the planning-exit check,
+naming the missing marker. An `N/A` / override section is not pinned, so it owes no
+`**Design choices:**` line (a non-UI plan pays nothing).>
 
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
