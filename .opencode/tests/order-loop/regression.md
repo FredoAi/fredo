@@ -116,9 +116,9 @@ the webview's platform voice). `docs/ARCHITECTURE.md`'s "no companion audio/TTS 
   sentence is carried by the polite region instead. **This is what keeps `SECURITY.md`'s surviving claim
   TRUE.** **FAIL if:** an utterance starts while Doom Mode is active, or the doc sentence is deleted
   rather than re-scoped.
-- [ ] **B-2 (welcome / joke / game stay VISUAL-ONLY).** The turn-on welcome bubble, the joke stream and
+- [ ] **B-2 (welcome / joke / game stay VISUAL-ONLY).** The first-run greeting bubble, the joke stream and
   the game emit no speech. The `CompanionContext` unit assertion that `speechSynthesis` is not called on
-  turn-on stays GREEN at its new, NARROWER scope — **it is re-cut, never deleted.** **FAIL if:** the
+  the first-run greeting stays GREEN at its new, NARROWER scope — **it is re-cut, never deleted.** **FAIL if:** the
   welcome is spoken, or the assertion is deleted to go green.
 - [ ] **B-3 (the input pipeline is untouched).** The captured-audio path, the 15 s watchdog, the FIFO and
   the single `llm-done` discipline are unchanged. No Rust is added and no crate (`Cargo.toml`
