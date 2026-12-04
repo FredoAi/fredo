@@ -655,11 +655,13 @@ pub(crate) fn mock_gh_pr(args: &[&str]) -> anyhow::Result<String> {
         "merge" => {
             let p = args.get(2).ok_or_else(|| anyhow::anyhow!("mock gh pr merge: no pr number"))?.to_string();
             let n = p.trim_start_matches('#').parse::<u32>().map_err(|_| anyhow::anyhow!("mock gh pr merge: bad pr `{}`", p))?;
-            // The machine FORCE-merges the SPEC MAINT PR with `--admin` (the repo has
-            // auto-merge disabled, so `--auto` is not used). A privileged merge applies
-            // immediately; the markers drive the failure branches deterministically:
+            // The mock models BOTH merge shapes. A FORCED merge (`--admin`/`--auto`) is
+            // retained as a CONTROL (and for any legacy caller): the pipeline's
+            // maintenance gates now merge through the reviewed plain `--squash` route
+            // (no `--admin`), so a regression to a force-merge is still caught. The
+            // forced arm's markers drive its failure branches deterministically:
             // `maint-merge-closed` → CLOSED (verification errors) and `maint-merge-pending`
-            // → OPEN (the poll times out). Plain `--squash` merges (spec PRs) always merge.
+            // → OPEN (the poll times out); the non-forced arm honours `pr-merge-*` below.
             let forced = args.iter().any(|a| *a == "--admin" || *a == "--auto");
             // The MERGE ARGV is recorded so a pin can assert the ABSENCE of `--admin`
             // — the property that makes `land-machine-pr` reviewed. Reading it off the

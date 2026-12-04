@@ -323,7 +323,16 @@ pub(crate) fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
             }
             Ok(String::new())
         }
-        "add" | "commit" => Ok(String::new()),
+        "add" => {
+            // Record the `git add` argv so a pin can assert the STAGED set names only
+            // the declared paths (#3336, M2/AC3) — mirroring `last-pr-merge-args`.
+            // Reading the staged set off the source text would be a grep, not a
+            // measurement of what RAN; the reviewer sees the exact argv the machine
+            // handed `git`.
+            let _ = mock_write(&mock_file(&["last-git-add-args"]), &args.join(" "));
+            Ok(String::new())
+        }
+        "commit" => Ok(String::new()),
         "ls-remote" => {
             // MEASUREMENT-FAILURE MODEL (#3241): `ls-remote-fail` makes the READ
             // itself fail (a transport/auth error) — the fact that used to be
