@@ -46,3 +46,24 @@
 
 > Prompt: probe the line between "the contract is universal" and "an in-scope app is silently covered by a
 > second source" — a green conformance report over a per-app fallback is the highest-value finding.
+
+## #3345 probes (live state + cross-webview reachability)
+
+- [ ] **E-14.** The sampled app's own `app-wireframe` window is opened **before** the main-webview
+      check runs — does the host gather still enumerate it (the expected hosting set is derived, not
+      observed), or does a race drop it to a silent absence?
+- [ ] **E-15.** The installed `qa3244-untaught` window **closes** between the gather's enumeration and
+      its read — does its `(appId, hostingId)` row read not-obtained (a named gap), or does the gather
+      stall/time out?
+- [ ] **E-16.** Two windows report the SAME identity because a hosting-id cache is keyed on the wrong
+      value — does the distinctness assertion redden (F-29), or does a stale cached identity mask it?
+- [ ] **E-17.** An `app-<appId>` window for a **non-`showable`** id (e.g. `theming`) — is it rendered
+      at all (the `app-window-unknown` fallback), and does the gather treat it as a non-hosting rather
+      than a failed read?
+- [ ] **E-18.** The sampled app is re-opened (store persists at module scope) — is the freshly opened
+      window's first snapshot populated (R-1b) or does the RE-open path re-derive after a commit?
+- [ ] **E-19.** An installed document whose projected DOM has **zero named nodes** — does its hosting
+      row read `snapshotObtained:false` (a named failure), or is an empty snapshot counted as coverage?
+
+> Prompt: probe the boundary between "every expected hosting is read" and "a missing webview reads as
+> a present-but-empty one" — an absent hosting that presents as coverage is the highest-value finding.
