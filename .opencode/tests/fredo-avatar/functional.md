@@ -19,8 +19,8 @@
 | State | Recipe |
 |---|---|
 | `idle` | companion at rest, no interaction |
-| `greeting` | companion switch OFF→ON (welcome ambient), sample `t < 1500 ms` (`GREETING_BEAT_MS`) |
-| `talk` | the same turn-on at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`) |
+| `greeting` | the first-ever visible session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is absent — welcome ambient), sample `t < 1500 ms` (`GREETING_BEAT_MS`) |
+| `talk` | the same first-ever-visible-session greeting at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`) |
 | `thinking` | bar send / joke before the first token |
 | `joking` | first token of the joke stream |
 | `happy` | the completion settle (`HAPPY_HOLD_MS = 5000`) |

@@ -116,9 +116,9 @@ the webview's platform voice). `docs/ARCHITECTURE.md`'s "no companion audio/TTS 
   sentence is carried by the polite region instead. **This is what keeps `SECURITY.md`'s surviving claim
   TRUE.** **FAIL if:** an utterance starts while Doom Mode is active, or the doc sentence is deleted
   rather than re-scoped.
-- [ ] **B-2 (welcome / joke / game stay VISUAL-ONLY).** The turn-on welcome bubble, the joke stream and
+- [ ] **B-2 (welcome / joke / game stay VISUAL-ONLY).** The first-run greeting bubble, the joke stream and
   the game emit no speech. The `CompanionContext` unit assertion that `speechSynthesis` is not called on
-  turn-on stays GREEN at its new, NARROWER scope — **it is re-cut, never deleted.** **FAIL if:** the
+  the first-run greeting stays GREEN at its new, NARROWER scope — **it is re-cut, never deleted.** **FAIL if:** the
   welcome is spoken, or the assertion is deleted to go green.
 - [ ] **B-3 (the input pipeline is untouched).** The captured-audio path, the 15 s watchdog, the FIFO and
   the single `llm-done` discipline are unchanged. No Rust is added and no crate (`Cargo.toml`
@@ -131,7 +131,7 @@ the webview's platform voice). `docs/ARCHITECTURE.md`'s "no companion audio/TTS 
 | 39 | `voice-input/functional.md` · **F-12** (":71-73", "STT-only … no synthesized audio playback") | an order outcome IS now synthesized | B-1, B-2, F-3 |
 | 40 | `voice-input/functional.md` · **F-33** (":203", "No TTS … no TTS/audio playback surface") | an output surface now ships, scoped to order outcomes | B-1, B-2; the INPUT half stays true |
 | 41 | `doom-mode/functional.md` · **F-36 edge** (":269", "the companion has NO audio/TTS output … A literal TTS-mute surface does not exist; do NOT assert one") | there IS one; Doom Mode suppresses it | **B-1** (the replacement clause — Doom Mode suppresses the new output) |
-| 42 | `companion/functional.md` · **F-61** (":887-890", "NO audio element/`speechSynthesis`/TTS call is made (visual only)" for the welcome bubble) | STILL TRUE, but only at its narrowed scope — it must carry an explicit "scope: the welcome/joke/game only; an ORDER outcome IS spoken" note so a later reader cannot read it as a global silence claim | B-2, F-3 |
+| 42 | `companion/functional.md` · **F-61** (":918-922", "NO audio element/`speechSynthesis`/TTS call is made (visual only)" for the welcome bubble) | STILL TRUE, but only at its narrowed scope — it must carry an explicit "scope: the welcome/joke/game only; an ORDER outcome IS spoken" note so a later reader cannot read it as a global silence claim | B-2, F-3 |
 
 > **Historical run-log lines that mention `speechSynthesis.speaking=false`** (`companion/functional.md`
 > round-3 records, `companion/smoke.md` S-45/S-46 PASS notes, `voice-input/functional.md` F-33 PASS) are

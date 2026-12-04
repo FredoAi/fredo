@@ -123,6 +123,9 @@ const expectAvatarShell = (container: HTMLElement): void => {
 
 async function mountEntity() {
   localStorage.clear();
+  // #3287 — suppress the first-run welcome greeting (a returning user); these
+  // rows assert the reply-status machine, not the welcome moment.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   const ref = createRef<CompanionEntityHandle>();
   const view = renderWithChakra(
     React.createElement(

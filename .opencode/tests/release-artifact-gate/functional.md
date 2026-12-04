@@ -252,7 +252,7 @@
     innerText on the `ui` route; `get_llama_server_status.mtpStats` + an `llm-done` listener on the
     `ipc` route); the companion setting was written **through the app**
     (`save_setting` for `Fredo_companion_visible`, then `Page.reload` — seeding localStorage is not
-    sufficient, `CompanionContext.tsx:373-374`, `launcherEnterAction.ts:186-198`); no
+    sufficient, `CompanionContext.tsx:19-20,402-406`, `launcherEnterAction.ts:186-198`); no
     `COMPANION_NO_REPLY` / `COMPANION_ENGINE:`.
   - **Edge:** model set absent ⇒ `MODEL_SET_MISSING:<file>` + exit 2 ⇒ **NAMED BLOCKER (NOT RUN)** —
     never a PASS, never `-SkipCompanion` on this row; typed engine failure ⇒ `COMPANION_ENGINE:<code>`;

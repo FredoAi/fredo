@@ -134,7 +134,7 @@
 ## #2870 extension — one-Fredo-at-home smoke (supersedes the !companionPresent gate)
 
 > Issue #2870 keeps Fredo AT the centre seat when the companion is enabled (no corner move), renders an
-> empty seat when he is away, and greets on every turn-on. **G-136 supersede:** S-8/S-9/S-12 asserted the
+> empty seat when he is away, and greets on the first-ever visible session (`#3287` — not every turn-on). **G-136 supersede:** S-8/S-9/S-12 asserted the
 > removed "companion ON ⇒ launcher mascot not rendered" gate (and S-10's "return" wording) — now SUPERSEDED
 > by S-20..S-23 below; the historical PASS records above are preserved. Live policy — screenshot +
 > console-clean per step.
@@ -150,7 +150,7 @@
       mascot now paints `AVATAR_SIZE.home` (`size="home"`) — **160 × 160 at 1:1**; `80 × 100` is the
       AWAY/FLOATING OVERLAY box only. Reference `companion/functional.md` F-60 + `launcher/functional.md`
       F-168.)
-- [ ] S-22: Turn-on welcome bubble — toggle ON; the welcome bubble appears at the seat and auto-hides at ~4 s (same-task capture per G-140); screenshot succeeds; console clean.
+- [ ] S-22: First-ever-visible-session welcome bubble — reach the first-ever visible session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is absent — `CompanionContext.tsx:529-535`); the welcome bubble appears at the seat and auto-hides at ~4 s (same-task capture per G-140); screenshot succeeds; console clean.
 - [ ] S-23: Away ⇒ empty seat — Ctrl+right-click in main (recipe a); the centre slot shows the
       **160 × 160** placeholder (`#3284` re-cut — old text, quoted: *"the 80×100 placeholder"*; the
       placeholder fills the same HOME-seat slot the seated companion does — `EmptySeat.tsx` reads

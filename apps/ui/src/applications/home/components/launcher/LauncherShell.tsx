@@ -430,6 +430,7 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   const health = useFredoHealth();
   const {
     state: companion,
+    visibleLoaded,
     voiceEnabled,
     replyInFlight,
     queuedSendCount,
@@ -451,15 +452,19 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   // window, or a cross-window hand-off) leaves the seat; a role change / idle
   // auto-return brings Fredo home. Deliberately INDEPENDENT of `isInThisWindow`:
   // the companion may live in the terminal window while the mascot lives here.
-  const companionVisible = companion.isVisible;
-  const companionAway = companion.isVisible && companion.isAway;
+  // #3287 ST-5 — the ONE seat gate also requires `visibleLoaded`: during the
+  // settings-load window (`visibleLoaded === false`) the seat renders the
+  // decorative mascot for EVERY profile, so a stored-off profile never paints the
+  // interactive companion pre-load (AC-2/REQ-3).
+  const companionVisible = companion.isVisible && visibleLoaded;
+  const companionAway = companionVisible && companion.isAway;
   // #2871 ST-2 (binding predicate — the #2870 seat render gate): the companion
   // is ACTIVE in THIS window iff he is designated present and NOT away. `isAway`
   // alone is the seat-render gate; `!isAutoHidden` is deliberately NOT included
   // (after an idle auto-return the reducer sets `isAway:false, isAutoHidden:true`
   // while the interactive seat still renders, so gating on it would dead-lock
   // chat after the first idle return). Home-after-auto-return is ACTIVE.
-  const companionActive = companion.isVisible && !companion.isAway;
+  const companionActive = companionVisible && !companion.isAway;
   // #2892 ST-5 (AC2/AC3) — the truthful "replying" primitive. `isInUse` (which
   // ALSO covers the #2883 read-hold when the pointer rests on a completed reply)
   // no longer fakes a generation: only `replyInFlight` is busy. `isInUse` stays

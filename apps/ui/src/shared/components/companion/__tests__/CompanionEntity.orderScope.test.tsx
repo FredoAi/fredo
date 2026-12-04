@@ -136,12 +136,15 @@ function fakeApp(id: string, name: string): FredoApplicationClass {
 
 /** A provider already hosting the away overlay (no teleport choreography). */
 function OverlayHarness() {
-  const { state, setHosting, teleport } = useCompanion();
+  const { state, setHosting, teleport, visibleLoaded } = useCompanion();
   useEffect(() => {
-    if (!state.isVisible || state.isAway) return;
+    // #3287 — the visibility seed is now `true`, so `state.isVisible` is true on
+    // the FIRST paint; a real teleport can only follow the settings load. Gate the
+    // auto-teleport on `visibleLoaded` (the product's own pre-load signal).
+    if (!visibleLoaded || !state.isVisible || state.isAway) return;
     setHosting(true);
     teleport(500, 400);
-  }, [state.isVisible, state.isAway, setHosting, teleport]);
+  }, [visibleLoaded, state.isVisible, state.isAway, setHosting, teleport]);
   if (!state.isVisible || !state.isAway || !state.isHosting || state.isAutoHidden) return null;
   return <CompanionEntity surface="overlay" />;
 }
@@ -174,6 +177,9 @@ beforeEach(() => {
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   localStorage.clear();
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — suppress the first-run welcome (a returning user); these rows assert
+  // unrelated placement/order behaviour with the companion visible.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
 
   resetApplicationRegistryForTests();
   resetPlacementForTests();

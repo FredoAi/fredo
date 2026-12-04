@@ -44,6 +44,8 @@ import {
   MAX_IDLE_TIMEOUT_S,
   IDLE_TIMEOUT_SETTING_KEY,
   WELCOME_TEXT,
+  COMPANION_VISIBLE_SETTING_KEY,
+  COMPANION_WELCOME_SEEN_SETTING_KEY,
   clampReplyLeaveGraceMs,
   DEFAULT_REPLY_LEAVE_GRACE_MS,
   MIN_REPLY_LEAVE_GRACE_MS,
@@ -108,6 +110,7 @@ function PresenceProbe() {
     <div
       data-testid="presence"
       data-visible={String(isVisible)}
+      data-visible-loaded={String(api.visibleLoaded)}
       data-away={String(isAway)}
       data-autohidden={String(isAutoHidden)}
       data-autoreturning={String(isAutoReturning)}
@@ -129,6 +132,7 @@ function presence() {
   const el = screen.getByTestId('presence');
   return {
     visible: el.getAttribute('data-visible') === 'true',
+    visibleLoaded: el.getAttribute('data-visible-loaded') === 'true',
     away: el.getAttribute('data-away') === 'true',
     autoHidden: el.getAttribute('data-autohidden') === 'true',
     autoReturning: el.getAttribute('data-autoreturning') === 'true',
@@ -160,18 +164,33 @@ function deliverPresence(payload: Record<string, unknown>) {
  */
 async function mountProvider({
   visible,
+  freshVisible = false,
+  seedWelcomeSeen,
   timeoutS = 5,
   seedSendDuringReply,
   seedGraceMs,
 }: {
   visible: boolean;
+  /** #3287 — leave `Fredo_companion_visible` ABSENT so the first-run default applies. */
+  freshVisible?: boolean;
+  /** #3287 — RAW stored value for `Fredo_companion_welcome_seen`; omit for absent. */
+  seedWelcomeSeen?: string;
   timeoutS?: number;
   seedSendDuringReply?: string;
   seedGraceMs?: string;
 }) {
   localStorage.clear();
   localStorage.setItem(IDLE_TIMEOUT_SETTING_KEY, String(timeoutS));
-  if (visible) localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — "hidden" is now an EXPLICIT stored `'false'` (the absent default is
+  // `true`): the retired helper relied on the old `false` default and only seeded
+  // when visible. `freshVisible` leaves the key ABSENT for the first-run-default legs.
+  if (!freshVisible) {
+    localStorage.setItem(COMPANION_VISIBLE_SETTING_KEY, visible ? 'true' : 'false');
+  }
+  // #3287 — `welcome_seen` is absent unless a leg seeds it explicitly.
+  if (seedWelcomeSeen !== undefined) {
+    localStorage.setItem(COMPANION_WELCOME_SEEN_SETTING_KEY, seedWelcomeSeen);
+  }
   if (seedSendDuringReply !== undefined) {
     localStorage.setItem(COMPANION_SEND_DURING_REPLY_KEY, seedSendDuringReply);
   }
@@ -193,6 +212,8 @@ async function mountProvider({
 
   await waitFor(() => {
     expect(screen.getByTestId('presence').getAttribute('data-visible')).toBe(String(visible));
+    // #3287 — the settings-load has settled (the `visibleLoaded` gate is on).
+    expect(screen.getByTestId('presence').getAttribute('data-visible-loaded')).toBe('true');
     expect(screen.getByTestId('presence').getAttribute('data-idle-timeout')).toBe(String(timeoutS));
     // Flush the two #2892 ST-1 async persisted loads as well.
     expect(screen.getByTestId('presence').getAttribute('data-send-during-reply')).toBe(expectedDisposition);
@@ -751,10 +772,10 @@ describe('CompanionProvider — neutral position, no corner default (#2870 ST-2b
   });
 });
 
-// ── 9. Welcome on OFF→ON turn-on (#2870 ST-1 / R-2) ──────────────────────────
+// ── 9. Welcome on the first-ever visible session (#3287; formerly #2870 ST-1/R-2) ─
 
-describe('CompanionProvider — welcome on turn-on (#2870 ST-1 / R-2)', () => {
-  it('shows WELCOME_TEXT for an explicit 4000 ms on the OFF→ON transition', async () => {
+describe('CompanionProvider — welcome on the first-ever visible session (#3287)', () => {
+  it('shows WELCOME_TEXT for an explicit 4000 ms on a manual OFF→ON first-ever session', async () => {
     await mountProvider({ visible: false, timeoutS: 5 });
     vi.useFakeTimers();
     expect(presence().message).toBe('');
@@ -773,9 +794,48 @@ describe('CompanionProvider — welcome on turn-on (#2870 ST-1 / R-2)', () => {
     expect(presence().message).toBe('');
   });
 
-  it('does not greet when a persisted ON preference is restored on mount', async () => {
+  // #3287 — the NEW first-run row: a fresh profile (both keys absent) greets once
+  // (the default is now visible) and persists the seen flag exactly once.
+  it('greets exactly once for a fresh-profile default (both keys absent) and persists the seen flag', async () => {
+    const setSpy = vi.spyOn(settingsService, 'set');
+    await mountProvider({ visible: true, freshVisible: true, timeoutS: 5 });
+
+    await waitFor(() => expect(presence().message).toBe(WELCOME_TEXT));
+
+    // The seen fact is persisted EXACTLY once (never inferred from OFF→ON).
+    const seenWrites = setSpy.mock.calls.filter(
+      ([k, v]) => k === COMPANION_WELCOME_SEEN_SETTING_KEY && v === 'true',
+    );
+    expect(seenWrites).toHaveLength(1);
+    setSpy.mockRestore();
+  });
+
+  // #3287 — a stored-ON profile with `welcome_seen` absent is the first-ever
+  // visible session ⇒ it greets (the OLD row asserted the falsified "restored ON
+  // never greets"; that is now the `seen = 'true'` row below — RE-CUT, G-522).
+  it('greets on the first-ever visible session for a stored-ON profile (seen absent)', async () => {
     await mountProvider({ visible: true, timeoutS: 5 });
+    await waitFor(() => expect(presence().message).toBe(WELCOME_TEXT));
+  });
+
+  it('does not greet when the welcome has already been seen (seen = true)', async () => {
+    await mountProvider({ visible: true, seedWelcomeSeen: 'true', timeoutS: 5 });
     expect(presence().message).toBe('');
+  });
+
+  // #3287 REQ-3 — a stored-false profile NEVER greets (the async-window bug the
+  // `visibleLoaded`/`welcomeSeenLoaded`/`persistedVisible` gates exist to close).
+  it('a stored-false profile NEVER greets (the pre-load async-window bug)', async () => {
+    const setSpy = vi.spyOn(settingsService, 'set');
+    await mountProvider({ visible: false, timeoutS: 5 });
+
+    expect(presence().message).toBe('');
+    // Re-affirming OFF through the real setter must not trip the effect either.
+    act(() => { api.setVisible(false); });
+    await act(async () => {});
+    expect(presence().message).toBe('');
+    expect(setSpy).not.toHaveBeenCalledWith(COMPANION_WELCOME_SEEN_SETTING_KEY, 'true');
+    setSpy.mockRestore();
   });
 
   it('does not re-fire when setVisible(true) re-affirms an already-ON preference', async () => {
@@ -1023,5 +1083,95 @@ describe('CompanionProvider — removed speech-handling/autosend surface (#2914 
     // The retained enable/device symbols are still exported.
     expect('VOICE_ENABLED_SETTING_KEY' in mod).toBe(true);
     expect('VOICE_DEVICE_ID_SETTING_KEY' in mod).toBe(true);
+  });
+});
+
+// ── 12. #3287 ST-5 — the visibleLoaded seat gate (pre-load discrimination) ────
+
+/**
+ * The ONE seat gate from `LauncherShell.tsx` — `isVisible && visibleLoaded`.
+ * Pinned here as the deterministic pre-load discrimination leg: a stored-off
+ * profile must never paint the interactive companion during the settings-load
+ * window. Mutation that must redden: dropping the `&& visibleLoaded` gate.
+ */
+function SeatGateProbe() {
+  const { state, visibleLoaded } = useCompanion();
+  return (
+    <div
+      data-testid="seat-gate"
+      data-visible={String(state.isVisible)}
+      data-loaded={String(visibleLoaded)}
+      data-seat={String(state.isVisible && visibleLoaded)}
+    />
+  );
+}
+
+describe('#3287 ST-5 — visibleLoaded seat gate (deferred settings load)', () => {
+  function deferredVisible() {
+    let resolve!: (v: boolean) => void;
+    const promise = new Promise<boolean>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  function mountWithDeferred() {
+    const realGet = settingsService.get.bind(settingsService);
+    const deferred = deferredVisible();
+    const getSpy = vi.spyOn(settingsService, 'get').mockImplementation(
+      ((key: string, dv: unknown, de?: unknown) =>
+        key === COMPANION_VISIBLE_SETTING_KEY
+          ? deferred.promise
+          : realGet(key as never, dv as never, de as never)) as typeof settingsService.get,
+    );
+    localStorage.clear();
+    localStorage.setItem(IDLE_TIMEOUT_SETTING_KEY, '5');
+    renderWithChakra(
+      <CompanionProvider>
+        <SeatGateProbe />
+      </CompanionProvider>,
+    );
+    return { deferred, getSpy };
+  }
+
+  const gate = () => {
+    const el = screen.getByTestId('seat-gate');
+    return {
+      visible: el.getAttribute('data-visible') === 'true',
+      loaded: el.getAttribute('data-loaded') === 'true',
+      seat: el.getAttribute('data-seat') === 'true',
+    };
+  };
+
+  it('holds the seat OFF while the stored value is pending, then honours a resolved false', async () => {
+    const { deferred, getSpy } = mountWithDeferred();
+    try {
+      // Flush the OTHER async loads; the visible read is still pending.
+      await act(async () => {});
+      // Pre-load: the seed is `true` (the retired bug painted the companion here),
+      // but the gate is OFF because `visibleLoaded` is still false.
+      expect(gate().loaded).toBe(false);
+      expect(gate().seat).toBe(false);
+
+      await act(async () => { deferred.resolve(false); });
+      expect(gate().loaded).toBe(true);
+      expect(gate().visible).toBe(false);
+      expect(gate().seat).toBe(false); // stored-off stays OFF at every frame
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
+
+  it('reveals the seat once a resolved true lands (the control)', async () => {
+    const { deferred, getSpy } = mountWithDeferred();
+    try {
+      await act(async () => {});
+      expect(gate().seat).toBe(false); // still gated pre-load
+
+      await act(async () => { deferred.resolve(true); });
+      expect(gate().loaded).toBe(true);
+      expect(gate().visible).toBe(true);
+      expect(gate().seat).toBe(true); // revealed after the load resolves
+    } finally {
+      getSpy.mockRestore();
+    }
   });
 });

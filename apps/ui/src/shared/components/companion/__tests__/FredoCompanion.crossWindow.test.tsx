@@ -203,6 +203,9 @@ async function teleportListener(): Promise<Listener> {
 
 async function renderCompanion() {
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — suppress the first-run welcome (a returning user); these rows assert
+  // cross-window teleport presence, not the welcome moment.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   const view = renderWithChakra(
     <CompanionProvider>
       <SeatSlot />
@@ -233,6 +236,9 @@ function liveTeleportSubscriptions(): number {
 
 async function assertSingleTeleportListener(wrapStrictMode: boolean) {
   localStorage.setItem('Fredo_companion_visible', 'true');
+  // #3287 — suppress the first-run welcome (a returning user); these rows assert
+  // cross-window teleport presence, not the welcome moment.
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
   // Drain the async `import(...)` + `listen(...)` continuations. A real macrotask
   // inside `act` guarantees BOTH StrictMode effect runs have settled before the
   // assertion (never a transient `waitFor` — developer.md:42).

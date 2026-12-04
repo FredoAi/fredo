@@ -877,7 +877,8 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 > relocate him (home = desktop centre, always); teleport is the only relocation; NO drag; when he is
 > away the centre renders an empty-seat placeholder at the exact HOME-seat footprint (160 × 160 since
 > `#3284`; the 80 × 100 `AVATAR_SM` pair this line originally named is now the floating OVERLAY's) so the
-> launcher bar never shifts; every turn-on shows a ~4 s welcome bubble (no TTS); no corner state.
+> launcher bar never shifts; the first-ever visible session shows a ~4 s welcome bubble (no TTS;
+> `#3287` — the per-turn-on fire is retired); no corner state.
 > **G-136 supersede:** F-21's "companion ON ⇒ desktop mascot not rendered / OFF ⇒ mascot shown" gate is
 > SUPERSEDED — enabling the companion now keeps Fredo AT the centre seat (role active in place). The
 > historical PASS record above is preserved, not deleted.
@@ -915,11 +916,11 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
       box in `launcher/functional.md` F-168. **Never score an 80 × 100 seat as a PASS.**)
   - **Edge:** OFF with the terminal open; OFF immediately after an auto-return; OFF while a game bubble is open (bubble cleaned); grep the changed files for the corner default.
 
-## F-61 (R-2a/R-2b/R-2c / AC2, Q-4/Q-5/Q-6) — Turn-on welcome bubble, ~4 s auto-hide, no TTS (G-140 transient capture)
+## F-61 (R-2a/R-2b/R-2c / AC2, Q-4/Q-5/Q-6) — First-ever-visible-session welcome bubble, ~4 s auto-hide, no TTS (G-140 transient capture)
 
-- [ ] F-61: Transition OFF→ON via the settings Switch and capture the bubble in the SAME `execute_js` task (G-140): poll ≤100 ms until the bubble node appears, return `{bubbleText, present, t: performance.now()}`, screenshot immediately; then sample presence every 250 ms until it disappears and compute the hold duration. Inspect the path for audio/TTS.
-  **Expected:** a welcome bubble appears at the seat immediately on turn-on (`showMessage(WELCOME_TEXT, 4000)`) anchored ABOVE the slot (tail down, 240×120, `position:absolute` → zero layout participation) with the exact copy `At your service. How can I help?`; it auto-hides at ≈4 s (4000 ms ±500 ms), governed by the single cleared `dismissTimerRef` `setTimeout`; NO audio element/`speechSynthesis`/TTS call is made (visual only). If the async screenshot lands after the hide, the DOM capture + timestamped duration sampling is the evidence.
-  - **Edge:** toggle OFF and ON again mid-bubble (timer cleared, new bubble re-armed); bubble at the narrow window stays on-screen; reduced motion does not remove the bubble (only motion). Reference #2850 F-7 (bubble) + the `Home.tsx` greeting precedent.
+- [ ] F-61: Reach the FIRST-EVER visible session and capture the bubble in the SAME `execute_js` task (G-140): on a fresh profile (both companion keys absent) the greeting fires after both settings loads resolve; alternatively, transition OFF→ON via the settings Switch while `Fredo_companion_welcome_seen` is absent. Poll ≤100 ms until the bubble node appears, return `{bubbleText, present, t: performance.now()}`, screenshot immediately; then sample presence every 250 ms until it disappears and compute the hold duration. Inspect the path for audio/TTS.
+  **Expected:** a welcome bubble appears at the seat on the first-ever visible session — `showMessage(WELCOME_TEXT, 4000)` from the persisted-seen effect (`CompanionContext.tsx:529-535`), never on the pre-load default and never for a stored-`false` profile — anchored ABOVE the slot (tail down, 240×120, `position:absolute` → zero layout participation) with the exact copy `At your service. How can I help?`; it auto-hides at ≈4 s (4000 ms ±500 ms), governed by the single cleared `dismissTimerRef` `setTimeout`; NO audio element/`speechSynthesis`/TTS call is made (visual only). If the async screenshot lands after the hide, the DOM capture + timestamped duration sampling is the evidence.
+  - **Edge:** a manual OFF→ON while `Fredo_companion_welcome_seen` is absent fires the bubble; a second OFF→ON once the seen flag is `true` does NOT re-fire (the retired inline OFF→ON fire is gone — `setVisible` no longer greets, `CompanionContext.tsx:546-555`); a toggle OFF→ON mid-bubble keeps the first bubble's own timer (no second bubble); bubble at the narrow window stays on-screen; reduced motion does not remove the bubble (only motion). Reference #2850 F-7 (bubble) + the `Home.tsx` greeting precedent.
 
 ## F-62 (R-3a / AC3, Q-7) — Away ⇒ empty-seat placeholder at the exact HOME-seat footprint
 
@@ -998,6 +999,10 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
 
 ### #2870 round 3 (spec/2870 @ e27ff0a9) — results
 
+> **#3287 supersede (trigger label only):** the `OFF→ON` welcome trigger named in this round's records
+> below is RETIRED — the greeting now fires on the first-ever visible session. The round's readings stay
+> as history.
+
 Verdict: **PASS** — round-2's two defects are fixed: the seat/placeholder footprint is exactly
 80×100 (Chakra CSS-px strings, `AVATAR_SM_CSS`/`toCssPx` in `fredoAvatarSizes.ts`) and the
 `TELEPORT`/`MARK_AWAY` transitions clear the stale `isAutoHidden`/`isAutoReturning` (F-68).
@@ -1060,6 +1065,10 @@ Verdict: **PASS** — round-2's two defects are fixed: the seat/placeholder foot
   auto-hidden away state also renders the placeholder (F-63).
 
 ### #2870 round 4 (spec/2870 @ 7fddf3ab) — results
+
+> **#3287 supersede (trigger label only):** the `OFF→ON` welcome trigger named in this round's records
+> below is RETIRED — the greeting now fires on the first-ever visible session. The round's readings stay
+> as history.
 
 Verdict: **PASS** — round-3's reduced-motion finding is fixed: `SpeechBubble` now branches its
 `motion.div` props on framer-motion `useReducedMotion()` (fade-only `opacity 0→1→0`, non-spring
@@ -1636,7 +1645,8 @@ Key receipts:
 
 ## F-91 (E1 / AC-1 + amendment (a)) — every message kind clears the avatar
 
-- [ ] F-91: For EACH kind — short reply, long grown+scrolling reply, welcome (`OFF→ON`), joke
+- [ ] F-91: For EACH kind — short reply, long grown+scrolling reply, welcome (the first-ever visible
+      session — a manual OFF→ON only greets while `Fredo_companion_welcome_seen` is absent), joke
       (single-click) — sample the avatar + surface rects in the same task at ≥5 points across the
       display/stream; compute `intersectionArea` (QA Plan metric).
   **Expected:** `intersectionArea === 0` px² at EVERY sample of EVERY kind — reply, welcome AND joke
@@ -1748,6 +1758,10 @@ Key receipts:
 
 > Served checkout: repo root `spec/2886 @ 0ac6b38a` (G-052). App: Tauri WebView2, MCP bridge 127.0.0.1:9224.
 > `S = REPLY_AVATAR_CLEARANCE = 14 px` (Architect-bound; verified in source `replySurfaceLayout.ts:303`).
+>
+> **#3287 supersede (trigger label only):** the `OFF→ON` welcome trigger named in this round's records
+> below is RETIRED — the greeting now fires on the first-ever visible session. The round's readings stay
+> as history.
 
 - [x] **F-91 (E1) — PASS (intersection) / FAIL (separation)** — every sampled kind (short reply,
       grown+scrolling reply, joke via single-click) measured `intersectionArea(avatar, surface) === 0`
@@ -1823,6 +1837,10 @@ Key receipts:
 > MCP bridge `127.0.0.1:9224`; OTLP gRPC `:4317` ingesting. Round-2 fix: commit `d9b227d` (F1 layout-box
 > anchor + F2 22 px placement offset + F3 keep the tiles mounted). Sampling: 100–150 ms via a persistent
 > in-page recorder (one 16 ms leg), avatar + surface rects read in the same task.
+>
+> **#3287 supersede (trigger label only):** the `OFF→ON` welcome trigger named in this round's records
+> below is RETIRED — the greeting now fires on the first-ever visible session. The round's readings stay
+> as history.
 
 - [x] **F-91 (E1) — PASS (all kinds incl. welcome + away joke).** `intersectionArea === 0` in every
       displayed sample of all 9 legs (grown/base @1400×900, 900×600, 900×1000; welcome OFF→ON; away
@@ -1856,12 +1874,13 @@ Key receipts:
 
 **Reach recipes that now work (record for future rounds):**
 
-- **Welcome (OFF→ON):** `Ctrl+Space` → click the tile **button** `[role="button"][aria-label="Settings"]`
+- **Welcome (the first-ever visible session):** `Ctrl+Space` → click the tile **button** `[role="button"][aria-label="Settings"]`
   inside `#fredo-launcher-grid [role="gridcell"]` (the gridcell wrapper has no handler) → the in-app
   Settings window `div[role="group"][aria-label="Settings"]` (NOT a dialog / second Tauri window) →
   Companion section → with llama-server healthy the real
   `input[aria-label="Show Fredo Companion"][type=checkbox]` renders (click the hidden input
-  programmatically) → toggle OFF then ON → the welcome bubble (`base`/`above`) shows for ~4 s.
+  programmatically) → toggle OFF then ON **greets only while `Fredo_companion_welcome_seen` is absent**
+  (`#3287`; the retired per-turn-on fire is gone) → the welcome bubble (`base`/`above`) shows for ~4 s.
 - **Away overlay (ST-4):** engage → `mousedown {button:2, ctrlKey:true}` on `.fredo-companion-avatar` →
   the avatar becomes `position: fixed`, `offsetParent === null` → **single-click** the overlay
   `.fredo-companion-avatar` → the joke streams into the overlay's `[data-testid="fredo-reply-surface"]`.
@@ -2321,8 +2340,9 @@ clean.
 
 - [ ] F-120: The FROZEN new-state set is `listening | working | error | greeting`. Force each via its
       real product trigger (hold-Space on the bar → `listening`; a bar send selecting the `open_app`
-      skill, e.g. `open notepad` → `working`; `invoke('stop_llama_server')` + send → `error`; toggle the
-      companion ON → `greeting`). `success` is the audited `happy`; `waiting` is NOT a state (the #2892
+      skill, e.g. `open notepad` → `working`; `invoke('stop_llama_server')` + send → `error`; the
+      first-ever visible session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is
+      absent) → `greeting`). `success` is the audited `happy`; `waiting` is NOT a state (the #2892
       queue indicator owns it).
   **Expected:** `FredoAvatar` exposes the frozen set on the companion seat; each new state is (a)
       visually distinct from `idle`, `talk` and every other state, (b) legible as a STATIC frame, (c)
@@ -2671,9 +2691,11 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > 1:1** (`AVATAR_SEAT.home`) and the away/floating OVERLAY is **80 × 100** (`AVATAR_SEAT.overlay`);
 > no surface renders `size="md"` (`AVATAR_MD` is only exported) — the md 132×165 leg is a
 > shared-component RTL pin only.
-> **State recipes (validated; G-220/G-223):** `idle` = rest; `greeting` = companion switch OFF→ON
-> (welcome ambient message), sample `t < GREETING_BEAT_MS = 1500` (`CompanionEntity.tsx:70,760-763`);
-> `talk` = the same turn-on at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
+> **State recipes (validated; G-220/G-223):** `idle` = rest; `greeting` = the first-ever visible
+> session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is absent — the
+> persisted-seen welcome effect, `CompanionContext.tsx:529-535`), sample `t < GREETING_BEAT_MS = 1500`
+> (`CompanionEntity.tsx:70,760-763`);
+> `talk` = the same first-ever-visible-session greeting at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
 > send/joke before the first token; `joking` = first token of a joke stream; `happy` = the completion
 > settle (`HAPPY_HOLD_MS = 5000`); the rest beat = 12 s sustained rest (`IDLE_BEAT_DELAY_MS` 12000)
 > draws ONE `FREDO_IDLE_POOL` member held for that state's own clip (1333 ms) — scored as "any pool
