@@ -621,3 +621,142 @@ it in place.
   product file, or touch `opencode.json` → (b) red. **Note:** the check MAY write only to the OS
   temp path, and the row says so rather than banning temp writes outright.
 
+---
+
+# #3308 rows — deliver the pinned direction + derived choices to the implementer (ADDED by Spec #3308)
+
+Scope: the ST-4 amendment of the #3304 design-record gate
+`.opencode/scripts/check-ui-surface-declared.ps1` — ONE new rule: IF the `## UI/UX Expert` section
+is PINNED (carries a valid `**Design direction:** <name> | derived from: <artefact>` line), THEN it
+MUST also carry ONE valid `**Design choices:**` line with the three exact labels `spacing/radius:`,
+`typography:`, `motion-or-state:` (shape:
+`**Design choices:** spacing/radius: <v> | typography: <v> | motion-or-state: <v>`). A PINNED plan
+WITHOUT that line is REFUSED naming the missing marker; a NON-pinned section (`N/A` / override)
+requires NO such line (AC4). **No new script and no new CI job** — `check-plan-drivability.ps1:106`
+already invokes the gate; `opencode.json` is untouched.
+**Verification policy: `static`** — every reading below is an EXECUTED exit code over a committed
+plan fixture, or a source / prose read. There is NO product runtime, no webview, no
+`telemetry_spans` span; a `live` leg would be unsatisfiable.
+
+**HOW THE TESTER RUNS THE GATE** — unchanged from the #3304 contract (G-476): the tester holds no
+grant for `powershell -File .opencode/scripts/*`, only `.opencode/tests/*` and `.opencode/tmp/*`, so
+the committed runner is the ONLY route; it prints the target's own output plus a final `EXIT: <n>`:
+
+```
+powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -Fixture .opencode/tests/pipeline-hygiene/fixtures/<fixture>.md
+powershell -File .opencode/tests/pipeline-hygiene/fixtures/run-ui-surface-check.ps1 -SelfTest
+```
+
+Run from the repo root; `-Fixture` and the runner path are ONE command — never piped (the
+compound-command deny family refuses `|`, `;`, `&&`).
+
+**New fixtures (COMMITTED, non-draft) under `.opencode/tests/pipeline-hygiene/fixtures/`:**
+
+| Fixture | Shape | Expected reading |
+|---|---|---|
+| `dc-pinned-with-choices.md` | PINNED + a valid `**Design choices:**` line (3 labels) + a qualifying `[pin]` row | exit 0, `RESULT: CLEAN` |
+| `dc-pinned-no-choices.md` | PINNED (valid direction + `[pin]` row), NO `**Design choices:**` line | exit 1, NAMES the missing marker |
+| `dc-non-ui-na.md` | `N/A` + reason, NO `apps/ui/` path | exit 0, `RESULT: CLEAN` (no choices required) |
+| `dc-pinned-choices-missing-label.md` | PINNED + `**Design choices:**` MISSING the `motion-or-state:` label | exit 1 |
+| `dc-pinned-choices-placeholder.md` | PINNED + `**Design choices:**` with `<value>` placeholders | exit 1 (needs ST-4 value validity) |
+
+**UPDATED fixtures (ST-4 rule).** The #3304 fixtures that carry a `**Design direction:**` line
+become PINNED, so each gains a valid `**Design choices:**` line and its documented verdict holds:
+`ac3-one-direction.md` (CLEAN — would otherwise FLIP to exit 1, falsifying F-27/F-28),
+`ac3-two-directions.md`, `ac4-generic-row.md`, `ac4-name-mismatch.md`, `edge-contradiction.md`
+(all NEGATIVE: the line is added so the new rule does not add a SECOND refusal and blur each
+fixture's single-cause reading). `edge-fenced-direction.md` is NOT pinned (its direction is fenced)
+and is NOT touched.
+
+**Mutation recipe (SCRATCH, gitignored):** copy a COMMITTED fixture to
+`.opencode/tmp/3308/mut/<name>.md`, apply the one stated edit, run the runner with
+`-Fixture .opencode/tmp/3308/mut/<name>.md`. The committed fixture stays pristine.
+
+- [ ] F-39 (AC1 — the ST-4 discriminating pair: the direction AND its derived choices reach the dispatch artefact).
+  **Legs, one session, from the repo root:**
+  (a) `... -Fixture .../dc-pinned-with-choices.md` → **exit 0**, output contains `RESULT: CLEAN`
+  and `EXIT: 0`;
+  (b) `... -Fixture .../dc-pinned-no-choices.md` → **exit 1**, output contains a `PROBLEM:` line
+  NAMING the missing `**Design choices:**` marker, and `EXIT: 1`.
+  **FAILABILITY:** the two fixtures differ by EXACTLY the one `**Design choices:**` line, so
+  (a)→0 / (b)→1 is the whole AC.
+  **DIFFERENCE (G-520):** a check that ignores the new rule reads (b) as `RESULT: CLEAN` /
+  `EXIT: 0` — identical to (a) — so the pair is what makes the reading evidence; (a) alone also
+  passes on the PRE-change check. **Mutation that must redden (a):** delete the `**Design choices:**`
+  line from a scratch copy of (a) → red. **Mutation that must redden (b):** make an absent line
+  clean → 0. **Population (G-524):** the PINNED fixtures under
+  `.opencode/tests/pipeline-hygiene/fixtures/` (the set carrying a `**Design direction:**` line).
+  **Independent-reader leg:** `Read` the POSTED `## Triage Plan` for a UI spec and its
+  `**Design choices:**` line — the reader states the direction + the three labelled choices
+  without the UI/UX Expert's context.
+- [ ] F-40 (AC1 — the rule counts the three LABELS, not merely the marker token).
+  **Legs:** `-Fixture .../dc-pinned-choices-missing-label.md` → **exit 1** (the line omits
+  `motion-or-state:`); `-Fixture .../dc-pinned-choices-placeholder.md` → **exit 1** (the values are
+  `<value>` placeholders); `-Fixture .../dc-pinned-with-choices.md` → **exit 0** (all three labels,
+  real values).
+  **FAILABILITY / DIFFERENCE:** a check satisfied by the marker token alone reads the missing-label
+  fixture as 0; a check that does not validate values reads the placeholder fixture as 0.
+  **Mutation that must redden the missing-label leg:** count the marker only → 0. **Mutation that
+  must redden the placeholder leg:** drop the value-validity rule → 0.
+  **REQUIRES EXECUTION (G-538):** the placeholder leg's refusal depends on ST-4 validating each
+  label's SEMANTIC value (reusing the `Test-Value` placeholder rule). If ST-4 counts labels alone,
+  the placeholder fixture reads 0 — that reading IS the finding; the step that catches it is reading
+  the check's own `-SelfTest` output against this predicate.
+- [ ] F-41 (AC2 — ONE mechanism + its per-task cost, in the POSTED plan).
+  **Command / read:** `gh issue view 3308 --json comments --jq ".comments[].body"` (the tester holds
+  `gh issue view*`) — find the posted `## Triage Plan`; read its `## Software Architect` → Mechanism
+  Recommendation and its `## Summary`.
+  **Expected:** exactly ONE mechanism is named (mechanism 1: the direction + its derived choices
+  carried VERBATIM into the posted plan) AND a sentence states the cost (≤ ~80 added tokens per UI
+  task; 0 non-UI; mechanism 2 rejected as strictly more expensive).
+  **FAILABILITY:** a plan naming zero or two mechanisms, or omitting the cost sentence, is the
+  defect. **PRODUCIBILITY:** the posted comment is the durable record;
+  `.opencode/tmp/3308/triage-plan.md` is consumed by the transition (G-415). **Mutation that must
+  redden it:** drop the cost sentence from the plan → no cost statement remains to read.
+- [ ] F-42 (AC3 — the retired sentence is gone; the contradiction is resolved).
+  **Command:** `rg -n "no skill loading needed" .` (or the committed `Grep` tool). **Expected:** the
+  ONLY hit is the dated research control `research/49-pipeline-ui-ux-changes.md:64` (the architect's
+  S2); `.opencode/skills/frontend-design/SKILL.md` carries NO such literal, and its § Capsule
+  Integration states the carry obligation (ST-2).
+  **FAILABILITY:** the pre-change tree hits `SKILL.md:277`; post-fix a hit at `SKILL.md:277` IS the
+  defect. **Mutation that must redden it:** restore the literal at `SKILL.md:277` → the search
+  returns it. **Edge:** the genuine remaining hit (S2) is the byte-identical control named in the
+  plan's executed stale-set disposition table (G-444).
+- [ ] F-43 (AC4 — a NON-UI capsule pays nothing; the requirement is GATED, not unconditional).
+  **Legs:** `-Fixture .../dc-non-ui-na.md` → **exit 0**, `RESULT: CLEAN`, `EXIT: 0` (no
+  `**Design choices:**` line present or required); `-Fixture .../dc-pinned-no-choices.md` →
+  **exit 1**.
+  **FAILABILITY:** the SAME gate reads 0 on the non-UI fixture and 1 on the UI fixture, so the
+  requirement is provably gated on the UI declaration. **Mutation that must redden it:** mandate the
+  `**Design choices:**` line unconditionally → the non-UI fixture reads 1.
+- [ ] F-44 (AC5 — pin AND judgement are durable timeline records).
+  **Read / command:** `Read` `docs/agentic-pipeline/playbooks/developer.md` (the read obligation
+  ST-2 adds) AND the posted `## Triage Plan`'s `**Design direction:**` + `**Design choices:**`.
+  **Expected:** the pin is carried on the POSTED plan (the capsule is discarded at close —
+  research/49 Gap B) AND the Developer's `## Developer <ST-id> — verification` comment is bound to
+  NAME the pinned direction + its derived choices, so "never specified" and "not followed" are
+  distinguishable.
+  **FAILABILITY:** a verification comment that omits the direction makes the judgement unreadable.
+  **Mutation that must redden it:** remove the direction-naming obligation from `developer.md` → a
+  reviewer can no longer tell the two failure modes apart.
+- [ ] F-45 (ST-4 — the amended gate's OWN self-test is green, and its control count is read from the RUN OUTPUT, not a literal).
+  **Command:** `... -SelfTest` → **exit 0** (`EXIT: 0`); count the `CONTROL <n>` lines ending
+  `PASS` in the pasted output.
+  **Expected:** exit 0 AND the run's own `RESULT: CLEAN (N controls)` line; the count is quoted from
+  the run, never asserted as a literal. **SUPERSESSION:** F-30's literal "exactly ELEVEN" is
+  superseded by ST-4 (which adds controls); F-30 must be re-read as "the count from the run output"
+  once ST-4 lands. **Mutation that must redden it:** make one control return clean unconditionally →
+  its planted bad fixture is no longer refused → the control's line moves to FAIL or the count
+  drops.
+  **REQUIRES EXECUTION (G-538):** the count is only knowable from the amended script's output; the
+  plan cannot carry the post-ST-4 literal.
+- [ ] F-46 (non-functional — no new script / no new CI job; the instrument is read-only; the fixture inventory is honest).
+  **Legs:** (a) `git diff --name-only origin/main...HEAD` names NO new `.opencode/scripts/*.ps1`, no
+  `opencode.json`, no `AGENTS.md`, no `apps/**` (the only committed script change is the ST-4
+  amendment of `check-ui-surface-declared.ps1`); (b)
+  `git status --short .opencode/tests/pipeline-hygiene/fixtures` (`git status*` is granted) prints
+  **nothing** after every run above — the runner and the check wrote no file; (c) the new fixtures
+  are present and COMMITTED (the inventory table above matches the directory).
+  **Mutation that must redden it:** add a new `.opencode/scripts/*.ps1` → (a) red; have the check
+  write into the fixtures dir → (b) red. **Note:** the check MAY write only to the OS temp path.
+
