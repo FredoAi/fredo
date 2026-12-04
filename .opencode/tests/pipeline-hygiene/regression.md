@@ -203,3 +203,32 @@ permission change**. **Verification policy: `static`.** Ids continue from R-25.
   edited. **Mutation that must redden it:** edit `permissions.md` (or restate a count there) → the
   no-edit leg reddens; leave SKILL.md claiming a stale count → red.
 
+---
+
+# #3308 rows — the "must not change" baseline for the design-choices amendment (ADDED by Spec #3308)
+
+The slice amends ONE read-only check (ST-4) and edits pipeline prose — **no permission change**;
+`opencode.json` is untouched. **Verification policy: `static`.** Ids continue from R-29.
+
+- [ ] R-30 (N-1 — the amended gate does NOT regress the #3304 control set; the new rule fires ONLY on a PINNED section missing `**Design choices:**`).
+  **Expected:** every existing #3304 fixture still reads its documented verdict (`ac1-reasoned.md` 0,
+  `ac1-bare-na.md` 1, `ac2-override.md` 0, `ac3-one-direction.md` 0, `ac3-zero-directions.md` 1,
+  `ac5-docs-contract.md` 0, …), and the ST-4 rule adds NO refusal to an UNPINNED section: the output
+  for `edge-fenced-direction.md` (fenced → unpinned) and `ac3-zero-directions.md` (unpinned) contains
+  **no `**Design choices:**` PROBLEM**, and `dc-non-ui-na.md` (non-UI `N/A`) reads **exit 0**.
+  **Mutation that must redden it:** apply the new rule to an `N/A`/unpinned section → `dc-non-ui-na.md`
+  and `ac1-reasoned.md` flip to 1, and the two unpinned fixtures gain a spurious second refusal.
+- [ ] R-31 (N-2 — the amended check is READ-ONLY; NO new script and NO new CI job).
+  **Expected:** after a full F-39..F-46 run, `git status --short .opencode/tests/pipeline-hygiene/fixtures`
+  prints **nothing**; `git diff --name-only origin/main...HEAD` names **no new `.opencode/scripts/*.ps1`**,
+  **no `opencode.json`**, **no `AGENTS.md`**, and **no `apps/**`**; the amended script adds no repo write
+  verb (`Set-Content`/`Out-File`/`Add-Content`/`[IO.File]::WriteAllText` against a repo path — temp only).
+  **Mutation that must redden it:** add a new `.opencode/scripts/*.ps1` or edit `opencode.json` → red;
+  have the check write a fixture → `git status` red.
+- [ ] R-32 (N-3 — `permissions.md`'s grant prose stays TRUE).
+  **Expected:** `docs/agentic-pipeline/permissions.md` (the four `pipeline-checks` script grants + the
+  auditor's "all four" exclusion) is **not edited** — ST-4 adds no grant (a child process is not a
+  shell-command grant, exactly as #3304 established), so the count stays FOUR.
+  **Mutation that must redden it:** add a fifth `pipeline-checks` grant rule, or edit the prose → the
+  no-edit leg reddens.
+
