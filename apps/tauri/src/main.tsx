@@ -21,6 +21,7 @@ import {
   CompanionProvider,
   FredoCompanion,
   adapterBridge,
+  registerAppAgents,
 } from '@fredo/ui';
 
 const adapter = new TauriAdapter();
@@ -42,6 +43,11 @@ adapterBridge.setLlmChatWithAudio(adapter.llmChatWithAudio.bind(adapter));
 // Tauri entry (this file), not only in the standalone UI dev entry. `adapter` is
 // the concrete TauriAdapter, which implements the method.
 adapterBridge.setLlmChatWithStatus(adapter.llmChatWithStatus.bind(adapter));
+
+// Spec #3289 Landing A — register every application's agent-readable surface with the
+// ONE seam in the SERVED entry, mirroring `apps/ui/src/main.tsx`. Synchronous, before
+// React renders, so the conformance check always finds every registered app's source.
+registerAppAgents();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('[Fredo] Root element #root not found');
