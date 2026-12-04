@@ -22,6 +22,7 @@ import {
   FredoCompanion,
   adapterBridge,
   registerAppAgents,
+  installHostingResponder,
 } from '@fredo/ui';
 
 const adapter = new TauriAdapter();
@@ -48,6 +49,12 @@ adapterBridge.setLlmChatWithStatus(adapter.llmChatWithStatus.bind(adapter));
 // ONE seam in the SERVED entry, mirroring `apps/ui/src/main.tsx`. Synchronous, before
 // React renders, so the conformance check always finds every registered app's source.
 registerAppAgents();
+
+// Spec #3345 Landing B (ST-5) — this bundle window's cross-webview hosting responder,
+// mirroring `apps/ui/src/main.tsx`. Exactly ONE call site per entry: the SERVED main
+// window (and every `app-<appId>` window, which also runs this entry) answers the
+// host's gather pull over the already-granted event channel.
+installHostingResponder();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('[Fredo] Root element #root not found');

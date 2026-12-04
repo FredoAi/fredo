@@ -50,6 +50,34 @@ export class TauriAdapter implements HostAdapter {
     return invoke(command, args);
   }
 
+  /**
+   * #3345 ST-6 — the current window's Tauri LABEL, the stable per-window hosting
+   * identity AC6 needs (and the value #3293 will use as a teleport destination).
+   *
+   * Read from the runtime-injected `__TAURI_INTERNALS__.metadata` that Tauri installs
+   * — the exact value `@tauri-apps/api`'s `getCurrentWebviewWindow().label` returns —
+   * via the SAME dynamic route `onMessage`/`invoke` use. NEVER a static
+   * `@tauri-apps/api` import (which would break every non-Tauri build), and read
+   * SYNCHRONOUSLY so the identity contract (`readHostingWebviewId`) stays synchronous.
+   * Returns `null` outside Tauri (the dev server / vitest).
+   */
+  getWindowLabel(): string | null {
+    if (typeof window === 'undefined') return null;
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: {
+          metadata?: {
+            currentWebview?: { label?: string };
+            currentWindow?: { label?: string };
+          };
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const label =
+      internals?.metadata?.currentWebview?.label ?? internals?.metadata?.currentWindow?.label;
+    return typeof label === 'string' && label.length > 0 ? label : null;
+  }
+
   async llmChat(
     messages: LlmMessage[],
     onToken: (token: string) => void,

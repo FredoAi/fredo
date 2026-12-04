@@ -34,6 +34,7 @@
  * exists (R-13), or when anything outside this module imports `@ui-sdk/*` (R-12).
  */
 import type { AgentComponent as BridgeAgentComponent } from '@ui-sdk/react/agent';
+import { adapterBridge } from '../utils/adapterBridge';
 
 /**
  * The exact `@ui-sdk/*` beta this interface was written against.
@@ -132,4 +133,79 @@ function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
     value: typeof value === 'string' ? value : value == null ? '' : String(value),
     actions: Array.isArray(entry.actions) ? entry.actions : [],
   };
+}
+
+/**
+ * The frontend→host request event for an installed app's AGENT SNAPSHOT
+ * (Spec #3345 ST-4). Mirrors `beacon::AGENT_REQUEST_EVENT`.
+ *
+ * A separate channel from the outline request
+ * (`shared/app-intelligibility/installedOutline.ts`) because the reply shape
+ * differs; both ride the already-granted event channel — NO new command and NO
+ * new capability.
+ */
+export const INSTALLED_SNAPSHOT_REQUEST_EVENT = 'fredo:installed-agent:request';
+
+/** The host→frontend correlated reply event (mirrors `beacon::AGENT_REPLY_EVENT`). */
+export const INSTALLED_SNAPSHOT_REPLY_EVENT = 'fredo:installed-agent:reply';
+
+/** How long this seam waits for the host's reply before giving up (ms). */
+export const INSTALLED_SNAPSHOT_TIMEOUT_MS = 4000;
+
+/** The host's correlated reply shape (mirrors `beacon::AgentReply`). */
+export interface InstalledSnapshotReply {
+  readonly requestId: string;
+  readonly ok: boolean;
+  /** The `AppSnapshot`-shaped snapshot the installed seam delivered. */
+  readonly snapshot?: AppSnapshot;
+  readonly reason?: string;
+}
+
+/**
+ * Read an installed application's agent snapshot through the host (Spec #3345
+ * ST-4).
+ *
+ * An installed application renders in a SEPARATE `fredoapp`-origin webview that
+ * runs no Fredo bundle and holds no `core:*` grant, so its snapshot cannot be
+ * read from this webview's registry (`readAppSnapshot` returns `null` for it).
+ * The host `eval`s a host-authored seam into that window, which delivers the
+ * snapshot back over the host's OWN `/__fredo/beacon` ingress; this seam emits
+ * the request event and returns the correlated reply.
+ *
+ * Resolves the snapshot, or `null` — the typed gap, never a throw — when the app
+ * is not open, the seam did not deliver within the window, or the reply timeout
+ * elapses. A `null` is a legitimate "nothing to read" the caller reports; it is
+ * never an empty snapshot pretending to be a reading.
+ */
+export async function readInstalledAppSnapshot(appId: string): Promise<AppSnapshot | null> {
+  const requestId = crypto.randomUUID();
+
+  return new Promise<AppSnapshot | null>((resolve) => {
+    let settled = false;
+    let unlisten: (() => void) | undefined;
+
+    const finish = (value: AppSnapshot | null): void => {
+      if (settled) return;
+      settled = true;
+      if (unlisten) {
+        unlisten();
+      }
+      clearTimeout(timer);
+      resolve(value);
+    };
+
+    const timer = setTimeout(() => finish(null), INSTALLED_SNAPSHOT_TIMEOUT_MS);
+
+    void adapterBridge
+      .listen<InstalledSnapshotReply>(INSTALLED_SNAPSHOT_REPLY_EVENT, (payload) => {
+        if (!payload || payload.requestId !== requestId) return;
+        finish(payload.ok && payload.snapshot ? payload.snapshot : null);
+      })
+      .then((stop) => {
+        unlisten = stop;
+        if (settled) stop();
+      });
+
+    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
+  });
 }

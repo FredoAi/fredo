@@ -12,6 +12,7 @@ import { LuPenTool } from 'react-icons/lu';
 import { FredoApplicationClass } from '../../shared/classes';
 import { WIREFRAME_APP_ID } from './model/document';
 import { WireframeEditor } from './components/WireframeEditor';
+import { wireframeAgentComponents } from './agentSurface';
 
 export class WireframeFeature extends FredoApplicationClass {
   readonly id = WIREFRAME_APP_ID;
@@ -34,8 +35,11 @@ export class WireframeFeature extends FredoApplicationClass {
   }
 
   // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
+  // Spec #3345 Landing B (ST-3) — now a LIVE projection of the module-scoped document
+  // store (AC2): a freshly opened app is populated on the first read (R-1b), and a
+  // visible change is reflected on the next read (R-1a). No static constant.
   override agentComponents() {
-    return [this.agentSurfaceComponent()];
+    return wireframeAgentComponents(this.agentSurfaceComponent());
   }
 }
 

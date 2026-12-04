@@ -1,5 +1,6 @@
 /**
- * The app-agent conformance check (Spec #3289, Landing A, ST-2 + ST-4).
+ * The app-agent conformance check (Spec #3289 Landing A, ST-2 + ST-4; extended by
+ * Spec #3345 Landing B, ST-5).
  *
  * ONE check that enumerates the application registry (deduped by id), reads each
  * application's snapshot through the ONE seam (`readAppSnapshot`), and reports, per
@@ -25,13 +26,19 @@
  * tree PASSES (R-6). `evaluateConformance` takes a report so both directions — and a
  * silent exemption (R-7) — are demonstrated without mutating the shipped registry.
  *
- * Reads the MAIN webview only: there is no per-hosting-webview reading here (that is
- * #3345, Landing B).
+ * The per-hosting-webview read IS present (Landing B, ST-5): the report carries a
+ * `hostings` slice (`HostingRow[]`) beside the `apps` slice, composed from the
+ * host-mediated gather (`gatherHostingSnapshots`) so an application readable in the
+ * main webview and unreadable in its own `app-<appId>` window is a failure that NAMES
+ * both its `appId` AND its `hostingId` (AC6). `apps` stays the main-webview slice.
  */
 import type { FredoApplicationClass } from '../classes';
 import { dedupeByApplicationId } from '../../applications/applicationRegistry';
 import { readAppSnapshot } from './index';
 import type { AppSnapshot } from './index';
+import type { HostingWebviewId } from '../window-system/windowIdentity';
+import { readHostingWebviewId } from '../window-system/windowIdentity';
+import type { HostingSnapshot } from './hosting';
 
 /** Per-application conformance row. */
 export interface AppReport {
@@ -55,8 +62,33 @@ export interface ConformanceReport {
   readonly scopedAgainst: number;
   /** One row per application (in-scope) plus the declared exemption rows. */
   readonly apps: readonly AppReport[];
+  /**
+   * One row per `(application, hosting webview)` (Spec #3345, Landing B, ST-5).
+   *
+   * Composed from the host-mediated gather. Landing A's `apps` slice above is the
+   * MAIN-webview reading and is UNCHANGED; `hostings` is ADDITIVE, and defaults to
+   * the single LOCAL hosting row (one per application, keyed by this window's
+   * `readHostingWebviewId()`) so a caller that passes no gather preserves the
+   * Landing A behaviour.
+   */
+  readonly hostings: readonly HostingRow[];
   /** `false` iff an in-scope app exposes none OR an exemption reads conforming. */
   readonly passed: boolean;
+}
+
+/**
+ * One `(application, hosting webview)` conformance row (Spec #3345, Landing B,
+ * ST-5). AC6's per-webview report: an application readable in the main webview but
+ * unreadable in its own `app-<appId>` window is a FAILURE that NAMES both.
+ */
+export interface HostingRow {
+  readonly appId: string;
+  readonly hostingId: HostingWebviewId;
+  readonly status: 'in-scope' | 'out-of-scope' | 'exempt';
+  readonly reason: string;
+  /** `true` iff THIS hosting returned >=1 NAMED component for this application. */
+  readonly snapshotObtained: boolean;
+  readonly componentCount: number;
 }
 
 /** The declared, ratified exemption set (R-3) — the subject of a census, never a trim of a prior list. */
@@ -98,16 +130,59 @@ export const EXEMPT_SURFACES: readonly ExemptSurface[] = [
 export type UnjudgedReport = Omit<ConformanceReport, 'passed'>;
 
 /**
+ * Compose the per-`(application, hosting webview)` rows from a host-mediated gather
+ * (Spec #3345 Landing B, ST-5).
+ *
+ * Each `HostingSnapshot` becomes ONE `HostingRow`: the status is `exempt` for a
+ * declared-exempt surface, otherwise `in-scope`; `snapshotObtained` is `true` iff
+ * THIS hosting returned at least one NAMED component. An unknown hosting token is
+ * still reported (never dropped), so a not-obtained hosting is visible rather than
+ * silently absent.
+ */
+export function buildHostingRows(hostings: readonly HostingSnapshot[]): HostingRow[] {
+  const exemptById = new Map(EXEMPT_SURFACES.map((surface) => [surface.id, surface.reason]));
+  return hostings.map((hosting) => {
+    const exemptReason = exemptById.get(hosting.appId);
+    if (exemptReason !== undefined) {
+      return {
+        appId: hosting.appId,
+        hostingId: hosting.hostingId,
+        status: 'exempt' as const,
+        reason: exemptReason,
+        snapshotObtained: false,
+        componentCount: 0,
+      };
+    }
+    const components = hosting.snapshot === null ? [] : [...hosting.snapshot.components];
+    const named = components.filter((component) => component.label.trim().length > 0);
+    return {
+      appId: hosting.appId,
+      hostingId: hosting.hostingId,
+      status: 'in-scope' as const,
+      reason: `A registry application in scope, read in hosting webview "${hosting.hostingId}".`,
+      snapshotObtained: named.length >= 1,
+      componentCount: components.length,
+    };
+  });
+}
+
+/**
  * Enumerate the registry (deduped by id) and build the per-application report.
  *
  * The denominator is the deduped registry size MEASURED here; the declared exemption
  * rows are added whether or not they are registry members. `readSnapshot` defaults to
  * the ONE seam read and is injectable so a caller can drive a controlled reading
  * (reddening controls, fixtures).
+ *
+ * `hostings` (Spec #3345 Landing B, ST-5) is the host-mediated cross-webview gather.
+ * When OMITTED it defaults to the single LOCAL hosting row — one `HostingRow` per
+ * application, keyed by `readHostingWebviewId()` — which preserves the Landing A
+ * behaviour (the main-webview `apps` slice is the only reading).
  */
 export function buildConformanceReport(
   registry: readonly FredoApplicationClass[],
   readSnapshot: (appId: string) => AppSnapshot | null = readAppSnapshot,
+  hostings?: readonly HostingSnapshot[],
 ): UnjudgedReport {
   const applications = dedupeByApplicationId([...registry]);
   const exemptById = new Map(EXEMPT_SURFACES.map((surface) => [surface.id, surface.reason]));
@@ -150,7 +225,15 @@ export function buildConformanceReport(
     });
   }
 
-  return { denominator: applications.length, scopedAgainst: SCOPED_AGAINST, apps };
+  return {
+    denominator: applications.length,
+    scopedAgainst: SCOPED_AGAINST,
+    apps,
+    hostings:
+      hostings === undefined
+        ? apps.map((row) => ({ ...row, hostingId: readHostingWebviewId() }))
+        : buildHostingRows(hostings),
+  };
 }
 
 /**
@@ -162,6 +245,11 @@ export function buildConformanceReport(
  *     exemption — the AC3 scenario);
  *   - a row carries no reason; or
  *   - `scopedAgainst` is not the declared figure.
+ *
+ * Landing B (ST-5) adds the per-hosting judgment (AC6, R-2b/R-2e): an `in-scope`
+ * hosting row that returned no named component REDDENS and NAMES BOTH its `appId`
+ * and its `hostingId`, so an application readable in the main webview and unreadable
+ * in its own `app-<appId>` window is a failure that names both windows.
  */
 export function evaluateConformance(report: UnjudgedReport): {
   readonly passed: boolean;
@@ -188,6 +276,26 @@ export function evaluateConformance(report: UnjudgedReport): {
     }
   }
 
+  for (const row of report.hostings) {
+    if (row.status === 'in-scope' && !row.snapshotObtained) {
+      failures.push(
+        `application "${row.appId}" is unreadable in hosting webview "${row.hostingId}" ` +
+          `(a hosting webview that exposes no named component for the app)`,
+      );
+    }
+    if (exemptIds.has(row.appId) && row.status !== 'exempt') {
+      failures.push(
+        `declared-exempt surface "${row.appId}" is reported "${row.status}" ` +
+          `in hosting webview "${row.hostingId}" (an exemption reported as conforming)`,
+      );
+    }
+    if (row.reason.trim().length === 0) {
+      failures.push(
+        `hosting webview "${row.hostingId}" carries no reason for application "${row.appId}"`,
+      );
+    }
+  }
+
   if (report.scopedAgainst !== SCOPED_AGAINST) {
     failures.push(
       `scopedAgainst is ${report.scopedAgainst}, expected the declared ${SCOPED_AGAINST}`,
@@ -203,8 +311,9 @@ export function evaluateConformance(report: UnjudgedReport): {
 export function runAppAgentConformance(
   registry: readonly FredoApplicationClass[],
   readSnapshot: (appId: string) => AppSnapshot | null = readAppSnapshot,
+  hostings?: readonly HostingSnapshot[],
 ): ConformanceReport {
-  const report = buildConformanceReport(registry, readSnapshot);
+  const report = buildConformanceReport(registry, readSnapshot, hostings);
   return { ...report, passed: evaluateConformance(report).passed };
 }
 

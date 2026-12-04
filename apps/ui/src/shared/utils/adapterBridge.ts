@@ -75,6 +75,38 @@ type EmitFn = (event: string, payload?: unknown) => Promise<void>;
 let _listen: ListenFn | undefined;
 let _emit: EmitFn | undefined;
 
+/**
+ * #3345 ST-6 — the current window's Tauri LABEL reader. A single synchronous
+ * accessor is enough because the label is available from the runtime-injected
+ * `__TAURI_INTERNALS__.metadata` without an async round-trip (see `getWindowLabel`).
+ */
+type WindowLabelFn = () => string | null;
+
+let _windowLabel: WindowLabelFn | undefined;
+
+/** The runtime-injected Tauri metadata shape `@tauri-apps/api` itself reads. */
+interface TauriInternalsMetadata {
+  metadata?: {
+    currentWebview?: { label?: string };
+    currentWindow?: { label?: string };
+  };
+}
+
+/**
+ * Read the label Tauri injects into every one of its webviews
+ * (`__TAURI_INTERNALS__.metadata.currentWebview.label` — the exact value
+ * `@tauri-apps/api`'s `getCurrentWebviewWindow().label` returns). Returns `null`
+ * outside Tauri (the dev server / vitest), where the runtime global is absent.
+ */
+function readInjectedWindowLabel(): string | null {
+  if (typeof window === 'undefined') return null;
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternalsMetadata })
+    .__TAURI_INTERNALS__;
+  const label =
+    internals?.metadata?.currentWebview?.label ?? internals?.metadata?.currentWindow?.label;
+  return typeof label === 'string' && label.length > 0 ? label : null;
+}
+
 export const adapterBridge = {
   setInvoke(fn: InvokeFn): void {
     _invoke = fn;
@@ -109,6 +141,29 @@ export const adapterBridge = {
 
   setEmit(fn: EmitFn | undefined): void {
     _emit = fn;
+  },
+
+  /**
+   * #3345 ST-6 — register the current window's Tauri-label reader (the Tauri
+   * adapter supplies it). Synchronous: the label is a runtime-injected global, not
+   * an async command.
+   */
+  setWindowLabel(fn: WindowLabelFn | undefined): void {
+    _windowLabel = fn;
+  },
+
+  /**
+   * #3345 ST-6 — the current window's Tauri label, or `null` outside Tauri.
+   *
+   * The window label is the stable per-window hosting identity AC6 needs (and the
+   * value #3293 will use as a teleport destination). A registered reader (the Tauri
+   * adapter) takes precedence; otherwise the label is read DIRECTLY from Tauri's
+   * runtime-injected metadata — the same dynamic route `emit`/`invoke` use, and
+   * NEVER a static `@tauri-apps/api` import (which would break non-Tauri builds).
+   */
+  getWindowLabel(): string | null {
+    if (_windowLabel) return _windowLabel();
+    return readInjectedWindowLabel();
   },
 
   async invoke<T = unknown>(

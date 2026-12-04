@@ -22,6 +22,10 @@ import { adapterBridge } from './shared/utils/adapterBridge';
 // module imports the `allApplications` barrel first, so every application is
 // registered before its agent-readable surface is registered here.
 import { registerAppAgents } from './shared/app-agent/register';
+// Spec #3345 Landing B (ST-5) — the cross-webview hosting responder. Installed
+// here so this bundle window (main, or an `app-<appId>` window — both run this
+// entry) answers the host's gather pull with its own identity + snapshots.
+import { installHostingResponder } from './shared/app-agent/hostingResponder';
 
 // Use TauriAdapter when running inside the Tauri webview, DevAdapter otherwise
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -46,6 +50,11 @@ adapterBridge.setLlmChatWithStatus(adapter.llmChatWithStatus?.bind(adapter));
 // ONE seam. Runs synchronously BEFORE React renders, so the conformance check always
 // finds every registered application's source.
 registerAppAgents();
+
+// Spec #3345 Landing B (ST-5) — this bundle window's cross-webview hosting responder.
+// Exactly ONE call site per entry: this window answers the host's gather pull with
+// its own hosting identity + per-app snapshots, over the already-granted event channel.
+installHostingResponder();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
