@@ -47,6 +47,7 @@
 import type { ReactElement } from 'react';
 import type { IconType } from 'react-icons';
 import type { GridItemConfig } from './types';
+import type { AgentSurfaceComponent } from '../app-agent';
 
 export abstract class FredoApplicationClass<TProps = {}> {
   // === REQUIRED IMPLEMENTATIONS ===
@@ -87,6 +88,44 @@ export abstract class FredoApplicationClass<TProps = {}> {
    * @param props - Optional props to pass to the component
    */
   abstract render(props?: TProps): ReactElement;
+
+  /**
+   * The application's agent-readable components (Spec #3289, Landing A — the
+   * app-author snapshot surface).
+   *
+   * REQUIRED — never optional. This is the ONE surface the conformance check reads,
+   * through the ONE seam (`shared/app-agent`). Because it is an abstract member (not
+   * an optional one), a feature class that omits it fails `tsc` in
+   * `pnpm --filter @fredo/ui build` — the build IS the enforcement, and an optional
+   * member would be exactly the silent gap AC1 bans ("universal or it is not a
+   * mandate"). An application that genuinely exposes no snapshot returns `[]`, which
+   * the check FAILS and NAMES (unless it is a declared exempt surface — the check's
+   * `EXEMPT_SURFACES`). There is NO per-application enablement table: this is the
+   * application's OWN declaration, exactly as `description` is.
+   *
+   * The components are declared in the bridge's `AgentComponent` shape
+   * (`AgentSurfaceComponent`); the seam re-shapes each into Fredo's committed
+   * `AgentComponent`. `agentSurfaceComponent()` below is the ordinary app-level entry
+   * an application that has no finer-grained components returns.
+   */
+  abstract agentComponents(): readonly AgentSurfaceComponent[];
+
+  /**
+   * The ordinary single app-level agent component: identity (`ref` = id), kind
+   * `"application"`, the app's display `name` as the accessible label (a non-empty
+   * label makes it a NAMED component the check counts), and the app's `description`
+   * as its value. Applications with finer-grained components override
+   * `agentComponents()` instead of calling this.
+   */
+  protected agentSurfaceComponent(): AgentSurfaceComponent {
+    return {
+      ref: this.id,
+      component: 'application',
+      label: this.name,
+      value: this.description,
+      actions: [],
+    };
+  }
   
   // === DEFAULTS (can override) ===
   

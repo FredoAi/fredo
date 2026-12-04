@@ -77,6 +77,11 @@ export type {
 // ── App shell components ──────────────────────────────────────────────────────
 export { Router } from './app/routes/Router';
 
+// ── App-agent seam (Spec #3289 Landing A) ─────────────────────────────────────
+// Re-published for the SERVED entry (`apps/tauri/src/main.tsx`), which consumes
+// only this barrel and must not reach into `shared/**` by relative path.
+export { registerAppAgents } from './shared/app-agent/register';
+
 // ── Session utilities (used by BrowserShell in browser-extension) ─────────────
 export {
   getConversationUrl,

@@ -15,4 +15,9 @@ export class SetupFeature extends FredoApplicationClass {
   render() {
     return <SetupWizard onClose={() => this.onCloseRequested?.()} />;
   }
+
+  // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
+  override agentComponents() {
+    return [this.agentSurfaceComponent()];
+  }
 }

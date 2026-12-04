@@ -29,6 +29,17 @@ export class TerminalFeature extends FredoApplicationClass {
     return <TerminalEntry />;
   }
 
+  /**
+   * Spec #3289 Landing A — the terminal is a DECLARED EXEMPT surface, so it exposes
+   * NO agent-readable snapshot. The exemption is a READ-contract carve-out only: it
+   * grants no terminal-control path (Q7 / terminal control = #3295, out of scope), and
+   * the conformance check reports it `exempt` (never in-scope, never counted as
+   * coverage). See `shared/app-agent/conformance.ts::EXEMPT_SURFACES`.
+   */
+  override agentComponents() {
+    return [];
+  }
+
   renderSettings() {
     return <TerminalSettings />;
   }

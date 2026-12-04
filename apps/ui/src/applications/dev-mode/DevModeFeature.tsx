@@ -16,6 +16,11 @@ export class DevModeFeature extends FredoApplicationClass {
   render(): ReactElement {
     return React.createElement(DevMode, null);
   }
+
+  // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
+  override agentComponents() {
+    return [this.agentSurfaceComponent()];
+  }
 }
 
 export const devModeFeature = new DevModeFeature();
