@@ -6,7 +6,7 @@
   census `check-plan-drivability.ps1` (streams its lines, merges its exit code), by the
   harness -SelfTest pin, and by the committed QA runner `run-ui-surface-check.ps1`;
   `opencode.json` is unchanged. -Issue/-File select the plan, -WarnOnly exits 0, and
-  -SelfTest runs the eleven controls. Exit codes: 0 clean / 1 refused / 2 could not run.
+  -SelfTest runs the thirteen controls. Exit codes: 0 clean / 1 refused / 2 could not run.
 #>
 [CmdletBinding()]
 param([int]$Issue = 0, [string]$File = "", [switch]$WarnOnly, [switch]$SelfTest)
@@ -60,6 +60,24 @@ function Test-Shape {
   if ($tail -notmatch '^why\s*:') { return $false }
   return (Test-Value ($tail -replace '^why\s*:\s*', ''))
 }
+function Test-Choices {
+  param([string]$Value)
+  # ONE derived-choices line: three |-separated labelled segments with the EXACT labels
+  # spacing/radius, typography, motion-or-state - each carrying a real (non-placeholder) value.
+  $expected = @('spacing/radius', 'typography', 'motion-or-state')
+  $seen = @{}
+  foreach ($seg in ($Value -split '\|')) {
+    $m = [regex]::Match($seg.Trim(), '^([a-z\-/]+)\s*:\s*(.*)$')
+    if (-not $m.Success) { return $false }
+    $label = $m.Groups[1].Value.ToLowerInvariant()
+    if ($expected -notcontains $label) { return $false }
+    if ($seen.ContainsKey($label)) { return $false }
+    if (-not (Test-Value $m.Groups[2].Value.Trim())) { return $false }
+    $seen[$label] = $true
+  }
+  foreach ($e in $expected) { if (-not $seen.ContainsKey($e)) { return $false } }
+  return $true
+}
 function Get-CopyContractGap {
   param([string]$Text)
   $block = [regex]::Match($Text, '(?s)\*\*Copy contract:\*\*[ \t]*\r?\n((?:[ \t]*-[^\r\n]*\r?\n?)+)')
@@ -103,12 +121,18 @@ function Test-Plan {
   $overrides = @(Get-Record $flat '**Design override:**' | Where-Object { Test-Shape $_ 'override' })
   $directions = @(Get-Record $flat '**Design direction:**')
   $names = @($directions | Where-Object { Test-Shape $_ 'direction' } | ForEach-Object { ($_ -split '\|', 2)[0].Trim() })
+  $choices = @(Get-Record $flat '**Design choices:**')
+  $validChoices = @($choices | Where-Object { Test-Choices $_ })
   if ($body -inotmatch '^N/?A\b') {
     if ($overrides.Count -gt 0) { $problems.Add("the section records a '**Design override:**' while its first content line is design assets ('$body') - one surface, one answer: delete the override or replace the assets with it") }
     if ($reasons.Count -gt 0) { $problems.Add("the section records a '**N/A reason:**' while its first content line is design assets ('$body') - one surface, one answer: drop the N/A reason") }
     if ($names.Count -gt 1) { foreach ($d in $directions) { $problems.Add("conflicting direction: '**Design direction:** $d' - a pinned spec records exactly ONE direction") } }
     elseif ($names.Count -eq 0) { $problems.Add("the section is pinned ('$body') but records no valid '**Design direction:** <name> | derived from: <artefact>' line - a pinned spec pins exactly one direction") }
-    elseif (-not (Test-PinRow (Get-Section $Text 'QA Expert') $names[0])) { $problems.Add("the pinned direction '$($names[0])' has no qualifying QA row - add a '## QA Expert' row carrying '[pin]', the name '$($names[0])' and 'fails if: <the observation that turns it red>'") }
+    else {
+      if (-not (Test-PinRow (Get-Section $Text 'QA Expert') $names[0])) { $problems.Add("the pinned direction '$($names[0])' has no qualifying QA row - add a '## QA Expert' row carrying '[pin]', the name '$($names[0])' and 'fails if: <the observation that turns it red>'") }
+      if ($validChoices.Count -eq 0) { $problems.Add("the section is pinned ('$body') but records no valid '**Design choices:** spacing/radius: <value> | typography: <value> | motion-or-state: <value>' line - a pinned plan records exactly one derived-choices line") }
+      elseif ($validChoices.Count -gt 1) { $problems.Add("a pinned plan records exactly ONE '**Design choices:**' line - got $($validChoices.Count)") }
+    }
     return $problems
   }
   if ($uiPaths.Count -gt 0 -and $reasons.Count -eq 0 -and $overrides.Count -eq 0) { $problems.Add("the plan lists $($uiPaths -join ', ') under apps/ui/ but the UI/UX section is a bare N/A - record design assets, a '**N/A reason:**', or a '**Design override:** <path> | why: <why a user can never SEE its effect>'") }
@@ -137,10 +161,12 @@ if ($SelfTest) {
   $script:stFail = 0
   $uiPath = 'apps/ui/src/applications/settings-app/components/SettingsSurface.tsx'
   $dir = '**Design direction:** Quiet Ledger | derived from: research/49-pipeline-ui-ux-changes.md section B'
+  $choices = '**Design choices:** spacing/radius: 8px card radius, 4/8/12 spacing scale | typography: serif headings via fonts.heading | motion-or-state: 0.3s fade-in on mount'
+  $dir2 = '**Design direction:** Reliquary Frame | derived from: research/49-pipeline-ui-ux-changes.md section H'
   $subject = 'A single settings surface with no new widget.'
   $assets = "### Design Assets`n`n"
   $fence = [string]([char]96) + [char]96 + [char]96
-  $fx1 = New-Plan $uiPath "`n$assets$dir" '[pin] Quiet Ledger rule under each settings header' 'the pane draws a 1px accent rule' 'fails if: the pane renders the default Chakra divider colour'
+  $fx1 = New-Plan $uiPath "`n$assets$dir`n$choices" '[pin] Quiet Ledger rule under each settings header' 'the pane draws a 1px accent rule' 'fails if: the pane renders the default Chakra divider colour'
   $fx2 = New-Plan $uiPath "`nN/A"
   $fx3 = New-Plan $uiPath "`nN/A`n**Design override:** $uiPath | why: the only edit is a prop rename with no new rendered state."
   $fx4 = New-Plan $uiPath "`nN/A`n**Design override:** $uiPath"
@@ -153,6 +179,8 @@ if ($SelfTest) {
   $fx9b = New-Plan 'docs/CLI_GUIDE.md' "`nN/A`n**N/A reason:** a wording correction in a help page with no new surface.`n**Copy contract:**`n- true: the guide names the flag | row: F-24`n- false: the flag is undocumented | row: F-25"
   $fx10 = New-Plan $uiPath "`n### Design Assets`n`n<!-- only a comment -->"
   $fx11 = New-Plan $uiPath "`n$assets**Design direction:** X | derived from: research/49-pipeline-ui-ux-changes.md section B"
+  $fx12 = New-Plan $uiPath "`n$assets$dir2`n$choices" '[pin] Reliquary Frame rule under each settings header' 'the pane draws a 1px accent rule' 'fails if: the pane renders the default Chakra divider colour'
+  $fx13 = New-Plan $uiPath "`n$assets$dir2" '[pin] Reliquary Frame rule under each settings header' 'the pane draws a 1px accent rule' 'fails if: the pane renders the default Chakra divider colour'
   Check 1 "pinned plan, one direction, [pin] row" $fx1 $true
   Check 2 "bare N/A over an apps/ui path names the path" $fx2 $false @($uiPath)
   Check 3 "a valid design override is honoured" $fx3 $true
@@ -170,7 +198,9 @@ if ($SelfTest) {
   if (-not $why9) { Write-Output "CONTROL 9 (docs slice: incomplete contract refused, complete one clean) PASS" } else { Write-Output "CONTROL 9 (docs slice copy contract) FAIL: $why9"; $script:stFail++ }
   Check 10 "a heading + comment only section has no content" $fx10 $false @('UI/UX section has no content')
   Check 11 "a sub-3-character direction name is INVALID (zero directions)" $fx11 $false @('records no valid')
-  if ($script:stFail -gt 0) { exit 1 } else { Write-Output "RESULT: CLEAN (11 controls)"; exit 0 }
+  Check 12 "a pinned plan WITH the derived choices line is CLEAN" $fx12 $true
+  Check 13 "a pinned plan WITHOUT the derived choices line is REFUSED naming the marker" $fx13 $false @('**Design choices:**')
+  if ($script:stFail -gt 0) { exit 1 } else { Write-Output "RESULT: CLEAN (13 controls)"; exit 0 }
 }
 try { $text = Get-PlanText -Issue $Issue -File $File } catch { Write-Output ("ERROR: " + $_.Exception.Message); exit 2 }
 $problems = @(Test-Plan $text)

@@ -69,6 +69,15 @@ the section's first NON-HEADING content line, so the `### Design Assets` heading
   Zero is refused; two or more is a defect the check reports naming both lines. Keep the direction
   name short and unique — the QA row matches it as a substring, so it is the one token that ties
   the design to its test.
+- **The derived choices (AC1).** A PINNED section — one carrying a valid `**Design direction:**`
+  line — ALSO records exactly ONE
+  `**Design choices:** spacing/radius: <value> | typography: <value> | motion-or-state: <value>`
+  line, whose three labels are literal and required, so the direction's three traits are on the
+  timeline beside the pin. It is an ordinary UNINDENTED line and is never the section's FIRST
+  content line (that line is the disposition). A PINNED section without it is REFUSED by the
+  planning-exit check `.opencode/scripts/check-ui-surface-declared.ps1`, naming the missing marker.
+  An `N/A` / override section is not pinned, so it owes NO `**Design choices:**` line — a non-UI
+  plan pays nothing (AC4).
 - **The N/A reason (AC5).** Every `N/A` — UI-touching or not — carries `**N/A reason:** <one
   sentence>`.
 - **The copy contract (AC5).** When the slice changes what product documentation, FAQ or in-app
