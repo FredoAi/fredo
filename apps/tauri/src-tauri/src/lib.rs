@@ -1362,6 +1362,15 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 // installed-app work: no window is built and no install directory is
                 // read.
                 applications::installed_apps::beacon::install_beacon_listener(app);
+
+                // Spec #3345 ST-5 — the host-mediated cross-webview agent gather.
+                // The companion reads an application's snapshot wherever it renders:
+                // this listener enumerates the EXPECTED hosting set (so an absent or
+                // silent webview reads not-obtained, never silently missing), pulls
+                // the bundle webviews over the already-granted event channel, reads
+                // the installed webviews through ST-4's beacon seam, and replies
+                // merged. No new command and no new capability.
+                applications::app_agent_gather::install_gather_listener(app);
             }
             // Spec #3192 ST-1 (R-1a/R-2d/R-3) — the resident exit policy. This is
             // the ONE place exit is gated; the DEFAULT close of `main` stays the

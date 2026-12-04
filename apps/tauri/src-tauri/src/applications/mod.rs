@@ -1,5 +1,8 @@
 pub mod db_client;
 pub mod doom;
+// Spec #3345 ST-5 — the host-mediated cross-webview agent gather (the reach half
+// of the #3289 contract, across every webview an app renders in).
+pub mod app_agent_gather;
 // Spec #3147 ST-2 — the installed-application package trust boundary: zip
 // ingest, manifest validation, hash pinning and the on-disk store. ST-3/ST-4/ST-5
 // append to this module (scheme handler, window lifecycle, theme push).

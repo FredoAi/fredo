@@ -81,6 +81,9 @@ export { Router } from './app/routes/Router';
 // Re-published for the SERVED entry (`apps/tauri/src/main.tsx`), which consumes
 // only this barrel and must not reach into `shared/**` by relative path.
 export { registerAppAgents } from './shared/app-agent/register';
+// Spec #3345 Landing B (ST-5) — the cross-webview hosting responder the SERVED
+// entry installs, so every bundle window answers the host's gather pull.
+export { installHostingResponder } from './shared/app-agent/hostingResponder';
 
 // ── Session utilities (used by BrowserShell in browser-extension) ─────────────
 export {
