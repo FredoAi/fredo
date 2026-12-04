@@ -8,7 +8,8 @@
     },
     "scripts": {
         "dev": "vite",
-        "build": "tsc && vite build",
+        "guard:sdk": "node scripts/sdk-pin-guard.mjs",
+        "build": "node scripts/sdk-pin-guard.mjs && tsc && vite build",
         "typecheck": "tsc --noEmit",
         "test:run": "vitest run",
         "contrast:gate": "vitest run src/app/theme/contrast",
@@ -22,6 +23,8 @@
         "@emotion/styled": "^11.14.0",
         "@tauri-apps/api": "^2",
         "@types/d3-force": "^3.0.10",
+        "@ui-sdk/core": "0.1.0-beta.24",
+        "@ui-sdk/react": "0.1.0-beta.24",
         "d3-force": "^3.0.0",
         "date-fns": "^4.1.0",
         "framer-motion": "^11.18.2",
