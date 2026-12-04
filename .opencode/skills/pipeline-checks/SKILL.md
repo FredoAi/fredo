@@ -146,6 +146,56 @@ app. **The committed baseline/convention is**
   its exit code and prints `EXIT: <n>`); the harness `-SelfTest` pin and the CI `docs-validate`
   `-SelfTest` step reach it directly. `opencode.json` is unchanged.
 
+## 7. Composition gate
+
+```
+pnpm --filter @fredo/ui composition:gate       # the whole suite (all rules + controls)
+pnpm --filter @fredo/ui composition:selftest   # the nine-control self-test only
+```
+
+A deterministic, **report-only** SOURCE-SCANNER (Spec #3305) for the anti-slop
+*composition* tells — the sibling of the contrast gate (#3033) at
+`apps/ui/src/app/theme/composition/`, under the same architecture (policy-free
+producer → one oracle → literal-pinned allowlist + waiver ratchet). Colour is the
+contrast gate's dimension; composition covers radii / shadows / gradients /
+spacing / heading scale / spinner-vs-skeleton. It scans the authored product
+source (`apps/ui/src/**/*.{ts,tsx}` MINUS `NON_SOURCE` MINUS
+`apps/ui/src/app/theme/**`, the scale authority) with a declared prop vocabulary
+over comment-stripped source —  no app, no webview, no telemetry.
+
+- **Seven rules** (`rules.ts`), bounds in `constants.ts`:
+
+  | ruleId | tier | bound (per surface = file) |
+  |--------|------|----------------------------|
+  | `distinct-radii` | reflex | distinct > `RADII_MAX` (3) |
+  | `distinct-shadows` | reflex | distinct > `SHADOWS_MAX` (3) |
+  | `distinct-gradients` | reflex | distinct > `GRADIENTS_MAX` (1) |
+  | `spacing-value-count` | reflex | distinct > `SPACING_MAX` (6) OR one value across >= `SPACING_UNIFORM_MIN_SITES` (4) sites |
+  | `heading-skipped-levels` | **floor** | a heading-level gap within `[min..max]` |
+  | `heading-sizes-per-view` | reflex | distinct > `HEADING_SIZES_MAX` (2) OR levels not non-decreasing in source order |
+  | `spinner-where-skeleton` | reflex | renders `Spinner` while it also renders/imports `Skeleton` |
+
+- **Modes / exit codes** (`gateExitCode(mode, evaluation)`, `gate.ts`): **2 = fail
+  closed** — an instrument error (a malformed or over-cap waiver) OR a STALE
+  waiver (one that suppresses nothing), in EVERY mode including `advisory`;
+  **1 = fail** — an unwaived **floor** finding in `blocking`, or ANY finding in
+  `strict`; **0 = pass**. `advisory` (the current landing,
+  `COMPOSITION_GATE_MODE`) prints findings and never fails the build.
+- **The scale authority is excluded** — `apps/ui/src/app/theme/**` DEFINES the
+  scales, so it is not scanned. A value supplied by an identifier
+  (`boxShadow={boxShadow}`, `gap={tokens.space.md}`) is OUT of the literal
+  vocabulary and produces no hit — a DECLARED coverage boundary (G-445), not a
+  silent miss.
+- **Read-only**: the gate never writes a source, the allowlist or the waiver set
+  (both are PR diffs). `COMPOSITION_WAIVERS` is a DERIVED set (G-511, header names
+  the run), frozen at `COMPOSITION_WAIVER_MAX` so it cannot silently grow.
+- **`-SelfTest`** — `composition:selftest` runs **NINE controls** (7 reddening,
+  one per rule; 1 non-vacuity clean fixture; 1 stale-waiver → exit 2) and prints
+  exactly `SELFTEST: PASS (9 controls)`. It is pinned by `test-scripts.ps1`
+  (`ui-composition: -SelfTest passes all nine controls`, which FIRST asserts
+  `scanComposition.ts` exists so a deleted detector reddens by name) and run by
+  the CI `ui-validate` leg as the step **`Composition gate (advisory)`**.
+
 ## Notes
 
 - Every script here is read-only — it never writes to the repo, the event log, or GitHub.- After editing either script, run `-SelfTest` and then the pipeline harness

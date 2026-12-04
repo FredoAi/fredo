@@ -10395,6 +10395,30 @@ Test-Script "product subtree: real git's exit codes keep CHANGED and UNMEASURABL
   return "real git: docs-only=0 (UNCHANGED), product=1 (CHANGED), unresolvable=$codeUnmeasurable (distinct from 1, so the third arm is reachable and fails closed)"
 }
 
+# Spec #3305 (AC3 / R-3): the composition gate's self-test is the load-bearing proof
+# that each of the seven composition rules can FAIL and that the clean fixture is not a
+# permanent red. The pin asserts the exact `SELFTEST: PASS (9 controls)` line, so a
+# control that stops asserting (or a detector neutered to green) moves the reading - a
+# bare "a self-test exists" pin would pass on a vacuous one (G-530/G-524).
+#
+# DELETION REDDENS BY NAME: the detector file is asserted FIRST, so deleting
+# `scanComposition.ts` throws here even though the vitest run would have failed anyway
+# - the pin names the DELETED gate, not merely a red suite. `.opencode/tests/
+# composition-gate/fixtures/run-composition-pin-guard.ps1` drives THIS guard predicate
+# on an ABSENT scratch path (the tester holds no `apps/ui/**` edit grant).
+Test-Script "ui-composition: -SelfTest passes all nine controls" {
+  $detector = "apps/ui/src/app/theme/composition/scanComposition.ts"
+  if (-not (Test-Path -LiteralPath $detector)) {
+    throw "ui-composition detector module is ABSENT ($detector) - the gate was DELETED, not merely failing"
+  }
+  $out = & pnpm --filter @fredo/ui composition:selftest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "ui-composition self-test failed (exit $code): $text" }
+  if ($text -notmatch 'SELFTEST: PASS \(9 controls\)') { throw "ui-composition must print 'SELFTEST: PASS (9 controls)': $text" }
+  return "ui-composition self-test passes (9 controls)"
+}
+
 # --- Trunk-write bypass detector (the 2026-11-27/28 direct-commit class) ------
 # WHY THIS PIN IS THE POINT OF THE CHANGE: seven commits reached `main` as direct
 # hand-commits and NOTHING measured it — `git grep` over pipeline-state.rs found no
