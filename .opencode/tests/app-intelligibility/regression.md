@@ -42,3 +42,32 @@
       visual-budget behaviour must be unaffected by the new per-turn injection.
 - [ ] **R-9.** `.opencode/tests/companion-embedded-engine/` — the settled engine surfaces (F-8 vision,
       F-9 audio, F-16 settle, F-22 non-functional) stay green.
+
+## #3289 — the committed interface + the conformance check (must not change)
+
+> The **must-not-change** baseline for the app-author interface + conformance check (#3289, Landing A).
+> These invariants are the plan's non-goals; a change to any of them is a FAIL.
+
+- [ ] **R-10.** `registerApplication()` stays a plain push onto the module-scoped registry with the #2826
+      double-registration contract, and `dedupeByApplicationId` stays **first-wins, keyed by `id`**
+      (`apps/ui/src/applications/applicationRegistry.ts:22`, `:81-90`). The new snapshot surface must NOT
+      change the enumeration's identity.
+- [ ] **R-11.** The retained application set is still exactly the **eight** ids with their current
+      `showable` flags (`retainedApplicationSet.test.ts:22-31`, `:48-52`; `theming`/`dev-mode` hidden) — the
+      conformance check and the seam must NOT add, remove, rename or re-flag a registered app.
+- [ ] **R-12.** The installed tier's ACL surface is **unchanged**: no new command, no new capability, no
+      `core:*` for `installed-*` (`installed-app-commands.json:6-7`). The reading path must not widen it.
+- [ ] **R-13.** The seam re-implements **no** SDK behaviour and **no** styling — a second framework behind
+      the adapter is a FAIL of AC4, not an implementation detail.
+- [ ] **R-14.** `description` stays the source of "what this app is for" (`resolveAppDescription`); the
+      snapshot interface does NOT replace the description path.
+- [ ] **R-15.** The DOM→outline leg and the screenshot leg are **unchanged** here — the DOM→outline
+      deprecation is #3290's (out of scope), and `captureTargetRegion` stays. This slice retires/renames
+      nothing (no G-554 sweep is owed unless implementation retires a value).
+
+## Neighbouring suites (run, do not duplicate) — #3289
+
+- [ ] **R-16.** `.opencode/tests/app-intelligibility/functional.md` F-1 … F-9 (the #3244 description +
+      per-turn pair) stay green — the new snapshot interface is additive to the description path.
+- [ ] **R-17.** `.opencode/tests/installable-apps/` — the installed-app install matrix and its frozen
+      refusal codes stay unchanged (the snapshot path adds no install refusal code).
