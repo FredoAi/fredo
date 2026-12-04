@@ -305,17 +305,23 @@ pub(crate) fn git_ignored_paths(root: &Path, rel_paths: &[String]) -> anyhow::Re
 /// harness never mutates the real repo; no-op in a linked worktree — this is a
 /// root-checkout concern only):
 ///
-/// - **on `main`**: fetch, then `--mixed` reset onto `origin/main` — HEAD + index
-///   move, working tree preserved — but ONLY when local `main` is
-///   fast-forwardable to `origin/main`, so no local commits are ever discarded.
-///   The just-persisted suite files (content now equals `origin/main`) become
-///   clean and unrelated uncommitted work survives.
-/// - **on any other branch** (typically the served `spec/<N>`): STAGE the
-///   just-persisted paths (`git add`) so their content equals `origin/main`. HEAD
-///   is untouched, so serving-currency (`root HEAD == spec tip`,
-///   `serving_currency_ok`) is preserved; the staged entries clear on the next
+/// - **NEVER moves HEAD and NEVER switches the root's branch.** The root is a
+///   shared, LEASED resource (it holds `spec/<N>` for a live round), so this
+///   reconcile only STAGES the just-persisted paths (`git add`) so their content
+///   equals `origin/main`. HEAD is untouched, so serving-currency (`root HEAD ==
+///   spec tip`, `serving_currency_ok`) is preserved and the worktree can never
+///   diverge from its own HEAD; the staged entries clear on the next
 ///   `git checkout`. This removes the "untracked/modified would be overwritten"
 ///   block the final switch back to `main` hit.
+/// - **The former `main` fast-forward is REMOVED (#3308).** `git reset --mixed
+///   origin/main` on a stale local `main` moved `refs/heads/main` + the index
+///   while leaving the WORKTREE at the old tree — so the serving checkout no
+///   longer matched its OWN HEAD (~100 paths then showed modified/deleted). That
+///   corruption is INVISIBLE to every gate (the G-052 serving-currency guard reads
+///   HEAD, not worktree content) and was silently fed to every later reader
+///   (tester, auditor, dev-env serve). Delivery to `main` is the Contents-API
+///   write above; this local reconcile is best-effort and must never move the
+///   shared root.
 pub(crate) fn sync_root_checkout_after_tests_commit(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
     if ports().git.is_simulated() {
         return Ok(());
@@ -327,17 +333,11 @@ pub(crate) fn sync_root_checkout_after_tests_commit(paths: &[std::path::PathBuf]
         return Ok(());
     }
     let _ = run_cmd("git", &["fetch", "origin", "main"]);
+    // The root is a shared, LEASED resource — this reconcile must NEVER move its
+    // HEAD or switch its branch. Staging is the ONE reconcile (see the SAFETY
+    // block above); the former `main` fast-forward is removed (#3308).
     let branch = run_cmd("git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let branch = branch.trim().to_string();
-    if branch == "main" {
-        if run_cmd("git", &["merge-base", "--is-ancestor", "main", "origin/main"]).is_err() {
-            println!("NOTE: local `main` has commits not on origin/main — leaving the ref untouched");
-            return Ok(());
-        }
-        run_cmd("git", &["reset", "--mixed", "origin/main"])?;
-        println!("SYNCED: local `main` fast-forwarded to origin/main (working tree preserved)");
-        return Ok(());
-    }
     if paths.is_empty() {
         return Ok(());
     }

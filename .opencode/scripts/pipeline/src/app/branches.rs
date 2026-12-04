@@ -431,10 +431,16 @@ pub(crate) fn ensure_spec_branch(issue: u32) -> anyhow::Result<Option<String>> {
         run_cmd("git", &["branch", &branch, "origin/main"])?;
     }
     run_cmd("git", &["push", "-u", "origin", &branch])?;
-    // The main worktree is already on `main` (the ref was created, never checked
-    // out), so the spec branch stays free for a linked developer worktree — git
-    // allows one worktree per branch.
-    let _ = run_cmd("git", &["checkout", "main"]);
+    // The spec branch is created as a REF, never checked out — so the shared
+    // serving checkout is left EXACTLY where it was and its worktree stays
+    // consistent with its own HEAD. The root is a LEASED resource that
+    // `tests-commit` and this side-effect must never switch; `align-root` is the
+    // ONE action that moves it (to `spec/<N>`), by content-checked checkout. The
+    // former trailing `git checkout main` here yanked the root off its branch onto
+    // a stale local `main`, after which a `tests-commit` reconcile left worktree
+    // and HEAD divergent (#3308). A developer worktree is created DETACHED at the
+    // spec tip (`git worktree add --detach`), so the branch need not be left free
+    // either.
     println!("SPEC BRANCH CREATED: {}", branch);
     Ok(Some(format!("spec branch `{}` created", branch)))
 }
