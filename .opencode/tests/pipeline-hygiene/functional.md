@@ -143,7 +143,7 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   trunk`, or drop `file(s)` → red.
 - [ ] F-14 (R-2 / AC2 — the remaining token families, one row, one anchored full-shape assertion each)
   For each token below assert the **anchored full shape** against a real invocation that emits it.
-  Each line states its argument joins; a token whose joins are missing is a red. (35 rows; the
+  Each line states its argument joins; a token whose joins are missing is a red. (34 rows; the
   enumeration was produced by a full scan of `println!` literals in the post-change source, not from
   the UI/UX list — that list is a subset.)
   | Token | Full emitted shape (argument joins) | Reddening mutation |
@@ -166,7 +166,6 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   | `PLAN UPDATED:` | `PLAN UPDATED: {path} section '{key}' replaced` | drop the section key |
   | `SWEPT:` | `SWEPT: orphaned worktree dirs removed: {list}` | drop the comma join |
   | `ROOT LEASE RELEASED:` | `ROOT LEASE RELEASED: #{n} no longer holds the repo root ({cause})` | drop the parenthesised cause |
-  | `SYNCED:` | `SYNCED: local \`main\` fast-forwarded to origin/main (working tree preserved)` | reword the tail |
   | `RECOVERY:` | `RECOVERY: re-posted the missing \`## Triage Plan\` comment on #{n}` | drop the issue join |
   | `PRUNED LOGS:` | `PRUNED LOGS: {n} file(s) (older than 7d or >200MB)` | drop the threshold clause |
   | `FINAL STATUS POSTED:` | `FINAL STATUS POSTED: #{n}` | add a suffix |
@@ -183,6 +182,7 @@ file moved ~370 lines during this spec's own planning. `file:line` appears below
   | `DEPENDABOT PRS:` | `DEPENDABOT PRS: closed {a} …; skipped {b} …; failed {c}` | drop one counter |
   | `INTEGRITY: OK` | `INTEGRITY: OK — record is append-only and unmodified` (em dash + clause) | prefix-only match stays green — see F-15 |
   | `INTEGRITY: TAMPER DETECTED` | `INTEGRITY: TAMPER DETECTED` then one indented problem line each | drop the problem lines |
+  **Retired — do NOT re-add:** the `SYNCED:` token (`SYNCED: local \`main\` fast-forwarded to origin/main (working tree preserved)`) was **retired by the #3308 machine fix** — the `tests-commit` local-sync leg no longer prints it — so it is deliberately NOT one of the enumerated shapes here.
   **Expected:** every row of the table is exercised by the invocation that can emit it, and the quoted
   line matches its anchored shape. Rows whose action cannot run in this round (a real merge, a real
   upload) are **`logic-verified, no discriminating run`** — quote the emitted `println!` from the
