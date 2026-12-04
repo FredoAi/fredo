@@ -137,12 +137,20 @@
   - **Edge:** a reduce flip while live (`render` must not move); the mascot's own reduce block
     (`launcher/functional.md` F-46 retained).
 
-## R-AM-9 `[RETAINED]` — no vocabulary change, no new persisted key, no new surface
+## R-AM-9 `[RETAINED]` — no vocabulary change, no new surface, and the declared `Fredo_companion_*` key set — **#3287 re-cut (one clause)**
+
+> **#3287 RE-CUT (one clause — not a weakening).** Old text, quoted: *"**no new persisted key**
+> (`Fredo_companion_*` set unchanged; `isAway` still transient)"*. #3287 declares a new sibling key
+> `Fredo_companion_welcome_seen` (the first-run greeting's seen flag, default `false`,
+> `CompanionContext.tsx:27-28`), so the `Fredo_companion_*` set is no longer unchanged. The 23-state
+> vocabulary, the clip/asset set, the `aria-hidden` root and the `isAway`-transient clauses survive
+> verbatim.
 
 - [ ] R-AM-9: Assert `FREDO_AVATAR_STATES.length === 23` and the clip map's key count is 23; read
       `localStorage` / AppStore for new keys after a toggle, a teleport and a state change.
   **Expected:** the 23-state vocabulary and the clip/asset set unchanged (no new clip, no new state);
-      **no new persisted key** (`Fredo_companion_*` set unchanged; `isAway` still transient); no new
+      the declared `Fredo_companion_*` set now includes the #3287 sibling `Fredo_companion_welcome_seen`
+      (`CompanionContext.tsx:27-28`) alongside `Fredo_companion_visible`; `isAway` still transient; no new
       focusable, no new live region, the avatar root still `aria-hidden="true"`. Owning durable rows:
       `fredo-avatar/regression.md` R-AV-6 / R-AV-12, F-AV-12, F-AV-17.
   - **Edge:** a legacy/malformed persisted value; a fresh profile.

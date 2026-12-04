@@ -368,10 +368,16 @@
     PASS. The frozen-58-rect clause is already DEAD under #3210 (see the row's own re-points).
   - **Edge:** a status/teleport mid-joke; the seat and overlay both consume the same entity without double-firing the joke/game.
 
-## R-34 — Persisted keys/ranges untouched (`Fredo_companion_visible`, `Fredo_companion_idle_timeout`)
+## R-34 — Persisted keys/ranges (`Fredo_companion_visible`, `Fredo_companion_idle_timeout`, `Fredo_companion_welcome_seen`) — **#3287 re-cut (one clause)**
 
-- [ ] R-34: Toggle the companion ON/OFF and set a distinct idle value; read the persisted keys before/after and after a relaunch. Probe that `isAway` is NOT persisted.
-  **Expected:** `Fredo_companion_visible` is honored on boot and updated only by the toggle; `Fredo_companion_idle_timeout` keeps its default 60 / range [5, 3600] and its commit/clamp/persist semantics; `isAway` is a transient context flag only — never written to localStorage/AppStore; no new persisted key is introduced. Reference #2853 R-12/R-15/R-24 + the SI mechanism decision (G-023).
+> **#3287 RE-CUT (one clause — not a weakening).** Old text, quoted: *"no new persisted key is
+> introduced."* #3287 declares a new sibling key `Fredo_companion_welcome_seen` (the first-run
+> greeting's seen flag, `DEFAULT_COMPANION_WELCOME_SEEN = false`, `CompanionContext.tsx:27-28`), so the
+> `Fredo_companion_*` key set is no longer unchanged. The visibility/idle-honour clauses survive
+> verbatim.
+
+- [ ] R-34: Toggle the companion ON/OFF and set a distinct idle value; read the persisted keys before/after and after a relaunch. Probe that `isAway` is NOT persisted. Enumerate the `Fredo_companion_*` keys the toggle path writes (G-550) and re-derive the declared set at the branch tip.
+  **Expected:** `Fredo_companion_visible` is honored on boot and updated only by the toggle; `Fredo_companion_idle_timeout` keeps its default 60 / range [5, 3600] and its commit/clamp/persist semantics; `isAway` is a transient context flag only — never written to localStorage/AppStore; the declared `Fredo_companion_*` set now includes the #3287 sibling `Fredo_companion_welcome_seen` (`DEFAULT_COMPANION_WELCOME_SEEN = false`, `CompanionContext.tsx:27-28`), written only by the first-run welcome effect — a toggle does not expand the set beyond these declared keys. Reference #2853 R-12/R-15/R-24 + the SI mechanism decision (G-023).
 
 ## R-35 — Seat slot always present ⇒ launcher column height constant (no CLS)
 
@@ -566,11 +572,17 @@
     is **160 × 160 at 1:1** (`AVATAR_SEAT.home`); 80 × 100 is the away/floating OVERLAY
     (`AVATAR_SEAT.overlay`), not the reserved seat.
 
-## R-44 — Auto-dismiss / welcome-bubble timing still fires when nothing hovers or holds focus
+## R-44 — Auto-dismiss / welcome-bubble timing still fires when nothing hovers or holds focus — **#3287 re-cut (trigger wording)**
+
+> **#3287 RE-CUT (trigger wording; the ~4 s auto-hide is unchanged).** Old text, quoted: *"Separately
+> toggle the companion ON (the welcome bubble) with nothing hovering."* The trigger is now the
+> first-ever visible session (the persisted-seen effect, `CompanionContext.tsx:529-535`), not the
+> OFF→ON turn-on.
 
 - [ ] R-44: Display a reply with NO pointer over it and NO keyboard focus on it; sample presence
-      across the dismiss period. Separately toggle the companion ON (the welcome bubble) with nothing
-      hovering.
+      across the dismiss period. Separately reach the first-ever visible session with nothing hovering —
+      a fresh profile (both companion keys absent) or an OFF→ON while `Fredo_companion_welcome_seen` is
+      absent (`CompanionContext.tsx:529-535`) — so the welcome bubble fires.
   **Expected:** the reply still auto-dismisses on its normal timer when unprotected, and the welcome
       bubble still auto-hides at ~4 s (`showMessage(WELCOME_TEXT, 4000)` ±500 ms, same cleared timer).
       The protection (F-83/F-84/F-87) is ADDITIVE and must not leave a reply permanently pinned.
@@ -776,12 +788,23 @@
       rects are unchanged.
   - **Edge:** a send during a joke/game; teleport mid-queue; theme switch mid-stream.
 
-## R-56 — Existing persisted keys are not mutated by the two new keys
+## R-56 — Existing persisted keys are not mutated by the two new keys — **#3287 re-cut (the visibility default clause)**
+
+> **#3287 RE-CUT (one clause).** Old text, quoted: *"the pre-existing keys keep their
+> values/defaults/ranges"* — asserted for `Fredo_companion_visible` too. #3287 changes that key's
+> ABSENT-fallback default from `false` to `DEFAULT_COMPANION_VISIBLE = true` (`CompanionContext.tsx:20`),
+> while a stored `true`/`false` is still honoured exactly (R-34/R-12). The idle-timeout / voice /
+> send-during-reply / grace defaults are unchanged.
 
 - [ ] R-56: read `Fredo_companion_visible`, `Fredo_companion_idle_timeout`, and the
       `Fredo_companion_voice_*` keys before/after changing the two new settings and after a restart.
   **Expected:** the new keys (`Fredo_companion_send_during_reply`, `Fredo_companion_reply_leave_grace_ms`)
-      are ADDITIVE; the pre-existing keys keep their values/defaults/ranges; `isAway` stays transient.
+      are ADDITIVE; the pre-existing keys keep their values/ranges — EXCEPT `Fredo_companion_visible`,
+      whose ABSENT-fallback default is now `true` (`DEFAULT_COMPANION_VISIBLE`, `CompanionContext.tsx:20`;
+      a stored `true`/`false` is honoured exactly); `Fredo_companion_idle_timeout` (default 60 / [5, 3600]),
+      the `Fredo_companion_voice_*` defaults, the send-during-reply default `'queue'` and the grace
+      default `2000` ms are unchanged; the #3287 sibling `Fredo_companion_welcome_seen` (default `false`,
+      `CompanionContext.tsx:27-28`) is declared and is not mutated here; `isAway` stays transient.
   - **Edge:** legacy/malformed values on the existing keys; a fresh profile.
 
 ## R-57 — Token-native / console clean / no re-render loop / build gates

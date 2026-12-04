@@ -56,7 +56,8 @@
 > makes that handoff a legitimate poster presentation), and only **then** `clear()` and fire. Sampling
 > the mount's handoff as if it were a state change is the cruel-direction inversion this precondition
 > exists to prevent (F-AM-19 owns the mount case).
-> `S1 greeting→talk` (companion OFF→ON, wait for the live+hidden precondition, then sample at
+> `S1 greeting→talk` (the first-ever visible session — a fresh profile, or an OFF→ON while
+> `Fredo_companion_welcome_seen` is absent; wait for the live+hidden precondition, then sample at
 > t ≥ 1500 ms after `GREETING_BEAT_MS`),
 > `S2 talk→thinking` (bar send, before the first token), `S3 thinking→joking` (first token),
 > `S4 joking→happy` (completion settle), `S5 happy→idle` (`HAPPY_HOLD_MS = 5000` release),

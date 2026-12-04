@@ -218,9 +218,10 @@
 
 - [ ] **F-16 (R-3c) — the three announcement channels, each with its OWN non-vacuity control.**
   The closed set AC-3's silence must hold to is: the polite region, speech, and `showMessage`
-  (`CompanionContext.tsx:506` — the welcome/guide bubble). For EACH channel, in the same round:
+  (`CompanionContext.tsx:529-535` — the first-run greeting effect; the retired inline OFF→ON fire at
+  `:506` is removed). For EACH channel, in the same round:
   **(1) non-vacuity control** — prove the channel CAN change in this session (region: a submit
-  announcement; speech: F-3's receipt; `showMessage`: the turn-on welcome bubble). **(2) the move** —
+  announcement; speech: F-3's receipt; `showMessage`: the first-run greeting bubble). **(2) the move** —
   drive it and show the channel did NOT change for the move. **Expected:** every channel's control
   fired AND no channel changed across the move. **FAIL if:** any channel shows no control (its silence
   is then unproven) or any channel changed. The reading must state, per channel, the control's observed

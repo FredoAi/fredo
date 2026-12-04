@@ -915,11 +915,11 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
       box in `launcher/functional.md` F-168. **Never score an 80 × 100 seat as a PASS.**)
   - **Edge:** OFF with the terminal open; OFF immediately after an auto-return; OFF while a game bubble is open (bubble cleaned); grep the changed files for the corner default.
 
-## F-61 (R-2a/R-2b/R-2c / AC2, Q-4/Q-5/Q-6) — Turn-on welcome bubble, ~4 s auto-hide, no TTS (G-140 transient capture)
+## F-61 (R-2a/R-2b/R-2c / AC2, Q-4/Q-5/Q-6) — First-ever-visible-session welcome bubble, ~4 s auto-hide, no TTS (G-140 transient capture)
 
-- [ ] F-61: Transition OFF→ON via the settings Switch and capture the bubble in the SAME `execute_js` task (G-140): poll ≤100 ms until the bubble node appears, return `{bubbleText, present, t: performance.now()}`, screenshot immediately; then sample presence every 250 ms until it disappears and compute the hold duration. Inspect the path for audio/TTS.
-  **Expected:** a welcome bubble appears at the seat immediately on turn-on (`showMessage(WELCOME_TEXT, 4000)`) anchored ABOVE the slot (tail down, 240×120, `position:absolute` → zero layout participation) with the exact copy `At your service. How can I help?`; it auto-hides at ≈4 s (4000 ms ±500 ms), governed by the single cleared `dismissTimerRef` `setTimeout`; NO audio element/`speechSynthesis`/TTS call is made (visual only). If the async screenshot lands after the hide, the DOM capture + timestamped duration sampling is the evidence.
-  - **Edge:** toggle OFF and ON again mid-bubble (timer cleared, new bubble re-armed); bubble at the narrow window stays on-screen; reduced motion does not remove the bubble (only motion). Reference #2850 F-7 (bubble) + the `Home.tsx` greeting precedent.
+- [ ] F-61: Reach the FIRST-EVER visible session and capture the bubble in the SAME `execute_js` task (G-140): on a fresh profile (both companion keys absent) the greeting fires after both settings loads resolve; alternatively, transition OFF→ON via the settings Switch while `Fredo_companion_welcome_seen` is absent. Poll ≤100 ms until the bubble node appears, return `{bubbleText, present, t: performance.now()}`, screenshot immediately; then sample presence every 250 ms until it disappears and compute the hold duration. Inspect the path for audio/TTS.
+  **Expected:** a welcome bubble appears at the seat on the first-ever visible session — `showMessage(WELCOME_TEXT, 4000)` from the persisted-seen effect (`CompanionContext.tsx:529-535`), never on the pre-load default and never for a stored-`false` profile — anchored ABOVE the slot (tail down, 240×120, `position:absolute` → zero layout participation) with the exact copy `At your service. How can I help?`; it auto-hides at ≈4 s (4000 ms ±500 ms), governed by the single cleared `dismissTimerRef` `setTimeout`; NO audio element/`speechSynthesis`/TTS call is made (visual only). If the async screenshot lands after the hide, the DOM capture + timestamped duration sampling is the evidence.
+  - **Edge:** a manual OFF→ON while `Fredo_companion_welcome_seen` is absent fires the bubble; a second OFF→ON once the seen flag is `true` does NOT re-fire (the retired inline OFF→ON fire is gone — `setVisible` no longer greets, `CompanionContext.tsx:546-555`); a toggle OFF→ON mid-bubble keeps the first bubble's own timer (no second bubble); bubble at the narrow window stays on-screen; reduced motion does not remove the bubble (only motion). Reference #2850 F-7 (bubble) + the `Home.tsx` greeting precedent.
 
 ## F-62 (R-3a / AC3, Q-7) — Away ⇒ empty-seat placeholder at the exact HOME-seat footprint
 
@@ -2321,8 +2321,9 @@ clean.
 
 - [ ] F-120: The FROZEN new-state set is `listening | working | error | greeting`. Force each via its
       real product trigger (hold-Space on the bar → `listening`; a bar send selecting the `open_app`
-      skill, e.g. `open notepad` → `working`; `invoke('stop_llama_server')` + send → `error`; toggle the
-      companion ON → `greeting`). `success` is the audited `happy`; `waiting` is NOT a state (the #2892
+      skill, e.g. `open notepad` → `working`; `invoke('stop_llama_server')` + send → `error`; the
+      first-ever visible session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is
+      absent) → `greeting`). `success` is the audited `happy`; `waiting` is NOT a state (the #2892
       queue indicator owns it).
   **Expected:** `FredoAvatar` exposes the frozen set on the companion seat; each new state is (a)
       visually distinct from `idle`, `talk` and every other state, (b) legible as a STATIC frame, (c)
@@ -2671,9 +2672,11 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > 1:1** (`AVATAR_SEAT.home`) and the away/floating OVERLAY is **80 × 100** (`AVATAR_SEAT.overlay`);
 > no surface renders `size="md"` (`AVATAR_MD` is only exported) — the md 132×165 leg is a
 > shared-component RTL pin only.
-> **State recipes (validated; G-220/G-223):** `idle` = rest; `greeting` = companion switch OFF→ON
-> (welcome ambient message), sample `t < GREETING_BEAT_MS = 1500` (`CompanionEntity.tsx:70,760-763`);
-> `talk` = the same turn-on at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
+> **State recipes (validated; G-220/G-223):** `idle` = rest; `greeting` = the first-ever visible
+> session (a fresh profile, or an OFF→ON while `Fredo_companion_welcome_seen` is absent — the
+> persisted-seen welcome effect, `CompanionContext.tsx:529-535`), sample `t < GREETING_BEAT_MS = 1500`
+> (`CompanionEntity.tsx:70,760-763`);
+> `talk` = the same first-ever-visible-session greeting at `1500 ms ≤ t < ~4000 ms` (`TALK_HOLD_MS`); `thinking` = bar
 > send/joke before the first token; `joking` = first token of a joke stream; `happy` = the completion
 > settle (`HAPPY_HOLD_MS = 5000`); the rest beat = 12 s sustained rest (`IDLE_BEAT_DELAY_MS` 12000)
 > draws ONE `FREDO_IDLE_POOL` member held for that state's own clip (1333 ms) — scored as "any pool
