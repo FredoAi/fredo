@@ -763,6 +763,11 @@ function Mock-Cleanup([int]$IssueNum) {
     $l = Get-Content $lease -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
     if ($l -and ([int]$l.holder -eq $IssueNum)) { Remove-Item $lease -Force -ErrorAction SilentlyContinue }
   }
+  # The `validate-check` marker is GLOBAL to the store (it is not namespaced by
+  # issue), so a per-pin seed LEAKS into every later `gh pr view` and makes the mock
+  # synthesize a green rollup the next pin never set. Sweep it here, the one
+  # per-test teardown hook, so fixture isolation is durable for every seed site.
+  Remove-Item (Join-Path $env:FREDO_MOCK_STORE "validate-check") -Force -ErrorAction SilentlyContinue
 }
 
 # THE DECLARED LANDING SET (the ownership boundary's positive arm). A landing may
