@@ -11,17 +11,31 @@
 
 ## Companion turn assembly & screen capture
 
-- [ ] **R-1.** A turn with **no** screen pair, and a turn with the shipped **whole-app** pair and **no**
-      region, both stay **byte-identical** to their pre-change form: no `region` key, no `REGION:` line, same
-      outline bytes, exactly `[grounding?, screen?, persona, user]` with ONE screen-context `system` message
+- [ ] **R-1 (RE-CUT by #3290 — the whole-app clause narrowed to the region FACTS).** A turn with **no**
+      screen pair, and a turn with the shipped **whole-app** pair and **no** region, both carry no region
+      fact: no `region` key, no `REGION:` line, `regionScope="app"` with `regionRect` ABSENT, exactly
+      `[grounding?, screen?, persona, user]` with ONE screen-context `system` message
       (`apps/ui/src/shared/components/companion/companionDispatch.ts`; pin `companionDispatch.test.ts`,
-      green and unmodified for the legacy branch).
-      **FAIL if:** a `REGION:` line or `region` key leaks into a no-region turn.
+      green and unmodified for the **no-pair** legacy branch). **The "byte-identical outline" half is
+      FALSIFIED by #3290** — the whole-app turn's structured leg becomes the component snapshot, so its
+      message bytes legitimately change; that clause now lives in `app-intelligibility` R-1 (the no-pair
+      turn) and R-30 (one composition point). **FAIL if:** a `REGION:` line or `region` key leaks into a
+      no-region turn, or `regionRect` is emitted as `null`/`0` instead of being absent.
 
-- [ ] **R-2.** `simplifyDom` is **unchanged** and still the projection used by the whole-app path;
-      `SCREEN_OUTLINE_MAX_NODES = 120` and `SCREEN_OUTLINE_MAX_BYTES = 8192` are **unchanged**; the region
-      outline is fitted by the SAME `fitOutlineToBytes` under the SAME byte cap (`screenOutline.ts`).
-      **FAIL if:** a cap constant moves or the region path gains a second fitter.
+- [ ] **R-2 (RE-CUT by #3290 — the subject narrowed, the invariant kept).** `simplifyDom` and
+      `SCREEN_OUTLINE_MAX_NODES = 120` / `SCREEN_OUTLINE_MAX_BYTES = 8192` are **RETAINED and unchanged**: the
+      shared DOM projector survives #3290 (`agent_seam.js:139` consumes it and `AgentComponent` carries no
+      geometry), and the region modality's structured leg is still the DOM projection, filtered by the same
+      `projectOutlineInRegion` / `intersectsRegion` over `ScreenOutlineNode.bbox`. What #3290 does NOT keep is
+      the *whole-app* turn's use of it: that leg becomes the component snapshot, fitted by
+      `fitSnapshotToBytes` under its own message budget. So this row has TWO clauses now:
+      (a) the shared projector and its caps are unchanged, and the region path still fits through the same
+      fitter under the same byte cap — **FAIL if** a cap constant moves or the region path gains a second
+      fitter; (b) the whole-app order-surface bound is the snapshot's, not the outline's — **FAIL if** a
+      whole-app turn is still fitted by `fitOutlineToBytes`. **Governed now by**
+      `.opencode/tests/app-intelligibility/functional.md` F-37 (the region/whole-app leg split on the
+      receipt), F-40 (the absence check must NOT forbid the retained symbols) and F-49 (the whole-app
+      bound).
 
 - [ ] **R-3.** The capture seam is untouched in its shipped form: `capture_screen_region` keeps its
       signature and return (`applications/screenshot/commands.rs`), `capture_target_region` still delegates
@@ -53,12 +67,18 @@
 
 ## Installed-app boundary & the persistent-store seams
 
-- [ ] **R-8.** `applications/installed_apps/outline_projector.js` does **NOT** grow a region filter — the
-      installed tier is refused for regions, so a mirrored filter would be dead code and a drift site (C2
-      non-goal). The installed window stays unreachable by `tauri_webview_*` (isolation is the property under
-      test). Cross-ref `.opencode/tests/app-intelligibility/` and `.opencode/tests/installable-apps/`.
-      **FAIL if:** the installed projector gains a region branch, or a row drives `tauri_webview_*` against an
-      installed window.
+- [ ] **R-8 (RE-CUT by #3290 — the subject narrowed, the invariant kept).** `applications/installed_apps/outline_projector.js`
+      is **RETAINED**, not deleted: #3290 retires the installed-tier outline **READ PAIR** but keeps the shared
+      projector, because `agent_seam.js:139` is a live consumer of `__FREDO_SIMPLIFY_DOM__` and
+      `AgentComponent` carries no geometry. So this row keeps its original force — the installed projector must
+      **NOT** grow a region filter; an installed app is refused for regions (`regionUnsupported`), so a mirrored
+      filter would be dead code and a drift site. The installed window stays unreachable by `tauri_webview_*`
+      (isolation is the property under test). **Governed now by**
+      `.opencode/tests/app-intelligibility/functional.md` F-40 (whose token set must NOT forbid the
+      retained projector) and
+      `.opencode/tests/app-intelligibility/regression.md` R-27. Cross-ref `.opencode/tests/installable-apps/`.
+      **FAIL if:** the retained installed projector gains a region branch, or a row drives `tauri_webview_*`
+      against an installed window.
 
 - [ ] **R-9.** `measurement.ts` and its committed AC-4 record
       (`.opencode/tests/app-intelligibility/measurement/`) are **NOT** edited — AC-2's record is a separate
