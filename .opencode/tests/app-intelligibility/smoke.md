@@ -25,3 +25,12 @@
       identity that is **NOT** `'main'` (a `tauri_webview_*` read in the app window). The installed leg
       additionally yields a host `telemetry_spans` row on the installed ingress channel when
       `qa3244-untaught` is installed+opened (never a `tauri_webview_*` read against `installed-*`).
+
+- [ ] **S-9 (feature-specific, #3290):** The **receipt carries the leg**. Drive ONE whole-app companion
+      turn on `wireframe` and read the newest `companion.injection` row:
+      `SELECT span_id, attributes_json FROM telemetry_spans WHERE span_name = 'companion.injection'
+      ORDER BY start_time_ns DESC LIMIT 1`. **Expected:** the `attributes_json` contains
+      `structuredLegSource` (value `snapshot` on a whole-app turn), `snapshotComponentCount`,
+      `snapshotBytes`, `snapshotDigest`, `snapshotTruncated`, `fellBackForAppId` and `boundHostingId`.
+      **FAIL if** the row is absent (the instrument did not run) or any of those keys is missing — the
+      pre-change tree carries none of them (`simplifiedHtml*` instead), which is the control.
