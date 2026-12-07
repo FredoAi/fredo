@@ -508,15 +508,27 @@
   client.
   **Edge:** an unused import; a doc-comment URL (not a use — state the scan strips comments).
 
-- [ ] **F-42 (NFR-2) — the slice adds ZERO resident engine/context; the per-turn payload stays bounded.**
+- [ ] **F-42 (NFR-2) — the slice adds ZERO resident engine/context; the per-turn payload stays bounded.** (RE-CUT by #3290: the bound is the STRUCTURED LEG's own bound, not the retiring outline's caps.)
   Same run as F-1/F-13: query `telemetry_spans` for `event_type='companion.injection'` for the round.
-  **Expected:** every turn's `simplifiedHtmlBytes` ≤ 8192 and `simplifiedHtmlNodes` ≤ 120 (the shipped
-  caps); the process tree shows ONE engine (no second engine process); the new receipt fields
-  (`placementId`, `orderActionCount`, `orderSurfaceDigest`) are present on EVERY row (never absent, never
-  null). **FAIL if:** a turn exceeds a cap, a second engine appears, or a new field is missing from a row
-  (a `serde(default)`-ed `""` making a real placement read as unplaced is exactly the forbidden case).
+  **Expected:** every turn's structured leg fits the bound in force on the tested tip — after #3290 the
+  snapshot's per-turn size (`snapshotBytes` ≤ the snapshot MESSAGE budget, which MUST sit inside
+  `BEACON_MAX_BYTES` = 16 KiB, `beacon.rs:104`) and its component count (`snapshotComponentCount` ≤ the
+  component cap), with an over-cap leg reading `snapshotTruncated: true` ("declare, never a silent
+  over-cap"), never a silently trimmed payload; a leg that lost components while `snapshotTruncated`
+  stayed `false` is a FAIL. A REGION turn keeps
+  `structuredLegSource: 'outline-projection'` (an `AgentComponent` carries no geometry) and its caps
+  (`simplifiedHtmlBytes` ≤ 8192, `simplifiedHtmlNodes` ≤ 120) still hold for that leg — that is NOT a
+  fallback and must not be counted as one. The process tree shows ONE engine (no second
+  engine process); the receipt fields that must be present on EVERY row are present —
+  `structuredLegSource`, `regionScope`, `snapshotTruncated`, `fellBackForAppId`, `boundHostingId`, and
+  (on a `snapshot` leg) `snapshotComponentCount` / `snapshotBytes` / `snapshotDigest`, plus the
+  pre-existing `placementId` / `orderActionCount` / `orderSurfaceDigest`.
+  **FAIL if:** a turn exceeds the declared structured-leg bound, a second engine appears, or a
+  receipt field that the plan makes REQUIRED is missing from a row (a `serde(default)`-ed `""` making a
+  real placement read as unplaced is exactly the forbidden case).
   A blank query result is a FAILED DRIVE (non-zero rows required, with `max(ingested_at)` recent).
-  **Edge:** an unplaced turn (`''` / `0` / the empty digest — present, not absent).
+  **Edge:** an unplaced turn (`''` / `0` / the empty digest — present, not absent); an over-cap screen
+  that degrades TYPED (a PASS) versus one silently trimmed (a FAIL).
 
 - [ ] **F-43 (NFR-6) — `[static]` no second dispatch funnel, no fourth platform chord, no `document`
   keydown listener on the order surface.**
