@@ -2,8 +2,20 @@
 
 > Durable functional suite for the **app-intelligibility** feature (issue **#3244**): every shipped app
 > declares a plain-language **description**; on every order turn the companion automatically receives a
-> **screenshot + a simplified HTML representation** of the app's current screen; the mechanism is
+> **screenshot + a structured representation** of the app's current screen; the mechanism is
 > **uniform**, so an installed app Fredo was never taught is the same path as a shipped one.
+>
+> **The structured leg is no longer the DOM→outline projection for a WHOLE-APP turn (spec #3290, superseded).**
+> Since #3290 the whole-app turn's structured leg is the application's OWN component snapshot
+> (`readAppSnapshot` / `readInstalledAppSnapshot` / `gatherHostingSnapshots`, the #3289/#3345 seam), and
+> the installed-tier outline **READ PAIR** (`installedOutline.ts`, the `fredo:installed-outline:{request,reply}`
+> event pair, `request_outline`, `install_outline_request_listener`, `report_statement` +
+> `__FREDO_REPORT_OUTLINE__`, the `BeaconPayloadKind::Outline` arm) is the RETIRING set. The SHARED DOM
+> projector (`outline_projector.js`, `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`,
+> the `SCREEN_OUTLINE_MAX_*` caps) and its lockstep pin are **RETAINED**: `agent_seam.js:139` consumes the
+> projector and `AgentComponent` carries no geometry, so a REGION turn keeps the outline leg. See the
+> `## #3290` section below; rows that still name `simplifiedHtml*` state their re-cut there, and
+> **F-31 … F-49** govern the structured leg from #3290 onward.
 >
 > One `- [ ]` case per acceptance-criterion leg (AC-1 … AC-5 + NFR-1), plus the plan's beacon
 > ingress-hardening row (ING-1) — see `fixtures/BEACON-INGRESS-CONTROLS.md`.
@@ -70,7 +82,8 @@
       under `apps/**`), then trigger **one** companion order turn targeting it; read the per-turn
       injection record.
   - **Expected:** one turn-input record for the untaught app id carries **(i)** the declared
-    `description`, **(ii)** the injected pair (screenshot leg AND simplified-HTML leg), **(iii)** a
+    `description`, **(ii)** the injected pair (screenshot leg AND the **structured** leg — the app's
+    component snapshot since #3290, `snapshotComponentCount` / `snapshotDigest`), **(iii)** a
     uniformity witness (`taught=false` / no per-app provider) — the SAME path with **no per-app
     enablement**.
   - **Receipt:** `telemetry_spans` query result for the injection span (PRIMARY) + `upload-evidence` of
@@ -107,8 +120,9 @@
 - [ ] **F-5 (AC-3, LIVE).** With the app open, drive two turns separated by a visible screen change;
       read the two injection records.
   - **Expected:** both pair legs **differ** between the turns; the second reflects the app's **current**
-    screen (the changed text appears in the simplified HTML); each record's capture time ≈ its turn
-    time — no reuse of the earlier capture.
+    screen (the changed text appears in the **structured** leg — the snapshot's component `label`/
+    `value` since #3290, or the outline's node `name` while the deprecation window is open); each
+    record's capture time ≈ its turn time — no reuse of the earlier capture.
   - **Receipt:** two `telemetry_spans` records with **distinct** `span_id` and distinct digests (PRIMARY).
   - **Edge:** a turn with **no** screen change must still re-read (fresh capture) — checkable via a
     distinct capture-time/generation counter even when content is byte-identical; a stale snapshot
@@ -484,6 +498,242 @@
   - **Edge:** a check that can only pass is a FAIL.
 
 ## #3345 — perceptual a11y (OMITTED — recorded)
+
+> The `## UI/UX Expert` section declares `**Motion/chrome:** none` (the deliverable is a non-visual
+> seam + identity module + conformance check — nothing is seen or interacted with by a user), so the
+> single-sourced `A11Y-FOCUS` / `A11Y-REDUCED-MOTION` / `A11Y-TARGET-SIZE` rows are **not required**
+> and are **not carried**. This omission is recorded, not an unseen gap.
+
+## #3290 — the app's own component snapshot as the structured leg + the truthful receipt + the retirement window
+
+> Added by spec **#3290**. The structured leg of a companion turn becomes the application's OWN component
+> snapshot (#3289/#3345's seam) for a WHOLE-APP turn; the region turn keeps the DOM projection (an
+> `AgentComponent` carries no geometry — see the plan's D-3290-6); a per-turn receipt records which leg
+> produced the input; and the installed-tier outline **READ PAIR** is retired once the fallback count
+> reaches zero.
+>
+> **Policy:** `live` (the receipt is a `telemetry_spans` emission and the leg selection is a runtime
+> observable). **Q-9 (the committed absence check) and Q-12 (the ACL/CSP pinned surface) are STATIC
+> prove-a-negative** rows inside the live plan — they are marked so per row.
+>
+> **Renumbering note (G-549):** this range starts at `F-31`, read from this file's tail (`F-30`) at
+> `origin/main` = `df80b76` **and re-read immediately before promotion**. The range is PROVISIONAL: a
+> sibling spec promoting into this tail first shifts it, and the shift is recorded as an old→new mapping
+> — never renumbered by memory.
+>
+> **Receipt keys:** `structuredLegSource`, `snapshotComponentCount`, `snapshotBytes`, `snapshotDigest`,
+> `snapshotTruncated`, `fellBackForAppId`, `boundHostingId` (all REQUIRED on the wire, no
+> `serde(default)`). Read them off `span_name = 'companion.injection'`.
+>
+> **The gate distinction this whole section turns on:** `structuredLegSource = 'outline-projection'` does
+> **not** mean "fallback". A REGION turn takes the outline leg ALWAYS (it is a different reading
+> subject); a FALLBACK turn takes it because the snapshot read failed and is the only thing the
+> `fellBackForAppId` gate counts. A row that conflates them makes the removal gate unreachable.
+
+- [ ] **F-31 (REQ-1, LIVE).** One companion turn on the built-in `wireframe`; read the turn's injection
+      span and, in the SAME live webview, `readAppSnapshot('wireframe')` via `tauri_webview_*`.
+  - **Expected:** `structuredLegSource="snapshot"`; `snapshotComponentCount` EQUALS the live read's count;
+    `snapshotBytes` = UTF-8 length of the serialized snapshot; `snapshotDigest` = a digest recomputed from
+    that same serialization; every component carries `ref`, `component`, `label`, `value`, `actions`.
+  - **Control (FAIL on the pre-change tree):** the base commit reads `outline-projection` and carries NO
+    `snapshot*` key. Second control: drive `[data-testid="wireframe-insert"]` → `wireframe-insert-item`
+    between two turns — `snapshotDigest` MUST move (a hardcoded list does not).
+  - **Edge:** a zero-component app reads `0` WITH `structuredLegSource="snapshot"`; a
+    duplicate-registered app reads one snapshot, not two.
+  - **Data:** `wireframe`; its document store is module-scoped, so the control commits.
+
+- [ ] **F-32 (REQ-1, LIVE).** One companion turn targeting the installed fixture `qa3244-untaught` open in
+      its own `installed-*` webview.
+  - **Expected:** `structuredLegSource="snapshot"`, `snapshotComponentCount >= 1`, non-empty
+    `snapshotDigest`, and an `installed.beacon.ingress` span with `accepted=true` from the SAME turn.
+    Components carry non-empty `ref`, `component`, `label`; `value:""` and `actions:[]` are the producer's
+    DOCUMENTED shape (`agent_seam.js:124-130`) and are asserted as PRESENT, not as content.
+  - **Control:** revert the installed leg's re-point → the ingress body has no `components` key and the
+    span reads `outline-projection`.
+  - **Edge:** receipt is the host's own `telemetry_spans` rows, NEVER `tauri_webview_*` against an
+    `installed-*` window; a beacon timeout is a typed failure, never a PASS. **Do NOT assert installed
+    `value`/`actions` content** — unsatisfiable by any correct implementation (G-404).
+  - **Data:** `qa3244-untaught` from `fixtures/build-intelligibility-fixtures.mjs`.
+
+- [ ] **F-33 (REQ-1 binding clause, SEAM + receipt; SEPARABLE ROW).** A third-party turn addressed by the
+      recorded binding as a WHOLE (app id + window/instance), driven through the CONSUMER SEAM with an
+      INJECTED fixture binding. **There is no binding substrate at `df80b76` and #3293 is backlog — no
+      live teleport drive exists and none may be fabricated.**
+  - **Expected (positive, has a span):** `boundHostingId` EQUALS the fixture binding's hosting id.
+  - **Expected (negative, NO span):** a closed bound instance yields the typed `boundInstanceGone` AND
+    `readAppSnapshot` is asserted **NOT CALLED** (not "returned null" — a null is also what a live
+    sibling returns).
+  - **Record:** the committed seam suite's last line + the typed reason constant read from source. A
+    refused turn emits no span (`screenTurnExtras` is `undefined` for a pairless turn) — this class
+    requires execution at the seam, and the plan says so.
+  - **Edge:** a never-existent hosting reads the SAME uniform refusal as a closed one (no existence
+    signal); `boundHostingId:""` must never appear on a bound turn. **If the plan splits A/B, drop this
+    row whole** — no other row references it.
+  - **Data:** fixture binding `{appId: qa3244-untaught, hostingId: installed-qa3244-untaught}`.
+
+- [ ] **F-34 (REQ-1, LIVE).** A non-exempt app whose snapshot read FAILS (seam fixture returning null).
+  - **Expected:** the turn is NOT dispatched with an empty snapshot; a typed
+    `ScreenContextUnavailableReason` member is surfaced, distinguishable from the exempt answer (F-48) and
+    the unknown-target answer.
+  - **Control:** swallow the null into `components: []` → the failure becomes indistinguishable from a
+    legal empty app, and the row reddens because `snapshotComponentCount: 0` would appear on a FAILED
+    read.
+  - **Edge:** a whitespace-only description is a DESCRIPTION failure (F-42), not a screen failure —
+    different copy, never shared (G-505).
+
+- [ ] **F-35 (REQ-2, LIVE).** Two turns on the same app separated by a visible change, then one region turn.
+  - **Expected:** distinct `span_id` and distinct `screenshotDigest` across the two turns; the region turn
+    reads `regionScope="region"` with a `regionRect` EQUAL to the physical rect recomputed in the same
+    webview (devicePixelRatio applied ONCE); a whole-app turn has an ABSENT `regionRect` key.
+  - **Control:** memoize the capture → the digests coincide.
+  - **Edge:** no visible change must still re-capture (fresh identity, advancing time) — that is a PASS.
+    `regionRect` as `null` or all-zero is a FAIL (G-413).
+
+- [ ] **F-36 (REQ-2, LIVE numeric + STATIC wire pin).** One installed snapshot turn; read the ingress
+      span's `payloadBytes` beside the turn's `screenshotBytes`; read the read channels' request/reply
+      types.
+  - **Expected:** `payloadBytes` ≤ the declared snapshot bound while `screenshotBytes` is an order of
+    magnitude larger — the image provably did not travel the read channel; no request/reply member carries
+    a base64 image.
+  - **Control:** route the capture through the read transport → `payloadBytes` ≥ the screenshot size.
+  - **Edge:** compare WITHIN a turn, never across turns (a tiny screenshot must not mask a large payload);
+    a `<=` claim over a ZERO-delivery set is unmeasured, not a PASS.
+
+- [ ] **F-37 (REQ-3, LIVE).** Three turns on the same app in one round: whole-app snapshot, region,
+      whole-app FALLBACK.
+  - **Expected:** region = (`outline-projection`, `region`, `regionRect` present, `fellBackForAppId:""`),
+    fallback = (`outline-projection`, `app`, no `regionRect`, `fellBackForAppId` = the app id),
+    snapshot = (`snapshot`, `app`, no `regionRect`, `fellBackForAppId:""`). `regionScope` derives from the
+    RECTANGLE's presence; nothing is a call-site flag.
+  - **Control:** ship `structuredLegSource` as a literal → both `outline-projection` turns redden; derive
+    the scope from a flag → the region/whole-app pair collapses.
+  - **Edge:** a queued/replayed turn carries the scope it was COMPOSED with; a region turn for an app that
+    is also fallback-eligible still reads `fellBackForAppId:""`.
+
+- [ ] **F-38 (REQ-4, LIVE).** One whole-app fallback turn and one whole-app snapshot turn inside the window.
+  - **Expected:** the fallback turn's `fellBackForAppId` NAMES the app; the snapshot turn's is `""`
+    (REQUIRED empty string — not absent, not `null`); a region turn's is `""`.
+  - **Control:** omit the marker on a fallback turn → the count reads zero while the read pair still
+    serves (the false zero this field exists to prevent).
+  - **Edge:** an exempt surface also reads `""` (F-48); `null`/absent is a FAIL in both directions.
+
+- [ ] **F-39 (REQ-4, LIVE count).** Read the fallback count over the window with the boundary in the SQL,
+      then read the deletion commit.
+  - **Expected:** count = 0, WHERE `regionScope='app'` (region turns EXCLUDED — they are not fallbacks),
+    window ENDS at or before the deletion commit, BOTH bounding commits quoted, plus the retention
+    boundary and the `whole_app_turns` denominator quoted beside the count.
+  - **Control:** the F-38 fallback turn inside the window makes the count 1 while the read pair serves;
+    adding a region turn to the population moves the count with no fallback occurring (false positive).
+  - **Edge:** an unbounded "all time" count is a claim about retention, not behaviour. `whole_app_turns
+    = 0` is an UNMEASURED drive. A zero-length window needs the plan's declaration AND a shown
+    fallback branch at the pre-deletion commit.
+
+- [ ] **F-40 (REQ-4, STATIC — prove-a-negative).** Run the owning sub-task's committed absence check
+      through `run-exitcode.ps1` at the deletion commit; quote `SCANNED` / `EXCLUDED` / `HITS`.
+  - **Expected:** `HITS` 0 for EVERY retiring member, enumerated from the product's own sites (D10/D11/D12):
+    `installedOutline` module, `fredo:installed-outline:{request,reply}`, `request_outline`,
+    `install_outline_request_listener`, `report_statement`, `__FREDO_REPORT_OUTLINE__` (incl. the
+    `bootstrap.js` reporter), the `BeaconPayloadKind::Outline` arm. **AND the retained tokens must NOT be
+    listed** (`outline_projector.js`, `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`,
+    `SCREEN_OUTLINE_MAX_*`, the lockstep pin name) — forbidding those reddens a CORRECT tree.
+  - **Control:** plant one reference per retiring member (each reddens AND is named) **and** plant one
+    retained token in a scanned file (must stay GREEN) — the non-vacuity close in both directions.
+  - **Edge:** a comment/doc hit still counts here; an ignored path is excluded AND named; a missing root is
+    exit 2, never 0.
+
+- [ ] **F-41 (REQ-4 preservation, LIVE + STATIC pin).** One installed turn; plus a read of the four beacon
+      bounds and the retained event pair.
+  - **Expected:** an `accepted` ingress span on `BEACON_PATH`; the reply lands on the RETAINED agent event
+    pair; `BEACON_MAX_BYTES` (16 KiB), `BEACON_TIMEOUT_MS`, `BEACON_NONCE_TTL_MS`,
+    `BEACON_NONCE_STORE_CAP` byte-identical to base; the beacon route still resolves.
+  - **Control:** raise `BEACON_MAX_BYTES` → the pin reddens while the live leg stays green (independent
+    legs by design).
+  - **Edge:** a body exactly at the bound is accepted; the retired outline pair must be gone (F-40) while
+    the agent pair survives — the two are NOT interchangeable.
+
+- [ ] **F-42 (REQ-5, LIVE + unit pin).** `resolveAppDescription` for one built-in, one installed, one
+      blank/absent fixture, in one run.
+  - **Expected:** the declared description for both tiers; `descriptionBytes` = its UTF-8 length; the
+    blank/absent fixture still yields the typed `noDescription`. The declared description MUST differ from
+    every component label, so a harvested label is a visible mismatch.
+  - **Control:** harvest a component label into the description → the mismatch reddens.
+  - **Edge:** whitespace-only = ABSENT; an omitted installed key reads the SAME failure as a blank one; a
+    280-character description survives untruncated.
+
+- [ ] **F-43 (REQ-6, STATIC — prove-a-negative).** Run the capability guard and the CSP pin through
+      `run-exitcode.ps1`.
+  - **Expected:** `installed-app-commands.json` still targets `installed-*` with EXACTLY ONE permission
+    (`allow-installed-app-invoke`); the guard's pinned set names exactly one capability file/identifier and
+    no `core:*`; `INSTALLED_APP_CSP` byte-identical to base.
+  - **Control:** add a permission to the capability file → the guard reddens NAMING it; a one-character CSP
+    edit reddens the byte comparison. A guard merely GREEN on the shipped tree is not evidence.
+  - **Edge:** a second capability matching `installed-*` reddens; any `core:*` reddens. The instrument
+    PARSES the JSON (never a token grep — the file legitimately names the installed namespace, G-430).
+
+- [ ] **F-44 (REQ-7, seam + typed refusal).** A snapshot-without-screenshot turn at the composition seam.
+  - **Expected:** the pair's screenshot member stays REQUIRED; the composition returns a typed unavailable
+    result; no turn carrying an empty image is dispatched.
+  - **Control:** relax the member to optional → the refusal disappears.
+  - **Edge:** whitespace-only base64 = ABSENT; a region turn whose crop yields nothing is REFUSED, not
+    captured whole; the copy must not reuse the description vocabulary or the install-refusal codes.
+
+- [ ] **F-45 (REQ-7, LIVE, window-bounded).** A screenshot-without-snapshot WHOLE-APP turn inside the window.
+  - **Expected:** dispatched with `structuredLegSource="outline-projection"` **and** `regionScope="app"`
+    (i.e. it is a WHOLE-APP turn whose snapshot read failed, not a region turn) **and**
+    `fellBackForAppId` naming the app — the facts together are the degraded marker. Outside the window the
+    same input takes the F-34 typed-refusal path.
+  - **Control:** drop the marker → the turn reads as an ordinary snapshot-path turn with an outline leg and
+    the degradation is hidden.
+  - **Edge:** a REGION turn reading `outline-projection` is NOT this row's subject (its
+    `fellBackForAppId` is `""`); a degraded turn keeps its own `screenshotDigest`; the marker is not
+    inferable from the screenshot.
+
+- [ ] **F-46 (REQ-7 preservation, STATIC pin).** The pair type and its importers.
+  - **Expected:** the screenshot member keeps its name/type and stays non-optional; the structured member
+    is the snapshot; the fitter still charges the screenshot before the structured leg.
+  - **Control:** rename the screenshot member in a fixture → the type check FAILS at EVERY importer, and
+    that error list is the population.
+  - **Edge:** an `outline` member surviving BESIDE the snapshot member is an accumulation finding; a second
+    fitter is a finding.
+
+- [ ] **F-47 (named-consumer seam, STATIC census + LIVE corroboration).** Census every
+      `gatherHostingSnapshots` reference under `apps/`, split product vs test.
+  - **Expected:** at least ONE product-site caller with the exact site quoted and both counts; base commit
+    = product 0 (only `conformance.test.ts:378,396`), so the row cannot pass unchanged. Live: a
+    cross-webview-target turn emits the gather REQUEST and resolves a reply with at least one
+    `(appId, hostingId)` pair with a non-null snapshot.
+  - **Control:** the pre-change product count of 0; and a test-only caller leaves it at 0.
+  - **Edge:** a caller behind a permanently-off flag is not a production caller; a caller that gathers and
+    DISCARDS the result is a finding.
+
+- [ ] **F-48 (exempt / unknown surfaces, LIVE).** One turn each on `terminal`, the launcher, Doom.
+  - **Expected:** **`terminal` ANSWERS** — `structuredLegSource="snapshot"`, `snapshotComponentCount=0`,
+    `fellBackForAppId=""`. It is registered, showable and description-bearing, and an EMPTY component list
+    is a REAL reading (`app-agent/index.ts:117-118`). The launcher and Doom are not registry entries and
+    refuse one step earlier via the typed `noDescription` → `unknownApp`; that is their PRE-CHANGE reading
+    too. NONE of the three may read a non-empty `fellBackForAppId`.
+  - **Control:** treat `agentComponents() === []` as `null` → `terminal` flips to the refusal branch and the
+    row reddens by name; force the fallback branch for it → the marker appears and F-39's count rises.
+
+- [ ] **F-49 (NFR bound, LIVE over the dense ladder + STATIC pin).** Every `qa3244-dense-*` rung.
+  - **Expected:** the bound is a NAMED constant read from source (the decided shape: 120 components /
+    8192-byte message budget) and sits INSIDE `BEACON_MAX_BYTES` (16 KiB); each turn's `snapshotBytes` ≤
+    it; an over-cap leg reads `snapshotTruncated=true` (or `[]` + `truncated:true`), never a silently
+    shortened list.
+  - **Control:** raise the declared bound above `BEACON_MAX_BYTES` → the pin reddens while the live leg
+    stays green.
+  - **Edge:** exactly at the bound passes; a zero-component app is not an over-cap case; ONE authority for
+    the bound — a second copy in Rust is a drift finding (G-466).
+
+> **Recorded omission (perceptual a11y) — the omission is REAL, and the record says why.** The
+> `## UI/UX Expert` section for #3290 landed `N/A` + `**N/A reason:**` + `**Motion/chrome:** none |
+> reason: …` (the swap replaces a VALUE consumed by the prompt and the span, and paints nothing), so
+> `A11Y-FOCUS` / `A11Y-REDUCED-MOTION` / `A11Y-TARGET-SIZE` are NOT carried here or in the plan table;
+> carrying them would judge a rendered surface this change does not touch. The row definitions are
+> single-sourced in the playbook (AC4) and are not restated. **Conditional re-open, wired to F-48:** if an
+> exempt-surface REFUSAL ships (a new reply sentence for a `terminal` turn that answers today), the `N/A`
+> is void, the plan owes all three rows plus a copy contract, and F-48 would be the row that reddened
+> first — which is why that row asserts an ANSWER, not a refusal.
 
 > The `## UI/UX Expert` section declares `**Motion/chrome:** none` (the deliverable is a non-visual
 > seam + identity module + conformance check — nothing is seen or interacted with by a user), so the
