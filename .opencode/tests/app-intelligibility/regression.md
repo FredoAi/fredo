@@ -61,9 +61,23 @@
       the adapter is a FAIL of AC4, not an implementation detail.
 - [ ] **R-14.** `description` stays the source of "what this app is for" (`resolveAppDescription`); the
       snapshot interface does NOT replace the description path.
-- [ ] **R-15.** The DOM→outline leg and the screenshot leg are **unchanged** here — the DOM→outline
-      deprecation is #3290's (out of scope), and `captureTargetRegion` stays. This slice retires/renames
-      nothing (no G-554 sweep is owed unless implementation retires a value).
+- [ ] **R-15 (RE-CUT by #3290 — superseded).** The DOM→outline leg is no longer a *whole-app-turn* invariant: spec
+      #3290 replaces the WHOLE-APP turn's structured leg with the app's own component snapshot and RETIRES the
+      installed-tier outline **READ PAIR** (`installedOutline.ts`, the `fredo:installed-outline:{request,reply}`
+      event pair, `request_outline`, `install_outline_request_listener`, `report_statement` +
+      `__FREDO_REPORT_OUTLINE__` in `bootstrap.js`, and the `BeaconPayloadKind::Outline` arm). What survives,
+      and what this row now protects: (a) the screenshot leg alone — `captureTargetRegion`
+      (`captureTarget.ts:90`) stays and is still the ONE capture seam; (b) the SHARED DOM projector
+      (`outline_projector.js` + `__FREDO_SIMPLIFY_DOM__` + the TS projector body + `ScreenOutlineNode.bbox`)
+      which is **RETAINED**, because `agent_seam.js:139` consumes it and `AgentComponent` carries no
+      geometry — so its lockstep pin `the_installed_carrier_and_the_main_webview_projector_agree` stays
+      GREEN AND UNMODIFIED; and (c) the region modality's structured leg, which also stays the DOM
+      projection this round (again for want of geometry on the snapshot).
+      **Governed now by** `.opencode/tests/app-intelligibility/functional.md` F-31 … F-49 (the #3290 section)
+      and `regression.md` R-25 … R-33. **FAIL if:** the screenshot seam is re-routed, cached, or
+      re-implemented; the shared projector or its lockstep pin is deleted (that reddens
+      `the_installed_carrier_and_the_main_webview_projector_agree` and orphans the installed producer);
+      or a later row treats the retired outline READ PAIR as a retained invariant.
 
 ## Neighbouring suites (run, do not duplicate) — #3289
 
@@ -103,3 +117,54 @@
 
 - [ ] **R-24.** `.opencode/tests/installable-apps/` — the install matrix and frozen refusal codes stay
       unchanged (ST-4's beacon/route change adds no install refusal code).
+
+## #3290 — the structured leg, the receipt and the retirement (must not change)
+
+> The **must-not-change** baseline for #3290. These are the plan's preservation invariants (its REQ-1..7
+> `Preservation (G-514)` clauses). A change to any of them is a FAIL even when every functional row in the
+> `## #3290` section of `functional.md` is green.
+
+- [ ] **R-25.** The **screenshot leg** is unchanged and still required: `captureTargetRegion`
+      (`captureTarget.ts:90`) keeps its signature and is still the ONE capture seam; its freshness rule
+      (rect resolved and screen captured on EVERY call, nothing cached) holds; no image data crosses the
+      read transport. **FAIL if:** the capture is memoized, re-routed through a snapshot read channel, or
+      re-implemented.
+- [ ] **R-26.** The **description leg** is unchanged: `resolveAppDescription` (`description.ts:119`) still
+      returns the declared description for both tiers and still returns the typed `noDescription` for a
+      blank or absent one; removing the converter must not turn it into a constant, a snapshot-harvested
+      label, or an optional extra. **FAIL if:** a component label can satisfy the description, or the
+      installed absent-key rule changes.
+- [ ] **R-27.** The **shared DOM projector is RETAINED** (this is the narrowing D-3290-5/6 decided, and it
+      is a preservation row rather than a deletion row for exactly that reason): `outline_projector.js`,
+      `__FREDO_SIMPLIFY_DOM__`, the TS projector body (`simplifyDom` / `projectOutlineInRegion`) and the
+      `SCREEN_OUTLINE_MAX_*` caps all survive, and the lockstep pin
+      `the_installed_carrier_and_the_main_webview_projector_agree` stays **GREEN AND UNMODIFIED** — it is
+      the assertion that reddens a future round deleting the projector without re-sourcing
+      `agent_seam.js:139`. **FAIL if:** any of those symbols is deleted, or the lockstep pin is edited,
+      weakened or removed.
+- [ ] **R-28.** The **installed tier's ACL surface is unchanged**: one capability
+      (`installed-app-commands.json`), one permission (`allow-installed-app-invoke`), no `core:*`,
+      `INSTALLED_APP_CSP` (`scheme.rs:79`) byte-identical. **FAIL if:** the read transport adds a command,
+      a capability, a `core:*` grant or a CSP relaxation.
+- [ ] **R-29.** The **receipt's preserved field set is byte-identical** in name, type and required-ness:
+      `appId`, `taught`, `perAppEntries`, `descriptionBytes`, `screenshotBytes`, `screenshotDigest`,
+      `placementId`, `orderActionCount`, `orderSurfaceDigest`, `regionScope`, `regionRect` (ABSENT key for
+      a whole-app turn, never `null`/`0`), `orderSurfaceScope`. **No `serde(default)` on any new field.**
+      **FAIL if:** a preserved field is renamed, defaulted, made optional, or its absent-key discipline
+      changes.
+- [ ] **R-30.** The **one composition point** holds: `buildTurnScreenContext(appId, region?)` keeps its
+      signature, no dispatch site learns a second call, and no dispatch site grows a second fitter.
+      **FAIL if:** an argument is added, a parallel builder appears, or a call site composes the pair
+      itself.
+- [ ] **R-31.** **No per-app enablement** on the read path: the snapshot read takes no `if (appId === …)`
+      branch and consults no per-app table (`censusPerAppBranches` stays empty, `conformance.ts:246-250`);
+      the declared `EXEMPT_SURFACES` set stays `{ Doom, terminal, launcher }` and is never inferred from
+      the registry. **FAIL if:** a per-app branch appears, or a fourth surface is silently exempted.
+- [ ] **R-32.** The **installed window stays unreachable** by `tauri_webview_*` (isolation is the property
+      under test) and the fixture generator's self-driving mirror is unchanged. **FAIL if:** a row or a
+      probe drives `execute_js` / `dom_snapshot` / `screenshot` against an `installed-*` window.
+- [ ] **R-33.** **Neighbouring suites stay green:** `.opencode/tests/companion-vision/` (the screenshot
+      leg's media placement and visual budget), `.opencode/tests/companion-embedded-engine/` (the settled
+      engine surfaces) and `.opencode/tests/installable-apps/` (the install matrix and its frozen refusal
+      codes). Run them, do not duplicate them.
+
