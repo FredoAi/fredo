@@ -98,33 +98,44 @@
   `regionScope` field at all.
   **Capsule:** C2 (`buildTurnScreenContext`, outline/capture), C3 (submit wiring, `readPendingRegion`).
 
-- [ ] **F-2 (R-1.1/R-1.2, LIVE) — the region outline is a subset and the `REGION:` line survives the byte cap.**
+- [ ] **F-2 (R-1.1/R-1.2, LIVE) — the region outcome is a subset and the `REGION:` line survives the bound.** (RE-CUT by #3290, in the direction the Architect's D-3290-6 forced: a REGION turn keeps `structuredLegSource: 'outline-projection'` because `AgentComponent` carries no geometry, so the region's structured leg is STILL `projectOutlineInRegion`. A whole-app turn on the same app is the snapshot leg — that contrast is what this row now reads.)
   Same selection as F-1, plus one **no-region** turn on the same app/screen for the whole-app baseline.
-  Read both spans' `simplifiedHtmlBytes` / `simplifiedHtmlNodes`, and capture the `system` message.
-  **Expected:** the region span's `simplifiedHtmlNodes` is **strictly smaller** than the whole-app span's,
-  and every node in the region outline has a bbox that intersects the region (projected by
-  `projectOutlineInRegion`, the same viewport-CSS space as `ScreenOutlineNode.bbox`); the `REGION:` line is
-  present **after** the byte budget is charged (on the densest screen where `simplifiedHtmlTruncated` is
-  true, the `REGION:` line is still present — it is charged BEFORE the outline is fitted,
-  `fitScreenContextOutline`); the whole-app baseline carries **no** `REGION:` line and `regionScope="app"`.
-  **FAIL if:** the region outline still contains a node wholly outside the region, the region bytes/nodes
-  are not smaller than whole-app at the same screen, or the `REGION:` line disappears when the outline is
-  truncated (a charge-order defect).
-  **Control:** charge the outline first, then the `REGION:` line — on a truncated screen the line drops and
-  this row reddens.
-  **Capsule:** C2 (`projectOutlineInRegion`, `screenRegionContextLine`, `fitScreenContextOutline`);
-  `screenOutline.test.ts` / `companionDispatch.test.ts` are the developer pins.
+  Read both spans' `structuredLegSource`, `regionScope`, `regionRect` and the structured-leg size fields —
+  on the region span `simplifiedHtmlNodes` / `simplifiedHtmlBytes`, on the whole-app span
+  `snapshotComponentCount` / `snapshotBytes` — and capture the `system` message.
+  **Expected:** the region span reads `structuredLegSource: 'outline-projection'` with
+  `regionScope: 'region'`; the whole-app span reads `structuredLegSource: 'snapshot'` with
+  `regionScope: 'app'` and **no** `regionRect` key; the region's node count is **strictly smaller** than that
+  screen's whole-app component count, and every node in the region leg has a bbox that intersects the
+  region (`projectOutlineInRegion`, the same viewport-CSS space as `ScreenOutlineNode.bbox`); the `REGION:`
+  line is present **after** the byte budget is charged (on the densest screen where the structured leg
+  reports itself truncated, the `REGION:` line is still present — it is charged BEFORE the leg is fitted).
+  **FAIL if:** the region leg carries a node wholly outside the region, the region's count is not smaller
+  than whole-app at the same screen, the `REGION:` line disappears when the leg is truncated (a
+  charge-order defect), a region span reads `structuredLegSource: 'snapshot'` (the unsatisfiable reading,
+  D-3290-6), or the whole-app baseline carries a `REGION:` line or `regionScope="app"` with a `regionRect`.
+  **Control:** charge the structured leg first, then the `REGION:` line — on a truncated screen the line
+  drops and this row reddens. (Second control: read the whole-app leg for a region turn — the counts match
+  and the row reddens.)
+  **Capsule:** C2 (`buildTurnScreenContext`'s region branch, `screenRegionContextLine`,
+  `fitScreenContextOutline`); `screenOutline.test.ts` / `companionDispatch.test.ts` remain the developer
+  pins for the region arm, and #3290 adds the snapshot suites for the whole-app arm.
+  **A region turn is NOT a fallback (the gate trap this row guards):** `structuredLegSource:
+  'outline-projection'` with `regionScope: 'region'` is a DIFFERENT READING SUBJECT, not a legacy
+  fallback — it must be excluded from the fallback population, or the removal gate can never reach zero
+  while any region turn exists.
 
-- [ ] **F-3 (R-1.2, LIVE + static pin) — with no region committed the turn is the byte-identical legacy pair.**
+- [ ] **F-3 (R-1.2, LIVE + static pin) — with no region committed the turn carries NO region fact.** (RE-CUT by #3290: the no-region turn's STRUCTURED LEG is now the component snapshot for a snapshot-capable app, so the "byte-identical legacy pair" clause is falsified and replaced by the region-scope clauses it existed to protect. The legacy-pair clause survives only for a turn with NO screen pair at all, which is `app-intelligibility` R-1's subject, not this row's.)
   Open the composer with a resolved target but **no** region committed; submit an order. Read the span and
   capture the `system` message.
-  **Expected:** `regionScope="app"`, **no** `regionRect` key (absent, never `null`/`0`, G-413), the
-  `system` message is **byte-identical** to the pre-change no-region message (no `REGION:` line, same
-  outline bytes); the shipped `companionDispatch.test.ts` legacy pin is unchanged and green.
-  **FAIL if:** a `region` key or `region` line appears on a no-region turn, or `regionRect` is emitted as
-  `null`/`0` instead of being absent.
+  **Expected:** `regionScope="app"`, **no** `regionRect` key (absent, never `null`/`0`, G-413), **no**
+  `REGION:` line in the `system` message, and `fellBackForAppId` reading `""` (a whole-app turn that did
+  NOT fall back). The structured leg is whatever the whole-app path serves on that tip.
+  **FAIL if:** a `region` key or a `REGION:` line appears on a no-region turn, `regionRect` is emitted as
+  `null`/`0` instead of being absent, or `regionScope` reads `region`.
   **Control:** always emit the `REGION:` line / always carry `region` — this row reddens.
-  **Capsule:** C2 (`screenOutline.ts` `ScreenPair.region` absent-key, `companionDispatch.ts`).
+  **Capsule:** `buildTurnScreenContext`'s whole-app branch + the message builder; after #3290 the legacy
+  no-pair message is pinned in `app-intelligibility` R-1, and this row owns the region FACTS only.
 
 - [ ] **F-4 (R-1.3 as amended at convergence, LIVE) — the region is one-shot: `readPendingRegion()` at submit (non-clearing), `clearPendingRegion()` at the lifetime end (turn settle / composer close / placement change); the ask-answer turn keeps it.**
   Drive four sequences in one session. **(a) submit → settle → second order:** commit a region, submit one
