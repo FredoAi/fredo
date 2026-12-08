@@ -51,7 +51,7 @@
         "software-architect": {
             "description": "Triage planner and retry Fix Plan author. Researches the codebase, builds the domain model, decomposes scope into independent implementation tasks (with effort estimates), and produces the technical sections of the Implementation Plan. On a testing failure, researches the root cause from the tester's FAIL verdict and authors the round's Fix Plan (.opencode/tmp/<issue>/fix-plan.md). Dispatched by the Self-Improver during Triage and retry rounds.",
             "mode": "subagent",
-            "model": "commandcode/deepseek/deepseek-v4.1-flash",
+            "model": "commandcode/deepseek/deepseek-v4.1-flash#max",
             "permissions": [
                 { "action": "*", "resource": "*", "effect": "deny" },
                 { "action": "edit", "resource": "*", "effect": "deny" },
@@ -565,7 +565,7 @@
         "curator": {
             "description": "Durable-lessons owner. Distills cross-spec lessons from failures into the pipeline's guardrails, playbooks, and references; persists and curates `### G-` guardrail records (dedup, retirement, effectiveness tracking); routes a root cause to the right lever. Improves the pipeline, never the product. Dispatched by the orchestrator after an audit restart.",
             "mode": "subagent",
-            "model": "commandcode/deepseek/deepseek-v4.1-flash",
+            "model": "commandcode/deepseek/deepseek-v4.1-flash#max",
             "permissions": [
                 { "action": "*", "resource": "*", "effect": "deny" },
                 { "action": "edit", "resource": "*", "effect": "deny" },
@@ -614,7 +614,7 @@
         "auditor": {
             "description": "Independent verification gate. Runs the integrity gate, reads the audit bundle, re-derives every acceptance-criterion verdict from the recorded evidence, rejects false PASS and unbacked UNVERIFIED rows, and posts the success-or-restart verdict (phase + root cause + reason) through the state machine. Read-only. Dispatched by the orchestrator at the audit phase.",
             "mode": "subagent",
-            "model": "commandcode/deepseek/deepseek-v4.1-flash",
+            "model": "commandcode/deepseek/deepseek-v4.1-flash#max",
             "permissions": [
                 { "action": "*", "resource": "*", "effect": "deny" },
                 { "action": "edit", "resource": "*", "effect": "deny" },
@@ -802,13 +802,31 @@
                         "reasoning": {
                             "supported": true,
                             "effort": [
-                                "high"
+                                "low",
+                                "high",
+                                "max"
                             ]
                         }
                     },
                     "settings": {
                         "reasoningEffort": "high"
-                    }
+                    },
+                    "body": {
+                        "temperature": 1.0,
+                        "top_p": 0.95
+                    },
+                    "limit": {
+                        "context": 1048576,
+                        "output": 131072
+                    },
+                    "variants": [
+                        {
+                            "id": "max",
+                            "settings": {
+                                "reasoningEffort": "max"
+                            }
+                        }
+                    ]
                 }
             }
         },
