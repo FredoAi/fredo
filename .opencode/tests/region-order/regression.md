@@ -80,11 +80,15 @@
       **FAIL if:** the retained installed projector gains a region branch, or a row drives `tauri_webview_*`
       against an installed window.
 
-- [ ] **R-9.** `measurement.ts` and its committed AC-4 record
-      (`.opencode/tests/app-intelligibility/measurement/`) are **NOT** edited — AC-2's record is a separate
-      artifact (`.opencode/tests/region-order/equivalence.json`); reusing AC-4's schema would require a v3
-      and weaken #3244's pin.
-      **FAIL if:** `measurement.ts` or `ac4-screen-read-record.json` changes.
+- [ ] **R-9 (RE-CUT by #3290 — the schema premise is superseded; the independence claim kept).**
+      The region-order equivalence record (`.opencode/tests/region-order/equivalence.json`) remains a
+      **separate artifact** and is **NOT** reusing AC-4's schema: `measurement.ts` now declares schema
+      **v3** (Spec #3290 ST-2 named the STRUCTURED LEG, which is what makes a region turn's projection
+      leg recordable at all), so AC-4's record is not a template the region record may borrow — a second
+      consumer would need a v4 and would weaken #3244's pin.
+      **FAIL if:** `region-order/equivalence.json` gains any of AC-4's keys (`structured`,
+      `screenshot.encodedImageTokens`, `capsInForce`), or `measurement.ts` gains a region-specific field
+      (a region fact belongs on the receipt span, not in the AC-4 record).
 
 - [ ] **R-10.** The order-surface registry is host-webview module-scoped and unchanged
       (`shared/order/actionRisk.ts`); the delivered #3245-1 fix only *resolves* it internally — it does not

@@ -100,8 +100,10 @@
 
 - [ ] **F-2 (R-1.1/R-1.2, LIVE) — the region outcome is a subset and the `REGION:` line survives the bound.** (RE-CUT by #3290, in the direction the Architect's D-3290-6 forced: a REGION turn keeps `structuredLegSource: 'outline-projection'` because `AgentComponent` carries no geometry, so the region's structured leg is STILL `projectOutlineInRegion`. A whole-app turn on the same app is the snapshot leg — that contrast is what this row now reads.)
   Same selection as F-1, plus one **no-region** turn on the same app/screen for the whole-app baseline.
-  Read both spans' `structuredLegSource`, `regionScope`, `regionRect` and the structured-leg size fields —
-  on the region span `simplifiedHtmlNodes` / `simplifiedHtmlBytes`, on the whole-app span
+  Read both spans' `structuredLegSource`, `regionScope`, `regionRect` and the structured-leg size
+  fields — on the region span the projection's own size (its `structuredLegSource:
+  'outline-projection'` with the region's node count/bytes read from the composed `OUTLINE:` body, since
+  the snapshot block reads its real zeroes on that leg), on the whole-app span
   `snapshotComponentCount` / `snapshotBytes` — and capture the `system` message.
   **Expected:** the region span reads `structuredLegSource: 'outline-projection'` with
   `regionScope: 'region'`; the whole-app span reads `structuredLegSource: 'snapshot'` with
