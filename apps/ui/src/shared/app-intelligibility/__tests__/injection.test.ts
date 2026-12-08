@@ -28,8 +28,13 @@ import {
   type InjectionRegionRect,
 } from '../injection';
 import { REGION_SCOPES } from '../regionSelection';
-import { contentDigest, serializeOutline } from '../screenOutline';
-import type { ScreenOutline } from '../screenOutline';
+import {
+  STRUCTURED_LEG_SOURCES,
+  serializeStructuredLeg,
+  structuredLegDigest,
+  type StructuredLeg,
+} from '../screenSnapshot';
+import { contentDigest, utf8ByteLength } from '../screenOutline';
 import {
   registerOrderSurface,
   resetOrderSurfacesForTests,
@@ -48,8 +53,23 @@ import {
 import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 import { clearPlacement, placeFredo, resetPlacementForTests } from '../../placement/placementStore';
 
-const OUTLINE: ScreenOutline = {
-  nodes: [{ role: 'button', name: 'Save', tag: 'button', bbox: [1, 2, 3, 4] }],
+const OUTLINE_LEG: StructuredLeg = {
+  leg: 'outline-projection',
+  outline: {
+    nodes: [{ role: 'button', name: 'Save', tag: 'button', bbox: [1, 2, 3, 4] }],
+    truncated: false,
+  },
+};
+
+const SNAPSHOT_LEG: StructuredLeg = {
+  leg: 'snapshot',
+  snapshot: {
+    appId: 'wireframe',
+    components: [
+      { ref: 'w-1', component: 'button', label: 'Save', value: '', actions: [] },
+      { ref: 'w-2', component: 'textbox', label: 'Name', value: 'draft', actions: [] },
+    ],
+  },
   truncated: false,
 };
 
@@ -128,7 +148,7 @@ function serialize(facts: CompanionInjectionFacts): Record<string, unknown> {
 function factsFor(over: Partial<Parameters<typeof buildCompanionInjectionFacts>[0]> = {}) {
   return buildCompanionInjectionFacts({
     appId: 'wireframe',
-    outline: OUTLINE,
+    structured: SNAPSHOT_LEG,
     screenshotPngBase64: 'iVBORw0KGgo=',
     ...over,
   });
@@ -281,16 +301,136 @@ describe('#3243 ST-3 — the extended per-turn receipt', () => {
       expect(wire.orderSurfaceDigest).toBe(EMPTY_ORDER_SURFACE_DIGEST);
     });
 
-    it('the shipped #3244 facts are unchanged by the extension', () => {
-      // G-522: the widening must not disturb what the receipt already carried.
+    it('the shipped #3244/#3243 receipt facts are unchanged by the #3290 reshape', () => {
+      // G-522: the reshape must not disturb what the receipt already carried.
       const facts = factsFor({ description: 'A sample app.' });
       expect(facts.appId).toBe('wireframe');
       expect(facts.taught).toBe(false);
       expect(facts.perAppEntries).toBe(0);
-      expect(facts.simplifiedHtmlNodes).toBe(1);
-      expect(facts.simplifiedHtmlTruncated).toBe(false);
-      expect(facts.simplifiedHtmlDigest).toBe(contentDigest(serializeOutline(OUTLINE)));
+      expect(facts.descriptionBytes).toBe(utf8ByteLength('A sample app.'));
+      expect(facts.screenshotBytes).toBe(utf8ByteLength('iVBORw0KGgo='));
+      expect(facts.screenshotDigest).toBe(contentDigest('iVBORw0KGgo='));
     });
+  });
+});
+
+describe('#3290 ST-2 — the receipt states which leg it read (REQ-1 / REQ-3 / REQ-4)', () => {
+  it('declares exactly the two leg sources', () => {
+    // Closed set: a third member is a contract change on BOTH sides of the wire.
+    expect([...STRUCTURED_LEG_SOURCES]).toEqual(['snapshot', 'outline-projection']);
+  });
+
+  it('a snapshot turn carries the leg, its POST-fit count, bytes, digest and truncation', () => {
+    const facts = factsFor({ structured: SNAPSHOT_LEG });
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(2);
+
+    // The bytes/digest are of the SAME serialization the message carries, so a
+    // reader can recompute both from what crossed.
+    const serialized = serializeStructuredLeg(SNAPSHOT_LEG);
+    expect(facts.snapshotBytes).toBe(utf8ByteLength(serialized));
+    expect(facts.snapshotDigest).toBe(structuredLegDigest(SNAPSHOT_LEG));
+    expect(facts.snapshotTruncated).toBe(false);
+
+    // Present on the wire in both polarities, never absent and never null.
+    const wire = serialize(facts);
+    for (const key of [
+      'structuredLegSource',
+      'snapshotComponentCount',
+      'snapshotBytes',
+      'snapshotDigest',
+      'snapshotTruncated',
+      'fellBackForAppId',
+      'boundHostingId',
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(wire, key)).toBe(true);
+      expect(wire[key]).not.toBeNull();
+    }
+  });
+
+  it('a zero-component snapshot reads 0 WITH the snapshot leg — a real reading', () => {
+    // `terminal`'s rule: an empty list is a reading, and a `0` is only readable
+    // beside the leg value that qualifies it.
+    const facts = factsFor({
+      structured: { leg: 'snapshot', snapshot: { appId: 'terminal', components: [] }, truncated: false },
+    });
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(0);
+    expect(facts.snapshotTruncated).toBe(false);
+    expect(facts.fellBackForAppId).toBe('');
+  });
+
+  it('a truncated snapshot declares it — a shortened list can never read false', () => {
+    const components = SNAPSHOT_LEG.leg === 'snapshot' ? SNAPSHOT_LEG.snapshot.components : [];
+    const truncated = factsFor({
+      structured: {
+        leg: 'snapshot',
+        snapshot: { appId: 'wireframe', components: [...components] },
+        truncated: true,
+      },
+    });
+    expect(truncated.snapshotTruncated).toBe(true);
+    // …and the flag RIDES the serialization, so the bytes/digest move with it.
+    expect(truncated.snapshotDigest).not.toBe(factsFor().snapshotDigest);
+  });
+
+  it('an outline-projection turn reads the snapshot block’s REAL zeroes', () => {
+    const facts = factsFor({ structured: OUTLINE_LEG });
+    expect(facts.structuredLegSource).toBe('outline-projection');
+    expect(facts.snapshotComponentCount).toBe(0);
+    expect(facts.snapshotBytes).toBe(0);
+    expect(facts.snapshotDigest).toBe('');
+    expect(facts.snapshotTruncated).toBe(false);
+  });
+
+  it('a WHOLE-APP fallback turn names its app; a snapshot turn and a region turn do not', () => {
+    // The removal gate's only population (REQ-4). The three readings differ in the
+    // FACTS, not in a call-site flag: leg + scope together separate them.
+    const fallback = factsFor({ structured: OUTLINE_LEG });
+    expect(fallback.fellBackForAppId).toBe('wireframe');
+    expect(fallback.regionScope).toBe('app');
+
+    const snapshot = factsFor({ structured: SNAPSHOT_LEG });
+    expect(snapshot.fellBackForAppId).toBe('');
+    expect(snapshot.regionScope).toBe('app');
+
+    const region = factsFor({
+      structured: OUTLINE_LEG,
+      regionRect: { x: 120, y: 80, width: 640, height: 360 },
+    });
+    expect(region.structuredLegSource).toBe('outline-projection');
+    expect(region.regionScope).toBe('region');
+    // A region turn takes the projection as its OWN subject — it did NOT fall back,
+    // and counting it would make the gate unreachable while the modality exists.
+    expect(region.fellBackForAppId).toBe('');
+  });
+
+  it('the fallback marker is an EMPTY STRING when it did not fire, never absent/null', () => {
+    const wire = serialize(factsFor({ structured: SNAPSHOT_LEG }));
+    expect(wire.fellBackForAppId).toBe('');
+    expect(wire.fellBackForAppId).not.toBeNull();
+    expect(wire.fellBackForAppId).not.toBeUndefined();
+  });
+
+  it('boundHostingId lands at "" on every turn (#3350 is its only future producer)', () => {
+    // The field is #3290's deliverable so the two-sided wire changes ONCE; its
+    // non-empty population is #3350's ST-7.
+    for (const facts of [factsFor(), factsFor({ structured: OUTLINE_LEG })]) {
+      expect(facts.boundHostingId).toBe('');
+      expect(serialize(facts).boundHostingId).toBe('');
+    }
+  });
+
+  it('the retired simplifiedHtml* keys are GONE from the wire, not merely unused', () => {
+    const wire = serialize(factsFor());
+    for (const retired of [
+      'simplifiedHtmlBytes',
+      'simplifiedHtmlNodes',
+      'simplifiedHtmlTruncated',
+      'simplifiedHtmlDigest',
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(wire, retired)).toBe(false);
+    }
   });
 });
 

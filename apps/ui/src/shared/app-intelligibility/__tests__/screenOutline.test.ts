@@ -9,8 +9,8 @@
  *   3. hidden subtrees contribute nothing, roles are derived, `testid` is an
  *      absent key when absent (G-413);
  *   4. the byte cap TRIMS (never silently over-sends) and re-declares `truncated`;
- *   5. the injection facts are derived from the turn's own inputs (R-4b), and the
- *      AC-5 witness is `taught:false` / `perAppEntries:0`.
+ *   5. the projection leg's receipt facts are derived from the turn's own inputs
+ *      (R-4b), and the AC-5 witness is `taught:false` / `perAppEntries:0`.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -28,6 +28,7 @@ import {
   type ScreenOutline,
 } from '@/shared/app-intelligibility/screenOutline';
 import type { ScreenRegion } from '@/shared/app-intelligibility/regionSelection';
+import type { StructuredLeg } from '@/shared/app-intelligibility/screenSnapshot';
 import { buildCompanionInjectionFacts, pairPathTaught } from '@/shared/app-intelligibility/injection';
 
 function render(html: string): HTMLElement {
@@ -292,67 +293,94 @@ describe('the injection facts (the live receipt)', () => {
     truncated: false,
   };
 
+  /** The projection arm — the leg these pins exercise (a region or fallback turn). */
+  const projectionLeg: StructuredLeg = { leg: 'outline-projection', outline };
+
   it('derives its numbers from the turn inputs, never a constant (R-4b)', () => {
     const facts = buildCompanionInjectionFacts({
       appId: 'qa3244-untaught',
       description: 'A sample reader app.',
-      outline,
+      structured: projectionLeg,
       screenshotPngBase64: 'iVBORw0KGgo=',
     });
     expect(facts.appId).toBe('qa3244-untaught');
     expect(facts.descriptionBytes).toBe(utf8ByteLength('A sample reader app.'));
     expect(facts.screenshotBytes).toBe(utf8ByteLength('iVBORw0KGgo='));
-    expect(facts.simplifiedHtmlBytes).toBe(outlineBytes(outline));
-    expect(facts.simplifiedHtmlNodes).toBe(1);
-    expect(facts.simplifiedHtmlTruncated).toBe(false);
     expect(facts.screenshotDigest).toBe(contentDigest('iVBORw0KGgo='));
-    expect(facts.simplifiedHtmlDigest).toBe(contentDigest(serializeOutline(outline)));
+    // Spec #3290 ST-2 — the projection leg reads `outline-projection` and its
+    // snapshot block is the REAL zeroes (a `0` is readable only beside the leg).
+    expect(facts.structuredLegSource).toBe('outline-projection');
+    expect(facts.snapshotBytes).toBe(0);
+    expect(facts.snapshotComponentCount).toBe(0);
+    expect(facts.snapshotDigest).toBe('');
+    expect(facts.snapshotTruncated).toBe(false);
   });
 
-  it('carries the outline truncation flag, so the AC-4 record is derived from the run', () => {
-    // The flag the AC-4 record's `truncated` / `bindingCap` come from: it must be
-    // the outline's OWN flag in both polarities, never a constant.
-    const truncated = buildCompanionInjectionFacts({
-      appId: 'qa3244-untaught',
-      outline: { nodes: outline.nodes, truncated: true },
+  it('carries the SNAPSHOT leg’s own bytes and digest for a snapshot turn', () => {
+    // The #3290 replacement for the retired `simplifiedHtml*` block: the numbers
+    // describe the snapshot leg, and the truncation flag is the leg's OWN flag in
+    // both polarities, never a constant.
+    const snapshotLeg: StructuredLeg = {
+      leg: 'snapshot',
+      snapshot: {
+        appId: 'wireframe',
+        components: [{ ref: 'w-1', component: 'button', label: 'Save', value: '', actions: [] }],
+      },
+      truncated: false,
+    };
+    const facts = buildCompanionInjectionFacts({
+      appId: 'wireframe',
+      structured: snapshotLeg,
       screenshotPngBase64: 'iVBORw0KGgo=',
     });
-    expect(truncated.simplifiedHtmlTruncated).toBe(true);
-    expect(
-      buildCompanionInjectionFacts({
-        appId: 'qa3244-untaught',
-        outline,
-        screenshotPngBase64: 'iVBORw0KGgo=',
-      }).simplifiedHtmlTruncated,
-    ).toBe(false);
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(1);
+    expect(facts.snapshotBytes).toBeGreaterThan(0);
+    expect(facts.snapshotDigest).toMatch(/^[0-9a-f]+$/);
+    expect(facts.snapshotTruncated).toBe(false);
+
+    const truncated = buildCompanionInjectionFacts({
+      appId: 'wireframe',
+      structured: { ...snapshotLeg, truncated: true },
+      screenshotPngBase64: 'iVBORw0KGgo=',
+    });
+    expect(truncated.snapshotTruncated).toBe(true);
+    // The flag RIDES the serialization, so the digest moves with it.
+    expect(truncated.snapshotDigest).not.toBe(facts.snapshotDigest);
   });
 
   it('carries the AC-5 negative witness (taught:false / perAppEntries:0)', () => {
     expect(pairPathTaught()).toBe(false);
     const facts = buildCompanionInjectionFacts({
       appId: 'mission-monitor',
-      outline,
+      structured: projectionLeg,
       screenshotPngBase64: 'AAAA',
     });
     expect(facts.taught).toBe(false);
     expect(facts.perAppEntries).toBe(0);
   });
 
-  it('changes a digest when the screen changes (freshness is observable)', () => {
+  it('changes the screenshot digest when the screen changes (freshness is observable)', () => {
     const before = buildCompanionInjectionFacts({
       appId: 'a',
-      outline,
+      structured: projectionLeg,
       screenshotPngBase64: 'screen-one',
     });
     const after = buildCompanionInjectionFacts({
       appId: 'a',
-      outline: {
-        nodes: [...outline.nodes, { role: 'textbox', name: 'Table name', tag: 'input', bbox: [5, 6, 7, 8] }],
-        truncated: false,
+      structured: {
+        leg: 'outline-projection',
+        outline: {
+          nodes: [...outline.nodes, { role: 'textbox', name: 'Table name', tag: 'input', bbox: [5, 6, 7, 8] }],
+          truncated: false,
+        },
       },
       screenshotPngBase64: 'screen-two',
     });
     expect(after.screenshotDigest).not.toBe(before.screenshotDigest);
-    expect(after.simplifiedHtmlDigest).not.toBe(before.simplifiedHtmlDigest);
+    // The projection arm carries no snapshot identity to move — its zeroes are
+    // stable BY DESIGN, which is why a zero here is readable only beside the leg.
+    expect(after.snapshotBytes).toBe(before.snapshotBytes);
+    expect(after.structuredLegSource).toBe(before.structuredLegSource);
   });
 });

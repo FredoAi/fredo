@@ -5,16 +5,13 @@
     "appId": "<the target app id / ladder rung, e.g. qa3244-dense-160>",
     "injectionSpanId": "<the companion.injection span_id this was read from>"
   },
-  "outline": {
-    "utf8Bytes": "<the span's simplifiedHtmlBytes — THE AC-4 NUMBER>",
-    "nodeCount": "<the span's simplifiedHtmlNodes>",
-    "truncated": "<the span's simplifiedHtmlTruncated flag (a boolean on the span itself)>"
+  "structured": {
+    "leg": "<the span's structuredLegSource: snapshot | outline-projection>",
+    "utf8Bytes": "<SNAPSHOT leg: the span's snapshotBytes; PROJECTION leg: the composed OUTLINE body's UTF-8 length -- THE AC-4 NUMBER>",
+    "entityCount": "<SNAPSHOT leg: the span's snapshotComponentCount; PROJECTION leg: the OUTLINE body's node count>",
+    "truncated": "<SNAPSHOT leg: the span's snapshotTruncated flag; PROJECTION leg: the OUTLINE body's truncated flag>"
   },
   "screenshot": {
-    "encodedImageTokens": "<the span's imageTokens — RIG CONTEXT for NFR-1, not the limit>"
-  },
-  "capsInForce": {
-    "maxNodes": 120,
-    "maxBytes": 8192
+    "encodedImageTokens": "<the span's imageTokens -- RIG CONTEXT for NFR-1, not the limit>"
   }
 }

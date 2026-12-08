@@ -2,6 +2,9 @@
  * Spec #3244 ST-4 — the per-turn injection record (the live receipt).
  * Extended by Spec #3243 ST-3 with the order loop's three per-turn facts.
  * Extended by Spec #3246 C2 with the region scope + the order-surface scope.
+ * Reshaped by Spec #3290 ST-2: the four `simplifiedHtml*` fields retire and the
+ * receipt states which LEG produced the structured input, its size/digest/
+ * truncation, and whether the whole-app turn fell back (the removal gate).
  *
  * # Why this module exists
  *
@@ -76,12 +79,14 @@ import { readPlacement } from '../placement/placementStore';
 import { readOrderSurface } from '../order/actionRisk';
 import { locateAppDescriptionSource } from './description';
 import type { RegionScope } from './regionSelection';
+import { contentDigest, utf8ByteLength } from './screenOutline';
 import {
-  contentDigest,
-  serializeOutline,
-  utf8ByteLength,
-  type ScreenOutline,
-} from './screenOutline';
+  serializeStructuredLeg,
+  structuredLegDigest,
+  structuredLegSource,
+  type StructuredLeg,
+  type StructuredLegSource,
+} from './screenSnapshot';
 
 /**
  * Can the HOST webview see the target's declared order surface? CLOSED, exactly
@@ -154,16 +159,31 @@ export interface CompanionInjectionFacts {
   readonly perAppEntries: number;
   readonly descriptionBytes: number;
   readonly screenshotBytes: number;
-  readonly simplifiedHtmlBytes: number;
-  /** The injected outline's node count (Spec #3244, ST-6; AC-4) — its size
-   *  alongside the byte count. */
-  readonly simplifiedHtmlNodes: number;
-  /** Did a cap bite the injected outline (Spec #3244 rework; AC-4) — the span's
-   *  own truncation flag, so the AC-4 record's `truncated`/`bindingCap` are
-   *  derived from the run's receipt instead of hand-asserted. */
-  readonly simplifiedHtmlTruncated: boolean;
+  /**
+   * Which leg produced this turn's structured input (Spec #3290 ST-2; REQ-3).
+   * CLOSED, two members. REQUIRED on the wire, never defaulted: it is what makes
+   * `snapshotComponentCount: 0` readable as "a snapshot with no components"
+   * instead of "this leg carries no snapshot at all" (G-511).
+   */
+  readonly structuredLegSource: StructuredLegSource;
+  /**
+   * The POST-fit component count of the snapshot leg (Spec #3290 ST-2) — `0` iff
+   * this leg is not a snapshot, which is why it is only readable beside
+   * `structuredLegSource`.
+   */
+  readonly snapshotComponentCount: number;
+  /** UTF-8 bytes of the serialized snapshot leg — `0` iff not a snapshot leg. */
+  readonly snapshotBytes: number;
+  /** Content digest of the same bytes — `''` iff not a snapshot leg. */
+  readonly snapshotDigest: string;
+  /**
+   * Did the snapshot bound bite this leg (Spec #3290 ST-2) — the leg's own
+   * truncation flag, carried so a trimmed turn is readable from the span. A
+   * shortened list with `false` here is the defect this field exists to catch.
+   * REQUIRED on the wire, never defaulted.
+   */
+  readonly snapshotTruncated: boolean;
   readonly screenshotDigest: string;
-  readonly simplifiedHtmlDigest: string;
   /**
    * The placement identity this turn belongs to (Spec #3243 ST-3; R-4a) — `''`
    * when Fredo is not placed. REQUIRED on the wire, never defaulted.
@@ -198,6 +218,24 @@ export interface CompanionInjectionFacts {
    * none" (FINDING #3245-1).
    */
   readonly orderSurfaceScope: OrderSurfaceScope;
+  /**
+   * The app whose legacy projection this WHOLE-APP turn fell back to (Spec #3290
+   * ST-2/ST-3; REQ-4). REQUIRED on the wire, never defaulted: `''` means "did not
+   * fall back" — a real value, never an absent key and never `null`.
+   *
+   * This field IS the removal gate. A fallback served silently would leave `''`
+   * where an app id belongs, so the census would count zero while the legacy leg
+   * was still in service — the false zero the field exists to prevent (G-511).
+   * A REGION turn also reads `''`: its projection is its own reading subject, not a
+   * fallback, and counting it would make the gate unreachable.
+   */
+  readonly fellBackForAppId: string;
+  /**
+   * The bound hosting identity this turn addressed (Spec #3290 ST-2). Lands here at
+   * `''` so the two-sided wire changes ONCE; only #3350's binding seam ever
+   * populates it. REQUIRED, never an absent key.
+   */
+  readonly boundHostingId: string;
 }
 
 
@@ -227,7 +265,8 @@ export interface CompanionInjectionInput {
   readonly appId: string;
   /** The resolved description injected into the turn, when one was. */
   readonly description?: string;
-  readonly outline: ScreenOutline;
+  /** The turn's structured input — exactly ONE leg (Spec #3290 ST-1). */
+  readonly structured: StructuredLeg;
   readonly screenshotPngBase64: string;
   /**
    * The PHYSICAL rectangle the capture was cropped to, when the turn was scoped
@@ -251,11 +290,18 @@ export interface CompanionInjectionInput {
  *     derived from the app's ORIGIN — an installed app renders in its own webview
  *     where the host cannot see the declaration, so its `0` is a "not visible
  *     from here" reading and never a "declares none" one.
+ *
+ * Spec #3290 ST-2 — the four `simplifiedHtml*` fields are gone. The leg's identity,
+ * size, digest and truncation are derived from the ONE serialization the message
+ * carries (`serializeStructuredLeg`), and the `snapshot*` block reads `0` / `0` /
+ * `''` / `false` exactly when the leg is NOT a snapshot — which is why
+ * `structuredLegSource` is REQUIRED beside it.
  */
 export function buildCompanionInjectionFacts(
   input: CompanionInjectionInput,
 ): CompanionInjectionFacts {
-  const outlineJson = serializeOutline(input.outline);
+  const leg = input.structured;
+  const legJson = serializeStructuredLeg(leg);
   const placement = readPlacement();
 
   // R-2.4 — the scope is a property of where the app RENDERS (its origin), never
@@ -274,11 +320,15 @@ export function buildCompanionInjectionFacts(
     perAppEntries: pairPathPerAppEntries(),
     descriptionBytes: utf8ByteLength(input.description ?? ''),
     screenshotBytes: utf8ByteLength(input.screenshotPngBase64),
-    simplifiedHtmlBytes: utf8ByteLength(outlineJson),
-    simplifiedHtmlNodes: input.outline.nodes.length,
-    simplifiedHtmlTruncated: input.outline.truncated,
+    structuredLegSource: structuredLegSource(leg),
+    // The snapshot block reads its REAL zeroes when the leg is a projection: a `0`
+    // is meaningful only beside the leg value (the same construction that makes
+    // `orderActionCount: 0` readable beside `orderSurfaceScope`).
+    snapshotComponentCount: leg.leg === 'snapshot' ? leg.snapshot.components.length : 0,
+    snapshotBytes: leg.leg === 'snapshot' ? utf8ByteLength(legJson) : 0,
+    snapshotDigest: leg.leg === 'snapshot' ? structuredLegDigest(leg) : '',
+    snapshotTruncated: leg.leg === 'snapshot' ? leg.truncated : false,
     screenshotDigest: contentDigest(input.screenshotPngBase64),
-    simplifiedHtmlDigest: contentDigest(outlineJson),
     placementId: placement === null ? '' : placement.placementId,
     orderActionCount: orderSurface === null ? 0 : orderSurface.actions.length,
     orderSurfaceDigest:
@@ -291,5 +341,15 @@ export function buildCompanionInjectionFacts(
     regionScope: regionRect === undefined ? 'app' : 'region',
     ...(regionRect === undefined ? {} : { regionRect }),
     orderSurfaceScope,
+    // REQ-4 — the removal-gate witness, DERIVED from the turn's own leg and its
+    // own scope, so no call site can forget it: a WHOLE-APP turn whose leg is the
+    // legacy projection fell back (and names its app); a REGION turn takes the
+    // projection as its own reading subject and did NOT fall back; a snapshot turn
+    // did not fall back either. `''` is the real "did not fall back" value.
+    fellBackForAppId:
+      leg.leg === 'outline-projection' && regionRect === undefined ? input.appId : '',
+    // #3350's binding seam is the only producer of a non-empty value; the wire
+    // field lands here at `''` so the two-sided contract changes ONCE.
+    boundHostingId: '',
   };
 }
