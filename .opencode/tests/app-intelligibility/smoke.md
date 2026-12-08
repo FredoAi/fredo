@@ -34,3 +34,6 @@
       `snapshotBytes`, `snapshotDigest`, `snapshotTruncated`, `fellBackForAppId` and `boundHostingId`.
       **FAIL if** the row is absent (the instrument did not run) or any of those keys is missing — the
       pre-change tree carries none of them (`simplifiedHtml*` instead), which is the control.
+      **#3290 scope:** this case is wholly this issue's — `boundHostingId` is asserted for its PRESENCE
+      and `''` value only (this issue lands the wire key at `''`; the bound-hosting VALUE is #3350's), and
+      every other key is a main-webview, built-in reading, so no installed delivery is needed.

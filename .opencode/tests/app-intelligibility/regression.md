@@ -123,6 +123,12 @@
 > The **must-not-change** baseline for #3290. These are the plan's preservation invariants (its REQ-1..7
 > `Preservation (G-514)` clauses). A change to any of them is a FAIL even when every functional row in the
 > `## #3290` section of `functional.md` is green.
+>
+> **SCOPE SPLIT 2026-12-07 (A/B, D-3290-4/D-3290-9):** every row here is **#3290's** — a preservation
+> invariant is checked on whichever tree is under test, and this issue changes none of them. The rows that
+> assert something this issue does NOT ship (the ACL enumerating check, the absence check) live in
+> `functional.md` as F-43/F-40 and are marked **#3350 ONLY** there. Do not delete any row from either file:
+> #3350 is measured against the same durable set.
 
 - [ ] **R-25.** The **screenshot leg** is unchanged and still required: `captureTargetRegion`
       (`captureTarget.ts:90`) keeps its signature and is still the ONE capture seam; its freshness rule
@@ -145,7 +151,9 @@
 - [ ] **R-28.** The **installed tier's ACL surface is unchanged**: one capability
       (`installed-app-commands.json`), one permission (`allow-installed-app-invoke`), no `core:*`,
       `INSTALLED_APP_CSP` (`scheme.rs:79`) byte-identical. **FAIL if:** the read transport adds a command,
-      a capability, a `core:*` grant or a CSP relaxation.
+      a capability, a `core:*` grant or a CSP relaxation. **#3290 keeps this row GREEN (it adds no
+      transport, so nothing can widen); the ENUMERATING ACL/CSP CHECK that would catch a widening is
+      #3350's (its QA row Q-12 / durable F-43).**
 - [ ] **R-29.** The **receipt's preserved field set is byte-identical** in name, type and required-ness:
       `appId`, `taught`, `perAppEntries`, `descriptionBytes`, `screenshotBytes`, `screenshotDigest`,
       `placementId`, `orderActionCount`, `orderSurfaceDigest`, `regionScope`, `regionRect` (ABSENT key for

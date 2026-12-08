@@ -524,8 +524,9 @@
 > reaches zero.
 >
 > **Policy:** `live` (the receipt is a `telemetry_spans` emission and the leg selection is a runtime
-> observable). **Q-9 (the committed absence check) and Q-12 (the ACL/CSP pinned surface) are STATIC
-> prove-a-negative** rows inside the live plan — they are marked so per row.
+> observable). The prove-a-negative rows inside this plan are marked so per row: **Q-5 (the read-channel
+> type pin) and Q-19 (the composition-point census) are this issue's STATIC rows; Q-9 (the committed
+> absence check) and Q-12 (the ACL/CSP pin) are #3350's** and are marked STATIC in that issue's plan.
 >
 > **Renumbering note (G-549):** this range starts at `F-31`, read from this file's tail (`F-30`) at
 > `origin/main` = `df80b76` **and re-read immediately before promotion**. The range is PROVISIONAL: a
@@ -540,6 +541,19 @@
 > **not** mean "fallback". A REGION turn takes the outline leg ALWAYS (it is a different reading
 > subject); a FALLBACK turn takes it because the snapshot read failed and is the only thing the
 > `fellBackForAppId` gate counts. A row that conflates them makes the removal gate unreachable.
+>
+> **SCOPE SPLIT 2026-12-07 (A/B, D-3290-4/D-3290-9) — READ THIS BEFORE MAKING ANY ROW BELOW GREEN.**
+> This section was authored for the WHOLE spec and split afterwards, so it holds rows for two issues and
+> **no row is deleted by the split**: deleting one would drop an assertion the other issue is measured
+> against. **#3290 (this issue) must pass: F-31, F-34, F-35, F-36, F-37, F-38, F-39, F-42, F-44, F-45,
+> F-46, F-48, F-49** — plus F-3/F-5/F-6 earlier in this file. **F-32 (installed snapshot), F-33 (binding
+> seam), F-40 (the committed absence check), F-41 (retained ingress + the four beacon bounds), F-43
+> (ACL/CSP pin) and F-47 (`gatherHostingSnapshots` production caller) are #3350's** — KEEP them, do NOT
+> edit them, and do NOT try to turn them green this round: their subject work (the cross-webview read, the
+> deletion, the binding seam) is #3350's, so a red here is expected and is not a defect in this issue.
+> **F-36's STATIC half (no image member on the read-channel types) IS this issue's and must be green;
+> its live numeric half (ingress `payloadBytes` vs `screenshotBytes`) is #3350's and is not drivable
+> until the installed read exists.**
 
 - [ ] **F-31 (REQ-1, LIVE).** One companion turn on the built-in `wireframe`; read the turn's injection
       span and, in the SAME live webview, `readAppSnapshot('wireframe')` via `tauri_webview_*`.
@@ -553,7 +567,7 @@
     duplicate-registered app reads one snapshot, not two.
   - **Data:** `wireframe`; its document store is module-scoped, so the control commits.
 
-- [ ] **F-32 (REQ-1, LIVE).** One companion turn targeting the installed fixture `qa3244-untaught` open in
+- [ ] **F-32 (REQ-1, LIVE) — #3350 ONLY (do not drive this round).** One companion turn targeting the installed fixture `qa3244-untaught` open in
       its own `installed-*` webview.
   - **Expected:** `structuredLegSource="snapshot"`, `snapshotComponentCount >= 1`, non-empty
     `snapshotDigest`, and an `installed.beacon.ingress` span with `accepted=true` from the SAME turn.
@@ -566,7 +580,7 @@
     `value`/`actions` content** — unsatisfiable by any correct implementation (G-404).
   - **Data:** `qa3244-untaught` from `fixtures/build-intelligibility-fixtures.mjs`.
 
-- [ ] **F-33 (REQ-1 binding clause, SEAM + receipt; SEPARABLE ROW).** A third-party turn addressed by the
+- [ ] **F-33 (REQ-1 binding clause, SEAM + receipt; SEPARABLE ROW) — #3350 ONLY (do not drive this round).** A third-party turn addressed by the
       recorded binding as a WHOLE (app id + window/instance), driven through the CONSUMER SEAM with an
       INJECTED fixture binding. **There is no binding substrate at `df80b76` and #3293 is backlog — no
       live teleport drive exists and none may be fabricated.**
@@ -646,7 +660,7 @@
     UNMEASURED drive, and the census reports `RESULT: UNMEASURED` (exit 3), never a zero. A zero-length
     window needs the plan's declaration AND a shown fallback branch at the pre-deletion commit.
 
-- [ ] **F-40 (REQ-4, STATIC — prove-a-negative).** Run the owning sub-task's committed absence check
+- [ ] **F-40 (REQ-4, STATIC — prove-a-negative) — #3350 ONLY (do not run this round).** Run the owning sub-task's committed absence check
       through `run-exitcode.ps1` at the deletion commit; quote `SCANNED` / `EXCLUDED` / `HITS`.
   - **Expected:** `HITS` 0 for EVERY retiring member, enumerated from the product's own sites (D10/D11/D12):
     `installedOutline` module, `fredo:installed-outline:{request,reply}`, `request_outline`,
@@ -659,7 +673,7 @@
   - **Edge:** a comment/doc hit still counts here; an ignored path is excluded AND named; a missing root is
     exit 2, never 0.
 
-- [ ] **F-41 (REQ-4 preservation, LIVE + STATIC pin).** One installed turn; plus a read of the four beacon
+- [ ] **F-41 (REQ-4 preservation, LIVE + STATIC pin) — #3350 ONLY (do not drive this round).** One installed turn; plus a read of the four beacon
       bounds and the retained event pair.
   - **Expected:** an `accepted` ingress span on `BEACON_PATH`; the reply lands on the RETAINED agent event
     pair; `BEACON_MAX_BYTES` (16 KiB), `BEACON_TIMEOUT_MS`, `BEACON_NONCE_TTL_MS`,
@@ -678,7 +692,7 @@
   - **Edge:** whitespace-only = ABSENT; an omitted installed key reads the SAME failure as a blank one; a
     280-character description survives untruncated.
 
-- [ ] **F-43 (REQ-6, STATIC — prove-a-negative).** Run the capability guard and the CSP pin through
+- [ ] **F-43 (REQ-6, STATIC — prove-a-negative) — #3350 ONLY (do not run this round).** Run the capability guard and the CSP pin through
       `run-exitcode.ps1`.
   - **Expected:** `installed-app-commands.json` still targets `installed-*` with EXACTLY ONE permission
     (`allow-installed-app-invoke`); the guard's pinned set names exactly one capability file/identifier and
@@ -714,7 +728,7 @@
   - **Edge:** an `outline` member surviving BESIDE the snapshot member is an accumulation finding; a second
     fitter is a finding.
 
-- [ ] **F-47 (named-consumer seam, STATIC census + LIVE corroboration).** Census every
+- [ ] **F-47 (named-consumer seam, STATIC census + LIVE corroboration) — #3350 ONLY (do not run this round).** Census every
       `gatherHostingSnapshots` reference under `apps/`, split product vs test.
   - **Expected:** at least ONE product-site caller with the exact site quoted and both counts; base commit
     = product 0 (only `conformance.test.ts:378,396`), so the row cannot pass unchanged. Live: a
