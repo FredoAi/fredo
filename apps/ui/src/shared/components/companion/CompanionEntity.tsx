@@ -342,7 +342,9 @@ function readAppRefs(): FredoAppRef[] {
  * `undefined` for a turn with no pair (the legacy / ungrounded turn), so nothing
  * is attached and the message list stays byte-identical. When a pair IS supplied,
  * the injection facts are derived from exactly the values that crossed
- * (R-4b: from the run, never a constant).
+ * (R-4b: from the run, never a constant) — including the turn's structured leg as
+ * the pair carries it (Spec #3290 ST-2), so the receipt names the leg that actually
+ * produced the input.
  */
 function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | undefined {
   const screen = options?.screen;
@@ -353,7 +355,7 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
     injection: buildCompanionInjectionFacts({
       appId: description?.appId ?? options?.context?.appId ?? '',
       ...(description !== undefined ? { description: description.description } : {}),
-      outline: screen.outline,
+      structured: screen.structured,
       screenshotPngBase64: screen.screenshotPngBase64,
       // Spec #3246 (R-2.3, C2 handoff) — the PHYSICAL rect the capture was
       // cropped to rides the pair, so the receipt's `regionScope: 'region'` names

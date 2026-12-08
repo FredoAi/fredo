@@ -25,6 +25,11 @@ export type {
 // changes.
 export * from './screenOutline';
 
+// Spec #3290 ST-1 — the structured leg (the app's own component snapshot, or the
+// retained DOM projection for a region turn) and the pair that carries it beside
+// the unchanged screenshot member.
+export * from './screenSnapshot';
+
 // Spec #3244 ST-6 — the screen-read measurement surface (AC-4). ONE added
 // re-export line; the module itself is ST-1's and nothing else here changes.
 export * from './measurement';
