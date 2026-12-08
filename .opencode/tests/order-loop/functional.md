@@ -516,13 +516,14 @@
   component cap), with an over-cap leg reading `snapshotTruncated: true` ("declare, never a silent
   over-cap"), never a silently trimmed payload; a leg that lost components while `snapshotTruncated`
   stayed `false` is a FAIL. A REGION turn keeps
-  `structuredLegSource: 'outline-projection'` (an `AgentComponent` carries no geometry) and its caps
-  (`simplifiedHtmlBytes` ≤ 8192, `simplifiedHtmlNodes` ≤ 120) still hold for that leg — that is NOT a
-  fallback and must not be counted as one. The process tree shows ONE engine (no second
-  engine process); the receipt fields that must be present on EVERY row are present —
-  `structuredLegSource`, `regionScope`, `snapshotTruncated`, `fellBackForAppId`, `boundHostingId`, and
-  (on a `snapshot` leg) `snapshotComponentCount` / `snapshotBytes` / `snapshotDigest`, plus the
-  pre-existing `placementId` / `orderActionCount` / `orderSurfaceDigest`.
+  `structuredLegSource: 'outline-projection'` (an `AgentComponent` carries no geometry), and its own
+  bounds are the RETAINED projector's (`SCREEN_OUTLINE_MAX_BYTES` / `_NODES`, fitted by the same
+  shipped `fitOutlineToBytes`) — that is NOT a fallback and must not be counted as one. The process
+  tree shows ONE engine (no second engine process); the receipt fields that must be present on EVERY
+  row are present — `structuredLegSource`, `regionScope`, `snapshotTruncated`, `fellBackForAppId`,
+  `boundHostingId`, the whole `snapshot*` block (`snapshotComponentCount` / `snapshotBytes` /
+  `snapshotDigest` — `0`/`0`/`''` on a projection leg, which is why the leg value is REQUIRED beside
+  them), plus the pre-existing `placementId` / `orderActionCount` / `orderSurfaceDigest`.
   **FAIL if:** a turn exceeds the declared structured-leg bound, a second engine appears, or a
   receipt field that the plan makes REQUIRED is missing from a row (a `serde(default)`-ed `""` making a
   real placement read as unplaced is exactly the forbidden case).

@@ -25,6 +25,7 @@ import {
   companionScreenContextContent,
   createCompanionSendQueue,
   fitScreenContextOutline,
+  fitScreenContextStructuredLeg,
   queuedWaitingCopy,
   resolveSendOutcome,
   screenRegionContextLine,
@@ -37,6 +38,12 @@ import {
   utf8ByteLength,
 } from '../../../app-intelligibility/screenOutline';
 import type { ScreenOutline } from '../../../app-intelligibility/screenOutline';
+import {
+  SCREEN_SNAPSHOT_MAX_BYTES,
+  serializeStructuredLeg,
+  type ScreenSnapshotPair,
+  type StructuredLeg,
+} from '../../../app-intelligibility/screenSnapshot';
 import type { ScreenRegion } from '../../../app-intelligibility/regionSelection';
 import type { AppDescription } from '../../../app-intelligibility/description';
 
@@ -351,6 +358,14 @@ describe('#3244 ST-4 — the screen pair becomes ONE bounded system message', ()
     };
   }
 
+  /** The projection arm — the leg this older block exercises end-to-end. */
+  function projectionPair(count: number): ScreenSnapshotPair {
+    return {
+      screenshotPngBase64: 'iVBORw0KGgo=',
+      structured: { leg: 'outline-projection', outline: outline(count) },
+    };
+  }
+
   const DESCRIPTION: AppDescription = {
     appId: 'qa3244-untaught',
     name: 'Sample Reader',
@@ -373,7 +388,7 @@ describe('#3244 ST-4 — the screen pair becomes ONE bounded system message', ()
 
   it('adds EXACTLY ONE system message for a supplied pair (the screenshot is not a message)', () => {
     const messages = buildCompanionTurnMessages('do the thing', PERSONA, {
-      screen: { screenshotPngBase64: 'iVBORw0KGgo=', outline: outline(3) },
+      screen: projectionPair(3),
       description: DESCRIPTION,
     });
 
@@ -382,33 +397,85 @@ describe('#3244 ST-4 — the screen pair becomes ONE bounded system message', ()
     expect(messages.filter((m) => m.role === 'user')).toHaveLength(1);
     // The screen context is the ONE added message (dynamic context precedes the
     // persona, exactly as the grounding message does), and it carries the
-    // description AND the outline (R-2b).
+    // description AND the projection leg (R-2b).
     const screen = messages[0];
     expect(screen?.role).toBe('system');
     expect(screen?.content).toContain('APP: Sample Reader (qa3244-untaught)');
     expect(screen?.content).toContain('DESCRIPTION: A sample reader app Fredo was never taught about.');
     expect(screen?.content).toContain('Control 0');
+    expect(screen?.content).toContain('OUTLINE: ');
     expect(messages[1]).toEqual({ role: 'system', content: PERSONA });
     expect(messages[2]).toEqual({ role: 'user', content: 'do the thing' });
   });
 
+  it('labels a SNAPSHOT leg as SNAPSHOT and carries its components', () => {
+    // Spec #3290 — the leg's identity is visible in the message, so the model (and
+    // a reader of the transcript) can tell a snapshot turn from a projection turn.
+    const snapshotLeg: StructuredLeg = {
+      leg: 'snapshot',
+      snapshot: {
+        appId: 'qa3244-untaught',
+        components: [
+          { ref: 'r-1', component: 'button', label: 'Control 0', value: 'v', actions: ['go'] },
+        ],
+      },
+      truncated: false,
+    };
+    const messages = buildCompanionTurnMessages('do the thing', PERSONA, {
+      screen: { screenshotPngBase64: 'AAAA', structured: snapshotLeg },
+      description: DESCRIPTION,
+    });
+    const content = messages[0]?.content ?? '';
+    expect(content).toContain('SNAPSHOT: ');
+    expect(content).not.toContain('OUTLINE: ');
+    expect(content).toContain('Control 0');
+    // The message and the receipt read the SAME serialization.
+    expect(content.endsWith(serializeStructuredLeg(snapshotLeg))).toBe(true);
+  });
+
   it('still adds exactly ONE message when no description is supplied', () => {
     const messages = buildCompanionTurnMessages('hi', PERSONA, {
-      screen: { screenshotPngBase64: 'AAAA', outline: outline(1) },
+      screen: projectionPair(1),
     });
     expect(messages).toHaveLength(3);
     expect(messages[0]?.content).not.toContain('APP:');
     expect(messages[0]?.content).toContain('Control 0');
   });
 
-  it('bounds the screen message by SCREEN_OUTLINE_MAX_BYTES, trimming the outline', () => {
+  it('bounds the screen message by the PROJECTION leg’s own budget, trimming it', () => {
     const messages = buildCompanionTurnMessages('go', PERSONA, {
-      screen: { screenshotPngBase64: 'AAAA', outline: outline(400) },
+      screen: projectionPair(400),
       description: DESCRIPTION,
     });
     const content = messages[0]?.content ?? '';
     expect(utf8ByteLength(content)).toBeLessThanOrEqual(SCREEN_OUTLINE_MAX_BYTES);
-    // Truncation is DECLARED on the outline, never a silent drop.
+    // Truncation is DECLARED on the leg, never a silent drop.
+    expect(content).toContain('"truncated":true');
+  });
+
+  it('bounds the screen message by the SNAPSHOT leg’s own budget, trimming it', () => {
+    // The two legs read DIFFERENT budget constants; this is the snapshot one, and
+    // the control is that the message never exceeds it.
+    const components = Array.from({ length: 200 }, (_unused, index) => ({
+      ref: `c-${index}`,
+      component: 'button',
+      label: `Component ${index}`,
+      value: '',
+      actions: [] as string[],
+    }));
+    const messages = buildCompanionTurnMessages('go', PERSONA, {
+      screen: {
+        screenshotPngBase64: 'AAAA',
+        structured: {
+          leg: 'snapshot',
+          snapshot: { appId: 'qa3244-untaught', components },
+          truncated: false,
+        },
+      },
+      description: DESCRIPTION,
+    });
+    const content = messages[0]?.content ?? '';
+    expect(utf8ByteLength(content)).toBeLessThanOrEqual(SCREEN_SNAPSHOT_MAX_BYTES);
     expect(content).toContain('"truncated":true');
   });
 
@@ -416,17 +483,58 @@ describe('#3244 ST-4 — the screen pair becomes ONE bounded system message', ()
     expect(companionScreenContextContent()).toBeNull();
     expect(companionScreenContextContent({ description: DESCRIPTION })).toBeNull();
 
-    const screen = { screenshotPngBase64: 'AAAA', outline: outline(2) };
+    const screen = projectionPair(2);
     const content = companionScreenContextContent({ screen, description: DESCRIPTION });
     const built = buildCompanionTurnMessages('go', PERSONA, { screen, description: DESCRIPTION });
     expect(content).toBe(built[0]?.content);
   });
 
-  it('fitScreenContextOutline guarantees the composed message fits the cap', () => {
+  it('fitScreenContextOutline still guarantees the composed projection message fits', () => {
+    // Spec #3290 keeps this exported fitter for the projection arm; the ONE entry
+    // the composition uses is `fitScreenContextStructuredLeg`.
     const raw = outline(400);
     const fitted = fitScreenContextOutline(raw, DESCRIPTION);
     expect(fitted.truncated).toBe(true);
     expect(fitted.nodes.length).toBeLessThan(raw.nodes.length);
+
+    const viaPair = fitScreenContextStructuredLeg(
+      { leg: 'outline-projection', outline: raw },
+      DESCRIPTION,
+    );
+    expect(viaPair.leg).toBe('outline-projection');
+    if (viaPair.leg !== 'outline-projection') return;
+    // The pair fitter delegates to the shipped outline fitter — ONE fitter per leg.
+    expect(viaPair.outline).toEqual(fitted);
+  });
+
+  it('fitScreenContextStructuredLeg fits a SNAPSHOT leg under its own budget', () => {
+    const components = Array.from({ length: 200 }, (_unused, index) => ({
+      ref: `c-${index}`,
+      component: 'button',
+      label: `Component ${index}`,
+      value: '',
+      actions: [] as string[],
+    }));
+    const fitted = fitScreenContextStructuredLeg(
+      {
+        leg: 'snapshot',
+        snapshot: { appId: 'qa3244-untaught', components },
+        truncated: false,
+      },
+      DESCRIPTION,
+    );
+    expect(fitted.leg).toBe('snapshot');
+    if (fitted.leg !== 'snapshot') return;
+    expect(fitted.truncated).toBe(true);
+    expect(fitted.snapshot.components.length).toBeLessThan(components.length);
+    // The fitted leg fits the budget the label and header were charged from.
+    const labelBytes = utf8ByteLength('SNAPSHOT: ');
+    const headerBytes = utf8ByteLength(
+      `APP: ${DESCRIPTION.name} (${DESCRIPTION.appId})\nDESCRIPTION: ${DESCRIPTION.description}\n`,
+    );
+    expect(utf8ByteLength(serializeStructuredLeg(fitted))).toBeLessThanOrEqual(
+      SCREEN_SNAPSHOT_MAX_BYTES - headerBytes - labelBytes,
+    );
   });
 });
 
@@ -467,11 +575,11 @@ describe('#3246 C2 — the REGION line and the byte-budget ordering (R-1.1)', ()
     );
   });
 
-  it('a region-scoped message carries exactly ONE REGION line, before the outline', () => {
+  it('a region-scoped message carries exactly ONE REGION line, before the projection', () => {
     const content = companionScreenContextContent({
       screen: {
         screenshotPngBase64: 'AAAA',
-        outline: outline(2),
+        structured: { leg: 'outline-projection', outline: outline(2) },
         region: REGION,
         regionCaptureRect: { x: 0, y: 0, width: 120, height: 80 },
       },
@@ -483,21 +591,26 @@ describe('#3246 C2 — the REGION line and the byte-budget ordering (R-1.1)', ()
     expect(content?.indexOf('REGION:')).toBeLessThan(content?.indexOf('OUTLINE:') ?? -1);
   });
 
-  it('a whole-app pair renders no REGION line and is byte-identical to the shipped message', () => {
-    const screen = { screenshotPngBase64: 'AAAA', outline: outline(2) };
+  it('a projection pair with no region renders no REGION line', () => {
+    const screen: ScreenSnapshotPair = {
+      screenshotPngBase64: 'AAAA',
+      structured: { leg: 'outline-projection', outline: outline(2) },
+    };
     const withRegionArgAbsent = companionScreenContextContent({
       screen,
       description: DESCRIPTION,
     });
     expect(withRegionArgAbsent).not.toContain('REGION:');
-    // The fitted outline for a whole-app turn is the shipped fit: the message is
-    // byte-identical because nothing was added and nothing was re-budgeted.
-    const fitted = fitScreenContextOutline(screen.outline, DESCRIPTION);
-    expect(withRegionArgAbsent).toBe(`${HEADER}OUTLINE: ${serializeOutline(fitted)}`);
+    // The fitted projection is the shipped fit through the ONE pair fitter; the
+    // message appends exactly the leg's label and its serialized body.
+    const fitted = fitScreenContextStructuredLeg(screen.structured, DESCRIPTION);
+    expect(fitted.leg).toBe('outline-projection');
+    if (fitted.leg !== 'outline-projection') return;
+    expect(withRegionArgAbsent).toBe(`${HEADER}OUTLINE: ${serializeOutline(fitted.outline)}`);
   });
 
-  it('charges the REGION line BEFORE fitting (the line survives, the outline yields)', () => {
-    // An outline sized to fit the WHOLE-APP budget with ~5 bytes to spare: it fits
+  it('charges the REGION line BEFORE fitting (the line survives, the leg yields)', () => {
+    // A projection sized to fit the WHOLE-APP budget with ~5 bytes to spare: it fits
     // without a region line and cannot fit once that line is charged. Charging the
     // line AFTER the fit (the defect world) would keep the node here.
     const oneNode = (name: string): ScreenOutline => ({
@@ -526,7 +639,7 @@ describe('#3246 C2 — the REGION line and the byte-budget ordering (R-1.1)', ()
     const content = companionScreenContextContent({
       screen: {
         screenshotPngBase64: 'AAAA',
-        outline: boundary,
+        structured: { leg: 'outline-projection', outline: boundary },
         region: REGION,
         regionCaptureRect: { x: 0, y: 0, width: 120, height: 80 },
       },
@@ -552,9 +665,9 @@ describe('#3246 C2 — the queue carries the pair across the wait (R-1.6)', () =
 
   it('carries the region-scoped pair and its description on the queued item', () => {
     const queue = createCompanionSendQueue();
-    const screen = {
+    const screen: ScreenSnapshotPair = {
       screenshotPngBase64: 'AAAA',
-      outline: OUTLINE,
+      structured: { leg: 'outline-projection', outline: OUTLINE },
       region: REGION,
       regionCaptureRect: { x: 10, y: 20, width: 120, height: 80 },
     };
@@ -571,7 +684,10 @@ describe('#3246 C2 — the queue carries the pair across the wait (R-1.6)', () =
 
   it('carries a pair with NO region (a whole-app turn drains unchanged)', () => {
     const queue = createCompanionSendQueue();
-    const screen = { screenshotPngBase64: 'AAAA', outline: OUTLINE };
+    const screen: ScreenSnapshotPair = {
+      screenshotPngBase64: 'AAAA',
+      structured: { leg: 'outline-projection', outline: OUTLINE },
+    };
     queue.enqueue('whole app please', { screen });
     const item = queue.dequeue();
     expect(item?.screen).toBe(screen);
@@ -592,7 +708,10 @@ describe('#3246 C2 — the queue carries the pair across the wait (R-1.6)', () =
 
   it('carries the pair WITHOUT a description when that is all the send had', () => {
     const queue = createCompanionSendQueue();
-    const screen = { screenshotPngBase64: 'AAAA', outline: OUTLINE };
+    const screen: ScreenSnapshotPair = {
+      screenshotPngBase64: 'AAAA',
+      structured: { leg: 'outline-projection', outline: OUTLINE },
+    };
     queue.enqueue('pair only', { screen });
     const item = queue.dequeue();
     expect(item?.screen).toBe(screen);

@@ -6,7 +6,9 @@
  *
  * A transient, `position: fixed` layer clipped to the placed app's own frame
  * (`[data-fredo-app-id]` root's `getBoundingClientRect()`, viewport CSS px — the
- * same space `ScreenOutlineNode.bbox` uses). It owns the POINTER GESTURE only:
+ * same space `ScreenOutlineNode.bbox` (`screenOutline.ts:51-62`) uses; the
+ * projector that owns it is RETAINED by spec #3290 as the region leg). It owns
+ * the POINTER GESTURE only:
  *
  *   - drag a rectangle (live-clamped to the frame, so a selection can never
  *     describe coordinates outside the app — the affirmative half of AC3);

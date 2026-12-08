@@ -1,15 +1,30 @@
 /**
- * Spec #3246 C2 — `buildTurnScreenContext(appId, region?)` pins (R-1.1, R-1.2,
- * R-1.4, R-3.1, R-3.2).
+ * `buildTurnScreenContext(appId, region?)` pins.
  *
- * Two things are asserted, and they are the two halves the region modality rests
- * on:
+ * Spec #3246 C2 (R-1.1, R-1.2, R-1.4, R-3.1, R-3.2) — the region modality; and
+ * Spec #3290 ST-1 (REQ-1, REQ-3, REQ-4, REQ-7) — the structured leg is the app's
+ * OWN component snapshot for a WHOLE-APP turn, the retained DOM projection for a
+ * REGION turn, and the projection with a named fallback marker when this webview
+ * holds no snapshot source for a mounted app.
  *
- *   1. a region REALLY scopes the turn — the outline is restricted to it, the
+ * What is asserted, and why each half matters:
+ *
+ *   1. a region REALLY scopes the turn — the projection is restricted to it, the
  *      capture is cropped to its PHYSICAL sub-rect, and the pair + the receipt say
- *      so; and
- *   2. the WHOLE-APP turn is untouched — no `region` key, no `regionRect` key, the
- *      same outline bytes and the same capture call as the shipped path (R-1.2).
+ *      so (and the receipt does NOT call it a fallback);
+ *   2. a whole-app turn reads the snapshot — the receipt's leg value is `snapshot`
+ *      and its counts/bytes/digest come from the same serialization the message
+ *      carries;
+ *   3. a whole-app turn with no snapshot source falls back and NAMES its app — the
+ *      removal gate's only population, distinguishable from case 1 by scope alone;
+ *   4. an app that exposes NO components still ANSWERS (`terminal`'s rule): an
+ *      empty component list is a reading, never a null and never a refusal; and
+ *   5. the screenshot leg is untouched: ONE capture per turn, same rect, same
+ *      required member, typed `captureUnavailable` on null.
+ *
+ * The agent seam's registry is module-scoped and persists across a file's tests,
+ * so each concern here uses its OWN app id: a shared id would make these pins
+ * depend on execution order (G-222).
  *
  * Every refusal is a TYPED reason and happens BEFORE any capture (R-1.4 / R-3.2):
  * a blind capture at a rectangle the app does not own is exactly what AC3 forbids,
@@ -32,24 +47,33 @@ import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { resetPlacementForTests } from '@/shared/placement/placementStore';
 import { resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
+import { registerAppAgent, type AgentComponent } from '@/shared/app-agent';
 
 import { buildTurnScreenContext } from '../screenContext';
 import type { ScreenRegion } from '../regionSelection';
 import { buildCompanionInjectionFacts } from '../injection';
 import { companionScreenContextContent } from '@/shared/components/companion/companionDispatch';
-import type { ScreenPair } from '../screenOutline';
+import { serializeSnapshot } from '../screenSnapshot';
+import type { ScreenSnapshotPair } from '../screenSnapshot';
+import { contentDigest, utf8ByteLength } from '../screenOutline';
 
 /**
  * The LIVE receipt derivation (one place — the caller's `screenTurnExtras` shape):
- * everything the facts need must be on the pair this capsule returns.
+ * everything the facts need must be on the pair this capsule returns. `appId` is
+ * the target the caller resolved, exactly as production passes it.
  */
-function factsFromPair(pair: ScreenPair) {
+function factsFromPair(pair: ScreenSnapshotPair, appId = 'wireframe') {
   return buildCompanionInjectionFacts({
-    appId: 'wireframe',
-    outline: pair.outline,
+    appId,
+    structured: pair.structured,
     screenshotPngBase64: pair.screenshotPngBase64,
     ...(pair.regionCaptureRect === undefined ? {} : { regionRect: pair.regionCaptureRect }),
   });
+}
+
+/** A component in the committed `AgentComponent` shape. */
+function component(ref: string, label: string, value = ''): AgentComponent {
+  return { ref, component: 'application', label, value, actions: [] };
 }
 
 class StubFeature extends FredoApplicationClass {
@@ -63,6 +87,10 @@ class StubFeature extends FredoApplicationClass {
     this.id = id;
     this.name = name;
     this.description = description;
+  }
+
+  agentComponents(): readonly AgentComponent[] {
+    return [];
   }
 
   render(): ReactElement {
@@ -103,12 +131,15 @@ function stubInvoke(answers: Record<string, unknown>): Call[] {
  * Mount the placed app's frame (400 × 300 at the viewport origin) with two named
  * controls: one in the top-left quarter, one at the far corner.
  */
-function mountApp(html = `
+function mountApp(
+  appId = 'wireframe',
+  html = `
   <button data-box="10,10,40,20">Left control</button>
   <button data-box="330,260,40,20">Corner control</button>
-`): HTMLElement {
-  document.body.innerHTML = `<div data-fredo-app-id="wireframe">${html}</div>`;
-  const root = document.querySelector<HTMLElement>('[data-fredo-app-id="wireframe"]')!;
+`,
+): HTMLElement {
+  document.body.innerHTML = `<div data-fredo-app-id="${appId}">${html}</div>`;
+  const root = document.querySelector<HTMLElement>(`[data-fredo-app-id="${appId}"]`)!;
   root.getBoundingClientRect = () => domRect(0, 0, 400, 300);
   for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-box]'))) {
     const [left, top, width, height] = (element.getAttribute('data-box') ?? '0,0,0,0')
@@ -147,12 +178,24 @@ function physical(left: number, top: number, width: number, height: number) {
 /** A region over the top-left quarter of the app frame. */
 const TOP_LEFT: ScreenRegion = { x: 0, y: 0, width: 120, height: 80 };
 
+/**
+ * The app ids this file uses. Each concern gets its OWN id because the agent seam's
+ * registry is module-scoped: a shared id would make one pin's registration leak
+ * into another's reading (G-222).
+ */
+const SNAPSHOT_APP = 'wireframe';
+const EMPTY_SNAPSHOT_APP = 'wireframe-empty-snapshot';
+const FALLBACK_APP = 'wireframe-no-source';
+const REGION_APP = 'wireframe-region';
+
 beforeEach(() => {
   resetApplicationRegistryForTests();
   resetInstalledAppsStoreForTests();
   resetPlacementForTests();
   resetOrderSurfacesForTests();
-  registerApplication(new StubFeature('wireframe', 'Wireframe', 'Draw wireframes.'));
+  for (const id of [SNAPSHOT_APP, EMPTY_SNAPSHOT_APP, FALLBACK_APP, REGION_APP]) {
+    registerApplication(new StubFeature(id, 'Wireframe', 'Draw wireframes.'));
+  }
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 
@@ -163,82 +206,178 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('buildTurnScreenContext — the whole-app turn is unchanged (R-1.2)', () => {
-  it('has NO region key, NO regionRect key, and captures the whole app rect ONCE', async () => {
-    mountApp();
+describe('buildTurnScreenContext — a whole-app turn reads the app snapshot (#3290 ST-1)', () => {
+  it('carries the SNAPSHOT leg: no region keys, the live components, one capture', async () => {
+    mountApp(SNAPSHOT_APP);
+    registerAppAgent(SNAPSHOT_APP, {
+      components: () => [component('w-1', 'Left control'), component('w-2', 'Corner control')],
+    });
     const calls = stubInvoke({ capture_target_region: 'PNG' });
 
-    const context = await buildTurnScreenContext('wireframe');
+    const context = await buildTurnScreenContext(SNAPSHOT_APP);
 
     expect(context.kind).toBe('context');
     if (context.kind !== 'context') return;
 
+    // The pair: the snapshot arm, and NO region keys (G-413).
+    expect(context.pair.structured.leg).toBe('snapshot');
     expect(Object.prototype.hasOwnProperty.call(context.pair, 'region')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(context.pair, 'regionCaptureRect')).toBe(false);
-    expect(context.pair.outline.nodes.map((node) => node.name)).toEqual([
-      'Left control',
-      'Corner control',
-    ]);
 
-    // The facts: a real `app` scope, and the regionRect key ABSENT (G-413) —
-    // derived from exactly the pair this capsule returned.
+    // The receipt: the leg value, the count, the byte size and the digest all
+    // derive from the SAME serialization the message carries.
     const facts = factsFromPair(context.pair);
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(2);
+    const serialized =
+      context.pair.structured.leg === 'snapshot'
+        ? serializeSnapshot(context.pair.structured.snapshot, context.pair.structured.truncated)
+        : '';
+    expect(facts.snapshotBytes).toBe(utf8ByteLength(serialized));
+    expect(facts.snapshotDigest).toBe(contentDigest(serialized));
+    expect(facts.snapshotTruncated).toBe(false);
+    // NOT a fallback turn, and a whole-app scope.
+    expect(facts.fellBackForAppId).toBe('');
     expect(facts.regionScope).toBe('app');
     expect(Object.prototype.hasOwnProperty.call(facts, 'regionRect')).toBe(false);
 
-    // One capture, at the app's own whole rect — the shipped path.
+    // One capture, at the app's own whole rect.
     expect(calls).toEqual([
       { command: 'capture_target_region', args: { rect: physical(0, 0, 400, 300) } },
     ]);
 
-    // The ONE screen-context message carries no REGION line.
+    // The ONE screen-context message carries the SNAPSHOT leg and no REGION line.
     const content = companionScreenContextContent({
       screen: context.pair,
       description: context.description,
     });
     expect(content).not.toBeNull();
     expect(content).not.toContain('REGION:');
+    expect(content).toContain('SNAPSHOT: ');
     expect(content).toContain('Left control');
     expect(content).toContain('Corner control');
+    expect(content).not.toContain('OUTLINE: ');
+  });
+
+  it('a changed component set moves the digest (freshness is observable)', async () => {
+    mountApp(SNAPSHOT_APP);
+    const calls = stubInvoke({ capture_target_region: 'PNG' });
+
+    registerAppAgent(SNAPSHOT_APP, { components: () => [component('w-1', 'Left control')] });
+    const first = await buildTurnScreenContext(SNAPSHOT_APP);
+    if (first.kind !== 'context') throw new Error('expected a context');
+
+    registerAppAgent(SNAPSHOT_APP, {
+      components: () => [component('w-1', 'Left control'), component('w-2', 'Inserted')],
+    });
+    const second = await buildTurnScreenContext(SNAPSHOT_APP);
+    if (second.kind !== 'context') throw new Error('expected a context');
+
+    const before = factsFromPair(first.pair);
+    const after = factsFromPair(second.pair);
+    expect(after.snapshotComponentCount).toBeGreaterThan(before.snapshotComponentCount);
+    expect(after.snapshotDigest).not.toBe(before.snapshotDigest);
+    // Every turn captures again — never a cached screenshot.
+    expect(calls).toHaveLength(2);
+  });
+
+  it('ANSWERS with zero components — an empty list is a reading, never a refusal', async () => {
+    // `terminal`'s rule (Q-17/F-48): `agentComponents() → []` is a REAL reading.
+    // This is the regression that matters most: flipping it to `unavailable` would
+    // convert a turn that works today into a user-visible refusal.
+    mountApp(EMPTY_SNAPSHOT_APP);
+    registerAppAgent(EMPTY_SNAPSHOT_APP, { components: () => [] });
+    stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildTurnScreenContext(EMPTY_SNAPSHOT_APP);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(context.pair.structured.leg).toBe('snapshot');
+
+    const facts = factsFromPair(context.pair);
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBe(0);
+    expect(facts.snapshotTruncated).toBe(false);
+    expect(facts.fellBackForAppId).toBe('');
   });
 
   it('does not consult the focus guard at all (a whole-app turn is the shipped read)', async () => {
-    mountApp();
+    mountApp(SNAPSHOT_APP);
+    registerAppAgent(SNAPSHOT_APP, { components: () => [component('w-1', 'Left control')] });
     vi.mocked(document.hasFocus).mockReturnValue(false);
     stubInvoke({ capture_target_region: 'PNG' });
 
-    const context = await buildTurnScreenContext('wireframe');
+    const context = await buildTurnScreenContext(SNAPSHOT_APP);
     expect(context.kind).toBe('context');
   });
 });
 
+describe('buildTurnScreenContext — the FALLBACK arm is named (#3290 REQ-4)', () => {
+  it('falls back to the projection and NAMES the app when no snapshot source exists', async () => {
+    // Registered in the app registry (so a description resolves and the frame is
+    // mounted) but NEVER registered with the agent seam — the only shape that falls
+    // back on the main-webview leg.
+    mountApp(FALLBACK_APP);
+    stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildTurnScreenContext(FALLBACK_APP);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(context.pair.structured.leg).toBe('outline-projection');
+
+    const facts = factsFromPair(context.pair, FALLBACK_APP);
+    expect(facts.structuredLegSource).toBe('outline-projection');
+    // The gate's population: a WHOLE-APP turn that fell back names its app.
+    expect(facts.fellBackForAppId).toBe(FALLBACK_APP);
+    expect(facts.regionScope).toBe('app');
+    // The snapshot block reads its REAL zeroes — which is only readable beside the
+    // leg value (a `0` without the leg says nothing).
+    expect(facts.snapshotComponentCount).toBe(0);
+    expect(facts.snapshotBytes).toBe(0);
+    expect(facts.snapshotDigest).toBe('');
+    expect(facts.snapshotTruncated).toBe(false);
+  });
+});
+
 describe('buildTurnScreenContext — a region scopes the turn (R-1.1)', () => {
-  it('restricts the outline, crops the capture, and reports the region on pair + receipt', async () => {
-    mountApp();
+  it('restricts the projection, crops the capture, and does NOT mark a fallback', async () => {
+    mountApp(REGION_APP);
+    // A snapshot source exists AND the turn is region-scoped: the projection still
+    // wins, because a component snapshot cannot answer "inside the rectangle".
+    registerAppAgent(REGION_APP, { components: () => [component('w-1', 'Left control')] });
     const calls = stubInvoke({ capture_target_region: 'PNG' });
 
-    const context = await buildTurnScreenContext('wireframe', TOP_LEFT);
+    const context = await buildTurnScreenContext(REGION_APP, TOP_LEFT);
 
     expect(context.kind).toBe('context');
     if (context.kind !== 'context') return;
 
-    // The outline leg: only the control inside the region.
-    expect(context.pair.outline.nodes.map((node) => node.name)).toEqual(['Left control']);
+    // The projection leg: only the control inside the region.
+    expect(context.pair.structured.leg).toBe('outline-projection');
+    if (context.pair.structured.leg !== 'outline-projection') return;
+    expect(context.pair.structured.outline.nodes.map((node) => node.name)).toEqual([
+      'Left control',
+    ]);
     // The pair carries the region (CSS) and the PHYSICAL sub-rect it captured.
     expect(context.pair.region).toEqual(TOP_LEFT);
     expect(context.pair.regionCaptureRect).toEqual(physical(0, 0, 120, 80));
 
-    // The receipt: scope + the physical rectangle, derived from the pair alone.
+    // The receipt: scope + the physical rectangle, and — the load-bearing half — a
+    // REGION turn did NOT fall back, so it can never inflate the removal gate.
     const facts = factsFromPair(context.pair);
     expect(facts.regionScope).toBe('region');
     expect(facts.regionRect).toEqual(physical(0, 0, 120, 80));
+    expect(facts.structuredLegSource).toBe('outline-projection');
+    expect(facts.fellBackForAppId).toBe('');
 
     // ONE capture, cropped to the region — never a whole-app read beside it.
     expect(calls).toEqual([
       { command: 'capture_target_region', args: { rect: physical(0, 0, 120, 80) } },
     ]);
 
-    // The ONE screen-context message names the region before the outline.
+    // The ONE screen-context message names the region before the projection.
     const content = companionScreenContextContent({
       screen: context.pair,
       description: context.description,
@@ -253,12 +392,13 @@ describe('buildTurnScreenContext — a region scopes the turn (R-1.1)', () => {
   it('maps the region inside the app frame, not the viewport (R-3.1)', async () => {
     // A frame that is OFFSET inside the window: a viewport-anchored mapping would
     // land the rect outside the app's own physical rectangle.
+    registerApplication(new StubFeature('wireframe-offset', 'Wireframe', 'Draw wireframes.'));
     document.body.innerHTML = `
-      <div data-fredo-app-id="wireframe">
+      <div data-fredo-app-id="wireframe-offset">
         <button data-box="240,140,40,20">Left control</button>
       </div>
     `;
-    const root = document.querySelector<HTMLElement>('[data-fredo-app-id="wireframe"]')!;
+    const root = document.querySelector<HTMLElement>('[data-fredo-app-id="wireframe-offset"]')!;
     root.getBoundingClientRect = () => domRect(200, 100, 400, 300);
     const button = root.querySelector<HTMLElement>('[data-box]')!;
     button.getBoundingClientRect = () => domRect(240, 140, 40, 20);
@@ -266,7 +406,7 @@ describe('buildTurnScreenContext — a region scopes the turn (R-1.1)', () => {
     const calls = stubInvoke({ capture_target_region: 'PNG' });
     const region: ScreenRegion = { x: 200, y: 100, width: 120, height: 80 };
 
-    const context = await buildTurnScreenContext('wireframe', region);
+    const context = await buildTurnScreenContext('wireframe-offset', region);
     expect(context.kind).toBe('context');
     if (context.kind !== 'context') return;
 
@@ -275,7 +415,11 @@ describe('buildTurnScreenContext — a region scopes the turn (R-1.1)', () => {
     const expected = physical(200, 100, 120, 80);
     expect(factsFromPair(context.pair).regionRect).toEqual(expected);
     expect(calls[0]?.args).toEqual({ rect: expected });
-    expect(context.pair.outline.nodes.map((node) => node.name)).toEqual(['Left control']);
+    expect(context.pair.structured.leg).toBe('outline-projection');
+    if (context.pair.structured.leg !== 'outline-projection') return;
+    expect(context.pair.structured.outline.nodes.map((node) => node.name)).toEqual([
+      'Left control',
+    ]);
   });
 });
 
@@ -299,24 +443,24 @@ describe('buildTurnScreenContext — typed region refusals, before any capture (
     // The app is registered but its frame is NOT mounted in this webview.
     const calls = stubInvoke({ capture_target_region: 'PNG' });
 
-    const context = await buildTurnScreenContext('wireframe', TOP_LEFT);
+    const context = await buildTurnScreenContext(SNAPSHOT_APP, TOP_LEFT);
     expect(context).toEqual({
       kind: 'unavailable',
-      appId: 'wireframe',
+      appId: SNAPSHOT_APP,
       reason: 'regionUnavailable',
     });
     expect(calls).toEqual([]);
   });
 
   it('refuses an unfocused target with `regionUnavailable` and captures nothing', async () => {
-    mountApp();
+    mountApp(REGION_APP);
     vi.mocked(document.hasFocus).mockReturnValue(false);
     const calls = stubInvoke({ capture_target_region: 'PNG' });
 
-    const context = await buildTurnScreenContext('wireframe', TOP_LEFT);
+    const context = await buildTurnScreenContext(REGION_APP, TOP_LEFT);
     expect(context).toEqual({
       kind: 'unavailable',
-      appId: 'wireframe',
+      appId: REGION_APP,
       reason: 'regionUnavailable',
     });
     expect(calls).toEqual([]);
@@ -330,13 +474,28 @@ describe('buildTurnScreenContext — typed region refusals, before any capture (
   });
 
   it('refuses (typed) when the host capture produced nothing — never a region without its rect', async () => {
-    mountApp();
+    mountApp(REGION_APP);
     stubInvoke({ capture_target_region: undefined });
 
-    const context = await buildTurnScreenContext('wireframe', TOP_LEFT);
+    const context = await buildTurnScreenContext(REGION_APP, TOP_LEFT);
     expect(context).toEqual({
       kind: 'unavailable',
-      appId: 'wireframe',
+      appId: REGION_APP,
+      reason: 'captureUnavailable',
+    });
+  });
+
+  it('refuses a SNAPSHOT turn whose capture produced nothing (the screenshot leg is required)', async () => {
+    // REQ-7 / Q-13: a snapshot without a screenshot is unrepresentable — the typed
+    // refusal at the composition seam is what enforces it.
+    mountApp(SNAPSHOT_APP);
+    registerAppAgent(SNAPSHOT_APP, { components: () => [component('w-1', 'Left control')] });
+    stubInvoke({ capture_target_region: undefined });
+
+    const context = await buildTurnScreenContext(SNAPSHOT_APP);
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: SNAPSHOT_APP,
       reason: 'captureUnavailable',
     });
   });

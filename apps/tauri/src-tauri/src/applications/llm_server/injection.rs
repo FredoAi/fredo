@@ -1,5 +1,10 @@
 //! Spec #3244 ST-4 — the per-turn injection record (the live receipt).
 //!
+//! Reshaped by Spec #3290 ST-2: the four `simplifiedHtml*` fields retire and the
+//! receipt states which LEG produced the structured input (`structured_leg_source`,
+//! plus its component count / bytes / digest / truncation) and whether the
+//! whole-app turn fell back (`fell_back_for_app_id` — the removal gate).
+//!
 //! # Why this module exists
 //!
 //! AC-2 / AC-3 / AC-4 are runtime observables, and `telemetry_logs` is NOT an
@@ -71,6 +76,20 @@ pub enum OrderSurfaceScope {
     OtherWebview,
 }
 
+/// Which leg produced a turn's structured input (Spec #3290 ST-2; REQ-3). CLOSED —
+/// exactly the two members the webview's `STRUCTURED_LEG_SOURCES` declares,
+/// rendered `kebab-case` on the wire (`"snapshot"` / `"outline-projection"`).
+///
+/// It is what makes `snapshot_component_count: 0` READABLE: without it, a `0` could
+/// mean "a snapshot with no components" or "this leg carries no snapshot at all" —
+/// two different readings the receipt must never collapse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StructuredLegSource {
+    Snapshot,
+    OutlineProjection,
+}
+
 /// The turn's injection facts, as the webview reports them.
 ///
 /// `camelCase` on the wire (the webview's `CompanionInjectionFacts`), stored
@@ -89,22 +108,44 @@ pub struct CompanionInjectionSpan {
     pub description_bytes: i64,
     /// UTF-8 bytes of the injected screenshot (its base64 payload).
     pub screenshot_bytes: i64,
-    /// UTF-8 bytes of the injected screen outline.
-    pub simplified_html_bytes: i64,
-    /// The number of nodes the injected screen outline carries (Spec #3244, ST-6;
-    /// AC-4) — the `outline` leg's size alongside its byte count.
-    pub simplified_html_nodes: i64,
-    /// Did a cap bite the injected outline (Spec #3244 rework; AC-4) — the outline's
-    /// own truncation flag, carried so the AC-4 record's `truncated` / `bindingCap`
-    /// are derived from the run's receipt rather than hand-asserted. REQUIRED (no
-    /// `serde(default)`): the webview and the host ship together, and a silently
-    /// defaulted `false` would make a truncated outline read as "not truncated" —
-    /// a plausible-but-wrong number, which is exactly what G-511 forbids.
-    pub simplified_html_truncated: bool,
+    /// Which leg produced this turn's structured input (Spec #3290 ST-2; REQ-3).
+    ///
+    /// REQUIRED (no `serde(default)`): the Closed set is the discriminator that
+    /// makes `snapshot_component_count: 0` mean "a snapshot with no components"
+    /// rather than "this leg carries no snapshot" — a defaulted value would make
+    /// those two readings indistinguishable (G-511).
+    pub structured_leg_source: StructuredLegSource,
+    /// The POST-fit component count of the snapshot leg (Spec #3290 ST-2) — `0` iff
+    /// this leg is not a snapshot, which is why it is only readable beside
+    /// `structured_leg_source`. REQUIRED (no `serde(default)`).
+    pub snapshot_component_count: i64,
+    /// UTF-8 bytes of the serialized snapshot leg (Spec #3290 ST-2) — `0` iff this
+    /// leg is not a snapshot. REQUIRED (no `serde(default)`).
+    pub snapshot_bytes: i64,
+    /// A content digest of the same bytes (Spec #3290 ST-2) — `''` iff this leg is
+    /// not a snapshot. REQUIRED (no `serde(default)`).
+    pub snapshot_digest: String,
+    /// Did the snapshot bound bite this leg (Spec #3290 ST-2) — the leg's own
+    /// truncation flag, carried so a trimmed turn is readable from the span.
+    ///
+    /// REQUIRED (no `serde(default)`): a silently defaulted `false` would make a
+    /// shortened list read as "nothing was trimmed" — a plausible-but-wrong number,
+    /// exactly what G-511 forbids.
+    pub snapshot_truncated: bool,
     /// A content digest of the screenshot (freshness witness).
     pub screenshot_digest: String,
-    /// A content digest of the screen outline (freshness witness).
-    pub simplified_html_digest: String,
+    /// The app whose legacy projection this WHOLE-APP turn fell back to (Spec #3290
+    /// ST-2/ST-3; REQ-4). `''` means "did not fall back" — a real value, never an
+    /// absent key and never `null`.
+    ///
+    /// REQUIRED (no `serde(default)`): this field IS the removal gate, and a
+    /// defaulted `''` would let a real fallback read as none — a count of zero while
+    /// the legacy leg was still in service (G-511).
+    pub fell_back_for_app_id: String,
+    /// The bound hosting identity this turn addressed (Spec #3290 ST-2). Lands here
+    /// at `''`; only the follow-up binding seam ever populates it, so the two-sided
+    /// wire contract changes ONCE. REQUIRED (no `serde(default)`).
+    pub bound_hosting_id: String,
     /// The placement identity this turn belongs to (Spec #3243 ST-3; R-4a) — `''`
     /// when Fredo is not placed.
     ///
@@ -229,11 +270,14 @@ mod tests {
             per_app_entries: 0,
             description_bytes: 42,
             screenshot_bytes: 2048,
-            simplified_html_bytes: 512,
-            simplified_html_nodes: 9,
-            simplified_html_truncated: true,
+            structured_leg_source: StructuredLegSource::Snapshot,
+            snapshot_component_count: 9,
+            snapshot_bytes: 512,
+            snapshot_digest: "1122334455667788".to_string(),
+            snapshot_truncated: true,
             screenshot_digest: "0a1b2c3d4e5f6071".to_string(),
-            simplified_html_digest: "1122334455667788".to_string(),
+            fell_back_for_app_id: String::new(),
+            bound_hosting_id: String::new(),
             placement_id: "9c9a2f4e-7b21-4c6a-9e2d-1f0b3d5c7a11".to_string(),
             order_action_count: 4,
             order_surface_digest: "aabbccddeeff0011".to_string(),
@@ -250,8 +294,9 @@ mod tests {
     }
 
     /// The webview's own payload: every input fact the webview sends, including
-    /// the three order-loop receipt fields and the three region/scope fields, and
-    /// NO `imageTokens` key (the engine fills that one AFTER the turn).
+    /// the order-loop receipt fields, the region/scope fields and the seven #3290
+    /// structured-leg fields — and NO `imageTokens` key (the engine fills that one
+    /// AFTER the turn).
     fn webview_payload() -> serde_json::Value {
         serde_json::json!({
             "appId": "qa3244-untaught",
@@ -259,11 +304,14 @@ mod tests {
             "perAppEntries": 0,
             "descriptionBytes": 42,
             "screenshotBytes": 2048,
-            "simplifiedHtmlBytes": 512,
-            "simplifiedHtmlNodes": 9,
-            "simplifiedHtmlTruncated": false,
+            "structuredLegSource": "snapshot",
+            "snapshotComponentCount": 9,
+            "snapshotBytes": 512,
+            "snapshotDigest": "1122334455667788",
+            "snapshotTruncated": false,
+            "fellBackForAppId": "",
+            "boundHostingId": "",
             "screenshotDigest": "0a1b2c3d4e5f6071",
-            "simplifiedHtmlDigest": "1122334455667788",
             "placementId": "9c9a2f4e-7b21-4c6a-9e2d-1f0b3d5c7a11",
             "orderActionCount": 4,
             "orderSurfaceDigest": "aabbccddeeff0011",
@@ -297,7 +345,8 @@ mod tests {
 
     /// The witness fields are the CAMEL-CASE keys the QA plan names, so a reader
     /// queries exactly `taught` / `perAppEntries` — plus the three order-loop
-    /// receipt fields (Spec #3243 ST-3), which must be PRESENT on every record.
+    /// receipt fields (Spec #3243 ST-3) and the seven #3290 structured-leg fields,
+    /// which must be PRESENT on every record.
     #[test]
     fn the_attributes_use_the_camel_case_witness_keys() {
         let stored = serde_json::to_value(sample()).expect("serialize");
@@ -308,11 +357,14 @@ mod tests {
             "perAppEntries",
             "descriptionBytes",
             "screenshotBytes",
-            "simplifiedHtmlBytes",
-            "simplifiedHtmlNodes",
-            "simplifiedHtmlTruncated",
+            "structuredLegSource",
+            "snapshotComponentCount",
+            "snapshotBytes",
+            "snapshotDigest",
+            "snapshotTruncated",
+            "fellBackForAppId",
+            "boundHostingId",
             "screenshotDigest",
-            "simplifiedHtmlDigest",
             "placementId",
             "orderActionCount",
             "orderSurfaceDigest",
@@ -325,8 +377,13 @@ mod tests {
         }
         assert_eq!(object["taught"], serde_json::json!(false));
         assert_eq!(object["perAppEntries"], serde_json::json!(0));
-        assert_eq!(object["simplifiedHtmlNodes"], serde_json::json!(9));
-        assert_eq!(object["simplifiedHtmlTruncated"], serde_json::json!(true));
+        assert_eq!(object["structuredLegSource"], serde_json::json!("snapshot"));
+        assert_eq!(object["snapshotComponentCount"], serde_json::json!(9));
+        assert_eq!(object["snapshotBytes"], serde_json::json!(512));
+        assert_eq!(object["snapshotTruncated"], serde_json::json!(true));
+        // `''` is a REAL value (did not fall back), present on the wire.
+        assert_eq!(object["fellBackForAppId"], serde_json::json!(""));
+        assert_eq!(object["boundHostingId"], serde_json::json!(""));
         assert_eq!(
             object["placementId"],
             serde_json::json!("9c9a2f4e-7b21-4c6a-9e2d-1f0b3d5c7a11")
@@ -421,7 +478,8 @@ mod tests {
     }
 
     /// Spec #3246 C2 (R-2.3) — the closed vocabularies render exactly as the TS
-    /// union declares them: `app` / `region` and `host` / `otherWebview`.
+    /// union declares them: `app` / `region` and `host` / `otherWebview`, plus
+    /// #3290's `snapshot` / `outline-projection` (kebab-case on the wire).
     #[test]
     fn the_region_and_surface_scopes_use_their_closed_wire_vocabulary() {
         assert_eq!(serde_json::to_value(RegionScope::App).unwrap(), serde_json::json!("app"));
@@ -436,6 +494,16 @@ mod tests {
         assert_eq!(
             serde_json::to_value(OrderSurfaceScope::OtherWebview).unwrap(),
             serde_json::json!("otherWebview")
+        );
+        // Spec #3290 ST-2 — the leg vocabulary, on BOTH sides (the TS
+        // `STRUCTURED_LEG_SOURCES` declares exactly these two spellings).
+        assert_eq!(
+            serde_json::to_value(StructuredLegSource::Snapshot).unwrap(),
+            serde_json::json!("snapshot")
+        );
+        assert_eq!(
+            serde_json::to_value(StructuredLegSource::OutlineProjection).unwrap(),
+            serde_json::json!("outline-projection")
         );
     }
 
@@ -492,30 +560,78 @@ mod tests {
         );
     }
 
-    /// Spec #3244 (AC-4): `simplifiedHtmlTruncated` is a REQUIRED wire field — no
-    /// `serde(default)`. A webview payload that omits it is REFUSED, so a truncated
-    /// outline can never be silently recorded as "not truncated" (a
-    /// plausible-but-wrong number, which is exactly what G-511 forbids).
+    /// Spec #3290 ST-2 (G-511): every field of the reshaped structured-leg block is
+    /// a REQUIRED wire field — no `serde(default)`. A webview payload omitting any
+    /// of them is REFUSED, so a trimmed leg can never be recorded as "not
+    /// truncated", a fallback can never read as none, and a leg can never lose its
+    /// identity — each a plausible-but-wrong reading G-511 forbids.
     #[test]
-    fn the_truncation_flag_is_required_and_never_defaulted() {
-        let mut without_flag = webview_payload();
-        without_flag
-            .as_object_mut()
-            .expect("object payload")
-            .remove("simplifiedHtmlTruncated");
-        assert!(
-            serde_json::from_value::<CompanionInjectionSpan>(without_flag).is_err(),
-            "a payload with no simplifiedHtmlTruncated must be refused, never defaulted"
-        );
-        // The flag is carried verbatim in both polarities (a real derived value).
+    fn the_structured_leg_receipt_fields_are_required_and_never_defaulted() {
+        for missing in [
+            "structuredLegSource",
+            "snapshotComponentCount",
+            "snapshotBytes",
+            "snapshotDigest",
+            "snapshotTruncated",
+            "fellBackForAppId",
+            "boundHostingId",
+        ] {
+            let mut payload = webview_payload();
+            payload
+                .as_object_mut()
+                .expect("object payload")
+                .remove(missing);
+            assert!(
+                serde_json::from_value::<CompanionInjectionSpan>(payload).is_err(),
+                "a payload with no `{missing}` must be refused, never defaulted"
+            );
+        }
+
+        // The truncation flag is carried verbatim in both polarities (a real derived
+        // value, never a constant).
         for truncated in [false, true] {
             let facts = CompanionInjectionSpan {
-                simplified_html_truncated: truncated,
+                snapshot_truncated: truncated,
                 ..sample()
             };
             let stored = serde_json::to_value(&facts).expect("serialize");
-            assert_eq!(stored["simplifiedHtmlTruncated"], serde_json::json!(truncated));
+            assert_eq!(stored["snapshotTruncated"], serde_json::json!(truncated));
         }
+
+        // CONTROL (G-520): the fallback marker is a REQUIRED STRING that may be
+        // `''` — the real "did not fall back" value — and a non-empty app id rides
+        // the same key. Neither is an absent key and neither is `null`.
+        for marker in ["", "wireframe"] {
+            let facts = CompanionInjectionSpan {
+                fell_back_for_app_id: marker.to_string(),
+                ..sample()
+            };
+            let stored = serde_json::to_value(&facts).expect("serialize");
+            assert_eq!(stored["fellBackForAppId"], serde_json::json!(marker));
+        }
+    }
+
+    /// Spec #3290 ST-2 — the leg value both QUALIFIES and is required beside the
+    /// snapshot block: a `0` count on an `outline-projection` turn means "this leg
+    /// carries no snapshot", never "the app exposes none".
+    #[test]
+    fn the_leg_value_qualifies_the_snapshot_block() {
+        let projection = CompanionInjectionSpan {
+            structured_leg_source: StructuredLegSource::OutlineProjection,
+            snapshot_component_count: 0,
+            snapshot_bytes: 0,
+            snapshot_digest: String::new(),
+            snapshot_truncated: false,
+            fell_back_for_app_id: "qa3244-untaught".to_string(),
+            ..sample()
+        };
+        let stored = serde_json::to_value(&projection).expect("serialize");
+        assert_eq!(stored["structuredLegSource"], serde_json::json!("outline-projection"));
+        assert_eq!(stored["snapshotComponentCount"], serde_json::json!(0));
+        assert_eq!(stored["snapshotBytes"], serde_json::json!(0));
+        assert_eq!(stored["snapshotDigest"], serde_json::json!(""));
+        // The removal gate's population names the app.
+        assert_eq!(stored["fellBackForAppId"], serde_json::json!("qa3244-untaught"));
     }
 
     /// Freshness (AC-3): two records of the SAME facts still differ by identity —

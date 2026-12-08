@@ -6,9 +6,11 @@
  * A region is a rectangle over the surface of the application Fredo is placed
  * in — "the part of the screen I mean", not another window's content. It is
  * expressed in **CSS px, viewport-relative**: exactly the space
- * `ScreenOutlineNode.bbox` already uses (`screenOutline.ts:49-50`), so a region
- * and the outline projector's boxes speak one language and a node can be tested
- * for intersection without a unit conversion. The physical-pixel conversion
+ * `ScreenOutlineNode.bbox` (`screenOutline.ts:51-62`) uses, so a region and the
+ * retained outline projector's boxes speak one language and a node can be tested
+ * for intersection without a unit conversion. (The projector is RETAINED by spec
+ * #3290 as the region leg; `AgentComponent` carries no geometry, so a component
+ * snapshot cannot answer "inside the rectangle".) The physical-pixel conversion
  * happens once, at the capture seam ([`physicalRegionRect`]), and only through
  * the shipped recipe.
  *
@@ -37,9 +39,9 @@ import type { TargetRect } from './captureTarget';
 
 /**
  * A rectangle in CSS px, VIEWPORT-relative — the same space
- * `ScreenOutlineNode.bbox` uses. Values are UNROUNDED: the badge paints
- * integers, but the physical conversion must start from the exact selection
- * (UI/UX §11: CSS px and physical px are never asserted equal).
+ * `ScreenOutlineNode.bbox` (`screenOutline.ts:51-62`) uses. Values are UNROUNDED:
+ * the badge paints integers, but the physical conversion must start from the exact
+ * selection (UI/UX §11: CSS px and physical px are never asserted equal).
  */
 export interface ScreenRegion {
   readonly x: number;

@@ -27,17 +27,28 @@
 import type { CompanionSendDisposition } from '../../contexts/CompanionContext';
 import { COMPANION_CAPABILITY_LIMITS } from '../../companion/grounding';
 import type { CompanionGrounding } from '../../companion/grounding';
-// Spec #3244 ST-4 — the injected pair's outline leg and its byte bound. The
-// value imports are from the PURE projector module (no registry, no IPC), so this
-// file stays free of runtime side effects; `AppDescription` is a TYPE-only import
-// and is erased at runtime.
+// Spec #3244 ST-4 — the injected pair's structured leg and its byte bound. The
+// value imports are from the PURE projector/snapshot modules (no registry, no
+// IPC), so this file stays free of runtime side effects; `AppDescription` is a
+// TYPE-only import and is erased at runtime.
 import {
   SCREEN_OUTLINE_MAX_BYTES,
   fitOutlineToBytes,
   serializeOutline,
   utf8ByteLength,
 } from '../../app-intelligibility/screenOutline';
-import type { ScreenOutline, ScreenPair } from '../../app-intelligibility/screenOutline';
+import type { ScreenOutline } from '../../app-intelligibility/screenOutline';
+// Spec #3290 ST-1 — the structured leg (discriminated union) and the pair that
+// carries it beside the unchanged screenshot member.
+import {
+  SCREEN_SNAPSHOT_MAX_BYTES,
+  fitStructuredLegToBytes,
+  serializeStructuredLeg,
+} from '../../app-intelligibility/screenSnapshot';
+import type {
+  ScreenSnapshotPair,
+  StructuredLeg,
+} from '../../app-intelligibility/screenSnapshot';
 import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
 import type { AppDescription } from '../../app-intelligibility/description';
 import type { LlmMessage } from '../../../app/adapters/HostAdapter';
@@ -72,7 +83,7 @@ export interface CompanionSendResult {
  */
 export interface CompanionAskOptions {
   readonly context?: CompanionGrounding;
-  readonly screen?: ScreenPair;
+  readonly screen?: ScreenSnapshotPair;
   readonly description?: AppDescription;
 }
 
@@ -91,7 +102,7 @@ export interface QueuedCompanionSend {
    * KEY when the send carried no pair (G-413): the drained turn then builds the
    * byte-identical legacy message pair.
    */
-  readonly screen?: ScreenPair;
+  readonly screen?: ScreenSnapshotPair;
   /**
    * Spec #3246 (R-1.6) — the queued turn's resolved description (the screen
    * message's header). ABSENT KEY when the send carried none.
@@ -206,6 +217,17 @@ function screenContextHeader(description: AppDescription | undefined): string {
 /** The label that separates the message's region line / header from the outline. */
 const SCREEN_CONTEXT_OUTLINE_LABEL = 'OUTLINE: ';
 
+/** The label that separates the message's region line / header from the snapshot. */
+const SCREEN_CONTEXT_SNAPSHOT_LABEL = 'SNAPSHOT: ';
+
+/**
+ * The leg's label in the screen-context message — one derivation, so the fitter's
+ * budget subtraction and the composed string can never disagree.
+ */
+function screenContextLegLabel(leg: StructuredLeg): string {
+  return leg.leg === 'snapshot' ? SCREEN_CONTEXT_SNAPSHOT_LABEL : SCREEN_CONTEXT_OUTLINE_LABEL;
+}
+
 /**
  * Spec #3246 (R-1.1) — the ONE line that names the region a turn is scoped to:
  * its rectangle in CSS px, viewport-relative (the space the user drew in), and
@@ -234,7 +256,11 @@ export function screenRegionContextLine(region: ScreenRegion): string {
  * Spec #3246 — the REGION line is charged against the budget BEFORE the outline
  * is fitted (R-1.1 budget ordering): a truncated screen keeps the line that names
  * its subject. The region line is ABSENT for a whole-app turn, which is what keeps
- * the legacy message's fitted outline byte-identical (R-1.2).
+ * a region-free turn's fit deterministic.
+ *
+ * Spec #3290 — this is the OUTLINE arm's fitter. The paired
+ * {@link fitScreenContextStructuredLeg} is the ONE entry the composition uses; it
+ * delegates here for the projection arm so a region turn's fit is unchanged.
  */
 export function fitScreenContextOutline(
   outline: ScreenOutline,
@@ -249,17 +275,50 @@ export function fitScreenContextOutline(
 }
 
 /**
+ * Spec #3290 ST-1 — fit EITHER structured leg to what remains of the turn's
+ * message budget after the header, the region line and the leg's own label, and
+ * return the same arm.
+ *
+ * The subtraction order is the shipped one (header → region line → label), so the
+ * region line is still charged BEFORE the leg and a region turn's projection is
+ * fitted byte-identically to the pre-#3290 tree (R-1.1 preservation). The two arms
+ * read their OWN budget constant — `SCREEN_SNAPSHOT_MAX_BYTES` for the snapshot,
+ * `SCREEN_OUTLINE_MAX_BYTES` for the projection — so a future divergence of the
+ * two bounds is one edit in one place and never a silent re-budget of the other
+ * leg.
+ */
+export function fitScreenContextStructuredLeg(
+  leg: StructuredLeg,
+  description?: AppDescription,
+  region?: ScreenRegion,
+): StructuredLeg {
+  const header = screenContextHeader(description);
+  const regionLine = region === undefined ? '' : screenRegionContextLine(region);
+  const budgetConstant =
+    leg.leg === 'snapshot' ? SCREEN_SNAPSHOT_MAX_BYTES : SCREEN_OUTLINE_MAX_BYTES;
+  const budget =
+    budgetConstant -
+    utf8ByteLength(header) -
+    utf8ByteLength(regionLine) -
+    utf8ByteLength(screenContextLegLabel(leg));
+  return fitStructuredLegToBytes(leg, Math.max(0, budget));
+}
+
+/**
  * Spec #3244 ST-4 — the ONE screen-context decision: the content for the single
  * additional `system` message carrying the target app's description and its
- * bounded screen outline, or `null` when no pair was supplied.
+ * bounded structured leg, or `null` when no pair was supplied.
  *
  * `null` (no `screen`) is the legacy case: the message list is untouched. The
- * message is bounded by `SCREEN_OUTLINE_MAX_BYTES` OVERALL — the outline is
- * trimmed (and `truncated` set) until it fits, never sent over-cap.
+ * message is bounded by the leg's own budget constant OVERALL — the leg is trimmed
+ * (and its `truncated` set) until it fits, never sent over-cap.
  *
  * Spec #3246 — a region-scoped pair adds exactly ONE `REGION:` line between the
- * header and the outline, and the fitter charges it first. A whole-app pair has
- * no region and therefore produces the byte-identical shipped message (R-1.2).
+ * header and the leg, and the fitter charges it first.
+ *
+ * Spec #3290 — the label names the leg (`SNAPSHOT:` / `OUTLINE:`), so the model can
+ * tell which reading it holds; the label's bytes are deducted by the fitter as
+ * well.
  */
 export function companionScreenContextContent(options?: CompanionAskOptions): string | null {
   const screen = options?.screen;
@@ -267,8 +326,8 @@ export function companionScreenContextContent(options?: CompanionAskOptions): st
   const header = screenContextHeader(options?.description);
   const region = screen.region;
   const regionLine = region === undefined ? '' : screenRegionContextLine(region);
-  const fitted = fitScreenContextOutline(screen.outline, options?.description, region);
-  return `${header}${regionLine}${SCREEN_CONTEXT_OUTLINE_LABEL}${serializeOutline(fitted)}`;
+  const fitted = fitScreenContextStructuredLeg(screen.structured, options?.description, region);
+  return `${header}${regionLine}${screenContextLegLabel(fitted)}${serializeStructuredLeg(fitted)}`;
 }
 
 /**
