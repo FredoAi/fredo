@@ -260,6 +260,26 @@ pub(crate) fn audit_record_flow(a: &ActionArgs) -> anyhow::Result<()> {
     // a `BLOCKED:` line, `return Ok(())`): exit 0, nothing posted, no label swap,
     // the draft KEPT. A non-zero exit would break the `audit-record` contract and
     // the pins assert the posted-comment count, never an exit code.
+    //
+    // THE MALFORMED ARM IS ASYMMETRIC BY VERDICT, and that asymmetry is the fix for
+    // a two-exit deadlock (#3357). `audit` has exactly ONE exit producer —
+    // `audit-record` (domain/guards.rs `Phase::Audit` requires the `## Audit Verdict`
+    // comment, and no other action posts one) — so an arm that refuses BOTH verdicts
+    // makes the phase unreachable in both directions: `audit → post-audit` is closed
+    // AND `audit → <restart phase>` is closed, and nothing else in the model can move
+    // the issue. The two verdicts make DIFFERENT claims, so they do not deserve the
+    // same gate:
+    //   * `success` CLAIMS completeness ("every declared AC is MET"). A declaration
+    //     the machine cannot parse is a claim it cannot judge, so it stays REFUSED —
+    //     but the refusal must name a remedy a LIVE role can execute (see below),
+    //     because a refusal whose only fix no dispatchable actor can perform is the
+    //     same deadlock one layer out.
+    //   * `restart` makes NO completeness claim ("the work is wrong, redo it"). It
+    //     needs no per-AC table to be actionable, and blocking it bought no safety —
+    //     it only froze the issue. It therefore takes the SAME documented path as the
+    //     `Absent` arm: post, and SAY that no completeness check was applied.
+    // The forcing function survives: a malformed body can never reach `done`, because
+    // the success arm still refuses it on every round it is presented.
     let issue_body = get_issue(issue)?.map(|i| i.body).unwrap_or_default();
     match declared_ac_ids(&issue_body) {
         AcDeclaration::Absent => {
@@ -271,14 +291,33 @@ pub(crate) fn audit_record_flow(a: &ActionArgs) -> anyhow::Result<()> {
             );
         }
         AcDeclaration::Malformed(why) => {
-            let msg = format!(
-                "cannot record the audit verdict: the issue body's acceptance-criteria declaration is malformed - {}",
-                why
+            // `--verdict` is not validated elsewhere, so the arms are EXPLICIT: only a
+            // literal `restart` takes the post path. Anything else (a `success` claim,
+            // or an unrecognised value) is refused — never silently posted as if it
+            // made no claim.
+            if verdict != "restart" {
+                // A success claim over an unreadable declaration is exactly the
+                // silent-incompleteness class #3352 closed — keep it refused. The
+                // remedy names the actor that can actually perform it: `edit-issue`
+                // is refused in `audit` for every actor except `product-owner`
+                // (app/issues.rs), so the body correction is the PO's, and the
+                // Orchestrator dispatches the PO at intake.
+                let msg = format!(
+                    "cannot record a SUCCESS verdict: the issue body's acceptance-criteria declaration is malformed - {}. A success verdict claims every declared AC is MET, and that claim cannot be judged against a declaration the machine cannot read. Remedy: correct the issue body's `## Acceptance criteria` bullets to the NUMBERED form (`- [ ] <n>. <observable>`) via `edit-issue --body-file <draft>` as product-owner (the only actor permitted to replace the body once a round is live), then re-run audit-record. A RESTART verdict makes no completeness claim and may be recorded now.",
+                    why
+                );
+                append_event_attrs(issue, "guard.fired", &a.actor, "audit", "blocked", &msg,
+                    &[("guardId", "audit_ac_coverage"), ("guardKey", "audit_verdict_ac_declaration_malformed"), ("failureClass", "malformed_ac_declaration"), ("site", "audit-record")])?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+            // A restart: post it. Name the malformation AND the remedy, so the defect
+            // is visible on stdout and can be corrected in parallel — never as a
+            // precondition that freezes the round.
+            println!(
+                "NOTE: #{} carries a MALFORMED `## Acceptance criteria` declaration ({}) — a restart verdict makes no completeness claim, so it is posted without a per-AC completeness check. This still blocks a SUCCESS verdict: correct the body's numbered bullets (product-owner, `edit-issue`) before the round's success verdict.",
+                issue, why
             );
-            append_event_attrs(issue, "guard.fired", &a.actor, "audit", "blocked", &msg,
-                &[("guardId", "audit_ac_coverage"), ("guardKey", "audit_verdict_ac_coverage"), ("failureClass", "incomplete_audit_verdict"), ("site", "audit-record")])?;
-            println!("BLOCKED: {}", msg);
-            return Ok(());
         }
         AcDeclaration::Declared(ids) => {
             if let Some((guard_id, guard_key, failure_class, msg)) = audit_verdict_ac_refusal(&detail, &ids) {

@@ -2826,12 +2826,26 @@ Test-Script "audit-record posts when the issue declares no acceptance criteria" 
   }
 }
 
-# (d) A MALFORMED declaration is refused and the malformation is NAMED -- never a
-#     bare "0 of 0" with an empty missing-id list, which would be
-#     indistinguishable from a complete verdict.
-Test-Script "audit-record refuses a malformed acceptance-criteria block" {
+# (d) A MALFORMED declaration blocks a SUCCESS verdict (the completeness claim cannot
+#     be judged) but NOT a RESTART (#3357). The asymmetry is the fix for a two-exit
+#     deadlock: `audit` has exactly ONE exit producer -- `audit-record` -- so an arm
+#     that refused BOTH verdicts left `audit -> post-audit` AND `audit -> <restart
+#     phase>` unreachable, and nothing else in the model can move the issue.
+#
+#     The forcing function survives because a malformed body can never reach `done`:
+#     the success arm refuses it on every round it is presented. And the refusal must
+#     name a remedy a LIVE role can execute -- `edit-issue` is refused in `audit` for
+#     every actor except `product-owner` (app/issues.rs), so a refusal that did not
+#     name the PO would be the same deadlock one layer out.
+#
+#     Both malformed SHAPES are exercised (zero bullets; heading as the body's last
+#     line), each on the arm it now governs, so the pin cannot pass by measuring only
+#     the shape it was written against.
+Test-Script "audit-record refuses a malformed AC block for SUCCESS but posts a RESTART (#3357)" {
   # Zero bullets: the heading is followed immediately by another `## ` heading.
   $body1 = "# temp: audit ac malformed`n`n## Acceptance criteria`n`n## Out of scope`n`n- [ ] 1. This bullet declares nothing here.`n"
+  # The heading as the body's LAST line (no trailing newline) is malformed too.
+  $body2 = "# temp: audit ac malformed last`n`n## Acceptance criteria"
   $url = Mock-IssueCreate "temp: audit ac malformed" $body1 "audit"
   $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
   $m = [regex]::Match($urlStr, "issues/(\d+)")
@@ -2843,20 +2857,56 @@ Test-Script "audit-record refuses a malformed acceptance-criteria block" {
   $dir2 = $null
   try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # SUCCESS needs the verification gate CLEARED first, else the malformed arm is
+    # never reached and this pin would measure the evidence gate instead. Post a
+    # live-policy PASS exactly as the tester does.
+    [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1 | Out-Null
+
+    # (d1) SUCCESS over a malformed declaration is REFUSED, by name, with a remedy a
+    #      dispatchable actor can perform.
     New-AcVerdictDraft $draft @("AC1")
-    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict success --body-file $draft 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $outStr" }
-    if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal, got: $outStr" }
+    if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal for success, got: $outStr" }
     if ($outStr -notmatch "malformed") { throw "the refusal must name the malformation, got: $outStr" }
     if ($outStr -match "0 of 0") { throw "a malformed declaration must NOT read as a bare '0 of 0', got: $outStr" }
-    if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "a malformed declaration must post zero comments" }
-    if (@(Get-AcGuardEvents $issueNum).Count -ne 1) { throw "expected one guard.fired for the malformed declaration" }
+    # The remedy must be EXECUTABLE: name the actor and the action.
+    if ($outStr -notmatch "product-owner") { throw "the success refusal must name product-owner (the only actor that may edit-issue mid-round), got: $outStr" }
+    if ($outStr -notmatch "edit-issue") { throw "the success refusal must name the edit-issue remedy, got: $outStr" }
+    if ($outStr -notmatch "RESTART") { throw "the refusal must state that a restart may still be recorded, got: $outStr" }
+    $succComments = @(Mock-IssueComments $issueNum)
+    # ONE comment exists -- the tester's Tests Runs, posted above. The refusal adds none.
+    if ($succComments.Count -ne 1) { throw "a refused success must post ZERO additional comments, got $($succComments.Count): $($succComments -join '|')" }
+    if ($succComments[0] -match "## Audit Verdict") { throw "no Audit Verdict may be posted over a malformed declaration, got: $($succComments[0])" }
+    $gf = @(Get-AcGuardEvents $issueNum)
+    if ($gf.Count -ne 1) { throw "expected one guard.fired for the malformed success, got $($gf.Count)" }
+    if ($gf[0].attributes.failureClass -ne "malformed_ac_declaration") { throw "expected failureClass=malformed_ac_declaration, got: $($gf[0].attributes.failureClass)" }
     $st = Mock-IssueState $issueNum
-    if ($st.Labels -notcontains "audit") { throw "the label set must stay 'audit', got: $($st.Labels)" }
+    if ($st.Labels -notcontains "audit") { throw "a refused success must leave the label 'audit', got: $($st.Labels)" }
+    if ($st.Labels -contains "post-audit") { throw "a refused success must not swap the label, got: $($st.Labels)" }
 
-    # The heading as the body's LAST line (no trailing newline) is malformed too.
-    $body2 = "# temp: audit ac malformed last`n`n## Acceptance criteria"
+    # (d2) RESTART over the SAME malformed declaration POSTS. This is the exit that
+    #      was deadlocked: the phase must be movable when the work is wrong.
+    New-AcVerdictDraft $draft @("AC1")
+    $out2 = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -ne 0) { throw "the restart must post (exit 0), got exit ${LASTEXITCODE}: $out2Str" }
+    if ($out2Str -match "BLOCKED:") { throw "a restart makes no completeness claim and must NOT be refused, got: $out2Str" }
+    if ($out2Str -notmatch "NOTE:") { throw "the restart over a malformed declaration must SAY no completeness check was applied, got: $out2Str" }
+    if ($out2Str -notmatch "malformed") { throw "the NOTE must name the malformation, got: $out2Str" }
+    if ($out2Str -match "0 of 0") { throw "must NOT read as a bare '0 of 0', got: $out2Str" }
+    $afterComments = @(Mock-IssueComments $issueNum)
+    if ($afterComments.Count -ne 2) { throw "the restart must post ONE Audit Verdict (2 total with Tests Runs), got $($afterComments.Count): $($afterComments -join '|')" }
+    if (($afterComments -join "`n") -notmatch "## Audit Verdict") { throw "the restart must post the Audit Verdict, got: $($afterComments -join '|')" }
+    $st2 = Mock-IssueState $issueNum
+    if ($st2.Labels -notcontains "post-audit") { throw "a posted restart swaps audit -> post-audit, got: $($st2.Labels)" }
+    # No SECOND guard.fired: the restart was posted, not refused.
+    if (@(Get-AcGuardEvents $issueNum).Count -ne 1) { throw "a posted restart must fire no additional guard" }
+
+    # (d3) The SECOND malformed shape (heading as the body's last line) posts a restart
+    #      too -- a pin that measured only the zero-bullet shape would not see it.
     $url2 = Mock-IssueCreate "temp: audit ac malformed last" $body2 "audit"
     $url2Str = if ($url2 -is [array]) { $url2 -join "" } else { "$url2" }
     $m2 = [regex]::Match($url2Str, "issues/(\d+)")
@@ -2866,15 +2916,20 @@ Test-Script "audit-record refuses a malformed acceptance-criteria block" {
     $draft2 = "$dir2/audit-verdict-d2.md"
     New-Item -ItemType Directory -Path $dir2 -Force | Out-Null
     New-AcVerdictDraft $draft2 @("AC1")
-    $out2 = & rust-script $ps --issue $issueNum2 --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft2 2>&1
-    $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
-    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $out2Str" }
-    if ($out2Str -notmatch "malformed") { throw "a heading as the body's last line must be refused as malformed, got: $out2Str" }
-    if ($out2Str -match "0 of 0") { throw "must NOT read as a bare '0 of 0', got: $out2Str" }
-    if (@(Mock-IssueComments $issueNum2).Count -ne 0) { throw "the last-line malformation must post zero comments" }
+    $out3 = & rust-script $ps --issue $issueNum2 --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft2 2>&1
+    $out3Str = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
+    if ($LASTEXITCODE -ne 0) { throw "the last-line malformation restart must post (exit 0), got exit ${LASTEXITCODE}: $out3Str" }
+    if ($out3Str -match "BLOCKED:") { throw "a heading as the body's last line must not block a restart, got: $out3Str" }
+    if ($out3Str -notmatch "malformed") { throw "the NOTE must name the last-line malformation, got: $out3Str" }
+    if ($out3Str -match "0 of 0") { throw "must NOT read as a bare '0 of 0', got: $out3Str" }
+    if (@(Mock-IssueComments $issueNum2).Count -ne 1) { throw "the last-line malformation restart must post ONE comment, got $(@(Mock-IssueComments $issueNum2).Count)" }
+    # ... and still REFUSES a success on the same shape (the forcing function holds).
+    $out4 = & rust-script $ps --issue $issueNum2 --agent auditor --action audit-record --verdict success --body-file $draft2 2>&1
+    $out4Str = if ($out4 -is [array]) { $out4 -join "`n" } else { "$out4" }
+    if ($out4Str -notmatch "BLOCKED:") { throw "the last-line malformation must still block a success, got: $out4Str" }
     Remove-Item $dir2 -Recurse -Force -ErrorAction SilentlyContinue
     Mock-Cleanup $issueNum2
-    return "malformed declaration refused by name (zero bullets; heading as last line), 0 posts (#$issueNum, #$issueNum2)"
+    return "malformed AC block: SUCCESS refused naming product-owner+edit-issue (0 posts, 1 guard.fired); RESTART posts with NOTE on both shapes, label -> post-audit (#$issueNum, #$issueNum2)"
   } finally {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     if ($dir2) { Remove-Item $dir2 -Recurse -Force -ErrorAction SilentlyContinue }
@@ -4080,6 +4135,77 @@ Test-Script "chain-deny family is last for every agent (no allow can win a chain
   }
   if ($failures.Count -gt 0) { throw "chain-order gaps: $($failures -join '; ')" }
   return "chain-deny family last for $($agents.Count) agents; every allow prefix still denied behind a chain"
+}
+
+# ── subagent dispatch: the orchestrator's dispatchable set (#3357) ────────────
+# A `subagent` grant is a CAPABILITY, and an unnecessary one is a widening
+# (G-534). The orchestrator is the ONE role that dispatches the pipeline, so its
+# set must equal exactly the roles whose actions it must be able to request — and
+# it must be pinned in BOTH directions, because a "grant everything" pass would
+# otherwise argue with nothing.
+#
+# The gap this closes was a STANDING one, not a #3357 quirk: the Orchestrator is
+# the role that dispatches the Product Owner at intake, and the PO was absent from
+# its allowlist. It bit when an issue body blocked its own audit gate — `edit-issue`
+# is refused in implementation/testing/audit for every actor EXCEPT product-owner
+# (app/issues.rs), so the actor that could fix the body could not be dispatched and
+# the actor that could dispatch could not make the edit. A dispatchable set that
+# drifts from "the roles this role must be able to request" is a deadlock with no
+# owner, and nothing reddened on it.
+#
+# The DENY cells are the load-bearing half: every other pipeline role stays denied,
+# so the set cannot silently become "everything" and a role added later falls into
+# the deny set by default rather than inheriting a grant nobody argued for.
+Test-Script "orchestrator dispatches exactly its pipeline roles; product-owner included (#3357)" {
+  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $allRoles = @($config.agents.PSObject.Properties.Name)
+  # The MINIMAL set with its reason per role (G-534). Product-owner's reason is the
+  # load-bearing one: it is the ONLY actor permitted to replace an issue body once a
+  # round is live, so the role that runs the phases must be able to dispatch it.
+  $expectedDispatchable = @(
+    "software-architect", "ui-ux-expert", "qa-expert", "developer", "tester",
+    "auditor", "curator", "toolsmith", "machinist", "product-owner"
+  )
+  $failures = @()
+  $visited = 0
+
+  # (A) ALLOW for every enumerated holder.
+  foreach ($role in $expectedDispatchable) {
+    $visited++
+    if ($allRoles -notcontains $role) { $failures += "role '$role' is absent from opencode.json - the enumeration is stale"; continue }
+    $eff = Get-PermissionEffect "orchestrator" "subagent" $role
+    if ($eff -ne "allow") { $failures += "orchestrator cannot dispatch '$role' (subagent=$eff, expected allow)" }
+  }
+
+  # (B) DENY for every role NOT in the set. Read from the LIVE agent population, so a
+  # role added later falls into the deny set by default (deny-by-default is testable,
+  # not declarative). `orchestrator` cannot dispatch itself, and that cell is asserted
+  # rather than skipped.
+  foreach ($role in $allRoles) {
+    if ($expectedDispatchable -contains $role) { continue }
+    $visited++
+    $eff = Get-PermissionEffect "orchestrator" "subagent" $role
+    if ($eff -ne "deny") { $failures += "orchestrator can dispatch '$role' (subagent=$eff, expected deny) - granted to a role outside the minimal set" }
+  }
+
+  # (C) The wildcard deny must be PRESENT and must win nothing it should not: an
+  # unlisted role resolves to deny through it. Asserted explicitly because a missing
+  # `subagent:* deny` would make every unlisted role fall through to opencode's
+  # default, which this pin could not otherwise see.
+  if ((Get-PermissionEffect "orchestrator" "subagent" "zz-not-a-role") -ne "deny") {
+    $failures += "orchestrator: an unlisted subagent resolves to allow - the wildcard deny is missing"
+  }
+  $visited++
+
+  # (D) A ZERO/partial population is a FAILED INSTRUMENT (G-524): the pin must have
+  # visited every cell it claims (the enumerated set + every non-member role + the
+  # wildcard probe), so a shrinking enumeration cannot stay green.
+  $expectedCells = $expectedDispatchable.Count + ($allRoles.Count - $expectedDispatchable.Count) + 1
+  if ($visited -ne $expectedCells) {
+    $failures += "visited $visited cells, expected $expectedCells - the enumeration is not the population it claims"
+  }
+  if ($failures.Count -gt 0) { throw "subagent dispatch gaps: $($failures -join '; ')" }
+  return "orchestrator dispatches $($expectedDispatchable.Count) roles (incl. product-owner); $($allRoles.Count - $expectedDispatchable.Count) other roles + an unlisted name denied ($visited cells)"
 }
 
 # The repair must HEAL an array an earlier append already left exposed — a NO-OP
