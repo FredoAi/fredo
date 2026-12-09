@@ -337,8 +337,9 @@ clear_comment_cache(issue);
     let _ = std::fs::remove_file(&tmp);
     let mut verdict_attrs: Vec<(&str, &str)> = vec![("verdict", verdict), ("phase", phase)];
     if let Some(rc) = root_cause_attr { verdict_attrs.push(rc); }
-    // Spec size (best-effort): parsed from the posted plan's Effort line so
-    // rounds/rework can be normalized by size in trend analysis.
+    // Spec size (best-effort): parsed from the posted plan's Effort line so the
+    // `health` read verb can report the un-normalised `Spec size:` figure and the
+    // A1 cap can read the plan sizing — not a size-normalised rework denominator.
     let sp = if verdict == "success" { parse_story_points(issue) } else { None };
     let sp_str = sp.map(|pts| pts.to_string());
     if let Some(s) = &sp_str {
