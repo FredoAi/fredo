@@ -2704,7 +2704,7 @@ Test-Script "audit-record refuses a verdict that omits a declared AC id" {
     $before = [System.IO.File]::ReadAllText($draft)
     $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
-    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit $LASTEXITCODE: $outStr" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $outStr" }
     if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal, got: $outStr" }
     if ($outStr -notmatch "missing: AC3\.") { throw "expected the refusal to name AC3 alone, got: $outStr" }
     if ($outStr -match "AC1") { throw "the refusal must not name AC1 (it was judged), got: $outStr" }
@@ -2728,7 +2728,7 @@ Test-Script "audit-record refuses a verdict that omits a declared AC id" {
     New-AcVerdictDraft $draft @("AC1", "AC3")
     $out2 = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
-    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit $LASTEXITCODE: $out2Str" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $out2Str" }
     if ($out2Str -notmatch "missing: AC2\.") { throw "expected the refusal to name AC2 alone (a checked bullet is declared), got: $out2Str" }
     if ($out2Str -match "AC1") { throw "the refusal must not name AC1, got: $out2Str" }
     if ($out2Str -match "AC3") { throw "the refusal must not name AC3, got: $out2Str" }
@@ -2739,7 +2739,7 @@ Test-Script "audit-record refuses a verdict that omits a declared AC id" {
     New-AcVerdictDraft $draft @("AC1")
     $out3 = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $out3Str = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
-    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit $LASTEXITCODE: $out3Str" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $out3Str" }
     if ($out3Str -notmatch "missing: AC2, AC3\.") { throw "expected EVERY missing id, sorted (AC2, AC3), got: $out3Str" }
     if ($out3Str -notmatch "1 of 3 declared acceptance criteria") { throw "expected '1 of 3 declared', got: $out3Str" }
     if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "invocation 3 must post zero comments" }
@@ -2769,7 +2769,7 @@ Test-Script "audit-record posts a complete verdict (one judged row per declared 
     New-AcVerdictDraft $draft @("AC1", "AC2", "AC3")
     $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
-    if ($LASTEXITCODE -ne 0) { throw "a complete verdict must post (exit 0), got exit $LASTEXITCODE: $outStr" }
+    if ($LASTEXITCODE -ne 0) { throw "a complete verdict must post (exit 0), got exit ${LASTEXITCODE}: $outStr" }
     if ($outStr -match "BLOCKED:") { throw "a complete verdict must NOT be refused, got: $outStr" }
     $comments = @(Mock-IssueComments $issueNum)
     if ($comments.Count -ne 1) { throw "expected exactly ONE posted comment, got $($comments.Count): $($comments -join '|')" }
@@ -2810,7 +2810,7 @@ Test-Script "audit-record posts when the issue declares no acceptance criteria" 
     New-AcVerdictDraft $draft @("AC1")
     $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
-    if ($LASTEXITCODE -ne 0) { throw "the Absent arm must post (exit 0), got exit $LASTEXITCODE: $outStr" }
+    if ($LASTEXITCODE -ne 0) { throw "the Absent arm must post (exit 0), got exit ${LASTEXITCODE}: $outStr" }
     if ($outStr -match "BLOCKED:") { throw "an issue that declares nothing must not be refused, got: $outStr" }
     if ($outStr -notmatch "NOTE:") { throw "the Absent arm must print a NOTE, got: $outStr" }
     $comments = @(Mock-IssueComments $issueNum)
@@ -2846,7 +2846,7 @@ Test-Script "audit-record refuses a malformed acceptance-criteria block" {
     New-AcVerdictDraft $draft @("AC1")
     $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
-    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit $LASTEXITCODE: $outStr" }
+    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $outStr" }
     if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal, got: $outStr" }
     if ($outStr -notmatch "malformed") { throw "the refusal must name the malformation, got: $outStr" }
     if ($outStr -match "0 of 0") { throw "a malformed declaration must NOT read as a bare '0 of 0', got: $outStr" }
@@ -2868,7 +2868,7 @@ Test-Script "audit-record refuses a malformed acceptance-criteria block" {
     New-AcVerdictDraft $draft2 @("AC1")
     $out2 = & rust-script $ps --issue $issueNum2 --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft2 2>&1
     $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
-    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit $LASTEXITCODE: $out2Str" }
+    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $out2Str" }
     if ($out2Str -notmatch "malformed") { throw "a heading as the body's last line must be refused as malformed, got: $out2Str" }
     if ($out2Str -match "0 of 0") { throw "must NOT read as a bare '0 of 0', got: $out2Str" }
     if (@(Mock-IssueComments $issueNum2).Count -ne 0) { throw "the last-line malformation must post zero comments" }
