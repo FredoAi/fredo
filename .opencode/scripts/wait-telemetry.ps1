@@ -13,15 +13,20 @@
 
   Pipeline state is served by the embedded PostgreSQL cluster (the only store
   since Spec #3005). Reads go through the managed `psql` (database `fredo`, the
-  Fredo application database since Spec #3036) at the env's ephemeral PG port. Resolve the port with -PgPort, or -Manifest
-  (which records ports.pg); when the port reads 0 a re-resolve is required
-  (G-307) - re-run dev-env.ps1 -Action Up (or Status) and pass the fresh port.
+  Fredo application database since Spec #3036) at the env's ephemeral PG port.
+  Resolve the port with -PgPort, or -Manifest (which records ports.pg); a stale
+  `ports.pg: 0` is repaired from that env's `postgres/postmaster.pid` line 4
+  (G-307), so no second argument is needed -- re-run dev-env.ps1 -Action Up (or
+  Status) only if the port still cannot be resolved.
 
-  Password resolution (never logged): -PgPassword, then $env:PGPASSWORD, then
-  the first non-blank line of $env:FREDO_PG_PASSWORD_FILE (the product seam),
-  then the documented loopback-only fallback. In a running app the password
-  lives in the OS keychain (service `fredo.postgres`, account
-  `loopback:password`); supply it via -PgPassword / $env:PGPASSWORD.
+  Password resolution (never logged): -PgPassword (default $env:PGPASSWORD),
+  then the first non-blank line of $env:FREDO_PG_PASSWORD_FILE (the product
+  seam), then the OS keychain entry (service `fredo.postgres`, account
+  `loopback:password` -- read through the committed
+  `.opencode/scripts/pg-credential.psm1`, never hand-rolled), then the
+  documented loopback-only fallback. The resolved CHANNEL is printed to stderr
+  as `PG_PASSWORD_SOURCE=<explicit|password-file|keychain|fallback>`; the secret
+  itself is never printed or logged.
 
   Success criterion: the query returns at least one row. A bare `0` aggregate
   result (e.g. `SELECT COUNT(*) ...` with zero matches) counts as zero rows,
@@ -49,11 +54,13 @@
 
 .PARAMETER PgPort
   PostgreSQL loopback port. >0 selects the managed-psql engine. 0 => resolve
-  from -Manifest (ports.pg); if still 0 => usage error (G-307 re-resolve).
+  from -Manifest (ports.pg), then that env's postmaster.pid line 4; if still
+  0 => usage error (G-307 re-resolve).
 
 .PARAMETER Manifest
   Env process-manifest path (<env-root>/manifest.json). Resolves ports.pg when
-  -PgPort is not given.
+  -PgPort is not given; its own directory is the env root whose
+  postgres/postmaster.pid line 4 repairs a stale 0.
 
 .PARAMETER PgHost
   PostgreSQL host. Default: 127.0.0.1.
@@ -65,8 +72,8 @@
   PostgreSQL database. Default: fredo (the Fredo application database, Spec #3036).
 
 .PARAMETER PgPassword
-  PostgreSQL password. Default: $env:PGPASSWORD (then FREDO_PG_PASSWORD_FILE,
-  then the loopback-only fallback). Never printed.
+  PostgreSQL password. Default: $env:PGPASSWORD (then the OS keychain entry,
+  then FREDO_PG_PASSWORD_FILE, then the loopback-only fallback). Never printed.
 
 .EXAMPLE
   powershell -File .opencode/scripts/wait-telemetry.ps1 -Query "SELECT session_id, span_name FROM telemetry_spans WHERE span_name='fredo.session'" -PgPort 64217 -Attempts 20 -IntervalSec 15
@@ -75,7 +82,7 @@
 #>
 
 param(
-  [Parameter(Mandatory = $true)]
+  # Required for a poll; optional only for -SelfTest (the instrument's own pin).
   [string]$Query,
 
   [ValidateRange(1, 1000)]
@@ -87,20 +94,20 @@ param(
   # PostgreSQL read lever (G-284/G-307): >0 selects the managed-psql engine.
   [int]$PgPort = 0,
 
-  # Env process-manifest path; resolves ports.pg when -PgPort is not given.
+  # Env process-manifest path; resolves ports.pg when -PgPort is not given, and
+  # its own directory is the env root whose postmaster.pid line 4 repairs a 0.
   [string]$Manifest = "",
 
   [string]$PgHost = "127.0.0.1",
   [string]$PgUser = "postgres",
   [string]$PgDatabase = "fredo",
-  [string]$PgPassword = $env:PGPASSWORD
+  [string]$PgPassword = $env:PGPASSWORD,
+
+  # Run the credential/port resolver's hermetic self-test (no psql, no cluster).
+  [switch]$SelfTest
 )
 
 $ErrorActionPreference = "Stop"
-
-# Documented loopback-only fallback (never the live secret; used when the OS
-# keychain is unavailable and no password was supplied).
-$FallbackPassword = "fredo-loopback-fallback"
 
 function Write-Info {
   param([string]$Message, [string]$Color = "Gray")
@@ -110,6 +117,28 @@ function Write-Info {
 function Write-Fail {
   param([string]$Message)
   Write-Host "ERROR: $Message" -ForegroundColor Red
+}
+
+# -- The ONE credential/port resolver (G-375) -----------------------------------
+# Imported FIRST: both the port rung and the password rung come from it, and no
+# helper re-derives either by hand. Only CHANNELS/labels are ever echoed.
+$pgCredentialModule = Join-Path $PSScriptRoot "pg-credential.psm1"
+if (-not (Test-Path -LiteralPath $pgCredentialModule -PathType Leaf)) {
+  Write-Fail "pg-credential.psm1 not found next to wait-telemetry.ps1 (the ONE credential/port resolver)."
+  exit 2
+}
+Import-Module $pgCredentialModule -Force -ErrorAction Stop
+
+if ($SelfTest) {
+  $selfTestOut = @(Invoke-PgCredentialSelfTest)
+  $selfTestOut | ForEach-Object { Write-Host $_ }
+  if ($selfTestOut -match '^SELFTEST: PASS') { exit 0 }
+  exit 1
+}
+
+if ([string]::IsNullOrWhiteSpace($Query)) {
+  Write-Fail "Query is required (a SELECT/WITH statement), unless -SelfTest is given."
+  exit 2
 }
 
 # -- Guardrail: read-only queries only (mirrors telemetry-query.ps1) -----------
@@ -156,16 +185,15 @@ if ($Manifest) {
   }
 }
 
-$pgPortResolved = 0
-if ($PgPort -gt 0) {
-  $pgPortResolved = $PgPort
-} elseif ($manifestPgPort -gt 0) {
-  $pgPortResolved = $manifestPgPort
-}
+$pgPortResolution = Resolve-PgPort -ExplicitPort $PgPort -ManifestPort $manifestPgPort -Manifest $Manifest
+$pgPortResolved = $pgPortResolution.Port
 
 if ($pgPortResolved -le 0) {
-  Write-Fail "PostgreSQL port unresolved (0). Re-resolve it (G-307): read pg_supervisor_status, or re-run dev-env.ps1 -Action Up / Status, then pass the fresh -PgPort (or -Manifest with ports.pg)."
+  Write-Fail "PostgreSQL port unresolved (0). Re-resolve it (G-307): read pg_supervisor_status, re-run dev-env.ps1 -Action Up / Status, then pass the fresh -PgPort, or pass -Manifest pointing at the env root (its postmaster.pid line 4 is read automatically)."
   exit 2
+}
+if ($pgPortResolution.Source -ne "explicit") {
+  [Console]::Error.WriteLine("PG_PORT_SOURCE=$($pgPortResolution.Source) PG_PORT=$pgPortResolved")
 }
 
 # -- Locate the managed psql binary -------------------------------------------
@@ -206,22 +234,17 @@ if (-not $psqlBin) {
 }
 
 # -- Resolve the password (never logged) ---------------------------------------
-if (-not $PgPassword) {
-  $pwFile = $env:FREDO_PG_PASSWORD_FILE
-  if ($pwFile -and (Test-Path -LiteralPath $pwFile)) {
-    try {
-      foreach ($line in Get-Content -LiteralPath $pwFile) {
-        if ($line -and $line.Trim() -ne "") {
-          $PgPassword = $line.Trim()
-          break
-        }
-      }
-    } catch {
-    }
-  }
-}
-if (-not $PgPassword) {
-  $PgPassword = $FallbackPassword
+# The module was imported at the top (one resolver for the whole pipeline, G-375):
+# explicit -> password file -> the OS keychain -> the documented fallback. The
+# COMMITTED keychain read lives there, so no round hand-rolls credential/P-Invoke
+# code again. Only the CHANNEL is echoed; the secret never reaches stdout,
+# stderr, or an error string.
+$pgCredential = Resolve-PgPassword -Explicit $PgPassword -PasswordFile $env:FREDO_PG_PASSWORD_FILE
+$PgPassword = $pgCredential.Value
+$keychainNote = if ($pgCredential.Source -eq "keychain") { "" } elseif ($pgCredential.KeychainError -ne 0) { " (keychain read failed: win32=$($pgCredential.KeychainError))" } else { "" }
+[Console]::Error.WriteLine("PG_PASSWORD_SOURCE=$($pgCredential.Source)$keychainNote")
+if ($pgCredential.Source -eq "fallback") {
+  [Console]::Error.WriteLine("WARN: no credential from -PgPassword/env/file/keychain - using the documented loopback-only fallback (it will be rejected by a cluster that generated its own password; report this as a tooling gap with the env id/slot).")
 }
 
 # G-263: never block on an interactive password prompt; bound the connect.

@@ -25,17 +25,20 @@ Span lifecycle:
 
 The store is the managed embedded PostgreSQL cluster. It has **no fixed file path** — connect through the managed `psql` at the running cluster's loopback port:
 
-1. **Port:** read it from the app's `pg_supervisor_status` (the `port` field). For an isolated dev env, the manifest records it as `ports.pg` (`-Manifest`).
-2. **Database / user:** database `fredo` (the Fredo application database, Spec #3036), user `postgres` (the unchanged bootstrap superuser role), host `127.0.0.1`.
-3. **Password:** the generated loopback password lives in the **OS keychain** (service `fredo.postgres`, account `loopback:password`). Supply it with `-PgPassword` (or `$env:PGPASSWORD`); the wrapper also reads `$env:FREDO_PG_PASSWORD_FILE` (first non-blank line), then the documented loopback-only fallback. The password is never printed or logged. **Isolated-env gap (G-375):** in an isolated per-issue env the keychain credential can be unreachable through a sandbox and the documented fallback rejected; that is a TOOLING GAP to report (env id/slot + the exact failed command) — do NOT hand-roll credential/P-Invoke code.
+1. **Port:** read it from the app's `pg_supervisor_status` (the `port` field), or the env manifest's `ports.pg` (`-Manifest`). **When `ports.pg` reads `0` (G-307) the wrapper repairs it itself** from `<env-root>/postgres/postmaster.pid` — the server-written file whose **line 1 is the postmaster PID and line 4 is the bound port** (line 8 is `ready`). So `-Manifest <env-root>/manifest.json` is enough on a stale manifest; a live round does not hand-read that file. Only when *neither* the manifest nor the pid file yields a port does the wrapper refuse (`PostgreSQL port unresolved (0)`) — never guess, never scan.
+2. **Database / user:** database **`fredo`** (the Fredo application database, Spec #3036 — `-d postgres` fails with `database "postgres" does not exist`, which reads like an auth failure and is not one), user `postgres` (the unchanged bootstrap superuser role), host `127.0.0.1`.
+3. **Password — the wrapper resolves it, in this order:** `-PgPassword` (its default is `$env:PGPASSWORD`) → the first non-blank line of `$env:FREDO_PG_PASSWORD_FILE` → **the OS keychain** (service `fredo.postgres`, account `loopback:password`; Windows target name `loopback:password.fredo.postgres`, read through the committed `.opencode/scripts/pg-credential.psm1`) → the documented loopback-only fallback. **The keychain rung is committed — never hand-roll `CredRead`/P-Invoke/`cmdkey` code** (that hand-roll is exactly what G-375's six recurrences were). The wrapper prints the resolved **channel** to stderr as `PG_PASSWORD_SOURCE=<explicit|password-file|keychain|fallback>` (plus `PG_PORT_SOURCE=` when the port came from the manifest or the pid file) so a receipt can name it; the secret itself is never printed or logged. `FREDO_PG_KEYCHAIN_DISABLED=1` forces the fallback path (the product's own test seam).
+   - **A `password-file` or `fallback` source is a named caveat, not a silent substitution:** a cluster that generated its own keychain password rejects the fallback (`password authentication failed`). Read the `PG_PASSWORD_SOURCE` line before concluding anything about the store, and report a genuinely unreachable keychain as a tooling gap (env id/slot + the exact command) rather than falling back to an unquoted substitute.
 
-> **G-307:** the ephemeral port can read `0` on a stale manifest/status. When it does, a re-resolve is required — re-run `dev-env.ps1 -Action Up` (or `-Action Status`) and pass the fresh `-PgPort`. Never guess a port.
+> **`-SelfTest`:** both this wrapper and `.opencode/scripts/wait-telemetry.ps1` expose `-SelfTest`, which runs the credential/port resolver's hermetic controls (precedence ladder, keychain-before-fallback, the `postmaster.pid` line-4 rung in both directions, the absent-target P/Invoke, and a sentinel proving the secret is never printed). No psql, no cluster, no secret. Use it to prove the instrument before trusting a `fallback` reading.
+
+> **G-307:** the ephemeral port can read `0` on a stale manifest/status. The wrapper now repairs that from the pid file (step 1); if it still reports `0`, re-resolve with `dev-env.ps1 -Action Up` (or `-Action Status`) and pass the fresh `-PgPort`. Never guess a port.
 
 The wrapper locates the managed `psql` automatically (under the shared PostgreSQL install dir, or on `PATH`) and bounds the connect with `PGCONNECT_TIMEOUT=10`.
 
 ## Isolated Environments (Spec #2944)
 
-An isolated dev environment runs its own PostgreSQL cluster on its own ephemeral port, recorded as `ports.pg` in that environment's process manifest `<env-root>/manifest.json`. Pass `-Manifest` to resolve `ports.pg`; never read a sibling environment's cluster.
+An isolated dev environment runs its own PostgreSQL cluster on its own ephemeral port, recorded as `ports.pg` in that environment's process manifest `<env-root>/manifest.json`. Pass `-Manifest` to resolve `ports.pg`; never read a sibling environment's cluster. When `ports.pg` reads `0`, the wrapper reads that env's `postgres/postmaster.pid` line 4 itself, so the same `-Manifest` invocation still works (G-307).
 
 ```powershell
 powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
@@ -48,7 +51,7 @@ powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
   -PgPort 64217
 ```
 
-Always state which store (and port) produced the evidence. If `ports.pg` reads `0` (G-307), re-resolve and disclose it. If the app pool holds all server connections and `psql` is refused (`too many clients`), use the named app-pool fallback (`telemetry_get_stats` / `feature_data_read`) and disclose the substitution.
+Always state which store (and port) produced the evidence. If `ports.pg` reads `0` (G-307) the wrapper repairs it from the env's `postmaster.pid` line 4 — disclose the resolved `PG_PORT_SOURCE=` channel. If the app pool holds all server connections and `psql` is refused (`too many clients`), use the named app-pool fallback (`telemetry_get_stats` / `feature_data_read`) and disclose the substitution.
 
 ## CLI Reference
 
@@ -59,18 +62,23 @@ powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
   [-Limit 1000] `
   [-Manifest <env-root>/manifest.json] `
   [-PgPort <env pg port>] [-PgHost 127.0.0.1] [-PgUser postgres] [-PgDatabase fredo] [-PgPassword <pw>]
+  [-SelfTest]
+
+# Prove the credential/port resolver before trusting a reading (no cluster needed):
+powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -SelfTest
 ```
 
 ### Parameters
 
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `-Query`  | Yes      | —       | SQL SELECT query (without trailing LIMIT — appended automatically). Must be read-only. |
+| `-Query`  | Yes (except `-SelfTest`) | — | SQL SELECT query (without trailing LIMIT — appended automatically). Must be read-only. |
 | `-Format` | No       | `table` | Output format: `json` (JSON array), `md` (markdown table), `table` (psql aligned table) |
 | `-Limit`  | No       | `1000`  | Maximum rows returned. Appended as `LIMIT N` unless query already contains `LIMIT`. |
-| `-Manifest` | No     | (empty) | Env process-manifest path (`<env-root>/manifest.json`). Resolves `ports.pg`. Explicit `-PgPort` wins. |
-| `-PgPort` | No       | `0`     | PostgreSQL loopback port (G-284/G-307). `>0` selects the managed-`psql` engine. `0` ⇒ the `-Manifest` `ports.pg` when present; else a usage error (re-resolve). |
-| `-PgHost` / `-PgUser` / `-PgDatabase` / `-PgPassword` | No | `127.0.0.1` / `postgres` / `fredo` / `$env:PGPASSWORD` | PostgreSQL connection fields (the database default is `fredo` — the Fredo application database, Spec #3036; the user stays the unchanged `postgres` role). Password resolution: param → `$env:PGPASSWORD` → `FREDO_PG_PASSWORD_FILE` → loopback fallback. |
+| `-Manifest` | No     | (empty) | Env process-manifest path (`<env-root>/manifest.json`). Resolves `ports.pg`; its own directory is the env root whose `postgres/postmaster.pid` line 4 repairs a stale `0`. Explicit `-PgPort` wins. |
+| `-PgPort` | No       | `0`     | PostgreSQL loopback port (G-284/G-307). `>0` selects the managed-`psql` engine. `0` ⇒ the `-Manifest` `ports.pg`, then that env's `postmaster.pid` line 4; else a usage error (re-resolve). |
+| `-PgHost` / `-PgUser` / `-PgDatabase` / `-PgPassword` | No | `127.0.0.1` / `postgres` / `fredo` / `$env:PGPASSWORD` | PostgreSQL connection fields (the database default is `fredo` — the Fredo application database, Spec #3036; the user stays the unchanged `postgres` role). Password resolution: param → `$env:PGPASSWORD` → `FREDO_PG_PASSWORD_FILE` → the OS keychain → loopback fallback (see [Connecting to the Store](#connecting-to-the-store)). |
+| `-SelfTest` | No     | off | Run the credential/port resolver's hermetic self-test (no psql, no cluster, no secret printed). |
 
 ### Guardrails (enforced by the wrapper)
 
