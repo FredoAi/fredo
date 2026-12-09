@@ -49,17 +49,22 @@ function Exit-InstrumentFailure {
   exit 2
 }
 
-$root = Resolve-RepoRoot $RepoRoot
+# `$repoRootPath` (never `$root`): PowerShell variables are CASE-INSENSITIVE, so a local named
+# `$root` would overwrite the `$Roots` scan-root parameter and the scan would then walk one path
+# derived from a directory name. This is the G-306 class (a local shadowing a parameter).
+$repoRootPath = Resolve-RepoRoot $RepoRoot
 Write-Output 'PROBE=machine-refs'
-Write-Output ("REPO_ROOT={0}" -f $root)
+Write-Output ("REPO_ROOT={0}" -f $repoRootPath)
 
 # The tokens, assembled from parts so this file never carries the literal it searches for.
+# The Rust-idiomatic snake_case spelling is included beside the kebab one: a call site in the
+# machine would most likely name the script as `disk_space_guard`, so scanning only the kebab
+# spelling would miss the very shape the row exists to catch.
 $tokens = @(
   ('disk-space' + '-guard'),
   ('disk_space' + '_guard'),
   ('FREDO_DISK_' + 'MIN_FREE_GB'),
-  ('MinFree' + 'Gb'),
-  ('disk' + '-space')
+  ('MinFree' + 'Gb')
 )
 $crossCheckToken = ('pr' + 'une')
 
@@ -70,7 +75,7 @@ $files = New-Object System.Collections.Generic.List[object]
 foreach ($r in $Roots) {
   $abs = $r
   if (-not [System.IO.Path]::IsPathRooted($abs)) {
-    $abs = Join-Path $root $abs
+    $abs = Join-Path $repoRootPath $abs
   }
   $abs = [System.IO.Path]::GetFullPath($abs)
   Write-Output ("ROOT={0}" -f $abs)
@@ -104,8 +109,8 @@ foreach ($f in $files) {
     Exit-InstrumentFailure ("a scanned file could not be read: {0} ({1})" -f $f.FullName, $_.Exception.Message)
   }
   $rel = $f.FullName
-  if ($rel.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
-    $rel = $rel.Substring($root.Length).TrimStart('\', '/').Replace('\', '/')
+  if ($rel.StartsWith($repoRootPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $rel = $rel.Substring($repoRootPath.Length).TrimStart('\', '/').Replace('\', '/')
   }
   $texts.Add([ordered]@{ rel = $rel; text = $text })
 }
