@@ -335,7 +335,15 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         Some(qw) => println!("Queue wait: {:.1}h avg (backlog -> planning, {} measured specs)", qw, queue_wait_specs),
         None => println!("Queue wait:  n/a (backlog -> planning, {} measured specs)", queue_wait_specs),
     }
-    println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, computed_wip, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS);
+    // AC-6: `CONSISTENT`/`INCONSISTENT` mean "the three figures agree", NOT "the check
+    // could not run". On the no-completed-cycle arm the human line must make an explicit
+    // NON-CLAIM (n/a), never a confident CONSISTENT — the JSON keeps the two-value
+    // `verdict` enum + the `measured:false` qualifier (AC-6's binding contract).
+    if measured {
+        println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, computed_wip, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS);
+    } else {
+        println!("Little's Law: WIP={} computed=n/a n/a (insufficient completed data — no completed cycle)", in_flight);
+    }
     // Trunk-write bypass: the direct-commit class that made seven unauthorised trunk
     // commits invisible to every gate on 2026-11-27/28. Surfaced in the health report
     // as a MEASUREMENT beside the other pipeline signals — reported, never gated, and
