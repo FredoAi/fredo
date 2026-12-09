@@ -170,8 +170,8 @@ const SCOPE = [
       'the description+pair path: description.ts (resolver), screenOutline.ts (projector), ' +
       'screenContext.ts (composition), captureTarget.ts (THE HOST CAPTURE SEAM — rect resolution + ' +
       'captureTargetRegion for BOTH the built-in and installed branches), injection.ts (the turn ' +
-      'facts / the taught + perAppEntries witness), installedOutline.ts (the installed-tier outline ' +
-      'client), measurement.ts (the AC-4 record parser), index.ts (barrel)',
+      'facts / the taught + perAppEntries witness), companionBinding.ts (the instance-scoped bound ' +
+      'read; Spec #3350), measurement.ts (the AC-4 record parser), index.ts (barrel)',
   },
   {
     path: 'apps/ui/src/shared/companion/grounding.ts',
@@ -209,13 +209,17 @@ const SCOPE = [
     path: 'apps/tauri/src-tauri/src/applications/installed_apps/beacon.rs',
     kind: 'file',
     lang: 'rs',
-    role: 'the beacon ingress transport — the installed-tier outline leg (R-5b names "the transport")',
+    role:
+      'the beacon ingress transport — the installed-tier AGENT-SNAPSHOT read (the outline read pair ' +
+      'is retired by #3350; R-5b names "the transport")',
   },
   {
     path: 'apps/tauri/src-tauri/src/applications/installed_apps/bootstrap.js',
     kind: 'file',
     lang: 'js',
-    role: 'the child-side reporter the host evals into an installed document',
+    role:
+      'the child-side bootstrap the host evals into an installed document (mounts the app; the ' +
+      'reporter now lives in agent_seam.js — Spec #3350)',
   },
   {
     path: 'apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js',
