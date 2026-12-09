@@ -1,0 +1,27 @@
+{
+  "agent": {
+    "build": {
+      "description": "The default primary agent (model-config fixture: the LEGACY singular shape).",
+      "mode": "primary",
+      "model": "commandcode/deepseek/deepseek-v4.1-flash",
+      "reasoningEffort": "high"
+    }
+  },
+  "providers": {
+    "commandcode": {
+      "models": {
+        "deepseek/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "body": {
+            "temperature": 1.0,
+            "top_p": 0.95
+          }
+        }
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "buffer": 200000
+  }
+}
