@@ -81,14 +81,21 @@ $source = 'file'
 if ($Rev -and $Rev.Trim().Length -gt 0) {
   $source = 'git:' + $Rev
   $spec = ('{0}:{1}' -f $Rev, $rel)
+  # `2>$null` (not `2>&1`) so git's stderr never becomes a PowerShell ErrorRecord: under
+  # $ErrorActionPreference = 'Stop' an ErrorRecord from a native command can terminate, which
+  # would report a missing blob as an invocation fault. The exit code is the reading.
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
   try {
-    $raw = & git -C $root show $spec 2>&1
+    $raw = & git -C $root show $spec 2>$null
     $gitExit = $LASTEXITCODE
   } catch {
+    $ErrorActionPreference = $prevEap
     Exit-InstrumentFailure ("git could not be invoked for {0}: {1}" -f $spec, $_.Exception.Message)
   }
+  $ErrorActionPreference = $prevEap
   if ($gitExit -ne 0) {
-    Exit-InstrumentFailure ("git show {0} exited {1}: {2}" -f $spec, $gitExit, (($raw | Out-String).Trim()))
+    Exit-InstrumentFailure ("git show {0} exited {1} - the revision or the path does not resolve at that revision" -f $spec, $gitExit)
   }
   $lines = @($raw | ForEach-Object { [string]$_ })
 } else {
@@ -125,16 +132,22 @@ foreach ($line in $lines) {
   if ($hm.Success) {
     $kind = 'table'
     if ($line -match '^\s*\[\[') { $kind = 'array-of-tables' }
-    # `entries` (never `keys`) - OrderedDictionary exposes a .Keys property, so a field named
-    # `keys` would be shadowed by it and the entry list would silently read as the table names.
-    $current = [ordered]@{ name = $hm.Groups[1].Value.Trim(); kind = $kind; line = $lineNo; entries = New-Object System.Collections.Generic.List[object] }
+    # A PSCustomObject (not an OrderedDictionary): a dictionary exposes .Keys/.Count as .NET
+    # members, so a field named `keys` or `count` would be SHADOWED by them and the entry list
+    # would silently read as the table names. Object properties cannot be shadowed that way.
+    $current = [pscustomobject]@{
+      name    = $hm.Groups[1].Value.Trim()
+      kind    = $kind
+      line    = $lineNo
+      entries = New-Object System.Collections.Generic.List[object]
+    }
     $tables.Add($current)
     continue
   }
   if ($null -eq $current) { continue }
   $em = [regex]::Match($line, $entryRe)
   if ($em.Success) {
-    $current.entries.Add([ordered]@{ name = $em.Groups[1].Value; value = $em.Groups[2].Value.Trim() })
+    $current.entries.Add([pscustomobject]@{ name = $em.Groups[1].Value; value = $em.Groups[2].Value.Trim() })
   }
 }
 
