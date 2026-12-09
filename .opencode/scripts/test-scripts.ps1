@@ -10543,6 +10543,8 @@ $scripts = @(
   "check-a11y-rows-declared.ps1",
   "check-ui-structure-retained.ps1",
   "cargo-isolated.ps1",
+  "build-output-gc.ps1",
+  "disk-space-guard.ps1",
   "window-a11y.ps1",
   "product-subtree-diff.ps1",
   "guard-universe.ps1",
