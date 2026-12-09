@@ -53,6 +53,7 @@ import {
   ATTR_INPUT_TOKENS,
   ATTR_IS_SUBAGENT,
   ATTR_MODEL,
+  ATTR_MODEL_CONFIG_VERSION,
   ATTR_OUTPUT_TOKENS,
   ATTR_PROMPT_LENGTH,
   ATTR_PROVIDER,
@@ -94,6 +95,7 @@ import {
   GEN_AI_OUTPUT_MESSAGES,
   GEN_AI_PROVIDER_NAME,
   GEN_AI_REQUEST_MODEL,
+  GEN_AI_REQUEST_REASONING_LEVEL,
   GEN_AI_RESPONSE_FINISH_REASONS,
   GEN_AI_RESPONSE_MODEL,
   GEN_AI_TOOL_CALL_ARGUMENTS,
@@ -255,6 +257,9 @@ function harness(): Harness {
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
     registeredSessions: new Set(),
+    // Spec #3342: a populated index, so the frozen LLM key sets include the
+    // three model-configuration attributes (the "present" world).
+    modelConfig: new Map([["build", { version: "0123456789ab", reasoningLevel: "high" }]]),
     suppressParentRouting: false,
     onExporterFlush: () => {},
   } as unknown as HandlerContext;
@@ -599,12 +604,15 @@ describe("contract A: full primary session", () => {
         ATTR_CACHE_READ_TOKENS,
         ATTR_COST_USD,
         ATTR_DURATION_MS,
+        GEN_AI_AGENT_NAME,
         GEN_AI_CONVERSATION_ID,
         GEN_AI_INPUT_MESSAGES,
+        ATTR_MODEL_CONFIG_VERSION,
         ATTR_OP_NAME,
         GEN_AI_OUTPUT_MESSAGES,
         GEN_AI_PROVIDER_NAME,
         GEN_AI_REQUEST_MODEL,
+        GEN_AI_REQUEST_REASONING_LEVEL,
         GEN_AI_RESPONSE_FINISH_REASONS,
         GEN_AI_RESPONSE_MODEL,
         GEN_AI_USAGE_INPUT_TOKENS,
@@ -624,6 +632,10 @@ describe("contract A: full primary session", () => {
     expect(keysOf(completed)).not.toContain(GEN_AI_USAGE_REASONING_OUTPUT_TOKENS);
     expect(keysOf(completed)).not.toContain(GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS);
     expect(keysOf(completed)).not.toContain(GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS);
+    // Spec #3342: exactly ONE Fredo model-configuration key on the family.
+    expect(keysOf(completed).filter((key) => key.startsWith("fredo.model_config."))).toEqual([
+      ATTR_MODEL_CONFIG_VERSION,
+    ]);
   });
 
   test("the failed fredo.llm span carries the exact frozen attribute KEY set", () => {
@@ -633,11 +645,14 @@ describe("contract A: full primary session", () => {
         FLAT.agent,
         ATTR_AGENT_TYPE,
         ATTR_DURATION_MS,
+        GEN_AI_AGENT_NAME,
         GEN_AI_CONVERSATION_ID,
         GEN_AI_INPUT_MESSAGES,
+        ATTR_MODEL_CONFIG_VERSION,
         ATTR_OP_NAME,
         GEN_AI_PROVIDER_NAME,
         GEN_AI_REQUEST_MODEL,
+        GEN_AI_REQUEST_REASONING_LEVEL,
         ATTR_MODEL,
         FLAT.prompt,
         ATTR_PROVIDER,

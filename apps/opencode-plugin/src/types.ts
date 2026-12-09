@@ -9,6 +9,7 @@
 import type { Context, Counter, Histogram, Span, SpanContext, Tracer } from "@opentelemetry/api";
 import type { LogRecord } from "@opentelemetry/api-logs";
 import type { Plugin } from "@opencode/plugin";
+import type { ModelConfigEntry } from "./model-config";
 
 /**
  * ── V2 authoring contract (Spec #3197 ST-1) ──────────────────────────────────
@@ -265,6 +266,18 @@ export type HandlerContext = {
   messageMeta: Map<string, MessageMeta>;
   /** Child-completion snapshots keyed by PARENT session id (Spec #2745 R-2). */
   pendingChildCompletions: Map<string, PendingChildCompletion>;
+  /**
+   * Per-agent model-configuration identity, built ONCE at plugin init (Spec
+   * #3342 ST-2): `buildModelConfigIndex(loadModelConfigFiles())` — derived from
+   * the active configuration's content, keyed by agent name.
+   *
+   * Read by `startLlmSpan` (handlers/message.ts) to stamp
+   * `fredo.model_config.version` / `gen_ai.request.reasoning.level` on the
+   * `fredo.llm` span at CREATION. An EMPTY map is the correct value when no
+   * configuration resolves: every turn then omits both keys (AC5) — never a
+   * placeholder.
+   */
+  modelConfig: Map<string, ModelConfigEntry>;
   /**
    * Sessions already REGISTERED (Spec #3197 round 2, F-3) — the exactly-once guard
    * for `ensureSessionRegistered`.

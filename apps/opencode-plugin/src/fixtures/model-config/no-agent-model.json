@@ -1,0 +1,27 @@
+{
+  "agents": {
+    "build": {
+      "description": "The default primary agent (model-config fixture: declares NO model).",
+      "mode": "primary",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" }
+      ]
+    }
+  },
+  "providers": {
+    "commandcode": {
+      "models": {
+        "deepseek/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "settings": {
+            "reasoningEffort": "high"
+          }
+        }
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "buffer": 200000
+  }
+}

@@ -170,6 +170,7 @@ function contextFor(providers: InMemoryProviders): HandlerContext {
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
     registeredSessions: new Set(),
+    modelConfig: new Map(),
     suppressParentRouting: false,
     onExporterFlush: () => forceFlushOtel(providers),
   };

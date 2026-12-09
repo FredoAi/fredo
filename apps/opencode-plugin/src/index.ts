@@ -43,6 +43,7 @@ import { appendFileSync } from "node:fs";
 import { ROOT_CONTEXT, type Span, type SpanContext } from "@opentelemetry/api";
 import pkg from "../package.json" with { type: "json" };
 import { loadConfig } from "./config";
+import { buildModelConfigIndex, loadModelConfigFiles } from "./model-config";
 import { pluginLog } from "./log";
 import { claimSession } from "./util";
 import { probeEndpoint } from "./probe";
@@ -393,6 +394,15 @@ export const fredoPluginDefinition = Plugin.define({
     const pendingChildCompletions = new Map<string, PendingChildCompletion>();
     const registeredSessions = new Set<string>();
 
+    // ── Model-configuration identity (Spec #3342 ST-2) ───────────────────
+    // Built ONCE here, at plugin init, from the ACTIVE configuration's content
+    // (the derivation lives in model-config.ts). Read per `fredo.llm` span at
+    // creation. An unresolved configuration yields an EMPTY map, so every turn
+    // then omits the version/effort keys — absence is the correct value (AC5),
+    // never a placeholder. The configuration's contents and its resolved path
+    // are never logged or emitted; only the 12-hex digest leaves this process.
+    const modelConfig = buildModelConfigIndex(loadModelConfigFiles());
+
     const ctx: HandlerContext = {
       log: pluginLog,
       emitLog: (record) => {
@@ -422,6 +432,7 @@ export const fredoPluginDefinition = Plugin.define({
       messageMeta,
       pendingChildCompletions,
       registeredSessions,
+      modelConfig,
       suppressParentRouting: SUPPRESS_PARENT_ROUTING,
       // Deterministic exporter flush, bound to EVERY terminal session close
       // (execution.succeeded|failed|interrupted and session.idle) rather than to

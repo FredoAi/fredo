@@ -1,0 +1,37 @@
+{
+  "agents": {
+    "build": {
+      "description": "The default primary agent (model-config fixture: era A).",
+      "mode": "primary",
+      "model": "commandcode/deepseek/deepseek-v4.1-flash",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "allow" }
+      ]
+    }
+  },
+  "providers": {
+    "commandcode": {
+      "models": {
+        "deepseek/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "settings": {
+            "reasoningEffort": "high"
+          },
+          "body": {
+            "temperature": 1.0,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          }
+        }
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "buffer": 200000
+  }
+}

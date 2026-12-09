@@ -9,6 +9,8 @@
  */
 
 import type { SpanContext, Link, Attributes } from "@opentelemetry/api";
+import { isModelConfigVersion } from "./model-config";
+import { ATTR_MODEL_CONFIG_VERSION } from "./telemetry-constants";
 
 // ── gen_ai.operation.name Values ────────────────────────────────────────────
 
@@ -52,6 +54,16 @@ export const GEN_AI_PROVIDER_NAME = "gen_ai.provider.name" as const;
 
 /** Requested model on LLM span creation. */
 export const GEN_AI_REQUEST_MODEL = "gen_ai.request.model" as const;
+
+/**
+ * Reasoning/thinking effort requested for the inference (Spec #3342).
+ *
+ * OTel GenAI registry key — `gen-ai/client-inference.md`: *"The reasoning or
+ * thinking effort level requested for a GenAI model"* (Recommended / When
+ * applicable, note 19: *"The value SHOULD be the exact string value sent to the
+ * provider"*). Emitted on `fredo.llm` at span creation.
+ */
+export const GEN_AI_REQUEST_REASONING_LEVEL = "gen_ai.request.reasoning.level" as const;
 
 /** Resolved model on completed LLM spans. */
 export const GEN_AI_RESPONSE_MODEL = "gen_ai.response.model" as const;
@@ -313,6 +325,46 @@ export function genAiToolCallResultAttr(output: string | undefined): Attributes 
 export function genAiAgentNameAttr(agentName: string | undefined): Attributes {
   if (!agentName || agentName === "unknown") return {};
   return { [GEN_AI_AGENT_NAME]: agentName };
+}
+
+/**
+ * Spec #3342 R-3: Build the gen_ai.request.reasoning.level attribute.
+ *
+ * The value is the configuration's EXACT `reasoningEffort` string — never
+ * normalized, translated or title-cased (registry note 19). Omitted when the
+ * effort is unresolved ("unknown" is the plugin's sentinel; the caller passes
+ * `undefined` when the configuration declares none), so an unresolved effort is
+ * an ABSENT KEY, never a placeholder (AC5).
+ *
+ * @param level - The resolved reasoning/thinking effort.
+ * @returns An Attributes object or empty object if the level is unresolved.
+ */
+export function genAiReasoningLevelAttr(level: string | undefined): Attributes {
+  if (!level || level === "unknown") return {};
+  return { [GEN_AI_REQUEST_REASONING_LEVEL]: level };
+}
+
+/**
+ * Spec #3342 R-1: Build the `fredo.model_config.version` attribute.
+ *
+ * Fredo-namespaced ON PURPOSE. The OTel GenAI registry defines no key for a
+ * *configuration identity*: the two version-shaped keys it does define
+ * (`gen_ai.prompt.name` / `gen_ai.prompt.version`) are defined for prompt
+ * TEMPLATES, so using them for a model-configuration version would be the
+ * semantic substitution ENGINEERING_RULES forbids. This follows the repo's own
+ * precedent for a registry-less concept (`telemetry-constants.ts` `child_*`).
+ *
+ * Fail-closed: `{}` unless the value is a well-formed `^[0-9a-f]{12}$` token —
+ * a fabricated or malformed value is never emitted (AC5). The predicate is
+ * `model-config.ts`'s `isModelConfigVersion`, so producer and emitter share ONE
+ * definition of the format.
+ *
+ * @param version - The derived model-configuration version.
+ * @returns An Attributes object or empty object if the value is malformed.
+ */
+export function fredoModelConfigVersionAttr(version: string | undefined): Attributes {
+  if (!isModelConfigVersion(version)) return {};
+  return { [ATTR_MODEL_CONFIG_VERSION]: version };
 }
 
 /**

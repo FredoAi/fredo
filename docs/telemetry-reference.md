@@ -29,6 +29,7 @@ Ground truth of the GenAI telemetry Fredo actually receives from the agent CLIs 
 | `gen_ai.operation.name` | top-level | Operation name (`chat`, `execute_tool`, `invoke_agent`). | ✅ |
 | `gen_ai.provider.name` | top-level | Provider (`deepseek`, `openai`, …). | ✅ |
 | `gen_ai.request.model` | top-level | Model requested. | ✅ |
+| `gen_ai.request.reasoning.level` | top-level | Reasoning/thinking effort requested for the inference — the active configuration's exact `reasoningEffort` string (`high`, `max`, …), stamped on `fredo.llm` at span creation (Spec #3342). Absent when no effort is resolvable. | ✅ |
 | `gen_ai.response.model` | top-level | Model that responded. | ✅ |
 | `gen_ai.response.finish_reasons` | top-level | Array of finish reasons. | ✅ |
 | `gen_ai.conversation.id` | top-level | Conversation/session ID. | ✅ |
@@ -36,7 +37,7 @@ Ground truth of the GenAI telemetry Fredo actually receives from the agent CLIs 
 | `gen_ai.usage.output_tokens` | top-level | Output token count. | ✅ |
 | `gen_ai.usage.cache_read.input_tokens` | top-level | Cached-input tokens read. | ✅ |
 | `gen_ai.usage.reasoning.output_tokens` | top-level | Reasoning tokens. | ✅ |
-| `gen_ai.agent.name` | top-level | Subagent name (agent spans). | ✅ |
+| `gen_ai.agent.name` | top-level | Agent/subagent name — agent (`fredo.session`) and tool spans, and (Spec #3342) **also every `fredo.llm` turn span**, where its value is the same agent label the flat `agent` key carries. | ✅ |
 | `gen_ai.tool.name` | top-level | Tool name. | ✅ |
 | `gen_ai.tool.call.id` | top-level | Tool call ID. | ✅ |
 | `gen_ai.tool.call.arguments` | top-level | Tool arguments. | ✅ |
@@ -82,6 +83,7 @@ Ground truth of the GenAI telemetry Fredo actually receives from the agent CLIs 
 | `qa.marker` | top-level | QA test marker. | ✅ |
 | `event_type` / `transport` | top-level | Event type + transport (hook/otlp_*). | ✅ |
 | `error` | top-level | Error object (on error spans). | ✅ |
+| `fredo.model_config.version` | top-level | **Model-configuration identity** on `fredo.llm` (Spec #3342) — 12 lowercase hex characters, `sha256(canonicalJson(projection))[0..12]` over the agent's behavioural configuration (model ref + `#variant`, the provider-model `settings`/`body`/`limit`/`variants` block, and the top-level `compaction`). **Emitted by the OpenCode plugin at span creation — NOT added by the Rust adapter**, which only persists it verbatim. Absent (never `null`/`"unknown"`) when no configuration resolves. Deliberately Fredo-namespaced: the OTel GenAI registry defines no configuration-identity key (`gen_ai.prompt.version` is for prompt *templates*). | ✅ |
 
 ### 1.3 Span lifecycle / status
 
