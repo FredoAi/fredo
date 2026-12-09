@@ -434,7 +434,11 @@ pub(crate) fn post_pending_comments(issue: u32, actor: &str, phase: &str, from: 
         // never receives an unparseable verdict or unviewable evidence. The gate is
         // shared with `reconcile-verdict` (one implementation, no bypass).
         if fname == "tests-runs.md" {
-            if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&body) {
+            // The second evidence mode (#3368) resolves a relative image reference
+            // against the draft body's OWN directory — the same directory the
+            // fail-closed pre-check (`pending_tests_runs_content_refusal`) passes.
+            let draft_dir = p.parent().unwrap_or(dir.as_path());
+            if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&body, draft_dir) {
                 let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", msg, &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "post-comments")]);
                 if gid == "G-013" {
                     println!("WARNING: tests-runs.md lacks a `Verdict:` line — not posting (template format). Fix the draft, then re-run post-comments.");
@@ -768,8 +772,15 @@ pub(crate) fn reconcile_verdict_flow(a: &ActionArgs) -> anyhow::Result<()> {
         ),
     };
     // The SAME content gate the draft flush applies — the supersede path is
-    // never a bypass of the verdict-line or evidence-renderability guards.
-    if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&raw) {
+    // never a bypass of the verdict-line or evidence-renderability guards. The
+    // second evidence mode (#3368) resolves a relative image reference against
+    // the body file's own directory, so the draft_dir is that file's parent.
+    let draft_dir = match a.body_file.as_deref() {
+        Some(f) => Path::new(f).parent().map(Path::to_path_buf),
+        None => conventional.parent().map(Path::to_path_buf),
+    };
+    let draft_dir = draft_dir.unwrap_or_else(|| PathBuf::from("."));
+    if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&raw, &draft_dir) {
         let _ = append_event_attrs(issue, "guard.fired", &a.actor, &phase, "blocked", msg,
             &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "reconcile-verdict")]);
         anyhow::bail!("{} — the superseding verdict must pass the same content gate", msg);

@@ -49,11 +49,273 @@ pub(crate) fn audit_verdict_is_success(body: &str) -> bool {
 }
 
 
+// ── Evidence renderability (Spec #3368) ──────────────────────────────────────
+//
+// The G-104 arm used to be a LINE-scoped scan: any line carrying an image
+// extension and not carrying `https://` was refused. That closed the dead-link
+// class but made the ONLY accepted evidence shape an already-uploaded URL, which
+// in turn forced an operator-side browser session (the `gh image` route). #3368
+// adds a SECOND MODE: a relative markdown image reference whose target is a real
+// file under the draft body file's own directory is accepted AND handed to the
+// poster, which uploads it with the post through the ordinary `gh` credential.
+//
+// It is one resolver, not a weaker gate. `evidence_plan` is the single
+// classifier; the gate returns its `refusal` and the poster consumes its
+// `attach`, so "accepted but not attached" is unrepresentable — there is no
+// second call that could disagree.
+
+/// The shape of a content-gate refusal: `(guardId, guardKey, failureClass,
+/// eventMessage)`. Named so the resolver's plan and the gate agree by type.
+pub(crate) type GateRefusal = (&'static str, &'static str, &'static str, &'static str);
+
+
+/// The G-104 refusal, BYTE-IDENTICAL to the tuple this gate has always returned.
+/// It is ONE named constant so the AC4 mutation control has a single, stable
+/// anchor: the pin replaces THIS line's value with `None`, observes the refusal
+/// disappear, restores the line byte-for-byte and observes it return. Never
+/// inline this tuple at a call site — the pin would then be mutating nothing.
+pub(crate) const G104_REFUSAL: GateRefusal = ("G-104", "tests_runs_evidence_renderability", "unviewable_evidence", "tests-runs draft refused: image reference without https:// (unviewable evidence)");
+
+
+/// One markdown image reference the resolver ACCEPTED for attachment.
+#[derive(Debug)]
+pub(crate) struct Attach {
+    /// The reference exactly as written in the body — the path `gh --attach`
+    /// receives, relative to the staged body's directory.
+    pub(crate) rel: String,
+    /// The resolved absolute path of the file to copy into the stage tree.
+    pub(crate) abs: PathBuf,
+    /// The construct's alt text, carried to `gh --attach <rel>#<alt>`.
+    pub(crate) alt: String,
+}
+
+
+/// The `gh --attach` ARGUMENT for this reference: `<rel>#<alt>`.
+///
+/// The `#<alt>` suffix is `gh`'s own convention for carrying a reference's alt
+/// text through the upload, and it is easy to get subtly wrong (an alt containing
+/// `#`, an empty alt). It lives here, on the type that owns both halves, so the
+/// poster (ST-2) formats the argument in exactly one place.
+impl std::fmt::Display for Attach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}#{}", self.rel, self.alt)
+    }
+}
+
+
+/// The classification of a `## Tests Runs` body's image references: the files to
+/// upload WITH the post, or the refusal that forbids posting it at all.
+#[derive(Debug)]
+pub(crate) struct EvidencePlan {
+    pub(crate) attach: Vec<Attach>,
+    pub(crate) refusal: Option<GateRefusal>,
+}
+
+
+/// The image-extension tokens the dead-link class is measured over.
+const IMAGE_EXTS: [&str; 5] = [".jpeg", ".jpg", ".png", ".webp", ".gif"];
+
+
+fn has_image_ext(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    IMAGE_EXTS.iter().any(|e| t.contains(e))
+}
+
+
+/// A markdown image construct `![alt](target)` located in `body`.
+struct ImageRef {
+    /// Byte span of the WHOLE construct (`![alt](target)`), alt included. That
+    /// is the masking unit: an alt text that is itself an image filename
+    /// (`![smoke.jpeg](https://…)`) must not be read as a dead token.
+    start: usize,
+    end: usize,
+    alt: String,
+    target: String,
+}
+
+
+/// Every markdown image construct in `body`, in document order. Only the
+/// `![alt](target)` form is recognised — an HTML `<img>` is out of scope.
+fn image_refs(body: &str) -> Vec<ImageRef> {
+    let bytes = body.as_bytes();
+    let mut refs = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            if let Some(r) = image_ref_at(body, i) {
+                i = r.end;
+                refs.push(r);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    refs
+}
+
+
+/// Parse ONE `![alt](target)` construct starting at byte `start` (the `!`).
+/// `None` when the `![` does not open a complete image construct. Every slice
+/// boundary is an ASCII delimiter, so no slice can split a UTF-8 char.
+fn image_ref_at(body: &str, start: usize) -> Option<ImageRef> {
+    let bytes = body.as_bytes();
+    let alt_start = start + 2;
+    let mut close_alt = alt_start;
+    while close_alt < bytes.len() && bytes[close_alt] != b']' {
+        close_alt += 1;
+    }
+    if close_alt + 1 >= bytes.len() || bytes[close_alt + 1] != b'(' {
+        return None;
+    }
+    let target_start = close_alt + 2;
+    let mut close_target = target_start;
+    while close_target < bytes.len() && bytes[close_target] != b')' {
+        close_target += 1;
+    }
+    if close_target >= bytes.len() {
+        return None;
+    }
+    Some(ImageRef {
+        start,
+        end: close_target + 1,
+        alt: body[alt_start..close_alt].to_string(),
+        target: body[target_start..close_target].to_string(),
+    })
+}
+
+
+/// The absolute path an ACCEPTED relative image reference resolves to, or `None`
+/// when the reference is not acceptable. Accepted means: a directory component
+/// is present, the path is not absolute (no leading separator, no drive prefix,
+/// no UNC), it is not a `.opencode/` scratch path, it carries no `..` segment,
+/// and the target is a FILE under `draft_dir`.
+fn accepted_relative_path(target: &str, draft_dir: &Path) -> Option<PathBuf> {
+    // AC2: a bare filename has no directory component — nothing to resolve it
+    // against, and it is exactly the shape that never rendered on GitHub.
+    if !target.contains('/') && !target.contains('\\') {
+        return None;
+    }
+    let lower = target.to_ascii_lowercase();
+    // A scratch path points at the machine's own tmp tree, not at shipped evidence.
+    if lower.starts_with(".opencode/") || lower.starts_with(".opencode\\") {
+        return None;
+    }
+    // Absolute: a leading separator (POSIX `/`, UNC `\\`) or a drive prefix `C:`.
+    if target.starts_with('/') || target.starts_with('\\') {
+        return None;
+    }
+    let b = target.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return None;
+    }
+    // A `..` segment escapes the draft directory (a file outside it is not the
+    // draft's own evidence).
+    if target.split(['/', '\\']).any(|seg| seg == "..") {
+        return None;
+    }
+    let abs = draft_dir.join(target);
+    if abs.is_file() { Some(abs) } else { None }
+}
+
+
+/// Blank out every accepted construct (alt included) and every `https://` URL,
+/// leaving the rest of the body intact, so an image-extension token OUTSIDE a
+/// markdown construct can be detected — that residue is the dead-link class.
+fn masked_residual(body: &str, refs: &[ImageRef]) -> String {
+    let mut masked = body.as_bytes().to_vec();
+    for r in refs {
+        for b in masked[r.start..r.end].iter_mut() {
+            *b = b' ';
+        }
+    }
+    mask_https_urls(&mut masked);
+    String::from_utf8_lossy(&masked).into_owned()
+}
+
+
+/// Blank out each `https://` URL token. A URL ends at whitespace or at a
+/// markdown/table delimiter, so a `.png` inside a linked URL is not read as a
+/// bare token (and a `user-attachments` URL is never dead evidence).
+fn mask_https_urls(masked: &mut [u8]) {
+    const NEEDLE: &[u8] = b"https://";
+    let lower = masked.to_ascii_lowercase();
+    let mut i = 0usize;
+    while i + NEEDLE.len() <= lower.len() {
+        if &lower[i..i + NEEDLE.len()] == NEEDLE {
+            let mut j = i + NEEDLE.len();
+            while j < masked.len() {
+                let c = masked[j];
+                if c.is_ascii_whitespace()
+                    || matches!(c, b')' | b']' | b'>' | b'"' | b'\'' | b',' | b'|')
+                {
+                    break;
+                }
+                j += 1;
+            }
+            for b in masked[i..j].iter_mut() {
+                *b = b' ';
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+
+/// The ONE resolver both the content gate and the verdict poster share.
+///
+/// `draft_dir` is the parent directory of the body file, so a relative image
+/// reference resolves against the directory the draft actually lives in.
+/// Classification, per markdown `![alt](target)` construct:
+///
+/// - `target` starts with `https://` → accept, attach nothing (it already renders).
+/// - `target` is a relative path WITH a directory component, is not absolute,
+///   is not a `.opencode/` scratch path, carries no `..` segment, and resolves to
+///   a file under `draft_dir` → accept, `Attach { rel, abs, alt }`.
+/// - anything else → `G104_REFUSAL` (a bare filename, an absolute/scratch path,
+///   a missing file).
+///
+/// Any image-extension token that survives masking of every accepted construct
+/// and every `https://` URL (a prose `Screenshot: ac1.jpeg`, a scratch bullet)
+/// → `G104_REFUSAL`. Duplicate targets dedupe by resolved absolute path.
+pub(crate) fn evidence_plan(body: &str, draft_dir: &Path) -> EvidencePlan {
+    let refs = image_refs(body);
+    let mut attach: Vec<Attach> = Vec::new();
+    for r in &refs {
+        let target = r.target.trim();
+        // An https:// reference already renders on GitHub — accept, attach nothing.
+        // Case-insensitive so the tolerance the line-scoped scan had is preserved.
+        if target.to_ascii_lowercase().starts_with("https://") {
+            continue;
+        }
+        match accepted_relative_path(target, draft_dir) {
+            None => return EvidencePlan { attach: Vec::new(), refusal: Some(G104_REFUSAL) },
+            Some(abs) => {
+                // Two refs to ONE file are one upload.
+                if attach.iter().any(|a| a.abs == abs) {
+                    continue;
+                }
+                attach.push(Attach { rel: target.to_string(), abs, alt: r.alt.clone() });
+            }
+        }
+    }
+    if has_image_ext(&masked_residual(body, &refs)) {
+        return EvidencePlan { attach: Vec::new(), refusal: Some(G104_REFUSAL) };
+    }
+    EvidencePlan { attach, refusal: None }
+}
+
+
 /// The content gate for a `## Tests Runs` verdict body — SHARED by the timeline
 /// draft flush and the `reconcile-verdict` action, so the supersede path can never
 /// become a bypass of the verdict-line (G-013) or evidence-renderability (G-104)
 /// gates. Returns `(guardId, guardKey, failureClass, eventMessage)` on refusal.
-pub(crate) fn tests_runs_content_refusal(body: &str) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+///
+/// `draft_dir` is the body file's parent directory: the second evidence mode
+/// resolves a relative image reference against it, so the fail-closed pre-check
+/// and the flush classify a draft IDENTICALLY.
+pub(crate) fn tests_runs_content_refusal(body: &str, draft_dir: &Path) -> Option<GateRefusal> {
     // PO feedback (#2688): a `## Tests Runs` body MUST carry a literal `Verdict:`
     // line (template format). A malformed header like `## Tests Runs -- PASS 7/7`
     // is REFUSED so the timeline never receives an unparseable verdict comment.
@@ -61,17 +323,24 @@ pub(crate) fn tests_runs_content_refusal(body: &str) -> Option<(&'static str, &'
         return Some(("G-013", "tests_runs_verdict_line", "unparseable_verdict_comment",
             "tests-runs draft refused: no literal Verdict: line"));
     }
-    // Evidence-renderability guard (#2756): a screenshot referenced by bare
-    // filename or local scratch path can never render or even open as a link on
-    // GitHub. Every image reference in a verdict MUST be an `https://` URL.
-    let has_dead_image_ref = body.lines().any(|l| {
-        let t = l.to_lowercase();
-        (t.contains(".jpeg") || t.contains(".jpg") || t.contains(".png") || t.contains(".webp") || t.contains(".gif"))
-            && !t.contains("https://")
-    });
-    if has_dead_image_ref {
-        return Some(("G-104", "tests_runs_evidence_renderability", "unviewable_evidence",
-            "tests-runs draft refused: image reference without https:// (unviewable evidence)"));
+    // Evidence-renderability guard (#2756, second mode #3368): a screenshot that
+    // can never render or even open as a link on GitHub is refused. The accepted
+    // shapes are an `https://` URL and a relative reference to a real file under
+    // the draft's own directory (uploaded with the post). The gate's decision is
+    // the plan's `refusal`; the same call's `attach` is the poster's input.
+    let EvidencePlan { attach, refusal } = evidence_plan(body, draft_dir);
+    if let Some(refusal) = refusal {
+        return Some(refusal);
+    }
+    // Every accepted reference is a file the POSTER will upload. Re-check
+    // existence at DECISION time: the plan resolved it moments ago, and a file
+    // that vanished in between would be a dead link this gate just admitted. An
+    // accepted set with nothing behind it is the one way the two halves of one
+    // plan could disagree, so it is refused here rather than assumed away.
+    for a in &attach {
+        if !a.abs.is_file() {
+            return Some(G104_REFUSAL);
+        }
     }
     // C2: a consumed draft is not durable evidence. A verdict citing a
     // `.opencode/tmp/<issue>/<draft>.md` path points at a file the transition
@@ -105,7 +374,9 @@ pub(crate) fn pending_tests_runs_content_refusal(issue: u32) -> Option<(String, 
     // Unattributed drafts are a different (already-fail-closed) gate — the flush keeps
     // them and nothing posts, but the round's verdict state is unaffected by them.
     if !body.to_lowercase().contains("*authored by") { return None; }
-    tests_runs_content_refusal(&body).map(|(gid, _, _, msg)| (gid.to_string(), msg.to_string()))
+    // The SAME `draft_dir` the flush will pass: the pending draft's own parent.
+    let draft_dir = p.parent()?;
+    tests_runs_content_refusal(&body, draft_dir).map(|(gid, _, _, msg)| (gid.to_string(), msg.to_string()))
 }
 
 
@@ -881,5 +1152,184 @@ mod ac_completeness_tests {
             None => panic!("zero judged rows must be refused when ids are declared"),
         };
         assert!(msg.contains("missing: AC1, AC2, AC3."), "got: {}", msg);
+    }
+}
+
+
+#[cfg(test)]
+mod evidence_plan_tests {
+    //! Executed coverage for the evidence gate's SECOND MODE (Spec #3368, ST-1):
+    //! `evidence_plan` is the one resolver the gate and the poster share, so the
+    //! accept and refuse branches are pinned here, on the crate the pipeline is
+    //! built from, without a PowerShell host. The harness pins that drive the real
+    //! post are ST-6's; these pins hold the classification contract itself.
+    use super::*;
+
+    /// A unique scratch draft directory carrying an `e2e/` child, so a relative
+    /// reference can be resolved to a REAL file.
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("fredo-evidence-plan-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("e2e")).expect("scratch draft dir");
+        dir
+    }
+
+    fn touch(dir: &Path, rel: &str) -> PathBuf {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).expect("scratch parent");
+        }
+        std::fs::write(&p, b"png").expect("scratch image");
+        p
+    }
+
+    fn plan(body: &str, dir: &Path) -> EvidencePlan {
+        evidence_plan(body, dir)
+    }
+
+    /// The G-104 tuple and message are BYTE-IDENTICAL to the pre-#3368 gate — the
+    /// second mode adds an acceptance branch, it never re-words the refusal.
+    #[test]
+    fn the_g104_refusal_is_byte_identical() {
+        assert_eq!(
+            G104_REFUSAL,
+            ("G-104", "tests_runs_evidence_renderability", "unviewable_evidence",
+             "tests-runs draft refused: image reference without https:// (unviewable evidence)")
+        );
+    }
+
+    /// An `https://` reference already renders on GitHub: accepted, nothing to attach.
+    #[test]
+    fn an_https_reference_is_accepted_with_no_attach() {
+        let dir = scratch("https");
+        let p = plan("| AC1 | PASS | ![ac1](https://github.com/user-attachments/assets/abc) |", &dir);
+        assert!(p.refusal.is_none(), "an https ref must be accepted");
+        assert!(p.attach.is_empty(), "an https ref must add no attach");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whole-construct masking: the ALT is an image filename and the construct is
+    /// still accepted. This is the shape the pre-existing acceptance control
+    /// carries — masking only the target would refuse a body that is correct today.
+    #[test]
+    fn an_https_reference_whose_alt_is_an_image_filename_is_accepted() {
+        let dir = scratch("https-alt");
+        let p = plan("## Tests Runs\n\n![smoke.jpeg](https://github.com/FredoAi/fredo/raw/spec/1/.opencode/evidence/1/smoke.jpeg)", &dir);
+        assert!(p.refusal.is_none(), "the alt text must be masked with the construct");
+        assert!(p.attach.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The second mode: a relative reference WITH a directory component whose
+    /// target is a real file under the draft's directory is accepted, and the
+    /// poster receives exactly the file to upload.
+    #[test]
+    fn a_relative_reference_to_a_real_file_is_accepted_for_attach() {
+        let dir = scratch("relative");
+        let abs = touch(&dir, "e2e/ac1.png");
+        let p = plan("| AC1 | PASS | ![AC1](e2e/ac1.png) |", &dir);
+        assert!(p.refusal.is_none(), "a real file under the draft dir must be accepted");
+        assert_eq!(p.attach.len(), 1);
+        assert_eq!(p.attach[0].rel, "e2e/ac1.png");
+        assert_eq!(p.attach[0].alt, "AC1");
+        assert_eq!(p.attach[0].abs, abs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two refs to ONE file are ONE upload.
+    #[test]
+    fn duplicate_targets_dedupe_by_resolved_path() {
+        let dir = scratch("dedupe");
+        touch(&dir, "e2e/ac1.png");
+        let p = plan("![one](e2e/ac1.png)\n![two](e2e/ac1.png)\n", &dir);
+        assert!(p.refusal.is_none());
+        assert_eq!(p.attach.len(), 1, "duplicate targets must dedupe to one attach");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC2: a bare filename has no directory component — refused, message unchanged.
+    #[test]
+    fn a_bare_filename_is_refused() {
+        let dir = scratch("bare");
+        touch(&dir, "ac1.png");
+        let p = plan("| AC1 | PASS | ![AC1](ac1.png) |", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        assert!(p.attach.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC2: an absolute path is refused even when the file exists.
+    #[test]
+    fn an_absolute_path_is_refused() {
+        let dir = scratch("absolute");
+        let p = plan("![AC1](C:/tmp/ac1.png)", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let p = plan("![AC1](/tmp/ac1.png)", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC2: a `.opencode/` scratch path is refused even when it resolves to a file.
+    #[test]
+    fn a_scratch_path_is_refused() {
+        let dir = scratch("scratch");
+        let p = plan("![AC1](.opencode/tmp/9/e2e/ac1.png)", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC2: a `..` segment escapes the draft directory — refused.
+    #[test]
+    fn a_dotdot_segment_is_refused() {
+        let dir = scratch("dotdot");
+        let p = plan("![AC1](e2e/../ac1.png)", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// REQ-3: a relative ref whose target is not a file under the draft's own
+    /// directory is refused — the accept branch checks existence, not shape.
+    #[test]
+    fn a_relative_reference_to_a_missing_file_is_refused() {
+        let dir = scratch("missing");
+        let p = plan("![AC1](e2e/missing.png)", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC2: an image-extension token OUTSIDE a markdown construct (a prose cell, a
+    /// scratch bullet) is refused — that residue is the dead-link class.
+    #[test]
+    fn a_prose_image_token_is_refused() {
+        let dir = scratch("prose");
+        let p = plan("| AC1 | FAIL | Screenshot: ac1.jpeg |\n- .opencode/tmp/9/e2e/ac2.jpeg", &dir);
+        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The gate itself: the verdict-line arm and the consumed-draft arm are
+    /// unchanged, and the second mode reaches them in the same order.
+    #[test]
+    fn the_gate_keeps_its_existing_arms() {
+        let dir = scratch("gate");
+        assert_eq!(
+            tests_runs_content_refusal("## Tests Runs -- PASS 7/7", &dir).map(|r| r.0),
+            Some("G-013")
+        );
+        assert_eq!(
+            tests_runs_content_refusal("Verdict: PASS\nsee .opencode/tmp/9/tests-runs.md", &dir).map(|r| r.0),
+            Some("G-415")
+        );
+        touch(&dir, "e2e/ac1.png");
+        assert!(tests_runs_content_refusal("Verdict: PASS\n![AC1](e2e/ac1.png)", &dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The `gh --attach` argument shape lives on the type that owns both halves.
+    #[test]
+    fn the_attach_argument_carries_rel_and_alt() {
+        let a = Attach { rel: "e2e/ac1.png".to_string(), abs: PathBuf::from("x"), alt: "AC1".to_string() };
+        assert_eq!(a.to_string(), "e2e/ac1.png#AC1");
     }
 }
