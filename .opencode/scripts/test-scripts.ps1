@@ -5805,6 +5805,312 @@ Test-Script "Tests Runs draft without a Verdict: line is not posted" {
     }
   }
 
+  # -- #3368 (ST-6): the attach route + the AC4 mutation control ------------------
+  # The evidence gate gained a SECOND MODE (ST-1): a relative markdown image ref
+  # whose target is a real file under the draft body's own directory is accepted
+  # AND uploaded with the post; everything else keeps the byte-identical G-104
+  # refusal. ST-2 wired the poster (stage tree + `gh issue comment --attach` with
+  # cwd = the stage) and ST-3 made the offline `gh` observe the REWRITE and record
+  # the attach set as `attachments: [{rel, alt, url}]`. These pins are the
+  # offline receipt for AC1/AC2 and the executable half of AC4.
+  Test-Script "Tests Runs draft attaches relative screenshots at post (user-attachments rewrite)" {
+    $url = Mock-IssueCreate "temp: attach rewrite" "attach scratch" ""
+    if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $m = [regex]::Match($urlStr, "issues/(\d+)")
+    if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+    $issueNum = [int]$m.Groups[1].Value
+    $dir = ".opencode/tmp/$issueNum"
+    try {
+      New-Item -ItemType Directory -Path "$dir/e2e" -Force | Out-Null
+      # A real (tiny) PNG: the stage copy must be byte-identical, so the fixture
+      # carries bytes, not an empty file.
+      [System.IO.File]::WriteAllBytes("$dir/e2e/ac1.png", [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01))
+      [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`n| AC1 | PASS | ![AC1](e2e/ac1.png) |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+      $out = & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed (exit $LASTEXITCODE): $outStr" }
+      $cmts = @(Mock-IssueComments $issueNum)
+      if ($cmts.Count -ne 1) { throw "expected exactly ONE posted comment, got $($cmts.Count): $outStr" }
+      if ($cmts[0] -notmatch "https://github\.com/user-attachments/assets/mock-") { throw "the posted body must carry the uploaded user-attachments URL, got: $($cmts[0])" }
+      if ($cmts[0] -match "e2e/ac1\.png") { throw "the posted body must NOT still carry the relative reference, got: $($cmts[0])" }
+      $rec = Get-Content (Mock-StorePath "issues\$issueNum.json") -Raw | ConvertFrom-Json
+      $comments = @($rec.comments)
+      $atts = @($comments[0].attachments)
+      if ($atts.Count -ne 1) { throw "the mock must record exactly ONE attach, got $($atts.Count)" }
+      if ($atts[0].rel -ne "e2e/ac1.png") { throw "the recorded attach rel must be e2e/ac1.png, got: $($atts[0].rel)" }
+      if (-not (Test-Path "$dir/tests-runs.md")) { throw "a POSTED verdict draft must be consumed" }
+      $events = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+      $ev = @($events | Where-Object { $_.event_name -eq "comment" })
+      if ($ev.Count -ne 1) { throw "exactly one 'comment' event must be recorded, got $($ev.Count)" }
+      return "one attach, one user-attachments URL, draft consumed (#$issueNum)"
+    } finally {
+      Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $issueNum
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+  Test-Script "Tests Runs draft refuses a relative image ref with no matching supplied file" {
+    $url = Mock-IssueCreate "temp: attach missing file" "attach scratch" ""
+    if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $m = [regex]::Match($urlStr, "issues/(\d+)")
+    if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+    $issueNum = [int]$m.Groups[1].Value
+    $dir = ".opencode/tmp/$issueNum"
+    try {
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      # The target is SHAPED acceptably (relative, a directory component) but is
+      # not a file under the draft directory: the accept branch checks EXISTENCE,
+      # not shape, so this must be refused.
+      $body = "Verdict: PASS`n| AC1 | PASS | ![AC1](e2e/missing.png) |`n`n*Authored by Tester*"
+      [System.IO.File]::WriteAllText("$dir/tests-runs.md", $body, [System.Text.UTF8Encoding]::new($false))
+      $out = & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed (exit $LASTEXITCODE): $outStr" }
+      if ($outStr -notmatch "unviewable evidence") { throw "expected the unviewable-evidence refusal, got: $outStr" }
+      $cmts = @(Mock-IssueComments $issueNum)
+      if ($cmts.Count -ne 0) { throw "a refused draft must post NOTHING, got $($cmts.Count) comment(s)" }
+      if (-not (Test-Path "$dir/tests-runs.md")) { throw "a refused draft must be KEPT for the tester to fix" }
+      $after = [System.IO.File]::ReadAllText("$dir/tests-runs.md")
+      if ($after -ne $body) { throw "a refused draft must be byte-identical after the refusal" }
+      $events = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
+      $gf = @($events | Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardId -eq "G-104" })
+      if ($gf.Count -ne 1) { throw "exactly one guard.fired with guardId=G-104 must be recorded, got $($gf.Count)" }
+      return "relative ref with no supplied file refused, draft kept byte-identical (#$issueNum)"
+    } finally {
+      Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $issueNum
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+  Test-Script "Tests Runs draft refuses a bare-filename or scratch image ref (AC2)" {
+    $cases = @(
+      @{ Name = "bare";     Body = "Verdict: PASS`n| AC1 | PASS | ![AC1](ac1.png) |`n`n*Authored by Tester*" },
+      @{ Name = "absolute"; Body = "Verdict: PASS`n| AC1 | PASS | ![AC1](C:/tmp/ac1.png) |`n`n*Authored by Tester*" }
+    )
+    $url = Mock-IssueCreate "temp: attach shape refusals" "attach scratch" ""
+    if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $scratchNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+    $made = @()
+    try {
+      foreach ($c in $cases) {
+        $u = Mock-IssueCreate "temp: attach shape refusal" "attach scratch" ""
+        $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+        $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+        $made += $n
+        $d = ".opencode/tmp/$n"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        [System.IO.File]::WriteAllText("$d/tests-runs.md", $c.Body, [System.Text.UTF8Encoding]::new($false))
+        $o = & rust-script $ps --issue $n --agent tester --action post-comments 2>&1
+        $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+        if ($LASTEXITCODE -ne 0) { throw "post-comments failed for the $($c.Name) case (exit $LASTEXITCODE): $oStr" }
+        if ($oStr -notmatch "unviewable evidence") { throw "the $($c.Name) case must be refused with the SAME unviewable-evidence message, got: $oStr" }
+        if (@(Mock-IssueComments $n).Count -ne 0) { throw "the $($c.Name) case must post NOTHING" }
+        if (-not (Test-Path "$d/tests-runs.md")) { throw "the $($c.Name) case draft must be KEPT" }
+      }
+      # The SCRATCH case: the file EXISTS at the path the draft names, so the only
+      # reason to refuse it is the `.opencode/` scratch rule - the shape rule, not
+      # the missing-file rule, is what this row measures.
+      $u3 = Mock-IssueCreate "temp: attach scratch refusal" "attach scratch" ""
+      $u3Str = if ($u3 -is [array]) { $u3 -join "" } else { "$u3" }
+      $n3 = [int][regex]::Match($u3Str, "issues/(\d+)").Groups[1].Value
+      $made += $n3
+      $d3 = ".opencode/tmp/$n3"
+      New-Item -ItemType Directory -Path "$d3/.opencode/tmp/$n3/e2e" -Force | Out-Null
+      [System.IO.File]::WriteAllBytes("$d3/.opencode/tmp/$n3/e2e/ac1.png", [byte[]](0x89, 0x50, 0x4E, 0x47))
+      [System.IO.File]::WriteAllText("$d3/tests-runs.md", "Verdict: PASS`n| AC1 | PASS | ![AC1](.opencode/tmp/$n3/e2e/ac1.png) |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+      $o3 = & rust-script $ps --issue $n3 --agent tester --action post-comments 2>&1
+      $o3Str = if ($o3 -is [array]) { $o3 -join "`n" } else { "$o3" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed for the scratch case (exit $LASTEXITCODE): $o3Str" }
+      if ($o3Str -notmatch "unviewable evidence") { throw "a .opencode/ scratch path must be refused even when the file exists, got: $o3Str" }
+      if (@(Mock-IssueComments $n3).Count -ne 0) { throw "the scratch case must post NOTHING" }
+      return "bare + absolute + scratch refs each refused with the same message, drafts kept (#$($made -join ', #'))"
+    } finally {
+      foreach ($n in $made) {
+        Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+        Mock-Cleanup $n
+      }
+      Mock-Cleanup $scratchNum
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+  # The plan named the pre-existing `![smoke.jpeg](https://...)` pin as this round's
+  # whole-construct-mask control, but that pin posts through `mock-gh issue comment`
+  # and never reaches the evidence gate - it is VACUOUS as a mask control (found in
+  # ST-1). This pin replaces it: BOTH directions, through the gate.
+  Test-Script "Tests Runs draft accepts an https ref whose ALT is an image filename (whole-construct mask)" {
+    $made = @()
+    try {
+      # ACCEPT: the ALT text is an image filename; masking only the TARGET would
+      # refuse a body that is correct today, so this must POST.
+      $u = Mock-IssueCreate "temp: mask accept" "mask scratch" ""
+      $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+      $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+      $made += $n
+      $d = ".opencode/tmp/$n"
+      New-Item -ItemType Directory -Path $d -Force | Out-Null
+      [System.IO.File]::WriteAllText("$d/tests-runs.md", "Verdict: PASS`n| AC1 | PASS | ![smoke.jpeg](https://github.com/user-attachments/assets/00000000-0000-0000-0000-000000000000) |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+      $o = & rust-script $ps --issue $n --agent tester --action post-comments 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed (exit $LASTEXITCODE): $oStr" }
+      if ($oStr -match "unviewable evidence") { throw "an https ref whose ALT is an image filename must be ACCEPTED (the mask covers the whole construct), got: $oStr" }
+      if (@(Mock-IssueComments $n).Count -ne 1) { throw "the mask-accept draft must POST exactly one comment" }
+      # REFUSE (the non-vacuity direction): an image token OUTSIDE any construct
+      # survives masking and is still the dead-link class.
+      $u2 = Mock-IssueCreate "temp: mask refuse" "mask scratch" ""
+      $u2Str = if ($u2 -is [array]) { $u2 -join "" } else { "$u2" }
+      $n2 = [int][regex]::Match($u2Str, "issues/(\d+)").Groups[1].Value
+      $made += $n2
+      $d2 = ".opencode/tmp/$n2"
+      New-Item -ItemType Directory -Path $d2 -Force | Out-Null
+      [System.IO.File]::WriteAllText("$d2/tests-runs.md", "Verdict: PASS`n| AC1 | PASS | Screenshot: ac1-survivor.jpeg |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+      $o2 = & rust-script $ps --issue $n2 --agent tester --action post-comments 2>&1
+      $o2Str = if ($o2 -is [array]) { $o2 -join "`n" } else { "$o2" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed (exit $LASTEXITCODE): $o2Str" }
+      if ($o2Str -notmatch "unviewable evidence") { throw "an image token that SURVIVES masking must be refused, got: $o2Str" }
+      if (@(Mock-IssueComments $n2).Count -ne 0) { throw "the surviving-token draft must post NOTHING" }
+      return "https-ref-with-image-ALT accepted; surviving prose token refused (#$($made -join ', #'))"
+    } finally {
+      foreach ($n in $made) {
+        Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+        Mock-Cleanup $n
+      }
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+  Test-Script "attach post supplies exactly the accepted refs (one --attach per image)" {
+    $url = Mock-IssueCreate "temp: attach set" "attach scratch" ""
+    if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+    $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+    $issueNum = [int][regex]::Match($urlStr, "issues/(\d+)").Groups[1].Value
+    $dir = ".opencode/tmp/$issueNum"
+    try {
+      New-Item -ItemType Directory -Path "$dir/e2e" -Force | Out-Null
+      [System.IO.File]::WriteAllBytes("$dir/e2e/ac1.png", [byte[]](0x89, 0x50, 0x4E, 0x47, 0x01))
+      [System.IO.File]::WriteAllBytes("$dir/e2e/ac2.png", [byte[]](0x89, 0x50, 0x4E, 0x47, 0x02))
+      # ac3 is UNREFERENCED: the set is derived from the body's refs, never a
+      # directory scan, so it must not be uploaded.
+      [System.IO.File]::WriteAllBytes("$dir/e2e/ac3.png", [byte[]](0x89, 0x50, 0x4E, 0x47, 0x03))
+      [System.IO.File]::WriteAllText("$dir/tests-runs.md", "Verdict: PASS`n| AC1 | PASS | ![AC1](e2e/ac1.png) |`n| AC2 | PASS | ![AC2](e2e/ac2.png) |`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+      $out = & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1
+      $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed (exit $LASTEXITCODE): $outStr" }
+      $cmts = @(Mock-IssueComments $issueNum)
+      if ($cmts.Count -ne 1) { throw "expected exactly ONE posted comment, got $($cmts.Count)" }
+      $body = "$($cmts[0])"
+      if (([regex]::Matches($body, "user-attachments/assets/mock-")).Count -ne 2) { throw "the posted body must carry TWO user-attachments URLs, got: $body" }
+      if ($body -match "e2e/ac1\.png" -or $body -match "e2e/ac2\.png") { throw "no relative reference may survive the rewrite, got: $body" }
+      $rec = Get-Content (Mock-StorePath "issues\$issueNum.json") -Raw | ConvertFrom-Json
+      $comments = @($rec.comments)
+      $atts = @($comments[0].attachments)
+      if ($atts.Count -ne 2) { throw "exactly TWO attach entries must be recorded, got $($atts.Count)" }
+      if (@($atts | Where-Object { $_.rel -eq "e2e/ac1.png" }).Count -ne 1) { throw "e2e/ac1.png must be attached exactly once" }
+      if (@($atts | Where-Object { $_.rel -eq "e2e/ac2.png" }).Count -ne 1) { throw "e2e/ac2.png must be attached exactly once" }
+      if (@($atts | Where-Object { $_.rel -eq "e2e/ac3.png" }).Count -ne 0) { throw "e2e/ac3.png is UNREFERENCED and must NOT be attached (the set is refs-derived, not a directory scan)" }
+      return "two refs -> two attaches, unreferenced file not attached (#$issueNum)"
+    } finally {
+      Remove-Item ".opencode/tmp/$issueNum" -Recurse -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $issueNum
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+  # AC4 / REQ-6: the G-104 arm must be LOAD-BEARING, and this control proves it
+  # ITSELF, in-run, rather than resting on a documented manual deletion (G-571).
+  # It rewrites the ONE `G104_REFUSAL` assignment to `None`, observes the refusals
+  # DISAPPEAR (the same drafts now post), restores the file BYTE-FOR-BYTE (sha256
+  # equal) in a `finally`, and observes the refusals RETURN.
+  #
+  # #3352 LESSON, carried here deliberately: a restore that leaves a STALE compiled
+  # artifact proves nothing - the "restored -> refusals return" leg would be reading
+  # the MUTATED binary, so both legs would share one wrong subject. The restore is
+  # therefore followed by a REAL rebuild whose output MUST say `Compiling pipeline`;
+  # a bare `Finished` (cargo's `Fresh` path) FAILS this pin. THE POSITIVE LEG IS
+  # VALID ONLY ON THE ARTIFACT THAT REBUILD PRODUCED - that is the precondition this
+  # comment records, and the assertion below enforces it.
+  Test-Script "evidence gate: the G-104 refusal arm is LOAD-BEARING (mutation control)" {
+    $src = ".opencode/scripts/pipeline/src/domain/verdict.rs"
+    $manifest = ".opencode/scripts/pipeline/Cargo.toml"
+    if (-not (Test-Path $src)) { throw "mutation target not found: $src" }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "the mutation control needs cargo on PATH to PROVE the post-restore rebuild (#3352); it is not resolvable here" }
+    $original = [System.IO.File]::ReadAllBytes($src)
+    $hashBefore = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+    $missingBody = "Verdict: PASS`n| AC1 | PASS | ![AC1](e2e/missing.png) |`n`n*Authored by Tester*"
+    $bareBody = "Verdict: PASS`n| AC1 | PASS | ![AC1](ac1.png) |`n`n*Authored by Tester*"
+    $made = @()
+    function Invoke-G104MutationFixture([string]$body) {
+      $u = Mock-IssueCreate "temp: g104 mutation fixture" "mutation scratch" ""
+      $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+      $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+      $d = ".opencode/tmp/$n"
+      New-Item -ItemType Directory -Path $d -Force | Out-Null
+      [System.IO.File]::WriteAllText("$d/tests-runs.md", $body, [System.Text.UTF8Encoding]::new($false))
+      $o = & rust-script $ps --issue $n --agent tester --action post-comments 2>&1
+      $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+      if ($LASTEXITCODE -ne 0) { throw "post-comments failed for a G-104 mutation fixture (exit $LASTEXITCODE): $oStr" }
+      return @{ Issue = $n; Dir = $d; Out = $oStr; Comments = @(Mock-IssueComments $n) }
+    }
+    try {
+      # ---- MUTATE: rewrite the ONE anchor line to a disarmed arm. Done OUTSIDE
+      # the restore's try/finally on purpose: a failed anchor lookup must fail the
+      # pin on its own message, not be replaced by a rebuild-proof failure for a
+      # file that was never written.
+      $text = [System.Text.Encoding]::UTF8.GetString($original)
+      $lines = $text -split "`n"
+      $anchor = -1
+      for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i].StartsWith("pub(crate) const G104_REFUSAL:")) { $anchor = $i; break }
+      }
+      if ($anchor -lt 0) { throw "mutation anchor NOT FOUND in ${src}: no line starts with 'pub(crate) const G104_REFUSAL:' - the AC4 control would be measuring nothing" }
+      $lines[$anchor] = "pub(crate) const G104_REFUSAL: Option<GateRefusal> = None; // MUTATED BY THE AC4 CONTROL"
+      [System.IO.File]::WriteAllText($src, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+      try {
+        # ---- MUTATED leg: the refusals must be GONE (the drafts post) ----
+        $mutMissing = Invoke-G104MutationFixture $missingBody
+        $made += $mutMissing.Issue
+        if ($mutMissing.Out -match "unviewable evidence") { throw "MUTATED arm: the G-104 refusal must be GONE, but the run still refused: $($mutMissing.Out)" }
+        if (@($mutMissing.Comments).Count -ne 1) { throw "MUTATED arm: a relative ref with no supplied file must POST once the arm is disarmed, got $(@($mutMissing.Comments).Count) comment(s): $($mutMissing.Out)" }
+        $mutBare = Invoke-G104MutationFixture $bareBody
+        $made += $mutBare.Issue
+        if ($mutBare.Out -match "unviewable evidence") { throw "MUTATED arm: the G-104 refusal must be GONE, but the run still refused: $($mutBare.Out)" }
+        if (@($mutBare.Comments).Count -ne 1) { throw "MUTATED arm: a bare filename must POST once the arm is disarmed, got $(@($mutBare.Comments).Count) comment(s): $($mutBare.Out)" }
+      } finally {
+        # ---- RESTORE byte-for-byte, then PROVE the artifact was rebuilt ----
+        [System.IO.File]::WriteAllBytes($src, $original)
+        $hashAfter = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+        if ($hashAfter -ne $hashBefore) { throw "the AC4 control FAILED TO RESTORE ${src} byte-for-byte (sha256 $hashAfter != $hashBefore) - THE TREE IS MUTATED; restore it before anything else" }
+        $buildOut = & cargo build --manifest-path $manifest 2>&1
+        $buildStr = if ($buildOut -is [array]) { $buildOut -join "`n" } else { "$buildOut" }
+        if ($LASTEXITCODE -ne 0) { throw "the post-restore rebuild FAILED (exit $LASTEXITCODE): $buildStr" }
+        if ($buildStr -notmatch "Compiling pipeline") { throw "the restore did NOT rebuild the artifact: the rebuild output carries no 'Compiling pipeline' (a bare 'Finished' means cargo considered it FRESH, i.e. the next leg would run the MUTATED binary - #3352). Rebuild output: $buildStr" }
+      }
+      # ---- RESTORED leg: valid ONLY because the finally above PROVED a rebuild ----
+      $resMissing = Invoke-G104MutationFixture $missingBody
+      $made += $resMissing.Issue
+      if (@($resMissing.Comments).Count -ne 0) { throw "RESTORED arm: the refusal must RETURN, got $(@($resMissing.Comments).Count) comment(s): $($resMissing.Out)" }
+      if ($resMissing.Out -notmatch "unviewable evidence") { throw "RESTORED arm: expected the unviewable-evidence refusal, got: $($resMissing.Out)" }
+      if (-not (Test-Path "$($resMissing.Dir)/tests-runs.md")) { throw "RESTORED arm: the refused draft must be kept" }
+      $resBare = Invoke-G104MutationFixture $bareBody
+      $made += $resBare.Issue
+      if (@($resBare.Comments).Count -ne 0) { throw "RESTORED arm: the bare-filename refusal must RETURN, got $(@($resBare.Comments).Count) comment(s): $($resBare.Out)" }
+      if ($resBare.Out -notmatch "unviewable evidence") { throw "RESTORED arm: expected the unviewable-evidence refusal, got: $($resBare.Out)" }
+      return "arm disarmed -> refusals GONE (2 drafts posted); restored byte-for-byte + REBUILT (Compiling pipeline) -> refusals BACK (2 drafts refused)"
+    } finally {
+      foreach ($n in $made) {
+        Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+        Mock-Cleanup $n
+      }
+      $global:LASTEXITCODE = 0
+    }
+  }
+
+
   # Evidence-renderability guard (#2756): a tests-runs.md draft that references
   # screenshots by bare filename or local scratch path is REFUSED (kept for the
   # tester) — only https:// URLs (the upload-evidence user-attachment URL) render

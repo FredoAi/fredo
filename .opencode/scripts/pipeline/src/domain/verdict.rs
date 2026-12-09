@@ -70,11 +70,15 @@ pub(crate) type GateRefusal = (&'static str, &'static str, &'static str, &'stati
 
 
 /// The G-104 refusal, BYTE-IDENTICAL to the tuple this gate has always returned.
-/// It is ONE named constant so the AC4 mutation control has a single, stable
-/// anchor: the pin replaces THIS line's value with `None`, observes the refusal
-/// disappear, restores the line byte-for-byte and observes it return. Never
-/// inline this tuple at a call site — the pin would then be mutating nothing.
-pub(crate) const G104_REFUSAL: GateRefusal = ("G-104", "tests_runs_evidence_renderability", "unviewable_evidence", "tests-runs draft refused: image reference without https:// (unviewable evidence)");
+///
+/// It is ONE named constant on ONE physical line, typed `Option<GateRefusal>` so
+/// the AC4 mutation control has a single, stable anchor: the pin rewrites THIS
+/// line to `= None`, observes the refusal disappear, restores the line
+/// byte-for-byte and observes it return. The `Option` is what makes the mutation a
+/// ONE-LINE edit that still compiles — every use site already sits in an
+/// `Option<GateRefusal>` position, so `None` simply disarms the arm. Never inline
+/// this tuple at a call site: the pin would then be mutating nothing.
+pub(crate) const G104_REFUSAL: Option<GateRefusal> = Some(("G-104", "tests_runs_evidence_renderability", "unviewable_evidence", "tests-runs draft refused: image reference without https:// (unviewable evidence)"));
 
 
 /// One markdown image reference the resolver ACCEPTED for attachment.
@@ -290,7 +294,7 @@ pub(crate) fn evidence_plan(body: &str, draft_dir: &Path) -> EvidencePlan {
             continue;
         }
         match accepted_relative_path(target, draft_dir) {
-            None => return EvidencePlan { attach: Vec::new(), refusal: Some(G104_REFUSAL) },
+            None => return EvidencePlan { attach: Vec::new(), refusal: G104_REFUSAL },
             Some(abs) => {
                 // Two refs to ONE file are one upload.
                 if attach.iter().any(|a| a.abs == abs) {
@@ -301,7 +305,7 @@ pub(crate) fn evidence_plan(body: &str, draft_dir: &Path) -> EvidencePlan {
         }
     }
     if has_image_ext(&masked_residual(body, &refs)) {
-        return EvidencePlan { attach: Vec::new(), refusal: Some(G104_REFUSAL) };
+        return EvidencePlan { attach: Vec::new(), refusal: G104_REFUSAL };
     }
     EvidencePlan { attach, refusal: None }
 }
@@ -339,7 +343,7 @@ pub(crate) fn tests_runs_content_refusal(body: &str, draft_dir: &Path) -> Option
     // plan could disagree, so it is refused here rather than assumed away.
     for a in &attach {
         if !a.abs.is_file() {
-            return Some(G104_REFUSAL);
+            return G104_REFUSAL;
         }
     }
     // C2: a consumed draft is not durable evidence. A verdict citing a
@@ -1188,14 +1192,30 @@ mod evidence_plan_tests {
         evidence_plan(body, dir)
     }
 
+    /// The refusal a fixture produced, asserted to BE the G-104 arm.
+    ///
+    /// An `expect`, not an equality against the CONSTANT: comparing
+    /// `p.refusal` with `G104_REFUSAL` is vacuously true when the arm is disarmed
+    /// (`None == None`), so an equality-shaped pin silently stops testing anything
+    /// the moment the arm is mutated. This shape fails loudly in that world — which
+    /// is what makes the in-crate suite a second, independent receipt for REQ-6
+    /// beside the harness mutation control.
+    fn refused_with_g104(p: &EvidencePlan) -> GateRefusal {
+        let r = p.refusal.expect("the G-104 arm must be ARMED: this fixture must be refused");
+        assert_eq!(r.0, "G-104", "refused, but not by the G-104 arm: {:?}", r);
+        assert_eq!(r.1, "tests_runs_evidence_renderability", "wrong guard key: {:?}", r);
+        assert_eq!(r.2, "unviewable_evidence", "wrong failure class: {:?}", r);
+        r
+    }
+
     /// The G-104 tuple and message are BYTE-IDENTICAL to the pre-#3368 gate — the
     /// second mode adds an acceptance branch, it never re-words the refusal.
     #[test]
     fn the_g104_refusal_is_byte_identical() {
         assert_eq!(
             G104_REFUSAL,
-            ("G-104", "tests_runs_evidence_renderability", "unviewable_evidence",
-             "tests-runs draft refused: image reference without https:// (unviewable evidence)")
+            Some(("G-104", "tests_runs_evidence_renderability", "unviewable_evidence",
+             "tests-runs draft refused: image reference without https:// (unviewable evidence)"))
         );
     }
 
@@ -1254,28 +1274,34 @@ mod evidence_plan_tests {
         let dir = scratch("bare");
         touch(&dir, "ac1.png");
         let p = plan("| AC1 | PASS | ![AC1](ac1.png) |", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         assert!(p.attach.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// AC2: an absolute path is refused even when the file exists.
+    /// AC2: an absolute path is refused even when the file EXISTS — only the
+    /// absolute-shape rule can refuse it, so the missing-file rule is not what
+    /// this row measures.
     #[test]
     fn an_absolute_path_is_refused() {
         let dir = scratch("absolute");
-        let p = plan("![AC1](C:/tmp/ac1.png)", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        let abs = touch(&dir, "e2e/ac1.png");
+        let abs_slash = abs.to_string_lossy().replace('\\', "/");
+        let p = plan(&format!("![AC1]({})", abs_slash), &dir);
+        refused_with_g104(&p);
         let p = plan("![AC1](/tmp/ac1.png)", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// AC2: a `.opencode/` scratch path is refused even when it resolves to a file.
+    /// AC2: a `.opencode/` scratch path is refused even when it resolves to a real
+    /// file under the draft directory — the scratch rule is the ONLY refusal here.
     #[test]
     fn a_scratch_path_is_refused() {
         let dir = scratch("scratch");
+        touch(&dir, ".opencode/tmp/9/e2e/ac1.png");
         let p = plan("![AC1](.opencode/tmp/9/e2e/ac1.png)", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1284,7 +1310,7 @@ mod evidence_plan_tests {
     fn a_dotdot_segment_is_refused() {
         let dir = scratch("dotdot");
         let p = plan("![AC1](e2e/../ac1.png)", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1294,7 +1320,7 @@ mod evidence_plan_tests {
     fn a_relative_reference_to_a_missing_file_is_refused() {
         let dir = scratch("missing");
         let p = plan("![AC1](e2e/missing.png)", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1304,7 +1330,7 @@ mod evidence_plan_tests {
     fn a_prose_image_token_is_refused() {
         let dir = scratch("prose");
         let p = plan("| AC1 | FAIL | Screenshot: ac1.jpeg |\n- .opencode/tmp/9/e2e/ac2.jpeg", &dir);
-        assert_eq!(p.refusal, Some(G104_REFUSAL));
+        refused_with_g104(&p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
