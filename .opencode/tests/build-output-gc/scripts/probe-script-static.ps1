@@ -92,11 +92,13 @@ Write-Output ("NON_ASCII_BYTES_TOTAL={0}" -f $nonAsciiBytes)
 
 # ---- The parser. A parser that throws is an instrument failure; parse ERRORS are a subject
 #      reading and are printed below.
+# `$parseErrors` (never `$errors`): PowerShell variable names are CASE-INSENSITIVE, so `$errors`
+# IS the automatic `$Error` collection and assigning to it clobbers the host's error record.
 $tokens = $null
-$errors = $null
+$parseErrors = $null
 $ast = $null
 try {
-  $ast = [System.Management.Automation.Language.Parser]::ParseFile($abs, [ref]$tokens, [ref]$errors)
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($abs, [ref]$tokens, [ref]$parseErrors)
 } catch {
   Exit-InstrumentFailure ("the PowerShell parser threw on this file: {0} ({1})" -f $abs, $_.Exception.Message)
 }
@@ -106,9 +108,9 @@ if ($null -eq $tokens -or $tokens.Count -eq 0) {
 Write-Output ("TOKEN_COUNT={0}" -f $tokens.Count)
 
 $errCount = 0
-if ($null -ne $errors) { $errCount = @($errors).Count }
+if ($null -ne $parseErrors) { $errCount = @($parseErrors).Count }
 Write-Output ("PARSE_ERRORS={0}" -f $errCount)
-foreach ($e in @($errors)) {
+foreach ($e in @($parseErrors)) {
   Write-Output ("PARSE_ERROR line={0} id={1} text={2}" -f $e.Extent.StartLineNumber, $e.ErrorId, $e.Message)
 }
 
@@ -155,34 +157,49 @@ Write-Output ("WRITE_COMMAND_HITS={0}" -f $writeHits.Count)
 foreach ($h in $writeHits) { Write-Output ("WRITE_COMMAND {0}" -f $h) }
 
 # ---- STATIC-MEMBER WRITES ([System.IO.File]::WriteAllText and friends). These are NOT command
-#      nodes, so a command census alone would miss them.
+#      nodes, so a command census alone would miss them. The member set is NARROW on purpose: a
+#      prefix match on `Replace`/`Create` would redden a correct script for an ordinary STRING
+#      member (`'a/b'.Replace('/','\')`), which is a false positive, not a write.
 $memberCalls = @()
 if ($null -ne $ast) {
   $memberCalls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))
 }
 Write-Output ("MEMBER_CALL_COUNT={0}" -f $memberCalls.Count)
+$fileWriteMembers = @('WriteAllText', 'WriteAllBytes', 'WriteAllLines', 'AppendAllText', 'AppendAllLines', 'AppendAllBytes', 'CreateText', 'OpenWrite', 'Delete', 'Move', 'Copy', 'Replace')
+# The last four (`Delete`/`Move`/`Copy`/`Replace`) are ALSO ordinary string members, so they count
+# only when the receiver is a `System.IO.*` type. Without that guard the probe would redden a
+# correct script for `'a/b'.Replace('/','\')`.
+$ambiguousMembers = @('Delete', 'Move', 'Copy', 'Replace')
 $fileWriteHits = @()
 foreach ($m in $memberCalls) {
   $memberName = [string]$m.Member.Value
-  if ($memberName -match '^(Write|Append|Delete|Create|Move|Copy|Replace)') {
-    $typeText = ''
-    if ($m.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) {
-      $typeText = [string]$m.Expression.TypeName.FullName
-    }
-    $fileWriteHits += ("line={0} type={1} member={2}" -f $m.Extent.StartLineNumber, $typeText, $memberName)
+  if ($fileWriteMembers -notcontains $memberName) { continue }
+  $typeText = ''
+  if ($m.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) {
+    $typeText = [string]$m.Expression.TypeName.FullName
   }
+  if ($ambiguousMembers -contains $memberName -and $typeText -notlike 'System.IO.*') { continue }
+  $fileWriteHits += ("line={0} type={1} member={2}" -f $m.Extent.StartLineNumber, $typeText, $memberName)
 }
 Write-Output ("FILE_WRITE_HITS={0}" -f $fileWriteHits.Count)
 foreach ($h in $fileWriteHits) { Write-Output ("FILE_WRITE {0}" -f $h) }
 
-# ---- ELEVATION / NETWORK / Add-Type. Command names first, then the `-Verb RunAs` parameter shape.
-$elevationNames = @('Start-Process', 'Add-Type', 'Invoke-WebRequest', 'Invoke-RestMethod', 'Start-BitsTransfer', 'New-Object', 'Register-ScheduledTask')
+# ---- ELEVATION / NETWORK / Add-Type. The AC's scope is exactly three: elevation, network
+#      cmdlets, and external-assembly Add-Type. A BROADER set would redden a correct script (the
+#      GC legitimately uses Start-Process and System.Diagnostics.Process), so those are reported
+#      in a SEPARATE informational census below and never counted as risk hits.
+$riskNames = @('Add-Type', 'Invoke-WebRequest', 'Invoke-RestMethod', 'Start-BitsTransfer', 'Invoke-Command', 'Register-ScheduledTask')
+$infoNames = @('Start-Process', 'New-Object', 'Get-CimInstance', 'Get-Process')
 $riskHits = @()
+$infoHits = @()
 foreach ($c in $commands) {
   $name = $c.GetCommandName()
   if (-not $name) { continue }
-  if ($elevationNames -contains $name) {
+  if ($riskNames -contains $name) {
     $riskHits += ("line={0} command={1}" -f $c.Extent.StartLineNumber, $name)
+  }
+  if ($infoNames -contains $name) {
+    $infoHits += ("line={0} command={1}" -f $c.Extent.StartLineNumber, $name)
   }
   $elems = @($c.CommandElements)
   for ($k = 0; $k -lt $elems.Count; $k++) {
@@ -197,8 +214,33 @@ foreach ($c in $commands) {
     }
   }
 }
+# A raw-text backup for the spellings that can hide in a string or a variable rather than in a
+# command node: `RunAsAdministrator` (a runspace/principal property) and the network download
+# members that are method calls, not cmdlets. COMMENT lines are skipped: a comment saying "no
+# elevation here" is not an elevation, and reddening a correct script on its own prose is a false
+# positive.
+$text = [System.IO.File]::ReadAllText($abs)
+$lineNo = 0
+$rawHits = @()
+foreach ($l in ($text -split "`r?`n")) {
+  $lineNo += 1
+  $trimmed = $l.TrimStart()
+  if ($trimmed.StartsWith('#')) { continue }
+  if ($l.IndexOf('RunAsAdministrator', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    $rawHits += ("line={0} text=RunAsAdministrator" -f $lineNo)
+  }
+  if ($l.IndexOf('DownloadString', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    $rawHits += ("line={0} text=DownloadString" -f $lineNo)
+  }
+  if ($l.IndexOf('DownloadFile', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    $rawHits += ("line={0} text=DownloadFile" -f $lineNo)
+  }
+}
+foreach ($h in $rawHits) { $riskHits += $h }
 Write-Output ("ELEVATION_NETWORK_HITS={0}" -f $riskHits.Count)
 foreach ($h in $riskHits) { Write-Output ("RISK {0}" -f $h) }
+Write-Output ("INFO_OTHER_HITS={0}" -f $infoHits.Count)
+foreach ($h in $infoHits) { Write-Output ("INFO {0}" -f $h) }
 
 Write-Output 'READING=ok'
 exit 0
