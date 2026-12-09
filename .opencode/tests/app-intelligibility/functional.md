@@ -10,7 +10,8 @@
 > (`readAppSnapshot` / `readInstalledAppSnapshot` / `gatherHostingSnapshots`, the #3289/#3345 seam), and
 > the installed-tier outline **READ PAIR** (`installedOutline.ts`, the `fredo:installed-outline:{request,reply}`
 > event pair, `request_outline`, `install_outline_request_listener`, `report_statement` +
-> `__FREDO_REPORT_OUTLINE__`, the `BeaconPayloadKind::Outline` arm) is the RETIRING set. The SHARED DOM
+> `__FREDO_REPORT_OUTLINE__`, the `BeaconPayloadKind::Outline` arm) is the set **RETIRED by #3350** (F-40
+> asserts the absence; this note keeps the names as the record of what was removed). The SHARED DOM
 > projector (`outline_projector.js`, `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`,
 > the `SCREEN_OUTLINE_MAX_*` caps) and its lockstep pin are **RETAINED**: `agent_seam.js:139` consumes the
 > projector and `AgentComponent` carries no geometry, so a REGION turn keeps the outline leg. See the
@@ -123,8 +124,9 @@
       read the two injection records.
   - **Expected:** both pair legs **differ** between the turns; the second reflects the app's **current**
     screen (the changed text appears in the **structured** leg — the snapshot's component `label`/
-    `value` since #3290, or the outline's node `name` while the deprecation window is open); each
-    record's capture time ≈ its turn time — no reuse of the earlier capture.
+    `value` since #3290; the outline's node `name` applies only to a REGION turn, because the
+    installed-tier outline read pair is RETIRED by #3350 — see F-40); each record's capture time ≈
+    its turn time — no reuse of the earlier capture.
   - **Receipt:** two `telemetry_spans` records with **distinct** `span_id` and distinct digests (PRIMARY).
   - **Edge:** a turn with **no** screen change must still re-read (fresh capture) — checkable via a
     distinct capture-time/generation counter even when content is byte-identical; a stale snapshot
@@ -249,7 +251,7 @@
       produce, and read the host's **typed** outcome for each from `telemetry_spans`.
   - **Steps:** open `qa3244-beacon-control` (the three mount-time controls fire on their own). Then drive **three** companion turns targeting it, in order: **turn 1** yields the replay pair (`accepted` + `unknown-nonce` ≈2.25 s later); **turn 2** yields `timeout`; **turn 3** is a plain `accepted` control. **Do not arm anything — the fixture self-arms off the report-call index.** **Between turn 1 and turn 2 you MUST wait for turn 1's replay span to land and record it against turn 1** before starting turn 2 (see the attribution bullet below). The full control table, the expected typed reason per control, and the reading instrument are in `.opencode/tests/app-intelligibility/fixtures/BEACON-INGRESS-CONTROLS.md`.
   - **Expected:** **one `installed.beacon.ingress` span per attempt**, each carrying the typed reason the control plan names — `oversize`, `missing-nonce`, `unknown-nonce` — and, for the two turn-coupled legs, **each by its confound-proof shape**:
-    **(a) `E-TIMEOUT` (turn 2) requires BOTH halves:** a `reason=timeout`, `accepted=false` span with `appId=qa3244-beacon-control` **AND zero `reason=unknown-nonce` / `reason=accepted` spans for that turn.** A bare `timeout` span is **NOT** a PASS: `request_outline` records `timeout` on any abandoned wait (`beacon.rs:602-614`), and a nonce-rejected turn also times out, so a row accepting a bare `timeout` is passable by the very defect it exists to catch.
+    **(a) `E-TIMEOUT` (turn 2) requires BOTH halves:** a `reason=timeout`, `accepted=false` span with `appId=qa3244-beacon-control` **AND zero `reason=unknown-nonce` / `reason=accepted` spans for that turn.** A bare `timeout` span is **NOT** a PASS: `request_agent_snapshot` records `timeout` on any abandoned wait (`beacon.rs:602-614`), and a nonce-rejected turn also times out, so a row accepting a bare `timeout` is passable by the very defect it exists to catch.
     **(b) `D-REPLAY-AFTER-TTL` (turn 1) is read as a PAIR:** the turn's own beacon must read **`accepted`** and the replay ≈2.25 s later must read **`unknown-nonce`**. Every rejection carries `accepted=false`. The typed reason **is** the observable: a beacon that merely does not crash, or a fixture panel that rendered, is **not** a PASS. A rejected beacon must also produce **no turn input**.
   - **Attribution (order-sensitive — record the timeline, do not infer it):** attribute spans per turn by **span count and `start_time_ns` ordering**. The concrete collision: turn 1's replay fires `BEACON_TIMEOUT_MS + 250` ≈ 2.25 s after turn 1's report — **after** turn 1's own 2.0 s wait has ended — so it lands inside, or just before, turn 2's window. Unless turn 1's replay is recorded against turn 1 first, it reddens turn 2's "zero `unknown-nonce`" clause and the discriminator is itself confounded.
   - **Receipt:** the `telemetry_spans` rows (`SELECT span_id, status_message, attributes_json FROM telemetry_spans WHERE span_name = 'installed.beacon.ingress' ORDER BY start_time_ns`), quoted in the `## Tests Runs` verdict. `telemetry_logs` is refused (M9). The child's mirrored text is corroboration only, never the gate.
@@ -520,8 +522,8 @@
 > Added by spec **#3290**. The structured leg of a companion turn becomes the application's OWN component
 > snapshot (#3289/#3345's seam) for a WHOLE-APP turn; the region turn keeps the DOM projection (an
 > `AgentComponent` carries no geometry — see the plan's D-3290-6); a per-turn receipt records which leg
-> produced the input; and the installed-tier outline **READ PAIR** is retired once the fallback count
-> reaches zero.
+> produced the input; and the installed-tier outline **READ PAIR** was retired by **#3350** once the
+> fallback count reached zero (the F-39 gate).
 >
 > **Policy:** `live` (the receipt is a `telemetry_spans` emission and the leg selection is a runtime
 > observable). The prove-a-negative rows inside this plan are marked so per row: **Q-5 (the read-channel
@@ -545,15 +547,15 @@
 > **SCOPE SPLIT 2026-12-07 (A/B, D-3290-4/D-3290-9) — READ THIS BEFORE MAKING ANY ROW BELOW GREEN.**
 > This section was authored for the WHOLE spec and split afterwards, so it holds rows for two issues and
 > **no row is deleted by the split**: deleting one would drop an assertion the other issue is measured
-> against. **#3290 (this issue) must pass: F-31, F-34, F-35, F-36, F-37, F-38, F-39, F-42, F-44, F-45,
-> F-46, F-48, F-49** — plus F-3/F-5/F-6 earlier in this file. **F-32 (installed snapshot), F-33 (binding
-> seam), F-40 (the committed absence check), F-41 (retained ingress + the four beacon bounds), F-43
-> (ACL/CSP pin) and F-47 (`gatherHostingSnapshots` production caller) are #3350's** — KEEP them, do NOT
-> edit them, and do NOT try to turn them green this round: their subject work (the cross-webview read, the
-> deletion, the binding seam) is #3350's, so a red here is expected and is not a defect in this issue.
-> **F-36's STATIC half (no image member on the read-channel types) IS this issue's and must be green;
-> its live numeric half (ingress `payloadBytes` vs `screenshotBytes`) is #3350's and is not drivable
-> until the installed read exists.**
+> against. **#3290's rows are F-31, F-34, F-35, F-36, F-37, F-38, F-39, F-42, F-44, F-45, F-46, F-48,
+> F-49** — plus F-3/F-5/F-6 earlier in this file. **F-32 (installed snapshot), F-33 + F-33b (binding
+> seam), F-40 (the committed absence check), F-41 (retained ingress + the beacon bounds), F-43 (ACL/CSP
+> exact-set + reddening control), F-47 (`gatherHostingSnapshots` production census), F-50 (the honest
+> metric) and F-51 (the ARCHITECTURE hook list) are #3350's.** #3290's round is closed; **#3350's round
+> drives its rows now** — they were un-gated when #3350 entered implementation, so a red on one of them
+> is a #3350 defect, never a #3290 one. **F-36's STATIC half (no image member on the read-channel types)
+> is green from #3290; its live numeric half (ingress `payloadBytes` vs `screenshotBytes`) is #3350's and
+> is driven now that the installed read exists.**
 
 - [ ] **F-31 (REQ-1, LIVE).** One companion turn on the built-in `wireframe`; read the turn's injection
       span and, in the SAME live webview, `readAppSnapshot('wireframe')` via `tauri_webview_*`.
@@ -567,34 +569,75 @@
     duplicate-registered app reads one snapshot, not two.
   - **Data:** `wireframe`; its document store is module-scoped, so the control commits.
 
-- [ ] **F-32 (REQ-1, LIVE) — #3350 ONLY (do not drive this round).** One companion turn targeting the installed fixture `qa3244-untaught` open in
-      its own `installed-*` webview.
-  - **Expected:** `structuredLegSource="snapshot"`, `snapshotComponentCount >= 1`, non-empty
-    `snapshotDigest`, and an `installed.beacon.ingress` span with `accepted=true` from the SAME turn.
-    Components carry non-empty `ref`, `component`, `label`; `value:""` and `actions:[]` are the producer's
-    DOCUMENTED shape (`agent_seam.js:124-130`) and are asserted as PRESENT, not as content.
-  - **Control:** revert the installed leg's re-point → the ingress body has no `components` key and the
-    span reads `outline-projection`.
+- [ ] **F-32 (REQ-1/REQ-2, A1, LIVE).** One companion turn targeting the installed fixture
+      `qa3244-untaught` open in its own `installed-qa3244-untaught` webview.
+  - **Expected:** on ONE turn's `companion.injection` span (`telemetry_spans`,
+    `span_name='companion.injection'`, `appId='qa3244-untaught'`, the run's `start_time_ns` window):
+    `structuredLegSource="snapshot"`, `snapshotComponentCount >= 1`, `snapshotBytes > 0`, non-empty
+    `snapshotDigest`, `snapshotTruncated=false`; and that SAME turn's `installed.beacon.ingress` span
+    reads `kind="agent-snapshot"` with `reason="accepted"`. Components carry non-empty `ref`,
+    `component`, `label`; `value:""` and `actions:[]` are the producer's DOCUMENTED shape
+    (`agent_seam.js:124-130`) and are asserted as PRESENT, not as content.
+  - **Control:** revert the installed leg's re-point → the ingress body carries `{nodes,truncated}`
+    (NO `components` key) and the span reads `structuredLegSource="outline-projection"`; both the
+    count clause and the `kind` clause redden. The ST-5 unit control (`screenContext.test.ts`, old
+    arm) asserts the same two facts at unit speed.
   - **Edge:** receipt is the host's own `telemetry_spans` rows, NEVER `tauri_webview_*` against an
-    `installed-*` window; a beacon timeout is a typed failure, never a PASS. **Do NOT assert installed
-    `value`/`actions` content** — unsatisfiable by any correct implementation (G-404).
-  - **Data:** `qa3244-untaught` from `fixtures/build-intelligibility-fixtures.mjs`.
+    `installed-*` window; a beacon timeout (`reason=timeout`) is a typed failure, never a PASS. **Do
+    NOT assert installed `value`/`actions` content** — unsatisfiable by any correct implementation
+    (G-404).
+  - **Data:** `qa3244-untaught` from `fixtures/build-intelligibility-fixtures.mjs`; ST-5's
+    `apps/ui/src/shared/app-agent/__tests__/installedSnapshot.test.ts` (correlated reply, stale
+    requestId ignored, `ok:false`→null, timeout→null) and the installed case in
+    `screenContext.test.ts`.
 
-- [ ] **F-33 (REQ-1 binding clause, SEAM + receipt; SEPARABLE ROW) — #3350 ONLY (do not drive this round).** A third-party turn addressed by the
-      recorded binding as a WHOLE (app id + window/instance), driven through the CONSUMER SEAM with an
-      INJECTED fixture binding. **There is no binding substrate at `df80b76` and #3293 is backlog — no
-      live teleport drive exists and none may be fabricated.**
-  - **Expected (positive, has a span):** `boundHostingId` EQUALS the fixture binding's hosting id.
-  - **Expected (negative, NO span):** a closed bound instance yields the typed `boundInstanceGone` AND
-    `readAppSnapshot` is asserted **NOT CALLED** (not "returned null" — a null is also what a live
-    sibling returns).
+- [ ] **F-33 (REQ-3/REQ-5, A2 whole key + vanished instance, SEAM + receipt).** A third-party turn
+      addressed by the recorded binding as a WHOLE (app id + window/instance), driven through the
+      CONSUMER SEAM with an INJECTED fixture binding. **There is no binding producer at base and #3293
+      is backlog — no live teleport drive exists and none may be fabricated.**
+  - **Expected (positive, has a span):** `readBoundHostingSnapshot({appId, hostingId}, reader)` calls
+    the injected `BoundHostingReader.read` exactly ONCE with the WHOLE binding and returns the bound
+    hosting's snapshot; the turn receipt's `boundHostingId` EQUALS the fixture binding's hosting id.
+    A sibling hosting of the same `appId` is never read and never returned.
+  - **Expected (vanished, NO span):** a closed bound instance yields the typed `boundInstanceGone`
+    naming the lost binding, AND the reader is called ONLY with the bound binding (once) — its `null`
+    is NOT substituted by the sibling's NON-NULL snapshot. Assert the sibling read is absent, not
+    merely that the result is null (a null is also what a live sibling returns).
+  - **Expected (copy):** the rendered reply is, verbatim,
+    `I know you mean ${app}, but the target is incomplete — I don't know which window of it. Open the window you mean and ask again.`
+    for the partial case (F-33b) and
+    `The ${app} window I was working in is gone. I won't switch to a different one — open it again and ask me again.`
+    for the vanished case, with `${app}` the trimmed app name (blank → `that app`), whole-bubble with
+    no prefix/suffix, naming NO raw window label. Both MUST differ from `beaconUnavailable`
+    (`I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`), from
+    `appNoDescriptionReply`, and from `appOpenUnknownReply` (G-505). The expected home of the two
+    formatters is `apps/ui/src/shared/app-intelligibility/boundTargetCopy.ts` (ST-7), imported by the
+    reason→copy branches in `apps/ui/src/shared/components/companion/CompanionEntity.tsx`
+    (`:2143-2151`); the row binds the RENDERED/refused copy regardless of inlining.
   - **Record:** the committed seam suite's last line + the typed reason constant read from source. A
     refused turn emits no span (`screenTurnExtras` is `undefined` for a pairless turn) — this class
     requires execution at the seam, and the plan says so.
   - **Edge:** a never-existent hosting reads the SAME uniform refusal as a closed one (no existence
-    signal); `boundHostingId:""` must never appear on a bound turn. **If the plan splits A/B, drop this
-    row whole** — no other row references it.
-  - **Data:** fixture binding `{appId: qa3244-untaught, hostingId: installed-qa3244-untaught}`.
+    signal, G-501); `boundHostingId:""` must never appear on a bound turn; the fixture is configured
+    with the bound row ABSENT and a sibling row NON-NULL so "returned null" and "returned the sibling"
+    are distinguishable.
+  - **Data:** fixture binding `{appId: qa3244-untaught, hostingId: installed-qa3244-untaught}` and the
+    injected `BoundHostingReader` spy (ST-7's `companionBinding.test.ts` fixture; supplies what
+    production supplies at #3293).
+
+- [ ] **F-33b (REQ-4, A2 partial key, SEAM — the partial leg F-33 does not cover).** The SAME seam,
+      addressed by a PARTIAL key (app id present, no non-empty `hostingId`).
+  - **Expected:** `buildBoundTurnScreenContext` yields the typed reason `boundTargetPartial`; the
+    reader spy records **ZERO** calls; the capture seam records **ZERO** calls; NO injection span is
+    emitted; the rendered reply is the exact partial sentence above.
+  - **Control:** the defect reads a sibling window on a partial key → the spy records a call and a
+    snapshot leg is built; the row reddens on `reader.calls === 0`. The zero-call leg AND the copy leg
+    are both required; a green on one alone is *not yet shown to discriminate*.
+  - **Edge:** `hostingId: ''`, `hostingId: '   '`, and an absent `hostingId` each read the SAME typed
+    refusal; a blank app id is still partial, never a sibling read; no capture may run before the
+    refusal.
+  - **Data:** ST-7's `companionBinding.test.ts` fixture; `apps/ui/src/shared/app-intelligibility/
+    boundTargetCopy.ts` for the sentence.
 
 - [ ] **F-34 (REQ-1, LIVE).** A non-exempt app whose snapshot read FAILS (seam fixture returning null).
   - **Expected:** the turn is NOT dispatched with an empty snapshot; a typed
@@ -660,26 +703,42 @@
     UNMEASURED drive, and the census reports `RESULT: UNMEASURED` (exit 3), never a zero. A zero-length
     window needs the plan's declaration AND a shown fallback branch at the pre-deletion commit.
 
-- [ ] **F-40 (REQ-4, STATIC — prove-a-negative) — #3350 ONLY (do not run this round).** Run the owning sub-task's committed absence check
-      through `run-exitcode.ps1` at the deletion commit; quote `SCANNED` / `EXCLUDED` / `HITS`.
-  - **Expected:** `HITS` 0 for EVERY retiring member, enumerated from the product's own sites (D10/D11/D12):
-    `installedOutline` module, `fredo:installed-outline:{request,reply}`, `request_outline`,
-    `install_outline_request_listener`, `report_statement`, `__FREDO_REPORT_OUTLINE__` (incl. the
-    `bootstrap.js` reporter), the `BeaconPayloadKind::Outline` arm. **AND the retained tokens must NOT be
-    listed** (`outline_projector.js`, `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`,
-    `SCREEN_OUTLINE_MAX_*`, the lockstep pin name) — forbidding those reddens a CORRECT tree.
-  - **Control:** plant one reference per retiring member (each reddens AND is named) **and** plant one
-    retained token in a scanned file (must stay GREEN) — the non-vacuity close in both directions.
-  - **Edge:** a comment/doc hit still counts here; an ignored path is excluded AND named; a missing root is
-    exit 2, never 0.
+- [ ] **F-40 (REQ-6, A3, STATIC — prove-a-negative).** Run ST-6's committed absence check
+      `.opencode/tests/app-intelligibility/scripts/outline-pair-retirement.mjs` through
+      `run-exitcode.ps1` at the deletion commit; quote `SCANNED` / `EXCLUDED` / `HITS`.
+  - **Expected:** **per-identifier** `HITS 0` for EVERY one of the sixteen retiring identifiers, each
+    counted to zero INDEPENDENTLY (a pin that asserts one identifier and lets the other fifteen survive
+    is a partial retirement reported as complete): `installedOutline`, `fredo:installed-outline`,
+    `request_outline`, `install_outline_request_listener`, `report_statement`,
+    `__FREDO_REPORT_OUTLINE__`, `BeaconPayloadKind::Outline`, `BEACON_REQUEST_EVENT`,
+    `BEACON_REPLY_EVENT`, `REPORT_FUNCTION`, `OUTLINE_REQUEST_EVENT`, `OUTLINE_REPLY_EVENT`,
+    `OUTLINE_REQUEST_TIMEOUT_MS`, `OutlineReply`, `OutlineRequest`, `outline_node_count`. Roots:
+    `apps/ui/src`, `apps/tauri/src-tauri/src`, `docs/ARCHITECTURE.md`. **Named exclusions, both PRINTED
+    as EXCLUDED and never as a pass:** `.opencode/tests/**` (the prior spec's record) and
+    `apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js` (the retained control).
+    **AND the retained tokens must NOT be listed as hits** (`outline_projector.js`,
+    `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`, `ScreenOutlineNode.bbox`,
+    `SCREEN_OUTLINE_MAX_NODES`, `SCREEN_OUTLINE_MAX_BYTES`, `BEACON_MAX_NODES`,
+    `the_installed_carrier_and_the_main_webview_projector_agree`) — the check asserts them PRESENT
+    (non-vacuity) and forbidding them reddens a CORRECT tree.
+  - **Control:** `--self-check` plants one reference per retiring member (each reddens AND is named)
+    **and** plants one retained token in a scanned file (must stay GREEN) — the non-vacuity close in
+    both directions. Both legs are required; a green without its control is *not yet shown to
+    discriminate*.
+  - **Edge:** matching is **WORD-BOUNDARY** — `beacon.rs:1501`'s test name
+    `the_agent_report_statement_…` is a SUBSTRING of a different identifier, and a literal matcher
+    would redden a correct tree (`\breport_statement\b` excludes `report_agent_statement` because `_`
+    is a word character). A comment/doc hit still counts here; a missing root is exit 2, never 0. Read
+    base: `88582c9` (the counts this row's predicates were authored against).
 
-- [ ] **F-41 (REQ-4 preservation, LIVE + STATIC pin) — #3350 ONLY (do not drive this round).** One installed turn; plus a read of the four beacon
-      bounds and the retained event pair.
-  - **Expected:** an `accepted` ingress span on `BEACON_PATH`; the reply lands on the RETAINED agent event
-    pair; `BEACON_MAX_BYTES` (16 KiB), `BEACON_TIMEOUT_MS`, `BEACON_NONCE_TTL_MS`,
-    `BEACON_NONCE_STORE_CAP` byte-identical to base; the beacon route still resolves.
-  - **Control:** raise `BEACON_MAX_BYTES` → the pin reddens while the live leg stays green (independent
-    legs by design).
+- [ ] **F-41 (REQ-7, A3 preservation, LIVE + STATIC pin).** One installed turn; plus a read of the
+      beacon bounds and the retained event pair.
+  - **Expected:** an `accepted` ingress span on `BEACON_PATH` (`/__fredo/beacon`); the reply lands on the
+    RETAINED `fredo:installed-agent:{request,reply}` pair; `BEACON_MAX_BYTES` (16 KiB),
+    `BEACON_TIMEOUT_MS`, `BEACON_NONCE_TTL_MS`, `BEACON_NONCE_STORE_CAP` and `BEACON_MAX_NODES` are
+    byte-identical to base; the beacon route still resolves.
+  - **Control:** raise `BEACON_MAX_BYTES` on a scratch copy → the STATIC pin reddens while the live leg
+    stays green (independent legs by design).
   - **Edge:** a body exactly at the bound is accepted; the retired outline pair must be gone (F-40) while
     the agent pair survives — the two are NOT interchangeable.
 
@@ -692,15 +751,25 @@
   - **Edge:** whitespace-only = ABSENT; an omitted installed key reads the SAME failure as a blank one; a
     280-character description survives untruncated.
 
-- [ ] **F-43 (REQ-6, STATIC — prove-a-negative) — #3350 ONLY (do not run this round).** Run the capability guard and the CSP pin through
-      `run-exitcode.ps1`.
-  - **Expected:** `installed-app-commands.json` still targets `installed-*` with EXACTLY ONE permission
-    (`allow-installed-app-invoke`); the guard's pinned set names exactly one capability file/identifier and
-    no `core:*`; `INSTALLED_APP_CSP` byte-identical to base.
-  - **Control:** add a permission to the capability file → the guard reddens NAMING it; a one-character CSP
-    edit reddens the byte comparison. A guard merely GREEN on the shipped tree is not evidence.
+- [ ] **F-43 (REQ-8, A4, STATIC — exact set + the reddening control).** Run the capability guard, the
+      CSP pin and ST-8's two pure predicates through `run-exitcode.ps1` (and the committed
+      `inspect-webview-config.ps1`, whose `capabilities.installed-tier.exact` assertion already encodes
+      this set; the `webview-security-evidence` skill documents both probes).
+  - **Expected:** `capabilities/installed-app-commands.json` PARSES to windows `installed-*` with EXACTLY
+    ONE permission (`allow-installed-app-invoke`) and NO `core:*`; the guard's pinned set names exactly
+    one capability file/identifier; `INSTALLED_APP_CSP` byte-identical to base; and the two pure
+    predicates `audit_capability_set` (ST-8, `runtime/capability_guard.rs`) and `audit_installed_csp`
+    (ST-8, `installed_apps/scheme.rs`) return a NAMED violation for every mutated fixture.
+  - **Control (the row that proves the control REDDENS):** on a FIXTURE compiled into the test binary —
+    never a write to the shipped file (G-447) — (i) add a second permission (`core:default`) → the
+    predicate names it; (ii) change `windows` to a `*` pattern → the predicate names it; (iii) add a
+    `core:*` grant → the predicate names it; (iv) make a one-character edit to a CSP directive → the
+    byte comparison reddens and names the difference. A guard merely GREEN on the shipped tree is not
+    evidence, and a predicate that answers "no violations" unconditionally is caught by its own
+    mutation leg — a green without it is *not yet shown to discriminate*.
   - **Edge:** a second capability matching `installed-*` reddens; any `core:*` reddens. The instrument
     PARSES the JSON (never a token grep — the file legitimately names the installed namespace, G-430).
+    Read base: `88582c9`.
 
 - [ ] **F-44 (REQ-7, seam + typed refusal).** A snapshot-without-screenshot turn at the composition seam.
   - **Expected:** the pair's screenshot member stays REQUIRED; the composition returns a typed unavailable
@@ -728,15 +797,21 @@
   - **Edge:** an `outline` member surviving BESIDE the snapshot member is an accumulation finding; a second
     fitter is a finding.
 
-- [ ] **F-47 (named-consumer seam, STATIC census + LIVE corroboration) — #3350 ONLY (do not run this round).** Census every
-      `gatherHostingSnapshots` reference under `apps/`, split product vs test.
-  - **Expected:** at least ONE product-site caller with the exact site quoted and both counts; base commit
-    = product 0 (only `conformance.test.ts:378,396`), so the row cannot pass unchanged. Live: a
-    cross-webview-target turn emits the gather REQUEST and resolves a reply with at least one
-    `(appId, hostingId)` pair with a non-null snapshot.
-  - **Control:** the pre-change product count of 0; and a test-only caller leaves it at 0.
+- [ ] **F-47 (REQ-3/REQ-6 initiator, STATIC product census + pre-fix control).** Census the PRODUCT call
+      sites of `gatherHostingSnapshots(` under `apps/`, with the definition and `__tests__/` EXCLUDED,
+      and split product vs test.
+  - **Expected:** at least ONE product-site caller (the plan names ST-7's `PRODUCTION_BOUND_READER` in
+    `companionBinding.ts`) with the EXACT site quoted and both counts printed; the census's `--self-check`
+    half runs the SAME predicate over a pre-fix fixture entry list and reads 0. Base `88582c9` = product
+    0 (only `conformance.test.ts:378,396`), so the row cannot pass unchanged.
+  - **Control:** the pre-fix fixture entry list (product 0) and the base `88582c9` product count of 0; a
+    test-only caller leaves it at 0.
   - **Edge:** a caller behind a permanently-off flag is not a production caller; a caller that gathers and
-    DISCARDS the result is a finding.
+    DISCARDS the result is a finding. **Honest limit (G-520/G-538):** the binding producer is #3293, so
+    this row is a STATIC census + pre-fix control and is NOT a live user-action row; no live
+    cross-webview gather drive is claimed here (F-32 is the installed read's live initiator receipt).
+    Instrument: ST-7's `apps/ui/src/shared/app-agent/__tests__/hostingInitiator.test.ts` (a `node:fs`
+    source census; precedent `windowIdentity.test.ts:161`).
 
 - [ ] **F-48 (exempt / unknown surfaces, LIVE).** One turn each on `terminal`, the launcher, Doom.
   - **Expected:** **`terminal` ANSWERS** — `structuredLegSource="snapshot"`, `snapshotComponentCount=0`,
@@ -756,6 +831,30 @@
     stays green.
   - **Edge:** exactly at the bound passes; a zero-component app is not an over-cap case; ONE authority for
     the bound — a second copy in Rust is a drift finding (G-466).
+
+- [ ] **F-50 (honest metric, STATIC — the claim the spec may make, and the one it may NOT).** Read the
+      round's `## Tests Runs` receipt narrative and the spec's own row set against the retained
+      projector.
+  - **Expected:** the receipt states the **duplicate read path** reduction — two read transports for one
+    question (the outline pair + the agent snapshot pair) → one (the agent snapshot pair) — AND names
+    the shared projector as RETAINED (consumed at `agent_seam.js:139`; `AgentComponent` carries no
+    geometry). No row, receipt or doc in this round claims **"three carriers → one"**.
+  - **Control:** a receipt or row claiming the un-met three-to-one headline reddens this row BY NAME;
+    the claim is a FAIL, never a PASS. (The pre-change tree satisfies the same reading — this row is
+    about the CLAIM, and its control is the false claim itself.)
+  - **Edge:** "the projector is retained" must be stated, not merely implied by silence; a metric stated
+    as "one read path" without naming what was reduced is too vague to be a claim and reads as a FAIL.
+
+- [ ] **F-51 (ARCHITECTURE hook list, STATIC — the copy-contract doc claim).** Read
+      `docs/ARCHITECTURE.md`'s bootstrap-hook list after ST-6's re-cut.
+  - **Expected:** the list names the shipped agent reporter (`window.__FREDO_REPORT_AGENT__` /
+    `report_agent_statement`) and no longer presents the retired `__FREDO_REPORT_OUTLINE__` /
+    `report_statement` as a live child hook.
+  - **Control:** the pre-ST-6 doc (`ARCHITECTURE.md:270` names `__FREDO_REPORT_OUTLINE__`) reddens the
+    row; a list that names NEITHER reporter also reddens (the agent reporter must be present).
+  - **Edge:** the retired name may survive only inside an explicitly historical sentence; a live-present
+    hook-list entry for it is a FAIL. The UI/UX copy contract's `docs/ARCHITECTURE.md` rows bind here.
+  - **Data:** ST-6's `docs/ARCHITECTURE.md` edit.
 
 > **Recorded omission (perceptual a11y) — the omission is REAL, and the record says why.** The
 > `## UI/UX Expert` section for #3290 landed `N/A` + `**N/A reason:**` + `**Motion/chrome:** none |
