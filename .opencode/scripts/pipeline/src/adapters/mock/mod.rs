@@ -29,6 +29,14 @@ impl GithubApi for MockGithubApi {
         mock_gh(args)
     }
 
+    fn raw_in_dir(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+        // #3368: the verdict post runs with cwd = the staged body's directory so
+        // `--attach <rel>#<alt>` resolves. The simulator reproduces that
+        // resolution (and the in-place body rewrite real gh performs) rather than
+        // ignoring the directory, so AC1's offline receipt observes the REWRITE.
+        mock_gh_in_dir(dir, args)
+    }
+
     fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
         // The mock raises a 404 as an Err; anything else that succeeds is Some.
         match mock_gh(args) {

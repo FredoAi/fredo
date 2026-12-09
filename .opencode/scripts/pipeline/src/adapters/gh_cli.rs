@@ -28,6 +28,18 @@ impl GithubApi for GhCliApi {
         run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
     }
 
+    fn raw_in_dir(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+        // #3368: the `--attach` evidence route resolves a RELATIVE image path
+        // against the process cwd, so the verdict post runs with cwd = the staged
+        // body's directory. Deliberately NO `GH_SESSION_TOKEN` strip here — the
+        // strip is scoped to `raw_unshadowed` (the `gh image` upload route), and
+        // this route uses the ordinary `gh` credential by design (REQ-7).
+        let mut cmd = Command::new("gh");
+        cmd.args(args);
+        cmd.current_dir(dir);
+        run_with_timeout(cmd, &format!("gh {}", args.join(" ")))
+    }
+
     fn raw_opt(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
         let out = Command::new("gh").args(args).output()?;
         if out.status.success() {

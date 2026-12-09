@@ -36,6 +36,15 @@ pub(crate) trait GithubApi: Sync {
     /// failure at step 0. Owning the strip HERE is what keeps the call site free of a
     /// spawn (SM-2) while still guaranteeing no path can shadow the credential.
     fn raw_unshadowed(&self, args: &[&str]) -> anyhow::Result<String>;
+    /// Run `gh <args>` with the child's working directory set to `dir` (#3368).
+    ///
+    /// The `--attach` evidence route resolves a RELATIVE image path against the
+    /// process cwd, so a verdict post must run with `cwd` = the staged body's
+    /// directory. This method exists for that one shape and carries **no**
+    /// credential strip: the `GH_SESSION_TOKEN` strip stays scoped to
+    /// `raw_unshadowed` (REQ-7 — the credential pin asserts it lives there and
+    /// nowhere else).
+    fn raw_in_dir(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String>;
     /// True when this adapter is the offline simulator.
     fn is_simulated(&self) -> bool;
 }
