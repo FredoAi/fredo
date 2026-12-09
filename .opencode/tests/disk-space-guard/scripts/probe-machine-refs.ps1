@@ -112,7 +112,7 @@ foreach ($f in $files) {
   if ($rel.StartsWith($repoRootPath, [System.StringComparison]::OrdinalIgnoreCase)) {
     $rel = $rel.Substring($repoRootPath.Length).TrimStart('\', '/').Replace('\', '/')
   }
-  $texts.Add([ordered]@{ rel = $rel; text = $text })
+  $texts.Add([pscustomobject]@{ rel = $rel; text = $text })
 }
 Write-Output ("FILES_READ={0}" -f $texts.Count)
 
