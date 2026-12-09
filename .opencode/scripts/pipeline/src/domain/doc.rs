@@ -267,8 +267,11 @@ pub(crate) fn has_section(body: &str, heading: &str) -> bool {
 /// Spec size, parsed deterministically from the posted plan (no agent input): the
 /// `## Staffing Plan` section of the `## Triage Plan` comment carries
 /// `- **Effort:** N story points (...)`. Recorded as an `audit.verdict` attribute
-/// so rounds/rework can be NORMALIZED BY SIZE in trend analysis (the #2756-audit
-/// confounder: big specs burn more rounds regardless of pipeline quality).
+/// so the `health` read verb can report the un-normalised `Spec size:` figure
+/// (`story_points_total`/`sized_issues`) and the plan sizing that
+/// `parse_effort_points` gates the A1 cap with — it is NOT a denominator for a
+/// size-normalised rework rate (that normaliser was retired in #3376: a value the
+/// measured party writes about itself is not a measurement).
 /// The Staffing Plan section is authoritative — the Architect section carries a
 /// per-task estimate in the same shape (#3193 recorded 6 for a 15-point plan);
 /// see `regex_lite_find`'s precedence note.

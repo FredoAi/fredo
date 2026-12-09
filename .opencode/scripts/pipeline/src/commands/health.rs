@@ -215,7 +215,7 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     let mut root_causes: BTreeMap<String, usize> = BTreeMap::new();
     let mut rework_causes: BTreeMap<String, usize> = BTreeMap::new();
     let mut size_total_pts: u64 = 0;
-    let mut sized_issues: Vec<(u64, u64)> = Vec::new(); // (reworks, points)
+    let mut sized_issues: Vec<u64> = Vec::new(); // accepted story points per sized issue
     for issue_id in &spec_issues {
         let evs: Vec<&ReadEvent> = all.iter().filter(|e| {
             e.entity.as_ref().and_then(|ent| ent.issue_id.as_ref()).map(|id| id == issue_id).unwrap_or(false)
@@ -237,8 +237,9 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
             if e.event_name == "audit.verdict" && e.outcome == "passed" {
                 if let Some(v) = e.attributes.get("storyPoints") {
                     // Guard against a corrupt size (e.g. #2842 recorded its own issue
-                    // number, 2842, which alone was 84% of all points and silently
-                    // destroyed rework_per_10_points). Accept a plausible size only.
+                    // number, 2842, which alone was 84% of all points). Accept a
+                    // plausible size only: a corrupt `storyPoints` would otherwise
+                    // inflate the surviving `Spec size:` figure and the JSON counts.
                     if let Ok(parsed) = v.parse::<u64>() {
                         if parsed > 0 && parsed <= 100 && parsed.to_string() != *issue_id {
                             sp = Some(parsed);
@@ -254,16 +255,14 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         }
         if let Some(pts) = sp {
             size_total_pts += pts;
-            sized_issues.push((reworks as u64, pts));
+            sized_issues.push(pts);
         }
     }
     let first_pass_rate = if spec_issues.is_empty() { None } else { Some(first_pass_issues as f64 / spec_issues.len() as f64) };
-    // Size-normalized rework intensity: total rework loops per 10 story points over
-    // sized issues — comparable across specs of different sizes (the #2756-audit
-    // confounder fix).
-    let rework_per_10pts = if size_total_pts > 0 {
-        Some(sized_issues.iter().map(|(r, _)| r).sum::<u64>() as f64 * 10.0 / size_total_pts as f64)
-    } else { None };
+    // Size-normalised rework intensity is RETIRED: its denominator is the story-point
+    // count the measured party writes about itself, so it measured self-report, not
+    // rework. `story_points_total`/`sized_issues` survive as un-normalised counts and
+    // feed the labelled `Spec size:` line.
     // Trunk-write bypass — measured once and shared by both renderings so the JSON
     // and text arms can never disagree about what landed on the trunk.
     let bypass = trunk_bypass_commits(TRUNK_BYPASS_WINDOW_HOURS);
@@ -278,7 +277,8 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
             "root_cause_mix_on_restarts": root_causes,
             "rework_cause_mix_on_rounds": rework_causes,
             "guard_fired_events": guard_fired_total,
-            "story_points_total": size_total_pts, "sized_issues": sized_issues.len(), "rework_per_10_points": rework_per_10pts,
+            "story_points_total": size_total_pts, "sized_issues": sized_issues.len(),
+            "story_points_provenance": "self-reported, unvalidated, not used for normalisation",
             "throughput_per_hr": throughput, "little_law": {
                 "wip": in_flight, "computed_wip": computed_wip, "consistent": verdict_consistent,
                 "verdict": verdict, "measured": measured, "band": BAND, "floor_items": FLOOR_ITEMS,
@@ -324,7 +324,7 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     }
     println!("Guard fires recorded: {}", guard_fired_total);
     if size_total_pts > 0 {
-        println!("Spec size: {} pts across {} sized issues; rework intensity {:.2} loops/10pts", size_total_pts, sized_issues.len(), rework_per_10pts.unwrap_or(0.0));
+        println!("Spec size: {} pts across {} sized issues (self-reported, unvalidated, not used for normalisation)", size_total_pts, sized_issues.len());
     }
     println!("Throughput: {:.3} issues/hr", throughput);
     match avg_cycle_hrs {

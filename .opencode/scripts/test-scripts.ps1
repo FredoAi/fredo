@@ -3300,7 +3300,7 @@ Test-Script "health report exposes first-pass rate and guard fires" {
   if ($outStr -notmatch "first_pass_rate") { throw "health json missing first_pass_rate: $outStr" }
   if ($outStr -notmatch "guard_fired_events") { throw "health json missing guard_fired_events: $outStr" }
   if ($outStr -notmatch "root_cause_mix_on_restarts") { throw "health json missing root_cause_mix_on_restarts: $outStr" }
-  if ($outStr -notmatch "rework_per_10_points") { throw "health json missing rework_per_10_points (size normalization): $outStr" }
+  if ($outStr -match "rework_per_10_points") { throw "health json still carries the retired rework_per_10_points key (size-normalised rework intensity): $outStr" }
   return "health report carries SI-decision metrics"
 }
 
@@ -3351,12 +3351,18 @@ function New-MockHealthEvent {
     [string]$IssueId,
     [string]$Phase = "backlog",
     [string]$Outcome = "success",
-    [string]$Actor = "orchestrator"
+    [string]$Actor = "orchestrator",
+    [hashtable]$Attributes = @{},
+    [string]$Message = $EventName
   )
   # Named arguments only: two adjacent string fields (Phase/Outcome) swapped
   # positionally would read as a valid record and silently corrupt the reading.
   # An EMPTY -IssueId emits `entity: {}` -- a tracked-less event, which is how the
   # zero-denominator variant keeps the store non-empty with no issue population.
+  # `-Attributes`/`-Message` are ADDITIVE (#3376 ST-2): their defaults are exactly
+  # today's emitted values (`@{}` / `$EventName`), so every pre-existing call site
+  # emits byte-identical JSON; a sized fixture needs `storyPoints` on a passed
+  # `audit.verdict` and a rework `transition` carrying `testing -> implementation`.
   $entity = if ([string]::IsNullOrEmpty($IssueId)) { @{} } else { @{ issueId = $IssueId } }
   return ([ordered]@{
     ts         = $Ts
@@ -3366,8 +3372,8 @@ function New-MockHealthEvent {
     phase      = $Phase
     outcome    = $Outcome
     entity     = $entity
-    attributes = @{}
-    message    = $EventName
+    attributes = $Attributes
+    message    = $Message
   } | ConvertTo-Json -Compress -Depth 5)
 }
 function New-MockHealthStore {
@@ -3740,6 +3746,60 @@ Test-Script "Little's Law reports CONSISTENT inside the band" {
   }
 }
 
+# AC-4 (ST-2). The story-point-normalised rework intensity is RETIRED, and the
+# assertion is over the JSON property NAME -- never a value or a text check.
+# `serde_json::json!` renders `None` as `null` and KEEPS the key, so "present with
+# null" is NOT the retired state; a machine that emits no JSON at all would also
+# satisfy a bare absence check. The fixture is therefore SIZED: two passed
+# `audit.verdict` events carrying `storyPoints` 3 + 5, so the pre-fix tree reads a
+# REAL number (2 x 10 / 8 = 2.5) with data flowing through the normaliser. An
+# unsized store reads `null` there and would let a re-introduced normaliser stay
+# green. The surviving counts and the labelled `Spec size:` line are asserted
+# POSITIVELY, so deleting the surviving figure instead of retiring the intensity
+# reddens this pin.
+Test-Script "health retires the story-point-normalised rework intensity" {
+  $store = New-MockHealthStore "sized"
+  try {
+    # Two specs, each with one rework loop (a `transition` whose message keys
+    # `is_rework`) and one PASSED audit verdict carrying `storyPoints` (3 + 5 = 8
+    # points over 2 sized issues).
+    foreach ($p in @(@{ Id = "8801"; Points = "3" }, @{ Id = "8802"; Points = "5" })) {
+      Add-MockHealthLog $store $p.Id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$($p.Id)-e1" -EventName "create-issue" -IssueId $p.Id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$($p.Id)-e2" -EventName "phase.started" -IssueId $p.Id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$($p.Id)-e3" -EventName "transition" -IssueId $p.Id -Phase "implementation" -Message "testing -> implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "$($p.Id)-e4" -EventName "audit.verdict" -IssueId $p.Id -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = $p.Points })
+      )
+    }
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    # (a) The retired property is ABSENT BY NAME.
+    if ($j.PSObject.Properties.Name -contains "rework_per_10_points") { throw "health json still carries the retired rework_per_10_points property: $jsonRaw" }
+    # (b) The SIZED arm really ran: 3 + 5 points over 2 sized issues.
+    if ($j.story_points_total -ne 8) { throw "story_points_total must be 8 (3 + 5), got $($j.story_points_total)" }
+    if ($j.sized_issues -ne 2) { throw "sized_issues must be 2, got $($j.sized_issues)" }
+    # (c) Rework survives as the verified event count, and the size figure carries
+    #     its provenance label (equality, not a substring match).
+    if ($j.rework_total -ne 2) { throw "rework_total must be 2 (one rework transition per spec), got $($j.rework_total)" }
+    $provenance = "self-reported, unvalidated, not used for normalisation"
+    if ($j.story_points_provenance -ne $provenance) { throw "story_points_provenance must equal '$provenance', got '$($j.story_points_provenance)'" }
+    # (d) The surviving figure is asserted POSITIVELY, with the exact label.
+    $sizeLine = @($human -split "`n" | Where-Object { $_.TrimStart().StartsWith("Spec size:") }) | Select-Object -First 1
+    $expectedSize = "Spec size: 8 pts across 2 sized issues (self-reported, unvalidated, not used for normalisation)"
+    if ("$sizeLine".Trim() -ne $expectedSize) { throw "the human Spec size line must equal '$expectedSize', got '$("$sizeLine".Trim())'" }
+    # (e) The retired headline appears NOWHERE in the human rendering.
+    if ($human -match "rework intensity") { throw "the human output still prints the retired 'rework intensity' headline: $human" }
+    if ($human -match "loops/10pts") { throw "the human output still prints the retired 'loops/10pts' unit: $human" }
+    return "rework_per_10_points absent by name; story_points_total=8, sized_issues=2, rework_total=2, labelled Spec size line"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
 # Revision linkage (self-improvement): create-issue --revises records BOTH the
 # create-issue attribute (coverage) and a forward `feature.revised` event on the
 # NEW issue — so "did this spec revise an earlier one?" is machine-readable, and
@@ -4006,7 +4066,9 @@ Test-Script "improvement action reports acceptance with interval and raw counts"
 
 # Spec-size attribution (audit follow-up): audit-record success parses
 # "Effort: N story points" from the posted Triage Plan and records it as an
-# audit.verdict attribute, so rework can be normalized by size in trends.
+# audit.verdict attribute, so the `health` read verb can report the un-normalised
+# `Spec size:` figure and the A1 cap can read the plan sizing -- not a
+# size-normalised rework denominator.
 Test-Script "audit-record success records spec size from the plan's Effort line" {
   $url = Mock-IssueCreate "temp: spec size" "spec-size scratch" "audit"
   if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
