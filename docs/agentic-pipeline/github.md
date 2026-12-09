@@ -111,7 +111,7 @@ Every pipeline comment is a **structured, authored, machine-posted** message. Th
 | `Status` | The ONLY agent-facing prefix: blockers, escalations, and state changes — never routine progress (a push is visible via commits/CI) | Any pipeline agent | `Status-comment-template.md` |
 
 **Removed prefixes** (PO decision, #2756 data — 1 Question + 1 Decision across a 2,826-comment spec):
-- `Evidence` — the canonical verdict is the `## Tests Runs` timeline draft (machine round-stamped); screenshots go through `upload-evidence` (upload-only, uploaded as `gh image` user-attachments). Caused the G-006/G-020/G-029 bug class.
+- `Evidence` — the canonical verdict is the `## Tests Runs` timeline draft (machine round-stamped); screenshots are attached WITH the post (a relative-under-draft-dir markdown reference the machine posts through the ordinary `gh` CLI credential, `gh issue comment --attach`, so the reference is rewritten in place to a `user-attachments` URL). Caused the G-006/G-020/G-029 bug class.
 - `Question` — genuine ambiguity IS a blocker until answered: use the `block` action (`--reason`, label + SLA); the orchestrator resolves and re-dispatches with the answer inlined in the brief. A parallel Q/A channel nobody reads (workers get answers via briefs, never by scanning threads).
 - `Decision` (free-form) — REMOVED: the audit verdict is now the structured `## Audit Verdict` comment (posted by `audit-record`), and decisions reach the record via `audit-record --reason` or a PO amendment through `Status`. No bare `## Decision` comment is posted.
 

@@ -13419,6 +13419,78 @@ Test-Script "telemetry-query skill pins the credential + port read recipe" {
   return "telemetry-query skill: fredo + postmaster.pid line 4 + pg-credential.psm1 + channel + -SelfTest pinned"
 }
 
+# --- Evidence docs retire the browser-session mechanism (Spec #3368, AC3) ---
+# The retired mechanism must be GONE from every documentation/skill surface that
+# describes the evidence channel, and each surface must name the attach route
+# (`--attach`) instead. The retired spellings are the `gh image check-token`
+# pre-flight, the `GH_SESSION_TOKEN` shadowing clause, and any instruction to
+# keep a signed-in browser session. `-match` is case-insensitive in PowerShell,
+# so `signed-in` catches `Signed-In` too.
+#
+# The file list is EXACT (never a glob under `.opencode/**`): `references.md`
+# (the append-only historical ledger) and the `upload-evidence` EVENT name in
+# `state-machine.md` are deliberately OUTSIDE it.
+$EvidenceDocPaths = @(
+  ".opencode/skills/dev-environment/SKILL.md",
+  ".opencode/skills/pipeline-state/SKILL.md",
+  "docs/agentic-pipeline/playbooks/tester.md",
+  "docs/agentic-pipeline/state-machine.md",
+  "docs/agentic-pipeline/pipeline.md",
+  "docs/agentic-pipeline/github.md",
+  "docs/agentic-pipeline/playbooks/orchestrator.md",
+  "docs/agentic-pipeline/templates/Tests-runs-comment-template.md"
+)
+$EvidenceRetiredMarkers = @("gh image check-token", "GH_SESSION_TOKEN", "signed-in")
+
+function Get-EvidenceDocViolations {
+  param([string]$Path)
+  $violations = @()
+  if (-not (Test-Path -LiteralPath $Path)) {
+    $violations += "$Path : MISSING"
+    return $violations
+  }
+  $src = Get-Content -LiteralPath $Path -Raw
+  if ($src -notmatch [regex]::Escape("--attach")) {
+    $violations += "$Path : does not name the attach route (--attach)"
+  }
+  foreach ($m in $EvidenceRetiredMarkers) {
+    if ($src -match [regex]::Escape($m)) {
+      $violations += "$Path : still carries the retired marker '$m'"
+    }
+  }
+  return $violations
+}
+
+Test-Script "evidence docs name the attach route and carry no retired mechanism" {
+  $all = @()
+  foreach ($p in $EvidenceDocPaths) {
+    $all += Get-EvidenceDocViolations $p
+  }
+  if ($all.Count -gt 0) {
+    throw ("evidence doc surfaces not retired:`n" + ($all -join "`n"))
+  }
+  # Non-vacuity controls: the predicate must REDDEN on a scratch copy. A control
+  # that cannot fail proves nothing (G-476/G-520). Two arms, one per direction:
+  # a planted retired marker reddens the ABSENCE arm; a stripped `--attach`
+  # reddens the PRESENCE arm. Both run on throwaway copies, never the shipped tree.
+  $scratch = Join-Path $env:TEMP ("fredo-ev-doc-" + [Guid]::NewGuid().ToString("N") + ".md")
+  try {
+    Copy-Item -LiteralPath $EvidenceDocPaths[0] -Destination $scratch -Force
+    Add-Content -LiteralPath $scratch -Value "keep a signed-in browser session" -Encoding ASCII
+    $red = @(Get-EvidenceDocViolations $scratch)
+    if ($red.Count -eq 0) { throw "absence control did not redden on a planted retired marker" }
+
+    $src = Get-Content -LiteralPath $EvidenceDocPaths[0] -Raw
+    $stripped = $src -replace [regex]::Escape("--attach"), "attach-route"
+    Set-Content -LiteralPath $scratch -Value $stripped -Encoding ASCII
+    $red2 = @(Get-EvidenceDocViolations $scratch)
+    if ($red2.Count -eq 0) { throw "presence control did not redden when the attach route was stripped" }
+  } finally {
+    Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+  }
+  return "eight evidence surfaces retired: --attach present, check-token/GH_SESSION_TOKEN/signed-in absent (both controls redden)"
+}
+
 # --- Webview-security evidence probes (toolsmith, #3077 promotion) ---
 # The static inspector is READ-ONLY and deterministic, so it is executed against
 # the real config here: a green pin proves the tool works AND the shipped
