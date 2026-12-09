@@ -22,4 +22,4 @@ See [docs/agentic-pipeline/playbooks/orchestrator.md](../../docs/agentic-pipelin
 - docs/agentic-pipeline/pipeline.md (phases + the audit gate)
 - docs/agentic-pipeline/state-machine.md (phases, actions, ownership)
 - docs/agentic-pipeline/staffing.md
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

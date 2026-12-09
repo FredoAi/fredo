@@ -19,4 +19,4 @@ See [docs/agentic-pipeline/playbooks/tester.md](../../docs/agentic-pipeline/play
 - docs/agentic-pipeline/pipeline.md#phase-4-testing
 - docs/agentic-pipeline/artifacts.md#implementation-plan-issue
 - docs/agentic-pipeline/github.md
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

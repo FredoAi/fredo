@@ -22,4 +22,4 @@ See [docs/agentic-pipeline/playbooks/machinist.md](../../docs/agentic-pipeline/p
 - docs/agentic-pipeline/state-machine.md (the machine contract: actions, phases, event schema, metrics)
 - docs/agentic-pipeline/permissions.md (the deny-by-default sandbox; `set-permission`; `external_directory`)
 - docs/agentic-pipeline/common-rules.md (document in the same pass)
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

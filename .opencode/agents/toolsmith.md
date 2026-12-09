@@ -22,4 +22,4 @@ See [docs/agentic-pipeline/playbooks/toolsmith.md](../../docs/agentic-pipeline/p
 - docs/agentic-pipeline/agent-skill-guide.md (the SKILL.md anatomy + the promotion rule)
 - docs/agentic-pipeline/common-rules.md (document in the same pass)
 - docs/agentic-pipeline/state-machine.md
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)
