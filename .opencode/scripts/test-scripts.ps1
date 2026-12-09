@@ -5839,7 +5839,7 @@ Test-Script "Tests Runs draft without a Verdict: line is not posted" {
       $atts = @($comments[0].attachments)
       if ($atts.Count -ne 1) { throw "the mock must record exactly ONE attach, got $($atts.Count)" }
       if ($atts[0].rel -ne "e2e/ac1.png") { throw "the recorded attach rel must be e2e/ac1.png, got: $($atts[0].rel)" }
-      if (-not (Test-Path "$dir/tests-runs.md")) { throw "a POSTED verdict draft must be consumed" }
+      if (Test-Path "$dir/tests-runs.md") { throw "a POSTED verdict draft must be consumed" }
       $events = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json })
       $ev = @($events | Where-Object { $_.event_name -eq "comment" })
       if ($ev.Count -ne 1) { throw "exactly one 'comment' event must be recorded, got $($ev.Count)" }
