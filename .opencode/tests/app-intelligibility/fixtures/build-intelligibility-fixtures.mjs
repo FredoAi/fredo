@@ -46,10 +46,11 @@
  *  2. `qa3244-beacon-control` -- ING-1's committed negative-control fixture.
  *     On mount it issues the ingress controls a child CAN issue (oversize
  *     payload, missing nonce, unknown nonce) and mirrors each attempt as
- *     visible text; it also wraps the host-injected reporter so the two
- *     turn-coupled controls (timeout, replay-after-TTL) SELF-ARM off the
- *     report-call index (turn 1 = replay, turn 2 = suppress), because no role
- *     holds a native-input instrument. See `BEACON-INGRESS-CONTROLS.md` for the
+ *     visible text; it also TRAPS the host's assignment of the agent reporter
+ *     (an accessor property; Spec #3350 re-point) so the two turn-coupled
+ *     controls (timeout, replay-after-TTL) SELF-ARM off the report-call index
+ *     (turn 1 = replay, turn 2 = suppress), because no role holds a
+ *     native-input instrument. See `BEACON-INGRESS-CONTROLS.md` for the
  *     plan, the expected typed reason per control, and the ONE control this
  *     fixture cannot produce (a genuinely expired nonce -- the finding is
  *     recorded there).
@@ -199,7 +200,7 @@ const UNTAUGHT_DESCRIPTION =
   'revision of the list on the next screen.';
 
 const BEACON_CONTROL_DESCRIPTION =
-  'QA negative-control app: it issues deliberately malformed screen-outline beacons so the ' +
+  'QA negative-control app: it issues deliberately malformed installed-agent snapshot beacons so the ' +
   'ingress hardening can be observed live.';
 
 /**
@@ -242,7 +243,7 @@ const BEACON_CONTROLS = [
     producible: 'turn',
     // The fixture-reachable observation is `unknown-nonce` ONLY. `expired` needs a
     // nonce still IN the store past its TTL, which the shipped code makes unreachable
-    // from a child (BEACON_NONCE_TTL_MS == BEACON_TIMEOUT_MS, and request_outline
+    // from a child (BEACON_NONCE_TTL_MS == BEACON_TIMEOUT_MS, and request_agent_snapshot
     // closes the nonce as soon as it is served or abandoned) -- that path is
     // unit-pinned by `an_expired_nonce_is_dropped`. The expectation is stated as the
     // ONE reachable value rather than a `|`-alternation, so a run that reads
@@ -250,7 +251,7 @@ const BEACON_CONTROLS = [
     expect: 'unknown-nonce',
     what:
       'Drive companion turn 1. That turn\'s beacon is delivered normally and the wrapper re-issues ' +
-      'the SAME minted nonce BEACON_TIMEOUT_MS + 250 ms later, by which point request_outline has ' +
+      'the SAME minted nonce BEACON_TIMEOUT_MS + 250 ms later, by which point request_agent_snapshot has ' +
       'closed it -- so the replay records `unknown-nonce`. The leg therefore yields TWO ingress spans ' +
       '(one accepted, one unknown-nonce) for the one turn. The lever is armed off the report-call ' +
       'index, so no gesture is needed. An `expired` reading would need a nonce still in the store ' +
@@ -539,11 +540,17 @@ function beaconControlModule(fixture) {
 // exported mount(ctx).
 //
 // THE ING-1 NEGATIVE-CONTROL FIXTURE. It plays the UNTRUSTED CHILD: it issues
-// deliberately malformed screen-outline beacons at the host's own scheme handler
-// and mirrors every attempt as visible text. The observable is NOT "it did not
-// crash" -- it is the host's TYPED, NON-SILENT ingress reason (the
+// deliberately malformed installed-agent snapshot beacons at the host's own scheme
+// handler and mirrors every attempt as visible text. The observable is NOT "it did
+// not crash" -- it is the host's TYPED, NON-SILENT ingress reason (the
 // ${BEACON_INGRESS_SPAN_NAME} span), which the tester reads back from
 // telemetry_spans.
+//
+// Spec #3350 RE-POINT: the installed read no longer rides the retired outline
+// reporter (deleted by ST-6); it rides the agent reporter. The payloads below are
+// the agent-snapshot shape
+// (`{ appId, components: [...] }`) -- the retired `{ nodes, truncated }` outline
+// body is no longer a classified payload.
 //
 // The three child-issued controls fire on mount. The two turn-coupled controls
 // SELF-ARM off the report-call index -- a companion turn targeting this app evals
@@ -558,17 +565,21 @@ function beaconControlModule(fixture) {
 //     and the host abandons the wait -> E-TIMEOUT (timeout + NO unknown-nonce).
 //   * turn 3+: forward normally -> accepted.
 //
-// The shipped TTL EQUALS the correlation timeout, and request_outline CLOSES the
-// nonce once it is served or abandoned, so the replay's reason is unknown-nonce.
+// The shipped TTL EQUALS the correlation timeout, and request_agent_snapshot CLOSES
+// the nonce once it is served or abandoned, so the replay's reason is unknown-nonce.
 // An expired reading needs a nonce still in the store past its TTL (the
 // unit-pinned path, not reachable from a child). See BEACON-INGRESS-CONTROLS.md §4.
 //
-// Wrapping the host-authored reporter is deliberate: it is exactly the
+// Trapping the host-authored reporter's ASSIGNMENT is deliberate: it is exactly the
 // untrusted-child behaviour the ingress must survive, and it is the ONLY way a
-// child can hold a host-issued nonce long enough to replay it. The wrapper also
-// JSON.parses the reporter's argument, because the host evals the nonce as JSON
-// text inside a single-quoted JS literal (the theme-push shape) -- replaying the
-// raw argument would replay a nonce the host never minted.
+// child can hold a host-issued nonce long enough to replay it. The host's
+// `report_agent_statement` DEFINES `window.__FREDO_REPORT_AGENT__` and CALLS it in
+// ONE eval, so a mount-time reassignment of the global would be overwritten before
+// the call; an accessor property on `window` captures the host function on the
+// setter and serves this wrapper on the getter. The wrapper also JSON.parses the
+// reporter's argument, because the host evals the nonce as JSON text inside a
+// single-quoted JS literal (the theme-push shape) -- replaying the raw argument
+// would replay a nonce the host never minted.
 
 var FIXTURE_ID = __ID_JSON__;
 var VERSION = __VERSION_JSON__;
@@ -590,12 +601,15 @@ function encodePayload(json) {
   return encodeURIComponent(base64Utf8(json));
 }
 
-function validOutlineJson() {
-  // A minimal, well-formed ScreenOutline: the ingress accepts exactly this
-  // shape (nodes + a boolean truncated).
+function validAgentJson() {
+  // A minimal, well-formed AgentSnapshot: the ingress classifies exactly this
+  // shape (an appId + a components array). The retired outline body
+  // ({ nodes, truncated }) is no longer a valid payload (Spec #3350).
   return JSON.stringify({
-    nodes: [{ role: 'button', name: 'qa3244 control node', tag: 'button', bbox: [0, 0, 10, 10] }],
-    truncated: false
+    appId: FIXTURE_ID,
+    components: [
+      { ref: 'qa3244-control-node', component: 'button', label: 'qa3244 control node', value: '', actions: [] }
+    ]
   });
 }
 
@@ -700,7 +714,7 @@ export function mount(ctx) {
   }
 
   function issueMissingNonce() {
-    var query = 'd=' + encodePayload(validOutlineJson());
+    var query = 'd=' + encodePayload(validAgentJson());
     load(query);
     issued.push('B-MISSING-NONCE ' + query);
     controlLine('B-MISSING-NONCE', 'sent', 'expect=missing-nonce payloadChars=' + String(query.length));
@@ -708,7 +722,7 @@ export function mount(ctx) {
   }
 
   function issueUnknownNonce() {
-    var query = 'nonce=qa3244-control-never-issued&d=' + encodePayload(validOutlineJson());
+    var query = 'nonce=qa3244-control-never-issued&d=' + encodePayload(validAgentJson());
     load(query);
     issued.push('C-UNKNOWN-NONCE ' + query);
     controlLine('C-UNKNOWN-NONCE', 'sent', 'expect=unknown-nonce payloadChars=' + String(query.length));
@@ -716,8 +730,17 @@ export function mount(ctx) {
   }
 
   /* ---- the wrapper: capture the host-issued nonce, arm the two turn-led legs ---- */
+  //
+  // THE SURVIVING TRANSPORT (Spec #3350 re-point). `report_agent_statement` both
+  // DEFINES `window.__FREDO_REPORT_AGENT__` (from `agent_seam.js`) and CALLS it in
+  // the SAME host eval, so a mount-time reassignment of the global would be
+  // overwritten before the call and the lever would silently stop firing. This
+  // traps the ASSIGNMENT with an accessor property instead: the host's own reporter
+  // is captured on the setter, and the getter the host then calls is this wrapper.
+  // The report-call index is still a deterministic turn counter (exactly one
+  // define-and-call per turn). The retired outline reporter is not referenced.
 
-  var originalReport = window.__FREDO_REPORT_OUTLINE__;
+  var hostAgentReporter = null;
 
   function reportNonce(nonce) {
     var text = 'nonce=' + String(nonce);
@@ -726,15 +749,16 @@ export function mount(ctx) {
   }
 
   // Self-arming schedule (Spec #3244 ING-1 — the Toolsmith convention for a
-  // turn-coupled lever inside an ACL-isolated child).
+  // turn-coupled lever inside an ACL-isolated child; re-pointed to the agent
+  // reporter by Spec #3350).
   //
   // A companion turn targeting this app invokes this reporter EXACTLY once
-  // (screenContext.ts -> requestInstalledOutline -> request_outline evals ONE
-  // report statement per turn; no retry exists on that path), and the host eval
-  // only CALLS this global -- it never re-assigns it (the projector statement
-  // defines __FREDO_SIMPLIFY_DOM__ and calls the reporter). So the report-call
-  // index is a deterministic TURN COUNTER, and neither leg needs a post-mount
-  // gesture a role cannot perform:
+  // (request_agent_snapshot -> report_agent_statement evals ONE define-and-call
+  // statement per turn; no retry exists on that path). The host RE-ASSIGNS the
+  // global inside that statement, which is why the trap below is an accessor
+  // property rather than a plain reassignment. So the report-call index is a
+  // deterministic TURN COUNTER, and neither leg needs a post-mount gesture a role
+  // cannot perform:
   //
   //   turn 1 -> forward normally, then replay the consumed nonce after the TTL
   //             (D-REPLAY-AFTER-TTL: accepted + unknown-nonce)
@@ -744,7 +768,7 @@ export function mount(ctx) {
   //
   // The two buttons remain a MANUAL override for a human with native input; they
   // are NOT required for either leg.
-  window.__FREDO_REPORT_OUTLINE__ = function (nonce, maxNodes) {
+  var wrapperReport = function (nonce, maxNodes) {
     reportCalls += 1;
     var turn = reportCalls;
 
@@ -779,10 +803,10 @@ export function mount(ctx) {
       return;
     }
 
-    // Forward the ORIGINAL argument: the bootstrap reporter decodes the JSON text
+    // Forward the ORIGINAL argument: the host reporter decodes the JSON text
     // itself, so re-encoding it here would double-encode the nonce.
-    if (typeof originalReport === 'function') {
-      originalReport(nonce, maxNodes);
+    if (typeof hostAgentReporter === 'function') {
+      hostAgentReporter(nonce, maxNodes);
     }
 
     if ((arms.replay || turn === TURN_REPLAY) && hasNonce) {
@@ -790,13 +814,26 @@ export function mount(ctx) {
       publishArms();
       controlLine('D-REPLAY-AFTER-TTL', 'caused', 'expect=unknown-nonce turn=' + String(turn));
       window.setTimeout(function () {
-        load('nonce=' + encodeURIComponent(mintedNonce) + '&d=' + encodePayload(validOutlineJson()));
+        load('nonce=' + encodeURIComponent(mintedNonce) + '&d=' + encodePayload(validAgentJson()));
         issued.push('D-REPLAY-AFTER-TTL ' + String(mintedNonce) + ' (+' + String(BEACON_TIMEOUT_MS + 250) + 'ms)');
         publishLog();
         publishWrapper('replayed ' + String(mintedNonce) + ' after the TTL');
       }, BEACON_TIMEOUT_MS + 250);
     }
   };
+
+  // Install the assignment trap. `configurable: true` so every later host eval can
+  // re-assign (and the setter captures the fresh reporter each time); the getter is
+  // what the host's own call resolves.
+  try {
+    Object.defineProperty(window, '__FREDO_REPORT_AGENT__', {
+      configurable: true,
+      get: function () { return wrapperReport; },
+      set: function (reporter) { hostAgentReporter = reporter; }
+    });
+  } catch (error) {
+    publishWrapper('could not trap the agent reporter: ' + String(error));
+  }
 
   suppressEl.addEventListener('click', function () {
     arms.suppress = true;
@@ -810,8 +847,8 @@ export function mount(ctx) {
   });
 
   /* A small documented surface for a FUTURE host-side driver. NOT reachable by the
-     tester today: the only host->child eval is report_statement, which calls the
-     reporter and defines no other hook. The schedule above is what makes the two
+     tester today: the only host->child eval is report_agent_statement, which calls
+     the reporter and defines no other hook. The schedule above is what makes the two
      turn-coupled legs driveable without this surface. */
   window.__QA3244_BEACON__ = {
     lastNonce: function () { return lastNonce; },
@@ -1203,8 +1240,21 @@ function selfCheck(item) {
       ]) {
         if (!moduleText.includes(hook)) problems.push('beacon-control fixture lost ' + hook);
       }
-      if (!moduleText.includes('__FREDO_REPORT_OUTLINE__')) {
-        problems.push('the wrapper does not take over the host reporter');
+      // Spec #3350 re-point: the lever must trap the SURVIVING agent reporter's
+      // assignment, and the RETIRED outline reporter must be ABSENT from the
+      // generated module -- a fixture that still wrapped it would keep emitting a
+      // payload shape the ingress no longer classifies (G-554).
+      if (!moduleText.includes("Object.defineProperty(window, '__FREDO_REPORT_AGENT__'")) {
+        problems.push('the wrapper does not trap the host agent reporter assignment');
+      }
+      if (!moduleText.includes('hostAgentReporter')) {
+        problems.push('the wrapper does not hold the captured host reporter');
+      }
+      if (moduleText.includes('__FREDO_REPORT_OUTLINE__')) {
+        problems.push('the beacon-control fixture still names the RETIRED outline reporter');
+      }
+      if (!moduleText.includes('components:')) {
+        problems.push('the beacon-control payload is not the agent-snapshot shape');
       }
       // The two turn-coupled controls MUST self-arm off the report-call index. A
       // companion turn evals the reporter exactly once, and no role holds a
