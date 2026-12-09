@@ -142,6 +142,8 @@ This runs `tauri dev` which:
 3. Opens the Fredo desktop window
 4. Hot-reloads the React UI on file changes
 
+The dev build carries an explicit `[profile.dev]` in `apps/tauri/src-tauri/Cargo.toml` (Spec #3357): `debug = "line-tables-only"`, with `debug-assertions` and `overflow-checks` left **on**. A Rust panic therefore still prints a symbolic backtrace with `file:line`, but carries no local variable or type information — full DWARF made the debug `fredo_lib.lib` multi-gigabyte for no build-time benefit. If you need to inspect variables while debugging, add a temporary `[profile.dev]` override locally; do not weaken `debug-assertions`/`overflow-checks`, which the test suite depends on.
+
 ### UI-only development (no Rust required)
 
 ```bash
