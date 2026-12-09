@@ -140,7 +140,9 @@ A probe that cannot read its subject is not a statement about the subject (G-315
       .opencode/scripts/build-output-gc.ps1`.
       EXPECTED: `PARSE_ERRORS=0` on both, `NON_ASCII_IN_QUOTED_REGION=0` on both. The GUARD run
       reports `WRITE_COMMAND_HITS=0` and `FILE_WRITE_HITS=0`. The GC run is the POSITIVE CONTROL
-      and must report `WRITE_COMMAND_HITS` above 0 (it demonstrably deletes).
+      and must report a NON-ZERO write census -- the SUM of `WRITE_COMMAND_HITS` and
+      `FILE_WRITE_HITS` (a deletion may be spelled as a cmdlet or as a `System.IO` static member,
+      so the control is satisfied by EITHER census firing).
       EDGE / CONTROL: a clean guard census from a control that has never been shown to find a write
       is "not yet shown to discriminate", never PASS (NFR-6). Both scripts are inside the harness
       ASCII universe by construction (they live under `.opencode/scripts`), so the harness's own
