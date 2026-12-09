@@ -3976,7 +3976,13 @@ Test-Script "promoted tools are reachable by their consumer roles (grant = part 
     @{ Agent = "toolsmith";    Cmd = "cargo check";                                                        Why = "the tool-building role must be able to build" },
     @{ Agent = "toolsmith";    Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb check";    Why = "a role that cannot run its own artifact cannot smoke-test it" },
     @{ Agent = "toolsmith";    Cmd = "powershell -File .opencode/scripts/window-a11y.ps1 -List";            Why = "same: smoke-test the a11y reader it ships" },
-    @{ Agent = "developer";    Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test";     Why = "additive convenience: collision-free target dir alongside the cargo* it already holds" }
+    @{ Agent = "developer";    Cmd = "powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test";     Why = "additive convenience: collision-free target dir alongside the cargo* it already holds" },
+    # The credential/port resolver's consumer path (G-375): a live-policy round's
+    # read helper must be able to PROVE the instrument before trusting a reading.
+    # Both spellings are covered by the existing wildcard grants -- pinned so a
+    # later narrowing edit cannot quietly strand the self-test.
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -SelfTest"; Why = "the read helper's own instrument proof (G-375)" },
+    @{ Agent = "tester";       Cmd = "powershell -File .opencode/scripts/wait-telemetry.ps1 -SelfTest";                Why = "the poll helper's own instrument proof (G-375)" }
   )
   foreach ($e in $expected) {
     $eff = Get-ShellEffect $e.Agent $e.Cmd
@@ -10011,7 +10017,8 @@ $scripts = @(
   "gate-artifact-window.ps1",
   "fredo-cdp.psm1",
   "gate-artifact-negative.psm1",
-  "detach-process.psm1"
+  "detach-process.psm1",
+  "pg-credential.psm1"
 )
 # ST-7 (R-1.3/R-2.3): include the continuous isolation checker only when it
 # landed — the pin stays green whether or not CU-C has shipped it yet.
@@ -10717,6 +10724,108 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
   return "window-a11y: no input-driving API, refusal declared"
 }
 
+# --- PostgreSQL credential/port resolver (G-375 / M-TELEMETRY-HELPER) --------
+# The sanctioned telemetry read could not authenticate against a managed cluster
+# for six consecutive rounds because the keychain read had no committed home, so
+# every round hand-rolled CredRead/P-Invoke code under .opencode/tmp/<issue>/.
+# `.opencode/scripts/pg-credential.psm1` is that read, once. These pins assert the
+# INSTRUMENT (its own hermetic self-test), the PRECEDENCE both helpers ship, and
+# the property the module exists for: the secret is never printed.
+
+Test-Script "pg-credential: -SelfTest is wired and its controls are enumerated" {
+  $src = Get-Content ".opencode/scripts/pg-credential.psm1" -Raw
+  # The instrument exists and reports a PASS line with its control count.
+  if ($src -notmatch [regex]::Escape('function Invoke-PgCredentialSelfTest')) { throw "pg-credential has no self-test function" }
+  if ($src -notmatch [regex]::Escape("SELFTEST: PASS")) { throw "pg-credential self-test does not report a PASS line" }
+  # Each of the controls the module CLAIMS is really present (a control that was
+  # deleted would otherwise leave the PASS line lying about the population).
+  foreach ($needle in @(
+    "explicit did not win",
+    "password-file did not beat keychain",
+    "keychain did not beat fallback",
+    "fallback is not last",
+    "the fallback constant moved",
+    "the keychain rung is ordered AFTER the fallback rung",
+    "an absent keychain target did not read as null",
+    "the resolved secret appeared in the resolver output",
+    "port: explicit did not win",
+    "port: postmaster.pid rung is not reachable",
+    "postmaster.pid line 4 did not read as the port"
+  )) {
+    if ($src -notmatch [regex]::Escape($needle)) { throw "pg-credential self-test lost a control: '$needle'" }
+  }
+  return "pg-credential self-test declares its controls (11 named assertions)"
+}
+
+# Both shipped helpers must reach that self-test through their OWN param block
+# (the consumer path), so the module is not merely present but wired. The
+# self-test emits its human line on the OUTPUT stream (Write-Output), so a child
+# process's console reaches the parent -- a Write-Host-only instrument would read
+# as an empty capture and this pin would pass on nothing.
+Test-Script "telemetry helpers expose the resolver self-test through -SelfTest" {
+  $helpers = @(
+    ".opencode/skills/telemetry-query/telemetry-query.ps1",
+    ".opencode/scripts/wait-telemetry.ps1"
+  )
+  foreach ($h in $helpers) {
+    $out = & powershell -NoProfile -File $h -SelfTest 2>&1
+    $code = $LASTEXITCODE
+    $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($code -ne 0) { throw "$h -SelfTest failed (exit ${code}): $text" }
+    if ($text -notmatch 'SELFTEST: PASS') { throw "$h -SelfTest did not report PASS: $text" }
+  }
+  return "both helpers run the resolver self-test through their own -SelfTest switch"
+}
+
+# The helpers must SHIP the ladder, not merely document it: each imports the ONE
+# resolver and names both the keychain rung and the fallback rung.
+Test-Script "telemetry helpers resolve the credential through the ONE committed module" {
+  $helpers = @(
+    @{ Path = ".opencode/skills/telemetry-query/telemetry-query.ps1"; Import = "..\..\scripts\pg-credential.psm1" },
+    @{ Path = ".opencode/scripts/wait-telemetry.ps1";                Import = "pg-credential.psm1" }
+  )
+  foreach ($h in $helpers) {
+    $src = Get-Content $h.Path -Raw
+    foreach ($needle in @(
+      $h.Import,
+      'Import-Module $pgCredentialModule',
+      'Resolve-PgPassword -Explicit $PgPassword',
+      'Resolve-PgPort -ExplicitPort $PgPort',
+      'PG_PASSWORD_SOURCE='
+    )) {
+      if ($src -notmatch [regex]::Escape($needle)) { throw "$($h.Path) does not ship the credential ladder: missing '$needle'" }
+    }
+    # The hand-rolled fallback block must be GONE, not merely shadowed: a second
+    # precedence chain is exactly the divergence this module exists to prevent.
+    if ($src -match [regex]::Escape('$FallbackPassword')) {
+      throw "$($h.Path) still carries its own `$FallbackPassword chain instead of the shared resolver"
+    }
+  }
+  return "both helpers import the ONE resolver and carry the keychain + port rungs"
+}
+
+# NO WRITE-AND-EXECUTE SEAM, and READ-ONLY by construction: the module must hold
+# only the read half of the credential API, and no free-form command parameter.
+Test-Script "pg-credential: read-only, no write/execute seam, secret never printed" {
+  $src = Get-Content ".opencode/scripts/pg-credential.psm1" -Raw
+  $banned = @(
+    'CredWriteW', 'CredDeleteW', 'CredEnumerateW', 'Set-Password', 'set_password',
+    'Invoke-Expression', 'iex ', 'cmdkey', ' -Command ', 'ScriptBlock'
+  )
+  $hits = @()
+  foreach ($b in $banned) {
+    if ($src -match [regex]::Escape($b)) { $hits += $b }
+  }
+  if ($hits.Count -gt 0) { throw "pg-credential carries a write/execute surface: $($hits -join ', ')" }
+  # The read half must be PRESENT, so the absence above is not a vacuous green.
+  foreach ($needle in @('CredReadW', 'CredFree', 'Add-Type')) {
+    if ($src -notmatch [regex]::Escape($needle)) { throw "pg-credential is missing its read half: '$needle'" }
+  }
+  # The secrecy rule is DECLARED where the next author will read it.
+  if ($src -notmatch [regex]::Escape('never printed')) { throw "pg-credential does not declare the never-printed secrecy invariant" }
+  return "pg-credential: CredReadW/CredFree only, no write/execute seam, secrecy declared"
+}
+
 # The dev-environment skill must carry the three recipes that retire #3241's
 # clusters: the cargo wrapper, the child a11y read, and the governed restart.
 # A tool with no skill documenting it is unreachable (principle 9) — this pins the
@@ -10743,6 +10852,32 @@ Test-Script "dev-environment skill documents the cargo wrapper + child a11y read
     throw "dev-environment skill still prescribes Down/Up as the ONLY Rust-leg remedy (the wrapper replaces it)"
   }
   return "dev-environment: cargo wrapper + child a11y documented; stale Down/Up-only remedy removed"
+}
+
+# The G-345 / G-452 Terminal-vs-shell recipe (Issue #3342's post-audit tooling gap):
+# the live round re-derived the endpoint precedence by hand, so the skill must state
+# the DROPS-spans mechanism AND the working lever. Pinned so it cannot be re-lost.
+Test-Script "dev-environment skill pins the Terminal-vs-shell span-drop recipe (G-345/G-452)" {
+  $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
+  $needles = @(
+    'Terminal-vs-shell',
+    'child_env()',
+    'isolation_required()',
+    'FREDO_REQUIRE_ENV_ISOLATION=1',
+    '--standalone',
+    'never** a shell `opencode`'
+  )
+  $missing = @()
+  foreach ($n in $needles) {
+    if ($src -notmatch [regex]::Escape($n)) { $missing += $n }
+  }
+  if ($missing.Count -gt 0) { throw "dev-environment skill lost the Terminal-vs-shell recipe: $($missing -join ' | ')" }
+  # The read-lever bullet must carry the REAL database name and the pid-file port
+  # rung, not the retired `-d postgres` / hand-read guidance.
+  foreach ($n in @('database **`fredo`**', 'postmaster.pid` **line 4**', 'pg-credential.psm1')) {
+    if ($src -notmatch [regex]::Escape($n)) { throw "dev-environment read-lever bullet is missing: $n" }
+  }
+  return "dev-environment: Terminal-vs-shell span-drop recipe + fredo/pid-file/credential rungs pinned"
 }
 
 # The governed restart recipe: must name Down-then-Up (never Restart), the slot
@@ -13026,6 +13161,33 @@ Test-Script "dev-environment skill pins the run-complete env teardown" {
     throw "dev-environment skill still carries the unconditional 'Do NOT stop the dev:tauri instance' instruction"
   }
   return "dev-environment skill: run-complete teardown + lease lookup + G-401 present; unconditional stop removed"
+}
+
+# telemetry-query skill pin (G-375 / Issue #3342): the read recipe must name the
+# real database, the pid-file port rung, the committed keychain resolver, and the
+# printed channel -- the facts six rounds re-derived by hand.
+Test-Script "telemetry-query skill pins the credential + port read recipe" {
+  $src = Get-Content ".opencode/skills/telemetry-query/SKILL.md" -Raw
+  $needles = @(
+    'database **`fredo`**',
+    'postmaster.pid',
+    'line 4',
+    'pg-credential.psm1',
+    'PG_PASSWORD_SOURCE=',
+    '-SelfTest'
+  )
+  $missing = @()
+  foreach ($n in $needles) {
+    if ($src -notmatch [regex]::Escape($n)) { $missing += $n }
+  }
+  if ($missing.Count -gt 0) { throw "telemetry-query skill lost the read recipe: $($missing -join ' | ')" }
+  # The stale "report the keychain gap" instruction must not survive ALONE: the
+  # resolver is now the answer, so the skill must point at it rather than at a
+  # report-the-gap dead end.
+  if ($src -match [regex]::Escape('do NOT hand-roll credential/P-Invoke code') -and $src -notmatch [regex]::Escape('pg-credential.psm1')) {
+    throw "telemetry-query skill still tells the reader to report the keychain gap instead of using the committed resolver"
+  }
+  return "telemetry-query skill: fredo + postmaster.pid line 4 + pg-credential.psm1 + channel + -SelfTest pinned"
 }
 
 # --- Webview-security evidence probes (toolsmith, #3077 promotion) ---
