@@ -14,6 +14,10 @@
   so this probe's own source is not a hit against itself (G-431) and so the file can be edited
   without the probe's token set drifting.
 
+  The non-blocker sentence and the apply-flag check are scoped to the STEP-13 REGION (the anchor
+  line through the line before step 14), not the whole playbook: a phrase like "never a blocker"
+  elsewhere in a 400-line file must not satisfy a row about step 13.
+
   Exit codes (argument contract; never a default):
     0 = the anchor was found and the hit counts were printed. This is a READING: 0 hits is a
         legitimate (defect-world) answer and the ROW decides what it means.
@@ -114,10 +118,23 @@ foreach ($h in $gcHits) { Write-Output ("GC_HIT {0}" -f $h) }
 Write-Output ("GUARD_HITS={0}" -f $guardHits.Count)
 foreach ($h in $guardHits) { Write-Output ("GUARD_HIT {0}" -f $h) }
 
+# The step-13 REGION: from the anchor line to the next line that opens a new numbered step. The
+# non-blocker sentence and the apply-flag check are scoped HERE, because a phrase like "never a
+# blocker" elsewhere in a 400-line playbook would otherwise satisfy a row about step 13.
+$regionStart = $anchorLines[0]
+# Half-open 0-based end index: the line that opens step 14, or one past the file's last line.
+$regionEnd = $lines.Count
+for ($k = $regionStart; $k -lt $lines.Count; $k++) {
+  if ($lines[$k] -match '^\s*14\.\s') { $regionEnd = $k; break }
+}
+$region = @()
+for ($k = ($regionStart - 1); $k -lt $regionEnd; $k++) { $region += $lines[$k] }
+Write-Output ("STEP13_REGION_LINES={0}" -f $region.Count)
+
 # The guard line must carry NO apply flag; report any line that names the guard AND an apply flag.
 $guardApply = @()
-$n = 0
-foreach ($l in $lines) {
+$n = $regionStart - 1
+foreach ($l in $region) {
   $n += 1
   if ($l.IndexOf($guardToken, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
     if ($l -match '-Apply') { $guardApply += ("{0}: {1}" -f $n, $l.Trim()) }
@@ -127,10 +144,10 @@ Write-Output ("GUARD_WITH_APPLY={0}" -f $guardApply.Count)
 foreach ($h in $guardApply) { Write-Output ("GUARD_APPLY_HIT {0}" -f $h) }
 
 # The never-a-blocker sentence: the guard's exit code is recorded, never enforced.
-$blockerTerms = @('never a blocker', 'not a blocker', 'never blocks', 'never gates')
+$blockerTerms = @('never a blocker', 'not a blocker', 'never blocks', 'never gates', 'never withholds')
 $blockerHits = @()
-$n = 0
-foreach ($l in $lines) {
+$n = $regionStart - 1
+foreach ($l in $region) {
   $n += 1
   foreach ($t in $blockerTerms) {
     if ($l.IndexOf($t, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
