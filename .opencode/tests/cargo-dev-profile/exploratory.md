@@ -13,7 +13,7 @@ case (keep the origin note); it is never fixed by editing a probe.
   probe refuse with exit 2 rather than letting one silently win?
 - Probe `probe-artifact-size.ps1 -Artifact a-name-that-does-not-exist`. Does it exit 2 with the
   path named, or does it print `SIZE_BYTES=0`? A zero is the instrument defect.
-- Probe `probe-artifact-size.ps1 -TargetDir <an existing dir> -Profile release`. If the release
+- Probe `probe-artifact-size.ps1 -TargetDir <an existing dir> -ProfileName release`. If the release
   profile has never been built on this host, does the probe distinguish "the artifact is missing
   because no release build ran" from "the artifact is small"?
 - Probe the two-tree pairing in F-2: if the developer's record quotes a BEFORE from the shared
