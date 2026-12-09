@@ -18,4 +18,4 @@ See [docs/agentic-pipeline/playbooks/ui-ux-expert.md](../../docs/agentic-pipelin
 ## References
 - docs/agentic-pipeline/pipeline.md#phase-2-triage
 - docs/agentic-pipeline/artifacts.md#implementation-plan-issue
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

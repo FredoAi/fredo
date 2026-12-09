@@ -22,3 +22,4 @@ See [docs/agentic-pipeline/playbooks/software-architect.md](../../docs/agentic-p
 - docs/agentic-pipeline/artifacts.md#implementation-plan-issue
 - docs/agentic-pipeline/artifacts.md#fix-plan
 - docs/agentic-pipeline/principles.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

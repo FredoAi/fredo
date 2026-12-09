@@ -10004,6 +10004,7 @@ $scripts = @(
   "check-navigation-prose-retired.ps1",
   "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
+  "references-query.ps1",
   "check-ui-surface-declared.ps1",
   "check-a11y-rows-declared.ps1",
   "check-ui-structure-retained.ps1",
@@ -13393,6 +13394,406 @@ Test-Script "webview-security-boundary suite uses the committed probes" {
     throw "F-5 still prescribes the Test-NetConnection launch that hung in #3077"
   }
   return "webview-security-boundary suite: committed probes referenced, old launch removed"
+}
+
+# --- #3351 M15: the reference-query route (bounded retrieval + the route census) ----
+# The store (docs/agentic-pipeline/playbooks/references.md) is multi-megabyte and a
+# bare path has exactly ONE resolution - read it whole. These pins execute the bounded
+# route the pipeline now instructs every identity to use, with a negative control per
+# guard. Every pin reads repo files or runs the COMMITTED script: none spawns `gh` or
+# `git`, so the harness's offline world is preserved.
+#
+# THE COUNT IS 560, NOT 573. 560 is the anchored `^### G-\d{3}:` heading count; 573 is
+# the unanchored token count (560 + 13 inline prose mentions). Both sides of P2 derive
+# the count with the SAME anchored pattern, and P2 asserts the two instruments are
+# distinguishable on this store - binding 573 would redden a correct implementation.
+Write-Host "Reference query route (#3351, M15):" -ForegroundColor Cyan
+
+$refQueryScript = ".opencode/scripts/references-query.ps1"
+$refStore = "docs/agentic-pipeline/playbooks/references.md"
+$refIdentities = @(
+  "auditor", "curator", "developer", "machinist", "orchestrator", "product-owner",
+  "qa-expert", "software-architect", "tester", "toolsmith", "ui-ux-expert"
+)
+
+# Run the committed script as a CHILD PROCESS and keep the RAW stdout bytes: the cap is
+# a BYTE bound, so a text round-trip through the host's encoding would measure something
+# else. The exit code is the child's own.
+function Invoke-RefQuery {
+  param([string[]]$RefArgs, [string]$ScriptPath = $refQueryScript)
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "powershell"
+  $argList = @("-NoProfile", "-File", $ScriptPath)
+  if ($null -ne $RefArgs) { $argList += $RefArgs }
+  $psi.Arguments = ($argList -join " ")
+  $psi.RedirectStandardOutput = $true
+  $psi.UseShellExecute = $false
+  $psi.WorkingDirectory = (Get-Location).Path
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  $ms = New-Object System.IO.MemoryStream
+  $proc.StandardOutput.BaseStream.CopyTo($ms)
+  $proc.WaitForExit()
+  return [pscustomobject]@{
+    ExitCode = $proc.ExitCode
+    Bytes    = $ms.Length
+    Text     = (New-Object System.Text.UTF8Encoding($false)).GetString($ms.ToArray())
+  }
+}
+
+# Split a captured answer into lines, dropping ONLY the trailing newline terminator.
+# A record's last body line is often blank, so trimming every trailing empty line would
+# silently drop it and make "the body is verbatim" read one line short.
+function Get-RefOutputLines {
+  param([string]$Text)
+  $normalized = $Text -replace "`r`n", "`n"
+  $parts = @($normalized -split "`n")
+  if ($parts.Count -gt 0 -and $parts[$parts.Count - 1] -eq "") {
+    if ($parts.Count -eq 1) { return @() }
+    $parts = @($parts[0..($parts.Count - 2)])
+  }
+  return $parts
+}
+
+# The record index, derived by the pin ITSELF from the store (the oracle for P4/P5/P6).
+# Same tokenization as the script: ^### G-\d{3}: -> the line before the next heading.
+function Get-RefRecords {
+  param([string]$Path)
+  $lines = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).Path)
+  $records = New-Object System.Collections.ArrayList
+  $current = $null
+  for ($n = 0; $n -lt $lines.Length; $n++) {
+    if ([regex]::IsMatch($lines[$n], '^### G-\d{3}:')) {
+      if ($null -ne $current) {
+        $current.EndIdx = $n - 1
+        $current.End = $n
+        [void]$records.Add($current)
+      }
+      $m = [regex]::Match($lines[$n], '^### (G-\d{3}):\s*(.*)$')
+      $current = New-Object PSObject -Property @{
+        Id = $m.Groups[1].Value; Slug = $m.Groups[2].Value.Trim()
+        StartIdx = $n; EndIdx = $n; Start = $n + 1; End = $n + 1
+      }
+    }
+  }
+  if ($null -ne $current) {
+    $current.EndIdx = $lines.Length - 1
+    $current.End = $lines.Length
+    [void]$records.Add($current)
+  }
+  return @{ Lines = $lines; Records = $records }
+}
+
+# The whole-store refusal, as ONE body driven by both P3 (pristine) and P7 (mutated
+# copy). A refusal that cannot be told apart from an answer is not a refusal, so every
+# spelling asserts the exit code AND the absence of any store content AND that the
+# message names what is allowed.
+function Assert-WholeStoreRefusal {
+  param([string]$ScriptPath)
+  $storeFull = (Resolve-Path -LiteralPath $refStore).Path
+  $cases = @(
+    @{ Name = "no mode"; Args = @() },
+    @{ Name = "-All"; Args = @("-All") },
+    @{ Name = "-Whole"; Args = @("-Whole") },
+    @{ Name = "-Full"; Args = @("-Full") },
+    @{ Name = "-Raw"; Args = @("-Raw") },
+    @{ Name = "-MaxBytes 200000"; Args = @("-Index", "-MaxBytes", "200000") }
+  )
+  foreach ($case in $cases) {
+    $refArgs = @($case.Args) + @("-Store", $storeFull)
+    $r = Invoke-RefQuery -RefArgs $refArgs -ScriptPath $ScriptPath
+    if ($r.ExitCode -ne 2) { throw "$($case.Name): expected exit 2, got $($r.ExitCode) - the request was ANSWERED" }
+    if ($r.Text -match '(?m)^### G-\d{3}:') { throw "$($case.Name): the refusal emitted store content" }
+    if ($r.Text -match '(?m)^G-\d{3} ') { throw "$($case.Name): the refusal emitted index rows" }
+    if ($r.Text -notmatch 'allowed modes are -Index, -Id G-NNN, -Grep') { throw "$($case.Name): the refusal does not name the allowed modes" }
+    if ($r.Text -notmatch '131072') { throw "$($case.Name): the refusal does not name the absolute ceiling" }
+  }
+  return "6/6 whole-store spellings refused at exit 2, naming the modes and the 131072 ceiling, with no store content"
+}
+
+# The identity route predicate (P13): ONE implementation for the scan and its control.
+# A row that asserts the route PRESENT must be inverted in place, never deleted, and a
+# bare read bullet is the exact pre-change form this spec retires.
+function Get-RefRouteDefect {
+  param([string]$Label, [string]$Text)
+  $defects = @()
+  $lines = $Text -split "`r?`n"
+  $refAt = -1
+  for ($n = 0; $n -lt $lines.Length; $n++) { if ($lines[$n] -match '^## References') { $refAt = $n; break } }
+  if ($refAt -lt 0) { return @("${Label}: no ## References section") }
+  $routed = $false
+  for ($n = $refAt + 1; $n -lt $lines.Length; $n++) {
+    if ($lines[$n] -match '^## ') { break }
+    if ($lines[$n] -match 'references-query') { $routed = $true }
+    if ($lines[$n] -match '^\s*-\s+(docs/agentic-pipeline/playbooks/)?references\.md\s*$') { $defects += "${Label}:$($n + 1) is a bare read bullet" }
+  }
+  if (-not $routed) { $defects += "${Label}: no route line under ## References" }
+  return $defects
+}
+
+# P1 (the syntax pin) is the `references-query.ps1` entry in the $scripts census above:
+# a new script that is not in that array never parses and the total never increments.
+
+Test-Script "references-query P2: -Index count == the store's anchored record count (floor 560)" {
+  $raw = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $refStore).Path)
+  $anchored = [regex]::Matches($raw, '(?m)^### G-\d{3}:').Count
+  $unanchored = [regex]::Matches($raw, '### G-').Count
+  # The tokenization CONTROL: if the anchor did not discriminate on THIS store, the pin
+  # could not tell the two instruments apart and their agreement would prove nothing.
+  if ($unanchored -le $anchored) { throw "anchored and unanchored counts are not distinguishable here ($anchored vs $unanchored) - the pin cannot tell the instruments apart" }
+  if ($anchored -lt 560) { throw "INDEX_FLOOR: the store carries $anchored anchored records, below the 560 floor - records were deleted" }
+  $r = Invoke-RefQuery @("-Index")
+  if ($r.ExitCode -ne 0) { throw "-Index exited $($r.ExitCode)" }
+  $outLines = @(Get-RefOutputLines $r.Text)
+  if ($outLines.Count -lt 1) { throw "-Index printed nothing" }
+  if ($outLines[0] -notmatch '^INDEX: (\d+) records$') { throw "the count line is not FIRST: '$($outLines[0])'" }
+  $indexCount = [int]$Matches[1]
+  if ($indexCount -ne $anchored) { throw "the index reports $indexCount records; the store's anchored count is $anchored (one tokenization: ^### G-\d{3}:)" }
+  $rows = ([regex]::Matches($r.Text, '(?m)^G-\d{3} ')).Count
+  if ($rows -lt 1) { throw "the index printed no record rows" }
+  $storeBytes = (Get-Item -LiteralPath $refStore).Length
+  return "index $indexCount == store $anchored (unanchored would read $unanchored); $rows rows in $($r.Bytes) bytes; store $storeBytes bytes vs a $($r.Bytes)-byte index"
+}
+
+Test-Script "references-query P3: a whole-store request is REFUSED, not discouraged (6 spellings)" {
+  return (Assert-WholeStoreRefusal -ScriptPath $refQueryScript)
+}
+
+Test-Script "references-query P4: -Id returns exactly ONE record and stops at the next heading" {
+  $parsed = Get-RefRecords -Path $refStore
+  $records = $parsed.Records
+  if ($records.Count -lt 3) { throw "the store yielded $($records.Count) records - the pin's own parse broke" }
+  # Not the first and not the last: a neighbour exists on BOTH sides, so "stops at the
+  # next heading" and "does not reach back into the previous record" are both observable.
+  $target = $records[1]
+  $next = $records[2]
+  $r = Invoke-RefQuery @("-Id", $target.Id)
+  if ($r.ExitCode -ne 0) { throw "-Id $($target.Id) exited $($r.ExitCode)" }
+  if ($r.Text -match 'TRUNCATED') { throw "-Id $($target.Id) truncated at the default cap - the verbatim check below would be vacuous" }
+  $outLines = @(Get-RefOutputLines $r.Text)
+  if ($outLines.Count -lt 3) { throw "-Id printed $($outLines.Count) line(s)" }
+  if ($outLines[0] -notmatch ('^### ' + [regex]::Escape($target.Id) + ':')) { throw "the first line is not the record heading: $($outLines[0])" }
+  if ($outLines[1] -ne ('L' + $target.Start + '-' + $target.End)) { throw "the line range reads '$($outLines[1])', expected L$($target.Start)-$($target.End)" }
+  $headings = ([regex]::Matches($r.Text, '(?m)^### G-\d{3}:')).Count
+  if ($headings -ne 1) { throw "the answer carries $headings record headings - it is not exactly one record" }
+  if ($r.Text -match [regex]::Escape($next.Id + ':')) { throw "the NEXT record ($($next.Id)) leaked into the answer" }
+  $expectedBody = $target.End - $target.Start
+  $bodyLines = $outLines.Count - 2
+  if ($bodyLines -ne $expectedBody) { throw "the body is $bodyLines lines, expected $expectedBody (heading -> the line before the next heading)" }
+  $lastOut = $outLines[$outLines.Count - 1]
+  $lastStore = $parsed.Lines[$target.End - 1]
+  if ($lastOut -ne $lastStore) { throw "the last body line is not the record's last line (got '$lastOut')" }
+  return "-Id $($target.Id): 1 record, $bodyLines body lines, verbatim through L$($target.End); $($next.Id) excluded"
+}
+
+Test-Script "references-query P5: -Grep reports every match plus MATCHES: N (an empty match set is an ANSWER)" {
+  $parsed = Get-RefRecords -Path $refStore
+  if ($parsed.Records.Count -lt 6) { throw "the store yielded $($parsed.Records.Count) records - the pin's own parse broke" }
+  # The pattern is DERIVED from the store (a slug prefix), so the pin cannot pass by
+  # absence when the store's contents move.
+  $slug = [string]$parsed.Records[5].Slug
+  $pattern = $slug.Substring(0, [Math]::Min(14, $slug.Length))
+  $rx = New-Object System.Text.RegularExpressions.Regex($pattern)
+  $expected = 0
+  foreach ($rec in $parsed.Records) {
+    $hit = $rx.IsMatch($parsed.Lines[$rec.StartIdx])
+    if (-not $hit) {
+      for ($n = $rec.StartIdx + 1; $n -le $rec.EndIdx; $n++) { if ($rx.IsMatch($parsed.Lines[$n])) { $hit = $true; break } }
+    }
+    if ($hit) { $expected++ }
+  }
+  if ($expected -lt 1) { throw "the derived pattern '$pattern' matches no record - the pin would pass by absence" }
+  $r = Invoke-RefQuery @("-Grep", $pattern, "-Context", "2")
+  if ($r.ExitCode -ne 0) { throw "-Grep '$pattern' exited $($r.ExitCode)" }
+  $outLines = @(Get-RefOutputLines $r.Text)
+  if ($outLines[0] -notmatch '^MATCHES: (\d+)$') { throw "the first line is not MATCHES: N: '$($outLines[0])'" }
+  $got = [int]$Matches[1]
+  if ($got -ne $expected) { throw "-Grep reports $got matches; the independent derivation says $expected (heading OR body)" }
+  $blocks = ([regex]::Matches($r.Text, '(?m)^### G-\d{3}: .* L\d+-\d+\r?$')).Count
+  if ($blocks -lt 1) { throw "no record blocks were printed" }
+  # A ZERO-MATCH pattern is an answer, not a failure: exit 0 with MATCHES: 0.
+  $zero = Invoke-RefQuery @("-Grep", "zzz_no_such_guardrail_token_zzz")
+  if ($zero.ExitCode -ne 0) { throw "a zero-match -Grep exited $($zero.ExitCode); an empty answer must be exit 0" }
+  $zeroLines = @(Get-RefOutputLines $zero.Text)
+  if ($zeroLines.Count -ne 1 -or $zeroLines[0] -ne "MATCHES: 0") { throw "a zero-match -Grep printed '$($zero.Text.Trim())'" }
+  return "MATCHES: $got == independently derived $expected; zero-match = exit 0 with MATCHES: 0"
+}
+
+Test-Script "references-query P6: every answer is capped and says TRUNCATED (X of N)" {
+  $raw = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $refStore).Path)
+  $anchored = [regex]::Matches($raw, '(?m)^### G-\d{3}:').Count
+
+  $idx = Invoke-RefQuery @("-Index")
+  if ($idx.Bytes -gt 32768) { throw "the default-cap index emitted $($idx.Bytes) bytes (cap 32768)" }
+  if ($idx.Text -notmatch 'TRUNCATED: showing (\d+) of (\d+)') { throw "the 560-row index did not report TRUNCATED at the 32768 default" }
+  $shown = [int]$Matches[1]
+  $total = [int]$Matches[2]
+  if ($total -ne $anchored) { throw "TRUNCATED reports 'of $total'; the store has $anchored anchored records" }
+  if ($shown -ge $total) { throw "TRUNCATED says $shown of $total - it did not cut" }
+  if ($idx.Text -notmatch ('^INDEX: ' + $total + ' records')) { throw "the count line did not survive the truncation" }
+
+  $small = Invoke-RefQuery @("-Index", "-MaxBytes", "1024")
+  if ($small.Bytes -gt 1024) { throw "-MaxBytes 1024 emitted $($small.Bytes) bytes" }
+  if ($small.Text -notmatch 'TRUNCATED: showing') { throw "-MaxBytes 1024 did not report TRUNCATED" }
+
+  $ceiling = Invoke-RefQuery @("-Index", "-MaxBytes", "131072")
+  if ($ceiling.ExitCode -ne 0) { throw "-MaxBytes 131072 (the ceiling) was refused: exit $($ceiling.ExitCode)" }
+  if ($ceiling.Bytes -gt 131072) { throw "-MaxBytes 131072 emitted $($ceiling.Bytes) bytes" }
+
+  # The largest record, derived from the store: it is certain to exceed a 512-byte cap,
+  # so the byte-form truncation is observable rather than assumed.
+  $parsed = Get-RefRecords -Path $refStore
+  $biggest = $parsed.Records[0]
+  foreach ($rec in $parsed.Records) { if (($rec.End - $rec.Start) -gt ($biggest.End - $biggest.Start)) { $biggest = $rec } }
+  $idCap = Invoke-RefQuery @("-Id", $biggest.Id, "-MaxBytes", "512")
+  if ($idCap.ExitCode -ne 0) { throw "-Id $($biggest.Id) -MaxBytes 512 exited $($idCap.ExitCode)" }
+  if ($idCap.Bytes -gt 512) { throw "-Id -MaxBytes 512 emitted $($idCap.Bytes) bytes" }
+  if ($idCap.Text -notmatch 'TRUNCATED: \d+ of \d+ bytes') { throw "-Id did not report its byte truncation" }
+
+  $grepCap = Invoke-RefQuery @("-Grep", "activation_date", "-MaxBytes", "1024")
+  if ($grepCap.Bytes -gt 1024) { throw "-Grep -MaxBytes 1024 emitted $($grepCap.Bytes) bytes" }
+  if ($grepCap.Text -notmatch 'TRUNCATED: showing') { throw "-Grep -MaxBytes 1024 did not report TRUNCATED" }
+
+  return "index $($idx.Bytes)<=32768 (showing $shown of $total, count line intact); 1024-cap $($small.Bytes); ceiling $($ceiling.Bytes)<=131072; -Id $($idCap.Bytes)<=512; -Grep $($grepCap.Bytes)<=1024"
+}
+
+Test-Script "references-query P7: the whole-store refusal is LOAD-BEARING (mutation control)" {
+  $pristine = Assert-WholeStoreRefusal -ScriptPath $refQueryScript
+
+  $scratch = ".opencode/tmp/harness-refq-mutation"
+  if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
+  New-Item -ItemType Directory -Path $scratch | Out-Null
+  $mutated = Join-Path $scratch "references-query.ps1"
+  # Delete ONLY the whole-store refusal's assignment and the no-mode guard. The mode
+  # dispatch, the cap and every OTHER refusal stay intact, so a red here cannot come
+  # from an unrelated breakage - the mutation is aimed at exactly one arm.
+  $src = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $refQueryScript).Path)
+  $kept = @()
+  foreach ($line in $src) {
+    if ($line -match 'whole-store request is refused') { continue }
+    if ($line -match 'no mode given') { continue }
+    $kept += $line
+  }
+  if ($kept.Count -ge $src.Length) { throw "the mutation deleted nothing - the refusal arm moved, so this control is no longer aimed at it" }
+  [System.IO.File]::WriteAllLines($mutated, $kept)
+
+  $reddened = $false
+  $why = ""
+  try { Assert-WholeStoreRefusal -ScriptPath $mutated | Out-Null } catch { $reddened = $true; $why = $_.Exception.Message }
+  Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+  if (-not $reddened) { throw "the mutated copy (refusal arm deleted) still PASSED the refusal assertion - the pin is not load-bearing" }
+  return "pristine refused 6/6; with the refusal arm deleted the same body REDDENED ($why)"
+}
+
+Test-Script "references-query P12: skill AND shell resolve allow for all 11 identities + 2 deny controls" {
+  $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $configured = @($cfg.agents.PSObject.Properties.Name)
+  if ($configured.Count -ne 11) { throw "the config carries $($configured.Count) agents; the grant population is 11 - the population moved, so re-derive it" }
+  $canonical = "powershell -File .opencode/scripts/references-query.ps1 -Id G-520"
+  $noProfile = "powershell -NoProfile -File .opencode/scripts/references-query.ps1 -Id G-520"
+  $failures = @()
+  $cells = 0
+  foreach ($agent in $refIdentities) {
+    if ((Get-PermissionEffect $agent "skill" "references-query") -ne "allow") { $failures += "$agent skill:references-query != allow" }
+    $cells++
+    foreach ($spelling in @($canonical, $noProfile)) {
+      if ((Get-ShellEffect $agent $spelling) -ne "allow") { $failures += "$agent shell '$spelling' != allow" }
+      $cells++
+    }
+  }
+  if ($failures.Count -gt 0) { throw "grant gaps ($($failures.Count)): $($failures -join '; ') -- the references-query grant (ST-3, the Machinist's set-permission) is a HARD DEPENDENCY of this pin: until it lands, the instruction every identity now carries is unexecutable (G-521), so this red is the missing grant, not a defect in the tool" }
+
+  # DENY CONTROL (a): a scratch config with ONE member's two allows removed must resolve
+  # DENY for both - which is what proves the skill:* and shell:* wildcards are load-bearing.
+  $scratchDir = ".opencode/tmp/harness-refq-grant"
+  if (Test-Path -LiteralPath $scratchDir) { Remove-Item -LiteralPath $scratchDir -Recurse -Force }
+  New-Item -ItemType Directory -Path $scratchDir | Out-Null
+  $scratchCfg = Join-Path $scratchDir "opencode.json"
+  $cfg2 = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $member = "auditor"
+  $keptRules = @()
+  foreach ($rule in @($cfg2.agents.$member.permissions)) {
+    if ([string]$rule.resource -like "*references-query*") { continue }
+    $keptRules += $rule
+  }
+  $cfg2.agents.$member.permissions = $keptRules
+  ($cfg2 | ConvertTo-Json -Depth 20) | Set-Content -LiteralPath $scratchCfg -Encoding UTF8
+  $denySkill = Get-PermissionEffect $member "skill" "references-query" -ConfigPath $scratchCfg
+  $denyShell = Get-ShellEffect $member $canonical $scratchCfg
+  Remove-Item -LiteralPath $scratchDir -Recurse -Force -ErrorAction SilentlyContinue
+  if ($denySkill -ne "deny") { throw "deny control (a) failed: skill:$member still resolves '$denySkill' after its allow was removed - the wildcard deny is not load-bearing" }
+  if ($denyShell -ne "deny") { throw "deny control (a) failed: shell:$member still resolves '$denyShell' after its allow was removed - the wildcard deny is not load-bearing" }
+
+  # DENY CONTROL (b): an agent name absent from the config resolves deny.
+  if ((Get-PermissionEffect "no-such-role" "skill" "references-query") -ne "deny") { throw "deny control (b) failed: an absent agent name resolved non-deny" }
+  if ((Get-PermissionEffect "no-such-role" "shell" $canonical) -ne "deny") { throw "deny control (b) failed: an absent agent name resolved non-deny for shell" }
+
+  return "$cells/$cells cells allow (11 identities x skill + canonical + -NoProfile shell); deny controls (a) both deny, (b) both deny; harness total >= 348"
+}
+
+Test-Script "references-query P13: the 13 AC2 surfaces carry the route (the pre-change form is the control)" {
+  $surfaces = @()
+  foreach ($id in $refIdentities) { $surfaces += ".opencode/agents/$id.md" }
+  $surfaces += "docs/agentic-pipeline/common-rules.md"
+  $surfaces += ".opencode/skills/frontend-design/SKILL.md"
+  if ($surfaces.Count -ne 13) { throw "the census is $($surfaces.Count) surfaces, expected 13" }
+  # POPULATION: the identity directory must hold exactly the 11 identities (a 12th role
+  # added later must be adopted here, not silently exempted).
+  $present = @(Get-ChildItem -LiteralPath ".opencode/agents" -Filter "*.md" -File)
+  if ($present.Count -ne 11) { throw "the identity directory holds $($present.Count) files, expected 11" }
+
+  $missing = @()
+  foreach ($f in $surfaces) {
+    if (-not (Test-Path -LiteralPath $f)) { $missing += "$f (absent)"; continue }
+    $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $f).Path)
+    if ($text -notmatch 'references-query') { $missing += "$f (no route)" }
+  }
+  if ($missing.Count -gt 0) { throw "$($missing.Count) of 13 surfaces do not name the query route: $($missing -join ', ')" }
+
+  # The two doc surfaces must carry the route on the very line that used to instruct the
+  # whole-file read - a route mentioned somewhere else in the file is not a retirement.
+  $rulesText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath "docs/agentic-pipeline/common-rules.md").Path)
+  $healthLine = @($rulesText -split "`r?`n" | Where-Object { $_ -match 'avoid repeating past failures' })
+  if ($healthLine.Count -ne 1) { throw "common-rules.md carries $($healthLine.Count) 'avoid repeating past failures' line(s), expected 1" }
+  if ($healthLine[0] -notmatch 'references-query') { throw "common-rules.md's whole-file read instruction still names no query route" }
+  $fdText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath ".opencode/skills/frontend-design/SKILL.md").Path)
+  $fdLines = $fdText -split "`r?`n"
+  $anchorAt = -1
+  for ($n = 0; $n -lt $fdLines.Length; $n++) { if ($fdLines[$n] -match 'Cognitive Load & the Doherty Threshold') { $anchorAt = $n; break } }
+  if ($anchorAt -lt 0) { throw "frontend-design/SKILL.md lost its Cognitive Load / Doherty anchor paragraph" }
+  # The PARAGRAPH is the unit: the retired form named the store FILE as the source, so the
+  # route must be in that same paragraph and the bare file name must be gone from it.
+  $para = @()
+  for ($n = $anchorAt; $n -lt $fdLines.Length; $n++) {
+    if ($n -gt $anchorAt -and $fdLines[$n].Trim() -eq "") { break }
+    $para += $fdLines[$n]
+  }
+  $paraText = $para -join " "
+  if ($paraText -notmatch 'references-query') { throw "frontend-design/SKILL.md's reference paragraph still names no query route" }
+  if ($paraText -match 'references\.md') { throw "frontend-design/SKILL.md's reference paragraph still names the store file as a source to read" }
+
+  # Every identity carries the route INSIDE its own ## References, and no identity
+  # carries a bare read bullet.
+  $defects = @()
+  foreach ($id in $refIdentities) {
+    $f = ".opencode/agents/$id.md"
+    $defects += @(Get-RefRouteDefect -Label $f -Text ([System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $f).Path)))
+  }
+  if ($defects.Count -gt 0) { throw "identity route census failed ($($defects.Count)): $($defects -join '; ')" }
+
+  # NEGATIVE CONTROL: the PRE-CHANGE form (a bare read bullet, no route) must REDDEN the
+  # same predicate. The pre-change tree read 7 bare bullets + 4 absent citations, so this
+  # pin is red before the change - which is what makes its green mean something.
+  $probe = ".opencode/tmp/harness-refq-p13/auditor.md"
+  $probeDir = ".opencode/tmp/harness-refq-p13"
+  if (Test-Path -LiteralPath $probeDir) { Remove-Item -LiteralPath $probeDir -Recurse -Force }
+  New-Item -ItemType Directory -Path $probeDir | Out-Null
+  $preChange = "## References`n- docs/agentic-pipeline/principles.md`n- docs/agentic-pipeline/playbooks/references.md`n"
+  Set-Content -LiteralPath $probe -Value $preChange -Encoding ASCII
+  $controlHits = @(Get-RefRouteDefect -Label "control:pre-change" -Text $preChange)
+  Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue
+  if ($controlHits.Count -lt 1) { throw "the pre-change form (a bare read bullet) was NOT caught - the census cannot distinguish the retired form from the shipped one" }
+
+  return "13/13 surfaces carry the route (11 identities + common-rules + frontend-design); 0 bare read bullets; pre-change control caught"
 }
 
 # --- Summary ---

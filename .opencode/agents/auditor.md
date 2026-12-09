@@ -22,4 +22,4 @@ See [docs/agentic-pipeline/playbooks/auditor.md](../../docs/agentic-pipeline/pla
 - docs/agentic-pipeline/pipeline.md (phases + the audit gate)
 - docs/agentic-pipeline/state-machine.md (the `audit`, `audit-record`, and `verify` actions)
 - docs/agentic-pipeline/github.md
-- docs/agentic-pipeline/playbooks/references.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

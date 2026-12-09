@@ -19,3 +19,4 @@ See [docs/agentic-pipeline/playbooks/qa-expert.md](../../docs/agentic-pipeline/p
 - docs/agentic-pipeline/pipeline.md#phase-2-triage
 - docs/agentic-pipeline/artifacts.md#tester-issue
 - docs/agentic-pipeline/github.md
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

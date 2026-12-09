@@ -18,3 +18,6 @@ You do not carry your own agenda — the state machine and the ticket define you
 
 ## Playbook
 See [docs/agentic-pipeline/playbooks/product-owner.md](../../docs/agentic-pipeline/playbooks/product-owner.md) for the operational how-to (workflow, acceptance criteria, verification).
+
+## References
+- docs/agentic-pipeline/playbooks/references.md — query it, see the `references-query` skill (never read the file whole)

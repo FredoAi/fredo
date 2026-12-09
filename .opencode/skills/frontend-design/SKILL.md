@@ -237,7 +237,8 @@ Motion principles:
 
 Design for the user's working-memory budget (~3-5 chunks) and the interaction-loop deadline
 (400 ms). Full research + sources live in `docs/agentic-pipeline/playbooks/ui-ux-expert.md`
-("Design principles: Cognitive Load & the Doherty Threshold") and `references.md`. Rules that
+("Design principles: Cognitive Load & the Doherty Threshold"), and the guardrail records live in the
+reference store — query it, see the `references-query` skill (never read the file whole). Rules that
 apply when building any component:
 
 - **Instant interactive feedback** — every hover/click/selection responds < 400 ms (aim < 100 ms,

@@ -21,5 +21,5 @@ See [docs/agentic-pipeline/playbooks/curator.md](../../docs/agentic-pipeline/pla
 - docs/agentic-pipeline/principles.md (rule 6 — durable lessons (text); rules 4, 5, 8)
 - docs/agentic-pipeline/common-rules.md (references are a shared, agent-editable knowledge base)
 - docs/agentic-pipeline/state-machine.md (the `record-improvement` action)
-- docs/agentic-pipeline/playbooks/references.md (the `### G-` guardrail records)
+- docs/agentic-pipeline/playbooks/references.md (the `### G-` guardrail records — you own them; query them, see the `references-query` skill, never read the file whole)
 - .opencode/skills/retro-analysis/SKILL.md (the curation recipes)
