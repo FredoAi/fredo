@@ -9,6 +9,17 @@ pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
+/// The ONE terminal predicate: a spec is terminal when it carries a `close-issue`
+/// event or a PASSING `audit.verdict`. A restart (`phase.completed phase=="audit"`
+/// with no passing verdict) is NOT terminal — `app/audit.rs:372` emits that phase
+/// completion on a restart as well as a pass, so the old cycle `done` arm counted a
+/// restarted spec as completed. Hoisted so WIP, the cycle endpoint and the SLA list
+/// share one spelling (REQ-10 holds by construction, not by parallel edits).
+fn is_terminal_event(e: &ReadEvent) -> bool {
+    e.event_name == "close-issue" || (e.event_name == "audit.verdict" && e.outcome == "passed")
+}
+
+
 // ── Fold-in: pipeline-health ──────────────────────────────────────────────────
 
 pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
@@ -52,6 +63,12 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     let block_actions = spec_events.iter().filter(|e| e.event_name == "block").count();
     let guard_refusals = spec_events.iter().filter(|e| e.outcome == "blocked" && e.event_name != "block").count();
     let blocked = spec_events.iter().filter(|e| e.outcome == "blocked" || e.event_name == "block").count();
+    // AC-3 (ST-3): the blocked count carries the population it was computed over and
+    // the derived rate, so a bare count can be read against a growing corpus. The
+    // denominator is the spec population, or ALL tracked issues on the empty-spec
+    // fallback (`:43-50`). A zero denominator yields a `null` rate, never a divide.
+    let blocked_denominator = if spec_issues.is_empty() { issues.len() } else { spec_issues.len() };
+    let blocked_rate = if blocked_denominator == 0 { None } else { Some(blocked as f64 / blocked_denominator as f64) };
     let rework = spec_events.iter().filter(|e| is_rework(e)).count();
     let audit_pass = spec_events.iter().filter(|e| e.event_name == "audit.verdict" && e.outcome == "passed").count();
     let audit_fail = spec_events.iter().filter(|e| e.event_name == "audit.verdict" && e.outcome == "failed").count();
@@ -80,8 +97,7 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     // ACTIVE blocker, even when its last `block` was never followed by `unblock`.
     // Without this filter, long-closed specs dominate the "SLA-overdue" list.
     let terminal_ids: std::collections::BTreeSet<String> = spec_events.iter()
-        .filter(|e| e.event_name == "close-issue"
-            || (e.event_name == "audit.verdict" && e.outcome == "passed"))
+        .filter(|e| is_terminal_event(e))
         .filter_map(|e| e.entity.as_ref().and_then(|x| x.issue_id.clone()))
         .collect();
     for (id, ts) in &last_block {
@@ -95,52 +111,98 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         }
     }
     overdue.sort_by(|a, b| b.1.cmp(&a.1));
-    // Little's Law consistency check: derive the average cycle time (implementation
-    // start → done) from the event log so the check actually fires when telemetry
-    // is broken (instead of a hardcoded pass).
+    // Little's Law consistency check, AC-2 cycle + queue-wait, AC-1 in-flight WIP
+    // and AC-6 band (ST-1/ST-2/ST-5). The cycle is planning -> terminal: planning is
+    // pipeline-owned work and must be inside the cycle. The wait before the pipeline
+    // picked the spec up is a SEPARATE measurement (backlog -> planning), reported
+    // under its own label so no bare "cycle" figure hides it. The `done` endpoint is
+    // the ONE terminal predicate (`is_terminal_event`) — the old `phase.completed
+    // phase=="audit"` arm also fired on a RESTART (`app/audit.rs:372`), so a restarted
+    // spec counted as completed.
     let first = all.iter().filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp())).min().unwrap_or(0);
     let last = all.iter().filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp())).max().unwrap_or(0);
     let span_hrs = ((last - first) as f64 / 3600.0).max(1.0);
     let throughput = spec_issues.len() as f64 / span_hrs;
     let mut cycle_hrs: Vec<f64> = Vec::new();
+    let mut queue_wait_vec: Vec<f64> = Vec::new();
     for issue_id in &spec_issues {
         let evs: Vec<&ReadEvent> = all.iter().filter(|e| {
             e.entity.as_ref().and_then(|ent| ent.issue_id.as_ref()).map(|id| id == issue_id).unwrap_or(false)
         }).collect();
-        let impl_start = evs.iter()
-            .filter(|e| e.event_name == "phase.started" && e.phase == "implementation")
+        let planning_start = evs.iter()
+            .filter(|e| e.event_name == "phase.started" && e.phase == "planning")
             .filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp()))
             .min();
-        let done = evs.iter()
-            .filter(|e| (e.event_name == "phase.started" && e.phase == "done") || (e.event_name == "phase.completed" && e.phase == "audit"))
+        let terminal = evs.iter()
+            .filter(|e| is_terminal_event(e))
             .filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp()))
             .min();
-        if let (Some(s), Some(d)) = (impl_start, done) {
+        if let (Some(s), Some(d)) = (planning_start, terminal) {
             if d > s { cycle_hrs.push((d - s) as f64 / 3600.0); }
         }
-    }
-    let avg_cycle_hrs = if cycle_hrs.is_empty() { None } else { Some(cycle_hrs.iter().sum::<f64>() / cycle_hrs.len() as f64) };
-    // Open WIP = specs that started implementation but have no terminal event
-    // (audit pass or close). Little's Law: WIP ≈ throughput × avg cycle. The old
-    // check compared against ALL issues and so could never fail (`w ≤ issues`).
-    let open_wip = spec_issues.iter().filter(|id| {
-        let starts = all.iter().any(|e| {
-            e.entity.as_ref().and_then(|x| x.issue_id.as_ref()).map(|i| i.as_str() == id.as_str()).unwrap_or(false)
-                && e.event_name == "phase.started" && e.phase == "implementation"
-        });
-        let terminal = all.iter().any(|e| {
-            e.entity.as_ref().and_then(|x| x.issue_id.as_ref()).map(|i| i.as_str() == id.as_str()).unwrap_or(false)
-                && ((e.event_name == "audit.verdict" && e.outcome == "passed") || e.event_name == "close-issue")
-        });
-        starts && !terminal
-    }).count();
-    let (wip_from_law, little_ok, cycle_note) = match avg_cycle_hrs {        Some(avg) => {
-            let w = throughput * avg;
-            let denom = open_wip.max(1) as f64;
-            let ok = (w - open_wip as f64).abs() / denom < 1.0;
-            (w, ok, format!("{:.1}h avg cycle ({} completed, open WIP {})", avg, cycle_hrs.len(), open_wip))
+        // Queue wait: backlog -> planning. A spec with NO backlog anchor (created
+        // directly into planning) is EXCLUDED from the mean and never treated as 0h.
+        let backlog_start = evs.iter()
+            .filter(|e| e.event_name == "phase.started" && e.phase == "backlog")
+            .filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp()))
+            .min();
+        if let (Some(b), Some(p)) = (backlog_start, planning_start) {
+            if p > b { queue_wait_vec.push((p - b) as f64 / 3600.0); }
         }
-        None => (0.0, true, "insufficient completed data — no false alarm".into()),
+    }
+    let completed_specs = cycle_hrs.len();
+    let avg_cycle_hrs = if cycle_hrs.is_empty() { None } else { Some(cycle_hrs.iter().sum::<f64>() / cycle_hrs.len() as f64) };
+    let queue_wait_specs = queue_wait_vec.len();
+    let queue_wait_hrs = if queue_wait_vec.is_empty() { None } else { Some(queue_wait_vec.iter().sum::<f64>() / queue_wait_vec.len() as f64) };
+    // In-flight WIP (AC-1): a spec whose LATEST `phase.started` names an active
+    // pipeline phase (planning/implementation/testing/audit) AND which carries no
+    // terminal event. ONE binding feeds the human `WIP=`, the JSON `little_law.wip`,
+    // the cycle_note and the verdict — so AC-5's agreement holds by construction.
+    // NOT the tracked total (`issues.len()`) and NOT "started implementation".
+    let in_flight = spec_issues.iter().filter(|id| {
+        if terminal_ids.contains(*id) { return false; }
+        let latest_started = all.iter()
+            .rfind(|e| e.entity.as_ref().and_then(|x| x.issue_id.as_ref()).map(|i| i.as_str() == id.as_str()).unwrap_or(false)
+                && e.event_name == "phase.started")
+            .map(|e| e.phase.as_str());
+        matches!(latest_started, Some("planning") | Some("implementation") | Some("testing") | Some("audit"))
+    }).count();
+    // The Little's Law band (AC-6 / ST-5): tolerance = max(0.25 * WIP, 1 item). The
+    // old check used a 100% relative tolerance with a max(1) denominator, so it
+    // reported CONSISTENT for any disagreement below the WIP count — the audit
+    // recorded it as "cannot fire by construction". The verdict enum is exactly two
+    // values; `measured:false` marks the no-cycle-mean arm so a reader can tell
+    // "inside the band" from "nothing measured" (never a confident claim).
+    const BAND: f64 = 0.25;
+    const FLOOR_ITEMS: f64 = 1.0;
+    let cycle_definition = "planning_to_done";
+    let cycle_display = cycle_definition.replace("_to_", "->");
+    let tolerance = (BAND * in_flight as f64).max(FLOOR_ITEMS);
+    let (computed_wip, measured, deviation) = match avg_cycle_hrs {
+        Some(avg) => {
+            let w = throughput * avg;
+            (w, true, Some((w - in_flight as f64).abs()))
+        }
+        None => (0.0, false, None),
+    };
+    let verdict_consistent = match deviation {
+        Some(d) => d <= tolerance,
+        None => true, // no cycle mean -> no alarm (the insufficient-data arm)
+    };
+    let verdict = if verdict_consistent { "CONSISTENT" } else { "INCONSISTENT" };
+    let queue_wait_note = match queue_wait_hrs {
+        Some(qw) => format!("{:.1}h ({} measured)", qw, queue_wait_specs),
+        None => format!("n/a ({} measured)", queue_wait_specs),
+    };
+    let cycle_note = match avg_cycle_hrs {
+        Some(avg) => format!(
+            "{:.1}h avg cycle {} ({} completed), queue wait {}, WIP {}, band +-{:.0}% floor {:.1}",
+            avg, cycle_display, completed_specs, queue_wait_note, in_flight, BAND * 100.0, FLOOR_ITEMS
+        ),
+        None => format!(
+            "insufficient completed data (0 completed), queue wait {}, WIP {}, band +-{:.0}% floor {:.1}",
+            queue_wait_note, in_flight, BAND * 100.0, FLOOR_ITEMS
+        ),
     };
     // First-pass rate + root-cause mix + guard-fire counts (SI-decision data).
     // Intention-to-treat: the denominator is ALL created specs (not only passing
@@ -208,6 +270,7 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "issues": issues.len(), "spec_issues": spec_issues.len(), "events": all.len(), "blocked": blocked,
+            "blocked_denominator": blocked_denominator, "blocked_rate": blocked_rate,
             "block_actions": block_actions, "guard_refusals": guard_refusals,
             "rework_total": rework, "spec_rework_total": spec_rework, "spec_canceled": canceled_issues,
             "audit_pass": audit_pass, "audit_fail": audit_fail,
@@ -216,7 +279,14 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
             "rework_cause_mix_on_rounds": rework_causes,
             "guard_fired_events": guard_fired_total,
             "story_points_total": size_total_pts, "sized_issues": sized_issues.len(), "rework_per_10_points": rework_per_10pts,
-            "throughput_per_hr": throughput, "little_law": { "wip": open_wip, "computed_wip": wip_from_law, "consistent": little_ok, "avg_cycle_hrs": avg_cycle_hrs, "cycle_note": cycle_note },
+            "throughput_per_hr": throughput, "little_law": {
+                "wip": in_flight, "computed_wip": computed_wip, "consistent": verdict_consistent,
+                "verdict": verdict, "measured": measured, "band": BAND, "floor_items": FLOOR_ITEMS,
+                "deviation": deviation, "tolerance": tolerance,
+                "cycle_definition": cycle_definition, "avg_cycle_hrs": avg_cycle_hrs,
+                "completed_specs": completed_specs, "queue_wait_hrs": queue_wait_hrs,
+                "queue_wait_specs": queue_wait_specs, "cycle_note": cycle_note,
+            },
             "by_agent": by_agent, "by_phase": by_phase,
             "overdue_blockers": overdue,
             "trunk_bypass": {
@@ -234,7 +304,10 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     println!("=== Pipeline Health ===");
     println!("Issues tracked: {}", issues.len());
     println!("Total events: {}", all.len());
-    println!("Blocked events: {}", blocked);
+    match blocked_rate {
+        Some(r) => println!("Blocked events: {} over {} spec issues ({:.2} per spec)", blocked, blocked_denominator, r),
+        None => println!("Blocked events: {} over {} spec issues (rate n/a — empty population)", blocked, blocked_denominator),
+    }
     println!("Rework transitions: {}", rework);
     println!("Audit verdicts: {} pass, {} fail", audit_pass, audit_fail);
     match first_pass_rate {
@@ -254,7 +327,15 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         println!("Spec size: {} pts across {} sized issues; rework intensity {:.2} loops/10pts", size_total_pts, sized_issues.len(), rework_per_10pts.unwrap_or(0.0));
     }
     println!("Throughput: {:.3} issues/hr", throughput);
-    println!("Little's Law: WIP={} computed={:.1} {} ({})", issues.len(), wip_from_law, if little_ok { "CONSISTENT" } else { "CHECK REQUIRED" }, cycle_note);
+    match avg_cycle_hrs {
+        Some(avg) => println!("Cycle time: {:.1}h avg (planning -> done, {} completed specs)", avg, completed_specs),
+        None => println!("Cycle time: n/a (planning -> done, {} completed specs)", completed_specs),
+    }
+    match queue_wait_hrs {
+        Some(qw) => println!("Queue wait: {:.1}h avg (backlog -> planning, {} measured specs)", qw, queue_wait_specs),
+        None => println!("Queue wait:  n/a (backlog -> planning, {} measured specs)", queue_wait_specs),
+    }
+    println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, computed_wip, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS);
     // Trunk-write bypass: the direct-commit class that made seven unauthorised trunk
     // commits invisible to every gate on 2026-11-27/28. Surfaced in the health report
     // as a MEASUREMENT beside the other pipeline signals — reported, never gated, and
