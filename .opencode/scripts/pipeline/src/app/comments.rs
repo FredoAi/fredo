@@ -428,18 +428,25 @@ pub(crate) fn post_pending_comments(issue: u32, actor: &str, phase: &str, from: 
             println!("SKIPPED: {} — the `{}` comment is already posted", fname, title);
             continue;
         }
-        // PO feedback (#2688) + evidence renderability (#2756): a `## Tests Runs` draft
-        // MUST carry a literal `Verdict:` line and MUST reference every screenshot by
-        // an `https://` URL. REFUSED (draft kept for the tester to fix) so the timeline
-        // never receives an unparseable verdict or unviewable evidence. The gate is
-        // shared with `reconcile-verdict` (one implementation, no bypass).
+        // PO feedback (#2688) + evidence renderability (#2756, second mode #3368):
+        // a `## Tests Runs` draft MUST carry a literal `Verdict:` line, and every
+        // screenshot must either be an `https://` URL that already renders or a
+        // RELATIVE reference to a real file under the draft's own directory, which
+        // the post uploads with it through the ordinary `gh` credential. REFUSED
+        // (draft kept for the tester to fix) so the timeline never receives an
+        // unparseable verdict or unviewable evidence. The gate is shared with
+        // `reconcile-verdict` (one implementation, no bypass).
         if fname == "tests-runs.md" {
-            if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&body) {
+            // The second evidence mode (#3368) resolves a relative image reference
+            // against the draft body's OWN directory — the same directory the
+            // fail-closed pre-check (`pending_tests_runs_content_refusal`) passes.
+            let draft_dir = p.parent().unwrap_or(dir.as_path());
+            if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&body, draft_dir) {
                 let _ = append_event_attrs(issue, "guard.fired", actor, phase, "blocked", msg, &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "post-comments")]);
                 if gid == "G-013" {
                     println!("WARNING: tests-runs.md lacks a `Verdict:` line — not posting (template format). Fix the draft, then re-run post-comments.");
                 } else {
-                    println!("WARNING: tests-runs.md references a screenshot by bare filename or local path — not posting (unviewable evidence). Run `upload-evidence --image <screenshot>` PER AC and paste the returned https:// user-attachment URL into that AC's Screenshot cell; write `n/a — not visually observable` for backend-only ACs. Then re-run post-comments.");
+                    println!("WARNING: tests-runs.md references a screenshot in a shape that cannot render — not posting (unviewable evidence). Supply the screenshot WITH the post: save it under the draft's own directory (e.g. `.opencode/tmp/<issue>/e2e/ac1.png`) and reference it by a RELATIVE path with a directory component (`![AC1](e2e/ac1.png)`) — the machine uploads it with the verdict through the ordinary `gh` credential. A bare filename, an absolute or `.opencode/` scratch path, a `..` segment, a missing file, or an image token outside a markdown image ref is refused. (`upload-evidence` + an https:// user-attachment URL remains the fallback.) Write `n/a — not visually observable` for backend-only ACs. Then re-run post-comments.");
                 }
                 continue;
             }
@@ -541,6 +548,67 @@ pub(crate) fn post_pending_comments(issue: u32, actor: &str, phase: &str, from: 
 }
 
 
+/// Post ONE verdict comment together with the screenshots its evidence gate
+/// accepted (#3368, ST-2). Shared by BOTH verdict post paths — the timeline
+/// flush (`post_one_timeline_comment` when `title == "Tests Runs"`) and the
+/// supersede path (`reconcile_verdict_flow`).
+///
+/// The post reproduces the probed mechanism exactly (2026-12-03 throwaway-repo
+/// measurement): the body and every accepted image are copied into a fresh
+/// `.opencode/tmp/<issue>/post-<uuid>/` tree, preserving each reference's
+/// relative path, and `gh issue comment <issue> --body-file <stage>/body.md
+/// --attach <rel>#<alt> ...` runs with `cwd` = that tree. So the three plausible
+/// path interpretations — process cwd, `--body-file`'s directory, and a
+/// raw-string match — coincide by construction. The stage lives INSIDE the repo,
+/// so `gh` still resolves the repository.
+///
+/// The stage tree is disposable and is removed after the post, success OR
+/// failure. The SOURCE draft directory is never written to and the draft is
+/// never deleted here: a failed post must leave the tester's evidence intact.
+fn post_verdict_with_attachments(issue: u32, attach: &[Attach], content: &str) -> anyhow::Result<()> {
+    let stage = project_root()?
+        .join(".opencode").join("tmp").join(issue.to_string())
+        .join(format!("post-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&stage)
+        .map_err(|e| anyhow::anyhow!("cannot create the evidence stage {}: {}", stage.display(), e))?;
+    let posted = (|| -> anyhow::Result<()> {
+        let body_file = stage.join("body.md");
+        std::fs::write(&body_file, content)
+            .map_err(|e| anyhow::anyhow!("cannot write the staged verdict body: {}", e))?;
+        let body_arg = body_file.to_str()
+            .ok_or_else(|| anyhow::anyhow!("the staged verdict body path is not valid UTF-8"))?
+            .to_string();
+        let mut args: Vec<String> = vec![
+            "issue".to_string(), "comment".to_string(), issue.to_string(),
+            "--body-file".to_string(), body_arg,
+        ];
+        for a in attach {
+            // Byte-identical copy at the reference's own relative path, so the
+            // `--attach` argument and the body's reference name the same file.
+            let dest = stage.join(&a.rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| anyhow::anyhow!("cannot create the stage directory for `{}`: {}", a.rel, e))?;
+            }
+            std::fs::copy(&a.abs, &dest)
+                .map_err(|e| anyhow::anyhow!("cannot stage the attachment `{}` from {}: {}", a.rel, a.abs.display(), e))?;
+            args.push("--attach".to_string());
+            args.push(a.to_string());
+        }
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        ports().gh.raw_in_dir(&stage, &argv)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    posted?;
+    if !attach.is_empty() {
+        let refs: Vec<String> = attach.iter().map(|a| a.rel.clone()).collect();
+        println!("ATTACHED: {} screenshot(s) with the verdict post on #{}: {}", attach.len(), issue, refs.join(", "));
+    }
+    Ok(())
+}
+
+
 /// Post a single timeline-comment draft (writes `## <title>` + body, posts it,
 /// consumes the file). Retry-relevant timeline comments (Development Summary,
 /// Tests Runs) get a machine-stamped `(round N)` header — the round is
@@ -572,8 +640,6 @@ pub(crate) fn post_one_timeline_comment(issue: u32, actor: &str, phase: &str, p:
     } else {
         title.to_string()
     };
-    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("timeline-{}.md", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(tmp.parent().unwrap())?;
     // G-405 no-double-head: never prepend a header the draft already carries on
     // its own line. A `dev-verify-<ST-id>.md` draft may include the documented
     // `## Developer <ST-id> — verification` heading itself; unconditionally
@@ -581,10 +647,31 @@ pub(crate) fn post_one_timeline_comment(issue: u32, actor: &str, phase: &str, p:
     // (`## Developer ST-1 — verification` twice).
     let already_headed = body.lines().any(|l| l.trim_start().starts_with(&format!("## {}", header)));
     let content = if already_headed { body.to_string() } else { format!("## {}\n\n{}", header, body) };
-    std::fs::write(&tmp, content)?;
-    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
-        clear_comment_cache(issue);
-    let _ = std::fs::remove_file(&tmp);
+    if title == "Tests Runs" {
+        // #3368 ST-2: a verdict post carries its accepted screenshots with it.
+        // The attach set comes from the ONE resolver the content gate consumed —
+        // `evidence_plan` on the SAME body and draft directory — so "accepted but
+        // not attached" is unrepresentable: the same value that decided the gate
+        // decides the upload.
+        let draft_dir = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+        let plan = evidence_plan(body, &draft_dir);
+        if let Some((gid, gkey, fclass, msg)) = plan.refusal {
+            // The flush's content gate already accepted this body; a refusal here
+            // means the two halves of ONE pure resolver disagreed. Refuse loudly
+            // rather than post an unattached verdict (the draft is kept).
+            append_event_attrs(issue, "guard.fired", actor, phase, "blocked", msg,
+                &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "post-comments")])?;
+            anyhow::bail!("refusing to post a verdict whose evidence plan changed after the content gate accepted it: {}", msg);
+        }
+        post_verdict_with_attachments(issue, &plan.attach, &content)?;
+    } else {
+        let tmp = project_root()?.join(".opencode").join("tmp").join(format!("timeline-{}.md", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.parent().unwrap())?;
+        std::fs::write(&tmp, content)?;
+        run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+clear_comment_cache(issue);
     let _ = std::fs::remove_file(p);
     println!("COMMENTED: {} on #{}", header, issue);
     append_event(issue, "comment", actor, phase, "success", &format!("posted {} comment", header))?;
@@ -768,8 +855,15 @@ pub(crate) fn reconcile_verdict_flow(a: &ActionArgs) -> anyhow::Result<()> {
         ),
     };
     // The SAME content gate the draft flush applies — the supersede path is
-    // never a bypass of the verdict-line or evidence-renderability guards.
-    if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&raw) {
+    // never a bypass of the verdict-line or evidence-renderability guards. The
+    // second evidence mode (#3368) resolves a relative image reference against
+    // the body file's own directory, so the draft_dir is that file's parent.
+    let draft_dir = match a.body_file.as_deref() {
+        Some(f) => Path::new(f).parent().map(Path::to_path_buf),
+        None => conventional.parent().map(Path::to_path_buf),
+    };
+    let draft_dir = draft_dir.unwrap_or_else(|| PathBuf::from("."));
+    if let Some((gid, gkey, fclass, msg)) = tests_runs_content_refusal(&raw, &draft_dir) {
         let _ = append_event_attrs(issue, "guard.fired", &a.actor, &phase, "blocked", msg,
             &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "reconcile-verdict")]);
         anyhow::bail!("{} — the superseding verdict must pass the same content gate", msg);
@@ -782,12 +876,18 @@ pub(crate) fn reconcile_verdict_flow(a: &ActionArgs) -> anyhow::Result<()> {
         ),
         &a.actor,
     );
-    let tmp = project_root()?.join(".opencode").join("tmp").join(format!("reconcile-{}.md", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(tmp.parent().unwrap())?;
-    std::fs::write(&tmp, &body)?;
-    run_gh(&["issue", "comment", &issue.to_string(), "--body-file", tmp.to_str().unwrap()])?;
+    // #3368 ST-2: the supersede path carries its evidence too, from the ONE
+    // resolver the content gate above consumed (`raw` + its own `draft_dir`). A
+    // refusal here would mean the two halves disagreed after the gate accepted —
+    // refuse loudly rather than post an unattached verdict.
+    let plan = evidence_plan(&raw, &draft_dir);
+    if let Some((gid, gkey, fclass, msg)) = plan.refusal {
+        let _ = append_event_attrs(issue, "guard.fired", &a.actor, &phase, "blocked", msg,
+            &[("guardId", gid), ("guardKey", gkey), ("failureClass", fclass), ("site", "reconcile-verdict")]);
+        anyhow::bail!("{} — refusing to post a superseding verdict whose evidence plan changed after the content gate accepted it", msg);
+    }
+    post_verdict_with_attachments(issue, &plan.attach, &body)?;
 clear_comment_cache(issue);
-    let _ = std::fs::remove_file(&tmp);
     if a.body_file.is_none() { let _ = std::fs::remove_file(&conventional); }
     println!("RECONCILED: superseding `## Tests Runs (round {})` verdict posted on #{} (previous verdict kept on the timeline)", round, issue);
     let round_s = round.to_string();

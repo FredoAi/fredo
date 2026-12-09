@@ -20,9 +20,9 @@ Tested commit: <bare sha of the spec tip you tested — 7-40 hex characters; the
 
 | AC | Result | Evidence type | Screenshot | Evidence |
 |----|--------|---------------|------------|----------|
-| GA-1 | PASS | `live` | ![GA-1](<upload-evidence raw-url>) | `SELECT ... FROM telemetry_spans ...` → row excerpt |
-| GA-2 | PASS | `live` | ![GA-2](<raw-url>) | <query output> |
-| GA-3 | FAIL | `live` | ![GA-3](<raw-url>) | <query output — none/incorrect> |
+| GA-1 | PASS | `live` | ![GA-1](e2e/ga-1.png) | `SELECT ... FROM telemetry_spans ...` → row excerpt |
+| GA-2 | PASS | `live` | ![GA-2](e2e/ga-2.png) | <query output> |
+| GA-3 | FAIL | `live` | ![GA-3](e2e/ga-3.png) | <query output — none/incorrect> |
 | GA-4 | UNVERIFIED | — | n/a — not visually observable | <could not run; state why> |
 
 <!-- `live` = real telemetry-query / DOM / screenshot result you produced.
@@ -36,13 +36,18 @@ Tested commit: <bare sha of the spec tip you tested — 7-40 hex characters; the
      Auditor recognises the pre-authorized shape; never induce a red required check and never
      open a throwaway PR to manufacture a leg (G-410).
 
-     ONE screenshot per AC: every AC row carries its own `upload-evidence` image
-     as the https:// raw URL the action prints (committed to `.opencode/evidence/<issue>/`
-     on `spec/<N>`). NEVER a bare filename or a local `.opencode/tmp/` path — those are
-     dead strings on GitHub, unrenderable and unclickable; the state machine REFUSES
-     any draft whose image references lack `https://`. An AC with no observable visual
-     rendering (backend/telemetry-only) states `n/a — not visually observable` in
-     the Screenshot cell — never omit the row, never reuse one image for all ACs. -->
+     ONE screenshot per AC: every AC row references its own image as a relative path
+     under this draft's own directory (e.g. `![AC1](e2e/ac1.png)`, the file saved under
+     `.opencode/tmp/<issue>/e2e/`); the machine attaches it at post with
+     `gh issue comment --body-file <staged body> --attach <rel>#<alt>` and `gh` rewrites the
+     reference in place to a https:// user-attachments URL. An `https://` URL from an
+     earlier post is accepted as-is (no attach added). NEVER a bare filename, an absolute
+     path, a scratch `.opencode/tmp/` path, or a prose image token — those are dead strings
+     on GitHub, unrenderable and unclickable; the state machine REFUSES any draft whose
+     image references are neither `https://` nor a relative-under-draft-dir file. An AC
+     with no observable visual rendering (backend/telemetry-only) states
+     `n/a — not visually observable` in the Screenshot cell — never omit the row, never
+     reuse one image for all ACs. -->
 
 ## Test runs
 

@@ -145,19 +145,35 @@ Notes:
 - `Clean` (and a fresh `FREDO_DATA_DIR`) wipes `feature_mission-monitor_*` tables AND `telemetry_spans`/`telemetry_metrics`/`telemetry_logs` — everything. Use it when a spec AC requires "fresh DBs" (e.g. Mission Monitor e2e).
 - Reset the store BEFORE `dev-env.ps1 -Action Up` for the next test session.
 
-## Evidence upload (gh-image prerequisite)
+## Evidence upload (attach route)
 
-Test screenshots are uploaded to GitHub as `user-attachments` by the `gh-image` CLI extension, invoked by the state machine's `upload-evidence` action (agents never call `gh` directly).
+Test screenshots travel WITH the verdict: the `## Tests Runs` draft references each image by a
+relative markdown path under the draft's own directory and the state machine posts it through
+the ordinary `gh` CLI credential with `gh issue comment <n> --body-file <staged body>
+--attach <rel>#<alt>`. `gh` rewrites each relative reference in place to a
+`https://github.com/user-attachments/...` URL. There is no separate upload step, no browser
+session and no pre-flight: the `gh` token that posts the comment is the same credential that
+carries the image, so a repo you can comment on is a repo you can attach to.
 
-| Command | Description |
-| --- | --- |
-| `gh extension list` | Confirm `gh image` is installed (expect `gh image  drogers0/gh-image`) |
-| `gh extension install drogers0/gh-image` | Install it on a machine that lacks it |
-
-- `upload-evidence` prints a `https://github.com/user-attachments/...` URL — nothing is committed to the repo (no `.opencode/evidence` store, no branch commit).
-- The `gh` token must have push access to the repo; no browser session (`GH_SESSION_TOKEN`) is needed for uploads to a repo you can push to.
-- If an upload fails, it is a named blocker: the extension is missing, or `gh` auth lacks push access.
-- **This host has no upload credential** (`gh image check-token` → no readable browser session). That is G-180's standing host gap, NOT a round failure: a live `tauri_webview_*` DOM/structure/screenshot receipt (and the app's own read-only store read) is **gate-legal live evidence on its own** (G-108 / #2824). Disclose the channel once and do not retry — a retry cannot change the reading and costs a round.
+- Save screenshots under `.opencode/tmp/<issue>/e2e/` and reference them from the draft as
+  `![<alt>](e2e/<name>.png)` — a relative path WITH a directory component whose file exists
+  under the draft's directory. The post copies the body and every accepted image into a
+  throwaway `.opencode/tmp/<issue>/post-<uuid>/` tree, runs `gh` there, and deletes the stage
+  afterwards; nothing is committed to the repo and the source draft is never written to.
+- An `https://` reference (a `user-attachments` URL from an earlier post) is accepted as-is and
+  adds no attach.
+- A bare filename (`ac1.png`), an absolute path, a scratch path (`.opencode/...`, a drive/UNC
+  path, a `..` segment), a prose image token (`Screenshot: ac1.jpeg`) or a reference whose file
+  is missing is REFUSED as `unviewable evidence` — the draft is kept on disk and must be fixed
+  before the verdict posts.
+- **The fallback route is `upload-evidence`** (`gh image`, fallback-ONLY while the attach route
+  beds in): it uploads one screenshot and prints a URL to paste into an AC row. Prefer the
+  attach route — it needs no extension and no operator-side setup.
+- If the attach itself fails (the `gh` token lacks push access, or a referenced file is
+  missing), it is a named blocker on the EVIDENCE CHANNEL: record it ONCE, carry the row on a
+  live `tauri_webview_*` DOM/structure/screenshot receipt (and the app's own read-only store
+  read), which is **gate-legal live evidence on its own** (G-108 / #2824), and do not retry — a
+  retry cannot change the reading and costs a round (G-180).
 - **Keep the two evidence classes on SEPARATE lines.** The `testing` gate's live-evidence check is **line-scoped** and `telemetry_spans` takes precedence on a line, so a `telemetry_spans` query/result and a `tauri_webview_*` driver receipt must not share one line — otherwise the webview receipt is shadowed by the span mention (or vice versa). One claim per line.
 
 ## Bounded telemetry polling (CONFIRM gates)

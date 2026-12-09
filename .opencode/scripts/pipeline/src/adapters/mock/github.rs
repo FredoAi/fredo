@@ -274,6 +274,108 @@ pub(crate) fn mock_gh_image(args: &[&str]) -> anyhow::Result<String> {
 }
 
 
+/// Emulate `gh issue comment ... --attach <rel>#<alt> ...` with the child's cwd
+/// set to `dir` (#3368, ST-3).
+///
+/// Real `gh` resolves each `--attach <rel>#<alt>` against the process cwd,
+/// uploads the file, and REWRITES a matching relative body reference IN PLACE to
+/// a `user-attachments` URL, keeping the body's own alt text. AC1's offline
+/// receipt must observe that REWRITE — an assertion about argv text proves
+/// nothing about what lands on the timeline — so this arm reproduces it:
+///
+/// - resolves each attach against `dir` and ERRORS on a missing file;
+/// - rewrites the `![alt](rel)` construct whose target equals `rel` in place to
+///   `![alt](https://github.com/user-attachments/assets/mock-<n>)`, preserving the
+///   body's own alt;
+/// - appends an image reference when no construct matches;
+/// - records the attach list on the comment record (`attachments`, each
+///   `{ rel, alt, url }`) so the harness can assert the SET that was attached.
+///
+/// Every other `gh` call ignores the directory exactly as the pre-seam simulator
+/// did. The body-file read path and `mock_gh_image` are unchanged, and this
+/// function never contacts the network.
+pub(crate) fn mock_gh_in_dir(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let is_issue_comment = args.first() == Some(&"issue") && args.get(1) == Some(&"comment");
+    if !is_issue_comment {
+        // Only the verdict post needs cwd-relative attach resolution.
+        return mock_gh(args);
+    }
+    let n = args.get(2).and_then(|a| a.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("mock gh issue comment: no issue number"))?;
+    let body_file = args.windows(2).find(|w| w[0] == "--body-file").and_then(|w| w.get(1)).copied();
+    let mut body = body_file.map(|f| mock_read(&PathBuf::from(f)).unwrap_or_default()).unwrap_or_default();
+    let mut attachments: Vec<serde_json::Value> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] != "--attach" {
+            i += 1;
+            continue;
+        }
+        if let Some(spec) = args.get(i + 1).copied() {
+            let (rel, alt) = match spec.split_once('#') {
+                Some((r, a)) => (r, a),
+                None => (spec, ""),
+            };
+            let path = dir.join(rel);
+            if !path.is_file() {
+                anyhow::bail!("mock gh issue comment --attach: no such file `{}` (resolved against `{}`)", rel, dir.display());
+            }
+            let url = format!("https://github.com/user-attachments/assets/mock-{}", mock_next_counter("asset"));
+            body = rewrite_or_append_ref(&body, rel, &url, alt);
+            attachments.push(serde_json::json!({ "rel": rel, "alt": alt, "url": url }));
+        }
+        i += 2;
+    }
+    let author = env::var("FREDO_MOCK_COMMENT_AUTHOR").unwrap_or_else(|_| "OWNER".into());
+    let mut issue = mock_read_issue(n);
+    let mut comments = issue.get("comments").cloned().unwrap_or_else(|| serde_json::json!([]));
+    // A post with NO attach keeps the pre-#3368 record shape byte-identical, so
+    // every existing pin reads the same store it always did.
+    let mut record = serde_json::json!({ "body": body, "authorAssociation": author });
+    if !attachments.is_empty() {
+        record["attachments"] = serde_json::json!(attachments);
+    }
+    if let Some(a) = comments.as_array_mut() {
+        a.push(record);
+    }
+    issue["comments"] = comments;
+    mock_write_issue(n, &issue)?;
+    Ok(String::new())
+}
+
+
+/// Rewrite the `![alt](rel)` construct whose target equals `rel` to `![alt](url)`,
+/// keeping the body's OWN alt text (real gh rewrites in place and keeps it).
+/// When no construct matches, append a fresh image reference so the upload is
+/// still observable in the posted body. Byte spans are taken at ASCII
+/// delimiters (`![`, `]`, `(`, `)`), so no slice can split a UTF-8 character.
+fn rewrite_or_append_ref(body: &str, rel: &str, url: &str, alt: &str) -> String {
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            if let Some(close_alt) = body[i + 2..].find(']').map(|o| i + 2 + o) {
+                if bytes.get(close_alt + 1) == Some(&b'(') {
+                    if let Some(close_t) = body[close_alt + 2..].find(')').map(|o| close_alt + 2 + o) {
+                        if &body[close_alt + 2..close_t] == rel {
+                            let mut out = String::with_capacity(body.len() + url.len());
+                            out.push_str(&body[..close_alt + 2]);
+                            out.push_str(url);
+                            out.push_str(&body[close_t..]);
+                            return out;
+                        }
+                        i = close_t + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    let sep = if body.ends_with('\n') { "" } else { "\n" };
+    format!("{}{}![{}]({})\n", body, sep, alt, url)
+}
+
+
 pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
     let op = args.get(1).copied().unwrap_or("");
     match op {
@@ -969,5 +1071,74 @@ pub(crate) fn mock_jq(v: &serde_json::Value, query: &str) -> String {
         ".comments[].body" => v.get("comments").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|c| c["body"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
         ".labels[].name" => v.get("labels").and_then(|l| l.as_array()).map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
         _ => v.to_string(),
+    }
+}
+
+
+#[cfg(test)]
+mod mock_attach_tests {
+    //! Executed coverage for the `--attach` fidelity of the offline `gh`
+    //! simulator (Spec #3368, ST-3). The harness (ST-6) drives the whole post
+    //! path against the store; these pins run wherever the crate is
+    //! test-compiled, so a regression in the rewrite reddens without a
+    //! PowerShell host. Each pin is paired with the reading its defect world
+    //! would produce (G-476/G-520).
+    use super::*;
+
+    const URL: &str = "https://github.com/user-attachments/assets/mock-1";
+
+    #[test]
+    fn rewrite_in_place_keeps_the_bodys_own_alt() {
+        // Real gh rewrites the TARGET and keeps the alt it found. A pin that only
+        // asserted the URL would stay green on an implementation that replaced the
+        // alt with the `--attach` alt — the rewrite is what is under test.
+        let body = "Verdict: PASS\n\n![AC1 proof shot](e2e/ac1.png)\n";
+        let out = rewrite_or_append_ref(body, "e2e/ac1.png", URL, "ignored alt");
+        assert_eq!(out, format!("Verdict: PASS\n\n![AC1 proof shot]({})\n", URL));
+        assert!(out.contains("![AC1 proof shot]"), "the body's own alt must survive: {}", out);
+    }
+
+    #[test]
+    fn rewrite_picks_the_matching_ref_not_the_first() {
+        // Two refs in one body: only the one whose target matches is rewritten.
+        // A first-match implementation would rewrite ac1 while attaching ac2.
+        let body = "![a](e2e/ac1.png)\n![b](e2e/ac2.png)\n";
+        let out = rewrite_or_append_ref(body, "e2e/ac2.png", URL, "");
+        assert!(out.contains("![a](e2e/ac1.png)"), "the non-matching ref must be untouched: {}", out);
+        assert!(out.contains(&format!("![b]({})", URL)), "the matching ref must be rewritten: {}", out);
+    }
+
+    #[test]
+    fn a_non_matching_target_appends_a_reference() {
+        // The append arm: an attach whose ref the body does not carry still has to
+        // be observable in the posted body (real gh appends it).
+        let body = "Verdict: PASS\nno image here";
+        let out = rewrite_or_append_ref(body, "e2e/ac1.png", URL, "AC1 proof");
+        assert!(out.starts_with("Verdict: PASS\nno image here"), "the body is preserved: {}", out);
+        assert!(out.contains(&format!("![AC1 proof]({})", URL)), "the upload must be appended: {}", out);
+    }
+
+    #[test]
+    fn a_similar_but_different_target_is_not_rewritten() {
+        // Green-green control for the matcher: a target that merely PREFIXES the
+        // attach path (`e2e/ac1.png.bak`) is a different reference and must not be
+        // rewritten as if it matched.
+        let body = "![x](e2e/ac1.png.bak)\n";
+        let out = rewrite_or_append_ref(body, "e2e/ac1.png", URL, "AC1");
+        assert!(out.contains("![x](e2e/ac1.png.bak)"), "an unequal target is not a match: {}", out);
+        assert!(out.contains(&format!("![AC1]({})", URL)), "no match -> append: {}", out);
+    }
+
+    #[test]
+    fn a_missing_attach_file_is_refused() {
+        // The simulator must ERROR on a missing file (never post a body that names
+        // evidence it did not receive). This path bails before any store access,
+        // so the pin needs no mock store and no global state.
+        let dir = std::env::temp_dir().join(format!("fredo-mock-attach-absent-{}", std::process::id()));
+        let args = ["issue", "comment", "1", "--attach", "e2e/missing.png#AC1"];
+        let Err(err) = mock_gh_in_dir(&dir, &args) else {
+            panic!("a missing attach file must be refused, not posted");
+        };
+        assert!(err.to_string().contains("no such file"), "unexpected error: {}", err);
     }
 }
