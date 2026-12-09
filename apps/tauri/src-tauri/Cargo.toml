@@ -238,4 +238,13 @@ tauri-runtime = "2.10.1"
 [package.metadata.llama-cpp-sys-4.cmake]
 LLAMA_OPENSSL = "OFF"
 
+# Spec #3357 — full DWARF made fredo_lib.lib multi-GB. Line tables keep backtrace
+# file:line without variable/type info. Debug semantics stay ON explicitly, so a
+# later Cargo default change cannot silently weaken them. `incremental` is
+# deliberately left at its default; [profile.release] is untouched.
+[profile.dev]
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
 
