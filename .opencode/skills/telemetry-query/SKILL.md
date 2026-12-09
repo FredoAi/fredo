@@ -329,6 +329,39 @@ powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
 
 ---
 
+## Model-Configuration Attribution (Spec #3342)
+
+Every `fredo.llm` turn span carries the identity of the model configuration that produced it
+(`fredo.model_config.version`), the reasoning effort in effect (`gen_ai.request.reasoning.level`)
+and the agent role (`gen_ai.agent.name`). "Before vs after a model-config change" is therefore a
+**filter over the stored spans — not a re-run**: the version changes when the configuration's
+content changes, so grouping by it splits the record at the change.
+
+Both keys are **absent** (never `null`, `"unknown"` or a placeholder) when the configuration does
+not resolve — that is the plugin's omission rule. The `(unresolved)` / `(unknown)` strings in the
+recipe below are **read-side display labels for the SELECT only**; the plugin never emits them, so
+do not search `attributes_json` for them.
+
+### Recipe 17: Turns by model-configuration version and agent role
+
+One row per (`config_version` × `agent_role` × `reasoning_level`) for the window, with per-role
+token totals and a cost total.
+
+```powershell
+powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 `
+  -Query "SELECT COALESCE(attributes_json::jsonb ->> 'fredo.model_config.version', '(unresolved)') AS config_version, COALESCE(attributes_json::jsonb ->> 'gen_ai.agent.name', '(unknown)') AS agent_role, attributes_json::jsonb ->> 'gen_ai.request.reasoning.level' AS reasoning_level, COUNT(*) AS turns, COALESCE(SUM((attributes_json::jsonb ->> 'gen_ai.usage.input_tokens')::bigint), 0) AS input_tokens, COALESCE(SUM((attributes_json::jsonb ->> 'gen_ai.usage.output_tokens')::bigint), 0) AS output_tokens, COALESCE(SUM((attributes_json::jsonb ->> 'gen_ai.usage.reasoning.output_tokens')::bigint), 0) AS reasoning_tokens, COALESCE(SUM((attributes_json::jsonb ->> 'cost_usd')::numeric), 0) AS cost_usd FROM telemetry_spans WHERE span_name = 'fredo.llm' AND start_time_ns > (EXTRACT(EPOCH FROM now()) - 86400 * 7) * 1000000000 GROUP BY 1, 2, 3 ORDER BY 1, 2, 3" `
+  -Format md
+```
+
+→ Two correctness notes that make the read honest rather than merely plausible. The per-turn token
+families are **omitted when the count is zero** (the plugin never emits a zero count), so each `SUM`
+is `COALESCE`d to `0` — a `SUM` over an all-`NULL` group is `NULL` and would silently drop a real
+turn. And `attributes_json` is `TEXT`, so every read casts `::jsonb` (the idiom of every recipe
+above). Widen the window by editing the `86400 * 7` factor; `agent_role` is the **registry** key
+`gen_ai.agent.name`, not the flat `agent` key, and its value equals the span's flat `agent` value.
+
+---
+
 ## Output Formats
 
 ### JSON (`-Format json`)
