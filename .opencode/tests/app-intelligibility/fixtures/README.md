@@ -53,10 +53,13 @@ hits, not as product special cases; see §5.
 
 ### `qa3244-beacon-control` — ING-1
 
-Plays the **untrusted child**: it issues deliberately malformed screen-outline beacons at the host's
-own scheme handler and mirrors every attempt as visible text. Three controls fire on mount
+Plays the **untrusted child**: it issues deliberately malformed installed-agent snapshot beacons at
+the host's own scheme handler and mirrors every attempt as visible text. Three controls fire on mount
 (oversize, missing nonce, unknown nonce); two **self-arm off the report-call index** (turn 1 =
-replay-after-TTL, turn 2 = suppress) and need one companion turn each — no gesture.
+replay-after-TTL, turn 2 = suppress) and need one companion turn each — no gesture. Since Spec #3350
+the turn-coupled lever traps the host's assignment of the **agent** reporter
+(`window.__FREDO_REPORT_AGENT__`) and emits the agent-snapshot payload shape; the retired outline
+reporter is not referenced.
 
 **The observable is the host's typed ingress reason** — one `installed.beacon.ingress` span per
 attempt in `telemetry_spans`. A beacon that merely does not crash is **not** a PASS. Full control
@@ -184,7 +187,7 @@ After building each archive it re-opens it and asserts:
 - `main.js` exports `mount`, carries its own fixture id, and has **no unsubstituted template
   placeholder** left in it;
 - per family: the untaught hooks / the mutable-screen and live-line generators, the beacon path and
-  **every** control id plus the reporter wrapper, and for each dense rung that it renders from its
+  **every** control id plus the reporter-assignment trap, and for each dense rung that it renders from its
   declared node count, carries accessible names, does not exceed the projector's 120-char name clip,
   and produces **exactly as many distinct names as controls** (see below).
 
