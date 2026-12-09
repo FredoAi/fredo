@@ -44,7 +44,7 @@ way out (`beacon.rs:535-547`), and the abandon-the-wait path records its own `ti
 1. `session_id` / `appId` is **empty/absent for a raw ingress request**. The scheme handler does not
    know which app loaded the image (the request carries only query parameters), so `outcome_facts`
    sets `app_id: None` (`beacon.rs:512-525`). Only the `timeout` receipt — recorded by
-   `request_outline`, which was *told* the app id — carries one.
+   `request_agent_snapshot`, which was *told* the app id — carries one.
    **Consequence:** do not try to attribute a child-issued control by `appId`. Attribute it by
    `reason`, `payloadBytes` and ordering (see §3), corroborated by the fixture's own rendered log.
 2. `telemetry_logs` is **NOT** an accepted receipt (gate gap **M9**). Query `telemetry_spans`.
@@ -79,12 +79,12 @@ gesture — see §6).
 | **A-OVERSIZE** | `child` | On `mount` the module builds a raw query longer than `2 × BEACON_MAX_BYTES` and loads it: `nonce=qa3244-control-oversize&d=<≈32 KB of 'A'>`. There is no base64 decode, no JSON — the raw length alone trips the pre-decode bound. | **`oversize`**, `accepted=false`, `payloadBytes > 16384` | Open the fixture. Nothing else. `serve_beacon` refuses before buffering. |
 | **B-MISSING-NONCE** | `child` | On `mount` it loads a **well-formed** payload with **no `nonce` parameter at all**: `d=<base64 of a valid ScreenOutline>`. | **`missing-nonce`**, `accepted=false` | Open the fixture. The payload is valid, so only the nonce gate can reject it — that is what makes the leg discriminating. |
 | **C-UNKNOWN-NONCE** | `child` | On `mount` it loads a well-formed payload under a nonce the host could never have minted: `nonce=qa3244-control-never-issued&d=…`. | **`unknown-nonce`**, `accepted=false` | Open the fixture. |
-| **E-TIMEOUT** | `turn` | The module **wraps** the host-authored reporter `window.__FREDO_REPORT_OUTLINE__`. On the **second** report call (companion **turn 2**) the wrapper returns **without issuing the image load**. The host `eval`s the requested reporter, waits `BEACON_TIMEOUT_MS`, and abandons. | **`timeout`**, `accepted=false`, `appId = qa3244-beacon-control` — **and zero `unknown-nonce` / `accepted` spans for that turn** (see §2.1: a bare `timeout` span is NOT a PASS) | Drive **companion turn 2** targeting `qa3244-beacon-control`. No gesture is needed — the lever is armed off the report-call index. Read the span. |
-| **D-REPLAY-AFTER-TTL** | `turn` | On the **first** report call (companion **turn 1**) the wrapper forwards normally and then re-issues the **same minted** nonce `BEACON_TIMEOUT_MS + 250 ms` later. The turn's own beacon is delivered normally, and `request_outline` **closes that nonce** as soon as it takes the outline (`close_nonce`, `beacon.rs:598-600`), so the late replay meets a nonce that no longer exists. | **`unknown-nonce`** (see §4 — `expired` is the unit-pinned path, unreachable here) | Drive **companion turn 1**, wait for the replay span to land (≈2.25 s after the turn's own report), then read the spans. **This leg yields TWO ingress spans:** the turn's own beacon is **`accepted`** (inside the 2 s window), and the replay lands ≈2.25 s later as **`unknown-nonce`**. Both belong to that one turn — the `accepted` row is the turn working, the `unknown-nonce` row is the control. |
+| **E-TIMEOUT** | `turn` | The module **traps the host's ASSIGNMENT** of the agent reporter `window.__FREDO_REPORT_AGENT__` (an accessor on `window` captures the host function on the setter and serves the wrapper on the getter — the host defines and calls the global in ONE eval, so a plain reassignment would be overwritten). On the **second** report call (companion **turn 2**) the wrapper returns **without issuing the image load**. The host `eval`s the requested reporter, waits `BEACON_TIMEOUT_MS`, and abandons. | **`timeout`**, `accepted=false`, `appId = qa3244-beacon-control` — **and zero `unknown-nonce` / `accepted` spans for that turn** (see §2.1: a bare `timeout` span is NOT a PASS) | Drive **companion turn 2** targeting `qa3244-beacon-control`. No gesture is needed — the lever is armed off the report-call index. Read the span. |
+| **D-REPLAY-AFTER-TTL** | `turn` | On the **first** report call (companion **turn 1**) the wrapper forwards normally and then re-issues the **same minted** nonce `BEACON_TIMEOUT_MS + 250 ms` later. The turn's own beacon is delivered normally, and `request_agent_snapshot` **closes that nonce** as soon as it takes the snapshot (`close_nonce`, `beacon.rs:598-600`), so the late replay meets a nonce that no longer exists. | **`unknown-nonce`** (see §4 — `expired` is the unit-pinned path, unreachable here) | Drive **companion turn 1**, wait for the replay span to land (≈2.25 s after the turn's own report), then read the spans. **This leg yields TWO ingress spans:** the turn's own beacon is **`accepted`** (inside the 2 s window), and the replay lands ≈2.25 s later as **`unknown-nonce`**. Both belong to that one turn — the `accepted` row is the turn working, the `unknown-nonce` row is the control. |
 
 ### 2.1 `E-TIMEOUT` needs TWO halves — the confound this row must not repeat
 
-`request_outline` records `reason=timeout` on **any** abandoned wait (`beacon.rs:602-614`), and a
+`request_agent_snapshot` records `reason=timeout` on **any** abandoned wait (`beacon.rs:602-614`), and a
 **nonce-rejected** beacon also never fills the entry, so an ordinary turn with a broken nonce carrier
 *also* emits a `timeout` span. **A bare `timeout` span therefore does not discriminate a suppressed
 reporter from a rejected nonce**, and a row that accepts one is passable by the very defect it is
@@ -106,10 +106,11 @@ window.** So the tester MUST wait for turn 1's replay span to land and record it
 confounded.
 
 
-### Why wrapping the host reporter is legitimate
+### Why trapping the host reporter's assignment is legitimate
 
-The child is untrusted by construction (that is the whole point of ING-1). Wrapping an injected
-reporter and holding a host-issued nonce is *exactly* the hostile behaviour the ingress must
+The child is untrusted by construction (that is the whole point of ING-1). Trapping an injected
+reporter's assignment (an accessor property, so the host's own define-and-call still runs through
+the wrapper) and holding a host-issued nonce is *exactly* the hostile behaviour the ingress must
 survive, and it is the only way a child can present a nonce that is (a) real and (b) no longer
 valid. The controls therefore test the hardened ingress, not a fixture trick.
 
@@ -152,8 +153,8 @@ shipped code makes that state unreachable from a child:
 
 - `BEACON_NONCE_TTL_MS == BEACON_TIMEOUT_MS` (`beacon.rs:91`) — the TTL is not longer than the
   correlation window; it is the same 2 000 ms.
-- When the window is served, `request_outline` **closes the nonce** as soon as it takes the
-  delivered outline (`close_nonce`, `beacon.rs:598-600`), and on an abandoned wait it closes it too
+- When the window is served, `request_agent_snapshot` **closes the nonce** as soon as it takes the
+  delivered snapshot (`close_nonce`, `beacon.rs:598-600`), and on an abandoned wait it closes it too
   (`beacon.rs:602-603`) — the entry is removed, not left to age.
 - Therefore a late replay finds **no entry at all** and takes the `UnknownNonce` branch
   (`beacon.rs:370-372`), never the `Expired` branch (`beacon.rs:377-379`).
