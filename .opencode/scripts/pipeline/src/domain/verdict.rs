@@ -109,6 +109,273 @@ pub(crate) fn pending_tests_runs_content_refusal(issue: u32) -> Option<(String, 
 }
 
 
+// ── Audit completeness (Spec #3352) ──────────────────────────────────────────
+//
+// A `## Audit Verdict` that omits a declared acceptance criterion used to post
+// exactly like a complete one: the machine read only the verdict LINE
+// (`has_verdict_line` / `audit_verdict_is_success`, above), so a verdict covering
+// 6 of 11 declared criteria was indistinguishable from one covering 11 and the
+// failure was silent and unfalsifiable in the record. The declared set lives in
+// the issue BODY's `## Acceptance criteria` section — the only machine-readable
+// declaration the pipeline holds (`INTAKE_SECTIONS`, domain/doc.rs) — and the
+// verdict's per-AC table is judged against it here.
+
+/// The declared acceptance-criteria set a spec carries.
+pub(crate) enum AcDeclaration {
+    /// No `## Acceptance criteria` heading: legacy and harness-fixture issues
+    /// must stay postable, so this is a printed `NOTE` + allow, never a refusal.
+    Absent,
+    /// The heading is present but declares no id — an empty/unnumbered
+    /// declaration is a defect in the spec, not a licence to post.
+    Malformed(String),
+    /// The declared ids (`AC<n>`) derived from the bullets' NUMBERS.
+    Declared(Vec<String>),
+}
+
+
+/// The normalised `## Acceptance criteria` heading key. Mirrors
+/// `normalize_section_key` / `has_section` (domain/doc.rs) so the parser and the
+/// PO intake gate agree on the spelling — `## acceptance criteria [REQUIRED]`
+/// counts, and the match is case-insensitive and suffix-tolerant.
+const AC_SECTION_KEY: &str = "acceptancecriteria";
+
+
+fn ac_heading_matches(line: &str) -> bool {
+    let t = line.trim().trim_start_matches('\u{feff}').trim();
+    if !t.starts_with('#') { return false; }
+    let name = t.trim_start_matches('#').trim();
+    !name.is_empty() && normalize_section_key(name).starts_with(AC_SECTION_KEY)
+}
+
+
+/// A bullet in the acceptance-criteria section: `Some(Some(n))` for a NUMBERED
+/// bullet (`- [ ] <n>.` / `- [x] <n>.` / `- <n>.`), `Some(None)` for a bullet
+/// that declares no id, `None` for a line that is not a bullet at all.
+///
+/// The id is the bullet's NUMBER, never its sequence index: an unnumbered `- ...`
+/// bullet declares nothing, so a list of unnumbered bullets is `Malformed` rather
+/// than silently re-indexed (AC3).
+fn ac_bullet_id(line: &str) -> Option<Option<u32>> {
+    let t = line.trim_start();
+    let rest = if let Some(r) = t.strip_prefix('-') {
+        r
+    } else if let Some(r) = t.strip_prefix('*') {
+        r
+    } else {
+        return None;
+    };
+    // A bullet marker is `-`/`*` followed by whitespace — `---` is a rule, not a bullet.
+    if !rest.chars().next().map(|c| c.is_whitespace()).unwrap_or(false) {
+        return None;
+    }
+    let mut s = rest.trim_start();
+    // Optional task-list checkbox `[ ]` / `[x]` / `[X]` (a checked bullet is still
+    // a numbered bullet).
+    if s.starts_with('[') {
+        let mut it = s.chars();
+        it.next(); // '['
+        let mark = it.next();
+        let close = it.next();
+        if close == Some(']') && matches!(mark, Some(' ') | Some('x') | Some('X')) {
+            s = s[3..].trim_start();
+        }
+    }
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return Some(None);
+    }
+    let n = match digits.parse::<u32>() {
+        Ok(n) => n,
+        Err(_) => return Some(None),
+    };
+    // The number must be an ordinal marker (`1.`, `1)`, `1:` or `1 <text>`) — not
+    // the leading digits of a word such as `1st`.
+    let after = &s[digits.len()..];
+    match after.chars().next() {
+        None => Some(Some(n)),
+        Some(c) if c == '.' || c == ')' || c == ':' || c.is_whitespace() => Some(Some(n)),
+        _ => Some(None),
+    }
+}
+
+
+/// The ids the issue body declares under `## Acceptance criteria` — its numbered
+/// checkbox bullets, until the next `## ` (or `# `) heading. Ids are `AC<n>`,
+/// derived from the bullet NUMBERS. No marker is added to any other artifact:
+/// a second declaration surface would be a second source of truth.
+pub(crate) fn declared_ac_ids(issue_body: &str) -> AcDeclaration {
+    let body = issue_body.strip_prefix('\u{feff}').unwrap_or(issue_body);
+    let mut saw_heading = false;
+    let mut in_section = false;
+    let mut bullets = 0usize;
+    let mut ids: Vec<u32> = Vec::new();
+    for line in body.lines() {
+        if !in_section {
+            if ac_heading_matches(line) {
+                in_section = true;
+                saw_heading = true;
+            }
+            continue;
+        }
+        // The section ends at the next level-1/level-2 heading (`###` stays inside).
+        let level = heading_level(line);
+        if (1..=2).contains(&level) {
+            break;
+        }
+        match ac_bullet_id(line) {
+            Some(Some(n)) => {
+                bullets += 1;
+                if !ids.contains(&n) {
+                    ids.push(n);
+                }
+            }
+            Some(None) => bullets += 1,
+            None => {}
+        }
+    }
+    if !saw_heading {
+        return AcDeclaration::Absent;
+    }
+    if ids.is_empty() {
+        let why = if bullets == 0 {
+            "the `## Acceptance criteria` heading carries no bullets".to_string()
+        } else {
+            format!(
+                "the `## Acceptance criteria` heading carries {} bullet(s) but none is a NUMBERED bullet (`- [ ] <n>. <observable>`)",
+                bullets
+            )
+        };
+        return AcDeclaration::Malformed(why);
+    }
+    ids.sort_unstable();
+    AcDeclaration::Declared(ids.iter().map(|n| format!("AC{}", n)).collect())
+}
+
+
+/// Normalise a markdown table cell for comparison: keep alphanumerics, `-` and
+/// space (so `**AC**`, `` `AC1` `` and `AC-1` all survive as tokens), drop the rest.
+fn normalize_table_cell(cell: &str) -> String {
+    cell.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == ' ')
+        .collect::<String>()
+        .trim()
+        .to_lowercase()
+}
+
+
+/// A row-key cell as its declared id: `AC<n>` | `AC-<n>` | `AC <n>` | `<n>`,
+/// case-insensitive, backtick/bold stripped. `None` when the cell is not an id
+/// (notably `GA-1`, the retired vocabulary, matches no declared id).
+fn row_key_to_ac_id(cell: &str) -> Option<String> {
+    let norm = normalize_table_cell(cell);
+    let rest = norm.strip_prefix("ac").unwrap_or(&norm);
+    let rest = rest.trim().trim_start_matches('-').trim();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    // The WHOLE cell must be the id — trailing prose is not a row key.
+    if digits.is_empty() || rest.len() != digits.len() {
+        return None;
+    }
+    let n = digits.parse::<u32>().ok()?;
+    Some(format!("AC{}", n))
+}
+
+
+/// The judged cell (cell 2) carries a verdict word: `PASS`, `FAIL` or
+/// `UNVERIFIED` (an `UNVERIFIED` row naming its blocker is a verdict, not an
+/// omission).
+fn cell_is_judged(cell: &str) -> bool {
+    let t = cell.to_lowercase();
+    t.contains("pass") || t.contains("fail") || t.contains("unverified")
+}
+
+
+fn ac_id_number(id: &str) -> u32 {
+    id.chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse::<u32>()
+        .unwrap_or(u32::MAX)
+}
+
+
+/// The audit completeness refusal: does the verdict's per-AC table judge every
+/// id the spec declares? Reads the FIRST markdown table whose header cell 1
+/// normalises to `ac`; a row is JUDGED when its cell 1 is a declared id AND its
+/// cell 2 carries `PASS` | `FAIL` | `UNVERIFIED`. Returns
+/// `(guardId, guardKey, failureClass, message)` naming EVERY missing id, sorted,
+/// else `None`.
+pub(crate) fn audit_verdict_ac_refusal(
+    verdict_body: &str,
+    declared: &[String],
+) -> Option<(&'static str, &'static str, &'static str, String)> {
+    // `Declared([])` cannot occur (it is `Malformed`), but a caller passing an
+    // empty slice must not produce a "0 of 0" refusal naming no id.
+    if declared.is_empty() {
+        return None;
+    }
+    let mut judged: Vec<String> = Vec::new();
+    let mut in_table = false;
+    for line in verdict_body.lines() {
+        let t = line.trim();
+        if !t.starts_with('|') {
+            // A table ends at the first non-table line; once the AC table has
+            // started, a later table must not be read as its continuation.
+            if in_table {
+                break;
+            }
+            continue;
+        }
+        let cells: Vec<&str> = t.trim_matches('|').split('|').collect();
+        let c0 = cells.first().copied().unwrap_or("");
+        if !in_table {
+            if normalize_table_cell(c0) == "ac" {
+                in_table = true;
+            }
+            continue;
+        }
+        // The `| --- | --- |` separator row is not a data row.
+        if c0.chars().all(|c| c == '-' || c == ':' || c == ' ') {
+            continue;
+        }
+        let id = match row_key_to_ac_id(c0) {
+            Some(id) => id,
+            None => continue,
+        };
+        if !cell_is_judged(cells.get(1).copied().unwrap_or("")) {
+            continue;
+        }
+        if declared.iter().any(|d| d.eq_ignore_ascii_case(&id))
+            && !judged.iter().any(|j| j.eq_ignore_ascii_case(&id))
+        {
+            judged.push(id);
+        }
+    }
+    let mut missing: Vec<String> = declared
+        .iter()
+        .filter(|d| !judged.iter().any(|j| j.eq_ignore_ascii_case(d)))
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    missing.sort_by_key(|id| ac_id_number(id));
+    let total = declared.len();
+    let covered = total - missing.len();
+    let message = format!(
+        "cannot record the audit verdict: it carries judged per-AC rows for {} of {} declared acceptance criteria (issue body ## Acceptance criteria) - missing: {}. Add one judged row per missing AC to the ## Per-AC re-derivation table (PASS, FAIL or UNVERIFIED with a named blocker), then re-run audit-record.",
+        covered,
+        total,
+        missing.join(", ")
+    );
+    Some((
+        "audit_ac_coverage",
+        "audit_verdict_ac_coverage",
+        "incomplete_audit_verdict",
+        message,
+    ))
+}
+
+
 /// A line that mentions `telemetry_spans` but in a NEGATING / explain-why-not
 /// context is static-only evidence, not a live query result (G-099 #2798). The
 /// canonical config-only justification is "No `telemetry_spans` surface exists" —
@@ -478,4 +745,141 @@ pub(crate) fn parse_root_cause_class(body: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+
+#[cfg(test)]
+mod ac_completeness_tests {
+    //! Executed coverage for the declaration parser and the completeness refusal,
+    //! over the SAME fixture shapes the harness pins build (Spec #3352, ST-7).
+    //! The harness itself is the plan's instrument; these run wherever the crate is
+    //! test-compiled, so a parser regression reddens without a PowerShell host.
+    use super::*;
+
+    /// The harness pin's fixture body: a lower-case heading carrying a suffix, a
+    /// checked bullet, an UNNUMBERED bullet inside the section, and a numbered
+    /// bullet under a later `## ` heading. The derived set must be {AC1, AC2, AC3}.
+    const FIXTURE: &str = "# temp: audit AC coverage\n\n## acceptance criteria [REQUIRED]\n\n- [ ] 1. An incomplete verdict cannot post.\n- unnumbered bullet inside the section declares nothing.\n- [x] 2. A checked bullet is still a declared id.\n- [ ] 3. A malformed declaration is refused.\n\n## Out of scope\n\n- [ ] 4. This bullet sits under another heading and declares nothing.\n";
+
+    fn declared(body: &str) -> Vec<String> {
+        match declared_ac_ids(body) {
+            AcDeclaration::Declared(ids) => ids,
+            AcDeclaration::Absent => panic!("expected Declared, got Absent"),
+            AcDeclaration::Malformed(why) => panic!("expected Declared, got Malformed: {}", why),
+        }
+    }
+
+    fn is_malformed(body: &str) -> bool {
+        matches!(declared_ac_ids(body), AcDeclaration::Malformed(_))
+    }
+
+    fn draft(judged: &[&str]) -> String {
+        let rows: Vec<String> = judged
+            .iter()
+            .map(|id| format!("| {} | PASS | record row | re-derived |", id))
+            .collect();
+        format!(
+            "## Audit Verdict\n\nVerdict: **RESTART -> implementation (round 1)**\n\n## Per-AC re-derivation\n\n| AC | Verdict | Evidence in the record | Basis |\n|----|---------|------------------------|-------|\n{}\n\n*Authored by Auditor*",
+            rows.join("\n")
+        )
+    }
+
+    #[test]
+    fn fixture_declares_exactly_three_ids() {
+        assert_eq!(declared(FIXTURE).join(","), "AC1,AC2,AC3");
+    }
+
+    #[test]
+    fn heading_absent_is_absent() {
+        assert!(matches!(
+            declared_ac_ids("acceptance of this scratch fixture is prose only, with no declaration heading.\n"),
+            AcDeclaration::Absent
+        ));
+    }
+
+    #[test]
+    fn heading_with_zero_bullets_is_malformed() {
+        assert!(is_malformed("# t\n\n## Acceptance criteria\n\n## Out of scope\n\n- [ ] 1. declares nothing here.\n"));
+    }
+
+    #[test]
+    fn heading_as_the_last_line_is_malformed() {
+        assert!(is_malformed("# t\n\n## Acceptance criteria"));
+    }
+
+    #[test]
+    fn unnumbered_bullets_are_malformed() {
+        assert!(is_malformed("## Acceptance criteria\n\n- a bullet\n- another bullet\n"));
+    }
+
+    #[test]
+    fn omitting_one_id_names_only_that_id() {
+        let ids = declared(FIXTURE);
+        let r = audit_verdict_ac_refusal(&draft(&["AC1", "AC2"]), &ids);
+        let (gid, gkey, fclass, msg) = match r {
+            Some(t) => t,
+            None => panic!("an incomplete verdict must be refused"),
+        };
+        assert_eq!(gid, "audit_ac_coverage");
+        assert_eq!(gkey, "audit_verdict_ac_coverage");
+        assert_eq!(fclass, "incomplete_audit_verdict");
+        assert!(msg.contains("missing: AC3."), "got: {}", msg);
+        assert!(!msg.contains("AC1"), "got: {}", msg);
+        assert!(msg.contains("2 of 3 declared acceptance criteria"), "got: {}", msg);
+    }
+
+    #[test]
+    fn a_checked_bullet_is_still_declared() {
+        let ids = declared(FIXTURE);
+        let msg = match audit_verdict_ac_refusal(&draft(&["AC1", "AC3"]), &ids) {
+            Some((_, _, _, m)) => m,
+            None => panic!("AC2 is declared by a `- [x] 2.` bullet, so this verdict is incomplete"),
+        };
+        assert!(msg.contains("missing: AC2."), "got: {}", msg);
+        assert!(!msg.contains("AC3"), "got: {}", msg);
+    }
+
+    #[test]
+    fn every_missing_id_is_named_sorted() {
+        let ids = declared(FIXTURE);
+        let msg = match audit_verdict_ac_refusal(&draft(&["AC1"]), &ids) {
+            Some((_, _, _, m)) => m,
+            None => panic!("a verdict judging one of three ids must be refused"),
+        };
+        assert!(msg.contains("missing: AC2, AC3."), "got: {}", msg);
+        assert!(msg.contains("1 of 3 declared acceptance criteria"), "got: {}", msg);
+    }
+
+    #[test]
+    fn a_complete_verdict_is_accepted() {
+        let ids = declared(FIXTURE);
+        assert!(audit_verdict_ac_refusal(&draft(&["AC1", "AC2", "AC3"]), &ids).is_none());
+    }
+
+    #[test]
+    fn an_unverified_row_counts_as_judged() {
+        let ids = declared(FIXTURE);
+        let body = "## Audit Verdict\n\n| AC | Verdict | Evidence | Basis |\n|----|----|----|----|\n| AC1 | PASS | x | y |\n| AC2 | UNVERIFIED | blocked on G-000 | y |\n| AC3 | FAIL | x | y |\n";
+        assert!(audit_verdict_ac_refusal(body, &ids).is_none());
+    }
+
+    #[test]
+    fn the_retired_ga_row_key_judges_nothing() {
+        let ids = declared(FIXTURE);
+        let msg = match audit_verdict_ac_refusal(&draft(&["GA-1", "GA-2", "GA-3"]), &ids) {
+            Some((_, _, _, m)) => m,
+            None => panic!("GA-n keys match no declared id, so nothing is judged"),
+        };
+        assert!(msg.contains("missing: AC1, AC2, AC3."), "got: {}", msg);
+    }
+
+    #[test]
+    fn a_verdict_with_no_per_ac_table_names_every_id() {
+        let ids = declared(FIXTURE);
+        let msg = match audit_verdict_ac_refusal("## Audit Verdict\n\nVerdict: **SUCCESS**\n", &ids) {
+            Some((_, _, _, m)) => m,
+            None => panic!("zero judged rows must be refused when ids are declared"),
+        };
+        assert!(msg.contains("missing: AC1, AC2, AC3."), "got: {}", msg);
+    }
 }

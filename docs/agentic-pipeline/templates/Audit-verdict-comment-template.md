@@ -14,9 +14,14 @@ Verdict: **SUCCESS**
 
 | AC | Verdict | Evidence in the record | Basis |
 |----|---------|------------------------|-------|
-| GA-1 | PASS | <the recorded evidence — the `## Tests Runs` row and its live receipt> | <how the plan's stated observable is met> |
-| GA-2 | PASS | <recorded evidence> | <...> |
-| GA-3 | UNVERIFIED | <named blocker: the specific tool failure / environment wedge / data absence, with the command or query attempted> | <why it cannot be judged — never a guess> |
+| AC1 | PASS | <the recorded evidence — the `## Tests Runs` row and its live receipt> | <how the plan's stated observable is met> |
+| AC2 | PASS | <recorded evidence> | <...> |
+| AC3 | UNVERIFIED | <named blocker: the specific tool failure / environment wedge / data absence, with the command or query attempted> | <why it cannot be judged — never a guess> |
+
+> **The two rules this table is judged by.** (1) **The row key IS the declared id** — `AC<n>`, taken
+> from the issue body's `## Acceptance criteria` numbered bullets. A row keyed with any other
+> vocabulary matches no declared id, so it judges nothing and the verdict is refused. (2) **The
+> judged cell must carry `PASS`/`FAIL`/`UNVERIFIED`** — anything else leaves that criterion unjudged.
 
 <!-- Every acceptance criterion maps to the evidence the record actually holds.
      A PASS with no supporting evidence is a false PASS and is rejected.

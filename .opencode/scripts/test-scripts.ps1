@@ -2656,6 +2656,234 @@ Test-Script "audit-record + record-improvement accept structured --body-file" {
   }
 }
 
+# --- Audit completeness (Spec #3352): a `## Audit Verdict` that omits a DECLARED
+# acceptance criterion cannot post, and the refusal names every missing id.
+#
+# The declared set is the issue BODY's `## Acceptance criteria` numbered bullets
+# (the only machine-readable declaration the pipeline holds), and the verdict's
+# per-AC table is judged against it. Every pin below uses an `audit`-labelled mock
+# issue (the label IS what the `audit-record` phase check reads) and a
+# `--verdict restart --phase implementation` draft, so the SUCCESS-evidence guard
+# cannot mask the completeness guard. No pin asserts an exit code: the refusal is
+# `Ok(())` by design (exit 0), so the observable is the posted-comment count, the
+# named ids, the `guard.fired` event and the retained draft.
+
+# The fixture body: THREE declared ACs, written with every shape that breaks a
+# naive parser -- a lower-case heading carrying a suffix, a checked bullet, an
+# UNNUMBERED bullet inside the section, and a numbered bullet under a later `## `
+# heading. The derived set must be exactly {AC1, AC2, AC3}.
+$AcFixtureBody = "# temp: audit AC coverage`n`n## acceptance criteria [REQUIRED]`n`n- [ ] 1. An incomplete verdict cannot post.`n- unnumbered bullet inside the section declares nothing.`n- [x] 2. A checked bullet is still a declared id.`n- [ ] 3. A malformed declaration is refused.`n`n## Out of scope`n`n- [ ] 4. This bullet sits under another heading and declares nothing.`n"
+
+# Build a `## Audit Verdict` draft whose per-AC table judges exactly the given ids.
+function New-AcVerdictDraft([string]$Path, [string[]]$JudgedIds) {
+  $rows = @()
+  foreach ($id in $JudgedIds) { $rows += "| $id | PASS | record row | re-derived |" }
+  $text = "## Audit Verdict`n`nVerdict: **RESTART -> implementation (round 1)**`n`n## Per-AC re-derivation`n`n| AC | Verdict | Evidence in the record | Basis |`n|----|---------|------------------------|-------|`n" + ($rows -join "`n") + "`n`n*Authored by Auditor*"
+  [System.IO.File]::WriteAllText($Path, $text, [System.Text.UTF8Encoding]::new($false))
+}
+function Get-AcGuardEvents([int]$IssueNum) {
+  return @(Get-Content (Mock-IssueLog $IssueNum) -ErrorAction SilentlyContinue |
+    ForEach-Object { $_ | ConvertFrom-Json } |
+    Where-Object { $_.event_name -eq "guard.fired" -and $_.attributes.guardId -eq "audit_ac_coverage" })
+}
+
+# (a) An incomplete verdict is refused, naming EVERY missing declared id.
+#     The non-vacuity partner is (b); without it a refuse-everything guard passes.
+Test-Script "audit-record refuses a verdict that omits a declared AC id" {
+  $url = Mock-IssueCreate "temp: audit ac omission" $AcFixtureBody "audit"
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $draft = "$dir/audit-verdict-a.md"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # Invocation 1: judged {AC1, AC2} -> AC3 is the only missing id.
+    New-AcVerdictDraft $draft @("AC1", "AC2")
+    $before = [System.IO.File]::ReadAllText($draft)
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal, got: $outStr" }
+    if ($outStr -notmatch "missing: AC3\.") { throw "expected the refusal to name AC3 alone, got: $outStr" }
+    if ($outStr -match "AC1") { throw "the refusal must not name AC1 (it was judged), got: $outStr" }
+    if ($outStr -notmatch "2 of 3 declared acceptance criteria") { throw "expected '2 of 3 declared', got: $outStr" }
+    $comments = @(Mock-IssueComments $issueNum)
+    if ($comments.Count -ne 0) { throw "an incomplete verdict must post ZERO comments, got $($comments.Count): $($comments -join '|')" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -notcontains "audit") { throw "the label set must stay 'audit', got: $($st.Labels)" }
+    if ($st.Labels -contains "post-audit") { throw "a refused verdict must not swap the label, got: $($st.Labels)" }
+    if (-not (Test-Path $draft)) { throw "the refused draft must be KEPT on disk" }
+    $after = [System.IO.File]::ReadAllText($draft)
+    if ($after -ne $before) { throw "the refused draft must be byte-identical (it was modified)" }
+    $gf = @(Get-AcGuardEvents $issueNum)
+    if ($gf.Count -ne 1) { throw "expected exactly one guard.fired (audit_ac_coverage), got $($gf.Count)" }
+    if ($gf[0].attributes.failureClass -ne "incomplete_audit_verdict") { throw "expected failureClass=incomplete_audit_verdict, got: $($gf[0].attributes.failureClass)" }
+    if ($gf[0].attributes.site -ne "audit-record") { throw "expected site=audit-record, got: $($gf[0].attributes.site)" }
+    if ($gf[0].attributes.guardKey -ne "audit_verdict_ac_coverage") { throw "expected guardKey=audit_verdict_ac_coverage, got: $($gf[0].attributes.guardKey)" }
+
+    # Invocation 2: judged {AC1, AC3} -> AC2 alone is missing. A CHECKED bullet
+    # (`- [x] 2.`) is still a declared id, so a checkbox-blind parser posts here.
+    New-AcVerdictDraft $draft @("AC1", "AC3")
+    $out2 = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $out2Str" }
+    if ($out2Str -notmatch "missing: AC2\.") { throw "expected the refusal to name AC2 alone (a checked bullet is declared), got: $out2Str" }
+    if ($out2Str -match "AC1") { throw "the refusal must not name AC1, got: $out2Str" }
+    if ($out2Str -match "AC3") { throw "the refusal must not name AC3, got: $out2Str" }
+    if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "invocation 2 must post zero comments" }
+    if (@(Get-AcGuardEvents $issueNum).Count -ne 2) { throw "expected two guard.fired events after invocation 2" }
+
+    # Invocation 3: judged {AC1} -> AC2 AND AC3 are missing, SORTED.
+    New-AcVerdictDraft $draft @("AC1")
+    $out3 = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $out3Str = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
+    if ($LASTEXITCODE -ne 0) { throw "the completeness refusal must exit 0, got exit ${LASTEXITCODE}: $out3Str" }
+    if ($out3Str -notmatch "missing: AC2, AC3\.") { throw "expected EVERY missing id, sorted (AC2, AC3), got: $out3Str" }
+    if ($out3Str -notmatch "1 of 3 declared acceptance criteria") { throw "expected '1 of 3 declared', got: $out3Str" }
+    if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "invocation 3 must post zero comments" }
+    $st3 = Mock-IssueState $issueNum
+    if ($st3.Labels -notcontains "audit") { throw "the label set must still be 'audit', got: $($st3.Labels)" }
+    if (-not (Test-Path $draft)) { throw "the refused draft must be kept after invocation 3" }
+    if ((@(Get-AcGuardEvents $issueNum)).Count -ne 3) { throw "expected three guard.fired events after invocation 3" }
+    return "omitted AC ids refused (AC3; AC2; AC2, AC3 sorted), 0 posts, draft kept, label unchanged, 3 guard.fired (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (b) A COMPLETE verdict still posts -- the non-vacuity partner of (a).
+Test-Script "audit-record posts a complete verdict (one judged row per declared AC)" {
+  $url = Mock-IssueCreate "temp: audit ac complete" $AcFixtureBody "audit"
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $draft = "$dir/audit-verdict-b.md"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    New-AcVerdictDraft $draft @("AC1", "AC2", "AC3")
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "a complete verdict must post (exit 0), got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -match "BLOCKED:") { throw "a complete verdict must NOT be refused, got: $outStr" }
+    $comments = @(Mock-IssueComments $issueNum)
+    if ($comments.Count -ne 1) { throw "expected exactly ONE posted comment, got $($comments.Count): $($comments -join '|')" }
+    $joined = $comments -join "`n"
+    if ($joined -notmatch "## Audit Verdict") { throw "the posted comment must be the ## Audit Verdict, got: $joined" }
+    if ($joined -notmatch "\| AC1 \|") { throw "the posted verdict must carry the AC1 row key, got: $joined" }
+    if ($joined -notmatch "\| AC2 \|") { throw "the posted verdict must carry the AC2 row key, got: $joined" }
+    if ($joined -notmatch "\| AC3 \|") { throw "the posted verdict must carry the AC3 row key, got: $joined" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -notcontains "post-audit") { throw "a posted verdict swaps the label audit -> post-audit, got: $($st.Labels)" }
+    $ev = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" })
+    if ($ev.Count -ne 1) { throw "expected one audit.verdict event, got $($ev.Count)" }
+    if ((@(Get-AcGuardEvents $issueNum)).Count -ne 0) { throw "a complete verdict must fire no completeness guard" }
+    return "complete verdict posted once with all three row keys, label post-audit, no guard fire (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (c) An issue that declares NO acceptance criteria still posts, with a printed
+#     NOTE. This is what keeps every legacy and fixture issue postable -- and the
+#     pre-existing "audit-record + record-improvement accept structured --body-file"
+#     pin (whose body has no heading) is the independent second control.
+Test-Script "audit-record posts when the issue declares no acceptance criteria" {
+  $url = Mock-IssueCreate "temp: audit no declaration" "acceptance is mentioned in prose here, but there is no declaration heading in this body." "audit"
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $draft = "$dir/audit-verdict-c.md"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # Deliberately INCOMPLETE-looking rows: with no declaration there is nothing
+    # to judge against, so the Absent arm must post anyway.
+    New-AcVerdictDraft $draft @("AC1")
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "the Absent arm must post (exit 0), got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -match "BLOCKED:") { throw "an issue that declares nothing must not be refused, got: $outStr" }
+    if ($outStr -notmatch "NOTE:") { throw "the Absent arm must print a NOTE, got: $outStr" }
+    $comments = @(Mock-IssueComments $issueNum)
+    if ($comments.Count -ne 1) { throw "expected exactly ONE posted comment, got $($comments.Count): $($comments -join '|')" }
+    if (($comments -join "`n") -notmatch "## Audit Verdict") { throw "the posted comment must be the ## Audit Verdict, got: $($comments -join '|')" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -notcontains "post-audit") { throw "a posted verdict swaps the label audit -> post-audit, got: $($st.Labels)" }
+    return "no declaration -> NOTE + verdict posted (#$issueNum)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# (d) A MALFORMED declaration is refused and the malformation is NAMED -- never a
+#     bare "0 of 0" with an empty missing-id list, which would be
+#     indistinguishable from a complete verdict.
+Test-Script "audit-record refuses a malformed acceptance-criteria block" {
+  # Zero bullets: the heading is followed immediately by another `## ` heading.
+  $body1 = "# temp: audit ac malformed`n`n## Acceptance criteria`n`n## Out of scope`n`n- [ ] 1. This bullet declares nothing here.`n"
+  $url = Mock-IssueCreate "temp: audit ac malformed" $body1 "audit"
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  $dir = ".opencode/tmp/$issueNum"
+  $draft = "$dir/audit-verdict-d.md"
+  $issueNum2 = 0
+  $dir2 = $null
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    New-AcVerdictDraft $draft @("AC1")
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $outStr" }
+    if ($outStr -notmatch "BLOCKED:") { throw "expected a BLOCKED refusal, got: $outStr" }
+    if ($outStr -notmatch "malformed") { throw "the refusal must name the malformation, got: $outStr" }
+    if ($outStr -match "0 of 0") { throw "a malformed declaration must NOT read as a bare '0 of 0', got: $outStr" }
+    if (@(Mock-IssueComments $issueNum).Count -ne 0) { throw "a malformed declaration must post zero comments" }
+    if (@(Get-AcGuardEvents $issueNum).Count -ne 1) { throw "expected one guard.fired for the malformed declaration" }
+    $st = Mock-IssueState $issueNum
+    if ($st.Labels -notcontains "audit") { throw "the label set must stay 'audit', got: $($st.Labels)" }
+
+    # The heading as the body's LAST line (no trailing newline) is malformed too.
+    $body2 = "# temp: audit ac malformed last`n`n## Acceptance criteria"
+    $url2 = Mock-IssueCreate "temp: audit ac malformed last" $body2 "audit"
+    $url2Str = if ($url2 -is [array]) { $url2 -join "" } else { "$url2" }
+    $m2 = [regex]::Match($url2Str, "issues/(\d+)")
+    if (-not $m2.Success) { throw "Could not parse issue number from: $url2Str" }
+    $issueNum2 = [int]$m2.Groups[1].Value
+    $dir2 = ".opencode/tmp/$issueNum2"
+    $draft2 = "$dir2/audit-verdict-d2.md"
+    New-Item -ItemType Directory -Path $dir2 -Force | Out-Null
+    New-AcVerdictDraft $draft2 @("AC1")
+    $out2 = & rust-script $ps --issue $issueNum2 --agent auditor --action audit-record --verdict restart --phase implementation --reason "rework" --body-file $draft2 2>&1
+    $out2Str = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -ne 0) { throw "the malformed refusal must exit 0, got exit ${LASTEXITCODE}: $out2Str" }
+    if ($out2Str -notmatch "malformed") { throw "a heading as the body's last line must be refused as malformed, got: $out2Str" }
+    if ($out2Str -match "0 of 0") { throw "must NOT read as a bare '0 of 0', got: $out2Str" }
+    if (@(Mock-IssueComments $issueNum2).Count -ne 0) { throw "the last-line malformation must post zero comments" }
+    Remove-Item $dir2 -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum2
+    return "malformed declaration refused by name (zero bullets; heading as last line), 0 posts (#$issueNum, #$issueNum2)"
+  } finally {
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($dir2) { Remove-Item $dir2 -Recurse -Force -ErrorAction SilentlyContinue }
+    Mock-Cleanup $issueNum
+    if ($issueNum2 -gt 0) { Mock-Cleanup $issueNum2 }
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # audit-record injects the machine's `Verdict:` line when the Auditor's draft
 # omits it, so the audit/cleanup exit guards can always read the verdict from the
 # posted comment (the verdict is machine-known via --verdict, never parsed prose).

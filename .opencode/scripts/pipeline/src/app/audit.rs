@@ -251,6 +251,44 @@ pub(crate) fn audit_record_flow(a: &ActionArgs) -> anyhow::Result<()> {
         };
         if detail.trim().is_empty() { verdict_line } else { format!("{}\n\n{}", verdict_line, detail) }
     };
+    // Audit completeness (Spec #3352, AC1/AC3): the issue body's
+    // `## Acceptance criteria` numbered bullets declare the AC set this verdict is
+    // judged against, and the verdict's per-AC table must judge every declared id.
+    // The refusal sits AFTER the verdict-line guarantee and BEFORE the temp write
+    // and post, so it is reachable on every verdict that would otherwise post —
+    // and it follows the EXISTING guard shape in this flow (a `guard.fired` event,
+    // a `BLOCKED:` line, `return Ok(())`): exit 0, nothing posted, no label swap,
+    // the draft KEPT. A non-zero exit would break the `audit-record` contract and
+    // the pins assert the posted-comment count, never an exit code.
+    let issue_body = get_issue(issue)?.map(|i| i.body).unwrap_or_default();
+    match declared_ac_ids(&issue_body) {
+        AcDeclaration::Absent => {
+            // Legacy and fixture issues must stay postable: no declaration means
+            // no completeness claim can be judged, and that is SAID, not silent.
+            println!(
+                "NOTE: #{} carries no `## Acceptance criteria` heading — the audit verdict is posted without a per-AC completeness check",
+                issue
+            );
+        }
+        AcDeclaration::Malformed(why) => {
+            let msg = format!(
+                "cannot record the audit verdict: the issue body's acceptance-criteria declaration is malformed - {}",
+                why
+            );
+            append_event_attrs(issue, "guard.fired", &a.actor, "audit", "blocked", &msg,
+                &[("guardId", "audit_ac_coverage"), ("guardKey", "audit_verdict_ac_coverage"), ("failureClass", "incomplete_audit_verdict"), ("site", "audit-record")])?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        AcDeclaration::Declared(ids) => {
+            if let Some((guard_id, guard_key, failure_class, msg)) = audit_verdict_ac_refusal(&detail, &ids) {
+                append_event_attrs(issue, "guard.fired", &a.actor, "audit", "blocked", &msg,
+                    &[("guardId", guard_id), ("guardKey", guard_key), ("failureClass", failure_class), ("site", "audit-record")])?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+        }
+    }
     let body = ensure_author_footer(&format!("## Audit Verdict\n\n{}", detail), "auditor");
     let tmp = project_root()?.join(".opencode").join("tmp").join(format!("audit-{}.md", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(tmp.parent().unwrap())?;
