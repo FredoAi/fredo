@@ -718,19 +718,32 @@ enablement work in Fredo**.
   (`{appId, name, description}`) or the typed `noDescription` failure. A blank description counts as
   missing; the failure is the `noDescription` companion reply kind (never the app-open copy, G-505) and
   emits NO turn.
-- **The per-turn injected pair** is host-driven and origin-agnostic. Its DOM leg is the ONE pure
-  projector `simplifyDom(root, maxNodes)` (`screenOutline.ts`): a bounded, text-only `ScreenOutline`
-  (`ScreenOutlineNode {role, name, tag, testid?, bbox}`) capped by `SCREEN_OUTLINE_MAX_NODES` (120) and
-  `SCREEN_OUTLINE_MAX_BYTES` (8192, enforced by `fitOutlineToBytes`, which trims and declares
-  `truncated`). Only elements with a non-empty accessible name are projected. Its SCREENSHOT leg is
+- **The per-turn injected pair** is host-driven and origin-agnostic. Since **Spec #3290** its
+  STRUCTURED leg is, for a WHOLE-APP turn, the application's **own component snapshot** read through
+  the #3289/#3345 seam (`readAppSnapshot(appId)` in this webview; `readInstalledAppSnapshot` /
+  `gatherHostingSnapshots` across the webview boundary — the latter is Spec #3350's). The shape is
+  the ONE-member discriminated `StructuredLeg` (`screenSnapshot.ts`): `{leg:'snapshot', snapshot,
+  truncated}` or `{leg:'outline-projection', outline}` — never two optional members, so the receipt's
+  `structuredLegSource` is a FACT about what was read rather than a preference claim. The snapshot's
+  bound is `SCREEN_SNAPSHOT_MAX_COMPONENTS` (120) / `SCREEN_SNAPSHOT_MAX_BYTES` (8192), tail-trimmed
+  by `fitSnapshotToBytes`, which DECLARES `truncated`; an over-cap leg never drops the turn (the
+  screenshot still carries the pixels) and `{components: []}` is a REAL reading, never a refusal.
+  **A REGION turn keeps the projection**, because an `AgentComponent` carries no geometry to filter
+  by: the pure projector `simplifyDom(root, maxNodes)` (`screenOutline.ts`) still produces a bounded,
+  text-only `ScreenOutline` (`ScreenOutlineNode {role, name, tag, testid?, bbox}`) capped by
+  `SCREEN_OUTLINE_MAX_NODES` (120) and `SCREEN_OUTLINE_MAX_BYTES` (8192, enforced by
+  `fitOutlineToBytes`); only elements with a non-empty accessible name are projected. **The projector
+  itself is RETAINED, not retired** — the installed producer (`agent_seam.js`) consumes
+  `__FREDO_SIMPLIFY_DOM__` and the region modality consumes `projectOutlineInRegion`, so the
+  `outline_projector.js` carrier, its caps and the lockstep pin all stand. Its SCREENSHOT leg is
   ST-3's `captureTargetRegion(appId, region?)` (`captureTarget.ts`, the optional region added by Spec
   #3246), which resolves the target's physical-pixel rectangle (the DOM recipe for an in-window
   built-in; the host `installed_app_screen_rect` read for a separate installed window — branching on
   the app's ORIGIN, never its id) and captures it FRESH through `capture_target_region` (which
   delegates to the shipped `capture_screen_region`). `screenContext.ts` composes the two into a
-  `ScreenPair`; the turn's injection facts are derived from exactly that pair in ONE place
-  (`CompanionEntity.tsx`'s `screenTurnExtras`, the derivation the dispatch path actually runs),
-  never re-derived beside it.
+  `ScreenSnapshotPair` (the screenshot member keeps its exact name, type and REQUIRED status); the
+  turn's injection facts are derived from exactly that pair in ONE place (`CompanionEntity.tsx`'s
+  `screenTurnExtras`, the derivation the dispatch path actually runs), never re-derived beside it.
 - **A REGION of the placed app can be the subject of the turn (Spec #3246).** The composer's
   point-at-an-area affordance scopes the next turn to a rectangle the user draws over the placed app;
   the region is read at each submit (so an ask-answer turn in `needs-clarification` keeps its subject)
@@ -762,11 +775,19 @@ enablement work in Fredo**.
   The Rust `llm_chat_with_status` routes the image through the SAME media path the audio leg uses
   (`skills::skill_turn(…, image)`, which declares `SCREEN_VISUAL_TOKEN_BUDGET`, 1120 — the #3234 budget).
 - **The live receipt.** Every app-targeted turn reports its injection facts (the `taught` /
-  `perAppEntries` witness, `descriptionBytes`, `screenshotBytes`, `simplifiedHtmlBytes`, and a
-  screenshot + outline digest) as the optional `injection` argument of `llm_chat_with_status`;
-  `applications/llm_server/injection.rs` persists them into `telemetry_spans` as
-  `span_name = "companion.injection"` (a FRESH `span_id` per turn), which is how AC-2/AC-3/AC-4 are read
-  back. `telemetry_logs` is not an accepted receipt (gate gap M9).
+  `perAppEntries` witness, `descriptionBytes`, `screenshotBytes`, and a screenshot digest) as the
+  optional `injection` argument of `llm_chat_with_status`. Since **Spec #3290** the receipt also names
+  **which leg produced the structured input** and its size, retiring the four `simplifiedHtml*`
+  fields: `structuredLegSource` (`snapshot` | `outline-projection`, a closed vocabulary), the
+  `snapshot*` block (`snapshotComponentCount`, `snapshotBytes`, `snapshotDigest`, `snapshotTruncated`),
+  `fellBackForAppId` (a REQUIRED string — `''` means "did not fall back", never an absent key) and
+  `boundHostingId` (landed at `''`; its populated form is #3350's). `applications/llm_server/injection.rs`
+  persists them into `telemetry_spans` as `span_name = "companion.injection"` (a FRESH `span_id` per
+  turn, no `serde(default)` on any new field), which is how AC-2/AC-3/AC-4 are read back.
+  `telemetry_logs` is not an accepted receipt (gate gap M9). **The fallback marker is the removal gate
+  for the duplicate installed read path:** a *region* turn reads `outline-projection` as its own
+  reading subject and records `fellBackForAppId: ''`, so only a whole-app turn with a non-empty
+  marker counts as a fallback (the committed census implements exactly that filter).
 - **Typed failure, never a blind turn (R-2c).** When a target's pair cannot be produced (the app is not
   mounted in the dispatching webview, or the host capture yields nothing), the composer surfaces a typed
   sentence on the shipped reply surface and does **not** dispatch.
