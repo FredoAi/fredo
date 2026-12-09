@@ -42,6 +42,16 @@ export const ATTR_SUCCESS = "success" as const;
 export const ATTR_COST_USD = "cost_usd" as const;
 export const ATTR_PROMPT_LENGTH = "prompt_length" as const;
 
+/**
+ * Fredo-native model-configuration identity on `fredo.llm` (Spec #3342 R-1).
+ *
+ * Deliberately NOT `gen_ai.*`: the OTel GenAI registry defines no key for a
+ * configuration identity, and `gen_ai.prompt.version` is defined for prompt
+ * TEMPLATES (see `genai-conventions.ts` → `fredoModelConfigVersionAttr` for the
+ * full reasoning). Value shape: `^[0-9a-f]{12}$`.
+ */
+export const ATTR_MODEL_CONFIG_VERSION = "fredo.model_config.version" as const;
+
 /** Tool span attributes. */
 export const ATTR_TOOL_NAME = "tool_name" as const;
 export const ATTR_TOOL_SUCCESS = "tool.success" as const;

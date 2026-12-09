@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { ATTR_MODEL_CONFIG_VERSION } from "./telemetry-constants";
 import {
   ATTR_OP_NAME,
   EXCEPTION_MESSAGE,
@@ -19,6 +20,7 @@ import {
   GEN_AI_OUTPUT_MESSAGES,
   GEN_AI_PROVIDER_NAME,
   GEN_AI_REQUEST_MODEL,
+  GEN_AI_REQUEST_REASONING_LEVEL,
   GEN_AI_RESPONSE_FINISH_REASONS,
   GEN_AI_RESPONSE_MODEL,
   GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS,
@@ -27,10 +29,12 @@ import {
   GEN_AI_USAGE_OUTPUT_TOKENS,
   GEN_AI_USAGE_REASONING_OUTPUT_TOKENS,
   OP_NAME_CHAT,
+  fredoModelConfigVersionAttr,
   genAiExceptionAttrs,
   genAiExceptionEventAttrs,
   genAiInferenceDetailsAttrs,
   genAiPromptAttr,
+  genAiReasoningLevelAttr,
   genAiResponseBodyAttr,
 } from "./genai-conventions";
 
@@ -210,5 +214,41 @@ describe("genAiResponseBodyAttr (REQ-4, gen-ai-spans.md note 26)", () => {
   test("omits the attribute when the response text is empty", () => {
     expect(genAiResponseBodyAttr(undefined)).toEqual({});
     expect(genAiResponseBodyAttr("")).toEqual({});
+  });
+});
+
+// ── Spec #3342 — the model-configuration builders ───────────────────────────
+
+describe("genAiReasoningLevelAttr (Spec #3342 R-3)", () => {
+  test("emits the registry key with the configuration's EXACT string", () => {
+    expect(genAiReasoningLevelAttr("high")).toEqual({ [GEN_AI_REQUEST_REASONING_LEVEL]: "high" });
+    // `max` is not in the registry's example list, but note 19 requires the
+    // exact provider string — never normalized to high/medium.
+    expect(genAiReasoningLevelAttr("max")).toEqual({ [GEN_AI_REQUEST_REASONING_LEVEL]: "max" });
+  });
+
+  test("omits the key when the effort is unresolved — never a sentinel (AC5)", () => {
+    expect(genAiReasoningLevelAttr(undefined)).toEqual({});
+    expect(genAiReasoningLevelAttr("")).toEqual({});
+    expect(genAiReasoningLevelAttr("unknown")).toEqual({});
+  });
+});
+
+describe("fredoModelConfigVersionAttr (Spec #3342 R-1)", () => {
+  test("emits the Fredo-native key for a well-formed 12-hex version", () => {
+    expect(fredoModelConfigVersionAttr("0123456789ab")).toEqual({
+      [ATTR_MODEL_CONFIG_VERSION]: "0123456789ab",
+    });
+  });
+
+  test("omits a malformed / fabricated value — fail-closed (AC5)", () => {
+    expect(fredoModelConfigVersionAttr(undefined)).toEqual({});
+    expect(fredoModelConfigVersionAttr("")).toEqual({});
+    expect(fredoModelConfigVersionAttr("unknown")).toEqual({});
+    // Too short, too long, uppercase, non-hex.
+    expect(fredoModelConfigVersionAttr("0123456789a")).toEqual({});
+    expect(fredoModelConfigVersionAttr("0123456789abc")).toEqual({});
+    expect(fredoModelConfigVersionAttr("0123456789AB")).toEqual({});
+    expect(fredoModelConfigVersionAttr("zzzzzzzzzzzz")).toEqual({});
   });
 });

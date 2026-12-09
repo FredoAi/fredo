@@ -41,12 +41,14 @@ import {
   ATTR_DURATION_MS,
   ATTR_COST_USD,
   ATTR_MODEL,
+  ATTR_MODEL_CONFIG_VERSION,
   ATTR_PROVIDER,
   LOG_API_REQUEST,
   LOG_API_ERROR,
 } from "./telemetry-constants";
 import {
   ATTR_OP_NAME,
+  GEN_AI_AGENT_NAME,
   GEN_AI_CONVERSATION_ID,
   GEN_AI_EVENT_EXCEPTION,
   GEN_AI_EVENT_INFERENCE_DETAILS,
@@ -54,6 +56,7 @@ import {
   GEN_AI_OUTPUT_MESSAGES,
   GEN_AI_PROVIDER_NAME,
   GEN_AI_REQUEST_MODEL,
+  GEN_AI_REQUEST_REASONING_LEVEL,
   GEN_AI_RESPONSE_FINISH_REASONS,
   GEN_AI_RESPONSE_MODEL,
   GEN_AI_USAGE_INPUT_TOKENS,
@@ -173,6 +176,9 @@ function harness(): {
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
     registeredSessions: new Set(),
+    // Spec #3342: EMPTY by default — the unresolved-configuration world (AC5).
+    // A test that needs a resolved configuration populates it explicitly.
+    modelConfig: new Map(),
     suppressParentRouting: false,
     onExporterFlush: () => {},
   } as unknown as HandlerContext;
@@ -322,6 +328,56 @@ describe("session.step.started", () => {
     handleStepStarted(stepStarted, h.ctx);
     expect(h.ctx.sessionTotals.get(SESSION)!.agent).toBe("build");
     expect(llmSpan(h.spans).attributes["agent"]).toBe("build");
+  });
+});
+
+// ── Spec #3342 — the model-configuration identity on fredo.llm ──────────────
+
+describe("fredo.llm model-configuration attributes (Spec #3342)", () => {
+  const VERSION = "0123456789ab";
+
+  test("stamps the version, the reasoning level and the agent role at CREATION", () => {
+    const h = harness();
+    withSession(h);
+    h.ctx.modelConfig = new Map([["build", { version: VERSION, reasoningLevel: "max" }]]);
+    handleStepStarted(stepStarted, h.ctx);
+
+    const span = llmSpan(h.spans);
+    // R-1: the configuration identity, matching the emitted shape.
+    expect(span.attributes[ATTR_MODEL_CONFIG_VERSION]).toBe(VERSION);
+    expect(span.attributes[ATTR_MODEL_CONFIG_VERSION]).toMatch(/^[0-9a-f]{12}$/);
+    // R-3: the configuration's EXACT string, not a normalized one.
+    expect(span.attributes[GEN_AI_REQUEST_REASONING_LEVEL]).toBe("max");
+    // R-4.a: the registry grouping key — and its value is the flat `agent` value.
+    expect(span.attributes[GEN_AI_AGENT_NAME]).toBe("build");
+    expect(span.attributes[GEN_AI_AGENT_NAME]).toBe(span.attributes["agent"]);
+  });
+
+  test("an UNRESOLVED configuration omits both keys — absent, never a placeholder (AC5)", () => {
+    const h = harness();
+    withSession(h);
+    handleStepStarted(stepStarted, h.ctx);
+
+    const span = llmSpan(h.spans);
+    expect(Object.prototype.hasOwnProperty.call(span.attributes, ATTR_MODEL_CONFIG_VERSION)).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(span.attributes, GEN_AI_REQUEST_REASONING_LEVEL)).toBe(false);
+    // The flat agent keys are UNCHANGED by the new stamping.
+    expect(span.attributes["agent"]).toBe("build");
+    expect(span.attributes[ATTR_AGENT_TYPE]).toBe("primary");
+    // The registry agent name is still stamped: the agent IS resolved, only the
+    // configuration is not — the two omission rules are independent.
+    expect(span.attributes[GEN_AI_AGENT_NAME]).toBe("build");
+  });
+
+  test("a resolved configuration with NO effort stamps the version and omits the level (R-3 omission rule)", () => {
+    const h = harness();
+    withSession(h);
+    h.ctx.modelConfig = new Map([["build", { version: VERSION }]]);
+    handleStepStarted(stepStarted, h.ctx);
+
+    const span = llmSpan(h.spans);
+    expect(span.attributes[ATTR_MODEL_CONFIG_VERSION]).toBe(VERSION);
+    expect(Object.prototype.hasOwnProperty.call(span.attributes, GEN_AI_REQUEST_REASONING_LEVEL)).toBe(false);
   });
 });
 

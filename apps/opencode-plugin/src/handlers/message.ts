@@ -71,11 +71,14 @@ import {
   GEN_AI_TOKEN_TYPE,
   GEN_AI_ERROR_TYPE,
   OP_NAME_CHAT,
+  fredoModelConfigVersionAttr,
+  genAiAgentNameAttr,
   genAiConversationAttr,
   genAiExceptionEventAttrs,
   genAiInferenceDetailsAttrs,
   genAiOpNameAttr,
   genAiPromptAttr,
+  genAiReasoningLevelAttr,
   genAiRequestAttrs,
   genAiResponseAttrs,
   genAiResponseBodyAttr,
@@ -125,6 +128,11 @@ export function startLlmSpan(
   const agentLabel = agentName !== "unknown" ? agentName : agent;
   const parentSessionId = routingParentSessionId(sessionID, ctx);
   const inputText = ctx.sessionTurns.get(sessionID)?.prompt;
+  // Spec #3342: the agent's model-configuration identity, resolved ONCE at
+  // plugin init. `undefined` (an unresolved configuration, or an unresolved
+  // agent name) ⇒ all three builders return `{}` ⇒ ABSENT keys, never a
+  // placeholder (AC5).
+  const modelConfigEntry = agentLabel ? ctx.modelConfig?.get(agentLabel) : undefined;
 
   const llmSpan = ctx.tracer.startSpan(
     `${ctx.tracePrefix}llm`,
@@ -138,6 +146,13 @@ export function startLlmSpan(
         [ATTR_AGENT_TYPE]: agentType,
         [ATTR_MODEL]: model,
         [ATTR_PROVIDER]: provider,
+        // Spec #3342 — exactly three additions to this span family. The flat
+        // `agent` / `agent.type` / `model` / `provider` keys above are
+        // UNCHANGED, and `gen_ai.agent.name` carries `agentLabel` verbatim,
+        // exactly as the flat `agent` key does (AC4 groups on the registry key).
+        ...genAiAgentNameAttr(agentLabel),
+        ...fredoModelConfigVersionAttr(modelConfigEntry?.version),
+        ...genAiReasoningLevelAttr(modelConfigEntry?.reasoningLevel),
         ...(inputText ? { prompt: inputText } : {}),
         ...genAiPromptAttr(inputText),
         ...genAiRequestAttrs(model, provider),
