@@ -140,6 +140,11 @@ pub(crate) fn metrics_aggregate(json: bool) -> anyhow::Result<()> {
         }).collect()
     };
     let blocked = specs.iter().filter(|e| e.outcome == "blocked" || e.event_name == "block").count();
+    // AC-3 (ST-3): the aggregate blocked count carries its denominator and rate. The
+    // population is the spec set, or ALL tracked issues on the empty-spec fallback.
+    // A zero denominator yields a `null` rate, never a divide.
+    let blocked_denominator = if spec_issues.is_empty() { issues } else { spec_issues.len() };
+    let blocked_rate = if blocked_denominator == 0 { None } else { Some(blocked as f64 / blocked_denominator as f64) };
     let rework = specs.iter().filter(|e| is_rework(e)).count();
     let failures = specs.iter().filter(|e| e.outcome == "failure").count();
     let mut by_agent: BTreeMap<String, usize> = BTreeMap::new();
@@ -151,6 +156,7 @@ pub(crate) fn metrics_aggregate(json: bool) -> anyhow::Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "issues": issues, "events": all.len(), "blocked": blocked,
+            "blocked_denominator": blocked_denominator, "blocked_rate": blocked_rate,
             "rework": rework, "failures": failures, "by_agent": by_agent, "by_phase": by_phase,
         }))?);
         return Ok(());
@@ -158,7 +164,10 @@ pub(crate) fn metrics_aggregate(json: bool) -> anyhow::Result<()> {
     println!("=== Pipeline Metrics ===");
     println!("Issues tracked: {}", issues);
     println!("Total events: {}", all.len());
-    println!("Blocked events: {}", blocked);
+    match blocked_rate {
+        Some(r) => println!("Blocked events: {} over {} spec issues ({:.2} per spec)", blocked, blocked_denominator, r),
+        None => println!("Blocked events: {} over {} spec issues (rate n/a — empty population)", blocked, blocked_denominator),
+    }
     println!("Rework transitions: {}", rework);
     println!("Failure events: {}", failures);
     println!("Calls by agent:");
