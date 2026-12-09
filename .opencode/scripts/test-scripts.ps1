@@ -3317,6 +3317,429 @@ Test-Script "health separates block actions from guard refusals (spec hygiene)" 
   return "health hygiene fields present"
 }
 
+# --- Health/metrics FIXTURE SEAM (#3360 AC-5 / AC-6) --------------------------
+#
+# `health` and `metrics --all` aggregate EVERY `*.jsonl` under the record dir
+# (`commands/health.rs`), so a pin run over the accumulated harness store can never
+# assert a KNOWN population: the reading moves with whatever every other pin's
+# fixtures left behind, and a mismatch cannot be told apart from the neighbours'
+# noise. `New-MockHealthStore` therefore gives ONE pin its own record root -- a
+# fresh directory, the fixture JSONL written under its `state/issues/`, and
+# `FREDO_MOCK_STORE` pointed at it for that pin's invocations only
+# (`Invoke-MockHealthStore` restores the harness store in `finally`).
+#
+# World selection is `FREDO_MOCK_GH` (`adapters/mock/mod.rs`) and is INDEPENDENT of
+# `FREDO_MOCK_STORE`, so redirecting the store does not un-mock `gh`/`git`: the mock
+# adapters keep answering, out of the redirected directory. `health`'s trunk-bypass
+# read is a `Measured` (never an `Err`), so an empty mock git store degrades to
+# `unknown`/`none` and cannot fail the verb.
+#
+# The override is a PER-INVOCATION restore, not a process-global marker, so no
+# shared sweep is owed (G-565 governs a WRITE that outlives its fixture; this
+# restores a value the harness itself owns at `:435`).
+function Get-MockHealthTs {
+  param([int]$Hours, [int]$Minutes = 0)
+  # Invariant formatting: the record's ts must parse as RFC3339 on any host culture.
+  $t = [datetime]::new(2026, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc).AddHours($Hours).AddMinutes($Minutes)
+  return $t.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss", [System.Globalization.CultureInfo]::InvariantCulture) + "+00:00"
+}
+function New-MockHealthEvent {
+  param(
+    [string]$Ts,
+    [string]$EventId,
+    [string]$EventName,
+    [string]$IssueId,
+    [string]$Phase = "backlog",
+    [string]$Outcome = "success",
+    [string]$Actor = "orchestrator"
+  )
+  # Named arguments only: two adjacent string fields (Phase/Outcome) swapped
+  # positionally would read as a valid record and silently corrupt the reading.
+  # An EMPTY -IssueId emits `entity: {}` -- a tracked-less event, which is how the
+  # zero-denominator variant keeps the store non-empty with no issue population.
+  $entity = if ([string]::IsNullOrEmpty($IssueId)) { @{} } else { @{ issueId = $IssueId } }
+  return ([ordered]@{
+    ts         = $Ts
+    event_id   = $EventId
+    event_name = $EventName
+    actor      = $Actor
+    phase      = $Phase
+    outcome    = $Outcome
+    entity     = $entity
+    attributes = @{}
+    message    = $EventName
+  } | ConvertTo-Json -Compress -Depth 5)
+}
+function New-MockHealthStore {
+  param([string]$Tag)
+  $dir = Join-Path $env:TEMP ("fredo-health-" + $Tag + "-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path (Join-Path $dir "state\issues") -Force | Out-Null
+  return $dir
+}
+function Add-MockHealthLog {
+  param([string]$Store, [string]$IssueNum, [string[]]$Events)
+  $dir = Join-Path $Store "state\issues"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $dir "$IssueNum.jsonl"), (($Events -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+}
+function Invoke-MockHealthStore {
+  param([string]$Store, [string[]]$MachineArgs)
+  # The ONE place `FREDO_MOCK_STORE` is overridden: restored in `finally`, so a pin
+  # that throws cannot leave the harness store redirected for every later pin. The
+  # native exit code is READ HERE, immediately after the call, and a non-zero exit
+  # throws from the ONE site -- a caller-side `$LASTEXITCODE` read is one scope away
+  # from the command that set it, which is how a failed child reads as a green pin.
+  $prev = $env:FREDO_MOCK_STORE
+  try {
+    $env:FREDO_MOCK_STORE = $Store
+    $out = & rust-script $ps @MachineArgs 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw "the machine exited $code for '$($MachineArgs -join ' ')' against the fixture store: $($out -join ' ')" }
+    return $out
+  } finally {
+    $env:FREDO_MOCK_STORE = $prev
+  }
+}
+function ConvertFrom-MockHealthJson {
+  param([object]$Output)
+  # Join FIRST: `ConvertFrom-Json` on a native command's line array parses each LINE
+  # separately, so a pretty-printed document must reach it as one string.
+  $text = if ($Output -is [array]) { $Output -join "`n" } else { "$Output" }
+  return ($text | ConvertFrom-Json)
+}
+function Remove-MockHealthStore {
+  param([string]$Store)
+  if (-not [string]::IsNullOrEmpty($Store) -and (Test-Path -LiteralPath $Store)) {
+    Remove-Item -LiteralPath $Store -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# AC-1 (ST-1). The pre-ST-1 code printed the TRACKED TOTAL in the human line
+# (`WIP={issues.len()}`, 8 on this fixture) and the "started implementation"
+# population in the JSON (`little_law.wip = open_wip`, 3 here: 7706/7707/7708).
+# Restoring EITHER mutation reddens this pin, so it pins the CORRECTION and not a
+# label: WIP is the IN-FLIGHT set -- latest `phase.started` names an active pipeline
+# phase and the spec carries no terminal event -- which is 5.
+Test-Script "health WIP is the in-flight population, not the tracked total" {
+  $store = New-MockHealthStore "wip"
+  try {
+    # 8 specs, NONE terminal: 3 backlog, 2 planning, 1 implementation, 1 testing,
+    # 1 audit. In flight = 5 (the two planning, the implementation, testing, audit).
+    foreach ($id in @("7701", "7702", "7703")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog")
+      )
+    }
+    foreach ($id in @("7704", "7705")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "planning")
+      )
+    }
+    Add-MockHealthLog $store "7706" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7706-e1" -EventName "create-issue" -IssueId "7706" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7706-e2" -EventName "phase.started" -IssueId "7706" -Phase "implementation")
+    )
+    Add-MockHealthLog $store "7707" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7707-e1" -EventName "create-issue" -IssueId "7707" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7707-e2" -EventName "phase.started" -IssueId "7707" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7707-e3" -EventName "phase.started" -IssueId "7707" -Phase "testing")
+    )
+    Add-MockHealthLog $store "7708" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7708-e1" -EventName "create-issue" -IssueId "7708" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7708-e2" -EventName "phase.started" -IssueId "7708" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7708-e3" -EventName "phase.started" -IssueId "7708" -Phase "testing"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "7708-e4" -EventName "phase.started" -IssueId "7708" -Phase "audit")
+    )
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    if ($j.issues -ne 8) { throw "the fixture carries 8 tracked specs; health read issues=$($j.issues)" }
+    if ($j.little_law.wip -ne 5) { throw "in-flight WIP must be 5 (2 planning + 1 implementation + 1 testing + 1 audit), health read little_law.wip=$($j.little_law.wip)" }
+    if ($j.little_law.cycle_note -notmatch 'WIP 5') { throw "cycle_note must carry the same WIP binding (5), got: $($j.little_law.cycle_note)" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=5 ")) { throw "the human line must compare WIP=5, got: $human" }
+    if ($human -match [regex]::Escape("WIP=8 ")) { throw "the human line still prints the TRACKED TOTAL (issues.len() = 8): $human" }
+    return "issues=8, little_law.wip=5, cycle_note + human line agree (in-flight, not the tracked total)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# AC-2 (ST-2). The cycle is planning -> terminal and the queue wait is the SEPARATE
+# backlog -> planning figure, reported under its own label so no bare "cycle" figure
+# hides it. The pre-ST-2 code measured implementation -> done, which reads 1.0h here
+# (8101: implementation t0+5h -> done t0+6h), and it counted the RESTARTED spec 8102
+# as completed because `phase.completed audit` fires on a restart as well as a pass
+# (completed_specs=2, avg 1.0h). Both mutations redden this pin.
+Test-Script "health cycle is planning->done and queue wait is backlog alone" {
+  $store = New-MockHealthStore "cycle"
+  try {
+    # 8101: backlog t0 -> planning t0+2h -> implementation t0+5h -> done t0+6h.
+    # planning -> terminal = 4.0h; backlog -> planning = 2.0h.
+    Add-MockHealthLog $store "8101" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8101-e1" -EventName "create-issue" -IssueId "8101" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8101-e2" -EventName "phase.started" -IssueId "8101" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "8101-e3" -EventName "phase.started" -IssueId "8101" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "8101-e4" -EventName "phase.started" -IssueId "8101" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "8101-e5" -EventName "phase.completed" -IssueId "8101" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "8101-e6" -EventName "audit.verdict" -IssueId "8101" -Phase "audit" -Outcome "passed" -Actor "auditor"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "8101-e7" -EventName "close-issue" -IssueId "8101" -Phase "cleanup")
+    )
+    # 8102: the RESTARTED spec -- `phase.completed audit` with no passing verdict and
+    # no close-issue. It is NOT terminal, so it is NOT a completed spec.
+    Add-MockHealthLog $store "8102" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8102-e1" -EventName "create-issue" -IssueId "8102" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8102-e2" -EventName "phase.started" -IssueId "8102" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "8102-e3" -EventName "phase.started" -IssueId "8102" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8102-e4" -EventName "phase.completed" -IssueId "8102" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8102-e5" -EventName "audit.verdict" -IssueId "8102" -Phase "audit" -Outcome "failed" -Actor "auditor")
+    )
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    if ($j.little_law.cycle_definition -ne "planning_to_done") { throw "cycle_definition must name the planning -> terminal span, got '$($j.little_law.cycle_definition)'" }
+    if ([Math]::Abs(([double]$j.little_law.avg_cycle_hrs) - 4.0) -gt 0.001) { throw "cycle must be planning(t0+2h) -> done(t0+6h) = 4.0h, got $($j.little_law.avg_cycle_hrs)" }
+    if ($j.little_law.completed_specs -ne 1) { throw "only 8101 is completed; the RESTARTED 8102 must not be counted, got completed_specs=$($j.little_law.completed_specs)" }
+    if ([Math]::Abs(([double]$j.little_law.queue_wait_hrs) - 2.0) -gt 0.001) { throw "queue wait must be backlog(t0) -> planning(t0+2h) = 2.0h, got $($j.little_law.queue_wait_hrs)" }
+    if ($j.little_law.queue_wait_specs -ne 1) { throw "one spec carries a backlog anchor, got queue_wait_specs=$($j.little_law.queue_wait_specs)" }
+    if ($human -match [regex]::Escape("Cycle time: 1.0h")) { throw "the retired implementation -> done cycle (1.0h) is still reported: $human" }
+    if ($human -notmatch [regex]::Escape("Cycle time: 4.0h avg (planning -> done, 1 completed specs)")) { throw "human cycle line wrong: $human" }
+    if ($human -notmatch [regex]::Escape("Queue wait: 2.0h avg (backlog -> planning, 1 measured specs)")) { throw "human queue-wait line wrong: $human" }
+    return "cycle=4.0h planning->done, completed=1 (restart excluded), queue wait=2.0h over 1 spec"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# AC-3 (ST-3). A bare blocked count cannot be read against a growing corpus, so the
+# count carries its DENOMINATOR (the spec population) and the derived RATE -- in the
+# health arm AND the aggregate-metrics arm, human and JSON. The zero-denominator
+# variant yields a NULL rate rather than a divide. The pre-ST-3 renderings printed
+# "Blocked events: 2" with no population at all, which reddens every row here.
+Test-Script "health blocked count carries its denominator and rate" {
+  $store = New-MockHealthStore "blocked"
+  try {
+    # 4 created specs, 2 of them blocked once each: blocked=2 over a denominator of 4.
+    Add-MockHealthLog $store "8301" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8301-e1" -EventName "create-issue" -IssueId "8301" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8301-e2" -EventName "block" -IssueId "8301" -Phase "implementation" -Outcome "blocked" -Actor "developer")
+    )
+    Add-MockHealthLog $store "8302" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8302-e1" -EventName "create-issue" -IssueId "8302" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "8302-e2" -EventName "block" -IssueId "8302" -Phase "testing" -Outcome "blocked" -Actor "tester")
+    )
+    foreach ($id in @("8303", "8304")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner")
+      )
+    }
+
+    $hJsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $hj = ConvertFrom-MockHealthJson $hJsonRaw
+    $hHumanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $hHuman = if ($hHumanRaw -is [array]) { $hHumanRaw -join "`n" } else { "$hHumanRaw" }
+    $mJsonRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--all", "--json")
+    $mj = ConvertFrom-MockHealthJson $mJsonRaw
+    $mHumanRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--all")
+    $mHuman = if ($mHumanRaw -is [array]) { $mHumanRaw -join "`n" } else { "$mHumanRaw" }
+
+    if ($hj.blocked -ne 2) { throw "health blocked must be 2, got $($hj.blocked)" }
+    if ($hj.blocked_denominator -ne 4) { throw "health blocked_denominator must be the 4 created specs, got $($hj.blocked_denominator)" }
+    if ($null -eq $hj.blocked_rate -or [Math]::Abs(([double]$hj.blocked_rate) - 0.5) -gt 0.0001) { throw "health blocked_rate must be 0.5 (2/4), got '$($hj.blocked_rate)'" }
+    if ($hHuman -notmatch [regex]::Escape("Blocked events: 2 over 4 spec issues (0.50 per spec)")) { throw "health human blocked line wrong: $hHuman" }
+    if ($mj.blocked -ne 2) { throw "metrics blocked must be 2, got $($mj.blocked)" }
+    if ($mj.blocked_denominator -ne 4) { throw "metrics blocked_denominator must be the 4 created specs, got $($mj.blocked_denominator)" }
+    if ($null -eq $mj.blocked_rate -or [Math]::Abs(([double]$mj.blocked_rate) - 0.5) -gt 0.0001) { throw "metrics blocked_rate must be 0.5 (2/4), got '$($mj.blocked_rate)'" }
+    if ($mHuman -notmatch [regex]::Escape("Blocked events: 2 over 4 spec issues (0.50 per spec)")) { throw "metrics human blocked line wrong: $mHuman" }
+  } finally {
+    Remove-MockHealthStore $store
+  }
+
+  # ZERO DENOMINATOR: a store with events but NO tracked issue and NO created spec.
+  # The rate is NULL, never a divide -- in both arms.
+  $zero = New-MockHealthStore "blocked-zero"
+  try {
+    Add-MockHealthLog $zero "9001" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "9001-e1" -EventName "state_machine.call" -IssueId "" -Phase "unknown")
+    )
+    $zhRaw = Invoke-MockHealthStore $zero @("--action", "health", "--json")
+    $zh = ConvertFrom-MockHealthJson $zhRaw
+    $zhtRaw = Invoke-MockHealthStore $zero @("--action", "health")
+    $zht = if ($zhtRaw -is [array]) { $zhtRaw -join "`n" } else { "$zhtRaw" }
+    $zmRaw = Invoke-MockHealthStore $zero @("--action", "metrics", "--all", "--json")
+    $zm = ConvertFrom-MockHealthJson $zmRaw
+
+    if ($zh.blocked_denominator -ne 0) { throw "the zero-denominator store tracks no issue, got blocked_denominator=$($zh.blocked_denominator)" }
+    if ($null -ne $zh.blocked_rate) { throw "a zero denominator must yield a NULL health rate, got '$($zh.blocked_rate)'" }
+    if ($zht -notmatch [regex]::Escape("Blocked events: 0 over 0 spec issues (rate n/a")) { throw "health human zero-denominator line wrong: $zht" }
+    if ($zm.blocked_denominator -ne 0) { throw "the zero-denominator store tracks no issue in metrics either, got blocked_denominator=$($zm.blocked_denominator)" }
+    if ($null -ne $zm.blocked_rate) { throw "a zero denominator must yield a NULL metrics rate, got '$($zm.blocked_rate)'" }
+  } finally {
+    Remove-MockHealthStore $zero
+  }
+  return "blocked=2 over 4 (0.50/spec) in health + metrics; zero denominator yields a null rate"
+}
+
+# AC-6 (ST-5), the NEGATIVE arm. The retired band was `|w - open_wip| / max(open_wip,1)
+# < 1.0` -- a 100%-relative tolerance that read CONSISTENT for any disagreement below
+# the WIP count. This fixture is built so the OLD code reads CONSISTENT and the
+# corrected code reads INCONSISTENT, which is the only shape that proves the band
+# MOVED (a single started-implementation spec would let the pin pass on a lazy rename
+# of the old tolerance -- a false PASS, G-520):
+#   * six specs 8501-8506 are non-terminal with an `implementation` start whose LATEST
+#     `phase.started` is post-audit/cleanup. Old open_wip counts them = 6; the corrected
+#     in-flight WIP EXCLUDES them (they are past audit, not in flight).
+#   * spec 8510 is non-terminal with latest `phase.started` = planning -> corrected WIP 1.
+#   * spec 8520 is the one COMPLETED spec: planning t0+2h -> done t0+8h = 6.0h.
+#   * 8 created specs over an 8.0h span -> throughput 1.0/hr, so computed = 6.0.
+# Corrected: tolerance = max(0.25 x 1, 1) = 1.0, |6.0 - 1| = 5.0 > 1.0 -> INCONSISTENT.
+# Old:       |5.0 - 6| / 6 = 0.17 < 1.0 -> CONSISTENT (its human line read WIP=8).
+Test-Script "Little's Law reports INCONSISTENT outside the band" {
+  $store = New-MockHealthStore "bandneg"
+  try {
+    foreach ($id in @("8501", "8502", "8503")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit")
+      )
+    }
+    foreach ($id in @("8504", "8505", "8506")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "$id-e6" -EventName "phase.started" -IssueId $id -Phase "cleanup")
+      )
+    }
+    Add-MockHealthLog $store "8510" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8510-e1" -EventName "create-issue" -IssueId "8510" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8510-e2" -EventName "phase.started" -IssueId "8510" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8510-e3" -EventName "phase.started" -IssueId "8510" -Phase "planning")
+    )
+    Add-MockHealthLog $store "8520" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8520-e1" -EventName "create-issue" -IssueId "8520" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8520-e2" -EventName "phase.started" -IssueId "8520" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "8520-e3" -EventName "phase.started" -IssueId "8520" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "8520-e4" -EventName "phase.started" -IssueId "8520" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "8520-e5" -EventName "phase.started" -IssueId "8520" -Phase "testing"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "8520-e6" -EventName "phase.started" -IssueId "8520" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e7" -EventName "audit.verdict" -IssueId "8520" -Phase "audit" -Outcome "passed" -Actor "auditor"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e8" -EventName "phase.completed" -IssueId "8520" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e9" -EventName "close-issue" -IssueId "8520" -Phase "cleanup")
+    )
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    if ($j.issues -ne 8) { throw "the fixture tracks 8 issues (the population the retired human line printed as WIP), got $($j.issues)" }
+    if ($j.little_law.wip -ne 1) { throw "in-flight WIP must be 1 (8510, latest phase.started = planning); the six post-audit/cleanup specs are NOT in flight, got $($j.little_law.wip)" }
+    if (-not $j.little_law.measured) { throw "the fixture carries a completed cycle, so measured must be true" }
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 6.0) -gt 0.001) { throw "throughput(1.0/hr) x avg cycle(6.0h) = computed 6.0, got $($j.little_law.computed_wip)" }
+    if ([Math]::Abs(([double]$j.little_law.tolerance) - 1.0) -gt 0.001) { throw "tolerance must be max(0.25 x 1, 1) = 1.0, got $($j.little_law.tolerance)" }
+    if ([Math]::Abs(([double]$j.little_law.deviation) - 5.0) -gt 0.001) { throw "deviation must be |6.0 - 1| = 5.0, got $($j.little_law.deviation)" }
+    if ($j.little_law.verdict -ne "INCONSISTENT") { throw "computed 6.0 against WIP 1 with a 1.0 tolerance must read INCONSISTENT (the retired 100%-relative band read CONSISTENT on this store), got '$($j.little_law.verdict)'" }
+    if ($j.little_law.consistent -ne $false) { throw "consistent must be false, got $($j.little_law.consistent)" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=1 computed=6.0 INCONSISTENT")) { throw "human Little's Law line wrong: $human" }
+    if ($human -match [regex]::Escape("WIP=8")) { throw "the human line still prints the tracked total as WIP: $human" }
+    return "wip=1, computed=6.0, tolerance=1.0, deviation=5.0 -> INCONSISTENT (old band read CONSISTENT)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# AC-6 (ST-5), the POSITIVE arm plus the NO-DATA arm. Inside the band the verdict is
+# CONSISTENT, and with NOTHING measured the human line makes an explicit NON-CLAIM
+# instead of a confident CONSISTENT (the ST-5 correction: "the three figures agree" is
+# not "the check could not run").
+Test-Script "Little's Law reports CONSISTENT inside the band" {
+  $store = New-MockHealthStore "bandpos"
+  try {
+    # 8401 completes in 4.0h (planning t0 -> done t0+4h); 8402-8405 are in flight.
+    # 5 created specs over a 5.0h span -> throughput 1.0/hr -> computed = 4.0 against
+    # WIP 4: deviation 0.0, tolerance max(0.25 x 4, 1) = 1.0 -> CONSISTENT.
+    Add-MockHealthLog $store "8401" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e1" -EventName "create-issue" -IssueId "8401" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e2" -EventName "phase.started" -IssueId "8401" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e3" -EventName "phase.started" -IssueId "8401" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8401-e4" -EventName "phase.started" -IssueId "8401" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "8401-e5" -EventName "phase.started" -IssueId "8401" -Phase "testing"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "8401-e6" -EventName "phase.started" -IssueId "8401" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8401-e7" -EventName "audit.verdict" -IssueId "8401" -Phase "audit" -Outcome "passed" -Actor "auditor"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8401-e8" -EventName "phase.completed" -IssueId "8401" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8401-e9" -EventName "close-issue" -IssueId "8401" -Phase "cleanup")
+    )
+    $planning = @(
+      @{ Id = "8402"; Hour = 1 },
+      @{ Id = "8403"; Hour = 2 },
+      @{ Id = "8404"; Hour = 3 },
+      @{ Id = "8405"; Hour = 5 }
+    )
+    foreach ($p in $planning) {
+      Add-MockHealthLog $store $p.Id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$($p.Id)-e1" -EventName "create-issue" -IssueId $p.Id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $p.Hour) -EventId "$($p.Id)-e2" -EventName "phase.started" -IssueId $p.Id -Phase "planning")
+      )
+    }
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    if ($j.little_law.wip -ne 4) { throw "in-flight WIP must be 4 (8402-8405), got $($j.little_law.wip)" }
+    if (-not $j.little_law.measured) { throw "the fixture carries a completed cycle, so measured must be true" }
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 4.0) -gt 0.001) { throw "throughput(1.0/hr) x avg cycle(4.0h) = computed 4.0, got $($j.little_law.computed_wip)" }
+    if ([Math]::Abs(([double]$j.little_law.tolerance) - 1.0) -gt 0.001) { throw "tolerance must be max(0.25 x 4, 1) = 1.0, got $($j.little_law.tolerance)" }
+    if ([Math]::Abs(([double]$j.little_law.deviation) - 0.0) -gt 0.001) { throw "computed 4.0 against WIP 4 is a zero deviation, got $($j.little_law.deviation)" }
+    if ($j.little_law.verdict -ne "CONSISTENT") { throw "inside the band (0.0 <= 1.0) must read CONSISTENT, got '$($j.little_law.verdict)'" }
+    if ($j.little_law.consistent -ne $true) { throw "consistent must be true, got $($j.little_law.consistent)" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=4 computed=4.0 CONSISTENT")) { throw "human Little's Law line wrong: $human" }
+  } finally {
+    Remove-MockHealthStore $store
+  }
+
+  # FX-NODATA: no terminal event anywhere, so no completed cycle -> an explicit
+  # NON-CLAIM. `measured:false` and `completed_specs:0` are the machine-readable half;
+  # the human line must not print a verdict at all.
+  $nodata = New-MockHealthStore "nodata"
+  try {
+    foreach ($id in @("8601", "8602")) {
+      Add-MockHealthLog $nodata $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "planning")
+      )
+    }
+    $nJsonRaw = Invoke-MockHealthStore $nodata @("--action", "health", "--json")
+    $nj = ConvertFrom-MockHealthJson $nJsonRaw
+    $nHumanRaw = Invoke-MockHealthStore $nodata @("--action", "health")
+    $nHuman = if ($nHumanRaw -is [array]) { $nHumanRaw -join "`n" } else { "$nHumanRaw" }
+
+    if ($nj.little_law.measured -ne $false) { throw "with no completed cycle measured must be false, got $($nj.little_law.measured)" }
+    if ($nj.little_law.completed_specs -ne 0) { throw "completed_specs must be 0, got $($nj.little_law.completed_specs)" }
+    if ($null -ne $nj.little_law.avg_cycle_hrs) { throw "avg_cycle_hrs must be null with no completed cycle, got $($nj.little_law.avg_cycle_hrs)" }
+    if ($nHuman -notmatch [regex]::Escape("computed=n/a")) { throw "the human line must make an explicit non-claim (computed=n/a): $nHuman" }
+    if ($nHuman -notmatch [regex]::Escape("insufficient completed data")) { throw "the human line must say the completed data is insufficient: $nHuman" }
+    if ($nHuman -match "CONSISTENT") { throw "with nothing measured the human line must not claim CONSISTENT/INCONSISTENT: $nHuman" }
+    return "POS: wip=4 computed=4.0 CONSISTENT; NODATA: measured=false, completed=0, human line makes a non-claim"
+  } finally {
+    Remove-MockHealthStore $nodata
+  }
+}
+
 # Revision linkage (self-improvement): create-issue --revises records BOTH the
 # create-issue attribute (coverage) and a forward `feature.revised` event on the
 # NEW issue — so "did this spec revise an earlier one?" is machine-readable, and
