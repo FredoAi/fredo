@@ -88,12 +88,16 @@ Each probe prints a NAMED INSTRUMENT FAILURE (exit 2) distinctly from a subject 
       .opencode/scripts/disk-space-guard.ps1)` for the guard, and the same with `-Script
       .opencode/scripts/build-output-gc.ps1` as the CONTROL.
       EXPECTED: `WRITE_COMMAND_HITS=0` and `FILE_WRITE_HITS=0` on the guard. The control run over
-      the GC MUST report `WRITE_COMMAND_HITS` above 0, proving the census can see a write.
+      the GC MUST report a NON-ZERO write census (the sum of `WRITE_COMMAND_HITS` and
+      `FILE_WRITE_HITS`), proving the census can see a write.
       EDGE / CONTROL: a clean census from an unexercised control is "not yet shown to
       discriminate", never PASS. The token set is
       `Remove-Item` / `Set-Content` / `New-Item` / `Out-File` / `File::Write` (plus the wider
       write-cmdlet family) -- the AST command census is the primary reading, so a mention in a
-      comment is correctly not a hit.
+      comment is correctly not a hit. `ELEVATION_NETWORK_HITS` is reported SEPARATELY and is not a
+      write reading; `INFO_OTHER_HITS` (`Start-Process`, `New-Object`, `Get-Process`) is
+      informational only, because the GC legitimately uses process APIs and a census that
+      reddened on them would fail a correct script.
 
 - [ ] N-2 (NFR-2, NFR-3) The guard is ASCII-only, PS 5.1-parseable, and free of elevation, network
       and `Add-Type`.
