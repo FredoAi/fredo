@@ -18,14 +18,16 @@
   Usage:
     powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1
     powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -TargetDir C:\Code\fredo\apps\tauri\src-tauri\target
-    powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -Profile release -Artifact fredo.exe
+    powershell -NoProfile -File .opencode/tests/cargo-dev-profile/scripts/probe-artifact-size.ps1 -ProfileName release -Artifact fredo.exe
 
   ASCII only: PowerShell 5.1 decodes a BOM-less .ps1 through the local ANSI code page.
 #>
 [CmdletBinding()]
 param(
   [string]$TargetDir = 'C:\Code\fredo\.opencode\state\cargo-target',
-  [string]$Profile = 'debug',
+  # `-ProfileName`, not `-Profile`: `$PROFILE` is a PowerShell AUTOMATIC variable, and a
+  # parameter of that name shadows it (the G-306 class - a local colliding with an automatic).
+  [string]$ProfileName = 'debug',
   [string]$Artifact = 'fredo_lib.lib'
 )
 
@@ -40,7 +42,7 @@ function Exit-InstrumentFailure {
 
 Write-Output 'PROBE=artifact-size'
 Write-Output ("TARGET_DIR={0}" -f $TargetDir)
-Write-Output ("PROFILE={0}" -f $Profile)
+Write-Output ("PROFILE={0}" -f $ProfileName)
 Write-Output ("ARTIFACT={0}" -f $Artifact)
 
 if (-not (Test-Path -LiteralPath $TargetDir)) {
@@ -52,7 +54,7 @@ if (-not $dirInfo.PSIsContainer) {
 }
 Write-Output ("TARGET_DIR_RESOLVED={0}" -f $dirInfo.FullName)
 
-$path = Join-Path $dirInfo.FullName $Profile
+$path = Join-Path $dirInfo.FullName $ProfileName
 $path = Join-Path $path $Artifact
 Write-Output ("SUBJECT={0}" -f $path)
 
