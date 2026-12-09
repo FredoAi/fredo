@@ -69,6 +69,19 @@ try {
 Write-Output ("RECEIPT_PATH={0}" -f ([System.IO.Path]::GetFullPath($Path)))
 Write-Output ("RECEIPT_BYTES={0}" -f $raw.Length)
 
+function Format-Val {
+  # Booleans are printed lowercase so a receipt line can be compared with the JSON text the tool
+  # emitted (`true`/`false`), never PowerShell's `True`/`False` which reads as a different value
+  # to anyone diffing the two.
+  param($Value)
+  if ($Value -is [bool]) {
+    if ($Value) { return 'true' }
+    return 'false'
+  }
+  if ($null -eq $Value) { return 'null' }
+  return [string]$Value
+}
+
 # Top-level fields. Each name is checked for PRESENCE on the parsed object, because a JSON
 # `null` and an absent key must not read alike.
 $topNames = @('schema', 'mode', 'generatedAt', 'rule', 'liveSetNonEmpty')
@@ -79,7 +92,7 @@ foreach ($n in $topNames) {
     $missing += $n
     continue
   }
-  Write-Output ("FIELD {0}={1}" -f $n, $p.Value)
+  Write-Output ("FIELD {0}={1}" -f $n, (Format-Val $p.Value))
 }
 
 $schema = $r.PSObject.Properties['schema']
@@ -103,7 +116,7 @@ foreach ($d in $dirs) {
       $missing += ('dirs[{0}].{1}' -f $i, $n)
       continue
     }
-    Write-Output ("DIR {0} {1}={2}" -f $i, $n, $p.Value)
+    Write-Output ("DIR {0} {1}={2}" -f $i, $n, (Format-Val $p.Value))
   }
   $si = @()
   if ($null -ne $d.PSObject.Properties['skippedInUse']) { $si = @($d.skippedInUse) }
@@ -111,7 +124,7 @@ foreach ($d in $dirs) {
   $j = -1
   foreach ($s in $si) {
     $j += 1
-    Write-Output ("DIR {0} skippedInUse[{1}] path={2} bytes={3}" -f $i, $j, $s.path, $s.bytes)
+    Write-Output ("DIR {0} skippedInUse[{1}] path={2} bytes={3}" -f $i, $j, $s.path, (Format-Val $s.bytes))
   }
 }
 
@@ -125,7 +138,7 @@ if ($null -eq $totals) {
       $missing += ('totals.{0}' -f $n)
       continue
     }
-    Write-Output ("TOTAL {0}={1}" -f $n, $p.Value)
+    Write-Output ("TOTAL {0}={1}" -f $n, (Format-Val $p.Value))
   }
 }
 
