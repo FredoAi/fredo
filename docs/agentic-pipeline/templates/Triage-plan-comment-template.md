@@ -16,7 +16,7 @@
 
 ### Requirements (EARS)
 
-<one `WHEN <trigger>, the system SHALL <response>` clause per observable behavior; GA-1..GA-N>
+<one `WHEN <trigger>, the system SHALL <response>` clause per observable behavior; REQ-1..REQ-N>
 
 ### API / data contracts
 
