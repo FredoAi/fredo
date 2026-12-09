@@ -32,6 +32,7 @@ Matches Phase 1: Backlog (pipeline.md#phase-1-backlog):
 - Write **3–5 bullet "conditions of satisfaction"** by default — observable, independently verifiable behaviors. You would reject the story if any is missing.
 - Include at least one edge/negative case where relevant.
 - Keep implementation out of ACs — state what the user can do/see, never the UI internals.
+- **The bullet ORDINAL is the criterion id (G-580).** The machine derives the declared id set from the `- [ ] N.` ordinals, not from a label in the text, so every bullet carries its number — an `**AC-1**` label in the bullet text is not an id and makes the declaration unreadable to the audit gate (observed #3357, where the unreadable declaration closed both exits from `audit` until the body was corrected). The same check applies to every `edit-issue`: a body whose bullets carry no ordinals can block the audit's `success` exit.
 - **Gherkin (Given-When-Then) only for the 1–2 genuinely complex scenarios** (business rules, multi-condition behavior): one `When` per scenario, observable `Then`s, declarative steps. If the team won't automate it, bullets are enough — Gherkin without automation is ceremony.
 - Run an **INVEST self-check** before creating the issue (Independent, Negotiable, Valuable, Estimable, Small, Testable) and state the Ready condition. On a failed **I/E/S**, apply the split step (1b) — do not create the oversized issue.
 
