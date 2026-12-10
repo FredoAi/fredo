@@ -70,11 +70,10 @@
  * zero components instead of flipping to a refusal.
  */
 
-import { readAppSnapshot } from '../app-agent';
+import { readAppSnapshot, readInstalledAppSnapshot } from '../app-agent';
 import { captureTargetRegion } from './captureTarget';
 import { resolveAppDescription } from './description';
 import type { AppDescription } from './description';
-import { requestInstalledOutline } from './installedOutline';
 import { classifyRegionCapture } from './regionSelection';
 import type { ScreenRegion } from './regionSelection';
 import {
@@ -190,8 +189,10 @@ type StructuredLegResult =
  *   3. with no source, the app's mounted DOM is projected — the deprecation-window
  *      FALLBACK, which the receipt records by name (`fellBackForAppId`); and
  *   4. with no mounted frame either, the app may render in its own installed-app
- *      webview, so the retained installed read supplies the projection (#3350
- *      re-points that leg at the snapshot channel).
+ *      webview, so the installed read supplies the app's OWN snapshot through the
+ *      shipped capability-scoped channel (#3350 ST-5 re-points that leg from the
+ *      retiring outline pair at `readInstalledAppSnapshot`). `null` from that seam
+ *      keeps the shipped typed reason (`beaconUnavailable`).
  */
 async function buildStructuredLeg(
   appId: string,
@@ -216,9 +217,15 @@ async function buildStructuredLeg(
     return { leg: { leg: 'outline-projection', outline: projected } };
   }
 
-  const installed = await requestInstalledOutline(appId);
+  // The installed branch reads the app's OWN component snapshot through the
+  // capability-scoped installed-agent channel (#3345 ST-4's seam, its first
+  // production caller). `null` is the typed "nothing to read" — the app is not
+  // open, its seam did not deliver, or the reply timed out — and keeps the shipped
+  // `beaconUnavailable` reason rather than inventing an empty snapshot.
+  const installed = await readInstalledAppSnapshot(appId);
   if (installed !== null) {
-    return { leg: { leg: 'outline-projection', outline: installed } };
+    // `truncated: false` here — the FITTER owns the declaration (see above).
+    return { leg: { leg: 'snapshot', snapshot: installed, truncated: false } };
   }
   return { reason: 'beaconUnavailable' };
 }

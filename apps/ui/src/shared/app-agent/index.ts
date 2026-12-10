@@ -172,6 +172,11 @@ export interface InstalledSnapshotReply {
  * snapshot back over the host's OWN `/__fredo/beacon` ingress; this seam emits
  * the request event and returns the correlated reply.
  *
+ * Spec #3350 ST-5 — the FIRST production caller is the whole-app turn's installed
+ * structured leg (`shared/app-intelligibility/screenContext.ts`): an installed
+ * application is READ through this seam rather than exempted, and the turn's
+ * receipt names the `snapshot` leg.
+ *
  * Resolves the snapshot, or `null` — the typed gap, never a throw — when the app
  * is not open, the seam did not deliver within the window, or the reply timeout
  * elapses. A `null` is a legitimate "nothing to read" the caller reports; it is
