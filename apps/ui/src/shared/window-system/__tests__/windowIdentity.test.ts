@@ -36,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { adapterBridge } from '../../utils/adapterBridge';
 import {
   hostingIdFromLabel,
+  isCompanionOverlayWindow,
   readHostingWebviewId,
   resetHostingWebviewIdForTests,
 } from '../windowIdentity';
@@ -234,6 +235,30 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       window.history.replaceState({}, '', '?view=doom');
       resetHostingWebviewIdForTests();
       expect(readHostingWebviewId()).toBe('doom');
+    });
+
+    // ── Spec #3383 ST-4 — the companion overlay identity ─────────────────────
+    it('resolves the `?view=overlay` fallback to the overlay label, never `main`', () => {
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(null);
+      window.history.replaceState({}, '', '?view=overlay');
+      resetHostingWebviewIdForTests();
+      expect(readHostingWebviewId()).toBe('companion-overlay');
+      expect(readHostingWebviewId()).not.toBe('main');
+    });
+
+    it('isCompanionOverlayWindow is true ONLY in the overlay window', () => {
+      // The shipped build reads the real Tauri label.
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('companion-overlay');
+      resetHostingWebviewIdForTests();
+      expect(isCompanionOverlayWindow()).toBe(true);
+
+      // Every other window keeps today's answer (false) — the predicate's
+      // other direction is what keeps the suppression scoped.
+      for (const label of ['main', 'terminal', 'doom', 'app-wireframe', 'installed-alpha']) {
+        vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue(label);
+        resetHostingWebviewIdForTests();
+        expect(isCompanionOverlayWindow()).toBe(false);
+      }
     });
 
     it('caches the identity module-scoped after the first resolve', () => {

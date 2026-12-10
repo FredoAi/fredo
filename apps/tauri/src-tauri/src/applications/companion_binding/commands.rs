@@ -40,6 +40,7 @@
 use tauri::{AppHandle, Manager};
 
 use crate::infrastructure::comm::bus::EventBus;
+use crate::infrastructure::companion_overlay;
 
 use super::state::{
     decide_teleport, BindingChangeReason, BindingLossReason, CompanionBinding,
@@ -67,6 +68,10 @@ fn publish_changed(
 /// the ONE notice naming what was lost (the `lost` broadcast).
 fn raise_loss(app: &AppHandle, binding: &CompanionBinding, reason: BindingLossReason) {
     publish_changed(app, None, BindingChangeReason::Cleared);
+    // Spec #3383 ST-3 — the companion overlay was drawn for this binding, so it
+    // closes with it (R-5.4: the surface must not remain over whatever is beneath
+    // the closed target). Idempotent when no overlay exists.
+    companion_overlay::close_overlay(app);
     let bus = app.state::<EventBus>();
     bus.emit_global(
         COMPANION_BINDING_LOST_EVENT,
@@ -135,8 +140,16 @@ pub fn companion_binding_get(app: AppHandle) -> CompanionBindingSnapshot {
 /// `appId` is the landing-point application for a `main` destination (the caller
 /// resolves it); for a single-app destination the label is the authority and the
 /// derived id wins. A refusal never mutates the previous binding.
+///
+/// **ASYNC on purpose (Spec #3383 ST-3R-1).** A plain `fn` command runs INLINE on
+/// the IPC thread; only an `async fn` command's body runs on
+/// `tauri::async_runtime`. The `installed-*` branch spawns the overlay arrival,
+/// which builds a webview window — and the runtime's own create path documents
+/// that it "must be called from a separate thread, otherwise the channel will
+/// introduce a deadlock". The SAME args and the SAME wire value: no manifest or
+/// grant change.
 #[tauri::command]
-pub fn companion_binding_teleport(
+pub async fn companion_binding_teleport(
     app: AppHandle,
     target_label: String,
     app_id: String,
@@ -191,7 +204,25 @@ fn resolve_teleport(
     let (outcome, recorded) = state.apply_teleport(decision);
     if let Some(binding) = recorded {
         subscribe_to_window_loss(app, &binding.hosting_id);
-        publish_changed(app, Some(binding), BindingChangeReason::Teleported);
+        publish_changed(app, Some(binding.clone()), BindingChangeReason::Teleported);
+        // Spec #3383 ST-3R — the overlay's ONE production call site. A teleport
+        // whose recorded target is an `installed-*` window is drawn OVER that
+        // window. The arrival is spawned on the ASYNC runtime: the overlay builds
+        // a webview window, and building one on the IPC thread deadlocks the
+        // runtime's create channel (the same reason `installed_app_open` is
+        // `async`). The command returns the recorded outcome immediately; the
+        // re-addressed arrival is emitted only once the overlay's surface reports
+        // its listener is armed (ST-3R-3). The built-in in-window path (R-2.5)
+        // re-addresses nothing.
+        if binding.hosting_id.starts_with("installed-") {
+            let handle = app.clone();
+            let hosting = binding.hosting_id.clone();
+            tauri::async_runtime::spawn(companion_overlay::run_arrival(
+                handle,
+                hosting,
+                (anchor_x, anchor_y),
+            ));
+        }
     }
     outcome
 }

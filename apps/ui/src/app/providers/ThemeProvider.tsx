@@ -42,6 +42,10 @@ import {
 // open `installed-*` window is `installed_apps_push_theme`). It carries no state
 // and starts no subscription — it is ONE call at the end of this effect.
 import { scheduleThemePush } from '../../shared/installed-apps/themeCapture';
+// Spec #3383 ST-4 — the ONE overlay identity predicate: the overlay window keeps
+// its body TRANSPARENT (it is drawn over a third-party window) while every other
+// window paints the theme's opaque body exactly as today.
+import { isCompanionOverlayWindow } from '../../shared/window-system/windowIdentity';
 
 export interface ThemeContextType {
   currentTheme: ThemeMode;
@@ -328,6 +332,19 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     const theme = themes[activeTheme];
     const root = document.documentElement;
 
+    // ── Spec #3383 ST-4 — the OPAQUE-BODY suppression for the companion overlay ─
+    // The overlay is a TRANSPARENT always-on-top surface drawn over a third-party
+    // window: an opaque `body` background would paint a sheet over the app it is
+    // meant to sit on. So the overlay keeps the body TRANSPARENT while
+    // `documentElement` still receives every token var below (`bg.surface` /
+    // `accent.border` resolve exactly as in any other window). Every other window
+    // paints byte-identically to today.
+    const overlayWindow = isCompanionOverlayWindow();
+    const paintBodyBackground = (value: string): void => {
+      if (!overlayWindow) document.body.style.background = value;
+    };
+    if (overlayWindow) document.body.style.background = 'transparent';
+
     // --- Base theme ---
     root.style.setProperty('--body-bg', theme.colors.bodyBg);
     root.style.setProperty('--header-bg', theme.colors.headerBg);
@@ -406,7 +423,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     root.style.setProperty('--overlay-bg', theme.colors.overlayBg);
     root.style.setProperty('--shadow-dialog', theme.colors.shadowDialog);
 
-    document.body.style.background = theme.colors.bodyBg;
+    paintBodyBackground(theme.colors.bodyBg);
     document.body.style.color = theme.colors.textPrimary;
     document.body.style.fontFamily = theme.colors.fontFamily;
     document.body.className = `theme-${activeTheme}`;
@@ -425,7 +442,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       if (p.borderColor) root.style.setProperty('--border-color', p.borderColor);
       if (p.bodyBg) {
         root.style.setProperty('--body-bg', p.bodyBg);
-        document.body.style.background = p.bodyBg;
+        paintBodyBackground(p.bodyBg);
       }
       if (p.cardBg) root.style.setProperty('--card-bg', p.cardBg);
       if (p.headerBg) {
@@ -456,7 +473,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     if (overrides.borderColor) root.style.setProperty('--border-color', overrides.borderColor);
     if (overrides.bodyBg) {
       root.style.setProperty('--body-bg', overrides.bodyBg);
-      document.body.style.background = overrides.bodyBg;
+      paintBodyBackground(overrides.bodyBg);
     }
     if (overrides.cardBg) root.style.setProperty('--card-bg', overrides.cardBg);
     if (overrides.headerBg) {
@@ -517,7 +534,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
 
       // Mirror the body paint to the Doom ground/ink (the base pass did this for
       // the user theme). Body className is deliberately NOT touched here.
-      document.body.style.background = DOOM_PALETTE.bodyBg;
+      paintBodyBackground(DOOM_PALETTE.bodyBg);
       document.body.style.color = DOOM_PALETTE.textPrimary;
 
       // Recompute the on-accent foreground from the Doom accent, otherwise

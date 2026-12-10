@@ -549,6 +549,12 @@
           "markdownDescription": "Enables the companion_binding_teleport command without any pre-configured scope."
         },
         {
+          "description": "Enables the companion_overlay_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-overlay-ready",
+          "markdownDescription": "Enables the companion_overlay_ready command without any pre-configured scope."
+        },
+        {
           "description": "Enables the configure_otel command without any pre-configured scope.",
           "type": "string",
           "const": "allow-configure-otel",
@@ -1327,6 +1333,12 @@
           "type": "string",
           "const": "deny-companion-binding-teleport",
           "markdownDescription": "Denies the companion_binding_teleport command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_overlay_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-overlay-ready",
+          "markdownDescription": "Denies the companion_overlay_ready command without any pre-configured scope."
         },
         {
           "description": "Denies the configure_otel command without any pre-configured scope.",

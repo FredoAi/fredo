@@ -74,6 +74,7 @@
 
 import {
   AVATAR_HOME_SEAT,
+  AVATAR_SM,
   type FredoAvatarSeat,
 } from '../fredo-avatar/fredoAvatarSizes';
 
@@ -952,4 +953,99 @@ export function computeComposerPlacement(input: ComposerPlacementInput): Compose
   // top-ranked placement at the extent the region can afford. Never `below`.
   const fallback = buildComposerCandidate(COMPOSER_SIDES[0] as ReplyPlacement, avatar, region, viewport, size);
   return { ...fallback, scrollable: true };
+}
+
+/* ── Spec #3383 ST-3R-7/8 — the companion overlay window's CLIENT-AREA box ──── */
+
+/**
+ * A measured/declared 2-D size, in logical px.
+ *
+ * For a `decorationless` window the OUTER frame and the CLIENT area are the same
+ * rectangle (there is no title bar or resize border), so a size here is both the
+ * value the host passes to `inner_size` and the painted viewport.
+ */
+export interface OverlayPartSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The INTRINSIC parts the overlay's client area is the union of.
+ *
+ * Each part's size is its REQUESTED size — never its rendered rect: the placement
+ * clamps a part to the current viewport (`computeComposerPlacement`), so at a
+ * small window a rendered rect is the window again (the echo this exists to
+ * avoid). `null` means "that part is not mounted".
+ */
+export interface OverlayContentParts {
+  /** The measured avatar footprint (falls back to the declared `AVATAR_SM` box). */
+  readonly avatar: OverlayPartSize;
+  /** The composer card's requested box, or `null` when the composer is closed. */
+  readonly composer: OverlayPartSize | null;
+  /** The reply/game card's intrinsic box, or `null` when no card is up. */
+  readonly reply: OverlayPartSize | null;
+}
+
+/**
+ * The overlay window's CLIENT-AREA box, derived from the parts' INTRINSIC sizes.
+ *
+ * The window is `decorationless`, so its client area is the whole window; the
+ * painted content (the avatar seat + the open part) fills that area inside the
+ * 8 px gutter. This function is the box MODEL: the host passes the result to
+ * `inner_size`, then clamps it to `[96 × 116, 576 × 314]` + the target's work
+ * area — `clamp_box` stays the ONE clamp, so nothing here clamps.
+ *
+ * Four cases (UI/UX §1; the plan's ST-3R-7 arithmetic):
+ *   - no part:            `(avatar.w + 2g, avatar.h + 2g)` → 96 × 116;
+ *   - composer open:      `(max(avatar.w, composer.w) + 2g, avatar.h + clearance + composer.h + 2g)`;
+ *   - reply card up:      `(max(avatar.w, reply.w) + 2g, avatar.h + clearance + reply.h + 2g)`;
+ *   - both up:            `(max(avatar.w + clearance + composer.w, reply.w) + 2g, avatar.h + clearance + max(composer.h, reply.h) + 2g)`
+ *                         — the conservative union for a side-placed part.
+ */
+export function overlayContentBox(parts: OverlayContentParts): OverlayPartSize {
+  const gutter = REPLY_MARGIN;
+  const clearance = REPLY_AVATAR_CLEARANCE;
+  const { avatar, composer, reply } = parts;
+  if (composer && reply) {
+    return {
+      width: Math.max(avatar.width + clearance + composer.width, reply.width) + gutter * 2,
+      height:
+        avatar.height + clearance + Math.max(composer.height, reply.height) + gutter * 2,
+    };
+  }
+  if (composer) {
+    return {
+      width: Math.max(avatar.width, composer.width) + gutter * 2,
+      height: avatar.height + clearance + composer.height + gutter * 2,
+    };
+  }
+  if (reply) {
+    return {
+      width: Math.max(avatar.width, reply.width) + gutter * 2,
+      height: avatar.height + clearance + reply.height + gutter * 2,
+    };
+  }
+  return {
+    width: avatar.width + gutter * 2,
+    height: avatar.height + gutter * 2,
+  };
+}
+
+/**
+ * The avatar's seat inside the overlay's own client box — the shipped
+ * bottom-left gutter cell `(REPLY_MARGIN, boxHeight − AVATAR_SM.height −
+ * REPLY_MARGIN)`.
+ *
+ * The SAME formula as the host's `avatar_seat`
+ * (`infrastructure/companion_overlay.rs`), so the host's
+ * `avatarScreenTopLeft − seat` origin keeps the avatar's SCREEN point fixed as
+ * the box grows upward around it. The arrival payload is the FLOOR instance of
+ * this cell `(8, 8)`; a grown box re-seats the avatar `boxH − 116` px lower in
+ * the window.
+ */
+export function overlayAvatarSeat(boxHeight: number): { readonly x: number; readonly y: number } {
+  return {
+    x: REPLY_MARGIN,
+    y: boxHeight - AVATAR_SM.height - REPLY_MARGIN,
+  };
 }

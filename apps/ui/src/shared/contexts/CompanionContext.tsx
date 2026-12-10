@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { usePersistedSetting } from '../hooks/usePersistedSetting';
-import { readHostingWebviewId } from '../window-system/windowIdentity';
+import { isCompanionOverlayWindow, readHostingWebviewId } from '../window-system/windowIdentity';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -540,9 +540,19 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // so dev/jsdom never attempts the dynamic import.
   const emitPresence = useCallback((payload: Omit<CompanionPresencePayload, 'from'>) => {
     if (!IS_TAURI) return;
-    import('@tauri-apps/api/event').then(({ emit }) => {
-      emit('companion-presence', { from: readHostingWebviewId(), ...payload });
-    });
+    // Spec #3383 ST-4 — the companion overlay holds NO `core:event:allow-emit`
+    // grant (its capability is least-privilege), so it must never attempt to
+    // broadcast presence: the emit would be refused and reject. Every other
+    // window keeps broadcasting exactly as today.
+    if (isCompanionOverlayWindow()) return;
+    import('@tauri-apps/api/event')
+      .then(({ emit }) => {
+        emit('companion-presence', { from: readHostingWebviewId(), ...payload });
+      })
+      .catch((error) => {
+        // A refused broadcast is LOGGED, never an unhandled rejection.
+        console.warn('[companion] presence broadcast failed', error);
+      });
   }, []);
 
   const setVisible = useCallback((visible: boolean) => {

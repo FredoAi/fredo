@@ -26,6 +26,10 @@ import { registerAppAgents } from './shared/app-agent/register';
 // here so this bundle window (main, or an `app-<appId>` window — both run this
 // entry) answers the host's gather pull with its own identity + snapshots.
 import { installHostingResponder } from './shared/app-agent/hostingResponder';
+// Spec #3383 ST-4 — the ONE overlay identity predicate. The companion overlay is a
+// transparent always-on-top surface over a third-party window: it must carry NO
+// toaster chrome (a toast would paint over the app it is drawn over).
+import { isCompanionOverlayWindow } from './shared/window-system/windowIdentity';
 
 // Use TauriAdapter when running inside the Tauri webview, DevAdapter otherwise
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -56,6 +60,11 @@ registerAppAgents();
 // its own hosting identity + per-app snapshots, over the already-granted event channel.
 installHostingResponder();
 
+// Spec #3383 ST-4 — the companion overlay window mounts NO toaster. Every other
+// window keeps it byte-identically. Resolved once at module load (the identity is
+// stable for the life of the webview).
+const isOverlayWindow = isCompanionOverlayWindow();
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Provider>
@@ -66,7 +75,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
               <ReactFlowProvider>
                 <PlatformChordHost>
                   <Router />
-                  <Toaster />
+                  {isOverlayWindow ? null : <Toaster />}
                 </PlatformChordHost>
               </ReactFlowProvider>
               <FredoCompanion />

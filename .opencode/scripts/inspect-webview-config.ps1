@@ -15,11 +15,16 @@
     * the production CSP has no inline-script escape (no 'unsafe-inline' or
       'unsafe-eval' in script-src, no wildcard / remote script source);
     * the dev CSP differs only by the dev-only 'unsafe-inline' script allowance;
-    * the capability set is exactly the expected release set (four files:
-      default, mcp-bridge-dev, app-commands, installed-app-commands), with no
-      shell permissions (shell:allow-spawn / shell:allow-execute /
-      shell:allow-open); BOTH directions fail — an unaccounted capability file
-      and a missing one (most importantly the installed tier disappearing);
+    * the capability set is exactly the expected release set (five files:
+      default, mcp-bridge-dev, app-commands, installed-app-commands,
+      overlay-commands), with no shell permissions (shell:allow-spawn /
+      shell:allow-execute / shell:allow-open); BOTH directions fail — an
+      unaccounted capability file and a missing one (most importantly the
+      installed tier disappearing). `overlay-commands.json` (Spec #3383) is the
+      THIRD window class: it matches only the `companion-overlay` label, grants
+      the overlay's own seven permissions and none of
+      `permissions/app/default.toml`, and matches no built-in and no
+      `installed-*` label;
     * the installed tier is EXACTLY ONE capability matching exactly the
       `installed-*` window family, granting exactly one permission
       (`allow-installed-app-invoke`, for the `installed_app_invoke` command) and
@@ -53,7 +58,7 @@
 
 .PARAMETER ExpectedCapabilities
   The capability file names that make up the expected release set. Default:
-  `default.json,mcp-bridge-dev.json,app-commands.json,installed-app-commands.json`.
+  `default.json,mcp-bridge-dev.json,app-commands.json,installed-app-commands.json,overlay-commands.json`.
 
   This is a SET-EQUALITY check on FILE NAMES, not a "contains" check, and BOTH
   directions are FAILs: a file present but not named here (an unaccounted
@@ -75,7 +80,7 @@ param(
   [string]$ConfigPath = '',
   [string]$CapabilitiesDir = '',
   [string]$LibPath = '',
-  [string[]]$ExpectedCapabilities = @('default.json', 'mcp-bridge-dev.json', 'app-commands.json', 'installed-app-commands.json')
+  [string[]]$ExpectedCapabilities = @('default.json', 'mcp-bridge-dev.json', 'app-commands.json', 'installed-app-commands.json', 'overlay-commands.json')
 )
 
 $ErrorActionPreference = 'Stop'

@@ -622,6 +622,10 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
           <Box
             ref={surfaceRef}
             data-testid={hasGame ? GAME_BUBBLE_TESTID : REPLY_SURFACE_TESTID}
+            // Spec #3383 ST-3R-7 — the card's INTRINSIC size (never the clamped
+            // `awayPlacement`): the overlay window's client area is derived from
+            // the parts' requested sizes.
+            data-reply-box={`${bw}x${bh}`}
             data-reply-tier={hasGame ? undefined : replyTier}
             data-reply-kind={hasGame ? undefined : replyKind}
             // #2886 ST-2 (E6) — the frozen placement hook: the chosen side is

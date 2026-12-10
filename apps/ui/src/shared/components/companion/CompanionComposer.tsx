@@ -312,6 +312,16 @@ export interface CompanionComposerProps {
   /** Clear the attached area (the entity clears the store and announces C-5). */
   readonly onClearRegion?: () => void;
   /**
+   * Spec #3383 ST-4 — is the region / screen-scope control offered in THIS window?
+   *
+   * Defaults to `true` (today's behaviour byte-identically). The companion
+   * OVERLAY passes `false`: it holds no `capture_screen_region` grant, so the
+   * toggle (and the attached-area badge/clear pair) is ABSENT rather than a
+   * control that can only refuse. It is an ADDITIVE prop — no other caller
+   * changes.
+   */
+  readonly regionControlAvailable?: boolean;
+  /**
    * Bumped when the region surface commits: focus returns to the instruction
    * field (the next act is the order). A counter, not a boolean, so a second
    * commit re-focuses.
@@ -467,6 +477,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
     onAnnounce, voiceUsable = false, busy = false, capture,
     orderFlight, onUndoOrder, undoLabel,
     region = null, pointing = false, onTogglePointing, onClearRegion, inputFocusNonce = 0,
+    regionControlAvailable = true,
   } = props;
 
   const [value, setValue] = useState('');
@@ -841,19 +852,51 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   }, [focusNonce]);
 
   // Auto-grow: measure the wrapped content height and apply the capped size.
-  useLayoutEffect(() => {
+  //
+  // Spec #3383 ST-3R-11 (F-3) — the measure must read the field at the composer's
+  // REQUESTED width, not the placement-clamped one. At the overlay's 96 × 116
+  // floor the card is width-clamped to ~80 px, which starves the field to a
+  // near-zero content box; its `overflow-wrap: break-word` then stacks the
+  // placeholder one character per line and `scrollHeight` latches to the cap —
+  // and that latched height is what `data-composer-box` then reports
+  // (`400x188` → box 318 → the host's 314 ceiling). Release the applied WIDTH for
+  // THIS read (the same release-and-restore shape the height release uses, and the
+  // launcher's documented cure for exactly this latch), so the measurement is the
+  // field's intrinsic height at its requested width. One synchronous layout read,
+  // no paint; both saved values are restored verbatim. The mapping and the
+  // change-guarded state write are byte-unchanged (AGENTS.md #523 loop guard).
+  const measureField = useCallback(() => {
     const el = inputRef.current;
     if (!el) return;
-    const previous = el.style.height;
+    const card = rootRef.current;
+    const appliedWidth = card?.style.width ?? '';
+    if (card) card.style.width = `${COMPOSER_W}px`;
+    const appliedHeight = el.style.height;
     el.style.height = 'auto';
     const natural = el.scrollHeight;
-    el.style.height = previous;
+    el.style.height = appliedHeight;
+    if (card) card.style.width = appliedWidth;
     const next = Math.max(
       COMPOSER_H - COMPOSER_PAD * 2,
       Math.min(COMPOSER_MAX_H - COMPOSER_PAD * 2, natural),
     );
     setTextHeight((current) => (current === next ? current : next));
-  }, [value]);
+  }, []);
+
+  // The controlled value drives the measure (typing, dictation, a host-side set).
+  useLayoutEffect(() => {
+    measureField();
+  }, [value, measureField]);
+
+  // The WRAP WIDTH drives it too (Spec #3383 ST-3R-11): when the window grows the
+  // host has resized the overlay to the composer's requested box, so a height
+  // latched at the starved floor width must be re-derived. The launcher's shipped
+  // pattern (LauncherCommandBar.tsx — `window.resize` → re-measure); the state
+  // guard above keeps a no-op resize from writing.
+  useEffect(() => {
+    window.addEventListener('resize', measureField);
+    return () => window.removeEventListener('resize', measureField);
+  }, [measureField]);
 
   const targetCopy = resolvedTarget.copy;
 
@@ -916,6 +959,11 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       role="group"
       aria-label={COMPANION_COMPOSER_ARIA_LABEL}
       data-testid={COMPANION_COMPOSER_TESTID}
+      // Spec #3383 ST-3R-7 — the card's REQUESTED size (never the clamped
+      // `placement.width/height`): the overlay window's client area is derived
+      // from the parts' intrinsic sizes, and a part's rendered rect at a small
+      // window is the window again (the placement clamps it).
+      data-composer-box={`${COMPOSER_W}x${boxHeight}`}
       data-composer-placement={placement.placement}
       data-composer-clearance={Math.round(placement.clearance)}
       data-composer-surface={surface}
@@ -1003,7 +1051,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
           </Text>
         ) : null}
 
-        {hasTarget && (region === null ? (
+        {hasTarget && regionControlAvailable && (region === null ? (
           <chakra.button
             ref={regionToggleRef}
             type="button"

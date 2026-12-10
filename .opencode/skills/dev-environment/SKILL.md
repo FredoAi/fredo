@@ -288,6 +288,90 @@ Notes:
 > 1. **Hash comparison (proves byte-equality → currency):** `Get-FileHash ~\.config\opencode\plugins\fredo.js` vs `Get-FileHash apps\opencode-plugin\dist\index.js`. Equal SHA256 hashes prove the installed plugin is byte-identical to the built bundle — no further symbol check is needed.
 > 2. **`Select-String -LiteralPath` with BUNDLE-FORM anchors:** if hashes differ, check the fix's symbol via `Select-String -LiteralPath "$env:USERPROFILE\.config\opencode\plugins\fredo.js" -Pattern '<anchor>'`. Anchors MUST be in **bundle form** — bundling may flatten source expressions (e.g. source `pending.startMs <= time.created` → bundle `startMs <= createdAt`), so derive the anchor from the built `apps/opencode-plugin/dist/index.js` (grep THAT file, not the source), never from `src/*.ts`.
 
+### Runtime-created webviews (the companion overlay) — evidence without the JS channel
+
+A webview the app creates at RUNTIME (e.g. the companion overlay, `companion-overlay`, built by
+`infrastructure/companion_overlay.rs`) is **not reachable through the MCP JS channel**. This is a
+boundary fact, not a wedge (measured live across two rounds of #3383):
+
+- `tauri_webview_execute_js` / `dom_snapshot` / `read_logs(source="console")` against the overlay
+  **time out** (`Request timeout after 2000ms`) even while the window reads `visible:true`, and an
+  injected script never runs (a `localStorage` side-effect written from the overlay is absent when
+  read from `main`, same origin). The app's OWN bundle in the overlay DOES run (it reports
+  `companion_overlay_ready`, the host logs `surface reported`).
+- **Why `tauri_webview_screenshot(windowId="companion-overlay")` fails too:** the tool calls the
+  native command, but only AFTER its client-side `ensureReady()` gate runs `execute_js`
+  (`registerScript` + `waitForResolveRefHelper`) in the target window — which is exactly what times
+  out. The native capture path itself is fine; the client gate is the blocker.
+
+**The committed evidence instrument.** `.opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1`
+speaks the bridge WebSocket directly and sends ONE fixed command, `capture_native_screenshot`
+(`{format, quality, maxWidth, windowLabel}`), whose handler resolves `windowLabel` to a
+`WebviewWindow` and calls the plugin's **native** viewport capture (Windows: WebView2
+`CapturePreview`) — no JS, no `eval`. It therefore captures a webview whose JS channel is wedged, and
+it never touches the desktop foreground (a shell screen capture does, so the overlay correctly hides).
+It also carries real Win32 `SendInput` (click + keyboard) so a turn can be driven, and it is committed
+under `.opencode/tests/` so the Tester's existing `powershell -File .opencode/tests/*` allow covers it
+(no new grant).
+
+```
+# Native capture of the overlay's OWN viewport, from the app process (no focus steal)
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Capture -WindowLabel companion-overlay -OutPath .opencode/tmp/<issue>/e2e/overlay-composer.png
+
+# Drive a turn in ONE process (PREFERRED: no new shell can re-steal the foreground
+# between the click and the keystrokes) - click composer, wait, type, submit:
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
+
+# Paired typing-mode control: if Unicode keystrokes (44/44 sent) do not reach the
+# textarea but the composer holds focus, re-run with -Mode Vk (plain virtual-key
+# events). This separates "wrong focused element" from "WebView2 drops Unicode".
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Turn -X 640 -Y 520 -Text "hello from the overlay" -Mode Vk
+
+# The same steps as separate invocations (each hides its own console; use only if
+# you need to inspect an intermediate state):
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Click -X 640 -Y 520
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the overlay"
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Enter
+
+# Hermetic self-test (format / refusal / input plan BOTH modes / console-hide / ASCII)
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
+```
+
+- **Port:** `-Port` defaults to `9223`; for an isolated env pass `-Manifest <env-root>/manifest.json`
+  (the script reads `ports.mcp`) or the explicit `-Port`.
+- **Typing mode:** `-Mode Unicode` (default, `KEYEVENTF_UNICODE`) or `-Mode Vk` (plain virtual-key
+  events for ASCII letters/digits/space, Shift wraps uppercase; punctuation is REFUSED in Vk mode).
+  The receipt prints `TYPING_MODE=` so the two runs are distinguishable.
+- **Receipt block:** `KEY=value` lines — `ACTION=`, `WS_URL=`, `WINDOW_LABEL=`, `RESPONSE_WINDOW=`,
+  `IMAGE_BYTES=`, `IMAGE_PATH=`, then `RESULT=OK`. A refusal prints `REASON=` / `RESULT=REFUSED`.
+- **Exit codes:** `0` OK; `1` usage/binder error; `2` refused (bad arg / bridge unreachable /
+  `success=false` / undecodable data URL / self-test reddened); `3` failed drive (SendInput inserted
+  fewer events than planned, or the cursor could not be placed).
+- **Focus / console:** the CAPTURE does not steal focus. The OS INPUT deliberately activates the
+  overlay when you click it — that is the interactivity, and the overlay's own focus is excluded from
+  the covering test. **Every invocation is a new shell, and its console takes the OS foreground**, so
+  `Click`/`Type`/`Key` HIDE this process's console first (`GetConsoleWindow` + `ShowWindow(SW_HIDE)`)
+  and then wait a bounded moment (`-FocusWaitMs`, default 1500) for a NON-CONSOLE foreground window
+  before sending. The receipt shows `CONSOLE_HIDDEN=…`, `CONSOLE_VISIBLE_AFTER=…`,
+  `FOREGROUND_AFTER_CLICK=<hwnd> title=[…]` (or `FOREGROUND_AFTER_CLICK=none`) and `TYPED_EVENTS=<n>`
+  — pair the foreground line with the app's `composer-focus` edge to confirm the keys went to the
+  overlay, not the console. `-KeepConsole` disables the hide (debugging), `-DetachConsole` also calls
+  `FreeConsole`, `-ForegroundTitleMatch "Fredo"` narrows the wait. **A hidden console that still does
+  not hand the foreground to the app is a NAMED gap**: the receipt reads `FOREGROUND_AFTER_CLICK=none`
+  and the turn does not land — report that, do not treat `EVENTS_SENT` alone as success. The
+  target-activation foreground lock is unchanged (see `window-control.ps1`).
+
+> **NEVER `await` a window-creating command inside `execute_js`.** A command that CREATES a window
+> (`open_installed_app_window`, `companion_overlay_show`, `open_app_window`, ...) does its work on the
+> native side while the calling webview's JS thread is still inside your awaited promise. The bridge's
+> `execute_js` timeout (2 s / 7 s) then fires and the driver reports a TIMEOUT, so a perfectly healthy
+> product freeze reads as a driver failure — it cost #3383 a round. Invoke a window-creating command
+> from the agent tool (`ipc_execute_command` / the native command) and then POLL for the window
+> (`tauri_manage_window action="list"` or `hosting_screen_rect`) instead of awaiting it in `execute_js`.
+
 ### Typical agent workflow
 
 ```

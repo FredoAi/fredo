@@ -12283,6 +12283,59 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
   return "window-a11y: no input-driving API, refusal declared"
 }
 
+# --- Overlay evidence instrument (Spec #3383: the second-round standing gap) ---
+# The companion overlay is a RUNTIME-CREATED webview the MCP JS channel cannot
+# reach (execute_js times out) and a shell screen capture cannot see (it steals
+# focus, so the overlay correctly hides). This fixture closes the gap with a
+# NATIVE viewport capture over the bridge WebSocket (no JS/eval) plus real Win32
+# SendInput. It is committed under .opencode/tests/ so the Tester's existing
+# `powershell -File .opencode/tests/*` allow covers it (no new grant). These pins
+# assert its hermetic self-test AND that it exposes no write-and-execute seam: it
+# sends exactly ONE fixed bridge command with typed arguments.
+
+Write-Host "Overlay evidence instrument (Spec #3383):" -ForegroundColor Cyan
+
+Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan both modes, console-hide, ASCII)" {
+  $out = & powershell -NoProfile -File ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "overlay-evidence self-test failed (exit ${code}): $text" }
+  if ($text -notmatch 'SELFTEST: PASS') { throw "overlay-evidence self-test did not report PASS: $text" }
+  return "overlay-evidence self-test passes"
+}
+
+Test-Script "overlay-evidence: closed action set, no free-form code seam" {
+  $src = Get-Content ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -Raw
+  if ($src -notmatch "ValidateSet\('Capture', 'Click', 'Type', 'Key', 'Turn', 'SelfTest'\)") {
+    throw "overlay-evidence lacks the closed action ValidateSet"
+  }
+  # No script/expression/eval seam: the bridge sends ONE fixed command, and the
+  # window label is data. A later edit must not add a free-form runner.
+  $seams = @(
+    '\bInvoke-Expression\b',
+    '\bInvoke-Command\b',
+    '\bStart-Process\b',
+    '(?m)^\s*\[(string|string\[\])\]\s*\$(Script|Expression|Code|Command)\b'
+  )
+  foreach ($s in $seams) {
+    if ($src -match $s) { throw "overlay-evidence declares a free-form execution seam ($s)" }
+  }
+  # It must name the ONE command it sends, and must never send execute_js (the
+  # wedged channel it exists to bypass).
+  if ($src -notmatch [regex]::Escape("'capture_native_screenshot'")) {
+    throw "overlay-evidence does not name its fixed bridge command"
+  }
+  if ($src -match [regex]::Escape("'execute_js'")) {
+    throw "overlay-evidence sends execute_js (the wedged channel it exists to bypass)"
+  }
+  # NON-VACUITY: the seam patterns must fire on a real seam.
+  $probe = "[string]`$Script,`nInvoke-Expression `$Script"
+  $caught = $false
+  foreach ($s in $seams) { if ($probe -match $s) { $caught = $true } }
+  if (-not $caught) { throw "the free-form-seam patterns do not fire on a real seam (vacuous pin)" }
+  return "overlay-evidence: closed actions, fixed capture_native_screenshot command, no free-form seam"
+}
+
 # --- PostgreSQL credential/port resolver (G-375 / M-TELEMETRY-HELPER) --------
 # The sanctioned telemetry read could not authenticate against a managed cluster
 # for six consecutive rounds because the keychain read had no committed home, so
@@ -14912,8 +14965,9 @@ Test-Script "inspect-webview-config.ps1: a core:* grant on the installed tier FA
     $out = & powershell -NoProfile -File ".opencode/scripts/inspect-webview-config.ps1" -CapabilitiesDir $fixture 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE`n$outStr" }
-    # The FILE SET is still exactly the shipped four: this FAIL must come from the
-    # permission teeth alone, never from the count check.
+    # The FILE SET is still exactly the shipped five (the overlay's
+    # `overlay-commands.json` is part of it since Spec #3383): this FAIL must come
+    # from the permission teeth alone, never from the count check.
     if ($outStr -notmatch "CHECK capabilities\.expected-files PASS") {
       throw "the file-count check should still PASS on this fixture`n$outStr"
     }

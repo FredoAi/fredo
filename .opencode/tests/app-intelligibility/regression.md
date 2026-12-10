@@ -110,9 +110,17 @@
       **Non-vacuity close:** the same scan must match a PLANTED occurrence, so a scan that reads zero
       because it looked nowhere is a FAILED instrument. **FAIL if:** the derivation reappears anywhere
       in `apps/ui/src`, or the membership is re-pointed back onto it.
-- [ ] **R-21.** The installed tier's ACL surface is **unchanged**: no new command, no new capability,
-      no `core:*` for `installed-*` (`installed-app-commands.json:6-7`); `INSTALLED_APP_CSP`
-      (`scheme.rs:79`) is byte-identical; `default.json`'s grant set is unchanged.
+- [ ] **R-21.** The **installed tier**'s ACL surface is **unchanged**: no new command, no new
+      capability and no `core:*` for `installed-*` (`installed-app-commands.json:6-7`);
+      `INSTALLED_APP_CSP` (`scheme.rs:79`) is byte-identical; `default.json`'s grant set is unchanged.
+      **The clause's subject is the INSTALLED tier: a capability that targets a NON-installed label is
+      not an installed-tier widening.** Spec #3383 adds an **overlay** command
+      (`companion_overlay_ready`) and an **overlay** capability
+      (`capabilities/overlay-commands.json`, identifier `overlay-commands`) as a SEPARATE, THIRD window
+      class — it matches exactly the label `companion-overlay` and NO `installed-*` label, and the
+      installed tier still reaches exactly one command. **FAIL if:** the installed tier gains a
+      command, a capability or a `core:*` permission; `INSTALLED_APP_CSP` changes; `default.json`'s
+      grant set changes; or ANY capability — the overlay one included — matches an `installed-*` label.
 - [ ] **R-22.** The read path carries **NO per-app enablement branch** (`censusPerAppBranches` stays
       empty, `conformance.ts:246-250`) and the declared `EXEMPT_SURFACES` set is unchanged — the
       cross-webview gather adds no `if (appId === …)` branch.

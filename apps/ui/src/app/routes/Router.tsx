@@ -3,6 +3,7 @@ import { Home } from '../../applications/home';
 import { TerminalWindow } from '../../applications/terminal';
 import { DoomWindow } from '../../applications/doom';
 import { StandaloneAppWindow } from '../../applications/app-window';
+import { CompanionOverlayHost } from '../../applications/companion-overlay';
 
 export const Router: React.FC = () => {
   // Terminal window route — opened as a separate Tauri webview
@@ -19,6 +20,14 @@ export const Router: React.FC = () => {
   // built by `open_app_window` for any non-bespoke app loads this.
   if (new URLSearchParams(window.location.search).get('view') === 'app') {
     return <StandaloneAppWindow />;
+  }
+
+  // Companion OVERLAY route (Spec #3383 ST-4) — the always-on-top surface Fredo
+  // is drawn over a third-party window in. It must NOT render the launcher: an
+  // empty transparent host only, so the app behind it shows through. The
+  // companion itself mounts from `main.tsx` once an arrival names this label.
+  if (new URLSearchParams(window.location.search).get('view') === 'overlay') {
+    return <CompanionOverlayHost />;
   }
 
   // Spec #3122 ST-4 — the retired page-router branches (`showDiagram`, the dead
