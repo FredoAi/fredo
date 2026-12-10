@@ -324,18 +324,27 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
     -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
 
+# Paired typing-mode control: if Unicode keystrokes (44/44 sent) do not reach the
+# textarea but the composer holds focus, re-run with -Mode Vk (plain virtual-key
+# events). This separates "wrong focused element" from "WebView2 drops Unicode".
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Turn -X 640 -Y 520 -Text "hello from the overlay" -Mode Vk
+
 # The same steps as separate invocations (each hides its own console; use only if
 # you need to inspect an intermediate state):
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Click -X 640 -Y 520
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the overlay"
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Enter
 
-# Hermetic self-test (format / refusal / non-vacuity / input plan / ASCII)
+# Hermetic self-test (format / refusal / input plan BOTH modes / console-hide / ASCII)
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
 ```
 
 - **Port:** `-Port` defaults to `9223`; for an isolated env pass `-Manifest <env-root>/manifest.json`
   (the script reads `ports.mcp`) or the explicit `-Port`.
+- **Typing mode:** `-Mode Unicode` (default, `KEYEVENTF_UNICODE`) or `-Mode Vk` (plain virtual-key
+  events for ASCII letters/digits/space, Shift wraps uppercase; punctuation is REFUSED in Vk mode).
+  The receipt prints `TYPING_MODE=` so the two runs are distinguishable.
 - **Receipt block:** `KEY=value` lines — `ACTION=`, `WS_URL=`, `WINDOW_LABEL=`, `RESPONSE_WINDOW=`,
   `IMAGE_BYTES=`, `IMAGE_PATH=`, then `RESULT=OK`. A refusal prints `REASON=` / `RESULT=REFUSED`.
 - **Exit codes:** `0` OK; `1` usage/binder error; `2` refused (bad arg / bridge unreachable /

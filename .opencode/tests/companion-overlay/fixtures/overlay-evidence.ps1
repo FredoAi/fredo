@@ -59,6 +59,13 @@
 #   cannot hand the foreground to the app is a NAMED gap, not a silent no-op: the
 #   receipt reads FOREGROUND_AFTER_CLICK=none and the keys land where the OS put them.
 #
+#   TYPING MODE (-Mode Unicode|Vk, default Unicode): Unicode sends KEYEVENTF_UNICODE
+#   per code unit; Vk sends plain virtual-key events for ASCII letters/digits/space
+#   (Shift wraps uppercase), for the case where WebView2 does not deliver Unicode
+#   keystrokes. The receipt prints TYPING_MODE= so the two runs are distinguishable.
+#   Vk mode REFUSES a character it cannot represent (punctuation) rather than
+#   silently dropping it.
+#
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: the capture was written and read back, or the input was delivered, or
 #      -SelfTest passed every control.
@@ -82,10 +89,13 @@
 #       -Action Key -Key Enter
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Turn -X 640 -Y 520 -Text "hello from the overlay" -Mode Vk
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
 #
 #   -Port defaults to 9223; for an isolated env pass -Manifest <env-root>/manifest.json
 #   (the script reads ports.mcp) or the explicit -Port.
+#   -Mode Unicode|Vk selects the typing event family (default Unicode).
 #   Input actions hide the console by default; -KeepConsole disables the hide (for a
 #   debug run), -DetachConsole also FreeConsole, -ForegroundTitleMatch "Fredo" waits
 #   for that title, and -FocusWaitMs bounds the wait (0 disables it).
@@ -121,6 +131,13 @@ param(
     [string]$Y = '',
     [string]$Text = '',
     [string]$Key = '',
+
+    # Typing mode for Type/Turn: Unicode (KEYEVENTF_UNICODE, default) or Vk (plain
+    # virtual-key events for ASCII letters/digits/space, Shift for uppercase). The
+    # paired control distinguishes "wrong focused element" from "WebView2 does not
+    # deliver Unicode keystrokes".
+    [ValidateSet('Unicode', 'Vk')]
+    [string]$Mode = 'Unicode',
 
     # Console / foreground control. Input actions (Click/Type/Key) HIDE this process's
     # console by default so it cannot reclaim the OS foreground after the click hands
@@ -282,27 +299,58 @@ function Build-UnicodeTextInput {
     return , $inputs
 }
 
+# Build ONE keyboard INPUT (down or up) for a virtual-key code.
+function New-KeyInput {
+    param([int]$VirtualKey, [bool]$Up)
+    $in = New-Object QaOverlay.Native+INPUT
+    $in.type = $INPUT_KEYBOARD
+    $k = New-Object QaOverlay.Native+KEYBDINPUT
+    $k.wVk = [uint16]$VirtualKey
+    if ($Up) { $k.dwFlags = $KEYEVENTF_KEYUP } else { $k.dwFlags = [uint32]0 }
+    $in.ki = $k
+    return $in
+}
+
 # Build a down+up key press for one virtual-key code.
 function Build-KeyPressInput {
     param([int]$VirtualKey)
-    $down = New-Object QaOverlay.Native+INPUT
-    $down.type = $INPUT_KEYBOARD
-    $kdown = New-Object QaOverlay.Native+KEYBDINPUT
-    $kdown.wVk = [uint16]$VirtualKey
-    $kdown.dwFlags = [uint32]0
-    $down.ki = $kdown
-
-    $up = New-Object QaOverlay.Native+INPUT
-    $up.type = $INPUT_KEYBOARD
-    $kup = New-Object QaOverlay.Native+KEYBDINPUT
-    $kup.wVk = [uint16]$VirtualKey
-    $kup.dwFlags = $KEYEVENTF_KEYUP
-    $up.ki = $kup
-
     $inputs = [QaOverlay.Native+INPUT[]]::new(2)
-    $inputs[0] = $down
-    $inputs[1] = $up
+    $inputs[0] = New-KeyInput -VirtualKey $VirtualKey -Up $false
+    $inputs[1] = New-KeyInput -VirtualKey $VirtualKey -Up $true
     return , $inputs
+}
+
+# Build VK events for ASCII letters/digits/space (Shift wraps uppercase). Returns
+# $null when the text carries a character Vk mode cannot represent, so the caller
+# REFUSES rather than silently dropping it.
+function Build-VkTextInput {
+    param([string]$TextValue)
+    if ([string]::IsNullOrEmpty($TextValue)) { return , ([QaOverlay.Native+INPUT[]]::new(0)) }
+    $events = New-Object System.Collections.ArrayList
+    foreach ($ch in $TextValue.ToCharArray()) {
+        $isUpper = ($ch -ge [char]'A' -and $ch -le [char]'Z')
+        $isLower = ($ch -ge [char]'a' -and $ch -le [char]'z')
+        $isDigit = ($ch -ge [char]'0' -and $ch -le [char]'9')
+        $isSpace = ($ch -eq [char]' ')
+        if (-not ($isUpper -or $isLower -or $isDigit -or $isSpace)) { return $null }
+        $vk = 0
+        if ($isLower) { $vk = [int][char]::ToUpperInvariant($ch) }
+        elseif ($isUpper) { $vk = [int]$ch }
+        elseif ($isDigit) { $vk = [int]$ch }
+        else { $vk = 0x20 }
+        if ($isUpper) {
+            [void]$events.Add((New-KeyInput -VirtualKey 0x10 -Up $false))
+            [void]$events.Add((New-KeyInput -VirtualKey $vk -Up $false))
+            [void]$events.Add((New-KeyInput -VirtualKey $vk -Up $true))
+            [void]$events.Add((New-KeyInput -VirtualKey 0x10 -Up $true))
+        } else {
+            [void]$events.Add((New-KeyInput -VirtualKey $vk -Up $false))
+            [void]$events.Add((New-KeyInput -VirtualKey $vk -Up $true))
+        }
+    }
+    $arr = [QaOverlay.Native+INPUT[]]::new($events.Count)
+    for ($i = 0; $i -lt $events.Count; $i++) { $arr[$i] = $events[$i] }
+    return , $arr
 }
 
 # ---------------------------------------------------------------------------
@@ -487,12 +535,17 @@ function Invoke-SelfTest {
         Write-Output 'CONTROL 4: PASS (a valid capture request is accepted)'; $passed++
     } else { Write-Output ('CONTROL 4: FAIL (a valid request was refused: ' + $ok + ')'); $failed++ }
 
-    # 5. INPUT PLAN: 'AB' -> 4 Unicode events; Enter -> 2 events with VK 0x0D.
+    # 5. INPUT PLAN (both modes): Unicode 'AB' -> 4 events; Vk 'AB' -> 8 (Shift wraps
+    #    each uppercase); Vk 'ab' -> 4; Vk 'a-b' -> $null (punctuation unsupported);
+    #    Enter -> 2 events with VK 0x0D.
     $textInputs = Build-UnicodeTextInput -TextValue 'AB'
+    $vkVUpper = Build-VkTextInput -TextValue 'AB'
+    $vkVLower = Build-VkTextInput -TextValue 'ab'
+    $vkVBad = Build-VkTextInput -TextValue 'a-b'
     $keyInputs = Build-KeyPressInput -VirtualKey (Get-VirtualKey 'Enter')
-    if ($textInputs.Length -eq 4 -and $keyInputs.Length -eq 2 -and $keyInputs[0].ki.wVk -eq 0x0D) {
-        Write-Output 'CONTROL 5: PASS (unicode plan 4 events for AB; Enter plan 2 events, VK 0x0D)'; $passed++
-    } else { Write-Output 'CONTROL 5: FAIL (the input plan is wrong)'; $failed++ }
+    if ($textInputs.Length -eq 4 -and $null -ne $vkVUpper -and $vkVUpper.Length -eq 8 -and $null -ne $vkVLower -and $vkVLower.Length -eq 4 -and $null -eq $vkVBad -and $keyInputs.Length -eq 2 -and $keyInputs[0].ki.wVk -eq 0x0D) {
+        Write-Output 'CONTROL 5: PASS (Unicode AB=4, Vk AB=8, Vk ab=4, Vk punct refused, Enter=2 VK 0x0D)'; $passed++
+    } else { Write-Output 'CONTROL 5: FAIL (the input plan is wrong in one mode)'; $failed++ }
 
     # 6. KEY MAP: named + single char resolve; an unknown name does NOT.
     $vkEnter = Get-VirtualKey 'Enter'
@@ -701,18 +754,24 @@ if ($Action -eq 'Type') {
         Write-Output 'FOREGROUND_AFTER_CLICK=none'
     }
 
-    $inputs = Build-UnicodeTextInput -TextValue $Text
+    if ($Mode -eq 'Vk') {
+        $inputs = Build-VkTextInput -TextValue $Text
+        if ($null -eq $inputs) { Write-Refusal 'vk-mode-unsupported-char' 'Vk mode supports ASCII letters, digits and space only; use -Mode Unicode for punctuation' }
+    } else {
+        $inputs = Build-UnicodeTextInput -TextValue $Text
+    }
     $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
     $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
 
     Write-Output 'ACTION=Type'
+    Write-Output ('TYPING_MODE=' + $Mode)
     Write-Output ('TEXT_LENGTH=' + $Text.Length)
     Write-Output ('TYPED_EVENTS=' + $sent)
     Write-Output ('EXPECTED_EVENTS=' + $inputs.Length)
     Write-Output ('EVENTS_SENT=' + $sent)
     if ($sent -ne $inputs.Length) {
         Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
-        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned Unicode events'
+        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned typing events'
     }
     Write-Output 'RESULT=OK'
     exit 0
@@ -837,14 +896,20 @@ if ($Action -eq 'Turn') {
     }
 
     # 3) Type the turn, then submit - still in THIS process.
-    $textInputs = Build-UnicodeTextInput -TextValue $Text
+    if ($Mode -eq 'Vk') {
+        $textInputs = Build-VkTextInput -TextValue $Text
+        if ($null -eq $textInputs) { Write-Refusal 'vk-mode-unsupported-char' 'Vk mode supports ASCII letters, digits and space only; use -Mode Unicode for punctuation' }
+    } else {
+        $textInputs = Build-UnicodeTextInput -TextValue $Text
+    }
     $typed = [QaOverlay.Native]::SendInput([uint32]$textInputs.Length, $textInputs, $cbSize)
+    Write-Output ('TYPING_MODE=' + $Mode)
     Write-Output ('TEXT_LENGTH=' + $Text.Length)
     Write-Output ('TYPED_EVENTS=' + $typed)
     Write-Output ('EXPECTED_EVENTS=' + $textInputs.Length)
     if ($typed -ne $textInputs.Length) {
         Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
-        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned Unicode events'
+        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned typing events'
     }
 
     $keyInputs = Build-KeyPressInput -VirtualKey $submitVk

@@ -12295,7 +12295,7 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
 
 Write-Host "Overlay evidence instrument (Spec #3383):" -ForegroundColor Cyan
 
-Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan, console-hide, ASCII)" {
+Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan both modes, console-hide, ASCII)" {
   $out = & powershell -NoProfile -File ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
