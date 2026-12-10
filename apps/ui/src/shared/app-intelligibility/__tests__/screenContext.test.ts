@@ -59,7 +59,9 @@ import {
   type AppSnapshot,
 } from '@/shared/app-agent';
 
-import { buildTurnScreenContext } from '../screenContext';
+import { buildBoundTurnScreenContext, buildTurnScreenContext } from '../screenContext';
+import type { BoundHostingReader, CompanionBinding } from '../companionBinding';
+import type { HostingSnapshot } from '@/shared/app-agent/hosting';
 import type { ScreenRegion } from '../regionSelection';
 import { buildCompanionInjectionFacts } from '../injection';
 import { companionScreenContextContent } from '@/shared/components/companion/companionDispatch';
@@ -674,5 +676,129 @@ describe('buildTurnScreenContext — typed region refusals, before any capture (
       appId: SNAPSHOT_APP,
       reason: 'captureUnavailable',
     });
+  });
+});
+
+describe('buildBoundTurnScreenContext — the binding is read as a WHOLE (#3350 ST-7)', () => {
+  const BOUND_APP = 'qa3350-bound';
+  /** The bound window: this app's OWN installed webview. */
+  const BOUND: CompanionBinding = { appId: BOUND_APP, hostingId: `installed-${BOUND_APP}` };
+  /** A DIFFERENT window of the SAME app — the sibling a defective read would take. */
+  const SIBLING: CompanionBinding = { appId: BOUND_APP, hostingId: 'main' };
+  /** The host-resolved installed window rect (physical px). */
+  const BOUND_RECT = { x: 200, y: 120, width: 500, height: 400 };
+
+  function boundSnapshot(label: string): AppSnapshot {
+    return {
+      appId: BOUND_APP,
+      components: [
+        { ref: `bound-${label}`, component: 'application', label, value: '', actions: [] },
+      ],
+    };
+  }
+
+  /**
+   * A reader over a fixed row set that selects by `hostingId` — the same selection
+   * `PRODUCTION_BOUND_READER` performs — and records every binding it was asked
+   * about. A bound row absent + a sibling row non-null is the vanished world.
+   */
+  function rowsReader(rows: readonly HostingSnapshot[]): {
+    readonly reader: BoundHostingReader;
+    readonly calls: CompanionBinding[];
+  } {
+    const calls: CompanionBinding[] = [];
+    const reader: BoundHostingReader = {
+      async read(binding) {
+        calls.push(binding);
+        return rows.find((row) => row.hostingId === binding.hostingId)?.snapshot ?? null;
+      },
+    };
+    return { reader, calls };
+  }
+
+  beforeEach(() => {
+    replaceInstalledApp(
+      installedEntry(BOUND_APP, 'Bound Fixture', 'Runs in its own window.'),
+    );
+  });
+
+  it('reads the BOUND hosting and captures fresh — the leg is the bound snapshot', async () => {
+    const bound = boundSnapshot('Bound Canvas');
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },
+      { hostingId: BOUND.hostingId, appId: BOUND_APP, snapshot: bound },
+    ]);
+    const invokes = stubInvoke({
+      installed_app_screen_rect: BOUND_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+
+    // REQ-3 — the leg is the BOUND hosting's snapshot, never a projection and
+    // never the sibling's. (The fitter re-materializes the leg, so compare
+    // STRUCTURALLY — the content must be the bound snapshot's, byte for byte.)
+    expect(context.pair.structured.leg).toBe('snapshot');
+    if (context.pair.structured.leg !== 'snapshot') return;
+    expect(context.pair.structured.snapshot).toStrictEqual(bound);
+
+    // The reader was asked EXACTLY once, with the whole binding verbatim.
+    expect(calls).toEqual([BOUND]);
+
+    // The screenshot leg is untouched: ONE fresh capture at the host-resolved rect.
+    expect(invokes).toEqual([
+      { command: 'installed_app_screen_rect', args: { appId: BOUND_APP } },
+      { command: 'capture_target_region', args: { rect: BOUND_RECT } },
+    ]);
+  });
+
+  it('refuses a PARTIAL key with `boundTargetPartial` — ZERO reader calls, ZERO capture calls', async () => {
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },
+    ]);
+    const invokes = stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildBoundTurnScreenContext(
+      { appId: BOUND_APP, hostingId: '' } as CompanionBinding,
+      undefined,
+      reader,
+    );
+
+    // REQ-4 — the observable reason is `boundTargetPartial`, not the seam's
+    // internal `partialBinding` kind.
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: BOUND_APP,
+      reason: 'boundTargetPartial',
+    });
+    // Refused BEFORE any read and BEFORE any capture.
+    expect(calls).toEqual([]);
+    expect(invokes).toEqual([]);
+  });
+
+  it('refuses a VANISHED instance with `boundInstanceGone` — no sibling read, no capture', async () => {
+    // The bound row is ABSENT; the sibling row IS non-null. A substitution would
+    // produce a `context` — the two readings are distinguishable by construction.
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Is Live') },
+    ]);
+    const invokes = stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    // REQ-5 — the typed loss, naming the app.
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: BOUND_APP,
+      reason: 'boundInstanceGone',
+    });
+    // The reader was asked about the BOUND hosting ONLY — never the live sibling.
+    expect(calls).toEqual([BOUND]);
+    expect(calls.some((call) => call.hostingId === SIBLING.hostingId)).toBe(false);
+    // Nothing was captured against a target that could not be read.
+    expect(invokes).toEqual([]);
   });
 });
