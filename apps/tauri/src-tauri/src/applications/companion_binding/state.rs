@@ -171,11 +171,6 @@ impl CompanionBindingState {
         self.lock().binding.replace(binding)
     }
 
-    /// Clear the binding, returning the binding that was cleared (if any).
-    pub fn clear(&self) -> Option<CompanionBinding> {
-        self.lock().binding.take()
-    }
-
     /// Clear ONLY when the current binding is the one for `hosting_id`.
     ///
     /// This is the loss path: a stale window handler (one wired for an earlier
@@ -248,14 +243,6 @@ impl CompanionBindingState {
             Err(reason) => (TeleportOutcome::Refused { reason }, None),
         }
     }
-}
-
-/// The result of `companion_binding_clear` — always returned, never a hang.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompanionBindingClearResult {
-    /// Whether a binding was actually cleared (`false` when there was none).
-    pub cleared: bool,
 }
 
 // ── The window-label vocabulary (pure) ───────────────────────────────────────
@@ -386,18 +373,6 @@ mod tests {
             state.get(),
             Some(binding("mission-monitor", "app-mission-monitor"))
         );
-    }
-
-    #[test]
-    fn clear_reports_what_it_cleared_and_is_idempotent() {
-        let state = CompanionBindingState::default();
-        state.set(binding("wireframe", "app-wireframe"));
-        assert_eq!(
-            state.clear(),
-            Some(binding("wireframe", "app-wireframe"))
-        );
-        assert_eq!(state.clear(), None);
-        assert_eq!(state.get(), None);
     }
 
     #[test]

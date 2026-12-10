@@ -6,7 +6,6 @@
 //! ```text
 //! companion_binding_get       ()                                  -> { binding: CompanionBinding | null }
 //! companion_binding_teleport  { targetLabel, appId, anchorX, anchorY } -> TeleportOutcome
-//! companion_binding_clear     { reason }                          -> { cleared: boolean }   // host-internal callers only
 //!
 //! companion-binding:changed   { binding: CompanionBinding | null, reason: 'teleported' | 'cleared' }
 //! companion-binding:lost      { binding: CompanionBinding, reason: 'windowClosed' | 'windowDestroyed' | 'appRemoved' }
@@ -44,9 +43,9 @@ use crate::infrastructure::comm::bus::EventBus;
 
 use super::state::{
     decide_teleport, BindingChangeReason, BindingLossReason, CompanionBinding,
-    CompanionBindingChanged, CompanionBindingClearResult, CompanionBindingLost,
-    CompanionBindingSnapshot, CompanionBindingState, TeleportOutcome, TeleportRefusalReason,
-    TeleportWindowFacts, COMPANION_BINDING_CHANGED_EVENT, COMPANION_BINDING_LOST_EVENT,
+    CompanionBindingChanged, CompanionBindingLost, CompanionBindingSnapshot, CompanionBindingState,
+    TeleportOutcome, TeleportRefusalReason, TeleportWindowFacts, COMPANION_BINDING_CHANGED_EVENT,
+    COMPANION_BINDING_LOST_EVENT,
 };
 
 // ── Broadcasts (the sanctioned EventBus routes) ──────────────────────────────
@@ -197,17 +196,3 @@ fn resolve_teleport(
     outcome
 }
 
-/// Clear the binding and raise the loss notice. HOST-INTERNAL callers only: the
-/// shipped loss path is the window subscription above; this is the seam an
-/// application-removal caller uses (`BindingLossReason::AppRemoved`).
-#[tauri::command]
-pub fn companion_binding_clear(app: AppHandle, reason: BindingLossReason) -> CompanionBindingClearResult {
-    let cleared = app.state::<CompanionBindingState>().clear();
-    match cleared {
-        Some(binding) => {
-            raise_loss(&app, &binding, reason);
-            CompanionBindingClearResult { cleared: true }
-        }
-        None => CompanionBindingClearResult { cleared: false },
-    }
-}

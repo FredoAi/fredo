@@ -142,11 +142,11 @@ permissions = [
   # Spec #3293 ST-2 — the companion's recorded target binding. Granted to the
   # BUILT-IN window class only: the `installed-<id>` window matches exactly ONE
   # capability (`installed-app-commands.json`), which grants only
-  # `allow-installed-app-invoke`, so an installed document can never write or clear
-  # the companion binding.
+  # `allow-installed-app-invoke`, so an installed document can never write the
+  # companion binding. There is no `clear` grant — the clear is host-internal (the
+  # loss subscription calls the state directly), never an IPC surface.
   "allow-companion-binding-get",
   "allow-companion-binding-teleport",
-  "allow-companion-binding-clear",
   # Spec #3147 ST-2 — the installed-application install pipeline (`installed_apps`).
   "allow-installed-app-install",
   "allow-installed-apps-list",

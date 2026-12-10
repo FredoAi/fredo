@@ -1258,14 +1258,13 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // `companion_binding_get` is the mount seed every webview hydrates
             // from; `companion_binding_teleport` records a successful teleport
             // (typed refusal, never a silent no-op) and broadcasts
-            // `companion-binding:changed` through the EventBus;
-            // `companion_binding_clear` is the host-internal loss seam. The
+            // `companion-binding:changed` through the EventBus. There is NO clear
+            // command — the binding is host-internal on the loss path: the
             // `companion-binding:lost` broadcast is raised by the bound window's
-            // own `CloseRequested`/`Destroyed` subscription. The binding is NEVER
-            // persisted.
+            // own `CloseRequested`/`Destroyed` subscription, which calls the
+            // state's `clear_if` directly. The binding is NEVER persisted.
             applications::companion_binding::commands::companion_binding_get,
             applications::companion_binding::commands::companion_binding_teleport,
-            applications::companion_binding::commands::companion_binding_clear,
             // Spec #3023 ST-2/ST-5/ST-6: the from-source provisioning command
             // surface (Spec #3012) and its module are removed — the native
             // in-process engine needs no build and no download.
