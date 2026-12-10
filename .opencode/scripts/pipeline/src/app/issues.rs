@@ -396,64 +396,166 @@ pub(crate) fn create_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
-/// `edit-issue` — moved VERBATIM out of the dispatcher (ST-4 / AC2).
+/// `edit-issue` — DUAL CHANNEL. A call carries `--title`, `--body-file`, or both,
+/// and the system writes only the channel(s) whose content differs:
+///
+/// * a **title-only** call corrects the record's identity — it is exempt from the
+///   PO-template gate, from the live-round PO-only lock and from the
+///   done/canceled refusal, because a title is the record's identity, not its
+///   scope (AC-1/AC-3/AC-6);
+/// * a call that **supplies a body** keeps every body rule, and the stricter rule
+///   governs the WHOLE call (a `done`/CLOSED issue refuses both fields, never
+///   half the call — AC-6);
+/// * at least one channel is required and a supplied title must be non-blank;
+///   both refusals are named and run BEFORE any tracker read, so "writes
+///   nothing" is true by construction (AC-5);
+/// * idempotency is judged PER FIELD — title by exact string equality (no trim,
+///   no normalization: a title is written as supplied), body by `normalize_body`
+///   equality — and an unchanged call is a printed `NO-OP` that writes nothing
+///   (AC-4).
+///
+/// A call that changes something issues exactly ONE `gh issue edit` invocation
+/// carrying ONLY the changed channels (`--title` then `--body-file`) and appends
+/// exactly ONE `issue.edited` naming the changed `fields` in the fixed order
+/// `title,body`, carrying `title` iff the title changed and `body_hash` iff the
+/// body was rewritten (AC-2).
 pub(crate) fn edit_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     let issue = req_issue(a)?;
-    // Explicit-body-file only: an implicit default could republish a draft
-    // left on disk by an earlier, withdrawn amendment.
-    let body_file = a.body_file.as_deref().ok_or_else(|| anyhow::anyhow!(
-        "edit-issue requires --body-file <path> — the replacement body must be named explicitly (there is no implicit default)"
-    ))?;
-    let new_body = std::fs::read_to_string(body_file)
-        .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", body_file, e))?;
+    let title = a.title.as_deref();
+    let body_file = a.body_file.as_deref();
+    // Channel presence + blank-title refusals, evaluated BEFORE any tracker read
+    // so a refused call writes nothing by construction.
+    if title.is_none() && body_file.is_none() {
+        anyhow::bail!(
+            "edit-issue requires at least one channel: --title <text> and/or --body-file <path> — name what to change (there is no implicit default)"
+        );
+    }
+    if let Some(t) = title {
+        if t.trim().is_empty() {
+            anyhow::bail!(
+                "edit-issue --title is blank (whitespace-only): supply the corrected title text, or omit --title to edit only the body"
+            );
+        }
+    }
+    // The body is read only when supplied: a title-only call never touches it.
+    let new_body = match body_file {
+        Some(f) => Some(
+            std::fs::read_to_string(f)
+                .map_err(|e| anyhow::anyhow!("cannot read body {}: {}", f, e))?,
+        ),
+        None => None,
+    };
     let current = get_issue(issue)?
         .ok_or_else(|| anyhow::anyhow!("edit-issue: issue #{} does not exist or is unreadable", issue))?;
     let phase = current.labels.iter()
         .find_map(|l| phase_from_label(&l.name))
         .unwrap_or(Phase::Backlog);
-    // A closed spec (done = label on an OPEN issue awaiting human close;
-    // canceled = CLOSED) is revised by a NEW issue linked with `--revises`,
-    // never by editing history.
-    if phase == Phase::Done || current.state.eq_ignore_ascii_case("CLOSED") {
-        let msg = if phase == Phase::Done {
-            "issue is done — a closed spec is revised by a NEW issue with --revises, never by editing this one"
-        } else {
-            "issue is canceled — a closed spec is revised by a NEW issue with --revises, never by editing this one"
-        };
-        append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", msg)?;
-        println!("BLOCKED: {}", msg);
+    // The BODY channel's three rules, scoped to a call that supplies a body. A
+    // title-only call skips all three; a combined call keeps them for the WHOLE
+    // call (the stricter rule governs).
+    if let Some(body) = &new_body {
+        // A closed spec (done = label on an OPEN issue awaiting human close;
+        // canceled = CLOSED) is revised by a NEW issue linked with `--revises`,
+        // never by editing history.
+        if phase == Phase::Done || current.state.eq_ignore_ascii_case("CLOSED") {
+            let msg = if phase == Phase::Done {
+                "issue is done — a closed spec is revised by a NEW issue with --revises, never by editing this one"
+            } else {
+                "issue is canceled — a closed spec is revised by a NEW issue with --revises, never by editing this one"
+            };
+            append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        // Triage must not silently rewrite the plan's contract mid-round: once a
+        // round is live (implementation/testing/audit) ONLY the Product Owner —
+        // the contract's author — may replace the body.
+        if matches!(phase, Phase::Implementation | Phase::Testing | Phase::Audit) && a.actor != "product-owner" {
+            let msg = format!(
+                "edit-issue is refused in the {} phase for actor {} — only product-owner may replace the body once a round is live (triage must not rewrite the plan's contract mid-round)",
+                phase.as_str(), a.actor
+            );
+            append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+            println!("BLOCKED: {}", msg);
+            return Ok(());
+        }
+        // The replacement is still a PO backlog draft, so the SAME template gate
+        // `create-issue` applies runs here: an invalid draft names its missing
+        // sections and is never written.
+        let missing = intake_missing_sections(body);
+        if !missing.is_empty() {
+            anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
+        }
+    }
+    // Per-field change detection. The title is compared EXACTLY (no trim, no
+    // normalization: a title is written as supplied); the body keeps the
+    // EOL/trailing-space-insensitive `normalize_body` comparison so a CRLF
+    // round-trip is not mistaken for an edit.
+    let title_changed = title.map(|t| t != current.title).unwrap_or(false);
+    let body_changed = new_body
+        .as_deref()
+        .map(|b| normalize_body(&current.body) != normalize_body(b))
+        .unwrap_or(false);
+    if !title_changed && !body_changed {
+        // The body-only arm's wording is byte-identical to the pre-title-channel
+        // message (R-8).
+        match (title.is_some(), new_body.is_some()) {
+            (true, true) => println!("NO-OP: #{} title and body are unchanged; nothing recorded", issue),
+            (true, false) => println!("NO-OP: #{} title is unchanged; nothing recorded", issue),
+            _ => println!("NO-OP: #{} body is unchanged (identical content); nothing recorded", issue),
+        }
         return Ok(());
     }
-    // Triage must not silently rewrite the plan's contract mid-round: once a
-    // round is live (implementation/testing/audit) ONLY the Product Owner —
-    // the contract's author — may replace the body.
-    if matches!(phase, Phase::Implementation | Phase::Testing | Phase::Audit) && a.actor != "product-owner" {
-        let msg = format!(
-            "edit-issue is refused in the {} phase for actor {} — only product-owner may replace the body once a round is live (triage must not rewrite the plan's contract mid-round)",
-            phase.as_str(), a.actor
-        );
-        append_event(issue, "edit-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
-        println!("BLOCKED: {}", msg);
-        return Ok(());
+    // ONE invocation carrying ONLY the changed channels, `--title` before
+    // `--body-file`.
+    let issue_s = issue.to_string();
+    let mut argv: Vec<&str> = vec!["issue", "edit", issue_s.as_str()];
+    if title_changed {
+        argv.push("--title");
+        argv.push(title.unwrap_or_default());
     }
-    // The replacement is still a PO backlog draft, so the SAME template gate
-    // `create-issue` applies runs here: an invalid draft names its missing
-    // sections and is never written.
-    let missing = intake_missing_sections(&new_body);
-    if !missing.is_empty() {
-        anyhow::bail!("INTAKE INVALID: missing section(s): {}", missing.join(", "));
+    if body_changed {
+        argv.push("--body-file");
+        argv.push(body_file.unwrap_or_default());
     }
-    // Idempotent: identical content records nothing (EOL/trailing-space
-    // insensitive so a CRLF round-trip is not mistaken for an edit).
-    if normalize_body(&current.body) == normalize_body(&new_body) {
-        println!("NO-OP: #{} body is unchanged (identical content); nothing recorded", issue);
-        return Ok(());
+    run_gh(&argv)?;
+    // ONE record naming exactly the changed fields, in the fixed order `title,body`.
+    let hash = new_body
+        .as_deref()
+        .filter(|_| body_changed)
+        .map(|b| body_hash_hex(&normalize_body(b)));
+    let fields = {
+        let mut f: Vec<&str> = Vec::new();
+        if title_changed { f.push("title"); }
+        if body_changed { f.push("body"); }
+        f.join(",")
+    };
+    let new_title = title.unwrap_or_default();
+    let mut attrs: Vec<(&str, &str)> = vec![("issue", issue_s.as_str()), ("fields", fields.as_str())];
+    if title_changed { attrs.push(("title", new_title)); }
+    if let Some(h) = &hash { attrs.push(("body_hash", h.as_str())); }
+    let message = match (title_changed, body_changed) {
+        (true, true) => format!(
+            "replaced issue title and body (body hash {})",
+            hash.as_deref().unwrap_or_default()
+        ),
+        (true, false) => "replaced issue title".to_string(),
+        _ => format!(
+            "replaced issue body (body hash {})",
+            hash.as_deref().unwrap_or_default()
+        ),
+    };
+    append_event_attrs(issue, "issue.edited", &a.actor, phase.as_str(), "success", &message, &attrs)?;
+    match (title_changed, body_changed) {
+        (true, true) => println!(
+            "EDITED: #{} title and body replaced (title \"{}\", body hash {})",
+            issue, new_title, hash.as_deref().unwrap_or_default()
+        ),
+        (true, false) => println!("EDITED: #{} title replaced", issue),
+        _ => println!(
+            "EDITED: #{} body replaced (body hash {})",
+            issue, hash.as_deref().unwrap_or_default()
+        ),
     }
-    let hash = body_hash_hex(&normalize_body(&new_body));
-    run_gh(&["issue", "edit", &issue.to_string(), "--body-file", body_file])?;
-    append_event_attrs(issue, "issue.edited", &a.actor, phase.as_str(), "success",
-        &format!("replaced issue body (body hash {})", hash),
-        &[("issue", &issue.to_string()), ("body_hash", hash.as_str())])?;
-    println!("EDITED: #{} body replaced (body hash {})", issue, hash);
     Ok(())
 }

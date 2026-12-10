@@ -1,7 +1,7 @@
 //! The mock `gh` store — issues, PRs, API, GraphQL and `jq`.
 
 use crate::prelude::*;
-use crate::adapters::mock::{mock_file, mock_next_counter, mock_read, mock_repo_name, mock_write};
+use crate::adapters::mock::{mock_ensure_dir, mock_file, mock_next_counter, mock_read, mock_repo_name, mock_write};
 
 
 pub(crate) fn mock_issue_path(n: u32) -> PathBuf {
@@ -481,6 +481,13 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
             let mut issue = mock_read_issue(n);
             let mut labels: Vec<serde_json::Value> = issue.get("labels").cloned().unwrap_or_else(|| serde_json::json!([]))
                 .as_array().cloned().unwrap_or_default();
+            // Which channels THIS invocation carried. The journal below records it so
+            // a pin can distinguish ONE invocation from two and a title-only call
+            // from one that also re-sent the body. The mock deliberately implements
+            // NO idempotency: a mock that suppressed a re-sent body would hide the
+            // very defect (a silent re-send) the journal exists to catch.
+            let mut title_sent = false;
+            let mut body_sent = false;
             let mut i = 3;
             while i < args.len() {
                 match args[i] {
@@ -498,17 +505,46 @@ pub(crate) fn mock_gh_issue(args: &[&str]) -> anyhow::Result<String> {
                         }
                         i += 2;
                     }
+                    "--title" => {
+                        if let Some(t) = args.get(i + 1) {
+                            issue["title"] = serde_json::json!(*t);
+                        }
+                        title_sent = true;
+                        i += 2;
+                    }
                     "--body-file" => {
                         if let Some(f) = args.get(i + 1) {
                             issue["body"] = serde_json::json!(mock_read(&PathBuf::from(f)).unwrap_or_default());
                         }
+                        body_sent = true;
                         i += 2;
                     }
-                    _ => { i += 1; }
+                    // The `gh issue edit` caller set is CLOSED: `--add-label`,
+                    // `--remove-label`, `--title` and `--body-file` are the only
+                    // flags any caller passes. This arm used to skip an unmodeled
+                    // flag and still return success — the "an unknown flag reads as
+                    // success" shape this simulator exists to catch, so it fails
+                    // loudly and names the flag instead (#3355 / R-7).
+                    other => anyhow::bail!("mock gh issue edit: unsupported flag `{}`", other),
                 }
             }
             issue["labels"] = serde_json::json!(labels);
             mock_write_issue(n, &issue)?;
+            // ONE journal line per `gh issue edit` invocation, written AFTER the
+            // store update so a line can only exist for a write that happened.
+            let journal = mock_file(&["state", "gh-issue-edits", &format!("{}.jsonl", n)]);
+            if let Some(parent) = journal.parent() {
+                mock_ensure_dir(parent);
+            }
+            let line = format!(
+                "{}\n",
+                serde_json::to_string(&serde_json::json!({ "title": title_sent, "body": body_sent }))?
+            );
+            {
+                use std::io::Write as _;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&journal)?;
+                f.write_all(line.as_bytes())?;
+            }
             Ok(String::new())
         }
         "close" => {
