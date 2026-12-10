@@ -9,8 +9,17 @@
  *     CURRENT generation has reported (no flash), and the report is the proof the
  *     overlay's `companion-teleport` listener is armed — the host emits the
  *     re-addressed arrival only after it;
- *   - `width`/`height` are the MEASURED painted box (the host sizes the window to
- *     it, so a resting surface is never a 576 × 314 transparent sheet);
+ *   - `width`/`height` are the window's CLIENT AREA — the webview viewport — NOT
+ *     a content-box measurement of a rendered node. The window is
+ *     `decorationless`, so it has no frame and outer = client area; the painted
+ *     content union (the avatar + the open composer/reply card) + the 8 px gutter
+ *     IS that area. The host passes it to `inner_size` (and applies the ONE
+ *     clamp). The parts contribute their REQUESTED sizes, never their rendered
+ *     rects (the placement clamps a rect to the current viewport, so a rect would
+ *     echo the window — F-3's defect);
+ *   - `composerOpen` is the host's focus edge (ST-3R-9): a user click opens the
+ *     composer, and only the closed→open transition of an already-painted
+ *     surface may request OS focus;
  *   - `present: false` is the `auto-hidden` state, on which the host hides the
  *     window with the surface.
  *
@@ -21,12 +30,31 @@
  */
 import { adapterBridge } from '../../shared/utils/adapterBridge';
 import { isCompanionOverlayWindow } from '../../shared/window-system/windowIdentity';
+import { AVATAR_SM } from '../../shared/components/fredo-avatar/fredoAvatarSizes';
+import { COMPANION_COMPOSER_TESTID } from '../../shared/components/companion/CompanionComposer';
+import {
+  GAME_BUBBLE_TESTID,
+  REPLY_SURFACE_TESTID,
+} from '../../shared/components/companion/SpeechBubble';
+import { overlayContentBox } from '../../shared/components/companion/replySurfaceLayout';
 
 /** The mounted companion surface's test id — the node whose box is the painted box. */
 const COMPANION_SURFACE_TESTID = 'fredo-companion-surface';
 
 /** The away avatar's class (the shipped marker every window renders it with). */
 const COMPANION_AVATAR_SELECTOR = '.fredo-companion-avatar';
+
+/** The composer card's REQUESTED-size stamp (Spec #3383 ST-3R-7). */
+const COMPOSER_BOX_ATTR = 'data-composer-box';
+
+/** The reply/game card's INTRINSIC-size stamp (Spec #3383 ST-3R-7). */
+const REPLY_BOX_ATTR = 'data-reply-box';
+
+/** The reply card and the game card — the two reply-part test ids. */
+const REPLY_PART_SELECTOR = `[data-testid="${REPLY_SURFACE_TESTID}"], [data-testid="${GAME_BUBBLE_TESTID}"]`;
+
+/** The composer card's test id (the composer part + the `composerOpen` fact). */
+const COMPOSER_PART_SELECTOR = `[data-testid="${COMPANION_COMPOSER_TESTID}"]`;
 
 /**
  * The composer's region / screen-scope control family: the toggle, its attached
@@ -98,21 +126,79 @@ export function overlayGenerationFromSearch(search: string): number | null {
   return Number.isSafeInteger(generation) && generation > 0 ? generation : null;
 }
 
+/** Read a part's `WIDTHxHEIGHT` requested-size stamp; `null` when absent/malformed. */
+function readRequestedSize(
+  element: Element | null,
+  attribute: string,
+): { width: number; height: number } | null {
+  const raw = element?.getAttribute(attribute);
+  if (!raw) return null;
+  const match = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(raw.trim());
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { width, height };
+}
+
 /**
- * The measured painted box: the mounted surface's own rect, else the window's
- * client box (the resting floor before the surface mounts).
+ * The overlay window's CLIENT-AREA box: the painted content union + the 8 px
+ * gutter.
+ *
+ * # The box model, stated once
+ *
+ * The overlay window is `decorationless`, so it has NO frame: its OUTER
+ * rectangle and its CLIENT AREA (the webview viewport) are the same rectangle.
+ * This function returns that CLIENT-AREA size — the value the host passes to
+ * `inner_size` — computed as the parts' INTRINSIC union plus the gutter. It is
+ * NOT a content-box measurement of a rendered node: a part's rendered rect is
+ * clamped to the CURRENT viewport by the placement maths, so at a small window
+ * it would echo the window (the defect F-3 records). The parts stamp their
+ * REQUESTED sizes (`data-composer-box`, `data-reply-box`), and the avatar
+ * contributes its measured footprint (or the declared `AVATAR_SM` box).
+ *
+ * Fallback: when NO part is measurable (the jsdom fixture / before the surface
+ * mounts) the window's own client box is reported, which is the honest floor.
  */
 export function readOverlaySurfaceBox(): { width: number; height: number } {
-  if (typeof document !== 'undefined') {
-    const surface = document.querySelector<HTMLElement>(
-      `[data-testid="${COMPANION_SURFACE_TESTID}"]`,
-    );
-    const rect = surface?.getBoundingClientRect();
-    if (rect && rect.width > 0 && rect.height > 0) {
-      return { width: rect.width, height: rect.height };
-    }
+  const avatarElement =
+    typeof document === 'undefined'
+      ? null
+      : document.querySelector<HTMLElement>(COMPANION_AVATAR_SELECTOR);
+  const avatarRect = avatarElement?.getBoundingClientRect();
+  const avatar =
+    avatarRect && avatarRect.width > 0 && avatarRect.height > 0
+      ? { width: avatarRect.width, height: avatarRect.height }
+      : { width: AVATAR_SM.width, height: AVATAR_SM.height };
+  const composer = readRequestedSize(
+    typeof document === 'undefined' ? null : document.querySelector(COMPOSER_PART_SELECTOR),
+    COMPOSER_BOX_ATTR,
+  );
+  const reply = readRequestedSize(
+    typeof document === 'undefined' ? null : document.querySelector(REPLY_PART_SELECTOR),
+    REPLY_BOX_ATTR,
+  );
+  const measurable =
+    (avatarRect !== undefined && avatarRect.width > 0 && avatarRect.height > 0) ||
+    composer !== null ||
+    reply !== null;
+  if (!measurable) {
+    return { width: window.innerWidth, height: window.innerHeight };
   }
-  return { width: window.innerWidth, height: window.innerHeight };
+  return overlayContentBox({ avatar, composer, reply });
+}
+
+/**
+ * Is the composer card mounted? (Spec #3383 ST-3R-9 — the host's focus edge.)
+ *
+ * The composer mounts only on a user click; the report carries this so the host
+ * can request focus on the OPEN edge and never on the show path.
+ */
+export function readOverlayComposerOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.querySelector(COMPOSER_PART_SELECTOR) !== null;
 }
 
 /**
@@ -158,6 +244,15 @@ export function readOverlayRenderedFacts(): OverlayRenderedFacts {
  * carries no valid generation. Nothing here shows, hides or sizes the window: the
  * host owns visibility. `rendered` rides the same payload for the Tester's
  * readings; the host's show gate ignores it.
+ *
+ * `width`/`height` are the window's CLIENT AREA (the webview viewport): for a
+ * decorationless window there is no frame, so outer = client area, and the
+ * painted content union + the 8 px gutter IS that area (see
+ * `readOverlaySurfaceBox`). The host sizes `inner_size` from it.
+ *
+ * `composerOpen` is the host's focus edge (ST-3R-9): the composer mounts only on
+ * a user click, so the host focuses the overlay on the closed→open transition of
+ * an already-painted surface — never on the show path.
  */
 export function reportOverlaySurface(present: boolean): Promise<void> | null {
   if (!isCompanionOverlayWindow()) return null;
@@ -165,12 +260,14 @@ export function reportOverlaySurface(present: boolean): Promise<void> | null {
   if (generation === null) return null;
   const { width, height } = readOverlaySurfaceBox();
   const rendered = readOverlayRenderedFacts();
+  const composerOpen = readOverlayComposerOpen();
   return adapterBridge
     .invoke(COMPANION_OVERLAY_READY_COMMAND, {
       generation,
       width,
       height,
       present,
+      composerOpen,
       rendered,
     })
     .then(() => undefined)

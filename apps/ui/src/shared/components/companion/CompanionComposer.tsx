@@ -927,6 +927,11 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       role="group"
       aria-label={COMPANION_COMPOSER_ARIA_LABEL}
       data-testid={COMPANION_COMPOSER_TESTID}
+      // Spec #3383 ST-3R-7 — the card's REQUESTED size (never the clamped
+      // `placement.width/height`): the overlay window's client area is derived
+      // from the parts' intrinsic sizes, and a part's rendered rect at a small
+      // window is the window again (the placement clamps it).
+      data-composer-box={`${COMPOSER_W}x${boxHeight}`}
       data-composer-placement={placement.placement}
       data-composer-clearance={Math.round(placement.clearance)}
       data-composer-surface={surface}

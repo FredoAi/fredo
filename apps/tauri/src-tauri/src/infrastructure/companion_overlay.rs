@@ -17,7 +17,7 @@
 //! | [`show_over_target`] | the placement: create/reuse, position at `avatarTopLeft − seat`, install the follow subscription |
 //! | [`run_arrival`] | the async arrival (Spec #3383 ST-3R): create hidden, bounded rect wait, position/size, gate-driven show |
 //! | [`retrack`] | the follow subscription (`Moved`/`Resized`/`ScaleFactorChanged`, coalesced ≤16 ms) |
-//! | [`apply_surface_report`] | the surface's paint gate + measured box + presence + the ONE arrival announcement |
+//! | `apply_surface_report` | the surface's paint gate + measured box + presence + the ONE arrival announcement |
 //! | [`on_target_focus_changed`] | hide on `Focused(false)`, restore on `Focused(true)`, the overlay's own focus EXCLUDED |
 //! | [`close_overlay`] | the binding was lost: the surface closes with it |
 //!
@@ -133,6 +133,14 @@ const RETRACK_COALESCE_MS: u64 = 16;
 
 /// How long the surface may stay silent before the show gate's watchdog says so.
 const REPORT_WATCHDOG: Duration = Duration::from_secs(3);
+
+/// How long a requested focus activation may stay unconfirmed before the
+/// handshake guard gives up and re-evaluates visibility (Spec #3383 ST-3R-9).
+///
+/// The target's `Focused(false)` is dispatched synchronously before the overlay's
+/// `WM_SETFOCUS`, so the covering test must tolerate a brief in-flight window —
+/// bounded, so a failed focus can never pin the surface visible.
+const FOCUS_INTENT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The bounded startup wait for the target's client rect (Spec #3383 ST-3R-2).
 ///
@@ -261,6 +269,8 @@ struct SurfaceReport {
     width: f64,
     height: f64,
     present: bool,
+    /// The composer card is mounted (Spec #3383 ST-3R-9 — the focus edge).
+    composer_open: bool,
 }
 
 /// What the show gate decided for one report.
@@ -413,6 +423,9 @@ struct ReportOutcome {
     first_paint: bool,
     /// This report owes the ONE re-addressed arrival announcement.
     announce: bool,
+    /// This report is the USER's composer-open edge: the host should request OS
+    /// focus (Spec #3383 ST-3R-9). Never true on the paint-gate report.
+    focus_surface: bool,
 }
 
 /// Everything the host remembers about the ONE live overlay. Module-scoped (the
@@ -437,6 +450,13 @@ struct OverlayRuntime {
     /// owes it to the placement, immediately after positioning. Emitted at most
     /// once per arrival.
     arrival: ArrivalState,
+    /// The composer's last reported open state (`None` = no report since the last
+    /// placement). The FOCUS EDGE is the `Some(false) → true` transition only, so
+    /// a placement can never produce it (Spec #3383 ST-3R-9).
+    composer_open: Option<bool>,
+    /// A focus activation is in flight: the covering test must not hide the
+    /// surface until it is confirmed (or the bounded watchdog gives up).
+    focus_intent: bool,
     /// The target holds OS focus.
     target_focused: bool,
     /// The overlay itself holds OS focus (the per-window focus flag).
@@ -462,6 +482,8 @@ impl OverlayRuntime {
             box_size: OVERLAY_FLOOR_SIZE,
             gate: ShowGate::new(),
             arrival: ArrivalState::None,
+            composer_open: None,
+            focus_intent: false,
             target_focused: false,
             overlay_focused: false,
             tracked: None,
@@ -492,6 +514,10 @@ impl OverlayRuntime {
             report: None,
         };
         self.arrival = ArrivalState::Deferred;
+        // A placement resets the remembered composer state: its first report can
+        // never read as the user's open edge (ST-3R-9).
+        self.composer_open = None;
+        self.focus_intent = false;
         self.target_focused = target_focused;
         self.overlay_focused = false;
         self.tracked = None;
@@ -521,6 +547,10 @@ impl OverlayRuntime {
         } else {
             ArrivalState::Deferred
         };
+        // Same rule as `begin`: a placement's first report is never the user's
+        // composer-open edge (ST-3R-9).
+        self.composer_open = None;
+        self.focus_intent = false;
         self.target_focused = target_focused;
         self.overlay_focused = false;
         if label_changed {
@@ -569,8 +599,9 @@ impl OverlayRuntime {
     }
 
     /// Apply one surface report: the gate decision, the ONE arrival announcement
-    /// it may owe, and whether it is the first paint. Pure (no window handle), so
-    /// the handshake is unit-pinned.
+    /// it may owe, whether it is the first paint, and the USER's composer-open
+    /// focus edge (Spec #3383 ST-3R-9). Pure (no window handle), so the handshake
+    /// and the focus edge are unit-pinned.
     fn apply_report(&mut self, generation: u64, report: SurfaceReport) -> ReportOutcome {
         let was_painted = self.gate.painted;
         if self.gate.apply_report(generation, report) == ReportDecision::StaleGeneration {
@@ -578,13 +609,23 @@ impl OverlayRuntime {
                 accepted: false,
                 first_paint: false,
                 announce: false,
+                focus_surface: false,
             };
         }
         let announce = self.take_arrival();
+        let first_paint = !was_painted;
+        // The focus edge is the USER's composer-open transition on an
+        // ALREADY-PAINTED surface: the paint-gate report cannot produce it (the
+        // composer mounts only on a click), a placement leaves the remembered
+        // state `None`, and a repeated open never re-fires.
+        let focus_surface =
+            report.composer_open && self.composer_open == Some(false) && !first_paint;
+        self.composer_open = Some(report.composer_open);
         ReportOutcome {
             accepted: true,
-            first_paint: !was_painted,
+            first_paint,
             announce,
+            focus_surface,
         }
     }
 
@@ -810,6 +851,26 @@ impl CompanionOverlay {
             .hide()
             .context("the companion overlay could not be hidden")?;
         tracing::info!(target: TRACE_TARGET, generation = self.generation, reason = "hide", "hid the companion overlay");
+        Ok(())
+    }
+
+    /// Ask the OS to focus the overlay window (Spec #3383 ST-3R-9).
+    ///
+    /// HOST-INTERNAL and called ONLY on the USER's composer-open edge: the overlay
+    /// is created `focused(false)` and the show path must never steal focus (the
+    /// ST-1 probe measured `show()` as non-activating). A user click opens the
+    /// composer; that is the one transition allowed to request focus, so the
+    /// composer's auto-focused textarea receives the keystrokes.
+    pub fn focus(&self) -> Result<()> {
+        self.window
+            .set_focus()
+            .context("the companion overlay could not take focus")?;
+        tracing::info!(
+            target: TRACE_TARGET,
+            generation = self.generation,
+            reason = "composer-focus",
+            "focused the companion overlay for the composer"
+        );
         Ok(())
     }
 }
@@ -1292,26 +1353,19 @@ fn retrack_once(app: &AppHandle) -> Result<()> {
 /// armed, so the ONE owed re-addressed arrival is emitted here — never before the
 /// window exists, which is what let the source's leave branch run against an
 /// absent surface.
-pub fn apply_surface_report(
+///
+/// `rendered` is the Tester's observability block (logged, never gating).
+fn apply_surface_report(
     app: &AppHandle,
     generation: u64,
-    width: f64,
-    height: f64,
-    present: bool,
+    report: SurfaceReport,
     rendered: Option<OverlayRenderedFacts>,
 ) {
     let (hosting, avatar_screen, previous_visible, previous_box, outcome) = {
         let mut runtime = runtime();
         let previous_visible = runtime.visible();
         let previous_box = runtime.box_size;
-        let outcome = runtime.apply_report(
-            generation,
-            SurfaceReport {
-                width,
-                height,
-                present,
-            },
-        );
+        let outcome = runtime.apply_report(generation, report);
         if !outcome.accepted {
             let current = runtime.generation;
             drop(runtime);
@@ -1379,7 +1433,7 @@ pub fn apply_surface_report(
         .and_then(|window| window.scale_factor().ok())
         .unwrap_or(1.0);
     let work = target.as_ref().and_then(work_area);
-    let box_size = clamp_box(width, height, work, scale);
+    let box_size = clamp_box(report.width, report.height, work, scale);
     let origin = window_origin(
         avatar_screen,
         box_size,
@@ -1451,7 +1505,7 @@ pub fn apply_surface_report(
                 );
             }
         } else {
-            let reason = if present {
+            let reason = if report.present {
                 "target-lost-focus"
             } else {
                 "auto-hidden"
@@ -1475,6 +1529,38 @@ pub fn apply_surface_report(
             }
         }
     }
+
+    // Spec #3383 ST-3R-9 — the USER's composer-open edge. The surface is painted
+    // and the user just opened the composer: request OS focus so the composer's
+    // auto-focused textarea receives the keystrokes. The intent is recorded BEFORE
+    // the OS call (so the confirming `Focused(true)` can never race past it) and
+    // is bounded by its own watchdog. The SHOW path never reaches this: a first
+    // report cannot produce the edge (`apply_report`), and a placement resets the
+    // remembered composer state.
+    if outcome.focus_surface {
+        runtime().focus_intent = true;
+        if let Err(error) = overlay.focus() {
+            runtime().focus_intent = false;
+            tracing::warn!(
+                target: TRACE_TARGET,
+                hosting = %label,
+                generation,
+                error = %error,
+                "the companion overlay could not take focus for the composer"
+            );
+        } else {
+            arm_focus_watchdog(app.clone(), generation);
+        }
+    }
+}
+
+/// Is a covering transition suppressed because a focus activation is in flight?
+///
+/// Pure so the handshake guard's decision is unit-pinned (Spec #3383 ST-3R-9): a
+/// surface that is not visible would normally be hidden, but not while the host
+/// is waiting for its own `set_focus()` to be confirmed.
+fn hide_suppressed(visible: bool, focus_intent: bool) -> bool {
+    !visible && focus_intent
 }
 
 /// The covering test: the target lost (`focused == false`) or regained OS focus.
@@ -1482,7 +1568,7 @@ pub fn apply_surface_report(
 /// The overlay's OWN focus is excluded (`is_focused()` + the per-window focus
 /// flag) — a click on the surface must not read as "the target was covered".
 pub fn on_target_focus_changed(app: &AppHandle, hosting_id: &str, focused: bool) {
-    let (generation, hosting, previous, visible) = {
+    let (generation, hosting, previous, visible, focus_intent) = {
         let mut runtime = runtime();
         if runtime.generation == 0 || runtime.hosting_id.as_deref() != Some(hosting_id) {
             // A superseded target's event must never hide a newer overlay.
@@ -1490,6 +1576,10 @@ pub fn on_target_focus_changed(app: &AppHandle, hosting_id: &str, focused: bool)
         }
         let previous = runtime.visible();
         runtime.target_focused = focused;
+        if focused {
+            // The target regaining the front ends any in-flight activation.
+            runtime.focus_intent = false;
+        }
         let overlay_focused = runtime.overlay_focused
             || app
                 .get_webview_window(OVERLAY_WINDOW_LABEL)
@@ -1501,9 +1591,25 @@ pub fn on_target_focus_changed(app: &AppHandle, hosting_id: &str, focused: bool)
             runtime.hosting_id.clone().unwrap_or_default(),
             previous,
             runtime.visible(),
+            runtime.focus_intent,
         )
     };
     if visible == previous {
+        return;
+    }
+    // Spec #3383 ST-3R-9 — tao dispatches the target's `Focused(false)`
+    // synchronously from `WM_KILLFOCUS`, BEFORE the overlay's `WM_SETFOCUS`. While
+    // a focus activation is in flight, a covering transition must not hide the
+    // surface (it would vanish mid-activation). The intent is bounded by its own
+    // watchdog, so this can never pin the surface visible (G-584).
+    if hide_suppressed(visible, focus_intent) {
+        tracing::info!(
+            target: TRACE_TARGET,
+            hosting = %hosting,
+            generation,
+            reason = "focus-handshake",
+            "deferred hiding the companion overlay while its focus activation is in flight"
+        );
         return;
     }
     let Some(overlay) = CompanionOverlay::live(app, generation) else {
@@ -1611,6 +1717,10 @@ fn subscribe_overlay_events(app: &AppHandle, generation: u64) {
                 }
                 let previous = runtime.visible();
                 runtime.overlay_focused = *focused;
+                // Spec #3383 ST-3R-9 — a focus activation is CONFIRMED by our own
+                // `Focused(true)` and ABANDONED by `Focused(false)`: either way the
+                // handshake is over.
+                runtime.focus_intent = false;
                 (
                     runtime.visible(),
                     runtime.visible() != previous,
@@ -1707,6 +1817,74 @@ fn arm_watchdog(generation: u64) {
     });
 }
 
+/// The bounded focus-handshake watchdog (Spec #3383 ST-3R-9).
+///
+/// A requested activation must be CONFIRMED (the overlay's own `Focused(true)`,
+/// which clears the intent) within [`FOCUS_INTENT_TIMEOUT`]. If it is not, the
+/// intent is cleared, the failure is logged (`reason="focus-unconfirmed"`, G-584)
+/// and visibility is re-evaluated so the suppression cannot pin the surface
+/// visible.
+fn arm_focus_watchdog(app: AppHandle, generation: u64) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FOCUS_INTENT_TIMEOUT).await;
+        let (pending, hosting) = {
+            let mut runtime = runtime();
+            if runtime.generation != generation || !runtime.focus_intent {
+                return;
+            }
+            runtime.focus_intent = false;
+            (true, runtime.hosting_id.clone().unwrap_or_default())
+        };
+        if !pending {
+            return;
+        }
+        // The `Focused(true)` event can simply be late; a live read settles it.
+        let focused = app
+            .get_webview_window(OVERLAY_WINDOW_LABEL)
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false);
+        if focused {
+            return;
+        }
+        tracing::warn!(
+            target: TRACE_TARGET,
+            hosting = %hosting,
+            generation,
+            reason = "focus-unconfirmed",
+            "the companion overlay did not confirm its focus within the handshake window"
+        );
+        let (visible, hosting) = {
+            let mut runtime = runtime();
+            if runtime.generation != generation {
+                return;
+            }
+            runtime.overlay_focused = false;
+            (runtime.visible(), runtime.hosting_id.clone().unwrap_or_default())
+        };
+        if !visible {
+            if let Some(overlay) = CompanionOverlay::live(&app, generation) {
+                if let Err(error) = overlay.hide() {
+                    tracing::warn!(
+                        target: TRACE_TARGET,
+                        hosting = %hosting,
+                        generation,
+                        error = %error,
+                        "the companion overlay could not be hidden after an unconfirmed focus"
+                    );
+                } else {
+                    tracing::info!(
+                        target: TRACE_TARGET,
+                        hosting = %hosting,
+                        generation,
+                        reason = "focus-unconfirmed",
+                        "hid the companion overlay (the focus activation failed)"
+                    );
+                }
+            }
+        }
+    });
+}
+
 // ── The ONE webview-facing command ───────────────────────────────────────────
 
 /// The overlay surface's paint gate AND layout/presence report (Spec #3383).
@@ -1723,6 +1901,11 @@ fn arm_watchdog(generation: u64) {
 /// the report line so the Tester can read the values the MCP bridge cannot reach
 /// in a runtime-created webview.
 ///
+/// `composerOpen` is the host's focus edge (Spec #3383 ST-3R-9): an ABSENT key is
+/// `None` (never an explicit null — G-413) and reads as "closed", so the host
+/// focuses the overlay only on the closed→open transition of an already-painted
+/// surface and never on the show path.
+///
 /// Granted ONLY to the `companion-overlay` class
 /// (`capabilities/overlay-commands.json`), never to a built-in window.
 #[tauri::command]
@@ -1732,9 +1915,20 @@ pub fn companion_overlay_ready(
     width: f64,
     height: f64,
     present: bool,
+    composer_open: Option<bool>,
     rendered: Option<OverlayRenderedFacts>,
 ) {
-    apply_surface_report(&app, generation, width, height, present, rendered);
+    apply_surface_report(
+        &app,
+        generation,
+        SurfaceReport {
+            width,
+            height,
+            present,
+            composer_open: composer_open.unwrap_or(false),
+        },
+        rendered,
+    );
 }
 
 #[cfg(test)]
@@ -1746,6 +1940,17 @@ mod tests {
             width,
             height,
             present,
+            composer_open: false,
+        }
+    }
+
+    /// A report from a surface whose composer is OPEN.
+    fn composer_report(width: f64, height: f64) -> SurfaceReport {
+        SurfaceReport {
+            width,
+            height,
+            present: true,
+            composer_open: true,
         }
     }
 
@@ -2196,5 +2401,116 @@ mod tests {
         assert!(defaults.contains("avatar=none"));
         assert!(defaults.contains("regionControl=none"));
         assert!(defaults.contains("replyTextLength=none"));
+    }
+
+    /// ST-3R-9 / ST-3R-10(c) — the FOCUS EDGE is the USER's composer-open
+    /// transition on an ALREADY-PAINTED surface: the paint-gate report, a
+    /// placement's first report and a repeated open never focus.
+    #[test]
+    fn only_the_user_composer_open_edge_requests_focus() {
+        // The paint-gate report (composer closed) never focuses.
+        let mut runtime = OverlayRuntime::new();
+        runtime.begin(
+            3,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        let first = runtime.apply_report(3, report(96.0, 116.0, true));
+        assert!(first.accepted && first.first_paint);
+        assert!(!first.focus_surface, "the paint gate never focuses");
+
+        // The user's open edge: closed → open on the painted surface.
+        let opened = runtime.apply_report(3, composer_report(416.0, 222.0));
+        assert!(opened.accepted && !opened.first_paint);
+        assert!(opened.focus_surface, "the closed→open edge focuses");
+
+        // A repeated open never re-fires.
+        let repeated = runtime.apply_report(3, composer_report(416.0, 222.0));
+        assert!(!repeated.focus_surface, "a repeated open must not re-focus");
+
+        // A close re-arms the edge for the NEXT open.
+        let closed = runtime.apply_report(3, report(96.0, 116.0, true));
+        assert!(!closed.focus_surface);
+        let reopened = runtime.apply_report(3, composer_report(416.0, 222.0));
+        assert!(
+            reopened.focus_surface,
+            "a later closed→open edge focuses again"
+        );
+
+        // A FRESH instance whose FIRST report has the composer open: first paint.
+        let mut fresh = OverlayRuntime::new();
+        fresh.begin(
+            4,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        let fresh_open = fresh.apply_report(4, composer_report(416.0, 222.0));
+        assert!(fresh_open.first_paint);
+        assert!(
+            !fresh_open.focus_surface,
+            "a fresh first report never focuses"
+        );
+
+        // A STALE generation never focuses AND never stores the composer state.
+        let mut stale_runtime = OverlayRuntime::new();
+        stale_runtime.begin(
+            5,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        let _ = stale_runtime.apply_report(5, report(96.0, 116.0, true));
+        let stale = stale_runtime.apply_report(9, composer_report(416.0, 222.0));
+        assert!(!stale.accepted && !stale.focus_surface);
+        assert_eq!(
+            stale_runtime.composer_open,
+            Some(false),
+            "a stale report must not store the composer state"
+        );
+
+        // After a PLACEMENT (retarget), the first report with composer=open does
+        // NOT focus; the NEXT closed→open does.
+        let mut reused = OverlayRuntime::new();
+        reused.begin(
+            6,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        let _ = reused.apply_report(6, report(96.0, 116.0, true));
+        reused.retarget(
+            "installed-fixture",
+            (300.0, 220.0),
+            (380.0, 300.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        let after_placement = reused.apply_report(6, composer_report(416.0, 222.0));
+        assert!(
+            !after_placement.focus_surface,
+            "a placement's first report never focuses"
+        );
+        let _ = reused.apply_report(6, report(96.0, 116.0, true));
+        let after_placement_edge = reused.apply_report(6, composer_report(416.0, 222.0));
+        assert!(
+            after_placement_edge.focus_surface,
+            "the next closed→open edge focuses"
+        );
+
+        // The handshake guard's decision is pure: an in-flight activation
+        // suppresses ONLY a hide, and never a visible surface.
+        assert!(hide_suppressed(false, true), "an in-flight activation suppresses a hide");
+        assert!(!hide_suppressed(false, false), "without an intent the hide runs");
+        assert!(!hide_suppressed(true, true), "a visible surface is never suppressed");
     }
 }

@@ -278,6 +278,48 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     });
     expect(overlayReports()).toHaveLength(0);
   });
+
+  // Spec #3383 ST-3R-7 / ST-3R-9 — opening the composer re-reports the INTRINSIC
+  // client-area box (not the window echo) and the `composerOpen` focus edge.
+  it('(e) opening the composer re-reports the intrinsic box and composerOpen:true; closing returns to the floor', async () => {
+    setRoute('overlay', '&generation=9');
+    renderCompanion();
+
+    await waitFor(() => expect(overlayReports()).toHaveLength(1));
+    expect(overlayReports()[0][1]).toMatchObject({
+      width: FLOOR_WIDTH,
+      height: FLOOR_HEIGHT,
+      composerOpen: false,
+    });
+
+    // The user opens the composer: the card mounts with its REQUESTED box.
+    const card = document.createElement('div');
+    card.setAttribute('data-testid', 'fredo-companion-composer');
+    card.setAttribute('data-composer-box', '400x92');
+    await act(async () => {
+      document.body.appendChild(card);
+    });
+
+    await waitFor(() => expect(overlayReports()).toHaveLength(2));
+    // max(avatar 80, composer 400) + 2 × 8 = 416; 100 + clearance 14 + 92 + 16 = 222.
+    expect(overlayReports()[1][1]).toMatchObject({
+      width: 416,
+      height: 222,
+      present: true,
+      composerOpen: true,
+    });
+
+    // Closing it returns to the resting floor box.
+    await act(async () => {
+      card.remove();
+    });
+    await waitFor(() => expect(overlayReports()).toHaveLength(3));
+    expect(overlayReports()[2][1]).toMatchObject({
+      width: FLOOR_WIDTH,
+      height: FLOOR_HEIGHT,
+      composerOpen: false,
+    });
+  });
 });
 
 describe('overlayGenerationFromSearch (pure)', () => {

@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { useCompanion } from '../../contexts/CompanionContext';
 import type { CompanionPosition, CompanionState } from '../../contexts/CompanionContext';
 import { SpeechBubble } from './SpeechBubble';
-import { completeAvatarRect } from './replySurfaceLayout';
+import { completeAvatarRect, overlayAvatarSeat } from './replySurfaceLayout';
 import type { ReplyAvatarRect, ReplySurfaceBounds } from './replySurfaceLayout';
 import { TicTacToe } from './features/tictactoe';
 import {
@@ -1261,6 +1261,26 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       setDisplayPos({ x: x ?? 0, y: y ?? 0 });
     }, [x, y]);
 
+    // Spec #3383 ST-3R-8 — the COMPANION-OVERLAY window keeps its avatar in the
+    // bottom-left gutter cell of the window's CURRENT client box. The host
+    // grows/shrinks the window around the fixed avatar SCREEN anchor
+    // (`avatarScreenTopLeft − avatar_seat(boxHeight)`), so when the box height
+    // changes the seat must move with it — otherwise growing the window for the
+    // composer would lift the avatar on screen by `boxH − 116` px. The seat
+    // surface and the built-in windows' away overlay are untouched.
+    useEffect(() => {
+      if (surface !== 'overlay' || !isCompanionOverlayWindow()) return;
+      const applySeat = () => {
+        const seat = overlayAvatarSeat(window.innerHeight);
+        setDisplayPos((previous) =>
+          previous.x === seat.x && previous.y === seat.y ? previous : seat,
+        );
+      };
+      applySeat();
+      window.addEventListener('resize', applySeat);
+      return () => window.removeEventListener('resize', applySeat);
+    }, [surface]);
+
     // Respond to context animState (message show -> 'talk', hide -> 'idle').
     // Ignore during an active teleport sequence.
     //
@@ -1316,8 +1336,18 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // Spec #3293 ST-3 round 3 (P-1) — this entry owns the teleport timer: clear
       // any previous teleport release before arming this one.
       clearTeleportTimer();
-      teleport(dest.x, dest.y);
-      setDisplayPos(dest);
+      // Spec #3383 ST-3R-8 — in the COMPANION-OVERLAY window the avatar is
+      // anchored to the bottom-left gutter cell of the window's CURRENT client
+      // box: the host grows the window UPWARD around the fixed screen anchor, so
+      // the seat must move with the box height (the arrival payload is the FLOOR
+      // instance of the same cell — `(8, 8)` at 96 × 116). The seat surface and
+      // the away overlay inside a BUILT-IN window keep the payload verbatim.
+      const seat =
+        surface === 'overlay' && isCompanionOverlayWindow()
+          ? overlayAvatarSeat(typeof window === 'undefined' ? 116 : window.innerHeight)
+          : dest;
+      teleport(seat.x, seat.y);
+      setDisplayPos(seat);
       playAnim('teleport-in');
 
       teleportTimerRef.current = setTimeout(() => {
@@ -1326,7 +1356,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         playAnim('idle');
         setState('idle');
       }, ANIM_DURATION['teleport-in'] + 50);
-    }, [clearTimer, clearTeleportTimer, teleport, playAnim, setState]);
+    }, [clearTimer, clearTeleportTimer, teleport, playAnim, setState, surface]);
 
     const startTeleportOut = useCallback((dest: { x: number; y: number }) => {
       clearTimer();

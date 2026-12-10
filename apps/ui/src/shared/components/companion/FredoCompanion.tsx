@@ -22,7 +22,11 @@ import type { CompanionBinding } from '../../app-intelligibility/companionBindin
 // Spec #3383 ST-3R-4 — the overlay's surface report: the ONE production caller of
 // `companion_overlay_ready` (the paint gate + measured box + presence the host
 // needs, and the proof this window's teleport listener is armed).
-import { reportOverlaySurface } from '../../../applications/companion-overlay/overlaySurfaceReport';
+import {
+  readOverlayComposerOpen,
+  readOverlaySurfaceBox,
+  reportOverlaySurface,
+} from '../../../applications/companion-overlay/overlaySurfaceReport';
 import {
   COMPANION_BINDING_CHANGED_EVENT,
   COMPANION_BINDING_LOST_EVENT,
@@ -199,34 +203,93 @@ export const FredoCompanion: React.FC = () => {
     };
   }, [markAway, teleport]);
 
-  // Spec #3383 ST-3R-4 — the overlay's surface report: the ONE production caller
-  // of `companion_overlay_ready`. It runs only AFTER the `companion-teleport`
-  // listener above has resolved (the report is the host's proof the listener is
-  // armed, so the host may then deliver the re-addressed arrival), and re-reports
-  // on a box change (`ResizeObserver`) and on the auto-hidden transition (a
-  // transparent, contentless window still blocks clicks over the third-party app,
-  // so the host must hide it). Every invoke is caught and logged — never an
-  // unhandled rejection (G-584).
+  // Spec #3383 ST-3R-4 / ST-3R-7 — the overlay's surface report: the ONE
+  // production caller of `companion_overlay_ready`. It runs only AFTER the
+  // `companion-teleport` listener above has resolved (the report is the host's
+  // proof the listener is armed, so the host may then deliver the re-addressed
+  // arrival), and it re-reports when the CONTENT changes:
+  //
+  //   - a `ResizeObserver` on the PARTS the box is derived from (the avatar, the
+  //     composer card, the reply/game card) — not `document.body`, whose box is
+  //     the window and therefore never changes when a `position: fixed` part
+  //     opens (the F-3 defect);
+  //   - a `MutationObserver` on the body for a part MOUNT/UNMOUNT (composer
+  //     open/close, reply appear/disappear, TicTacToe) and for a REQUESTED-size
+  //     change (`data-composer-box` / `data-reply-box`);
+  //   - the `isAutoHidden` dependency (a transparent, contentless window still
+  //     blocks clicks over the third-party app, so the host must hide it).
+  //
+  // Reads are rAF-coalesced and DEDUPED by the last sent
+  // `{width, height, present, composerOpen}`, so a mutation storm (streaming
+  // text) produces one invoke per real change, never one per mutation. Every
+  // invoke is caught and logged — never an unhandled rejection (G-584).
   useEffect(() => {
     if (!IS_TAURI || !isCompanionOverlayWindow()) return;
     let cancelled = false;
-    let observer: ResizeObserver | null = null;
-    const send = () => {
-      if (cancelled) return;
-      void reportOverlaySurface(!isAutoHiddenRef.current);
+    let frame: number | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let mutationObserver: MutationObserver | null = null;
+    let lastSent: string | null = null;
+
+    const parts = (): HTMLElement[] => {
+      const found = document.querySelectorAll<HTMLElement>(
+        '.fredo-companion-avatar, [data-testid="fredo-companion-composer"], ' +
+          '[data-testid="fredo-reply-surface"], [data-testid="fredo-game-bubble"]',
+      );
+      return Array.from(found);
     };
+
+    /** Re-target the part observer: a part that mounted/unmounted changes the box. */
+    const observeParts = () => {
+      if (!resizeObserver) return;
+      resizeObserver.disconnect();
+      for (const part of parts()) resizeObserver.observe(part);
+    };
+
+    const send = () => {
+      frame = null;
+      if (cancelled) return;
+      const present = !isAutoHiddenRef.current;
+      const { width, height } = readOverlaySurfaceBox();
+      const composerOpen = readOverlayComposerOpen();
+      const key = `${width}x${height}|${present}|${composerOpen}`;
+      if (key === lastSent) return; // dedupe: one invoke per real change
+      lastSent = key;
+      void reportOverlaySurface(present);
+    };
+
+    const schedule = () => {
+      if (cancelled || frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        observeParts();
+        send();
+      });
+    };
+
     const armed = teleportListenerArmedRef.current ?? Promise.resolve();
     void armed.then(() => {
       if (cancelled) return;
-      send();
       if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(() => send());
-        observer.observe(document.body);
+        resizeObserver = new ResizeObserver(() => schedule());
+        observeParts();
       }
+      if (typeof MutationObserver !== 'undefined') {
+        mutationObserver = new MutationObserver(() => schedule());
+        mutationObserver.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-composer-box', 'data-reply-box'],
+        });
+      }
+      // The FIRST report is immediate (the paint gate); later ones are coalesced.
+      send();
     });
     return () => {
       cancelled = true;
-      observer?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [isAutoHidden]);
 
