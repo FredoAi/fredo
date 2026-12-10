@@ -144,21 +144,51 @@
       (`overlay-evidence.ps1 -Action Capture -WindowLabel companion-overlay -OutPath
       .opencode/tmp/3383/e2e/f3-<anchor>.png`). The avatar's on-screen top-left is window origin + the
       `avatar=` rect × scale.
-  - **Expected:** each arrival's AVATAR top-left tracks ITS anchor (±2 px) — the `[seam]` half from the
-    report, the `[live]` half from the capture (the avatar sits at the SAME place in the window in both
-    states). The measured box sits INSIDE `[96 × 116, 576 × 314]` — the resting report reads
-    ~96 × 116, the composer-open report ~416 × 314 — and is NEVER fixed at the 576 × 314 ceiling.
-    **A box that never changes emits NO `resized` line**: the resting box must therefore be read from
-    the FIRST line that carries `width=`/`height=`, and its absence is a reading (no resize), not a
-    missing measurement.
-  - **Control (FAIL):** a window fixed at the declared ceiling passes "drawn over the target" and
-    reddens this row — and it blocks every click in that rectangle over the third-party app while
-    Fredo merely sits there (UI/UX §1 refuses it by name). A window sized to the TARGET's rect is the
-    other forbidden shape (it swallows clicks meant for the app, contradicting R-2.2). An overlay
-    pinned to a fixed screen position ignores the anchor: the SECOND arrival reads the FIRST anchor.
+  - **Expected — the BOX is DERIVED from the declared design constants, never copied from the report
+    and never from the code's own helper.** Operands (plan inputs, not runtime arithmetic):
+    `AVATAR_SM` 80 × 100, `REPLY_MARGIN` 8, `REPLY_AVATAR_CLEARANCE` 14, `COMPOSER_W` 400, and the
+    composer's declared resting height 92.
+    - **resting (avatar only):** `(80 + 2×8) × (100 + 2×8)` = **96 × 116**;
+    - **composer open:** `(max(80, 400) + 2×8) × (100 + 14 + 92 + 2×8)` = **416 × 222**, growing toward
+      the DECLARED WORST CASE **416 × 314** only when the textarea is at its declared maximum AND the
+      order-ticker row is up;
+    - the box is **never** the 314 ceiling while merely open, and **never the target's client rect** —
+      this spec forbids a full-target-size transparent sheet, which would swallow clicks meant for the
+      third-party app (the issue's own constraint, UI/UX §1).
+  - **Expected — POSITION comes from an INDEPENDENT source (the target, not the overlay's report):** the
+    avatar's screen top-left equals the TARGET's client-area origin
+    (`invoke('hosting_screen_rect', {hostingId:'installed-<id>'})`) + the requested anchor (±2 px), and
+    the overlay's box lies INSIDE the target's client rect. Each arrival's avatar tracks ITS OWN anchor.
+  - **Expected — capture ⊕ report AGREE:** the capture shows the content FILLING the reported box with
+    NO clipping (the composer's labels, textarea and chips fully visible), and the painted content
+    matches the reported `width=`/`height=`. A self-consistent WRONG box — code and report wrong the
+    same way — therefore still reddens: against the target's rect (positioning) and/or the capture
+    (clipping).
+  - **Box model, stated so it cannot drift:** the report's `width`/`height` is the window's CLIENT AREA
+    (the webview viewport; the window is decorationless, so outer = client area) and the content fills
+    it inside the 8 px gutter. A report that changes box model without saying so would keep this row
+    green on paper while moving the defect into the capture leg — record which box model the numbers
+    came from.
+  - **One arithmetic reconciliation — record it, do not adjudicate it:** the declared resting composer
+    height (92) and the shipped helper `composerBoxHeight({textHeight: 64, hasSubjectRow: true,
+    hasTicker: false})` (`CompanionComposer.tsx:211-223`, `COMPOSER_PAD = 4`) differ by
+    `COMPOSER_PAD × 2 = 8`, so a correct build may measure **416 × 230** rather than 222. Record the
+    MEASURED box; a delta of exactly that 8 px is a DECLARED-DERIVATION VARIANCE for the Architect to
+    reconcile (a plan-input arithmetic point) — never a product FAIL, and never a silent pass.
+  - **Control (FAIL):** a window fixed at the 576 × 314 ceiling while merely RESTING (it passes "drawn
+    over the target" and blocks every click in that rectangle over the third-party app — UI/UX §1
+    refuses it by name); a window sized to the TARGET's client rect (the forbidden sheet — it swallows
+    clicks meant for the app, contradicting R-2.2); a CLIPPED composer (the capture cuts a label, the
+    textarea or a chip, so the box is smaller than the content it reports); a report that agrees with
+    the code but NOT with the capture (a self-consistent wrong box); an overlay pinned to a fixed
+    screen position (the SECOND arrival reads the FIRST anchor).
   - **Edge:** record all three readings. A scale-factor mistake reads a constant offset proportional to
     the anchor; a seat/frame mistake a constant offset independent of it. The capture is the only
-    channel that shows the RENDERED state — do not substitute a geometry read for it.
+    channel that shows the RENDERED state — do not substitute a geometry read for it. **A box that
+    never changes emits NO `resized` line:** the resting box must therefore be read from the FIRST line
+    that carries `width=`/`height=`, and its absence is a reading (no resize), not a missing
+    measurement. Do not compute the expectation from the report's own numbers or from
+    `composerBoxHeight` — that is the circular form this row exists to replace.
 
 - [ ] **F-4 [live] + [seam] Exactly ONE companion, before / during / after.**
       Count `.fredo-companion-avatar` in `main` and in the target (both DOM-readable) at three
