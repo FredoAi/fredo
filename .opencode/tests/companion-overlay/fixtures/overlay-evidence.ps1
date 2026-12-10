@@ -1,0 +1,583 @@
+# Spec #3383 - companion-overlay : the OVERLAY EVIDENCE instrument (committed fixture)
+#
+# WHY THIS FILE EXISTS (the second-round standing instrument gap, G-180)
+#   The companion overlay is a RUNTIME-CREATED Tauri webview (`companion-overlay`,
+#   built by infrastructure/companion_overlay.rs). The Tester proved live, two rounds
+#   running, that the MCP bridge's JS channel cannot reach it: every `execute_js`
+#   against `companion-overlay` times out (Request timeout after 2000ms) even while
+#   the window is visible, and an injected localStorage side-effect never runs. The
+#   app's OWN bundle in the overlay DOES run (it reports companion_overlay_ready).
+#   And a SHELL-PROCESS native capture (fixtures/capture-screen.ps1) steals focus, so
+#   the overlay - which correctly hides when its target is not frontmost - is not
+#   capturable. The consequence: F-5/F-27/F-28/F-29/F-30/F-33 and the DOM halves of
+#   F-3/F-4/F-11/F-13/F-17/F-24/F-32 could not be witnessed. No row failed on
+#   product evidence.
+#
+#   This instrument closes that gap with TWO levers, neither of which touches the
+#   overlay's JS channel:
+#
+#   (1) NATIVE CAPTURE FROM THE APP PROCESS. The pinned plugin
+#       (tauri-plugin-mcp-bridge 0.12.0, `capture_native_screenshot`) exposes a
+#       WebSocket command on the bridge port. Its handler (websocket.rs ->
+#       handle_capture_screenshot -> commands::capture_native_screenshot) resolves a
+#       `windowLabel` to a `WebviewWindow` and calls the plugin's NATIVE viewport
+#       capture (Windows: WebView2 CapturePreview). That path is NATIVE - no JS, no
+#       eval - so it succeeds on a webview whose JS channel is wedged, and it never
+#       touches the desktop foreground (unlike a shell screen capture). The MCP
+#       `tauri_webview_screenshot` tool DOES call this same command, but only AFTER
+#       its client-side `ensureReady()` gate runs `execute_js` (registerScript +
+#       waitForResolveRefHelper) in the target window - which is exactly what times
+#       out on the overlay. This script speaks the raw command directly, skipping
+#       that gate. It is a capture of the OVERLAY'S OWN viewport, taken from the app
+#       process.
+#
+#   (2) REAL OS INPUT (Win32 SendInput). A real left click at absolute screen
+#       coordinates (to focus the overlay's composer) and real keyboard input (to
+#       type a turn and press Enter). No window message, no injected JS, no
+#       automation-pattern click: a genuine OS input event, the same kind a user
+#       produces. The target-activation caveat is the SAME one window-control.ps1
+#       documents (Windows foreground lock) - this instrument does not pretend to
+#       solve activation; it drives input at a point the caller has already proven
+#       receives it.
+#
+# WHAT IT MAY DO (and nothing else)
+#   A CLOSED action set: Capture (native viewport capture of -WindowLabel), Click
+#   (one SendInput left click), Type (SendInput Unicode text), Key (one SendInput
+#   named key), SelfTest (hermetic). It sends exactly ONE fixed WebSocket command
+#   (`capture_native_screenshot`) with typed arguments. It has NO free-form command,
+#   NO script/expression parameter, NO eval, and NO write-and-execute seam: the
+#   `windowLabel` is a window label (data), never code.
+#
+# EXIT CODES (distinct states, never coerced - G-315 / G-470)
+#   0  OK: the capture was written and read back, or the input was delivered, or
+#      -SelfTest passed every control.
+#   1  USAGE: a parameter binder error (e.g. an -Action outside the closed set).
+#   2  REFUSED: the instrument could not run - bad argument, bridge unreachable,
+#      the command returned success=false, the data URL could not be decoded/written,
+#      or -SelfTest reddened a control.
+#   3  FAILED_DRIVE: SendInput inserted fewer events than the plan expected, or the
+#      cursor could not be placed, so the input was not delivered.
+#   An absence is a first-class READING (exit 2 with REASON=...), never a PASS.
+#
+# USAGE (the tester's allowlisted form - `powershell -File .opencode/tests/*`)
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Capture -WindowLabel companion-overlay `
+#       -OutPath .opencode/tmp/3383/e2e/overlay-composer.png
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Click -X 640 -Y 520
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Type -Text "hello from the overlay"
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Key -Key Enter
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
+#
+#   -Port defaults to 9223; for an isolated env pass -Manifest <env-root>/manifest.json
+#   (the script reads ports.mcp) or the explicit -Port.
+#
+# THIS FILE IS ASCII ONLY ON PURPOSE: PowerShell 5.1 decodes a BOM-less .ps1 through
+# the local ANSI code page, and a non-ASCII character inside a quoted string can
+# terminate the string and unparse the whole script. -SelfTest asserts this property.
+
+[CmdletBinding()]
+param(
+    [ValidateSet('Capture', 'Click', 'Type', 'Key', 'SelfTest')]
+    [string]$Action = 'Capture',
+
+    # The window to capture (a label, never code). Default is this spec's overlay.
+    [string]$WindowLabel = 'companion-overlay',
+
+    # Bridge endpoint. -Manifest (optional) overrides -Port from its ports.mcp.
+    # (Named -BridgeHost, not -Host: $Host is a PowerShell automatic read-only variable.)
+    [string]$BridgeHost = '127.0.0.1',
+    [int]$Port = 9223,
+    [string]$Manifest = '',
+
+    # Capture options (Format validated by hand so a bad value is exit 2, not a binder crash).
+    [string]$Format = 'png',
+    [int]$Quality = 100,
+    [int]$MaxWidth = 0,
+    [string]$OutPath = '',
+    [int]$TimeoutMs = 15000,
+
+    # Input options (declared as strings so a missing/unparseable value is THIS script's
+    # named refusal, never an opaque binder exit).
+    [string]$X = '',
+    [string]$Y = '',
+    [string]$Text = '',
+    [string]$Key = '',
+
+    [switch]$SelfTest
+)
+
+$ErrorActionPreference = 'Stop'
+
+Add-Type -Namespace QaOverlay -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)]
+public struct POINT { public int X; public int Y; }
+[StructLayout(LayoutKind.Sequential)]
+public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public System.IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Sequential)]
+public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public System.IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Explicit)]
+public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public MOUSEINPUT mi; [FieldOffset(4)] public KEYBDINPUT ki; }
+[DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int cbSize);
+[DllImport("user32.dll", SetLastError = true)] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+'@
+
+# INPUT.type / flags
+$INPUT_MOUSE = [uint32]0
+$INPUT_KEYBOARD = [uint32]1
+$MOUSEEVENTF_LEFTDOWN = [uint32]0x0002
+$MOUSEEVENTF_LEFTUP = [uint32]0x0004
+$KEYEVENTF_KEYUP = [uint32]0x0002
+$KEYEVENTF_UNICODE = [uint32]0x0004
+
+# ---------------------------------------------------------------------------
+# Receipt / refusal helpers
+# ---------------------------------------------------------------------------
+
+function Write-Refusal {
+    param([string]$Code, [string]$State)
+    Write-Output ("REASON=" + $Code)
+    if (-not [string]::IsNullOrWhiteSpace($State)) { Write-Output ("STATE=" + $State) }
+    Write-Output 'RESULT=REFUSED'
+    exit 2
+}
+
+function Write-FailedDrive {
+    param([string]$Code, [string]$State)
+    Write-Output ("REASON=" + $Code)
+    if (-not [string]::IsNullOrWhiteSpace($State)) { Write-Output ("STATE=" + $State) }
+    Write-Output 'RESULT=FAILED_DRIVE'
+    exit 3
+}
+
+# ---------------------------------------------------------------------------
+# Pure helpers (also driven by -SelfTest)
+# ---------------------------------------------------------------------------
+
+# Decode a `data:image/(png|jpeg);base64,<payload>` URL to bytes.
+# Returns $null for anything that is not exactly that shape (the non-vacuity close:
+# a decoder that accepted everything would prove nothing).
+function Decode-DataUrl {
+    param([string]$DataUrl)
+    if ([string]::IsNullOrWhiteSpace($DataUrl)) { return $null }
+    if ($DataUrl -notmatch '^data:image/(png|jpeg);base64,(.+)$') { return $null }
+    try { return , [Convert]::FromBase64String($Matches[2]) } catch { return $null }
+}
+
+# Validate a capture request; return '' when acceptable, else a refusal code.
+function Test-CaptureRequest {
+    param([string]$FormatValue, [int]$QualityValue, [int]$MaxWidthValue, [string]$OutPathValue)
+    if ([string]::IsNullOrWhiteSpace($OutPathValue)) { return 'outpath-required (-OutPath names where the capture is written)' }
+    if ($FormatValue -ne 'png' -and $FormatValue -ne 'jpeg') { return 'format-invalid (-Format must be png or jpeg)' }
+    if ($QualityValue -lt 0 -or $QualityValue -gt 100) { return 'quality-invalid (-Quality must be 0..100)' }
+    if ($MaxWidthValue -lt 0) { return 'maxwidth-invalid (-MaxWidth must be >= 0)' }
+    return ''
+}
+
+# Map a key NAME (or a single printable character) to a Win32 virtual-key code.
+# Returns $null for an unknown name - the caller refuses, it never guesses.
+function Get-VirtualKey {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+    $n = $Name.Trim()
+    $named = @{
+        'Enter' = 0x0D; 'Return' = 0x0D; 'Tab' = 0x09; 'Escape' = 0x1B; 'Esc' = 0x1B
+        'Backspace' = 0x08; 'Space' = 0x20; 'Delete' = 0x2E
+        'Up' = 0x26; 'Down' = 0x28; 'Left' = 0x25; 'Right' = 0x27
+        'Home' = 0x24; 'End' = 0x23; 'PageUp' = 0x21; 'PageDown' = 0x22
+        'F1' = 0x70; 'F2' = 0x71; 'F3' = 0x72; 'F4' = 0x73; 'F5' = 0x74; 'F6' = 0x75
+        'F7' = 0x76; 'F8' = 0x77; 'F9' = 0x78; 'F10' = 0x79; 'F11' = 0x7A; 'F12' = 0x7B
+    }
+    foreach ($k in $named.Keys) {
+        if ([string]::Equals($k, $n, [System.StringComparison]::OrdinalIgnoreCase)) { return [int]$named[$k] }
+    }
+    if ($n.Length -eq 1) {
+        $c = [char]::ToUpperInvariant($n[0])
+        if (($c -ge [char]'A' -and $c -le [char]'Z') -or ($c -ge [char]'0' -and $c -le [char]'9')) {
+            return [int]$c
+        }
+    }
+    return $null
+}
+
+# Build a two-event left click INPUT array (down + up).
+function Build-MouseClickInput {
+    $miDown = New-Object QaOverlay.Native+MOUSEINPUT
+    $miDown.dwFlags = $MOUSEEVENTF_LEFTDOWN
+    $inDown = New-Object QaOverlay.Native+INPUT
+    $inDown.type = $INPUT_MOUSE
+    $inDown.mi = $miDown
+
+    $miUp = New-Object QaOverlay.Native+MOUSEINPUT
+    $miUp.dwFlags = $MOUSEEVENTF_LEFTUP
+    $inUp = New-Object QaOverlay.Native+INPUT
+    $inUp.type = $INPUT_MOUSE
+    $inUp.mi = $miUp
+
+    $inputs = [QaOverlay.Native+INPUT[]]::new(2)
+    $inputs[0] = $inDown
+    $inputs[1] = $inUp
+    return , $inputs
+}
+
+# Build down+up Unicode key events for every UTF-16 code unit in -Text.
+function Build-UnicodeTextInput {
+    param([string]$TextValue)
+    if ([string]::IsNullOrEmpty($TextValue)) { return , ([QaOverlay.Native+INPUT[]]::new(0)) }
+    $inputs = [QaOverlay.Native+INPUT[]]::new($TextValue.Length * 2)
+    $i = 0
+    foreach ($ch in $TextValue.ToCharArray()) {
+        $down = New-Object QaOverlay.Native+INPUT
+        $down.type = $INPUT_KEYBOARD
+        $kdown = New-Object QaOverlay.Native+KEYBDINPUT
+        $kdown.wScan = [uint16][int]$ch
+        $kdown.dwFlags = $KEYEVENTF_UNICODE
+        $down.ki = $kdown
+
+        $up = New-Object QaOverlay.Native+INPUT
+        $up.type = $INPUT_KEYBOARD
+        $kup = New-Object QaOverlay.Native+KEYBDINPUT
+        $kup.wScan = [uint16][int]$ch
+        $kup.dwFlags = $KEYEVENTF_UNICODE -bor $KEYEVENTF_KEYUP
+        $up.ki = $kup
+
+        $inputs[$i] = $down; $i++
+        $inputs[$i] = $up; $i++
+    }
+    return , $inputs
+}
+
+# Build a down+up key press for one virtual-key code.
+function Build-KeyPressInput {
+    param([int]$VirtualKey)
+    $down = New-Object QaOverlay.Native+INPUT
+    $down.type = $INPUT_KEYBOARD
+    $kdown = New-Object QaOverlay.Native+KEYBDINPUT
+    $kdown.wVk = [uint16]$VirtualKey
+    $kdown.dwFlags = [uint32]0
+    $down.ki = $kdown
+
+    $up = New-Object QaOverlay.Native+INPUT
+    $up.type = $INPUT_KEYBOARD
+    $kup = New-Object QaOverlay.Native+KEYBDINPUT
+    $kup.wVk = [uint16]$VirtualKey
+    $kup.dwFlags = $KEYEVENTF_KEYUP
+    $up.ki = $kup
+
+    $inputs = [QaOverlay.Native+INPUT[]]::new(2)
+    $inputs[0] = $down
+    $inputs[1] = $up
+    return , $inputs
+}
+
+# ---------------------------------------------------------------------------
+# Bridge (raw WebSocket command; ONE fixed command, typed args)
+# ---------------------------------------------------------------------------
+
+function Resolve-BridgePort {
+    param([string]$ManifestPath, [int]$ExplicitPort)
+    if (-not [string]::IsNullOrWhiteSpace($ManifestPath)) {
+        if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+            return @{ Ok = $false; Error = ('manifest-not-found: ' + $ManifestPath) }
+        }
+        try { $m = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json } catch {
+            return @{ Ok = $false; Error = ('manifest-unreadable: ' + $_.Exception.Message) }
+        }
+        if ($null -eq $m.ports -or $null -eq $m.ports.mcp) {
+            return @{ Ok = $false; Error = 'manifest-missing-ports.mcp' }
+        }
+        return @{ Ok = $true; Port = [int]$m.ports.mcp }
+    }
+    return @{ Ok = $true; Port = $ExplicitPort }
+}
+
+# Send ONE command over the plugin WebSocket and return the correlated response.
+# Returns @{ Ok; Data; Error; WindowContext }. Reads past broadcast events (which
+# carry no matching id) until the correlated response arrives or the bound expires.
+function Invoke-BridgeCommand {
+    param([string]$WsUrl, [string]$CommandName, [hashtable]$CommandArgs, [int]$Timeout)
+    $id = 'req_' + [DateTime]::UtcNow.Ticks + '_' + (Get-Random -Minimum 100000 -Maximum 999999)
+    $payload = @{ id = $id; command = $CommandName }
+    if ($null -ne $CommandArgs) { $payload['args'] = $CommandArgs }
+    $json = $payload | ConvertTo-Json -Compress -Depth 8
+
+    $ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $cts = New-Object System.Threading.CancellationTokenSource
+    try {
+        $cts.CancelAfter($Timeout)
+        try {
+            $ws.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
+        } catch {
+            return @{ Ok = $false; Error = ('connect-failed: ' + $_.Exception.Message) }
+        }
+
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+        $seg = [System.ArraySegment[byte]]::new($bytes)
+        try {
+            $ws.SendAsync($seg, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult() | Out-Null
+        } catch {
+            return @{ Ok = $false; Error = ('send-failed: ' + $_.Exception.Message) }
+        }
+
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($Timeout)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $buffer = New-Object byte[] 65536
+            $sb = New-Object System.Text.StringBuilder
+            try {
+                do {
+                    $rseg = [System.ArraySegment[byte]]::new($buffer)
+                    $res = $ws.ReceiveAsync($rseg, $cts.Token).GetAwaiter().GetResult()
+                    if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) {
+                        return @{ Ok = $false; Error = 'connection-closed' }
+                    }
+                    [void]$sb.Append([System.Text.Encoding]::UTF8.GetString($buffer, 0, $res.Count))
+                } while (-not $res.EndOfMessage)
+            } catch {
+                return @{ Ok = $false; Error = ('receive-failed: ' + $_.Exception.Message) }
+            }
+            $text = $sb.ToString()
+            $msg = $null
+            try { $msg = $text | ConvertFrom-Json } catch { continue }
+            if ($null -ne $msg -and $msg.id -eq $id) {
+                return @{ Ok = [bool]$msg.success; Data = $msg.data; Error = $msg.error; WindowContext = $msg.windowContext }
+            }
+            # else: a broadcast event (no matching id) - keep reading.
+        }
+        return @{ Ok = $false; Error = 'response-timeout' }
+    } finally {
+        try { $ws.Dispose() } catch { }
+        try { $cts.Dispose() } catch { }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# SelfTest (hermetic: no network, no real input)
+# ---------------------------------------------------------------------------
+
+function Invoke-SelfTest {
+    $passed = 0
+    $failed = 0
+
+    # 1. Data-URL decode: a known payload decodes to exactly those bytes.
+    $known = [byte[]](1, 2, 3, 254, 255)
+    $url = 'data:image/png;base64,' + [Convert]::ToBase64String($known)
+    $decoded = Decode-DataUrl $url
+    if ($null -ne $decoded -and $decoded.Length -eq $known.Length -and $decoded[0] -eq 1 -and $decoded[4] -eq 255) {
+        Write-Output 'CONTROL 1: PASS (data URL decodes to the exact bytes)'; $passed++
+    } else { Write-Output 'CONTROL 1: FAIL (data URL did not decode to the exact bytes)'; $failed++ }
+
+    # 2. NON-VACUITY: the decoder REJECTS a non-data URL and invalid base64.
+    $rejects = $true
+    if ($null -ne (Decode-DataUrl 'not-a-data-url')) { $rejects = $false }
+    if ($null -ne (Decode-DataUrl 'data:image/png;base64,@@@notbase64@@@')) { $rejects = $false }
+    if ($null -ne (Decode-DataUrl '')) { $rejects = $false }
+    if ($rejects) {
+        Write-Output 'CONTROL 2: PASS (decoder rejects non-data-url / bad base64 / empty - non-vacuous)'; $passed++
+    } else { Write-Output 'CONTROL 2: FAIL (decoder accepted something that is not a valid data URL)'; $failed++ }
+
+    # 3. REFUSAL: bad capture args are refused with a named code.
+    $r1 = Test-CaptureRequest -FormatValue 'png' -QualityValue 100 -MaxWidthValue 0 -OutPathValue ''
+    $r2 = Test-CaptureRequest -FormatValue 'bmp' -QualityValue 100 -MaxWidthValue 0 -OutPathValue 'x.png'
+    $r3 = Test-CaptureRequest -FormatValue 'png' -QualityValue 999 -MaxWidthValue 0 -OutPathValue 'x.png'
+    if ($r1 -match 'outpath' -and $r2 -match 'format' -and $r3 -match 'quality') {
+        Write-Output 'CONTROL 3: PASS (blank outpath / bad format / bad quality are each refused)'; $passed++
+    } else { Write-Output 'CONTROL 3: FAIL (a bad capture request was accepted)'; $failed++ }
+
+    # 4. NON-VACUITY for control 3: a VALID request is accepted.
+    $ok = Test-CaptureRequest -FormatValue 'jpeg' -QualityValue 80 -MaxWidthValue 0 -OutPathValue 'x.jpeg'
+    if ($ok -eq '') {
+        Write-Output 'CONTROL 4: PASS (a valid capture request is accepted)'; $passed++
+    } else { Write-Output ('CONTROL 4: FAIL (a valid request was refused: ' + $ok + ')'); $failed++ }
+
+    # 5. INPUT PLAN: 'AB' -> 4 Unicode events; Enter -> 2 events with VK 0x0D.
+    $textInputs = Build-UnicodeTextInput -TextValue 'AB'
+    $keyInputs = Build-KeyPressInput -VirtualKey (Get-VirtualKey 'Enter')
+    if ($textInputs.Length -eq 4 -and $keyInputs.Length -eq 2 -and $keyInputs[0].ki.wVk -eq 0x0D) {
+        Write-Output 'CONTROL 5: PASS (unicode plan 4 events for AB; Enter plan 2 events, VK 0x0D)'; $passed++
+    } else { Write-Output 'CONTROL 5: FAIL (the input plan is wrong)'; $failed++ }
+
+    # 6. KEY MAP: named + single char resolve; an unknown name does NOT.
+    $vkEnter = Get-VirtualKey 'Enter'
+    $vkA = Get-VirtualKey 'A'
+    $vkBad = Get-VirtualKey 'NotAKeyName'
+    if ($vkEnter -eq 0x0D -and $vkA -eq 0x41 -and $null -eq $vkBad) {
+        Write-Output 'CONTROL 6: PASS (Enter->0x0D, A->0x41, unknown->null)'; $passed++
+    } else { Write-Output 'CONTROL 6: FAIL (the key map is wrong or guesses an unknown key)'; $failed++ }
+
+    # 7. ASCII-ONLY: this file must contain no non-ASCII byte (PowerShell 5.1 hazard).
+    $self = $PSCommandPath
+    if ([string]::IsNullOrWhiteSpace($self)) { $self = $MyInvocation.MyCommand.Path }
+    $allAscii = $true
+    if (-not [string]::IsNullOrWhiteSpace($self) -and (Test-Path -LiteralPath $self -PathType Leaf)) {
+        $raw = [System.IO.File]::ReadAllBytes($self)
+        foreach ($b in $raw) { if ($b -gt 127) { $allAscii = $false; break } }
+    } else { $allAscii = $false }
+    if ($allAscii) {
+        Write-Output 'CONTROL 7: PASS (file is ASCII-only)'; $passed++
+    } else { Write-Output 'CONTROL 7: FAIL (file contains a non-ASCII byte or could not be read)'; $failed++ }
+
+    if ($failed -eq 0) {
+        Write-Output ('SELFTEST: PASS (' + $passed + ' controls passed)')
+        exit 0
+    }
+    Write-Output ('SELFTEST: FAIL (' + $failed + ' control(s) reddened, ' + $passed + ' passed)')
+    exit 2
+}
+
+if ($SelfTest -or $Action -eq 'SelfTest') {
+    Invoke-SelfTest
+}
+
+# ---------------------------------------------------------------------------
+# Action: Capture - native viewport capture of -WindowLabel from the app process
+# ---------------------------------------------------------------------------
+
+if ($Action -eq 'Capture') {
+    $verdict = Test-CaptureRequest -FormatValue $Format -QualityValue $Quality -MaxWidthValue $MaxWidth -OutPathValue $OutPath
+    if ($verdict -ne '') { Write-Refusal $verdict 'the capture request was refused before any bridge contact' }
+
+    $portInfo = Resolve-BridgePort -ManifestPath $Manifest -ExplicitPort $Port
+    if (-not $portInfo.Ok) { Write-Refusal $portInfo.Error 'the bridge port could not be resolved' }
+    $resolvedPort = [int]$portInfo.Port
+    $wsUrl = 'ws://' + $BridgeHost + ':' + $resolvedPort
+
+    Write-Output 'ACTION=Capture'
+    Write-Output ('WS_URL=' + $wsUrl)
+    Write-Output ('WINDOW_LABEL=' + $WindowLabel)
+    Write-Output ('FORMAT=' + $Format)
+    Write-Output ('QUALITY=' + $Quality)
+
+    $cmdArgs = @{ format = $Format; quality = $Quality; windowLabel = $WindowLabel }
+    if ($MaxWidth -gt 0) { $cmdArgs['maxWidth'] = $MaxWidth }
+
+    $result = Invoke-BridgeCommand -WsUrl $wsUrl -CommandName 'capture_native_screenshot' -CommandArgs $cmdArgs -Timeout $TimeoutMs
+    if (-not $result.Ok) {
+        Write-Refusal ('bridge-capture-failed: ' + $result.Error) 'the app process did not return a capture'
+    }
+
+    if ($null -ne $result.WindowContext -and -not [string]::IsNullOrWhiteSpace($result.WindowContext.windowLabel)) {
+        Write-Output ('RESPONSE_WINDOW=' + $result.WindowContext.windowLabel)
+    }
+
+    $bytes = Decode-DataUrl ([string]$result.Data)
+    if ($null -eq $bytes -or $bytes.Length -eq 0) {
+        Write-Refusal 'invalid-data-url' 'the bridge response was not a decodable image data URL'
+    }
+
+    $parent = Split-Path -Parent $OutPath
+    if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    try { [System.IO.File]::WriteAllBytes($OutPath, $bytes) } catch {
+        Write-Refusal ('write-failed: ' + $_.Exception.Message) 'the capture bytes could not be written'
+    }
+    $resolved = (Resolve-Path -LiteralPath $OutPath).Path
+
+    Write-Output ('IMAGE_BYTES=' + $bytes.Length)
+    Write-Output ('IMAGE_PATH=' + $resolved)
+    Write-Output 'RESULT=OK'
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# Action: Click - one real left click at absolute screen coordinates
+# ---------------------------------------------------------------------------
+
+if ($Action -eq 'Click') {
+    if (-not ($PSBoundParameters.ContainsKey('X') -and $PSBoundParameters.ContainsKey('Y'))) {
+        Write-Refusal 'click-coordinates-required' 'Click needs BOTH -X and -Y (absolute screen coordinates); there is no default point'
+    }
+    $parsedX = 0; $parsedY = 0
+    if (-not [int]::TryParse($X.Trim(), [ref]$parsedX) -or -not [int]::TryParse($Y.Trim(), [ref]$parsedY)) {
+        Write-Output ('GOT_X=[' + $X + '] GOT_Y=[' + $Y + ']')
+        Write-Refusal 'click-coordinate-invalid' '-X and -Y must be integers (a bound 0 is legal; a blank or non-numeric value is not)'
+    }
+
+    $saved = New-Object QaOverlay.Native+POINT
+    $haveSaved = [QaOverlay.Native]::GetCursorPos([ref]$saved)
+    if ($haveSaved) { Write-Output ('CURSOR_SAVED=' + $saved.X + ',' + $saved.Y) } else { Write-Output 'CURSOR_SAVED=unreadable' }
+
+    $placed = [QaOverlay.Native]::SetCursorPos($parsedX, $parsedY)
+    $atPoint = New-Object QaOverlay.Native+POINT
+    [void][QaOverlay.Native]::GetCursorPos([ref]$atPoint)
+    Write-Output ('CURSOR_AT=' + $atPoint.X + ',' + $atPoint.Y)
+    if ((-not $placed) -or $atPoint.X -ne $parsedX -or $atPoint.Y -ne $parsedY) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        if ($haveSaved) { [void][QaOverlay.Native]::SetCursorPos($saved.X, $saved.Y) }
+        Write-FailedDrive 'cursor-not-placed' 'the cursor could not be placed at the requested point, so no click was delivered there'
+    }
+
+    $inputs = Build-MouseClickInput
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+    $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
+    Write-Output ('SENDINPUT_SENT=' + $sent + ' of ' + $inputs.Length + ' (cbSize=' + $cbSize + ')')
+
+    if ($haveSaved) { [void][QaOverlay.Native]::SetCursorPos($saved.X, $saved.Y) }
+    $restored = New-Object QaOverlay.Native+POINT
+    [void][QaOverlay.Native]::GetCursorPos([ref]$restored)
+    Write-Output ('CURSOR_RESTORED=' + $restored.X + ',' + $restored.Y)
+    Write-Output ('CLICK_SENT=' + $parsedX + ',' + $parsedY)
+
+    if ($sent -ne $inputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'click-not-delivered' 'SendInput inserted fewer than the planned events (UIPI / a non-interactive desktop reads this way)'
+    }
+    Write-Output 'RESULT=OK'
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# Action: Type - real Unicode keyboard input into the focused control
+# ---------------------------------------------------------------------------
+
+if ($Action -eq 'Type') {
+    if ([string]::IsNullOrEmpty($Text)) {
+        Write-Refusal 'text-required' 'Type needs -Text (the literal text to type into the focused control)'
+    }
+    $inputs = Build-UnicodeTextInput -TextValue $Text
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+    $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
+
+    Write-Output 'ACTION=Type'
+    Write-Output ('TEXT_LENGTH=' + $Text.Length)
+    Write-Output ('EXPECTED_EVENTS=' + $inputs.Length)
+    Write-Output ('EVENTS_SENT=' + $sent)
+    if ($sent -ne $inputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned Unicode events'
+    }
+    Write-Output 'RESULT=OK'
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# Action: Key - one real named key press
+# ---------------------------------------------------------------------------
+
+if ($Action -eq 'Key') {
+    $vk = Get-VirtualKey $Key
+    if ($null -eq $vk) {
+        Write-Output ('GOT_KEY=[' + $Key + ']')
+        Write-Refusal 'key-unknown' 'pass a named key (Enter, Tab, Escape, Backspace, Space, Up/Down/Left/Right, Home, End, PageUp/PageDown, Delete, F1..F12) or a single letter/digit'
+    }
+    $inputs = Build-KeyPressInput -VirtualKey $vk
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+    $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
+
+    Write-Output 'ACTION=Key'
+    Write-Output ('KEY=' + $Key)
+    Write-Output ('VK=' + $vk)
+    Write-Output ('EXPECTED_EVENTS=' + $inputs.Length)
+    Write-Output ('EVENTS_SENT=' + $sent)
+    if ($sent -ne $inputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'key-not-delivered' 'SendInput inserted fewer than the planned key events'
+    }
+    Write-Output 'RESULT=OK'
+    exit 0
+}
+
+Write-Refusal 'action-unhandled' 'the action reached no handler (this should be unreachable)'
