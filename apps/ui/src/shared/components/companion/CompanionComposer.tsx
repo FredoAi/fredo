@@ -852,19 +852,51 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   }, [focusNonce]);
 
   // Auto-grow: measure the wrapped content height and apply the capped size.
-  useLayoutEffect(() => {
+  //
+  // Spec #3383 ST-3R-11 (F-3) — the measure must read the field at the composer's
+  // REQUESTED width, not the placement-clamped one. At the overlay's 96 × 116
+  // floor the card is width-clamped to ~80 px, which starves the field to a
+  // near-zero content box; its `overflow-wrap: break-word` then stacks the
+  // placeholder one character per line and `scrollHeight` latches to the cap —
+  // and that latched height is what `data-composer-box` then reports
+  // (`400x188` → box 318 → the host's 314 ceiling). Release the applied WIDTH for
+  // THIS read (the same release-and-restore shape the height release uses, and the
+  // launcher's documented cure for exactly this latch), so the measurement is the
+  // field's intrinsic height at its requested width. One synchronous layout read,
+  // no paint; both saved values are restored verbatim. The mapping and the
+  // change-guarded state write are byte-unchanged (AGENTS.md #523 loop guard).
+  const measureField = useCallback(() => {
     const el = inputRef.current;
     if (!el) return;
-    const previous = el.style.height;
+    const card = rootRef.current;
+    const appliedWidth = card?.style.width ?? '';
+    if (card) card.style.width = `${COMPOSER_W}px`;
+    const appliedHeight = el.style.height;
     el.style.height = 'auto';
     const natural = el.scrollHeight;
-    el.style.height = previous;
+    el.style.height = appliedHeight;
+    if (card) card.style.width = appliedWidth;
     const next = Math.max(
       COMPOSER_H - COMPOSER_PAD * 2,
       Math.min(COMPOSER_MAX_H - COMPOSER_PAD * 2, natural),
     );
     setTextHeight((current) => (current === next ? current : next));
-  }, [value]);
+  }, []);
+
+  // The controlled value drives the measure (typing, dictation, a host-side set).
+  useLayoutEffect(() => {
+    measureField();
+  }, [value, measureField]);
+
+  // The WRAP WIDTH drives it too (Spec #3383 ST-3R-11): when the window grows the
+  // host has resized the overlay to the composer's requested box, so a height
+  // latched at the starved floor width must be re-derived. The launcher's shipped
+  // pattern (LauncherCommandBar.tsx — `window.resize` → re-measure); the state
+  // guard above keeps a no-op resize from writing.
+  useEffect(() => {
+    window.addEventListener('resize', measureField);
+    return () => window.removeEventListener('resize', measureField);
+  }, [measureField]);
 
   const targetCopy = resolvedTarget.copy;
 
