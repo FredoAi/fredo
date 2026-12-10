@@ -154,32 +154,51 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
   /**
    * Spec #3383 ST-4 — the "send Fredo over this app" lever.
    *
-   * It addresses the SHIPPED `companion-teleport` channel to this app's
-   * `installed-<id>` label: the HOST re-addresses an installed-tier arrival to the
-   * overlay surface (nothing of Fredo's is injected into the third-party document).
-   * The binding record is the same AC-3 write the Ctrl+right-click gesture makes,
-   * so the host owns exactly one record of where Fredo was sent.
+   * It FIRST ensures the app's own window is live (`openInstalledApp` focuses an
+   * already-open one) — there is no window to draw over otherwise — and then
+   * addresses the SHIPPED `companion-teleport` channel to that app's
+   * `installed-<id>` label. The HOST re-addresses an installed-tier arrival to the
+   * overlay surface (nothing of Fredo's is injected into the third-party
+   * document). The binding record is the same AC-3 write the Ctrl+right-click
+   * gesture makes, so the host owns exactly one record of where Fredo was sent.
    *
-   * A transport refusal is logged, never an unhandled rejection.
+   * A refused open renders the section's ONE refusal sentence (never a silent
+   * no-op); a transport refusal is logged, never an unhandled rejection.
    */
-  const handleSendFredoOver = useCallback((entry: InstalledAppEntry) => {
-    const toWindow = `installed-${entry.id}`;
-    // The default landing point (the shipped composer-teleport default): the host
-    // re-positions the overlay over the target, so this is only the initial seat.
-    const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
-    void recordTeleportBinding(toWindow, landing).catch((error) => {
-      console.warn('[companion] send-over binding record failed', error);
-    });
-    if (IS_TAURI) {
-      void import('@tauri-apps/api/event')
-        .then(({ emit }) => {
-          emit('companion-teleport', { toWindow, x: landing.x, y: landing.y });
-        })
-        .catch((error) => {
-          console.warn('[companion] send-over teleport broadcast failed', error);
+  const handleSendFredoOver = useCallback(
+    async (entry: InstalledAppEntry) => {
+      if (openingId !== null) return;
+      // Not sticky: the previous attempt's refusal is cleared by the next attempt.
+      setOpenError(null);
+      setOpeningId(entry.id);
+      try {
+        // `app-not-live` → open (or focus) that app's own window first.
+        await openInstalledApp(entry.id);
+        const toWindow = `installed-${entry.id}`;
+        // The default landing point (the shipped composer-teleport default): the
+        // host re-positions the overlay over the target, so this is only the
+        // initial seat.
+        const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
+        void recordTeleportBinding(toWindow, landing).catch((error) => {
+          console.warn('[companion] send-over binding record failed', error);
         });
-    }
-  }, []);
+        if (IS_TAURI) {
+          void import('@tauri-apps/api/event')
+            .then(({ emit }) => {
+              emit('companion-teleport', { toWindow, x: landing.x, y: landing.y });
+            })
+            .catch((error) => {
+              console.warn('[companion] send-over teleport broadcast failed', error);
+            });
+        }
+      } catch (rejection) {
+        setOpenError(installedAppErrorFrom(rejection));
+      } finally {
+        setOpeningId(null);
+      }
+    },
+    [openingId],
+  );
 
   const visible = filterInstalledApps(entries, query);
   // An all-filtered-out query (or an empty registry) is an ABSENCE, never an empty
@@ -213,10 +232,12 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
         {visible.map((entry) => (
           <Box
             key={entry.id}
+            // Spec #3383 ST-4 — the per-entry wrapper is a ROW: the lever is a
+            // SIBLING of the tile (never nested — a button inside a button would
+            // swallow the tile's open click) and stretches to the tile's height.
             display="flex"
-            flexDirection="column"
+            alignItems="stretch"
             gap={1}
-            maxWidth="200px"
           >
             <chakra.button
               type="button"
@@ -236,7 +257,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               gap={2.5}
               textAlign="left"
               // G-274: the ONLY per-entry clamp; the name is the sole ellipsizing child.
-              width="100%"
+              maxWidth="200px"
               paddingX={3}
               paddingY={2}
               borderRadius="8px"
@@ -284,31 +305,42 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
             </chakra.button>
 
             {/* Spec #3383 ST-4 — the "send Fredo over this app" lever. A SIBLING of
-                the row button (the row's `aria-label` masks its subtree, so nesting
-                would erase this control's name). Text-bearing, never icon-only. */}
+                the tile (the tile's `aria-label` masks its subtree, so nesting would
+                erase this control's name). Text-bearing, never icon-only; it reuses
+                the tile's own chrome pair verbatim (no new token, no new motion). */}
             <chakra.button
               type="button"
               data-testid="launcher-installed-app-send-over"
               data-app-id={entry.id}
               aria-label={SEND_FREDO_OVER_ACCESSIBLE_NAME}
-              onClick={() => handleSendFredoOver(entry)}
+              aria-busy={openingId === entry.id ? 'true' : undefined}
+              disabled={openingId !== null}
+              onClick={() => void handleSendFredoOver(entry)}
               display="flex"
               alignItems="center"
               justifyContent="center"
-              width="100%"
-              paddingX={2}
-              paddingY={1}
-              borderRadius="6px"
+              minWidth="44px"
+              minHeight="44px"
+              paddingX={3}
+              paddingY={2}
+              borderRadius="8px"
               borderWidth="1px"
               borderStyle="solid"
               cursor="pointer"
-              bg="transparent"
+              bg="var(--card-bg)"
               borderColor="var(--border-color)"
-              color="var(--text-secondary)"
-              fontSize="11px"
-              transition="background-color 0.15s ease, border-color 0.15s ease"
-              _hover={{ bg: tint('var(--accent-primary)', 12), color: 'var(--text-primary)' }}
-              _focusVisible={{ outline: '2px solid var(--accent-primary)', outlineOffset: '2px' }}
+              color="var(--text-primary)"
+              fontSize="12px"
+              transition="background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease"
+              _hover={{ bg: tint('var(--accent-primary)', 14) }}
+              _active={{ transform: 'translateY(1px)' }}
+              _disabled={{ cursor: 'default', opacity: 0.7 }}
+              css={{
+                '&:focus-visible': {
+                  outline: '2px solid var(--accent-primary)',
+                  outlineOffset: '2px',
+                },
+              }}
             >
               <Text as="span" lineClamp={1}>{SEND_FREDO_OVER_TEXT}</Text>
             </chakra.button>
