@@ -208,6 +208,11 @@ pub struct OverlayRenderedFacts {
     pub order_confirm: Option<bool>,
     /// The reply surface's text length (`0` when nothing is on it).
     pub reply_text_length: Option<u32>,
+    /// The FOCUSED element's stable name (its `data-testid`, else its `role`,
+    /// else its tag), or `None` when nothing is focused (Spec #3383
+    /// observability follow-up — the round-7 instrument's "is the textarea the
+    /// focused element?" question).
+    pub active_element: Option<String>,
 }
 
 impl OverlayRenderedFacts {
@@ -231,7 +236,7 @@ impl OverlayRenderedFacts {
         );
         format!(
             "bodyBackground={}; bodyBgToken={}; avatar={}; regionControl={}; micControl={}; \
-             orderConfirm={}; replyTextLength={}",
+             orderConfirm={}; replyTextLength={}; activeElement={}",
             text(self.body_background.as_deref()),
             text(self.body_bg_token.as_deref()),
             avatar,
@@ -240,6 +245,7 @@ impl OverlayRenderedFacts {
             flag(self.order_confirm),
             self.reply_text_length
                 .map_or_else(|| "none".to_string(), |value| value.to_string()),
+            text(self.active_element.as_deref()),
         )
     }
 }
@@ -2368,6 +2374,7 @@ mod tests {
         assert_eq!(facts.reply_text_length, Some(12));
         assert_eq!(facts.body_background, None);
         assert_eq!(facts.avatar_rect, None);
+        assert_eq!(facts.active_element, None);
 
         // A FULL block carries every field into the ONE log summary.
         let full: OverlayRenderedFacts = serde_json::from_value(serde_json::json!({
@@ -2378,6 +2385,7 @@ mod tests {
             "micControl": false,
             "orderConfirm": false,
             "replyTextLength": 0,
+            "activeElement": "fredo-companion-composer-input",
         }))
         .expect("a full block deserializes");
         let summary = full.log_summary();
@@ -2389,6 +2397,7 @@ mod tests {
             "micControl=false",
             "orderConfirm=false",
             "replyTextLength=0",
+            "activeElement=fredo-companion-composer-input",
         ] {
             assert!(
                 summary.contains(expected),
@@ -2401,6 +2410,7 @@ mod tests {
         assert!(defaults.contains("avatar=none"));
         assert!(defaults.contains("regionControl=none"));
         assert!(defaults.contains("replyTextLength=none"));
+        assert!(defaults.contains("activeElement=none"));
     }
 
     /// ST-3R-9 / ST-3R-10(c) — the FOCUS EDGE is the USER's composer-open

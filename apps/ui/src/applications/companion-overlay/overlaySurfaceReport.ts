@@ -106,6 +106,16 @@ export interface OverlayRenderedFacts {
   orderConfirm: boolean;
   /** The reply surface's text length (`0` when nothing is on it). */
   replyTextLength: number;
+  /**
+   * The FOCUSED element's stable name — its `data-testid`, else its `role`, else
+   * its tag — or `null` when nothing is focused (`body`/`html`/none).
+   *
+   * Spec #3383 observability follow-up: the round-7 tester proved the overlay
+   * takes OS focus and the composer-focus edge fires, but injected keystrokes did
+   * not reach the textarea. This reading answers the instrument's next question —
+   * is the textarea the focused ELEMENT, or did focus land elsewhere?
+   */
+  activeElement: string | null;
 }
 
 /** The host's ONE overlay command (granted only to the `companion-overlay` class). */
@@ -202,12 +212,30 @@ export function readOverlayComposerOpen(): boolean {
 }
 
 /**
+ * The focused ELEMENT's stable name (Spec #3383 observability follow-up).
+ *
+ * A `data-testid` is the stable name; failing that the element's `role`, then its
+ * tag name. `body` / `documentElement` / no element read as `null` — "nothing is
+ * focused" is one meaning, never a tag that names a container.
+ */
+function readActiveElement(): string | null {
+  const active = typeof document === 'undefined' ? null : document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return null;
+  const testId = active.getAttribute('data-testid');
+  if (testId) return testId;
+  const role = active.getAttribute('role');
+  if (role) return role;
+  return active.tagName.toLowerCase();
+}
+
+/**
  * Read the RENDERED facts the Tester cannot inject for (Spec #3383 follow-up).
  *
  * Every value is read from the LIVE document at report time: the body's computed
  * background, the `--body-bg` token, the mounted avatar's rect, whether the
  * composer offers the region/mic affordances, whether an order confirmation is
- * up, and the reply surface's text length. Pure DOM reads — nothing is mutated.
+ * up, the reply surface's text length, and which element holds DOM focus. Pure
+ * DOM reads — nothing is mutated.
  */
 export function readOverlayRenderedFacts(): OverlayRenderedFacts {
   const present = (selector: string): boolean => document.querySelector(selector) !== null;
@@ -233,6 +261,7 @@ export function readOverlayRenderedFacts(): OverlayRenderedFacts {
     micControl: present(COMPOSER_MIC_SELECTOR),
     orderConfirm: present(ORDER_CONFIRM_SELECTOR),
     replyTextLength: (surface?.textContent ?? '').trim().length,
+    activeElement: readActiveElement(),
   };
 }
 
