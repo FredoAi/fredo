@@ -19,6 +19,10 @@ import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { refreshInstalledApps } from '../../installed-apps/store';
 import { boundInstanceGoneReply } from '../../app-intelligibility/boundTargetCopy';
 import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
+// Spec #3383 ST-3R-4 — the overlay's surface report: the ONE production caller of
+// `companion_overlay_ready` (the paint gate + measured box + presence the host
+// needs, and the proof this window's teleport listener is armed).
+import { reportOverlaySurface } from '../../../applications/companion-overlay/overlaySurfaceReport';
 import {
   COMPANION_BINDING_CHANGED_EVENT,
   COMPANION_BINDING_LOST_EVENT,
@@ -61,6 +65,16 @@ export const FredoCompanion: React.FC = () => {
   // Bumped on every cross-window arrival so the arrive effect fires even when
   // `isInThisWindow` was already true (rapid leave→return within one settle).
   const [arrivalSeq, setArrivalSeq] = useState(0);
+  // Spec #3383 ST-3R-4 — the overlay's report reads the auto-hidden state from a
+  // ref so the `ResizeObserver` callback (created once per effect run) always sees
+  // the CURRENT value without re-creating the observer.
+  const isAutoHiddenRef = useRef(isAutoHidden);
+  isAutoHiddenRef.current = isAutoHidden;
+  // The `companion-teleport` listener's registration promise. The surface report
+  // must wait for it: the report is the host's proof the listener is armed, so a
+  // report that lands first would let the host emit the arrival into a window that
+  // cannot receive it.
+  const teleportListenerArmedRef = useRef<Promise<void> | null>(null);
 
   // Auto-return settle timer (distinct from the teleport sequence timer):
   // observed from `isAutoReturning`, cleared on cancel/unmount.
@@ -126,9 +140,9 @@ export const FredoCompanion: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
 
-    import('@tauri-apps/api/event').then(({ listen }) => {
+    const armed = import('@tauri-apps/api/event').then(({ listen }) => {
       if (cancelled) return;
-      listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
+      return listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
         const { toWindow, x, y } = ev.payload;
 
         if (toWindow === readHostingWebviewId()) {
@@ -174,6 +188,9 @@ export const FredoCompanion: React.FC = () => {
         unlisten = fn;
       });
     });
+    // The surface report awaits THIS promise (ST-3R-4): the listener is armed
+    // exactly when it settles.
+    teleportListenerArmedRef.current = armed.then(() => undefined);
 
     return () => {
       cancelled = true;
@@ -181,6 +198,37 @@ export const FredoCompanion: React.FC = () => {
       unlisten = null;
     };
   }, [markAway, teleport]);
+
+  // Spec #3383 ST-3R-4 — the overlay's surface report: the ONE production caller
+  // of `companion_overlay_ready`. It runs only AFTER the `companion-teleport`
+  // listener above has resolved (the report is the host's proof the listener is
+  // armed, so the host may then deliver the re-addressed arrival), and re-reports
+  // on a box change (`ResizeObserver`) and on the auto-hidden transition (a
+  // transparent, contentless window still blocks clicks over the third-party app,
+  // so the host must hide it). Every invoke is caught and logged — never an
+  // unhandled rejection (G-584).
+  useEffect(() => {
+    if (!IS_TAURI || !isCompanionOverlayWindow()) return;
+    let cancelled = false;
+    let observer: ResizeObserver | null = null;
+    const send = () => {
+      if (cancelled) return;
+      void reportOverlaySurface(!isAutoHiddenRef.current);
+    };
+    const armed = teleportListenerArmedRef.current ?? Promise.resolve();
+    void armed.then(() => {
+      if (cancelled) return;
+      send();
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => send());
+        observer.observe(document.body);
+      }
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [isAutoHidden]);
 
   // ── Spec #3293 ST-2 — the per-webview mirror of the host-owned binding ──────
   // The HOST owns the binding (`applications/companion_binding`); this window

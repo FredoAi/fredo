@@ -14,9 +14,10 @@
 //! | [`OVERLAY_WINDOW_LABEL`] | the ONE label the window is built with, imported by the ACL guard |
 //! | [`CompanionOverlay::generation`] | the host-issued `u64` identifying one overlay instance |
 //! | [`CompanionOverlay::create_on_demand`] | create the window, or reuse the live one |
-//! | [`show_over_target`] | the arrival: create, place the window at `avatarTopLeft − seat`, emit nothing |
+//! | [`show_over_target`] | the placement: create/reuse, position at `avatarTopLeft − seat`, install the follow subscription |
+//! | [`run_arrival`] | the async arrival (Spec #3383 ST-3R): create hidden, bounded rect wait, position/size, gate-driven show |
 //! | [`retrack`] | the follow subscription (`Moved`/`Resized`/`ScaleFactorChanged`, coalesced ≤16 ms) |
-//! | [`apply_surface_report`] | the surface's paint gate + measured box + presence |
+//! | [`apply_surface_report`] | the surface's paint gate + measured box + presence + the ONE arrival announcement |
 //! | [`on_target_focus_changed`] | hide on `Focused(false)`, restore on `Focused(true)`, the overlay's own focus EXCLUDED |
 //! | [`close_overlay`] | the binding was lost: the surface closes with it |
 //!
@@ -40,10 +41,12 @@
 //!
 //! # The document is Fredo's OWN bundle
 //!
-//! [`OVERLAY_ROUTE`] is a `WebviewUrl::App` path, so the overlay loads the host
-//! bundle at the host origin (and the host CSP). Nothing of Fredo's is ever
-//! injected into the third-party document, and the overlay is never built with
-//! `WebviewUrl::External` (the installed-app tier's counter-example lives in
+//! [`overlay_route`] is a `WebviewUrl::App` path carrying the instance's
+//! `generation` in the query, so the overlay loads the host bundle at the host
+//! origin (and the host CSP) and its surface can report under the generation the
+//! host stamped. Nothing of Fredo's is ever injected into the third-party
+//! document, and the overlay is never built with `WebviewUrl::External` (the
+//! installed-app tier's counter-example lives in
 //! `applications::installed_apps::window`).
 //!
 //! # The geometry contract (UI/UX §1, plan §E.3(c)) — the AVATAR is anchored
@@ -61,16 +64,19 @@
 //! hosting label and its reason; anomalies (a stale generation, the watchdog, a
 //! refused report) are `warn!`. The shipped default filter is
 //! `EnvFilter::new("INFO")` (`lib.rs:436`), so a `debug!` line is invisible and a
-//! transition would read as a hang.
+//! transition would read as a hang. This is ENFORCED by the module's
+//! `every_lifecycle_transition_logs_at_info_or_warn` source-scan pin, not merely
+//! documented.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tokio::sync::Notify;
 
 use crate::applications::screenshot::target::hosting_screen_rect;
 use crate::infrastructure::comm::bus::EventBus;
@@ -82,8 +88,15 @@ use crate::infrastructure::comm::bus::EventBus;
 /// asserts are the same value (G-494). Never duplicate the literal.
 pub const OVERLAY_WINDOW_LABEL: &str = "companion-overlay";
 
-/// The overlay's route inside Fredo's own bundle (`WebviewUrl::App`).
-const OVERLAY_ROUTE: &str = "index.html?view=overlay";
+/// The overlay's route inside Fredo's own bundle (`WebviewUrl::App`), carrying
+/// the instance's `generation` so the surface can report under it.
+///
+/// The generation is the ONE carrier the report command needs: the window is
+/// built with it, the surface reads it from `location.search`, and a report
+/// carrying any other generation is refused (the stale-generation gate).
+fn overlay_route(generation: u64) -> String {
+    format!("index.html?view=overlay&generation={generation}")
+}
 
 /// The `tracing` target every line from this module carries.
 pub const TRACE_TARGET: &str = "fredo::companion_overlay";
@@ -120,6 +133,25 @@ const RETRACK_COALESCE_MS: u64 = 16;
 
 /// How long the surface may stay silent before the show gate's watchdog says so.
 const REPORT_WATCHDOG: Duration = Duration::from_secs(3);
+
+/// The bounded startup wait for the target's client rect (Spec #3383 ST-3R-2).
+///
+/// `installed_app_open` returns after `WebviewWindowBuilder::build()`, before the
+/// window's client rect is readable (measured ~1 s later), so the arrival's rect
+/// read is retried. It is NOT a polling loop for tracking: the follow leg stays
+/// event-driven (one read + one write per coalesced event).
+const RECT_WAIT_BOUND_SECS: f64 = 2.0;
+/// One poll slice of the bounded startup wait.
+const RECT_POLL: Duration = Duration::from_millis(50);
+
+/// Is the bounded startup rect wait still allowed at `elapsed` seconds?
+///
+/// Pure, so the bound is unit-pinned: the wait is allowed strictly BELOW
+/// [`RECT_WAIT_BOUND_SECS`] (a non-finite or negative reading is refused — a
+/// clock that cannot answer must not extend the wait).
+fn rect_wait_allows(elapsed: f64) -> bool {
+    elapsed.is_finite() && (0.0..RECT_WAIT_BOUND_SECS).contains(&elapsed)
+}
 
 /// The generation of the live overlay instance; `0` means "none issued yet".
 ///
@@ -276,6 +308,31 @@ fn clamp_box(width: f64, height: f64, work: Option<WorkArea>, scale: f64) -> (f6
 
 // ── The live overlay's host state ────────────────────────────────────────────
 
+/// The arrival announcement state for the CURRENT instance (Spec #3383 ST-3R-3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ArrivalState {
+    /// Nothing is owed (none yet, or the owed announcement has been emitted).
+    #[default]
+    None,
+    /// Owed to the FIRST accepted report — a fresh, not-yet-painted instance (the
+    /// report proves its listener is armed).
+    Deferred,
+    /// Owed to the PLACEMENT, immediately after positioning — a reused,
+    /// already-painted instance (its listener was armed by its earlier mount).
+    Immediate,
+}
+
+/// What one report did to the live runtime (pure — no window handle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReportOutcome {
+    /// The report belonged to the current generation.
+    accepted: bool,
+    /// This was the FIRST accepted report for the generation (the paint evidence).
+    first_paint: bool,
+    /// This report owes the ONE re-addressed arrival announcement.
+    announce: bool,
+}
+
 /// Everything the host remembers about the ONE live overlay. Module-scoped (the
 /// identity of a window this module owns), never Tauri-managed application state.
 struct OverlayRuntime {
@@ -291,6 +348,13 @@ struct OverlayRuntime {
     box_size: (f64, f64),
     /// The show gate for `generation`.
     gate: ShowGate,
+    /// The re-addressed arrival is still OWED for this instance (Spec #3383 ST-3R-3).
+    ///
+    /// A FRESH overlay owes it until the first accepted report (the proof its
+    /// `companion-teleport` listener is armed); a REUSED, already-painted overlay
+    /// owes it to the placement, immediately after positioning. Emitted at most
+    /// once per arrival.
+    arrival: ArrivalState,
     /// The target holds OS focus.
     target_focused: bool,
     /// The overlay itself holds OS focus (the per-window focus flag).
@@ -299,6 +363,11 @@ struct OverlayRuntime {
     tracked: Option<(String, u64)>,
     /// The generation whose OWN window events are subscribed.
     own_events: u64,
+    /// The bounded rect wait's wake signal, armed once per target label.
+    ///
+    /// The handler lives on the TARGET window, so it outlives an overlay instance
+    /// and is preserved across [`OverlayRuntime::reset`].
+    rect_wake: Option<(String, Arc<Notify>)>,
 }
 
 impl OverlayRuntime {
@@ -310,14 +379,17 @@ impl OverlayRuntime {
             avatar_screen: (0.0, 0.0),
             box_size: OVERLAY_FLOOR_SIZE,
             gate: ShowGate::new(),
+            arrival: ArrivalState::None,
             target_focused: false,
             overlay_focused: false,
             tracked: None,
             own_events: 0,
+            rect_wake: None,
         }
     }
 
-    /// A fresh overlay instance: the gate is CLOSED until its own report arrives.
+    /// A fresh overlay instance: the gate is CLOSED until its own report arrives,
+    /// and the arrival is owed to that first report.
     fn begin(
         &mut self,
         generation: u64,
@@ -337,6 +409,7 @@ impl OverlayRuntime {
             painted: false,
             report: None,
         };
+        self.arrival = ArrivalState::Deferred;
         self.target_focused = target_focused;
         self.overlay_focused = false;
         self.tracked = None;
@@ -344,6 +417,10 @@ impl OverlayRuntime {
     }
 
     /// A reused window: keep its paint evidence, retarget it at the new arrival.
+    ///
+    /// The new arrival is owed too: a painted, armed overlay announces it
+    /// immediately after positioning; an unpainted one announces on its first
+    /// accepted report.
     fn retarget(
         &mut self,
         hosting_id: &str,
@@ -357,12 +434,75 @@ impl OverlayRuntime {
         self.anchor = anchor;
         self.avatar_screen = avatar_screen;
         self.box_size = box_size;
+        self.arrival = if self.gate.painted {
+            ArrivalState::Immediate
+        } else {
+            ArrivalState::Deferred
+        };
         self.target_focused = target_focused;
         self.overlay_focused = false;
         if label_changed {
             // The old target's handler stays installed but is inert (its label no
             // longer matches); the new target needs its own subscription.
             self.tracked = None;
+        }
+    }
+
+    /// The SECOND phase of an arrival already begun: update the geometry only.
+    ///
+    /// The placement must never re-arm an arrival the report path already
+    /// consumed (a surface that reported during the bounded rect wait would
+    /// otherwise be announced twice).
+    fn reposition(
+        &mut self,
+        hosting_id: &str,
+        anchor: (f64, f64),
+        avatar_screen: (f64, f64),
+        box_size: (f64, f64),
+        target_focused: bool,
+    ) {
+        self.hosting_id = Some(hosting_id.to_string());
+        self.anchor = anchor;
+        self.avatar_screen = avatar_screen;
+        self.box_size = box_size;
+        self.target_focused = target_focused;
+    }
+
+    /// Take the arrival owed to the FIRST ACCEPTED REPORT (a fresh instance).
+    fn take_arrival(&mut self) -> bool {
+        if self.arrival == ArrivalState::Deferred {
+            self.arrival = ArrivalState::None;
+            return true;
+        }
+        false
+    }
+
+    /// Take the arrival owed to the PLACEMENT (a reused, already-painted instance).
+    fn take_immediate_arrival(&mut self) -> bool {
+        if self.arrival == ArrivalState::Immediate {
+            self.arrival = ArrivalState::None;
+            return true;
+        }
+        false
+    }
+
+    /// Apply one surface report: the gate decision, the ONE arrival announcement
+    /// it may owe, and whether it is the first paint. Pure (no window handle), so
+    /// the handshake is unit-pinned.
+    fn apply_report(&mut self, generation: u64, report: SurfaceReport) -> ReportOutcome {
+        let was_painted = self.gate.painted;
+        if self.gate.apply_report(generation, report) == ReportDecision::StaleGeneration {
+            return ReportOutcome {
+                accepted: false,
+                first_paint: false,
+                announce: false,
+            };
+        }
+        let announce = self.take_arrival();
+        ReportOutcome {
+            accepted: true,
+            first_paint: !was_painted,
+            announce,
         }
     }
 
@@ -381,7 +521,12 @@ impl OverlayRuntime {
     }
 
     fn reset(&mut self) {
+        // The rect wake's handler lives on the TARGET window and outlives this
+        // overlay instance, so it survives the reset (a repeat teleport to the
+        // same target reuses it instead of stacking handlers).
+        let rect_wake = self.rect_wake.take();
         *self = Self::new();
+        self.rect_wake = rect_wake;
     }
 }
 
@@ -468,10 +613,11 @@ impl CompanionOverlay {
                 0 => issue_generation(),
                 current => current,
             };
-            tracing::debug!(
+            tracing::info!(
                 target: TRACE_TARGET,
                 label = OVERLAY_WINDOW_LABEL,
                 generation,
+                reason = "reuse",
                 "reusing the live companion overlay window"
             );
             return Ok(Self { window, generation });
@@ -481,7 +627,7 @@ impl CompanionOverlay {
         let mut builder = WebviewWindowBuilder::new(
             app,
             OVERLAY_WINDOW_LABEL,
-            WebviewUrl::App(OVERLAY_ROUTE.into()),
+            WebviewUrl::App(overlay_route(generation).into()),
         )
         // A surface, not a window: no title bar, no resize border.
         .decorations(false)
@@ -510,7 +656,7 @@ impl CompanionOverlay {
             .build()
             .context("the companion overlay window could not be created")?;
 
-        tracing::debug!(
+        tracing::info!(
             target: TRACE_TARGET,
             label = OVERLAY_WINDOW_LABEL,
             generation,
@@ -518,6 +664,7 @@ impl CompanionOverlay {
             y,
             width,
             height,
+            reason = "create",
             "created the companion overlay window"
         );
 
@@ -543,7 +690,7 @@ impl CompanionOverlay {
         self.window
             .set_position(tauri::LogicalPosition::new(x, y))
             .context("the companion overlay could not be positioned")?;
-        tracing::debug!(target: TRACE_TARGET, generation = self.generation, x, y, "positioned the companion overlay");
+        tracing::info!(target: TRACE_TARGET, generation = self.generation, x, y, reason = "position", "positioned the companion overlay");
         Ok(())
     }
 
@@ -552,11 +699,12 @@ impl CompanionOverlay {
         self.window
             .set_size(tauri::LogicalSize::new(width, height))
             .context("the companion overlay could not be resized")?;
-        tracing::debug!(
+        tracing::info!(
             target: TRACE_TARGET,
             generation = self.generation,
             width,
             height,
+            reason = "resize",
             "resized the companion overlay"
         );
         Ok(())
@@ -567,7 +715,7 @@ impl CompanionOverlay {
         self.window
             .show()
             .context("the companion overlay could not be shown")?;
-        tracing::debug!(target: TRACE_TARGET, generation = self.generation, "showed the companion overlay");
+        tracing::info!(target: TRACE_TARGET, generation = self.generation, reason = "show", "showed the companion overlay");
         Ok(())
     }
 
@@ -579,7 +727,7 @@ impl CompanionOverlay {
         self.window
             .hide()
             .context("the companion overlay could not be hidden")?;
-        tracing::debug!(target: TRACE_TARGET, generation = self.generation, "hid the companion overlay");
+        tracing::info!(target: TRACE_TARGET, generation = self.generation, reason = "hide", "hid the companion overlay");
         Ok(())
     }
 }
@@ -594,6 +742,89 @@ fn work_area(target: &WebviewWindow) -> Option<WorkArea> {
         origin: (area.position.x as f64, area.position.y as f64),
         size: (area.size.width as f64, area.size.height as f64),
     })
+}
+
+/// The bounded rect wait's wake signal for `label`: armed ONCE per target window,
+/// so a target `Moved`/`Resized` shortens the wait instead of a full poll slice.
+///
+/// The handler stays installed for the window's life (Tauri has no unlisten); a
+/// late event simply finds no waiter. The signal is stored in the runtime and
+/// survives an overlay instance's reset.
+fn rect_wake_for(app: &AppHandle, label: &str) -> Option<Arc<Notify>> {
+    {
+        let runtime = runtime();
+        if let Some((armed, notify)) = &runtime.rect_wake {
+            if armed == label {
+                return Some(Arc::clone(notify));
+            }
+        }
+    }
+    let target = app.get_webview_window(label)?;
+    let notify = Arc::new(Notify::new());
+    let signal = Arc::clone(&notify);
+    target.on_window_event(move |event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::Moved(_)
+                | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            signal.notify_waiters();
+        }
+    });
+    runtime().rect_wake = Some((label.to_string(), Arc::clone(&notify)));
+    Some(notify)
+}
+
+/// The provisional placement used to CREATE the window before its target rect is
+/// readable: the real geometry when the rect is already available, else a neutral
+/// origin. The window is created hidden, so a provisional origin is never visible.
+fn provisional_geometry(
+    app: &AppHandle,
+    label: &str,
+    seat: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+    if let Some(rect) = hosting_screen_rect(app.clone(), label.to_string()) {
+        if let Some(target) = app.get_webview_window(label) {
+            let scale = target.scale_factor().unwrap_or(1.0);
+            let avatar_screen = (rect.x + seat.0 * scale, rect.y + seat.1 * scale);
+            let origin = window_origin(
+                avatar_screen,
+                OVERLAY_FLOOR_SIZE,
+                avatar_seat(OVERLAY_FLOOR_SIZE.1),
+                scale,
+                work_area(&target),
+            );
+            return (origin, avatar_screen);
+        }
+    }
+    ((0.0, 0.0), (0.0, 0.0))
+}
+
+/// Wait (bounded) until the target's client rect is readable (Spec #3383 ST-3R-2).
+///
+/// The read is the SAME `hosting_screen_rect` the follow leg performs; the
+/// startup wait is that read retried — a target that is registered but not yet
+/// mapped answers `None` (measured ~1 s after `installed_app_open` returned). The
+/// wait is bounded: past [`RECT_WAIT_BOUND_SECS`] it refuses rather than guessing
+/// a rectangle.
+async fn wait_for_target_rect(app: &AppHandle, label: &str) -> Result<()> {
+    let wake = rect_wake_for(app, label);
+    let started = Instant::now();
+    loop {
+        if hosting_screen_rect(app.clone(), label.to_string()).is_some() {
+            return Ok(());
+        }
+        if !rect_wait_allows(started.elapsed().as_secs_f64()) {
+            bail!("the target window {label} has no live client rect after the declared wait");
+        }
+        match &wake {
+            Some(notify) => {
+                let _ = tokio::time::timeout(RECT_POLL, notify.notified()).await;
+            }
+            None => tokio::time::sleep(RECT_POLL).await,
+        }
+    }
 }
 
 /// Re-address the arrival: the SHIPPED `companion-teleport` event, emitted
@@ -632,13 +863,19 @@ struct CompanionTeleportPayload {
     y: f64,
 }
 
-/// Draw the overlay over `hosting_id` for a teleport that landed at `seat`.
+/// Place the overlay over `hosting_id` for a teleport that landed at `seat`.
 ///
 /// `seat` is the requested landing point in the TARGET window's client-local
 /// coordinates (the teleport's `anchorX`/`anchorY`). The window is placed at
 /// `avatarScreenTopLeft − ARRIVAL_SEAT`, screen-clamped — NEVER at the
-/// target-local anchor (that double-offsets). Creates the window on demand and
-/// is idempotent per hosting label.
+/// target-local anchor (that double-offsets). The target's rect is read FRESH
+/// here (as late as possible), the window is created on demand (reusing the one
+/// [`run_arrival`] already created hidden), `set_position`/`set_size` are applied
+/// on BOTH paths, and the window is shown only through the gate.
+///
+/// It NEVER emits the arrival: a FRESH window announces it from its first
+/// accepted report (the proof its listener is armed); a REUSED, already-painted
+/// window is armed and announces here, immediately after positioning.
 pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> Result<()> {
     let label = hosting_id.trim();
     if label.is_empty() {
@@ -672,7 +909,9 @@ pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> 
     let fresh = {
         let mut runtime = runtime();
         if runtime.generation == generation {
-            runtime.retarget(label, seat, avatar_screen, box_size, target_focused);
+            // The SECOND phase of an arrival `precreate` already began: geometry
+            // only — never re-arm an arrival the report path may have consumed.
+            runtime.reposition(label, seat, avatar_screen, box_size, target_focused);
             false
         } else {
             runtime.begin(generation, label, seat, avatar_screen, box_size, target_focused);
@@ -680,11 +919,9 @@ pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> 
         }
     };
 
-    if !fresh {
-        // A reused window is not repositioned by the builder.
-        overlay.position(origin.0, origin.1)?;
-        overlay.resize(box_size.0, box_size.1)?;
-    }
+    // The placement is applied on BOTH paths from THIS late read — one write each.
+    overlay.position(origin.0, origin.1)?;
+    overlay.resize(box_size.0, box_size.1)?;
 
     subscribe_overlay_events(app, generation);
     retrack(app)?;
@@ -692,21 +929,18 @@ pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> 
         arm_watchdog(generation);
     }
 
-    tracing::info!(
-        target: TRACE_TARGET,
-        hosting = label,
-        generation,
-        x = origin.0,
-        y = origin.1,
-        width = box_size.0,
-        height = box_size.1,
-        reason = "arrival",
-        "created the companion overlay for the teleport"
-    );
-
-    // A fresh window's gate is closed until its own report arrives (no flash); a
-    // reused window may already be painted.
-    let visible = runtime().visible();
+    // A reused, already-painted overlay is armed: announce its arrival now, then
+    // show. A fresh one owes the announcement to its first accepted report.
+    let (announce, visible) = {
+        let mut runtime = runtime();
+        if runtime.generation != generation {
+            return Ok(());
+        }
+        (runtime.take_immediate_arrival(), runtime.visible())
+    };
+    if announce {
+        announce_arrival(app, ARRIVAL_SEAT);
+    }
     if visible {
         if let Err(error) = overlay.show() {
             tracing::warn!(
@@ -716,15 +950,114 @@ pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> 
                 error = %error,
                 "the companion overlay could not be shown on arrival"
             );
-        } else {
-            tracing::info!(
-                target: TRACE_TARGET,
-                hosting = label,
-                generation,
-                reason = "arrival",
-                "showed the companion overlay"
-            );
         }
+    }
+    Ok(())
+}
+
+/// The overlay's arrival (Spec #3383 ST-3R) — the ONE async entry point.
+///
+/// The exact sequence: **create hidden** at the floor box, **the bounded late
+/// rect read**, **`set_position`/`set_size` from that read**, then a
+/// **gate-driven `show()`**. The window is created `visible(false)` and is shown
+/// only by the gate, so nothing is ever visible at a guessed position. Creating
+/// first lets the bundle load while the target's client rect is still
+/// unreadable; the follow subscription and the watchdog are armed immediately,
+/// so an early surface report is ACCEPTED (the gate can open) rather than refused
+/// as stale. On a rect-wait deadline the (never-shown) window is closed and the
+/// arrival is not announced — the binding stays recorded (an honest failure,
+/// never a guessed rect).
+pub async fn run_arrival(app: AppHandle, hosting_id: String, seat: (f64, f64)) {
+    let label = hosting_id.trim().to_string();
+    if label.is_empty() {
+        tracing::warn!(
+            target: TRACE_TARGET,
+            reason = "arrival",
+            "a teleport with no hosting label cannot be drawn over"
+        );
+        return;
+    }
+
+    // (1) create hidden — the bundle starts loading now.
+    if let Err(error) = precreate(&app, &label, seat) {
+        tracing::warn!(
+            target: TRACE_TARGET,
+            hosting = %label,
+            error = %error,
+            reason = "create",
+            "the companion overlay could not be created"
+        );
+        return;
+    }
+
+    // (2) the late rect read, bounded (ST-3R-2).
+    if let Err(error) = wait_for_target_rect(&app, &label).await {
+        tracing::warn!(
+            target: TRACE_TARGET,
+            hosting = %label,
+            error = %error,
+            reason = "rect-wait",
+            "the companion overlay was not drawn: the target has no client rect after the declared wait"
+        );
+        close_overlay(&app);
+        return;
+    }
+
+    // (3)+(4) place from a FRESH read, then the gate-driven show.
+    if let Err(error) = show_over_target(&app, &label, seat) {
+        tracing::warn!(
+            target: TRACE_TARGET,
+            hosting = %label,
+            error = %error,
+            reason = "arrival",
+            "the companion overlay could not be placed over the teleport target"
+        );
+    }
+}
+
+/// Create (or reuse) the overlay window HIDDEN, begin its runtime, and arm the
+/// follow subscription + watchdog BEFORE the rect wait.
+///
+/// Beginning the runtime here is what makes an early surface report acceptable:
+/// the document can finish loading while the target's rect is still unreadable,
+/// and its report must open the gate rather than be refused as stale.
+fn precreate(app: &AppHandle, label: &str, seat: (f64, f64)) -> Result<()> {
+    let (origin, avatar_screen) = provisional_geometry(app, label, seat);
+    let overlay = CompanionOverlay::create_on_demand(
+        app,
+        origin.0,
+        origin.1,
+        OVERLAY_FLOOR_SIZE.0,
+        OVERLAY_FLOOR_SIZE.1,
+    )?;
+    let generation = overlay.generation();
+    let target_focused = app
+        .get_webview_window(label)
+        .and_then(|target| target.is_focused().ok())
+        .unwrap_or(false);
+
+    let fresh = {
+        let mut runtime = runtime();
+        if runtime.generation == generation {
+            runtime.retarget(label, seat, avatar_screen, OVERLAY_FLOOR_SIZE, target_focused);
+            false
+        } else {
+            runtime.begin(
+                generation,
+                label,
+                seat,
+                avatar_screen,
+                OVERLAY_FLOOR_SIZE,
+                target_focused,
+            );
+            true
+        }
+    };
+
+    subscribe_overlay_events(app, generation);
+    retrack(app)?;
+    if fresh {
+        arm_watchdog(generation);
     }
     Ok(())
 }
@@ -748,22 +1081,25 @@ pub fn retrack(app: &AppHandle) -> Result<()> {
         return Ok(());
     }
     {
-        let mut runtime = runtime();
+        let runtime = runtime();
         if runtime.tracked.as_ref() == Some(&(label.clone(), generation)) {
             return Ok(());
         }
-        runtime.tracked = Some((label.clone(), generation));
     }
 
     let Some(target) = app.get_webview_window(&label) else {
+        // Do NOT claim the subscription: a later placement (once the window is
+        // registered) must retry rather than silently skip.
         tracing::warn!(
             target: TRACE_TARGET,
             hosting = %label,
             generation,
-            "the follow subscription could not find its target"
+            reason = "no-window",
+            "the follow subscription could not find its target; it will be retried on the next placement"
         );
         return Ok(());
     };
+    runtime().tracked = Some((label.clone(), generation));
 
     let handle = app.clone();
     let tracked = label.clone();
@@ -868,6 +1204,12 @@ fn retrack_once(app: &AppHandle) -> Result<()> {
 /// accepted report sizes the window to the measured painted box (clamped to
 /// `[floor, ceiling]` and the target's work area), re-derives the origin so the
 /// avatar stays put, and hides/shows the window on `present` + the focus rule.
+///
+/// The FIRST accepted report is also the arrival handshake (Spec #3383 ST-3R-3):
+/// it proves the overlay's bundle mounted and its `companion-teleport` listener is
+/// armed, so the ONE owed re-addressed arrival is emitted here — never before the
+/// window exists, which is what let the source's leave branch run against an
+/// absent surface.
 pub fn apply_surface_report(
     app: &AppHandle,
     generation: u64,
@@ -875,14 +1217,19 @@ pub fn apply_surface_report(
     height: f64,
     present: bool,
 ) {
-    let (hosting, avatar_screen, previous_visible, previous_box) = {
+    let (hosting, avatar_screen, previous_visible, previous_box, outcome) = {
         let mut runtime = runtime();
-        let report = SurfaceReport {
-            width,
-            height,
-            present,
-        };
-        if runtime.gate.apply_report(generation, report) == ReportDecision::StaleGeneration {
+        let previous_visible = runtime.visible();
+        let previous_box = runtime.box_size;
+        let outcome = runtime.apply_report(
+            generation,
+            SurfaceReport {
+                width,
+                height,
+                present,
+            },
+        );
+        if !outcome.accepted {
             let current = runtime.generation;
             drop(runtime);
             tracing::warn!(
@@ -897,8 +1244,9 @@ pub fn apply_surface_report(
         (
             runtime.hosting_id.clone(),
             runtime.avatar_screen,
-            runtime.visible(),
-            runtime.box_size,
+            previous_visible,
+            previous_box,
+            outcome,
         )
     };
     let Some(label) = hosting else {
@@ -914,6 +1262,29 @@ pub fn apply_surface_report(
         );
         return;
     };
+
+    // The ready line: the create/ready pair is what distinguishes "never painted"
+    // from "hidden" and from "hung" (G-584).
+    if outcome.first_paint {
+        tracing::info!(
+            target: TRACE_TARGET,
+            hosting = %label,
+            generation,
+            reason = "surface-report",
+            "the companion overlay surface reported (the show gate is open)"
+        );
+    }
+
+    // The surface's listener is armed (this report is the proof): deliver the ONE
+    // owed arrival now.
+    if outcome.announce {
+        announce_arrival(app, ARRIVAL_SEAT);
+    }
+
+    // The window is provably live here, so this is the retry the async build's
+    // earlier attempt may have needed (a subscription that silently skipped is a
+    // lifecycle line that never fires).
+    subscribe_overlay_events(app, generation);
 
     let target = app.get_webview_window(&label);
     let scale = target
@@ -1125,15 +1496,23 @@ pub fn close_overlay(app: &AppHandle) {
 /// destroyed.
 fn subscribe_overlay_events(app: &AppHandle, generation: u64) {
     {
-        let mut runtime = runtime();
+        let runtime = runtime();
         if runtime.own_events == generation {
             return;
         }
-        runtime.own_events = generation;
     }
     let Some(overlay) = CompanionOverlay::live(app, generation) else {
+        // Do NOT claim the subscription: a later placement (once the async build
+        // has registered the window) must retry rather than silently skip.
+        tracing::warn!(
+            target: TRACE_TARGET,
+            generation,
+            reason = "no-window",
+            "the companion overlay window is not registered yet; its own events are not subscribed"
+        );
         return;
     };
+    runtime().own_events = generation;
     let handle = app.clone();
     overlay.window().on_window_event(move |event| match event {
         tauri::WindowEvent::Focused(focused) => {
@@ -1472,5 +1851,198 @@ mod tests {
         runtime.gate.report = Some(report(96.0, 116.0, true));
         runtime.generation = 0;
         assert!(!runtime.visible(), "no overlay is never visible");
+    }
+
+    /// ST-3R-3 / ST-3R-6(a) — a FRESH overlay defers its arrival to the first
+    /// accepted report (the proof its listener is armed); a REUSED, already-painted
+    /// overlay announces its new arrival immediately after positioning. The
+    /// announcement is owed at most ONCE per arrival — including when the surface
+    /// reports during the bounded rect wait (the placement must not re-announce).
+    #[test]
+    fn a_fresh_overlay_defers_its_arrival_until_the_first_report_and_a_reused_one_announces_immediately() {
+        let mut fresh = OverlayRuntime::new();
+        fresh.begin(
+            3,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        assert_eq!(
+            fresh.arrival,
+            ArrivalState::Deferred,
+            "a fresh overlay defers its arrival"
+        );
+
+        // A stale report is refused AND must not consume the owed arrival.
+        let stale = fresh.apply_report(2, report(96.0, 116.0, true));
+        assert!(!stale.accepted);
+        assert!(!stale.announce);
+        assert_eq!(
+            fresh.arrival,
+            ArrivalState::Deferred,
+            "a stale report must not consume the arrival"
+        );
+
+        // The FIRST accepted report consumes it and opens the gate.
+        let first = fresh.apply_report(3, report(96.0, 116.0, true));
+        assert!(first.accepted && first.first_paint && first.announce);
+        assert!(fresh.gate.open(), "the first accepted report opens the gate");
+        assert_eq!(fresh.arrival, ArrivalState::None);
+
+        // A second report does not re-announce.
+        let second = fresh.apply_report(3, report(416.0, 314.0, true));
+        assert!(second.accepted);
+        assert!(!second.first_paint);
+        assert!(!second.announce, "a second report must not re-announce");
+
+        // The SECOND phase of the same arrival (the placement) must not re-arm it.
+        fresh.reposition(
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        assert!(
+            !fresh.take_immediate_arrival(),
+            "the placement must not re-announce an arrival the report consumed"
+        );
+        assert!(!fresh.take_arrival());
+
+        // A REUSED, already-painted overlay owes a NEW arrival and announces it
+        // immediately after positioning — never on a report.
+        let mut reused = OverlayRuntime::new();
+        reused.begin(
+            4,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        assert!(reused.take_arrival(), "instance 4's own arrival");
+        let _ = reused.apply_report(4, report(96.0, 116.0, true));
+        assert!(reused.gate.open(), "the reused window is painted");
+        reused.retarget(
+            "installed-fixture",
+            (300.0, 220.0),
+            (380.0, 300.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        assert_eq!(reused.arrival, ArrivalState::Immediate);
+        let while_immediate = reused.apply_report(4, report(96.0, 116.0, true));
+        assert!(
+            !while_immediate.announce,
+            "an Immediate arrival is announced by the placement, not by a report"
+        );
+        assert!(
+            reused.take_immediate_arrival(),
+            "a reused painted overlay announces immediately"
+        );
+        assert!(!reused.take_immediate_arrival(), "and only once");
+    }
+
+    /// ST-3R-2 / ST-3R-6(b) — the bounded startup rect wait.
+    #[test]
+    fn a_missing_rect_is_waited_for_up_to_the_declared_bound_and_never_past_it() {
+        assert!(rect_wait_allows(0.0));
+        assert!(rect_wait_allows(1.95));
+        assert!(!rect_wait_allows(2.0), "the bound is strict");
+        assert!(!rect_wait_allows(5.0));
+        assert!(!rect_wait_allows(-0.1), "a negative reading is refused");
+        assert!(!rect_wait_allows(f64::NAN), "a clock that cannot answer must not extend the wait");
+        assert!(!rect_wait_allows(f64::INFINITY));
+        assert_eq!(RECT_WAIT_BOUND_SECS, 2.0);
+    }
+
+    /// ST-3R-4 / ST-3R-6(c) — the overlay route carries the generation the
+    /// surface's report must use.
+    #[test]
+    fn the_overlay_route_carries_the_generation() {
+        let route = overlay_route(7);
+        assert!(
+            route.contains("view=overlay"),
+            "the route stays the overlay route: {route}"
+        );
+        assert!(
+            route.contains("generation=7"),
+            "the route carries the generation the report must use: {route}"
+        );
+        assert_ne!(
+            overlay_route(7),
+            overlay_route(8),
+            "a new instance gets a new route"
+        );
+    }
+
+    /// The levels of every `tracing::<level>!` call in `source`.
+    fn tracing_levels(source: &str) -> Vec<&str> {
+        let mut levels = Vec::new();
+        let mut rest = source;
+        while let Some(index) = rest.find("tracing::") {
+            rest = &rest[index + "tracing::".len()..];
+            let end = rest.find('!').unwrap_or(rest.len());
+            let token = &rest[..end];
+            if !token.is_empty() && token.chars().all(|c| c.is_ascii_lowercase()) {
+                levels.push(token);
+            }
+        }
+        levels
+    }
+
+    /// ST-3R-5 / ST-3R-6(d) — every lifecycle line passes the shipped
+    /// `EnvFilter::new("INFO")`, and a future demotion to `debug!` reddens here.
+    ///
+    /// A doc comment is not enforcement: this pin scans the module's own source
+    /// (the scan universe is the file, including this test module) and refuses a
+    /// `debug`/`trace` level outright. The non-vacuity control builds a demoted
+    /// token from parts, so the scanner is shown to REDDEN rather than trusted.
+    #[test]
+    fn every_lifecycle_transition_logs_at_info_or_warn() {
+        const SOURCE: &str =
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/infrastructure/companion_overlay.rs"));
+
+        let levels = tracing_levels(SOURCE);
+        assert!(
+            !levels.is_empty(),
+            "the scan found no tracing calls; the scanner is vacuous"
+        );
+        let demoted: Vec<&str> = levels
+            .iter()
+            .copied()
+            .filter(|level| *level == "debug" || *level == "trace")
+            .collect();
+        assert!(
+            demoted.is_empty(),
+            "the shipped filter is EnvFilter::new(\"INFO\"), so a debug!/trace! lifecycle line is \
+             invisible; demoted levels: {demoted:?} (all levels: {levels:?})"
+        );
+
+        // The transition message literals the create/ready classification reads.
+        for message in [
+            "created the companion overlay window",
+            "the companion overlay surface reported (the show gate is open)",
+            "positioned the companion overlay",
+            "resized the companion overlay",
+            "showed the companion overlay",
+            "hid the companion overlay",
+        ] {
+            assert!(
+                SOURCE.contains(message),
+                "the transition message {message:?} is missing from the module"
+            );
+        }
+
+        // NON-VACUITY CONTROL: the scanner must SEE a demoted level. The token is
+        // built from parts so this pin cannot count its own fixture as a hit.
+        let planted = format!("tracing::{}!", "debug");
+        assert_eq!(
+            tracing_levels(&planted),
+            vec!["debug"],
+            "the scanner must see a planted demoted level"
+        );
     }
 }
