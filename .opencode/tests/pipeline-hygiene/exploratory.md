@@ -68,3 +68,34 @@ look like, so a tester who hits one can promote it to a functional row rather th
   not a per-call result, this should be harmless — but the probe is worth running because the plan
   explicitly chose a process-global `OnceLock` over threaded parameters, so any surprising interaction
   between selection memoisation and call failure is a design fact worth recording.
+
+---
+
+# #3355 exploratory — probes for the `edit-issue` title channel (ADDED by Spec #3355)
+
+Each probe names what a *finding* would look like, so a tester who hits one promotes it to a
+`functional.md` row (with the origin note) rather than improvising. Static policy: no product runtime,
+no `telemetry_spans`.
+
+- [ ] E-19 Probe: **a title that differs only by case or by internal whitespace.** The comparison is
+  EXACT string equality, so `temp: Title` versus `temp: title` must be an EDIT, not a NO-OP. Probe the
+  boundary the plan does not spell out: does the implementation normalize case, collapse runs of
+  spaces, or trim? **A finding:** any normalization makes the plain-repeat NO-OP row (F-50) pass for
+  the wrong reason, and it means two different titles can read as "unchanged" — a title could then
+  never be corrected to one that differs only in case.
+- [ ] E-20 Probe: **a title edit on an issue whose labels carry MORE THAN ONE phase label.** The flow
+  takes the FIRST `phase_from_label` hit (`issues.rs:411-413`). Probe an issue carrying both `done`
+  and `ready-for-dev`: which rule governs, and is the choice stable across label order in the JSON?
+  **A finding:** the answer depends on array order, so a title edit on a mislabeled issue silently
+  takes the closed-issue exemption or the live-round lock — worth promoting to a row that names the
+  order, or to a guardrail if the order is arbitrary.
+- [ ] E-21 Probe: **the `--title` value as a shell-quoting edge.** `run_gh` passes argv directly, so a
+  title containing a quote, a backtick or a `$` is written literally. Probe through the harness with a
+  title carrying one of each, and read it back. **A finding:** the stored title differs from the
+  supplied one (shell interpolation somewhere in the path) — that is a real defect, because the PO
+  would be correcting a title and shipping a mangled one.
+- [ ] E-22 Probe: **the mock journal under a concurrent second invocation.** The journal is one line
+  per invocation, appended. Probe two `edit-issue` calls in the same session against the same issue
+  and confirm the journal has exactly two lines in order, each with its own channel flags.
+  **A finding:** a single-line journal (truncated rather than appended) would make every "exactly ONE
+  invocation" row pass on a two-invocation defect — the one defect AC2 exists to catch.
