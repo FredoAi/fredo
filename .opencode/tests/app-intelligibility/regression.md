@@ -100,10 +100,16 @@
 - [ ] **R-19.** The `AgentComponent` / `AppSnapshot` SHAPE is **unchanged** (exact field set,
       `apps/ui/src/shared/app-agent/index.ts:66-85`) and the `@ui-sdk/*` pin
       (`SDK_VERSION`, `sdk-pin-guard.mjs`) is untouched.
-- [ ] **R-20.** `MY_WINDOW` (`CompanionEntity.tsx:218`, `CompanionContext.tsx:125`) is **byte-identical**:
-      Landing B adds a NEW identity (`readHostingWebviewId`) and does NOT migrate teport/presence —
-      the `toWindow === MY_WINDOW` membership (`FredoCompanion.tsx:115`) is a preservation invariant
-      (the migration is #3293).
+- [ ] **R-20 (INVERTED by #3293 — the preservation clause is superseded, recorded).** The two-value
+      `'terminal' | 'main'` derivation is **ABSENT** from `apps/ui/src`, and the companion membership
+      reads `readHostingWebviewId()` (`FredoCompanion.tsx:115`). *Superseded history:* this row used to
+      assert the derivation was **byte-identical** and that "the migration is #3293" — #3293 **is**
+      that migration, so the clause is inverted over the required property (G-526) rather than deleted.
+      The absence pin lives in `windowIdentity.test.ts`; the required-property legs are
+      `.opencode/tests/companion-teleport-binding/` F-2 (the source scan) and F-3 (the claim).
+      **Non-vacuity close:** the same scan must match a PLANTED occurrence, so a scan that reads zero
+      because it looked nowhere is a FAILED instrument. **FAIL if:** the derivation reappears anywhere
+      in `apps/ui/src`, or the membership is re-pointed back onto it.
 - [ ] **R-21.** The installed tier's ACL surface is **unchanged**: no new command, no new capability,
       no `core:*` for `installed-*` (`installed-app-commands.json:6-7`); `INSTALLED_APP_CSP`
       (`scheme.rs:79`) is byte-identical; `default.json`'s grant set is unchanged.
