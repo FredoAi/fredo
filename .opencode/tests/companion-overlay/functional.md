@@ -155,10 +155,22 @@
     - the box is **never** the 314 ceiling while merely open, and **never the target's client rect** —
       this spec forbids a full-target-size transparent sheet, which would swallow clicks meant for the
       third-party app (the issue's own constraint, UI/UX §1).
-  - **Expected — POSITION comes from an INDEPENDENT source (the target, not the overlay's report):** the
-    avatar's screen top-left equals the TARGET's client-area origin
-    (`invoke('hosting_screen_rect', {hostingId:'installed-<id>'})`) + the requested anchor (±2 px), and
-    the overlay's box lies INSIDE the target's client rect. Each arrival's avatar tracks ITS OWN anchor.
+  - **Expected — POSITION comes from an INDEPENDENT source (the target, not the overlay's report), and
+    the clamp is the WORK-AREA clamp — never "inside the target":**
+    (a) the avatar's screen top-left equals the TARGET's client-area origin
+    (`invoke('hosting_screen_rect', {hostingId:'installed-<id>'})`) + the requested anchor (±2 px), so
+    each arrival's avatar tracks ITS OWN anchor;
+    (b) the WINDOW origin equals that avatar top-left − the seat (`(8, 8)` resting), **clamped to the
+    target's monitor WORK AREA** — the host's `window_origin` / `clamp_box`
+    (`infrastructure/companion_overlay.rs:345-399`), which keeps the whole box ON SCREEN within
+    `[work.origin, work.origin + work.size − box]`.
+    **A tall box at a LOW anchor may therefore extend ABOVE the target's client top, and that is the
+    SHIPPED CONTRACT, not a failure.** At this row's own anchors it is the expected reading: a 222-tall
+    open box at anchor (120, 80) needs 122 px above the avatar while the anchor leaves 80, so the box
+    overhangs the target's top edge by ~34 px while remaining inside the work area. **Do NOT assert
+    containment inside the target's client rect** — the box is a SMALL owned surface that follows its
+    PAINTED content, and the target's rect is the POSITIONING reference only (the same file's
+    `window_origin` doc records that the window origin is never `rect.origin + anchor`).
   - **Expected — capture ⊕ report AGREE:** the capture shows the content FILLING the reported box with
     NO clipping (the composer's labels, textarea and chips fully visible), and the painted content
     matches the reported `width=`/`height=`. A self-consistent WRONG box — code and report wrong the

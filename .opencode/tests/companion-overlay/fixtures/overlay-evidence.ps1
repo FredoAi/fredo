@@ -148,7 +148,7 @@ public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public
 [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int cbSize);
 [DllImport("user32.dll", SetLastError = true)] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-[DllImport("user32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
@@ -514,19 +514,32 @@ function Invoke-SelfTest {
         Write-Output 'CONTROL 7: PASS (file is ASCII-only)'; $passed++
     } else { Write-Output 'CONTROL 7: FAIL (file contains a non-ASCII byte or could not be read)'; $failed++ }
 
-    # 8. CONSOLE-HIDE PATH: a zero handle is SKIPPED (the script does not hide a console
-    #    it does not have) and a real handle is HIDDEN (non-vacuity); the path is WIRED
-    #    (GetConsoleWindow is present in this file, so the branch is not dead).
+    # 8. CONSOLE-HIDE PATH - CALLED, not grepped. The P/Invoke must RESOLVE (a wrong
+    #    DLL / unresolved entry point throws EntryPointNotFoundException here), the
+    #    decision must skip a zero handle and hide a real one, and the REAL handle
+    #    from GetConsoleWindow() must take the matching decision. A source-string
+    #    check is NOT evidence the export resolves.
+    $consoleResolved = $false
+    $consoleError = ''
+    $consoleDecisionOk = $false
+    try {
+        $consoleHwnd = [QaOverlay.Native]::GetConsoleWindow()
+        $consoleResolved = $true
+        $realDecision = Get-ConsoleHideDecision -ConsoleHandle $consoleHwnd.ToInt64()
+        $expectedReal = if ($consoleHwnd.ToInt64() -eq 0) { 'skip-no-console' } else { 'hide' }
+        $consoleDecisionOk = ($realDecision -eq $expectedReal)
+    } catch {
+        $consoleResolved = $false
+        $consoleError = $_.Exception.Message
+    }
     $skipZero = Get-ConsoleHideDecision -ConsoleHandle 0
     $hideReal = Get-ConsoleHideDecision -ConsoleHandle 123456
-    $srcWiresConsole = $false
-    if (-not [string]::IsNullOrWhiteSpace($self) -and (Test-Path -LiteralPath $self -PathType Leaf)) {
-        $srcText = [System.IO.File]::ReadAllText($self)
-        if ($srcText.IndexOf('GetConsoleWindow', [System.StringComparison]::Ordinal) -ge 0) { $srcWiresConsole = $true }
+    if ($consoleResolved -and $consoleDecisionOk -and $skipZero -eq 'skip-no-console' -and $hideReal -eq 'hide') {
+        Write-Output 'CONTROL 8: PASS (GetConsoleWindow resolves; zero handle skipped, real handle hidden)'; $passed++
+    } else {
+        $why = if (-not $consoleResolved) { 'GetConsoleWindow did not resolve: ' + $consoleError } else { 'the hide decision is wrong' }
+        Write-Output ('CONTROL 8: FAIL (' + $why + ')'); $failed++
     }
-    if ($skipZero -eq 'skip-no-console' -and $hideReal -eq 'hide' -and $srcWiresConsole) {
-        Write-Output 'CONTROL 8: PASS (zero handle skipped, real handle hidden, GetConsoleWindow wired)'; $passed++
-    } else { Write-Output 'CONTROL 8: FAIL (console-hide decision is wrong or the path is not wired)'; $failed++ }
 
     if ($failed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $passed + ' controls passed)')
