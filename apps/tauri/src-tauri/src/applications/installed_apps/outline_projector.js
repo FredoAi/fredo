@@ -3,9 +3,9 @@
  *
  * This file is host-authored, embedded with `include_str!` and shipped into an
  * installed-app document AS PART OF the eval statement the host `eval`s
- * (`beacon.rs::report_statement`). It defines exactly one global,
- * `window.__FREDO_SIMPLIFY_DOM__(root, maxNodes)`, which the host-authored
- * reporter in `bootstrap.js` (`window.__FREDO_REPORT_OUTLINE__`) calls.
+ * (`beacon.rs::report_agent_statement`). It defines exactly one global,
+ * `window.__FREDO_SIMPLIFY_DOM__(root, maxNodes)`, which the host-authored agent
+ * seam in `agent_seam.js` (`window.__FREDO_REPORT_AGENT__`) calls.
  *
  * # Why a JS carrier exists at all (disclosed, not hidden)
  *

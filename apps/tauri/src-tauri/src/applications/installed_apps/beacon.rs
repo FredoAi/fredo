@@ -1072,7 +1072,7 @@ mod tests {
     /// The round-2 pin asserted only that the literal *opened with* `'` — a shape a
     /// broken serialization also has — which is why the defect shipped green.
     #[test]
-    fn the_agent_report_statement_literal_evaluates_back_to_the_minted_nonce() {
+    fn the_report_agent_statement_literal_evaluates_back_to_the_minted_nonce() {
         let nonce = "abc-123";
         let statement = report_agent_statement(nonce).expect("statement");
 
@@ -1336,7 +1336,7 @@ mod tests {
     /// resolves), the agent seam, and exactly ONE reporter call; the nonce still
     /// round-trips through the shared literal rule.
     #[test]
-    fn the_agent_report_statement_ships_the_projector_the_seam_and_one_call() {
+    fn the_report_agent_statement_ships_the_projector_the_seam_and_one_call() {
         let nonce = "abc-123";
         let statement = report_agent_statement(nonce).expect("statement");
 

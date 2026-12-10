@@ -18,14 +18,15 @@
  *
  * THE MATCH IS WORD-BOUNDARY, AND THAT IS LOAD-BEARING
  * ----------------------------------------------------
- * `beacon.rs`'s test name `the_agent_report_statement_ships_the_projector_...`
- * CONTAINS the substring `report_statement`, and `REPORT_AGENT_FUNCTION` contains
- * neither retired token but `REPORT_FUNCTION` is a prefix-shaped neighbour of
- * `REPORT_AGENT_FUNCTION`? (it is not a substring, but `report_statement` IS a
- * substring of `report_agent_statement`). `\b` is a boundary between a word
- * character and a non-word one, and `_` is a word character — so
- * `\breport_statement\b` does NOT match `report_agent_statement`, and a literal
- * matcher would redden a correct tree. This script builds
+ * The RETAINED `report_agent_statement` (Rust) and `REPORT_AGENT_FUNCTION` (the
+ * JS reporter global) are NEIGHBOURS of the retired `report_statement` /
+ * `REPORT_FUNCTION`. `report_agent_statement` does not spell `report_statement`,
+ * but a substring matcher cannot tell the two identifier families apart, and the
+ * `beacon.rs` pins that exercise the retained function are named
+ * `the_report_agent_statement_...`. `\b` is a boundary between a word character
+ * and a non-word one, and `_` is a word character — so `\breport_statement\b`
+ * does NOT match `report_agent_statement`, and a literal matcher would redden a
+ * correct tree. This script builds
  * `new RegExp('\\b' + escapeRegex(token) + '\\b', 'g')` for every token.
  *
  * THE DECLARED SCOPE (never widen it to make the run green)
@@ -34,16 +35,16 @@
  * A missing root is an IO/SCOPE error (exit 2), never a zero-hit reading: an
  * absent input must never coerce to a green pass (G-470).
  *
- * TWO NAMED EXCLUSIONS, BOTH PRINTED AS `EXCLUDED` AND NEVER AS A PASS
- * -------------------------------------------------------------------
+ * ONE NAMED EXCLUSION, PRINTED AS `EXCLUDED` AND NEVER AS A PASS
+ * --------------------------------------------------------------
  *   1. `.opencode/tests/**` — the prior spec's RECORD. R-15/F-40 assert this
  *      retirement's absence BY DESIGN, so the record legitimately names every
  *      retired identifier. Excluded as a record, never as evidence.
- *   2. `apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js`
- *      — the RETAINED shared projector, this round's BYTE-IDENTICAL control. Its
- *      own doc comment still names the retired reporter it was introduced for;
- *      rewriting it would destroy the control. Excluded BY NAME (not by a
- *      directory pattern), and the exclusion is proven in `--self-check`.
+ *
+ * The RETAINED shared projector (`outline_projector.js`) is NOT excluded. Its
+ * doc comment was re-cut to name its CURRENT caller (`report_agent_statement` /
+ * `__FREDO_REPORT_AGENT__`), so it is scanned like any other source file — and
+ * `--self-check`'s C8 proves a retired token planted there would redden.
  *
  * A COMMENT/DOC HIT STILL COUNTS HERE. This is a retirement, not a symbolic
  * purity ban: a doc comment that still calls the deleted function is exactly the
@@ -95,7 +96,7 @@ const ROOTS = [
 ];
 
 /**
- * The two named exclusions. `path` is repo-relative; a MISSING exclusion path is
+ * The one named exclusion. `path` is repo-relative; a MISSING exclusion path is
  * an IO error (exit 2) — an exclusion that silently matches nothing would make
  * the report claim an exclusion it never applied.
  */
@@ -104,11 +105,6 @@ const EXCLUSIONS = [
     path: '.opencode/tests',
     kind: 'dir',
     why: "the prior spec's record (R-15/F-40 assert this retirement's absence by design)",
-  },
-  {
-    path: 'apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js',
-    kind: 'file',
-    why: 'the RETAINED shared projector — this round\'s byte-identical control',
   },
 ];
 
@@ -512,14 +508,17 @@ function execute(options) {
  *   C3  a file carrying ALL retained tokens stays GREEN and every retained token
  *       reads PRESENT (the non-vacuity close in the other direction).
  *   C4  WORD-BOUNDARY: `report_agent_statement` / `REPORT_AGENT_FUNCTION` /
- *       `report_statement_literal` are NOT counted as the retired
+ *       `the_report_agent_statement_...` are NOT counted as the retired
  *       `report_statement` / `REPORT_FUNCTION` (the beacon.rs test-name hazard).
- *   C5  the NAMED EXCLUSIONS really exclude: a retired token planted at
- *       `outline_projector.js` and under `.opencode/tests/` is NOT scanned, and
- *       both exclusions are PRINTED as EXCLUDED.
+ *   C5  the NAMED EXCLUSION really excludes: a retired token planted under
+ *       `.opencode/tests/` is NOT scanned, and the exclusion is PRINTED as
+ *       EXCLUDED.
  *   C6  a MISSING root exits 2 (an absent input must never coerce to a pass).
  *   C7  a MISSING named exclusion exits 2 (an exclusion never applied is not an
  *       exclusion).
+ *   C8  the RETAINED projector is SCANNED, not excluded: a retired token planted
+ *       at `outline_projector.js` reddens the run (the non-vacuity control for
+ *       the ST-6 residual clean-up that removed its exclusion).
  */
 
 function writeTree(root, files) {
@@ -530,7 +529,7 @@ function writeTree(root, files) {
   }
 }
 
-/** The minimum tree that satisfies the scope + both exclusions, with one payload file. */
+/** The minimum tree that satisfies the scope + the exclusion, with one payload file. */
 function baseTree(payloadByRoot) {
   return {
     'apps/ui/src/payload.ts': payloadByRoot.ui || 'export const nothing = 1;\n',
@@ -615,9 +614,9 @@ function runSelfCheck() {
         baseTree({
           ui: RETAINED.map((token) => 'const kept = "' + token + '";').join('\n') + '\n',
           rs:
-            'fn the_agent_report_statement_ships_the_projector_the_seam_and_one_call() {}\n' +
+            'fn the_report_agent_statement_ships_the_projector_the_seam_and_one_call() {}\n' +
             'const REPORT_AGENT_FUNCTION: &str = "__FREDO_REPORT_AGENT__";\n' +
-            'fn the_agent_report_statement_literal_evaluates_back_to_the_minted_nonce() {}\n',
+            'fn the_report_agent_statement_literal_evaluates_back_to_the_minted_nonce() {}\n',
         })
       );
       const run = execute({ repoRoot: tree, json: true, silent: true });
@@ -627,7 +626,7 @@ function runSelfCheck() {
       if (run.code === 0 && statement && statement.count === 0 && reportFunction && reportFunction.count === 0) {
         pass(
           'C4-word-boundary-excludes-the-substring-neighbour',
-          'report_agent_statement / REPORT_AGENT_FUNCTION / the_agent_report_statement_... read HITS 0 for the retired tokens'
+          'report_agent_statement / REPORT_AGENT_FUNCTION / the_report_agent_statement_... read HITS 0 for the retired tokens'
         );
       } else {
         fail(
@@ -638,7 +637,7 @@ function runSelfCheck() {
       }
     }
 
-    // C5 -- the named exclusions really exclude, and are printed as EXCLUDED.
+    // C5 -- the prior-record exclusion really excludes, and is printed as EXCLUDED.
     {
       const tree = path.join(root, 'c5-exclusions');
       const planted = RETIRED.join(' ');
@@ -646,7 +645,6 @@ function runSelfCheck() {
         tree,
         baseTree({
           ui: RETAINED.map((token) => 'const kept = "' + token + '";').join('\n') + '\n',
-          projector: '/* ' + planted + ' */\n',
           record: 'prior record: ' + planted + '\n',
         })
       );
@@ -658,13 +656,13 @@ function runSelfCheck() {
         : 0;
       if (run.code === 0 && survived.length === 0 && printed === EXCLUSIONS.length) {
         pass(
-          'C5-named-exclusions-exclude-and-are-printed',
-          'a retired token planted at outline_projector.js and under .opencode/tests/ was NOT scanned; ' +
+          'C5-named-exclusion-excludes-and-is-printed',
+          'a retired token planted under .opencode/tests/ was NOT scanned; ' +
             printed + ' EXCLUDED line(s)'
         );
       } else {
         fail(
-          'C5-named-exclusions-exclude-and-are-printed',
+          'C5-named-exclusion-excludes-and-is-printed',
           'code=' + run.code + ' surviving=' + survived.length + ' excludedPrinted=' + printed
         );
       }
@@ -687,18 +685,49 @@ function runSelfCheck() {
     {
       const tree = path.join(root, 'c7-missing-exclusion');
       writeTree(tree, baseTree({}));
-      rmSync(
-        path.join(tree, 'apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js'),
-        { force: true }
-      );
+      rmSync(path.join(tree, '.opencode', 'tests'), { recursive: true, force: true });
       const run = execute({ repoRoot: tree, json: true, silent: true });
       if (run.code === 2) {
         pass(
           'C7-a-missing-named-exclusion-exits-2',
-          'a tree without the retained-control exclusion returned exit 2, never a silent pass'
+          'a tree without the prior-record exclusion returned exit 2, never a silent pass'
         );
       } else {
         fail('C7-a-missing-named-exclusion-exits-2', 'code=' + run.code);
+      }
+    }
+
+    // C8 -- the RETAINED projector is SCANNED, not excluded: a retired token
+    // planted inside it reddens the run (the non-vacuity control for removing
+    // the projector's exclusion in the ST-6 residual clean-up).
+    {
+      const tree = path.join(root, 'c8-projector-scanned');
+      writeTree(
+        tree,
+        baseTree({
+          ui: RETAINED.map((token) => 'const kept = "' + token + '";').join('\n') + '\n',
+          projector: '/* retired: report_statement */\n',
+        })
+      );
+      const run = execute({ repoRoot: tree, json: true, silent: true });
+      const reading = run.reading;
+      const planted = reading ? reading.retired.find((entry) => entry.token === 'report_statement') : null;
+      const atProjector =
+        planted &&
+        planted.hits.some(
+          (hit) => hit.file === 'apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js'
+        );
+      if (run.code === 1 && planted && planted.count === 1 && atProjector) {
+        pass(
+          'C8-retained-projector-is-scanned-not-excluded',
+          'a retired token planted at outline_projector.js read HITS 1 at that file and reddened the run'
+        );
+      } else {
+        fail(
+          'C8-retained-projector-is-scanned-not-excluded',
+          'code=' + run.code + ' report_statement=' + (planted ? planted.count : 'n/a') +
+            ' atProjector=' + !!atProjector
+        );
       }
     }
 
