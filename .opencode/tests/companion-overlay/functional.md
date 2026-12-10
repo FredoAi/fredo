@@ -45,6 +45,10 @@
 > on the `fredo::companion_overlay` `surface reported` line (and the `resized` line) and read from
 > `telemetry_logs`. A leg that needs a computed style or a DOM attribute inside the overlay is read from
 > the report or from a shipped UNIT PIN — never from an injected script.
+> **What a capture CANNOT do:** `-Action Capture` returns the webview's LAST RENDERED FRAME even while
+> the window is HIDDEN, and a shell desktop capture steals the OS foreground — so **no screenshot is
+> ever a hide witness** (F-12/F-31 say so at the row). Captures judge what is PAINTED, never whether a
+> window is visible.
 >
 > **The report's `rendered` facts — VERIFIED at `9db0ba9`, and the exact keys/line are below.** The
 > surface's report carries `{ generation, width, height, present, rendered }`
@@ -309,21 +313,24 @@
       keeps its geometry, which is exactly why geometry is not the reading);
       (3) the report going SILENT — no fresh `rendered=` / `resized` line after the hide's timestamp (a
       flapping build that hides and re-shows re-reports);
-      (4) ONLY NOW, as CORROBORATION, a `Capture` of the overlay viewport
-      (`-OutPath .opencode/tmp/3383/e2e/f12-hidden.png`).
+      (4) the `Capture` is **NON-DISCRIMINATING for a hide and may be omitted** — the instrument returns
+      the webview's LAST RENDERED FRAME even while the window is HIDDEN, so a capture can never witness
+      a hide. If one is taken at all, it is illustrative only and must NEVER be cited as hide evidence.
   - **Expected:** the hide line carries `target-lost-focus`; the window still exists with its rect; no
-    fresh report follows the hide; the corroborating capture shows no painted surface (a hidden webview
-    captures empty/black, so its content is corroboration, never the primary reading). The companion
-    does not move elsewhere and is not dimmed in place.
+    fresh report follows the hide. The companion does not move elsewhere and is not dimmed in place.
   - **Control (FAIL):** the pre-change tree has no overlay; the DEFECT world is a build that never hides
-    — no `hide` line at all, and (taken LAST) a capture that still shows the avatar floating over the
-    covering application.
-  - **Edge (the false-PASS world, stated so it cannot be reintroduced):** the shipped SHELL-process
-    desktop capture (`fixtures/capture-screen.ps1`) STEALS the OS foreground, and the overlay correctly
-    hides when its target is not frontmost — so a capture taken BEFORE the hide reading would CAUSE the
-    hide it is meant to witness, and the defect world and the correct world would read identically
-    (G-520). **Never take the screenshot first.** A geometry read is likewise not evidence of hiding,
-    and the window list's visibility field is CORROBORATION only (do not assume the list carries one).
+    — no `hide` line at all, and a report that keeps arriving (the surface still re-reports while it
+    should be hidden).
+  - **Edge (the false-PASS worlds, stated so neither can be reintroduced):**
+    (a) the shipped SHELL-process desktop capture (`fixtures/capture-screen.ps1`) STEALS the OS
+    foreground, and the overlay correctly hides when its target is not frontmost — a capture taken
+    BEFORE the hide reading would CAUSE the hide it is meant to witness, so the defect and the correct
+    build read identically (G-520);
+    (b) the Toolsmith instrument's `-Action Capture` returns the LAST RENDERED FRAME of a hidden
+    webview, so a capture taken AFTER the hide shows the stale surface and would read as "not hidden"
+    on a CORRECT build. **Both captures are therefore non-discriminating: the hide reading is the
+    `hide` line + the window list + the report going silent, and nothing else.** A geometry read is
+    likewise not evidence of hiding, and the window list's visibility field is CORROBORATION only.
 
 - [ ] **F-13 [live] + [seam] The overlay RESTORES when the target returns to the front.**
       Hide (F-12), MOVE the target while hidden, then bring the target back with the harness's
@@ -614,22 +621,31 @@
     a body left transparent because the theme failed to load passes the capture and fails
     `bodyBgToken`, which is why both are required. A `[seam]` green alone is never the pin (G-583).
 
-- [ ] **A11Y-FOCUS (F-28) [live] + [structural]** — judged on the overlay's interactive chrome (composer
-      textarea, Send, Close, Undo, the avatar's click affordance) in BOTH shipped theme presets. The row
-      DEFINITION is single-sourced in `playbooks/qa-expert.md` ("Perceptual a11y rows") and is not
-      restated here.
-      **`[live]` half:** open the composer, move focus with REAL OS input
+- [ ] **A11Y-FOCUS (F-28) [live] — the VISIBILITY property rests on the capture; the shipped family pins
+      focus PLACEMENT only, and the missing visibility pin is a NAMED SUITE GAP.** Judged on the
+      overlay's interactive chrome (composer textarea, Send, Close, Undo, the avatar's click affordance)
+      in BOTH shipped theme presets. The row DEFINITION is single-sourced in
+      `playbooks/qa-expert.md` ("Perceptual a11y rows") and is not restated here.
+      **`[live]` half (the deciding reading):** open the composer, move focus with REAL OS input
       (`overlay-evidence.ps1 -Action Key -Key Tab`, repeated), and `Capture` the overlay after each stop
-      (`-OutPath .opencode/tmp/3383/e2e/f28-focus-<n>.png`) — the focus indicator is a RENDERED
-      property, so the capture is the reading. **`[structural]` half:** the shipped `CompanionComposer`
-      unit-pin family (`pnpm --filter @fredo/ui exec vitest run` on it), quoting the test names that
-      assert the focus treatment — the COMPUTED-style half is the unit pin, never a DOM injection into
-      the overlay.
-  - **Expected:** every focus stop in the capture shows a visible indicator in BOTH presets, and the
-    unit-pin run is green with its names quoted.
+      (`-OutPath .opencode/tmp/3383/e2e/f28-focus-<n>.png`) — the focus indicator is a RENDERED property,
+      so the capture is the only channel that judges it.
+      **Adjacent shipped pins (corroboration ONLY — they prove placement, never visibility):**
+      `apps/ui/src/shared/components/companion/__tests__/CompanionComposer.test.tsx` —
+      *"opens from a bridge request and focuses the input (no click)"*,
+      *"a repeated open request re-focuses the input and keeps exactly one composer"*,
+      *"Escape closes the box and returns focus to the app root, never body"*,
+      *"an empty submit is a no-op and keeps focus in the input"*. Run them and quote their names; they
+      do NOT assert a focus indicator, so a green on them is never evidence for this row (G-429).
+  - **Expected:** every focus stop in the capture shows a visible indicator in BOTH presets.
   - **Control (FAIL):** a control with no visible indicator in either preset's capture; a build that
-    drops the composer's focus ring because the surface is "floating"; a unit-pin run that does not
-    exist or does not assert a focus treatment.
+    drops the composer's focus ring because the surface is "floating".
+  - **SUITE GAP (record it, do not invent a pin — G-429/G-499):** **no shipped test asserts a VISIBLE
+    focus indicator on any composer control** (round-4 finding: the composer family pins focus
+    placement/return only). The row therefore carries this gap by name: the visibility property is
+    judged on the capture alone, and the verdict must record the gap rather than credit a phantom pin.
+    Routing: a future spec adds the pin (a rendered `:focus-visible` assertion on the composer's
+    controls); until then a green here is a CAPTURE green, stated as such.
   - **Edge:** the overlay's composer holds NO mic and NO region toggle (regression R-9) — do not judge
     controls that must not be there. If a `Tab` press reports `EVENTS_SENT` below `EXPECTED_EVENTS`
     (exit 3), the input was not delivered: record a FAILED DRIVE, not a missing ring.
@@ -651,19 +667,28 @@
     itself is NOT observed live — say so in the receipt and let the unit pin carry it (G-538: the
     computed-style half is a pin, never an injected DOM read).
 
-- [ ] **A11Y-TARGET-SIZE (F-30) [live] + [structural]** — measured on each rendered INTERACTIVE element
-      in the overlay (Send, Close, Undo, the textarea, the avatar's click target), theme-independent.
-      Definition single-sourced in the playbook.
-      **`[live]` half:** `Capture` the composer state and read the controls' rendered size off the image
-      using the composer's declared 400 CSS px width as the scale reference (the image's composer width
-      in px / 400 = px per CSS px), reporting each control's CSS-px size. **`[structural]` half:** the
-      shipped `CompanionComposer` unit-pin family's declared control sizes, quoted by name — the
-      computed-style half is a pin, not a DOM injection.
-  - **Expected:** every interactive control measures ≥ 24 × 24 CSS px in BOTH readings (the image
-    arithmetic and the unit pin agree).
+- [ ] **A11Y-TARGET-SIZE (F-30) [live] — the floor is measured from the capture; the shipped family pins
+      LAYOUT, not control size, and the missing size pin is a NAMED SUITE GAP.** Measured on each
+      rendered INTERACTIVE element in the overlay (Send, Close, Undo, the textarea, the avatar's click
+      target), theme-independent. Definition single-sourced in the playbook.
+      **`[live]` half (the deciding reading):** `Capture` the composer state and read each control's
+      rendered size off the image using the composer's declared `COMPOSER_W` (400 CSS px) as the scale
+      reference (image composer width in px / 400 = px per CSS px), reporting every control's CSS-px
+      size and the scale factor used.
+      **Adjacent shipped pins (corroboration ONLY — they prove placement and box growth, never a
+      control's size):** `__tests__/replySurfaceLayout.composer.test.ts` —
+      *"never intersects the avatar and always keeps >= 14 px clearance"*,
+      *"grows the card with the textarea without changing the clearance"*,
+      *"degrades by shrinking (never covering Fredo) when the region is tiny"* — run them and quote
+      their names. They assert the CARD's layout against `COMPOSER_W`/`COMPOSER_H`, not the ≥ 24 × 24
+      floor, so a green on them is never evidence for this row (G-429).
+  - **Expected:** every interactive control measures ≥ 24 × 24 CSS px in the capture reading.
   - **Control (FAIL):** an interactive control under 24 × 24 (e.g. a 20 × 20 chip). **And the inverse
     control that MUST NOT fail:** a decorative, non-interactive element at the same size (the avatar's
     icon glyph, a bubble glyph) is not a failure.
+  - **SUITE GAP (record it, do not invent a pin — G-429/G-499):** **no shipped test asserts a control's
+    rendered size**, so the floor is a CAPTURE reading only. The verdict must record this gap; a future
+    spec adds a size pin (a rendered box assertion on the composer's controls).
   - **Edge:** the composer is 400 px wide by design — measure the CONTROLS, not the card. State the
     scale factor the arithmetic used; a capture at a different zoom makes the raw pixel count
     meaningless.
@@ -673,16 +698,19 @@
 - [ ] **F-31 [live] The auto-hidden surface hides the WINDOW with it.**
       Set Settings → Companion → idle timeout to 5 s and READ IT BACK
       (`invoke('get_setting', {key:'Fredo_companion_idle_timeout'})`); leave the overlay untouched for
-      the configured value + 15 s; read the transition line, a NATIVE screenshot of the overlay's box,
-      and the window list.
-  - **Expected:** the surface returns nothing AND the WINDOW is hidden (transition line `hide` with
-    the auto-hidden reason; the native screenshot shows the third-party app where the avatar was).
+      the configured value + 15 s; read the transition line, the report, and the window list.
+  - **Expected:** the surface returns nothing AND the WINDOW is hidden — the transition line reads
+    `hide` with the `auto-hidden (present:false)` reason, the last report carried `present:false` /
+    no fresh `rendered=` line follows, and the window list shows the overlay no longer visible.
   - **Control (FAIL):** a build where the surface returns `null` but the transparent window stays
     SHOWN paints nothing and still blocks every click in that rectangle over the app — the defect
     UI/UX state 6 names, and one that passes every other functional row because the surface LOOKS
-    auto-hidden.
-  - **Edge:** a geometry read is not evidence (a hidden window keeps its rect); this leg is
-    teleport-agnostic, so it does not depend on F-12's focus lever.
+    auto-hidden. **Its reading is the ABSENCE of the hide line / a window still listed as visible — a
+    capture cannot show it** (see the Edge).
+  - **Edge:** a geometry read is not evidence (a hidden window keeps its rect), and **a capture is not
+    a hide witness either**: the Toolsmith instrument returns the webview's LAST RENDERED FRAME of a
+    hidden window, and a shell desktop capture STEALS the foreground — so no screenshot may be cited
+    for this row. This leg is teleport-agnostic, so it does not depend on F-12's focus lever.
 
 ## The overlay's suppressed surfaces (no emit, no out-of-scope controls)
 
