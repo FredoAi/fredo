@@ -232,3 +232,50 @@ The slice amends ONE read-only check (ST-4) and edits pipeline prose — **no pe
   **Mutation that must redden it:** add a fifth `pipeline-checks` grant rule, or edit the prose → the
   no-edit leg reddens.
 
+---
+
+# #3355 rows — the "must not change" baseline for the `--title` channel (ADDED by Spec #3355)
+
+The slice adds one channel to ONE action, one mock arm, one tightened mock fallback, the harness pins
+and four doc re-cuts — **no permission change, no product code, no new dependency**.
+**Verification policy: `static`.** Ids continue from R-32.
+
+- [ ] R-33 (the BODY channel is byte-identical to today — a stated invariant is a claim to be tested).
+  **Legs:** (a) the four existing `edit-issue` pins stay **byte-identical in the file and green in the
+  run** — `edit-issue replaces the body, records one issue.edited, and is idempotent`
+  (`test-scripts.ps1:3907`), `... refuses an invalid body naming the missing sections` (`:3943`),
+  `... refuses a done or canceled issue` (`:3972`), `... refuses a non-PO edit in a live round`
+  (`:4008`) — quote each name and its `PASS`; (b) a **body-only** edit records ONE `issue.edited`
+  whose `fields` is `body`, whose `body_hash` matches `[0-9a-f]{16}`, and which carries **no** `title`
+  attribute (ST-3's P-2 leg (d)).
+  **FAILABILITY:** any change to the body channel's message, template gate or hash reddens (a) with no
+  new assertion authored — that is why the four pins are left untouched; a body channel that stopped
+  recording `body_hash`, or that claimed `fields=title,body` on a body-only call, reddens (b).
+  **Mutation that must redden it:** make `fields` unconditional → (b) red; change `INTAKE INVALID`'s
+  wording → (a) red.
+- [ ] R-34 (no product code, no new dependency, no permission widening, no human-owned file touched).
+  **Expected:** `git diff --name-only origin/main...HEAD` names only
+  `.opencode/scripts/pipeline/src/app/issues.rs`,
+  `.opencode/scripts/pipeline/src/adapters/mock/github.rs`, `.opencode/scripts/test-scripts.ps1`, the
+  four doc carriers (`state-machine.md`, `SKILL.md`, `product-owner.md`, `permissions.md`) and
+  `.opencode/tests/pipeline-hygiene/**`. It contains **no `apps/**`**, **no `Cargo.toml`**, **no
+  `opencode.json`** and **no `AGENTS.md`**. `--action help` still prints
+  `edit-issue  product-owner | orchestrator`, and `.opencode/tests/pipeline/3202-action-help-baseline.txt:5`
+  is byte-identical (the help pin at `:4039-4053` stays green).
+  **FAILABILITY:** adding a crate to `Cargo.toml`, or any `apps/**` edit, or a `set-permission`-style
+  rule change, reddens the diff leg; widening `ACTION_SPECS` reddens the help baseline — the gate
+  must not move, because the title channel is reached only through the state machine.
+- [ ] R-35 (the harness floor is NO-DROP and the record stays append-only).
+  **Expected:** `powershell -File .opencode/scripts/test-scripts.ps1` (tester grant,
+  `opencode.json:388`) exits **0**; its `=== Results ===` block reads `Passed:` equal to `Total:`,
+  with **no `Failed:` line** and **no `Skipped:` line** (both print only when non-zero,
+  `test-scripts.ps1:15020-15024`); `Total:` is the developer's pre-change baseline **plus** the new
+  pins and is **not lower** than it. Quote the four lines verbatim with their counts. Then
+  `rust-script .opencode/scripts/pipeline-state.rs --action verify` reports `INTEGRITY: OK` — the
+  change ADDS attributes to one event and never rewrites or reorders history.
+  **FAILABILITY:** delete one existing `Test-Script` block → `Total:` drops below the baseline, an
+  unconditional FAIL (a pin was deleted, not added). **Mutation that must redden it:** rewrite an
+  existing record → `verify` exits 3; skip a pin → the `Skipped:` line appears and is not a pass.
+  **Edge:** no literal total is pinned inside any pin — the number is READ from the run, so a later
+  spec adding pins does not redden a correct round.
+
