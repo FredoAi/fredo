@@ -25,6 +25,13 @@
  * to the turn's byte bound, and captures the screenshot FRESH (ST-3 / R-3a). A
  * leg that cannot be produced is a TYPED result, never a silent empty pair.
  *
+ * Spec #3350 ST-7 adds the BOUND composition beside it:
+ * `buildBoundTurnScreenContext(binding, region?, reader?)` takes the recorded
+ * `CompanionBinding` (`{ appId, hostingId }`) and reads it as a WHOLE — a partial
+ * key is `boundTargetPartial` before any read or capture, and a vanished instance
+ * is `boundInstanceGone` without ever reading a sibling hosting. The unbound
+ * function above is unchanged (byte-identical for every existing caller).
+ *
  * # The fallback arm (REQ-4) — and why it is distinguishable from a region turn
  *
  * When this webview holds no snapshot source for the target (and the target is not
@@ -70,13 +77,18 @@
  * zero components instead of flipping to a refusal.
  */
 
-import { readAppSnapshot } from '../app-agent';
+import { readAppSnapshot, readInstalledAppSnapshot } from '../app-agent';
 import { captureTargetRegion } from './captureTarget';
 import { resolveAppDescription } from './description';
 import type { AppDescription } from './description';
-import { requestInstalledOutline } from './installedOutline';
 import { classifyRegionCapture } from './regionSelection';
 import type { ScreenRegion } from './regionSelection';
+import {
+  PRODUCTION_BOUND_READER,
+  isWholeBinding,
+  readBoundHostingSnapshot,
+} from './companionBinding';
+import type { BoundHostingReader, CompanionBinding } from './companionBinding';
 import {
   SCREEN_OUTLINE_MAX_NODES,
   projectOutlineInRegion,
@@ -110,7 +122,20 @@ export type ScreenContextUnavailableReason =
    * its webview does not hold focus (R-3.2), so the pixels at that rectangle
    * cannot be attributed to the placed app. Refuse; never guess.
    */
-  | 'regionUnavailable';
+  | 'regionUnavailable'
+  /**
+   * Spec #3350 ST-7 — the turn's binding is PARTIAL: the app id is known but the
+   * window/instance is not (an empty `hostingId`). The ADDRESS is incomplete, not
+   * the app: refused BEFORE any read and BEFORE any capture, so a partial key can
+   * never be widened back to an app-scoped read that might land on a sibling.
+   */
+  | 'boundTargetPartial'
+  /**
+   * Spec #3350 ST-7 — the bound INSTANCE is gone: the bound hosting can no longer
+   * read the app. The typed loss, never a substitution — no sibling hosting of
+   * the same `appId` is read in its place, and nothing is captured.
+   */
+  | 'boundInstanceGone';
 
 /** The ONE result of building a turn's screen context. */
 export type TurnScreenContext =
@@ -190,8 +215,10 @@ type StructuredLegResult =
  *   3. with no source, the app's mounted DOM is projected — the deprecation-window
  *      FALLBACK, which the receipt records by name (`fellBackForAppId`); and
  *   4. with no mounted frame either, the app may render in its own installed-app
- *      webview, so the retained installed read supplies the projection (#3350
- *      re-points that leg at the snapshot channel).
+ *      webview, so the installed read supplies the app's OWN snapshot through the
+ *      shipped capability-scoped channel (#3350 ST-5 re-points that leg from the
+ *      retiring outline pair at `readInstalledAppSnapshot`). `null` from that seam
+ *      keeps the shipped typed reason (`beaconUnavailable`).
  */
 async function buildStructuredLeg(
   appId: string,
@@ -216,9 +243,15 @@ async function buildStructuredLeg(
     return { leg: { leg: 'outline-projection', outline: projected } };
   }
 
-  const installed = await requestInstalledOutline(appId);
+  // The installed branch reads the app's OWN component snapshot through the
+  // capability-scoped installed-agent channel (#3345 ST-4's seam, its first
+  // production caller). `null` is the typed "nothing to read" — the app is not
+  // open, its seam did not deliver, or the reply timed out — and keeps the shipped
+  // `beaconUnavailable` reason rather than inventing an empty snapshot.
+  const installed = await readInstalledAppSnapshot(appId);
   if (installed !== null) {
-    return { leg: { leg: 'outline-projection', outline: installed } };
+    // `truncated: false` here — the FITTER owns the declaration (see above).
+    return { leg: { leg: 'snapshot', snapshot: installed, truncated: false } };
   }
   return { reason: 'beaconUnavailable' };
 }
@@ -288,6 +321,114 @@ export async function buildTurnScreenContext(
   // R-2.3 — a region turn may not reach the receipt without the physical rect it
   // was cropped to: the pair would then claim a scope it cannot describe. Refuse
   // (typed) rather than emit a half-truth.
+  const regionCaptureRect = captured.regionRect;
+  if (region !== undefined && regionCaptureRect === undefined) {
+    return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
+  }
+
+  const pair: ScreenSnapshotPair = {
+    screenshotPngBase64: captured.screenshotPngBase64,
+    structured: fitted,
+    ...(region === undefined || regionCaptureRect === undefined
+      ? {}
+      : { region, regionCaptureRect }),
+  };
+  return { kind: 'context', pair, description };
+}
+
+/**
+ * Build ONE BOUND turn's screen context (Spec #3350 ST-7): the same fitted pair
+ * and resolved description, with the structured leg read from the BOUND hosting.
+ *
+ * # The order, and why each step is where it is
+ *
+ *   1. the WHOLE-KEY check runs FIRST — before the description, before any read
+ *      and before any capture. A partial binding is refused as
+ *      `boundTargetPartial`, so an incomplete address can never be widened back
+ *      to an app-scoped read that might land on a sibling window;
+ *   2. the description is resolved (R-1b) — an app with no resolved description
+ *      never produces a pair (`unknownApp`), exactly as the unbound path;
+ *   3. a REGION is classified before any read (R-1.4 / R-3.2), so the region
+ *      modality's refusals fire before pixels are touched — identical to the
+ *      unbound path;
+ *   4. the BOUND read asks the reader for EXACTLY the bound hosting. A vanished
+ *      instance (`null` from the reader) is `boundInstanceGone` — the typed loss,
+ *      and NO sibling hosting is read in its place (the reader is never called
+ *      for one);
+ *   5. the bound snapshot IS the structured leg (a bound turn reads the app's own
+ *      component model, never a DOM projection), it is fitted to the turn's byte
+ *      bound, and the screenshot is captured FRESH — the unchanged capture seam,
+ *      exactly as the unbound path.
+ *
+ * Nothing is cached: every call re-reads the bound hosting and re-captures, so a
+ * binding is never a cache (freshness is a rule).
+ *
+ * # Not wired to the composer this round (#3293)
+ *
+ * There is no binding producer yet, so no production caller passes a binding into
+ * this function. The composer keeps calling {@link buildTurnScreenContext} for the
+ * unbound path; #3293's binding producer is the user-reachable initiator of the
+ * bound path, and the refusal copy is already wired in `CompanionEntity` so that
+ * wiring lands on a ready surface.
+ */
+export async function buildBoundTurnScreenContext(
+  binding: CompanionBinding,
+  region?: ScreenRegion,
+  reader: BoundHostingReader = PRODUCTION_BOUND_READER,
+): Promise<TurnScreenContext> {
+  const appId = typeof binding.appId === 'string' ? binding.appId : '';
+
+  // 1. Whole-key FIRST: a partial address is refused before any read or capture.
+  if (!isWholeBinding(binding)) {
+    return { kind: 'unavailable', appId, reason: 'boundTargetPartial' };
+  }
+
+  const resolution = resolveAppDescription(appId);
+  if (resolution.kind !== 'resolved') {
+    return { kind: 'unavailable', appId, reason: 'unknownApp' };
+  }
+  const description = resolution.description;
+
+  // 3. The region's own classification, run BEFORE any read (R-1.4 / R-3.2).
+  if (region !== undefined) {
+    const refusal = classifyRegionCapture(region, {
+      origin: resolution.origin,
+      mounted: findInWindowAppRoot(appId) !== null,
+      webviewFocused: typeof document === 'undefined' ? false : document.hasFocus(),
+    });
+    if (refusal !== null) {
+      return {
+        kind: 'unavailable',
+        appId,
+        reason: refusal === 'separateWebview' ? 'regionUnsupported' : 'regionUnavailable',
+      };
+    }
+  }
+
+  // 4. The BOUND read — exactly the bound hosting, never a sibling.
+  const bound = await readBoundHostingSnapshot(binding, reader);
+  if (bound.kind === 'partialBinding') {
+    // Unreachable through the guard above, but the seam re-checks so a direct
+    // caller of the reader cannot bypass it; map it to the observable reason.
+    return { kind: 'unavailable', appId, reason: 'boundTargetPartial' };
+  }
+  if (bound.kind === 'boundInstanceGone') {
+    return { kind: 'unavailable', appId, reason: 'boundInstanceGone' };
+  }
+
+  // 5. The bound snapshot is the leg; fit it, then capture FRESH (the unchanged
+  // seam). `truncated: false` here — the FITTER owns the declaration.
+  const fitted = fitScreenContextStructuredLeg(
+    { leg: 'snapshot', snapshot: bound.snapshot, truncated: false },
+    description,
+    region,
+  );
+  const captured = await captureTargetRegion(appId, region);
+  if (captured === null) {
+    return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
+  }
+
+  // R-2.3 — a region turn may not reach the receipt without the physical rect.
   const regionCaptureRect = captured.regionRect;
   if (region !== undefined && regionCaptureRect === undefined) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };

@@ -549,7 +549,7 @@ function beaconControlModule(fixture) {
 // Spec #3350 RE-POINT: the installed read no longer rides the retired outline
 // reporter (deleted by ST-6); it rides the agent reporter. The payloads below are
 // the agent-snapshot shape
-// (`{ appId, components: [...] }`) -- the retired `{ nodes, truncated }` outline
+// (\`{ appId, components: [...] }\`) -- the retired \`{ nodes, truncated }\` outline
 // body is no longer a classified payload.
 //
 // The three child-issued controls fire on mount. The two turn-coupled controls
@@ -573,9 +573,9 @@ function beaconControlModule(fixture) {
 // Trapping the host-authored reporter's ASSIGNMENT is deliberate: it is exactly the
 // untrusted-child behaviour the ingress must survive, and it is the ONLY way a
 // child can hold a host-issued nonce long enough to replay it. The host's
-// `report_agent_statement` DEFINES `window.__FREDO_REPORT_AGENT__` and CALLS it in
+// \`report_agent_statement\` DEFINES \`window.__FREDO_REPORT_AGENT__\` and CALLS it in
 // ONE eval, so a mount-time reassignment of the global would be overwritten before
-// the call; an accessor property on `window` captures the host function on the
+// the call; an accessor property on \`window\` captures the host function on the
 // setter and serves this wrapper on the getter. The wrapper also JSON.parses the
 // reporter's argument, because the host evals the nonce as JSON text inside a
 // single-quoted JS literal (the theme-push shape) -- replaying the raw argument
@@ -731,8 +731,8 @@ export function mount(ctx) {
 
   /* ---- the wrapper: capture the host-issued nonce, arm the two turn-led legs ---- */
   //
-  // THE SURVIVING TRANSPORT (Spec #3350 re-point). `report_agent_statement` both
-  // DEFINES `window.__FREDO_REPORT_AGENT__` (from `agent_seam.js`) and CALLS it in
+  // THE SURVIVING TRANSPORT (Spec #3350 re-point). \`report_agent_statement\` both
+  // DEFINES \`window.__FREDO_REPORT_AGENT__\` (from \`agent_seam.js\`) and CALLS it in
   // the SAME host eval, so a mount-time reassignment of the global would be
   // overwritten before the call and the lever would silently stop firing. This
   // traps the ASSIGNMENT with an accessor property instead: the host's own reporter
@@ -822,7 +822,7 @@ export function mount(ctx) {
     }
   };
 
-  // Install the assignment trap. `configurable: true` so every later host eval can
+  // Install the assignment trap. \`configurable: true\` so every later host eval can
   // re-assign (and the setter captures the fresh reporter each time); the getter is
   // what the host's own call resolves.
   try {

@@ -139,10 +139,10 @@ function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
  * The frontend→host request event for an installed app's AGENT SNAPSHOT
  * (Spec #3345 ST-4). Mirrors `beacon::AGENT_REQUEST_EVENT`.
  *
- * A separate channel from the outline request
- * (`shared/app-intelligibility/installedOutline.ts`) because the reply shape
- * differs; both ride the already-granted event channel — NO new command and NO
- * new capability.
+ * This is the ONLY installed-tier read channel (Spec #3350 ST-6 retired the
+ * parallel outline read pair, so there is no second request event to disambiguate
+ * the reply shape from); it rides the already-granted event channel — NO new
+ * command and NO new capability.
  */
 export const INSTALLED_SNAPSHOT_REQUEST_EVENT = 'fredo:installed-agent:request';
 
@@ -171,6 +171,11 @@ export interface InstalledSnapshotReply {
  * The host `eval`s a host-authored seam into that window, which delivers the
  * snapshot back over the host's OWN `/__fredo/beacon` ingress; this seam emits
  * the request event and returns the correlated reply.
+ *
+ * Spec #3350 ST-5 — the FIRST production caller is the whole-app turn's installed
+ * structured leg (`shared/app-intelligibility/screenContext.ts`): an installed
+ * application is READ through this seam rather than exempted, and the turn's
+ * receipt names the `snapshot` leg.
  *
  * Resolves the snapshot, or `null` — the typed gap, never a throw — when the app
  * is not open, the seam did not deliver within the window, or the reply timeout

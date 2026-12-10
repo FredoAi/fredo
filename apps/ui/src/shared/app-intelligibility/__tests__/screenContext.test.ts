@@ -20,7 +20,10 @@
  *   4. an app that exposes NO components still ANSWERS (`terminal`'s rule): an
  *      empty component list is a reading, never a null and never a refusal; and
  *   5. the screenshot leg is untouched: ONE capture per turn, same rect, same
- *      required member, typed `captureUnavailable` on null.
+ *      required member, typed `captureUnavailable` on null; and
+ *   6. an INSTALLED turn READS the app's OWN snapshot through the shipped
+ *      capability-scoped channel (Spec #3350 ST-5) — the installed tier is read,
+ *      not exempted, and the retired outline arm no longer answers it.
  *
  * The agent seam's registry is module-scoped and persists across a file's tests,
  * so each concern here uses its OWN app id: a shared id would make these pins
@@ -47,13 +50,22 @@ import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { resetPlacementForTests } from '@/shared/placement/placementStore';
 import { resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
-import { registerAppAgent, type AgentComponent } from '@/shared/app-agent';
+import {
+  INSTALLED_SNAPSHOT_REPLY_EVENT,
+  INSTALLED_SNAPSHOT_REQUEST_EVENT,
+  INSTALLED_SNAPSHOT_TIMEOUT_MS,
+  registerAppAgent,
+  type AgentComponent,
+  type AppSnapshot,
+} from '@/shared/app-agent';
 
-import { buildTurnScreenContext } from '../screenContext';
+import { buildBoundTurnScreenContext, buildTurnScreenContext } from '../screenContext';
+import type { BoundHostingReader, CompanionBinding } from '../companionBinding';
+import type { HostingSnapshot } from '@/shared/app-agent/hosting';
 import type { ScreenRegion } from '../regionSelection';
 import { buildCompanionInjectionFacts } from '../injection';
 import { companionScreenContextContent } from '@/shared/components/companion/companionDispatch';
-import { serializeSnapshot } from '../screenSnapshot';
+import { serializeSnapshot, serializeStructuredLeg } from '../screenSnapshot';
 import type { ScreenSnapshotPair } from '../screenSnapshot';
 import { contentDigest, utf8ByteLength } from '../screenOutline';
 
@@ -187,6 +199,8 @@ const SNAPSHOT_APP = 'wireframe';
 const EMPTY_SNAPSHOT_APP = 'wireframe-empty-snapshot';
 const FALLBACK_APP = 'wireframe-no-source';
 const REGION_APP = 'wireframe-region';
+/** An INSTALLED app (Spec #3350 ST-5) — its own webview, never mounted here. */
+const INSTALLED_SNAPSHOT_APP = 'qa3350-installed-snapshot';
 
 beforeEach(() => {
   resetApplicationRegistryForTests();
@@ -201,6 +215,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   resetApplicationRegistryForTests();
   resetInstalledAppsStoreForTests();
   document.body.innerHTML = '';
@@ -338,6 +353,169 @@ describe('buildTurnScreenContext — the FALLBACK arm is named (#3290 REQ-4)', (
     expect(facts.snapshotBytes).toBe(0);
     expect(facts.snapshotDigest).toBe('');
     expect(facts.snapshotTruncated).toBe(false);
+  });
+});
+
+describe('buildTurnScreenContext — an installed turn READS the snapshot (#3350 ST-5)', () => {
+  /** The installed app's HOST-resolved window rect (physical px). */
+  const INSTALLED_RECT = { x: 120, y: 240, width: 640, height: 480 };
+
+  /** The producer's shipped shape: identity + label, `value: ""` / `actions: []`. */
+  function installedSnapshot(): AppSnapshot {
+    return {
+      appId: INSTALLED_SNAPSHOT_APP,
+      components: [
+        {
+          ref: 'installed-canvas',
+          component: 'application',
+          label: 'Canvas',
+          value: '',
+          actions: [],
+        },
+      ],
+    };
+  }
+
+  /**
+   * The installed-agent transport: capture the reply handler and answer the
+   * request with `reply` (or stay silent for `null` — the timeout path).
+   */
+  function stubInstalledTransport(reply: AppSnapshot | null): { readonly events: string[] } {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const events: string[] = [];
+    vi.spyOn(adapterBridge, 'listen').mockImplementation(
+      async (event: string, onEvent: (payload: unknown) => void) => {
+        handlers.set(event, onEvent);
+        return () => {};
+      },
+    );
+    vi.spyOn(adapterBridge, 'emit').mockImplementation(async (event: string, payload?: unknown) => {
+      events.push(event);
+      if (event !== INSTALLED_SNAPSHOT_REQUEST_EVENT || reply === null) return;
+      const request = payload as { requestId: string };
+      handlers.get(INSTALLED_SNAPSHOT_REPLY_EVENT)?.({
+        requestId: request.requestId,
+        ok: true,
+        snapshot: reply,
+      });
+    });
+    return { events };
+  }
+
+  it('carries the SNAPSHOT leg read through the installed channel (A1)', async () => {
+    replaceInstalledApp(
+      installedEntry(INSTALLED_SNAPSHOT_APP, 'Installed Fixture', 'Runs in its own window.'),
+    );
+    const transport = stubInstalledTransport(installedSnapshot());
+    const calls = stubInvoke({
+      installed_app_screen_rect: INSTALLED_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildTurnScreenContext(INSTALLED_SNAPSHOT_APP);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+
+    // REQ-1 — the app's OWN snapshot, never a projection of a DOM this webview
+    // cannot see. A1's content assertion is identity + label (the producer ships
+    // `value: ""` / `actions: []`).
+    expect(context.pair.structured.leg).toBe('snapshot');
+    if (context.pair.structured.leg !== 'snapshot') return;
+    expect(context.pair.structured.snapshot.appId).toBe(INSTALLED_SNAPSHOT_APP);
+    expect(
+      context.pair.structured.snapshot.components.map((entry) => [entry.ref, entry.label]),
+    ).toEqual([['installed-canvas', 'Canvas']]);
+
+    // The serialized leg carries `components` and NO `nodes` — the shape the
+    // retired outline arm produced (see the reddening control below).
+    const serialized = serializeStructuredLeg(context.pair.structured);
+    expect(serialized).toContain('"components"');
+    expect(serialized).not.toContain('"nodes"');
+
+    // REQ-2 — the receipt names the leg and its size/digest, untruncated.
+    const facts = factsFromPair(context.pair, INSTALLED_SNAPSHOT_APP);
+    expect(facts.structuredLegSource).toBe('snapshot');
+    expect(facts.snapshotComponentCount).toBeGreaterThanOrEqual(1);
+    expect(facts.snapshotBytes).toBeGreaterThan(0);
+    expect(facts.snapshotDigest).not.toBe('');
+    expect(facts.snapshotTruncated).toBe(false);
+    // READ, not exempted: an installed turn did not fall back.
+    expect(facts.fellBackForAppId).toBe('');
+    expect(facts.regionScope).toBe('app');
+
+    // The request really rode the capability-scoped channel.
+    expect(transport.events).toContain(INSTALLED_SNAPSHOT_REQUEST_EVENT);
+
+    // ONE capture, at the HOST-resolved installed window rect.
+    expect(calls).toEqual([
+      { command: 'installed_app_screen_rect', args: { appId: INSTALLED_SNAPSHOT_APP } },
+      { command: 'capture_target_region', args: { rect: INSTALLED_RECT } },
+    ]);
+
+    // The ONE screen-context message carries the snapshot leg, not an outline.
+    const content = companionScreenContextContent({
+      screen: context.pair,
+      description: context.description,
+    });
+    expect(content).toContain('SNAPSHOT: ');
+    expect(content).toContain('Canvas');
+    expect(content).not.toContain('OUTLINE: ');
+  });
+
+  it('REDDENING CONTROL — the retired outline arm has no seam to answer on', async () => {
+    // The installed tier used to be read through a SECOND, parallel channel: a
+    // request/reply event pair carrying a `{ nodes, truncated }` outline. Under
+    // the pre-ST-5 implementation a reply on that channel produced a whole-app
+    // `outline-projection` leg (serialized as `nodes`, with NO `components`).
+    //
+    // Spec #3350 ST-6 DELETED that pair (and its module), so this control cannot
+    // name its events — naming them would be the retirement the absence check
+    // forbids. It asserts the PROPERTY that makes the old arm unreachable
+    // instead: the composition registers EXACTLY ONE listener and emits EXACTLY
+    // ONE request, both on the surviving agent channel. A second read transport
+    // would appear here as a second key or a second event.
+    replaceInstalledApp(
+      installedEntry(INSTALLED_SNAPSHOT_APP, 'Installed Fixture', 'Runs in its own window.'),
+    );
+    const calls = stubInvoke({
+      installed_app_screen_rect: INSTALLED_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const events: string[] = [];
+    vi.spyOn(adapterBridge, 'listen').mockImplementation(
+      async (event: string, onEvent: (payload: unknown) => void) => {
+        handlers.set(event, onEvent);
+        return () => {};
+      },
+    );
+    vi.spyOn(adapterBridge, 'emit').mockImplementation(async (event: string) => {
+      events.push(event);
+    });
+
+    vi.useFakeTimers();
+    const pending = buildTurnScreenContext(INSTALLED_SNAPSHOT_APP);
+    // Let the installed read's reply window register, then let it elapse.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(INSTALLED_SNAPSHOT_TIMEOUT_MS);
+    const context = await pending;
+
+    // EXACTLY ONE channel is listened on — the surviving agent reply — and
+    // EXACTLY ONE request is emitted — the surviving agent request.
+    expect([...handlers.keys()]).toEqual([INSTALLED_SNAPSHOT_REPLY_EVENT]);
+    expect(events).toEqual([INSTALLED_SNAPSHOT_REQUEST_EVENT]);
+
+    // Pre-ST-5 this was `{kind:'context'}` with an `outline-projection` leg whose
+    // serialization carried `nodes` and no `components`. It is the typed gap now.
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: INSTALLED_SNAPSHOT_APP,
+      reason: 'beaconUnavailable',
+    });
+    // Refused BEFORE any capture — never a blind turn against unread pixels.
+    expect(calls).toEqual([]);
   });
 });
 
@@ -498,5 +676,129 @@ describe('buildTurnScreenContext — typed region refusals, before any capture (
       appId: SNAPSHOT_APP,
       reason: 'captureUnavailable',
     });
+  });
+});
+
+describe('buildBoundTurnScreenContext — the binding is read as a WHOLE (#3350 ST-7)', () => {
+  const BOUND_APP = 'qa3350-bound';
+  /** The bound window: this app's OWN installed webview. */
+  const BOUND: CompanionBinding = { appId: BOUND_APP, hostingId: `installed-${BOUND_APP}` };
+  /** A DIFFERENT window of the SAME app — the sibling a defective read would take. */
+  const SIBLING: CompanionBinding = { appId: BOUND_APP, hostingId: 'main' };
+  /** The host-resolved installed window rect (physical px). */
+  const BOUND_RECT = { x: 200, y: 120, width: 500, height: 400 };
+
+  function boundSnapshot(label: string): AppSnapshot {
+    return {
+      appId: BOUND_APP,
+      components: [
+        { ref: `bound-${label}`, component: 'application', label, value: '', actions: [] },
+      ],
+    };
+  }
+
+  /**
+   * A reader over a fixed row set that selects by `hostingId` — the same selection
+   * `PRODUCTION_BOUND_READER` performs — and records every binding it was asked
+   * about. A bound row absent + a sibling row non-null is the vanished world.
+   */
+  function rowsReader(rows: readonly HostingSnapshot[]): {
+    readonly reader: BoundHostingReader;
+    readonly calls: CompanionBinding[];
+  } {
+    const calls: CompanionBinding[] = [];
+    const reader: BoundHostingReader = {
+      async read(binding) {
+        calls.push(binding);
+        return rows.find((row) => row.hostingId === binding.hostingId)?.snapshot ?? null;
+      },
+    };
+    return { reader, calls };
+  }
+
+  beforeEach(() => {
+    replaceInstalledApp(
+      installedEntry(BOUND_APP, 'Bound Fixture', 'Runs in its own window.'),
+    );
+  });
+
+  it('reads the BOUND hosting and captures fresh — the leg is the bound snapshot', async () => {
+    const bound = boundSnapshot('Bound Canvas');
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },
+      { hostingId: BOUND.hostingId, appId: BOUND_APP, snapshot: bound },
+    ]);
+    const invokes = stubInvoke({
+      installed_app_screen_rect: BOUND_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+
+    // REQ-3 — the leg is the BOUND hosting's snapshot, never a projection and
+    // never the sibling's. (The fitter re-materializes the leg, so compare
+    // STRUCTURALLY — the content must be the bound snapshot's, byte for byte.)
+    expect(context.pair.structured.leg).toBe('snapshot');
+    if (context.pair.structured.leg !== 'snapshot') return;
+    expect(context.pair.structured.snapshot).toStrictEqual(bound);
+
+    // The reader was asked EXACTLY once, with the whole binding verbatim.
+    expect(calls).toEqual([BOUND]);
+
+    // The screenshot leg is untouched: ONE fresh capture at the host-resolved rect.
+    expect(invokes).toEqual([
+      { command: 'installed_app_screen_rect', args: { appId: BOUND_APP } },
+      { command: 'capture_target_region', args: { rect: BOUND_RECT } },
+    ]);
+  });
+
+  it('refuses a PARTIAL key with `boundTargetPartial` — ZERO reader calls, ZERO capture calls', async () => {
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },
+    ]);
+    const invokes = stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildBoundTurnScreenContext(
+      { appId: BOUND_APP, hostingId: '' } as CompanionBinding,
+      undefined,
+      reader,
+    );
+
+    // REQ-4 — the observable reason is `boundTargetPartial`, not the seam's
+    // internal `partialBinding` kind.
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: BOUND_APP,
+      reason: 'boundTargetPartial',
+    });
+    // Refused BEFORE any read and BEFORE any capture.
+    expect(calls).toEqual([]);
+    expect(invokes).toEqual([]);
+  });
+
+  it('refuses a VANISHED instance with `boundInstanceGone` — no sibling read, no capture', async () => {
+    // The bound row is ABSENT; the sibling row IS non-null. A substitution would
+    // produce a `context` — the two readings are distinguishable by construction.
+    const { reader, calls } = rowsReader([
+      { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Is Live') },
+    ]);
+    const invokes = stubInvoke({ capture_target_region: 'PNG' });
+
+    const context = await buildBoundTurnScreenContext(BOUND, undefined, reader);
+
+    // REQ-5 — the typed loss, naming the app.
+    expect(context).toEqual({
+      kind: 'unavailable',
+      appId: BOUND_APP,
+      reason: 'boundInstanceGone',
+    });
+    // The reader was asked about the BOUND hosting ONLY — never the live sibling.
+    expect(calls).toEqual([BOUND]);
+    expect(calls.some((call) => call.hostingId === SIBLING.hostingId)).toBe(false);
+    // Nothing was captured against a target that could not be read.
+    expect(invokes).toEqual([]);
   });
 });

@@ -75,6 +75,10 @@ import {
   regionUnsupportedReply,
 } from '../../app-intelligibility/regionCopy';
 import {
+  boundInstanceGoneReply,
+  boundTargetPartialReply,
+} from '../../app-intelligibility/boundTargetCopy';
+import {
   clearPendingRegion,
   commitPendingRegion,
   readPendingRegion,
@@ -2147,7 +2151,11 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
                 ? regionUnsupportedReply(who)
                 : screenContext.reason === 'regionUnavailable'
                   ? regionUnavailableReply(who)
-                  : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
+                  : screenContext.reason === 'boundTargetPartial'
+                    ? boundTargetPartialReply(who)
+                    : screenContext.reason === 'boundInstanceGone'
+                      ? boundInstanceGoneReply(who)
+                      : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
           );
           return;
         }

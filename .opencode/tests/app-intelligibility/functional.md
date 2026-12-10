@@ -713,23 +713,48 @@
     `__FREDO_REPORT_OUTLINE__`, `BeaconPayloadKind::Outline`, `BEACON_REQUEST_EVENT`,
     `BEACON_REPLY_EVENT`, `REPORT_FUNCTION`, `OUTLINE_REQUEST_EVENT`, `OUTLINE_REPLY_EVENT`,
     `OUTLINE_REQUEST_TIMEOUT_MS`, `OutlineReply`, `OutlineRequest`, `outline_node_count`. Roots:
-    `apps/ui/src`, `apps/tauri/src-tauri/src`, `docs/ARCHITECTURE.md`. **Named exclusions, both PRINTED
-    as EXCLUDED and never as a pass:** `.opencode/tests/**` (the prior spec's record) and
-    `apps/tauri/src-tauri/src/applications/installed_apps/outline_projector.js` (the retained control).
+    `apps/ui/src`, `apps/tauri/src-tauri/src`, `docs/ARCHITECTURE.md`. **The ONLY named exclusion is
+    `.opencode/tests/**`** (the prior spec's record) — the check prints ONE
+    `EXCLUDED .opencode/tests  -- the prior spec's record (…)` line and never counts it as a pass.
+    **`outline_projector.js` is SCANNED, NOT excluded:** its header still named the DELETED
+    `report_statement` / `__FREDO_REPORT_OUTLINE__`, was re-cut to name its CURRENT caller
+    (`report_agent_statement` / `__FREDO_REPORT_AGENT__`) at `9a94f27`, and the file is now swept like
+    any other source file. Read at the tip `9a94f27`: `SCANNED 929 file(s)`, `EXCLUDED 1`
+    (`.opencode/tests`), sixteen `HITS 0` lines, nine `PRESENT` lines, and
+    `RESULT: PASS  retired=16 surviving=0 retained=9 missing=0 scanned=929 excluded=1` — the file count
+    is tree-dependent; the SHAPE (exactly ONE `EXCLUDED` line, 16 × `HITS 0`, 9 × `PRESENT`,
+    `surviving=0`, `missing=0`) is what this row asserts.
     **AND the retained tokens must NOT be listed as hits** (`outline_projector.js`,
     `__FREDO_SIMPLIFY_DOM__`, `simplifyDom`, `projectOutlineInRegion`, `ScreenOutlineNode.bbox`,
     `SCREEN_OUTLINE_MAX_NODES`, `SCREEN_OUTLINE_MAX_BYTES`, `BEACON_MAX_NODES`,
     `the_installed_carrier_and_the_main_webview_projector_agree`) — the check asserts them PRESENT
     (non-vacuity) and forbidding them reddens a CORRECT tree.
-  - **Control:** `--self-check` plants one reference per retiring member (each reddens AND is named)
-    **and** plants one retained token in a scanned file (must stay GREEN) — the non-vacuity close in
-    both directions. Both legs are required; a green without its control is *not yet shown to
-    discriminate*.
-  - **Edge:** matching is **WORD-BOUNDARY** — `beacon.rs:1501`'s test name
-    `the_agent_report_statement_…` is a SUBSTRING of a different identifier, and a literal matcher
-    would redden a correct tree (`\breport_statement\b` excludes `report_agent_statement` because `_`
-    is a word character). A comment/doc hit still counts here; a missing root is exit 2, never 0. Read
-    base: `88582c9` (the counts this row's predicates were authored against).
+  - **Control:** `--self-check` runs EIGHT controls and must read
+    `SELF-CHECK RESULT: PASS controls=8 failed=0`: **C1** plants one retired identifier per sub-run —
+    each reddens AND is named at its own file; **C2** the other fifteen read `HITS 0` in every C1
+    sub-run (the per-identifier reading is independent, not a blanket match); **C3** a file carrying
+    every retained token stays GREEN and each reads PRESENT (the non-vacuity close in the other
+    direction); **C4** the word-boundary control (the retained reporter names read `HITS 0` for the
+    retired pair); **C5** the `.opencode/tests` exclusion really excludes AND is printed as `EXCLUDED`;
+    **C6** a missing root exits 2; **C7** a missing named exclusion exits 2; and **C8** proves the
+    RETAINED projector is INSIDE the scanned universe — a retired token planted at
+    `outline_projector.js` reads `HITS 1` at that file and reddens the run (the non-vacuity control
+    for removing its exclusion). Both legs are required; a green without its control is *not yet shown
+    to discriminate*.
+  - **Edge:** matching is **WORD-BOUNDARY**, not a literal substring match —
+    `new RegExp('\\b' + escapeRegex(token) + '\\b', 'g')` per token — and that is load-bearing because
+    the retired set holds ordinary identifiers (`report_statement`, `REPORT_FUNCTION`,
+    `OutlineRequest`, `OutlineReply`) whose RETAINED neighbours are the reporter function
+    `report_agent_statement` (`beacon.rs:502`) and the global `REPORT_AGENT_FUNCTION`
+    (`beacon.rs:151`) that REPLACED the retired pair: that family shares BOTH words
+    (`report` + `statement`) without spelling the retired identifier, and the pins exercising it are
+    named `the_report_agent_statement_…` (`beacon.rs:1075`, `beacon.rs:1339`). `_` is a word character,
+    so `\b` bounds each match to the WHOLE identifier — an identifier that merely embeds or extends a
+    retired token's spelling is not counted, which is what keeps every reading attributable to the
+    exact retired name (a matcher that split identifiers into word components would read
+    `report_agent_statement` as the retired pair and redden a correct tree). A comment/doc hit still
+    counts here (this is a retirement, not a symbolic purity ban); a missing root is exit 2, never 0.
+    Read at the tip `9a94f27` (the predicates were first authored against base `88582c9`).
 
 - [ ] **F-41 (REQ-7, A3 preservation, LIVE + STATIC pin).** One installed turn; plus a read of the
       beacon bounds and the retained event pair.
@@ -797,7 +822,7 @@
   - **Edge:** an `outline` member surviving BESIDE the snapshot member is an accumulation finding; a second
     fitter is a finding.
 
-- [ ] **F-47 (REQ-3/REQ-6 initiator, STATIC product census + pre-fix control).** Census the PRODUCT call
+- [ ] **F-47 (REQ-3/REQ-6, STRUCTURAL census — NOT a reachability control).** Census the PRODUCT call
       sites of `gatherHostingSnapshots(` under `apps/`, with the definition and `__tests__/` EXCLUDED,
       and split product vs test.
   - **Expected:** at least ONE product-site caller (the plan names ST-7's `PRODUCTION_BOUND_READER` in
@@ -807,8 +832,10 @@
   - **Control:** the pre-fix fixture entry list (product 0) and the base `88582c9` product count of 0; a
     test-only caller leaves it at 0.
   - **Edge:** a caller behind a permanently-off flag is not a production caller; a caller that gathers and
-    DISCARDS the result is a finding. **Honest limit (G-520/G-538):** the binding producer is #3293, so
-    this row is a STATIC census + pre-fix control and is NOT a live user-action row; no live
+    DISCARDS the result is a finding. **A green census proves a product-code REFERENCE exists; it does
+    NOT prove a user can reach the bound read — the live initiator is #3293. Do not read this row's
+    green as proof the feature is usable.** **Honest limit (G-520/G-538):** the binding producer is
+    #3293, so this row is a STATIC census + pre-fix control and is NOT a live user-action row; no live
     cross-webview gather drive is claimed here (F-32 is the installed read's live initiator receipt).
     Instrument: ST-7's `apps/ui/src/shared/app-agent/__tests__/hostingInitiator.test.ts` (a `node:fs`
     source census; precedent `windowIdentity.test.ts:161`).
