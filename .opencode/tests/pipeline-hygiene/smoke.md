@@ -76,3 +76,35 @@ Run these THREE before the functional set. **Verification policy: `static`** (no
   reports its own QA half only), or it drops the child's exit code. Fast form of F-36's census
   leg (d).
 
+---
+
+# #3355 smoke — the fast sanity pass for the `edit-issue` title channel (ADDED by Spec #3355)
+
+Run these THREE before the functional set. **Verification policy: `static`** (no product runtime, no
+`telemetry_spans`). The tester holds `powershell -File .opencode/scripts/test-scripts.ps1*`
+(`opencode.json:388`), so the harness IS the granted entry point here — no new runner and no new
+grant. Ids continue from S-15.
+
+- [ ] S-16: The harness runs at all and the four pre-existing `edit-issue` pins are still green —
+  `powershell -File .opencode/scripts/test-scripts.ps1` exits **0**, its `=== Results ===` block reads
+  `Passed:` equal to `Total:` with **no `Failed:` line**, and the four names
+  `edit-issue replaces the body, records one issue.edited, and is idempotent`,
+  `edit-issue refuses an invalid body naming the missing sections`,
+  `edit-issue refuses a done or canceled issue (new issue + --revises instead)` and
+  `edit-issue refuses a non-PO edit in a live round (triage contract rule)` each print `PASS`.
+  **Reddens when:** the body channel moved (any of the four reddens), or a pin was deleted (`Total:`
+  drops below the developer's pre-change baseline).
+- [ ] S-17: A title edit on a PRE-EXISTING issue really changes the title — the fast form of F-47.
+  `Mock-IssueCreate "temp: smoke old" "old body" ""`, then
+  `rust-script .opencode/scripts/pipeline-state.rs --issue $N --agent product-owner --action edit-issue --title "temp: smoke new"`,
+  then read `Mock-IssueTitle $N` back: it must be `temp: smoke new` and differ from `temp: smoke old`.
+  **Reddens when:** the mock's `--title` arm is missing (`:507` swallows the flag, the call still
+  exits **0**, the title never moves — the exact silent-skip shape this spec exists to remove), or the
+  flow never writes the title. **Do not accept the exit code as the reading.**
+- [ ] S-18: The tighten is live — the fast form of F-53 leg (b).
+  `rust-script .opencode/scripts/pipeline-state.rs --action mock-gh --ghargs "issue edit $N --milestone 3"`
+  must **FAIL** (non-zero exit) with an `ERROR:` line naming `--milestone`.
+  **Reddens when:** `github.rs:507` is still `_ => { i += 1; }` — an unmodelled flag reading as
+  success, which is the round's own defect reproduced inside its instrument. A green here without
+  the named error is a FAIL of this row, not a pass.
+
