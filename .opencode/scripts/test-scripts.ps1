@@ -725,6 +725,30 @@ function Mock-IssueBody([int]$IssueNum) {
   $p = Get-Content $f -Raw | ConvertFrom-Json
   return $p.body
 }
+# The read-back accessor for the TITLE channel (#3355 / ST-3). Every title row
+# asserts the title READ BACK from the store, never "the command exited 0": the
+# mock `view` projection only emits the requested `--json` fields and the store
+# file is the only faithful read, so a title write that never happened is
+# otherwise invisible (the mock returned success for an unmodelled `--title`
+# before #3355).
+function Mock-IssueTitle([int]$IssueNum) {
+  $f = Mock-StorePath "issues\$IssueNum.json"
+  if (-not (Test-Path $f)) { return "" }
+  $p = Get-Content $f -Raw | ConvertFrom-Json
+  return $p.title
+}
+# The invocation/channel accessor (#3355 / ST-3). ONE entry per `gh issue edit`
+# invocation against this issue, each carrying which channels that invocation
+# sent (`title`/`body` booleans). It is what makes "exactly ONE invocation" and
+# "a title-only call did not re-send the body" observable: a two-invocation or a
+# re-send implementation leaves the same final store and the same one-event log.
+function Mock-IssueEditCalls([int]$IssueNum) {
+  $f = Mock-StorePath "state\gh-issue-edits\$IssueNum.jsonl"
+  if (-not (Test-Path $f)) { return @() }
+  $lines = @(Get-Content $f | Where-Object { $_.Trim().Length -gt 0 })
+  if ($lines.Count -eq 0) { return @() }
+  return @($lines | ForEach-Object { $_ | ConvertFrom-Json })
+}
 function Mock-IssueClose([int]$IssueNum) {
   $f = Mock-StorePath "issues\$IssueNum.json"
   if (Test-Path $f) {
@@ -753,6 +777,9 @@ function Mock-Cleanup([int]$IssueNum) {
   Mock-IssueClose $IssueNum 2>$null | Out-Null
   Remove-Item (Mock-StorePath "issues\$IssueNum.json") -Force -ErrorAction SilentlyContinue
   Remove-Item (Mock-IssueLog $IssueNum) -Force -ErrorAction SilentlyContinue
+  # The per-issue `gh issue edit` journal (#3355) is scratch too: a leftover line
+  # would let a later pin read a STALE invocation and read as a second call.
+  Remove-Item (Mock-StorePath "state\gh-issue-edits\$IssueNum.jsonl") -Force -ErrorAction SilentlyContinue
   # The DECLARED LANDING SET is per-round scratch: a leftover claim would make the
   # NEXT test's landing look declared, so it is swept with the rest of the fixture.
   Clear-StagingClaim $IssueNum
@@ -3874,14 +3901,25 @@ Test-Script "link-revision is orchestrator/PO-gated and idempotent" {
   }
 }
 
-# ── edit-issue (the machine can CORRECT a live issue, not only create one) ────
+# ── edit-issue (the machine can CORRECT a live issue's title and/or body) ────
 # #3210's human-approved split had to narrow the parent's ACs after two children
 # were created. Only `create-issue` existed and every `gh issue edit` is denied to
 # every agent, so the parent kept gating itself on clauses it had moved until a
 # human/main-session edit unblocked it. The issue BODY is the single PO backlog, so
-# a scope change recorded only in a comment is not a scope change. `edit-issue`
-# replaces the body under the SAME PO-template gate, records ONE `issue.edited`
-# event (issue number + body hash), and never rewrites history.
+# a scope change recorded only in a comment is not a scope change.
+#
+# `edit-issue` now carries TWO channels (#3355): `--title <text>` and
+# `--body-file <path>`, at least one required. A TITLE-ONLY call corrects the
+# record's identity and is exempt from the PO-template gate, the live-round
+# PO-only lock and the done/canceled refusal (a title is identity, not scope). A
+# call that SUPPLIES A BODY keeps every body rule, and the stricter rule governs
+# the WHOLE call (a done/CLOSED issue refuses both fields, never half a call).
+# Idempotency is judged PER FIELD (title by exact string equality, body by
+# normalized equality) and an unchanged call is a printed NO-OP. A call that
+# changes something issues exactly ONE `gh issue edit` carrying ONLY the changed
+# channels and records exactly ONE `issue.edited` naming the changed `fields`
+# (fixed order `title,body`), with `title` iff the title changed and `body_hash`
+# iff the body was rewritten. It never rewrites history.
 function New-EditDraft([string]$Path, [string]$Acceptance) {
   $body = @"
 ## Title
@@ -4031,6 +4069,379 @@ Test-Script "edit-issue refuses a non-PO edit in a live round (triage contract r
     Remove-Item $draft -Force -ErrorAction SilentlyContinue
   }
 }
+
+# ── edit-issue title channel (#3355: P-1..P-7) ──────────────────────────────
+# The mock's silent-skip IS the round's subject: before #3355 `edit-issue --title X`
+# exited 0 with no title write at all (the mock's edit arm swallowed the flag and
+# re-wrote the unchanged issue). So NO title row may be signed off on an exit code:
+# every title row reads the title BACK from the store (two-sided: equals the
+# supplied title AND differs from the seeded one), and every issue is seeded
+# PRE-EXISTING (the mock `create` arm already honours `--title`, so an issue
+# created WITH the title proves nothing about `edit`).
+Test-Script "edit-issue --title replaces ONLY the title on a body the template gate would refuse (AC-1)" {
+  $url = Mock-IssueCreate "temp: stale clause title" "old body" ""
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse issue: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  try {
+    $before = Mock-IssueTitle $issueNum
+    if ($before -ne "temp: stale clause title") { throw "seed title not read back: $before" }
+    $out = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title "temp: corrected title" 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "title-only edit failed (exit $LASTEXITCODE): $outStr" }
+    if ($outStr -match "INTAKE INVALID") { throw "the PO template gate ran on a title-only call: $outStr" }
+    if ($outStr -notmatch "EDITED: #$issueNum title replaced") { throw "expected 'EDITED: title replaced', got: $outStr" }
+    $after = Mock-IssueTitle $issueNum
+    if ($after -ne "temp: corrected title") { throw "title was not written: $after" }
+    if ($after -eq $before) { throw "title read back UNCHANGED - a title-only call wrote nothing" }
+    if ((Mock-IssueBody $issueNum) -cne "old body") { throw "a title-only call changed the body: $(Mock-IssueBody $issueNum)" }
+    $log = Get-Content (Mock-IssueLog $issueNum) -Raw
+    $events = ([regex]::Matches($log, '"event_name":"issue\.edited"')).Count
+    if ($events -ne 1) { throw "expected exactly ONE issue.edited, got $events" }
+    if ($log -notmatch '"fields":"title"') { throw "issue.edited missing fields=title: $log" }
+    if ($log -notmatch '"title":"temp: corrected title"') { throw "issue.edited missing the new title attribute: $log" }
+    if ($log -match '"body_hash"') { throw "a title-only call recorded a body_hash: $log" }
+    $calls = @(Mock-IssueEditCalls $issueNum)
+    if ($calls.Count -ne 1) { throw "expected exactly ONE gh issue edit invocation, got $($calls.Count)" }
+    if ($calls[0].title -ne $true) { throw "journal line is not title=true: $($calls[0] | ConvertTo-Json -Compress)" }
+    if ($calls[0].body -ne $false) { throw "journal line is not body=false: $($calls[0] | ConvertTo-Json -Compress)" }
+    return "title-only edit wrote #$issueNum title, body byte-identical, ONE invocation, ONE issue.edited"
+  } finally {
+    Mock-Cleanup $issueNum
+  }
+}
+
+Test-Script "edit-issue --title with --body-file is ONE invocation carrying only the changed channels (AC-2)" {
+  $draft = Join-Path $env:TEMP "fredo-ac2-draft.md"
+  $initial = Join-Path $env:TEMP "fredo-ac2-initial.md"
+  New-EditDraft $draft "- [ ] 1. new acceptance"
+  New-EditDraft $initial "- [ ] 1. old acceptance"
+  $initialRaw = Get-Content $initial -Raw
+  $nums = @()
+  try {
+    # (a) changed title + changed VALID body, with --body-file supplied BEFORE
+    # --title so the fixed `fields` order is proven independent of argv order.
+    $aUrl = Mock-IssueCreate "temp: ac2 a old title" "old body" ""
+    $aStr = if ($aUrl -is [array]) { $aUrl -join "" } else { "$aUrl" }
+    $aM = [regex]::Match($aStr, "issues/(\d+)")
+    if (-not $aM.Success) { throw "could not parse issue: $aStr" }
+    $aNum = [int]$aM.Groups[1].Value
+    $nums += $aNum
+    $aOut = & rust-script $ps --issue $aNum --agent product-owner --action edit-issue --body-file $draft --title "temp: ac2 a new title" 2>&1
+    $aOutStr = if ($aOut -is [array]) { $aOut -join "`n" } else { "$aOut" }
+    if ($LASTEXITCODE -ne 0) { throw "leg a failed (exit $LASTEXITCODE): $aOutStr" }
+    if ((Mock-IssueTitle $aNum) -ne "temp: ac2 a new title") { throw "leg a: title not written: $(Mock-IssueTitle $aNum)" }
+    if ((Mock-IssueBody $aNum) -cne (Get-Content $draft -Raw)) { throw "leg a: body is not the draft content" }
+    $aCalls = @(Mock-IssueEditCalls $aNum)
+    if ($aCalls.Count -ne 1) { throw "leg a: expected ONE invocation, got $($aCalls.Count)" }
+    if ($aCalls[0].title -ne $true -or $aCalls[0].body -ne $true) { throw "leg a: journal is not title=true,body=true" }
+    $aLog = Get-Content (Mock-IssueLog $aNum) -Raw
+    if ((([regex]::Matches($aLog, '"event_name":"issue\.edited"')).Count) -ne 1) { throw "leg a: expected ONE issue.edited" }
+    if ($aLog -notmatch '"fields":"title,body"') { throw "leg a: expected fields=title,body: $aLog" }
+    if ($aLog -match '"fields":"body,title"') { throw "leg a: fields order is not the fixed title,body: $aLog" }
+    if ($aLog -notmatch '"title":"temp: ac2 a new title"') { throw "leg a: event missing the new title" }
+    if ($aLog -notmatch '"body_hash":"[0-9a-f]{16}"') { throw "leg a: event missing a 16-hex body_hash" }
+    # (b) changed title + a BYTE-IDENTICAL body -> invocation title-only, event fields=title
+    $bUrl = Mock-IssueCreate "temp: ac2 b old title" $initialRaw ""
+    $bStr = if ($bUrl -is [array]) { $bUrl -join "" } else { "$bUrl" }
+    $bM = [regex]::Match($bStr, "issues/(\d+)")
+    if (-not $bM.Success) { throw "could not parse issue: $bStr" }
+    $bNum = [int]$bM.Groups[1].Value
+    $nums += $bNum
+    $bOut = & rust-script $ps --issue $bNum --agent product-owner --action edit-issue --title "temp: ac2 b new title" --body-file $initial 2>&1
+    $bOutStr = if ($bOut -is [array]) { $bOut -join "`n" } else { "$bOut" }
+    if ($LASTEXITCODE -ne 0) { throw "leg b failed (exit $LASTEXITCODE): $bOutStr" }
+    if ((Mock-IssueTitle $bNum) -ne "temp: ac2 b new title") { throw "leg b: title not written" }
+    if ((Mock-IssueBody $bNum) -cne $initialRaw) { throw "leg b: body changed on a byte-identical re-send" }
+    $bCalls = @(Mock-IssueEditCalls $bNum)
+    if ($bCalls.Count -ne 1) { throw "leg b: expected ONE invocation, got $($bCalls.Count)" }
+    if ($bCalls[0].title -ne $true -or $bCalls[0].body -ne $false) { throw "leg b: journal is not title=true,body=false" }
+    $bLog = Get-Content (Mock-IssueLog $bNum) -Raw
+    if ($bLog -notmatch '"fields":"title"') { throw "leg b: expected fields=title: $bLog" }
+    if ($bLog -match '"body_hash"') { throw "leg b: an unchanged body recorded a body_hash: $bLog" }
+    # (c) both unchanged -> NO-OP, no invocation, no event
+    $cUrl = Mock-IssueCreate "temp: ac2 c title" $initialRaw ""
+    $cStr = if ($cUrl -is [array]) { $cUrl -join "" } else { "$cUrl" }
+    $cM = [regex]::Match($cStr, "issues/(\d+)")
+    if (-not $cM.Success) { throw "could not parse issue: $cStr" }
+    $cNum = [int]$cM.Groups[1].Value
+    $nums += $cNum
+    $cOut = & rust-script $ps --issue $cNum --agent product-owner --action edit-issue --title "temp: ac2 c title" --body-file $initial 2>&1
+    $cOutStr = if ($cOut -is [array]) { $cOut -join "`n" } else { "$cOut" }
+    if ($LASTEXITCODE -ne 0) { throw "leg c failed (exit $LASTEXITCODE): $cOutStr" }
+    if ($cOutStr -notmatch "NO-OP") { throw "leg c: expected NO-OP, got: $cOutStr" }
+    $cCalls = @(Mock-IssueEditCalls $cNum)
+    if ($cCalls.Count -ne 0) { throw "leg c: an unchanged call issued $($cCalls.Count) invocation(s)" }
+    $cLogPath = Mock-IssueLog $cNum
+    $cEvents = if (Test-Path $cLogPath) { ([regex]::Matches((Get-Content $cLogPath -Raw), '"event_name":"issue\.edited"')).Count } else { 0 }
+    if ($cEvents -ne 0) { throw "leg c: an unchanged call recorded $cEvents issue.edited event(s)" }
+    # (d) unchanged title + changed body -> invocation body-only, event fields=body
+    $dUrl = Mock-IssueCreate "temp: ac2 d title" "old body" ""
+    $dStr = if ($dUrl -is [array]) { $dUrl -join "" } else { "$dUrl" }
+    $dM = [regex]::Match($dStr, "issues/(\d+)")
+    if (-not $dM.Success) { throw "could not parse issue: $dStr" }
+    $dNum = [int]$dM.Groups[1].Value
+    $nums += $dNum
+    $dOut = & rust-script $ps --issue $dNum --agent product-owner --action edit-issue --title "temp: ac2 d title" --body-file $draft 2>&1
+    $dOutStr = if ($dOut -is [array]) { $dOut -join "`n" } else { "$dOut" }
+    if ($LASTEXITCODE -ne 0) { throw "leg d failed (exit $LASTEXITCODE): $dOutStr" }
+    if ((Mock-IssueTitle $dNum) -ne "temp: ac2 d title") { throw "leg d: the unchanged title was rewritten" }
+    if ((Mock-IssueBody $dNum) -cne (Get-Content $draft -Raw)) { throw "leg d: body was not replaced" }
+    $dCalls = @(Mock-IssueEditCalls $dNum)
+    if ($dCalls.Count -ne 1) { throw "leg d: expected ONE invocation, got $($dCalls.Count)" }
+    if ($dCalls[0].body -ne $true -or $dCalls[0].title -ne $false) { throw "leg d: journal is not body=true,title=false" }
+    $dLog = Get-Content (Mock-IssueLog $dNum) -Raw
+    if ($dLog -notmatch '"fields":"body"') { throw "leg d: expected fields=body: $dLog" }
+    if ($dLog -notmatch '"body_hash":"[0-9a-f]{16}"') { throw "leg d: event missing a 16-hex body_hash" }
+    if ($dLog -match '"title":') { throw "leg d: a body-only call emitted a title attribute: $dLog" }
+    return "combined call: ONE invocation + ONE issue.edited, only the changed channels (4 legs)"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item $draft, $initial -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Test-Script "edit-issue title-only succeeds in every live-round phase; the body stays PO-only (AC-3)" {
+  $draft = Join-Path $env:TEMP "fredo-ac3-draft.md"
+  New-EditDraft $draft "- [ ] 1. live-round acceptance"
+  $nums = @()
+  try {
+    foreach ($label in @("ready-for-dev", "testing", "audit")) {
+      # (i) orchestrator title-only -> EDITED (the non-PO leg the gate admits)
+      $u1 = Mock-IssueCreate "temp: ac3 $label live title" "old body" $label
+      $s1 = if ($u1 -is [array]) { $u1 -join "" } else { "$u1" }
+      $m1 = [regex]::Match($s1, "issues/(\d+)")
+      if (-not $m1.Success) { throw "could not parse issue: $s1" }
+      $n1 = [int]$m1.Groups[1].Value
+      $nums += $n1
+      $out1 = & rust-script $ps --issue $n1 --agent orchestrator --action edit-issue --title "temp: live corrected" 2>&1
+      $str1 = if ($out1 -is [array]) { $out1 -join "`n" } else { "$out1" }
+      if ($LASTEXITCODE -ne 0) { throw "[$label] orchestrator title edit failed: $str1" }
+      if ($str1 -notmatch "EDITED:") { throw "[$label] orchestrator title edit not EDITED: $str1" }
+      if ((Mock-IssueTitle $n1) -ne "temp: live corrected") { throw "[$label] orchestrator title not written" }
+      if ((Get-Content (Mock-IssueLog $n1) -Raw) -notmatch '"fields":"title"') { throw "[$label] title edit did not record fields=title" }
+      # (ii) orchestrator body on the SAME issue -> BLOCKED, nothing written
+      $callsBefore = @(Mock-IssueEditCalls $n1).Count
+      $out2 = & rust-script $ps --issue $n1 --agent orchestrator --action edit-issue --body-file $draft 2>&1
+      $str2 = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+      if ($LASTEXITCODE -ne 0) { throw "[$label] a refused body edit must exit 0: $str2" }
+      if ($str2 -notmatch "only product-owner") { throw "[$label] expected the mid-round PO-only rule, got: $str2" }
+      if ((Mock-IssueBody $n1) -cne "old body") { throw "[$label] a refused body edit changed the body" }
+      if (@(Mock-IssueEditCalls $n1).Count -ne $callsBefore) { throw "[$label] a refused body edit issued an invocation" }
+      if ((([regex]::Matches((Get-Content (Mock-IssueLog $n1) -Raw), '"event_name":"issue\.edited"')).Count) -ne 1) { throw "[$label] a refused body edit recorded an issue.edited" }
+      # (iii) product-owner title-only on a second issue -> EDITED (the allowed-path control)
+      $u3 = Mock-IssueCreate "temp: ac3 $label po title" "old body" $label
+      $s3 = if ($u3 -is [array]) { $u3 -join "" } else { "$u3" }
+      $m3 = [regex]::Match($s3, "issues/(\d+)")
+      if (-not $m3.Success) { throw "could not parse issue: $s3" }
+      $n3 = [int]$m3.Groups[1].Value
+      $nums += $n3
+      $out3 = & rust-script $ps --issue $n3 --agent product-owner --action edit-issue --title "temp: po corrected" 2>&1
+      $str3 = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
+      if ($LASTEXITCODE -ne 0) { throw "[$label] PO title edit failed: $str3" }
+      if ((Mock-IssueTitle $n3) -ne "temp: po corrected") { throw "[$label] PO title not written" }
+      # (iv) developer title-only -> refused by the GATE, title unchanged
+      $u4 = Mock-IssueCreate "temp: ac3 $label dev title" "old body" $label
+      $s4 = if ($u4 -is [array]) { $u4 -join "" } else { "$u4" }
+      $m4 = [regex]::Match($s4, "issues/(\d+)")
+      if (-not $m4.Success) { throw "could not parse issue: $s4" }
+      $n4 = [int]$m4.Groups[1].Value
+      $nums += $n4
+      $out4 = & rust-script $ps --issue $n4 --agent developer --action edit-issue --title "temp: dev corrected" 2>&1
+      $str4 = if ($out4 -is [array]) { $out4 -join "`n" } else { "$out4" }
+      if ($LASTEXITCODE -ne 0) { throw "[$label] the gate refusal must exit 0: $str4" }
+      if ($str4 -notmatch "BLOCKED: actor developer not allowed to edit-issue") { throw "[$label] expected the actor-gate refusal, got: $str4" }
+      if ((Mock-IssueTitle $n4) -ne "temp: ac3 $label dev title") { throw "[$label] a developer title edit changed the title (gate widened)" }
+      if (@(Mock-IssueEditCalls $n4).Count -ne 0) { throw "[$label] a refused developer edit issued an invocation" }
+    }
+    return "title-only editable by orchestrator + PO in all three live phases; body PO-only; developer gate unchanged"
+  } finally {
+    foreach ($n in $nums) { Mock-Cleanup $n }
+    Remove-Item $draft -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Test-Script "edit-issue repeated title is a printed NO-OP; a trailing-space title EDITS (AC-4)" {
+  $url = Mock-IssueCreate "temp: ac4 same title" "old body" ""
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse issue: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  try {
+    $first = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title "temp: ac4 same title" 2>&1
+    $firstStr = if ($first -is [array]) { $first -join "`n" } else { "$first" }
+    if ($LASTEXITCODE -ne 0) { throw "repeat edit failed: $firstStr" }
+    if ($firstStr -notmatch "NO-OP") { throw "expected NO-OP for an identical title, got: $firstStr" }
+    if ($firstStr -notmatch "title") { throw "the NO-OP must NAME the unchanged title, got: $firstStr" }
+    if ((Mock-IssueTitle $issueNum) -ne "temp: ac4 same title") { throw "the title moved on a NO-OP" }
+    if (@(Mock-IssueEditCalls $issueNum).Count -ne 0) { throw "a NO-OP issued a gh issue edit invocation" }
+    $logPath = Mock-IssueLog $issueNum
+    if ((Test-Path $logPath) -and ((Get-Content $logPath -Raw) -match '"event_name":"issue\.edited"')) { throw "a NO-OP recorded an issue.edited event" }
+    # Exact equality: a trailing space is NOT the same title and must EDIT.
+    $spacedTitle = "temp: ac4 same title "
+    $second = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title $spacedTitle 2>&1
+    $secondStr = if ($second -is [array]) { $second -join "`n" } else { "$second" }
+    if ($LASTEXITCODE -ne 0) { throw "trailing-space edit failed: $secondStr" }
+    if ($secondStr -notmatch "EDITED:") { throw "a trailing-space title must EDIT (exact equality), got: $secondStr" }
+    if ((Mock-IssueTitle $issueNum) -cne $spacedTitle) { throw "the trailing-space title was not written exactly" }
+    if (@(Mock-IssueEditCalls $issueNum).Count -ne 1) { throw "the trailing-space edit did not issue exactly one invocation" }
+    return "identical title is a printed NO-OP (0 invocations); a trailing space EDITS (exact equality)"
+  } finally {
+    Mock-Cleanup $issueNum
+  }
+}
+
+Test-Script "edit-issue refuses a channel-less or blank title by name and writes nothing (AC-5)" {
+  $url = Mock-IssueCreate "temp: ac5 seeded title" "old body" ""
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "could not parse issue: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  try {
+    # (d) the ALLOWED-path control first: "always refuses" must be distinguishable.
+    $ok = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title "temp: nonblank" 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "the allowed-path control failed: $okStr" }
+    if ($okStr -notmatch "EDITED:") { throw "the allowed-path control did not EDIT: $okStr" }
+    if ((Mock-IssueTitle $issueNum) -ne "temp: nonblank") { throw "the allowed-path control did not write the title" }
+    $callsBefore = @(Mock-IssueEditCalls $issueNum).Count
+    $eventsBefore = ([regex]::Matches((Get-Content (Mock-IssueLog $issueNum) -Raw), '"event_name":"issue\.edited"')).Count
+    # (a) neither channel -> exit 1, names BOTH channels
+    $a = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue 2>&1
+    $aStr = if ($a -is [array]) { $a -join "`n" } else { "$a" }
+    if ($LASTEXITCODE -eq 0) { throw "a channel-less call must exit non-zero, got: $aStr" }
+    if ($aStr -notmatch "ERROR:") { throw "the channel-less refusal must be a named ERROR:, got: $aStr" }
+    if ($aStr -notmatch "--title") { throw "the channel-less refusal must name --title, got: $aStr" }
+    if ($aStr -notmatch "--body-file") { throw "the channel-less refusal must name --body-file, got: $aStr" }
+    # (b) an EMPTY --title value -> exit non-zero, nothing written.
+    # TRANSPORT LIMIT, measured rather than assumed: PowerShell 5.1 DROPS an
+    # empty-string argument to a native command (probe: `--title '' tail` reaches
+    # the child as just `tail`, COUNT=2; `--title '   ' tail` survives, COUNT=3).
+    # So the machine receives the CHANNEL-LESS shape for `--title ""` and refuses
+    # with the both-channels message. The blank-title ARM is discriminated by leg
+    # (c), whose whitespace-only value DOES survive the transport and must name the
+    # blank title. This leg asserts the observable contract at this boundary:
+    # refused, non-zero, `--title` named, nothing written.
+    $b = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title "" 2>&1
+    $bStr = if ($b -is [array]) { $b -join "`n" } else { "$b" }
+    if ($LASTEXITCODE -eq 0) { throw "an empty --title must exit non-zero, got: $bStr" }
+    if ($bStr -notmatch "ERROR:") { throw "the empty-title refusal must be a named ERROR:, got: $bStr" }
+    if ($bStr -notmatch "--title") { throw "the empty-title refusal must name --title, got: $bStr" }
+    # (c) whitespace-only title -> exit 1 (LAST: this pin expects exit 1)
+    $c = & rust-script $ps --issue $issueNum --agent product-owner --action edit-issue --title "   " 2>&1
+    $cStr = if ($c -is [array]) { $c -join "`n" } else { "$c" }
+    if ($LASTEXITCODE -eq 0) { throw "a whitespace-only --title must exit non-zero, got: $cStr" }
+    if ($cStr -notmatch "blank") { throw "the whitespace-title refusal must name the blank title, got: $cStr" }
+    # every refusal wrote nothing and recorded no issue.edited
+    if ((Mock-IssueTitle $issueNum) -ne "temp: nonblank") { throw "a refused call changed the title: $(Mock-IssueTitle $issueNum)" }
+    if (@(Mock-IssueEditCalls $issueNum).Count -ne $callsBefore) { throw "a refused call issued a gh issue edit invocation" }
+    if ((([regex]::Matches((Get-Content (Mock-IssueLog $issueNum) -Raw), '"event_name":"issue\.edited"')).Count) -ne $eventsBefore) { throw "a refused call recorded an issue.edited event" }
+    return "channel-less + blank/whitespace title refused by name (exit 1, nothing written); non-blank control EDITED"
+  } finally {
+    Mock-Cleanup $issueNum
+  }
+} -ExpectedExitCode 1
+
+Test-Script "edit-issue corrects a done or canceled issue's TITLE but refuses anything carrying a body (AC-6)" {
+  $draft = Join-Path $env:TEMP "fredo-ac6-draft.md"
+  New-EditDraft $draft "- [ ] 1. replacement acceptance"
+  # done = the `done` label on an OPEN issue (awaiting the human close).
+  $u1 = Mock-IssueCreate "temp: done wrong title" "old body" "done"
+  $s1 = if ($u1 -is [array]) { $u1 -join "" } else { "$u1" }
+  $m1 = [regex]::Match($s1, "issues/(\d+)")
+  if (-not $m1.Success) { throw "could not parse issue: $s1" }
+  $doneNum = [int]$m1.Groups[1].Value
+  # canceled = a CLOSED issue.
+  $u2 = Mock-IssueCreate "temp: cancel wrong title" "old body" ""
+  $s2 = if ($u2 -is [array]) { $u2 -join "" } else { "$u2" }
+  $m2 = [regex]::Match($s2, "issues/(\d+)")
+  if (-not $m2.Success) { throw "could not parse issue: $s2" }
+  $cancelNum = [int]$m2.Groups[1].Value
+  try {
+    Mock-IssueClose $cancelNum
+    # (i) PO title-only on the done issue -> EDITED
+    $out1 = & rust-script $ps --issue $doneNum --agent product-owner --action edit-issue --title "temp: done corrected" 2>&1
+    $str1 = if ($out1 -is [array]) { $out1 -join "`n" } else { "$out1" }
+    if ($LASTEXITCODE -ne 0) { throw "done title edit failed: $str1" }
+    if ($str1 -notmatch "EDITED:") { throw "expected EDITED: on a done issue's title, got: $str1" }
+    if ((Mock-IssueTitle $doneNum) -ne "temp: done corrected") { throw "done issue title not written" }
+    if ((Get-Content (Mock-IssueLog $doneNum) -Raw) -notmatch '"fields":"title"') { throw "done title edit did not record fields=title" }
+    # (ii) PO title-only on the canceled (CLOSED) issue -> EDITED
+    $out2 = & rust-script $ps --issue $cancelNum --agent product-owner --action edit-issue --title "temp: cancel corrected" 2>&1
+    $str2 = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+    if ($LASTEXITCODE -ne 0) { throw "canceled title edit failed: $str2" }
+    if ($str2 -notmatch "EDITED:") { throw "expected EDITED: on a canceled issue's title, got: $str2" }
+    if ((Mock-IssueTitle $cancelNum) -ne "temp: cancel corrected") { throw "canceled issue title not written" }
+    if ((Get-Content (Mock-IssueLog $cancelNum) -Raw) -notmatch '"fields":"title"') { throw "canceled title edit did not record fields=title" }
+    # (iii) PO body-only on the done issue -> BLOCKED naming --revises, nothing written
+    $callsBefore = @(Mock-IssueEditCalls $doneNum).Count
+    $out3 = & rust-script $ps --issue $doneNum --agent product-owner --action edit-issue --body-file $draft 2>&1
+    $str3 = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
+    if ($LASTEXITCODE -ne 0) { throw "a refused edit must exit 0: $str3" }
+    if ($str3 -notmatch "BLOCKED:") { throw "expected BLOCKED: for a done body edit, got: $str3" }
+    if ($str3 -notmatch "--revises") { throw "the done refusal must name --revises, got: $str3" }
+    if ((Mock-IssueBody $doneNum) -cne "old body") { throw "a refused body edit changed the body" }
+    if ((Mock-IssueTitle $doneNum) -ne "temp: done corrected") { throw "a refused body edit changed the title" }
+    if (@(Mock-IssueEditCalls $doneNum).Count -ne $callsBefore) { throw "a refused body edit issued an invocation" }
+    if ((([regex]::Matches((Get-Content (Mock-IssueLog $doneNum) -Raw), '"event_name":"issue\.edited"')).Count) -ne 1) { throw "a refused body edit recorded an issue.edited" }
+    # (iv) PO --title + --body-file on the canceled issue -> BLOCKED, NEITHER field written
+    $cancelCalls = @(Mock-IssueEditCalls $cancelNum).Count
+    $out4 = & rust-script $ps --issue $cancelNum --agent product-owner --action edit-issue --title "temp: both corrected" --body-file $draft 2>&1
+    $str4 = if ($out4 -is [array]) { $out4 -join "`n" } else { "$out4" }
+    if ($LASTEXITCODE -ne 0) { throw "a refused combined edit must exit 0: $str4" }
+    if ($str4 -notmatch "--revises") { throw "the combined refusal must name --revises, got: $str4" }
+    if ((Mock-IssueTitle $cancelNum) -ne "temp: cancel corrected") { throw "a refused combined edit wrote the TITLE (the stricter rule must govern the whole call)" }
+    if ((Mock-IssueBody $cancelNum) -cne "old body") { throw "a refused combined edit wrote the body" }
+    if (@(Mock-IssueEditCalls $cancelNum).Count -ne $cancelCalls) { throw "a refused combined edit issued an invocation" }
+    if ((([regex]::Matches((Get-Content (Mock-IssueLog $cancelNum) -Raw), '"event_name":"issue\.edited"')).Count) -ne 1) { throw "a refused combined edit recorded an issue.edited" }
+    return "done + canceled titles corrected; every body-carrying call refused whole (NEITHER field written)"
+  } finally {
+    Mock-Cleanup $doneNum
+    Mock-Cleanup $cancelNum
+    Remove-Item $draft -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Test-Script "mock gh issue edit models --title and FAILS LOUDLY on an unmodelled flag (R-7)" {
+  $u1 = Mock-IssueCreate "temp: arm guard old" "body" ""
+  $s1 = if ($u1 -is [array]) { $u1 -join "" } else { "$u1" }
+  $m1 = [regex]::Match($s1, "issues/(\d+)")
+  if (-not $m1.Success) { throw "could not parse issue: $s1" }
+  $issueNum = [int]$m1.Groups[1].Value
+  try {
+    # (1) READ-BACK guard: a WRONG write is visible through `edit` on a pre-existing issue.
+    $before = Mock-IssueTitle $issueNum
+    if ($before -ne "temp: arm guard old") { throw "seed title not read back: $before" }
+    & rust-script $ps --action mock-gh --ghargs "issue edit $issueNum --title temp:-arm-guard-new" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the mock --title arm failed (exit $LASTEXITCODE)" }
+    $after = Mock-IssueTitle $issueNum
+    if ($after -ne "temp:-arm-guard-new") { throw "the mock --title arm did not write the title: $after" }
+    if ($after -eq $before) { throw "the title read back unchanged through edit" }
+    $calls = @(Mock-IssueEditCalls $issueNum)
+    if ($calls.Count -ne 1) { throw "expected ONE journal line, got $($calls.Count)" }
+    if ($calls[0].title -ne $true -or $calls[0].body -ne $false) { throw "journal is not title=true,body=false" }
+    # (3) MODELLED-FLAG regression: --add-label / --remove-label still work (the
+    # over-refusal direction: the tighten must not refuse a flag it DOES model).
+    & rust-script $ps --action mock-gh --ghargs "issue edit $issueNum --add-label blocked" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the mock refused the modelled --add-label flag (exit $LASTEXITCODE)" }
+    $st = Mock-IssueState $issueNum
+    if (@($st.Labels) -notcontains "blocked") { throw "--add-label did not add the label: $($st.Labels -join ',')" }
+    & rust-script $ps --action mock-gh --ghargs "issue edit $issueNum --remove-label blocked" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the mock refused the modelled --remove-label flag (exit $LASTEXITCODE)" }
+    $st2 = Mock-IssueState $issueNum
+    if (@($st2.Labels) -contains "blocked") { throw "--remove-label did not remove the label: $($st2.Labels -join ',')" }
+    # (2) TIGHTEN control (LAST: this pin expects exit 1): an UNMODELLED flag must
+    # FAIL and NAME the flag, never read as success.
+    $bad = & rust-script $ps --action mock-gh --ghargs "issue edit $issueNum --milestone 3" 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "an unmodelled --milestone flag read as SUCCESS (the lax fallback is back): $badStr" }
+    if ($badStr -notmatch "--milestone") { throw "the mock must NAME the unmodelled flag, got: $badStr" }
+    return "mock --title arm writes + journals; --add-label/--remove-label still work; --milestone FAILS by name"
+  } finally {
+    Mock-Cleanup $issueNum
+  }
+} -ExpectedExitCode 1
 
 # ── Action enumeration (`--action help`) ─────────────────────────────────────
 # The tool can confirm its own surface: help prints the action names with their
