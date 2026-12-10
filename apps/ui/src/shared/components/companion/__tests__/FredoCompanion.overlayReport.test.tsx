@@ -204,6 +204,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
         micControl: boolean;
         orderConfirm: boolean;
         replyTextLength: number;
+        activeElement: string | null;
       };
     };
     expect(payload).toMatchObject({
@@ -224,6 +225,8 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     expect(payload.rendered.micControl).toBe(true);
     expect(payload.rendered.orderConfirm).toBe(true);
     expect(payload.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
+    // Nothing is focused at mount: `body` reads as `null`, never a tag name.
+    expect(payload.rendered.activeElement).toBeNull();
   });
 
   it('(b) an absent generation fails CLOSED — no report at all', async () => {
@@ -319,6 +322,34 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       height: FLOOR_HEIGHT,
       composerOpen: false,
     });
+  });
+
+  // Spec #3383 observability follow-up — the round-7 instrument's next question:
+  // is the TEXTAREA the focused ELEMENT? The report names whatever holds DOM
+  // focus, so the Tester can tell "the overlay has OS focus" from "the keystroke
+  // target is focused".
+  it('(f) the rendered facts name the FOCUSED element (testid, else role, else tag)', async () => {
+    setRoute('overlay', '&generation=11');
+    renderCompanion();
+
+    await waitFor(() => expect(overlayReports()).toHaveLength(1));
+    const first = overlayReports()[0][1] as { rendered: { activeElement: string | null } };
+    // Nothing is focused at mount: `body` reads as `null`.
+    expect(first.rendered.activeElement).toBeNull();
+
+    // Focus a real element, then force a fresh report (the auto-hidden transition
+    // is the one input the report effect re-runs on).
+    const input = document.createElement('textarea');
+    input.setAttribute('data-testid', 'qa-active-element');
+    await act(async () => {
+      document.body.appendChild(input);
+      input.focus();
+      api.confirmAutoReturn();
+    });
+
+    await waitFor(() => expect(overlayReports().length).toBeGreaterThanOrEqual(2));
+    const last = overlayReports().at(-1)?.[1] as { rendered: { activeElement: string | null } };
+    expect(last.rendered.activeElement).toBe('qa-active-element');
   });
 });
 
