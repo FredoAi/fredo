@@ -530,6 +530,13 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // commands below own it. The mode is NEVER persisted.
             app.manage(applications::doom::mode::DoomModeState::default());
 
+            // -- Companion target binding (Spec #3293 ST-2) --------------------
+            // The ONE host-owned record of the application AND window/instance a
+            // successful teleport landed in; every webview mirrors it through
+            // `companion_binding_get` + the `companion-binding:changed` broadcast.
+            // In-memory by design: a restart must not resurrect a dead binding.
+            app.manage(applications::companion_binding::state::CompanionBindingState::default());
+
             // -- Companion performance-mode suppression (Spec #2970 ST-2) ------
             // The ONE provider-agnostic boolean that gates the companion
             // voice/audio pipeline while Doom Mode is active. Shared
@@ -1247,6 +1254,18 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             applications::doom::commands::enter_doom_mode,
             applications::doom::commands::exit_doom_mode,
             applications::doom::commands::get_doom_mode_status,
+            // Spec #3293 ST-2 — the companion's recorded target binding (AC-3).
+            // `companion_binding_get` is the mount seed every webview hydrates
+            // from; `companion_binding_teleport` records a successful teleport
+            // (typed refusal, never a silent no-op) and broadcasts
+            // `companion-binding:changed` through the EventBus;
+            // `companion_binding_clear` is the host-internal loss seam. The
+            // `companion-binding:lost` broadcast is raised by the bound window's
+            // own `CloseRequested`/`Destroyed` subscription. The binding is NEVER
+            // persisted.
+            applications::companion_binding::commands::companion_binding_get,
+            applications::companion_binding::commands::companion_binding_teleport,
+            applications::companion_binding::commands::companion_binding_clear,
             // Spec #3023 ST-2/ST-5/ST-6: the from-source provisioning command
             // surface (Spec #3012) and its module are removed — the native
             // in-process engine needs no build and no download.

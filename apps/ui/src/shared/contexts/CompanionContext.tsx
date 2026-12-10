@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { usePersistedSetting } from '../hooks/usePersistedSetting';
+import { readHostingWebviewId } from '../window-system/windowIdentity';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -119,12 +120,13 @@ export const clampIdleTimeout = (s: number): number => {
 export const WELCOME_TEXT = 'At your service. How can I help?';
 
 // ── Cross-window presence coordination (#2853 ST-2) ──────────────────────────
-// Each Tauri WebviewWindow loads this same bundle; distinguish them by ?view=.
-// Mirrors the window identity + Tauri guard in FredoCompanion (the component is
-// not imported here to avoid a context ↔ component cycle).
-const MY_WINDOW = new URLSearchParams(window.location.search).get('view') === 'terminal'
-  ? 'terminal'
-  : 'main';
+// Each Tauri WebviewWindow loads this same bundle; the presence broadcast's
+// `from` is the window's hosting identity — the Tauri label the host minted
+// (`readHostingWebviewId()`). Spec #3293 ST-1 retired the second two-value
+// `?view=` derivation that used to live here (it reported `'main'` for every
+// `app-*` window, so a presence `from` could not name the window it came from).
+// The component is not imported here to avoid a context ↔ component cycle, so the
+// identity is read from the window-system module the component reads too.
 const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** Global broadcast payload — every window's CompanionProvider listens. */
@@ -539,7 +541,7 @@ export const CompanionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const emitPresence = useCallback((payload: Omit<CompanionPresencePayload, 'from'>) => {
     if (!IS_TAURI) return;
     import('@tauri-apps/api/event').then(({ emit }) => {
-      emit('companion-presence', { from: MY_WINDOW, ...payload });
+      emit('companion-presence', { from: readHostingWebviewId(), ...payload });
     });
   }, []);
 

@@ -44,9 +44,12 @@ import {
 } from '../companionBinding';
 import type { BoundHostingReader, CompanionBinding } from '../companionBinding';
 import {
+  appLabel,
   boundInstanceGoneReply,
   boundTargetPartialReply,
+  teleportRefusalReply,
 } from '../boundTargetCopy';
+import type { TeleportRefusalReason } from '@/shared/companion/companionBindingStore';
 import {
   appNoDescriptionReply,
   appOpenUnknownReply,
@@ -260,5 +263,74 @@ describe('the bound-target refusal copy — ONE sentence per fault (G-505)', () 
       expect(partial).not.toBe(neighbour);
       expect(gone).not.toBe(neighbour);
     }
+  });
+});
+
+// ── Spec #3293 ST-2 — the TELEPORT REFUSAL family (R-3.4) ─────────────────────
+//
+// A refused teleport is a THIRD fault family: it is NOT an invalidation (the
+// previous binding still stands), and it is not a partial address. One sentence
+// per non-loss reason, all five reasons covered by a CLOSED switch (a missing arm
+// is a compile error), each character-pinned and asserted DISTINCT from every
+// shipped neighbour and from the loss/partial sentences (G-505).
+const REFUSAL_REASONS: readonly TeleportRefusalReason[] = [
+  'targetNotAddressable',
+  'unknownWindow',
+  'windowClosed',
+  'windowMinimized',
+  'teleportInFlight',
+];
+
+describe('the teleport refusal copy — ONE sentence per NON-LOSS reason (Spec #3293)', () => {
+  it('pins every reason verbatim', () => {
+    expect(teleportRefusalReply('targetNotAddressable')).toBe(
+      "There's no app where you dropped me, so I can't tell what to look at. Drop me on an app and ask again.",
+    );
+    expect(teleportRefusalReply('unknownWindow')).toBe(
+      "I don't know that window, so I haven't changed what I'm looking at.",
+    );
+    expect(teleportRefusalReply('windowClosed')).toBe(
+      "That window isn't open any more, so I haven't changed what I'm looking at.",
+    );
+    expect(teleportRefusalReply('windowMinimized')).toBe(
+      "That window is minimized, so I can't work in it. Restore it and ask me again.",
+    );
+    expect(teleportRefusalReply('teleportInFlight')).toBe(
+      "I'm already moving — give me a moment and ask again.",
+    );
+  });
+
+  it('every reason has its OWN sentence (five distinct sentences, none reused)', () => {
+    const sentences = REFUSAL_REASONS.map((reason) => teleportRefusalReply(reason));
+    expect(new Set(sentences).size).toBe(REFUSAL_REASONS.length);
+    for (const sentence of sentences) {
+      expect(sentence.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it('a refusal NEVER borrows the loss or partial sentence (one fault, one sentence)', () => {
+    const neighbours = [
+      boundInstanceGoneReply('Wireframe'),
+      boundTargetPartialReply('Wireframe'),
+      appNoDescriptionReply('Wireframe'),
+      appOpenUnknownReply('Wireframe'),
+      "I can't read Wireframe's screen right now, so I won't guess. Open it and ask me again.",
+    ];
+    for (const reason of REFUSAL_REASONS) {
+      const sentence = teleportRefusalReply(reason);
+      for (const neighbour of neighbours) {
+        expect(sentence).not.toBe(neighbour);
+      }
+      // A refusal is NOT a loss: it never claims the target is gone.
+      expect(sentence).not.toContain('is gone');
+      // ...and never names a raw window label (not user-facing vocabulary).
+      expect(sentence).not.toContain('app-');
+      expect(sentence).not.toContain('installed-');
+    }
+  });
+
+  it('exports the ONE `that app` belt for the badge (never a second fallback)', () => {
+    expect(appLabel('  Wireframe  ')).toBe('Wireframe');
+    expect(appLabel('   ')).toBe('that app');
   });
 });

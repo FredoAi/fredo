@@ -161,6 +161,12 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     "enter_doom_mode",
     "exit_doom_mode",
     "get_doom_mode_status",
+    // Spec #3293 ST-2 — the companion's recorded target binding (AC-3): the
+    // host-owned in-memory record a successful teleport writes, the typed
+    // teleport outcome, and the host-internal clear.
+    "companion_binding_get",
+    "companion_binding_teleport",
+    "companion_binding_clear",
     // Spec #3147 ST-2 — the installed-application install pipeline. ST-5
     // appends `installed_apps_push_theme` after these.
     "installed_app_install",

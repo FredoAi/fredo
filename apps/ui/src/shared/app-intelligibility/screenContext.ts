@@ -363,13 +363,15 @@ export async function buildTurnScreenContext(
  * Nothing is cached: every call re-reads the bound hosting and re-captures, so a
  * binding is never a cache (freshness is a rule).
  *
- * # Not wired to the composer this round (#3293)
+ * # Wired to the composer by #3293 ST-3
  *
- * There is no binding producer yet, so no production caller passes a binding into
- * this function. The composer keeps calling {@link buildTurnScreenContext} for the
- * unbound path; #3293's binding producer is the user-reachable initiator of the
- * bound path, and the refusal copy is already wired in `CompanionEntity` so that
- * wiring lands on a ready surface.
+ * The binding producer exists (Spec #3293 ST-2: the host records a `CompanionBinding`
+ * when a teleport succeeds) and the composer's ONE addressee resolver
+ * (`CompanionComposer.tsx` `resolveComposerAddressee`) is its production caller: a
+ * turn with a WHOLE binding grounds through THIS function, while a mention and the
+ * no-binding default keep calling {@link buildTurnScreenContext}. The partial-binding
+ * refusal below is therefore reachable from the product: the resolver routes a
+ * partial key here and the whole-key guard refuses it before any read or capture.
  */
 export async function buildBoundTurnScreenContext(
   binding: CompanionBinding,

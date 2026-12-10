@@ -20,15 +20,22 @@
  * synchronous. When no Tauri label is available (the dev server / vitest), the
  * identity is derived from `?view=` (`main` | `terminal` | `doom` | `app-<appId>`).
  *
- * # `MY_WINDOW` is deliberately NOT touched
+ * # The companion membership reads THIS identity (Spec #3293 ST-1)
  *
- * `MY_WINDOW` (`components/companion/CompanionEntity.tsx`) derives from
- * `?view=terminal` alone and therefore reports `'main'` for an `app-*` window — the
- * defect this module's identity exists to fix. Migrating the companion
- * teleport/presence membership onto this identity is #3293, NOT this round: the
- * existing `toWindow === MY_WINDOW` membership stays byte-identical (a preservation
- * invariant, G-514). This module ADDS a new identity; it does not re-point the old
- * one.
+ * The two-value `?view=` derivation the companion used to own (two copies, one in
+ * `components/companion/CompanionEntity.tsx` and one in
+ * `contexts/CompanionContext.tsx`) is RETIRED: it derived from `?view=terminal`
+ * alone and therefore reported `'main'` for an `app-*` window — the defect this
+ * module's identity exists to fix. #3293 re-pointed every companion consumer
+ * (teleport membership, presence `from`, teleport emit) onto
+ * {@link readHostingWebviewId}, so the identity a teleport addresses IS the label
+ * the host minted. No two-value derivation exists anywhere in `apps/ui/src`; the
+ * absence is pinned by `__tests__/windowIdentity.test.ts` (a source scan plus a
+ * planted-occurrence non-vacuity control).
+ *
+ * The `?view=` fallback below is a LABEL derivation for the dev server / vitest,
+ * never a companion membership: it already resolves `app-<appId>` and it is this
+ * round's CONTROL (byte-identical, G-514).
  */
 import { adapterBridge } from '../utils/adapterBridge';
 

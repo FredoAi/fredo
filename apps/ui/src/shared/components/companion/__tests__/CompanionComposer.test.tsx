@@ -52,6 +52,22 @@ vi.mock('framer-motion', () => ({
 
 motionMock.setReact(React);
 
+// Spec #3293 ST-3 — the BOUND leg reads through the host gather
+// (`PRODUCTION_BOUND_READER`). jsdom has no host, so the gather is driven with an
+// injected row set: the fixture SUPPLIES what production must supply (the host's
+// merged reply), which is exactly the seam contract (G-525). The rows are mutable
+// so one test can be the "bound hosting answers" world and another the "it is gone"
+// world. Every other export stays REAL.
+const gatherRows = vi.hoisted(() => ({ rows: [] as ReadonlyArray<unknown> }));
+
+vi.mock('@/shared/app-agent/hosting', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/app-agent/hosting')>();
+  return {
+    ...actual,
+    gatherHostingSnapshots: vi.fn(async () => gatherRows.rows),
+  };
+});
+
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider, useCompanion } from '@/shared/contexts/CompanionContext';
 import { CompanionEntity, FredoCompanion } from '@/shared/components/companion';
@@ -63,7 +79,20 @@ import {
   COMPANION_COMPOSER_TARGET_TESTID,
   COMPANION_COMPOSER_TESTID,
   COMPANION_COMPOSER_NO_TARGET_COPY,
+  COMPANION_COMPOSER_BOUND_TESTID,
+  COMPANION_COMPOSER_BOUND_PREFIX,
+  COMPANION_COMPOSER_TARGET_PREFIX,
+  COMPANION_BOUND_HOSTING_ATTR,
+  resolveComposerAddressee,
 } from '@/shared/components/companion/CompanionComposer';
+import {
+  hydrateCompanionBinding,
+  readCompanionBinding,
+  resetCompanionBindingForTests,
+} from '@/shared/companion/companionBindingStore';
+import { COMPANION_GROUNDED_APP_ATTR } from '@/shared/components/companion/CompanionEntity';
+import { boundTargetPartialReply } from '@/shared/app-intelligibility/boundTargetCopy';
+import type { CompanionTurnTarget } from '@/shared/companion/composerTarget';
 import {
   requestCompanionComposerOpen,
   resetCompanionComposerBridgeForTests,
@@ -188,6 +217,8 @@ beforeEach(() => {
   resetCompanionComposerBridgeForTests();
   resetCompanionGroundingForTests();
   resetWindowStoreForTests();
+  resetCompanionBindingForTests();
+  gatherRows.rows = [];
   disposeGrounding = [];
 
   registerApplication(fakeApp('wireframe', 'Wireframe'));
@@ -220,6 +251,8 @@ afterEach(() => {
   resetCompanionComposerBridgeForTests();
   resetCompanionGroundingForTests();
   resetWindowStoreForTests();
+  resetCompanionBindingForTests();
+  gatherRows.rows = [];
   for (const dispose of disposeGrounding) dispose();
   disposeGrounding = [];
   localStorage.clear();
@@ -623,5 +656,209 @@ describe('the three-band command-deck structure (spec #3285)', () => {
     expect(inputRow).not.toContainElement(chip);
     // The retired fixed 104 px clip is gone — the chip flexes to the row.
     expect((chip as HTMLElement).style.maxWidth).not.toContain('104');
+  });
+});
+
+// ── Spec #3293 ST-3 — the ONE precedence, the bound-scope badge, the receipt ──
+
+const GEOMETRY_TARGET: CompanionTurnTarget = {
+  appId: 'wireframe',
+  appName: 'Wireframe',
+  grounding: WIREFRAME_GROUNDING,
+  explicit: false,
+};
+
+const WHOLE_MONITOR = { appId: 'mission-monitor', hostingId: 'app-mission-monitor' } as const;
+const PARTIAL_MONITOR = { appId: 'mission-monitor', hostingId: '' } as const;
+
+function boundSnapshot(appId: string) {
+  return {
+    hostingId: `app-${appId}`,
+    appId,
+    snapshot: {
+      appId,
+      components: [{ ref: `${appId}-card`, component: 'application', label: 'Card', value: '', actions: [] }],
+    },
+  };
+}
+
+describe('#3293 ST-3 — resolveComposerAddressee (the ONE precedence, C-4)', () => {
+  it('a mention wins for THIS turn (the binding is not consulted)', () => {
+    const addressee = resolveComposerAddressee('open Mission Monitor', GEOMETRY_TARGET, WHOLE_MONITOR);
+    expect(addressee.source).toBe('mention');
+    expect(addressee.appId).toBe('mission-monitor');
+  });
+
+  it('a WHOLE binding outranks the geometry default', () => {
+    const addressee = resolveComposerAddressee('', GEOMETRY_TARGET, WHOLE_MONITOR);
+    expect(addressee).toEqual({
+      source: 'binding',
+      appId: 'mission-monitor',
+      binding: WHOLE_MONITOR,
+    });
+  });
+
+  it('a PARTIAL binding routes to the partial branch (never the geometry default)', () => {
+    const addressee = resolveComposerAddressee('', GEOMETRY_TARGET, PARTIAL_MONITOR);
+    expect(addressee.source).toBe('partialBinding');
+    expect(addressee.appId).toBe('mission-monitor');
+  });
+
+  it('no binding falls through to the geometry default', () => {
+    const addressee = resolveComposerAddressee('', GEOMETRY_TARGET, null);
+    expect(addressee).toEqual({
+      source: 'geometry',
+      appId: 'wireframe',
+      appName: 'Wireframe',
+    });
+  });
+
+  it('a blank-text mention match never fires (only real text names an app)', () => {
+    expect(resolveComposerAddressee('   ', GEOMETRY_TARGET, WHOLE_MONITOR).source).toBe('binding');
+  });
+});
+
+describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)', () => {
+  async function openComposer() {
+    const view = renderWithChakra(
+      <CompanionProvider>
+        <AppRoot />
+        <OverlayHarness />
+      </CompanionProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('.fredo-companion-avatar')).not.toBeNull());
+    await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
+    act(() => {
+      requestCompanionComposerOpen({ source: 'command-bar-ask', appId: 'wireframe', focus: true });
+    });
+    await waitFor(() => expect(view.queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
+    return view;
+  }
+
+  it('is ABSENT when no whole binding exists (unbound, partial, pre-hydration)', async () => {
+    const { queryByTestId } = await openComposer();
+    expect(queryByTestId(COMPANION_COMPOSER_BOUND_TESTID)).toBeNull();
+
+    // A PARTIAL binding is not a whole binding: no badge, no hook.
+    act(() => {
+      hydrateCompanionBinding(PARTIAL_MONITOR);
+    });
+    await waitFor(() =>
+      expect(queryByTestId(COMPANION_COMPOSER_TARGET_TESTID)?.textContent).toBe(
+        `${COMPANION_COMPOSER_TARGET_PREFIX}Mission Monitor`,
+      ),
+    );
+    expect(queryByTestId(COMPANION_COMPOSER_BOUND_TESTID)).toBeNull();
+  });
+
+  it('renders `bound to <name>` with the hosting hook while a WHOLE binding exists', async () => {
+    const { getByTestId } = await openComposer();
+    act(() => {
+      hydrateCompanionBinding(WHOLE_MONITOR);
+    });
+    const badge = await waitFor(() => getByTestId(COMPANION_COMPOSER_BOUND_TESTID));
+    expect(badge.textContent).toBe(`${COMPANION_COMPOSER_BOUND_PREFIX}Mission Monitor`);
+    expect(badge.getAttribute(COMPANION_BOUND_HOSTING_ATTR)).toBe('app-mission-monitor');
+    // The raw window label NEVER appears in the visible text (machine hook only).
+    expect(badge.textContent).not.toContain('app-mission-monitor');
+    // The chip is the SAME resolver's answer for the current text: with a whole
+    // binding and no mention that is the BOUND app, never the geometry default —
+    // so the badge and the chip agree here (they may differ only under a mention).
+    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(
+      `${COMPANION_COMPOSER_TARGET_PREFIX}Mission Monitor`,
+    );
+    // It is non-interactive text: no tab stop was added to the shipped sequence.
+    expect(badge.getAttribute('tabindex')).toBeNull();
+  });
+
+  it('D-1: the chip and the TURN name the SAME app — the binding, not the geometry default', async () => {
+    gatherRows.rows = [boundSnapshot('mission-monitor')];
+    let settle: (() => void) | null = null;
+    const statusSpy = vi
+      .spyOn(adapterBridge, 'llmChatWithStatus')
+      .mockImplementation(async (_messages, _options, onToken, onDone) => {
+        settle = () => {
+          onToken('ok');
+          onDone();
+        };
+      });
+    const { getByTestId } = await openComposer();
+    act(() => {
+      hydrateCompanionBinding(WHOLE_MONITOR);
+    });
+    await waitFor(() =>
+      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Mission Monitor'),
+    );
+
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'change the card' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+    const [, options] = statusSpy.mock.calls[0];
+    // The TURN grounded in the BOUND app (not the geometry default `wireframe`) —
+    // the chip promised the same app, so the two can never disagree.
+    expect(options.injection).toMatchObject({ appId: 'mission-monitor' });
+
+    // The receipt: cleared at send, stamped at settle with the turn's own fact.
+    const surface = getByTestId('fredo-companion-surface');
+    expect(surface.getAttribute(COMPANION_GROUNDED_APP_ATTR)).toBeNull();
+    expect(settle).not.toBeNull();
+    act(() => settle?.());
+    await waitFor(() =>
+      expect(surface.getAttribute(COMPANION_GROUNDED_APP_ATTR)).toBe('mission-monitor'),
+    );
+  });
+
+  it('R-4.3: an explicit mention grounds THAT turn in the named app and leaves the binding', async () => {
+    const statusSpy = vi
+      .spyOn(adapterBridge, 'llmChatWithStatus')
+      .mockImplementation(() => Promise.resolve());
+    const { getByTestId } = await openComposer();
+    act(() => {
+      hydrateCompanionBinding(WHOLE_MONITOR);
+    });
+
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'open Wireframe' } });
+    await waitFor(() =>
+      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe'),
+    );
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+    const [, options] = statusSpy.mock.calls[0];
+    expect(options.injection).toMatchObject({ appId: 'wireframe' });
+    // A one-off mention NEVER mutates the sticky binding.
+    expect(readCompanionBinding()).toEqual(WHOLE_MONITOR);
+    // ...and the badge still names the binding.
+    expect(getByTestId(COMPANION_COMPOSER_BOUND_TESTID).textContent).toBe(
+      `${COMPANION_COMPOSER_BOUND_PREFIX}Mission Monitor`,
+    );
+  });
+
+  it('R-4.6: a PARTIAL binding is refused before any read, and the chip names the same app', async () => {
+    const statusSpy = vi
+      .spyOn(adapterBridge, 'llmChatWithStatus')
+      .mockImplementation(() => Promise.resolve());
+    const { getByTestId } = await openComposer();
+    act(() => {
+      hydrateCompanionBinding(PARTIAL_MONITOR);
+    });
+    await waitFor(() =>
+      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Mission Monitor'),
+    );
+
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'change the card' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    // The SAME bound call refuses it: the sentence names the app the chip promised.
+    await waitFor(() =>
+      expect(getByTestId('fredo-companion-surface').textContent).toContain(
+        boundTargetPartialReply('Mission Monitor'),
+      ),
+    );
+    expect(statusSpy).not.toHaveBeenCalled();
   });
 });

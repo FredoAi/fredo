@@ -15,13 +15,20 @@
  * decision (F-166).
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Icon, Text, chakra } from '@chakra-ui/react';
 import { LuArrowUp, LuScan, LuX } from 'react-icons/lu';
 
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { resolveNamedAppMention } from '../../companion/composerTarget';
 import type { CompanionTurnTarget } from '../../companion/composerTarget';
+import { isWholeBinding } from '../../app-intelligibility/companionBinding';
+import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
+import { appLabel } from '../../app-intelligibility/boundTargetCopy';
+import {
+  readCompanionBinding,
+  subscribeCompanionBinding,
+} from '../../companion/companionBindingStore';
 import {
   REGION_CLEAR_LABEL,
   REGION_TOGGLE_COPY,
@@ -70,6 +77,22 @@ export const COMPANION_COMPOSER_SUBMIT_LABEL = 'Send instruction';
 export const COMPANION_COMPOSER_DISMISS_LABEL = 'Close instruction box';
 export const COMPANION_COMPOSER_TARGET_PREFIX = 'for ';
 export const COMPANION_COMPOSER_NO_TARGET_COPY = 'No app in front of Fredo';
+
+// ── Spec #3293 ST-3 — the bound-scope badge's bound hooks ────────────────────
+//
+// The badge is the SECOND app claim on the context row (the target chip is the
+// first): the chip names THIS turn's addressee, the badge names the STICKY binding
+// the last successful teleport wrote. The discriminator is the PREFIX WORD, never
+// the app name, so `for X` and `bound to X` can never be mistaken for one claim.
+export const COMPANION_COMPOSER_BOUND_PREFIX = 'bound to ';
+/** The badge's testid (the file's established testid convention — not a claim hook). */
+export const COMPANION_COMPOSER_BOUND_TESTID = 'fredo-companion-composer-bound';
+/**
+ * The badge's DOM hook: the bound `hostingId`, present ONLY while a WHOLE binding
+ * exists (`isWholeBinding`). An ABSENT key is the truthful "no whole binding" —
+ * exactly the shipped `COMPANION_SPOKEN_ATTR` conditional-attribute pattern.
+ */
+export const COMPANION_BOUND_HOSTING_ATTR = 'data-companion-bound-hosting';
 
 // ── Spec #3246 C3 — the region affordance's bound hooks ──────────────────────
 
@@ -318,24 +341,96 @@ function fallbackAvatar(viewport: { readonly width: number; readonly height: num
   return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
-function resolveTarget(
-  target: CompanionTurnTarget,
+/**
+ * Spec #3293 ST-3 (UI/UX D-1 / C-4) — ONE precedence, TWO consumers.
+ *
+ * The composer's target CHIP and `handleComposerSubmit` MUST resolve the same
+ * addressee from the same inputs. The chip is the promise, the turn is the fact, and
+ * both sit on one 24 px row: two precedence functions would put contradictory
+ * promises on that row (the chip naming the geometry app while the turn grounds in
+ * the bound app).
+ *
+ * Precedence — and why each step is where it is:
+ *
+ *   1. `mention`  — an explicitly named application wins for THIS TURN ONLY. The
+ *      binding is NOT mutated (R-4.3): the next turn is the binding's again.
+ *   2. `binding`  — a WHOLE binding (`isWholeBinding`: non-empty `appId` AND
+ *      non-empty `hostingId`) grounds the turn in the bound hosting (R-4.1/R-4.2),
+ *      outranking the geometry default.
+ *   3. `partialBinding` — a binding with an app but no window. It routes BOTH
+ *      consumers through the SAME branch, and the bound read refuses it as
+ *      `boundTargetPartial` BEFORE any read or capture (ONE guard, inside
+ *      `buildBoundTurnScreenContext`) — so the chip can never promise an app the
+ *      refusal does not name (R-4.6).
+ *   4. `geometry` — no binding at all: the byte-unchanged shipped default
+ *      (mention-or-`target.appId`, where `target` is the geometry resolution).
+ */
+export type ComposerAddressee =
+  | { readonly source: 'mention'; readonly appId: string; readonly appName: string | null }
+  | { readonly source: 'binding'; readonly appId: string; readonly binding: CompanionBinding }
+  | { readonly source: 'partialBinding'; readonly appId: string; readonly binding: CompanionBinding }
+  | { readonly source: 'geometry'; readonly appId: string | null; readonly appName: string | null };
+
+export function resolveComposerAddressee(
   text: string,
-): { appId: string | null; appName: string | null; copy: string } {
-  // A named app in the instruction overrides the default for the displayed chip
-  // exactly as the submit path resolves it (both consume the ONE pure matcher).
-  // Spec #3244 ST-5 — the app list spans BOTH registries (built-in + installed)
-  // through the ONE projection, so the chip and the submit path never drift.
+  geometryTarget: CompanionTurnTarget,
+  binding: CompanionBinding | null,
+): ComposerAddressee {
   const apps = readCompanionAppRefs();
-  const namedId = resolveNamedAppMention(text, apps);
-  const appId = namedId ?? target.appId;
-  const appName = namedId
-    ? (apps.find((application) => application.id === namedId)?.name ?? null)
-    : target.appName;
-  if (appId === null || appName === null || appName.trim() === '') {
-    return { appId, appName, copy: COMPANION_COMPOSER_NO_TARGET_COPY };
+  const namedId = text.trim() === '' ? null : resolveNamedAppMention(text, apps);
+  if (namedId !== null) {
+    return {
+      source: 'mention',
+      appId: namedId,
+      appName: apps.find((application) => application.id === namedId)?.name ?? null,
+    };
   }
-  return { appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
+  // Widen to the guard's parameter type: the predicate's TRUE branch narrows to
+  // `CompanionBinding`, so testing an already-`CompanionBinding` value would make
+  // the FALSE branch `never` and hide the partial-key fields.
+  const candidate: Partial<CompanionBinding> | null = binding;
+  if (candidate !== null && isWholeBinding(candidate)) {
+    return { source: 'binding', appId: candidate.appId, binding: candidate };
+  }
+  if (
+    candidate !== null &&
+    typeof candidate.appId === 'string' &&
+    candidate.appId.trim() !== ''
+  ) {
+    return {
+      source: 'partialBinding',
+      appId: candidate.appId,
+      binding: { appId: candidate.appId, hostingId: '' },
+    };
+  }
+  return { source: 'geometry', appId: geometryTarget.appId, appName: geometryTarget.appName };
+}
+
+/**
+ * The target chip's rendering of the resolved addressee.
+ *
+ * A concrete app id (mention / binding / partial binding) resolves its display name
+ * through the SAME registry projection the badge uses, with the ONE `that app` belt
+ * (`boundTargetCopy.ts` — never a raw id, never a second fallback). The geometry
+ * branch keeps the shipped `for X` / `No app in front of Fredo` rendering
+ * byte-identical.
+ */
+function addresseeChip(
+  addressee: ComposerAddressee,
+  apps: readonly { readonly id: string; readonly name: string }[],
+): { appId: string | null; appName: string | null; copy: string } {
+  if (addressee.source === 'geometry') {
+    const { appId, appName } = addressee;
+    if (appId === null || appName === null || appName.trim() === '') {
+      return { appId, appName, copy: COMPANION_COMPOSER_NO_TARGET_COPY };
+    }
+    return { appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
+  }
+  const appName =
+    (addressee.source === 'mention' ? addressee.appName : null) ??
+    apps.find((application) => application.id === addressee.appId)?.name ??
+    appLabel(addressee.appId);
+  return { appId: addressee.appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
 }
 
 /**
@@ -381,7 +476,20 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
 
   // The chip's resolved target (read by `dismiss` for focus restoration, and by
   // the render below). Declared here so every handler can reference it.
-  const resolvedTarget = resolveTarget(target, value);
+  //
+  // Spec #3293 ST-3 (UI/UX D-1) — the chip consumes the ONE resolver the submit
+  // path consumes, fed the SAME inputs: the field's text, the geometry default the
+  // entity resolved, and the host-owned binding (SUBSCRIBED, never sampled — a
+  // sampled read would keep claiming a binding a loss event already cleared).
+  const binding = useSyncExternalStore(
+    subscribeCompanionBinding,
+    readCompanionBinding,
+    readCompanionBinding,
+  );
+  const resolvedTarget = addresseeChip(
+    resolveComposerAddressee(value, target, binding),
+    readCompanionAppRefs(),
+  );
 
   // ── Spec #3246 C3 — the region row's focus hand-off ─────────────────────────
   //
@@ -742,6 +850,21 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   // nothing to scope without one): `hasTarget` gates it, and it is ABSENT (never a
   // disabled dead control) with no target.
   const hasTarget = resolvedTarget.appId !== null;
+
+  // Spec #3293 ST-3 / UI/UX D-3 — the bound-scope badge. Its PRESENCE and its DOM
+  // hook share ONE predicate (`isWholeBinding`): "the attribute is absent" has
+  // exactly one meaning — no whole binding (unbound, partial, or pre-hydration).
+  // The text is the app's display name through the SAME projection the chip uses,
+  // with the ONE `that app` belt; the raw `hostingId` is NEVER rendered (a window
+  // label is not user-facing vocabulary) — it travels only in the DOM hook.
+  const wholeBinding = binding !== null && isWholeBinding(binding) ? binding : null;
+  const boundCopy =
+    wholeBinding === null
+      ? null
+      : `${COMPANION_COMPOSER_BOUND_PREFIX}${
+          readCompanionAppRefs().find((application) => application.id === wholeBinding.appId)?.name ??
+          appLabel(wholeBinding.appId)
+        }`;
   const boxHeight = composerBoxHeight({ textHeight, hasSubjectRow: true, hasTicker });
   const avatar = avatarRect ?? fallbackAvatar(viewport);
   const placement = computeComposerPlacement({
@@ -823,6 +946,39 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
         >
           {targetCopy}
         </Text>
+
+        {/* Spec #3293 ST-3 — the BOUND-SCOPE badge. A non-flexible sibling INSIDE
+            the shipped 24 px context row (no new row, no new `composerBoxHeight`
+            term): it names the STICKY binding, never this turn's addressee, so the
+            two claims are adjacent and distinguishable by their prefix word. The
+            target chip keeps `flex="1"` and ellipsises first; `maxWidth` is what
+            stops two non-flexible chips starving it to zero. Tokens are the shipped
+            region badge's own pair (`accent.tint` / `accent.border` / `fg.default`) —
+            no new token, no `tint()` alpha-append, and no motion of any kind. */}
+        {wholeBinding !== null && boundCopy !== null ? (
+          <Text
+            data-testid={COMPANION_COMPOSER_BOUND_TESTID}
+            {...{ [COMPANION_BOUND_HOSTING_ATTR]: wholeBinding.hostingId }}
+            flexShrink={0}
+            minWidth={0}
+            maxWidth="45%"
+            alignSelf="center"
+            px="2"
+            py="2px"
+            height="24px"
+            bg="accent.tint"
+            border="1px solid"
+            borderColor="accent.border"
+            borderRadius="sm"
+            color="fg.default"
+            fontSize="11px"
+            lineHeight="24px"
+            lineClamp={1}
+            title={boundCopy}
+          >
+            {boundCopy}
+          </Text>
+        ) : null}
 
         {hasTarget && (region === null ? (
           <chakra.button

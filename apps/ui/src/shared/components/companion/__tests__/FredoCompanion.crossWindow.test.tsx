@@ -6,12 +6,18 @@
  * (`__TAURI_INTERNALS__` present at module load via `vi.hoisted`) and captures
  * the host's single `companion-teleport` listener so the cross-window branches can
  * be driven deterministically in jsdom:
- *   - same-window (`toWindow === MY_WINDOW`) → the ACTIVE entity (the home seat)
- *     plays the preserved out→in and Fredo ends up away over the seat;
- *   - leaving (`toWindow !== MY_WINDOW`) → the home seat drops immediately and
- *     this window settles hosting (no stuck `isAway && isInThisWindow`);
- *   - arrival (`toWindow === MY_WINDOW`, not yet hosting) → the away overlay
- *     mounts at the destination and plays the in motion.
+ *   - same-window (`toWindow === readHostingWebviewId()`) → the ACTIVE entity (the
+ *     home seat) plays the preserved out→in and Fredo ends up away over the seat;
+ *   - leaving (`toWindow !== readHostingWebviewId()`) → the home seat drops
+ *     immediately and this window settles hosting (no stuck
+ *     `isAway && isInThisWindow`);
+ *   - arrival (`toWindow === readHostingWebviewId()`, not yet hosting) → the away
+ *     overlay mounts at the destination and plays the in motion.
+ *
+ * Spec #3293 ST-1 — the membership reads the SHIPPED hosting identity
+ * (`window-system/windowIdentity.ts`), not the retired two-value `?view=`
+ * derivation. In jsdom the identity resolves to `main` (no Tauri label, no
+ * `?view=`), which is the label every row below addresses.
  */
 
 import React from 'react';
