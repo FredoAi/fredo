@@ -3,7 +3,7 @@
 //! The overlay is the dedicated, Fredo-owned window the companion is drawn into
 //! when he is sent **over** a third-party application's own `installed-<id>`
 //! window. It is a THIRD window class — never a fifth
-//! [`crate::runtime::capability_guard::BUILT_IN_WINDOW_PATTERNS`] entry — so the
+//! `runtime/capability_guard.rs`'s `BUILT_IN_WINDOW_PATTERNS` entry — so the
 //! built-in ACL surface stays byte-unchanged and no built-in capability matches
 //! it (Spec #3383, plan §G).
 //!
@@ -20,7 +20,7 @@
 //! # Host-internal by design (G-587)
 //!
 //! Nothing here is a `#[tauri::command]`: there is no IPC surface, no entry in
-//! [`crate::runtime::command_manifest::COMMAND_MANIFEST`], no `generate_handler!`
+//! `runtime/command_manifest.rs`'s `COMMAND_MANIFEST`, no `generate_handler!`
 //! registration and no permission grant. The host calls these functions
 //! directly, so the overlay never becomes a webview-addressable command and no
 //! built-in window gains a grant on its behalf. Adding one of these to the
