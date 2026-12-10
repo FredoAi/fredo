@@ -122,7 +122,7 @@ Per-agent dispatch briefs — the role's mandate, its phases, its tools, and the
 | 3. Implementation | Orchestrator (setup) + Developer pool | All plan checklist work pushed to `spec/<N>`, CI green | Staff → dispatch devs → worktree on spec branch → push → spec PR | Implementation Plan checklist, spec/<N> branch |
 | 4. Testing | Tester | Verdict posted with evidence; failures re-dispatched | Execute QA Plan → attach evidence → verdict | Test report, verdict comments |
 | **Gate** | Auditor | Verdict: success, or restart phase + root cause | Audit from the record → decide → record verdict | Audit verdict |
-| 5. Post-audit | Orchestrator | Self-improvement + gate merge ran: the Curator recorded a lesson, the SPEC MAINT PR (`maint/<N>`) opened and merged, product docs synced | Dispatch the Curator + specialists → gate doc-sync → `maint-pr` (force-merge) → `post-audit → cleanup` (success, gated on the merge) or `→ <phase>` (restart) | Curator lesson, merged SPEC MAINT PR |
+| 5. Post-audit | Orchestrator | Self-improvement + gate merge ran: the Curator recorded a lesson, the SPEC MAINT PR (`maint/<N>`) opened and merged, product docs synced | Dispatch the Curator + specialists → gate doc-sync → `maint-pr` (reviewed squash merge, no `--admin`) → `post-audit → cleanup` (success, gated on the merge) or `→ <phase>` (restart) | Curator lesson, merged SPEC MAINT PR |
 | 6. Cleanup | Orchestrator | Teardown done, feature labeled `done`, human review | Cleanup → human review | Closed work, final status |
 | 7. Done | Orchestrator | Feature `done`, worktrees cleaned, human review | Status updates, human review | Closed work, final status |
 
@@ -149,4 +149,4 @@ Per-agent dispatch briefs — the role's mandate, its phases, its tools, and the
 | Review | Orchestrator reviews + QA runs e2e | Merging by Orchestrator + single Tester |
 | Verification | QA Lead (plan) + QA (execute) | QA Expert (plan + tests in triage) + Tester (execute) |
 | Improvement | Orchestrator gate + 3-gate validation | Independent Auditor gate + Curator/Toolsmith/Machinist improvement roles (implemented) |
-| Docs | Documentation Keeper agent | Orchestrator (gate doc-sync — product docs in the force-merged SPEC MAINT PR) |
+| Docs | Documentation Keeper agent | Orchestrator (gate doc-sync — product docs in the reviewed SPEC MAINT PR) |
