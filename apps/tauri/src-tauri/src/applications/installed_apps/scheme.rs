@@ -1380,6 +1380,141 @@ mod tests {
         );
     }
 
+    // ── 5b. The CSP no-widening audit and its reddening control ──────────
+
+    /// Spec #3350 ST-8 — the pure CSP no-widening audit: one NAMED violation per
+    /// widening, empty when the policy is exactly the pinned directive set.
+    ///
+    /// Pure over the string it is handed, so the control below feeds a MUTATED
+    /// fixture and never edits the shipped constant (G-447) — and so a control
+    /// that reddens proves the check BITES rather than merely reading green on
+    /// the shipped tree (G-520).
+    fn audit_installed_csp(csp: &str) -> Vec<String> {
+        /// The pinned directive set, in the plan's order. An added directive is a
+        /// widening; a removed one is a lost guarantee.
+        const PINNED: [&str; 8] = [
+            "default-src 'none'",
+            "script-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            "font-src 'self' data:",
+            "connect-src ipc: http://ipc.localhost",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ];
+
+        let mut violations = Vec::new();
+        let directives: Vec<&str> = csp
+            .split(';')
+            .map(str::trim)
+            .filter(|directive| !directive.is_empty())
+            .collect();
+
+        // The SET and ORDER are the pinned set: a directive the plan did not name
+        // is a widening, and one it did name is no longer enforced.
+        if directives != PINNED.to_vec() {
+            let added: Vec<&str> = directives
+                .iter()
+                .copied()
+                .filter(|directive| !PINNED.contains(directive))
+                .collect();
+            let missing: Vec<&str> = PINNED
+                .iter()
+                .copied()
+                .filter(|directive| !directives.contains(directive))
+                .collect();
+            violations.push(format!(
+                "the CSP directive set moved: added {added:?}, missing {missing:?}"
+            ));
+        }
+
+        // No eval escape anywhere.
+        if csp.contains("'unsafe-eval'") {
+            violations.push("the CSP carries 'unsafe-eval'".to_string());
+        }
+
+        // `default-src` stays fail-closed.
+        if let Some(default) = directives
+            .iter()
+            .find(|directive| directive.starts_with("default-src"))
+        {
+            if *default != "default-src 'none'" {
+                violations.push(format!("default-src must be 'none', found {default}"));
+            }
+        }
+
+        // `script-src` must not permit inline script.
+        if let Some(script) = directives
+            .iter()
+            .find(|directive| directive.starts_with("script-src"))
+        {
+            if script
+                .split_whitespace()
+                .any(|token| token == "'unsafe-inline'")
+            {
+                violations.push(format!("script-src permits inline script: {script}"));
+            }
+        }
+
+        // `connect-src` must not open general network egress: the IPC transport is
+        // the only reachable endpoint, so AC-2's refusal stays the ACL's.
+        if let Some(connect) = directives
+            .iter()
+            .find(|directive| directive.starts_with("connect-src"))
+        {
+            for token in connect.split_whitespace().skip(1) {
+                if matches!(token, "'self'" | "*" | "http:" | "https:" | "ws:" | "wss:") {
+                    violations.push(format!("connect-src opens general egress: {token}"));
+                }
+            }
+        }
+
+        violations
+    }
+
+    #[test]
+    fn the_csp_audit_passes_the_shipped_policy_and_reddens_on_each_widening() {
+        // The shipped policy: zero violations (the real tree's receipt).
+        assert_eq!(
+            audit_installed_csp(INSTALLED_APP_CSP),
+            Vec::<String>::new(),
+            "the shipped child policy is exactly the pinned directive set"
+        );
+
+        // (a) A widened `default-src` — the fail-closed default is the point.
+        let widened_default = INSTALLED_APP_CSP.replace("default-src 'none'", "default-src *");
+        assert_ne!(widened_default, INSTALLED_APP_CSP, "the mutation must land");
+        let violations = audit_installed_csp(&widened_default);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("default-src must be 'none'")),
+            "a widened default-src must be a named violation, got {violations:?}"
+        );
+
+        // (b) An ADDED directive is a widening even when every pinned one survives.
+        let added_directive = format!("{INSTALLED_APP_CSP}; frame-src 'self'");
+        let violations = audit_installed_csp(&added_directive);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("frame-src 'self'")),
+            "an added directive must be a named violation, got {violations:?}"
+        );
+
+        // (c) An inline-script escape in `script-src`.
+        let inline_script = INSTALLED_APP_CSP
+            .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'");
+        assert_ne!(inline_script, INSTALLED_APP_CSP, "the mutation must land");
+        let violations = audit_installed_csp(&inline_script);
+        assert!(
+            violations
+                .iter()
+                .any(|violation| violation.contains("script-src permits inline script")),
+            "an inline-script escape must be a named violation, got {violations:?}"
+        );
+    }
+
     // ── 6. The bootstrap source ──────────────────────────────────────────
 
     #[test]

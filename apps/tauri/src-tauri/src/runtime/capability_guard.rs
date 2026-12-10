@@ -137,6 +137,149 @@ fn matching_files(label: &str) -> Vec<String> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Spec #3350 ST-8 — the pure no-widening audit and its reddening control
+// ---------------------------------------------------------------------------
+
+/// The ACL no-widening audit: one NAMED violation per widening of the installed
+/// tier's authority surface, empty when the set is exactly the committed shape.
+///
+/// # Why this is a separate, PURE predicate
+///
+/// The property below is the same one the committed tests assert on the real
+/// tree, but a guard that is only ever green on the shipped tree is not
+/// evidence: it has never been shown to bite (G-520). Taking the parsed file set
+/// as an argument lets the control apply each widening to a **fixture copy** and
+/// assert the violation it produces, without ever writing the shipped file
+/// (G-447). `capability_files()` is the real tree's feeder.
+///
+/// Violations are named by the property they break, not by index, so a control
+/// can assert the exact one it caused and a real regression reads as prose.
+fn audit_capability_set(files: &[(String, Value)]) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    // F-2.5 / F-2.6 (inverted) / F-7.4 — exactly ONE capability reaches the
+    // installed tier.
+    let matching: Vec<String> = files
+        .iter()
+        .filter(|(_, capability)| matches_any(capability, INSTALLED_PROBE))
+        .map(|(name, _)| name.clone())
+        .collect();
+    if matching != vec![INSTALLED_CAPABILITY_FILE.to_string()] {
+        violations.push(format!(
+            "installed-tier reach: exactly one capability may match an installed label, found {matching:?}"
+        ));
+    }
+
+    // ... and it is the one file, with the pinned shape.
+    match files
+        .iter()
+        .find(|(name, _)| name.as_str() == INSTALLED_CAPABILITY_FILE)
+    {
+        None => violations.push(format!("missing capability file: {INSTALLED_CAPABILITY_FILE}")),
+        Some((_, installed)) => {
+            if installed.get("identifier").and_then(Value::as_str)
+                != Some(INSTALLED_CAPABILITY_IDENTIFIER)
+            {
+                violations.push(format!(
+                    "{INSTALLED_CAPABILITY_FILE}: identifier must be {INSTALLED_CAPABILITY_IDENTIFIER}"
+                ));
+            }
+
+            let windows: Vec<&str> = installed
+                .get("windows")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if windows != vec!["installed-*"] {
+                violations.push(format!(
+                    "{INSTALLED_CAPABILITY_FILE}: the installed tier is the installed-* family, \
+                     never a wider reach; found windows {windows:?}"
+                ));
+            }
+
+            if installed.get("webviews").is_some() {
+                violations.push(format!(
+                    "{INSTALLED_CAPABILITY_FILE}: a webviews entry is a second reach surface"
+                ));
+            }
+
+            let permissions: Vec<&str> = installed
+                .get("permissions")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if permissions != vec![INSTALLED_CAPABILITY_PERMISSION] {
+                violations.push(format!(
+                    "{INSTALLED_CAPABILITY_FILE}: exactly one permission \
+                     ({INSTALLED_CAPABILITY_PERMISSION}) may reach the installed tier, \
+                     found {permissions:?}"
+                ));
+            }
+            for permission in &permissions {
+                if permission.starts_with("core:") {
+                    violations.push(format!(
+                        "{INSTALLED_CAPABILITY_FILE}: the installed tier carries the core:* permission \
+                         {permission}"
+                    ));
+                }
+            }
+        }
+    }
+
+    // F-2.5 (4)/(6) — every OTHER capability matches no installed label and
+    // stays inside the four built-in window patterns.
+    for (name, capability) in files {
+        if name.as_str() == INSTALLED_CAPABILITY_FILE {
+            continue;
+        }
+        if matches_any(capability, INSTALLED_PROBE) {
+            violations.push(format!(
+                "{name}: matches {INSTALLED_PROBE}; only {INSTALLED_CAPABILITY_FILE} may reach the \
+                 installed tier"
+            ));
+        }
+        if matches_any(capability, "installed-") {
+            violations.push(format!("{name}: matches the bare installed prefix"));
+        }
+
+        let patterns = window_patterns(capability);
+        if patterns.is_empty() {
+            violations.push(format!(
+                "{name}: declares no windows and no webviews, so its reach cannot be read off its \
+                 own declaration"
+            ));
+        }
+        for pattern in &patterns {
+            if !BUILT_IN_WINDOW_PATTERNS.contains(&pattern.as_str()) {
+                violations.push(format!(
+                    "{name}: declares the window pattern {pattern:?}, which is outside the four \
+                     built-in labels"
+                ));
+            }
+        }
+    }
+
+    violations
+}
+
+/// Apply `mutate` to a COPY of the installed-tier capability inside `files`.
+///
+/// The control never touches the shipped file: it mutates parsed JSON it owns
+/// (G-447), which is exactly why the audit takes the set as an argument.
+fn mutated_installed_capability_set(
+    files: &[(String, Value)],
+    mutate: impl FnOnce(&mut Value),
+) -> Vec<(String, Value)> {
+    let mut copy = files.to_vec();
+    let index = copy
+        .iter()
+        .position(|(name, _)| name.as_str() == INSTALLED_CAPABILITY_FILE)
+        .expect("the installed-tier capability file exists");
+    mutate(&mut copy[index].1);
+    copy
+}
+
 #[test]
 fn the_matcher_is_not_vacuous_in_either_direction() {
     // The built-in class is reachable through `app-*` ...
@@ -311,5 +454,64 @@ fn the_built_in_capability_still_targets_the_whole_built_in_class() {
     assert!(
         !permissions.iter().any(|permission| permission.starts_with("allow-")),
         "the built-in grant stays the SET reference, not a per-command list — the set is what keeps tier 1 unreduced"
+    );
+}
+
+/// Spec #3350 ST-8 — the ACL no-widening check WITH its reddening control.
+///
+/// A guard merely green on the shipped tree is not evidence (G-520), so each
+/// widening is applied to a fixture copy of the committed set and must produce
+/// its NAMED violation. The mutations are the three shapes REQ-8 names: a second
+/// permission, a `*` window pattern, and a `core:*` grant.
+#[test]
+fn the_acl_audit_passes_the_shipped_set_and_reddens_on_each_widening() {
+    let real = capability_files();
+    assert_eq!(
+        audit_capability_set(&real),
+        Vec::<String>::new(),
+        "the shipped capability set is exactly the committed shape"
+    );
+
+    // (a) A SECOND permission reaches the installed tier — `core:default` is the
+    // shape a Tauri permission set would widen with first.
+    let second_permission = mutated_installed_capability_set(&real, |capability| {
+        capability["permissions"]
+            .as_array_mut()
+            .expect("permissions is an array")
+            .push(Value::from("core:default"));
+    });
+    let violations = audit_capability_set(&second_permission);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("exactly one permission")),
+        "a second permission must be a named violation, got {violations:?}"
+    );
+
+    // (b) A `*` window pattern widens the installed tier to EVERY window.
+    let wildcard_window = mutated_installed_capability_set(&real, |capability| {
+        capability["windows"] = Value::from(vec!["*"]);
+    });
+    let violations = audit_capability_set(&wildcard_window);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("installed-* family")),
+        "a `*` window pattern must be a named violation, got {violations:?}"
+    );
+
+    // (c) A `core:*` grant on the installed capability.
+    let core_grant = mutated_installed_capability_set(&real, |capability| {
+        capability["permissions"]
+            .as_array_mut()
+            .expect("permissions is an array")
+            .push(Value::from("core:window:allow-create"));
+    });
+    let violations = audit_capability_set(&core_grant);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains("core:* permission")),
+        "a core:* grant must be a named violation, got {violations:?}"
     );
 }
