@@ -462,14 +462,16 @@
   - **Expected:** `hostingIdFromLabel('app-wireframe') === 'app-wireframe'` and `!== 'main'`;
     `hostingIdFromLabel('app-wireframe') !== hostingIdFromLabel('app-mission-monitor')`; live: the two
     RUNNING windows report **DISTINCT** identities, neither `'main'`.
-  - **Control (FAIL, G-520):** today's `MY_WINDOW` reads `'main'` for an `app-*` window
-    (`CompanionEntity.tsx:218`) → a row asserting the app-window identity is `'main'` **REDDENS**;
-    collapsing two windows onto one identity reddens the distinctness assertion.
+  - **Control (FAIL, G-520):** the RETIRED two-value derivation reads `'main'` for every `app-*`
+    window (`CompanionEntity.tsx:222-224` at `b656a04`; retired by #3293) → a row asserting the
+    app-window identity is `'main'` **REDDENS**; collapsing two windows onto one identity reddens the
+    distinctness assertion. The defect model is kept as the control; the derivation itself must be
+    GONE from `apps/ui/src` (see `regression.md` R-20).
   - **Record:** the committed `apps/ui/src/shared/window-system/__tests__/windowIdentity.test.ts` pin
     (the STATIC half) + a `tauri_webview_*` read of the reported identity in each window (the LIVE half).
   - **Edge:** a pure pin alone is not the live proof — the live leg reads the identity from each
-    RUNNING window; `MY_WINDOW` must stay byte-identical (preservation, G-514); a window reading
-    `'main'` FAILS.
+    RUNNING window; the two-value derivation must NOT exist (required property — #3293 inverted this
+    clause); a window reading `'main'` FAILS.
 
 - [ ] **F-27 (R-2d, STATIC + live corroboration).** Census `capabilities/**`, `permissions/**` and
       `runtime/capability_guard.rs` against the Landing A base; assert `INSTALLED_APP_CSP`
@@ -501,7 +503,8 @@
   - **Control (non-vacuity close):** distinct identities → the assertion is green.
   - **Record:** the committed `windowIdentity.test.ts` control + report artifact.
   - **Edge:** a distinctness assertion that passes with both windows reporting `'main'` is VACUOUS
-    (today's behaviour) → FAIL; the control MUST read the app-window identity, never `MY_WINDOW`.
+    (the pre-#3293 behaviour) → FAIL; the control MUST read the app-window's own identity, never the
+    retired two-value derivation (inverted by #3293 — see `regression.md` R-20).
 
 - [ ] **F-30 (R-2e-3, LIVE — non-vacuity).** Run the check on the conforming shipped tree.
   - **Expected:** `passed: true`; every hosted `(appId, hostingId)` row `snapshotObtained: true`.
