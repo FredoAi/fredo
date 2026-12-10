@@ -22,9 +22,13 @@
 
 ## The unbound path and the untouched surfaces
 
-- [ ] **R-5.** The unbound turn path is byte-identical: `buildTurnScreenContext` +
-      `resolveBaseTargetApp`. **FAIL if:** an argument is added, or the geometry path is re-routed
-      through the bound builder.
+- [ ] **R-5.** The unbound turn path's SUCCESS shape is unchanged (`buildTurnScreenContext` +
+      `resolveBaseTargetApp`: no new argument, the geometry path never re-routed through the bound
+      builder) **and the unbound path DISPATCHES and settles** (F-24). The round-1 invariant "the
+      unbound path is byte-identical" was FALSE — the path parked on an unbounded capture await and
+      died silently — so it is REPLACED by the **bounded-await invariant**: no `await` on the submit
+      path may lack a timeout or a guaranteed-settling branch. **FAIL if:** an argument is added, the
+      geometry path is re-routed through the bound builder, or the unbound path hangs before `ask()`.
 - [ ] **R-6.** `labelFromSearch` (`windowIdentity.ts:70-80`) is byte-identical — it is this round's
       CONTROL (the dev-server/vitest path for a LABEL, which already resolves `app-<id>`). **FAIL if:**
       it is edited to make an identity assertion pass.
@@ -43,12 +47,16 @@
 ## Storage and command surface
 
 - [ ] **R-11.** The binding is never persisted: no `SettingsStore` key, no `localStorage` /
-      `sessionStorage` key (grep → zero); a restart leaves `{binding: null}`. **FAIL if:** a persisted
-      binding can resurrect into a later turn.
-- [ ] **R-12.** Three-place command lockstep holds for the three binding commands, and the installed
-      tier gains nothing (`installed-app-commands.json` byte-identical, no `core:*`, no new
-      capability). **FAIL if:** a command is registered without its grant, or the installed tier
-      widens.
+      `sessionStorage` key (ripgrep `grep` / `git grep` → zero, the instrument's completion recorded);
+      a governed restart (F-7(d)) leaves `{binding: null}`. **FAIL if:** a persisted binding can
+      resurrect into a later turn.
+- [ ] **R-12.** Three-place command lockstep holds for the **TWO** registered binding commands
+      (`companion_binding_get`, `companion_binding_teleport`); `companion_binding_clear` is
+      HOST-INTERNAL and must be ABSENT from the manifest, `generate_handler![]` and the grant
+      (`permissions/app/default.toml:151` — "There is no `clear` grant"); and the installed tier
+      gains nothing (`installed-app-commands.json` byte-identical, no `core:*`, no new capability).
+      **FAIL if:** a command is registered without its grant, a `companion_binding_clear` entry
+      appears, or the installed tier widens.
 - [ ] **R-13.** The shipped `companionBinding.ts` seam is CONSUMED, never re-declared: `isWholeBinding`,
       `readBoundHostingSnapshot`, `PRODUCTION_BOUND_READER` keep their shapes. **FAIL if:** a second
       binding type or a second whole-key predicate appears.
@@ -63,4 +71,8 @@
 - [ ] **R-16.** `.opencode/tests/installable-apps/` — the install matrix and its frozen refusal codes
       stay unchanged (the installed half adds no install refusal code).
 - [ ] **R-17.** `.opencode/tests/companion-vision/` — the screenshot leg's media placement and visual
-      budget stay unchanged (the bound turn reuses `captureTargetRegion` unchanged).
+      budget stay unchanged. The BOUND turn now resolves the bound window's rect via
+      `hosting_screen_rect` (round-2 ITEM 2) — the UNBOUND DOM recipe (`resolveInWindowRect`) and the
+      region modality stay byte-identical. **FAIL if:** the unbound path or the region branch changes,
+      or the media placement / visual budget moves. (The round-1 "reuses `captureTargetRegion`
+      unchanged" claim is superseded: `captureTargetRegion` gains the hostingId path.)

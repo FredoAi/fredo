@@ -2,19 +2,36 @@
 
 > Durable functional suite for **Spec #3293 slice 1** (AC-1 window identity, AC-3 recorded
 > target binding, AC-4 turns grounded in the bound app). Seeded at triage from the plan's QA
-> Plan (rows Q-1 … Q-23 → F-1 … F-23, same order). Later specs touching the companion binding,
-> the window identity or the composer's precedence **extend** this file — never rewrite it.
+> Plan (rows Q-1 … Q-23 → F-1 … F-23, same order); **round 2 adds F-24 … F-27** (the unbound-path
+> dispatch row, the `hosting_screen_rect` lockstep, the `screenReadFaultReply` fault family and the
+> bounded-await controls). Later specs touching the companion binding, the window identity or the
+> composer's precedence **extend** this file — never rewrite it.
 >
 > Read base for every literal: `origin/main` tip `b656a0494a1e8cec24abaddb5149fc6efd784b74`;
-> structural rows are re-executed at the tested tip (G-550). Evidence class is the leading
-> bracketed token. Every case names the world it must differ from (the control); a green
-> without its control is recorded as *not yet shown to discriminate*, never as PASS.
+> re-derived at the **round-2** tree (`spec/3293` tip `3dfe3ce` — the bounded submit path +
+> `hosting_screen_rect`) and re-executed at the tested tip (G-550). Evidence class is the
+> leading bracketed token. Every case names the world it must differ from (the control); a
+> green without its control is recorded as *not yet shown to discriminate*, never as PASS.
+>
+> **Round-2 re-cuts (posted `## Fix Plan (round 2)` ITEM 3 / T-1 … T-8).** Movement is
+> Ctrl+right-click ONLY — no drag handler exists. Q-12's setup reads geometry WITHOUT a gesture.
+> The terminal's host label is `terminal` (never `run-cli-terminal`). `companion_binding_clear`
+> is host-internal and must be ABSENT. The installed fixture is a GENERATED artefact. The
+> restart leg needs a governed Down/Up. A PRE-SUBMIT refusal is read on the reply SURFACE (the
+> polite region is gated on `announceGenerationRef`). Cargo legs use per-module filters, never a
+> full-lib run.
+>
+> **Structural rows name their search instrument** — the ripgrep `grep` tool or `git grep` — and
+> the row records that the instrument COMPLETED (its count/exit). A scratch PowerShell
+> `Get-ChildItem -Recurse` scan is never a receipt: it walks `target/` (tens of GB) and can be
+> abandoned silently, which reads as a false "no hits".
 
 ## AC-1 — window identity
 
 - [ ] **F-1 [live] Every window kind reports its own host label, and no two windows claim one destination.**
-      Open `main` + Run CLI (`run-cli-terminal`) + `app-wireframe` + `app-mission-monitor`. In each
-      window read the minted label (`tauri_webview_execute_js` →
+      Open `main` + the Terminal window (`invoke('open_terminal_window')`; its host label is
+      `terminal`, `applications/terminal/commands.rs:28`) + `app-wireframe` + `app-mission-monitor`. In
+      each window read the minted label (`tauri_webview_execute_js` →
       `window.__TAURI_INTERNALS__.metadata.currentWebview.label`) and compare with
       `tauri_manage_window(action="list")`. Then emit `companion-teleport {toWindow:'<that label>', x, y}`
       from `main` (`tauri_ipc_emit_event`) and read WHICH window claims it.
@@ -70,9 +87,11 @@
   - **Edge:** the raw `hostingId` must NEVER appear in visible text (`boundTargetCopy.ts:18-19`).
 
 - [ ] **F-6 [live] The binding is readable outside the animation state and survives move / re-render / remount.**
-      After F-5: (i) drag the avatar; (ii) open then close the composer; (iii) navigate the hosting
-      window's route away and back, then reload that window. Re-read the host record in `main` and the
-      hook after EACH step.
+      After F-5: (i) Ctrl+right-click at a DIFFERENT point inside `app-wireframe` — the shipped
+      movement is Ctrl+right-click only (no drag handler exists, `FredoCompanion.tsx:269-297`), and the
+      binding is re-recorded to the SAME app+window, so the value is IDENTICAL; (ii) open then close
+      the composer; (iii) navigate the hosting window's route away and back, then reload that window.
+      Re-read the host record in `main` and the hook after EACH step.
   - **Expected:** identical binding after every step, including after the reload (re-hydrated from the
     host through `companion_binding_get`).
   - **Control (FAIL):** a ref/state-backed binding reads `null` after (ii)/(iii); a destination-only
@@ -81,22 +100,32 @@
 - [ ] **F-7 [live] Only another successful teleport replaces the binding.**
       With the binding on `app-wireframe`: (a) let the idle auto-return bring Fredo to `main`
       (Settings → Companion idle timeout = 5 s); (b) open/close the composer, change presence,
-      re-render; (c) Ctrl+right-click in `app-mission-monitor`; (d) restart the app.
+      re-render; (c) Ctrl+right-click in `app-mission-monitor`; (d) restart with a GOVERNED
+      Down/Up on the SAME data root (Orchestrator-authorised):
+      `powershell -File .opencode/scripts/dev-env.ps1 -Action Down -EnvId <envId>` then
+      `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3293 -EnvId <envId>`.
   - **Expected:** (a)+(b) unchanged (`{wireframe, app-wireframe}`); (c) `{mission-monitor,
-    app-mission-monitor}`; (d) `{binding: null}` after restart (never persisted — grep for a
-    `SettingsStore`/`localStorage` binding key → zero).
+    app-mission-monitor}`; (d) `{binding: null}` after the governed Down/Up (never persisted — a
+    `grep` for a `SettingsStore`/`localStorage` binding key returning zero is CORROBORATION only,
+    never a substitute for the restart reading).
+  - **Named blocker (T-6):** if a governed Down/Up on the same data root is not authorised this
+    round, record (d) as a NAMED BLOCKER — the structural no-persistence reading does not replace it.
   - **Control (FAIL):** a per-turn geometry re-derivation, a clear-on-auto-return, or a persisted
     binding (which would resurrect a dead one).
 
 - [ ] **F-8 [live] A refused teleport is typed, observable, and leaves the previous binding intact.**
       With the binding on `app-wireframe` and Fredo in `main`: Ctrl+right-click in `main` on EMPTY
-      space (no app frame at the landing point) → `targetNotAddressable`. Read the outcome, the
-      notice channel, and the host record before/after.
-  - **Expected:** `{kind:'refused', reason:'targetNotAddressable'}`; exactly ONE notice on the shipped
-    notice channel (reply surface + the ONE polite region) carrying the LITERAL
-    `teleportRefusalReply('targetNotAddressable')` sentence (`boundTargetCopy.ts`, ST-2) — byte-distinct
-    from `boundInstanceGoneReply` and `boundTargetPartialReply`, naming NO raw window label; the host
-    record byte-identical; the badge still `bound to Wireframe`.
+      space (no app frame at the landing point) → `targetNotAddressable`. Read the outcome, the reply
+      SURFACE, and the host record before/after.
+  - **Expected:** `{kind:'refused', reason:'targetNotAddressable'}`; the LITERAL
+    `teleportRefusalReply('targetNotAddressable')` sentence (`boundTargetCopy.ts`, ST-2) on the reply
+    SURFACE (`[data-testid="fredo-companion-surface"]`) — byte-distinct from `boundInstanceGoneReply`
+    and `boundTargetPartialReply`, naming NO raw window label; the host record byte-identical; the
+    badge still `bound to Wireframe`.
+  - **Reading note (T-7):** read the reply SURFACE, not the polite region. The polite region is gated
+    on `announceGenerationRef` (`CompanionEntity.tsx:2085-2086`), which only `ask()` sets
+    (`:1815`) — so a PRE-SUBMIT refusal leaves the region empty BY DESIGN and it is not a reading for
+    this row.
   - **Control (FAIL #3 of three):** a refusal path that CLEARS the binding.
   - **Edge:** `unknownWindow` / `windowClosed` / `windowMinimized` / `teleportInFlight` have no gesture in
     slice 1 — drive them on the product's own command surface from `main`
@@ -126,28 +155,43 @@
   - **Edge:** a green here is never proof the event is wired — F-5/F-6 read the wire.
 
 - [ ] **F-11 [structural] The serialized contract on BOTH sides.**
-      Rust pin: `companion_binding_get` → `{"binding": null}` (explicit null, not an absent key);
-      `TeleportOutcome` for `bound` and EVERY refusal reason; `BindingLossReason`. TS pin: the real
-      wire shape fed into the narrowing function, every branch asserted.
-  - **Expected:** both pins green; closed refusal vocabulary, camelCase strings.
+      Rust pin (run with the PER-MODULE filter `cargo test --lib companion_binding` — never a
+      full-lib run; the base-red `llm_server::engine` pool makes a full run ~33 min): the pins at
+      `applications/companion_binding/state.rs:546-632` — `companion_binding_get` → `{"binding":
+      null}` (explicit null, not an absent key); `TeleportOutcome` for `bound` and EVERY refusal
+      reason; `BindingLossReason`. Record the exit line. TS pin: the real wire shape fed into the
+      narrowing function, every branch asserted (`pnpm --filter @fredo/ui exec vitest run
+      src/shared/app-intelligibility/__tests__/companionBinding.test.ts`).
+  - **Expected:** both pins green; closed refusal vocabulary, camelCase strings; the Rust filter's
+    exit line is quoted.
   - **Control (FAIL):** an absent-key serializer passes a shape-only check — the present-case pin
     reddens it.
 
 ## AC-4 — turns grounded in the bound app
 
 - [ ] **F-12 [live] The bound turn grounds in the bound app and outranks geometry.**
-      With the binding on `app-wireframe` and Fredo in `main`, DRAG Fredo over the Mission Monitor
-      frame in `main`, then submit a turn with no mention. Read `data-companion-grounded-app` and the
-      turn's `companion.injection` span (`span_name='companion.injection'`, attribute
-      `structuredLegSource`).
-  - **Expected:** the hook reads `wireframe` (not `mission-monitor`); the span carries
+      Setup WITHOUT a gesture in `main` (T-2): Ctrl+right-click inside `app-wireframe` to bind
+      `{wireframe, app-wireframe}` (F-5), then let the idle auto-return bring Fredo home to `main`
+      (`FredoCompanion.tsx:244-261`). Do NOT teleport in `main` — a Ctrl+right-click over another
+      frame there would REPLACE the binding with `{mission-monitor, main}`
+      (`companion_binding/state.rs:226-245`, R-3.3) and destroy the state this row needs. Read the
+      geometry default WITHOUT a gesture: the avatar's rendered rect centre plus every
+      `[data-fredo-app-id]` frame in `main`, topmost containment (`resolveCompanionTargetApp`,
+      `composerTarget.ts:83-101`). Then submit a turn with no mention and read
+      `data-companion-grounded-app` and the turn's `companion.injection` span
+      (`span_name='companion.injection'`, attribute `structuredLegSource`).
+  - **Expected:** the hook reads `wireframe` (not the geometry default); the span carries
     `structuredLegSource='snapshot'`.
-  - **Control (FAIL):** a build that keeps the geometry path reads `mission-monitor`.
+  - **Control (FAIL):** a build that keeps the geometry path reads the geometry default. When the
+    geometry default is NON-NULL it must be ≠ `wireframe` — that inequality is the discriminating
+    reading; when it is `null` (no in-document frame under the avatar in `main`) the control is
+    "a geometry-path build leaves the receipt ABSENT".
   - **Edge:** both legs required — the hook is the receipt, the span is the leg.
 
 - [ ] **F-13 [live] A→B changes the grounded app (anti-no-op).**
-      Bind A (`app-wireframe`) → auto-return to `main` → submit turn 1 → bind B
-      (`app-mission-monitor`) → auto-return → submit turn 2. Read the hook after each settle in `main`.
+      Bind A (Ctrl+right-click inside `app-wireframe`) → idle auto-return to `main` → submit turn 1 →
+      bind B (Ctrl+right-click inside `app-mission-monitor`) → auto-return → submit turn 2. Read the
+      hook after each settle in `main`.
   - **Expected:** turn 1 `wireframe`, turn 2 `mission-monitor` — the CHANGE, never the presence.
   - **Control (FAIL):** a build where the teleport animates but the turn target does not change reads
     `wireframe` twice.
@@ -177,9 +221,16 @@
     `wireframe`.
 
 - [ ] **F-17 [live] The installed half: an installed app is a valid bound target and the turn grounds in it.**
-      Install and OPEN `qa3147-lazy-trace` (generator
-      `.opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs`; id/displayName from
-      `behaviour-fixtures.expected.json`). From `main` invoke
+      The fixture is a GENERATED artefact (T-5) — run these four steps IN ORDER, and a step that
+      cannot run is a NAMED BLOCKER for that step:
+      (1) generate — `node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs`
+      (default out `.opencode/tmp/3147/fixtures/behaviour`, gitignored);
+      (2) read the fixture's `id` and archive path from
+      `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` (pick the
+      `qa3147-lazy-trace` entry);
+      (3) install — `invoke('installed_app_install', { archivePath })`;
+      (4) open — `invoke('installed_app_open', { appId })`.
+      Then from `main` invoke
       `companion_binding_teleport {targetLabel:'installed-<id>', appId:'<id>', anchorX, anchorY}` and
       submit a turn in `main` with no mention. Read the receipt, the badge and the span.
   - **Expected:** `readCompanionAppRefs()` includes the installed registry; the host record and hook
@@ -225,20 +276,104 @@
 
 ## Contract + retirement
 
-- [ ] **F-22 [structural] Three-place command lockstep + installed-tier ACL unchanged.**
-      Run `every_registered_command_is_granted_to_the_built_in_windows`; census
-      `runtime/command_manifest.rs`, `lib.rs` `generate_handler![]`, `permissions/app/default.toml`,
-      `capabilities/installed-app-commands.json` at the tested tip.
-  - **Expected:** the three binding commands appear in all three places and the guard is GREEN;
-    `installed-app-commands.json` byte-identical; no binding command granted to installed windows.
-  - **Control (FAIL):** a registered command without its grant reddens the guard BY NAME.
+- [ ] **F-22 [structural] Three-place command lockstep (TWO binding commands) + `clear` ABSENT + installed-tier ACL unchanged.**
+      Census `runtime/command_manifest.rs`, `lib.rs` `generate_handler![]`,
+      `permissions/app/default.toml` and `capabilities/installed-app-commands.json` at the tested tip.
+      The registered binding commands are exactly **`companion_binding_get`** and
+      **`companion_binding_teleport`**. **`companion_binding_clear` must be ABSENT** from all three
+      places — the clear is HOST-INTERNAL (`companion_binding/commands.rs:86-121`,
+      `permissions/app/default.toml:151` "There is no `clear` grant").
+  - **Expected:** `companion_binding_get` + `companion_binding_teleport` appear in all three places;
+    `companion_binding_clear` appears in NONE of them; `installed-app-commands.json` byte-identical;
+    no binding command granted to installed windows.
+  - **Guard exit line (T-8):** run `cargo test --lib command_manifest` and record its exit line (this
+    is the `every_registered_command_is_granted_to_the_built_in_windows` guard — per-module filter,
+    never a full-lib run).
+  - **Instrument:** the ripgrep `grep` tool or `git grep` over the named files — the row records the
+    count and that the search COMPLETED (never a scratch PowerShell `Get-ChildItem -Recurse`).
+  - **Control (FAIL):** a registered command without its grant reddens the guard BY NAME; a
+    `companion_binding_clear` entry in any of the three places is a FAIL on its own.
 
 - [ ] **F-23 [structural] The durable suite carries no surviving claim about the retired subject.**
       Re-execute the two searches recorded in the plan's QA section (the retired SYMBOL and the retired
-      VALUE's derivation form) over `.opencode/tests`, plus a planted-occurrence control.
+      VALUE's derivation form) over `.opencode/tests`, plus a planted-occurrence control. **Instrument:**
+      the ripgrep `grep` tool or `git grep` (never a scratch PowerShell `Get-ChildItem -Recurse`); the
+      row records the exact command, its count and that it COMPLETED.
   - **Expected:** ZERO hits asserting the two-value derivation as a LIVE property. The measured
     surviving set is exactly TWO hits, each dispositioned: F-1's pre-change control sentence (which
     names the defect world) and `app-intelligibility/regression.md` R-20's quoted superseded value
-    inside the row that asserts its absence. The planted occurrence matches.
+    inside the row that asserts its absence. The planted occurrence matches. The set is re-executed
+    at the tested tip (G-550) — a third hit is a suite defect, not a new PASS.
   - **Control (FAIL):** a suite still asserting byte-identity of the retired symbol; an APPENDED note
     beside the falsified sentence (a re-cut is a rewrite — G-555).
+
+## Round-2 additions (bounded submit path + the bound screenshot leg)
+
+- [ ] **F-24 [live] The UNBOUND submit path DISPATCHES and settles — the row the false "byte-identical" invariant should have carried.**
+      In a window that renders an app IN-DOCUMENT (e.g. `app-wireframe`, whose document carries
+      `[data-fredo-app-id="wireframe"]`) with NO binding (`companion_binding_get` →
+      `{binding: null}`; `data-companion-bound-hosting` absent), open the composer, type a short
+      prompt, and Send (`[data-testid="fredo-companion-composer-submit"]`). Read the console for
+      `[companion] runGeneration called` (emitted at `CompanionEntity.tsx:1377` the moment `ask()` is
+      reached) and wait for the reply surface (`[data-testid="fredo-companion-surface"]`) to settle.
+  - **Expected:** the console shows `[companion] runGeneration called` and the turn SETTLES with a
+    reply — the unbound path is not parked before `ask()`.
+  - **Control (FAIL):** the round-1 world — the submit parks on the capture await, the input clears,
+    the reply surface stays EMPTY, and no `runGeneration` line appears. **A build where the unbound
+    path hangs before dispatch reddens this row.**
+  - **Corroboration (never a substitute):** `CompanionEntity.submitResilience.test.tsx` → "control 1:
+    a companion_binding_get that NEVER resolves cannot park the turn — it still dispatches".
+  - **Evidence class:** `live` — the user action is the composer Send; the chain is
+    `handleComposerSubmit` → `buildTurnScreenContext` → `captureTargetRegion` → `ask` →
+    `runGeneration`.
+
+- [ ] **F-25 [structural] `hosting_screen_rect` is registered in the three places, read-only, and the installed tier is unchanged.**
+      Census `runtime/command_manifest.rs`, `lib.rs` `generate_handler![]`,
+      `permissions/app/default.toml` for `hosting_screen_rect`; read
+      `applications/screenshot/target.rs` for the read-only contract (a live-window read via
+      `get_webview_window` → `inner_position` + `inner_size`; NO window build, focus or mutation);
+      confirm `capabilities/installed-app-commands.json` is byte-identical. Run
+      `cargo test --lib screenshot` and record its exit line (T-8).
+  - **Expected:** `hosting_screen_rect` appears in all three places; the Rust read is read-only; the
+    installed tier gains nothing; the module pin is GREEN with its exit line quoted.
+  - **Control (FAIL):** a registered command without its grant reddens
+    `every_registered_command_is_granted_to_the_built_in_windows` BY NAME.
+  - **Instrument:** ripgrep `grep` / `git grep` over the named files — the row records the count and
+    that the search COMPLETED.
+
+- [ ] **F-26 [seam] A screen-read/capture FAULT on the submit path is ONE typed sentence — never a silent death.**
+      Drive the shipped component control
+      `CompanionEntity.submitResilience.test.tsx` → "control 4: a THROW in the screen-context path
+      surfaces ONE typed sentence + a log, never silence"
+      (`pnpm --filter @fredo/ui exec vitest run
+      src/shared/components/companion/__tests__/CompanionEntity.submitResilience.test.tsx`).
+      Production supplies the seam: `handleComposerSubmit`'s `.catch` (`CompanionEntity.tsx:2353`) →
+      `surfaceReadFault` (`:2259-2264`).
+  - **Expected:** exactly ONE sentence on the reply SURFACE (`[data-testid="fredo-companion-surface"]`)
+    = the LITERAL `screenReadFaultReply(<app display name>)` (`boundTargetCopy.ts:141-143`):
+    `I couldn't finish reading <App>'s screen, so I haven't sent that. Ask me again in a moment.`;
+    a `console.error` carrying `[companion] screen-context turn failed before dispatch`;
+    `data-companion-grounded-app` ABSENT.
+  - **Control (FAIL):** the round-1 silent death — input cleared, reply surface EMPTY, no span.
+  - **Edge:** the sentence is byte-DISTINCT from `boundInstanceGoneReply`,
+    `boundTargetPartialReply`, `teleportRefusalReply` and the `beaconUnavailable` sentence
+    ("I can't read … right now") — one fault, one sentence (G-505).
+  - **Live leg is a NAMED BLOCKER:** the shipped command surface has no fault-injection lever (a
+    capture/read rejection cannot be induced from the tester's verbs), so the executed leg is the
+    component control; do not improvise a host fault.
+
+- [ ] **F-27 [seam] The submit path SETTLES when a host seam never resolves or rejects — never a hang.**
+      Run the bounded-await controls:
+      `pnpm --filter @fredo/ui exec vitest run
+      src/shared/app-intelligibility/__tests__/captureTarget.test.ts
+      src/shared/components/companion/__tests__/CompanionEntity.submitResilience.test.tsx`
+  - **Expected:** all green, each control named with its outcome —
+    (a) "a capture seam that NEVER settles is bounded to null — the submit path cannot park";
+    (b) "a capture seam that REJECTS settles as null with the fault logged — never a throw";
+    (c) "a never-settling HOST geometry read is bounded too (installed + bound built-in)";
+    (d) "control 1: a companion_binding_get that NEVER resolves cannot park the turn — it still dispatches";
+    (e) "control 2: a capture seam that NEVER resolves settles with the typed sentence at the bound";
+    (f) "control 3: a capture seam that REJECTS settles with the SAME typed sentence, no unhandled rejection".
+  - **Control (FAIL):** a build that parks on an unbounded await (no fake-timer settle) reddens (a) or
+    (e); a build that lets a rejection escape reddens (b)/(c)/(f). A green suite missing (a)/(e) is
+    *not yet shown to discriminate* (G-520), never a PASS.
