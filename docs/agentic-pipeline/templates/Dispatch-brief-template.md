@@ -22,7 +22,7 @@
 - **What you own** and **what you must NOT touch**, by FILE (G-493/G-207: never by sub-task id alone).
 - **Root lease** state beside the branch fact (G-519), in one of the two literal forms.
 - The timeline draft's **exact author-footer line** (G-223).
-- Any **pending restart** a grant needs before it is effective (G-001).
+- The grant's **scope and exact command string**, and the **one probe** to take before treating it as unavailable: a resource-pattern rule for a tool the session already has takes effect on the agent's next attempt with no restart, so a refusal is a scope or spelling fault — while a **tool** the session never had needs a fresh session, not a restart (G-001).
 
 ## 1. The claim-and-re-derive rule — EVERY brief, EVERY role
 
