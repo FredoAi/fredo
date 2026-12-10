@@ -36,6 +36,8 @@ import {
   INSTALLED_APPS_HEADING,
   LauncherInstalledAppsSection,
   OWN_WINDOW_LABEL,
+  SEND_FREDO_OVER_ACCESSIBLE_NAME,
+  SEND_FREDO_OVER_TEXT,
   filterInstalledApps,
   installedAppEntryAccessibleName,
 } from '../LauncherInstalledAppsSection';
@@ -256,5 +258,36 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     expect(button).toHaveAttribute('data-app-mode', 'development');
     expect(screen.getByTestId('launcher-installed-app-mode')).toHaveTextContent('Development');
     expect(screen.getByRole('button', { name: 'Bad App, development build' })).toBe(button);
+  });
+
+  // ── Spec #3383 ST-4 — the "send Fredo over this app" lever ──────────────────
+  describe('the send-Fredo-over lever', () => {
+    it('renders a text-bearing SIBLING control per entry with the shipped copy', () => {
+      storeMock.entries = [entry({ id: 'dev.example.tools', displayName: 'Example Tools' })];
+      renderWithChakra(<LauncherInstalledAppsSection query="" />);
+
+      const lever = screen.getByTestId('launcher-installed-app-send-over');
+      // Visible text (never icon-only)...
+      expect(lever).toHaveTextContent(SEND_FREDO_OVER_TEXT);
+      // ...and the composed accessible name.
+      expect(lever).toHaveAttribute('aria-label', SEND_FREDO_OVER_ACCESSIBLE_NAME);
+      expect(
+        screen.getByRole('button', { name: SEND_FREDO_OVER_ACCESSIBLE_NAME }),
+      ).toBe(lever);
+      // It names the app it sends Fredo over.
+      expect(lever).toHaveAttribute('data-app-id', 'dev.example.tools');
+    });
+
+    it('is a SIBLING of the row button, never nested (the row aria-label masks its subtree)', () => {
+      storeMock.entries = [entry({ id: 'dev.example.tools' })];
+      renderWithChakra(<LauncherInstalledAppsSection query="" />);
+
+      const row = screen.getByTestId('launcher-installed-app');
+      const lever = screen.getByTestId('launcher-installed-app-send-over');
+      // Nesting would erase the lever's own accessible name under the row's
+      // `aria-label`, so it must not be a descendant of the row.
+      expect(row.contains(lever)).toBe(false);
+      expect(lever.contains(row)).toBe(false);
+    });
   });
 });

@@ -44,12 +44,31 @@ import type {
   InstalledAppEntry,
   InstalledAppError,
 } from '../../../../shared/installed-apps/types';
+// Spec #3383 ST-4 — the user-facing "send Fredo over" lever addresses the SHIPPED
+// `companion-teleport` channel to the app's `installed-<id>` label. The binding
+// record + the clamp default are the SAME ONE implementation the Ctrl+right-click
+// gesture uses (never a second teleport path).
+import { IS_TAURI, recordTeleportBinding } from '../../../../shared/components/companion/CompanionEntity';
 
 /** The section's decorative heading (the region's `aria-label` is the accessible name). */
 export const INSTALLED_APPS_HEADING = '| INSTALLED APPS';
 
 /** The non-colour carrier of the v1 "not an in-window panel" limitation. */
 export const OWN_WINDOW_LABEL = 'own window';
+
+/**
+ * The user-facing lever's VISIBLE text (Spec #3383 ST-4). It is a text-bearing
+ * control, never icon-only.
+ */
+export const SEND_FREDO_OVER_TEXT = 'Send Fredo over';
+
+/**
+ * The lever's ACCESSIBLE name (Spec #3383 ST-4). The installed-app row's own
+ * `aria-label` masks its subtree, so this control is a SIBLING of that row (never
+ * nested) and carries its own name — the visible text alone would be too terse to
+ * say WHICH app it sends Fredo over.
+ */
+export const SEND_FREDO_OVER_ACCESSIBLE_NAME = 'send Fredo over this app';
 
 /**
  * S4's accessible name for one entry (Spec #3241, R-3.4; Architect D-10b).
@@ -132,6 +151,36 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
     [openingId],
   );
 
+  /**
+   * Spec #3383 ST-4 — the "send Fredo over this app" lever.
+   *
+   * It addresses the SHIPPED `companion-teleport` channel to this app's
+   * `installed-<id>` label: the HOST re-addresses an installed-tier arrival to the
+   * overlay surface (nothing of Fredo's is injected into the third-party document).
+   * The binding record is the same AC-3 write the Ctrl+right-click gesture makes,
+   * so the host owns exactly one record of where Fredo was sent.
+   *
+   * A transport refusal is logged, never an unhandled rejection.
+   */
+  const handleSendFredoOver = useCallback((entry: InstalledAppEntry) => {
+    const toWindow = `installed-${entry.id}`;
+    // The default landing point (the shipped composer-teleport default): the host
+    // re-positions the overlay over the target, so this is only the initial seat.
+    const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
+    void recordTeleportBinding(toWindow, landing).catch((error) => {
+      console.warn('[companion] send-over binding record failed', error);
+    });
+    if (IS_TAURI) {
+      void import('@tauri-apps/api/event')
+        .then(({ emit }) => {
+          emit('companion-teleport', { toWindow, x: landing.x, y: landing.y });
+        })
+        .catch((error) => {
+          console.warn('[companion] send-over teleport broadcast failed', error);
+        });
+    }
+  }, []);
+
   const visible = filterInstalledApps(entries, query);
   // An all-filtered-out query (or an empty registry) is an ABSENCE, never an empty
   // `| INSTALLED APPS` box — and with no entries there is no row for the refusal to
@@ -162,71 +211,108 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
 
       <Box display="flex" flexWrap="wrap" gap={3} width="100%">
         {visible.map((entry) => (
-          <chakra.button
+          <Box
             key={entry.id}
-            type="button"
-            data-testid="launcher-installed-app"
-            data-app-id={entry.id}
-            // The mode as its own attribute (separate from the painted chip and
-            // from the lifecycle state).
-            data-app-mode={entry.mode}
-            // The SPOKEN carrier: an `aria-label` masks the subtree, so the mark
-            // must ride in the name as well as the chip. Released is byte-identical.
-            aria-label={installedAppEntryAccessibleName(entry)}
-            aria-busy={openingId === entry.id ? 'true' : undefined}
-            disabled={openingId !== null}
-            onClick={() => void handleOpen(entry)}
             display="flex"
-            alignItems="center"
-            gap={2.5}
-            textAlign="left"
-            // G-274: the ONLY per-entry clamp; the name is the sole ellipsizing child.
+            flexDirection="column"
+            gap={1}
             maxWidth="200px"
-            paddingX={3}
-            paddingY={2}
-            borderRadius="8px"
-            borderWidth="1px"
-            borderStyle="solid"
-            cursor="pointer"
-            bg="var(--card-bg)"
-            borderColor="var(--border-color)"
-            color="var(--text-primary)"
-            transition="background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease"
-            _hover={{ bg: tint('var(--accent-primary)', 14) }}
-            _active={{ transform: 'translateY(1px)' }}
-            _disabled={{ cursor: 'default', opacity: 0.7 }}
-            css={{
-              '&:focus-visible': {
-                outline: '2px solid var(--accent-primary)',
-                outlineOffset: '2px',
-              },
-            }}
           >
-            <Box as="span" display="flex" flexShrink={0} aria-hidden="true">
-              <Icon as={LuPackageOpen} boxSize="20px" color="var(--accent-primary)" />
-            </Box>
-            <Box display="flex" flexDirection="column" minWidth={0}>
-              {/* The ONE ellipsizing child (G-274). */}
-              <Text fontSize="12px" lineHeight="tight" lineClamp={1} color="fg.default">
-                {entry.displayName}
-              </Text>
-              {/* Non-colour limitation label — exempt from the clamp (G-274). */}
-              <Text fontSize="10px" color="fg.subtle" textTransform="uppercase" letterSpacing="0.04em">
-                {entry.version} · {OWN_WINDOW_LABEL}
-              </Text>
-              {/* The mode chip (Spec #3241) — the SAME renderer as the settings row,
-                  so the word cannot drift between the two surfaces. A released entry
-                  renders NO node here; the third line is reserved on every entry so
-                  the shelf's wrap grid never goes ragged when one entry is taller. */}
-              <Box minHeight="16px" display="flex" alignItems="center">
-                <InstalledAppModeBadge
-                  mode={entry.mode}
-                  testId="launcher-installed-app-mode"
-                  size="shelf"
-                />
+            <chakra.button
+              type="button"
+              data-testid="launcher-installed-app"
+              data-app-id={entry.id}
+              // The mode as its own attribute (separate from the painted chip and
+              // from the lifecycle state).
+              data-app-mode={entry.mode}
+              // The SPOKEN carrier: an `aria-label` masks the subtree, so the mark
+              // must ride in the name as well as the chip. Released is byte-identical.
+              aria-label={installedAppEntryAccessibleName(entry)}
+              aria-busy={openingId === entry.id ? 'true' : undefined}
+              disabled={openingId !== null}
+              onClick={() => void handleOpen(entry)}
+              display="flex"
+              alignItems="center"
+              gap={2.5}
+              textAlign="left"
+              // G-274: the ONLY per-entry clamp; the name is the sole ellipsizing child.
+              width="100%"
+              paddingX={3}
+              paddingY={2}
+              borderRadius="8px"
+              borderWidth="1px"
+              borderStyle="solid"
+              cursor="pointer"
+              bg="var(--card-bg)"
+              borderColor="var(--border-color)"
+              color="var(--text-primary)"
+              transition="background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease"
+              _hover={{ bg: tint('var(--accent-primary)', 14) }}
+              _active={{ transform: 'translateY(1px)' }}
+              _disabled={{ cursor: 'default', opacity: 0.7 }}
+              css={{
+                '&:focus-visible': {
+                  outline: '2px solid var(--accent-primary)',
+                  outlineOffset: '2px',
+                },
+              }}
+            >
+              <Box as="span" display="flex" flexShrink={0} aria-hidden="true">
+                <Icon as={LuPackageOpen} boxSize="20px" color="var(--accent-primary)" />
               </Box>
-            </Box>
-          </chakra.button>
+              <Box display="flex" flexDirection="column" minWidth={0}>
+                {/* The ONE ellipsizing child (G-274). */}
+                <Text fontSize="12px" lineHeight="tight" lineClamp={1} color="fg.default">
+                  {entry.displayName}
+                </Text>
+                {/* Non-colour limitation label — exempt from the clamp (G-274). */}
+                <Text fontSize="10px" color="fg.subtle" textTransform="uppercase" letterSpacing="0.04em">
+                  {entry.version} · {OWN_WINDOW_LABEL}
+                </Text>
+                {/* The mode chip (Spec #3241) — the SAME renderer as the settings row,
+                    so the word cannot drift between the two surfaces. A released entry
+                    renders NO node here; the third line is reserved on every entry so
+                    the shelf's wrap grid never goes ragged when one entry is taller. */}
+                <Box minHeight="16px" display="flex" alignItems="center">
+                  <InstalledAppModeBadge
+                    mode={entry.mode}
+                    testId="launcher-installed-app-mode"
+                    size="shelf"
+                  />
+                </Box>
+              </Box>
+            </chakra.button>
+
+            {/* Spec #3383 ST-4 — the "send Fredo over this app" lever. A SIBLING of
+                the row button (the row's `aria-label` masks its subtree, so nesting
+                would erase this control's name). Text-bearing, never icon-only. */}
+            <chakra.button
+              type="button"
+              data-testid="launcher-installed-app-send-over"
+              data-app-id={entry.id}
+              aria-label={SEND_FREDO_OVER_ACCESSIBLE_NAME}
+              onClick={() => handleSendFredoOver(entry)}
+              display="flex"
+              alignItems="center"
+              justifyContent="center"
+              width="100%"
+              paddingX={2}
+              paddingY={1}
+              borderRadius="6px"
+              borderWidth="1px"
+              borderStyle="solid"
+              cursor="pointer"
+              bg="transparent"
+              borderColor="var(--border-color)"
+              color="var(--text-secondary)"
+              fontSize="11px"
+              transition="background-color 0.15s ease, border-color 0.15s ease"
+              _hover={{ bg: tint('var(--accent-primary)', 12), color: 'var(--text-primary)' }}
+              _focusVisible={{ outline: '2px solid var(--accent-primary)', outlineOffset: '2px' }}
+            >
+              <Text as="span" lineClamp={1}>{SEND_FREDO_OVER_TEXT}</Text>
+            </chakra.button>
+          </Box>
         ))}
       </Box>
 

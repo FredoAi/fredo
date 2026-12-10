@@ -312,6 +312,16 @@ export interface CompanionComposerProps {
   /** Clear the attached area (the entity clears the store and announces C-5). */
   readonly onClearRegion?: () => void;
   /**
+   * Spec #3383 ST-4 — is the region / screen-scope control offered in THIS window?
+   *
+   * Defaults to `true` (today's behaviour byte-identically). The companion
+   * OVERLAY passes `false`: it holds no `capture_screen_region` grant, so the
+   * toggle (and the attached-area badge/clear pair) is ABSENT rather than a
+   * control that can only refuse. It is an ADDITIVE prop — no other caller
+   * changes.
+   */
+  readonly regionControlAvailable?: boolean;
+  /**
    * Bumped when the region surface commits: focus returns to the instruction
    * field (the next act is the order). A counter, not a boolean, so a second
    * commit re-focuses.
@@ -467,6 +477,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
     onAnnounce, voiceUsable = false, busy = false, capture,
     orderFlight, onUndoOrder, undoLabel,
     region = null, pointing = false, onTogglePointing, onClearRegion, inputFocusNonce = 0,
+    regionControlAvailable = true,
   } = props;
 
   const [value, setValue] = useState('');
@@ -1003,7 +1014,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
           </Text>
         ) : null}
 
-        {hasTarget && (region === null ? (
+        {hasTarget && regionControlAvailable && (region === null ? (
           <chakra.button
             ref={regionToggleRef}
             type="button"

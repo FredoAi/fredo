@@ -8,7 +8,7 @@
  * unique per window, and the same value #3293 will use as a teleport destination.
  *
  * Label vocabulary (Tauri mints every one of these):
- *   `main` | `terminal` | `doom` | `app-<appId>` | `installed-<id>`
+ *   `main` | `terminal` | `doom` | `app-<appId>` | `installed-<id>` | `companion-overlay`
  *
  * # No static `@tauri-apps/api` import (engineering rule)
  *
@@ -18,7 +18,7 @@
  * returns. It is read directly (never a static `@tauri-apps/api` import, which would
  * break every non-Tauri build) and SYNCHRONOUSLY, so the identity contract stays
  * synchronous. When no Tauri label is available (the dev server / vitest), the
- * identity is derived from `?view=` (`main` | `terminal` | `doom` | `app-<appId>`).
+ * identity is derived from `?view=` (`main` | `terminal` | `doom` | `app-<appId>` | `companion-overlay`).
  *
  * # The companion membership reads THIS identity (Spec #3293 ST-1)
  *
@@ -42,13 +42,25 @@ import { adapterBridge } from '../utils/adapterBridge';
 /**
  * The stable per-window identity — the Tauri window label.
  *
- * `'main' | 'terminal' | 'doom' | 'app-<appId>' | 'installed-<id>'`. Distinct per
+ * `'main' | 'terminal' | 'doom' | 'app-<appId>' | 'installed-<id>' | 'companion-overlay'`. Distinct per
  * window by construction (Tauri mints the label); NEVER `'main'` for an app window.
  */
 export type HostingWebviewId = string;
 
 /** The main webview's label — the identity a window with no other label resolves to. */
 const MAIN_HOSTING_ID = 'main';
+
+/**
+ * The companion OVERLAY window's label (Spec #3383 ST-4).
+ *
+ * The overlay is a THIRD window class, not a built-in `app-*` label: it is the
+ * always-on-top surface Fredo is drawn over a third-party window in. It loads
+ * Fredo's OWN bundle at `index.html?view=overlay`, and it holds a dedicated
+ * least-privilege capability — so it may emit no global event and owns no
+ * capture/order grant. This constant is the ONE source of the label on the
+ * frontend (the host mints it in `infrastructure/companion_overlay.rs`).
+ */
+export const COMPANION_OVERLAY_WINDOW_LABEL = 'companion-overlay';
 
 /**
  * Resolve a window label to its hosting identity (pure — the addressability pin).
@@ -69,10 +81,14 @@ export function hostingIdFromLabel(label: string): HostingWebviewId {
  *   `?view=terminal`        → `terminal`
  *   `?view=doom`            → `doom`
  *   `?view=app&id=<appId>`  → `app-<appId>`
+ *   `?view=overlay`         → `companion-overlay`
  *   anything else / no view → `main`
  *
  * Mirrors `Router.tsx`'s route resolution and `StandaloneAppWindow.readStandaloneAppId`
  * (the `?view=app&id=<appId>` app window Tauri builds with label `app-<appId>`).
+ * The `overlay` branch (Spec #3383 ST-4) keeps the dev-server / vitest identity
+ * honest: without it the overlay window would resolve to `main` there, while the
+ * shipped build reads the real Tauri label (`readHostingWebviewId`, below).
  */
 function labelFromSearch(search: string): string {
   const params = new URLSearchParams(search);
@@ -83,7 +99,21 @@ function labelFromSearch(search: string): string {
     const id = params.get('id')?.trim();
     return id ? `app-${id}` : MAIN_HOSTING_ID;
   }
+  if (view === 'overlay') return COMPANION_OVERLAY_WINDOW_LABEL;
   return MAIN_HOSTING_ID;
+}
+
+/**
+ * Is THIS window the companion OVERLAY (Spec #3383 ST-4)?
+ *
+ * The ONE identity predicate every overlay consumer reads — the route/Toaster
+ * gates, the opaque-body suppression, the presence suppression, the composer's
+ * region control, the order confirmation, the avatar title and the teleport
+ * gesture. One source, so "which window is the overlay" can never drift between
+ * five call sites.
+ */
+export function isCompanionOverlayWindow(): boolean {
+  return readHostingWebviewId() === COMPANION_OVERLAY_WINDOW_LABEL;
 }
 
 /**

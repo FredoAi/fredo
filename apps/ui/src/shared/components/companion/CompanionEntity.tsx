@@ -56,7 +56,7 @@ import type {
 } from '../../companion/composerTarget';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
-import { readHostingWebviewId } from '../../window-system/windowIdentity';
+import { isCompanionOverlayWindow, readHostingWebviewId } from '../../window-system/windowIdentity';
 import { readCompanionGrounding } from '../../companion/grounding';
 import { buildTurnScreenContext, findInWindowAppRoot } from '../../app-intelligibility/screenContext';
 import { buildBoundTurnScreenContext } from '../../app-intelligibility/screenContext';
@@ -1416,9 +1416,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
 
       if (IS_TAURI) {
         // Broadcast to all webview windows (including this one)
-        import('@tauri-apps/api/event').then(({ emit }) => {
-          emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
-        });
+        import('@tauri-apps/api/event')
+          .then(({ emit }) => {
+            emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
+          })
+          .catch((error) => {
+            // A transport refusal is LOGGED, never an unhandled rejection; the
+            // binding outcome above is the typed channel that surfaces to the user.
+            console.warn('[companion] teleport broadcast failed', error);
+          });
       } else {
         // Dev mode: local-only teleport
         startTeleportOut(target);
@@ -2763,7 +2769,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             onAnnounce={setA11yAnnouncement}
             // FAIL CLOSED: the gesture is offered only when voice is enabled and
             // Doom Mode is not suppressing it, and a reply is not in flight.
-            voiceUsable={voiceEnabled && !isPerformanceGateActive()}
+            // Spec #3383 ST-4 — the companion overlay offers NO mic: it holds no
+            // voice grant there, so `voiceUsable={false}` (the shipped
+            // false-capability path) removes the hold-to-talk promise entirely.
+            voiceUsable={!isCompanionOverlayWindow() && voiceEnabled && !isPerformanceGateActive()}
             busy={replyInFlight}
             // The capture lifecycle, on the shipped `useVoiceDictation` hook — the
             // ONE speech path. `live` is the backend's own confirmation.
@@ -2788,6 +2797,9 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             pointing={regionPointing}
             onTogglePointing={toggleRegionPointing}
             onClearRegion={clearRegionSelection}
+            // Spec #3383 ST-4 — the overlay holds no `capture_screen_region`
+            // grant, so its composer omits the region/screen-scope control.
+            regionControlAvailable={!isCompanionOverlayWindow()}
             inputFocusNonce={regionFocusNonce}
             // The Undo control's datum + handler. `undoLabel` is `null` when no
             // record remains, so the control leaves the tree with its record.
@@ -2806,26 +2818,31 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             Mounted here (where the flight is) so a composer re-render cannot tear
             an undecided confirmation down. `onConfirm` is wired to
             `confirmOrderExecution` — the ONLY non-test entry into `confirmOrder`,
-            i.e. the user's own click. There is deliberately no keyboard path. */}
-        <OrderConfirmation
-          invocation={pendingConfirmation}
-          // ST-FP3 — the decision's OWN app name, never a read off the flight.
-          appName={pendingConfirmation === null ? '' : pendingAppName}
-          label={pendingLabel}
-          onConfirm={() => {
-            if (pendingConfirmation === null) return;
-            confirmOrderExecution(pendingConfirmation, pendingAppName);
-            setPendingConfirmation(null);
-            setPendingLabel('');
-            setPendingAppName('');
-          }}
-          onCancel={() => {
-            cancelOrderExecution(pendingAppName, pendingLabel);
-            setPendingConfirmation(null);
-            setPendingLabel('');
-            setPendingAppName('');
-          }}
-        />
+            i.e. the user's own click. There is deliberately no keyboard path.
+            Spec #3383 ST-4 — SUPPRESSED in the companion overlay: it holds no
+            order-action grant there, so an order can never be confirmed from that
+            surface (the control would only refuse). */}
+        {isCompanionOverlayWindow() ? null : (
+          <OrderConfirmation
+            invocation={pendingConfirmation}
+            // ST-FP3 — the decision's OWN app name, never a read off the flight.
+            appName={pendingConfirmation === null ? '' : pendingAppName}
+            label={pendingLabel}
+            onConfirm={() => {
+              if (pendingConfirmation === null) return;
+              confirmOrderExecution(pendingConfirmation, pendingAppName);
+              setPendingConfirmation(null);
+              setPendingLabel('');
+              setPendingAppName('');
+            }}
+            onCancel={() => {
+              cancelOrderExecution(pendingAppName, pendingLabel);
+              setPendingConfirmation(null);
+              setPendingLabel('');
+              setPendingAppName('');
+            }}
+          />
+        )}
 
         {/* Interactive avatar wrapper — real click box is the avatar's layout
             width AND height (sm = 80 wide x 100 tall). The wrapper carries the
@@ -2849,7 +2866,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           data-state={displayAnim}
           data-avatar-anim={animationSource}
           data-streaming={isStreaming || undefined}
-          title="Click to chat | Double-click to play Tic-Tac-Toe | Ctrl+right-click to teleport"
+          // Spec #3383 ST-4 — the overlay does not advertise a gesture it does not
+          // support: Ctrl+right-click teleport does not exist there (no
+          // `core:event:allow-emit`), so the clause is dropped. Every other window
+          // keeps the full title byte-identically.
+          title={
+            isCompanionOverlayWindow()
+              ? 'Click to chat | Double-click to play Tic-Tac-Toe'
+              : 'Click to chat | Double-click to play Tic-Tac-Toe | Ctrl+right-click to teleport'
+          }
           aria-label={`Fredo companion -- ${displayAnim}`}
           className="fredo-companion-avatar"
           style={{

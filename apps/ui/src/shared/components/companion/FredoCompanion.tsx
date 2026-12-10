@@ -9,7 +9,7 @@ import {
   recordTeleportBinding,
 } from './CompanionEntity';
 import { AVATAR_SM } from '../fredo-avatar';
-import { readHostingWebviewId } from '../../window-system/windowIdentity';
+import { isCompanionOverlayWindow, readHostingWebviewId } from '../../window-system/windowIdentity';
 import { subscribeCompanionComposerOpen } from '../../companion/composerBridge';
 import { adapterBridge } from '../../utils/adapterBridge';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
@@ -285,6 +285,10 @@ export const FredoCompanion: React.FC = () => {
   // still starts — the clamp uses the declared away-overlay `AVATAR_SM` box.
   const handleMouseDown = useCallback((e: MouseEvent) => {
     if (e.button !== 2 || !e.ctrlKey) return;
+    // Spec #3383 ST-4 — the companion overlay holds no `core:event:allow-emit`
+    // grant, so the Ctrl+right-click teleport gesture does not exist there: it
+    // must not fire at all (no binding record, no emit, no rejection).
+    if (isCompanionOverlayWindow()) return;
     e.preventDefault();
     const entity = getActiveCompanionEntity();
     if (entity) {
@@ -309,9 +313,16 @@ export const FredoCompanion: React.FC = () => {
       });
       // Broadcast to all webview windows (including this one) — the destination
       // arrival / source leave both run in the `companion-teleport` listener.
-      import('@tauri-apps/api/event').then(({ emit }) => {
-        emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
-      });
+      import('@tauri-apps/api/event')
+        .then(({ emit }) => {
+          emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
+        })
+        .catch((error) => {
+          // A transport refusal is LOGGED, never an unhandled rejection: the
+          // gesture already ran, and the binding record above carries the typed
+          // outcome the reply surface would name.
+          console.warn('[companion] teleport broadcast failed', error);
+        });
     } else {
       // Dev mode: no entity to animate — settle the context directly.
       isInThisWindowRef.current = true;
