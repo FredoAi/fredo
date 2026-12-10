@@ -50,6 +50,13 @@ pub struct CompanionBinding {
     pub app_id: String,
     /// The Tauri window label (`main` | `terminal` | `doom` | `app-<id>` |
     /// `installed-<id>`).
+    ///
+    /// `companion-overlay` is deliberately NOT in this vocabulary: it is the
+    /// companion overlay's THIRD window class (Spec #3383), a rendering surface
+    /// the host draws over an `installed-<id>` target — never an application and
+    /// never a teleport destination. [`is_known_window_label`] and
+    /// [`app_id_for_label`] answer `false`/`None` for it BY CONSTRUCTION, which is
+    /// what stops it being read as an application id.
     pub hosting_id: String,
 }
 
@@ -254,6 +261,11 @@ impl CompanionBindingState {
 /// makes `unknownWindow` and `windowClosed` two DISTINCT refusals rather than one
 /// catch-all: a real kind with no live window is closed, an unreal label is
 /// unknown.
+///
+/// `companion-overlay` (Spec #3383's third window class) is deliberately OUTSIDE
+/// this vocabulary — it is the companion's own rendering surface, not an
+/// application, and never a teleport destination (R-2.6 pins both functions
+/// byte-unchanged).
 pub fn is_known_window_label(label: &str) -> bool {
     matches!(label, "main" | "terminal" | "doom")
         || label.starts_with("app-")
@@ -506,6 +518,40 @@ mod tests {
             decide_teleport("app-wireframe", "", minimized),
             Err(TeleportRefusalReason::WindowMinimized)
         );
+    }
+
+    /// C11 (Spec #3383) — the overlay label is NOT an application id and NOT a
+    /// teleport destination. Both functions stay byte-unchanged, so the masquerade
+    /// Option A gave up (an `app-companion-overlay` namespace) cannot return.
+    ///
+    /// Non-vacuity close: the same two functions still answer `true` / `Some` for
+    /// a REAL label — two empty readings are equal (G-469), so a function that
+    /// returned `false`/`None` for everything must redden here.
+    #[test]
+    fn the_companion_overlay_label_is_not_an_application_id_or_a_teleport_destination() {
+        assert!(
+            !is_known_window_label("companion-overlay"),
+            "the overlay is not a teleport destination"
+        );
+        assert_eq!(
+            app_id_for_label("companion-overlay"),
+            None,
+            "the overlay label can never be read as an application id"
+        );
+
+        // Non-vacuity: real labels still answer.
+        assert!(is_known_window_label("app-wireframe"));
+        assert_eq!(
+            app_id_for_label("app-wireframe"),
+            Some("wireframe".to_string())
+        );
+        assert!(is_known_window_label("installed-fixture"));
+        assert_eq!(
+            app_id_for_label("installed-fixture"),
+            Some("fixture".to_string())
+        );
+        assert!(is_known_window_label("terminal"));
+        assert_eq!(app_id_for_label("terminal"), Some("terminal".to_string()));
     }
 
     #[test]

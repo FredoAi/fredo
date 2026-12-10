@@ -40,6 +40,7 @@
 use tauri::{AppHandle, Manager};
 
 use crate::infrastructure::comm::bus::EventBus;
+use crate::infrastructure::companion_overlay;
 
 use super::state::{
     decide_teleport, BindingChangeReason, BindingLossReason, CompanionBinding,
@@ -67,6 +68,10 @@ fn publish_changed(
 /// the ONE notice naming what was lost (the `lost` broadcast).
 fn raise_loss(app: &AppHandle, binding: &CompanionBinding, reason: BindingLossReason) {
     publish_changed(app, None, BindingChangeReason::Cleared);
+    // Spec #3383 ST-3 — the companion overlay was drawn for this binding, so it
+    // closes with it (R-5.4: the surface must not remain over whatever is beneath
+    // the closed target). Idempotent when no overlay exists.
+    companion_overlay::close_overlay(app);
     let bus = app.state::<EventBus>();
     bus.emit_global(
         COMPANION_BINDING_LOST_EVENT,
@@ -191,7 +196,29 @@ fn resolve_teleport(
     let (outcome, recorded) = state.apply_teleport(decision);
     if let Some(binding) = recorded {
         subscribe_to_window_loss(app, &binding.hosting_id);
-        publish_changed(app, Some(binding), BindingChangeReason::Teleported);
+        publish_changed(app, Some(binding.clone()), BindingChangeReason::Teleported);
+        // Spec #3383 ST-3 — the overlay's ONE production call site. A teleport
+        // whose recorded target is an `installed-*` window is drawn OVER that
+        // window: the arrival is re-addressed to `companion-overlay` on the
+        // SHIPPED global event (global, never `emit_to_window` — the window the
+        // user was in must observe a non-matching `toWindow` to run its leave
+        // branch), and the overlay is placed at `avatarTopLeft − seat`. The
+        // built-in in-window path (R-2.5) re-addresses nothing.
+        if binding.hosting_id.starts_with("installed-") {
+            companion_overlay::announce_arrival(app, companion_overlay::ARRIVAL_SEAT);
+            if let Err(error) = companion_overlay::show_over_target(
+                app,
+                &binding.hosting_id,
+                (anchor_x, anchor_y),
+            ) {
+                tracing::warn!(
+                    target: "fredo::companion_overlay",
+                    hosting = %binding.hosting_id,
+                    error = %error,
+                    "the companion overlay could not be drawn over the teleport target"
+                );
+            }
+        }
     }
     outcome
 }

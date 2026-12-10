@@ -1269,6 +1269,13 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // state's `clear_if` directly. The binding is NEVER persisted.
             applications::companion_binding::commands::companion_binding_get,
             applications::companion_binding::commands::companion_binding_teleport,
+            // Spec #3383 ST-3 — the companion overlay's ONE webview-facing command:
+            // the paint gate + layout/presence report from the Fredo-owned surface
+            // drawn over an `installed-<id>` window. It is granted ONLY to the
+            // `companion-overlay` class (`capabilities/overlay-commands.json`),
+            // never to a built-in window; every other overlay function is
+            // host-internal and registered nowhere.
+            infrastructure::companion_overlay::companion_overlay_ready,
             // Spec #3023 ST-2/ST-5/ST-6: the from-source provisioning command
             // surface (Spec #3012) and its module are removed — the native
             // in-process engine needs no build and no download.

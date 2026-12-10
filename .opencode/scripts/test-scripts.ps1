@@ -14912,8 +14912,9 @@ Test-Script "inspect-webview-config.ps1: a core:* grant on the installed tier FA
     $out = & powershell -NoProfile -File ".opencode/scripts/inspect-webview-config.ps1" -CapabilitiesDir $fixture 2>&1
     $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
     if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE`n$outStr" }
-    # The FILE SET is still exactly the shipped four: this FAIL must come from the
-    # permission teeth alone, never from the count check.
+    # The FILE SET is still exactly the shipped five (the overlay's
+    # `overlay-commands.json` is part of it since Spec #3383): this FAIL must come
+    # from the permission teeth alone, never from the count check.
     if ($outStr -notmatch "CHECK capabilities\.expected-files PASS") {
       throw "the file-count check should still PASS on this fixture`n$outStr"
     }

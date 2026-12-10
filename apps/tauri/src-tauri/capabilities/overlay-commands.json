@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability.json",
+  "identifier": "overlay-commands",
+  "description": "The companion overlay's ENTIRE authority surface (Spec #3383): the Fredo-owned always-on-top surface drawn over a third-party application's own window. It renders the companion and answers a turn; it never creates, closes or mutates another window, never reaches an installed document, and holds no shell/filesystem grant. Deliberately a THIRD window class: it matches `companion-overlay` and no built-in label, so it receives none of `permissions/app/default.toml`. The two `core:event` entries are the shipped teleport/binding transport (the webview itself must call `plugin:event|listen`); there is no `core:window:*`, no `core:default` and no `core:event:allow-emit`.",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["companion-overlay"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-companion-binding-get",
+    "allow-installed-apps-list",
+    "allow-llm-chat-with-skills",
+    "allow-llm-chat-with-status",
+    "allow-companion-overlay-ready"
+  ]
+}
