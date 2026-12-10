@@ -43,10 +43,21 @@
 # WHAT IT MAY DO (and nothing else)
 #   A CLOSED action set: Capture (native viewport capture of -WindowLabel), Click
 #   (one SendInput left click), Type (SendInput Unicode text), Key (one SendInput
-#   named key), SelfTest (hermetic). It sends exactly ONE fixed WebSocket command
+#   named key), Turn (click + wait + type + submit in ONE process - the PREFERRED
+#   input route, because no new shell can re-steal the foreground mid-turn),
+#   SelfTest (hermetic). It sends exactly ONE fixed WebSocket command
 #   (`capture_native_screenshot`) with typed arguments. It has NO free-form command,
 #   NO script/expression parameter, NO eval, and NO write-and-execute seam: the
 #   `windowLabel` is a window label (data), never code.
+#
+#   INPUT ACTIONS HIDE THIS PROCESS'S CONSOLE FIRST (GetConsoleWindow +
+#   ShowWindow(SW_HIDE); -KeepConsole opts out, -DetachConsole also calls
+#   FreeConsole) so the console cannot reclaim the OS foreground after the click
+#   hands focus to the app. They then wait a bounded moment (-FocusWaitMs) for a
+#   NON-CONSOLE foreground window (-ForegroundTitleMatch optionally narrows it) and
+#   print FOREGROUND_AFTER_CLICK=<hwnd> title=[...]. A hidden console that STILL
+#   cannot hand the foreground to the app is a NAMED gap, not a silent no-op: the
+#   receipt reads FOREGROUND_AFTER_CLICK=none and the keys land where the OS put them.
 #
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: the capture was written and read back, or the input was delivered, or
@@ -69,10 +80,15 @@
 #       -Action Type -Text "hello from the overlay"
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Key -Key Enter
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
 #
 #   -Port defaults to 9223; for an isolated env pass -Manifest <env-root>/manifest.json
 #   (the script reads ports.mcp) or the explicit -Port.
+#   Input actions hide the console by default; -KeepConsole disables the hide (for a
+#   debug run), -DetachConsole also FreeConsole, -ForegroundTitleMatch "Fredo" waits
+#   for that title, and -FocusWaitMs bounds the wait (0 disables it).
 #
 # THIS FILE IS ASCII ONLY ON PURPOSE: PowerShell 5.1 decodes a BOM-less .ps1 through
 # the local ANSI code page, and a non-ASCII character inside a quoted string can
@@ -80,7 +96,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('Capture', 'Click', 'Type', 'Key', 'SelfTest')]
+    [ValidateSet('Capture', 'Click', 'Type', 'Key', 'Turn', 'SelfTest')]
     [string]$Action = 'Capture',
 
     # The window to capture (a label, never code). Default is this spec's overlay.
@@ -106,6 +122,15 @@ param(
     [string]$Text = '',
     [string]$Key = '',
 
+    # Console / foreground control. Input actions (Click/Type/Key) HIDE this process's
+    # console by default so it cannot reclaim the OS foreground after the click hands
+    # focus to the app. -KeepConsole opts out; -DetachConsole also calls FreeConsole;
+    # -ForegroundTitleMatch waits for a window whose title contains that substring.
+    [switch]$KeepConsole,
+    [switch]$DetachConsole,
+    [string]$ForegroundTitleMatch = '',
+    [int]$FocusWaitMs = 1500,
+
     [switch]$SelfTest
 )
 
@@ -123,6 +148,12 @@ public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public
 [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int cbSize);
 [DllImport("user32.dll", SetLastError = true)] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+[DllImport("user32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(System.IntPtr hWnd, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hWnd);
 '@
 
 # INPUT.type / flags
@@ -132,6 +163,7 @@ $MOUSEEVENTF_LEFTDOWN = [uint32]0x0002
 $MOUSEEVENTF_LEFTUP = [uint32]0x0004
 $KEYEVENTF_KEYUP = [uint32]0x0002
 $KEYEVENTF_UNICODE = [uint32]0x0004
+$SW_HIDE = 0
 
 # ---------------------------------------------------------------------------
 # Receipt / refusal helpers
@@ -271,6 +303,69 @@ function Build-KeyPressInput {
     $inputs[0] = $down
     $inputs[1] = $up
     return , $inputs
+}
+
+# ---------------------------------------------------------------------------
+# Console / foreground helpers (also driven by -SelfTest)
+# ---------------------------------------------------------------------------
+
+# The hide DECISION, pure and testable: a zero handle means "this process has no
+# console to hide", so it is SKIPPED (the script never hides a console it does not
+# have). A non-zero handle is this process's console, so it is HIDDEN. The
+# non-vacuity close is that both arms are exercised.
+function Get-ConsoleHideDecision {
+    param([long]$ConsoleHandle)
+    if ($ConsoleHandle -eq 0) { return 'skip-no-console' }
+    return 'hide'
+}
+
+# Hide THIS process's console window (and optionally detach from it). Reports what
+# happened; the CALLER re-reads visibility (ShowWindow's return value is never the
+# verdict). Returns @{ Hidden; Handle; Reason }.
+function Hide-OwnConsole {
+    param([switch]$DetachConsole)
+    $h = [QaOverlay.Native]::GetConsoleWindow()
+    $handleValue = $h.ToInt64()
+    $decision = Get-ConsoleHideDecision -ConsoleHandle $handleValue
+    if ($decision -eq 'skip-no-console') {
+        return @{ Hidden = $false; Handle = 0; Reason = 'no-console' }
+    }
+    [void][QaOverlay.Native]::ShowWindow($h, $SW_HIDE)
+    $reason = 'hidden'
+    if ($DetachConsole) {
+        $detached = [QaOverlay.Native]::FreeConsole()
+        if ($detached) { $reason = 'hidden+detached' } else { $reason = 'hidden+detach-failed' }
+    }
+    return @{ Hidden = $true; Handle = $handleValue; Reason = $reason }
+}
+
+# Read a window's title (the foreground receipt names WHERE the keys went).
+function Get-WindowTitle {
+    param([System.IntPtr]$Handle)
+    if ($Handle -eq [System.IntPtr]::Zero) { return '' }
+    $sb = New-Object System.Text.StringBuilder 512
+    [void][QaOverlay.Native]::GetWindowTextW($Handle, $sb, $sb.Capacity)
+    return $sb.ToString()
+}
+
+# Bounded wait for a NON-CONSOLE foreground window (optionally matching a title).
+# Returns the foreground handle, or IntPtr.Zero on timeout. This is the read the
+# tester pairs with the app's `composer-focus` edge: hiding the console lets the
+# window the click focused take the OS foreground, and this reports which one.
+function Wait-Foreground {
+    param([long]$ConsoleHandle, [string]$TitleMatch, [int]$TimeoutMs)
+    if ($TimeoutMs -le 0) { return [System.IntPtr]::Zero }
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $fg = [QaOverlay.Native]::GetForegroundWindow()
+        if ($fg -ne [System.IntPtr]::Zero -and $fg.ToInt64() -ne $ConsoleHandle) {
+            if ([string]::IsNullOrWhiteSpace($TitleMatch)) { return $fg }
+            $title = Get-WindowTitle -Handle $fg
+            if ($title.IndexOf($TitleMatch, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $fg }
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    return [System.IntPtr]::Zero
 }
 
 # ---------------------------------------------------------------------------
@@ -419,6 +514,20 @@ function Invoke-SelfTest {
         Write-Output 'CONTROL 7: PASS (file is ASCII-only)'; $passed++
     } else { Write-Output 'CONTROL 7: FAIL (file contains a non-ASCII byte or could not be read)'; $failed++ }
 
+    # 8. CONSOLE-HIDE PATH: a zero handle is SKIPPED (the script does not hide a console
+    #    it does not have) and a real handle is HIDDEN (non-vacuity); the path is WIRED
+    #    (GetConsoleWindow is present in this file, so the branch is not dead).
+    $skipZero = Get-ConsoleHideDecision -ConsoleHandle 0
+    $hideReal = Get-ConsoleHideDecision -ConsoleHandle 123456
+    $srcWiresConsole = $false
+    if (-not [string]::IsNullOrWhiteSpace($self) -and (Test-Path -LiteralPath $self -PathType Leaf)) {
+        $srcText = [System.IO.File]::ReadAllText($self)
+        if ($srcText.IndexOf('GetConsoleWindow', [System.StringComparison]::Ordinal) -ge 0) { $srcWiresConsole = $true }
+    }
+    if ($skipZero -eq 'skip-no-console' -and $hideReal -eq 'hide' -and $srcWiresConsole) {
+        Write-Output 'CONTROL 8: PASS (zero handle skipped, real handle hidden, GetConsoleWindow wired)'; $passed++
+    } else { Write-Output 'CONTROL 8: FAIL (console-hide decision is wrong or the path is not wired)'; $failed++ }
+
     if ($failed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $passed + ' controls passed)')
         exit 0
@@ -496,6 +605,18 @@ if ($Action -eq 'Click') {
         Write-Refusal 'click-coordinate-invalid' '-X and -Y must be integers (a bound 0 is legal; a blank or non-numeric value is not)'
     }
 
+    # Hide THIS process's console FIRST so it cannot reclaim the foreground after the
+    # click hands focus to the app. The read-back (CONSOLE_VISIBLE_AFTER) is the receipt.
+    $consoleHandle = [int64]0
+    if (-not $KeepConsole) {
+        $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
+        $consoleHandle = [int64]$hide.Handle
+        Write-Output ('CONSOLE_HIDDEN=' + $hide.Hidden + ' reason=' + $hide.Reason + ' handle=0x' + $consoleHandle.ToString('X'))
+        if ($hide.Hidden) { Write-Output ('CONSOLE_VISIBLE_AFTER=' + [QaOverlay.Native]::IsWindowVisible([System.IntPtr]::new($consoleHandle))) }
+    } else {
+        Write-Output 'CONSOLE_HIDDEN=skipped (keep-console)'
+    }
+
     $saved = New-Object QaOverlay.Native+POINT
     $haveSaved = [QaOverlay.Native]::GetCursorPos([ref]$saved)
     if ($haveSaved) { Write-Output ('CURSOR_SAVED=' + $saved.X + ',' + $saved.Y) } else { Write-Output 'CURSOR_SAVED=unreadable' }
@@ -521,6 +642,15 @@ if ($Action -eq 'Click') {
     Write-Output ('CURSOR_RESTORED=' + $restored.X + ',' + $restored.Y)
     Write-Output ('CLICK_SENT=' + $parsedX + ',' + $parsedY)
 
+    # After the click the app's composer-focus edge should own the foreground. Wait a
+    # bounded moment for a NON-CONSOLE foreground window and report WHERE focus went.
+    $fg = Wait-Foreground -ConsoleHandle $consoleHandle -TitleMatch $ForegroundTitleMatch -TimeoutMs $FocusWaitMs
+    if ($fg -ne [System.IntPtr]::Zero) {
+        Write-Output ('FOREGROUND_AFTER_CLICK=0x' + $fg.ToInt64().ToString('X') + ' title=[' + (Get-WindowTitle -Handle $fg) + ']')
+    } else {
+        Write-Output 'FOREGROUND_AFTER_CLICK=none'
+    }
+
     if ($sent -ne $inputs.Length) {
         Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
         Write-FailedDrive 'click-not-delivered' 'SendInput inserted fewer than the planned events (UIPI / a non-interactive desktop reads this way)'
@@ -537,12 +667,34 @@ if ($Action -eq 'Type') {
     if ([string]::IsNullOrEmpty($Text)) {
         Write-Refusal 'text-required' 'Type needs -Text (the literal text to type into the focused control)'
     }
+
+    $consoleHandle = [int64]0
+    if (-not $KeepConsole) {
+        $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
+        $consoleHandle = [int64]$hide.Handle
+        Write-Output ('CONSOLE_HIDDEN=' + $hide.Hidden + ' reason=' + $hide.Reason + ' handle=0x' + $consoleHandle.ToString('X'))
+        if ($hide.Hidden) { Write-Output ('CONSOLE_VISIBLE_AFTER=' + [QaOverlay.Native]::IsWindowVisible([System.IntPtr]::new($consoleHandle))) }
+    } else {
+        Write-Output 'CONSOLE_HIDDEN=skipped (keep-console)'
+    }
+
+    # The click that opened the composer happened in a PRIOR invocation; this process's
+    # console has just taken the foreground. Hiding it lets the app's composer-focus edge
+    # own the foreground again. Wait a bounded moment and report WHERE the keys will go.
+    $fg = Wait-Foreground -ConsoleHandle $consoleHandle -TitleMatch $ForegroundTitleMatch -TimeoutMs $FocusWaitMs
+    if ($fg -ne [System.IntPtr]::Zero) {
+        Write-Output ('FOREGROUND_AFTER_CLICK=0x' + $fg.ToInt64().ToString('X') + ' title=[' + (Get-WindowTitle -Handle $fg) + ']')
+    } else {
+        Write-Output 'FOREGROUND_AFTER_CLICK=none'
+    }
+
     $inputs = Build-UnicodeTextInput -TextValue $Text
     $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
     $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
 
     Write-Output 'ACTION=Type'
     Write-Output ('TEXT_LENGTH=' + $Text.Length)
+    Write-Output ('TYPED_EVENTS=' + $sent)
     Write-Output ('EXPECTED_EVENTS=' + $inputs.Length)
     Write-Output ('EVENTS_SENT=' + $sent)
     if ($sent -ne $inputs.Length) {
@@ -563,6 +715,24 @@ if ($Action -eq 'Key') {
         Write-Output ('GOT_KEY=[' + $Key + ']')
         Write-Refusal 'key-unknown' 'pass a named key (Enter, Tab, Escape, Backspace, Space, Up/Down/Left/Right, Home, End, PageUp/PageDown, Delete, F1..F12) or a single letter/digit'
     }
+
+    $consoleHandle = [int64]0
+    if (-not $KeepConsole) {
+        $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
+        $consoleHandle = [int64]$hide.Handle
+        Write-Output ('CONSOLE_HIDDEN=' + $hide.Hidden + ' reason=' + $hide.Reason + ' handle=0x' + $consoleHandle.ToString('X'))
+        if ($hide.Hidden) { Write-Output ('CONSOLE_VISIBLE_AFTER=' + [QaOverlay.Native]::IsWindowVisible([System.IntPtr]::new($consoleHandle))) }
+    } else {
+        Write-Output 'CONSOLE_HIDDEN=skipped (keep-console)'
+    }
+
+    $fg = Wait-Foreground -ConsoleHandle $consoleHandle -TitleMatch $ForegroundTitleMatch -TimeoutMs $FocusWaitMs
+    if ($fg -ne [System.IntPtr]::Zero) {
+        Write-Output ('FOREGROUND_AFTER_CLICK=0x' + $fg.ToInt64().ToString('X') + ' title=[' + (Get-WindowTitle -Handle $fg) + ']')
+    } else {
+        Write-Output 'FOREGROUND_AFTER_CLICK=none'
+    }
+
     $inputs = Build-KeyPressInput -VirtualKey $vk
     $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
     $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
@@ -570,12 +740,110 @@ if ($Action -eq 'Key') {
     Write-Output 'ACTION=Key'
     Write-Output ('KEY=' + $Key)
     Write-Output ('VK=' + $vk)
+    Write-Output ('KEY_EVENTS_SENT=' + $sent)
     Write-Output ('EXPECTED_EVENTS=' + $inputs.Length)
     Write-Output ('EVENTS_SENT=' + $sent)
     if ($sent -ne $inputs.Length) {
         Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
         Write-FailedDrive 'key-not-delivered' 'SendInput inserted fewer than the planned key events'
     }
+    Write-Output 'RESULT=OK'
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# Action: Turn - click the composer, wait for focus, type, submit (ONE process)
+# ---------------------------------------------------------------------------
+#
+# This is the SINGLE-PROCESS input route: hiding the console once and doing the
+# click + the keystrokes in the SAME process means no new shell can re-steal the
+# foreground between opening the composer and typing into it.
+
+if ($Action -eq 'Turn') {
+    if (-not ($PSBoundParameters.ContainsKey('X') -and $PSBoundParameters.ContainsKey('Y'))) {
+        Write-Refusal 'turn-coordinates-required' 'Turn needs BOTH -X and -Y (the composer point); there is no default point'
+    }
+    $parsedX = 0; $parsedY = 0
+    if (-not [int]::TryParse($X.Trim(), [ref]$parsedX) -or -not [int]::TryParse($Y.Trim(), [ref]$parsedY)) {
+        Write-Output ('GOT_X=[' + $X + '] GOT_Y=[' + $Y + ']')
+        Write-Refusal 'turn-coordinate-invalid' '-X and -Y must be integers'
+    }
+    if ([string]::IsNullOrEmpty($Text)) {
+        Write-Refusal 'text-required' 'Turn needs -Text (the literal text to type)'
+    }
+    $submitName = $Key
+    if ([string]::IsNullOrWhiteSpace($submitName)) { $submitName = 'Enter' }
+    $submitVk = Get-VirtualKey $submitName
+    if ($null -eq $submitVk) {
+        Write-Output ('GOT_KEY=[' + $Key + ']')
+        Write-Refusal 'key-unknown' 'the submit key must be a named key or a single letter/digit'
+    }
+
+    # Hide the console ONCE for the whole turn.
+    $consoleHandle = [int64]0
+    if (-not $KeepConsole) {
+        $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
+        $consoleHandle = [int64]$hide.Handle
+        Write-Output ('CONSOLE_HIDDEN=' + $hide.Hidden + ' reason=' + $hide.Reason + ' handle=0x' + $consoleHandle.ToString('X'))
+        if ($hide.Hidden) { Write-Output ('CONSOLE_VISIBLE_AFTER=' + [QaOverlay.Native]::IsWindowVisible([System.IntPtr]::new($consoleHandle))) }
+    } else {
+        Write-Output 'CONSOLE_HIDDEN=skipped (keep-console)'
+    }
+
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+
+    # 1) Click the composer point (opens it / focuses its input).
+    $saved = New-Object QaOverlay.Native+POINT
+    $haveSaved = [QaOverlay.Native]::GetCursorPos([ref]$saved)
+    if ($haveSaved) { Write-Output ('CURSOR_SAVED=' + $saved.X + ',' + $saved.Y) }
+    $placed = [QaOverlay.Native]::SetCursorPos($parsedX, $parsedY)
+    $atPoint = New-Object QaOverlay.Native+POINT
+    [void][QaOverlay.Native]::GetCursorPos([ref]$atPoint)
+    Write-Output ('CURSOR_AT=' + $atPoint.X + ',' + $atPoint.Y)
+    if ((-not $placed) -or $atPoint.X -ne $parsedX -or $atPoint.Y -ne $parsedY) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        if ($haveSaved) { [void][QaOverlay.Native]::SetCursorPos($saved.X, $saved.Y) }
+        Write-FailedDrive 'cursor-not-placed' 'the cursor could not be placed at the composer point'
+    }
+    $clickInputs = Build-MouseClickInput
+    $clickSent = [QaOverlay.Native]::SendInput([uint32]$clickInputs.Length, $clickInputs, $cbSize)
+    if ($haveSaved) { [void][QaOverlay.Native]::SetCursorPos($saved.X, $saved.Y) }
+    Write-Output ('CLICK_SENT=' + $parsedX + ',' + $parsedY)
+    Write-Output ('CLICK_EVENTS_SENT=' + $clickSent)
+    if ($clickSent -ne $clickInputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'click-not-delivered' 'SendInput inserted fewer than the planned click events'
+    }
+
+    # 2) Wait a bounded moment for the app's composer-focus edge to take the foreground.
+    $fg = Wait-Foreground -ConsoleHandle $consoleHandle -TitleMatch $ForegroundTitleMatch -TimeoutMs $FocusWaitMs
+    if ($fg -ne [System.IntPtr]::Zero) {
+        Write-Output ('FOREGROUND_AFTER_CLICK=0x' + $fg.ToInt64().ToString('X') + ' title=[' + (Get-WindowTitle -Handle $fg) + ']')
+    } else {
+        Write-Output 'FOREGROUND_AFTER_CLICK=none'
+    }
+
+    # 3) Type the turn, then submit - still in THIS process.
+    $textInputs = Build-UnicodeTextInput -TextValue $Text
+    $typed = [QaOverlay.Native]::SendInput([uint32]$textInputs.Length, $textInputs, $cbSize)
+    Write-Output ('TEXT_LENGTH=' + $Text.Length)
+    Write-Output ('TYPED_EVENTS=' + $typed)
+    Write-Output ('EXPECTED_EVENTS=' + $textInputs.Length)
+    if ($typed -ne $textInputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned Unicode events'
+    }
+
+    $keyInputs = Build-KeyPressInput -VirtualKey $submitVk
+    $keySent = [QaOverlay.Native]::SendInput([uint32]$keyInputs.Length, $keyInputs, $cbSize)
+    Write-Output ('KEY=' + $submitName)
+    Write-Output ('VK=' + $submitVk)
+    Write-Output ('KEY_EVENTS_SENT=' + $keySent)
+    if ($keySent -ne $keyInputs.Length) {
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'key-not-delivered' 'SendInput inserted fewer than the planned key events'
+    }
+
     Write-Output 'RESULT=OK'
     exit 0
 }

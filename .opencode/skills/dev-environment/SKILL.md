@@ -319,7 +319,13 @@ under `.opencode/tests/` so the Tester's existing `powershell -File .opencode/te
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
     -Action Capture -WindowLabel companion-overlay -OutPath .opencode/tmp/<issue>/e2e/overlay-composer.png
 
-# Drive a turn: real OS click on the composer, real Unicode typing, real Enter
+# Drive a turn in ONE process (PREFERRED: no new shell can re-steal the foreground
+# between the click and the keystrokes) - click composer, wait, type, submit:
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
+
+# The same steps as separate invocations (each hides its own console; use only if
+# you need to inspect an intermediate state):
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Click -X 640 -Y 520
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the overlay"
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Enter
@@ -335,10 +341,19 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
 - **Exit codes:** `0` OK; `1` usage/binder error; `2` refused (bad arg / bridge unreachable /
   `success=false` / undecodable data URL / self-test reddened); `3` failed drive (SendInput inserted
   fewer events than planned, or the cursor could not be placed).
-- **Focus:** the CAPTURE does not steal focus. The OS INPUT deliberately activates the overlay when
-  you click it — that is the interactivity, and the overlay's own focus is excluded from the
-  covering test. The target-activation foreground lock is unchanged (see `window-control.ps1`); this
-  instrument drives input at a point the caller has already proven receives it.
+- **Focus / console:** the CAPTURE does not steal focus. The OS INPUT deliberately activates the
+  overlay when you click it — that is the interactivity, and the overlay's own focus is excluded from
+  the covering test. **Every invocation is a new shell, and its console takes the OS foreground**, so
+  `Click`/`Type`/`Key` HIDE this process's console first (`GetConsoleWindow` + `ShowWindow(SW_HIDE)`)
+  and then wait a bounded moment (`-FocusWaitMs`, default 1500) for a NON-CONSOLE foreground window
+  before sending. The receipt shows `CONSOLE_HIDDEN=…`, `CONSOLE_VISIBLE_AFTER=…`,
+  `FOREGROUND_AFTER_CLICK=<hwnd> title=[…]` (or `FOREGROUND_AFTER_CLICK=none`) and `TYPED_EVENTS=<n>`
+  — pair the foreground line with the app's `composer-focus` edge to confirm the keys went to the
+  overlay, not the console. `-KeepConsole` disables the hide (debugging), `-DetachConsole` also calls
+  `FreeConsole`, `-ForegroundTitleMatch "Fredo"` narrows the wait. **A hidden console that still does
+  not hand the foreground to the app is a NAMED gap**: the receipt reads `FOREGROUND_AFTER_CLICK=none`
+  and the turn does not land — report that, do not treat `EVENTS_SENT` alone as success. The
+  target-activation foreground lock is unchanged (see `window-control.ps1`).
 
 > **NEVER `await` a window-creating command inside `execute_js`.** A command that CREATES a window
 > (`open_installed_app_window`, `companion_overlay_show`, `open_app_window`, ...) does its work on the

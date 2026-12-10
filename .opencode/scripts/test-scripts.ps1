@@ -12295,7 +12295,7 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
 
 Write-Host "Overlay evidence instrument (Spec #3383):" -ForegroundColor Cyan
 
-Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan, ASCII)" {
+Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan, console-hide, ASCII)" {
   $out = & powershell -NoProfile -File ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -12306,7 +12306,7 @@ Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan, AS
 
 Test-Script "overlay-evidence: closed action set, no free-form code seam" {
   $src = Get-Content ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -Raw
-  if ($src -notmatch "ValidateSet\('Capture', 'Click', 'Type', 'Key', 'SelfTest'\)") {
+  if ($src -notmatch "ValidateSet\('Capture', 'Click', 'Type', 'Key', 'Turn', 'SelfTest'\)") {
     throw "overlay-evidence lacks the closed action ValidateSet"
   }
   # No script/expression/eval seam: the bridge sends ONE fixed command, and the
