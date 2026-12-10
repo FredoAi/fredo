@@ -144,8 +144,8 @@
       `companion-teleport` emitted (Tauri) with `{ toWindow: 'main', x, y }` (IPC capture), or a
       local `startTeleportOut` in dev; observable sequence per F-6 (out → hidden → in → idle);
       the avatar lands clamped (F-5) at the clicked point; timing "as today".
-  - **PASS (live, spec/2850).** Dispatched Ctrl+right-click (`mousedown` button=2 ctrlKey=1) at (400,400) → the companion teleported to clamped (360, 348): `x=clamp(400-40,0,1920-80)=360`, `y=clamp(400-50,0,1017-100)=350` in a 1920×1017 viewport (real 80×100 dims). A second dispatch to (600,500) landed at (560,449); extreme bottom-right (1915,1012) landed at (840→clamped right) — all correct. State sequence per F-6 (out→hidden→in→idle). NOTE: `tauri_ipc_monitor` captured only the MCP bridge `script_result` invokes, not the `companion-teleport` Tauri `emit` (the emit path is a native event, not an `invoke` — G-058); the avatar's teleported clamped position is the observable evidence. The `handleMouseDown` (`FredoCompanion.tsx:191-209`) emits `companion-teleport` (Tauri) with `{toWindow: MY_WINDOW, x, y}` or runs local `startTeleportOut` (dev).
-  - **Edge:** with the terminal window ALSO open, a same-window (`toWindow === MY_WINDOW`)
+  - **PASS (live, spec/2850).** Dispatched Ctrl+right-click (`mousedown` button=2 ctrlKey=1) at (400,400) → the companion teleported to clamped (360, 348): `x=clamp(400-40,0,1920-80)=360`, `y=clamp(400-50,0,1017-100)=350` in a 1920×1017 viewport (real 80×100 dims). A second dispatch to (600,500) landed at (560,449); extreme bottom-right (1915,1012) landed at (840→clamped right) — all correct. State sequence per F-6 (out→hidden→in→idle). NOTE: `tauri_ipc_monitor` captured only the MCP bridge `script_result` invokes, not the `companion-teleport` Tauri `emit` (the emit path is a native event, not an `invoke` — G-058); the avatar's teleported clamped position is the observable evidence. The `handleMouseDown` (`FredoCompanion.tsx:192-215`) emits `companion-teleport` (Tauri) with `{toWindow: <this window's own identity, readHostingWebviewId()>, x, y}` or runs local `startTeleportOut` (dev). *Superseded by #3293:* when this PASS was recorded the destination token was the retired two-value derivation; the observable (the clamped landing) is unchanged, and the destination is now the window's host label.
+  - **Edge:** with the terminal window ALSO open, a same-window (`toWindow === readHostingWebviewId()`)
     teleport animates ONLY the active window (the terminal companion stays hidden); a click near
     each screen edge clamps on all four sides; a right-click WITHOUT Ctrl does nothing (the
     context menu is suppressed only under Ctrl).
@@ -3272,10 +3272,11 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   window (`index.html?view=app&id=<appId>`); emit `companion-teleport {toWindow:'main', x, y}` with
   `tauri_ipc_emit_event`; count composer nodes per window; then teleport into the terminal and back.
   **Expected:** the composer opens ONLY in the window that hosts Fredo, gated by the existing
-  served-overlay gate (`isAway && isInThisWindow && !isAutoHidden`); the standalone app window (which
-  reports `MY_WINDOW='main'`) NEVER opens a composer while it is not hosting; exactly ONE composer
-  exists globally at any settle; an auto-hidden away state opens none. This row does NOT change the
-  `MY_WINDOW` identity (the Architect's out-of-scope wrinkle) — it proves the gate holds it.
+  served-overlay gate (`isAway && isInThisWindow && !isAutoHidden`); the standalone app window (whose
+  identity is its OWN host label — `app-<appId>`, never `main`) NEVER opens a composer while it is not
+  hosting; exactly ONE composer exists globally at any settle; an auto-hidden away state opens none.
+  This row no longer needs an out-of-scope wrinkle: #3293 retired the two-value derivation and the
+  membership now reads `readHostingWebviewId()`, so the gate is proven on the identity itself.
   - **Edge:** teleport source vs destination windows; a window (re)loaded mid-transit; auto-hidden
     away; closing the terminal mid-transit.
   - **Receipt:** per-window composer counts + the `data-state` of each window.
