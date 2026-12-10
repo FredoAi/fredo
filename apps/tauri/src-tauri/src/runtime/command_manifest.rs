@@ -112,6 +112,10 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     // Spec #3244 ST-3 — the reusable target-capture seam (a physical-pixel rect)
     // and the host window-geometry read (an installed app's client-area rect).
     "capture_target_region",
+    // Spec #3293 round 2, ITEM 2 — the BOUND window's client-area rectangle, by
+    // window label (a built-in app rendered in its own `app-<id>` window). The
+    // bound screenshot leg's missing lever; built-in windows only.
+    "hosting_screen_rect",
     "pg_supervisor_status",
     "pg_server_log_tail",
     "pg_config_get",
@@ -161,6 +165,12 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     "enter_doom_mode",
     "exit_doom_mode",
     "get_doom_mode_status",
+    // Spec #3293 ST-2 — the companion's recorded target binding (AC-3): the
+    // host-owned in-memory record a successful teleport writes and the typed
+    // teleport outcome. The clear is host-internal (the loss subscription calls
+    // the state directly), never an IPC surface.
+    "companion_binding_get",
+    "companion_binding_teleport",
     // Spec #3147 ST-2 — the installed-application install pipeline. ST-5
     // appends `installed_apps_push_theme` after these.
     "installed_app_install",

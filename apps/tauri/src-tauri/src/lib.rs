@@ -530,6 +530,13 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // commands below own it. The mode is NEVER persisted.
             app.manage(applications::doom::mode::DoomModeState::default());
 
+            // -- Companion target binding (Spec #3293 ST-2) --------------------
+            // The ONE host-owned record of the application AND window/instance a
+            // successful teleport landed in; every webview mirrors it through
+            // `companion_binding_get` + the `companion-binding:changed` broadcast.
+            // In-memory by design: a restart must not resurrect a dead binding.
+            app.manage(applications::companion_binding::state::CompanionBindingState::default());
+
             // -- Companion performance-mode suppression (Spec #2970 ST-2) ------
             // The ONE provider-agnostic boolean that gates the companion
             // voice/audio pipeline while Doom Mode is active. Shared
@@ -1152,6 +1159,10 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // physical-pixel target rectangle FRESH via the shipped monitor
             // capture (`capture_screen_region` itself is unchanged).
             applications::screenshot::target::capture_target_region,
+            // Spec #3293 round 2, ITEM 2 — the BOUND window's client-area
+            // rectangle by label: the bound screenshot leg's missing lever for a
+            // built-in app rendered in its own `app-<id>` window. Read-only.
+            applications::screenshot::target::hosting_screen_rect,
             // Embedded-PostgreSQL supervisor (Spec #2974 ST-3): the single
             // read-only observability hook (no state mutation).
             applications::pg_supervisor::state::pg_supervisor_status,
@@ -1247,6 +1258,17 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             applications::doom::commands::enter_doom_mode,
             applications::doom::commands::exit_doom_mode,
             applications::doom::commands::get_doom_mode_status,
+            // Spec #3293 ST-2 — the companion's recorded target binding (AC-3).
+            // `companion_binding_get` is the mount seed every webview hydrates
+            // from; `companion_binding_teleport` records a successful teleport
+            // (typed refusal, never a silent no-op) and broadcasts
+            // `companion-binding:changed` through the EventBus. There is NO clear
+            // command — the binding is host-internal on the loss path: the
+            // `companion-binding:lost` broadcast is raised by the bound window's
+            // own `CloseRequested`/`Destroyed` subscription, which calls the
+            // state's `clear_if` directly. The binding is NEVER persisted.
+            applications::companion_binding::commands::companion_binding_get,
+            applications::companion_binding::commands::companion_binding_teleport,
             // Spec #3023 ST-2/ST-5/ST-6: the from-source provisioning command
             // surface (Spec #3012) and its module are removed — the native
             // in-process engine needs no build and no download.

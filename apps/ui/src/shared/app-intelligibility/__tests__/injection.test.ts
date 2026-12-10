@@ -412,13 +412,18 @@ describe('#3290 ST-2 — the receipt states which leg it read (REQ-1 / REQ-3 / R
     expect(wire.fellBackForAppId).not.toBeUndefined();
   });
 
-  it('boundHostingId lands at "" on every turn (#3350 is its only future producer)', () => {
-    // The field is #3290's deliverable so the two-sided wire changes ONCE; its
-    // non-empty population is #3350's ST-7.
+  it('boundHostingId names the bound hosting, and lands at "" on an unbound turn', () => {
+    // Two-sided contract (Spec #3293 ST-3 round 3, P-5). #3290 shipped the field so
+    // the wire changes ONCE; slice 1 IS #3350's producer. A BOUND turn carries the
+    // hosting it grounded in; an unbound / mention / geometry turn lands the wire's
+    // real "not bound" value, `''` — never an absent key or a null.
     for (const facts of [factsFor(), factsFor({ structured: OUTLINE_LEG })]) {
       expect(facts.boundHostingId).toBe('');
       expect(serialize(facts).boundHostingId).toBe('');
     }
+    const bound = factsFor({ boundHostingId: 'installed-wireframe' });
+    expect(bound.boundHostingId).toBe('installed-wireframe');
+    expect(serialize(bound).boundHostingId).toBe('installed-wireframe');
   });
 
   it('the retired simplifiedHtml* keys are GONE from the wire, not merely unused', () => {

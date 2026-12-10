@@ -56,8 +56,11 @@ import type {
 } from '../../companion/composerTarget';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
+import { readHostingWebviewId } from '../../window-system/windowIdentity';
 import { readCompanionGrounding } from '../../companion/grounding';
 import { buildTurnScreenContext, findInWindowAppRoot } from '../../app-intelligibility/screenContext';
+import { buildBoundTurnScreenContext } from '../../app-intelligibility/screenContext';
+import { resolveComposerAddressee } from './CompanionComposer';
 import { buildCompanionInjectionFacts } from '../../app-intelligibility/injection';
 import type { CompanionInjectionFacts } from '../../app-intelligibility/injection';
 import {
@@ -77,7 +80,12 @@ import {
 import {
   boundInstanceGoneReply,
   boundTargetPartialReply,
+  companionGroundedDivergenceReply,
+  screenReadFaultReply,
+  teleportRefusalReply,
 } from '../../app-intelligibility/boundTargetCopy';
+import type { TeleportOutcome } from '../../companion/companionBindingStore';
+import { readCompanionBinding } from '../../companion/companionBindingStore';
 import {
   clearPendingRegion,
   commitPendingRegion,
@@ -214,15 +222,24 @@ function buildJokeMessages(): LlmMessage[] {
   ];
 }
 
-// ── Window identity ───────────────────────────────────────────────────────────
-// Each Tauri WebviewWindow loads this same bundle. Distinguish them by ?view=.
-// The interactive entity is the single owner of the window identity / Tauri
-// guard: the overlay host (FredoCompanion) imports these for its window-level
-// listener wiring so there is one source of truth.
-export const MY_WINDOW = new URLSearchParams(window.location.search).get('view') === 'terminal'
-  ? 'terminal'
-  : 'main';
+// ── Window identity ───────────────────────────────────────────────────────────// Each Tauri WebviewWindow loads this same bundle; the window identity is the
+// Tauri label the host minted (`readHostingWebviewId()`, `window-system/
+// windowIdentity.ts`). Spec #3293 ST-1 retired the two-value `?view=` derivation
+// that used to live here — it reported `'main'` for every `app-*` window, so a
+// teleport could not name a real destination. The overlay host (FredoCompanion)
+// imports the same identity for its window-level listener wiring, so there is
+// one source of truth.
 export const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+// ── Spec #3293 ST-3 — the grounded-app receipt's bound hook ──────────────────
+/**
+ * The settled turn's OWN grounded `appId` on the reply wrapper. Stamped at settle,
+ * cleared at send; ABSENT when the turn grounded in no app (one meaning, never
+ * two). The turn's structured LEG is read from its `companion.injection` span
+ * (`structuredLegSource`) — this hook carries the app only, so the plan's two DOM
+ * hooks stay two.
+ */
+export const COMPANION_GROUNDED_APP_ATTR = 'data-companion-grounded-app';
 
 // ── Active-entity registry (#2870 ST-2c) ─────────────────────────────────────
 // Exactly ONE companion entity is mounted per window at a time: the home SEAT
@@ -316,8 +333,48 @@ export function computeTeleportTarget(
   };
 }
 
-// ── #3120 (rework) ST-2 — composer target inputs ─────────────────────────────
+/**
+ * Spec #3293 ST-2 (AC-3) — the `appId` a teleport into `label` records.
+ *
+ * A SINGLE-APP destination (`app-<id>`, `installed-<id>`, `terminal`, `doom`)
+ * derives its app from its own label, and the HOST owns that rule — so the caller
+ * passes `''` and the host fills it in. `main` hosts MANY applications, so its app
+ * is the TOPMOST frame at the LANDING point in THIS document, and ONLY that: never
+ * the focused app and never the window's own id, because a drop on empty space must
+ * resolve to NO app (the host refuses it as `targetNotAddressable`) rather than
+ * silently binding to whatever happened to be focused.
+ */
+export function resolveTeleportLandingApp(
+  label: string,
+  landing: { readonly x: number; readonly y: number },
+): string {
+  if (label !== 'main') return '';
+  return resolveCompanionTargetApp({ frames: measureAppFrames(), point: landing }) ?? '';
+}
 
+/**
+ * Spec #3293 ST-2 (AC-3) — record the destination a teleport landed in.
+ *
+ * ONE implementation for both teleport emitters (the entity's `requestTeleport` and
+ * the host's no-entity fallback), so the gesture and the record can never disagree
+ * about what was recorded. Returns `null` outside Tauri (there is no host record to
+ * write) and the typed outcome otherwise.
+ */
+export async function recordTeleportBinding(
+  label: string,
+  landing: { readonly x: number; readonly y: number },
+): Promise<TeleportOutcome | null> {
+  if (!IS_TAURI) return null;
+  const outcome = await adapterBridge.invoke<TeleportOutcome>('companion_binding_teleport', {
+    targetLabel: label,
+    appId: resolveTeleportLandingApp(label, landing),
+    anchorX: landing.x,
+    anchorY: landing.y,
+  });
+  return outcome ?? null;
+}
+
+// ── #3120 (rework) ST-2 — composer target inputs ─────────────────────────────
 /** This webview's standalone app id (`?view=app&id=<appId>`), else `null`. */
 function readWindowAppId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -366,6 +423,11 @@ function screenTurnExtras(options?: CompanionAskOptions): ScreenTurnExtras | und
       // the rectangle it actually read. ABSENT for a whole-app turn (never
       // `null`/`0`), which is what makes the scope true rather than assumed.
       ...(screen.regionCaptureRect !== undefined ? { regionRect: screen.regionCaptureRect } : {}),
+      // Spec #3293 ST-3 round 3 (P-5) — the bound hosting the turn was grounded
+      // in rides the facts, so the `companion.injection` span names the hosting
+      // that was read (a bound turn) or `''` (an unbound / mention / geometry
+      // turn). Without this every bound-path failure is unattributable.
+      boundHostingId: options?.bindingHostingId ?? '',
     }),
   };
 }
@@ -528,6 +590,13 @@ export interface CompanionEntityHandle {
    */
   ask: (text: string, options?: CompanionAskOptions) => CompanionSendResult;
   /**
+   * #3293 ST-2 — surface ONE notice on this entity's reply surface and the single
+   * polite live region (the shipped typed-signal channel). Used by the window host
+   * for the binding-loss notice; a refusal raised by the entity's own teleport path
+   * goes through the same channel directly.
+   */
+  surfaceNotice: (copy: string) => void;
+  /**
    * #2897 ST-3 (REQ-5) — model-audio turn: `clipBase64` is the captured 16 kHz
    * mono WAV from `stt_take_audio_clip`. Streams the reply on the SAME channels
    * `ask` uses; NO transcript text is sent (the clip IS the turn's input). Because
@@ -538,6 +607,16 @@ export interface CompanionEntityHandle {
    * turn's input (never a transcript).
    */
   askWithAudio: (clipBase64: string, options?: CompanionAskOptions) => CompanionSendResult;
+  /**
+   * TEST-ONLY lever (Spec #3293 round 3 follow-up). FORCES the P-2 flag⟺timer
+   * invariant's broken state: `isTeleportingRef` true with NO pending teleport
+   * timer. A submit in this state MUST still dispatch — `teleportInFlight()`
+   * self-heals the flag and the turn reaches `ask`/`runGeneration`. No product
+   * code calls this; it exists so the belt is provable LOAD-BEARING (remove the
+   * self-heal and the control reddens). Deliberately `__`-prefixed and untested by
+   * the product surface.
+   */
+  __forceStuckTeleportForTests: () => void;
 }
 
 export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntityProps>(
@@ -562,6 +641,19 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     const [streamingMessage, setStreamingMessage] = useState<string | null>(null);
     const [isStreaming, setIsStreaming] = useState(false);
     const isGeneratingRef = useRef(false);
+    // Spec #3293 ST-2 — the typed-signal sink, reachable from the teleport path
+    // (declared above it) without a declaration-order dependency. Assigned on every
+    // render right after `surfaceScreenUnavailable` is created, so both paths share
+    // ONE channel: the reply surface + the single polite region.
+    const surfaceNoticeRef = useRef<(copy: string) => void>(() => {});
+    // Spec #3293 ST-3 (AC-4/R-4.4) — the GROUNDED-APP RECEIPT. `groundedAppId` is
+    // what the wrapper's `data-companion-grounded-app` renders: the app the SETTLED
+    // turn was actually grounded in, stamped at settle and cleared at send (so the
+    // surface can never claim the PREVIOUS turn's grounding for a new one).
+    // `groundedTurnRef` carries the turn's own submit-time facts: the addressee the
+    // ONE resolver chose, and the app the read actually grounded in.
+    const [groundedAppId, setGroundedAppId] = useState<string | null>(null);
+    const groundedTurnRef = useRef<{ groundedAppId: string; addresseeAppId: string } | null>(null);
     // #2871 R-5.1 — monotonic per-generation id. A start stamps this generation;
     // every token/done callback carries the id it was started with and is dropped
     // when that id is stale (a superseded generation), so a late callback can
@@ -713,6 +805,14 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     const isTeleportingRef = useRef(false);
     const pendingDestRef = useRef<{ x: number; y: number } | null>(null);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Spec #3293 ST-3 round 3 (P-1) — the teleport choreography gets its OWN timer
+    // slot, so a hold-cancelling path (a typed notice, an interrupt, a new
+    // generation — every one of which runs `clearTimer`) can never destroy the
+    // teleport's release and latch `isTeleportingRef` true forever. `clearTimer`
+    // is the ONE *hold* canceller and MUST NOT touch this ref; every teleport entry
+    // clears the previous teleport timer first (ownership), and the unmount cleanup
+    // clears it beside `clearTimer`.
+    const teleportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // #2917 r2 (FIX-1) — the `working` minimum-visible beat. `workingSinceRef`
     // stamps when the entity OBSERVED the skill selection (`null` ⇒ never observed
     // in this generation); `workingBeatTimerRef` owns the ONE pending
@@ -1054,6 +1154,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       flowOwnsExpressionRef.current = false;
     }, []);
 
+    // Spec #3293 ST-3 round 3 (P-1) — the teleport timer's OWN canceller, distinct
+    // from `clearTimer` (the hold canceller). A teleport entry calls this first so
+    // a re-entrant teleport cannot leave an orphaned release behind, and the
+    // unmount cleanup calls it beside `clearTimer`. `clearTimer` NEVER touches
+    // `teleportTimerRef`: a hold cancellation must not end a live teleport.
+    const clearTeleportTimer = useCallback(() => {
+      if (teleportTimerRef.current) { clearTimeout(teleportTimerRef.current); teleportTimerRef.current = null; }
+    }, []);
+
     // #2918 ST-8 (R-9) — the ONE shipped hold REPLY clear (the exact block the
     // success/error/watchdog holds run), extracted so every hold-cancelling path
     // runs the SAME gate: `clearReplyOrDefer` keeps a reply that is being read
@@ -1081,6 +1190,24 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       if (isTeleportingRef.current) return;
       playAnim(anim);
     }, [playAnim]);
+
+    // Spec #3293 ST-3 round 3 (P-2) — the flag⟺timer invariant, made readable at
+    // EVERY read site (the `ask`/`askWithAudio` guard and `runGeneration`). P-1's
+    // timer ownership is the fix; this is the belt that makes a stuck latch
+    // SELF-HEALING: a true `isTeleportingRef` with no pending teleport timer is
+    // unrepresentable — the read releases it and reports NOT teleporting, so a
+    // latched flag can never suppress every subsequent turn. A true flag WITH a
+    // live teleport timer is a real, bounded (~0.9 s) teleport and stays suppressed.
+    const teleportInFlight = useCallback((): boolean => {
+      if (!isTeleportingRef.current) return false;
+      if (teleportTimerRef.current !== null) return true;
+      console.log('[companion] releasing a stuck teleport flag — no pending teleport timer');
+      isTeleportingRef.current = false;
+      pendingDestRef.current = null;
+      playAnim('idle');
+      setState('idle');
+      return false;
+    }, [playAnim, setState]);
 
     // #2854 AC4 — every LLM-bound status carries a bounded watchdog. It clears on
     // the first token / done / error path / unmount (the same single-`setTimeout`
@@ -1186,20 +1313,26 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // status-free. On the same-window out→in path this is an idempotent second
       // call (the out timer has already fired).
       clearTimer();
+      // Spec #3293 ST-3 round 3 (P-1) — this entry owns the teleport timer: clear
+      // any previous teleport release before arming this one.
+      clearTeleportTimer();
       teleport(dest.x, dest.y);
       setDisplayPos(dest);
       playAnim('teleport-in');
 
-      timerRef.current = setTimeout(() => {
+      teleportTimerRef.current = setTimeout(() => {
         isTeleportingRef.current = false;
         pendingDestRef.current = null;
         playAnim('idle');
         setState('idle');
       }, ANIM_DURATION['teleport-in'] + 50);
-    }, [clearTimer, teleport, playAnim, setState]);
+    }, [clearTimer, clearTeleportTimer, teleport, playAnim, setState]);
 
     const startTeleportOut = useCallback((dest: { x: number; y: number }) => {
       clearTimer();
+      // Spec #3293 ST-3 round 3 (P-1) — the out→in hand-off lives in the teleport
+      // timer slot (never `timerRef`), so a hold cancellation cannot destroy it.
+      clearTeleportTimer();
       // #2918 ST-8 (R-9) — the cancelled hold's REPLY clear must still happen: the
       // hold owns both the status release (`clearTimer`) and the bubble clear, so
       // the teleport runs the ONE hide gate too (otherwise the reply is stranded
@@ -1210,10 +1343,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       playAnim('teleport-out');
       setState('teleport-out');
 
-      timerRef.current = setTimeout(() => {
+      teleportTimerRef.current = setTimeout(() => {
         startTeleportIn(dest);
       }, ANIM_DURATION['teleport-out'] + 50);
-    }, [clearTimer, clearHeldReply, playAnim, setState, startTeleportIn]);
+    }, [clearTimer, clearTeleportTimer, clearHeldReply, playAnim, setState, startTeleportIn]);
 
     // Cross-window arrival: the host queued the destination once this window
     // became active — play the in motion here.
@@ -1225,15 +1358,17 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // Window leave: play the out motion, then let the host hide this window.
     const leaveWindow = useCallback((onSettled: () => void) => {
       clearTimer();
+      // Spec #3293 ST-3 round 3 (P-1) — the leave release owns the teleport timer.
+      clearTeleportTimer();
       isTeleportingRef.current = true;
       playAnim('teleport-out');
       setState('teleport-out');
-      timerRef.current = setTimeout(() => {
+      teleportTimerRef.current = setTimeout(() => {
         // Let the host hide the entity only after the animation finishes.
         isTeleportingRef.current = false;
         onSettled();
       }, ANIM_DURATION['teleport-out'] + 50);
-    }, [playAnim, setState]);
+    }, [clearTimer, clearTeleportTimer, playAnim, setState]);
 
     // Auto-return leave motion (the host owns the +50 ms settle timer and the
     // `confirmAutoReturn` broadcast; this only plays the leaving expression).
@@ -1244,17 +1379,45 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // Ctrl+right-click — dispatch a teleport REQUEST for THIS window at the
     // clicked position. The host owns the window-level gesture listener; this is
     // the dispatch it invokes (the entity owns the avatar box used for clamping).
-    const requestTeleport = useCallback((clientX: number, clientY: number) => {
-      // #2853 ST-3: a teleport request is a companion interaction — reset the idle timer.
+    const requestTeleport = useCallback((clientX: number, clientY: number) => {      // #2853 ST-3: a teleport request is a companion interaction — reset the idle timer.
       notifyInteraction();
       // Clamp using the avatar's REAL rendered width AND height (never the old
       // 80x80 frame) so the full sm figure stays on-screen at every edge.
       const target = computeTeleportTarget(clientX, clientY, getAvatarSize());
 
+      // Spec #3293 ST-2 (AC-3) — the teleport WRITES the binding. The gesture is
+      // raised in the DESTINATION window (the payload's `toWindow` is this
+      // window's own identity), so this window is the authority that records what
+      // it landed on: `app-<id>` / `installed-<id>` / `terminal` / `doom` derive
+      // their app from their own label (the host does that), while `main` hosts
+      // MANY apps, so its app comes from the landing-point resolution over THIS
+      // window's frames. A refusal is TYPED and surfaces ONE sentence on the reply
+      // surface + the single polite region; it never clears the previous binding
+      // (the host leaves it byte-identical).
+      if (IS_TAURI) {
+        const label = readHostingWebviewId();
+        const size = getAvatarSize();
+        void recordTeleportBinding(label, {
+          x: target.x + size.width / 2,
+          y: target.y + size.height / 2,
+        })
+          .then((outcome) => {
+            if (outcome !== null && outcome.kind === 'refused') {
+              // The typed-signal channel, reached through a ref because the
+              // teleport path is declared before it (ONE channel, no duplicate).
+              surfaceNoticeRef.current(teleportRefusalReply(outcome.reason));
+            }
+          })
+          .catch(() => {
+            // The teleport itself must still run: recording the binding is the
+            // AC-3 half, and a transport failure must not swallow the gesture.
+          });
+      }
+
       if (IS_TAURI) {
         // Broadcast to all webview windows (including this one)
         import('@tauri-apps/api/event').then(({ emit }) => {
-          emit('companion-teleport', { toWindow: MY_WINDOW, x: target.x, y: target.y });
+          emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
         });
       } else {
         // Dev mode: local-only teleport
@@ -1270,7 +1433,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // from the former `askForJoke` so the joke path is behavior-identical.
     const runGeneration = useCallback((messages: LlmMessage[], withSkills = false, audioBase64?: string, screenTurn?: ScreenTurnExtras) => {
       console.log('[companion] runGeneration called — isTeleporting:', isTeleportingRef.current, 'isGenerating:', isGeneratingRef.current, 'withSkills:', withSkills, 'withAudio:', audioBase64 !== undefined);
-      if (isTeleportingRef.current || isGeneratingRef.current) return;
+      if (teleportInFlight() || isGeneratingRef.current) return;
       // #2892 ST-4 — a NEW generation owns the bubble: release any pending hold
       // timer (happy/error) left by the previous generation so a stale 5 s clear
       // can never take this reply away (the declared defect fix's guard belt).
@@ -1378,6 +1541,19 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           // the settle always reads the full reply (no updater-timing gap).
           if (announceGenerationRef.current && generationTextRef.current) {
             setA11yAnnouncement(generationTextRef.current);
+          }
+          // Spec #3293 ST-3 (R-4.4) — stamp the GROUNDED-APP RECEIPT: the app THIS
+          // turn was actually grounded in. When it differs from the addressee the
+          // target chip promised (a read genuinely fell back), ONE divergence
+          // sentence replaces the reply announcement in the shipped single polite
+          // region — once per generation, never per token. With ONE resolver the
+          // two agree, so the shipped states stay silent (UI/UX D-1).
+          const receipt = groundedTurnRef.current;
+          if (receipt !== null) {
+            setGroundedAppId(receipt.groundedAppId);
+            if (receipt.groundedAppId !== receipt.addresseeAppId) {
+              setA11yAnnouncement(companionGroundedDivergenceReply(receipt.groundedAppId));
+            }
           }
           setIsStreaming(false);
           clearWatchdog();
@@ -1535,7 +1711,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           : { offerSkills: withSkills };
       console.log('[companion] calling adapterBridge.llmChatWithStatus');
       adapterBridge.llmChatWithStatus(messages, options, onToken, onDone, onStatus, onSkillCall, onError);
-    }, [playFlowAnim, playAnim, setState, hideMessage, clearWatchdog, startWatchdog, resetReplyProtection, clearTimer]);
+    }, [playFlowAnim, playAnim, setState, hideMessage, clearWatchdog, startWatchdog, resetReplyProtection, clearTimer, teleportInFlight]);
 
     // #2892 ST-4 (REQ-5/REQ-6) — dequeue-then-dispatch, exactly once. Whatever
     // generation just settled, if a send is waiting it becomes the current
@@ -1558,6 +1734,9 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         ...(next.context !== undefined ? { context: next.context } : {}),
         ...(next.screen !== undefined ? { screen: next.screen } : {}),
         ...(next.description !== undefined ? { description: next.description } : {}),
+        // Spec #3293 ST-3 round 3 (P-5) — a queued BOUND turn keeps the hosting it
+        // was bound to, so its drained injection facts still name it.
+        ...(next.bindingHostingId !== undefined ? { bindingHostingId: next.bindingHostingId } : {}),
       };
       const hasOptions = Object.keys(options).length > 0;
       runGeneration(
@@ -1598,6 +1777,16 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       generationTextRef.current = reply.text;
       setStreamingMessage(reply.text);
       if (announceGenerationRef.current) setA11yAnnouncement(reply.text);
+      // Spec #3293 ST-3 (R-4.4) — the pushed-skill settle is a settle too: stamp
+      // the receipt from the turn's own grounded facts (the push path returns before
+      // `onDone`, so this is the only place it can be stamped for these turns).
+      const receipt = groundedTurnRef.current;
+      if (receipt !== null) {
+        setGroundedAppId(receipt.groundedAppId);
+        if (receipt.groundedAppId !== receipt.addresseeAppId) {
+          setA11yAnnouncement(companionGroundedDivergenceReply(receipt.groundedAppId));
+        }
+      }
       setState('idle');
       // #2917 ST-4 — the pushed-skill settle is flow-owned: the idle sync must
       // never clobber the beat (or the settle expression it hands off to).
@@ -1687,8 +1876,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       announceGenerationRef.current = true;
       // #2892 ST-4 (REQ-8) — a teleport owns the entity: there is no generation
       // and no settle to drain after, so the send is NOT accepted (the bar keeps
-      // the text) rather than silently dropped.
-      if (isTeleportingRef.current) return { outcome: 'rejected' };
+      // the text) rather than silently dropped. Spec #3293 ST-3 round 3 (P-2/P-3) —
+      // the flag⟺timer invariant releases a stuck latch here, and a REAL teleport
+      // is TYPED: the guard that knows surfaces the ONE existing sentence BEFORE
+      // rejecting, so a suppressed turn is never silent (the composer keeps the
+      // text; the sentence names why nothing was sent).
+      if (teleportInFlight()) {
+        surfaceNoticeRef.current(teleportRefusalReply('teleportInFlight'));
+        return { outcome: 'rejected' };
+      }
 
       const decision = resolveSendOutcome(sendDuringReply, isGeneratingRef.current);
 
@@ -1725,7 +1921,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         screenTurnExtras(options),
       );
       return { outcome: 'dispatched' };
-    }, [runGeneration, sendDuringReply, clearTimer, setQueuedSendCount]);
+    }, [runGeneration, sendDuringReply, clearTimer, setQueuedSendCount, teleportInFlight]);
 
     // #2897 ST-3 (REQ-5) — the model-audio dispatch entry. Runs ONE fresh turn
     // whose last user message carries the captured clip (the backend renderer
@@ -1744,7 +1940,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       announceGenerationRef.current = true;
       // A teleport owns the entity: there is no generation to stream into, so the
       // clip is not accepted (the caller keeps the clip rather than losing it).
-      if (isTeleportingRef.current) return { outcome: 'rejected' };
+      // Spec #3293 ST-3 round 3 (P-2/P-3) — the flag⟺timer invariant releases a
+      // stuck latch here too, and a REAL teleport surfaces the ONE existing
+      // sentence so the audio path cannot silently keep its clip.
+      if (teleportInFlight()) {
+        surfaceNoticeRef.current(teleportRefusalReply('teleportInFlight'));
+        return { outcome: 'rejected' };
+      }
 
       if (isGeneratingRef.current) {
         clearTimer();
@@ -1762,7 +1964,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         clipBase64,
       );
       return { outcome: 'dispatched' };
-    }, [runGeneration, clearTimer]);
+    }, [runGeneration, clearTimer, teleportInFlight]);
 
     // ── #3120 (rework) ST-2 — the composer's turn target + submit ─────────────
     // The default target is the app Fredo is in front of (requested → topmost
@@ -1970,6 +2172,10 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       }, ERROR_HOLD_MS);
     }, [clearTimer, clearWatchdog, setState, playFlowAnim, playAnim, hideMessage, clearReplyOrDefer]);
 
+    // The teleport path (declared above) reaches the typed-signal channel through
+    // this ref — assigned every render, so it can never be a stale sink.
+    surfaceNoticeRef.current = surfaceScreenUnavailable;
+
     // ── Spec #3246 C3 — the attached region + the gesture's entry checks ───────
     //
     // The store is SUBSCRIBED (not polled), and the value is filtered to the app
@@ -2114,31 +2320,86 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       if (!composerOpen) setRegionPointing(false);
     }, [composerOpen]);
 
-    const handleComposerSubmit = useCallback((text: string) => {
-      const resolved = buildTurnTarget(resolveBaseTargetApp(), text);
-      const context = resolved.grounding ? { context: resolved.grounding } : undefined;
-      // No target app: there is nothing to screen-read — the legacy/grounded turn.
-      if (resolved.appId === null) {
-        ask(text, context);
-        return;
-      }
-      // A target app: compose its FRESH per-turn pair (R-3a) and carry it into the
-      // ONE dispatch funnel. The pair, its description, and the injection facts are
-      // produced by the run itself; an unavailable pair is a TYPED signal (R-2c),
-      // never a blind turn.
-      const appId = resolved.appId;
-      const appName = resolved.appName;
-      // Spec #3246 (R-1.3) — READ the attached region at submit, never consume it:
-      // it must still be there for the ask-answer turn (UI/UX D-1). It applies
-      // only to the app whose frame it was drawn inside; a named target in the
-      // instruction that resolves to ANOTHER app does not inherit it.
-      const pending = readPendingRegion();
-      const region =
-        pending !== null && pending.appId === appId ? pending.region : undefined;
-      void (async () => {
-        const screenContext = await buildTurnScreenContext(appId, region);
+    const handleComposerSubmit = useCallback(async (text: string): Promise<CompanionSendResult> => {
+      // Spec #3293 round 2 (ITEM 1) — the pre-dispatch read MUST NOT die silently.
+      // A THROW and a PENDING promise are indistinguishable to the user: both used
+      // to mean `ask()` never ran, no notice was surfaced and no span was written
+      // (the composer had already cleared the text). The BOUNDED-AWAIT invariant is:
+      // every await on this path has a timeout or a guaranteed-settling branch (the
+      // capture/host seams own theirs, `captureTarget.ts`), and ANY remaining fault —
+      // the synchronous resolver below included — lands here, is logged with its own
+      // error, and surfaces ONE typed sentence on the shipped notice channel; the
+      // receipt stays ABSENT.
+      //
+      // Spec #3293 ST-3 round 3 (P-3) — this callback now RETURNS `CompanionSendResult`
+      // from EVERY branch, so the composer can keep the text on a non-accepted turn
+      // instead of clearing it silently. No branch guesses WHY a rejection happened:
+      // the rejecting site owns its sentence.
+      const surfaceReadFault = (who: string, fault: unknown): CompanionSendResult => {
+        console.error('[companion] screen-context turn failed before dispatch', fault);
+        groundedTurnRef.current = null;
+        setGroundedAppId(null);
+        surfaceScreenUnavailable(screenReadFaultReply(who));
+        return { outcome: 'rejected' };
+      };
+      let who = '';
+      try {
+        // Spec #3293 ST-3 (UI/UX D-1 / C-4) — the turn's addressee comes from the ONE
+        // resolver the target CHIP renders, fed the SAME inputs (this text, the
+        // geometry default, the host-owned binding). A mention wins for this turn
+        // only; a whole binding grounds the turn in the bound hosting; a partial
+        // binding routes through the SAME bound call, whose whole-key guard refuses it
+        // as `boundTargetPartial` BEFORE any read or capture.
+        const geometry = buildTurnTarget(resolveBaseTargetApp(), '');
+        const addressee = resolveComposerAddressee(text, geometry, readCompanionBinding());
+
+        // The receipt is the TURN's own fact: cleared at send, stamped at settle.
+        groundedTurnRef.current = null;
+        setGroundedAppId(null);
+
+        // No target app: there is nothing to screen-read — the legacy/grounded turn.
+        const appId = addressee.appId;
+        if (appId === null) {
+          return ask(text, undefined);
+        }
+        // A target app: compose its FRESH per-turn pair (R-3a) and carry it into the
+        // ONE dispatch funnel. The pair, its description, and the injection facts are
+        // produced by the run itself; an unavailable pair is a TYPED signal (R-2c),
+        // never a blind turn.
+        //
+        // The DISPLAY name comes from the SAME projection the chip uses (the mention
+        // branch carries its own; a binding names an id only), so a refusal sentence
+        // and the chip can never disagree about what an app is called.
+        const appName =
+          ('appName' in addressee ? addressee.appName : null) ??
+          readCompanionAppRefs().find((application) => application.id === appId)?.name ??
+          null;
+        who = appName ?? appId;
+        const grounding = readCompanionGrounding(appId);
+        const context = grounding ? { context: grounding } : undefined;
+        // Spec #3246 (R-1.3) — READ the attached region at submit, never consume it:
+        // it must still be there for the ask-answer turn (UI/UX D-1). It applies
+        // only to the app whose frame it was drawn inside; a named target in the
+        // instruction that resolves to ANOTHER app does not inherit it.
+        const pending = readPendingRegion();
+        const region =
+          pending !== null && pending.appId === appId ? pending.region : undefined;
+        // Spec #3293 ST-3 round 3 (P-5) — a BOUND turn carries the hosting it grounds
+        // in, so the `companion.injection` span names the hosting that was read. An
+        // unbound / mention / geometry turn carries none (`''` on the wire).
+        const bindingHostingId =
+          addressee.source === 'binding' ? addressee.binding.hostingId : undefined;
+        // The BOUND leg reads the bound hosting (and refuses a partial key); the
+        // mention/geometry legs take the shipped path. That path is NOT
+        // "byte-unchanged": it used to park on an unbounded capture await and die
+        // silently, which is what this round's bounded-await invariant replaces
+        // (`captureTarget.ts`). Its SUCCESS shape is unchanged; its failure shape
+        // is the typed signal below.
+        const screenContext =
+          addressee.source === 'binding' || addressee.source === 'partialBinding'
+            ? await buildBoundTurnScreenContext(addressee.binding, region)
+            : await buildTurnScreenContext(appId, region);
         if (screenContext.kind === 'unavailable') {
-          const who = appName ?? appId;
           // R-1b: an app with no resolvable description gets the description
           // sentence (ST-1's ONE copy source), NOT the screen sentence — the two
           // faults are different and must never share copy (G-505). The two
@@ -2157,14 +2418,28 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
                       ? boundInstanceGoneReply(who)
                       : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
           );
-          return;
+          return { outcome: 'rejected' };
         }
-        ask(text, {
+        // Spec #3293 ST-3 (R-4.4) — record the turn's OWN grounded facts for the
+        // receipt: the app the read ACTUALLY grounded in (from the resolved
+        // description, not from the promise) plus the addressee the chip promised.
+        // The two can differ only when a read genuinely fell back — which is the
+        // one case the divergence sentence exists for.
+        groundedTurnRef.current = {
+          groundedAppId: screenContext.description.appId,
+          addresseeAppId: appId,
+        };
+        return ask(text, {
           ...(context ?? {}),
           screen: screenContext.pair,
           description: screenContext.description,
+          ...(bindingHostingId !== undefined ? { bindingHostingId } : {}),
         });
-      })();
+      } catch (fault) {
+        // The SYNCHRONOUS prelude (the resolver, the grounding/region reads) and any
+        // fault from the bounded read both land here.
+        return surfaceReadFault(who || (readCompanionBinding()?.appId ?? ''), fault);
+      }
     }, [ask, buildTurnTarget, resolveBaseTargetApp, surfaceScreenUnavailable]);
 
     // #2883 ST-6 (R-4.1/R-4.2/R-4.3) — the surface protection handlers. The
@@ -2186,7 +2461,16 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       playLeave,
       ask,
       askWithAudio,
-    }), [surface, requestTeleport, startTeleportOut, arrive, leaveWindow, playLeave, ask, askWithAudio]);
+      surfaceNotice: surfaceScreenUnavailable,
+      // TEST-ONLY — see the interface. Forces the stuck latch (flag true, no
+      // pending teleport timer) so the P-2 belt's self-heal is a real measurement.
+      // `clearTeleportTimer` nulls the slot first (no leaked timer); setting the
+      // flag last leaves exactly the unrepresentable state the belt must recover.
+      __forceStuckTeleportForTests: () => {
+        clearTeleportTimer();
+        isTeleportingRef.current = true;
+      },
+    }), [surface, requestTeleport, startTeleportOut, arrive, leaveWindow, playLeave, ask, askWithAudio, surfaceScreenUnavailable, clearTeleportTimer]);
 
     useImperativeHandle(ref, () => handle, [handle]);
 
@@ -2198,9 +2482,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
 
     useEffect(() => () => {
       clearTimer();
+      // Spec #3293 ST-3 round 3 (P-1) — the teleport timer is cleared BESIDE the
+      // hold canceller (they are two owners now).
+      clearTeleportTimer();
       clearWatchdog();
       clearGreetingBeat();
-    }, [clearWatchdog]);
+    }, [clearTimer, clearTeleportTimer, clearWatchdog]);
 
     // ── Click / double-click on avatar ─────────────────────────────────────────
     // Single click → ask for a joke AND open the instruction box; double-click →
@@ -2325,6 +2612,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
                 [COMPANION_SPEECH_SEQ_ATTR]: String(speechReceipt.seq),
               }
             : {})}
+          // Spec #3293 ST-3 (AC-4/R-4.4) — the GROUNDED-APP RECEIPT: the app THIS
+          // settled turn was actually grounded in, stamped at settle and cleared at
+          // send. An ABSENT key is the truthful "this turn grounded in no app" —
+          // one meaning, never two. The leg is the turn's `structuredLegSource` on
+          // its `companion.injection` span (never a third DOM hook).
+          {...(groundedAppId !== null ? { [COMPANION_GROUNDED_APP_ATTR]: groundedAppId } : {})}
           onFocus={replyOnScreen ? handleReplyFocus : undefined}
           onBlur={replyOnScreen ? handleReplyBlur : undefined}
           onPointerEnter={replyOnScreen ? handleReplyPointerEnter : undefined}

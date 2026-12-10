@@ -33,3 +33,8 @@
       whether any shipped path actually emits it.)
 - [ ] **E-10.** Reload the hosting window mid-stream (after send, before settle). Is
       `data-companion-grounded-app` absent afterwards (never a stale previous-turn value)?
+- [ ] **E-11.** With an in-document app open, submit a turn while that app's window is closed (or
+      reloaded) mid-read: does the fault surface as ONE `screenReadFaultReply` sentence on the reply
+      surface (never an input cleared with an empty surface), and is the fault logged
+      (`[companion] screen-context turn failed before dispatch`)? Record the exact sentence and the
+      console line.

@@ -4,11 +4,30 @@ import {
   ANIM_DURATION,
   CompanionEntity,
   IS_TAURI,
-  MY_WINDOW,
   computeTeleportTarget,
   getActiveCompanionEntity,
+  recordTeleportBinding,
 } from './CompanionEntity';
+import { AVATAR_SM } from '../fredo-avatar';
+import { readHostingWebviewId } from '../../window-system/windowIdentity';
 import { subscribeCompanionComposerOpen } from '../../companion/composerBridge';
+import { adapterBridge } from '../../utils/adapterBridge';
+import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
+// Spec #3293 ST-3 round 3 (P-4) — the installed registry is a PER-WEBVIEW mirror,
+// so the window that renders a binding must refresh it or the bound app's display
+// name does not resolve (the raw id renders and the refusal sentence lies).
+import { refreshInstalledApps } from '../../installed-apps/store';
+import { boundInstanceGoneReply } from '../../app-intelligibility/boundTargetCopy';
+import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
+import {
+  COMPANION_BINDING_CHANGED_EVENT,
+  COMPANION_BINDING_LOST_EVENT,
+  hydrateCompanionBinding,
+} from '../../companion/companionBindingStore';
+import type {
+  CompanionBindingChangedPayload,
+  CompanionBindingLostPayload,
+} from '../../companion/companionBindingStore';
 
 /** The default landing point for a composer request when Fredo is not hosted here. */
 function defaultComposerTeleportPoint(): { x: number; y: number } {
@@ -31,8 +50,8 @@ export const FredoCompanion: React.FC = () => {
   // entity surface is currently active through the module-scoped registry
   // (`getActiveCompanionEntity`). At home that is the launcher SEAT; while away
   // it is this host's OVERLAY.
-  const isInThisWindowRef = useRef(MY_WINDOW === 'main');
-  const [isInThisWindow, setIsInThisWindow] = useState(MY_WINDOW === 'main');
+  const isInThisWindowRef = useRef(readHostingWebviewId() === 'main');
+  const [isInThisWindow, setIsInThisWindow] = useState(readHostingWebviewId() === 'main');
   // #3120 (rework) ST-2 — the ONE hosting predicate (R-3.12), mirrored into a ref
   // so the bridge subscription never re-registers on a presence change.
   const hostedHereRef = useRef(false);
@@ -112,7 +131,7 @@ export const FredoCompanion: React.FC = () => {
       listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
         const { toWindow, x, y } = ev.payload;
 
-        if (toWindow === MY_WINDOW) {
+        if (toWindow === readHostingWebviewId()) {
           if (isInThisWindowRef.current) {
             // Same-window teleport: the active entity (seat at home, overlay when
             // away) plays out → in at the clicked point. No entity mounted (e.g.
@@ -163,6 +182,81 @@ export const FredoCompanion: React.FC = () => {
     };
   }, [markAway, teleport]);
 
+  // ── Spec #3293 ST-2 — the per-webview mirror of the host-owned binding ──────
+  // The HOST owns the binding (`applications/companion_binding`); this window
+  // mirrors it. The mount seed (`companion_binding_get`) covers a window that
+  // opened AFTER the binding was recorded; `companion-binding:changed` keeps the
+  // mirror current; a LOSS raises the ONE loss sentence on whichever surface is
+  // hosting Fredo. This effect NEVER writes the binding — the store's hydration is
+  // host-driven, and no presence/auto-return path touches it (R-3.3).
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let cancelled = false;
+    let offChanged: (() => void) | null = null;
+    let offLost: (() => void) | null = null;
+
+    void (async () => {
+      try {
+        const seed = await adapterBridge.invoke<{ binding: CompanionBinding | null }>(
+          'companion_binding_get',
+        );
+        if (cancelled) return;
+        hydrateCompanionBinding(seed?.binding ?? null);
+        // Spec #3293 ST-3 round 3 (P-4) — a NON-NULL binding hydrates in EVERY
+        // webview, but the installed registry is a per-webview mirror populated by
+        // only two surfaces. Refresh it here so the bound app's display name resolves
+        // in THIS window (the badge renders `bound to <displayName>`, never the raw
+        // id). `void` — it never rejects (the store catches internally). Never on the
+        // submit path (the round-2 bounded-await invariant) and no host broadcast.
+        if ((seed?.binding ?? null) !== null) void refreshInstalledApps();
+
+        const changed = await adapterBridge.listen<CompanionBindingChangedPayload>(
+          COMPANION_BINDING_CHANGED_EVENT,
+          (payload) => {
+            if (!payload) return;
+            const next = payload.binding ?? null;
+            hydrateCompanionBinding(next);
+            // Spec #3293 ST-3 round 3 (P-4) — same refresh whenever a non-null
+            // binding arrives, so a binding written by a teleport in ANOTHER window
+            // still resolves its display name here.
+            if (next !== null) void refreshInstalledApps();
+          },
+        );
+        if (cancelled) {
+          changed();
+          return;
+        }
+        offChanged = changed;
+
+        const lost = await adapterBridge.listen<CompanionBindingLostPayload>(
+          COMPANION_BINDING_LOST_EVENT,
+          (payload) => {
+            if (!payload) return;
+            // ONE fault, ONE sentence (G-505): the shipped loss copy, naming the
+            // app — never the raw window label.
+            const appName =
+              readCompanionAppRefs().find((app) => app.id === payload.binding.appId)?.name ?? '';
+            getActiveCompanionEntity()?.surfaceNotice(boundInstanceGoneReply(appName));
+          },
+        );
+        if (cancelled) {
+          lost();
+          return;
+        }
+        offLost = lost;
+      } catch {
+        // A window without the binding commands (an older host) simply mirrors
+        // nothing: the composer then reads "no binding", which claims nothing.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      offChanged?.();
+      offLost?.();
+    };
+  }, []);
+
   // ── Idle auto-return (host-initiated, distinct from teleport) ──────────────
   // The context requests the return when the host idle timer fires. Play the
   // existing teleport-out leave motion, then settle to hidden after the
@@ -201,10 +295,22 @@ export const FredoCompanion: React.FC = () => {
     notifyInteraction();
     const target = computeTeleportTarget(e.clientX, e.clientY);
     if (IS_TAURI) {
+      // Spec #3293 ST-2 (AC-3) — with NO entity mounted in this window (Fredo is
+      // hosted elsewhere) this host is still the DESTINATION the payload names, so
+      // it records the binding for the clamped landing point. Same ONE
+      // implementation as the entity path, so the gesture and the record agree.
+      const size = AVATAR_SM;
+      void recordTeleportBinding(readHostingWebviewId(), {
+        x: target.x + size.width / 2,
+        y: target.y + size.height / 2,
+      }).catch(() => {
+        // The teleport itself must still run (the binding record is best-effort at
+        // the gesture; a refusal is surfaced where an entity can render it).
+      });
       // Broadcast to all webview windows (including this one) — the destination
       // arrival / source leave both run in the `companion-teleport` listener.
       import('@tauri-apps/api/event').then(({ emit }) => {
-        emit('companion-teleport', { toWindow: MY_WINDOW, x: target.x, y: target.y });
+        emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
       });
     } else {
       // Dev mode: no entity to animate — settle the context directly.

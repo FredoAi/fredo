@@ -14,7 +14,9 @@
       `No app in front of Fredo`, and the context row renders at 24 px.
 - [ ] **S-4: Telemetry Settings accessible** — gear/nav opens the settings dialog with sections visible;
       **Settings → Companion → idle timeout** is readable and settable to `5` (the auto-return lever this
-      suite's live rows depend on).
+      suite's live rows depend on). Read the persisted value BACK —
+      `await window.__TAURI_INTERNALS__.invoke('get_setting', { key: 'Fredo_companion_idle_timeout' })`
+      → `5` (F-7(a) derives its wait from this number, never from an assumed default).
 - [ ] **S-5: Screenshot captured** —
       `tauri_webview_screenshot(format="jpeg", quality=80, filePath=".opencode/tmp/<issue>/e2e/smoke.jpeg")`
       succeeds.
