@@ -33,6 +33,38 @@
 >
 > **Every Rust leg runs through `cargo-isolated.ps1 -Verb test`** — the app is UP during the round and
 > holds the shared target dir's DLL, so a bare `cargo test` dies with `os error 32`.
+>
+> **The overlay's DOM is NOT injectable through the MCP bridge.** Every `execute_js` / `dom_snapshot` /
+> `tauri_webview_screenshot` against `companion-overlay` times out — the window is a RUNTIME-CREATED
+> webview whose JS channel is wedged while its own bundle runs fine — so NO row may be driven by
+> injecting JS into the overlay. The evidence route is (a) the Toolsmith instrument
+> `fixtures/overlay-evidence.ps1`, a raw-WebSocket bridge client that captures the overlay's own
+> viewport NATIVELY from the app process (`-Action Capture -WindowLabel companion-overlay -OutPath …`,
+> no JS gate) and delivers real OS input (`-Action Click -X <x> -Y <y>`, `-Action Type -Text "<text>"`,
+> `-Action Key -Key Enter`, `-SelfTest` for its own controls), and (b) the product's OWN report, logged
+> on the `fredo::companion_overlay` `surface reported` line (and the `resized` line) and read from
+> `telemetry_logs`. A leg that needs a computed style or a DOM attribute inside the overlay is read from
+> the report or from a shipped UNIT PIN — never from an injected script.
+>
+> **The report's `rendered` facts — VERIFIED at `9db0ba9`, and the exact keys/line are below.** The
+> surface's report carries `{ generation, width, height, present, rendered }`
+> (`applications/companion-overlay/overlaySurfaceReport.ts`, `reportOverlaySurface` /
+> `readOverlayRenderedFacts`), and the host deserializes `rendered: Option<OverlayRenderedFacts>`
+> (`infrastructure/companion_overlay.rs`, `#[serde(default, rename_all = "camelCase")]`, so a partial
+> or absent block is still a valid report). **Read the log, not the JSON field names** — the host logs
+> ONE compact summary under the `rendered=` field, with these exact keys:
+> `bodyBackground=<computed body background>; bodyBgToken=<the --body-bg token>; avatar=<x,y,w,h|none>;
+> regionControl=<bool|none>; micControl=<bool|none>; orderConfirm=<bool|none>;
+> replyTextLength=<n|none>`. A value the surface did not report renders as `none` — never an empty
+> string, never a zeroed rect, so `none` is a READING (not measured), never a measured zero.
+> **The facts ride TWO lines, not one:** the READY line (`info!`, `reason="surface-report"`, message
+> *"the companion overlay surface reported (the show gate is open)"*) is emitted **only at first paint**;
+> the RESIZED line (`info!`, `reason="surface-report"`, message *"resized the companion overlay to its
+> painted content"*, carrying `width=` / `height=` **and** `rendered=`) is emitted **when the painted box
+> changes**. So: the box comes from the `resized` line, and a FRESH `rendered=` reading after the first
+> paint requires a box change (which is why F-5 opens the composer to force one). **`present` is NOT a
+> logged field** — it is the gate's input, so presence is read from its OUTCOME (the `hide` line with
+> the `auto-hidden (present:false)` reason, or the show/ready pair), never from a log key.
 
 ## The fixture (identical for every row)
 
@@ -52,21 +84,29 @@
 - [ ] **F-1 [live] The shipped IPC channel re-addresses the arrival onto the overlay.**
       From `main`: `invoke('companion_binding_teleport', {targetLabel:'installed-<id>', appId:'<id>',
       anchorX:120, anchorY:80})` (`applications/companion_binding/commands.rs:139-145`). Then read
-      FOUR channels: `tauri_manage_window action="list"`; `invoke('hosting_screen_rect',
-      {hostingId:'installed-<id>'})` and `{hostingId:'companion-overlay'}`;
-      `tauri_webview_dom_snapshot(windowId="companion-overlay")`; and `.fredo-companion-avatar` in
-      every window.
+      FIVE channels: `tauri_manage_window action="list"`; `invoke('hosting_screen_rect',
+      {hostingId:'installed-<id>'})` and `{hostingId:'companion-overlay'}`; the READY line
+      (`reason="surface-report"`, message "the companion overlay surface reported (the show gate is
+      open)") and, when the box changes, the RESIZED line (same reason, carrying `width=`/`height=`)
+      plus their `rendered=` summary in `telemetry_logs`; a `Capture` of the overlay
+      (`overlay-evidence.ps1 -Action Capture -WindowLabel companion-overlay -OutPath
+      .opencode/tmp/3383/e2e/f1-arrival.png`); and `.fredo-companion-avatar` counts in the windows
+      whose DOM is readable (`main`, the target).
   - **Expected:** the overlay window `companion-overlay` exists; the AVATAR's screen top-left —
-    read INSIDE the overlay as `.fredo-companion-avatar`'s `getBoundingClientRect()` plus
-    `window.screenX/screenY`, × `devicePixelRatio` (the recipe `region-order/functional.md:323`
-    uses) — equals the target's origin + (120, 80) × scale (±2 px); the avatar is present in the
-    overlay and in NO other window; `invoke('companion_binding_get')` reads
+    the overlay window origin (`hosting_screen_rect`) + the `avatar=` rect in the `rendered=` summary
+    (`x,y,w,h`, logical px) × scale — equals the target's origin + (120, 80) × scale (±2 px); the
+    capture shows the avatar painted in the overlay; the READY line fired (the gate opened); the
+    avatar count in `main`/the target is 0; `invoke('companion_binding_get')` reads
     `{appId:'<id>', hostingId:'installed-<id>'}`.
   - **Edge (bind the AVATAR, not the window origin):** the window's origin is
     `avatarTopLeft − seat` (UI/UX §1: the seat is `(8, 8)` resting, `(8, 206)` composer-open), so a
     row asserting "the window origin IS the anchor" would redden a correct implementation. The
     avatar's position is the user-observable and is invariant under either reading — see
-    `## Discussion` for the coordination point the UI/UX section raises against the Architect's §E.3(c).
+    `## Discussion` for the coordination point the UI/UX section raises against the Architect's §E.3c.
+  - **Edge (the overlay's DOM is not readable):** do NOT call `tauri_webview_dom_snapshot` /
+    `execute_js` with `windowId="companion-overlay"` — that channel times out on this runtime-created
+    webview. The avatar's position comes from the report + the window origin, and the capture is the
+    visual leg; a leg that prescribes a DOM read inside the overlay is undrivable as written.
   - **Control (FAIL):** on the pre-change tree no overlay exists — the rect read is `null` and the
     avatar sits in `main`. **The defect this row exists for:** a build that re-addresses with a
     window-targeted emit instead of the global one leaves the source window's LEAVE branch unrun
@@ -89,48 +129,87 @@
     must be a SIBLING of that `<button>` with its own name — a nested `<button>` is invalid
     interactive nesting and puts two actions on one hit target.
 
-- [ ] **F-3 [live] The overlay is anchored at the requested point and its WINDOW BOX follows the
-      painted content.**
+- [ ] **F-3 [live] + [seam] The overlay is anchored at the requested point and its WINDOW BOX follows
+      the painted content.**
       Drive F-1 twice with different anchors — (120, 80), then (300, 220) — and read in TWO surface
-      states (avatar only; composer open). Per reading: the avatar's screen top-left, the window's
-      inner box (`window.innerWidth`/`innerHeight`), and the target's client rect.
-  - **Expected:** each arrival's AVATAR top-left tracks ITS anchor (±2 px). The window's inner box
-    equals the painted union + the 8 px gutter and sits INSIDE `[96 × 116, 576 × 314]` — the resting
-    state reads ~96 × 116, the composer-open state ~416 × 314, and it is NEVER fixed at the
-    576 × 314 ceiling.
+      states (avatar only; composer open). Per reading take THREE instruments: the window origin from
+      `invoke('hosting_screen_rect', {hostingId:'companion-overlay'})` (physical px); the MEASURED
+      painted box from the RESIZED line's `width=`/`height=` (message "resized the companion overlay to
+      its painted content") and the `avatar=` rect in the same line's `rendered=` summary, read from
+      `telemetry_logs`; and a `Capture` of the overlay's own viewport
+      (`overlay-evidence.ps1 -Action Capture -WindowLabel companion-overlay -OutPath
+      .opencode/tmp/3383/e2e/f3-<anchor>.png`). The avatar's on-screen top-left is window origin + the
+      `avatar=` rect × scale.
+  - **Expected:** each arrival's AVATAR top-left tracks ITS anchor (±2 px) — the `[seam]` half from the
+    report, the `[live]` half from the capture (the avatar sits at the SAME place in the window in both
+    states). The measured box sits INSIDE `[96 × 116, 576 × 314]` — the resting report reads
+    ~96 × 116, the composer-open report ~416 × 314 — and is NEVER fixed at the 576 × 314 ceiling.
+    **A box that never changes emits NO `resized` line**: the resting box must therefore be read from
+    the FIRST line that carries `width=`/`height=`, and its absence is a reading (no resize), not a
+    missing measurement.
   - **Control (FAIL):** a window fixed at the declared ceiling passes "drawn over the target" and
     reddens this row — and it blocks every click in that rectangle over the third-party app while
     Fredo merely sits there (UI/UX §1 refuses it by name). A window sized to the TARGET's rect is the
     other forbidden shape (it swallows clicks meant for the app, contradicting R-2.2). An overlay
     pinned to a fixed screen position ignores the anchor: the SECOND arrival reads the FIRST anchor.
-  - **Edge:** record all three readings. A scale-factor mistake reads a constant offset proportional
-    to the anchor; a seat/frame mistake a constant offset independent of it.
+  - **Edge:** record all three readings. A scale-factor mistake reads a constant offset proportional to
+    the anchor; a seat/frame mistake a constant offset independent of it. The capture is the only
+    channel that shows the RENDERED state — do not substitute a geometry read for it.
 
-- [ ] **F-4 [live] Exactly ONE companion, before / during / after.**
-      Count `.fredo-companion-avatar` in `main`, in the target and in the overlay at three instants:
-      before the teleport, immediately after the overlay paints, and after the arrival settles.
-  - **Expected:** 1 / 1 / 1 — the source window's companion LEAVES as the overlay's ARRIVES.
+- [ ] **F-4 [live] + [seam] Exactly ONE companion, before / during / after.**
+      Count `.fredo-companion-avatar` in `main` and in the target (both DOM-readable) at three
+      instants — before the teleport, immediately after the overlay paints, after the arrival settles —
+      and read the OVERLAY's own half from the product: the READY line (the surface mounted and the gate
+      opened) plus a `Capture` of the overlay viewport showing the avatar. Presence is read from the
+      gate's OUTCOME, never from a log key — `present` is the gate's input, and `present:false` would
+      show up as a `hide` line with the `auto-hidden (present:false)` reason instead of a ready/show.
+  - **Expected:** `main` 1 → 0 → 0, the target 0 → 0 → 0, and the overlay PRESENT — the ready line at
+    the second and third instants and the avatar visible in its capture — i.e. 1 / 1 / 1 across all
+    windows, with the source window's companion LEAVING as the overlay's ARRIVES.
   - **Control (FAIL):** the window-targeted-emit defect reads 2 during, 1 after; a build that clears
-    the source without delivering to the overlay reads 0 during, 1 after (the companion vanished).
+    the source without delivering to the overlay reads 0 during, 1 after (the companion vanished) and
+    the overlay's ready line never arrives (the capture shows an empty window).
   - **Edge:** the window list witnesses WHICH window hosts it; a second `main`-labelled window is a
-    different defect (identity), not this one.
+    different defect (identity), not this one. The overlay's count is NEVER read by injecting JS — its
+    JS channel is wedged; the report + capture are the two channels.
 
-- [ ] **F-5 [live] A turn addressed to the overlay returns its reply ON the overlay.**
-      In the overlay: focus `[data-testid="fredo-companion-composer-input"]` (focus step disclosed —
-      G-482), type a short prompt, activate `[data-testid="fredo-companion-composer-submit"]`; wait
-      for the SETTLED observable — `[data-testid="fredo-companion-surface"]` carrying reply text —
-      then read `data-companion-grounded-app` and the turn's `companion.injection` span.
-  - **Expected:** the reply renders on the OVERLAY's surface (and `main` shows none);
-    `data-companion-grounded-app` = the installed app id; the span carries
-    `boundHostingId='installed-<id>'` (read through the `telemetry-query` skill).
+- [ ] **F-5 [live] A turn addressed to the overlay returns its reply ON the overlay — driven with real
+      OS input, read from a native capture and the product's own report.**
+      Four steps, each an instrument run (record every exit code):
+      (1) **activate the target** — `overlay-evidence.ps1 -Action Click -X <cx> -Y <cy>` at the target's
+      centre (`cx = rect.x + rect.width/2`, `cy = rect.y + rect.height/2`, from
+      `hosting_screen_rect{hostingId:'installed-<id>'}`; absolute screen = physical px);
+      (2) **open + focus the overlay's composer** — a second `-Action Click` at the avatar's centre:
+      overlay window origin (`hosting_screen_rect{hostingId:'companion-overlay'}`) + the report's
+      `avatarRect` × scale. *Fallback, disclosed:* the overlay window box's own centre lies inside the
+      resting avatar (8 px gutter around an 80 × 100 avatar) — record which point was used;
+      (3) **type the turn** — `-Action Type -Text "hello from the overlay"`, then `-Action Key -Key
+      Enter`;
+      (4) **read the settle** — `-Action Capture -WindowLabel companion-overlay -OutPath
+      .opencode/tmp/3383/e2e/f5-reply.png` (look at the image), the turn's `companion.injection` span,
+      and a FRESH `rendered=` reading. The facts ride the READY line only at FIRST PAINT and the RESIZED
+      line only on a BOX CHANGE, so force one: open the composer with a fourth `-Action Click` on the
+      avatar (the box grows → a `resized` line carrying `rendered=`) and read `replyTextLength=`. If
+      opening the composer dismisses the reply, record that reading and take the LATEST line that
+      carries `rendered=`.
+  - **Expected:** the CAPTURE shows reply text rendered on the overlay's own surface (and `main` shows
+    none), `replyTextLength > 0` on the fresh `rendered=` line, and the span carries
+    `boundHostingId='installed-<id>'` (read through the `telemetry-query` skill). All three are
+    required — the capture is the visual leg, the report and the span are the machine legs. A
+    `replyTextLength=none` value means the surface did not report it (**NOT MEASURED**), never a
+    measured zero; a `0` is a measured empty reply surface and IS a FAIL for this row.
   - **Control (FAIL):** an overlay capability missing `allow-llm-chat-with-skills` or
-    `allow-llm-chat-with-status` refuses the turn (a permission error and an empty surface) — the
-    defect world for the plan's `## API Contracts §2` entries **5-6**. **`allow-llm-chat` is
-    deliberately ABSENT (no production caller — the companion reaches only `llmChatWithStatus` and
-    `llmChatWithSkills`), so its absence is the CORRECT world and must never be read as a defect.**
-    A build that renders the reply in `main` leaves the overlay surface empty.
-  - **Edge:** read the reply at its SETTLED value, never at the submit call (G-528). The span is this
-    row's live-telemetry receipt; the developer's unit pin is corroboration, never a substitute.
+    `allow-llm-chat-with-status` refuses the turn — an empty capture AND `replyTextLength === 0` (or no
+    report line at all) — the defect world for the plan's `## API Contracts §2` entries **5-6**.
+    **`allow-llm-chat` is deliberately ABSENT (no production caller — the companion reaches only
+    `llmChatWithStatus` and `llmChatWithSkills`), so its absence is the CORRECT world and must never be
+    read as a defect.** A build that renders the reply in `main` leaves the overlay capture empty.
+  - **Edge:** read the reply at its SETTLED value, never at the submit call (G-528). An instrument exit
+    2 (REFUSED) or 3 (FAILED_DRIVE) is a FAILED DRIVE, never a product FAIL — the input may simply not
+    have been delivered to an unfocused window (the Windows foreground lock). If step (2)'s click does
+    not focus the composer (the capture shows no composer), record the leg UNVERIFIED-by-method with
+    the click's `CURSOR_AT` / `SENDINPUT_SENT` readings, never a FAIL. The span is this row's
+    live-telemetry receipt; the developer's unit pin is corroboration, never a substitute.
 
 - [ ] **F-6 [live] The overlay's own command is REFUSED everywhere else (least privilege, behaviourally).**
       **UNARMED FIRST:** from `main`,
@@ -199,52 +278,71 @@
     leg is UNVERIFIED-by-method. Record the host's monitor list and every scale factor AS the
     blocker. The predicate is the product's own (two different scales), never a stricter one (G-535).
 
-- [ ] **F-11 [live] Restore from minimize re-reads live geometry.**
+- [ ] **F-11 [live] + [seam] Restore from minimize re-reads live geometry.**
       Minimize the target with the harness
       (`powershell -File .opencode/tests/companion-overlay/fixtures/window-control.ps1 -Action Minimize
       -TitleMatch "<target title>"` — exit 0 and `AFTER_ICONIC=True`), then restore it
-      (`-Action Restore` — exit 0 and `AFTER_ICONIC=False`). Read both rects and the transition lines
-      after each step.
-  - **Expected:** while the target is minimized the overlay is hidden (a minimized target is not
-    frontmost); on restore it is re-shown at the RESTORED geometry — not a cached rect — and the
-    transition lines carry the two reasons.
-  - **Control (FAIL):** a build that re-shows at a stale rect reads the pre-minimize origin after a
-    restore that changed it (drive: minimize → move → restore, and assert the NEW anchor).
+      (`-Action Restore` — exit 0 and `AFTER_ICONIC=False`). After EACH step read: the overlay's rect
+      (`hosting_screen_rect{hostingId:'companion-overlay'}`, still a rect while hidden), the transition
+      line, the latest `width=`/`height=` and `rendered=` summary from `telemetry_logs`, and — after the
+      restore only — a `Capture` of the overlay viewport.
+  - **Expected:** while the target is minimized the overlay is HIDDEN (a minimized target is not
+    frontmost) — `hosting_screen_rect` still returns a rect (a hidden window keeps its geometry), so
+    the HIDE reading is the transition line with its reason, never the rect; on restore the overlay is
+    re-shown at the RESTORED geometry (not a cached rect), a fresh `resized` line carries the new
+    `width=`/`height=`, and the capture shows the surface painted again.
+  - **Control (FAIL):** a build that re-shows at a stale rect reads the pre-minimize anchor after a
+    restore that changed it (drive: minimize → move → restore, and assert the NEW anchor); a build that
+    never re-shows leaves the post-restore capture empty while its transition line claims a show.
   - **Edge:** the harness refuses on an absent/ambiguous subject (exit 2) — a REFUSAL is a failed
     drive, never a PASS; `RESULT=FAILED_DRIVE` (exit 3) is a failed drive too, never a product
-    finding. Record the harness's `TARGET_HWND`, `TARGET_TITLE` and exit code.
+    finding. Record the harness's `TARGET_HWND`, `TARGET_TITLE` and exit code. Do NOT attempt a capture
+    of the HIDDEN window — its viewport is not the reading; the line + the report are.
 
 - [ ] **F-12 [live] The overlay HIDES when the target is no longer frontmost.**
       With the state live, activate another window over the target (open `app-wireframe`, or the
-      Settings window — a newly opened window takes OS focus). Read THREE channels: the
-      `fredo::companion_overlay` transition line, a NATIVE screenshot of the overlay's rect, and the
-      window list.
-  - **Expected:** the overlay is NOT painted over the covering window (the native screenshot shows
-    the covering window where the overlay was); the transition line reads a HIDE carrying its reason
-    (target lost focus); the companion does not move elsewhere and is not dimmed in place.
-  - **Control (FAIL):** the pre-change tree has no overlay; the DEFECT world is a build that never
-    hides — the screenshot shows the avatar floating over the WRONG application.
-  - **Edge:** a geometry read is NOT evidence of hiding (a hidden window keeps its rect — G-520).
-    Bind the screenshot + the transition line, and record the window list's visibility field only as
-    CORROBORATION (do not assume the list carries one).
+      Settings window — a newly opened window takes OS focus). Read, IN THIS ORDER:
+      (1) the `fredo::companion_overlay` transition line — a `hide` carrying its reason
+      (`target-lost-focus`);
+      (2) the window list (`tauri_manage_window action="list"`) and
+      `hosting_screen_rect{hostingId:'companion-overlay'}` — the window still exists (a hidden window
+      keeps its geometry, which is exactly why geometry is not the reading);
+      (3) the report going SILENT — no fresh `rendered=` / `resized` line after the hide's timestamp (a
+      flapping build that hides and re-shows re-reports);
+      (4) ONLY NOW, as CORROBORATION, a `Capture` of the overlay viewport
+      (`-OutPath .opencode/tmp/3383/e2e/f12-hidden.png`).
+  - **Expected:** the hide line carries `target-lost-focus`; the window still exists with its rect; no
+    fresh report follows the hide; the corroborating capture shows no painted surface (a hidden webview
+    captures empty/black, so its content is corroboration, never the primary reading). The companion
+    does not move elsewhere and is not dimmed in place.
+  - **Control (FAIL):** the pre-change tree has no overlay; the DEFECT world is a build that never hides
+    — no `hide` line at all, and (taken LAST) a capture that still shows the avatar floating over the
+    covering application.
+  - **Edge (the false-PASS world, stated so it cannot be reintroduced):** the shipped SHELL-process
+    desktop capture (`fixtures/capture-screen.ps1`) STEALS the OS foreground, and the overlay correctly
+    hides when its target is not frontmost — so a capture taken BEFORE the hide reading would CAUSE the
+    hide it is meant to witness, and the defect world and the correct world would read identically
+    (G-520). **Never take the screenshot first.** A geometry read is likewise not evidence of hiding,
+    and the window list's visibility field is CORROBORATION only (do not assume the list carries one).
 
-- [ ] **F-13 [live] The overlay RESTORES when the target returns to the front.**
-      Hide (F-12), MOVE the target while hidden, then bring the target back with the sanctioned focus
-      substitution (one-shot `SetForegroundWindow` on its handle, disclosed — G-482). Read the same
-      three channels.
-  - **Expected:** the overlay is painted again at the target's LIVE geometry (the NEW avatar anchor,
-    not the stale one); the transition line reads a SHOW/restore with its reason; and NO arrival
-    motion plays — the window was HIDDEN, not unmounted, so it re-paints the state it was in
-    (UI/UX state 7).
-  - **Control (FAIL):** a build that never restores leaves the surface unpainted; a build that
+- [ ] **F-13 [live] + [seam] The overlay RESTORES when the target returns to the front.**
+      Hide (F-12), MOVE the target while hidden, then bring the target back with the harness's
+      `-Action Foreground -TitleMatch "<target title>"` (the sanctioned substitution, disclosed —
+      G-482; record `FOREGROUND_IS_TARGET`). Read the same three channels, plus a `Capture` of the
+      overlay viewport and the latest `width=`/`height=` + `rendered=` from `telemetry_logs`.
+  - **Expected:** the overlay is painted again at the target's LIVE geometry (the NEW anchor, not the
+    stale one) — the capture shows the surface, a fresh `resized` line carries the new box, the
+    transition line reads a SHOW/restore with its reason — and NO arrival motion plays: the window was
+    HIDDEN, not unmounted, so it re-paints the state it was in (UI/UX state 7).
+  - **Control (FAIL):** a build that never restores leaves the post-restore capture empty; a build that
     re-shows at a CACHED anchor reads the pre-hide position after the move-while-hidden (the
-    discriminating reading); a build that re-MOUNTS the surface replays the teleport-in animation —
-    the reading that distinguishes state 7 from state 2.
+    discriminating reading); a build that re-MOUNTS the surface replays the teleport-in animation — the
+    reading that distinguishes state 7 from state 2.
   - **Edge:** `tauri_manage_window action="focus"` needs `tauri-plugin-mcp-bridge` 0.13 and
     `Cargo.toml:125` pins `0.12`, so the OS-level substitution is the expected path; disclose it
-    verbatim. If neither the action nor the substitution is available, record UNVERIFIED-by-method
-    with the refusal text — never a FAIL of the product (G-482: a lost-focus symptom is an
-    ENVIRONMENT finding first).
+    verbatim. If neither the action nor the substitution succeeds
+    (`FOREGROUND_IS_TARGET=False`), record UNVERIFIED-by-method with the refusal/reading — never a FAIL
+    of the product (G-482: a lost-focus symptom is an ENVIRONMENT finding first).
 
 - [ ] **F-14 [live] The overlay's OWN focus is excluded from the covering test.**
       Foreground the OVERLAY itself (the same sanctioned substitution, on the overlay's handle). Read
@@ -299,22 +397,25 @@
     row exists to prevent (G-584). Record the target, the count and the level of every line read.
 
 - [ ] **F-17 [live] The overlay window loads the overlay ROUTE and nothing else, and knows its label.**
-      In the overlay read `document.querySelectorAll('[data-testid^="launcher-"]').length`,
-      `document.querySelector('#fredo-launcher-grid')`, `.fredo-companion-avatar`, and
-      `window.__TAURI_INTERNALS__.metadata.currentWebview.label`.
-  - **Expected:** zero launcher nodes, no grid, the companion mounted, label exactly
-    `companion-overlay`, and a DOM snapshot with no `Home` tree.
+      Two channels, neither an injected script: (a) `-Action Capture -WindowLabel companion-overlay
+      -OutPath .opencode/tmp/3383/e2e/f17-route.png` — look at the image; (b) the label from
+      `tauri_manage_window action="list"` (the overlay's own entry), cross-read with
+      `hosting_screen_rect{hostingId:'companion-overlay'}` returning a rect (the window answers to that
+      label).
+  - **Expected:** the capture shows NO launcher (no grid, no installed-app tiles, no launcher search
+    box), NO `Home` content and NO toast chrome — only the companion surface on transparency; the
+    window list carries exactly `companion-overlay`; and the rect read answers for that label.
   - **Control (FAIL):** pre-change `Router.tsx` has no `overlay` branch and falls through to
-    `<Home />` (`Router.tsx:24-27`) — the overlay renders the LAUNCHER inside a small transparent
-    always-on-top box. The label read is the second discriminator: the identity resolver must not be
-    bypassed.
+    `<Home />` (`Router.tsx:24-27`) — the capture shows the LAUNCHER inside a small transparent
+    always-on-top box. The label read is the second discriminator: an identity resolver that bypassed
+    the label would answer a different window (or none).
   - **Edge:** `<Toaster />` (`main.tsx:69`) is now gated on the overlay-identity predicate (ST-4 owns
-    `main.tsx`), so assert it POSITIVELY: identify the Toaster's root node in `main` (where it IS
-    mounted — read the shipped component's rendered node once), then assert that node is ABSENT in the
-    overlay with no visible toast chrome, while every OTHER window still mounts it. The close is that
-    the gate is identity-scoped, not a global removal. The GATED-MOUNT form is the implemented
-    contract (ST-4 owns `main.tsx`); a build that instead keeps the mount present-but-inert is a
-    DIVERGENCE to report to the Orchestrator (G-463), not a silent pass.
+    `main.tsx`), so assert it POSITIVELY from the two channels: the overlay's CAPTURE shows no toast
+    chrome, and the same node IS visible in `main`'s own DOM (read it there once, where the DOM is
+    readable) while every OTHER window still mounts it. The close is that the gate is identity-scoped,
+    not a global removal. The GATED-MOUNT form is the implemented contract; a build that instead keeps
+    the mount present-but-inert is a DIVERGENCE to report to the Orchestrator (G-463), not a silent
+    pass.
 
 - [ ] **F-18 [structural] The route and the dev-server identity branch are pinned.**
       `pnpm --filter @fredo/ui exec vitest run src/app/routes/__tests__/Router.test.tsx
@@ -447,23 +548,30 @@
     the committed assertion plus a `read` of the named files — a row prescribing a search is
     undrivable as written. State in the receipt that the `read` covered all five paths, by path.
 
-- [ ] **F-24 [live] The overlay's teleport gesture is disabled, its denial leaves a trace, and its
-      copy stops advertising it.**
-      In the overlay, dispatch the teleport gesture the shipped emitters use (Ctrl+pointerdown +
-      contextmenu, as the companion suite drives it); read `tauri_read_logs(source="console")` and
-      the transition log. Then read the avatar's `title` attribute in the overlay AND in `main`.
-  - **Expected:** no `companion-teleport` is emitted from the overlay (it holds no
-    `core:event:allow-emit`); NO unhandled rejection appears; a log/surface line records the refusal;
-    the overlay's `title` carries the shipped `Click to chat` and `Double-click to play
-    Tic-Tac-Toe` clauses and NOT the `Ctrl+right-click to teleport` clause, while every other window
-    keeps the teleport clause.
-  - **Control (FAIL):** a build that leaves the gesture active produces a denied-emit rejection with
-    NO trace — the silent-suppression shape G-584 forbids; a build that lets the emit succeed
-    reddens the ACL (it would need `allow-emit`, which §2 asserts absent); a build that leaves the
-    teleport clause in the overlay's `title` advertises a control that does not exist there (G-475:
-    copy describes the effect in the surface it sits in).
-  - **Edge:** the gesture is a POINTER path — dispatch programmatic PointerEvents rather than
-    `tauri_webview_interact` (G-021/G-482).
+- [ ] **F-24 [structural] + [live] The overlay's teleport gesture is disabled, its denial leaves no
+      rejection, and its copy stops advertising it.**
+      Three readings, none of them an injected script (the overlay's JS channel is wedged):
+      (a) **structural** — `read` `FredoCompanion.tsx:334-340`: the gesture handler returns EARLY for
+      `isCompanionOverlayWindow()`, so in the overlay it neither records a binding nor emits nor
+      rejects; and `read` `CompanionEntity.tsx:2873-2877`: the avatar's `title` is
+      `'Click to chat | Double-click to play Tic-Tac-Toe'` for the overlay and the shipped
+      `… | Ctrl+right-click to teleport` form everywhere else;
+      (b) **ACL** — the ordered capability list (F-20) carries no `core:event:allow-emit`;
+      (c) **live** — a `Capture` of the overlay (`-Action Capture -WindowLabel companion-overlay
+      -OutPath .opencode/tmp/3383/e2e/f24-chrome.png`) shows the avatar's chrome with no teleport
+      affordance, and the round's `fredo::companion_overlay` log has NO refused-emit `warn!` line for
+      the overlay (nothing was attempted).
+  - **Expected:** the early return is present and names the overlay identity; the overlay's title omits
+    the teleport clause while every other window keeps it; no `allow-emit` in the ACL; the capture shows
+    no teleport affordance; no refused-emit warning.
+  - **Control (FAIL):** a build that drops the identity gate from the gesture handler emits from the
+    overlay (needing `allow-emit`, which §2 asserts absent) — the ACL row reddens and the log gains a
+    refused-emit line; a build that leaves the teleport clause in the overlay's `title` advertises a
+    control that does not exist there (G-475: copy describes the effect in the surface it sits in).
+  - **Edge:** the GESTURE ITSELF is no longer drivable in the overlay (its JS channel is wedged, so no
+    PointerEvent can be dispatched there) — the row's drive is the source read + the capture, and the
+    behaviour it protects is covered by the ACL row. A row that still prescribes a dispatch in the
+    overlay is undrivable as written.
 
 - [ ] **F-25 [document] The named residual is DISCLOSED, never claimed solved.**
       Read the posted `## Triage Plan` and the round's `## Tests Runs` verdict for the residual
@@ -479,58 +587,86 @@
 ## The pinned design and the perceptual a11y rows
 
 - [ ] **F-27 [pin] The rendered overlay IS "Away Seat on Foreign Ground" — the shipped away surface in
-      a transparent frame, not a redesigned one.**
-      With the overlay resting over the target, read INSIDE the overlay:
-      `getComputedStyle(document.body).backgroundColor`;
-      `getComputedStyle(document.documentElement).getPropertyValue('--body-bg')`;
-      `.fredo-companion-avatar`'s rect; with the composer open, its card radius, the textarea's
-      font-size/line-height and the chips' type; in the reply state, the bubble's radius and text
-      size; any `[data-testid^="launcher-"]` node or visible toast chrome;
-      `window.innerWidth`/`innerHeight`.
-  - **Expected:** body background `rgba(0, 0, 0, 0)` (transparent — the third-party app shows
-    through) WHILE `--body-bg` is NON-EMPTY on `documentElement` (so `bg.surface` / `accent.border`
-    still resolve inside the cards); the avatar box 80 × 100 at an 8 px gutter (resting window box
-    ~96 × 116); composer card `md` radius with 13 px/18 px textarea and 11 px/16 px chips; bubble
-    `14px` radius with 12 px text; no launcher node and no visible toast chrome; the window's own
-    show/hide INSTANT (no frame animation).
+      a transparent frame, not a redesigned one. Both halves are required: `[seam]` + `[live]`.**
+      **`[seam]` half — the product's OWN measurement**, read from the `rendered=` summary on the
+      `fredo::companion_overlay` lines in `telemetry_logs` (the READY line at first paint, the RESIZED
+      line on a box change — its `width=`/`height=` are the measured box): the keys are
+      `bodyBackground=` (the body's computed background), `bodyBgToken=` (the `--body-bg` token on
+      `documentElement`), and `avatar=` (`x,y,w,h`, logical px). **`[live]` half — the `Capture`** of
+      the overlay viewport (`-Action Capture -WindowLabel companion-overlay -OutPath
+      .opencode/tmp/3383/e2e/f27-rest.png`, and a second with the composer open) showing what a user
+      actually sees.
+  - **Expected:** `bodyBackground === 'rgba(0, 0, 0, 0)'` (transparent — the third-party app shows
+    through) WHILE `bodyBgToken` is NON-EMPTY (so `bg.surface` / `accent.border` still resolve inside
+    the cards); `avatarRect` is an 80 × 100 box at an 8 px gutter and the resting box is ~96 × 116; the
+    capture shows the avatar on transparency, the shipped composer card (`md` radius, 13 px/18 px
+    textarea, 11 px/16 px chips) and the shipped bubble (`14px` radius, 12 px text), with NO launcher
+    and NO toast chrome; the window's own show/hide is INSTANT (no frame animation in the capture
+    pair).
   - **fails if:** the body paints `--body-bg` (an opaque rectangle covering the third-party app — the
-    defect that passes every functional row in this file), or a card renders a default Chakra
-    radius/shadow/font stack instead of the shipped values, or the resting box reads the
-    576 × 314 ceiling, or the avatar renders at a size other than 80 × 100.
+    defect that passes every functional row in this file), or `bodyBgToken` is empty (transparent
+    because the theme never loaded), or a card renders a default Chakra radius/shadow/font stack
+    instead of the shipped values, or the resting box reads the 576 × 314 ceiling, or the avatar
+    renders at a size other than 80 × 100, or the capture shows launcher/toast chrome.
   - **Edge:** the body paint is set at FOUR sites in `ThemeProvider.tsx` (`:409`, `:428`, `:459`,
-    `:520`) — read the COMPUTED value, never the source. The two halves are independent assertions
-    and BOTH are required: a body left transparent because the theme failed to load is not the pin.
+    `:520`) — the report's `bodyBackground` is the computed value at those sites, so a build that gates
+    only one of them shows up as a non-transparent reading. The two halves are INDEPENDENT assertions:
+    a body left transparent because the theme failed to load passes the capture and fails
+    `bodyBgToken`, which is why both are required. A `[seam]` green alone is never the pin (G-583).
 
-- [ ] **A11Y-FOCUS (F-28) [live]** — judged on the overlay's interactive chrome (composer textarea,
-      Send, Close, Undo, the avatar's click affordance) under keyboard focus, in BOTH shipped theme
-      presets. The row DEFINITION is single-sourced in `playbooks/qa-expert.md` ("Perceptual a11y
-      rows") and is not restated here.
-  - **Expected:** every focusable control shows a visible focus indicator in BOTH presets.
-  - **Control (FAIL):** a control with no visible indicator in either preset; a build that drops the
-    composer's focus ring because the surface is "floating".
-  - **Edge:** the overlay's composer holds NO mic and NO region toggle (regression R-9) — do not
-    judge controls that must not be there.
+- [ ] **A11Y-FOCUS (F-28) [live] + [structural]** — judged on the overlay's interactive chrome (composer
+      textarea, Send, Close, Undo, the avatar's click affordance) in BOTH shipped theme presets. The row
+      DEFINITION is single-sourced in `playbooks/qa-expert.md` ("Perceptual a11y rows") and is not
+      restated here.
+      **`[live]` half:** open the composer, move focus with REAL OS input
+      (`overlay-evidence.ps1 -Action Key -Key Tab`, repeated), and `Capture` the overlay after each stop
+      (`-OutPath .opencode/tmp/3383/e2e/f28-focus-<n>.png`) — the focus indicator is a RENDERED
+      property, so the capture is the reading. **`[structural]` half:** the shipped `CompanionComposer`
+      unit-pin family (`pnpm --filter @fredo/ui exec vitest run` on it), quoting the test names that
+      assert the focus treatment — the COMPUTED-style half is the unit pin, never a DOM injection into
+      the overlay.
+  - **Expected:** every focus stop in the capture shows a visible indicator in BOTH presets, and the
+    unit-pin run is green with its names quoted.
+  - **Control (FAIL):** a control with no visible indicator in either preset's capture; a build that
+    drops the composer's focus ring because the surface is "floating"; a unit-pin run that does not
+    exist or does not assert a focus treatment.
+  - **Edge:** the overlay's composer holds NO mic and NO region toggle (regression R-9) — do not judge
+    controls that must not be there. If a `Tab` press reports `EVENTS_SENT` below `EXPECTED_EVENTS`
+    (exit 3), the input was not delivered: record a FAILED DRIVE, not a missing ring.
 
-- [ ] **A11Y-REDUCED-MOTION (F-29) [live]** — judged on the overlay's arrival/leave and card motion
-      under the `reduce` preference, read from the loaded CSSOM plus
-      `matchMedia('(prefers-reduced-motion: reduce)').matches` (the live FLIP is undrivable — no
-      media-emulation lever). Definition single-sourced in the playbook.
-  - **Expected:** no `animation`/`transition` runs on the overlay's surface under the reduce rule, AND
-    the owning sub-task carries the static/unit pin (the shipped `CompanionComposer.reducedMotion.test.ts`
-    family is the precedent).
-  - **Control (FAIL):** motion still running under reduce AND no owning pin — the shipped
-    reduced-motion presentation switch is PRESERVED, so a build that ignores it reddens.
-  - **Edge:** the window's own show/hide must be INSTANT regardless (UI/UX §1) — a window-frame
-    animation reddens even outside the reduce case.
+- [ ] **A11Y-REDUCED-MOTION (F-29) [structural] + [live]** — judged on the overlay's arrival/leave and
+      card motion under the `reduce` preference. Definition single-sourced in the playbook.
+      **`[structural]` half (the deciding one):** the shipped reduced-motion unit-pin family —
+      `CompanionComposer.reducedMotion.test.ts` and the sibling presentation pins — run and quoted by
+      name with their exit line; the COMPUTED media query / animation properties are read THERE, not by
+      injecting a script into the overlay. **`[live]` half:** a `Capture` pair of the overlay's arrival
+      and resting state (`-OutPath .opencode/tmp/3383/e2e/f29-arrive.png` / `f29-rest.png`) showing the
+      surface renders identically to the normal run.
+  - **Expected:** the unit-pin run is green and NAMES the reduce-rule assertions; the capture pair shows
+    no animation artefact between arrival and rest, and the window's own show/hide is INSTANT.
+  - **Control (FAIL):** motion still running under reduce AND no owning pin; a unit-pin run whose names
+    do not mention the reduce rule; a window-frame animation (reddens even outside the reduce case,
+    UI/UX §1).
+  - **Edge:** the live preference FLIP is undrivable (no media-emulation lever), so the `reduce` state
+    itself is NOT observed live — say so in the receipt and let the unit pin carry it (G-538: the
+    computed-style half is a pin, never an injected DOM read).
 
-- [ ] **A11Y-TARGET-SIZE (F-30) [live]** — measured once on each rendered INTERACTIVE element in the
-      overlay (Send, Close, Undo, the textarea, the avatar's click target), theme-independent.
+- [ ] **A11Y-TARGET-SIZE (F-30) [live] + [structural]** — measured on each rendered INTERACTIVE element
+      in the overlay (Send, Close, Undo, the textarea, the avatar's click target), theme-independent.
       Definition single-sourced in the playbook.
-  - **Expected:** every interactive control measures ≥ 24 × 24 CSS px.
-  - **Control (FAIL):** an interactive control under 24 × 24 (e.g. a 20 × 20 chip). **And the
-    inverse control that MUST NOT fail:** a decorative, non-interactive element at the same size (the
-    avatar's icon glyph, a bubble glyph) is not a failure.
-  - **Edge:** the composer is 400 px wide by design — measure the CONTROLS, not the card.
+      **`[live]` half:** `Capture` the composer state and read the controls' rendered size off the image
+      using the composer's declared 400 CSS px width as the scale reference (the image's composer width
+      in px / 400 = px per CSS px), reporting each control's CSS-px size. **`[structural]` half:** the
+      shipped `CompanionComposer` unit-pin family's declared control sizes, quoted by name — the
+      computed-style half is a pin, not a DOM injection.
+  - **Expected:** every interactive control measures ≥ 24 × 24 CSS px in BOTH readings (the image
+    arithmetic and the unit pin agree).
+  - **Control (FAIL):** an interactive control under 24 × 24 (e.g. a 20 × 20 chip). **And the inverse
+    control that MUST NOT fail:** a decorative, non-interactive element at the same size (the avatar's
+    icon glyph, a bubble glyph) is not a failure.
+  - **Edge:** the composer is 400 px wide by design — measure the CONTROLS, not the card. State the
+    scale factor the arithmetic used; a capture at a different zoom makes the raw pixel count
+    meaningless.
 
 ## The window must disappear WITH the surface (UI/UX state 6)
 
@@ -550,41 +686,62 @@
 
 ## The overlay's suppressed surfaces (no emit, no out-of-scope controls)
 
-- [ ] **F-32 [live] The overlay emits NO `companion-presence`, and its inability to emit leaves no
-      unhandled rejection.**
-      Install listeners FIRST, in `main` and in one other built-in window:
+- [ ] **F-32 [live] + [structural] The overlay emits NO `companion-presence`, and its inability to emit
+      leaves no unhandled rejection.**
+      **`[live]` half:** install listeners FIRST, in `main` and in one other built-in window:
       `__TAURI__.event.listen('companion-presence', e => window.__qa3383.push(e.payload))` — record the
       installed listener count (a listener installed AFTER the drive sees nothing and reads as a false
       pass). Then drive four steps: arrival (F-1), hide (F-12's lever), show (F-13's lever), idle settle
-      (F-31's configured timeout). Read both arrays and `tauri_read_logs(source="console")` after each.
+      (F-31's configured timeout). Read both arrays and `tauri_read_logs(source="console")` after each,
+      and `Capture` the overlay after the arrival (it is present and painted, so it is demonstrably
+      running its bundle — the suppression is not "the overlay never mounted").
+      **`[structural]` half:** `read` `CompanionContext.tsx:541-556` — `emitPresence` returns EARLY for
+      `isCompanionOverlayWindow()` and the remaining emit path carries a `.catch` that LOGS a refused
+      broadcast, so an attempted emit cannot become an unhandled rejection.
   - **Expected:** ZERO payloads whose `from` is `companion-overlay`; NO unhandled rejection on any of
-    the four steps; every OTHER window still broadcasts — its own `from` entries DO appear (the
-    non-vacuity close: the suppression is identity-scoped, not global).
+    the four steps; the overlay IS painted in the capture (so absence of an emit is not absence of a
+    window); every OTHER window still broadcasts — its own `from` entries DO appear (the non-vacuity
+    close: the suppression is identity-scoped, not global).
   - **Control (FAIL):** a build that grants `core:event:allow-emit` (or broadcasts presence from the
     overlay) produces a payload with `from='companion-overlay'`; a build that suppresses the broadcast
     GLOBALLY reddens the close (no other-window entries at all) — the two defects read differently,
-    which is why the close is mandatory.
+    which is why the close is mandatory; a build whose early return was removed logs a refused-broadcast
+    warning instead of staying silent.
   - **Edge:** the architect adjudicated option (a) — the overlay does not emit. If a later PO amendment
     grants emit, this row is RE-CUT, never deleted (G-526).
 
-- [ ] **F-33 [live] The overlay's composer renders NO region/screen-scope control and offers NO order
-      Confirm — while a built-in window renders BOTH.**
-      (i) In the overlay with the composer open, read `[data-testid="fredo-companion-composer-region"]`,
-      `-region-badge`, `-region-clear`, and the `Hold Space to speak` copy. (ii) Drive an order-shaped
-      flow through the shipped channel — `tauri_ipc_emit_event` →
-      `llm-skill-call { skill:'order', arguments:{ action:'wireframe.element.fill', arguments:{} } }`
-      (the FALLBACK-F booking, `order-loop/smoke.md:10-12`; listener `useOrderSkillDispatch.ts:680`) —
-      and read `[data-testid="fredo-order-confirmation"]` / `-confirm`. (iii) NON-VACUITY close: repeat
-      (i)+(ii) in a built-in window that hosts the companion.
-  - **Expected:** in the overlay — no region toggle, no region badge/clear, no mic copy, no order
-    confirmation and no Confirm. In the built-in window — the region toggle AND the order confirmation
-    DO render, so the suppression is identity-scoped, not a global removal.
+- [ ] **F-33 [seam] + [structural] + [live] The overlay's composer renders NO region/screen-scope
+      control and offers NO order Confirm — while a built-in window renders BOTH.**
+      **`[seam]` half (the overlay's own report):** with the composer open and again in the reply state,
+      read `regionControl=`, `micControl=` and `orderConfirm=` from the LATEST line carrying a
+      `rendered=` summary in `telemetry_logs` (the READY line at first paint, the RESIZED line on a box
+      change — opening the composer forces one). All three must be `false`; a `none` is **NOT
+      MEASURED** (the surface did not report that fact), never a `false`.
+      **`[structural]` half (the shipped gates):** `read` the three identity gates —
+      `CompanionEntity.tsx:2775` (`voiceUsable={!isCompanionOverlayWindow() && …}`),
+      `:2802` (`regionControlAvailable={!isCompanionOverlayWindow()}`) and
+      `:2825` (`isCompanionOverlayWindow() ? null : <OrderConfirmation …>`).
+      **`[live]` NON-VACUITY close (a built-in window, where the DOM IS readable):** in `main` with the
+      composer open, assert `[data-testid="fredo-companion-composer-region"]` and the mic affordance
+      render; drive the order-shaped flow there
+      (`tauri_ipc_emit_event` → `llm-skill-call { skill:'order', arguments:{ action:'wireframe.element.fill',
+      arguments:{} } }`, the FALLBACK-F booking, `order-loop/smoke.md:10-12`, listener
+      `useOrderSkillDispatch.ts:680`) and assert `[data-testid="fredo-order-confirmation"]` /
+      `-confirm` render. Add a `Capture` of the overlay's composer
+      (`-OutPath .opencode/tmp/3383/e2e/f33-composer.png`) showing no region toggle and no mic.
+  - **Expected:** the overlay's report reads `regionControl: false`, `micControl: false`,
+    `orderConfirm: false`; the three source gates are present; the overlay's capture shows no region
+    toggle and no mic; and in `main` BOTH the region control AND the order confirmation DO render — so
+    the suppression is identity-scoped, not a global removal.
   - **Control (FAIL):** an overlay that renders the region toggle calls an ungranted command
     (`capture_screen_region`) — a refusal at click time; an overlay that renders Confirm offers an
-    action it holds no grant to execute; a build that suppresses GLOBALLY reddens the close.
+    action it holds no grant to execute; a build that suppresses GLOBALLY reddens the close (neither
+    control renders in `main` either); a report that omits a boolean is a SUITE/NAME defect (see the
+    header's provenance note), not a product FAIL.
   - **Edge:** if the order dialog does not appear in the built-in CONTROL leg either, the DRIVE failed
     (record it as such) — never the product. The `llm-skill-call` emit is the shipped execution channel,
-    not a test-only seam.
+    not a test-only seam. The overlay's three booleans come from the PRODUCT's report; the DOM read is
+    performed only where the DOM is readable (a built-in window).
 
 - [ ] **F-34 [structural] A STALE `companion_overlay_ready` generation cannot open the show gate.**
       Run `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_overlay'`
