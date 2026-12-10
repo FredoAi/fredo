@@ -790,3 +790,161 @@ and is NOT touched.
   **Mutation that must redden it:** add a new `.opencode/scripts/*.ps1` → (a) red; have the check
   write into the fixtures dir → (b) red. **Note:** the check MAY write only to the OS temp path.
 
+---
+
+# #3355 rows — `edit-issue` gains a `--title` channel (ADDED by Spec #3355)
+
+Scope: `.opencode/scripts/pipeline/src/app/issues.rs` (the dual-channel flow, ST-1),
+`.opencode/scripts/pipeline/src/adapters/mock/github.rs` (the mock `edit` arm's `--title` arm, the
+per-issue invocation journal, and the TIGHTENED unmodelled-flag fallback, ST-2), and
+`.opencode/scripts/test-scripts.ps1` (the accessors and pins, ST-3).
+**Verification policy: `static`** — every reading is an executed harness pin or a source read. There
+is no app, no webview, no render and **no emission surface: no `telemetry_spans` leg applies**.
+Ids continue from F-46.
+
+**HOW THE TESTER RUNS THESE — the executability contract (G-476).** The tester holds
+`powershell -File .opencode/scripts/test-scripts.ps1*` (`opencode.json:388`) and
+`rust-script .opencode/scripts/pipeline-state.rs*` (`:374`), so every leg below is reachable with no
+extra grant. The harness takes no per-pin filter: run it ONCE and quote the named pin lines from
+that run's output. **`--jq`-free, pipe-free, single commands only** (the compound-command deny
+family refuses `|`, `;`, `&&`).
+
+**THE INSTRUMENT CONTAINS THE ROUND'S OWN DEFECT — read before the rows (three rules).**
+
+1. **Never assert "the command returned success".** The mock `edit` arm's `_ => { i += 1; }` fallback
+   (`github.rs:507`) silently skips an unhandled flag and returns `Ok("")`, so `edit-issue --title X`
+   exits 0 **today, with the feature absent**. Every title row reads the title BACK from the store
+   via `Mock-IssueTitle` and asserts it **two-sided** (equal to the supplied title AND different from
+   the seeded one).
+2. **No title row may be satisfied by the `create` arm.** `mock_gh_issue`'s `create` arm already
+   handles `--title` (`github.rs:389`). Every title row seeds a **PRE-EXISTING** issue with a
+   different title via `Mock-IssueCreate` and drives `--action edit-issue` against it.
+3. **The fallback is TIGHTENED (ST-2), and the tighten is PINNED.** The complete caller set is
+   closed — `--add-label` (`app/verb_flows.rs:107`, `app/transitions.rs:13`), `--remove-label`
+   (`verb_flows.rs:126`, `transitions.rs:15`), `--body-file` (`app/issues.rs:374`, `:453`) and the
+   new `--title`. `:507` becomes `anyhow::bail!("mock gh issue edit: unsupported flag ...")`, and
+   F-53 leg (b) proves an unmodelled flag FAILS. The two controls catch different faults: the
+   tighten makes a MISSING arm loud, the read-back makes a WRONG write visible.
+
+- [ ] F-47 (AC1 — title-only correction is a real title write, on a body the template gate would refuse).
+  **Legs:** `Mock-IssueCreate "temp: stale clause title" "old body" ""`; record
+  `$before = Mock-IssueTitle $N`; run
+  `rust-script .opencode/scripts/pipeline-state.rs --issue $N --agent product-owner --action edit-issue --title "temp: corrected title"`
+  with **no** `--body-file`.
+  **Expected:** exit 0; stdout carries `EDITED: #$N title replaced`; `Mock-IssueTitle $N` **equals**
+  `temp: corrected title` **and differs from `$before`**; `Mock-IssueBody $N` is `-ceq` to the seeded
+  `old body`; the per-issue log has exactly ONE `"event_name":"issue.edited"` carrying
+  `"fields":"title"` and `"title":"temp: corrected title"` and **no** `"body_hash"` key;
+  `Mock-IssueEditCalls $N` is exactly ONE line with `title=true, body=false`; no `INTAKE INVALID`
+  anywhere in the `2>&1` join.
+  **FAILABILITY / DIFFERENCE (G-520):** (a) title channel absent → today's `--body-file`-required
+  `bail!` (`issues.rs:404-406`), exit 1, red; (b) gate run on the title path → `INTAKE INVALID`, red;
+  (c) mock `--title` arm dropped → the title never changes **while the exit code stays 0**, red —
+  this is the exact defect the read-back exists for; (d) body re-sent → `body_hash` appears, red.
+  **Edge:** a title with spaces/punctuation (argv is passed directly, `adapters/mod.rs:29-31`); an
+  empty body (read-back is `-ceq` to `""`); `--title` placed after `--issue`.
+- [ ] F-48 (AC2 — ONE invocation and ONE event, carrying only the channels that changed; four legs).
+  **(a)** changed title + changed VALID body (`New-EditDraft`, `test-scripts.ps1:3885-3905`) → ONE
+  journal line `title=true, body=true`; ONE `issue.edited` with `"fields":"title,body"`, a `"title"`
+  attribute, and `"body_hash"` matching `[0-9a-f]{16}`; `Mock-IssueBody $N` `-ceq` to
+  `Get-Content $draft -Raw`. **(b)** changed title + a `--body-file` byte-identical to the current
+  body → ONE line `title=true, body=false`; ONE event `"fields":"title"`, **no** `body_hash`; body
+  unchanged. **(c)** both unchanged → `NO-OP`, `Mock-IssueEditCalls` **0** lines, `issue.edited`
+  count unchanged. **(d)** unchanged title + changed body → ONE line `body=true, title=false`; ONE
+  event `"fields":"body"` with `body_hash` and **no** `"title"` attribute.
+  **FAILABILITY:** a two-invocation implementation → 2 journal lines, red; a re-send → leg (b) reads
+  `body=true`, red; an event-per-write → 2 `issue.edited`, red. **DIFFERENCE:** legs (b) and (c) must
+  read DIFFERENT journal counts, so a comparator that answers "equal" unconditionally cannot pass
+  both. **Edge:** `--body-file` before `--title` must still yield the literal `"fields":"title,body"`
+  (field order is fixed by the event, not argv); `"body,title"` and `"title, body"` are both red.
+  Byte-identical is the AC's strict case — the shipped comparison is `normalize_body` equality
+  (`issues.rs:448`), so an EOL-only difference also reads unchanged; record that as the documented
+  consequence, not a defect.
+- [ ] F-49 (AC3 — in a live round the title is editable, the body is not; three phases).
+  For EACH of `ready-for-dev` (implementation), `testing`, `audit` (`.opencode/pipeline.json:71-79`):
+  **(i)** `--agent orchestrator --title "temp: live corrected"` → exit 0, `EDITED:`, title read back
+  CHANGED, ONE `issue.edited` with `"fields":"title"`; **(ii)** `--agent orchestrator --body-file`
+  (valid draft) → `BLOCKED:` containing `only product-owner`, exit **0**, body unchanged, journal 0,
+  no new `issue.edited`; **(iii)** `--agent product-owner --title "temp: po corrected"` → exit 0,
+  title read back changed (**the ALLOWED-path control**); **(iv)** `--agent developer --title
+  "temp: dev corrected"` → `BLOCKED: actor developer not allowed to edit-issue`, exit 0, title read
+  back **unchanged**, journal 0, no `issue.edited`.
+  **FAILABILITY:** title path running the live-round lock → (i) title unchanged, red; body path
+  losing the lock → (ii) body changed, red; a command that always refuses → (iii) red; a widened
+  gate → (iv) title changed, red. **Edge:** (iv) is the NO-WIDENING control, not the AC-3 success
+  leg — `ACTION_SPECS` (`commands/help.rs:45`) admits only `product-owner` and `orchestrator`, so the
+  non-PO title edit is an orchestrator leg. `post-audit`/`cleanup` are outside the lock
+  (`issues.rs:430`) and are deliberately NOT asserted: the AC names three phases.
+- [ ] F-50 (AC4 — a repeated title is a NO-OP that records nothing, and says so).
+  Run `--title "temp: same title"` once; capture `$events1` = `issue.edited` occurrences in the WHOLE
+  per-issue log and `$calls1` = `Mock-IssueEditCalls $N` line count. Run the identical call again.
+  **Expected:** exit 0; stdout carries `NO-OP` naming the unchanged title; `Mock-IssueTitle $N`
+  still `temp: same title`; `$events2` equals `$events1`; journal count equals `$calls1`.
+  **Honest limit:** the harness has no event stream, so idempotence is proven **by outcome** (event
+  count + invocation count + read-back title). Say so; do not claim a stronger instrument.
+  **FAILABILITY:** an unconditional write → a count increments, red; a silent no-op that prints
+  nothing → the `NO-OP` assertion reddens (a suppressing guard must be observable); a `NO-OP` that
+  still writes → read-back and both counts red. **Edge (exact equality, no normalization):**
+  `--title "temp: same title "` (one trailing space) is NOT equal and must EDIT — a normalizing
+  implementation reddens here while passing the plain repeat.
+- [ ] F-51 (AC5 — both typed refusals are NAMED, non-zero, and write nothing).
+  On a pre-existing issue with a recorded title: **(a)** no channel →
+  `--issue $N --agent product-owner --action edit-issue` → exit **1** (`-ExpectedExitCode 1`), the
+  `2>&1` join carries an `ERROR:` line naming BOTH `--title` and `--body-file`; **(b)** `--title ""`
+  → exit **1**, message names the blank title / `--title`; **(c)** `--title "   "` → exit **1**,
+  same shape. In all three: `Mock-IssueEditCalls $N` is **0** lines, no `issue.edited` is recorded,
+  and `Mock-IssueTitle $N` still equals the seeded title (a blank title is never "clear the title").
+  **(d) allowed-path control:** `--title "temp: nonblank"` on the same issue → exit 0 and the title
+  read back changed, so "always refuses" is distinguishable from "correctly refuses".
+  **FAILABILITY:** an implicit default body would write → journal 1, red; a silent no-op exits 0 →
+  `-ExpectedExitCode 1` red; a message naming one channel → (a) red. **Edge:** `val("--title")` is
+  `args.windows(2).find_map(...)` (`main.rs:224-226`), so `--title ""` is `Some("")` and the blank arm
+  is reachable and distinct from the absent arm. The refusal records `state_machine.failure`
+  (`main.rs:369-380`) — assert the absence of `issue.edited` specifically, never of every event.
+- [ ] F-52 (AC6 — a closed issue's TITLE is correctable; anything carrying a body is refused whole).
+  Seeds: `Mock-IssueCreate "temp: done wrong title" "old body" "done"` (done = label on an OPEN
+  issue) and a second issue closed with `Mock-IssueClose` (canceled = CLOSED). Legs: **(i)** PO
+  `--title "temp: done corrected"` on the done issue → exit 0, title read back changed, ONE
+  `issue.edited` `"fields":"title"`; **(ii)** same on the canceled issue → title changed, ONE
+  `issue.edited` `"fields":"title"`; **(iii)** PO `--body-file` (valid draft) on the done issue →
+  `BLOCKED:` naming `--revises`, exit 0, body AND title unchanged, no new `issue.edited`, journal 0;
+  **(iv)** PO `--title "temp: both corrected" --body-file` (valid draft) on the canceled issue →
+  `BLOCKED:` naming `--revises`, exit 0, **NEITHER field written**, journal **0**, no `issue.edited`.
+  **FAILABILITY:** remove the title exemption → (i)/(ii) hit today's `BLOCKED` and the read-back is
+  unchanged, red; lose the body rule → (iii)/(iv) write, red; apply-then-refuse → (iv) title
+  changed, red (this is the discriminating leg for "the stricter rule governs the whole call").
+  **Edge:** both closed shapes are exercised because they are DIFFERENT states (`issues.rs:417-426`).
+  The live instance #3293 is the Orchestrator's post-land proof, never a substitute for this pin.
+- [ ] F-53 (R-7 — two controls on the mock `edit` arm, catching two different faults).
+  **(a) read-back guard (a WRONG write):** `Mock-IssueCreate "temp: arm guard old" "body" ""`, then
+  `edit-issue --title "temp: arm guard new"`; title read back `temp: arm guard new`, differing from
+  `temp: arm guard old`; the journal line parses and carries `title -eq $true` and `body -eq $false`.
+  **(b) tighten control (a MISSING arm):** drive the mock arm directly with an UNMODELLED flag —
+  `rust-script .opencode/scripts/pipeline-state.rs --action mock-gh --ghargs "issue edit $N --milestone 3"`
+  — and assert the call **FAILS** (`-ExpectedExitCode 1`) with an `ERROR:` line naming `--milestone`.
+  **(c) modelled-flag regression control:** `--add-label`/`--remove-label` stay green through the
+  transition pins (`test-scripts.ps1:2470` and siblings) and `--body-file` through the four
+  `edit-issue` pins (`:3907`, `:3943`, `:3972`, `:4008`).
+  **FAILABILITY:** delete the `--title` arm → (a) reads an unchanged title while the call exits 0,
+  red; revert `:507` to the lax fallback → (b) reads exit 0 for `--milestone`, red; over-refuse a
+  flag the arm DOES model → (c) red — which is why (c) is part of the row. **DIFFERENCE:** (a) and
+  (b) cannot substitute — one is a wrong write with a clean exit, the other a silent skip with a
+  clean exit. **Edge:** the harness's `gh issue edit 5 --add-label blocked` string at `:4320` is a
+  permission-table assertion (`Get-ShellEffect` over `opencode.json`) and never reaches the mock;
+  `:4344` is the compound-smuggling denial test. Neither exercises this arm.
+- [ ] F-54 (R-9 — the documented surface agrees with the enforced one, and the controls did not move).
+  Read `docs/agentic-pipeline/state-machine.md:101`, `.opencode/skills/pipeline-state/SKILL.md:31`,
+  `docs/agentic-pipeline/playbooks/product-owner.md:35` and `docs/agentic-pipeline/permissions.md:136`;
+  each must carry both channels, the at-least-one rule, the three title-only exemptions (template
+  gate, live-round lock, done/canceled), the combined-call stricter rule, per-field idempotency, and
+  the event record (`issue` + `fields` + `title` + conditional `body_hash`). Controls untouched:
+  `references.md` (append-only history) and `orchestrator.md:51,461` byte-identical; the `--action
+  help` output still matches `.opencode/tests/pipeline/3202-action-help-baseline.txt:5`.
+  **FAILABILITY:** a `Select-String -Pattern 'title'` receipt is GREEN on the pre-change tree (the
+  `create-issue` row and the `issue.edited` note already say `title`) — so the row must assert the
+  RETIRED sentences are gone (`edit-issue requires --body-file`, `The same check applies to every
+  edit-issue`) AND the dual-channel sentence is present. A file keeping both sentences asserts two
+  contracts at once and is red (a re-cut is a rewrite, never an annotation).
+  **Edge:** re-cut only one carrier → the other three redden; widen `ACTION_SPECS` → the help
+  baseline reddens.
+
