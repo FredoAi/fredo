@@ -123,10 +123,12 @@
   - **Expected:** the reply renders on the OVERLAY's surface (and `main` shows none);
     `data-companion-grounded-app` = the installed app id; the span carries
     `boundHostingId='installed-<id>'` (read through the `telemetry-query` skill).
-  - **Control (FAIL):** an overlay capability missing `allow-llm-chat` / `-with-skills` /
-    `-with-status` refuses the turn (a permission error and an empty surface) — the defect world for
-    the plan's `## API Contracts §2` entries 5-7; a build that renders the reply in `main` leaves the
-    overlay surface empty.
+  - **Control (FAIL):** an overlay capability missing `allow-llm-chat-with-skills` or
+    `allow-llm-chat-with-status` refuses the turn (a permission error and an empty surface) — the
+    defect world for the plan's `## API Contracts §2` entries **5-6**. **`allow-llm-chat` is
+    deliberately ABSENT (no production caller — the companion reaches only `llmChatWithStatus` and
+    `llmChatWithSkills`), so its absence is the CORRECT world and must never be read as a defect.**
+    A build that renders the reply in `main` leaves the overlay surface empty.
   - **Edge:** read the reply at its SETTLED value, never at the submit call (G-528). The span is this
     row's live-telemetry receipt; the developer's unit pin is corroboration, never a substitute.
 
@@ -361,19 +363,36 @@
     green without the count is not the invariant's scope. Never mutate the SHIPPED files — every
     control works on a fixture copy (G-447).
 
-- [ ] **F-20 [structural] The SHIPPED ACL is exactly right: one overlay file, one label, eight
+- [ ] **F-20 [structural] The SHIPPED ACL is exactly right: one overlay file, one label, the SEVEN
       ORDERED permissions.**
       Read `apps/tauri/src-tauri/capabilities/overlay-commands.json` against the plan's
-      `## API Contracts §2` and run G-O1…G-O8 on the real tree.
+      `## API Contracts §2` and run G-O1…G-O8 on the real tree. The list, in order:
+      `core:event:allow-listen`, `core:event:allow-unlisten`, `allow-companion-binding-get`,
+      `allow-installed-apps-list`, `allow-llm-chat-with-skills`, `allow-llm-chat-with-status`,
+      `allow-companion-overlay-ready`.
   - **Expected:** G-O1 one matching file; G-O2 `windows` exactly `["companion-overlay"]` (ordered)
-    with no `webviews`; G-O3 the eight permissions in ORDER (a same-set reorder is a failure,
+    with no `webviews`; G-O3 the SEVEN permissions in ORDER (a same-set reorder is a failure,
     G-494); G-O4 no built-in capability matches; G-O5 no file spans both classes; G-O6 every
     non-installed / non-overlay pattern inside the built-in class; G-O7 `app-commands.json`
     unchanged; G-O8 the installed tier unchanged.
-  - **Control (FAIL):** a ninth permission, a MISSING `core:event:allow-unlisten` (the listener leak,
-    #3120 ST-2-R5b), or an unordered comparison each read differently from the correct set.
-  - **Edge:** compare `permissions` as a SEQUENCE against `OVERLAY_CAPABILITY_PERMISSIONS`, never as
-    a set.
+  - **Control (FAIL):** an EIGHTH permission reddens G-O3 — the named example is a RE-ADDED
+    `allow-llm-chat`, which has NO production caller (`apps/ui/src` reaches only `llmChatWithStatus`
+    at `CompanionEntity.tsx:1713` and `llmChatWithSkills` at `:1869-1872`; `adapterBridge.llmChat` is
+    registered at `main.tsx:36` and called only from tests). A MISSING `core:event:allow-unlisten`
+    (the listener leak, #3120 ST-2-R5b) and an unordered comparison each read differently from the
+    correct set.
+  - **Edge (compare as a SEQUENCE):** `permissions` are compared against
+    `OVERLAY_CAPABILITY_PERMISSIONS` as an ORDERED list, never as a set.
+  - **Edge (why the two `core:event` entries are not a shipped-control violation):** the shipped
+    `core:*` ban at `runtime/capability_guard.rs:219-226` — and its control C9 at `:504` — is scoped
+    to the INSTALLED capability, and `every_other_capability_matches_no_installed_label`
+    (`:403-429`) asserts installed-probe non-match plus window PATTERNS; its permission clauses say
+    nothing about `core:*` on a non-installed capability (its pattern clause is exactly the shipped
+    rule G-O6 re-cuts as "inside the built-in class OR the overlay class"). So the overlay's two
+    `core:event` grants trip no shipped control, and the justification is the webview itself: the
+    shipped transport IS a Tauri global event and `adapterBridge.listen` has no production
+    `setListen`, so the call is `plugin:event|listen` and the host cannot receive on the webview's
+    behalf — G-O3's ordered equality is what pins them.
 
 - [ ] **F-21 [structural + live] Nothing of Fredo's is injected into a third-party document.**
       **Structural:** an EMPTY diff over the named installed-tier sources —
