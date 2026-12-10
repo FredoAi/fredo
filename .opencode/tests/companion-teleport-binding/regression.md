@@ -29,6 +29,11 @@
       died silently — so it is REPLACED by the **bounded-await invariant**: no `await` on the submit
       path may lack a timeout or a guaranteed-settling branch. **FAIL if:** an argument is added, the
       geometry path is re-routed through the bound builder, or the unbound path hangs before `ask()`.
+- [ ] **R-5b.** The installed-registry refresh stays OFF the submit path (round-3 P-4): the binding
+      effect fires it as a bare `void refreshInstalledApps()` (`FredoCompanion.tsx:211,222`) — never an
+      awaited step inside `handleComposerSubmit`, never a host broadcast, and never a second writer of
+      the per-webview store. **FAIL if:** an `await refreshInstalledApps()` (or any installed-registry
+      read) appears on the submit path, or the refresh gains a broadcast.
 - [ ] **R-6.** `labelFromSearch` (`windowIdentity.ts:70-80`) is byte-identical — it is this round's
       CONTROL (the dev-server/vitest path for a LABEL, which already resolves `app-<id>`). **FAIL if:**
       it is edited to make an identity assertion pass.
