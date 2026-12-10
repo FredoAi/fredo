@@ -149,7 +149,7 @@
     (c) `{mission-monitor, app-mission-monitor}`; (d) `{binding: null}` after the governed Down/Up
     (never persisted — a `grep` for a `SettingsStore`/`localStorage` binding key returning zero is
     CORROBORATION only, never a substitute for the restart reading).
-  - **Named blocker (T-6):** if a governed Down/Up on the same data root is not authorised this
+  - **Named blocker (round-2 T-6):** if a governed Down/Up on the same data root is not authorised this
     round, record (d) as a NAMED BLOCKER — the structural no-persistence reading does not replace it.
   - **Control (FAIL):** a per-turn geometry re-derivation, a clear-on-auto-return, or a persisted
     binding (which would resurrect a dead one).
@@ -214,7 +214,7 @@
 ## AC-4 — turns grounded in the bound app
 
 - [ ] **F-12 [live] The bound turn grounds in the bound app and outranks geometry.**
-      Setup WITHOUT a gesture in `main` (T-2): Ctrl+right-click inside `app-wireframe` to bind
+      Setup WITHOUT a gesture in `main` (round-2 T-2): Ctrl+right-click inside `app-wireframe` to bind
       `{wireframe, app-wireframe}` (F-5), then let the idle auto-return bring Fredo home to `main`
       (`FredoCompanion.tsx:244-261`). Do NOT teleport in `main` — a Ctrl+right-click over another
       frame there would REPLACE the binding with `{mission-monitor, main}`
@@ -238,7 +238,7 @@
     `SELECT span_id, attributes_json FROM telemetry_spans WHERE span_name = 'companion.injection'
     ORDER BY start_time_ns DESC LIMIT 1` through the `telemetry-query` skill, then project
     `attributes_json -> structuredLegSource` and `attributes_json -> boundHostingId`).
-  - **The unbound half of the two-sided contract (T-5):** take ONE further turn in a state where
+  - **The unbound half of the two-sided contract (round-3 T-5):** take ONE further turn in a state where
     `companion_binding_get` reads `{binding: null}` — the F-24 state (a window that never held a
     binding) or the state right after F-9's loss — and read its span. `boundHostingId` must be
     PRESENT and equal to the empty string `""`: never the previously bound label, never an absent
@@ -287,8 +287,9 @@
     `wireframe`.
 
 - [ ] **F-17 [live] The installed half: an installed app is a valid bound target and the turn grounds in it.**
-      The fixture is a GENERATED artefact (T-5) — run these steps IN ORDER, and a step that cannot run
-      is a NAMED BLOCKER for that step. **The submitting window for the primary leg is `main`.**
+      The fixture is a GENERATED artefact (round-2 T-5) — run these steps IN ORDER, and a step that
+      cannot run is a NAMED BLOCKER for that step. **The submitting window for the primary leg is
+      `main`.**
       `installed-<id>` is NEVER a submitting window: its document is the external `fredoapp` origin
       with no host bundle (`installed_apps/window.rs:66-71`), so no gesture and no composer exists
       there.
