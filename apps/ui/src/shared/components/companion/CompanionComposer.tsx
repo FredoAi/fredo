@@ -61,6 +61,8 @@ import {
 } from '../../../applications/home/components/launcher/LauncherCommandBar';
 import type { OrderFlight } from '../../order/orderFlight';
 import type { OrderInvocation } from '../../order/orderActions';
+// Spec #3293 ST-3 round 3 (P-3) — the composer keeps the text on a non-accepted turn.
+import type { CompanionSendResult } from './companionDispatch';
 
 // ── Bound DOM / copy (Architect's names block — consumed verbatim) ───────────
 
@@ -233,7 +235,16 @@ export interface CompanionComposerProps {
   readonly avoidRect: ReplyRect | null;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly target: CompanionTurnTarget;
-  readonly onSubmit: (text: string) => void;
+  /**
+   * Spec #3293 ST-3 round 3 (P-3) — the submit handler may RETURN a
+   * `CompanionSendResult` (sync or async). A `rejected` result means the turn was
+   * NOT accepted (a teleport owns the entity, the target app is unreadable, a null
+   * queue…), so the composer keeps the text; `undefined`/`dispatched`/`queued`
+   * behave exactly as before.
+   */
+  readonly onSubmit: (
+    text: string,
+  ) => void | CompanionSendResult | Promise<CompanionSendResult | void>;
   readonly onDismiss: () => void;
   /**
    * Spec #3243 ST-8 — the ONE existing announcement seam, exposed as a prop.
@@ -526,9 +537,21 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       inputRef.current?.focus();
       return;
     }
-    onSubmit(text);
+    // Spec #3293 ST-3 round 3 (P-3) — keep the optimistic clear (F-15's "input
+    // cleared 150 ms after send" stays green: the capture takes ~417 ms), but a
+    // turn that was NOT accepted keeps its text. The handler may return a result
+    // synchronously or as a promise; a `rejected` outcome restores the text — but
+    // ONLY when the field is still empty, so text the user typed meanwhile is never
+    // clobbered. `undefined`/`dispatched`/`queued` behave exactly as before.
+    const result = onSubmit(text);
     setValue('');
     inputRef.current?.focus();
+    void Promise.resolve(result).then((resolved) => {
+      if (resolved != null && resolved.outcome === 'rejected') {
+        setValue((current) => (current === '' ? text : current));
+        inputRef.current?.focus();
+      }
+    });
   };
 
   // ── Spec #3243 ST-8 — the hold-Space gesture's wiring (AC-2) ────────────────

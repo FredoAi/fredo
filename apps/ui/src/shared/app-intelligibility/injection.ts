@@ -274,6 +274,14 @@ export interface CompanionInjectionInput {
    * what makes `regionScope: 'app'` TRUE rather than assumed.
    */
   readonly regionRect?: InjectionRegionRect;
+  /**
+   * Spec #3293 ST-3 round 3 (P-5) — the hosting identity the turn was BOUND to,
+   * when it grounded on a whole binding. Slice 1 IS the producer #3350's seam
+   * declared: a bound turn names the hosting that was read; an unbound / mention /
+   * geometry turn lands `''` (ABSENT ⇔ no binding, and `''` is the wire's real
+   * "not bound" value — never a `null`).
+   */
+  readonly boundHostingId?: string;
 }
 
 /**
@@ -348,8 +356,9 @@ export function buildCompanionInjectionFacts(
     // did not fall back either. `''` is the real "did not fall back" value.
     fellBackForAppId:
       leg.leg === 'outline-projection' && regionRect === undefined ? input.appId : '',
-    // #3350's binding seam is the only producer of a non-empty value; the wire
-    // field lands here at `''` so the two-sided contract changes ONCE.
-    boundHostingId: '',
+    // Spec #3293 ST-3 round 3 (P-5) — the bound turn names the hosting it read;
+    // an unbound / mention / geometry turn lands `''` (the wire's real "not bound"
+    // value). #3350's seam declared this field; slice 1 IS its producer.
+    boundHostingId: input.boundHostingId ?? '',
   };
 }

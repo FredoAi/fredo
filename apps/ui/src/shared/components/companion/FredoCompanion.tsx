@@ -13,6 +13,10 @@ import { readHostingWebviewId } from '../../window-system/windowIdentity';
 import { subscribeCompanionComposerOpen } from '../../companion/composerBridge';
 import { adapterBridge } from '../../utils/adapterBridge';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
+// Spec #3293 ST-3 round 3 (P-4) — the installed registry is a PER-WEBVIEW mirror,
+// so the window that renders a binding must refresh it or the bound app's display
+// name does not resolve (the raw id renders and the refusal sentence lies).
+import { refreshInstalledApps } from '../../installed-apps/store';
 import { boundInstanceGoneReply } from '../../app-intelligibility/boundTargetCopy';
 import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
 import {
@@ -198,11 +202,24 @@ export const FredoCompanion: React.FC = () => {
         );
         if (cancelled) return;
         hydrateCompanionBinding(seed?.binding ?? null);
+        // Spec #3293 ST-3 round 3 (P-4) — a NON-NULL binding hydrates in EVERY
+        // webview, but the installed registry is a per-webview mirror populated by
+        // only two surfaces. Refresh it here so the bound app's display name resolves
+        // in THIS window (the badge renders `bound to <displayName>`, never the raw
+        // id). `void` — it never rejects (the store catches internally). Never on the
+        // submit path (the round-2 bounded-await invariant) and no host broadcast.
+        if ((seed?.binding ?? null) !== null) void refreshInstalledApps();
 
         const changed = await adapterBridge.listen<CompanionBindingChangedPayload>(
           COMPANION_BINDING_CHANGED_EVENT,
           (payload) => {
-            if (payload) hydrateCompanionBinding(payload.binding ?? null);
+            if (!payload) return;
+            const next = payload.binding ?? null;
+            hydrateCompanionBinding(next);
+            // Spec #3293 ST-3 round 3 (P-4) — same refresh whenever a non-null
+            // binding arrives, so a binding written by a teleport in ANOTHER window
+            // still resolves its display name here.
+            if (next !== null) void refreshInstalledApps();
           },
         );
         if (cancelled) {

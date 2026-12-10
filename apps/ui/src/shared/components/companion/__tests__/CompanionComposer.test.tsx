@@ -84,7 +84,9 @@ import {
   COMPANION_COMPOSER_TARGET_PREFIX,
   COMPANION_BOUND_HOSTING_ATTR,
   resolveComposerAddressee,
+  CompanionComposer,
 } from '@/shared/components/companion/CompanionComposer';
+import type { CompanionComposerProps } from '@/shared/components/companion/CompanionComposer';
 import {
   hydrateCompanionBinding,
   readCompanionBinding,
@@ -115,6 +117,10 @@ import {
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+// Spec #3293 ST-3 round 3 (T-6 / F-17) — the installed registry is the display-name
+// source; the product-half pin populates it via the SAME writer the settings pane uses.
+import { recordInstalledApp, resetInstalledAppsStoreForTests } from '@/shared/installed-apps/store';
+import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 
 // ── environment pins (jsdom has no layout) ───────────────────────────────────
 
@@ -218,6 +224,10 @@ beforeEach(() => {
   resetCompanionGroundingForTests();
   resetWindowStoreForTests();
   resetCompanionBindingForTests();
+  // Spec #3293 ST-3 round 3 (F-17) — the installed registry is module-scoped; sweep
+  // it in SHARED teardown so a fixture that records an entry cannot leak into a
+  // later pin (G-565).
+  resetInstalledAppsStoreForTests();
   gatherRows.rows = [];
   disposeGrounding = [];
 
@@ -252,6 +262,7 @@ afterEach(() => {
   resetCompanionGroundingForTests();
   resetWindowStoreForTests();
   resetCompanionBindingForTests();
+  resetInstalledAppsStoreForTests();
   gatherRows.rows = [];
   for (const dispose of disposeGrounding) dispose();
   disposeGrounding = [];
@@ -860,5 +871,120 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
       ),
     );
     expect(statusSpy).not.toHaveBeenCalled();
+  });
+});
+
+// ── Spec #3293 ST-3 round 3 (P-3 / F-17) ─────────────────────────────────────
+// The composer keeps the text on a non-accepted turn (P-3), and a bound INSTALLED
+// app renders its display name, never the raw id (F-17's product half).
+
+function renderComposerDirect(
+  over: { target?: CompanionTurnTarget; onSubmit?: CompanionComposerProps['onSubmit'] } = {},
+) {
+  return renderWithChakra(
+    <CompanionComposer
+      surface="overlay"
+      focusNonce={0}
+      avatarRect={{ left: 400, top: 400, right: 480, bottom: 500, width: 80, height: 100 }}
+      avoidRect={null}
+      viewport={{ width: 1024, height: 768 }}
+      target={over.target ?? GEOMETRY_TARGET}
+      onSubmit={over.onSubmit ?? vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+}
+
+describe('#3293 ST-3 round 3 — a non-accepted turn keeps the composer text (P-3)', () => {
+  it('a REJECTED result restores the typed text (never a silent clear)', async () => {
+    const onSubmit = vi.fn(() => ({ outcome: 'rejected' as const }));
+    const { getByTestId } = renderComposerDirect({ onSubmit });
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'change the card label' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    // Pre-fix the composer cleared unconditionally and the text was LOST; the
+    // restore is the "the bar keeps the text" half of REQ-8.
+    await waitFor(() => expect(input.value).toBe('change the card label'));
+    expect(onSubmit).toHaveBeenCalledWith('change the card label');
+  });
+
+  it('a rejected PROMISE result also restores the text (the async guard path)', async () => {
+    const onSubmit = vi.fn(async () => ({ outcome: 'rejected' as const }));
+    const { getByTestId } = renderComposerDirect({ onSubmit });
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'read the mission board' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(input.value).toBe('read the mission board'));
+  });
+
+  it('a DISPATCHED result clears the field (unchanged — the green-green control)', async () => {
+    const onSubmit = vi.fn(() => ({ outcome: 'dispatched' as const }));
+    const { getByTestId } = renderComposerDirect({ onSubmit });
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'open Wireframe' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(input.value).toBe('');
+  });
+
+  it('text the user typed after a rejected send is NEVER clobbered by the restore', async () => {
+    // The restore runs ONLY when the field is still empty; a user who typed while
+    // the async guard was deciding keeps their new text.
+    let settle: ((r: { outcome: 'rejected' }) => void) | null = null;
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<{ outcome: 'rejected' }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const { getByTestId } = renderComposerDirect({ onSubmit });
+    const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'original text' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    // The user types fresh text before the rejection resolves.
+    fireEvent.change(input, { target: { value: 'brand new text' } });
+    await act(async () => {
+      settle?.({ outcome: 'rejected' });
+    });
+    expect(input.value).toBe('brand new text');
+  });
+});
+
+describe('#3293 ST-3 round 3 — the F-17 product half: an installed binding renders its display name', () => {
+  function installedEntry(over: Partial<InstalledAppEntry> = {}): InstalledAppEntry {
+    return {
+      id: 'dev.example.tools',
+      displayName: 'Example Tools',
+      version: '1.2.0',
+      enginesFredo: '^0.1.0',
+      installedAt: '2026-01-01T00:00:00Z',
+      windowLabel: 'installed-dev.example.tools',
+      state: 'working',
+      capabilities: { appId: 'dev.example.tools', declared: [], highRisk: [], consented: [] },
+      ...over,
+    };
+  }
+
+  it('renders `bound to <displayName>` — never the raw installed id', async () => {
+    // The store is the per-webview display-name source; populate it via the SAME
+    // writer the settings pane uses (`recordInstalledApp`).
+    recordInstalledApp(installedEntry());
+    const { getByTestId } = renderComposerDirect();
+    act(() => {
+      hydrateCompanionBinding({
+        appId: 'dev.example.tools',
+        hostingId: 'installed-dev.example.tools',
+      });
+    });
+    const badge = await waitFor(() => getByTestId(COMPANION_COMPOSER_BOUND_TESTID));
+    expect(badge.textContent).toBe(`${COMPANION_COMPOSER_BOUND_PREFIX}Example Tools`);
+    // The raw id is never visible text (it travels only in the DOM hook).
+    expect(badge.textContent).not.toContain('dev.example.tools');
+    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(
+      `${COMPANION_COMPOSER_TARGET_PREFIX}Example Tools`,
+    );
   });
 });

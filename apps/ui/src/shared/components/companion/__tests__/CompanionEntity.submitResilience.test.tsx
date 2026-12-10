@@ -41,7 +41,7 @@ import {
   COMPANION_COMPOSER_TESTID,
 } from '@/shared/components/companion/CompanionComposer';
 import { resetCompanionComposerBridgeForTests } from '@/shared/companion/composerBridge';
-import { screenReadFaultReply } from '@/shared/app-intelligibility/boundTargetCopy';
+import { screenReadFaultReply, teleportRefusalReply } from '@/shared/app-intelligibility/boundTargetCopy';
 import { CAPTURE_SEAM_TIMEOUT_MS } from '@/shared/app-intelligibility/captureTarget';
 import {
   registerApplication,
@@ -124,7 +124,7 @@ function installInvoke(
  * mounted on purpose: its mount effect is what issues `companion_binding_get`,
  * so control 1's never-resolving hydration is REAL product code, not a test stub.
  */
-async function mountAndOpenComposer(): Promise<void> {
+async function mountAndOpenComposer() {
   const view = renderWithChakra(
     <CompanionProvider>
       <AppRoot />
@@ -158,6 +158,7 @@ async function mountAndOpenComposer(): Promise<void> {
     view.container.querySelectorAll(`[data-testid="${COMPANION_COMPOSER_TESTID}"]`).length,
   ).toBe(1);
   vi.useRealTimers();
+  return view;
 }
 
 /** Type into the composer and submit it (the shipped Enter path). */
@@ -309,5 +310,112 @@ describe('#3293 round 2 (ITEM 1) — the submit path is bounded and never dies s
       expect.any(Error),
     );
     expect(statusSpy).not.toHaveBeenCalled();
+  });
+
+  // ── Spec #3293 ST-3 round 3 (P-1 / P-3 / T-6 / T-7) ──────────────────────────
+  // The round-2 pins above guard the READ path. These guard the TELEPORT-STATE
+  // ownership defect the round-3 verdict found: the flag could latch (its release
+  // timer lived in the shared hold slot), the rejection was discarded, and the
+  // composer cleared the text on a non-accepted turn.
+
+  const avatarState = (container: HTMLElement): string | null =>
+    container.querySelector('.fredo-companion-avatar')?.getAttribute('data-state') ?? null;
+
+  it('control 5 (the latch): a refusal during the teleport choreography cannot latch — idle returns and the next submit DISPATCHES', async () => {
+    // A producible capture, so the follow-up submit actually dispatches.
+    installInvoke((command) =>
+      command === 'capture_target_region' ? Promise.resolve('iVBORw0KGgo=') : undefined,
+    );
+    const view = await mountAndOpenComposer();
+
+    vi.useFakeTimers();
+    // The teleport choreography begins on the ACTIVE (overlay) entity.
+    act(() => {
+      getActiveCompanionEntity()?.teleportTo({ x: 120, y: 120 });
+    });
+    expect(avatarState(view.container)).toBe('teleport-out');
+
+    // The EXACT product function the gesture's refusal reaches (`surfaceNotice` →
+    // `surfaceScreenUnavailable` → `clearTimer`). Pre-fix that `clearTimer` destroyed
+    // the teleport release (it lived in the shared `timerRef`) and latched the flag.
+    act(() => {
+      getActiveCompanionEntity()?.surfaceNotice('I could not move there.');
+    });
+
+    // The choreography still completes: out settle → in → idle.
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(avatarState(view.container)).toBe('teleport-in');
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(avatarState(view.container)).toBe('idle');
+    vi.useRealTimers();
+
+    // The latch is GONE: a following submit DISPATCHES (pre-fix it was rejected and
+    // silently swallowed). This is the F-24 signature on the teleport-state guard.
+    submit('change the card label');
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('control 6 (the guard half): a submit mid-teleport surfaces the teleportInFlight sentence, keeps the text, and starts no generation', async () => {
+    // A producible capture, so the read chain SUCCEEDS and reaches `ask()`'s guard
+    // (the guard lives after the read — a failing read would surface its own
+    // sentence first and never exercise the teleport branch).
+    installInvoke((command) =>
+      command === 'capture_target_region' ? Promise.resolve('iVBORw0KGgo=') : undefined,
+    );
+    const view = await mountAndOpenComposer();
+
+    // Real timers: submit synchronously after the teleport starts, before its 450 ms
+    // out settle can fire — the guard window is live.
+    act(() => {
+      getActiveCompanionEntity()?.teleportTo({ x: 120, y: 120 });
+    });
+    expect(avatarState(view.container)).toBe('teleport-out');
+
+    submit('change the card label');
+
+    // The guard that KNOWS surfaces the ONE existing sentence (never a second copy).
+    await waitFor(() => expect(bodyText()).toContain(teleportRefusalReply('teleportInFlight')));
+    // The text REMAINS in the field (the composer restored it on the `rejected`).
+    await waitFor(() =>
+      expect(
+        document.querySelector<HTMLTextAreaElement>(
+          `[data-testid="${COMPANION_COMPOSER_INPUT_TESTID}"]`,
+        )?.value,
+      ).toBe('change the card label'),
+    );
+    // No generation started — the turn was not accepted.
+    expect(statusSpy).not.toHaveBeenCalled();
+  });
+
+  it('T-7 (P-1 structural): a hold cancellation during a teleport does not cancel the teleport settle (two independent timer owners)', async () => {
+    const view = await mountAndOpenComposer();
+    vi.useFakeTimers();
+    act(() => {
+      getActiveCompanionEntity()?.teleportTo({ x: 100, y: 100 });
+    });
+    expect(avatarState(view.container)).toBe('teleport-out');
+
+    // A HOLD-cancelling path (`surfaceScreenUnavailable` → `clearTimer`) runs
+    // mid-teleport. P-1 keeps the teleport timer in its OWN slot, so `clearTimer`
+    // (the ONE hold canceller) must leave the teleport settle PENDING.
+    act(() => {
+      getActiveCompanionEntity()?.surfaceNotice('I could not move there.');
+    });
+    // Still teleport-out — the settle was NOT cancelled by the hold canceller.
+    expect(avatarState(view.container)).toBe('teleport-out');
+    // …and the pending settle still fires on its own timer: out → in → idle.
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(avatarState(view.container)).toBe('teleport-in');
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(avatarState(view.container)).toBe('idle');
+    vi.useRealTimers();
   });
 });

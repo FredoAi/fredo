@@ -85,6 +85,14 @@ export interface CompanionAskOptions {
   readonly context?: CompanionGrounding;
   readonly screen?: ScreenSnapshotPair;
   readonly description?: AppDescription;
+  /**
+   * Spec #3293 ST-3 round 3 (P-5) — the hosting identity the turn is BOUND to,
+   * when it grounds on a whole binding. ABSENT for an unbound / mention / geometry
+   * turn, so its injection facts land `boundHostingId: ''` unchanged. Carried
+   * across a FIFO wait like `screen`/`description` so a queued bound turn still
+   * names its hosting when it drains.
+   */
+  readonly bindingHostingId?: string;
 }
 
 export interface QueuedCompanionSend {
@@ -108,6 +116,11 @@ export interface QueuedCompanionSend {
    * message's header). ABSENT KEY when the send carried none.
    */
   readonly description?: AppDescription;
+  /**
+   * Spec #3293 ST-3 round 3 (P-5) — the queued turn's bound hosting identity.
+   * ABSENT KEY when the send carried none (an unbound/mention/geometry turn).
+   */
+  readonly bindingHostingId?: string;
 }
 
 export interface CompanionSendQueue {
@@ -141,6 +154,7 @@ export function createCompanionSendQueue(): CompanionSendQueue {
       const context = options?.context;
       const screen = options?.screen;
       const description = options?.description;
+      const bindingHostingId = options?.bindingHostingId;
       // #3120 ST-3 — carry the grounding context across the wait. Spec #3246
       // (R-1.6) — carry the PAIR and its description too: a region turn queued
       // behind an in-flight generation must still be region-scoped when it drains
@@ -154,6 +168,9 @@ export function createCompanionSendQueue(): CompanionSendQueue {
         ...(context !== undefined ? { context } : {}),
         ...(screen !== undefined ? { screen } : {}),
         ...(description !== undefined ? { description } : {}),
+        // Spec #3293 ST-3 round 3 (P-5) — a queued BOUND turn keeps the hosting
+        // it was bound to, so its drained injection facts still name it.
+        ...(bindingHostingId !== undefined ? { bindingHostingId } : {}),
       });
       return { outcome: 'queued', queuePosition: items.length, queueId: id };
     },
