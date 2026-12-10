@@ -59,8 +59,11 @@
 > ONE compact summary under the `rendered=` field, with these exact keys:
 > `bodyBackground=<computed body background>; bodyBgToken=<the --body-bg token>; avatar=<x,y,w,h|none>;
 > regionControl=<bool|none>; micControl=<bool|none>; orderConfirm=<bool|none>;
-> replyTextLength=<n|none>`. A value the surface did not report renders as `none` — never an empty
-> string, never a zeroed rect, so `none` is a READING (not measured), never a measured zero.
+> replyTextLength=<n|none>; activeElement=<the focused element's data-testid|role|tag|none>`. A value the
+> surface did not report renders as `none` — never an empty string, never a zeroed rect, so `none` is a
+> READING (not measured), never a measured zero. **`activeElement=` arrived with the 2026-12-10 AC-2
+> amendment** (the amended interactive clause's machine leg, F-5) and is the only key the original census
+> did not carry.
 > **The facts ride TWO lines, not one:** the READY line (`info!`, `reason="surface-report"`, message
 > *"the companion overlay surface reported (the show gate is open)"*) is emitted **only at first paint**;
 > the RESIZED line (`info!`, `reason="surface-report"`, message *"resized the companion overlay to its
@@ -219,43 +222,100 @@
     different defect (identity), not this one. The overlay's count is NEVER read by injecting JS — its
     JS channel is wedged; the report + capture are the two channels.
 
-- [ ] **F-5 [live] A turn addressed to the overlay returns its reply ON the overlay — driven with real
-      OS input, read from a native capture and the product's own report.**
-      Four steps, each an instrument run (record every exit code):
+- [ ] **F-5 [live] + [seam] The AMENDED interactive seam: the composer opens on a real click, the window
+      takes OS focus on the composer-open edge, and the product's own report names the focused input — the
+      typed turn/reply is DEFERRED to #3389.**
+      Spec #3383's AC-2 was **AMENDED 2026-12-10**: the interactive clause is now the composer-open/focus
+      handshake plus the product's `rendered`/`activeElement` report, and the end-to-end typed turn and its
+      reply are **DEFERRED to the instrument follow-up #3389** (OPEN, label `backlog` — *"…drive synthetic
+      keystrokes into a runtime-created WebView2 webview, so that an overlay's end-to-end turn is
+      verifiable"*). This row judges the amended seam and nothing more: it asserts NO reply text, NO
+      `replyTextLength > 0`, and NO `companion.injection` span.
+      Three steps, each an instrument run (record every exit code):
       (1) **activate the target** — `overlay-evidence.ps1 -Action Click -X <cx> -Y <cy>` at the target's
       centre (`cx = rect.x + rect.width/2`, `cy = rect.y + rect.height/2`, from
       `hosting_screen_rect{hostingId:'installed-<id>'}`; absolute screen = physical px);
-      (2) **open + focus the overlay's composer** — a second `-Action Click` at the avatar's centre:
+      (2) **open the composer with a REAL click** — a second `-Action Click` at the avatar's centre:
       overlay window origin (`hosting_screen_rect{hostingId:'companion-overlay'}`) + the report's
-      `avatarRect` × scale. *Fallback, disclosed:* the overlay window box's own centre lies inside the
+      `avatar=` rect × scale. *Fallback, disclosed:* the overlay window box's own centre lies inside the
       resting avatar (8 px gutter around an 80 × 100 avatar) — record which point was used;
-      (3) **type the turn** — `-Action Type -Text "hello from the overlay"`, then `-Action Key -Key
-      Enter`;
-      (4) **read the settle** — `-Action Capture -WindowLabel companion-overlay -OutPath
-      .opencode/tmp/3383/e2e/f5-reply.png` (look at the image), the turn's `companion.injection` span,
-      and a FRESH `rendered=` reading. The facts ride the READY line only at FIRST PAINT and the RESIZED
-      line only on a BOX CHANGE, so force one: open the composer with a fourth `-Action Click` on the
-      avatar (the box grows → a `resized` line carrying `rendered=`) and read `replyTextLength=`. If
-      opening the composer dismisses the reply, record that reading and take the LATEST line that
-      carries `rendered=`.
-  - **Expected:** the CAPTURE shows reply text rendered on the overlay's own surface (and `main` shows
-    none), `replyTextLength > 0` on the fresh `rendered=` line, and the span carries
-    `boundHostingId='installed-<id>'` (read through the `telemetry-query` skill). All three are
-    required — the capture is the visual leg, the report and the span are the machine legs. A
-    `replyTextLength=none` value means the surface did not report it (**NOT MEASURED**), never a
-    measured zero; a `0` is a measured empty reply surface and IS a FAIL for this row.
-  - **Control (FAIL):** an overlay capability missing `allow-llm-chat-with-skills` or
-    `allow-llm-chat-with-status` refuses the turn — an empty capture AND `replyTextLength === 0` (or no
-    report line at all) — the defect world for the plan's `## API Contracts §2` entries **5-6**.
-    **`allow-llm-chat` is deliberately ABSENT (no production caller — the companion reaches only
-    `llmChatWithStatus` and `llmChatWithSkills`), so its absence is the CORRECT world and must never be
-    read as a defect.** A build that renders the reply in `main` leaves the overlay capture empty.
-  - **Edge:** read the reply at its SETTLED value, never at the submit call (G-528). An instrument exit
-    2 (REFUSED) or 3 (FAILED_DRIVE) is a FAILED DRIVE, never a product FAIL — the input may simply not
-    have been delivered to an unfocused window (the Windows foreground lock). If step (2)'s click does
-    not focus the composer (the capture shows no composer), record the leg UNVERIFIED-by-method with
-    the click's `CURSOR_AT` / `SENDINPUT_SENT` readings, never a FAIL. The span is this row's
-    live-telemetry receipt; the developer's unit pin is corroboration, never a substitute.
+      (3) **read the transition** — the RESTING report line (96 × 116) and the composer-open `resized`
+      line (416 × 222) with their `rendered=` summaries, the `composer-focus` line, and a `Capture` of the
+      overlay (`-Action Capture -WindowLabel companion-overlay -OutPath
+      .opencode/tmp/3383/e2e/f5-composer.png`; look at the image). The BOX CHANGE is the fresh `rendered=`
+      reading: the facts ride the READY line only at FIRST PAINT and the RESIZED line only on a box change.
+  - **Expected — `[seam]` the product's own report names the focused input.** On
+    `target='fredo::companion_overlay'` in `telemetry_logs`: `activeElement=fredo-companion-composer-input`
+    on the composer-open `resized` line, **with `activeElement=none` on the RESTING report line as the
+    discriminating control** — one drive yields both readings, so a stuck constant reddens one side. A
+    `none` on the resting line is a MEASURED "nothing is focused" (the key census is in this file's
+    header), never a missing measurement.
+  - **Expected — the OS focus edge fires (`composer-focus`).** The INFO line "focused the companion overlay
+    for the composer" with `reason="composer-focus"`, emitted on the composer-open transition of an
+    ALREADY-PAINTED surface (`CompanionOverlay::focus`, `infrastructure/companion_overlay.rs:870-881`).
+    DOM focus (`activeElement`) and OS focus (this line) are INDEPENDENT readings and **both are
+    required** — the amendment names both, and a build can satisfy one without the other.
+  - **Expected — the REFUSED control (`focus-unconfirmed`) reads DIFFERENTLY.** The WARN "the companion
+    overlay did not confirm its focus within the handshake window" followed by the INFO "hid the companion
+    overlay (the focus activation failed)", both with `reason="focus-unconfirmed"`
+    (`arm_focus_watchdog`, `:1855-1888`). **Provision it** by holding the foreground on a FOREIGN window
+    (`window-control.ps1 -Action Foreground -ProcessName <foreign>`) immediately before step (2) — the
+    documented Windows foreground lock is what refuses the activation — and record the harness reading.
+    If the refused pair still does not occur in this drive, record the leg **PARTIAL (refused control NOT
+    EXHIBITED)** — never PASS (G-524: a control whose population is empty proves nothing).
+  - **Expected — `[structural]` the ACL grants the turn commands.** `read`
+    `apps/tauri/src-tauri/capabilities/overlay-commands.json`: `windows` is exactly
+    `["companion-overlay"]` and the permission list carries **`allow-llm-chat-with-skills`** and
+    **`allow-llm-chat-with-status`**. `allow-llm-chat` is deliberately ABSENT (no production caller — the
+    companion reaches only `llmChatWithStatus` and `llmChatWithSkills`), so its absence is the CORRECT
+    world and must never be read as a defect. The ordered equality itself is F-20's row; this leg reads
+    only the two turn grants.
+  - **Expected — the ST-1 probe's mechanism (a committed RECEIPT, read not re-run).**
+    `.opencode/tests/companion-overlay/probe.md` at the tested tip records (a) a **NON-ACTIVATING show** —
+    `OVERLAY_VISIBLE_BEFORE/AFTER=false/true`, `OVERLAY_FOCUSED_AFTER=false`, `FOREGROUND_AFTER=none`,
+    reproduced on four runs — with its discriminating control `window-control.ps1 -Action Foreground` →
+    `FOREGROUND_IS_TARGET=True`; and (d) **real OS input distinguishing the two hit-testing states at the
+    SAME screen point** — `--interactive` → `CLICK_RECEIVED=overlay` / `OVERLAY_FOCUSED_AFTER=true` /
+    `FOREGROUND_AFTER=companion-overlay` versus `--tracking` → `CLICK_RECEIVED=target` /
+    `FOREGROUND_AFTER=none`, `SENDINPUT_SENT=2 of 2` on both. Quote those keys and their values.
+    Re-running the probe is NOT this row's drive: its legs need the product app DOWN, which is mutually
+    exclusive with the live drive above (its own named gaps — the `visible(true)` creation variant and the
+    avatar-landing leg — stay recorded there, not claimed here).
+  - **Expected — the capture shows the overlay's composer OPEN and FOCUSED, and no other window's
+    composer.** The overlay's own viewport shows the composer card (its heading, the `Tell Fredo what to
+    change…` placeholder, the send control, the close `×`) with the avatar at the 8 px gutter, the textarea
+    FOCUSED and EMPTY, and NO launcher, Home or toast chrome; `main`'s DOM (readable) shows no
+    `[data-testid="fredo-companion-composer"]` after the click. The real click landing on the OVERLAY's own
+    hit target is this row's interactivity leg — the surface is visible AND receives the user's input.
+  - **Adjacent shipped pins (corroboration ONLY — never a substitute for the readings above):** the
+    `activeElement` report pin, run with
+    `pnpm --filter @fredo/ui exec vitest run src/shared/components/companion/__tests__/FredoCompanion.overlayReport.test.tsx`
+    (two-sided: `null` at mount and the focused test id after a real focus), and the Rust focus-edge pin
+    `only_the_user_composer_open_edge_requests_focus`
+    (`-ExtraArgs '--lib,--,companion_overlay'`). A green on them is never the live seam (G-429).
+  - **DEFERRED — a NAMED LIMITATION owned by #3389, never a PASS and never a FAIL-by-intent.** The typed
+    turn (`-Action Type` + `-Action Key -Key Enter`) and the reply on the overlay are OUT of this row. The
+    round-8 receipts localise the gap: the textarea IS the focused element, the overlay IS frontmost, 44
+    events were sent in BOTH Unicode and VK modes (a Type-only run included, so "Enter submitted and
+    cleared the field" is excluded), and the field stayed EMPTY. Do **NOT** record this leg as PASS
+    (nothing was typed) and do **NOT** record it as FAIL (the AC was amended, the mechanism is proven, the
+    instrument is the defect — G-414). Record it by name: **DEFERRED to #3389**.
+  - **Control (FAIL):** a build whose composer-open edge never requests focus emits NO `composer-focus`
+    line and no refusal either — the seam is not implemented; a build that requests focus on the SHOW path
+    (the arrival steals the foreground) reddens the probe receipt's `FOREGROUND_AFTER=none` leg; a build
+    that renders the composer in `main` leaves the overlay capture empty (and shows the card in `main`); an
+    overlay capability missing `allow-llm-chat-with-skills` or `allow-llm-chat-with-status` refuses the
+    turn (the plan's `## API Contracts §2` entries **5-6**) — the ACL read reddens; a build that hides the
+    overlay when the composer is clicked (no own-focus exclusion) makes the surface disappear mid-drive
+    while `composer-focus` claims a confirmed activation.
+  - **Edge:** read the SETTLED composer-open state, never the transition instant (G-528). An instrument
+    exit 2 (REFUSED) or 3 (FAILED_DRIVE) is a FAILED DRIVE, never a product FAIL — the input may simply not
+    have been delivered (the Windows foreground lock); record `CURSOR_AT` / `SENDINPUT_SENT`. If step (2)'s
+    click opens no composer (the capture shows the avatar only), record the leg UNVERIFIED-by-method with
+    those readings, never a FAIL. A ~60 s auto-hide bounds every drive — take the capture immediately after
+    step (2). The overlay's DOM is not injectable (`tauri_webview_*` times out on the runtime-created
+    webview): every rendered value above is the product's own report and the capture is the only visual
+    channel.
 
 - [ ] **F-6 [live] The overlay's own command is REFUSED everywhere else (least privilege, behaviourally).**
       **UNARMED FIRST:** from `main`,
