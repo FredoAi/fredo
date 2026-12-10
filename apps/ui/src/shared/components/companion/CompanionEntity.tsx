@@ -607,6 +607,16 @@ export interface CompanionEntityHandle {
    * turn's input (never a transcript).
    */
   askWithAudio: (clipBase64: string, options?: CompanionAskOptions) => CompanionSendResult;
+  /**
+   * TEST-ONLY lever (Spec #3293 round 3 follow-up). FORCES the P-2 flag⟺timer
+   * invariant's broken state: `isTeleportingRef` true with NO pending teleport
+   * timer. A submit in this state MUST still dispatch — `teleportInFlight()`
+   * self-heals the flag and the turn reaches `ask`/`runGeneration`. No product
+   * code calls this; it exists so the belt is provable LOAD-BEARING (remove the
+   * self-heal and the control reddens). Deliberately `__`-prefixed and untested by
+   * the product surface.
+   */
+  __forceStuckTeleportForTests: () => void;
 }
 
 export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntityProps>(
@@ -2452,7 +2462,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       ask,
       askWithAudio,
       surfaceNotice: surfaceScreenUnavailable,
-    }), [surface, requestTeleport, startTeleportOut, arrive, leaveWindow, playLeave, ask, askWithAudio, surfaceScreenUnavailable]);
+      // TEST-ONLY — see the interface. Forces the stuck latch (flag true, no
+      // pending teleport timer) so the P-2 belt's self-heal is a real measurement.
+      // `clearTeleportTimer` nulls the slot first (no leaked timer); setting the
+      // flag last leaves exactly the unrepresentable state the belt must recover.
+      __forceStuckTeleportForTests: () => {
+        clearTeleportTimer();
+        isTeleportingRef.current = true;
+      },
+    }), [surface, requestTeleport, startTeleportOut, arrive, leaveWindow, playLeave, ask, askWithAudio, surfaceScreenUnavailable, clearTeleportTimer]);
 
     useImperativeHandle(ref, () => handle, [handle]);
 

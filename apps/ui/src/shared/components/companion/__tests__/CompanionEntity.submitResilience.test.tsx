@@ -418,4 +418,36 @@ describe('#3293 round 2 (ITEM 1) — the submit path is bounded and never dies s
     expect(avatarState(view.container)).toBe('idle');
     vi.useRealTimers();
   });
+
+  it('control 7 (the P-2 belt): a STUCK teleport flag (true with NO pending timer) self-heals — the submit still DISPATCHES', async () => {
+    // A producible capture, so the read chain SUCCEEDS and the turn reaches `ask`.
+    installInvoke((command) =>
+      command === 'capture_target_region' ? Promise.resolve('iVBORw0KGgo=') : undefined,
+    );
+    const view = await mountAndOpenComposer();
+
+    // FORCE the state the belt exists for: `isTeleportingRef` true with NO pending
+    // teleport timer. P-1 makes this unreachable in product flow; P-2 makes it
+    // SELF-HEALING. The test-only lever nulls the slot then sets the flag, so this
+    // is exactly the unrepresentable latch — not a real teleport.
+    act(() => {
+      getActiveCompanionEntity()?.__forceStuckTeleportForTests();
+    });
+    // Nothing is teleporting visually, but the flag is set (the stuck state).
+    expect(avatarState(view.container)).toBe('idle');
+
+    // Capture the belt's own log line — it proves the SELF-HEAL path ran, so a
+    // green here cannot be the happy path masquerading as the belt.
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    submit('change the card label');
+
+    // The turn DISPATCHES: `teleportInFlight()` released the stuck flag and the
+    // generation started. Remove the belt and this submit is suppressed (RED).
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining('releasing a stuck teleport flag'),
+    );
+    logSpy.mockRestore();
+  });
 });
