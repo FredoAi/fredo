@@ -107,6 +107,29 @@ function ApiProbe() {
 const FLOOR_WIDTH = 96;
 const FLOOR_HEIGHT = 116;
 
+/** The reply text the mounted surface fixture carries (its length is reported). */
+const FIXTURE_REPLY = 'a reply';
+
+/**
+ * The mounted overlay DOM the rendered-facts report reads.
+ *
+ * In the shipped overlay these nodes are the away surface and the composer; here
+ * they are a fixture so the report's DOM reads are deterministic in jsdom (the
+ * avatar's rect is jsdom's zero rect — the row asserts the field is a MEASURED
+ * rect, never that jsdom lays out pixels).
+ */
+function OverlayDomFixture() {
+  return (
+    <div>
+      <div data-testid="fredo-companion-surface">{FIXTURE_REPLY}</div>
+      <div className="fredo-companion-avatar" />
+      <button type="button" data-testid="fredo-companion-composer-region" />
+      <span data-testid="fredo-companion-composer-hint-sr">Hold Space to speak</span>
+      <div data-testid="fredo-order-confirmation" />
+    </div>
+  );
+}
+
 /** Point the dev-server identity derivation at a route (the shipped build reads the real label). */
 function setRoute(view: string, extra = ''): void {
   window.history.replaceState(null, '', `/?view=${view}${extra}`);
@@ -121,6 +144,7 @@ function renderCompanion() {
   return renderWithChakra(
     <CompanionProvider>
       <FredoCompanion />
+      <OverlayDomFixture />
       <ApiProbe />
     </CompanionProvider>,
   );
@@ -139,6 +163,11 @@ beforeEach(() => {
 
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: FLOOR_WIDTH });
   Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: FLOOR_HEIGHT });
+  // The rendered-facts reads: the overlay's body must be transparent while the
+  // `--body-bg` token stays set on the documentElement (the design pin's two
+  // halves, Spec #3383 UI/UX §1.1).
+  document.body.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+  document.documentElement.style.setProperty('--body-bg', ' #101010 ');
 
   invoke = vi.fn(async () => undefined);
   adapterBridge.setInvoke(invoke as unknown as (command: string, args?: Record<string, unknown>) => Promise<unknown>);
@@ -154,19 +183,47 @@ afterEach(() => {
 });
 
 describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
-  it('(a) the overlay reports exactly once, with the route generation, AFTER the teleport listener resolves', async () => {
+  it('(a) the overlay reports exactly once, with the route generation and the RENDERED facts, AFTER the teleport listener resolves', async () => {
     setRoute('overlay', '&generation=3');
     renderCompanion();
 
     await waitFor(() => expect(overlayReports()).toHaveLength(1));
     // The listener registration resolved BEFORE the report was sent.
     expect(tauri.listen.mock.calls.some(([event]) => event === 'companion-teleport')).toBe(true);
-    expect(overlayReports()[0][1]).toEqual({
+
+    const payload = overlayReports()[0][1] as {
+      generation: number;
+      width: number;
+      height: number;
+      present: boolean;
+      rendered: {
+        bodyBackground: string;
+        bodyBgToken: string;
+        avatarRect: { x: number; y: number; width: number; height: number } | null;
+        regionControl: boolean;
+        micControl: boolean;
+        orderConfirm: boolean;
+        replyTextLength: number;
+      };
+    };
+    expect(payload).toMatchObject({
       generation: 3,
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       present: true,
     });
+
+    // The RENDERED facts the Tester reads from the host's log — the values the
+    // MCP bridge cannot reach in a runtime-created webview.
+    expect(payload.rendered.bodyBackground).toBe('rgba(0, 0, 0, 0)');
+    expect(payload.rendered.bodyBgToken).toBe('#101010');
+    // jsdom lays out no pixels: the avatar IS mounted, so the field is a measured
+    // rect (jsdom's zero rect), never `null`.
+    expect(payload.rendered.avatarRect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+    expect(payload.rendered.regionControl).toBe(true);
+    expect(payload.rendered.micControl).toBe(true);
+    expect(payload.rendered.orderConfirm).toBe(true);
+    expect(payload.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
   });
 
   it('(b) an absent generation fails CLOSED — no report at all', async () => {
@@ -198,9 +255,17 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
         ),
       ).toBe(true),
     );
-    const last = overlayReports().at(-1)?.[1] as { generation: number; present: boolean };
+    const last = overlayReports().at(-1)?.[1] as {
+      generation: number;
+      present: boolean;
+      rendered: { regionControl: boolean; replyTextLength: number };
+    };
     expect(last.generation).toBe(5);
     expect(last.present).toBe(false);
+    // The auto-hidden report still carries the rendered facts (the Tester reads
+    // them from the host's log line, which this report produces).
+    expect(last.rendered.regionControl).toBe(true);
+    expect(last.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
   });
 
   it('(d) a NON-overlay window never reports', async () => {

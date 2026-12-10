@@ -73,7 +73,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::Notify;
@@ -171,6 +171,88 @@ fn issue_generation() -> u64 {
 }
 
 // ── The surface's report and the show gate (pure) ────────────────────────────
+
+/// The RENDERED facts the overlay surface reports for the Tester's readings
+/// (Spec #3383 observability follow-up).
+///
+/// The MCP bridge cannot reach a runtime-created webview, so the surface reports
+/// what it actually RENDERED and the host logs it on the report line
+/// (`telemetry_logs` is the Tester's channel). These values are OBSERVABILITY
+/// ONLY — the show gate ignores every one of them — and every field is
+/// optional/defaulted, so a partial report is still a valid report and a missing
+/// block is simply `None`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OverlayRenderedFacts {
+    /// `getComputedStyle(document.body).backgroundColor` — must be transparent
+    /// (`rgba(0, 0, 0, 0)`) so the third-party app shows through.
+    pub body_background: Option<String>,
+    /// The `--body-bg` token on `documentElement` — must stay NON-EMPTY so the
+    /// cards' `bg.surface` / `accent.border` tokens still resolve.
+    pub body_bg_token: Option<String>,
+    /// The `.fredo-companion-avatar` bounding rect, when it is mounted.
+    pub avatar_rect: Option<OverlayAvatarRect>,
+    /// Does the composer render the region / screen-scope control?
+    pub region_control: Option<bool>,
+    /// Does the composer render the hold-to-speak (mic) affordance?
+    pub mic_control: Option<bool>,
+    /// Is an order confirmation rendered?
+    pub order_confirm: Option<bool>,
+    /// The reply surface's text length (`0` when nothing is on it).
+    pub reply_text_length: Option<u32>,
+}
+
+impl OverlayRenderedFacts {
+    /// One compact `KEY=value; …` summary for the report line.
+    ///
+    /// The Tester reads `telemetry_logs`; a value the surface did not report
+    /// renders as `none` (never an empty string that could read as a measured
+    /// zero, and never a zeroed avatar rect).
+    fn log_summary(&self) -> String {
+        let text = |value: Option<&str>| value.unwrap_or("none").to_string();
+        let flag =
+            |value: Option<bool>| value.map_or_else(|| "none".to_string(), |v| v.to_string());
+        let avatar = self.avatar_rect.map_or_else(
+            || "none".to_string(),
+            |rect| {
+                format!(
+                    "{:.1},{:.1},{:.1},{:.1}",
+                    rect.x, rect.y, rect.width, rect.height
+                )
+            },
+        );
+        format!(
+            "bodyBackground={}; bodyBgToken={}; avatar={}; regionControl={}; micControl={}; \
+             orderConfirm={}; replyTextLength={}",
+            text(self.body_background.as_deref()),
+            text(self.body_bg_token.as_deref()),
+            avatar,
+            flag(self.region_control),
+            flag(self.mic_control),
+            flag(self.order_confirm),
+            self.reply_text_length
+                .map_or_else(|| "none".to_string(), |value| value.to_string()),
+        )
+    }
+}
+
+/// The avatar's bounding rect as the surface measured it (logical px).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OverlayAvatarRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The rendered facts as ONE log value: the summary, or `none` when the report
+/// carried no rendered block.
+fn rendered_log(rendered: &Option<OverlayRenderedFacts>) -> String {
+    rendered
+        .as_ref()
+        .map_or_else(|| "none".to_string(), OverlayRenderedFacts::log_summary)
+}
 
 /// The surface's layout/presence report: its measured painted box and whether
 /// the surface is present (the `auto-hidden` state renders `null`).
@@ -1216,6 +1298,7 @@ pub fn apply_surface_report(
     width: f64,
     height: f64,
     present: bool,
+    rendered: Option<OverlayRenderedFacts>,
 ) {
     let (hosting, avatar_screen, previous_visible, previous_box, outcome) = {
         let mut runtime = runtime();
@@ -1264,13 +1347,17 @@ pub fn apply_surface_report(
     };
 
     // The ready line: the create/ready pair is what distinguishes "never painted"
-    // from "hidden" and from "hung" (G-584).
+    // from "hidden" and from "hung" (G-584). The RENDERED facts ride this line
+    // (and the resize line below), so the Tester can read what the overlay
+    // actually painted from `telemetry_logs` — the MCP bridge cannot reach this
+    // runtime-created webview.
     if outcome.first_paint {
         tracing::info!(
             target: TRACE_TARGET,
             hosting = %label,
             generation,
             reason = "surface-report",
+            rendered = %rendered_log(&rendered),
             "the companion overlay surface reported (the show gate is open)"
         );
     }
@@ -1339,6 +1426,7 @@ pub fn apply_surface_report(
             width = box_size.0,
             height = box_size.1,
             reason = "surface-report",
+            rendered = %rendered_log(&rendered),
             "resized the companion overlay to its painted content"
         );
     }
@@ -1629,6 +1717,12 @@ fn arm_watchdog(generation: u64) {
 /// the host hides the window with the surface). The host decides visibility; this
 /// command never shows or hides anything itself.
 ///
+/// `rendered` is the OBSERVABILITY block (Spec #3383 follow-up): what the surface
+/// actually rendered (body paint, `--body-bg` token, avatar rect, composer
+/// controls, reply length). The show gate ignores it entirely; it is logged on
+/// the report line so the Tester can read the values the MCP bridge cannot reach
+/// in a runtime-created webview.
+///
 /// Granted ONLY to the `companion-overlay` class
 /// (`capabilities/overlay-commands.json`), never to a built-in window.
 #[tauri::command]
@@ -1638,8 +1732,9 @@ pub fn companion_overlay_ready(
     width: f64,
     height: f64,
     present: bool,
+    rendered: Option<OverlayRenderedFacts>,
 ) {
-    apply_surface_report(&app, generation, width, height, present);
+    apply_surface_report(&app, generation, width, height, present, rendered);
 }
 
 #[cfg(test)]
@@ -2044,5 +2139,62 @@ mod tests {
             vec!["debug"],
             "the scanner must see a planted demoted level"
         );
+    }
+
+    /// The observability follow-up: a PARTIAL or ABSENT rendered block is still a
+    /// valid report (every field defaults; nothing panics), and the summary names
+    /// every value so the Tester can read it from `telemetry_logs`.
+    #[test]
+    fn a_partial_rendered_report_deserializes_and_summarizes_without_failing() {
+        // Absent block (the command's `Option` arg): `None`, never an error.
+        let absent: Option<OverlayRenderedFacts> =
+            serde_json::from_value(serde_json::Value::Null).expect("null is an absent block");
+        assert!(absent.is_none());
+        assert_eq!(rendered_log(&absent), "none");
+
+        // A PARTIAL block keeps the fields it carries and defaults the rest.
+        let partial: Option<OverlayRenderedFacts> = serde_json::from_value(serde_json::json!({
+            "regionControl": true,
+            "replyTextLength": 12,
+        }))
+        .expect("a partial block is a valid report");
+        let facts = partial.expect("the partial block is present");
+        assert_eq!(facts.region_control, Some(true));
+        assert_eq!(facts.reply_text_length, Some(12));
+        assert_eq!(facts.body_background, None);
+        assert_eq!(facts.avatar_rect, None);
+
+        // A FULL block carries every field into the ONE log summary.
+        let full: OverlayRenderedFacts = serde_json::from_value(serde_json::json!({
+            "bodyBackground": "rgba(0, 0, 0, 0)",
+            "bodyBgToken": "#101010",
+            "avatarRect": { "x": 8, "y": 8, "width": 80, "height": 100 },
+            "regionControl": false,
+            "micControl": false,
+            "orderConfirm": false,
+            "replyTextLength": 0,
+        }))
+        .expect("a full block deserializes");
+        let summary = full.log_summary();
+        for expected in [
+            "bodyBackground=rgba(0, 0, 0, 0)",
+            "bodyBgToken=#101010",
+            "avatar=8.0,8.0,80.0,100.0",
+            "regionControl=false",
+            "micControl=false",
+            "orderConfirm=false",
+            "replyTextLength=0",
+        ] {
+            assert!(
+                summary.contains(expected),
+                "the summary must carry {expected:?}; got {summary}"
+            );
+        }
+
+        // A missing value reads `none`, never an empty string or a zeroed rect.
+        let defaults = OverlayRenderedFacts::default().log_summary();
+        assert!(defaults.contains("avatar=none"));
+        assert!(defaults.contains("regionControl=none"));
+        assert!(defaults.contains("replyTextLength=none"));
     }
 }
