@@ -81,6 +81,7 @@ import {
   boundInstanceGoneReply,
   boundTargetPartialReply,
   companionGroundedDivergenceReply,
+  screenReadFaultReply,
   teleportRefusalReply,
 } from '../../app-intelligibility/boundTargetCopy';
 import type { TeleportOutcome } from '../../companion/companionBindingStore';
@@ -2246,90 +2247,115 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     }, [composerOpen]);
 
     const handleComposerSubmit = useCallback((text: string) => {
-      // Spec #3293 ST-3 (UI/UX D-1 / C-4) — the turn's addressee comes from the ONE
-      // resolver the target CHIP renders, fed the SAME inputs (this text, the
-      // geometry default, the host-owned binding). A mention wins for this turn
-      // only; a whole binding grounds the turn in the bound hosting; a partial
-      // binding routes through the SAME bound call, whose whole-key guard refuses it
-      // as `boundTargetPartial` BEFORE any read or capture.
-      const geometry = buildTurnTarget(resolveBaseTargetApp(), '');
-      const addressee = resolveComposerAddressee(text, geometry, readCompanionBinding());
+      // Spec #3293 round 2 (ITEM 1) — the pre-dispatch read MUST NOT die silently.
+      // A THROW and a PENDING promise are indistinguishable to the user: both used
+      // to mean `ask()` never ran, no notice was surfaced and no span was written
+      // (the composer had already cleared the text). The BOUNDED-AWAIT invariant is:
+      // every await on this path has a timeout or a guaranteed-settling branch (the
+      // capture/host seams own theirs, `captureTarget.ts`), and ANY remaining fault —
+      // the synchronous resolver below included — lands here, is logged with its own
+      // error, and surfaces ONE typed sentence on the shipped notice channel; the
+      // receipt stays ABSENT.
+      const surfaceReadFault = (who: string, fault: unknown): void => {
+        console.error('[companion] screen-context turn failed before dispatch', fault);
+        groundedTurnRef.current = null;
+        setGroundedAppId(null);
+        surfaceScreenUnavailable(screenReadFaultReply(who));
+      };
+      try {
+        // Spec #3293 ST-3 (UI/UX D-1 / C-4) — the turn's addressee comes from the ONE
+        // resolver the target CHIP renders, fed the SAME inputs (this text, the
+        // geometry default, the host-owned binding). A mention wins for this turn
+        // only; a whole binding grounds the turn in the bound hosting; a partial
+        // binding routes through the SAME bound call, whose whole-key guard refuses it
+        // as `boundTargetPartial` BEFORE any read or capture.
+        const geometry = buildTurnTarget(resolveBaseTargetApp(), '');
+        const addressee = resolveComposerAddressee(text, geometry, readCompanionBinding());
 
-      // The receipt is the TURN's own fact: cleared at send, stamped at settle.
-      groundedTurnRef.current = null;
-      setGroundedAppId(null);
+        // The receipt is the TURN's own fact: cleared at send, stamped at settle.
+        groundedTurnRef.current = null;
+        setGroundedAppId(null);
 
-      // No target app: there is nothing to screen-read — the legacy/grounded turn.
-      const appId = addressee.appId;
-      if (appId === null) {
-        ask(text, undefined);
-        return;
-      }
-      // A target app: compose its FRESH per-turn pair (R-3a) and carry it into the
-      // ONE dispatch funnel. The pair, its description, and the injection facts are
-      // produced by the run itself; an unavailable pair is a TYPED signal (R-2c),
-      // never a blind turn.
-      //
-      // The DISPLAY name comes from the SAME projection the chip uses (the mention
-      // branch carries its own; a binding names an id only), so a refusal sentence
-      // and the chip can never disagree about what an app is called.
-      const appName =
-        ('appName' in addressee ? addressee.appName : null) ??
-        readCompanionAppRefs().find((application) => application.id === appId)?.name ??
-        null;
-      const grounding = readCompanionGrounding(appId);
-      const context = grounding ? { context: grounding } : undefined;
-      // Spec #3246 (R-1.3) — READ the attached region at submit, never consume it:
-      // it must still be there for the ask-answer turn (UI/UX D-1). It applies
-      // only to the app whose frame it was drawn inside; a named target in the
-      // instruction that resolves to ANOTHER app does not inherit it.
-      const pending = readPendingRegion();
-      const region =
-        pending !== null && pending.appId === appId ? pending.region : undefined;
-      void (async () => {
-        // The BOUND leg reads the bound hosting (and refuses a partial key); the
-        // mention/geometry legs keep the byte-unchanged shipped path.
-        const screenContext =
-          addressee.source === 'binding' || addressee.source === 'partialBinding'
-            ? await buildBoundTurnScreenContext(addressee.binding, region)
-            : await buildTurnScreenContext(appId, region);
-        if (screenContext.kind === 'unavailable') {
-          const who = appName ?? appId;
-          // R-1b: an app with no resolvable description gets the description
-          // sentence (ST-1's ONE copy source), NOT the screen sentence — the two
-          // faults are different and must never share copy (G-505). The two
-          // region reasons get the region copy source's own sentences (R-1.4 /
-          // R-3.2): the submit-time BELT behind the gesture's commit-time brace.
-          surfaceScreenUnavailable(
-            screenContext.reason === 'unknownApp'
-              ? appNoDescriptionReply(who)
-              : screenContext.reason === 'regionUnsupported'
-                ? regionUnsupportedReply(who)
-                : screenContext.reason === 'regionUnavailable'
-                  ? regionUnavailableReply(who)
-                  : screenContext.reason === 'boundTargetPartial'
-                    ? boundTargetPartialReply(who)
-                    : screenContext.reason === 'boundInstanceGone'
-                      ? boundInstanceGoneReply(who)
-                      : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
-          );
+        // No target app: there is nothing to screen-read — the legacy/grounded turn.
+        const appId = addressee.appId;
+        if (appId === null) {
+          ask(text, undefined);
           return;
         }
-        // Spec #3293 ST-3 (R-4.4) — record the turn's OWN grounded facts for the
-        // receipt: the app the read ACTUALLY grounded in (from the resolved
-        // description, not from the promise) plus the addressee the chip promised.
-        // The two can differ only when a read genuinely fell back — which is the
-        // one case the divergence sentence exists for.
-        groundedTurnRef.current = {
-          groundedAppId: screenContext.description.appId,
-          addresseeAppId: appId,
-        };
-        ask(text, {
-          ...(context ?? {}),
-          screen: screenContext.pair,
-          description: screenContext.description,
-        });
-      })();
+        // A target app: compose its FRESH per-turn pair (R-3a) and carry it into the
+        // ONE dispatch funnel. The pair, its description, and the injection facts are
+        // produced by the run itself; an unavailable pair is a TYPED signal (R-2c),
+        // never a blind turn.
+        //
+        // The DISPLAY name comes from the SAME projection the chip uses (the mention
+        // branch carries its own; a binding names an id only), so a refusal sentence
+        // and the chip can never disagree about what an app is called.
+        const appName =
+          ('appName' in addressee ? addressee.appName : null) ??
+          readCompanionAppRefs().find((application) => application.id === appId)?.name ??
+          null;
+        const who = appName ?? appId;
+        const grounding = readCompanionGrounding(appId);
+        const context = grounding ? { context: grounding } : undefined;
+        // Spec #3246 (R-1.3) — READ the attached region at submit, never consume it:
+        // it must still be there for the ask-answer turn (UI/UX D-1). It applies
+        // only to the app whose frame it was drawn inside; a named target in the
+        // instruction that resolves to ANOTHER app does not inherit it.
+        const pending = readPendingRegion();
+        const region =
+          pending !== null && pending.appId === appId ? pending.region : undefined;
+        void (async () => {
+          // The BOUND leg reads the bound hosting (and refuses a partial key); the
+          // mention/geometry legs take the shipped path. That path is NOT
+          // "byte-unchanged": it used to park on an unbounded capture await and die
+          // silently, which is what this round's bounded-await invariant replaces
+          // (`captureTarget.ts`). Its SUCCESS shape is unchanged; its failure shape
+          // is the typed signal below.
+          const screenContext =
+            addressee.source === 'binding' || addressee.source === 'partialBinding'
+              ? await buildBoundTurnScreenContext(addressee.binding, region)
+              : await buildTurnScreenContext(appId, region);
+          if (screenContext.kind === 'unavailable') {
+            // R-1b: an app with no resolvable description gets the description
+            // sentence (ST-1's ONE copy source), NOT the screen sentence — the two
+            // faults are different and must never share copy (G-505). The two
+            // region reasons get the region copy source's own sentences (R-1.4 /
+            // R-3.2): the submit-time BELT behind the gesture's commit-time brace.
+            surfaceScreenUnavailable(
+              screenContext.reason === 'unknownApp'
+                ? appNoDescriptionReply(who)
+                : screenContext.reason === 'regionUnsupported'
+                  ? regionUnsupportedReply(who)
+                  : screenContext.reason === 'regionUnavailable'
+                    ? regionUnavailableReply(who)
+                    : screenContext.reason === 'boundTargetPartial'
+                      ? boundTargetPartialReply(who)
+                      : screenContext.reason === 'boundInstanceGone'
+                        ? boundInstanceGoneReply(who)
+                        : `I can't read ${who}'s screen right now, so I won't guess. Open it and ask me again.`,
+            );
+            return;
+          }
+          // Spec #3293 ST-3 (R-4.4) — record the turn's OWN grounded facts for the
+          // receipt: the app the read ACTUALLY grounded in (from the resolved
+          // description, not from the promise) plus the addressee the chip promised.
+          // The two can differ only when a read genuinely fell back — which is the
+          // one case the divergence sentence exists for.
+          groundedTurnRef.current = {
+            groundedAppId: screenContext.description.appId,
+            addresseeAppId: appId,
+          };
+          ask(text, {
+            ...(context ?? {}),
+            screen: screenContext.pair,
+            description: screenContext.description,
+          });
+        })().catch((fault: unknown) => surfaceReadFault(who, fault));
+      } catch (fault) {
+        // The SYNCHRONOUS prelude (the resolver, the grounding/region reads) is on
+        // the same submit path and used to die before the IIFE even existed.
+        surfaceReadFault(readCompanionBinding()?.appId ?? '', fault);
+      }
     }, [ask, buildTurnTarget, resolveBaseTargetApp, surfaceScreenUnavailable]);
 
     // #2883 ST-6 (R-4.1/R-4.2/R-4.3) — the surface protection handlers. The

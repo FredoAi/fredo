@@ -112,6 +112,10 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     // Spec #3244 ST-3 — the reusable target-capture seam (a physical-pixel rect)
     // and the host window-geometry read (an installed app's client-area rect).
     "capture_target_region",
+    // Spec #3293 round 2, ITEM 2 — the BOUND window's client-area rectangle, by
+    // window label (a built-in app rendered in its own `app-<id>` window). The
+    // bound screenshot leg's missing lever; built-in windows only.
+    "hosting_screen_rect",
     "pg_supervisor_status",
     "pg_server_log_tail",
     "pg_config_get",

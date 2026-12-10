@@ -755,6 +755,39 @@ describe('buildBoundTurnScreenContext — the binding is read as a WHOLE (#3350 
     ]);
   });
 
+  it('a BOUND built-in app in its OWN window resolves the rect from the HOST by hostingId (Spec #3293 round 2, ITEM 2)', async () => {
+    // A built-in app rendered in its own `app-<id>` window: this document holds NO
+    // frame for it, so the DOM recipe cannot describe it. The binding's hostingId
+    // is what makes the rect resolvable — the AC-4 gap this round closes.
+    const APP = 'qa3293-bound-window';
+    registerApplication(new StubFeature(APP, 'Bound Window', 'Renders in its own window.'));
+    const binding: CompanionBinding = { appId: APP, hostingId: `app-${APP}` };
+    const HOST_RECT = { x: 640, y: 80, width: 900, height: 600 };
+    const bound: AppSnapshot = {
+      appId: APP,
+      components: [component('bound-canvas', 'Bound Canvas')],
+    };
+    const { reader, calls } = rowsReader([
+      { hostingId: binding.hostingId, appId: APP, snapshot: bound },
+    ]);
+    const invokes = stubInvoke({
+      hosting_screen_rect: HOST_RECT,
+      capture_target_region: 'PNG',
+    });
+
+    const context = await buildBoundTurnScreenContext(binding, undefined, reader);
+
+    expect(context.kind).toBe('context');
+    if (context.kind !== 'context') return;
+    expect(calls).toEqual([binding]);
+    // The BOUNDING's hostingId reaches the host geometry read, and the capture uses
+    // exactly that rect — never a rect derived from THIS document.
+    expect(invokes).toEqual([
+      { command: 'hosting_screen_rect', args: { hostingId: `app-${APP}` } },
+      { command: 'capture_target_region', args: { rect: HOST_RECT } },
+    ]);
+  });
+
   it('refuses a PARTIAL key with `boundTargetPartial` — ZERO reader calls, ZERO capture calls', async () => {
     const { reader, calls } = rowsReader([
       { hostingId: 'main', appId: BOUND_APP, snapshot: boundSnapshot('Sibling Canvas') },

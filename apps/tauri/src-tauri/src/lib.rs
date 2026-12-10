@@ -1159,6 +1159,10 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // physical-pixel target rectangle FRESH via the shipped monitor
             // capture (`capture_screen_region` itself is unchanged).
             applications::screenshot::target::capture_target_region,
+            // Spec #3293 round 2, ITEM 2 — the BOUND window's client-area
+            // rectangle by label: the bound screenshot leg's missing lever for a
+            // built-in app rendered in its own `app-<id>` window. Read-only.
+            applications::screenshot::target::hosting_screen_rect,
             // Embedded-PostgreSQL supervisor (Spec #2974 ST-3): the single
             // read-only observability hook (no state mutation).
             applications::pg_supervisor::state::pg_supervisor_status,

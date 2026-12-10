@@ -37,6 +37,12 @@
  * character-for-character and asserted to differ from all three neighbours in
  * `__tests__/companionBinding.test.ts`.
  *
+ * [`screenReadFaultReply`] (Spec #3293 round 2, ITEM 1) is the FIFTH family: the
+ * turn's read/capture FAULTED (rejected, never settled, or threw before dispatch).
+ * That is neither "unavailable" (`beaconUnavailable` says the app cannot be read
+ * right now) nor a refusal — nothing was decided about the target, the reading
+ * simply did not complete — so it gets its own sentence and its own pin.
+ *
  * # The copy contract
  *
  * ASCII quote characters, the WHOLE bubble text (no prefix, no suffix), the app
@@ -119,4 +125,19 @@ export function teleportRefusalReply(reason: TeleportRefusalReason): string {
  */
 export function companionGroundedDivergenceReply(appName: string): string {
   return `I ended up reading a different app than I promised — this reply is about ${appLabel(appName)}.`;
+}
+
+/**
+ * The turn's screen read/capture FAILED (Spec #3293 round 2, ITEM 1).
+ *
+ * The submit path's read or capture faulted — a rejected seam, a seam that never
+ * settled, or any other pre-dispatch failure. This is a DIFFERENT fault from
+ * `beaconUnavailable` ("I can't read … right now", the app is not readable) and
+ * from every refusal above: the reading did not produce an answer at all, so the
+ * sentence says the turn was not sent and that it can be retried. ONE fault, ONE
+ * sentence (G-505) — and the turn is never a silent death (input cleared, empty
+ * surface, no span).
+ */
+export function screenReadFaultReply(appName: string): string {
+  return `I couldn't finish reading ${appLabel(appName)}'s screen, so I haven't sent that. Ask me again in a moment.`;
 }

@@ -11,7 +11,7 @@
  * The branch is on the app's ORIGIN, never its id — a per-app branch would make
  * AC-2's "no per-app enablement" false.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { LuAppWindow } from 'react-icons/lu';
 
@@ -27,7 +27,7 @@ import {
 import type { InstalledAppEntry } from '@/shared/installed-apps/types';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 
-import { captureTargetRegion } from '../captureTarget';
+import { CAPTURE_SEAM_TIMEOUT_MS, captureTargetRegion } from '../captureTarget';
 
 class StubFeature extends FredoApplicationClass {
   readonly id: string;
@@ -212,6 +212,121 @@ describe('captureTargetRegion — freshness (R-3a)', () => {
     expect(rects).toEqual([physical(0, 0, 100, 50), physical(40, 0, 100, 50)]);
     expect(first).toEqual({ screenshotPngBase64: 'SHOT1' });
     expect(second).toEqual({ screenshotPngBase64: 'SHOT2' });
+  });
+});
+
+describe("captureTargetRegion — the BOUND window's rect (Spec #3293 round 2, ITEM 2)", () => {
+  const HOST_RECT = { x: 640, y: 80, width: 900, height: 600 };
+
+  it('resolves a built-in app with NO in-window root from the HOST by hostingId', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    const calls = stubInvoke({ hosting_screen_rect: HOST_RECT, capture_target_region: 'SHOT' });
+
+    const result = await captureTargetRegion('terminal', undefined, 'app-terminal');
+
+    expect(calls.map((call) => call.command)).toEqual([
+      'hosting_screen_rect',
+      'capture_target_region',
+    ]);
+    expect(calls[0]!.args).toEqual({ hostingId: 'app-terminal' });
+    expect(calls[1]!.args).toEqual({ rect: HOST_RECT });
+    expect(result).toEqual({ screenshotPngBase64: 'SHOT' });
+  });
+
+  it('keeps the shipped DOM recipe FIRST: an in-window root wins over a supplied hostingId', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 10, top: 20, width: 200, height: 100 });
+    const calls = stubInvoke({ hosting_screen_rect: HOST_RECT, capture_target_region: 'SHOT' });
+
+    await captureTargetRegion('terminal', undefined, 'app-terminal');
+
+    // Exactly ONE command: the shipped DOM-derived capture, no host geometry read.
+    expect(calls).toEqual([
+      { command: 'capture_target_region', args: { rect: physical(10, 20, 200, 100) } },
+    ]);
+  });
+
+  it('stays a typed null when no hosting is supplied and no root is mounted', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    const calls = stubInvoke({ hosting_screen_rect: HOST_RECT, capture_target_region: 'SHOT' });
+
+    expect(await captureTargetRegion('terminal')).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('a hosting window that is gone (host reports no rect) is a typed null, no capture', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    const calls = stubInvoke({ hosting_screen_rect: null, capture_target_region: 'SHOT' });
+
+    expect(await captureTargetRegion('terminal', undefined, 'app-terminal')).toBeNull();
+    expect(calls.map((call) => call.command)).toEqual(['hosting_screen_rect']);
+  });
+});
+
+describe('captureTargetRegion — the BOUNDED await (Spec #3293 round 2, ITEM 1)', () => {
+  let infoSpy: ReturnType<typeof vi.spyOn>;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a capture seam that NEVER settles is bounded to null — the submit path cannot park', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 0, top: 0, width: 100, height: 50 });
+    adapterBridge.setInvoke(() => new Promise<never>(() => {}));
+
+    vi.useFakeTimers();
+    const pending = captureTargetRegion('terminal');
+    await vi.advanceTimersByTimeAsync(CAPTURE_SEAM_TIMEOUT_MS);
+
+    // The typed "nothing to capture" — NOT a promise left pending.
+    expect(await pending).toBeNull();
+    expect(warnSpy).toHaveBeenCalled();
+    // The before/after trace names the sub-mechanism (the round's instrument).
+    expect(infoSpy).toHaveBeenCalledWith(
+      expect.stringContaining('capture_target_region → awaiting'),
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('capture_target_region → PENDING'),
+    );
+  });
+
+  it('a capture seam that REJECTS settles as null with the fault logged — never a throw', async () => {
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    mountInWindowRoot('terminal', { left: 0, top: 0, width: 100, height: 50 });
+    const fault = new Error('No monitor found containing (0, 0)');
+    adapterBridge.setInvoke(async (command) => {
+      if (command === 'capture_target_region') throw fault;
+      return undefined;
+    });
+
+    await expect(captureTargetRegion('terminal')).resolves.toBeNull();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('capture_target_region → REJECTED'),
+      fault,
+    );
+  });
+
+  it('a never-settling HOST geometry read is bounded too (installed + bound built-in)', async () => {
+    replaceInstalledApp(installedEntry('dev-example-tools', 'Example Tools', 'A helpful tool.'));
+    registerApplication(new StubFeature('terminal', 'Terminal', 'Run shell commands.'));
+    adapterBridge.setInvoke(() => new Promise<never>(() => {}));
+
+    vi.useFakeTimers();
+    const installed = captureTargetRegion('dev-example-tools');
+    const bound = captureTargetRegion('terminal', undefined, 'app-terminal');
+    await vi.advanceTimersByTimeAsync(CAPTURE_SEAM_TIMEOUT_MS);
+
+    expect(await installed).toBeNull();
+    expect(await bound).toBeNull();
   });
 });
 

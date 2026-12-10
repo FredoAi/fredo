@@ -90,6 +90,11 @@ permissions = [
   # window class only: the installed tier's one capability grants neither.
   "allow-capture-target-region",
   "allow-installed-app-screen-rect",
+  # Spec #3293 round 2, ITEM 2 — the BOUND window's client-area rectangle by
+  # label (a built-in app rendered in its own `app-<id>` window). Built-in window
+  # class only: the installed tier's one capability grants it nothing, so
+  # `capabilities/installed-app-commands.json` stays byte-identical.
+  "allow-hosting-screen-rect",
   "allow-pg-supervisor-status",
   "allow-pg-server-log-tail",
   "allow-pg-config-get",

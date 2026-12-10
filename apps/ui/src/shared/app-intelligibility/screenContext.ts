@@ -29,8 +29,27 @@
  * `buildBoundTurnScreenContext(binding, region?, reader?)` takes the recorded
  * `CompanionBinding` (`{ appId, hostingId }`) and reads it as a WHOLE — a partial
  * key is `boundTargetPartial` before any read or capture, and a vanished instance
- * is `boundInstanceGone` without ever reading a sibling hosting. The unbound
- * function above is unchanged (byte-identical for every existing caller).
+ * is `boundInstanceGone` without ever reading a sibling hosting.
+ *
+ * # The BOUNDED-AWAIT invariant (Spec #3293 round 2, ITEM 1) — re-cut from a false claim
+ *
+ * This header used to assert that the unbound path was "unchanged (byte-identical
+ * for every existing caller)" as a REGRESSION INVARIANT. That was false as a claim
+ * about behaviour: the unbound path parked on an unbounded host capture await, so a
+ * turn in a window with an in-document app never reached dispatch — it cleared the
+ * composer text, left the surface empty and wrote no span. An invariant nobody
+ * asserts is decoration.
+ *
+ * The invariant this file now carries is the bounded-await one, and it is asserted
+ * by tests rather than stated as fact:
+ *
+ *   **No `await` on the submit path may lack a timeout or a guaranteed-settling
+ *   branch.** Every host seam here is bounded (`captureTarget.ts`), so a capture
+ *   that never settles becomes the typed `captureUnavailable` — and ANY remaining
+ *   fault is surfaced by the caller's own catch (`CompanionEntity`). The unbound
+ *   path's SUCCESS shape is byte-identical to before; its FAILURE shape is the
+ *   typed signal, which is the point of the round.
+ * (`CompanionEntity.submitResilience.test.tsx` — the four controls.)
  *
  * # The fallback arm (REQ-4) — and why it is distinguishable from a region turn
  *
@@ -357,8 +376,9 @@ export async function buildTurnScreenContext(
  *      for one);
  *   5. the bound snapshot IS the structured leg (a bound turn reads the app's own
  *      component model, never a DOM projection), it is fitted to the turn's byte
- *      bound, and the screenshot is captured FRESH — the unchanged capture seam,
- *      exactly as the unbound path.
+ *      bound, and the screenshot is captured FRESH with the binding's `hostingId`
+ *      in scope (Spec #3293 round 2, ITEM 2): the bound app may live in its own
+ *      window, where the rect comes from the HOST rather than this document's DOM.
  *
  * Nothing is cached: every call re-reads the bound hosting and re-captures, so a
  * binding is never a cache (freshness is a rule).
@@ -418,14 +438,17 @@ export async function buildBoundTurnScreenContext(
     return { kind: 'unavailable', appId, reason: 'boundInstanceGone' };
   }
 
-  // 5. The bound snapshot is the leg; fit it, then capture FRESH (the unchanged
-  // seam). `truncated: false` here — the FITTER owns the declaration.
+  // 5. The bound snapshot is the leg; fit it, then capture FRESH. The capture is
+  // HOSTING-SCOPED (Spec #3293 round 2, ITEM 2): the bound app may be rendered in
+  // its OWN window, where this document has no frame for it, so the binding's
+  // `hostingId` is what makes the rect resolvable. `truncated: false` here — the
+  // FITTER owns the declaration.
   const fitted = fitScreenContextStructuredLeg(
     { leg: 'snapshot', snapshot: bound.snapshot, truncated: false },
     description,
     region,
   );
-  const captured = await captureTargetRegion(appId, region);
+  const captured = await captureTargetRegion(appId, region, binding.hostingId);
   if (captured === null) {
     return { kind: 'unavailable', appId, reason: 'captureUnavailable' };
   }
