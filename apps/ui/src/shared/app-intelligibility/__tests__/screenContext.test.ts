@@ -66,7 +66,6 @@ import { companionScreenContextContent } from '@/shared/components/companion/com
 import { serializeSnapshot, serializeStructuredLeg } from '../screenSnapshot';
 import type { ScreenSnapshotPair } from '../screenSnapshot';
 import { contentDigest, utf8ByteLength } from '../screenOutline';
-import { OUTLINE_REPLY_EVENT, OUTLINE_REQUEST_EVENT } from '../installedOutline';
 
 /**
  * The LIVE receipt derivation (one place — the caller's `screenTurnExtras` shape):
@@ -462,11 +461,18 @@ describe('buildTurnScreenContext — an installed turn READS the snapshot (#3350
     expect(content).not.toContain('OUTLINE: ');
   });
 
-  it('REDDENING CONTROL — the retired outline arm no longer answers (old arm → outline-projection)', async () => {
-    // A reply IS available, but only on the RETIRING outline channel. Under the
-    // pre-ST-5 implementation that reply produced a whole-app `outline-projection`
-    // leg (serialized as `nodes`, with NO `components`). The re-pointed branch does
-    // not even emit the outline request, so that reply can never be served.
+  it('REDDENING CONTROL — the retired outline arm has no seam to answer on', async () => {
+    // The installed tier used to be read through a SECOND, parallel channel: a
+    // request/reply event pair carrying a `{ nodes, truncated }` outline. Under
+    // the pre-ST-5 implementation a reply on that channel produced a whole-app
+    // `outline-projection` leg (serialized as `nodes`, with NO `components`).
+    //
+    // Spec #3350 ST-6 DELETED that pair (and its module), so this control cannot
+    // name its events — naming them would be the retirement the absence check
+    // forbids. It asserts the PROPERTY that makes the old arm unreachable
+    // instead: the composition registers EXACTLY ONE listener and emits EXACTLY
+    // ONE request, both on the surviving agent channel. A second read transport
+    // would appear here as a second key or a second event.
     replaceInstalledApp(
       installedEntry(INSTALLED_SNAPSHOT_APP, 'Installed Fixture', 'Runs in its own window.'),
     );
@@ -483,20 +489,8 @@ describe('buildTurnScreenContext — an installed turn READS the snapshot (#3350
         return () => {};
       },
     );
-    vi.spyOn(adapterBridge, 'emit').mockImplementation(async (event: string, payload?: unknown) => {
+    vi.spyOn(adapterBridge, 'emit').mockImplementation(async (event: string) => {
       events.push(event);
-      if (event !== OUTLINE_REQUEST_EVENT) return;
-      const request = payload as { requestId: string };
-      handlers.get(OUTLINE_REPLY_EVENT)?.({
-        requestId: request.requestId,
-        ok: true,
-        outline: {
-          nodes: [
-            { role: 'button', name: 'Old arm control', tag: 'button', bbox: [0, 0, 10, 10] },
-          ],
-          truncated: false,
-        },
-      });
     });
 
     vi.useFakeTimers();
@@ -506,9 +500,10 @@ describe('buildTurnScreenContext — an installed turn READS the snapshot (#3350
     await vi.advanceTimersByTimeAsync(INSTALLED_SNAPSHOT_TIMEOUT_MS);
     const context = await pending;
 
-    // No outline request is emitted at all — the old arm has no seam to answer on.
-    expect(events).not.toContain(OUTLINE_REQUEST_EVENT);
-    expect(events).toContain(INSTALLED_SNAPSHOT_REQUEST_EVENT);
+    // EXACTLY ONE channel is listened on — the surviving agent reply — and
+    // EXACTLY ONE request is emitted — the surviving agent request.
+    expect([...handlers.keys()]).toEqual([INSTALLED_SNAPSHOT_REPLY_EVENT]);
+    expect(events).toEqual([INSTALLED_SNAPSHOT_REQUEST_EVENT]);
 
     // Pre-ST-5 this was `{kind:'context'}` with an `outline-projection` leg whose
     // serialization carried `nodes` and no `components`. It is the typed gap now.

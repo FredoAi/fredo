@@ -34,8 +34,10 @@ export * from './screenSnapshot';
 // re-export line; the module itself is ST-1's and nothing else here changes.
 export * from './measurement';
 
-// Spec #3244 ST-7 — the installed-tier outline fetch (the host correlation seam).
-// ONE added re-export line; the module itself is ST-1's and nothing else here
-// changes.
-export { requestInstalledOutline } from './installedOutline';
-export type { OutlineReply } from './installedOutline';
+// Spec #3350 ST-6 — the installed-tier OUTLINE read pair is RETIRED: the
+// installed tier is read through the capability-scoped agent-snapshot channel
+// (`../app-agent`'s `readInstalledAppSnapshot`), which ST-5 re-pointed the
+// composition onto. There is deliberately NO re-export of the retired module: a
+// second read transport beside the shipped one is the accumulation #3290 exists
+// to remove, and the absence is pinned by
+// `.opencode/tests/app-intelligibility/scripts/outline-pair-retirement.mjs`.

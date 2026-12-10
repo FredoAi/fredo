@@ -139,10 +139,10 @@ function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
  * The frontend→host request event for an installed app's AGENT SNAPSHOT
  * (Spec #3345 ST-4). Mirrors `beacon::AGENT_REQUEST_EVENT`.
  *
- * A separate channel from the outline request
- * (`shared/app-intelligibility/installedOutline.ts`) because the reply shape
- * differs; both ride the already-granted event channel — NO new command and NO
- * new capability.
+ * This is the ONLY installed-tier read channel (Spec #3350 ST-6 retired the
+ * parallel outline read pair, so there is no second request event to disambiguate
+ * the reply shape from); it rides the already-granted event channel — NO new
+ * command and NO new capability.
  */
 export const INSTALLED_SNAPSHOT_REQUEST_EVENT = 'fredo:installed-agent:request';
 

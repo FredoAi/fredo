@@ -1,13 +1,13 @@
-//! Spec #3244 ST-7 — the installed-webview outline uplink ("beacon").
+//! Spec #3244 ST-7 — the installed-webview snapshot uplink ("beacon").
 //!
 //! # The problem this module solves
 //!
 //! An installed application renders in a **separate `fredoapp://` webview** the
 //! host does not own and the main webview cannot read. The companion still needs
-//! that app's screen outline on every turn, and the ONE host→child script channel
-//! is `Webview::eval` (fire-and-forget — `theme_push.rs`), which has **no return
-//! path**. A host-owned reply *command* is forbidden: the installed tier's ACL
-//! surface is pinned to exactly one command (`allow-installed-app-invoke`,
+//! that app's component snapshot on every turn, and the ONE host→child script
+//! channel is `Webview::eval` (fire-and-forget — `theme_push.rs`), which has **no
+//! return path**. A host-owned reply *command* is forbidden: the installed tier's
+//! ACL surface is pinned to exactly one command (`allow-installed-app-invoke`,
 //! `runtime/capability_guard.rs`).
 //!
 //! The missing **child→host result channel is not a command** — it is the host's
@@ -35,7 +35,7 @@
 //! | Payload size | [`BEACON_MAX_BYTES`] | refused (`oversize`) — never buffered unbounded |
 //! | Nonce gate | [`open_nonce`] / single-use | a missing/unknown/replayed nonce is dropped (`missing-nonce` / `unknown-nonce`) |
 //! | Nonce TTL | [`BEACON_NONCE_TTL_MS`] | a stale nonce is dropped (`expired`) |
-//! | Correlation timeout | [`BEACON_TIMEOUT_MS`] | [`request_outline`] abandons the wait (`timeout`) and frees the buffer |
+//! | Correlation timeout | [`BEACON_TIMEOUT_MS`] | [`request_agent_snapshot`] abandons the wait (`timeout`) and frees the buffer |
 //! | Outstanding set | [`BEACON_NONCE_STORE_CAP`] | oldest-first eviction, so the store is bounded |
 //!
 //! Every attempt — accepted OR rejected — emits ONE [`BEACON_INGRESS_SPAN_NAME`]
@@ -51,24 +51,29 @@
 //! [`BeaconOutcome::ChunkIncomplete`] is the typed "a chunked beacon never
 //! completed" outcome — so a length failure is a small change, not a redesign.
 //!
-//! # The agent-snapshot read (Spec #3345 ST-4)
+//! # ONE payload kind: the agent snapshot (Spec #3345 ST-4; #3350 ST-6)
 //!
-//! The same uplink carries a SECOND payload kind: an installed document's
-//! **agent snapshot** (`{ appId, components: [{ref, component, label, value,
-//! actions}] }`), the reach half of the #3289 contract for a webview that runs no
-//! Fredo bundle. The route is GENERALISED in place — no sibling route, and
-//! [`super::scheme`] is unchanged:
+//! The uplink carries exactly ONE body: an installed document's **agent snapshot**
+//! (`{ appId, components: [{ref, component, label, value, actions}] }`), the
+//! reach half of the #3289 contract for a webview that runs no Fredo bundle.
 //!
-//! * [`ingest`] classifies a decoded body: the existing `{ nodes, truncated }`
-//!   body stays an **outline** (byte-identical path); the new `{ appId,
-//!   components }` body is an **agent snapshot**.
-//! * [`BeaconIngressSpan`] gains ONE optional `kind` discriminator
-//!   (`"agent-snapshot"`); the outline path OMITS it, so the outline ingress rows
-//!   the QA's ING-1 controls assert stay byte-identical.
-//! * [`report_agent_statement`] / [`request_agent_snapshot`] mirror
-//!   [`report_statement`] / [`request_outline`]; the injected reporter is
-//!   [`AGENT_SEAM_SOURCE`] (analogous to [`OUTLINE_PROJECTOR_SOURCE`]) and it
-//!   REUSES the shared projector shipped in the same statement.
+//! * [`ingest`] classifies a decoded body as an agent snapshot — the ONLY kind.
+//!   Any other shape (including the retired `{ nodes, truncated }` outline body)
+//!   is `malformed`.
+//! * [`BeaconIngressSpan`] carries the `kind` discriminator (`"agent-snapshot"`)
+//!   on an accepted read, so a receipt names the body it accepted.
+//! * [`report_agent_statement`] / [`request_agent_snapshot`] are the reporter
+//!   statement and the correlation seam; the injected reporter is
+//!   [`AGENT_SEAM_SOURCE`] and it REUSES the shared projector
+//!   ([`OUTLINE_PROJECTOR_SOURCE`]) shipped in the same statement.
+//!
+//! **Spec #3350 ST-6 RETIRED the parallel outline read** — its frontend
+//! request/reply event pair, its `{ nodes, truncated }` ingress body and its
+//! outline payload kind are gone: two read transports for one question is the
+//! accumulation the programme exists to remove. The shared DOM projector, its
+//! caps and the lockstep pin are **RETAINED** (the agent seam consumes
+//! [`PROJECTOR_GLOBAL`]), so the uplink's bounds, nonce store and route are
+//! byte-identical to their pre-retirement shape.
 //!
 //! No new command and no new capability: the transport is still the host's own
 //! `fredoapp` scheme handler, entered through the same `/__fredo/beacon` path.
@@ -108,7 +113,7 @@ pub const BEACON_MAX_BYTES: usize = 16 * 1024;
 pub const BEACON_TIMEOUT_MS: u64 = 2_000;
 
 /// The nonce's time-to-live — the same window as the correlation timeout, so a
-/// nonce that arrives after [`request_outline`] has abandoned the wait is
+/// nonce that arrives after [`request_agent_snapshot`] has abandoned the wait is
 /// `expired`, not silently accepted.
 pub const BEACON_NONCE_TTL_MS: u64 = BEACON_TIMEOUT_MS;
 
@@ -132,22 +137,14 @@ pub const BEACON_INGRESS_SPAN_NAME: &str = "installed.beacon.ingress";
 const BEACON_PROVIDER: &str = "fredo";
 const BEACON_TRANSPORT: &str = "in_process";
 
-/// The frontend→host request event (no command: the event channel is granted to
-/// the built-in windows already — `core:event:allow-emit`).
-pub const BEACON_REQUEST_EVENT: &str = "fredo:installed-outline:request";
-/// The host→frontend correlated reply event.
-pub const BEACON_REPLY_EVENT: &str = "fredo:installed-outline:reply";
-
 /// The frontend→host request event for an installed app's AGENT SNAPSHOT
-/// (Spec #3345 ST-4). A SEPARATE event from the outline request so the two reply
-/// shapes (outline vs snapshot) never share a channel; both ride the
-/// already-granted event channel, so neither adds a command or capability.
+/// (Spec #3345 ST-4). The ONLY installed-tier read channel: Spec #3350 ST-6
+/// retired the parallel outline event pair, so this event carries the whole
+/// installed read. It rides the already-granted event channel, so it adds no
+/// command and no capability.
 pub const AGENT_REQUEST_EVENT: &str = "fredo:installed-agent:request";
 /// The host→frontend correlated reply event for an agent-snapshot request.
 pub const AGENT_REPLY_EVENT: &str = "fredo:installed-agent:reply";
-
-/// The reporter function the eval statement calls (defined in `bootstrap.js`).
-pub const REPORT_FUNCTION: &str = "__FREDO_REPORT_OUTLINE__";
 
 /// The agent-snapshot reporter function the agent statement calls (defined in
 /// [`AGENT_SEAM_SOURCE`], Spec #3345 ST-4).
@@ -175,12 +172,12 @@ const BEACON_GIF: &[u8] = &[
     0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
 ];
 
-/// The kind of body a beacon carried (Spec #3345 ST-4). The outline kind is the
-/// original #3244 shape; the agent-snapshot kind is the #3345 reach read.
+/// The kind of body a beacon carried (Spec #3345 ST-4). There is exactly ONE
+/// kind since Spec #3350 ST-6 retired the parallel outline read; the enum is
+/// retained so the wire string and the ingress span's `kind` discriminator stay a
+/// named, typed value rather than a bare literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeaconPayloadKind {
-    /// `{ nodes, truncated }` — the screen outline (Spec #3244 ST-7).
-    Outline,
     /// `{ appId, components }` — the agent snapshot (Spec #3345 ST-4).
     AgentSnapshot,
 }
@@ -189,18 +186,14 @@ impl BeaconPayloadKind {
     /// The wire string this kind is named by.
     pub fn as_str(self) -> &'static str {
         match self {
-            BeaconPayloadKind::Outline => "outline",
             BeaconPayloadKind::AgentSnapshot => "agent-snapshot",
         }
     }
 
-    /// The `kind` discriminator the ingress span carries. The OUTLINE path OMITS
-    /// it (`None`), so every outline ingress row — including the pre-#3345 ones
-    /// the QA's ING-1 controls assert — stays byte-identical; the agent-snapshot
-    /// read names itself so the two reads are distinguishable.
+    /// The `kind` discriminator the ingress span carries. An accepted read names
+    /// its body, so a receipt is attributable without reading the payload.
     fn span_kind(self) -> Option<&'static str> {
         match self {
-            BeaconPayloadKind::Outline => None,
             BeaconPayloadKind::AgentSnapshot => Some(self.as_str()),
         }
     }
@@ -211,8 +204,7 @@ impl BeaconPayloadKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BeaconOutcome {
     /// A valid, unexpired, single-use nonce carried a bounded, well-formed body.
-    /// `nodes` is the outline's node count OR the agent snapshot's component
-    /// count (whichever `kind` names).
+    /// `nodes` is the agent snapshot's component count.
     Accepted {
         bytes: usize,
         nodes: usize,
@@ -252,7 +244,7 @@ impl BeaconOutcome {
     }
 }
 
-/// Why a turn's installed-app outline could not be correlated. Typed so the
+/// Why a turn's installed-app snapshot could not be correlated. Typed so the
 /// caller surfaces a non-silent failure (R-2c/R-2d), never a blind turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BeaconFailure {
@@ -285,7 +277,7 @@ impl BeaconFailure {
 struct NonceEntry {
     nonce: String,
     created: Instant,
-    /// The validated outline JSON, once a beacon delivered it.
+    /// The validated payload JSON, once a beacon delivered it.
     delivered: Option<String>,
     /// A nonce is single-use: once it has carried a beacon it can never again.
     consumed: bool,
@@ -328,7 +320,7 @@ pub fn outstanding_nonces() -> usize {
     store().lock().expect("not poisoned").len()
 }
 
-/// Drop a nonce once the correlation window closes ([`request_outline`] on
+/// Drop a nonce once the correlation window closes ([`request_agent_snapshot`] on
 /// timeout), so an abandoned wait leaves no residue.
 fn close_nonce(nonce: &str) {
     let mut guard = store().lock().expect("not poisoned");
@@ -385,17 +377,6 @@ fn extract_beacon_params(query: &str) -> (Option<String>, Option<Option<String>>
     (nonce, data)
 }
 
-/// Validate that a decoded payload is a `ScreenOutline` (`{ nodes, truncated }`).
-fn outline_node_count(value: &serde_json::Value) -> Option<usize> {
-    let object = value.as_object()?;
-    let nodes = object.get("nodes")?.as_array()?;
-    // `truncated` must be present and boolean (the carrier's exact shape).
-    if !object.get("truncated").map(|v| v.is_boolean()).unwrap_or(false) {
-        return None;
-    }
-    Some(nodes.len())
-}
-
 /// Validate that a decoded payload is an agent snapshot (`{ appId, components }`).
 ///
 /// `appId` must be a NON-EMPTY string (the snapshot is attributable to exactly one
@@ -413,17 +394,12 @@ fn agent_snapshot_component_count(value: &serde_json::Value) -> Option<usize> {
     Some(components.len())
 }
 
-/// Classify a decoded beacon payload: the existing outline arm first (its
-/// semantics are unchanged), then the agent-snapshot arm. The two shapes share no
-/// key, so a payload classifies as at most one kind.
+/// Classify a decoded beacon payload. There is exactly ONE recognised shape — the
+/// agent snapshot — since Spec #3350 ST-6 retired the outline body; any other
+/// body (including a `{ nodes, truncated }` outline) is not a payload.
 fn classify_payload(value: &serde_json::Value) -> Option<(BeaconPayloadKind, usize)> {
-    if let Some(nodes) = outline_node_count(value) {
-        return Some((BeaconPayloadKind::Outline, nodes));
-    }
-    if let Some(components) = agent_snapshot_component_count(value) {
-        return Some((BeaconPayloadKind::AgentSnapshot, components));
-    }
-    None
+    let components = agent_snapshot_component_count(value)?;
+    Some((BeaconPayloadKind::AgentSnapshot, components))
 }
 
 /// Ingest one beacon request: parse, size-bound, nonce-gate, decode, store.
@@ -514,26 +490,15 @@ fn base64_decode(value: &str) -> Option<Vec<u8>> {
 // The eval statement (built exactly like `theme_push`'s: data at a string position)
 // ---------------------------------------------------------------------------
 
-/// Build the reporter statement the host `eval`s into one `installed-*` window.
-///
-/// The SHARED projector source is shipped INSIDE the statement (so the installed
-/// tier runs the same algorithm as the main webview), and the nonce is
-/// **serialized into a JS string position** — never concatenated raw into source —
-/// exactly as [`super::theme_push::apply_theme_statement`] does.
-pub fn report_statement(nonce: &str) -> Result<String, InstalledAppError> {
-    let literal = js_string_literal(nonce)?;
-    Ok(format!(
-        "{OUTLINE_PROJECTOR_SOURCE}\n;window.{REPORT_FUNCTION}({literal}, {BEACON_MAX_NODES});"
-    ))
-}
-
-/// Build the AGENT-SNAPSHOT reporter statement (Spec #3345 ST-4).
+/// Build the AGENT-SNAPSHOT reporter statement (Spec #3345 ST-4) — the ONE
+/// reporter statement the host `eval`s into one `installed-*` window.
 ///
 /// The SHARED projector source is shipped FIRST (so the agent seam's call to
 /// `window.__FREDO_SIMPLIFY_DOM__` resolves), then [`AGENT_SEAM_SOURCE`], then the
-/// reporter call. The nonce is serialized into a JS string position exactly as
-/// [`report_statement`] does — the hostile-nonce guarantee is shared through
-/// [`js_string_literal`], not re-implemented.
+/// reporter call. The nonce is **serialized into a JS string position** — never
+/// concatenated raw into source — exactly as
+/// [`super::theme_push::apply_theme_statement`] does; the hostile-nonce guarantee
+/// lives in [`js_string_literal`], not re-implemented per statement.
 pub fn report_agent_statement(nonce: &str) -> Result<String, InstalledAppError> {
     let literal = js_string_literal(nonce)?;
     Ok(format!(
@@ -542,7 +507,7 @@ pub fn report_agent_statement(nonce: &str) -> Result<String, InstalledAppError> 
 }
 
 /// Render `value` as the BODY of a single-quoted JS string literal (quotes NOT
-/// included) — the ONE escaping rule both reporter statements share.
+/// included) — the ONE escaping rule the reporter statement uses.
 ///
 /// The value is first JSON-serialized (so the child's `JSON.parse` decodes it back
 /// byte-exactly), then every `\` and `'` is escaped so the literal can never close
@@ -591,8 +556,8 @@ pub struct BeaconIngressSpan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
     /// The payload-kind discriminator (Spec #3345 ST-4). `Some("agent-snapshot")`
-    /// for an agent-snapshot read; ABSENT KEY (`None`) for an outline — so the
-    /// outline ingress rows stay byte-identical to their pre-#3345 shape.
+    /// on an accepted read; `None` when no body was accepted (a refused attempt
+    /// has no kind to name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
 }
@@ -684,7 +649,7 @@ pub fn outcome_facts(outcome: &BeaconOutcome, nonce_age_ms: i64) -> BeaconIngres
 /// Handle one `/__fredo/beacon` request: ingest, record the receipt, answer.
 ///
 /// The response is a tiny opaque image so the child's `new Image()` load
-/// completes; the interesting output is the stored outline + the ingress span.
+/// completes; the interesting output is the stored snapshot + the ingress span.
 pub fn serve_beacon(app: &AppHandle, query: Option<&str>) -> ServedResponse {
     let now = Instant::now();
     let nonce_age_ms = nonce_age(query, now);
@@ -719,53 +684,33 @@ fn nonce_age(query: Option<&str>, now: Instant) -> i64 {
 // The correlation seam (host → child eval, then wait for the beacon)
 // ---------------------------------------------------------------------------
 
-/// Ask one open installed application for its current outline via the beacon.
-///
-/// Mints a single-use nonce, `eval`s the reporter into the `installed-<id>`
-/// window, and waits up to the timeout for the same-origin sub-resource load to
-/// reach the handler. On timeout it abandons the wait, frees the buffer and
-/// records a `timeout` ingress receipt. Every failure is [`BeaconFailure`] — a
-/// typed, non-silent result the caller surfaces (never a blind turn).
-pub fn request_outline(
-    app: &AppHandle,
-    app_id: &str,
-    timeout: Duration,
-) -> Result<serde_json::Value, BeaconFailure> {
-    request_via_seam(app, app_id, timeout, report_statement, None)
-}
-
 /// Ask one open installed application for its current AGENT SNAPSHOT via the
-/// beacon (Spec #3345 ST-4).
+/// beacon (Spec #3345 ST-4; the ONLY installed read since Spec #3350 ST-6).
 ///
-/// Exactly [`request_outline`]'s correlation, with the agent-snapshot reporter
-/// ([`report_agent_statement`]) in place of the outline reporter. Its abandoned
-/// wait records a `timeout` ingress receipt carrying `kind = "agent-snapshot"`,
-/// so the two reads are distinguishable on the timeline.
+/// Mints a single-use nonce, `eval`s [`report_agent_statement`] into the
+/// `installed-<id>` window, and waits up to the timeout for the same-origin
+/// sub-resource load to reach the handler. On timeout it abandons the wait, frees
+/// the buffer and records a `timeout` ingress receipt carrying
+/// `kind = "agent-snapshot"`. Every failure is [`BeaconFailure`] — a typed,
+/// non-silent result the caller surfaces (never a blind turn).
 pub fn request_agent_snapshot(
     app: &AppHandle,
     app_id: &str,
     timeout: Duration,
 ) -> Result<serde_json::Value, BeaconFailure> {
-    request_via_seam(
-        app,
-        app_id,
-        timeout,
-        report_agent_statement,
-        Some(BeaconPayloadKind::AgentSnapshot.as_str()),
-    )
+    request_via_seam(app, app_id, timeout, report_agent_statement)
 }
 
-/// The ONE host→child/child→host correlation both reads share: resolve the
-/// window, mint a single-use nonce, `eval` the caller's reporter statement, then
-/// wait for the same-origin sub-resource load to deliver the stored payload. A
-/// timeout abandons the wait, frees the nonce, and records a typed receipt
-/// (carrying `timeout_kind` when the read is not the outline path).
+/// The ONE host→child/child→host correlation: resolve the window, mint a
+/// single-use nonce, `eval` the caller's reporter statement, then wait for the
+/// same-origin sub-resource load to deliver the stored payload. A timeout
+/// abandons the wait, frees the nonce, and records a typed receipt naming the
+/// one payload kind this seam carries.
 fn request_via_seam(
     app: &AppHandle,
     app_id: &str,
     timeout: Duration,
     build_statement: impl FnOnce(&str) -> Result<String, InstalledAppError>,
-    timeout_kind: Option<&str>,
 ) -> Result<serde_json::Value, BeaconFailure> {
     let id = window::normalize_app_id(app_id)
         .map_err(|error| BeaconFailure::InvalidApp(error.detail))?;
@@ -798,7 +743,7 @@ fn request_via_seam(
                     payload_bytes: 0,
                     nonce_age_ms: timeout.as_millis() as i64,
                     app_id: Some(id.clone()),
-                    kind: timeout_kind.map(str::to_string),
+                    kind: Some(BeaconPayloadKind::AgentSnapshot.as_str().to_string()),
                 },
             );
             return Err(BeaconFailure::Timeout);
@@ -810,26 +755,6 @@ fn request_via_seam(
 // ---------------------------------------------------------------------------
 // The frontend event round-trip (no command: the event channel is already granted)
 // ---------------------------------------------------------------------------
-
-/// The request payload the frontend emits.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OutlineRequest {
-    request_id: String,
-    app_id: String,
-}
-
-/// The correlated reply the host emits back.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct OutlineReply {
-    request_id: String,
-    ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outline: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-}
 
 /// The request payload the frontend emits for an installed app's agent snapshot
 /// (Spec #3345 ST-4).
@@ -856,52 +781,19 @@ struct AgentReply {
     reason: Option<String>,
 }
 
-/// Install the frontend's installed-tier request listeners (outline + agent
-/// snapshot).
+/// Install the frontend's installed-tier request listener.
 ///
-/// A companion turn that targets an installed application needs that app's screen
-/// outline and (Spec #3345 ST-4) its agent snapshot, and there is **no command**
-/// for either (the host's own scheme handler is the transport). The frontend
-/// therefore emits a request event — already granted to the built-in windows
-/// (`core:event:allow-emit`) — and this listener answers with the correlated
-/// reply, one listener per request kind so the two reply shapes never share a
-/// channel. Registering a listener performs no installed-app work (no window is
-/// built, no install directory is read).
+/// A companion turn that targets an installed application needs that app's agent
+/// snapshot (Spec #3345 ST-4), and there is **no command** for it (the host's own
+/// scheme handler is the transport). The frontend therefore emits a request event
+/// — already granted to the built-in windows (`core:event:allow-emit`) — and this
+/// listener answers with the correlated reply. Registering a listener performs no
+/// installed-app work (no window is built, no install directory is read).
+///
+/// Spec #3350 ST-6 retired the parallel outline listener, so this installs the
+/// agent listener ONLY: one read transport, one reply shape.
 pub fn install_beacon_listener(app: &AppHandle) {
-    install_outline_request_listener(app);
     install_agent_request_listener(app);
-}
-
-/// The outline-request listener (Spec #3244 ST-7).
-fn install_outline_request_listener(app: &AppHandle) {
-    let handle = app.clone();
-    app.listen(BEACON_REQUEST_EVENT, move |event| {
-        let Ok(request) = serde_json::from_str::<OutlineRequest>(event.payload()) else {
-            return;
-        };
-        let handle = handle.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let reply = match request_outline(
-                &handle,
-                &request.app_id,
-                Duration::from_millis(BEACON_TIMEOUT_MS),
-            ) {
-                Ok(outline) => OutlineReply {
-                    request_id: request.request_id.clone(),
-                    ok: true,
-                    outline: Some(outline),
-                    reason: None,
-                },
-                Err(failure) => OutlineReply {
-                    request_id: request.request_id.clone(),
-                    ok: false,
-                    outline: None,
-                    reason: Some(failure.reason().to_string()),
-                },
-            };
-            let _ = handle.emit(BEACON_REPLY_EVENT, reply);
-        });
-    });
 }
 
 /// The agent-snapshot-request listener (Spec #3345 ST-4).
@@ -958,22 +850,9 @@ mod tests {
         STANDARD.encode(payload.as_bytes())
     }
 
-    fn outline_json(nodes: usize) -> String {
-        let nodes: Vec<serde_json::Value> = (0..nodes)
-            .map(|index| {
-                serde_json::json!({
-                    "role": "button",
-                    "name": format!("button {index}"),
-                    "tag": "button",
-                    "bbox": [0, 0, 10, 10]
-                })
-            })
-            .collect();
-        serde_json::to_string(&serde_json::json!({ "nodes": nodes, "truncated": false }))
-            .expect("serialize")
-    }
-
-    /// An `AppSnapshot`-shaped agent payload, as `agent_seam.js` emits it.
+    /// An `AppSnapshot`-shaped agent payload, as `agent_seam.js` emits it — the
+    /// ONLY payload kind the ingress accepts since Spec #3350 ST-6 retired the
+    /// outline body.
     fn agent_snapshot_json(app_id: &str, components: usize) -> String {
         let components: Vec<serde_json::Value> = (0..components)
             .map(|index| {
@@ -1008,15 +887,16 @@ mod tests {
         let _guard = locked_store();
         let now = Instant::now();
         let nonce = open_nonce_at(now);
-        let query = format!("nonce={nonce}&d={}", encode(&outline_json(3)));
+        let body = agent_snapshot_json("qa3350-installed", 3);
+        let query = format!("nonce={nonce}&d={}", encode(&body));
 
         let first = ingest(Some(&query), now);
         assert_eq!(
             first,
             BeaconOutcome::Accepted {
-                bytes: outline_json(3).len(),
+                bytes: body.len(),
                 nodes: 3,
-                kind: BeaconPayloadKind::Outline,
+                kind: BeaconPayloadKind::AgentSnapshot,
             }
         );
 
@@ -1030,7 +910,10 @@ mod tests {
     fn an_unknown_nonce_is_dropped() {
         let _guard = locked_store();
         let now = Instant::now();
-        let query = format!("nonce=nope-not-issued&d={}", encode(&outline_json(1)));
+        let query = format!(
+            "nonce=nope-not-issued&d={}",
+            encode(&agent_snapshot_json("qa3350-installed", 1))
+        );
         assert_eq!(ingest(Some(&query), now), BeaconOutcome::UnknownNonce);
     }
 
@@ -1040,7 +923,10 @@ mod tests {
         let issued = Instant::now();
         let nonce = open_nonce_at(issued);
         let later = issued + Duration::from_millis(BEACON_NONCE_TTL_MS + 1);
-        let query = format!("nonce={nonce}&d={}", encode(&outline_json(1)));
+        let query = format!(
+            "nonce={nonce}&d={}",
+            encode(&agent_snapshot_json("qa3350-installed", 1))
+        );
         assert_eq!(ingest(Some(&query), later), BeaconOutcome::Expired);
         close_nonce(&nonce);
     }
@@ -1050,7 +936,7 @@ mod tests {
         let _guard = locked_store();
         let now = Instant::now();
         assert_eq!(ingest(None, now), BeaconOutcome::MissingNonce);
-        let query = format!("d={}", encode(&outline_json(1)));
+        let query = format!("d={}", encode(&agent_snapshot_json("qa3350-installed", 1)));
         assert_eq!(ingest(Some(&query), now), BeaconOutcome::MissingNonce);
     }
 
@@ -1066,7 +952,10 @@ mod tests {
             other => panic!("an oversize payload must be refused, got {other:?}"),
         }
         // The nonce was NOT consumed by the refused payload.
-        let good = format!("nonce={nonce}&d={}", encode(&outline_json(1)));
+        let good = format!(
+            "nonce={nonce}&d={}",
+            encode(&agent_snapshot_json("qa3350-installed", 1))
+        );
         assert!(ingest(Some(&good), now).accepted());
         close_nonce(&nonce);
     }
@@ -1082,11 +971,17 @@ mod tests {
         assert_eq!(outstanding_nonces(), BEACON_NONCE_STORE_CAP);
         // The five oldest are gone; the newest survive.
         for evicted in &all[..5] {
-            let query = format!("nonce={evicted}&d={}", encode(&outline_json(1)));
+            let query = format!(
+                "nonce={evicted}&d={}",
+                encode(&agent_snapshot_json("qa3350-installed", 1))
+            );
             assert_eq!(ingest(Some(&query), now), BeaconOutcome::UnknownNonce);
         }
         for survivor in &all[5..] {
-            let query = format!("nonce={survivor}&d={}", encode(&outline_json(1)));
+            let query = format!(
+                "nonce={survivor}&d={}",
+                encode(&agent_snapshot_json("qa3350-installed", 1))
+            );
             assert!(ingest(Some(&query), now).accepted(), "{survivor} must survive");
         }
     }
@@ -1098,6 +993,9 @@ mod tests {
         let _guard = locked_store();
         let now = Instant::now();
         let nonce = open_nonce_at(now);
+        // The last two entries are well-formed JSON that is NOT an agent snapshot:
+        // `[1,2,3]` is no object, and `{"nodes":[]}` is the RETIRED outline body
+        // (Spec #3350 ST-6) — neither is a payload the ingress classifies.
         for bad in ["not-base64!!", &encode("not json"), &encode("[1,2,3]"), &encode("{\"nodes\":[]}")] {
             let query = format!("nonce={nonce}&d={}", bad.replace('+', "%2B").replace('/', "%2F"));
             let outcome = ingest(Some(&query), now);
@@ -1114,7 +1012,7 @@ mod tests {
         let _guard = locked_store();
         let now = Instant::now();
         let nonce = open_nonce_at(now);
-        let json = outline_json(2);
+        let json = agent_snapshot_json("qa3350-installed", 2);
         // The reporter's `encodeURIComponent(base64)` form.
         let b64 = encode(&json);
         let encoded: String = b64
@@ -1133,14 +1031,14 @@ mod tests {
 
     // ── 4. The statement + the projector carrier ─────────────────────────────
 
-    /// The RAW body of `report_statement`'s nonce argument — the text BETWEEN the
-    /// single quotes, exactly as the child's JS engine receives it (JS escapes
-    /// still in it).
+    /// The RAW body of `report_agent_statement`'s nonce argument — the text
+    /// BETWEEN the single quotes, exactly as the child's JS engine receives it (JS
+    /// escapes still in it).
     ///
     /// This is the reader half the round-2 pin lacked: the contract is what the
     /// literal EVALUATES to, not how it is spelled.
     fn nonce_literal_raw_body(statement: &str) -> String {
-        let call = ["window.", REPORT_FUNCTION, "("].concat();
+        let call = ["window.", REPORT_AGENT_FUNCTION, "("].concat();
         let open = statement.find(&call).expect("the reporter call") + call.len();
         assert_eq!(
             statement.as_bytes()[open],
@@ -1158,7 +1056,7 @@ mod tests {
     /// The JSON text the literal evaluates FROM: the raw body with the JS escapes
     /// removed (`\\` → `\`, `\'` → `'`) — the sibling's technique
     /// (`theme_push.rs`'s statement pins). Feeding this to `serde_json::from_str`
-    /// is exactly what the bootstrap's `JSON.parse` does at runtime.
+    /// is exactly what the child's `JSON.parse` does at runtime.
     fn nonce_literal_json_text(raw_body: &str) -> String {
         raw_body.replace("\\\\", "\\").replace("\\'", "'")
     }
@@ -1167,22 +1065,22 @@ mod tests {
     /// nonce that was minted — and the child decodes it back to exactly that.
     ///
     /// **Mutations that must turn this red:**
-    /// - deleting the child-side decode from `bootstrap.js` reddens
-    ///   [`the_bootstrap_reporter_decodes_its_nonce_argument`] (the JS half);
-    /// - making `report_statement` emit the nonce bare (dropping the JSON
+    /// - deleting the child-side decode from `agent_seam.js`'s `decodeNonce`
+    ///   reddens [`the_agent_seam_decodes_its_nonce_argument`] (the JS half);
+    /// - making `report_agent_statement` emit the nonce bare (dropping the JSON
     ///   serialization) reddens the `json_text` assertion below (the Rust half).
     /// The round-2 pin asserted only that the literal *opened with* `'` — a shape a
     /// broken serialization also has — which is why the defect shipped green.
     #[test]
-    fn the_report_statement_literal_evaluates_back_to_the_minted_nonce() {
+    fn the_agent_report_statement_literal_evaluates_back_to_the_minted_nonce() {
         let nonce = "abc-123";
-        let statement = report_statement(nonce).expect("statement");
+        let statement = report_agent_statement(nonce).expect("statement");
 
         // The projector is shipped INSIDE the statement (one algorithm, two carriers).
         assert!(statement.contains(PROJECTOR_GLOBAL));
         assert!(statement.contains("simplifyDom"));
         // ...and the reporter is called once, with the node cap, in the shipped shape.
-        let call = ["window.", REPORT_FUNCTION, "("].concat();
+        let call = ["window.", REPORT_AGENT_FUNCTION, "("].concat();
         assert_eq!(
             statement.matches(&call).count(),
             1,
@@ -1190,7 +1088,7 @@ mod tests {
         );
 
         // THE CONTRACT: the literal's body IS the JSON-quoted nonce, so a reader
-        // that JSON-decodes it (the bootstrap's `JSON.parse`) gets the minted nonce
+        // that JSON-decodes it (the seam's `JSON.parse`) gets the minted nonce
         // back. Shape alone (`starts with a quote`) is what blessed the defect.
         let raw = nonce_literal_raw_body(&statement);
         let json_text = nonce_literal_json_text(&raw);
@@ -1207,84 +1105,63 @@ mod tests {
         assert_ne!(json_text, nonce, "a quoted carrier must differ from the bare nonce");
     }
 
-    /// Mirrors `theme_push.rs`'s hostile-value pin: a nonce carrying a quote, a
-    /// backslash, a line separator and a script-closing fragment must (i) never
-    /// close the JS literal early and (ii) still round-trip byte-exactly.
-    #[test]
-    fn a_hostile_nonce_cannot_escape_the_string_literal() {
-        // A JSON-breaking, source-breaking value — the same shape the sibling pins.
-        let nonce = "a'\\\u{2028}</script>\"b";
-        let statement = report_statement(nonce).expect("statement");
-        let raw = nonce_literal_raw_body(&statement);
-
-        // Every single quote in the RAW literal body must be escaped, so the value
-        // can never close the string early and land in a SOURCE position. A
-        // substring check cannot see the difference (`\');` still CONTAINS `');`),
-        // so this is a walk over the raw body (as the sibling's pin does) — the
-        // UNESCAPED JSON text legitimately carries an unescaped `'`.
-        let characters: Vec<char> = raw.chars().collect();
-        for (index, character) in characters.iter().enumerate() {
-            if *character != '\'' {
-                continue;
-            }
-            let escaped = index > 0 && characters[index - 1] == '\\';
-            assert!(
-                escaped,
-                "an unescaped single quote at char {index} could close the literal: {statement}"
-            );
-        }
-        // Non-vacuity: the hostile nonce really does carry a quote (and a backslash),
-        // so the walk above could have failed.
-        assert!(nonce.contains('\''), "the hostile nonce must contain a single quote");
-        assert!(nonce.contains('\\'), "the hostile nonce must contain a backslash");
-        assert!(nonce.contains('\u{2028}'), "the hostile nonce must contain a line separator");
-
-        // And it still decodes back to exactly the nonce that went in.
-        let json_text = nonce_literal_json_text(&raw);
-        let decoded: String =
-            serde_json::from_str(&json_text).expect("the hostile value still holds valid JSON");
-        assert_eq!(decoded, nonce, "the hostile value round-trips byte-exactly");
-    }
-
-    /// The CHILD-SIDE half of the carrier, which had no pin at all: the shipped
-    /// `bootstrap.js` must define the reporter the statement calls **and decode its
-    /// argument**, exactly as `__FREDO_APPLY_THEME__` decodes its own payload.
+    /// The CHILD-SIDE half of the carrier: the shipped `agent_seam.js` must DEFINE
+    /// the reporter the statement calls **and decode its argument** in
+    /// `decodeNonce`, before the nonce reaches the wire.
     ///
     /// This is a guard against SILENT RE-REMOVAL of the decode — **not** the truth
     /// proof. The truth proof is the round-trip pin above plus the live accepted
     /// uplink (an `installed.beacon.ingress` row with `reason=accepted`): cargo has
     /// no JS runtime, so no Rust assertion can evaluate the child's source.
+    ///
+    /// Spec #3350 ST-6 moved this pin off the retired `bootstrap.js` reporter and
+    /// onto `AGENT_SEAM_SOURCE`'s `decodeNonce` — the surviving child-side decode.
     #[test]
-    fn the_bootstrap_reporter_decodes_its_nonce_argument() {
-        let source = scheme::BOOTSTRAP_SCRIPT;
-        let definition = format!("window.{REPORT_FUNCTION} = function");
-        let start = source
-            .find(&definition)
-            .unwrap_or_else(|| panic!("bootstrap.js must define {definition}"));
-        // The reporter's own body: from its definition to the wire use. Both must be
-        // IN that region — a `JSON.parse` elsewhere in the file (e.g. the theme
-        // wrapper) would otherwise satisfy a whole-file presence check vacuously.
-        let wire = "image.src";
-        let wire_at = source[start..]
-            .find(wire)
-            .unwrap_or_else(|| panic!("the reporter must issue the beacon load ({wire})"))
-            + start;
-        let reporter = &source[start..wire_at];
-        let decode_at = reporter.find("JSON.parse(nonce)").unwrap_or_else(|| {
-            panic!(
-                "the reporter must decode its JSON-literal argument before putting it on the \
-                 wire (the host `eval`s JSON text, so a raw carrier presents a nonce the host \
-                 never minted and every beacon is rejected `unknown-nonce`)"
-            )
-        });
+    fn the_agent_seam_decodes_its_nonce_argument() {
+        let source = AGENT_SEAM_SOURCE;
+        let definition = format!("window.{REPORT_AGENT_FUNCTION} = function");
         assert!(
-            decode_at < reporter.len(),
-            "the decode must precede the wire use inside the reporter"
+            source.contains(&definition),
+            "agent_seam.js must define {definition}"
         );
-        // ...and the theme wrapper keeps its own decode (the sibling precedent this
-        // shape was copied from) — a drift here would be a second, silent carrier bug.
+        // `decodeNonce` is the ONE place the seam turns the host's JSON-text
+        // argument back into the minted nonce.
+        let decode_at = source
+            .find("function decodeNonce(")
+            .unwrap_or_else(|| panic!("agent_seam.js must define decodeNonce"));
+        let parse_at = source[decode_at..]
+            .find("JSON.parse(nonce)")
+            .map(|offset| offset + decode_at)
+            .unwrap_or_else(|| {
+                panic!(
+                    "decodeNonce must JSON.parse its argument (the host `eval`s JSON text, so a \
+                     raw carrier presents a nonce the host never minted and every beacon is \
+                     rejected `unknown-nonce`)"
+                )
+            });
+        // ...and the reporter CALLS it (a definition nobody calls would satisfy a
+        // presence check vacuously), before it puts the nonce on the wire.
+        let call_at = source[decode_at..]
+            .find("= decodeNonce(nonce)")
+            .map(|offset| offset + decode_at)
+            .unwrap_or_else(|| panic!("the reporter must call decodeNonce(nonce)"));
+        let wire = "image.src";
+        let wire_at = source
+            .find(wire)
+            .unwrap_or_else(|| panic!("the seam must issue the beacon load ({wire})"));
         assert!(
-            source.contains("window.__FREDO_APPLY_THEME__"),
+            decode_at < parse_at,
+            "the JSON decode must live inside decodeNonce"
+        );
+        assert!(
+            parse_at < call_at && call_at < wire_at,
+            "the decode must precede the reporter's wire use (decode {parse_at}, call {call_at}, wire {wire_at})"
+        );
+        // ...and the bootstrap keeps its own theme entry point (the sibling
+        // precedent this carrier shape was copied from) — a drift there would be a
+        // second, silent carrier bug in a file this retirement does not touch.
+        assert!(
+            scheme::BOOTSTRAP_SCRIPT.contains("window.__FREDO_APPLY_THEME__"),
             "bootstrap.js must keep the theme push entry point"
         );
     }
@@ -1353,7 +1230,7 @@ mod tests {
             &BeaconOutcome::Accepted {
                 bytes: 8192,
                 nodes: 42,
-                kind: BeaconPayloadKind::Outline,
+                kind: BeaconPayloadKind::AgentSnapshot,
             },
             3,
         );
@@ -1371,7 +1248,7 @@ mod tests {
             BeaconOutcome::Accepted {
                 bytes: 0,
                 nodes: 0,
-                kind: BeaconPayloadKind::Outline,
+                kind: BeaconPayloadKind::AgentSnapshot,
             }
             .reason(),
             "accepted"
@@ -1421,61 +1298,22 @@ mod tests {
         close_nonce(&nonce);
     }
 
-    /// The OUTLINE path is unchanged: its ingress span OMITS the `kind` key, so
-    /// every pre-#3345 outline row (the QA's ING-1 controls) stays byte-identical.
+    /// There is exactly ONE recognised payload shape (Spec #3350 ST-6 retired the
+    /// outline body), and a body that is not an agent snapshot is refused.
     #[test]
-    fn an_outline_payload_omits_the_kind_discriminator() {
-        let _guard = locked_store();
-        let now = Instant::now();
-        let nonce = open_nonce_at(now);
-        let body = outline_json(3);
-        let query = format!("nonce={nonce}&d={}", encode(&body));
-
-        let outcome = ingest(Some(&query), now);
-        assert_eq!(
-            outcome,
-            BeaconOutcome::Accepted {
-                bytes: body.len(),
-                nodes: 3,
-                kind: BeaconPayloadKind::Outline,
-            }
-        );
-
-        let facts = outcome_facts(&outcome, 0);
-        assert!(facts.kind.is_none(), "the outline path must omit the kind key");
-        let record = ingress_span_record(&facts);
-        let stored: serde_json::Value =
-            serde_json::from_str(record.attributes_json.as_deref().expect("attrs")).expect("json");
-        assert!(
-            !stored.as_object().expect("object").contains_key("kind"),
-            "an outline ingress span must not carry a kind key: {stored}"
-        );
-        close_nonce(&nonce);
-    }
-
-    /// The two payload shapes are DISJOINT and a body that is neither is refused.
-    #[test]
-    fn the_two_payload_kinds_are_disjoint_and_a_foreign_body_is_malformed() {
-        let outline = serde_json::json!({ "nodes": [], "truncated": false });
+    fn a_foreign_body_is_malformed() {
         let snapshot = serde_json::json!({ "appId": "x", "components": [] });
-
-        // Each matches exactly one validator.
-        assert!(outline_node_count(&outline).is_some());
-        assert!(agent_snapshot_component_count(&outline).is_none());
-        assert!(outline_node_count(&snapshot).is_none());
         assert!(agent_snapshot_component_count(&snapshot).is_some());
-
-        // ...and each classifies as its own kind (with the count).
-        assert_eq!(
-            classify_payload(&outline),
-            Some((BeaconPayloadKind::Outline, 0))
-        );
         assert_eq!(
             classify_payload(&snapshot),
             Some((BeaconPayloadKind::AgentSnapshot, 0))
         );
 
-        // A body with neither shape (and an agent body with no appId) is refused.
+        // The RETIRED outline body is no longer a payload (the ingress classifies
+        // one kind), and a body with neither shape is refused.
+        let retired_outline = serde_json::json!({ "nodes": [], "truncated": false });
+        assert!(agent_snapshot_component_count(&retired_outline).is_none());
+        assert_eq!(classify_payload(&retired_outline), None);
         assert_eq!(classify_payload(&serde_json::json!([1, 2, 3])), None);
         assert_eq!(
             classify_payload(&serde_json::json!({ "components": [] })),
@@ -1528,14 +1366,10 @@ mod tests {
         let json_text = nonce_literal_json_text(raw);
         let decoded: String = serde_json::from_str(&json_text).expect("literal body is JSON");
         assert_eq!(decoded, nonce, "the agent literal must evaluate back to the nonce");
-
-        // The outline reporter name is NOT present (no cross-wiring).
-        let outline_call = ["window.", REPORT_FUNCTION, "("].concat();
-        assert!(!statement.contains(&outline_call));
     }
 
     /// The seam is host-authored, carries no framework/API transport, and takes
-    /// the SAME `/__fredo/beacon` uplink as the outline reporter.
+    /// the SAME `/__fredo/beacon` uplink the shared projector serves.
     #[test]
     fn the_agent_seam_reuses_the_projector_and_takes_the_beacon_uplink() {
         assert!(AGENT_SEAM_SOURCE.contains(PROJECTOR_GLOBAL));

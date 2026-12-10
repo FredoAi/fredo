@@ -1352,15 +1352,17 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 }
                 infrastructure::launch::apply_launch_mode(app, launch);
 
-                // Spec #3244 ST-7 — the installed-tier outline uplink's frontend
-                // correlation seam. The companion turn that targets an installed
-                // app needs that app's screen outline, and there is NO command for
-                // it (the transport is the host's OWN `fredoapp` scheme handler), so
-                // the frontend emits a request event (`core:event:allow-emit` is
-                // already granted to the built-in windows) and this listener answers
-                // with the correlated reply. Registering a listener performs no
-                // installed-app work: no window is built and no install directory is
-                // read.
+                // Spec #3244 ST-7 (re-cut by #3350 ST-6) — the installed-tier
+                // snapshot uplink's frontend correlation listener. The companion
+                // turn that targets an installed app needs that app's agent
+                // snapshot, and there is NO command for it (the transport is the
+                // host's OWN `fredoapp` scheme handler), so the frontend emits a
+                // request event (`core:event:allow-emit` is already granted to the
+                // built-in windows) and this listener answers with the correlated
+                // reply. Spec #3350 ST-6 retired the parallel outline read, so this
+                // installs the agent listener only. Registering a listener performs
+                // no installed-app work: no window is built and no install
+                // directory is read.
                 applications::installed_apps::beacon::install_beacon_listener(app);
 
                 // Spec #3345 ST-5 — the host-mediated cross-webview agent gather.
