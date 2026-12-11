@@ -5,7 +5,11 @@ use crate::prelude::*;
 
 /// `health` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
 pub(crate) fn run(a: &ActionArgs) -> anyhow::Result<()> {
-    health_report(a.json)
+    // `--k` is a `health`-ONLY flag (#3365 ST-2): it is validated here (by name,
+    // never clamped) and refused on every other verb at the CLI entry point, so a
+    // flag that was accepted and discarded cannot exist.
+    let k = requested_k(a.k.as_deref())?;
+    health_report(a.json, k)
 }
 
 
@@ -22,7 +26,7 @@ fn is_terminal_event(e: &ReadEvent) -> bool {
 
 // ── Fold-in: pipeline-health ──────────────────────────────────────────────────
 
-pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
+pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     let dir = issue_logs_dir()?;
     if !dir.exists() { println!("No metrics recorded yet."); return Ok(()); }
     let integrity = check_log_integrity()?;
@@ -35,6 +39,18 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         }
     }
     if all.is_empty() { println!("No metrics recorded yet."); return Ok(()); }
+    // ── K1's other sink (#3365 ST-1) ─────────────────────────────────────────
+    // The machine landing ledger is part of K1's ONE population. It is read ONCE
+    // here and shared (no per-KPI re-read, no second parse of the same file): an
+    // ABSENT file is an empty source, any OTHER read error REFUSES the read (the
+    // `unreachable` state) rather than printing a figure over a source it could not
+    // see.
+    let machine_path = machine_log_path()?;
+    let machine: Vec<ReadEvent> = match std::fs::read_to_string(&machine_path) {
+        Ok(content) => parse_event_log(&content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => anyhow::bail!("cannot read {}: {}", machine_path.display(), e),
+    };
     let issues: std::collections::BTreeSet<String> = all.iter()
         .filter_map(|e| e.entity.as_ref().and_then(|x| x.issue_id.clone()))
         .filter(|id| !is_fixture_issue(id))
@@ -216,10 +232,24 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     let mut rework_causes: BTreeMap<String, usize> = BTreeMap::new();
     let mut size_total_pts: u64 = 0;
     let mut sized_issues: Vec<u64> = Vec::new(); // accepted story points per sized issue
+    // ── K5's population (#3365 ST-4) ────────────────────────────────────────
+    // The spec population, one observation per spec: a spec that needed TWO
+    // interventions counts ONCE in the rate and TWICE in the raw action count.
+    // `manual close` is deliberately NOT a component — `close-issue --to-phase done`
+    // always leaves the issue open for the human, so it would read 100% by
+    // construction forever.
+    let mut intervened_specs = 0usize;
+    let mut unblock_events = 0usize;
+    let mut human_review_events = 0usize;
     for issue_id in &spec_issues {
         let evs: Vec<&ReadEvent> = all.iter().filter(|e| {
             e.entity.as_ref().and_then(|ent| ent.issue_id.as_ref()).map(|id| id == issue_id).unwrap_or(false)
         }).collect();
+        let spec_unblocks = evs.iter().filter(|e| e.event_name == "unblock").count();
+        let spec_reviews = evs.iter().filter(|e| e.event_name == "human.review").count();
+        unblock_events += spec_unblocks;
+        human_review_events += spec_reviews;
+        if spec_unblocks + spec_reviews > 0 { intervened_specs += 1; }
         let has_pass = evs.iter().any(|e| e.event_name == "audit.verdict" && e.outcome == "passed");
         let canceled = evs.iter().any(|e| e.event_name == "close-issue" && e.attributes.get("closed_as").map(|v| v == "canceled").unwrap_or(false));
         if canceled { canceled_issues += 1; }
@@ -259,6 +289,36 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
         }
     }
     let first_pass_rate = if spec_issues.is_empty() { None } else { Some(first_pass_issues as f64 / spec_issues.len() as f64) };
+    // ── The four KPIs (#3365, AC1-AC4) ──────────────────────────────────────
+    // Read-side aggregation only: no emit site, no event name, no attribute is added
+    // by this slice. Each figure states its own population (see `commands/kpi.rs`),
+    // and each is `null` + a `state` — never a fabricated `0` — when its denominator
+    // is zero.
+    //
+    // K1's population is NOT the spec population: it is every action-outcome record
+    // in both sinks, restricted by the outcome-event map. Fixture ids 0/633 are
+    // excluded BY NAME, before the map is consulted (a fixture that counted would
+    // move the live figure).
+    let mut tool_call_accuracy = ToolCallAccuracy::default();
+    for e in all.iter()
+        .filter(|e| !e.entity.as_ref().and_then(|x| x.issue_id.as_deref()).map(is_fixture_issue).unwrap_or(false))
+        .chain(machine.iter())
+    {
+        tool_call_accuracy.observe(e);
+    }
+    // K2: `p` is the JSON `first_pass_rate` — NOT the human parenthetical (the
+    // correction of that line is follow-up #3400's work, so this KPI must not read it).
+    let pass_k = PassK { p: first_pass_rate, k };
+    // K4: the SAME `cycle_hrs` vector the Little's Law mean uses — one vector, so
+    // `latency.n == little_law.completed_specs` by construction.
+    let latency = Latency::from_cycles(&cycle_hrs);
+    let human_intervention = HumanIntervention {
+        intervened_specs,
+        denominator: spec_issues.len(),
+        raw_action_count: unblock_events + human_review_events,
+        unblock: InterventionComponent::new(unblock_events),
+        human_review: InterventionComponent::new(human_review_events),
+    };
     // Size-normalised rework intensity is RETIRED: its denominator is the story-point
     // count the measured party writes about itself, so it measured self-report, not
     // rework. `story_points_total`/`sized_issues` survive as un-normalised counts and
@@ -289,6 +349,10 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
             },
             "by_agent": by_agent, "by_phase": by_phase,
             "overdue_blockers": overdue,
+            "tool_call_accuracy": tool_call_accuracy.json(),
+            "pass_k": pass_k.json(),
+            "latency": latency.json(),
+            "human_intervention": human_intervention.json(),
             "trunk_bypass": {
                 "window_hours": TRUNK_BYPASS_WINDOW_HOURS,
                 "count": match &bypass { Measured::Known(v) => serde_json::json!(v.len()), Measured::Unknown(w) => serde_json::json!(w) },
@@ -344,6 +408,14 @@ pub(crate) fn health_report(json: bool) -> anyhow::Result<()> {
     } else {
         println!("Little's Law: WIP={} computed=n/a n/a (insufficient completed data — no completed cycle)", in_flight);
     }
+    // ── The four KPIs (#3365, AC1-AC4) — ONE render site, `health` only ─────
+    // `metrics` gains no copy: it reads the same store through a different spec
+    // filter, so a second copy of one aggregation would be a duplicate-population
+    // defect of exactly the class this spec removes.
+    for line in tool_call_accuracy.human_lines() { println!("{}", line); }
+    println!("{}", pass_k.human_line());
+    println!("{}", latency.human_line());
+    println!("{}", human_intervention.human_line());
     // Trunk-write bypass: the direct-commit class that made seven unauthorised trunk
     // commits invisible to every gate on 2026-11-27/28. Surfaced in the health report
     // as a MEASUREMENT beside the other pipeline signals — reported, never gated, and
