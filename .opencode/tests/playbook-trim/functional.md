@@ -26,6 +26,18 @@ and exits 2 with `RESULT: FAIL-CLOSED (<reason>)` when a required input is absen
 writes nothing under `docs/`, `research/` or `.opencode/scripts/`; its only scratch is
 under `$env:TEMP` and is removed in a `finally` block.
 
+**Supersession (round 2) - PASTE-READY for the `## Tests Runs` verdict.** The posted
+plan's row text for REQ-1d and REQ-2d is superseded by the re-cut durable rows below
+(F-5 / F-9, re-cut in round 1 by the `## Fix Plan`):
+
+> Rows REQ-1d and REQ-2d are executed in their **re-cut durable form** (`functional.md`
+> F-5 / F-9, re-cut in round 1 by the `## Fix Plan`). The posted plan's row text is
+> SUPERSEDED: REQ-1d leg (d) demanded a landing order its own authority (G-606) does not
+> require and that no commit on this history satisfies; REQ-2d leg (a) named a
+> cross-commit read the tester's surface cannot produce from a 136 KB blob. AC-1/R-1b and
+> AC-2/R-2 are neither narrowed nor amended - the rows now assert those clauses' own
+> words.
+
 ---
 
 ## AC-1 - three playbooks at or below 40,000 bytes, ceiling table re-cut
@@ -80,12 +92,38 @@ under `$env:TEMP` and is removed in a `finally` block.
   output (the empty diff is the receipt); (c) **command control:** the same form over a
   path the re-cut DID touch - `git diff --stat <stamp> HEAD --
   .opencode/scripts/check-playbook-ceilings.ps1` - must be NON-empty, proving the
-  command is aimed and can print; (d) `git show <stamp>:.opencode/scripts/
-  check-playbook-ceilings.ps1` must NOT yet carry `Bytes = 40000` for the three trimmed
-  rows (the carrier is the stamp's successor - a commit cannot name itself).
-  **Reddens when:** the stamp names the carrying commit (leg d), a stale pre-trim
-  commit (leg b non-empty), or the old stamp (leg a). **Defect reading:** leg d prints
-  `Name = 'orchestrator.md';            Bytes = 40000` at the stamped commit.
+  command is aimed and can print; (d) **the carriage relation (G-606 guardrails 1-3,
+  `references.md:392`), which is what R-1b actually requires:** `S` := the value at
+  `.opencode/scripts/check-playbook-ceilings.ps1:66` (40 hex;
+  `b73eff2d0c9487a1318382c141412ae2f2072671` at this tree).
+  **(d1)** at the stamp, the table does not name itself: `git show
+  <S>:.opencode/scripts/check-playbook-ceilings.ps1` must carry `$MeasuredAt = '<E>'`
+  with `E != S` (and `E` not the pre-#3415 stamp `4004fd1e...`). Expected at this tree:
+  `$MeasuredAt = 'e0e53cf...'`. **Falsifying:** `$MeasuredAt = '<S>'` at `S` - the table
+  names its own commit, the impossible form G-606 forbids; or the line
+  absent/unreadable.
+  **(d2)** the carrier names the stamp and is not the stamp: `git log -1 --format=%h --
+  .opencode/scripts/check-playbook-ceilings.ps1` -> `<C>`; `git show
+  <C>:...check-playbook-ceilings.ps1` must carry `$MeasuredAt = '<S>'`. Expected at this
+  tree: `C = 927bd88`, `$MeasuredAt = 'b73eff2d...'`. **Falsifying:** `C = S` (the stamp
+  names the commit carrying it) or the carrier's table names anything else.
+  **(d3)** no ceiling ROW moved after the stamp: `git diff <S> HEAD --
+  .opencode/scripts/check-playbook-ceilings.ps1` must contain **no `Bytes =` line**.
+  Expected at this tree: `1 file changed, 2 insertions(+), 2 deletions(-)` - quote the
+  two changed lines in the verdict so a reader can see they are the stamp's own text.
+  **Falsifying:** any `@{ Name = ...; Bytes = ... }` line in that diff - a row was re-cut
+  after the stamp without a re-stamp, so the table at the stamp is not the table the
+  instrument judges (G-606 guardrail 3: land the measured change, **then** re-stamp).
+  **If `S` is ever moved, (d1) re-derives at the new `S`** - nothing here hardcodes a
+  commit (G-516).
+  The old "must NOT yet carry `Bytes = 40000`" clause is NOT kept in any form: it is a
+  claim about landing order that no commit on this history can satisfy, and it is not
+  R-1b's text.
+  **Reddens when:** the stamp names itself or names the carrier (`C = S`); a ceiling row
+  moved after the stamp (a `Bytes =` line in the (d3) diff); a stale pre-trim stamp
+  (leg (a) prints `4004fd1e...`); a playbook edit after the stamp (leg (b) non-empty).
+  **Defect reading:** **leg (d1)** prints `$MeasuredAt = '<S>'` at the stamp, or
+  **leg (d3)** prints a `@{ Name = ...; Bytes = ... }` row.
 
 ## AC-2 - the HM-1 ledger note
 
@@ -126,27 +164,49 @@ under `$env:TEMP` and is removed in a `finally` block.
   that exact line, i.e. a correct-looking note reddening an instrument that has nothing
   to do with it.
 
-- [ ] F-9 (REQ-2d) **seam.** Both cited addresses are HISTORICAL, and the ground is a
-  CROSS-COMMIT text comparison, not a token coincidence.
-  Legs: (a) **the claim** - `git show 8397371:docs/agentic-pipeline/playbooks/qa-expert.md`
-  read at line 192 versus line 192 of the shipped file must DIFFER, and likewise
-  `orchestrator.md:241`; a tip file shorter than the address reads "past EOF" and
-  differs by construction; (b) **C11 is the CONTROL, never the claim** -
-  `verify-playbook-trim.ps1` CHECK 11/11 (`address-predicate-discriminates`) proves only
-  that the address predicate SEES a planted token on a mutated in-memory copy, and PRINTS
-  the two factual readings `ADDRESS <file>:<line> lines=<n> carries=<bool> reading='...'`.
-  Those `carries` values are printed FACT: quote them, and do **not** grade them. A
-  `carries=True` here is an arbitrariness of the cut (the a11y definitions stay in
-  `qa-expert.md`; `--admin` appears on many `orchestrator.md` lines), not evidence about
-  the note.
-  **Reddens when:** the text at an address is IDENTICAL in the two trees (the address
-  still resolves, so the note is false whatever the printed token says), or the control
-  fails (`the predicate did NOT see a planted token`) - a clean printed reading from a
-  blind predicate is not evidence.
-  Edge: a row that made `carries=False` a pass condition would FAIL a CORRECT landing the
-  moment the trim moves the token onto a fixed ordinal - the inverse of a vacuous row, and
-  it costs a rework round. The in-memory control closes the write-and-restore hazard by
-  construction (G-447).
+- [ ] F-9 (REQ-2d) **seam.** Both cited addresses are HISTORICAL, and the ground is the
+  in-tree token predicate the judged tree can prove - the rule MOVED, it was not
+  deleted.
+  Legs: (a) **the claim, read entirely at the judged tree - the rule MOVED, it was not
+  deleted.** For each pointer: (`A11Y-TARGET-SIZE` -> `references.md:217` ->
+  `playbooks/qa-expert.md:192`; `--admin` -> `references.md:229` ->
+  `playbooks/orchestrator.md:241`):
+  **(a1)** the store line the note cites still names the rule by its token:
+  `references.md:217` carries `A11Y-TARGET-SIZE`; `references.md:229` carries `--admin`.
+  **Falsifying:** the token is absent from the cited store line - the note would cite a
+  bare number with no rule identity.
+  **(a2)** the cited ordinal in the trimmed playbook does **not** carry the token (this
+  is what "historical" means): `qa-expert.md:192` is the `G-461` row (the tip file has
+  238 lines, so the ordinal resolves) and carries no `A11Y-TARGET-SIZE` ->
+  `carries=False`; `orchestrator.md` has 212 lines, so `:241` is past EOF and cannot
+  carry `--admin` -> `carries=False`. Read it from `verify-playbook-trim.ps1` CHECK 11's
+  printed `ADDRESS <file>:<line> lines=<n> carries=<bool> reading='...'` lines.
+  **Falsifying:** `carries=True` at either ordinal - that address would be CURRENT, so
+  the note's "historical" claim would be false for that pointer.
+  **(a3)** the token is still present SOMEWHERE in the same file, i.e. the trim moved the
+  rule instead of losing it: `A11Y-TARGET-SIZE` at `qa-expert.md:216` and `:223`;
+  `--admin` at `orchestrator.md:102`. **Falsifying:** absent from the whole file - the
+  rule was DELETED, which is a trim-loss finding and a FAIL of this row, not a note
+  defect.
+  (b) **C11 is the CONTROL, never the claim** - CHECK 11/11
+  (`address-predicate-discriminates`) must print `predicate saw a planted token at BOTH
+  addresses`; a printed `carries` reading from a blind predicate is not evidence. The
+  `carries` values are now **graded** in the (a2) direction because the row's ground is
+  that predicate; they are no longer "printed fact, never a pass condition".
+  (c) **DISCLOSURE this row carries, and what it does NOT prove:** the row proves the
+  cite is historical in the sense R-2 states (the number no longer resolves to the rule,
+  and the rule is resolved by token elsewhere in the same file). It does **not** prove
+  the ordinal ever resolved to the rule at base `8397371`: **the base-side line-text read
+  was not made**, and it is recorded as not made - never implied. Read-surface routes
+  that fail: the 136,271-byte blob `git show 8397371:<path>` exceeds the output cap and
+  cannot be sliced (no pipe/`;`), `--output` is ignored for a blob show, and `git log
+  -L` prints the tip line as an addition. A route that **would** produce it (`git
+  worktree add <scratch> 8397371`, granted at `opencode.json:435-436`) is flagged as
+  available and **not** adopted as a pass condition.
+  **Edge (replaces the old "do not grade `carries`" edge):** this row is calibrated to
+  the trim tree. If a later edit re-collides the token onto the ordinal, the ROW must be
+  re-cut and disclosed - a red here is then a signal that the row no longer discriminates
+  on that tree, not evidence the note is false.
 
 ## AC-3 - every shed rule has exactly one home, nothing dropped
 

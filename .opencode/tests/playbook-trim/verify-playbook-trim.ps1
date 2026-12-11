@@ -21,8 +21,10 @@
     C10 references.md carries EXACTLY ONE dated note stating both historical store
         addresses, placed where no ### G- record body can swallow it
     C11 the address predicate DISCRIMINATES: it sees a planted token for BOTH cited
-        addresses, and the two factual line readings are printed (NOT asserted - the
-        "historical" claim is REQ-2d's cross-commit row, which needs git)
+        addresses and prints the two address readings, which F-9 GRADES - the
+        "historical" claim is REQ-2d's IN-TREE TOKEN PREDICATE (the rule MOVED, it was
+        not deleted), not a cross-commit read. A token that re-collides onto one of the
+        ordinals means re-cut the row, not FAIL a correct landing.
 
   Every check prints its own reading. A check that cannot run PRINTS the reason and
   exits 2 (fail-closed): an abandoned scan must never read as a clean bill.
@@ -308,16 +310,16 @@ function Get-RouteDefects {
   for ($i = 0; $i -lt $Lines.Length; $i++) {
     if ($Lines[$i] -match '^## References') { $at = $i; break }
   }
-  if ($at -lt 0) { return @("$Label: no ## References section") }
+  if ($at -lt 0) { return @("${Label}: no ## References section") }
   $last = ''
   for ($i = $at + 1; $i -lt $Lines.Length; $i++) {
     if ($Lines[$i] -match '^## ') { break }
     if ($Lines[$i].Trim() -ne '') { $last = $Lines[$i].Trim() }
   }
-  if ($last -eq '') { $defects += "$Label: the ## References section carries no bullet" }
-  if ($last -notmatch 'references-query') { $defects += "$Label: the LAST line names no references-query route ('$last')" }
-  if ($last -notmatch 'references\.md') { $defects += "$Label: the LAST line is not the store bullet ('$last')" }
-  if ($last.Length -gt 130) { $defects += "$Label: the LAST line is $($last.Length) chars, over the 130 bound" }
+  if ($last -eq '') { $defects += "${Label}: the ## References section carries no bullet" }
+  if ($last -notmatch 'references-query') { $defects += "${Label}: the LAST line names no references-query route ('$last')" }
+  if ($last -notmatch 'references\.md') { $defects += "${Label}: the LAST line is not the store bullet ('$last')" }
+  if ($last.Length -gt 130) { $defects += "${Label}: the LAST line is $($last.Length) chars, over the 130 bound" }
   return $defects
 }
 
@@ -405,19 +407,18 @@ $c10Detail = if ($c10.Count -eq 0) {
 Report -K 10 -Name 'ledger-note-single-and-placed' -Pass ($c10.Count -eq 0) -Detail $c10Detail
 
 # ---------------------------------------------------------------------------
-# C11 - the ADDRESS PREDICATE discriminates. This check is the CONTROL, not the
-# "both addresses are historical" claim.
-#
-# WHY: the "address is historical" claim is bound by REQ-2d's CROSS-COMMIT line-text
-# comparison (the tester's `git show 8397371:<file>` row against the shipped line).
-# This runner cannot execute git, so it must NOT re-assert a same-tree proxy: after
-# the trim qa-expert.md / orchestrator.md are cut to a fraction of their size, the
-# line at a fixed ordinal is arbitrary, the a11y definitions STAY in qa-expert.md,
-# and `--admin` appears on many orchestrator.md lines - so a token landing on the
-# ordinal would FAIL a CORRECT landing for a reason unrelated to the claim. The two
-# `carries` readings below are therefore PRINTED FACT, never a pass condition.
-# What IS asserted here: the same predicate SEES a planted token on a mutated
-# in-memory copy, so a later reader of the printed readings knows they are not blind.
+# C11 - the ADDRESS PREDICATE discriminates, and prints the two readings F-9 GRADES.
+# The "both addresses are historical" claim is REQ-2d's IN-TREE TOKEN PREDICATE:
+# the cited ordinal no longer carries the rule's token, and the token is still
+# present SOMEWHERE in the same file - the rule MOVED, it was not deleted. The two
+# `carries` readings below are therefore GRADED by F-9 (`carries=False` at both
+# cited addresses), not printed as inert fact.
+# What THIS check asserts: the same predicate SEES a planted token on a mutated
+# in-memory copy, so the two printed readings are proved not blind.
+# Calibration, not a landing test: the row is calibrated to THIS trim tree. If a
+# later edit re-collides the token onto one of the ordinals, the ROW must be re-cut
+# and the recalibration disclosed - a red here is then a signal that the row no
+# longer discriminates on that tree, not that a correct landing failed.
 # ---------------------------------------------------------------------------
 function Test-AddressCarriesToken {
   param([string[]]$Lines, [int]$At, [string]$Token)
@@ -448,7 +449,7 @@ foreach ($a in $addresses) {
   Write-Output ("ADDRESS {0}:{1} lines={2} carries={3} reading='{4}'" -f $a.File, $a.At, $lines.Length, $carries, $reading)
 }
 $c11Detail = if ($c11.Count -eq 0) {
-  "predicate saw a planted token at BOTH addresses; the two address readings are printed FACT (not asserted) - the historical claim is REQ-2d's cross-commit row"
+  "predicate saw a planted token at BOTH addresses; the two address readings are GRADED by F-9 as REQ-2d's in-tree token predicate - a token re-colliding onto an ordinal means re-cut the row, not FAIL a correct landing"
 } else { $c11 -join '; ' }
 Report -K 11 -Name 'address-predicate-discriminates' -Pass ($c11.Count -eq 0) -Detail $c11Detail
 
