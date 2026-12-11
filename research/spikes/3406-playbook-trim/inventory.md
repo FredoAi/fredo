@@ -9,11 +9,14 @@ not a destination.
 cited (P1/P2 below); the delta predicate reads `hits=51 new=0` at the tip, with all 89 baseline
 regions dispositioned.
 
-**#3415 extends this record (landed on `spec/3415`).** `orchestrator` 194,038 → 39,823, `tester`
+**#3415 extends this record (landed on `spec/3415`).** `orchestrator` 194,038 → 39,972, `tester`
 138,063 → 30,839, `qa-expert` 136,271 → 39,739 bytes, each with its own BEFORE heading/id baseline,
 shed-rule table and reconciliation row below; the AC2 disposition table is RE-CUT against a scan taken
 at the #3415 tip, so its arithmetic line now reads **77 resolved + 12 retained**; the delta predicate
-reads `hits=38 new=0` there (no `NEWREGION`). The three files' recorded byte ceilings were still the
+reads `hits=13 new=0` at the delivery tip `spec/3415` = `ebaaead`+C5 (the ST-4 worktree, **19** files —
+the four `reference/` files this issue created are in the population; a pre-rebase reading of
+`hits=38` was taken on a 17-file tree and is superseded), with no `NEWREGION`. The three files' recorded
+byte ceilings were still the
 pre-trim values at this commit and are re-cut by the NEXT commit (the stamp is THIS commit — the last
 one that changes anything under `docs/agentic-pipeline/playbooks/`), so the receipt
 `git diff --stat <stamp> <tip> -- docs/agentic-pipeline/playbooks` is EMPTY.
@@ -1644,7 +1647,7 @@ tested in each — with `?`, the baseline's ASCII escape for a non-ASCII byte, m
 character. A row is `resolved` when EITHER named file no longer carries its window, `retained` when both
 still do. Reading: **77 resolved + 12 retained**, and every retained row's peer is a playbook this issue
 does not trim (curator 2, machinist 6, product-owner 2, ui-ux-expert 2), so no row is a shared
-`## References` line. The delta predicate's own `hits=38` answers a DIFFERENT question — how many
+`## References` line. The delta predicate's own `hits=13` answers a DIFFERENT question — how many
 160-character windows appear in two files at all, whatever pair the baseline recorded for them — and it
 must not be read as the retained count; `new=0` is the predicate's claim, and this table's 89 rows are
 the disposition's.
