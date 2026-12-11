@@ -252,6 +252,29 @@ issue. Both readings that settled it were yours to take and neither is on the ti
   `telemetry_spans` query) is taken BEFORE the screenshots, because a session that dies between
   the two leaves a pile of unusable images and none of the evidence the verdict needs.
 
+### Every dispatch settles its session id (Spec #3361 — the token join key)
+
+The dispatch record's `session` field is the ONLY key that joins a spec's token spend to the role
+and phase that spent it (`telemetry_spans.session_id`, exact string equality). A record written with
+no session reads `pending`, and its spend is unmeasured — the join fails SILENTLY, which is why this
+is a step, not a nicety:
+
+- **Resume dispatch** (the `task_id` is already in hand): pass it at pre-write time —
+  `--action dispatch --role <r> --session-id <task_id>`.
+- **Fresh dispatch**: the id arrives in the `subagent` tool result AFTER the record exists (the
+  pre-write is the #3201 guarantee and MUST NOT move). Settle it immediately with
+  `--action dispatch-session --role <r> --session-id <id>`.
+- **No id in the tool result**: record a NAMED absence —
+  `--action dispatch-session --role <r> --unattributed --reason "the subagent tool result carried no session id"`.
+  Never guess a value, and never leave a record `pending` while the role works: an unsettled record
+  is a coverage gap that reads exactly like an unmeasured spend.
+- A record is settled ONCE (a dispatch starts exactly one session): an identical repeat is a NO-OP,
+  a different id is refused. A pre-change record reading `legacy` cannot be settled — re-dispatch it.
+
+Read the result with `--action tokens --issue <N>` (the buckets plus the paste-ready
+`dispatch_join(session_id, role, phase)` fragment) and Recipe 18 in
+`.opencode/skills/telemetry-query/SKILL.md` for the figures.
+
 ### Retry rounds (tester FAIL → implementation)
 
 When the tester verdict is FAIL, the fix scope is designed by the **Software Architect**, not by you — you orchestrate the loop, never author it:

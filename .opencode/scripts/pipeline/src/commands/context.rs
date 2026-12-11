@@ -125,6 +125,7 @@ pub(crate) fn print_context(issue: u32, actor: &str, raw: bool) -> anyhow::Resul
             "tip": s.tip,
             "unmeasured": s.why,
             "recordedAt": s.recorded_at,
+            "session": s.session,
         })).collect();
         let mut block = serde_json::json!({
             "phase": phase.as_str(),

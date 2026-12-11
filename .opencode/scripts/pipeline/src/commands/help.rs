@@ -73,6 +73,8 @@ pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "human.review", gate: ActionGate::Roles(&["product-owner"]) },
     ActionSpec { name: "dispatch", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "dispatch-superseded", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "dispatch-session", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "tokens", gate: ActionGate::Any },
     ActionSpec { name: "maint-pr-waive", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "maint-pr", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "land-machine-pr", gate: ActionGate::Roles(&["orchestrator", "machinist"]) },

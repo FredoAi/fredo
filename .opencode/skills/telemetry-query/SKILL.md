@@ -370,6 +370,88 @@ above). Widen the window by editing the `86400 * 7` factor; `agent_role` is the 
 
 ---
 
+## Token Attribution by Spec, Agent Role and Phase (Spec #3361)
+
+Which **spec, agent role and phase** consumed the tokens a run spent. The span carries the session
+(`telemetry_spans.session_id`) and the usage attributes; the machine's dispatch record carries the
+session **and** the (issue, role, phase) it belongs to. The join key is the session id, matched by
+**exact string equality** — never by role, phase, time window or prefix, because any inference from
+an unmatched span back to a spec would be a fabricated attribution.
+
+**Get the join fragment from the machine, never by hand.** `--action tokens --issue <N>` prints a
+paste-ready `dispatch_join(session_id, role, phase)` block built from the issue's dispatch records;
+paste it **verbatim** into the recipe below. A hand-written fragment is a second derivation of the
+record and cannot be audited. Records whose `session` is `unattributed` or `pending` have no row in
+the fragment **by construction** — they cannot be summed, and they are reported as an unmeasured
+bucket by the machine, never as zero.
+
+### Recipe 18: Token sums per (role, phase), joined on the dispatch session
+
+One row per (`role` × `phase`) for the window, with the token families **separately** and the
+provider-reported cost. The `dispatch_join` block below is the shape `--action tokens` prints; the
+values are the issue's own records.
+
+```sql
+WITH dispatch_join(session_id, role, phase) AS (
+  VALUES ('ses_abc123', 'developer', 'implementation'),
+         ('ses_def456', 'tester',    'testing')
+)
+SELECT j.role, j.phase,
+       COUNT(*) FILTER (WHERE s.attributes_json::jsonb ? 'gen_ai.usage.input_tokens') AS spans,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.input_tokens')::bigint)        AS input_tokens,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.output_tokens')::bigint)       AS output_tokens,
+       SUM((s.attributes_json::jsonb ->> 'gen_ai.usage.reasoning.output_tokens')::bigint) AS reasoning_tokens,
+       SUM((s.attributes_json::jsonb ->> 'cost_usd')::numeric)                        AS cost_usd
+FROM telemetry_spans s
+JOIN dispatch_join j ON s.session_id = j.session_id
+WHERE s.span_name = 'fredo.llm'
+  AND s.start_time_ns > (EXTRACT(EPOCH FROM now()) - 86400 * 7) * 1000000000
+GROUP BY j.role, j.phase
+ORDER BY 1, 2
+```
+
+→ Three rules make this read honest, and each is deliberate:
+
+- **No `COALESCE(…, 0)` on any token sum.** The plugin omits a zero token count, so a `SUM` over an
+  all-`NULL` group **is** the reading "no token-bearing span in this bucket" — `absent`. Coalescing
+  it to `0` (Recipe 17's shape, correct for ITS per-turn total) would make "we measured nothing"
+  and "nothing was spent" the same bytes. **A `0` in a token column is a fabricated reading; a
+  `NULL` is the honest one.** `spans` is a separate measured COUNT and may legitimately read `0`.
+- **`output_billed = output + reasoning`.** Reasoning tokens bill as output, so the billed-output
+  total is the sum of the two columns — reported separately AND stated, never folded silently into
+  `output`. Total tokens = `input + output_billed`.
+- **`cost_usd` is read straight from the span** (`attributes_json::jsonb ->> 'cost_usd'`, the
+  provider-reported per-turn cost) with **no arithmetic** on it. It sums to `NULL` when no joined
+  span carries the attribute, and that `NULL` is the AC's `cost: unconfigured` — there is no price
+  literal, no per-token rate and no currency conversion anywhere in this read.
+
+Widen the window by editing the `86400 * 7` factor (seconds). `start_time_ns` is nanoseconds, so
+the window's epoch bound is multiplied by `1000000000`.
+
+### Recipe 18b: the unjoinable remainder (the coverage form)
+
+Spend whose session matches **no** dispatch record is surfaced, never assigned and never dropped.
+The same window and the same `dispatch_join` block, inverted — report this count beside the joined
+`spans` so `joined + remainder == window total`, and quote all three numbers:
+
+```sql
+WITH dispatch_join(session_id, role, phase) AS (
+  VALUES ('ses_abc123', 'developer', 'implementation')
+)
+SELECT COUNT(*) AS unattributed_spans
+FROM telemetry_spans s
+LEFT JOIN dispatch_join j ON s.session_id = j.session_id
+WHERE s.span_name = 'fredo.llm'
+  AND s.start_time_ns > (EXTRACT(EPOCH FROM now()) - 86400 * 7) * 1000000000
+  AND j.session_id IS NULL
+```
+
+A remainder of `0` is a legitimate measured reading **only** when the joined count equals the
+window's total `fredo.llm` span count — otherwise it is a coverage gap, and the machine's
+`unattributed` bucket (records, with `reason=declared`/`reason=legacy`) is what names it.
+
+---
+
 ## Output Formats
 
 ### JSON (`-Format json`)
