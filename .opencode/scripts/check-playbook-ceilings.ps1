@@ -33,13 +33,17 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------
 # CEILINGS - the governed set (measured byte lengths; NOT derived at run time)
-# Measured at:  4126b0f596d1fdc60dc4c358125ee1ebf8f87ce4
+# Measured at:  7ca6a56f5697fdc61887bbe1e865204ef1c0638e
 # Measured with: powershell -File .opencode/scripts/run-exitcode.ps1 -Command `
 #   "(Get-ChildItem -LiteralPath docs/agentic-pipeline/playbooks -Filter *.md).ForEach({ $_.Name + '=' + $_.Length })"
+# Re-cut (#3404 ST-2): software-architect.md 117456 -> 118929 (+1473), the census pointer the
+# commit above carries. Every other row is unchanged - their files did not move - so a re-cut
+# that also moved a second row would be an unrecorded edit, not a measurement.
+#   Measured with: node -e "console.log(require('fs').statSync('<path>').size)"
 # Slice 1 records each playbook at its measured size (delta=0: a ratchet, no headroom).
 # Re-cut: change ONE row plus the MeasuredAt stamp, in a diff that names the delta.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '4126b0f596d1fdc60dc4c358125ee1ebf8f87ce4'
+$MeasuredAt = '7ca6a56f5697fdc61887bbe1e865204ef1c0638e'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 47135 },
   @{ Name = 'curator.md';            Bytes = 23303 },
@@ -48,7 +52,7 @@ $Ceilings = @(
   @{ Name = 'orchestrator.md';       Bytes = 193970 },
   @{ Name = 'product-owner.md';      Bytes = 14962 },
   @{ Name = 'qa-expert.md';          Bytes = 136203 },
-  @{ Name = 'software-architect.md'; Bytes = 117456 },
+  @{ Name = 'software-architect.md'; Bytes = 118929 },
   @{ Name = 'tester.md';             Bytes = 137995 },
   @{ Name = 'toolsmith.md';          Bytes = 16526 },
   @{ Name = 'ui-ux-expert.md';       Bytes = 24081 }
