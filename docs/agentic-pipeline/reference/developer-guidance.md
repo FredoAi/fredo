@@ -1,0 +1,60 @@
+# Developer guidance — expansion for `playbooks/developer.md`
+
+Read on demand. The playbook states each rule as the prohibition and the test that falsifies it;
+this file carries the worked cases, the receipt recipes and the expansions. Section headings mirror
+the playbook's, so you can navigate either way.
+
+## Workflow
+
+The two steps that most often go wrong, expanded.
+
+**Worktree base.** `create-worktree` checks out a remote-tracking ref, so its freshness is the last
+`git fetch`. Read the commit you are detached at (`git rev-parse HEAD`) and compare it with
+`git ls-remote origin spec/<N>` before editing; a first push rejected non-fast-forward is the
+signature of a stale base, and the repair is a fetch plus a rebase onto the CURRENT tip — never a
+re-push of the old commit.
+
+**Worktree-vs-root anchoring.** The `write` tool anchors at the workspace root, not your worktree.
+After any multi-file edit, `git status` from inside the worktree is the check: an empty worktree diff
+with non-empty root diff means every edit landed in the wrong tree, and re-applying them is cheaper
+than discovering it at push time.
+
+## Verification (definition of done)
+
+A receipt table worth copying into your verification comment:
+
+| Claim | The receipt that carries it | The receipt that does not |
+|---|---|---|
+| the crate compiles | `cargo check --locked` at the pushed tip | a green run from an earlier commit |
+| lint is clean | clippy in the CI invocation form | `cargo check` alone |
+| the test set runs | the runner's executed count + profile | a filtered run that selected nothing |
+| a shared literal is safe | the full suite that owns its consumers | the module you edited |
+| a guard cannot pass vacuously | its planted-violation control, red then green | the guard's green run |
+
+## Guardrails
+
+The worked cases behind the rules the playbook states compactly. Each names the record that owns it.
+
+- **G-525 (seam without a caller).** The canonical shape: a registration function defined, exported,
+  barrel-re-exported, owned in the plan — and called only from tests. The product's registry stayed
+  empty, so every item classified `unknown`, and the suite was green because the dispatcher's own
+  `beforeEach` supplied the registration. Before reporting a seam done, open the production mount and
+  confirm the call is there; if the only call site is a test, the seam is not wired.
+- **G-527 (a red tree you did not cause).** Three numbers make the claim falsifiable: the baseline
+  count before your edit, the count after your commit, and the count after a scratch re-point of the
+  files a later capsule owns. If the last equals the first, the delta is outside your ownership. The
+  scratch edit is reverted byte-for-byte and never enters the commit; the report says it was scratch.
+- **G-520/G-476 (a pin nobody could fail).** Ask the differential question in the form the record
+  asks it: name the one-line mutation that must redden the pin, and show the record observing it. A
+  pin that only ever ran green is a hypothesis, not a guard. When the pin is a comparator, mutate the
+  comparison itself — corrupting the input proves the subject can notice a difference, not that the
+  comparator can report one.
+- **G-443 (the tree a receipt belongs to).** A number taken in a tree that could not produce the
+  defect is true of that tree and false of the claim. Say which tree, at which commit, in which
+  state, and reproduce the gate's condition before interpreting a red.
+- **G-531 (a test you could not run).** Withdrawal is the correct call, and it must be spoken: what
+  the test would have proved, why it could not run, and what unblocks it. An unspoken withdrawal is
+  indistinguishable from a test that was never written.
+- **G-524 (the population of a reading).** A module-scoped filter cannot prove a crate-wide
+  invariant, and a scan that matched nothing reports every item correct over an empty domain. Quote
+  the executed count and the population it was taken over.

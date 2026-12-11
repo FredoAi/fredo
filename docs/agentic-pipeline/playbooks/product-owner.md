@@ -81,4 +81,4 @@ Three prohibitions, each with its route:
 - docs/agentic-pipeline/artifacts.md#backlog-issue
 - docs/agentic-pipeline/templates/PO-issue-template.md
 - docs/agentic-pipeline/github.md
-- references.md
+- references.md — query it with the `references-query` skill; never read it whole

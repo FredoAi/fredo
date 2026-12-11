@@ -195,4 +195,4 @@ Matches Phase 4: Testing (pipeline.md#phase-4-testing):
 - docs/agentic-pipeline/artifacts.md#test-report
 - docs/agentic-pipeline/github.md
 - .opencode/tests/README.md
-- references.md
+- references.md — query it with the `references-query` skill; never read it whole

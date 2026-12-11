@@ -93,6 +93,6 @@ This is the promotion rule from the agent-skill-guide applied to scripts: the sa
 - docs/agentic-pipeline/common-rules.md (document in the same pass; references are shared)
 - docs/agentic-pipeline/state-machine.md (the `comment` and `record-improvement` actions)
 - docs/agentic-pipeline/permissions.md (the deny-by-default sandbox the tool must fit)
-- docs/agentic-pipeline/playbooks/references.md
 - .opencode/skills/skill-authoring/SKILL.md (how to author the skill that ships with the tool)
 - .opencode/skills/dev-environment/SKILL.md (a worked example of a script documented by a skill)
+- references.md — query it with the `references-query` skill; never read it whole

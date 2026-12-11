@@ -503,4 +503,4 @@ Do not let a subagent's pain point go unreported.
 - docs/agentic-pipeline/templates/Final-status-comment-template.md (the `## Final Status` closing comment)
 - docs/agentic-pipeline/playbooks/toolsmith.md (skills/scripts/tooling)
 - docs/agentic-pipeline/playbooks/machinist.md (state machine, permissions, measurement)
-- references.md
+- references.md — query it with the `references-query` skill; never read it whole
