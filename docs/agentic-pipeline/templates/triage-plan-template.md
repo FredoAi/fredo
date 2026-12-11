@@ -21,6 +21,49 @@
 
 ## Software Architect
 
+### Triage Census (the cheap band — written FIRST, before any modelling)
+
+- **Triage total:** <N> story points (mechanical surface count — NOT the recorded spec size)
+
+**This subsection is written FIRST, and it is CHEAP.** Count the surfaces the backlog names as its
+landing set, sum them, and compare the sum to the 15 story-point A1 cap **before** any Domain Model /
+Requirements / API Contracts content is written for the unsplit shape. It comes first because it is
+what decides whether the expensive modelling should be written at all. The figure is a TRIAGE BAND —
+deliberately NOT the recorded spec size.
+
+**The counting rule (mechanical — no per-surface reasoning, no discounting, no re-estimating).**
+Count the surfaces the backlog names as its landing set, sum, and compare. An uncertain surface
+counts. Every surface counts at its face value; nothing is argued away.
+
+| Surface counted | Points |
+|---|---|
+| each file the change edits or deletes | 1 |
+| each file the change creates | 2 |
+| each new instrument/mechanism added inside an existing file (a predicate family, a suite, a parser) | 2 |
+| each acceptance criterion | 1, and **at most 3 in total from this line** |
+| each cross-cutting set the change must re-cut in more than one place | 1 |
+
+**Cap check.** Total **> 15** → stop and split, recording the axis and what moves versus what stays,
+BEFORE any Domain Model / Requirements / API Contracts content exists for the unsplit shape. The cap
+is A1 (read by `domain/guards.rs`: the effort parse, the `> 15` comparison and the `## Scope Override`
+escape — the Product Owner's sanctioned way to carry an over-cap slice without a split). This census
+runs in front of that guard, on surfaces rather than on task effort. Test artifacts authored by the
+sole test author are not counted as file surfaces: they are the verification of an acceptance
+criterion already counted, and counting both double-counts one surface.
+
+**Modelling is written only after the census clears the cap.** WHEN the census total is at or under
+the cap, the subsections below are written in the order they appear here; WHEN it exceeds the cap,
+the split is decided and recorded first and the modelling stops until it is.
+
+**Calibration duty — record BOTH totals, each under its own marker.** The triage total goes on the
+triage marker above; the honest spec total goes on the canonical size line in `## Staffing Plan`, and
+neither is ever restated in the other's place (the triage line must not spell the size marker
+anywhere, not even inside backticks). The pair is recorded precisely so that their divergence is
+DATA: the counting rule and the cap are corrected from recorded readings, never from opinion. The rule
+is deliberately conservative and asymmetric — a false split costs one extra issue, while a missed
+split costs a rework round — so an over-read on a documentation-heavy slice is the intended
+direction, and it is disclosed rather than hidden.
+
 ### Domain Model (file:line)
 
 <affected systems + event/data flow, every claim cited `file:line`>
@@ -202,12 +245,17 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 
 ## Staffing Plan
 
+- **Effort:** <N> story points (spec total — the recorded size)
+
 <# developers, roles, estimated effort, heuristic used>
 
 > The machine parses the spec size for trend normalization from a line in the exact form
 > `- **Effort:** N story points` in this section (marker `**Effort:**`, then the digit
 > run) — keep that exact marker format here; prose like "Effort: N story points" in
-> backticks or mid-sentence is NOT parsed.
+> backticks or mid-sentence is NOT parsed. The marker line itself carries a PLACEHOLDER
+> token, never a digit: this template is copied VERBATIM into every A2A working file, so a
+> digit written here would become a default spec size for every plan in the pipeline, read
+> before anyone has sized anything.
 
 ## Deployment Notes
 
