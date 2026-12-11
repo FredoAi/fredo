@@ -38,7 +38,7 @@ $ErrorActionPreference = 'Stop'
 #   "(Get-ChildItem -LiteralPath docs/agentic-pipeline/playbooks -Filter *.md).ForEach({ $_.Name + '=' + $_.Length })"
 # Multi-row re-cut (#3406 ST-6): the trim landing moved ELEVEN rows in one commit, so all
 # eleven are re-cut together and the deltas are named:
-#   software-architect.md  118929 -> 40000  (-78929; measured 39889, the trim target is the ceiling)
+#   software-architect.md  118929 -> 40000  (-78929; measured 39711, the trim target is the ceiling)
 #   developer.md            78794 -> 30000  (-48794; measured 27570)
 #   auditor.md              47135 -> 40000  ( -7135; measured 28513)
 #   orchestrator.md        193970 -> 194038 (+68)   route bullet only (trim is #3415)

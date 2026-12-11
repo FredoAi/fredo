@@ -4,15 +4,20 @@ The rule-home map the plan's `### API Contracts` section 2 defines, plus the AC2
 Committed inside the merged diff: a table of destinations that exists only in a timeline comment is
 not a destination.
 
-**Status: landed with the trims.** `software-architect` 118,929 → 39,889, `developer` 78,794 →
+**Status: landed with the trims.** `software-architect` 118,929 → 39,711, `developer` 78,794 →
 27,570, `auditor` 47,135 → 28,513 bytes; every pre-trim heading and every pre-trim `G-NNN` id still
 cited (P1/P2 below); the delta predicate reads `hits=51 new=0` at the tip, with all 89 baseline
 regions dispositioned.
 
 ## BEFORE reading (G-443: taken FIRST, before the landing's first playbook edit)
 
-Tree: `.worktrees/3406`, detached at `102196e6c76c551f01a1302aef359c0be824a3ed`, playbooks
-byte-identical to the ceilings checker's recorded rows.
+Tree: `.worktrees/3406`, detached at `102196e6c76c551f01a1302aef359c0be824a3ed`, playbooks and
+store byte-identical to the ceilings checker's recorded rows. **The AC2 scan below runs in the ST-1
+working tree with `docs/agentic-pipeline/reference/README.md` already created** — the instrument fails
+closed on a missing reference directory, so its population cannot be read at a commit that predates
+the directory. The 89 regions are all playbook↔playbook (no region involves a reference file), so the
+README's presence does not weaken the baseline. This corrects the earlier wording that named the
+commit alone (Auditor finding, post-audit).
 
 ### Ceiling checker (executed)
 
@@ -408,8 +413,9 @@ EXITCODE=1
 ```
 
 The 89 regions are committed, machine-readable, at `baseline.txt` beside this file (one region per
-line: `<fileA> TAB <fileB> TAB <ascii window>`), taken at `102196e` before any edit. The delta mode
-of the predicate (`-Baseline`) reads `new` against that file.
+line: `<fileA> TAB <fileB> TAB <ascii window>`), taken before any playbook edit — the playbooks and
+store at `102196e` plus the newly created `reference/README.md` (see the working-tree note above). The
+delta mode of the predicate (`-Baseline`) reads `new` against that file.
 
 ## Scope table (closed world: every `*.md` under the playbooks dir minus `references.md`)
 
