@@ -93,7 +93,9 @@ plan's row text for REQ-1d and REQ-2d is superseded by the re-cut durable rows b
   path the re-cut DID touch - `git diff --stat <stamp> HEAD --
   .opencode/scripts/check-playbook-ceilings.ps1` - must be NON-empty, proving the
   command is aimed and can print; (d) **the carriage relation (G-606 guardrails 1-3,
-  `references.md:392`), which is what R-1b actually requires:** `S` := the value at
+  resolved by the `### G-606` record id in `references.md`, never by a line address - the store
+  grows on every curation pass, so a line citation expires), which is what R-1b actually
+  requires:** `S` := the value at
   `.opencode/scripts/check-playbook-ceilings.ps1:66` (40 hex;
   `b73eff2d0c9487a1318382c141412ae2f2072671` at this tree).
   **(d1)** at the stamp, the table does not name itself: `git show
