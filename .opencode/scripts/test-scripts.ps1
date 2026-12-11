@@ -3415,6 +3415,16 @@ function Add-MockHealthLog {
   New-Item -ItemType Directory -Path $dir -Force | Out-Null
   [System.IO.File]::WriteAllText((Join-Path $dir "$IssueNum.jsonl"), (($Events -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
 }
+function Add-MockMachineLog {
+  param([string]$Store, [string[]]$Events)
+  # The MACHINE ledger for a fixture (#3362 ST-4): the SAME line shape as an issue
+  # event -- the by-build read parses both sinks with ONE parser -- written to a
+  # different destination, so a pin can author the machine half of a population
+  # without driving a landing.
+  $dir = Join-Path $Store "state"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $dir "machine-landings.jsonl"), (($Events -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+}
 function Invoke-MockHealthStore {
   param([string]$Store, [string[]]$MachineArgs)
   # The ONE place `FREDO_MOCK_STORE` is overridden: restored in `finally`, so a pin
@@ -3444,6 +3454,326 @@ function Remove-MockHealthStore {
   param([string]$Store)
   if (-not [string]::IsNullOrEmpty($Store) -and (Test-Path -LiteralPath $Store)) {
     Remove-Item -LiteralPath $Store -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# ── Spec #3362: the build identity and the by-build segmentation read ──────────
+#
+# P1-P4 ship in the SAME change as the read (#3360's durable rule): a read with no
+# pin is a read nobody re-derives, and a pin authored later cannot prove the pair.
+# All four are cargo-free and run on the harness's existing offline mock world.
+
+# R-1 (P1). The emitter CENSUS and the emitted value. The record has ONE
+# `MetricEvent` declaration and exactly TWO constructions (the two writers);
+# `append_event` constructs none -- it delegates to `append_event_attrs`. BOTH writer
+# bodies INSERT the key carrying `embedded()`, so the stamp holds by construction
+# rather than by a call site remembering to pass it. Then a real emit through BOTH
+# sinks: every line's `attributes["fredo.pipeline.build"]` is non-blank and EQUALS
+# the value the running binary reports -- a stamp that is present but disagrees with
+# `build-identity` is the same defect as an absent one.
+Test-Script "P1: two MetricEvent writers, both stamped, both sinks agree with build-identity" {
+  $src = Get-MachineSource
+  $decl = @([regex]::Matches($src, 'struct\s+MetricEvent')).Count
+  $all = @([regex]::Matches($src, 'MetricEvent\s*\{')).Count
+  if ($decl -ne 1) { throw "expected ONE MetricEvent declaration, found $decl" }
+  if (($all - $decl) -ne 2) { throw "the emitter census must be 2 MetricEvent constructions (W1, W2), found $($all - $decl) (declaration + constructions = $all)" }
+  $delegate = [regex]::Match($src, '(?s)pub\(crate\) fn append_event\(.*?\n\}').Value
+  if (-not $delegate) { throw "could not locate fn append_event -- the census would be vacuous" }
+  if ($delegate -match 'MetricEvent\s*\{') { throw "append_event constructs its own MetricEvent -- it must DELEGATE" }
+  if ($delegate -notmatch 'append_event_attrs\(') { throw "append_event does not delegate to append_event_attrs" }
+  foreach ($writer in @('append_event_attrs', 'append_machine_event')) {
+    $body = [regex]::Match($src, "(?s)pub\(crate\) fn $writer\(.*?\n\}").Value
+    if (-not $body) { throw "could not locate the writer $writer -- the pin would read an empty body" }
+    if ($body -notmatch [regex]::Escape('IDENTITY_KEY')) { throw "$writer does not reach IDENTITY_KEY" }
+    if ($body -notmatch [regex]::Escape('embedded()')) { throw "$writer does not reach embedded()" }
+    if ($body -notmatch [regex]::Escape('attributes.insert(IDENTITY_KEY.to_string(), embedded().to_string())')) {
+      throw "$writer does not INSERT the embedded identity into its attributes map"
+    }
+  }
+
+  $identityRaw = & rust-script $ps --action build-identity --json 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "build-identity failed: $($identityRaw -join ' ')" }
+  $identity = (ConvertFrom-MockHealthJson $identityRaw).identity
+  if ([string]::IsNullOrWhiteSpace("$identity")) { throw "build-identity reported a blank identity" }
+
+  $url = Mock-IssueCreate "temp: build stamp" "build stamp scratch" ""
+  $m = [regex]::Match("$url", 'issues/(\d+)')
+  if (-not $m.Success) { throw "no issue from mock: $url" }
+  $issueNum = [int]$m.Groups[1].Value
+  $branch = "maint/stamp$issueNum"
+  $declared = "docs/FAQ.md"
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $issueLog = Mock-IssueLog $issueNum
+  $machineLog = Mock-MachineLog
+  try {
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $issueLog -Force -ErrorAction SilentlyContinue
+    # W1: a per-issue event (the `block` writer path).
+    $b = & rust-script $ps --issue $issueNum --agent orchestrator --action block --reason "build stamp" 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "the W1 emit failed: $($b -join ' ')" }
+    # W2: a machine-ledger event (the reviewed-landing path).
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "success", [System.Text.UTF8Encoding]::new($false))
+    $l = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "the W2 emit failed: $($l -join ' ')" }
+
+    $issueLines = @(Get-Content -LiteralPath $issueLog | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
+    $machineLines = @(Get-Content -LiteralPath $machineLog | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
+    $i = $issueLines.Count
+    $mm = $machineLines.Count
+    if ($i -lt 1) { throw "the per-issue sink was not exercised (issue_logs = $i)" }
+    if ($mm -lt 1) { throw "the machine-ledger sink was not exercised (machine_ledger = $mm)" }
+    Write-Host "    P1 census: MetricEvent declarations=$decl constructions=$($all - $decl); issue_logs = $i, machine_ledger = $mm, i + m = $($i + $mm)"
+    foreach ($line in @($issueLines + $machineLines)) {
+      $v = $line.attributes.'fredo.pipeline.build'
+      if ([string]::IsNullOrWhiteSpace("$v")) { throw "an emitted line carries a blank/absent fredo.pipeline.build (event '$($line.event_name)')" }
+      if ("$v" -ne "$identity") { throw "an emitted line disagrees with build-identity: line='$v' binary='$identity'" }
+    }
+    $global:LASTEXITCODE = 0
+    return "census: 1 declaration, 2 constructions, append_event delegates; issue_logs=$i machine_ledger=$mm (i+m=$($i+$mm)) all stamped '$identity'"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $machineLog -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $issueLog -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\stamp$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\stamp$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# R-2 (P2). The emit path RESOLVES nothing: the two writer bodies and the shared
+# identity module carry no spawn, no network client and no runtime environment read.
+# `ports().clock.now_rfc3339()` IS expected in both bodies (it timestamps the event),
+# so it is deliberately not on the list. The value is read through `env!` (a
+# COMPILE-time macro) and the AC-4 lever is therefore inert at runtime by
+# construction. The SM-2 spawn census is re-derived here: every hit stays under
+# `src/adapters/**` and the count does not move (9 at the pre-change tree).
+Test-Script "P2: the emit path spawns nothing, calls no network, reads no runtime env" {
+  $src = Get-MachineSource
+  $banned = @('Command::new(', '.spawn(', 'ports().git', 'ports().gh', 'run_cmd(', 'run_gh(', 'reqwest', 'TcpStream', 'http://', 'https://', 'curl')
+  foreach ($writer in @('append_event_attrs', 'append_machine_event')) {
+    $body = [regex]::Match($src, "(?s)pub\(crate\) fn $writer\(.*?\n\}").Value
+    if (-not $body) { throw "could not locate the writer $writer -- the pin would read an empty body" }
+    $hits = @($banned | Where-Object { $body.Contains($_) })
+    if ($hits.Count -gt 0) { throw "$writer resolves something at emit time: $($hits -join ', ')" }
+  }
+  $identityPath = ".opencode/scripts/pipeline/src/build_identity.rs"
+  if (-not (Test-Path -LiteralPath $identityPath)) { throw "the shared identity module is missing: $identityPath" }
+  $identitySrc = [System.IO.File]::ReadAllText($identityPath)
+  $identityHits = @($banned | Where-Object { $identitySrc.Contains($_) })
+  if ($identityHits.Count -gt 0) { throw "the shared identity module spawns/reads: $($identityHits -join ', ')" }
+  if ($identitySrc -notmatch [regex]::Escape('env!(')) { throw "the identity module does not read the stamped value through env!" }
+  if ($identitySrc -match [regex]::Escape('std::env::var')) { throw "the identity module reads an environment variable at RUNTIME -- the lever must be build-time only" }
+  # SM-2: the spawn census, derived per FILE so a hit can be attributed.
+  $root = ".opencode/scripts/pipeline/src"
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) { $root = Join-Path $PSScriptRoot "pipeline\src" }
+  $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.rs)
+  if ($files.Count -eq 0) { throw "no machine sources under $root -- the census would be vacuous" }
+  $spawns = 0
+  $outside = @()
+  foreach ($f in $files) {
+    $t = [System.IO.File]::ReadAllText($f.FullName)
+    $n = @([regex]::Matches($t, 'Command::new\(|\.spawn\(')).Count
+    if ($n -eq 0) { continue }
+    $spawns += $n
+    if ($f.FullName -notmatch '[\\/]adapters[\\/]') { $outside += "$($f.Name)=$n" }
+  }
+  if ($outside.Count -gt 0) { throw "spawn sites escaped src/adapters: $($outside -join ', ')" }
+  if ($spawns -ne 9) { throw "the SM-2 spawn census moved: $spawns site(s), expected 9 (all under src/adapters)" }
+  return "writers + identity module are spawn/network/runtime-env free; env! present; SM-2 census $spawns over $($files.Count) files, all under adapters"
+}
+
+# R-5 (P3). The two-build read, JSON and human, over the backlog's scenario
+# verbatim: build A = 10 failures of 20 invocations, build B = 1 of 20. The fixture
+# also carries a SENTINEL-stamped segment with ZERO calls (so the `insufficient` /
+# `null` branch is REACHABLE, G-524), two pre-stamp lines with NO key (so the
+# `unstamped` bucket is not empty), one machine-ledger line (so the population names
+# BOTH sinks), and a fixture issue 0 log that must NOT enter the population.
+Test-Script "P3: the by-build read segments A and B exactly and keeps unstamped separate" {
+  $store = New-MockHealthStore "bybuild"
+  try {
+    $a = "aaaa11112222"
+    $b = "bbbb33334444+dirty@3362"
+    $sentinel = "unresolved:disabled"
+    $aEvents = @()
+    for ($n = 0; $n -lt 20; $n++) {
+      $aEvents += (New-MockHealthEvent -Ts (Get-MockHealthTs 0 -Minutes $n) -EventId "a-call-$n" -EventName "state_machine.call" -IssueId "9101" -Phase "implementation" -Attributes @{ "fredo.pipeline.build" = $a })
+    }
+    for ($n = 0; $n -lt 10; $n++) {
+      $aEvents += (New-MockHealthEvent -Ts (Get-MockHealthTs 1 -Minutes $n) -EventId "a-fail-$n" -EventName "state_machine.failure" -IssueId "9101" -Phase "implementation" -Outcome "failure" -Attributes @{ "fredo.pipeline.build" = $a })
+    }
+    Add-MockHealthLog $store "9101" $aEvents
+    Add-MockHealthLog $store "9102" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "a-block" -EventName "block" -IssueId "9102" -Phase "implementation" -Outcome "blocked" -Actor "developer" -Attributes @{ "fredo.pipeline.build" = $a })
+    )
+    $bEvents = @()
+    for ($n = 0; $n -lt 20; $n++) {
+      $bEvents += (New-MockHealthEvent -Ts (Get-MockHealthTs 3 -Minutes $n) -EventId "b-call-$n" -EventName "state_machine.call" -IssueId "9103" -Phase "implementation" -Attributes @{ "fredo.pipeline.build" = $b })
+    }
+    $bEvents += (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "b-fail-0" -EventName "state_machine.failure" -IssueId "9103" -Phase "implementation" -Outcome "failure" -Attributes @{ "fredo.pipeline.build" = $b })
+    Add-MockHealthLog $store "9103" $bEvents
+    # The SENTINEL segment: stamped, and ZERO calls -- the zero-denominator branch.
+    Add-MockHealthLog $store "9104" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "s-block-0" -EventName "block" -IssueId "9104" -Phase "implementation" -Outcome "blocked" -Actor "developer" -Attributes @{ "fredo.pipeline.build" = $sentinel }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5 -Minutes 1) -EventId "s-block-1" -EventName "block" -IssueId "9104" -Phase "implementation" -Outcome "blocked" -Actor "developer" -Attributes @{ "fredo.pipeline.build" = $sentinel }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5 -Minutes 2) -EventId "s-block-2" -EventName "block" -IssueId "9104" -Phase "implementation" -Outcome "blocked" -Actor "developer" -Attributes @{ "fredo.pipeline.build" = $sentinel }),
+      # PRE-STAMP: no identity key at all (the pre-#3362 world).
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "pre-0" -EventName "phase.started" -IssueId "9104" -Phase "implementation" -Attributes @{}),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6 -Minutes 1) -EventId "pre-1" -EventName "phase.started" -IssueId "9104" -Phase "implementation" -Attributes @{ validation = "success" })
+    )
+    # The machine ledger: ONE line, stamped with A -- so A's figure includes it and the
+    # population line names both sinks.
+    Add-MockMachineLog $store @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "m-land-0" -EventName "land-machine-pr" -IssueId "" -Phase "post-audit" -Actor "machinist" -Attributes @{ branch = "maint/x"; merged = "true"; "fredo.pipeline.build" = $a })
+    )
+    # A FIXTURE issue log: 5 events, all stamped -- and all EXCLUDED by id (0).
+    $fixtureEvents = @()
+    for ($n = 0; $n -lt 5; $n++) {
+      $fixtureEvents += (New-MockHealthEvent -Ts (Get-MockHealthTs 8 -Minutes $n) -EventId "fx-$n" -EventName "state_machine.call" -IssueId "0" -Phase "implementation" -Attributes @{ "fredo.pipeline.build" = "fixture0build" })
+    }
+    Add-MockHealthLog $store "0" $fixtureEvents
+
+    $since = "2025-12-01T00:00:00+00:00"
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--by-build", "--since", $since, "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--by-build", "--since", $since)
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    Write-Host ("    P3 population: " + ($human -split "`n" | Where-Object { $_ -match 'Population:' }))
+    foreach ($seg in @($j.segments)) { Write-Host ("    P3 segment: " + ($seg | ConvertTo-Json -Compress)) }
+
+    # (1) The population statement: both sinks, the exclusions, the five KPIs.
+    if ($j.population.events -ne 58) { throw "population.events must be 58 (57 issue-log + 1 machine-ledger), got $($j.population.events)" }
+    if ($j.population.stamped -ne 56) { throw "population.stamped must be 56, got $($j.population.stamped)" }
+    if ($j.population.unstamped -ne 2) { throw "population.unstamped must be 2, got $($j.population.unstamped)" }
+    if ($j.population.sources.issue_logs -ne 57) { throw "sources.issue_logs must be 57, got $($j.population.sources.issue_logs)" }
+    if ($j.population.sources.machine_ledger -ne 1) { throw "sources.machine_ledger must be 1, got $($j.population.sources.machine_ledger)" }
+    $kpis = @($j.population.kpis) -join ","
+    if ($kpis -ne "events,state_machine_calls,state_machine_failures,failure_rate,blocked") { throw "the five segmented KPIs are wrong: $kpis" }
+    $excluded = @($j.population.excluded) -join "|"
+    if ($excluded -notmatch 'script-errors') { throw "population.excluded must name state/script-errors.jsonl, got: $excluded" }
+    if ($excluded -notmatch '0/633') { throw "population.excluded must name the fixture issue ids 0/633, got: $excluded" }
+    # The fixture log is EXCLUDED: its 5 stamped events are in no segment and in no bucket.
+    foreach ($seg in @($j.segments)) {
+      if ("$($seg.build)" -eq "fixture0build") { throw "the fixture issue log entered the population (fixture0build is a segment)" }
+    }
+    # (2) Exactly three segments, sorted by build ascending, each figure exact.
+    if (@($j.segments).Count -ne 3) { throw "expected 3 stamped segments, got $(@($j.segments).Count): $($j.segments | ConvertTo-Json -Compress)" }
+    if ("$($j.segments[0].build)" -ne $a) { throw "segments must be sorted by build ascending; [0] is '$($j.segments[0].build)'" }
+    if ("$($j.segments[1].build)" -ne $b) { throw "segments must be sorted by build ascending; [1] is '$($j.segments[1].build)'" }
+    if ("$($j.segments[2].build)" -ne $sentinel) { throw "segments must be sorted by build ascending; [2] is '$($j.segments[2].build)'" }
+    if ($j.segments[0].events -ne 32) { throw "A.events must be 32 (31 issue-log + 1 machine-ledger), got $($j.segments[0].events)" }
+    if ($j.segments[0].state_machine_calls -ne 20) { throw "A.state_machine_calls must be 20, got $($j.segments[0].state_machine_calls)" }
+    if ($j.segments[0].state_machine_failures -ne 10) { throw "A.state_machine_failures must be 10, got $($j.segments[0].state_machine_failures)" }
+    if ([Math]::Abs(([double]$j.segments[0].failure_rate) - 0.5) -gt 0.000001) { throw "A.failure_rate must be 0.5, got $($j.segments[0].failure_rate)" }
+    if ($j.segments[0].blocked -ne 1) { throw "A.blocked must be 1, got $($j.segments[0].blocked)" }
+    if ($j.segments[1].events -ne 21) { throw "B.events must be 21, got $($j.segments[1].events)" }
+    if ($j.segments[1].state_machine_calls -ne 20) { throw "B.state_machine_calls must be 20, got $($j.segments[1].state_machine_calls)" }
+    if ($j.segments[1].state_machine_failures -ne 1) { throw "B.state_machine_failures must be 1, got $($j.segments[1].state_machine_failures)" }
+    if ([Math]::Abs(([double]$j.segments[1].failure_rate) - 0.05) -gt 0.000001) { throw "B.failure_rate must be 0.05, got $($j.segments[1].failure_rate)" }
+    if ($j.segments[1].blocked -ne 0) { throw "B.blocked must be 0, got $($j.segments[1].blocked)" }
+    # (3) The zero-call sentinel segment: a SEGMENT, and `null` -- never 0.
+    if ($j.segments[2].events -ne 3) { throw "the sentinel segment's events must be 3, got $($j.segments[2].events)" }
+    if ($j.segments[2].state_machine_calls -ne 0) { throw "the sentinel segment must carry ZERO calls, got $($j.segments[2].state_machine_calls)" }
+    if ($null -ne $j.segments[2].failure_rate) { throw "a zero-call segment's failure_rate must be JSON null, got '$($j.segments[2].failure_rate)'" }
+    if ($j.segments[2].blocked -ne 3) { throw "the sentinel segment's blocked must be 3, got $($j.segments[2].blocked)" }
+    # (4) `unstamped` is a SEPARATE top-level key with exactly the five KPI keys.
+    $unstampedKeys = @($j.unstamped.PSObject.Properties.Name | Sort-Object) -join ","
+    if ($unstampedKeys -ne "blocked,events,failure_rate,state_machine_calls,state_machine_failures") { throw "the unstamped key set must be the five KPIs and NO build member, got: $unstampedKeys" }
+    if ($j.unstamped.events -ne 2) { throw "unstamped.events must be 2, got $($j.unstamped.events)" }
+    if ($j.unstamped.state_machine_calls -ne 0) { throw "unstamped.state_machine_calls must be 0, got $($j.unstamped.state_machine_calls)" }
+    if ($null -ne $j.unstamped.failure_rate) { throw "unstamped.failure_rate must be JSON null, got '$($j.unstamped.failure_rate)'" }
+    foreach ($seg in @($j.segments)) {
+      if ("$($seg.build)" -eq "unstamped") { throw "'unstamped' must never be an entry in segments" }
+    }
+    # (5) The sum identity: segments + bucket == population.
+    $segSum = 0
+    foreach ($seg in @($j.segments)) { $segSum += [int]$seg.events }
+    if (($segSum + [int]$j.unstamped.events) -ne [int]$j.population.events) { throw "population.events ($($j.population.events)) != sum(segments) ($segSum) + unstamped ($($j.unstamped.events))" }
+    if ($segSum -ne [int]$j.population.stamped) { throw "population.stamped ($($j.population.stamped)) != sum(segments[].events) ($segSum)" }
+    # (6) The human block: the five statement lines, both renderings, and NO
+    # window-wide KPI figure (the aggregate renderer's labels must not appear).
+    foreach ($needle in @(
+      "=== Pipeline Metrics by Build ===",
+      "Window: since 2025-12-01T00:00:00+00:00",
+      "Population: 58 events",
+      "state/issues/*.jsonl 57",
+      "state/machine-landings.jsonl 1",
+      'Grouping key: attributes["fredo.pipeline.build"]',
+      "KPIs segmented: events, state_machine_calls, state_machine_failures, failure_rate, blocked"
+    )) {
+      if ($human -notmatch [regex]::Escape($needle)) { throw "the human block is missing '$needle': $human" }
+    }
+    foreach ($forbidden in @("Total events:", "Failure events:", "Blocked events:", "Calls by agent:")) {
+      if ($human -match [regex]::Escape($forbidden)) { throw "the human block printed a WINDOW-WIDE figure ('$forbidden'): $human" }
+    }
+    $rowA = [regex]::Escape($a) + '\s+events\s+32\s+calls\s+20\s+failures\s+10\s+rate\s+50\.0%'
+    $rowB = [regex]::Escape($b) + '\s+events\s+21\s+calls\s+20\s+failures\s+1\s+rate\s+5\.0%'
+    $rowS = [regex]::Escape($sentinel) + '\s+events\s+3\s+calls\s+0\s+failures\s+0\s+rate\s+insufficient'
+    if ($human -notmatch $rowA) { throw "A's human row is wrong: $human" }
+    if ($human -notmatch $rowB) { throw "B's human row is wrong: $human" }
+    if ($human -notmatch $rowS) { throw "the sentinel's human row is wrong: $human" }
+    if ($human -notmatch 'unstamped\s+events\s+2\s+calls\s+0\s+failures\s+0\s+rate\s+insufficient') { throw "the unstamped human row is wrong: $human" }
+    # (7) `--since` omitted resolves the 720h default and prints it.
+    $defRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--by-build", "--json")
+    $def = ConvertFrom-MockHealthJson $defRaw
+    if ($def.window.hours -ne 720) { throw "an omitted --since must resolve to 720h, got $($def.window.hours)" }
+    if ([string]::IsNullOrWhiteSpace("$($def.window.until)")) { throw "the resolved window must print its until bound" }
+    # (8) The refusal: --by-build together with --issue names BOTH flags, non-zero, no figures.
+    $prev = $env:FREDO_MOCK_STORE
+    try {
+      $env:FREDO_MOCK_STORE = $store
+      $ref = & rust-script $ps --action metrics --by-build --issue 9101 2>&1
+      $refCode = $LASTEXITCODE
+    } finally {
+      $env:FREDO_MOCK_STORE = $prev
+    }
+    $refStr = if ($ref -is [array]) { $ref -join "`n" } else { "$ref" }
+    if ($refCode -eq 0) { throw "--by-build with --issue must be REFUSED, it exited 0: $refStr" }
+    if ($refStr -notmatch [regex]::Escape("--by-build") -or $refStr -notmatch [regex]::Escape("--issue")) { throw "the refusal must name BOTH flags, got: $refStr" }
+    if ($refStr -match [regex]::Escape("=== Pipeline Metrics by Build ===")) { throw "the refusal printed figures: $refStr" }
+    $global:LASTEXITCODE = 0
+    return "A=32/20/10/0.5/1, B=21/20/1/0.05/0, sentinel=3/0/0/null/3, unstamped=2/0/0/null/0; population 58 = 56 stamped + 2 unstamped (57 issue-log + 1 ledger); 720h default; --issue refused"
+  } finally {
+    Remove-MockHealthStore $store
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# R-4 (P4). The `unstamped` direction as its OWN leg. Two shapes that a single
+# "missing value" check would conflate: a line whose `attributes` has NO
+# `fredo.pipeline.build` member at all (pre-stamp history -> the separate
+# `unstamped` bucket) and a line whose member is the EMPTY STRING (a WRITER defect --
+# it is a stamped segment carrying a blank build, and P1 is what reddens it). A read
+# that folds the empty-string shape into `unstamped`, or drops either shape, breaks
+# the sum and FAILs here.
+Test-Script "P4: unstamped is the ABSENT key only; an empty-string stamp stays a segment" {
+  $store = New-MockHealthStore "unstamped"
+  try {
+    Add-MockHealthLog $store "9201" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "blank-0" -EventName "state_machine.call" -IssueId "9201" -Phase "implementation" -Attributes @{ "fredo.pipeline.build" = "" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0 -Minutes 1) -EventId "absent-0" -EventName "state_machine.call" -IssueId "9201" -Phase "implementation" -Attributes @{}),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0 -Minutes 2) -EventId "absent-1" -EventName "phase.started" -IssueId "9201" -Phase "implementation" -Attributes @{ validation = "success" })
+    )
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--by-build", "--since", "2025-12-01T00:00:00+00:00", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    Write-Host ("    P4 segments: " + (@($j.segments) | ConvertTo-Json -Compress))
+    if ($j.population.events -ne 3) { throw "population.events must be 3, got $($j.population.events)" }
+    if ($j.population.stamped -ne 1) { throw "the empty-string stamp is a STAMPED value: population.stamped must be 1, got $($j.population.stamped)" }
+    if ($j.population.unstamped -ne 2) { throw "population.unstamped must be 2, got $($j.population.unstamped)" }
+    if (@($j.segments).Count -ne 1) { throw "the empty-string stamp must be its OWN segment, got $(@($j.segments).Count) segment(s)" }
+    if ("$($j.segments[0].build)" -ne "") { throw "the empty-string segment's build must be the empty string, got '$($j.segments[0].build)'" }
+    if ($j.segments[0].events -ne 1) { throw "the empty-string segment must carry 1 event, got $($j.segments[0].events)" }
+    if ($j.unstamped.events -ne 2) { throw "the bucket must hold the two ABSENT-key lines, got $($j.unstamped.events)" }
+    if (@($j.unstamped.PSObject.Properties.Name) -contains "build") { throw "'unstamped' must not carry a build member -- it is not a segment" }
+    if ($j.unstamped.state_machine_calls -ne 1) { throw "only the absent-key state_machine.call is in the bucket; expected 1 call, got $($j.unstamped.state_machine_calls)" }
+    return "empty-string stamp -> its own segment (build=''), 2 absent-key lines -> unstamped; population 3 = 1 stamped + 2 unstamped"
+  } finally {
+    Remove-MockHealthStore $store
+    $global:LASTEXITCODE = 0
   }
 }
 
