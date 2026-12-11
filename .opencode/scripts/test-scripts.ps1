@@ -12768,6 +12768,7 @@ $scripts = @(
   "check-navigation-prose-retired.ps1",
   "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
+  "check-playbook-ceilings.ps1",
   "references-query.ps1",
   "check-ui-surface-declared.ps1",
   "check-a11y-rows-declared.ps1",
@@ -16831,6 +16832,131 @@ Test-Script "references-query P13: the 13 AC2 surfaces carry the route (the pre-
   if ($controlHits.Count -lt 1) { throw "the pre-change form (a bare read bullet) was NOT caught - the census cannot distinguish the retired form from the shipped one" }
 
   return "13/13 surfaces carry the route (11 identities + common-rules + frontend-design); 0 bare read bullets; pre-change control caught"
+}
+
+# --- Playbook byte ceilings (Spec #3364, guard slice) ---
+# One committed checker enforces a recorded byte ceiling per governed role playbook.
+# A green Test-Script prints only its NAME and PASS (its detail is 80-char capped and
+# printed on FAIL only), so every numeric reading below is taken from the CHECKER's
+# stdout, never from a pin's detail. The six pin names are the contract QA-10 binds to.
+$PlaybookCeilingsScript = ".opencode/scripts/check-playbook-ceilings.ps1"
+
+Test-Script "playbook-ceilings: green-root" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $out = & powershell -NoProfile -File $PlaybookCeilingsScript 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "expected exit 0, got $code`n$outStr" }
+  # ROOT must be the real checkout: a directory holding .git, not a scratch copy.
+  $rootLines = @($outStr -split "`r?`n" | Where-Object { $_ -match '^ROOT=' })
+  if ($rootLines.Count -ne 1) { throw "expected exactly one ROOT= line, got $($rootLines.Count)`n$outStr" }
+  $rootPath = $rootLines[0].Substring('ROOT='.Length)
+  if (-not (Test-Path -LiteralPath (Join-Path $rootPath '.git'))) { throw "ROOT does not hold .git (not the real checkout): $rootPath" }
+  if ($outStr -notmatch 'TABLE measuredAt=[0-9a-f]{40} entries=11 ondisk=\d+ compared=11 excluded=references\.md') { throw "TABLE line unexpected`n$outStr" }
+  if ($outStr -notmatch '(?m)^MEASURED n=11\s*$') { throw "missing 'MEASURED n=11'`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: WITHIN CEILINGS \(n=11\)\s*$') { throw "missing WITHIN CEILINGS result`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "green root: ROOT holds .git; compared=11; MEASURED n=11; WITHIN CEILINGS"
+}
+
+# The checker-absent guard: the subject is Test-Path'd FIRST so deleting the checker
+# reddens by name (the syntax pin also reports file not found), before the run.
+Test-Script "playbook-ceilings: absent" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker absent: $PlaybookCeilingsScript" }
+  $out = & powershell -NoProfile -File $PlaybookCeilingsScript 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "checker present but exited $code`n$outStr" }
+  if ($outStr -notmatch 'RESULT: WITHIN CEILINGS') { throw "checker did not report WITHIN CEILINGS`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "checker present at $PlaybookCeilingsScript; run is WITHIN CEILINGS"
+}
+
+# A changed control count (a deleted control) reddens by name: the exact string is asserted.
+Test-Script "playbook-ceilings: selftest-count" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $out = & powershell -NoProfile -File $PlaybookCeilingsScript -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "expected exit 0 from -SelfTest, got $code`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(21 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (21 controls)'`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "self-test printed RESULT: CLEAN (21 controls)"
+}
+
+# MEASURED n=11 plus exactly eleven per-playbook MEASURED rows (one per entry).
+Test-Script "playbook-ceilings: measured-completeness" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $out = & powershell -NoProfile -File $PlaybookCeilingsScript 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "expected exit 0, got $code`n$outStr" }
+  if ($outStr -notmatch '(?m)^MEASURED n=11\s*$') { throw "missing 'MEASURED n=11'`n$outStr" }
+  $measuredRows = @($outStr -split "`r?`n" | Where-Object { $_ -match '^MEASURED \S+\.md bytes=\d+ ceiling=\d+ delta=-?\d+$' })
+  if ($measuredRows.Count -ne 11) { throw "expected exactly 11 MEASURED rows, got $($measuredRows.Count)`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "MEASURED n=11; 11 per-playbook MEASURED rows"
+}
+
+# The committed failable-predicate control (G-520): two worlds, one tree. A copy of the
+# checker with ONE ceiling lowered below the real playbook exits 1 naming it, while the
+# shipped checker on that SAME tree exits 0. The copy lives under $env:TEMP and is deleted.
+Test-Script "playbook-ceilings: failable-control" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $realPlaybook = "docs/agentic-pipeline/playbooks/developer.md"
+  if (-not (Test-Path -LiteralPath $realPlaybook)) { throw "real playbook missing: $realPlaybook" }
+  $realLen = [long]([System.IO.FileInfo](Resolve-Path -LiteralPath $realPlaybook).Path).Length
+  $realRoot = (Resolve-Path -LiteralPath '.').Path
+  $copy = Join-Path $env:TEMP ("fredo-ceil-low-" + [Guid]::NewGuid().ToString('N') + ".ps1")
+  try {
+    Copy-Item -LiteralPath $PlaybookCeilingsScript -Destination $copy -Force
+    $content = [System.IO.File]::ReadAllText($copy)
+    $newCeiling = $realLen - 100
+    $pattern = "(Name\s*=\s*'developer\.md';[^\r\n]*?Bytes\s*=\s*)\d+"
+    $mutated = [regex]::Replace($content, $pattern, ('${1}' + $newCeiling))
+    if ($mutated -eq $content) { throw "failed to lower the developer.md ceiling in the copy" }
+    [System.IO.File]::WriteAllText($copy, $mutated)
+    $child = & powershell -NoProfile -File $copy -Root $realRoot 2>&1
+    $copyCode = $LASTEXITCODE
+    $childStr = if ($child -is [array]) { $child -join "`n" } else { "$child" }
+    if ($copyCode -ne 1) { throw "lowered-ceiling copy expected exit 1, got $copyCode`n$childStr" }
+    if ($childStr -notmatch 'VIOLATION developer\.md bytes=\d+ ceiling=\d+ delta=\+\d+') { throw "copy did not name developer.md as a violation`n$childStr" }
+    $shipped = & powershell -NoProfile -File $PlaybookCeilingsScript 2>&1
+    $shipCode = $LASTEXITCODE
+    $shipStr = if ($shipped -is [array]) { $shipped -join "`n" } else { "$shipped" }
+    if ($shipCode -ne 0) { throw "shipped checker expected exit 0 on the real tree, got $shipCode`n$shipStr" }
+    if ($shipStr -notmatch 'RESULT: WITHIN CEILINGS') { throw "shipped checker did not report WITHIN CEILINGS`n$shipStr" }
+    $global:LASTEXITCODE = 0
+    return "lowered copy exits 1 naming developer.md; shipped exits 0 (two worlds, one tree)"
+  } finally {
+    Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# A copy of the checker with one table row removed exits 2 (fail-closed), naming the
+# missing entry - the closed-class direction the table itself must not let slip.
+Test-Script "playbook-ceilings: row-removed" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $realRoot = (Resolve-Path -LiteralPath '.').Path
+  $copy = Join-Path $env:TEMP ("fredo-ceil-row-" + [Guid]::NewGuid().ToString('N') + ".ps1")
+  try {
+    Copy-Item -LiteralPath $PlaybookCeilingsScript -Destination $copy -Force
+    $content = [System.IO.File]::ReadAllText($copy)
+    $srcLines = $content -split "`r?`n"
+    $kept = @($srcLines | Where-Object { $_ -notmatch "Name\s*=\s*'developer\.md'" })
+    if ($kept.Count -eq $srcLines.Count) { throw "failed to remove the developer.md row from the copy" }
+    [System.IO.File]::WriteAllText($copy, ($kept -join "`r`n"))
+    $child = & powershell -NoProfile -File $copy -Root $realRoot 2>&1
+    $code = $LASTEXITCODE
+    $childStr = if ($child -is [array]) { $child -join "`n" } else { "$child" }
+    if ($code -ne 2) { throw "row-removed copy expected exit 2 (fail-closed), got $code`n$childStr" }
+    if ($childStr -notmatch 'developer\.md') { throw "row-removed copy did not name the missing entry`n$childStr" }
+    if ($childStr -notmatch 'FAIL-CLOSED') { throw "row-removed copy did not fail closed`n$childStr" }
+    $global:LASTEXITCODE = 0
+    return "row-removed copy exits 2 naming developer.md (fail-closed)"
+  } finally {
+    Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # --- Summary ---
