@@ -41,7 +41,7 @@ pub(crate) enum ActionGate {
 
 pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "context", gate: ActionGate::Any },
-    ActionSpec { name: "create-issue", gate: ActionGate::Roles(&["product-owner", "orchestrator"]) },
+    ActionSpec { name: "create-issue", gate: ActionGate::Roles(&["product-owner"]) },
     ActionSpec { name: "edit-issue", gate: ActionGate::Roles(&["product-owner", "orchestrator"]) },
     ActionSpec { name: "link-revision", gate: ActionGate::Roles(&["orchestrator", "product-owner"]) },
     ActionSpec { name: "comment", gate: ActionGate::Any },
