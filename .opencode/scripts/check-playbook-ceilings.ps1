@@ -43,7 +43,7 @@ $ErrorActionPreference = 'Stop'
 #   auditor.md              47135 -> 40000  ( -7135; measured 28513)
 # Multi-row re-cut (#3415 ST-4, the successor of the stamp above): the three remaining trims
 # landed on spec/3415 and are re-cut here in one commit, each delta named:
-#   orchestrator.md        194038 -> 40000 (-154038; measured 39823)
+#   orchestrator.md        194038 -> 40000 (-154066; measured 39972)
 #   tester.md              138063 -> 40000  (-98063; measured 30839)
 #   qa-expert.md           136271 -> 40000  (-96271; measured 39739)
 #   (the three rows the #3406 landing wrote as "route bullet only (trim is #3415)" - +68 each,
@@ -63,7 +63,7 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = 'e0e53cfa9e74c88b024182561819509fb5818874'
+$MeasuredAt = 'b73eff2d0c9487a1318382c141412ae2f2072671'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
   @{ Name = 'curator.md';            Bytes = 23274 },
