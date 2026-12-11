@@ -27,28 +27,45 @@ use crate::prelude::*;
 /// [`ACTION_SPECS`](crate::commands::help::ACTION_SPECS) entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutcomeEvent {
-    /// The action's success event name IS the action name.
+    /// The action's success event name IS the action name; success token `"success"`.
     Same,
-    /// The success event name differs from the action name.
+    /// The success event name differs from the action name; success token `"success"`.
     Alias(&'static str),
+    /// The success event name differs AND its success token is not `"success"`. The
+    /// token is DECLARED IN THE ROW, so a non-`success` token can never be silently
+    /// excluded from the numerator — a future handler with a novel token must declare
+    /// it in the row the totality pin already forces it to add (R-1.13).
+    AliasToken(&'static str, &'static str),
     /// No SUCCESS event exists for this action (a read verb, or an action whose
     /// only recorded arm is a refusal / a decision).
     None,
 }
 
+/// The tokens a **failed** action-outcome record can carry. Declared once, and
+/// asserted VERBATIM by the coverage pin, so widening the failure vocabulary is a
+/// deliberate, visible edit rather than a silent string (R-1.10).
+pub(crate) const FAILURE_TOKENS: &[&str] = &["blocked", "failed"];
+
 /// The TOTAL outcome-event map: one row per `ACTION_SPECS` entry, in
-/// `ACTION_SPECS` order. Every `Alias` names the event its handler appends on
-/// success; every `None` names an action with no success record.
+/// `ACTION_SPECS` order. Every `Alias`/`AliasToken` names the event its handler
+/// appends on success; every `None` names an action with no success record.
 ///
 /// **Order is part of the contract** — the coverage pin asserts ORDERED equality
 /// against `ACTION_SPECS`, so a new action without a row reddens and a reorder
 /// reddens (a set comparison would let a silent re-key pass).
+///
+/// **Recount: 12 `Alias` + 1 `AliasToken` + 11 `None` + 17 `Same` = 41.**
 ///
 /// `None` rows (11): `context` records only `state_machine.call`, which AC1
 /// excludes from both sides; `prune` / `metrics` / `build-identity` / `health` /
 /// `trunk-bypass` / `improvement` / `verify` / `tokens` are read or hygiene verbs
 /// that append no success event; `audit` emits only a `blocked` arm; `human.review`
 /// records the OPERATOR'S DECISION as its outcome, not a machine verdict.
+///
+/// `audit-record` is the one `AliasToken`: `app/audit.rs:351-353` writes
+/// `outcome:"passed"` on a passing verdict and `"failed"` on a restart, so a global
+/// `outcome == "success"` predicate would exclude EVERY audit success from the
+/// numerator — the very defect this AC exists to remove, one action deep.
 pub(crate) const OUTCOME_EVENT_MAP: &[(&str, OutcomeEvent)] = &[
     ("context", OutcomeEvent::None),
     ("create-issue", OutcomeEvent::Same),
@@ -71,7 +88,7 @@ pub(crate) const OUTCOME_EVENT_MAP: &[(&str, OutcomeEvent)] = &[
     ("metrics", OutcomeEvent::None),
     ("build-identity", OutcomeEvent::None),
     ("audit", OutcomeEvent::None),
-    ("audit-record", OutcomeEvent::Alias("audit.verdict")),
+    ("audit-record", OutcomeEvent::AliasToken("audit.verdict", "passed")),
     ("upload-evidence", OutcomeEvent::Same),
     ("health", OutcomeEvent::None),
     ("trunk-bypass", OutcomeEvent::None),
@@ -102,38 +119,58 @@ pub(crate) fn outcome_row(action: &str) -> Option<&'static OutcomeEvent> {
 
 
 /// Is this action's outcome OBSERVABLE — i.e. does its row name a success event
-/// (`Same` or `Alias`)? A `None` row has no observable outcome, so both its
-/// failures and its refusals are `unmeasured`, never in the denominator.
+/// (`Same` / `Alias` / `AliasToken`)? A `None` row has no observable outcome, so
+/// both its failures and its refusals are `unmeasured`, never in the denominator.
 pub(crate) fn outcome_observable(action: &str) -> bool {
-    matches!(outcome_row(action), Some(OutcomeEvent::Same) | Some(OutcomeEvent::Alias(_)))
+    matches!(
+        outcome_row(action),
+        Some(OutcomeEvent::Same) | Some(OutcomeEvent::Alias(_)) | Some(OutcomeEvent::AliasToken(_, _))
+    )
 }
 
 
-/// Is this EVENT name some row's success event name? (`comment` is both an action
-/// name and the `post-comments` alias — one event still counts once, because this
-/// is evaluated per EVENT.)
-pub(crate) fn is_mapped_event(event_name: &str) -> bool {
-    OUTCOME_EVENT_MAP.iter().any(|(action, kind)| match kind {
-        OutcomeEvent::Same => *action == event_name,
-        OutcomeEvent::Alias(alias) => *alias == event_name,
-        OutcomeEvent::None => false,
+/// The ACTION whose SUCCESS record arrives under this event name — the `MAPPED` set
+/// of the contract. (`comment` is both an action name and the `post-comments` alias;
+/// this is evaluated per EVENT, so one event still counts once.)
+pub(crate) fn mapped_action_for(event_name: &str) -> Option<&'static str> {
+    OUTCOME_EVENT_MAP.iter().find_map(|(action, kind)| {
+        let name = match kind {
+            OutcomeEvent::Same => *action,
+            OutcomeEvent::Alias(alias) => *alias,
+            OutcomeEvent::AliasToken(alias, _) => *alias,
+            OutcomeEvent::None => return None,
+        };
+        if name == event_name { Some(*action) } else { None }
     })
+}
+
+
+/// The token this action's SUCCESS record carries — read PER ROW (R-1.13), never as a
+/// global `outcome == "success"`. `None` for a `None` row (no success record exists).
+pub(crate) fn success_token(action: &str) -> Option<&'static str> {
+    match outcome_row(action) {
+        Some(OutcomeEvent::Same) | Some(OutcomeEvent::Alias(_)) => Some("success"),
+        Some(OutcomeEvent::AliasToken(_, token)) => Some(token),
+        _ => None,
+    }
 }
 
 
 /// How one record is dispositioned by K1. Exactly one class per event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutcomeClass {
-    /// A mapped success event with `outcome == "success"`.
+    /// A mapped success event carrying ITS ROW'S success token.
     Success,
-    /// An attributable failure: `state_machine.failure` on an observable action, or
-    /// a `blocked` outcome on a DECLARED action's own event (a refused action).
+    /// An attributable failure: a `state_machine.failure` on an observable action, or
+    /// a `FAILURE_TOKENS` outcome (`blocked` **or** `failed`) on a declared action's
+    /// own or mapped event name.
     Failure,
     /// A failure naming no declared action — the largest failure class, kept in the
     /// denominator.
     UnknownAction,
     /// A record that cannot be placed on either side (an unattributable failure, a
-    /// `None`-row failure, a `None`-row refusal) — counted, never in the denominator.
+    /// `None`-row failure, a `None`-row failure token) — counted, never in the
+    /// denominator.
     Unmeasured,
     /// Neither side: not an outcome record at all.
     Neither,
@@ -144,14 +181,15 @@ pub(crate) enum OutcomeClass {
 ///
 /// Three traps this shape survives, each of which a plausible-looking alternative
 /// falls into:
-/// 1. `outcome == "blocked"` ALONE would also catch `state_machine.call`'s
-///    entry-guard verdict, which AC1 forbids on either side. It is not a declared
-///    action name, so neither arm can reach it — no special case.
+/// 1. `FAILURE_TOKENS` ALONE would also catch `state_machine.call`'s entry-guard
+///    verdict, which AC1 forbids on either side. It is in neither `MAPPED` nor `OWN`,
+///    so neither arm can reach it — no special case.
 /// 2. `event_name == "block"` as a failure predicate would put the `block` ACTION's
-///    own event (`outcome: "success"`) on the failure side.
-/// 3. The refusal arm keys on `ACTION_SPECS` membership of the EVENT's own name,
-///    never on the map's success names: `audit-record` refuses AS `audit-record`
-///    while its success is `audit.verdict`.
+///    own event (`outcome: "success"`) on the failure side. It never carries a
+///    failure token, so the token arm cannot reach it either.
+/// 3. The failure arm reads `MAPPED ∪ OWN`, never `ACTION_SPECS` alone: an
+///    `audit.verdict` restart arrives under the ALIAS name (`audit.verdict`) and the
+///    action returns `Ok(())`, so no `state_machine.failure` follows it.
 pub(crate) fn classify_outcome(e: &ReadEvent) -> OutcomeClass {
     // (1) The one event that reports an action's own failure.
     if e.event_name == "state_machine.failure" {
@@ -165,30 +203,44 @@ pub(crate) fn classify_outcome(e: &ReadEvent) -> OutcomeClass {
             Some(_) => OutcomeClass::Unmeasured,
         };
     }
-    let declared = action_spec(&e.event_name).is_some();
-    if declared {
-        if e.outcome == "blocked" {
-            // A refused declared action IS a failed outcome (it is the dominant
-            // refusal shape: the action appends `blocked` and returns `Ok(())`, so it
-            // produces no `state_machine.failure` at all). A `None` row has no
-            // observable outcome, so its refusal is uncountable too.
-            return if outcome_observable(&e.event_name) { OutcomeClass::Failure } else { OutcomeClass::Unmeasured };
+    // (2) A SUCCESS: the row's mapped event name carrying THAT ROW'S success token.
+    if let Some(action) = mapped_action_for(&e.event_name) {
+        if success_token(action) == Some(e.outcome.as_str()) {
+            return OutcomeClass::Success;
         }
-        // `human.review` lands here with a `success`/`failed` DECISION as its
-        // outcome; its row is `None`, so it stays on neither side.
-        return if e.outcome == "success" && outcome_observable(&e.event_name) {
-            OutcomeClass::Success
-        } else {
-            OutcomeClass::Neither
-        };
     }
-    // (2) An ALIAS success: the event is named for the action's success event, not
-    // for the action. `state_machine.call` / `guard.fired` / `phase.started` are
-    // not mapped names, so they fall through to `Neither`.
-    if e.outcome == "success" && is_mapped_event(&e.event_name) {
-        return OutcomeClass::Success;
+    // (3) A FAILURE TOKEN on a declared action's mapped or own name. Both halves are
+    // real: `audit.verdict`/`failed` (a restart) arrives under the alias, and
+    // `remove-worktree`/`failed` arrives under the action name with a non-`blocked`
+    // token. A `None` row's failure token is UNCCOUNTABLE (R-1.4), never a failure.
+    if FAILURE_TOKENS.contains(&e.outcome.as_str()) {
+        if outcome_observable(&e.event_name) {
+            return OutcomeClass::Failure;
+        }
+        if let Some(action) = mapped_action_for(&e.event_name) {
+            return if outcome_observable(action) { OutcomeClass::Failure } else { OutcomeClass::Unmeasured };
+        }
+        if matches!(outcome_row(&e.event_name), Some(OutcomeEvent::None)) {
+            return OutcomeClass::Unmeasured;
+        }
     }
     OutcomeClass::Neither
+}
+
+
+/// The ACTION this record is an own/mapped FAILURE-TOKEN record of, or `None` when it
+/// is not one (a success, a dispatcher `state_machine.failure`, or a `None`-row
+/// record). Used only to pair a self-recorded failure with the dispatcher's record
+/// for the same call (`double_recorded`).
+fn own_failure_action(e: &ReadEvent) -> Option<&'static str> {
+    if !FAILURE_TOKENS.contains(&e.outcome.as_str()) {
+        return None;
+    }
+    if outcome_observable(&e.event_name) {
+        // The event name IS the action name — resolve it to the map's own spelling.
+        return OUTCOME_EVENT_MAP.iter().find(|(name, _)| *name == e.event_name).map(|(name, _)| *name);
+    }
+    mapped_action_for(&e.event_name)
 }
 
 
@@ -199,19 +251,48 @@ pub(crate) struct ToolCallAccuracy {
     pub(crate) denominator: usize,
     pub(crate) unknown_action: usize,
     pub(crate) unmeasured: usize,
+    /// `(issue, action)` of every own/mapped failure-token record seen.
+    own_failures: HashSet<(String, String)>,
+    /// `(issue, action)` of every attributable dispatcher failure seen (may repeat —
+    /// the RECORD is the unit).
+    dispatcher_failures: Vec<(String, String)>,
 }
 
 
 impl ToolCallAccuracy {
     /// Fold one record into the population. `Neither` records are invisible.
     pub(crate) fn observe(&mut self, e: &ReadEvent) {
+        let issue = e.entity.as_ref().and_then(|x| x.issue_id.clone()).unwrap_or_default();
         match classify_outcome(e) {
             OutcomeClass::Success => { self.numerator += 1; self.denominator += 1; }
-            OutcomeClass::Failure => { self.denominator += 1; }
+            OutcomeClass::Failure => {
+                self.denominator += 1;
+                if let Some(action) = own_failure_action(e) {
+                    self.own_failures.insert((issue.clone(), action.to_string()));
+                }
+                if e.event_name == "state_machine.failure" {
+                    if let Some(action) = e.attributes.get("action") {
+                        self.dispatcher_failures.push((issue, action.clone()));
+                    }
+                }
+            }
             OutcomeClass::UnknownAction => { self.unknown_action += 1; self.denominator += 1; }
             OutcomeClass::Unmeasured => { self.unmeasured += 1; }
             OutcomeClass::Neither => {}
         }
+    }
+
+    /// The count of the ONE documented over-count (R-1.14): a `state_machine.failure`
+    /// whose action ALSO self-recorded a failure token on the same issue. Both records
+    /// stay in the denominator — a suppression rule cannot distinguish this pair from
+    /// the same action failing BEFORE its own match and producing only the dispatcher
+    /// record — so the over-count is made VISIBLE here instead of hidden. It does not
+    /// enter the numerator or the denominator, and the rate errs LOW (the safe
+    /// direction for a metric whose failure mode is reading green).
+    pub(crate) fn double_recorded(&self) -> usize {
+        self.dispatcher_failures.iter().filter(|(issue, action)| {
+            self.own_failures.contains(&(issue.clone(), action.clone()))
+        }).count()
     }
 
     /// `numerator / denominator`, or `None` over a zero denominator. `unknown_action`
@@ -232,6 +313,9 @@ impl ToolCallAccuracy {
             "rate": self.rate(),
             "unknown_action": self.unknown_action,
             "unmeasured": self.unmeasured,
+            // R-1.1 / R-1.14: the visible pair count. It does NOT enter the numerator
+            // or the denominator — it exists so the over-count is stated, not hidden.
+            "double_recorded": self.double_recorded(),
             "state": self.state(),
         })
     }
@@ -252,10 +336,15 @@ impl ToolCallAccuracy {
         }
         // R-1.8 — the documented gaps, stated beside the figure rather than hidden in
         // a bucket. A bucket that swallowed this class is the hiding place AC1 forbids.
+        // The third clause is R-1.14's consequence: an action that records its own
+        // failure and THEN bails contributes two records for one call, so the rate is
+        // over records and errs LOW, never high. Stating it is the point — the
+        // alternative (a suppression rule) would lose a real failure class.
         out.push(
             "  coverage: an action with no outcome event (e.g. `health`) is a silent no-op — no outcome event is \
-             recorded, so it is not counted; and the unit is the outcome RECORD, not the invocation (the log \
-             carries no invocation id)."
+             recorded, so it is not counted; the unit is the outcome RECORD, not the invocation (the log carries \
+             no invocation id), so an action that records its own failure and then bails contributes two records \
+             and the rate errs LOW, never high (see `double_recorded`)."
                 .to_string(),
         );
         out
@@ -573,10 +662,16 @@ mod tests {
     #[test]
     fn k1_map_kind_counts_are_a_recount_of_the_table() {
         let alias = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::Alias(_))).count();
+        let alias_token = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::AliasToken(_, _))).count();
         let none = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::None)).count();
         let same = OUTCOME_EVENT_MAP.iter().filter(|(_, k)| matches!(k, OutcomeEvent::Same)).count();
-        assert_eq!((alias, none, same), (13, 11, 17), "recount of the map must be 13 Alias + 11 None + 17 Same");
-        assert_eq!(alias + none + same, OUTCOME_EVENT_MAP.len());
+        assert_eq!(
+            (alias, alias_token, none, same), (12, 1, 11, 17),
+            "recount of the map must be 12 Alias + 1 AliasToken + 11 None + 17 Same"
+        );
+        assert_eq!(alias + alias_token + none + same, OUTCOME_EVENT_MAP.len());
+        // The failure vocabulary is DECLARED, so widening it is a visible edit.
+        assert_eq!(FAILURE_TOKENS, &["blocked", "failed"][..]);
     }
 
     #[test]
@@ -704,18 +799,84 @@ mod tests {
         assert_eq!((b.numerator, b.denominator), (11, 14));
         assert_eq!(b.denominator - b.numerator, 3, "the failure count must stay 3");
 
-        // The alias discriminator: a refusal named for an ALIAS success name is not a
-        // declared action, so it enters neither side.
-        assert_eq!(observe_all(&build(2, 0, false, true)), acc);
+        // The ALIAS-named failure token IS a failure now (R-1.10's `MAPPED ∪ OWN`
+        // arm) — that is exactly how an `audit.verdict` restart is caught. An earlier
+        // draft asserted the opposite (alias-named `blocked` inert); the Architect's
+        // adjudication widened the arm on a handler read, so this leg asserts the new
+        // rule instead of the retired one.
+        let alias_failure = observe_all(&build(2, 0, false, true));
+        assert_eq!((alias_failure.numerator, alias_failure.denominator), (10, 14));
+        assert_eq!(alias_failure.denominator - alias_failure.numerator, 4, "3 failures + the alias-named one");
     }
 
     #[test]
-    fn k1_human_review_decision_is_on_neither_side() {
+    fn k1_human_review_decision_is_on_neither_side_but_a_reject_is_unmeasured() {
         let mut events = successes("comment", 4);
         events.push(ev("human.review", "success", &[("decision", "accept")]));
         events.push(ev("human.review", "failed", &[("decision", "reject")]));
         let acc = observe_all(&events);
-        assert_eq!((acc.numerator, acc.denominator, acc.unmeasured), (4, 4, 0));
+        // `accept` is neither side; `reject` carries a FAILURE TOKEN on a `None` row,
+        // so it is uncountable (R-1.4) — never a failure, never dropped.
+        assert_eq!((acc.numerator, acc.denominator, acc.unmeasured), (4, 4, 1));
+    }
+
+    // R-1.13: the success token is read PER MAP ROW. `audit-record` writes
+    // `outcome:"passed"`, so a global `outcome == "success"` predicate excluded every
+    // audit success from the numerator — the defect this test pins.
+    #[test]
+    fn k1_audit_success_and_restart_are_visible() {
+        let mut events = successes("transition", 4);
+        events.push(ev("audit.verdict", "passed", &[]));
+        events.push(ev("audit.verdict", "failed", &[]));
+        let acc = observe_all(&events);
+        assert_eq!((acc.numerator, acc.denominator), (5, 6));
+        assert!((acc.rate().unwrap() - 5.0 / 6.0).abs() < 1e-12);
+
+        // Leg 2: without the passing verdict the numerator drops to 4 over 5 — the
+        // `passed` leg really moves the numerator (a constant would not).
+        let mut no_pass = successes("transition", 4);
+        no_pass.push(ev("audit.verdict", "failed", &[]));
+        let acc2 = observe_all(&no_pass);
+        assert_eq!((acc2.numerator, acc2.denominator), (4, 5));
+        assert!((acc2.rate().unwrap() - 0.8).abs() < 1e-12);
+
+        // Leg 3 (the None-row control): a `human.review` reject is unmeasured, not a
+        // failure — it must not enter this denominator.
+        let mut with_reject = successes("transition", 4);
+        with_reject.push(ev("audit.verdict", "failed", &[]));
+        with_reject.push(ev("human.review", "failed", &[("decision", "reject")]));
+        let acc3 = observe_all(&with_reject);
+        assert_eq!((acc3.denominator, acc3.unmeasured), (5, 1));
+    }
+
+    // R-1.14: an action that records its OWN failure token AND bails records TWO
+    // failures for one call. Both count (the record is the unit) and the pair is
+    // reported as `double_recorded` rather than suppressed.
+    #[test]
+    fn k1_self_recorded_failure_counts_with_the_dispatcher_record() {
+        let mut events = successes("comment", 6);
+        events.push(ev("remove-worktree", "failed", &[]));
+        let acc = observe_all(&events);
+        assert_eq!((acc.numerator, acc.denominator), (6, 7));
+        assert!((acc.rate().unwrap() - 6.0 / 7.0).abs() < 1e-12);
+        assert_eq!(acc.double_recorded(), 0, "no dispatcher record yet, so no pair");
+
+        // Leg 2: the dispatcher appends its own `state_machine.failure` for the same
+        // call (main.rs). BOTH records stay in the denominator; the pair is printed.
+        let mut both = successes("comment", 6);
+        both.push(ev("remove-worktree", "failed", &[]));
+        both.push(ev("state_machine.failure", "failure", &[("action", "remove-worktree")]));
+        let acc2 = observe_all(&both);
+        assert_eq!((acc2.numerator, acc2.denominator), (6, 8));
+        assert_eq!(acc2.double_recorded(), 1);
+
+        // Control: a dispatcher failure with NO self-recorded twin is not a pair —
+        // that is the shape a pre-match failure produces, which a suppression rule
+        // would lose.
+        let mut solo = successes("comment", 6);
+        solo.push(ev("state_machine.failure", "failure", &[("action", "remove-worktree")]));
+        let acc3 = observe_all(&solo);
+        assert_eq!((acc3.numerator, acc3.denominator, acc3.double_recorded()), (6, 7, 0));
     }
 
     // ── K2 ──

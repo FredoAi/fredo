@@ -4199,19 +4199,21 @@ Test-Script "K1-1/K1-2: tool-call accuracy states its population in both renderi
     $k1 = $j.tool_call_accuracy
     if ($null -eq $k1) { throw "health --json carries no tool_call_accuracy object: $jsonRaw" }
     $keys = @($k1.PSObject.Properties.Name | Sort-Object)
-    $want = @("denominator", "numerator", "rate", "state", "unknown_action", "unmeasured")
-    if (($keys -join ",") -ne ($want -join ",")) { throw "tool_call_accuracy must carry exactly six keys, got: $($keys -join ',')" }
+    $want = @("denominator", "double_recorded", "numerator", "rate", "state", "unknown_action", "unmeasured")
+    if (($keys -join ",") -ne ($want -join ",")) { throw "tool_call_accuracy must carry exactly seven keys (R-1.1), got: $($keys -join ',')" }
     if ($k1.numerator -ne 12) { throw "numerator must be 12, got $($k1.numerator)" }
     if ($k1.denominator -ne 15) { throw "denominator must be 15 (12 successes + 3 failures), got $($k1.denominator)" }
     if ($null -eq $k1.rate -or [Math]::Abs(([double]$k1.rate) - 0.8) -gt 1e-9) { throw "rate must be 0.8 (12/15), got '$($k1.rate)'" }
     if ($k1.unknown_action -ne 2) { throw "unknown_action must be 2, got $($k1.unknown_action)" }
     if ($k1.unmeasured -ne 0) { throw "unmeasured must be 0 over a NON-ZERO outcome population, got $($k1.unmeasured)" }
+    if ($k1.double_recorded -ne 0) { throw "double_recorded must be 0 in this store (no self-recorded failure), got $($k1.double_recorded)" }
     if ($k1.state -ne "present") { throw "state must be present, got '$($k1.state)'" }
     $line = "Tool-call accuracy: 80.0% (12/15 action outcomes; unknown_action 2; unmeasured 0)"
     if ($human -notmatch [regex]::Escape($line)) { throw "the human line must be '$line', got: $human" }
     if ($human -notmatch [regex]::Escape("silent no-op")) { throw "the human rendering must state the silent-no-op gap (R-1.8): $human" }
     if ($human -notmatch [regex]::Escape("outcome RECORD")) { throw "the human rendering must name the outcome RECORD as the unit (R-1.8): $human" }
-    return "k1-present: 12/15 = 80.0%, unknown_action 2, unmeasured 0; both renderings agree"
+    if ($human -notmatch [regex]::Escape("errs LOW")) { throw "the human rendering must state the double-record consequence (R-1.8 amended): $human" }
+    return "k1-present: 12/15 = 80.0%, unknown_action 2, unmeasured 0, double_recorded 0; both renderings agree"
   } finally {
     Remove-MockHealthStore $store
   }
@@ -4519,6 +4521,92 @@ Test-Script "K1-12: a refused declared action is a failed outcome, with three co
   }
 }
 
+# K1-13 / R-1.13 (DISCRIMINATING). `audit-record` writes `outcome:"passed"`, not
+# `"success"` (`app/audit.rs:351-353`), so a GLOBAL `outcome == "success"` predicate
+# excludes every audit success from the numerator AND every audit restart from the
+# failure side. This pin REDDENS on the pre-correction implementation, which reads
+# 4/4 = 1.0 on this store.
+Test-Script "K1-13: an audit pass enters the numerator and a restart the denominator (k1-audit)" {
+  $store = New-MockHealthStore "k1-audit"
+  try {
+    $succ = @()
+    for ($i = 1; $i -le 4; $i++) {
+      $succ += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ka-t$i" -EventName "transition" -IssueId "911101")
+    }
+    $passed = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ka-p1" -EventName "audit.verdict" -IssueId "911101" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    $restart = (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ka-f1" -EventName "audit.verdict" -IssueId "911101" -Phase "audit" -Outcome "failed" -Actor "auditor" -Attributes @{ rootCause = "defect" })
+
+    # Leg 1: 4 transitions + one passing verdict + one restart verdict.
+    Add-MockHealthLog $store "911101" (@($succ) + @($passed, $restart))
+    $k1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1.numerator -ne 5) { throw "the PASSING verdict must enter the numerator (5), got $($k1.numerator) - a global outcome==success predicate reads 4" }
+    if ($k1.denominator -ne 6) { throw "the RESTART verdict must enter the denominator (6), got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - (5.0 / 6.0)) -gt 1e-9) { throw "rate must be 5/6 = 0.8333, got '$($k1.rate)'" }
+    if ($k1.unknown_action -ne 0 -or $k1.unmeasured -ne 0) { throw "no audit record may fall into a bucket: unknown=$($k1.unknown_action) unmeasured=$($k1.unmeasured)" }
+
+    # Leg 2: without the passing verdict the numerator drops 5 -> 4 over 5 (the
+    # `passed` record really moves the numerator; a constant would not).
+    Add-MockHealthLog $store "911101" (@($succ) + @($restart))
+    $k2 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k2.numerator -ne 4 -or $k2.denominator -ne 5) { throw "leg 2: without the passed record the store must read 4/5, got $($k2.numerator)/$($k2.denominator)" }
+    if ([Math]::Abs(([double]$k2.rate) - 0.8) -gt 1e-9) { throw "leg 2: rate must be 0.8, got '$($k2.rate)'" }
+
+    # Leg 3 (the None-row control): a `human.review` REJECT carries a failure token on
+    # a `None` row, so it is UNMEASURED - never a failure, and never in this denominator.
+    $reject = (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ka-r1" -EventName "human.review" -IssueId "911101" -Phase "done" -Outcome "failed" -Actor "product-owner" -Attributes @{ decision = "reject" })
+    Add-MockHealthLog $store "911101" (@($succ) + @($restart, $reject))
+    $k3 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k3.denominator -ne 5) { throw "leg 3: a None-row reject must NOT enter the denominator (5), got $($k3.denominator)" }
+    if ($k3.unmeasured -ne 1) { throw "leg 3: the reject must be unmeasured (1), got $($k3.unmeasured)" }
+    return "k1-audit: 5/6 = 83.3% (pass in, restart in); without the pass 4/5 = 80.0%; a reject is unmeasured"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-14 / R-1.14 (DISCRIMINATING). `remove-worktree` records its OWN `outcome:"failed"`
+# event (`app/verb_flows.rs:294`) and then bails, so `main.rs:406-414` appends a
+# `state_machine.failure` for the same call. The failure arm must read the `failed`
+# token (a `blocked`-only arm misses it), and BOTH records are counted - the over-count
+# is printed as `double_recorded`, never suppressed, because a suppression rule cannot
+# tell this pair from the same action failing before its own match. This pin REDDENS
+# on the pre-correction implementation, which reads 6/6 = 1.0 on leg 1.
+Test-Script "K1-14: a self-recorded failure counts, and its dispatcher twin is printed (k1-selfrecorded)" {
+  $store = New-MockHealthStore "k1-selfrecorded"
+  try {
+    $succ = @()
+    for ($i = 1; $i -le 6; $i++) {
+      $succ += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kw-c$i" -EventName "comment" -IssueId "911201")
+    }
+    $own = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kw-w1" -EventName "remove-worktree" -IssueId "911201" -Phase "implementation" -Outcome "failed" -Actor "developer" -Message "remove-worktree failed: git error")
+    $dispatch = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kw-w2" -EventName "state_machine.failure" -IssueId "911201" -Outcome "failure" -Actor "developer" -Attributes @{ action = "remove-worktree" } -Message "remove-worktree failed: git error")
+
+    # Leg 1: the action's OWN failed record, with NO dispatcher record.
+    Add-MockHealthLog $store "911201" (@($succ) + @($own))
+    $k1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1.numerator -ne 6) { throw "leg 1: numerator must be 6, got $($k1.numerator)" }
+    if ($k1.denominator -ne 7) { throw "leg 1: the 'failed' token must enter the denominator (7), got $($k1.denominator) - a blocked-only arm reads 6" }
+    if ([Math]::Abs(([double]$k1.rate) - (6.0 / 7.0)) -gt 1e-9) { throw "leg 1: rate must be 6/7 = 0.8571, got '$($k1.rate)'" }
+    if ($k1.double_recorded -ne 0) { throw "leg 1: no dispatcher record exists yet, so no pair (0), got $($k1.double_recorded)" }
+
+    # Leg 2: the dispatcher's record for the SAME call. Both count; the pair is printed.
+    Add-MockHealthLog $store "911201" (@($succ) + @($own, $dispatch))
+    $k2 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k2.denominator -ne 8) { throw "leg 2: both records must count (denominator 8), got $($k2.denominator)" }
+    if ($k2.double_recorded -ne 1) { throw "leg 2: the pair must be PRINTED as double_recorded 1, got $($k2.double_recorded) - a suppressed record hides a failure class" }
+    if ($k2.numerator -ne 6) { throw "leg 2: numerator must stay 6, got $($k2.numerator)" }
+
+    # Control: a dispatcher failure with NO self-recorded twin is NOT a pair - that is
+    # the shape a PRE-MATCH failure produces, and a suppression rule would lose it.
+    Add-MockHealthLog $store "911201" (@($succ) + @($dispatch))
+    $k3 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k3.denominator -ne 7 -or $k3.double_recorded -ne 0) { throw "control: a solo dispatcher failure must read denominator 7 with double_recorded 0, got $($k3.denominator)/$($k3.double_recorded)" }
+    return "k1-selfrecorded: 6/7 = 85.7% (own failed record); + dispatcher twin -> 6/8 with double_recorded 1; solo dispatcher is not a pair"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
 # K1-11 (structural). The outcome-event map is TOTAL over the action surface and in
 # ACTION_SPECS ORDER: a new action without a row reddens, and a reorder reddens (a
 # set comparison would let a silent re-key pass).
@@ -4533,15 +4621,22 @@ Test-Script "K1-11: OUTCOME_EVENT_MAP is total and ordered over ACTION_SPECS" {
   if ($mapNames.Count -eq 0) { throw "the map scan visited 0 rows - a failed instrument, not a clean bill" }
   if ($specNames.Count -eq 0) { throw "the ACTION_SPECS scan visited 0 actions - a failed instrument, not a clean bill" }
   $alias = @([regex]::Matches($mapBlock, 'OutcomeEvent::Alias\(')).Count
+  $aliasToken = @([regex]::Matches($mapBlock, 'OutcomeEvent::AliasToken\(')).Count
   $none = @([regex]::Matches($mapBlock, 'OutcomeEvent::None')).Count
   $same = @([regex]::Matches($mapBlock, 'OutcomeEvent::Same')).Count
-  Write-Host -NoNewline "    map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count) ($same Same + $alias Alias + $none None) ... "
+  # R-1.10's failure vocabulary is DECLARED and asserted VERBATIM, so widening it is a
+  # deliberate, visible edit rather than a silent string.
+  $failureTokens = [regex]::Match($src, 'const FAILURE_TOKENS: &\[&str\] = &\[(.*?)\];').Groups[1].Value
+  if ([string]::IsNullOrWhiteSpace($failureTokens)) { throw "could not locate FAILURE_TOKENS - the pin would read an empty vocabulary" }
+  $tokens = @([regex]::Matches($failureTokens, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  Write-Host -NoNewline "    map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count) ($same Same + $alias Alias + $aliasToken AliasToken + $none None; failure tokens: $($tokens -join ',')) ... "
   if ($mapNames.Count -ne $specNames.Count) { throw "map rows=$($mapNames.Count) but ACTION_SPECS=$($specNames.Count) - a new action must declare its outcome event" }
   if (($mapNames -join ",") -ne ($specNames -join ",")) {
     throw "OUTCOME_EVENT_MAP is not ORDERED-equal to ACTION_SPECS. map: $($mapNames -join ',') | specs: $($specNames -join ',')"
   }
-  if (($same + $alias + $none) -ne $mapNames.Count) { throw "the kind recount ($same+$alias+$none) does not add up to $($mapNames.Count) rows" }
-  return "map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count); ordered-equal ($same Same + $alias Alias + $none None)"
+  if (($same + $alias + $aliasToken + $none) -ne $mapNames.Count) { throw "the kind recount ($same+$alias+$aliasToken+$none) does not add up to $($mapNames.Count) rows" }
+  if (($tokens -join ",") -ne "blocked,failed") { throw "FAILURE_TOKENS must be exactly ['blocked','failed'], got: $($tokens -join ',')" }
+  return "map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count); ordered-equal ($same Same + $alias Alias + $aliasToken AliasToken + $none None); FAILURE_TOKENS=$($tokens -join ',')"
 }
 
 # K2-1 / K2-2 / K2-3. pass^k is DERIVED at read time (three roots, three values) and
