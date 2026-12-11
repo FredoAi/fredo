@@ -2540,7 +2540,7 @@ Nothing beyond harness validation.
   Set-Content -Path $draft -Value $draftBody -Encoding UTF8
   $issueNum = $null
   try {
-    $create = & rust-script $ps --agent orchestrator --action create-issue --title "temp: transition positive-path" --body-file $draft --issue-type backlog 2>&1
+    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: transition positive-path" --body-file $draft --issue-type backlog 2>&1
     if ($LASTEXITCODE -ne 0) { throw "create-issue failed: $create" }
     $createStr = if ($create -is [array]) { $create -join "`n" } else { "$create" }
     if ($createStr -notmatch "CREATED:") { throw "Expected CREATED:, got: $createStr" }
@@ -3269,7 +3269,7 @@ generate-work removed-path Implementation Plan
   Set-Content -Path $draft -Value $planBody -Encoding UTF8
   $planNum = $null
   try {
-    $create = & rust-script $ps --agent orchestrator --action create-issue --title "temp: generate-work removed-path" --body-file $draft --issue-type impl-plan 2>&1
+    $create = & rust-script $ps --agent product-owner --action create-issue --title "temp: generate-work removed-path" --body-file $draft --issue-type impl-plan 2>&1
     if ($LASTEXITCODE -ne 0) { throw "create-issue (impl-plan) failed: $create" }
     $createStr = if ($create -is [array]) { $create -join "`n" } else { "$create" }
     if ($createStr -notmatch "CREATED:") { throw "Expected CREATED:, got: $createStr" }
@@ -6158,16 +6158,22 @@ Test-Script "action help enumerates actions with actor gates (no issue required)
   $out = & rust-script $ps --action help 2>&1
   $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($LASTEXITCODE -ne 0) { throw "help failed (exit $LASTEXITCODE): $outStr" }
-  if ($outStr -notmatch "create-issue") { throw "help missing create-issue: $outStr" }
-  if ($outStr -notmatch "create-issue\s+product-owner \| orchestrator") { throw "help missing create-issue's actor gate: $outStr" }
-  if ($outStr -notmatch "edit-issue") { throw "help missing the newly added edit-issue: $outStr" }
-  if ($outStr -notmatch "edit-issue\s+product-owner \| orchestrator") { throw "help missing edit-issue's actor gate: $outStr" }
+  $helpLines = @($outStr -split "`r?`n")
+  # #3403: the printed gate is LINE-SCOPED. `create-issue` admits `product-owner`
+  # ALONE - exactly one line, and no line pairs create-issue with the orchestrator.
+  $createIssueRows = @($helpLines | Where-Object { $_ -match '^  create-issue\s+product-owner$' })
+  if ($createIssueRows.Count -ne 1) { throw "expected exactly ONE line matching '^  create-issue\s+product-owner$', got $($createIssueRows.Count): $outStr" }
+  $createIssueOrch = @($helpLines | Where-Object { $_ -match 'create-issue' -and $_ -match 'orchestrator' })
+  if ($createIssueOrch.Count -ne 0) { throw "create-issue must not be admitted to the orchestrator: $($createIssueOrch -join ' | ')" }
+  # The named control: `edit-issue` stays DUAL (byte-identical gate, this round).
+  $editIssueRows = @($helpLines | Where-Object { $_ -match '^  edit-issue\s+product-owner \| orchestrator$' })
+  if ($editIssueRows.Count -ne 1) { throw "expected exactly ONE line matching '^  edit-issue\s+product-owner \| orchestrator$' (the control), got $($editIssueRows.Count): $outStr" }
   # A bare `--help` reaches the same listing (no issue, no action).
   $bare = & rust-script $ps --help 2>&1
   $bareStr = if ($bare -is [array]) { $bare -join "`n" } else { "$bare" }
   if ($LASTEXITCODE -ne 0) { throw "bare --help failed (exit $LASTEXITCODE): $bareStr" }
   if ($bareStr -notmatch "edit-issue\s+product-owner \| orchestrator") { throw "bare --help did not print the action gates: $bareStr" }
-  return "action help lists create-issue + edit-issue with gates"
+  return "action help: create-issue product-owner only; edit-issue dual (control)"
 }
 
 # The honest self-improvement signal: acceptance rate (specs not later revised or
@@ -17455,6 +17461,187 @@ Test-Script "playbook-ceilings: row-removed" {
     return "row-removed copy exits 2 naming developer.md (fail-closed)"
   } finally {
     Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# --- Split-policy pin (#3403) ---
+# TWO blocks, one prefix (`split-policy`): the structural pin over the two served
+# playbooks, and the gate control that proves the machine refuses creation from any
+# agent but the Product Owner. The QA rows and the ledger record bind to the prefix -
+# do not rename them.
+
+# The structural pin (#3403 AC-2..AC-5, AC-7 REQ-5): 24 clause literals read from the
+# SERVED playbooks (never a copy), plus one discriminating control per clause. The
+# printed verdict is ASSERTED, so a dropped or duplicated clause reddens here rather
+# than printing a smaller number nobody compares. The whole-route-row clause is a
+# deliberate SUPERSET of the four BUCKET-* literals (the row is pinned whole so an
+# appended fourth bucket reddens), which is why its own control is ADDITIVE.
+Test-Script "split-policy pin: playbook clauses (24) present in the served playbooks" {
+  $poPath = 'docs/agentic-pipeline/playbooks/product-owner.md'
+  $orchPath = 'docs/agentic-pipeline/playbooks/orchestrator.md'
+  foreach ($p in @($poPath, $orchPath)) {
+    if (-not (Test-Path -LiteralPath $p)) { throw "served playbook missing: $p" }
+  }
+  $poText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $poPath).Path)
+  $orchText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $orchPath).Path)
+
+  # id | served file | literal. Ordinal `.Contains()` - no regex, no casing games.
+  $clauses = @(
+    @{ Id = 'SIZE-ONLY'; File = 'po'; Text = "the ONLY mid-pipeline split trigger" },
+    @{ Id = 'REPORT-NOT-FILE'; File = 'po'; Text = "The Orchestrator REPORTS the breach and files nothing" },
+    @{ Id = 'INDEPENDENT-NOT-TRIGGER'; File = 'po'; Text = "post-planning it is not a split reason" },
+    @{ Id = 'PROHIBIT-ABANDON'; File = 'po'; Text = "A split may NOT remove an unmet AC" },
+    @{ Id = 'ROUTE-ABANDON'; File = 'po'; Text = "loop back to the Architect and redesign the scope to include the fix" },
+    @{ Id = 'PROHIBIT-TOOLGAP'; File = 'po'; Text = "A split may NOT move an instrument or tooling gap into a product story" },
+    @{ Id = 'ROUTE-TOOLGAP'; File = 'po'; Text = "Route it to the Toolsmith or the Machinist instead" },
+    @{ Id = 'PROHIBIT-OUT-OF-SCOPE'; File = 'po'; Text = "A split may NOT promote an out-of-scope surface into the live queue" },
+    @{ Id = 'ROUTE-LOCKED'; File = 'po'; Text = "File it LOCKED ON CREATE instead" },
+    @{ Id = 'PO-ONLY'; File = 'po'; Text = "Creating an issue is the Product Owner's alone" },
+    @{ Id = 'ORDER-CREATE'; File = 'po'; Text = "Creation is autonomous; dispatch is not" },
+    @{ Id = 'EXEC-PARENT'; File = 'po'; Text = "records ON ITSELF what moved, why, the SP arithmetic and the child's number" },
+    @{ Id = 'EXEC-CHILD-VERBATIM'; File = 'po'; Text = "carrying the moved AC text verbatim" },
+    @{ Id = 'EXEC-AC-ORDINAL'; File = 'po'; Text = "declared_ac_ids" },
+    @{ Id = 'ORCH-NO-CREATE'; File = 'orch'; Text = "you never create" },
+    @{ Id = 'BUCKET-SIZE'; File = 'orch'; Text = "report the breach, file nothing" },
+    @{ Id = 'BUCKET-DEFECT'; File = 'orch'; Text = "a post-merge defect in a done spec (a follow-up spec)" },
+    @{ Id = 'BUCKET-OUT-OF-SCOPE'; File = 'orch'; Text = "an out-of-scope surface found mid-round (the PO files it LOCKED ON CREATE)" },
+    @{ Id = 'NOT-A-BUCKET-TOOLGAP'; File = 'orch'; Text = "an instrument/tooling gap is NOT a bucket - route it to the Toolsmith/Machinist" },
+    @{ Id = 'ORCH-REPORT-NEVER-FILE'; File = 'orch'; Text = "A plan over the 15 SP A1 cap is reported, never filed" },
+    @{ Id = 'ORCH-NO-FILE'; File = 'orch'; Text = "Creation is the Product Owner's alone - you never file an issue" },
+    @{ Id = 'ORDER-CREATE-ORCH'; File = 'po'; Text = "it is dispatched only when the human asks for it to run" },
+    @{ Id = 'ABSENT-EDGE-CASES'; File = 'both'; Text = "Create an issue (edge cases only)" },
+    @{ Id = 'FULL-ROUTE-ROW'; File = 'orch'; Text = "| Route an issue creation to the Product Owner (you never create) | three buckets only: a mid-pipeline size split (the plan's honest total over the 15 SP A1 cap - report the breach, file nothing), a post-merge defect in a done spec (a follow-up spec), an out-of-scope surface found mid-round (the PO files it LOCKED ON CREATE); an instrument/tooling gap is NOT a bucket - route it to the Toolsmith/Machinist |" }
+  )
+
+  if ($clauses.Count -ne 24) { throw "the clause table must carry 24 data lines, found $($clauses.Count)" }
+  $ids = @($clauses | ForEach-Object { $_.Id })
+  $expectedIds = @('SIZE-ONLY', 'REPORT-NOT-FILE', 'INDEPENDENT-NOT-TRIGGER', 'PROHIBIT-ABANDON', 'ROUTE-ABANDON', 'PROHIBIT-TOOLGAP', 'ROUTE-TOOLGAP', 'PROHIBIT-OUT-OF-SCOPE', 'ROUTE-LOCKED', 'PO-ONLY', 'ORDER-CREATE', 'EXEC-PARENT', 'EXEC-CHILD-VERBATIM', 'EXEC-AC-ORDINAL', 'ORCH-NO-CREATE', 'BUCKET-SIZE', 'BUCKET-DEFECT', 'BUCKET-OUT-OF-SCOPE', 'NOT-A-BUCKET-TOOLGAP', 'ORCH-REPORT-NEVER-FILE', 'ORCH-NO-FILE', 'ORDER-CREATE-ORCH', 'ABSENT-EDGE-CASES', 'FULL-ROUTE-ROW')
+  $gotIdSet = (@($ids | Sort-Object) -join ',')
+  $wantIdSet = (@($expectedIds | Sort-Object) -join ',')
+  if ($gotIdSet -ne $wantIdSet) { throw "clause id SET differs. expected those 24 ids exactly.`nwant: $wantIdSet`ngot:  $gotIdSet" }
+  $literals = @($clauses | ForEach-Object { $_.Text })
+  if (@($literals | Sort-Object -Unique).Count -ne 24) { throw "two clauses share one literal - one sentence would be pinned twice while another is unpinned" }
+
+  # Predicate: the list of clause ids that are NOT satisfied by a given pair of texts.
+  # A clause is satisfied by ORDINAL presence, except the absence clause, which is
+  # satisfied only when the retired sentence appears NOWHERE.
+  $missingFrom = {
+    param($po, $orch, $table)
+    $out = @()
+    foreach ($c in $table) {
+      if ($c.Id -eq 'ABSENT-EDGE-CASES') {
+        if ($po.Contains($c.Text) -or $orch.Contains($c.Text)) { $out += $c.Id }
+        continue
+      }
+      $hay = if ($c.File -eq 'po') { $po } else { $orch }
+      if (-not $hay.Contains($c.Text)) { $out += $c.Id }
+    }
+    return ,$out
+  }
+
+  # Positive leg - every clause present in the SERVED text.
+  $missing = & $missingFrom $poText $orchText $clauses
+  if ($missing.Count -gt 0) { throw "split-policy clauses MISSING from the served playbooks: $($missing -join ', ')" }
+
+  # The printed verdict is ASSERTED, not merely printed: a dropped clause reads 23 here
+  # and throws, so the count can never be a number nobody compares.
+  $printed = "RESULT: CLEAN ($($clauses.Count) clauses)"
+  if ($printed -ne 'RESULT: CLEAN (24 clauses)') { throw "the pin's printed verdict reads '$printed'; expected 'RESULT: CLEAN (24 clauses)'" }
+
+  # Per-clause controls: mutate a $env:TEMP copy, RE-READ the mutated copy, assert the
+  # predicate is RED and NAMES that clause id, then prove the mutation cannot redden an
+  # unrelated clause (the whole-route-row clause is the ONE sanctioned companion, because
+  # it is a deliberate superset; its own control below is additive).
+  $controls = 0
+  foreach ($c in $clauses) {
+    $srcPath = if ($c.File -eq 'orch') { $orchPath } elseif ($c.File -eq 'both') { $orchPath } else { $poPath }
+    $srcText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $srcPath).Path)
+    if ($c.Id -eq 'FULL-ROUTE-ROW') {
+      # ADDITIVE: append a fourth bucket inside the buckets cell, before the closing
+      # pipe. A whole-row deletion would redden every BUCKET-* clause and prove nothing.
+      $mutant = $srcText.Replace($c.Text, ($c.Text.Substring(0, $c.Text.Length - 2) + ", or a contract gap in a sibling repo |"))
+    } elseif ($c.Id -eq 'ABSENT-EDGE-CASES') {
+      # An absence clause cannot be controlled by deleting its literal: inject the
+      # retired sentence into the scratch copy instead, so the negative arm discriminates.
+      $mutant = $srcText + "`n" + $c.Text + "`n"
+    } else {
+      $mutant = $srcText.Replace($c.Text, "<<MUTATED>>")
+    }
+    if ($mutant -eq $srcText) { throw "control $($c.Id): the literal was not found in the served $srcPath - the control would test an unmutated copy" }
+    $copy = Join-Path $env:TEMP ("fredo-split-policy-" + $c.Id + "-" + [Guid]::NewGuid().ToString('N') + ".md")
+    try {
+      [System.IO.File]::WriteAllText($copy, $mutant, [System.Text.UTF8Encoding]::new($false))
+      $copyText = [System.IO.File]::ReadAllText($copy)
+      $mutPo = if ($srcPath -eq $poPath) { $copyText } else { $poText }
+      $mutOrch = if ($srcPath -eq $orchPath) { $copyText } else { $orchText }
+      $red = & $missingFrom $mutPo $mutOrch $clauses
+      if ($red -notcontains $c.Id) { throw "control $($c.Id): the predicate stayed GREEN on a scratch copy with that clause mutated" }
+      if ($c.Id -eq 'FULL-ROUTE-ROW') {
+        if ($red.Count -ne 1) { throw "the additive control must redden EXACTLY one clause, got: $($red -join ', ')" }
+        foreach ($b in @('BUCKET-SIZE', 'BUCKET-DEFECT', 'BUCKET-OUT-OF-SCOPE', 'NOT-A-BUCKET-TOOLGAP')) {
+          if ($red -contains $b) { throw "the additive control must leave $b GREEN, else the row is not pinned whole" }
+        }
+      } else {
+        $unrelated = @($red | Where-Object { $_ -ne $c.Id -and $_ -ne 'FULL-ROUTE-ROW' })
+        if ($unrelated.Count -gt 0) { throw "control $($c.Id) reddened unrelated clause(s): $($unrelated -join ', ') - a shared literal means one sentence is pinned twice" }
+      }
+      $controls++
+    } finally {
+      Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if ($controls -ne 24) { throw "expected 24 per-clause controls, ran $controls" }
+
+  # The controls must leave the SERVED playbooks untouched (a control that mutates the
+  # served file and restores it corrupts the tree if it dies mid-loop).
+  $poAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $poPath).Path)
+  $orchAfter = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $orchPath).Path)
+  if ($poAfter -ne $poText -or $orchAfter -ne $orchText) { throw "the mutation controls touched the SERVED playbooks" }
+
+  Write-Host ""
+  Write-Host $printed
+  return $printed
+}
+
+# The gate control (#3403 AC-1/AC-7): ONE mock world, sequential legs, and the ONLY
+# variable between the two creation legs is `--agent`. The draft is deliberately
+# PO-template-INVALID, so the admitted leg stops at `INTAKE INVALID` and mints nothing
+# (no fixture left behind). The third leg is the no-spill control: a G1a verb other than
+# create-issue keeps the generic sentence with NO reason suffix.
+Test-Script "split-policy gate control: create-issue is PO-only (orchestrator refused, PO admitted, close-issue generic)" {
+  $badPoDraft = Join-Path $env:TEMP "fredo-split-policy-bad-draft.md"
+  # Missing every required PO section except a title: the admission leg must reach the
+  # template gate, never the role gate.
+  [System.IO.File]::WriteAllText($badPoDraft, "## Title`nAs a user I want a split-policy scratch." + "`n", [System.Text.UTF8Encoding]::new($false))
+  $expectedRefusal = "BLOCKED: actor orchestrator not allowed to create-issue: issue creation belongs to the Product Owner - the one role that shapes and sizes a backlog at intake"
+  try {
+    # Leg 1 - the Orchestrator is REFUSED, exit 0, nothing minted.
+    $orch = & rust-script $ps --agent orchestrator --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type backlog 2>&1
+    $orchCode = $LASTEXITCODE
+    $orchStr = if ($orch -is [array]) { $orch -join "`n" } else { "$orch" }
+    if ($orchCode -ne 0) { throw "the refusal must exit 0, got $orchCode`: $orchStr" }
+    $orchLine = $orchStr.Trim()
+    if ($orchLine -ne $expectedRefusal) { throw "refusal literal differs.`nexpected: $expectedRefusal`n     got: $orchLine" }
+    if ($orchStr -match "CREATED:") { throw "the refused create-issue minted an issue: $orchStr" }
+
+    # Leg 2 - the SAME call as the Product Owner is ADMITTED to the template gate.
+    $po = & rust-script $ps --agent product-owner --action create-issue --title "temp: po-only refused" --body-file $badPoDraft --issue-type backlog 2>&1
+    $poStr = if ($po -is [array]) { $po -join "`n" } else { "$po" }
+    if ($poStr -notmatch "INTAKE INVALID") { throw "the Product Owner must be admitted to the intake gate, got: $poStr" }
+    if ($poStr -match "not allowed to") { throw "the Product Owner was role-refused: $poStr" }
+    if ($poStr -match "CREATED:") { throw "the invalid draft must mint nothing, got: $poStr" }
+
+    # Leg 3 - the no-spill control: another G1a verb keeps the generic sentence.
+    $dev = & rust-script $ps --issue $TestIssue --agent developer --action close-issue --to-phase done 2>&1
+    $devStr = if ($dev -is [array]) { $dev -join "`n" } else { "$dev" }
+    $devLine = $devStr.Trim()
+    if ($devLine -ne "BLOCKED: actor developer not allowed to close-issue") { throw "close-issue must keep the generic sentence with no reason suffix, got: $devLine" }
+
+    $global:LASTEXITCODE = 0
+    return "orchestrator refused with the reason; PO admitted to INTAKE INVALID; close-issue generic"
+  } finally {
+    Remove-Item -LiteralPath $badPoDraft -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
   }
 }
 
