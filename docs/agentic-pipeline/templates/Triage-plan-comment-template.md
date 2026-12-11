@@ -1,47 +1,28 @@
-# Triage Plan Comment Template
+# Triage Plan Comment Template — POINTER
 
-> Drafted by the **Orchestrator** after the triage cluster converges, as `.opencode/tmp/<issue>/triage-plan.md`, auto-posted as `## Triage Plan` by the triage → implementation transition. **Should contain ALL the information** needed to implement + verify the feature.
+> **This file is a POINTER, not a template.** The `## Triage Plan` comment the machine posts is
+> assembled from [`triage-plan-template.md`](triage-plan-template.md) — that file is the ONE
+> declaration of the plan's shape: the `##` section order, the `## Software Architect` subsection
+> order (which opens with the Triage Census), and both number markers (the triage band on the
+> triage marker, the recorded spec total on the canonical size line of the staffing section).
+>
+> This file used to carry a SECOND copy of that shape, and it was stale beyond the order: it
+> declared its own section list, its own QA-plan table and a PO sign-off checkbox — none of which
+> the machine assembles — and it spoke of a `Decision` comment prefix that has been retired. A file
+> that no longer describes a real artifact cannot drift from it, so it is a pointer.
 
-<!-- The full converged plan — everything below is required. -->
+**How a plan is actually produced (unchanged):**
 
-## Scope & intent
+- The **Orchestrator** drafts `.opencode/tmp/<issue>/triage-plan.md` after the triage cluster
+  converges, filling the sections the template declares.
+- The `planning → implementation` transition posts that draft as `## Triage Plan` on the feature
+  issue and consumes the draft (it is never re-posted).
+- The posted comment is the durable record: the size readers and the planning-exit census read
+  **it**, not this directory.
 
-- <what we build, in user terms; the slice>
-
-## Technical plan
-
-### Domain Model (file:line)
-
-<affected systems + event/data flow, every claim cited `file:line`>
-
-### Requirements (EARS)
-
-<one `WHEN <trigger>, the system SHALL <response>` clause per observable behavior; REQ-1..REQ-N>
-
-### API / data contracts
-
-<endpoints, payloads, schemas, `gen_ai.*` keys if telemetry, metric names>
-
-### Sub-task decomposition
-
-- [ ] Sub-task 1: <intent/why; non-goals; EARS #; files; effort>
-- [ ] Sub-task 2: <...>
-
-## QA Plan
-
-> **Verification policy: live** (or `static` when every AC is verifiable without a running system — including any prove-a-negative / static-config AC: an absent privilege/debug surface, or a build-profile/config value such as CSP, `withGlobalTauri`, a capability grant, or `#[cfg(debug_assertions)]` gating). A `static` row is verified from the source/config/built artifact + the committed gate wrapper; `live` is only for a genuine runtime behaviour a user can observe. **This line is the plan's ONLY verification-policy declaration:** another section describes the policy by reference and never restates a class, because the machine reads every line and the weaker class wins (G-007).
-
-| REQ | Test case | Expected | Edge cases |
-|-----|-----------|----------|------------|
-
-- Pass/fail criteria, required test data, non-functional checks.
-
-## Staffing / Deployment / Risks
-
-- <# developers, effort, branch strategy, CI, top risks + mitigations>
-
-## PO sign-off required?
-
-- [ ] **No deviations from the acceptance criteria.** (If YES — any AC observable key changed — the PO must approve via a `Decision` comment before implementation.)
+The section content, the Triage Census rule, the cap check and the calibration duty ("record BOTH
+totals, each under its own marker, never one restated in the other's place") are documented once, in
+[triage-plan-template.md](triage-plan-template.md) and in the
+[Software Architect playbook](../playbooks/software-architect.md).
 
 *Authored by Orchestrator*
