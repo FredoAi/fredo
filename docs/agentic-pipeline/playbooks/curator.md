@@ -98,9 +98,9 @@ Boundary: a **script/machine** lever is the Machinist's; a **skill/script** leve
 
 - docs/agentic-pipeline/principles.md (rule 6 — durable lessons (text); rules 4, 5, 8)
 - docs/agentic-pipeline/common-rules.md (references are a shared, agent-editable knowledge base; document in the same pass)
-- docs/agentic-pipeline/playbooks/references.md (the `### G-` guardrail records under `Known Failure Modes`)
 - docs/agentic-pipeline/playbooks/orchestrator.md (the orchestration + retry flow the lessons derive from)
 - docs/agentic-pipeline/playbooks/auditor.md (the audit verdict the lesson derives from)
 - docs/agentic-pipeline/state-machine.md (the `record-improvement` action)
 - docs/agentic-pipeline/templates/Pipeline-improvement-comment-template.md (the one `## Pipeline Improvement` comment shape)
-- .opencode/skills/retro-analysis/SKILL.md (Recipes 1–6 — effectiveness, patterns, grounded verification, ACE curation, auto-persist)
+- .opencode/skills/retro-analysis/SKILL.md (Recipes 1-6 - effectiveness, patterns, grounded verification, ACE curation, auto-persist)
+- references.md — query it with the `references-query` skill; never read it whole

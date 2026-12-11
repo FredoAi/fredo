@@ -214,4 +214,4 @@ review.
 - docs/agentic-pipeline/github.md
 - docs/agentic-pipeline/templates/triage-plan-template.md
 - .opencode/tests/README.md
-- references.md
+- references.md — query it with the `references-query` skill; never read it whole

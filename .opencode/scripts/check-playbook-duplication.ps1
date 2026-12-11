@@ -24,20 +24,33 @@
   <Root>/docs/agentic-pipeline/playbooks and <Root>/docs/agentic-pipeline/reference.
 
 .PARAMETER SelfTest
-  Run the 9 built-in controls and exit 0 when they pass.
+  Run the 10 built-in controls and exit 0 when they pass.
+
+.PARAMETER Baseline
+  Delta mode (the amended AC2 shape). A committed, machine-readable baseline is a
+  TAB-separated list of the regions recorded on a named tree, one per line:
+      <fileA> <TAB> <fileB> <TAB> <ascii window>
+  A run WITH -Baseline reports `new = current regions whose window is absent from
+  the baseline` and exits 1 iff new > 0; a current region that IS a baseline region
+  is RETENTION, not a failure. A run WITHOUT -Baseline is the absolute form (exit 1
+  on any hit). A missing, empty or unreadable baseline exits 2: a delta reading with
+  no baseline would call every hit new, or every hit clean, depending on the bug.
 
 .EXITCODES
-  0 = no window of VerbatimBlockChars characters appears in two distinct files
+  0 = absolute mode: no window of VerbatimBlockChars characters appears in two
+      distinct files. Delta mode: every current region is a baseline region
       (or -SelfTest clean)
-  1 = at least one duplicated region
+  1 = at least one duplicated region (absolute), or at least one NEW region (delta)
   2 = fail-closed: an absent or unreadable member, an empty population, zero
-      windows, or a missing reference directory (the instrument could not judge;
-      an abandoned scan must never read as a clean bill).
+      windows, a missing reference directory, or an absent/empty/unreadable
+      baseline (the instrument could not judge; an abandoned scan must never read
+      as a clean bill).
 #>
 [CmdletBinding()]
 param(
   [string]$Root = "",
-  [switch]$SelfTest
+  [switch]$SelfTest,
+  [string]$Baseline = ""
 )
 $ErrorActionPreference = 'Stop'
 
@@ -241,13 +254,14 @@ if (-not ('PbDupScanner' -as [type])) {
 # ---------------------------------------------------------------------------
 # Comparison core. The report path and every -SelfTest control drive THIS one
 # function, so a control reddens the same predicate the real tree is judged by.
-# Returns { ExitCode; Lines; Hits; Files; Chars; Windows }.
+# Returns { ExitCode; Lines; Hits; New; Files; Chars; Windows }.
 # ---------------------------------------------------------------------------
 function Get-DuplicationResult {
   param(
     [string]$Root,
     [int]$Width = 160,
-    [string[]]$Excluded = @('references.md')
+    [string[]]$Excluded = @('references.md'),
+    [string]$BaselinePath = ""
   )
   $lines = New-Object System.Collections.Generic.List[string]
   $lines.Add("ROOT=$Root")
@@ -311,12 +325,47 @@ function Get-DuplicationResult {
     $problems.Add("empty population: the universe yielded 0 readable file(s) (a zero population never reads as clean)")
   }
 
+  # --- the baseline (delta mode). A delta reading is only as good as its baseline,
+  # so an absent, empty or unreadable one FAILS CLOSED rather than reading as clean
+  # or as all-new.
+  $baselineWindows = $null
+  if ($BaselinePath) {
+    if (-not (Test-Path -LiteralPath $BaselinePath)) {
+      $problems.Add("baseline not found: $BaselinePath (a delta reading with no baseline cannot be taken)")
+    } else {
+      try {
+        $rawBase = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $BaselinePath).Path)
+      } catch {
+        $rawBase = $null
+        $problems.Add("baseline unreadable: $BaselinePath ($($_.Exception.Message))")
+      }
+      if ($null -ne $rawBase) {
+        $set = New-Object 'System.Collections.Generic.HashSet[string]'
+        $badLines = 0
+        foreach ($bl in $rawBase) {
+          if ([string]::IsNullOrWhiteSpace($bl)) { continue }
+          $parts = $bl -split "`t"
+          if ($parts.Count -lt 3) { $badLines++; continue }
+          [void]$set.Add([string]$parts[2])
+        }
+        if ($badLines -gt 0) {
+          $problems.Add("baseline carries $badLines unparseable line(s) (expected <fileA> TAB <fileB> TAB <window>): $BaselinePath")
+        }
+        if ($set.Count -eq 0) {
+          $problems.Add("baseline is empty: $BaselinePath (an empty baseline would call every hit new)")
+        } else {
+          $baselineWindows = $set
+        }
+      }
+    }
+  }
+
   if ($problems.Count -gt 0) {
     # The population line is still printed so a reader can see WHAT was reached.
     $lines.Add("POPULATION files=$($names.Count) chars=0 windows=0 excluded=$(@($Excluded) -join ',')")
     foreach ($p in $problems) { $lines.Add("PROBLEM: $p") }
     $lines.Add("RESULT: FAIL-CLOSED ($($problems.Count) problem(s))")
-    return [pscustomobject]@{ ExitCode = 2; Lines = $lines; Hits = 0; Files = $names.Count; Chars = 0; Windows = 0 }
+    return [pscustomobject]@{ ExitCode = 2; Lines = $lines; Hits = 0; New = 0; Files = $names.Count; Chars = 0; Windows = 0 }
   }
 
   $charsOut = 0L
@@ -328,17 +377,46 @@ function Get-DuplicationResult {
   if ($windowsOut -eq 0) {
     $lines.Add("PROBLEM: zero windows of $Width characters were measurable (an empty scan is an instrument error, never a finding)")
     $lines.Add("RESULT: FAIL-CLOSED (1 problem(s))")
-    return [pscustomobject]@{ ExitCode = 2; Lines = $lines; Hits = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
+    return [pscustomobject]@{ ExitCode = 2; Lines = $lines; Hits = 0; New = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
   }
 
-  $lines.Add("hits=$($dupLines.Count)")
+  # Split each rendered region into its two endpoints and its escaped window. The
+  # window is the LAST field, so a `-split 4` keeps any spaces inside it intact.
+  $newRegions = New-Object System.Collections.Generic.List[string]
+  if ($null -ne $baselineWindows) {
+    foreach ($d in $dupLines) {
+      $parts = $d -split ' ', 4
+      if ($parts.Count -lt 4) { $newRegions.Add($d); continue }
+      if (-not $baselineWindows.Contains([string]$parts[3])) { $newRegions.Add($d) }
+    }
+  }
+
+  if ($null -ne $baselineWindows) {
+    $lines.Add("hits=$($dupLines.Count) new=$($newRegions.Count)")
+  } else {
+    $lines.Add("hits=$($dupLines.Count)")
+  }
   foreach ($d in $dupLines) { $lines.Add($d) }
+  foreach ($d in $newRegions) {
+    $parts = $d -split ' ', 4
+    $lines.Add("NEWREGION $($parts[0]) $($parts[1])")
+  }
+
+  if ($null -ne $baselineWindows) {
+    if ($newRegions.Count -gt 0) {
+      $lines.Add("RESULT: DUPLICATE (hits=$($dupLines.Count) new=$($newRegions.Count))")
+      return [pscustomobject]@{ ExitCode = 1; Lines = $lines; Hits = $dupLines.Count; New = $newRegions.Count; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
+    }
+    $lines.Add("RESULT: CLEAN (files=$($names.Count) windows=$windowsOut new=0)")
+    return [pscustomobject]@{ ExitCode = 0; Lines = $lines; Hits = $dupLines.Count; New = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
+  }
+
   if ($dupLines.Count -gt 0) {
     $lines.Add("RESULT: DUPLICATE (hits=$($dupLines.Count))")
-    return [pscustomobject]@{ ExitCode = 1; Lines = $lines; Hits = $dupLines.Count; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
+    return [pscustomobject]@{ ExitCode = 1; Lines = $lines; Hits = $dupLines.Count; New = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
   }
   $lines.Add("RESULT: CLEAN (files=$($names.Count) windows=$windowsOut)")
-  return [pscustomobject]@{ ExitCode = 0; Lines = $lines; Hits = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
+  return [pscustomobject]@{ ExitCode = 0; Lines = $lines; Hits = 0; New = 0; Files = $names.Count; Chars = $charsOut; Windows = $windowsOut }
 }
 
 $realRoot = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
@@ -414,9 +492,9 @@ if ($SelfTest) {
   function Report-Control {
     param([int]$K, [string]$Name, [bool]$Pass, [string]$Detail)
     if ($Pass) {
-      Write-Output ("CONTROL {0}/9 {1} PASS ({2})" -f $K, $Name, $Detail)
+      Write-Output ("CONTROL {0}/10 {1} PASS ({2})" -f $K, $Name, $Detail)
     } else {
-      Write-Output ("CONTROL {0}/9 {1} FAIL ({2})" -f $K, $Name, $Detail)
+      Write-Output ("CONTROL {0}/10 {1} FAIL ({2})" -f $K, $Name, $Detail)
       $script:fail++
     }
   }
@@ -556,14 +634,67 @@ if ($SelfTest) {
     } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
   } catch { Report-Control -K 9 -Name 'empty-universe' -Pass $false -Detail ("error: $($_.Exception.Message)") }
 
+  # C10 - DELTA MODE, both directions (the amended AC2 control): a current region
+  # that IS a baseline region reads new=0 and exits 0, a region the baseline does
+  # not carry reads new=1 and exits 1, and an absent or empty baseline fails CLOSED.
+  try {
+    $tree = New-SyntheticDupTree
+    $basePath = Join-Path ([System.IO.Path]::GetTempPath()) ("fredo-dup-base-" + [Guid]::NewGuid().ToString('N') + ".txt")
+    try {
+      $blockA = Get-SyntheticWords -Length 200
+      $pd = Join-Path $tree 'docs/agentic-pipeline/playbooks'
+      $rd = Join-Path $tree 'docs/agentic-pipeline/reference'
+      Add-TextToFile -Path (Join-Path $pd 'developer.md') -Text $blockA
+      Add-TextToFile -Path (Join-Path $pd 'auditor.md') -Text $blockA
+
+      # The baseline is taken from the ABSOLUTE run's own output, so the producer
+      # and the consumer of the format are the same code path.
+      $abs = Get-DuplicationResult -Root $tree -Width $w -Excluded $Excluded
+      $baseRows = @()
+      foreach ($l in $abs.Lines) {
+        if ($l -notmatch '^DUPLICATE ') { continue }
+        $parts = $l -split ' ', 4
+        $baseRows += ([string]$parts[0] + "`t" + [string]$parts[1] + "`t" + [string]$parts[3])
+      }
+      if ($baseRows.Count -ne 1) { throw "the absolute run produced $($baseRows.Count) region(s), expected 1 - the baseline fixture is not isolated" }
+      Set-Content -LiteralPath $basePath -Value ($baseRows -join "`r`n") -Encoding ASCII
+
+      # (a) every current region is a baseline region -> new=0, exit 0.
+      $same = Get-DuplicationResult -Root $tree -Width $w -Excluded $Excluded -BaselinePath $basePath
+      $sameText = $same.Lines -join "`n"
+      $okSame = ($same.ExitCode -eq 0) -and ($same.New -eq 0) -and ($same.Hits -eq 1) -and ($sameText -match 'hits=1 new=0') -and ($sameText -match 'RESULT: CLEAN \(files=\d+ windows=\d+ new=0\)')
+
+      # (b) a NEW region -> new=1, exit 1, and it is NAMED.
+      $blockB = Get-SyntheticWords -Length 200 -Seed 4242
+      Add-TextToFile -Path (Join-Path $rd 'developer-guidance.md') -Text $blockB
+      Add-TextToFile -Path (Join-Path $rd 'auditor-guidance.md') -Text $blockB
+      $grown = Get-DuplicationResult -Root $tree -Width $w -Excluded $Excluded -BaselinePath $basePath
+      $grownText = $grown.Lines -join "`n"
+      $okGrown = ($grown.ExitCode -eq 1) -and ($grown.New -eq 1) -and ($grownText -match 'hits=2 new=1') -and ($grownText -match 'NEWREGION ') -and ($grownText -match 'RESULT: DUPLICATE \(hits=2 new=1\)')
+
+      # (c) an EMPTY baseline and an ABSENT baseline both fail closed.
+      Set-Content -LiteralPath $basePath -Value '' -Encoding ASCII
+      $empty = Get-DuplicationResult -Root $tree -Width $w -Excluded $Excluded -BaselinePath $basePath
+      $okEmpty = ($empty.ExitCode -eq 2) -and (($empty.Lines -join "`n") -match 'baseline is empty')
+      $missing = Get-DuplicationResult -Root $tree -Width $w -Excluded $Excluded -BaselinePath ($basePath + '.does-not-exist')
+      $okMissing = ($missing.ExitCode -eq 2) -and (($missing.Lines -join "`n") -match 'baseline not found')
+
+      $ok = $okSame -and $okGrown -and $okEmpty -and $okMissing
+      Report-Control -K 10 -Name 'delta-mode' -Pass $ok -Detail ("baseline-hit exit=$($same.ExitCode) new=$($same.New); new-region exit=$($grown.ExitCode) new=$($grown.New); empty exit=$($empty.ExitCode); absent exit=$($missing.ExitCode)")
+    } finally {
+      Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $basePath -Force -ErrorAction SilentlyContinue
+    }
+  } catch { Report-Control -K 10 -Name 'delta-mode' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
   if ($script:fail -gt 0) {
     Write-Output "RESULT: FAILED ($($script:fail) control(s) did not pass)"
     exit 1
   }
-  Write-Output "RESULT: CLEAN (9 controls)"
+  Write-Output "RESULT: CLEAN (10 controls)"
   exit 0
 }
 
-$result = Get-DuplicationResult -Root $realRoot -Width ([int]$Bounds.VerbatimBlockChars) -Excluded $Excluded
+$result = Get-DuplicationResult -Root $realRoot -Width ([int]$Bounds.VerbatimBlockChars) -Excluded $Excluded -BaselinePath $Baseline
 foreach ($line in $result.Lines) { Write-Output $line }
 exit $result.ExitCode

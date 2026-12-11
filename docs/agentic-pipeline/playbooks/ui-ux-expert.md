@@ -174,4 +174,4 @@ Apply:
 - docs/agentic-pipeline/artifacts.md#implementation-plan-issue
 - docs/agentic-pipeline/github.md
 - .opencode/skills/frontend-design/SKILL.md#the-color-rule
-- references.md
+- references.md — query it with the `references-query` skill; never read it whole

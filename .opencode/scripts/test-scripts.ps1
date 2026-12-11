@@ -17544,6 +17544,300 @@ Test-Script "playbook-ceilings: row-removed" {
   }
 }
 
+# --- Shed-rule map (#3406 AC3): ONE predicate per arm, driven by its planted control ---
+$TrimInventory = "research/spikes/3406-playbook-trim/inventory.md"
+
+# P1/P2: the pre-trim heading and id sets recorded in the inventory are a SUBSET of the
+# shipped playbook's. The inventory is the ONLY baseline record, so a lost heading or id
+# reddens by name without needing git.
+function Get-TrimCensusDefects {
+  param([string]$InventoryPath, [string]$PlaybookPath, [string]$Name)
+  $defects = @()
+  $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $InventoryPath).Path)
+  $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PlaybookPath).Path)
+  $curHeads = @()
+  foreach ($m in [regex]::Matches($text, '(?m)^#{2,3} (.*)$')) { $curHeads += $m.Groups[1].Value.TrimEnd() }
+  $curIds = @()
+  foreach ($m in [regex]::Matches($text, 'G-\d{3}')) { $curIds += $m.Value }
+  $bm = [regex]::Match($inv, "(?s)BEGIN HEADINGS " + [regex]::Escape($Name) + "\r?\n(.*?)\r?\nEND HEADINGS")
+  $im = [regex]::Match($inv, "(?s)BEGIN IDS " + [regex]::Escape($Name) + "\r?\n(.*?)\r?\nEND IDS")
+  if (-not $bm.Success) { return @("${Name}: no HEADINGS baseline block in the inventory") }
+  if (-not $im.Success) { return @("${Name}: no IDS baseline block in the inventory") }
+  foreach ($h in @($bm.Groups[1].Value -split "`r?`n" | Where-Object { $_ -ne '' })) {
+    if ($curHeads -notcontains $h) { $defects += "${Name}: heading LOST: $h" }
+  }
+  foreach ($i in @($im.Groups[1].Value -split "`r?`n" | Where-Object { $_ -ne '' })) {
+    if ($curIds -notcontains $i) { $defects += "${Name}: id LOST: $i" }
+  }
+  return $defects
+}
+
+# The closed-world scope table: every governed *.md on disk appears with a disposition, and
+# every `trimmed` row carries at least one shed-rule row.
+function Get-ScopeTableDefects {
+  param([string]$InventoryPath, [string]$PlaybookDir)
+  $defects = @()
+  $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $InventoryPath).Path)
+  $onDisk = @(Get-ChildItem -LiteralPath $PlaybookDir -Filter '*.md' -File | Where-Object { $_.Name -ne 'references.md' } | ForEach-Object { $_.Name } | Sort-Object)
+  if ($onDisk.Count -lt 11) { $defects += "the playbook directory holds $($onDisk.Count) governed files, expected at least 11" }
+  foreach ($n in $onDisk) {
+    if ($inv -notmatch ('(?m)^\| `' + [regex]::Escape($n) + '` \|')) { $defects += "scope table: '$n' appears with no disposition (a playbook added later must be adopted, not exempted)" }
+  }
+  foreach ($row in [regex]::Matches($inv, '(?m)^\| `([a-z0-9-]+\.md)` \| (trimmed|ratchet)[^|]*\| ([^|]*)\|')) {
+    $n = $row.Groups[1].Value
+    $disp = $row.Groups[2].Value
+    if ($disp -eq 'trimmed') {
+      $rows = ([regex]::Matches($inv, '(?m)^\| \d+ \| ' + [regex]::Escape($n) + ':\d+ \|')).Count
+      if ($rows -lt 1) { $defects += "scope table: '$n' is trimmed but carries no shed-rule row" }
+    }
+  }
+  return $defects
+}
+
+# One destination per rule key: a key listed twice with a different destination is two homes.
+function Get-SingleHomeDefects {
+  param([string]$InventoryPath, [string]$PlaybookDir, [string]$ReferenceDir, [string]$StorePath)
+  $defects = @()
+  $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $InventoryPath).Path)
+  $rows = [regex]::Matches($inv, '(?m)^\| (\d+) \| ([a-z0-9-]+\.md):(\d+) \| ([^|]*) \| ([^|]*) \| ([^|]*) \| ([A-Z]+) \| ([^|]*) \| ([^|]*) \|')
+  if ($rows.Count -lt 1) { return @("the inventory carries no shed-rule rows - the map is empty") }
+  $seen = @{}
+  foreach ($r in $rows) {
+    $file = $r.Groups[2].Value
+    $key = $r.Groups[5].Value.Trim()
+    $kind = $r.Groups[7].Value.Trim()
+    $anchor = $r.Groups[8].Value.Trim()
+    if ($seen.ContainsKey($key)) {
+      if ($seen[$key] -ne $kind) { $defects += "rule key '$key' resolves to two destinations ($($seen[$key]) and $kind)" }
+    } else { $seen[$key] = $kind }
+    $pb = Join-Path $PlaybookDir $file
+    if (-not (Test-Path -LiteralPath $pb)) { $defects += "row $($r.Groups[1].Value): playbook missing: $file"; continue }
+    $pbText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $pb).Path)
+    switch ($kind) {
+      'STORE' {
+        $ids = $r.Groups[6].Value.Trim()
+        $first = @($ids -split ',' | ForEach-Object { $_.Trim() })[0]
+        if ([string]::IsNullOrWhiteSpace($first)) { $defects += "row $($r.Groups[1].Value): STORE row names no id"; break }
+        $store = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $StorePath).Path)
+        if ($store -notmatch ('(?m)^### ' + [regex]::Escape($first) + ':')) { $defects += "row $($r.Groups[1].Value): the store carries no record $first (the claimed home does not exist)" }
+        if ($pbText -notmatch [regex]::Escape($first)) { $defects += "row $($r.Groups[1].Value): $file no longer cites $first (the rule lost its id at wake)" }
+      }
+      'CORE' {
+        if ($pbText -notmatch '(?m)^## Guardrails') { $defects += "row $($r.Groups[1].Value): CORE anchor section missing in $file" }
+      }
+      'REFERENCE' {
+        if ($anchor -notmatch 'reference/') { $defects += "row $($r.Groups[1].Value): REFERENCE row names no reference anchor" }
+        elseif (-not (Test-Path -LiteralPath $ReferenceDir)) { $defects += "row $($r.Groups[1].Value): the reference directory is absent" }
+      }
+      default { $defects += "row $($r.Groups[1].Value): unknown destination kind '$kind'" }
+    }
+  }
+  return $defects
+}
+
+# The two equations: the removed-line reconciliation, and the store-hit partition re-derived
+# from the store itself (not read back from the table).
+function Get-PartitionDefects {
+  param([string]$InventoryPath, [string]$StorePath)
+  $defects = @()
+  $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $InventoryPath).Path)
+  $reconRows = 0
+  foreach ($r in [regex]::Matches($inv, '(?m)^\| ([a-z0-9-]+\.md) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|')) {
+    $reconRows++
+    $removed = [int]$r.Groups[2].Value
+    $rows = [int]$r.Groups[3].Value
+    $inplace = [int]$r.Groups[4].Value
+    $residual = [int]$r.Groups[5].Value
+    if ($residual -ne 0) { $defects += "reconciliation: $($r.Groups[1].Value) residual=$residual (must be 0)" }
+    if (($rows + $inplace) -ne $removed) { $defects += "reconciliation: $($r.Groups[1].Value) rows($rows)+inplace($inplace) != removed($removed)" }
+  }
+  if ($reconRows -lt 3) { $defects += "reconciliation: $reconRows row(s), expected one per trimmed playbook" }
+
+  # Re-derive the store partition and compare with the inventory's table.
+  $storeLines = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $StorePath).Path)
+  $recs = @()
+  $cur = $null
+  foreach ($l in $storeLines) {
+    if ($l -match '^### G-\d{3}:') {
+      if ($null -ne $cur) { $recs += $cur }
+      $cur = @{ Head = $l; Body = (New-Object System.Collections.Generic.List[string]) }
+    } elseif ($null -ne $cur) { $cur.Body.Add($l) }
+  }
+  if ($null -ne $cur) { $recs += $cur }
+  foreach ($f in @('orchestrator.md','tester.md','qa-expert.md','software-architect.md','developer.md','auditor.md')) {
+    $total = 0; $c2 = 0; $c1 = 0
+    $path = 'playbooks/' + $f
+    foreach ($rec in $recs) {
+      $hit = ($rec.Head -match [regex]::Escape($path))
+      if (-not $hit) { foreach ($bl in $rec.Body) { if ($bl -match [regex]::Escape($path)) { $hit = $true; break } } }
+      if (-not $hit) { continue }
+      $total++
+      $addr = $false; $hasHome = $false
+      foreach ($bl in @($rec.Head) + @($rec.Body)) {
+        if ($bl -match ([regex]::Escape($path) + ':[0-9]+')) { $addr = $true }
+        if ($bl -match 'home:' -and $bl -match [regex]::Escape($path)) { $hasHome = $true }
+      }
+      if ($addr) { $c2++ } elseif ($hasHome) { $c1++ }
+    }
+    $c3 = $total - $c1 - $c2
+    $m = [regex]::Match($inv, '(?m)^\| ' + [regex]::Escape($f) + ' \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$')
+    if (-not $m.Success) { $defects += "partition: no inventory row for $f"; continue }
+    $iTotal = [int]$m.Groups[1].Value; $iC1 = [int]$m.Groups[2].Value; $iC2 = [int]$m.Groups[3].Value; $iC3 = [int]$m.Groups[4].Value
+    if (($iC1 + $iC2 + $iC3) -ne $iTotal) { $defects += "partition: $f inventory equation $iC1+$iC2+$iC3 != $iTotal" }
+    if ($total -ne $iTotal -or $c1 -ne $iC1 -or $c2 -ne $iC2) { $defects += "partition: $f re-derived total=$total c1=$c1 c2=$c2 differs from the recorded $iTotal/$iC1/$iC2" }
+  }
+  # AC2 arithmetic: resolved + retained == 89.
+  $am = [regex]::Match($inv, '89 baseline regions = \*\*(\d+) resolved\*\* \+ \*\*(\d+) retained\*\*')
+  if (-not $am.Success) { $defects += "AC2: the disposition arithmetic line is absent" }
+  elseif (([int]$am.Groups[1].Value + [int]$am.Groups[2].Value) -ne 89) { $defects += "AC2: resolved($($am.Groups[1].Value)) + retained($($am.Groups[2].Value)) != 89" }
+  return $defects
+}
+
+Test-Script "trim-loss: heading-and-id-census (P1+P2, closed scope table)" {
+  if (-not (Test-Path -LiteralPath $TrimInventory)) { throw "inventory missing: $TrimInventory" }
+  $defects = @()
+  $checked = 0
+  foreach ($n in @('software-architect.md','developer.md','auditor.md')) {
+    $p = "docs/agentic-pipeline/playbooks/$n"
+    if (-not (Test-Path -LiteralPath $p)) { throw "trimmed playbook missing: $p" }
+    $defects += @(Get-TrimCensusDefects -InventoryPath $TrimInventory -PlaybookPath $p -Name $n)
+    $checked++
+  }
+  $defects += @(Get-ScopeTableDefects -InventoryPath $TrimInventory -PlaybookDir "docs/agentic-pipeline/playbooks")
+  if ($defects.Count -gt 0) { throw "census failed ($($defects.Count)): $($defects -join '; ')" }
+  return "$checked playbooks: every pre-trim heading and id still present; scope table closed over the directory"
+}
+
+Test-Script "trim-loss: home-subject-census (P3, one receiver per rule key)" {
+  if (-not (Test-Path -LiteralPath $TrimInventory)) { throw "inventory missing: $TrimInventory" }
+  $defects = @(Get-SingleHomeDefects -InventoryPath $TrimInventory -PlaybookDir "docs/agentic-pipeline/playbooks" -ReferenceDir "docs/agentic-pipeline/reference" -StorePath "docs/agentic-pipeline/playbooks/references.md")
+  $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $TrimInventory).Path)
+  $rows = ([regex]::Matches($inv, '(?m)^\| \d+ \| [a-z0-9-]+\.md:\d+ \|')).Count
+  if ($defects.Count -gt 0) { throw "single-home census failed ($($defects.Count)): $($defects -join '; ')" }
+  return "$rows shed-rule rows re-executed; every destination resolves, no rule key resolves to two homes"
+}
+
+Test-Script "trim-loss: disposition-partition (recon equation + store partition re-derived)" {
+  if (-not (Test-Path -LiteralPath $TrimInventory)) { throw "inventory missing: $TrimInventory" }
+  $defects = @(Get-PartitionDefects -InventoryPath $TrimInventory -StorePath "docs/agentic-pipeline/playbooks/references.md")
+  if ($defects.Count -gt 0) { throw "partition failed ($($defects.Count)): $($defects -join '; ')" }
+  return "3 reconciliation rows at residual=0; the 6-file store partition re-derived and equal; 89 = resolved + retained"
+}
+
+Test-Script "shed-receivers: planted-loss (P1/P2, the recon equation and a vanished home)" {
+  $Probe = ".opencode/tmp/harness-trim-ploss"
+  if (Test-Path -LiteralPath $Probe) { Remove-Item -LiteralPath $Probe -Recurse -Force }
+  New-Item -ItemType Directory -Path $Probe -Force | Out-Null
+  try {
+    # arm 1: a retired HEADING reddens the census.
+    $pb = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath "docs/agentic-pipeline/playbooks/auditor.md").Path)
+    $pb2 = $pb -replace '(?m)^## Guardrails\r?\n', "## Guardrails Retired`n"
+    if ($pb2 -eq $pb) { throw "arm 1 could not retire the Guardrails heading - the control is not aimed" }
+    $scratchPb = Join-Path $Probe 'auditor.md'
+    [System.IO.File]::WriteAllText($scratchPb, $pb2)
+    $d1 = @(Get-TrimCensusDefects -InventoryPath $TrimInventory -PlaybookPath $scratchPb -Name 'auditor.md')
+    if (($d1 -join ' ') -notmatch 'heading LOST: Guardrails') { throw "arm 1: a retired heading was NOT reported (got: $($d1 -join '; '))" }
+
+    # arm 2: a retired ID reddens the census, by name.
+    $pb3 = $pb -replace 'G-536', 'G-000'
+    $scratchPb2 = Join-Path $Probe 'auditor2.md'
+    [System.IO.File]::WriteAllText($scratchPb2, $pb3)
+    $d2 = @(Get-TrimCensusDefects -InventoryPath $TrimInventory -PlaybookPath $scratchPb2 -Name 'auditor.md')
+    if (($d2 -join ' ') -notmatch 'id LOST: G-536') { throw "arm 2: a retired id was NOT reported (got: $($d2 -join '; '))" }
+
+    # arm 3: one deleted inventory row moves the reconciliation off zero.
+    $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $TrimInventory).Path)
+    $line = [regex]::Match($inv, '(?m)^\| \d+ \| auditor\.md:\d+ \|[^\r\n]*\r?\n')
+    if (-not $line.Success) { throw "arm 3: no auditor row found to delete" }
+    $scratchInv = Join-Path $Probe 'inventory.md'
+    [System.IO.File]::WriteAllText($scratchInv, $inv.Remove($line.Index, $line.Length))
+    $d3 = @(Get-PartitionDefects -InventoryPath $scratchInv -StorePath "docs/agentic-pipeline/playbooks/references.md")
+    if (($d3 -join ' ') -notmatch 'residual=') { throw "arm 3: a deleted row did NOT move the reconciliation (got: $($d3 -join '; '))" }
+
+    # arm 4: a rule whose home no longer exists is reported by key.
+    $inv4 = $inv -replace '(?m)^(\| \d+ \| auditor\.md:\d+ \| [^|]* \| [^|]* \| )G-536', '${1}G-999'
+    if ($inv4 -eq $inv) { throw "arm 4: could not point a STORE row at an absent record" }
+    $scratchInv2 = Join-Path $Probe 'inventory4.md'
+    [System.IO.File]::WriteAllText($scratchInv2, $inv4)
+    $d4 = @(Get-SingleHomeDefects -InventoryPath $scratchInv2 -PlaybookDir "docs/agentic-pipeline/playbooks" -ReferenceDir "docs/agentic-pipeline/reference" -StorePath "docs/agentic-pipeline/playbooks/references.md")
+    if (($d4 -join ' ') -notmatch 'G-999') { throw "arm 4: a rule pointing at an absent record was NOT reported (got: $($d4 -join '; '))" }
+
+    return "4 arms reddened and NAMED: heading, id, deleted row (residual), absent record"
+  } finally { Remove-Item -LiteralPath $Probe -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Test-Script "shed-receivers: planted-duplicate (two instruments, one planted world)" {
+  $Probe = ".opencode/tmp/harness-trim-pdup"
+  if (Test-Path -LiteralPath $Probe) { Remove-Item -LiteralPath $Probe -Recurse -Force }
+  $pd = Join-Path $Probe 'docs/agentic-pipeline/playbooks'
+  $rd = Join-Path $Probe 'docs/agentic-pipeline/reference'
+  New-Item -ItemType Directory -Path $pd -Force | Out-Null
+  New-Item -ItemType Directory -Path $rd -Force | Out-Null
+  try {
+    # copy the served text so the plant is the ONLY difference from the shipped tree
+    foreach ($f in @(Get-ChildItem -LiteralPath "docs/agentic-pipeline/playbooks" -Filter '*.md' -File)) {
+      Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $pd $f.Name) -Force
+    }
+    foreach ($f in @(Get-ChildItem -LiteralPath "docs/agentic-pipeline/reference" -Filter '*.md' -File)) {
+      Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $rd $f.Name) -Force
+    }
+    # plant one shed rule's own prose (>=160 chars) into a SECOND destination
+    $pb = [System.IO.File]::ReadAllText((Join-Path $pd 'auditor.md'))
+    $m = [regex]::Match($pb, '(?m)^- \*\*(A cited record must SUPPORT its claim[^\r\n]*)$')
+    if (-not $m.Success) { throw "the planted rule was not found in the copied playbook - the control is not aimed" }
+    $text = $m.Value
+    if ($text.Length -lt 160) { throw "the planted rule is $($text.Length) chars, below the 160 bound" }
+    [System.IO.File]::AppendAllText((Join-Path $rd 'auditor-guidance.md'), "`n" + $text + "`n")
+    $out = & powershell -NoProfile -File ".opencode/scripts/check-playbook-duplication.ps1" -Root $Probe 2>&1
+    $code = $LASTEXITCODE
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($code -ne 1) { throw "the duplication predicate did not redden on a planted second destination (exit $code)`n$outStr" }
+    if ($outStr -notmatch 'DUPLICATE [^\n]*reference/auditor-guidance\.md:\d+') { throw "the predicate did not name the second destination`n$outStr" }
+    $global:LASTEXITCODE = 0
+
+    # instrument 2: the same rule id listed against two destinations reddens the map.
+    $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $TrimInventory).Path)
+    $line = [regex]::Match($inv, '(?m)^\| \d+ \| auditor\.md:\d+ \|[^\r\n]*\| STORE \|[^\r\n]*$')
+    if (-not $line.Success) { throw "no STORE row found to duplicate" }
+    $dup = $line.Value.Replace('| STORE |', '| REFERENCE |')
+    $scratchInv = Join-Path $Probe 'inventory.md'
+    [System.IO.File]::WriteAllText($scratchInv, $inv + $dup + "`n")
+    $d = @(Get-SingleHomeDefects -InventoryPath $scratchInv -PlaybookDir "docs/agentic-pipeline/playbooks" -ReferenceDir "docs/agentic-pipeline/reference" -StorePath "docs/agentic-pipeline/playbooks/references.md")
+    if (($d -join ' ') -notmatch 'two destinations') { throw "the map did not redden on a rule key listed twice (got: $($d -join '; '))" }
+    return "planted rule reddened BOTH instruments: the duplication predicate (naming the second file) and the single-home map"
+  } finally { Remove-Item -LiteralPath $Probe -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Test-Script "references-query P14: playbook References route (last line, <=130 chars, negative control)" {
+  $playbooks = @(Get-ChildItem -LiteralPath "docs/agentic-pipeline/playbooks" -Filter '*.md' -File | Where-Object { $_.Name -ne 'references.md' } | Sort-Object -Property Name)
+  if ($playbooks.Count -ne 11) { throw "the governed set is $($playbooks.Count) playbooks, expected 11" }
+  $defects = @()
+  $lengths = @()
+  foreach ($f in $playbooks) {
+    $text = [System.IO.File]::ReadAllText($f.FullName)
+    foreach ($d in @(Get-RefRouteDefect -Label $f.Name -Text $text)) { $defects += $d }
+    $lines = $text -split "`r?`n"
+    $at = -1
+    for ($i = 0; $i -lt $lines.Length; $i++) { if ($lines[$i] -match '^## References') { $at = $i; break } }
+    if ($at -lt 0) { $defects += "$($f.Name): no ## References section"; continue }
+    $last = ''
+    for ($i = $at + 1; $i -lt $lines.Length; $i++) {
+      if ($lines[$i] -match '^## ') { break }
+      if ($lines[$i].Trim() -ne '') { $last = $lines[$i].Trim() }
+    }
+    if ($last -notmatch 'references\.md') { $defects += "$($f.Name): the LAST line of ## References is not the store bullet ('$last')" }
+    if ($last.Length -gt 130) { $defects += "$($f.Name): the store bullet is $($last.Length) chars, over the 130 bound" }
+    if ($last -match 'references-query' -eq $false) { $defects += "$($f.Name): the store bullet names no query route" }
+    $lengths += "$($f.Name)=$($last.Length)"
+  }
+  if ($defects.Count -gt 0) { throw "route census failed ($($defects.Count)): $($defects -join '; ')" }
+  # NEGATIVE CONTROL: the retired bare bullet must redden the SAME predicate.
+  $pre = "## References`n- docs/agentic-pipeline/principles.md`n- references.md`n"
+  $control = @(Get-RefRouteDefect -Label "control:retired" -Text $pre)
+  if ($control.Count -lt 1) { throw "the retired bare-read bullet was NOT caught - the census cannot discriminate" }
+  return "11/11 playbooks: route named, bullet last, lengths [$($lengths -join ', ')]; retired form caught"
+}
+
 # --- Playbook prose duplication (Spec #3406, AC2) ---
 # The predicate is a whole-tree property, so its pins are the CONTROLS: the
 # self-test count (a deleted control reddens by name) and one two-world planted
@@ -17557,9 +17851,29 @@ Test-Script "playbook-duplication: selftest-count" {
   $code = $LASTEXITCODE
   $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "expected exit 0 from -SelfTest, got $code`n$outStr" }
-  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(9 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (9 controls)'`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(10 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (10 controls)'`n$outStr" }
   $global:LASTEXITCODE = 0
-  return "self-test printed RESULT: CLEAN (9 controls)"
+  return "self-test printed RESULT: CLEAN (10 controls)"
+}
+
+# The delta form (the amended AC2): the shipped tree is judged against the committed
+# baseline, so a NEW region reddens while the recorded 89 regions are retention. The
+# absolute form is red on this tree by measurement (89 pre-existing regions), which is
+# exactly why this pin reads `new`, never `hits`.
+Test-Script "playbook-duplication: pristine (delta form, new=0)" {
+  if (-not (Test-Path -LiteralPath $PlaybookDupScript)) { throw "checker missing: $PlaybookDupScript" }
+  $baseline = "research/spikes/3406-playbook-trim/baseline.txt"
+  if (-not (Test-Path -LiteralPath $baseline)) { throw "the committed baseline is missing: $baseline" }
+  $out = & powershell -NoProfile -File $PlaybookDupScript -Baseline $baseline 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "expected exit 0 in delta mode, got $code`n$outStr" }
+  if ($outStr -notmatch '(?m)^POPULATION files=\d+ chars=\d+ windows=\d+ excluded=references\.md\s*$') { throw "missing the population line`n$outStr" }
+  if ($outStr -notmatch '(?m)^hits=\d+ new=0\s*$') { throw "delta mode did not report new=0`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(files=\d+ windows=\d+ new=0\)\s*$') { throw "missing the delta clean result`n$outStr" }
+  if ($outStr -match '(?m)^NEWREGION ') { throw "a region outside the committed baseline exists`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "delta mode: hits>0 allowed, new=0, exit 0 against the committed baseline"
 }
 
 Test-Script "playbook-duplication: planted-control (two worlds, one predicate)" {

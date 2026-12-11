@@ -119,6 +119,6 @@ The runtime authority is non-negotiable and has no owner exemption: during a run
 - docs/agentic-pipeline/state-machine.md (the action API, the phase model, the event schema, the metric catalog)
 - docs/agentic-pipeline/permissions.md (deny-by-default, `set-permission`, the `external_directory` map)
 - docs/agentic-pipeline/common-rules.md (document in the same pass)
-- docs/agentic-pipeline/playbooks/references.md
 - .opencode/scripts/test-scripts.ps1 (the gate every state-machine edit must pass)
 - research/26-kalman-filter-self-improvement.md, research/27-self-improvement-measurement-audit.md (the outcome-capture gap: `feature.revised`, `human.review`, `guard.fired` identity)
+- references.md — query it with the `references-query` skill; never read it whole
