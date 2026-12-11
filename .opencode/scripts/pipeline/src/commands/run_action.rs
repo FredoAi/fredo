@@ -31,6 +31,7 @@ pub(crate) fn run_action(a: &ActionArgs) -> anyhow::Result<()> {
         "tests-commit" => tests_commit::run(a)?,
         "prune" => prune::run(a)?,
         "metrics" => metrics::run(a)?,
+        "build-identity" => build_identity::run(a)?,
         "audit" => audit::run(a)?,
         "audit-record" => audit_record::run(a)?,
         "upload-evidence" => upload_evidence::run(a)?,

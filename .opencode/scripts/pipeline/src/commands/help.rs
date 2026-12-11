@@ -59,6 +59,7 @@ pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "tests-commit", gate: ActionGate::Roles(&["tester", "orchestrator"]) },
     ActionSpec { name: "prune", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "metrics", gate: ActionGate::Any },
+    ActionSpec { name: "build-identity", gate: ActionGate::Any },
     ActionSpec { name: "audit", gate: ActionGate::Any },
     ActionSpec { name: "audit-record", gate: ActionGate::Roles(&["auditor"]) },
     ActionSpec { name: "upload-evidence", gate: ActionGate::Roles(&["tester", "orchestrator"]) },

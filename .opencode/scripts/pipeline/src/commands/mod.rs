@@ -34,6 +34,7 @@ pub(crate) mod tokens;
 pub(crate) mod tests_commit;
 pub(crate) mod triage_init;
 pub(crate) mod metrics;
+pub(crate) mod build_identity;
 pub(crate) mod audit;
 pub(crate) mod health;
 pub(crate) mod improvement;
