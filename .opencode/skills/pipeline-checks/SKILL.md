@@ -211,6 +211,13 @@ script (two levels above `$PSScriptRoot`), so it measures the same in the repo r
 in a `.worktrees/<N>` checkout; playbooks are read at
 `<Root>/docs/agentic-pipeline/playbooks`.
 
+`ondisk` in the TABLE line counts the GOVERNED playbooks present on disk (the `*.md`
+files minus the named exclusion): a clean tree reads `ondisk == entries == compared`; an
+extra unrecorded `*.md` raises `ondisk` above `entries`, and a recorded-but-absent
+playbook leaves `ondisk` below `entries` - both fail closed with exit 2 naming the
+offender. The excluded `references.md` is never counted, and its ABSENCE is itself a
+fail-closed error (the exclusion is a POSITIVE presence check, not a subtraction).
+
 - **Output, one line each - five families:**
   - `ROOT=<resolved absolute root>`
   - `TABLE measuredAt=<40-hex> entries=<n> ondisk=<n> compared=<n> excluded=references.md`

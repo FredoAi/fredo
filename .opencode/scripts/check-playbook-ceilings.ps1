@@ -142,7 +142,12 @@ function Get-CeilingResult {
     }
   }
 
-  $tableLine = "TABLE measuredAt=$MeasuredAt entries=$($entries.Count) ondisk=$($onDisk.Count) compared=$compared excluded=$(@($Excluded) -join ',')"
+  # ondisk counts the GOVERNED playbooks present (the *.md files MINUS the named
+  # exclusion), so a clean tree reads ondisk == entries. An extra unrecorded *.md
+  # raises it above entries (direction 1); a recorded-but-absent playbook leaves it
+  # below entries (direction 2). references.md is never counted, and its ABSENCE is a
+  # positive-presence fail-closed problem above - the exclusion is not a subtraction.
+  $tableLine = "TABLE measuredAt=$MeasuredAt entries=$($entries.Count) ondisk=$($governedOnDisk.Count) compared=$compared excluded=$(@($Excluded) -join ',')"
   $lines.Add($tableLine)
 
   if ($problems.Count -gt 0) {
@@ -206,7 +211,9 @@ if ($SelfTest) {
     $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
     try {
       $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
-      $ok = ($r.ExitCode -eq 0) -and ($r.Violations -eq 0) -and (($r.Lines -join "`n") -match 'RESULT: WITHIN CEILINGS')
+      $text = $r.Lines -join "`n"
+      # ondisk=11: the pristine scratch tree holds 11 GOVERNED files (references.md is excluded).
+      $ok = ($r.ExitCode -eq 0) -and ($r.Violations -eq 0) -and ($text -match 'TABLE measuredAt=[0-9a-f]{40} entries=11 ondisk=11 compared=11 excluded=references\.md') -and ($text -match 'RESULT: WITHIN CEILINGS')
       Report-Control -K 1 -Name 'pristine-tree' -Pass $ok -Detail ("exit=$($r.ExitCode) violations=$($r.Violations)")
     } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
   } catch { Report-Control -K 1 -Name 'pristine-tree' -Pass $false -Detail ("error: $($_.Exception.Message)") }
@@ -266,7 +273,8 @@ if ($SelfTest) {
       Set-Content -LiteralPath (Join-Path $dir 'zz-unrecorded-playbook.md') -Value 'x' -Encoding ASCII
       $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
       $text = $r.Lines -join "`n"
-      $ok = ($r.ExitCode -eq 2) -and ($text -match 'zz-unrecorded-playbook\.md') -and ($text -match 'RESULT: FAIL-CLOSED')
+      # ondisk=12 vs entries=11: the extra unrecorded *.md raises the governed on-disk count.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match 'zz-unrecorded-playbook\.md') -and ($text -match 'entries=11 ondisk=12') -and ($text -match 'RESULT: FAIL-CLOSED')
       Report-Control -K 15 -Name 'extra-file' -Pass $ok -Detail ("exit=$($r.ExitCode)")
     } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
   } catch { Report-Control -K 15 -Name 'extra-file' -Pass $false -Detail ("error: $($_.Exception.Message)") }
@@ -281,7 +289,8 @@ if ($SelfTest) {
       Remove-Item -LiteralPath (Join-Path $dir $removed) -Force
       $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
       $text = $r.Lines -join "`n"
-      $ok = ($r.ExitCode -eq 2) -and ($text -match [regex]::Escape($removed)) -and ($text -match 'RESULT: FAIL-CLOSED')
+      # ondisk=10 vs entries=11: the removed recorded playbook leaves ondisk below entries.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match [regex]::Escape($removed)) -and ($text -match 'entries=11 ondisk=10') -and ($text -match 'RESULT: FAIL-CLOSED')
       Report-Control -K 16 -Name 'removed-member' -Pass $ok -Detail ("exit=$($r.ExitCode)")
     } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
   } catch { Report-Control -K 16 -Name 'removed-member' -Pass $false -Detail ("error: $($_.Exception.Message)") }
@@ -314,7 +323,8 @@ if ($SelfTest) {
       Remove-Item -LiteralPath (Join-Path $dir 'references.md') -Force
       $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
       $text = $r.Lines -join "`n"
-      $ok = ($r.ExitCode -eq 2) -and ($text -match 'references\.md') -and ($text -match 'RESULT: FAIL-CLOSED')
+      # references.md is EXCLUDED (never counted), so governed ondisk stays 11; its absence is still fail-closed.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match 'references\.md') -and ($text -match 'entries=11 ondisk=11') -and ($text -match 'RESULT: FAIL-CLOSED')
       Report-Control -K 19 -Name 'exclusion-absent' -Pass $ok -Detail ("exit=$($r.ExitCode)")
     } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
   } catch { Report-Control -K 19 -Name 'exclusion-absent' -Pass $false -Detail ("error: $($_.Exception.Message)") }
