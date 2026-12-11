@@ -537,6 +537,40 @@ The long form of the receipt rules the playbook states in one line each.
   that code path, and an owner. That four-part record lets the audit rule it a residual instead of
   stalling.
 
+## sweeps
+
+- **A sweep's file set is the search that was executed and its printed output, never a list carried
+  forward (G-444).** The plan shows the command and the result beside it, and it requires this:
+  **every result line has a disposition** — each returned path is either owned by a named sub-task
+  or set aside in writing with its reason. Writing that a set was "re-derived by grep" while
+  attaching neither the command nor what it printed is a claim dressed as a derivation, and
+  convergence hands it back. Run the enumeration twice — at authoring and again at convergence —
+  because correcting or deleting a subject changes what the next search answers, so a set taken
+  before the edits describes a tree that no longer exists.
+- **Every edit a sweep makes is a diff of MEANING, never a substitution (G-444).** Read a candidate
+  row's polarity first: a row that already states its subject ABSENT is correct and leaves
+  byte-identical, while a row stating the subject PRESENT is inverted where it stands. A substring
+  matcher sees those two as the same text, and inverting the first is the loss the sweep exists to
+  prevent. Say which rows you inverted and which were already right, then re-read one protected
+  absence row and report that it still reads as an absence.
+- **A row the sweep itself writes is diffed against its neighbours (G-444).** Where a newly authored
+  assertion and an existing row speak to the same subject, the new one is the suspect: the old rows
+  were reconciled against the shipped tree and the new one was not.
+
+## consumed-drafts
+
+- **An AC whose evidence is a written artifact names a record that outlives the round (G-415).** That
+  record is durable: the posted timeline comment, a path committed to the repository, or a scratch
+  file lying outside the set the transitions eat. Exactly four artifacts are
+  **consumed by their transition** — the developer summary, the tests-runs draft, the triage plan
+  and the fix plan — so any of them may be the authoring channel and none of them may be the
+  evidence; by the time a Tester looks, the transition that published it has carried it off.
+- **At testing, an AC-named record that is not there is an evidence-plumbing plan defect (G-415).**
+  Surface it in those words, addressed to the plan's author, and do not score the product FAIL for
+  it: the product may be wholly correct and the record merely carried away. Check each AC-evidence
+  path against the consumed set at convergence, so the defect surfaces while it is still cheap
+  rather than inside a verification round.
+
 ## plan-defects
 
 - **A row you cannot satisfy literally is ROUTED (G-466).** When a row's expected text contradicts

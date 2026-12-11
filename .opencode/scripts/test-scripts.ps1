@@ -17638,7 +17638,28 @@ function Get-ScopeTableDefects {
   return $defects
 }
 
+# Anchor normalization - ONE implementation shared by both arms, so the two sides of every
+# anchor comparison are normalized identically (G-607).
+function Get-AnchorKey {
+  param([string]$Text)
+  $t = ([string]$Text).Trim().ToLowerInvariant()
+  return ([regex]::Replace($t, '[^a-z0-9]+', ' ')).Trim()
+}
+
+# Every heading an anchor fragment may name: the ## and ### captures, each normalized.
+function Get-HeadingKeys {
+  param([string]$Text)
+  $keys = @()
+  foreach ($m in [regex]::Matches($Text, '(?m)^#{2,3} +([^#\r\n].*?)\s*$')) {
+    $keys += (Get-AnchorKey $m.Groups[1].Value)
+  }
+  return $keys
+}
+
 # One destination per rule key: a key listed twice with a different destination is two homes.
+# A destination names a FILE and a FRAGMENT, so it is proven by RESOLVING the fragment against
+# that file's own heading set (G-607) - never by the anchor carrying a path prefix, never by the
+# directory existing (a dangling fragment satisfies both).
 function Get-SingleHomeDefects {
   param([string]$InventoryPath, [string]$PlaybookDir, [string]$ReferenceDir, [string]$StorePath)
   $defects = @()
@@ -17647,6 +17668,7 @@ function Get-SingleHomeDefects {
   if ($rows.Count -lt 1) { return @("the inventory carries no shed-rule rows - the map is empty") }
   $seen = @{}
   foreach ($r in $rows) {
+    $rowNo = $r.Groups[1].Value
     $file = $r.Groups[2].Value
     $key = $r.Groups[5].Value.Trim()
     $kind = $r.Groups[7].Value.Trim()
@@ -17655,25 +17677,69 @@ function Get-SingleHomeDefects {
       if ($seen[$key] -ne $kind) { $defects += "rule key '$key' resolves to two destinations ($($seen[$key]) and $kind)" }
     } else { $seen[$key] = $kind }
     $pb = Join-Path $PlaybookDir $file
-    if (-not (Test-Path -LiteralPath $pb)) { $defects += "row $($r.Groups[1].Value): playbook missing: $file"; continue }
+    if (-not (Test-Path -LiteralPath $pb)) { $defects += "row ${rowNo}: playbook missing: $file"; continue }
     $pbText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $pb).Path)
     switch ($kind) {
       'STORE' {
         $ids = $r.Groups[6].Value.Trim()
         $first = @($ids -split ',' | ForEach-Object { $_.Trim() })[0]
-        if ([string]::IsNullOrWhiteSpace($first)) { $defects += "row $($r.Groups[1].Value): STORE row names no id"; break }
+        if ([string]::IsNullOrWhiteSpace($first)) { $defects += "row ${rowNo}: STORE row names no id"; break }
         $store = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $StorePath).Path)
-        if ($store -notmatch ('(?m)^### ' + [regex]::Escape($first) + ':')) { $defects += "row $($r.Groups[1].Value): the store carries no record $first (the claimed home does not exist)" }
-        if ($pbText -notmatch [regex]::Escape($first)) { $defects += "row $($r.Groups[1].Value): $file no longer cites $first (the rule lost its id at wake)" }
+        if ($store -notmatch ('(?m)^### ' + [regex]::Escape($first) + ':')) { $defects += "row ${rowNo}: the store carries no record $first (the claimed home does not exist)" }
+        if ($pbText -notmatch [regex]::Escape($first)) { $defects += "row ${rowNo}: $file no longer cites $first (the rule lost its id at wake)" }
       }
       'CORE' {
-        if ($pbText -notmatch '(?m)^## Guardrails') { $defects += "row $($r.Groups[1].Value): CORE anchor section missing in $file" }
+        # The anchor names a section of the row's OWN playbook - resolve the fragment there.
+        $cut = $anchor.IndexOf('#')
+        $cRel = if ($cut -ge 0) { $anchor.Substring(0, $cut) } else { '' }
+        $cFrag = if ($cut -ge 0) { $anchor.Substring($cut + 1) } else { '' }
+        $cLeaf = if ($cRel) { ($cRel -split '[\\/]')[-1] } else { '' }
+        if ([string]::IsNullOrWhiteSpace($cLeaf)) {
+          $defects += "row ${rowNo}: rule key '$key' names a CORE anchor '$anchor' that names no playbook file (the claimed home is unnamed)"
+        } elseif ($cLeaf -ne $file) {
+          $defects += "row ${rowNo}: rule key '$key' names a CORE anchor '$anchor' in '$cLeaf', not in its own playbook '$file' (the claimed home is another file)"
+        } elseif ([string]::IsNullOrWhiteSpace($cFrag)) {
+          $defects += "row ${rowNo}: rule key '$key' names a CORE anchor '$anchor' with no section fragment (the claimed section is unnamed)"
+        } else {
+          $cKey = Get-AnchorKey $cFrag
+          $cHeads = @(Get-HeadingKeys $pbText)
+          if (@($cHeads | Where-Object { $_ -eq $cKey }).Count -eq 0) {
+            $pref = @($cHeads | Where-Object { $_ -like ($cKey + ' *') })
+            if ($pref.Count -eq 0) {
+              $defects += "row ${rowNo}: rule key '$key' names a CORE anchor '#$cFrag' that no heading in $file carries (the claimed home does not exist)"
+            } elseif ($pref.Count -gt 1) {
+              $defects += "row ${rowNo}: rule key '$key' names a CORE anchor '#$cFrag' that matches $($pref.Count) headings in $file (the claimed home is ambiguous)"
+            }
+          }
+        }
       }
       'REFERENCE' {
-        if ($anchor -notmatch 'reference/') { $defects += "row $($r.Groups[1].Value): REFERENCE row names no reference anchor" }
-        elseif (-not (Test-Path -LiteralPath $ReferenceDir)) { $defects += "row $($r.Groups[1].Value): the reference directory is absent" }
+        if ($anchor -notmatch 'reference/') { $defects += "row ${rowNo}: REFERENCE row names no reference anchor"; break }
+        if (-not (Test-Path -LiteralPath $ReferenceDir)) { $defects += "row ${rowNo}: the reference directory is absent"; break }
+        $cut = $anchor.IndexOf('#')
+        $rRel = if ($cut -ge 0) { $anchor.Substring(0, $cut) } else { '' }
+        $rFrag = if ($cut -ge 0) { $anchor.Substring($cut + 1) } else { '' }
+        $rLeaf = if ($rRel) { ($rRel -split '[\\/]')[-1] } else { '' }
+        if ([string]::IsNullOrWhiteSpace($rLeaf)) {
+          $defects += "row ${rowNo}: rule key '$key' names a REFERENCE anchor '$anchor' that names no file (the claimed home is unnamed)"
+          break
+        }
+        if ([string]::IsNullOrWhiteSpace($rFrag)) {
+          $defects += "row ${rowNo}: rule key '$key' names a REFERENCE anchor '$anchor' with no section fragment (the claimed section is unnamed)"
+          break
+        }
+        $rPath = Join-Path $ReferenceDir $rLeaf
+        if (-not (Test-Path -LiteralPath $rPath)) {
+          $defects += "row ${rowNo}: rule key '$key' names a REFERENCE anchor '$anchor' whose file reference/$rLeaf does not exist (the claimed home does not exist)"
+          break
+        }
+        $rText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $rPath).Path)
+        $rKey = Get-AnchorKey $rFrag
+        if (@(Get-HeadingKeys $rText) -notcontains $rKey) {
+          $defects += "row ${rowNo}: rule key '$key' names a REFERENCE anchor '#$rFrag' that no heading in reference/$rLeaf carries (the claimed home does not exist)"
+        }
       }
-      default { $defects += "row $($r.Groups[1].Value): unknown destination kind '$kind'" }
+      default { $defects += "row ${rowNo}: unknown destination kind '$kind'" }
     }
   }
   return $defects
@@ -17775,7 +17841,7 @@ Test-Script "trim-loss: home-subject-census (P3, one receiver per rule key)" {
   $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $TrimInventory).Path)
   $rows = ([regex]::Matches($inv, '(?m)^\| \d+ \| [a-z0-9-]+\.md:\d+ \|')).Count
   if ($defects.Count -gt 0) { throw "single-home census failed ($($defects.Count)): $($defects -join '; ')" }
-  return "$rows shed-rule rows re-executed; every destination resolves, no rule key resolves to two homes"
+  return "$rows shed-rule rows re-executed; every destination resolves (REFERENCE anchors resolved against the target reference file's headings, CORE anchors against the playbook's), no rule key resolves to two homes"
 }
 
 Test-Script "trim-loss: disposition-partition (recon equation + store partition re-derived)" {
@@ -17841,7 +17907,16 @@ Test-Script "shed-receivers: planted-loss (P1/P2, the recon equation and a vanis
     $d6 = @(Get-TrimCensusDefects -InventoryPath $scratchInvE -PlaybookPath "docs/agentic-pipeline/playbooks/orchestrator.md" -Name 'orchestrator.md')
     if (($d6 -join ' ') -notmatch 'IDS baseline block is EMPTY') { throw "arm 6: an EMPTY IDS block was NOT reported (got: $($d6 -join '; '))" }
 
-    return "6 arms reddened and NAMED: heading, id, deleted row (residual), absent record, this spec's file heading, empty IDS block"
+    # arm 7 (#3415 round 3): a REFERENCE row naming an ABSENT anchor must redden by KEY and by ANCHOR.
+    $inv7 = $inv -replace 'reference/tester-guidance\.md#absence-guards', 'reference/tester-guidance.md#no-such-section'
+    if ($inv7 -eq $inv) { throw "arm 7 could not re-point a REFERENCE row at an absent anchor - the control is not aimed" }
+    $scratchInv3 = Join-Path $Probe 'inventory7.md'
+    [System.IO.File]::WriteAllText($scratchInv3, $inv7)
+    $d7 = @(Get-SingleHomeDefects -InventoryPath $scratchInv3 -PlaybookDir "docs/agentic-pipeline/playbooks" -ReferenceDir "docs/agentic-pipeline/reference" -StorePath "docs/agentic-pipeline/playbooks/references.md")
+    if (($d7 -join ' ') -notmatch 'absence-guard-vocabulary') { throw "arm 7: the absent anchor was NOT reported BY RULE KEY (got: $($d7 -join '; '))" }
+    if (($d7 -join ' ') -notmatch '#no-such-section') { throw "arm 7: the absent anchor was NOT named (got: $($d7 -join '; '))" }
+
+    return "7 arms reddened and NAMED: heading, id, deleted row (residual), absent record, this spec's file heading, empty IDS block, absent reference anchor"
   } finally { Remove-Item -LiteralPath $Probe -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
