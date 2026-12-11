@@ -196,6 +196,55 @@ over comment-stripped source —  no app, no webview, no telemetry.
   `scanComposition.ts` exists so a deleted detector reddens by name) and run by
   the CI `ui-validate` leg as the step **`Composition gate (advisory)`**.
 
+## 8. Playbook byte ceilings
+
+```
+powershell -NoProfile -File .opencode/scripts/check-playbook-ceilings.ps1 [-Root <dir>] [-SelfTest]
+```
+
+Enforces one recorded byte ceiling per governed role playbook (the 11 role playbooks
+in `docs/agentic-pipeline/playbooks/`; `references.md` is excluded by name as the
+curated store). The ceilings are LITERALS in the script, never derived from the tree
+at check time - a derived ceiling would read the grown file and pass, which is the
+vacuity this guard exists to prevent. `-Root` defaults to the checkout containing the
+script (two levels above `$PSScriptRoot`), so it measures the same in the repo root and
+in a `.worktrees/<N>` checkout; playbooks are read at
+`<Root>/docs/agentic-pipeline/playbooks`.
+
+`ondisk` in the TABLE line counts the GOVERNED playbooks present on disk (the `*.md`
+files minus the named exclusion): a clean tree reads `ondisk == entries == compared`; an
+extra unrecorded `*.md` raises `ondisk` above `entries`, and a recorded-but-absent
+playbook leaves `ondisk` below `entries` - both fail closed with exit 2 naming the
+offender. The excluded `references.md` is never counted, and its ABSENCE is itself a
+fail-closed error (the exclusion is a POSITIVE presence check, not a subtraction).
+
+- **Output, one line each - five families:**
+  - `ROOT=<resolved absolute root>`
+  - `TABLE measuredAt=<40-hex> entries=<n> ondisk=<n> compared=<n> excluded=references.md`
+  - `MEASURED n=<n>` (summary) plus one `MEASURED <name> bytes=<n> ceiling=<n> delta=<int>`
+    row per playbook at or below its ceiling (`delta=0` is the ratchet; negative = under)
+  - `VIOLATION <name> bytes=<n> ceiling=<n> delta=+<k>` - one per playbook past its ceiling
+  - `PROBLEM: <reason>` (one per fail-closed offense) and the final `RESULT:` line
+- **Result lines:** `RESULT: WITHIN CEILINGS (n=<n>)`, `RESULT: GROWN (violations=<k>)`,
+  `RESULT: FAIL-CLOSED (<n> problem(s))`.
+- **Exit codes, house polarity:** **0 = within every ceiling** (or `-SelfTest` clean);
+  **1 = one or more playbooks past their ceiling** (or a failed control); **2 =
+  fail-closed** - the instrument could not judge: an unreadable/missing file, an empty
+  or unstamped table, a recorded-vs-on-disk mismatch in EITHER direction, or a missing
+  `references.md` (a stale exclusion).
+- **`-SelfTest`** runs **21 numbered controls** and prints `CONTROL k/21 <name>
+  PASS|FAIL (<detail>)` then exactly `RESULT: CLEAN (21 controls)`. One growth control
+  per table entry is DERIVED from the table, so a playbook added tomorrow adds its
+  control; the set includes the pristine/at-ceiling/under-ceiling arms, both closed-class
+  directions, the empty/unstamped table, a missing `references.md`, and two
+  REAL-entry-path controls (the shipped checker on a grown tree, and a mutated copy on
+  the real tree). The harness `selftest-count` pin asserts the exact `(21 controls)`
+  string, so removing a control reddens by name.
+- **Reachability:** it holds **no shell grant of its own** (a child process is not a
+  grant; `opencode.json` is unchanged). The harness drives it directly, and every role
+  reaches it through
+  `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-playbook-ceilings.ps1"`.
+
 ## Notes
 
 - Every script here is read-only — it never writes to the repo, the event log, or GitHub.- After editing either script, run `-SelfTest` and then the pipeline harness

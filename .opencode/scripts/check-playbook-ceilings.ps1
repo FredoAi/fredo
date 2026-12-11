@@ -1,0 +1,378 @@
+<#
+.SYNOPSIS
+  Per-playbook byte-ceiling check (Spec #3364, guard slice).
+
+  Records one byte ceiling per governed role playbook in
+  docs/agentic-pipeline/playbooks (the 11 role playbooks; references.md is
+  excluded by name as the curated store) and reddens when any playbook grows past
+  its recorded ceiling. The ceilings are LITERALS: they are never derived from the
+  tree at check time (a derived ceiling would read the grown file and pass - the
+  exact vacuity this guard exists to prevent).
+
+.PARAMETER Root
+  The checkout to measure. Default: the checkout CONTAINING this script (two levels
+  above $PSScriptRoot), so it measures the same in the repo root and in a
+  .worktrees/<N> checkout. Playbooks are read at <Root>/docs/agentic-pipeline/playbooks.
+
+.PARAMETER SelfTest
+  Run the 21 built-in controls and exit 0 when they pass.
+
+.EXITCODES
+  0 = every playbook within its ceiling (or -SelfTest clean)
+  1 = one or more playbooks past their ceiling (or a failed control)
+  2 = fail-closed: an unreadable/missing file, an empty or unstamped table, a
+      recorded-vs-on-disk mismatch in EITHER direction, or a missing references.md
+      (a stale exclusion). The instrument could not judge.
+#>
+[CmdletBinding()]
+param(
+  [string]$Root = "",
+  [switch]$SelfTest
+)
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------------
+# CEILINGS - the governed set (measured byte lengths; NOT derived at run time)
+# Measured at:  0a6dc14ce54ff0a6dc12c0afdaeed3844ae3576c
+# Measured with: powershell -File .opencode/scripts/run-exitcode.ps1 -Command `
+#   "(Get-ChildItem -LiteralPath docs/agentic-pipeline/playbooks -Filter *.md).ForEach({ $_.Name + '=' + $_.Length })"
+# Slice 1 records each playbook at its measured size (delta=0: a ratchet, no headroom).
+# Re-cut: change ONE row plus the MeasuredAt stamp, in a diff that names the delta.
+# ---------------------------------------------------------------------------
+$MeasuredAt = '0a6dc14ce54ff0a6dc12c0afdaeed3844ae3576c'
+$Ceilings = @(
+  @{ Name = 'auditor.md';            Bytes = 47135 },
+  @{ Name = 'curator.md';            Bytes = 23303 },
+  @{ Name = 'developer.md';          Bytes = 78794 },
+  @{ Name = 'machinist.md';          Bytes = 36351 },
+  @{ Name = 'orchestrator.md';       Bytes = 193254 },
+  @{ Name = 'product-owner.md';      Bytes = 12872 },
+  @{ Name = 'qa-expert.md';          Bytes = 136203 },
+  @{ Name = 'software-architect.md'; Bytes = 117456 },
+  @{ Name = 'tester.md';             Bytes = 137995 },
+  @{ Name = 'toolsmith.md';          Bytes = 16526 },
+  @{ Name = 'ui-ux-expert.md';       Bytes = 24081 }
+)
+$Excluded = @('references.md')   # the curated STORE: grows each curation pass
+
+# ---------------------------------------------------------------------------
+# Comparison core. Returns an object { ExitCode; Lines; Violations; Compared }.
+# The report path and every -SelfTest control drive THIS one function, so a
+# control reddens the same predicate the real tree is judged by.
+# ---------------------------------------------------------------------------
+function Get-CeilingResult {
+  param(
+    [string]$Root,
+    [object[]]$Ceilings,
+    [string]$MeasuredAt,
+    [string[]]$Excluded = @('references.md')
+  )
+  $lines = New-Object System.Collections.Generic.List[string]
+  $lines.Add("ROOT=$Root")
+
+  $playbookDir = Join-Path $Root 'docs/agentic-pipeline/playbooks'
+  $problems = New-Object System.Collections.Generic.List[string]
+
+  $entries = @($Ceilings)
+  if ($entries.Count -eq 0) {
+    $problems.Add("the ceiling table is empty (an empty table is an instrument error, never a finding)")
+  }
+  if ([string]::IsNullOrWhiteSpace($MeasuredAt)) {
+    $problems.Add("the ceiling table is unstamped (empty MeasuredAt; an un-stamped table is not a record)")
+  }
+  if (-not (Test-Path -LiteralPath $playbookDir)) {
+    $problems.Add("playbook directory not found: $playbookDir")
+  }
+
+  $onDisk = New-Object System.Collections.Generic.List[string]
+  if (Test-Path -LiteralPath $playbookDir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $playbookDir -Filter '*.md' -File)) {
+      $onDisk.Add($f.Name)
+    }
+    if ($onDisk.Count -eq 0) {
+      $problems.Add("no playbook files found in: $playbookDir")
+    }
+  }
+
+  # references.md must be present so the exclusion cannot go silently dead.
+  foreach ($ex in @($Excluded)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $playbookDir $ex))) {
+      $problems.Add("excluded file is absent from disk: $ex (the exclusion cannot go silently dead)")
+    }
+  }
+
+  $recordedNames = @($entries | ForEach-Object { [string]$_.Name })
+  $governedOnDisk = @($onDisk | Where-Object { @($Excluded) -notcontains $_ })
+
+  # mismatch direction 1: an on-disk governed playbook with no recorded row.
+  foreach ($name in $governedOnDisk) {
+    if ($recordedNames -notcontains $name) {
+      $problems.Add("on-disk playbook has no recorded ceiling: $name (present on disk, unrecorded)")
+    }
+  }
+  # mismatch direction 2: a recorded row whose playbook is absent from disk.
+  foreach ($name in $recordedNames) {
+    if (-not (Test-Path -LiteralPath (Join-Path $playbookDir $name))) {
+      $problems.Add("recorded playbook is absent from disk: $name (recorded, missing)")
+    }
+  }
+
+  $compared = 0
+  $measuredRows = New-Object System.Collections.Generic.List[string]
+  $violationRows = New-Object System.Collections.Generic.List[string]
+
+  if ($problems.Count -eq 0) {
+    foreach ($entry in $entries) {
+      $name = [string]$entry.Name
+      $ceiling = [long]$entry.Bytes
+      $path = Join-Path $playbookDir $name
+      try {
+        $len = [long]([System.IO.FileInfo]$path).Length
+      } catch {
+        $problems.Add("could not read playbook: $name ($($_.Exception.Message))")
+        continue
+      }
+      $compared++
+      $delta = $len - $ceiling
+      if ($len -gt $ceiling) {
+        $violationRows.Add("VIOLATION $name bytes=$len ceiling=$ceiling delta=+$delta")
+      } else {
+        $measuredRows.Add("MEASURED $name bytes=$len ceiling=$ceiling delta=$delta")
+      }
+    }
+  }
+
+  # ondisk counts the GOVERNED playbooks present (the *.md files MINUS the named
+  # exclusion), so a clean tree reads ondisk == entries. An extra unrecorded *.md
+  # raises it above entries (direction 1); a recorded-but-absent playbook leaves it
+  # below entries (direction 2). references.md is never counted, and its ABSENCE is a
+  # positive-presence fail-closed problem above - the exclusion is not a subtraction.
+  $tableLine = "TABLE measuredAt=$MeasuredAt entries=$($entries.Count) ondisk=$($governedOnDisk.Count) compared=$compared excluded=$(@($Excluded) -join ',')"
+  $lines.Add($tableLine)
+
+  if ($problems.Count -gt 0) {
+    foreach ($p in $problems) { $lines.Add("PROBLEM: $p") }
+    $lines.Add("RESULT: FAIL-CLOSED ($($problems.Count) problem(s))")
+    return [pscustomobject]@{ ExitCode = 2; Lines = $lines; Violations = 0; Compared = $compared }
+  }
+
+  $lines.Add("MEASURED n=$compared")
+  foreach ($row in $measuredRows) { $lines.Add($row) }
+  foreach ($row in $violationRows) { $lines.Add($row) }
+
+  if ($violationRows.Count -gt 0) {
+    $lines.Add("RESULT: GROWN (violations=$($violationRows.Count))")
+    return [pscustomobject]@{ ExitCode = 1; Lines = $lines; Violations = $violationRows.Count; Compared = $compared }
+  }
+  $lines.Add("RESULT: WITHIN CEILINGS (n=$compared)")
+  return [pscustomobject]@{ ExitCode = 0; Lines = $lines; Violations = 0; Compared = $compared }
+}
+
+# ---------------------------------------------------------------------------
+# Scratch-tree helpers for -SelfTest. Each control works on throwaway copies
+# under the temp directory; the shipped tree is only ever READ or COPIED.
+# ---------------------------------------------------------------------------
+function New-FileOfBytes {
+  param([string]$Path, [long]$Length)
+  $bytes = New-Object 'byte[]' ([int]$Length)
+  [System.IO.File]::WriteAllBytes($Path, $bytes)
+}
+
+function New-ScratchTree {
+  param([string]$SourcePlaybookDir)
+  $root = Join-Path ([System.IO.Path]::GetTempPath()) ("fredo-ceil-" + [Guid]::NewGuid().ToString('N'))
+  $dir = Join-Path $root 'docs/agentic-pipeline/playbooks'
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  foreach ($entry in @($script:Ceilings)) {
+    Copy-Item -LiteralPath (Join-Path $SourcePlaybookDir ([string]$entry.Name)) -Destination (Join-Path $dir ([string]$entry.Name)) -Force
+  }
+  Set-Content -LiteralPath (Join-Path $dir 'references.md') -Value 'stub' -Encoding ASCII
+  return $root
+}
+
+$realRoot = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+
+if ($SelfTest) {
+  $realPlaybookDir = Join-Path $realRoot 'docs/agentic-pipeline/playbooks'
+  $script:fail = 0
+
+  function Report-Control {
+    param([int]$K, [string]$Name, [bool]$Pass, [string]$Detail)
+    if ($Pass) {
+      Write-Output ("CONTROL {0}/21 {1} PASS ({2})" -f $K, $Name, $Detail)
+    } else {
+      Write-Output ("CONTROL {0}/21 {1} FAIL ({2})" -f $K, $Name, $Detail)
+      $script:fail++
+    }
+  }
+
+  # C1 - pristine scratch tree (copies at their measured size) passes.
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      # ondisk=11: the pristine scratch tree holds 11 GOVERNED files (references.md is excluded).
+      $ok = ($r.ExitCode -eq 0) -and ($r.Violations -eq 0) -and ($text -match 'TABLE measuredAt=[0-9a-f]{40} entries=11 ondisk=11 compared=11 excluded=references\.md') -and ($text -match 'RESULT: WITHIN CEILINGS')
+      Report-Control -K 1 -Name 'pristine-tree' -Pass $ok -Detail ("exit=$($r.ExitCode) violations=$($r.Violations)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 1 -Name 'pristine-tree' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C2..C12 - one growth control per recorded playbook, DERIVED from the table.
+  $k = 2
+  foreach ($entry in @($script:Ceilings)) {
+    $name = [string]$entry.Name
+    $ceiling = [long]$entry.Bytes
+    try {
+      $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+      try {
+        $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') $name
+        New-FileOfBytes -Path $target -Length ($ceiling + 1)
+        $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+        $text = $r.Lines -join "`n"
+        $violLines = @($r.Lines | Where-Object { $_ -match '^VIOLATION ' })
+        $expect = "VIOLATION $name bytes=$($ceiling + 1) ceiling=$ceiling delta=+1"
+        $ok = ($r.ExitCode -eq 1) -and ($violLines.Count -eq 1) -and ($text -match [regex]::Escape($expect))
+        Report-Control -K $k -Name ("grow-" + $name) -Pass $ok -Detail ("exit=$($r.ExitCode) viol=$($violLines.Count)")
+      } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+    } catch { Report-Control -K $k -Name ("grow-" + $name) -Pass $false -Detail ("error: $($_.Exception.Message)") }
+    $k++
+  }
+
+  # C13 - a scratch file at EXACTLY its ceiling passes (the bound is "past", not "at").
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = @($script:Ceilings)[0]
+      $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') ([string]$first.Name)
+      New-FileOfBytes -Path $target -Length ([long]$first.Bytes)
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $ok = ($r.ExitCode -eq 0) -and ($r.Violations -eq 0)
+      Report-Control -K 13 -Name 'exact-ceiling' -Pass $ok -Detail ("exit=$($r.ExitCode) violations=$($r.Violations)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 13 -Name 'exact-ceiling' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C14 - a scratch file 1 KB BELOW its ceiling passes (the trim arm; #3406's trims survive).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = @($script:Ceilings)[0]
+      $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') ([string]$first.Name)
+      New-FileOfBytes -Path $target -Length ([long]$first.Bytes - 1024)
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $ok = ($r.ExitCode -eq 0) -and ($r.Violations -eq 0)
+      Report-Control -K 14 -Name 'under-ceiling' -Pass $ok -Detail ("exit=$($r.ExitCode) violations=$($r.Violations)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 14 -Name 'under-ceiling' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C15 - an extra *.md on disk with no row -> exit 2, naming it (closed class direction 1).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $dir = Join-Path $tree 'docs/agentic-pipeline/playbooks'
+      Set-Content -LiteralPath (Join-Path $dir 'zz-unrecorded-playbook.md') -Value 'x' -Encoding ASCII
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      # ondisk=12 vs entries=11: the extra unrecorded *.md raises the governed on-disk count.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match 'zz-unrecorded-playbook\.md') -and ($text -match 'entries=11 ondisk=12') -and ($text -match 'RESULT: FAIL-CLOSED')
+      Report-Control -K 15 -Name 'extra-file' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 15 -Name 'extra-file' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C16 - a recorded playbook removed -> exit 2, naming it (closed class direction 2).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = @($script:Ceilings)[0]
+      $removed = [string]$first.Name
+      $dir = Join-Path $tree 'docs/agentic-pipeline/playbooks'
+      Remove-Item -LiteralPath (Join-Path $dir $removed) -Force
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      # ondisk=10 vs entries=11: the removed recorded playbook leaves ondisk below entries.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match [regex]::Escape($removed)) -and ($text -match 'entries=11 ondisk=10') -and ($text -match 'RESULT: FAIL-CLOSED')
+      Report-Control -K 16 -Name 'removed-member' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 16 -Name 'removed-member' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C17 - an empty table -> exit 2 (instrument error, never a finding).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $r = Get-CeilingResult -Root $tree -Ceilings @() -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $ok = ($r.ExitCode -eq 2)
+      Report-Control -K 17 -Name 'empty-table' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 17 -Name 'empty-table' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C18 - an empty MeasuredAt -> exit 2 (an un-stamped table is not a record).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt '' -Excluded $script:Excluded
+      $ok = ($r.ExitCode -eq 2)
+      Report-Control -K 18 -Name 'empty-stamp' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 18 -Name 'empty-stamp' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C19 - references.md absent -> exit 2 (the exclusion cannot go silently dead).
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $dir = Join-Path $tree 'docs/agentic-pipeline/playbooks'
+      Remove-Item -LiteralPath (Join-Path $dir 'references.md') -Force
+      $r = Get-CeilingResult -Root $tree -Ceilings $script:Ceilings -MeasuredAt $script:MeasuredAt -Excluded $script:Excluded
+      $text = $r.Lines -join "`n"
+      # references.md is EXCLUDED (never counted), so governed ondisk stays 11; its absence is still fail-closed.
+      $ok = ($r.ExitCode -eq 2) -and ($text -match 'references\.md') -and ($text -match 'entries=11 ondisk=11') -and ($text -match 'RESULT: FAIL-CLOSED')
+      Report-Control -K 19 -Name 'exclusion-absent' -Pass $ok -Detail ("exit=$($r.ExitCode)")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 19 -Name 'exclusion-absent' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C20 - REAL entry path: the shipped checker against a grown tree -> exit 1.
+  try {
+    $tree = New-ScratchTree -SourcePlaybookDir $realPlaybookDir
+    try {
+      $first = @($script:Ceilings)[0]
+      $target = Join-Path (Join-Path $tree 'docs/agentic-pipeline/playbooks') ([string]$first.Name)
+      New-FileOfBytes -Path $target -Length ([long]$first.Bytes + 1)
+      $child = & powershell -NoProfile -File $PSCommandPath -Root $tree 2>&1
+      $code = $LASTEXITCODE
+      $childStr = if ($child -is [array]) { $child -join "`n" } else { "$child" }
+      $ok = ($code -eq 1) -and ($childStr -match 'RESULT: GROWN')
+      Report-Control -K 20 -Name 'real-entry-grown' -Pass $ok -Detail ("exit=$code")
+    } finally { Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue }
+  } catch { Report-Control -K 20 -Name 'real-entry-grown' -Pass $false -Detail ("error: $($_.Exception.Message)") }
+
+  # C21 - REAL entry path: a scratch COPY with one row removed, run on the real tree -> exit 2.
+  $copy = Join-Path ([System.IO.Path]::GetTempPath()) ("fredo-ceil-check-" + [Guid]::NewGuid().ToString('N') + ".ps1")
+  try {
+    Copy-Item -LiteralPath $PSCommandPath -Destination $copy -Force
+    $content = [System.IO.File]::ReadAllText($copy)
+    $first = @($script:Ceilings)[0]
+    $removed = [string]$first.Name
+    $srcLines = $content -split "`r?`n"
+    $kept = @($srcLines | Where-Object { $_ -notmatch ("Name\s*=\s*'" + [regex]::Escape($removed) + "'") })
+    [System.IO.File]::WriteAllText($copy, ($kept -join "`r`n"))
+    $child = & powershell -NoProfile -File $copy -Root $realRoot 2>&1
+    $code = $LASTEXITCODE
+    $childStr = if ($child -is [array]) { $child -join "`n" } else { "$child" }
+    $ok = ($code -eq 2) -and ($childStr -match [regex]::Escape($removed)) -and ($childStr -match 'FAIL-CLOSED')
+    Report-Control -K 21 -Name 'row-removed' -Pass $ok -Detail ("exit=$code")
+  } catch {
+    Report-Control -K 21 -Name 'row-removed' -Pass $false -Detail ("error: $($_.Exception.Message)")
+  } finally {
+    Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
+
+  if ($script:fail -gt 0) {
+    Write-Output "RESULT: FAILED ($($script:fail) control(s) did not pass)"
+    exit 1
+  }
+  Write-Output "RESULT: CLEAN (21 controls)"
+  exit 0
+}
+
+$result = Get-CeilingResult -Root $realRoot -Ceilings $Ceilings -MeasuredAt $MeasuredAt -Excluded $Excluded
+foreach ($line in $result.Lines) { Write-Output $line }
+exit $result.ExitCode
