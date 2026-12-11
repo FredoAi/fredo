@@ -139,24 +139,30 @@ pub(crate) fn dispatch_join_fragment(inv: &TokenInventory) -> String {
     let mut out = String::new();
     out.push_str("WITH dispatch_join(session_id, role, phase) AS (\n");
     if inv.attributed.is_empty() {
-        // SQL `VALUES` needs at least one row; an empty fragment is printed as a
-        // comment rather than an invalid statement. The absence is the reading.
+        // `VALUES` cannot express an empty set, so the zero-row body is the
+        // `SELECT … WHERE FALSE` idiom: the block PARSES in every state the verb can
+        // print (a comments-only body is not a statement), and the absence is the
+        // reading. The two honesty lines below stay verbatim — an empty join is an
+        // unmeasured read, never zero tokens.
         out.push_str("  -- no attributed sessions in this scratch dir: every record is unattributed/pending/unreadable,\n");
         out.push_str("  -- so there is nothing to join. (An empty join is NOT zero tokens — it is an unmeasured read.)\n");
+        out.push_str("  SELECT NULL::text AS session_id, NULL::text AS role, NULL::text AS phase WHERE FALSE\n");
     } else {
         let rows: Vec<String> = inv
             .attributed
             .iter()
             .map(|r| {
                 format!(
-                    "  ({}, {}, {})",
+                    "({}, {}, {})",
                     sql_literal(&r.session),
                     sql_literal(&r.role),
                     sql_literal(&r.phase)
                 )
             })
             .collect();
-        out.push_str(&rows.join(",\n"));
+        // `  VALUES ` opens the list; continuation rows align under the `(`.
+        out.push_str("  VALUES ");
+        out.push_str(&rows.join(",\n         "));
         out.push('\n');
     }
     out.push_str(")\n");
