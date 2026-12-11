@@ -378,6 +378,12 @@ Shared research anchors for any voice-input spec (spike/implementation). Add ent
 
 > **Boundary — who authors a `### G-` record.** The `### G-` records are **Curator-authored** (principle 6). The `record-improvement` action's machine side owns only the deterministic part — allocating the `G-NNN` id and stamping `guardrailId` on the `pipeline.improvement` event — and must **not** author a `### G-` record. The Curator writes the record in the same pass, using the stamped id. Until the Machinist removes the machine's stub write, the Curator replaces any machine-written `on_the_go_improvement` stub with a real record (rename the heading to the failure class; fill `target_failure` / `observed` / `home` / `effectiveness`).
 
+> **Historical line addresses (2026-12-11, #3415).** `references.md:217` -> `playbooks/qa-expert.md:192`; `references.md:229` -> `playbooks/orchestrator.md:241`.
+> Both store addresses are HISTORICAL, and they were stale before this slice: the text each pointed at
+> moved in the #3406 landing and the #3415 trim moves these files again. Resolve each rule by its
+> HEADING or its token, never by these numbers — the store is append-only, so neither address is
+> renumbered and no record is rewritten.
+
 ### G-606: a_measurement_stamp_cannot_name_the_commit_that_carries_it
 
 - **activation_date:** 2026-12-11
