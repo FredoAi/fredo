@@ -7,21 +7,34 @@ row (keep the origin note). Probe beyond the script — the prompts below are qu
 > `agent_calls` retirement are **follow-up #3400's**; probing them here produces a finding for that
 > issue, not a FAIL for this one.
 
-## K1 — the outcome population and the refusal arm
+## K1 — the outcome population, the per-row token and the double record
 
-- **The double-count.** A refused declared action now counts as a failure (R-1.10). The unit is the
-  outcome RECORD: probe whether any blocked-append site appends `blocked` **and** returns `Err` —
-  that site would record two failures for one call. Read each `blocked` append in
-  `app/transitions.rs`, `app/verb_flows.rs` and `app/comments.rs` and check the return; record any
-  exception. This is the arm's only known way to over-count.
-- **The arm key.** Author a store containing an event named `issue.edited` (an ALIAS success name,
-  never a declared action) with `outcome:"blocked"`, and one named `audit-record` (declared) with
-  `outcome:"blocked"`. Only the second may enter the failure side. An implementation keyed on the
-  map's success names counts both — the discriminator F-12 names.
-- **A `blocked` event on a `None`-row action.** `audit` refuses as `audit` with `outcome:"blocked"`.
-  Does it land in `unmeasured` (the contract) or in the denominator (a plausible mistake, because the
-  action IS declared)? F-5's leg 2 is the scripted form; probe the `blocked` shape of the other
-  `None` rows (`context`, `health`, `metrics`, `verify`, `prune`, `tokens`).
+- **The success token is per row — probe the class, not the one action.** `audit-record` is the only
+  row whose success token is not `"success"` (`app/audit.rs:351-353` writes `passed`). Grep every
+  handler for the token it writes on its SUCCESS path (`app/`, `commands/`) and check that each
+  non-`"success"` token appears in a map row's `AliasToken`. A handler whose success token is not in
+  the map is silently excluded from the numerator — the `audit-record` defect, one action deep.
+  F-13 is the scripted form for the one that exists today.
+- **The double record, measured rather than assumed.** `remove-worktree` self-records `failed`
+  (`app/verb_flows.rs:294`) and then `bail!`s, so the dispatcher appends a second record for one
+  call. Probe the OTHER actions that both self-record a failure token and return `Err`: each is a
+  `double_recorded` pair, and each makes the rate read slightly low. Read the append and the return
+  in the same handler; list every pair you find and compare the count against the live report's
+  `double_recorded`.
+- **The pair count is per ISSUE, not global.** Author a store where the own record and the dispatcher
+  record carry DIFFERENT `issueId`s (a plausible mistake at an emit site): does `double_recorded`
+  stay 0 (it pairs on the same issue) and do both records still count as failures? Two failures that
+  should have been one pair is the over-count in its worst form.
+- **The arm's three reachable cells.** `OWN × blocked` (a `transition` refusal — F-12),
+  `MAPPED × failed` (`audit.verdict` restart — F-13) and `OWN × failed` (`remove-worktree` — F-14).
+  Probe each cell with an event the product can actually emit; do NOT probe `MAPPED × blocked`, which
+  no handler produces (refusal sites emit the ACTION name even for `Alias` rows) — a finding there
+  would be about a shape the product cannot record.
+- **A `blocked` event on a `None`-row action.** `audit` refuses as `audit` with `outcome:"blocked"`,
+  and a `human.review` reject carries `outcome:"failed"`. Do both land in `unmeasured` (the
+  contract) or in the denominator (a plausible mistake, because the action IS declared)? F-5's legs 2
+  and 3 are the scripted forms; probe the other `None` rows (`context`, `health`, `metrics`,
+  `verify`, `prune`, `tokens`).
 - **A failure naming an action that WAS declared and has since been removed** from `ACTION_SPECS`:
   `unknown_action` (the honest answer for a store read today) or `unmeasured`? Either is defensible;
   a third reading (silently dropped) is not.

@@ -27,7 +27,7 @@ rather than plausibly.
   `powershell -File .opencode/scripts/test-scripts.ps1` exits **0**, `Passed:` equals `Total:`, and
   there is **no** `Failed:` line.
   **Reddens when:** any new KPI pin is red, or a pre-existing health/Little's-Law pin moved. Fast
-  form of F-36.
+  form of F-38.
 
 - [ ] **S-4: The four KPI objects are emitted and parse.**
   `rust-script .opencode/scripts/pipeline-state.rs --action health --json` parses as JSON and

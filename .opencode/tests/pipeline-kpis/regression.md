@@ -87,7 +87,9 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
       adds no `append_event` / `append_event_attrs` / `append_machine_event` call and no new
       `event_name` literal. The diff is read-side only; `state_machine.call`, `state_machine.failure`,
       `block`, `unblock`, `human.review`, `phase.started`/`phase.completed`, `audit.verdict` and
-      `close-issue` keep their shapes and attribute sets.
+      `close-issue` keep their shapes and attribute sets. **`double_recorded` is a READ-side count,
+      never an emitted attribute** — a `double_recorded` key inside an event's `attributes` reddens
+      this row.
 
 - [ ] **R-14: `opencode.json` is byte-identical to `origin/main`** — human-owned, never
       pipeline-edited.
