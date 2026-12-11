@@ -63,7 +63,7 @@ $ErrorActionPreference = 'Stop'
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = 'b73eff2d0c9487a1318382c141412ae2f2072671'
+$MeasuredAt = 'c6b8958140754a8ac0974fef7bf8c54c32b8cbb9'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
   @{ Name = 'curator.md';            Bytes = 23274 },
