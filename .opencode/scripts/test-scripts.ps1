@@ -1623,12 +1623,28 @@ Test-Script "Orchestration context snapshot (orchestrator)" {
   return "orchestration snapshot present for orchestrator only"
 }
 
-Test-Script "Per-issue metrics" {
-  $output = & rust-script $ps --action metrics --issue $TestIssue 2>&1
-  if ($LASTEXITCODE -ne 0) { throw "Script failed: $output" }
-  $outputStr = if ($output -is [array]) { $output -join "`n" } else { "$output" }
-  if ($outputStr -notmatch "Agent calls") { throw "Missing Agent calls in output" }
-  return $outputStr
+# C-11 (AC4/R-4.1-R-4.2). The presence pin is INVERTED in place, never deleted: the
+# retired value must be ABSENT from BOTH the JSON and the human rendering, and the
+# positive leg (`Round:` plus the phase-durations block) proves the verb still
+# RENDERED — so the pin cannot pass because the verb failed. Re-adding
+# `"agent_calls": calls` at `commands/metrics.rs:86` reddens this pin, naming the key
+# (the mutation control recorded for ST-4).
+Test-Script "C-11/AC4: agent_calls is absent from both metrics --issue renderings (agent-calls-retired)" {
+  $jsonRaw = & rust-script $ps --action metrics --issue $TestIssue --json 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "metrics --issue --json failed: $($jsonRaw -join ' ')" }
+  $jsonStr = if ($jsonRaw -is [array]) { $jsonRaw -join "`n" } else { "$jsonRaw" }
+  if ($jsonStr -match "agent_calls") { throw "the JSON rendering still carries agent_calls: $jsonStr" }
+  $j = $jsonStr | ConvertFrom-Json
+  if ($j.PSObject.Properties.Name -contains "agent_calls") { throw "the JSON rendering still carries the agent_calls property: $jsonStr" }
+  $humanRaw = & rust-script $ps --action metrics --issue $TestIssue 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "metrics --issue failed: $($humanRaw -join ' ')" }
+  $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+  if ($human -match "Agent calls") { throw "the human rendering still prints the Agent calls line: $human" }
+  if ($human -match "agent_calls") { throw "the human rendering still mentions agent_calls: $human" }
+  # Positive leg: the verb RENDERED (not an empty/failed output).
+  if ($human -notmatch [regex]::Escape("Round:")) { throw "the positive leg failed: the human rendering has no 'Round:' line: $human" }
+  if ($human -notmatch [regex]::Escape("Phase durations (minutes):")) { throw "the positive leg failed: the human rendering has no phase-durations block: $human" }
+  return "agent_calls absent from both renderings; Round: + phase-durations block present"
 }
 
 Test-Script "Aggregate metrics (JSON)" {
@@ -3707,7 +3723,7 @@ Test-Script "P3: the by-build read segments A and B exactly and keeps unstamped 
     )) {
       if ($human -notmatch [regex]::Escape($needle)) { throw "the human block is missing '$needle': $human" }
     }
-    foreach ($forbidden in @("Total events:", "Failure events:", "Blocked events:", "Calls by agent:")) {
+    foreach ($forbidden in @("Total events:", "Failure events:", "Blocked events:", "Calls by", "Events by agent:")) {
       if ($human -match [regex]::Escape($forbidden)) { throw "the human block printed a WINDOW-WIDE figure ('$forbidden'): $human" }
     }
     $rowA = [regex]::Escape($a) + '\s+events\s+32\s+calls\s+20\s+failures\s+10\s+rate\s+50\.0%'
@@ -3960,47 +3976,59 @@ Test-Script "health blocked count carries its denominator and rate" {
 #     `phase.started` is post-audit/cleanup. Old open_wip counts them = 6; the corrected
 #     in-flight WIP EXCLUDES them (they are past audit, not in flight).
 #   * spec 8510 is non-terminal with latest `phase.started` = planning -> corrected WIP 1.
-#   * spec 8520 is the one COMPLETED spec: planning t0+2h -> done t0+8h = 6.0h.
-#   * 8 created specs over an 8.0h span -> throughput 1.0/hr, so computed = 6.0.
+#   * spec 8520 is the one COMPLETED spec: planning t0+10h -> done t0+16h = 6.0h.
+#   * the 8 specs ARRIVE across 8.0h (create-issue hours 0..6 and 8), so the ARRIVAL
+#     window (#3400 ST-2) makes the throughput 8/8.0 = 1.0/hr and computed = 1.0 x 6.0.
 # Corrected: tolerance = max(0.25 x 1, 1) = 1.0, |6.0 - 1| = 5.0 > 1.0 -> INCONSISTENT.
 # Old:       |5.0 - 6| / 6 = 0.17 < 1.0 -> CONSISTENT (its human line read WIP=8).
 Test-Script "Little's Law reports INCONSISTENT outside the band" {
   $store = New-MockHealthStore "bandneg"
   try {
+    # Staggered ARRIVAL hours (#3400 ST-2): the throughput window is the spec ARRIVAL
+    # window (first event of the earliest spec -> first event of the last-arriving
+    # spec), so the 8 specs must ARRIVE across 8 h. A fixed-hour-0 collision would
+    # collapse the span to the 1 h floor and read throughput 8.0. Each spec's
+    # create-issue is its earliest event, so its arrival hour IS the create-issue hour.
+    $arrivals = @{ "8501" = 0; "8502" = 1; "8503" = 2; "8504" = 3; "8505" = 4; "8506" = 5 }
     foreach ($id in @("8501", "8502", "8503")) {
+      $h = $arrivals[$id]
       Add-MockHealthLog $store $id @(
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit")
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs ($h + 1)) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs ($h + 2)) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit")
       )
     }
     foreach ($id in @("8504", "8505", "8506")) {
+      $h = $arrivals[$id]
       Add-MockHealthLog $store $id @(
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit"),
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "$id-e6" -EventName "phase.started" -IssueId $id -Phase "cleanup")
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "backlog"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $h 30) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs ($h + 1)) -EventId "$id-e4" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs ($h + 2)) -EventId "$id-e5" -EventName "phase.started" -IssueId $id -Phase "post-audit"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs ($h + 3)) -EventId "$id-e6" -EventName "phase.started" -IssueId $id -Phase "cleanup")
       )
     }
+    # 8510 arrives at hour 6; latest phase.started = planning -> the ONE in-flight spec.
     Add-MockHealthLog $store "8510" @(
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8510-e1" -EventName "create-issue" -IssueId "8510" -Actor "product-owner"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8510-e2" -EventName "phase.started" -IssueId "8510" -Phase "backlog"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "8510-e3" -EventName "phase.started" -IssueId "8510" -Phase "planning")
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "8510-e1" -EventName "create-issue" -IssueId "8510" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "8510-e2" -EventName "phase.started" -IssueId "8510" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "8510-e3" -EventName "phase.started" -IssueId "8510" -Phase "planning")
     )
+    # 8520 arrives at hour 8 (the window's upper endpoint) and completes
+    # planning(t0+10h) -> terminal(t0+16h) = 6.0h, so the mean cycle is 6.0.
     Add-MockHealthLog $store "8520" @(
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8520-e1" -EventName "create-issue" -IssueId "8520" -Actor "product-owner"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8520-e2" -EventName "phase.started" -IssueId "8520" -Phase "backlog"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "8520-e3" -EventName "phase.started" -IssueId "8520" -Phase "planning"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "8520-e4" -EventName "phase.started" -IssueId "8520" -Phase "implementation"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "8520-e5" -EventName "phase.started" -IssueId "8520" -Phase "testing"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "8520-e6" -EventName "phase.started" -IssueId "8520" -Phase "audit"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e7" -EventName "audit.verdict" -IssueId "8520" -Phase "audit" -Outcome "passed" -Actor "auditor"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e8" -EventName "phase.completed" -IssueId "8520" -Phase "audit"),
-      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e9" -EventName "close-issue" -IssueId "8520" -Phase "cleanup")
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e1" -EventName "create-issue" -IssueId "8520" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e2" -EventName "phase.started" -IssueId "8520" -Phase "backlog"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "8520-e3" -EventName "phase.started" -IssueId "8520" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 11) -EventId "8520-e4" -EventName "phase.started" -IssueId "8520" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 13) -EventId "8520-e5" -EventName "phase.started" -IssueId "8520" -Phase "testing"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 15) -EventId "8520-e6" -EventName "phase.started" -IssueId "8520" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "8520-e7" -EventName "audit.verdict" -IssueId "8520" -Phase "audit" -Outcome "passed" -Actor "auditor"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "8520-e8" -EventName "phase.completed" -IssueId "8520" -Phase "audit"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "8520-e9" -EventName "close-issue" -IssueId "8520" -Phase "cleanup")
     )
 
     $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
@@ -4032,8 +4060,9 @@ Test-Script "Little's Law reports CONSISTENT inside the band" {
   $store = New-MockHealthStore "bandpos"
   try {
     # 8401 completes in 4.0h (planning t0 -> done t0+4h); 8402-8405 are in flight.
-    # 5 created specs over a 5.0h span -> throughput 1.0/hr -> computed = 4.0 against
-    # WIP 4: deviation 0.0, tolerance max(0.25 x 4, 1) = 1.0 -> CONSISTENT.
+    # The 5 specs ARRIVE across 5.0h (create-issue hours 0,1,2,3,5), so the ARRIVAL
+    # window (#3400 ST-2) makes the throughput 5/5.0 = 1.0/hr -> computed = 1.0 x 4.0
+    # = 4.0 against WIP 4: deviation 0.0, tolerance max(0.25 x 4, 1) = 1.0 -> CONSISTENT.
     Add-MockHealthLog $store "8401" @(
       (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e1" -EventName "create-issue" -IssueId "8401" -Actor "product-owner"),
       (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e2" -EventName "phase.started" -IssueId "8401" -Phase "backlog"),
@@ -4053,7 +4082,7 @@ Test-Script "Little's Law reports CONSISTENT inside the band" {
     )
     foreach ($p in $planning) {
       Add-MockHealthLog $store $p.Id @(
-        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$($p.Id)-e1" -EventName "create-issue" -IssueId $p.Id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $p.Hour) -EventId "$($p.Id)-e1" -EventName "create-issue" -IssueId $p.Id -Actor "product-owner"),
         (New-MockHealthEvent -Ts (Get-MockHealthTs $p.Hour) -EventId "$($p.Id)-e2" -EventName "phase.started" -IssueId $p.Id -Phase "planning")
       )
     }
@@ -4176,7 +4205,7 @@ Test-Script "health retires the story-point-normalised rework intensity" {
 
 # K1-1 / K1-2 / K1-9. The present arm: six DISTINCT keys, the denominator printed
 # with its population, and the documented gaps stated beside the figure.
-Test-Script "K1-1/K1-2: tool-call accuracy states its population in both renderings (k1-present)" {
+Test-Script "K1-1/K1-2/K1-9: tool-call accuracy states its population in both renderings (k1-present)" {
   $store = New-MockHealthStore "k1-present"
   try {
     # 12 mapped successes (6 `Same` comment + 6 `Alias` issue.edited) + 3 failures:
@@ -5030,6 +5059,476 @@ Test-Script "K5-6: an empty population is unmeasured, never zero (k5-empty)" {
     if ($hi.denominator -ne 0) { throw "denominator must be 0, got $($hi.denominator)" }
     if ($human -notmatch [regex]::Escape("Human intervention: unmeasured")) { throw "the human line must read unmeasured: $human" }
     return "k5-empty: rate null, state unestablished, denominator 0"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# ── Spec #3400 ST-5: the KPI census registry + its comparator ──────────────────
+#
+# The committed census (`.opencode/scripts/pipeline/KPI_CENSUS.md`) is the registry:
+# every emitted leaf key of the four JSON renderings (plus every human-only printed
+# figure) gets one row stating the population it measures, the pin that proves it,
+# and a disposition. The pins below DERIVE the emitted key sequences from an executed
+# run (never a remembered shape) and assert ORDERED set-equality against the census
+# column for that verb; a mismatch prints BOTH sequences and names the extra/missing
+# key. Order is structural: serde_json = "1" with no `preserve_order` makes every
+# object a BTreeMap (alphabetical per level), and ConvertFrom-Json preserves that
+# document order, so a ROW SWAP must redden (ordered, not set, equality).
+$script:CensusFile = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'pipeline\KPI_CENSUS.md'))
+
+# A last-segment in these sets collapses to ONE leaf (a variable-membership map) or
+# ONE `parent[]` leaf (an array). Every other object recurses; every other value is a
+# leaf. The unknown directions fail closed: an unlisted object recurses (its members
+# have no rows -> red) and an unlisted array collapses without `[]` (no row -> red).
+$script:CensusMapContainers = @('by_agent', 'by_phase', 'root_cause_mix_on_restarts', 'rework_cause_mix_on_rounds', 'phase_durations_min', 'rework_root_causes')
+$script:CensusArrayContainers = @('integrity_problems', 'overdue_blockers', 'transitions', 'excluded', 'kpis', 'commits', 'segments')
+
+function Get-EmittedKeySequence {
+  param($Node, [string]$Path, [System.Collections.Generic.List[string]]$Out)
+  foreach ($p in $Node.PSObject.Properties) {
+    $name = $p.Name
+    $full = if ([string]::IsNullOrEmpty($Path)) { $name } else { "$Path.$name" }
+    if ($script:CensusMapContainers -contains $name) { [void]$Out.Add($full); continue }
+    if ($script:CensusArrayContainers -contains $name) { [void]$Out.Add($full + "[]"); continue }
+    $v = $p.Value
+    if ($null -ne $v -and $v -is [System.Management.Automation.PSCustomObject]) {
+      Get-EmittedKeySequence -Node $v -Path $full -Out $Out
+    } else {
+      [void]$Out.Add($full)
+    }
+  }
+}
+
+function Get-CensusRows {
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path)) { throw "the KPI census file is missing at $Path" }
+  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
+  $rows = @()
+  foreach ($line in (Get-Content -LiteralPath $Path)) {
+    $t = $line.Trim()
+    if (-not $t.StartsWith('|')) { continue }
+    $cells = @($t.Trim('|').Split('|') | ForEach-Object { $_.Trim() })
+    if ($cells.Count -eq 0) { continue }
+    if ($verbs -notcontains $cells[0]) { continue }
+    if ($cells.Count -ne 5) { throw "census row has $($cells.Count) cells (must be 5): $line" }
+    $rows += ,([pscustomobject]@{ verb = $cells[0]; key = $cells[1]; population = $cells[2]; pin = $cells[3]; disposition = $cells[4] })
+  }
+  return $rows
+}
+
+function Compare-CensusSequences {
+  param([string[]]$Emitted, [string[]]$Census)
+  $emittedArr = @($Emitted)
+  $censusArr = @($Census)
+  $extra = @($emittedArr | Where-Object { $censusArr -notcontains $_ })
+  $missing = @($censusArr | Where-Object { $emittedArr -notcontains $_ })
+  $orderedEqual = ($emittedArr.Count -eq $censusArr.Count)
+  if ($orderedEqual) {
+    for ($i = 0; $i -lt $emittedArr.Count; $i++) {
+      if ($emittedArr[$i] -ne $censusArr[$i]) { $orderedEqual = $false; break }
+    }
+  }
+  $ok = $orderedEqual -and ($extra.Count -eq 0) -and ($missing.Count -eq 0)
+  $detail = ""
+  if (-not $ok) {
+    $detail = "MISMATCH`n    emitted ($($emittedArr.Count)): " + ($emittedArr -join ", ") +
+              "`n    census  ($($censusArr.Count)): " + ($censusArr -join ", ")
+    if ($extra.Count -gt 0) { $detail += "`n    EXTRA emitted key(s) with no census row: " + ($extra -join ", ") }
+    if ($missing.Count -gt 0) { $detail += "`n    MISSING key(s): census has a row the payload does not emit: " + ($missing -join ", ") }
+    if ($orderedEqual -eq $false -and $extra.Count -eq 0 -and $missing.Count -eq 0) { $detail += "`n    ORDER differs (same set, different position)" }
+  }
+  return [pscustomobject]@{ Ok = $ok; Detail = $detail }
+}
+
+function Get-CensusColumn {
+  param([string]$Path, [string]$Verb)
+  return @((Get-CensusRows $Path) | Where-Object { $_.verb -eq $Verb } | ForEach-Object { $_.key })
+}
+
+# The rich census fixture (#3400 ST-5, QA 'Required test data' #2): 3 specs (one
+# reworked+passed, one passed clean, one OPEN with a block older than the 240m SLA),
+# a rework.rootcause and a FAILED audit.verdict carrying rootCause (both maps
+# non-empty), one unblock and one human.review (both K5 components present), a
+# DUPLICATE event_id (integrity_problems[] non-empty) and a build-stamped event
+# (segments[] non-empty). Ids never collide with the harness's own fixtures.
+function New-CensusRichStore {
+  param([string]$Tag)
+  $store = New-MockHealthStore $Tag
+  Add-MockHealthLog $store "9701" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "rich-9701-c" -EventName "create-issue" -IssueId "9701" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "rich-9701-p" -EventName "phase.started" -IssueId "9701" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "rich-9701-r" -EventName "rework.rootcause" -IssueId "9701" -Phase "implementation" -Attributes @{ rootCause = "defect" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "rich-9701-af" -EventName "audit.verdict" -IssueId "9701" -Phase "audit" -Outcome "failed" -Actor "auditor" -Attributes @{ rootCause = "technique" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "rich-9701-ap" -EventName "audit.verdict" -IssueId "9701" -Phase "audit" -Outcome "passed" -Actor "auditor" -Attributes @{ storyPoints = "3"; "fredo.pipeline.build" = "census01" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "rich-9701-u" -EventName "unblock" -IssueId "9701" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "rich-9701-hr" -EventName "human.review" -IssueId "9701" -Phase "audit" -Attributes @{ decision = "accept" })
+  )
+  Add-MockHealthLog $store "9702" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "rich-9702-c" -EventName "create-issue" -IssueId "9702" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "rich-9702-p" -EventName "phase.started" -IssueId "9702" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "rich-9702-ap" -EventName "audit.verdict" -IssueId "9702" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $store "9703" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "rich-9703-c" -EventName "create-issue" -IssueId "9703" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "rich-9703-b" -EventName "block" -IssueId "9703" -Phase "implementation" -Outcome "blocked" -Actor "developer"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "rich-9703-dup" -EventName "state_machine.call" -IssueId "9703" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "rich-9703-dup" -EventName "state_machine.call" -IssueId "9703" -Phase "implementation")
+  )
+  return $store
+}
+
+# Throughput fixture A (#3400 ST-2, C-8/C-9): 3 specs arriving at hours 0/1/2 (span
+# 2h -> throughput 3/2 = 1.5) with 9801 completing a 4.0h cycle (computed = 1.5 x 4.0).
+function Add-ThroughputBase {
+  param([string]$Store)
+  Add-MockHealthLog $Store "9801" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "tp-9801-c" -EventName "create-issue" -IssueId "9801" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "tp-9801-p" -EventName "phase.started" -IssueId "9801" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "tp-9801-a" -EventName "audit.verdict" -IssueId "9801" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "9802" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "tp-9802-c" -EventName "create-issue" -IssueId "9802" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "tp-9802-p" -EventName "phase.started" -IssueId "9802" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "9803" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "tp-9803-c" -EventName "create-issue" -IssueId "9803" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "tp-9803-p" -EventName "phase.started" -IssueId "9803" -Phase "planning")
+  )
+}
+
+Test-Script "C-1/AC1: every emitted health key has a census row (census-health)" {
+  $store = New-CensusRichStore "census-health"
+  try {
+    $raw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $raw
+    $out = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out
+    $census = Get-CensusColumn $script:CensusFile 'health'
+    $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
+    if (-not $cmp.Ok) { throw ("health census mismatch:" + $cmp.Detail) }
+    if ($out.Count -ne 75) { throw "health must flatten to 75 leaf paths, got $($out.Count): " + ($out -join ", ") }
+    return "health: 75 leaf paths ordered set-equal to the census health column"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "C-2/AC1: every emitted metrics --all key has a census row (census-metrics-all)" {
+  $store = New-CensusRichStore "census-metrics-all"
+  try {
+    $raw = Invoke-MockHealthStore $store @("--action", "metrics", "--all", "--json")
+    $j = ConvertFrom-MockHealthJson $raw
+    $out = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out
+    $census = Get-CensusColumn $script:CensusFile 'metrics-all'
+    $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
+    if (-not $cmp.Ok) { throw ("metrics --all census mismatch:" + $cmp.Detail) }
+    if ($out.Count -ne 9) { throw "metrics --all must flatten to 9 leaf paths, got $($out.Count): " + ($out -join ", ") }
+    return "metrics --all: 9 leaf paths ordered set-equal to the census metrics-all column"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "C-3/AC1: every emitted metrics --issue key has a census row (census-metrics-issue)" {
+  $store = New-CensusRichStore "census-metrics-issue"
+  try {
+    $raw = Invoke-MockHealthStore $store @("--action", "metrics", "--issue", "9701", "--json")
+    $j = ConvertFrom-MockHealthJson $raw
+    $out = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out
+    $census = Get-CensusColumn $script:CensusFile 'metrics-issue'
+    $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
+    if (-not $cmp.Ok) { throw ("metrics --issue census mismatch:" + $cmp.Detail) }
+    if ($out.Count -ne 10) { throw "metrics --issue must flatten to 10 leaf paths after the retirement, got $($out.Count): " + ($out -join ", ") }
+    if ($out -contains "agent_calls") { throw "metrics --issue still emits agent_calls: " + ($out -join ", ") }
+    return "metrics --issue: 10 leaf paths (no agent_calls) ordered set-equal to the census metrics-issue column"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "C-4/AC1: every emitted by-build key has a census row, segment shape frozen (census-metrics-by-build)" {
+  $store = New-CensusRichStore "census-metrics-by-build"
+  try {
+    $raw = Invoke-MockHealthStore $store @("--action", "metrics", "--by-build", "--since", "2026-01-01T00:00:00+00:00", "--json")
+    $j = ConvertFrom-MockHealthJson $raw
+    $out = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out
+    $census = Get-CensusColumn $script:CensusFile 'metrics-by-build'
+    $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
+    if (-not $cmp.Ok) { throw ("metrics --by-build census mismatch:" + $cmp.Detail) }
+    if ($out.Count -ne 16) { throw "metrics --by-build must flatten to 16 leaf paths, got $($out.Count): " + ($out -join ", ") }
+    $seg = @($j.segments)
+    if ($seg.Count -lt 1) { throw "the rich fixture must carry at least one build-stamped event, but segments[] is empty (the --since window or the stamp is wrong)" }
+    $segKeys = @($seg[0].PSObject.Properties.Name | Sort-Object) -join ","
+    if ($segKeys -ne "blocked,build,events,failure_rate,state_machine_calls,state_machine_failures") { throw "a segment's key set must be the frozen six, got: $segKeys" }
+    return "metrics --by-build: 16 leaf paths; segment shape frozen ({blocked,build,events,failure_rate,state_machine_calls,state_machine_failures})"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "C-5/AC2: the comparator bites - extra emitted key, lingering census row, swapped rows (census-controls)" {
+  $store = New-CensusRichStore "census-controls"
+  try {
+    $raw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $raw
+    $census = Get-CensusColumn $script:CensusFile 'health'
+    # Control 0: the UNMUTATED fixture passes the same comparator (not refuse-everything).
+    $out0 = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j -Path '' -Out $out0
+    $base = Compare-CensusSequences -Emitted $out0.ToArray() -Census $census
+    if (-not $base.Ok) { throw ("the unmutated fixture must PASS the comparator, got:" + $base.Detail) }
+    # Control A: inject an EXTRA emitted key in memory -> must redden AND name it.
+    $j2 = ConvertFrom-MockHealthJson $raw
+    $j2 | Add-Member -NotePropertyName "zz_extra_key" -NotePropertyValue 1 -Force
+    $outA = [System.Collections.Generic.List[string]]::new()
+    Get-EmittedKeySequence -Node $j2 -Path '' -Out $outA
+    $cmpA = Compare-CensusSequences -Emitted $outA.ToArray() -Census $census
+    if ($cmpA.Ok) { throw "control A (extra emitted key) did NOT redden the comparator" }
+    if ($cmpA.Detail -notmatch "zz_extra_key") { throw "control A must NAME the extra emitted key: $($cmpA.Detail)" }
+    # Control B: a census row for a key the payload does not emit -> must redden AND name it.
+    $censusB = @($census) + @("zz_lingering_row")
+    $cmpB = Compare-CensusSequences -Emitted $out0.ToArray() -Census $censusB
+    if ($cmpB.Ok) { throw "control B (lingering census row) did NOT redden the comparator" }
+    if ($cmpB.Detail -notmatch "zz_lingering_row") { throw "control B must NAME the lingering census row: $($cmpB.Detail)" }
+    # Control C: swap two adjacent census rows -> same set, different ORDER -> must redden.
+    $censusC = @($census)
+    $tmp = $censusC[0]; $censusC[0] = $censusC[1]; $censusC[1] = $tmp
+    $cmpC = Compare-CensusSequences -Emitted $out0.ToArray() -Census $censusC
+    if ($cmpC.Ok) { throw "control C (swapped adjacent census rows) did NOT redden the comparator" }
+    if ($cmpC.Detail -notmatch "ORDER differs") { throw "control C must report ORDER, got: $($cmpC.Detail)" }
+    return "comparator: unmutated PASS; extra-key, lingering-row and row-swap each REDDEN (both sequences printed)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "C-6/AC1: the census table parses and its per-verb counts match the declared census counts (census-table)" {
+  $rows = @(Get-CensusRows $script:CensusFile)
+  $verbs = @('health','metrics-all','metrics-issue','metrics-by-build','health (human)','metrics-all (human)','metrics-issue (human)','metrics-by-build (human)')
+  $disp = @('PINNED','CORRECTED','RETIRED')
+  foreach ($r in $rows) {
+    if ($verbs -notcontains $r.verb) { throw "census row verb not declared: '$($r.verb)'" }
+    if ($disp -notcontains $r.disposition) { throw "census disposition not in {PINNED,CORRECTED,RETIRED}: '$($r.disposition)' for $($r.verb)/$($r.key)" }
+    if ([string]::IsNullOrWhiteSpace($r.population)) { throw "census row has an EMPTY population cell: $($r.verb)/$($r.key)" }
+    if ($r.disposition -ne 'RETIRED') {
+      if ($r.pin -notmatch '^(C-([1-9]|1[0-2])|K2-5/K2-6)$') { throw "census pin is not a real pin id: '$($r.pin)' for $($r.verb)/$($r.key)" }
+    }
+  }
+  $counts = @{}
+  foreach ($v in $verbs) { $counts[$v] = 0 }
+  foreach ($r in $rows) { $counts[$r.verb]++ }
+  $human = $counts['health (human)'] + $counts['metrics-all (human)'] + $counts['metrics-issue (human)'] + $counts['metrics-by-build (human)']
+  if ($counts['health'] -ne 75) { throw "census health rows must be 75, got $($counts['health'])" }
+  if ($counts['metrics-all'] -ne 9) { throw "census metrics-all rows must be 9, got $($counts['metrics-all'])" }
+  if ($counts['metrics-issue'] -ne 10) { throw "census metrics-issue rows must be 10, got $($counts['metrics-issue'])" }
+  if ($counts['metrics-by-build'] -ne 16) { throw "census metrics-by-build rows must be 16, got $($counts['metrics-by-build'])" }
+  if ($human -ne 8) { throw "census human-only rows must be 8, got $human" }
+  if ($rows.Count -ne 118) { throw "census total rows must be 118, got $($rows.Count)" }
+  $retired = @($rows | Where-Object { $_.disposition -eq 'RETIRED' })
+  if ($retired.Count -ne 1) { throw "the census must carry EXACTLY ONE RETIRED row, got $($retired.Count)" }
+  if ($retired[0].key -notmatch 'agent_calls') { throw "the RETIRED row must be agent_calls, got '$($retired[0].key)'" }
+  if (@($rows | Where-Object { $_.key -match 'rework_per_10_points' }).Count -ne 0) { throw "the census must NOT carry a rework_per_10_points row" }
+  $header = (Get-Content -LiteralPath $script:CensusFile | Where-Object { $_ -match 'Census counts:' } | Select-Object -First 1)
+  foreach ($needle in @('health=75','metrics-all=9','metrics-issue=10','metrics-by-build=16','human=8','total=118')) {
+    if ($header -notmatch [regex]::Escape($needle)) { throw "the census count line is missing '$needle': $header" }
+  }
+  return "census: 118 rows (75/9/10/16 + 8 human), exactly one RETIRED (agent_calls); counts match the header"
+}
+
+# C-7 (AC3a/R-3a). The First-pass rate human line states ONE population: the
+# percentage and the parenthetical are BOTH over spec_issues.len(). The pre-fix line
+# printed the percentage over spec_issues but the fraction over passed_issues (a
+# 134/257-shaped line whenever the two differ). This fixture forces the two counts
+# APART (3 specs; 9601 passed but reworked, 9602 passed clean, 9603 open -> spec 3,
+# passed 2, first-pass 1) so a swapped denominator cannot hide. `pass_k.p` still BE
+# `first_pass_rate` (the green-green control this correction must not move).
+Test-Script "C-7/AC3a: First-pass rate states ONE population (firstpass-one-population)" {
+  $store = New-MockHealthStore "firstpass-present"
+  try {
+    Add-MockHealthLog $store "9601" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fp-9601-c" -EventName "create-issue" -IssueId "9601" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "fp-9601-r" -EventName "transition" -IssueId "9601" -Phase "implementation" -Message "testing -> implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "fp-9601-a" -EventName "audit.verdict" -IssueId "9601" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+    Add-MockHealthLog $store "9602" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fp-9602-c" -EventName "create-issue" -IssueId "9602" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "fp-9602-a" -EventName "audit.verdict" -IssueId "9602" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+    Add-MockHealthLog $store "9603" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fp-9603-c" -EventName "create-issue" -IssueId "9603" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "fp-9603-p" -EventName "phase.started" -IssueId "9603" -Phase "planning")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    if ($j.spec_issues -ne 3) { throw "the fixture must carry 3 specs, got $($j.spec_issues)" }
+    if ($j.passed_issues -ne 2) { throw "the fixture must carry 2 passed issues, got $($j.passed_issues)" }
+    if ($j.first_pass_of_passed -ne 1) { throw "the fixture must carry 1 first-pass issue, got $($j.first_pass_of_passed)" }
+    if ($j.spec_issues -eq $j.passed_issues) { throw "the fixture is VACUOUS: passed_issues must differ from spec_issues for the swap control to bite" }
+    $pct = [int][Math]::Round([double]$j.first_pass_rate * 100.0)
+    $expected = "First-pass rate: $pct% ($($j.first_pass_of_passed)/$($j.spec_issues) specs passed with zero rework)"
+    if ($human -notmatch [regex]::Escape($expected)) { throw "the human first-pass line must be '$expected', got: $human" }
+    if ($human -match [regex]::Escape("$($j.first_pass_of_passed)/$($j.passed_issues) ")) { throw "the fraction's denominator is passed_issues ($($j.passed_issues)), not spec_issues ($($j.spec_issues)): $human" }
+    if ($null -eq $j.pass_k.p -or [Math]::Abs(([double]$j.pass_k.p) - [double]$j.first_pass_rate) -gt 1e-12) { throw "pass_k.p must equal first_pass_rate, got '$($j.pass_k.p)' vs '$($j.first_pass_rate)'" }
+    if ($human -match [regex]::Escape("(no specs yet)")) { throw "the present arm must not print the empty-population line: $human" }
+  } finally {
+    Remove-MockHealthStore $store
+  }
+
+  # F-11: the no-spec-population arm (a DIFFERENT expected value from the present arm).
+  $nostore = New-MockHealthStore "firstpass-empty"
+  try {
+    Add-MockHealthLog $nostore "9610" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fp-9610-call" -EventName "state_machine.call" -IssueId "9610")
+    )
+    $nj = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $nostore @("--action", "health", "--json"))
+    $nhRaw = Invoke-MockHealthStore $nostore @("--action", "health")
+    $nh = if ($nhRaw -is [array]) { $nhRaw -join "`n" } else { "$nhRaw" }
+    if ($null -ne $nj.first_pass_rate) { throw "with no spec population first_pass_rate must be null, got '$($nj.first_pass_rate)'" }
+    if ($null -ne $nj.pass_k.p) { throw "with no spec population pass_k.p must be null, got '$($nj.pass_k.p)'" }
+    if ($nh -notmatch [regex]::Escape("First-pass rate: (no specs yet)")) { throw "the empty arm must read 'First-pass rate: (no specs yet)', got: $nh" }
+    if ($nh -match 'First-pass rate: [0-9]') { throw "the empty arm printed a percentage/fraction: $nh" }
+  } finally {
+    Remove-MockHealthStore $nostore
+  }
+  return "present: pct from first_pass_rate, fraction over spec_issues (1/3); empty arm: (no specs yet), first_pass_rate null, pass_k.p null"
+}
+
+# C-8 (AC3b/R-3b). Throughput's span is the SPEC ARRIVAL window: the first event of
+# the earliest spec to the first event of the last-arriving spec. Fixture A is 3 specs
+# arriving at hours 0/1/2 (span 2h -> throughput 3/2 = 1.5) with 9801 completing a 4.0h
+# cycle (computed = 1.5 x 4.0 = 6.0). Fixture B = A + a `633.jsonl` log at -1000h and
+# +1000h: under the arrival window throughput is UNCHANGED (633 is not a spec), while
+# the retired all-events span would move it. The 4th-spec leg (C = A + 9804 at +100h)
+# proves the row is NOT vacuous: a spec arriving later DOES move the figure.
+Test-Script "C-8/AC3b: Throughput's span is the spec arrival window; a non-spec log cannot move it (throughput-window)" {
+  $a = New-MockHealthStore "tp-a"
+  $b = New-MockHealthStore "tp-b"
+  $c = New-MockHealthStore "tp-c"
+  try {
+    Add-ThroughputBase $a
+    Add-ThroughputBase $b
+    Add-MockHealthLog $b "633" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs -1000) -EventId "fx-early" -EventName "state_machine.call" -IssueId ""),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1000) -EventId "fx-late" -EventName "state_machine.call" -IssueId "")
+    )
+    Add-ThroughputBase $c
+    Add-MockHealthLog $c "9804" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 102) -EventId "tp-9804-c" -EventName "create-issue" -IssueId "9804" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 102) -EventId "tp-9804-p" -EventName "phase.started" -IssueId "9804" -Phase "planning")
+    )
+    $ja = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $a @("--action", "health", "--json"))
+    $jb = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $b @("--action", "health", "--json"))
+    $jc = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $c @("--action", "health", "--json"))
+    if ([Math]::Abs(([double]$ja.throughput_per_hr) - 1.5) -gt 1e-9) { throw "fixture A throughput must be 3/2 = 1.5, got $($ja.throughput_per_hr)" }
+    if ([Math]::Abs(([double]$ja.little_law.avg_cycle_hrs) - 4.0) -gt 1e-9) { throw "fixture A avg cycle must be 4.0, got $($ja.little_law.avg_cycle_hrs)" }
+    $expComputed = [double]$ja.throughput_per_hr * [double]$ja.little_law.avg_cycle_hrs
+    if ([Math]::Abs(([double]$ja.little_law.computed_wip) - $expComputed) -gt 1e-9) { throw "computed_wip must be throughput x avg_cycle ($expComputed), got $($ja.little_law.computed_wip)" }
+    if ([double]$jb.throughput_per_hr -ne [double]$ja.throughput_per_hr) { throw "the 633 fixture log MOVED throughput ($($ja.throughput_per_hr) -> $($jb.throughput_per_hr)) - the span is not the spec arrival window" }
+    if ([double]$jb.little_law.computed_wip -ne [double]$ja.little_law.computed_wip) { throw "the 633 fixture log MOVED computed_wip ($($ja.little_law.computed_wip) -> $($jb.little_law.computed_wip))" }
+    if ($jb.events -le $ja.events) { throw "the 633 log must ADD events: A=$($ja.events) B=$($jb.events) (a control that adds nothing is vacuous)" }
+    if ([double]$jc.throughput_per_hr -eq [double]$ja.throughput_per_hr) { throw "the 4th spec at +100h did NOT move throughput ($($ja.throughput_per_hr)) - the row is vacuous" }
+    $expC = 4.0 / 102.0
+    if ([Math]::Abs(([double]$jc.throughput_per_hr) - $expC) -gt 1e-9) { throw "the 4th-spec throughput must be 4/102, got $($jc.throughput_per_hr)" }
+    return "A: throughput 1.5, computed 6.0; B (+633 at +/-1000h): unchanged; C (+4th spec at +100h): throughput moved to 4/102"
+  } finally {
+    Remove-MockHealthStore $a
+    Remove-MockHealthStore $b
+    Remove-MockHealthStore $c
+  }
+}
+
+# C-9 (AC3b/AC5/R-5.4). The health Throughput and the frozen improvement copy are
+# BIT-EQUAL on a 2+ spec record - they disagreed before #3400 (0.09397179569134434 vs
+# 0.09402890167327851) because health spanned ALL events while improvement used the
+# spec arrival window. They now share the window by construction. The `<2`-spec arm
+# reads null + unmeasured (never 0.0): the frozen copy keeps its 0.0 sentinel, and the
+# census records that degenerate-arm divergence.
+Test-Script "C-9/AC3b/AC5: the health and improvement Throughput copies are bit-equal on a 2+ spec record (throughput-copies-agree)" {
+  $store = New-MockHealthStore "tp-copies"
+  try {
+    Add-ThroughputBase $store
+    $hj = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $ij = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "improvement", "--json"))
+    if ($null -eq $hj.throughput_per_hr) { throw "the 3-spec fixture must yield a measured throughput, got null" }
+    if ([double]$hj.throughput_per_hr -ne [double]$ij.raw.throughput_per_hr) {
+      throw "health.throughput_per_hr ($($hj.throughput_per_hr)) must be BIT-EQUAL to improvement.raw.throughput_per_hr ($($ij.raw.throughput_per_hr))"
+    }
+  } finally {
+    Remove-MockHealthStore $store
+  }
+  # The <2-spec arm: one completed spec -> no arrival window -> throughput null.
+  $one = New-MockHealthStore "tp-one"
+  try {
+    Add-MockHealthLog $one "9810" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "tp-9810-c" -EventName "create-issue" -IssueId "9810" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "tp-9810-p" -EventName "phase.started" -IssueId "9810" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "tp-9810-a" -EventName "audit.verdict" -IssueId "9810" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $one @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $one @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    if ($null -ne $j.throughput_per_hr) { throw "a <2-spec store must read throughput null, got $($j.throughput_per_hr)" }
+    if ($null -ne $j.little_law.computed_wip) { throw "a <2-spec store must read computed_wip null, got $($j.little_law.computed_wip)" }
+    if ($human -notmatch [regex]::Escape("Throughput: unmeasured (fewer than 2 specs")) { throw "the <2 arm's Throughput line must read unmeasured, got: $human" }
+    if ($human -notmatch [regex]::Escape("no arrival window)")) { throw "the <2 arm's Throughput line must name the missing arrival window, got: $human" }
+    if ($human -match [regex]::Escape("0.000 issues/hr")) { throw "the <2 arm must NOT print a fabricated 0.000 issues/hr: $human" }
+  } finally {
+    Remove-MockHealthStore $one
+  }
+  return "health == improvement throughput on 3 specs; <2 specs -> null + unmeasured (no arrival window)"
+}
+
+# C-10 (AC3c/R-3c). The agent/phase mix is EVENT counts, not calls - the OLD label
+# `Calls by ...` claimed a population (calls) the number never measured. Both render
+# sites print `Events by agent:` / `Events by phase:`; the JSON keys stay by_agent /
+# by_phase; and the mix sums to the SPEC-event population, NOT all.len(): the fixture
+# carries a 633 non-spec log so a reader that counted every event (or every issue)
+# reddens. The by-build block must still print NEITHER label (it is per-segment).
+Test-Script "C-10/AC3c: Events by agent/phase state event counts and sum to the spec-event population (by-agent-labels)" {
+  $store = New-MockHealthStore "by-agent"
+  try {
+    foreach ($id in @("9901", "9902")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-c" -EventName "create-issue" -IssueId $id -Actor "product-owner" -Phase "backlog"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-p" -EventName "phase.started" -IssueId $id -Phase "planning" -Actor "orchestrator")
+      )
+    }
+    Add-MockHealthLog $store "633" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "fx-ba-1" -EventName "state_machine.call" -IssueId "633"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "fx-ba-2" -EventName "state_machine.call" -IssueId "633"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "fx-ba-3" -EventName "state_machine.call" -IssueId "633"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "fx-ba-4" -EventName "state_machine.call" -IssueId "633"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "fx-ba-5" -EventName "state_machine.call" -IssueId "633")
+    )
+    $hj = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $hHumanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $hHuman = if ($hHumanRaw -is [array]) { $hHumanRaw -join "`n" } else { "$hHumanRaw" }
+    $mj = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "metrics", "--all", "--json"))
+    $mHumanRaw = Invoke-MockHealthStore $store @("--action", "metrics", "--all")
+    $mHuman = if ($mHumanRaw -is [array]) { $mHumanRaw -join "`n" } else { "$mHumanRaw" }
+    foreach ($human in @($hHuman, $mHuman)) {
+      if ($human -notmatch [regex]::Escape("Events by agent:")) { throw "a rendering is missing the 'Events by agent:' label: $human" }
+      if ($human -notmatch [regex]::Escape("Events by phase:")) { throw "a rendering is missing the 'Events by phase:' label: $human" }
+      if ($human -match [regex]::Escape("Calls by")) { throw "a rendering still prints a 'Calls by' label: $human" }
+    }
+    if ($hj.PSObject.Properties.Name -notcontains "by_agent") { throw "health json lost the by_agent key" }
+    if ($hj.PSObject.Properties.Name -notcontains "by_phase") { throw "health json lost the by_phase key" }
+    $sumAgentH = 0; foreach ($p in $hj.by_agent.PSObject.Properties) { $sumAgentH += [int]$p.Value }
+    $sumPhaseH = 0; foreach ($p in $hj.by_phase.PSObject.Properties) { $sumPhaseH += [int]$p.Value }
+    if ($sumAgentH -ne 4) { throw "sum(health.by_agent) must be the 4 spec events, got $sumAgentH" }
+    if ($sumPhaseH -ne 4) { throw "sum(health.by_phase) must be the 4 spec events, got $sumPhaseH" }
+    if ($hj.events -eq $sumAgentH) { throw "health sum(by_agent) must NOT equal events (all.len()) - the 633 log must make the populations differ: events=$($hj.events) sum=$sumAgentH" }
+    $sumAgentM = 0; foreach ($p in $mj.by_agent.PSObject.Properties) { $sumAgentM += [int]$p.Value }
+    $sumPhaseM = 0; foreach ($p in $mj.by_phase.PSObject.Properties) { $sumPhaseM += [int]$p.Value }
+    if ($sumAgentM -ne 4) { throw "sum(metrics --all by_agent) must be the 4 spec events, got $sumAgentM" }
+    if ($sumPhaseM -ne 4) { throw "sum(metrics --all by_phase) must be the 4 spec events, got $sumPhaseM" }
+    if ($mj.events -eq $sumAgentM) { throw "metrics --all sum(by_agent) must NOT equal events: events=$($mj.events) sum=$sumAgentM" }
+    return "both renderings print Events by agent/phase; JSON keys by_agent/by_phase; sums = 4 spec events (events != 4: the 633 log)"
   } finally {
     Remove-MockHealthStore $store
   }

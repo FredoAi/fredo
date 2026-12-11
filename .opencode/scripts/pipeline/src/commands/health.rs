@@ -135,10 +135,25 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     // the ONE terminal predicate (`is_terminal_event`) — the old `phase.completed
     // phase=="audit"` arm also fired on a RESTART (`app/audit.rs:372`), so a restarted
     // spec counted as completed.
-    let first = all.iter().filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp())).min().unwrap_or(0);
-    let last = all.iter().filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp())).max().unwrap_or(0);
-    let span_hrs = ((last - first) as f64 / 3600.0).max(1.0);
-    let throughput = spec_issues.len() as f64 / span_hrs;
+    // Throughput's span is the SPEC POPULATION'S ARRIVAL window: the first event of
+    // the earliest spec to the first event of the last-arriving spec (#3400 ST-2,
+    // R-3b/R-5.4). This mirrors `commands/improvement.rs:124-128` EXACTLY (the same
+    // per-spec min-ts, the same `(a-b) as f64 / 3600.0`, the same `.max(1.0)`, the
+    // same `n as f64 / span`), so the two renderings of the same quantity are
+    // bit-equal by construction; and because the window's endpoints are spec-population
+    // events, a non-spec fixture log CANNOT move the figure. Fewer than two specs has
+    // no arrival window -> `None`, never a fabricated `0.0`.
+    let mut arrivals: Vec<i64> = spec_issues.iter()
+        .filter_map(|id| all.iter()
+            .filter(|e| e.entity.as_ref().and_then(|x| x.issue_id.as_ref()).map(|i| i == id).unwrap_or(false))
+            .filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp()))
+            .min())
+        .collect();
+    arrivals.sort();
+    let throughput: Option<f64> = if arrivals.len() >= 2 {
+        let span = ((arrivals[arrivals.len() - 1] - arrivals[0]) as f64 / 3600.0).max(1.0);
+        Some(arrivals.len() as f64 / span)
+    } else { None };
     let mut cycle_hrs: Vec<f64> = Vec::new();
     let mut queue_wait_vec: Vec<f64> = Vec::new();
     for issue_id in &spec_issues {
@@ -194,12 +209,13 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     let cycle_definition = "planning_to_done";
     let cycle_display = cycle_definition.replace("_to_", "->");
     let tolerance = (BAND * in_flight as f64).max(FLOOR_ITEMS);
-    let (computed_wip, measured, deviation) = match avg_cycle_hrs {
-        Some(avg) => {
-            let w = throughput * avg;
-            (w, true, Some((w - in_flight as f64).abs()))
+    let measured = avg_cycle_hrs.is_some();
+    let (computed_wip, deviation) = match (throughput, avg_cycle_hrs) {
+        (Some(t), Some(avg)) => {
+            let w = t * avg;
+            (Some(w), Some((w - in_flight as f64).abs()))
         }
-        None => (0.0, false, None),
+        _ => (None, None),
     };
     let verdict_consistent = match deviation {
         Some(d) => d <= tolerance,
@@ -374,9 +390,14 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     }
     println!("Rework transitions: {}", rework);
     println!("Audit verdicts: {} pass, {} fail", audit_pass, audit_fail);
+    // ONE population (#3400 ST-1, R-3a): the percentage and the parenthetical are BOTH
+    // over the spec population. The pre-correction line printed the percentage over
+    // `spec_issues.len()` beside a fraction over `passed_issues` — two denominators on
+    // one line. `pass_k.p` still reads the JSON `first_pass_rate` (unchanged), which is
+    // the green-green control this edit must not move.
     match first_pass_rate {
-        Some(r) => println!("First-pass rate: {:.0}% ({}/{} passing issues had zero rework)", r * 100.0, first_pass_issues, passed_issues),
-        None => println!("First-pass rate: (no passing issues yet)"),
+        Some(r) => println!("First-pass rate: {:.0}% ({}/{} specs passed with zero rework)", r * 100.0, first_pass_issues, spec_issues.len()),
+        None => println!("First-pass rate: (no specs yet)"),
     }
     if !root_causes.is_empty() {
         let mix: Vec<String> = root_causes.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
@@ -390,7 +411,10 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     if size_total_pts > 0 {
         println!("Spec size: {} pts across {} sized issues (self-reported, unvalidated, not used for normalisation)", size_total_pts, sized_issues.len());
     }
-    println!("Throughput: {:.3} issues/hr", throughput);
+    match throughput {
+        Some(t) => println!("Throughput: {:.3} issues/hr", t),
+        None => println!("Throughput: unmeasured (fewer than 2 specs — no arrival window)"),
+    }
     match avg_cycle_hrs {
         Some(avg) => println!("Cycle time: {:.1}h avg (planning -> done, {} completed specs)", avg, completed_specs),
         None => println!("Cycle time: n/a (planning -> done, {} completed specs)", completed_specs),
@@ -403,10 +427,13 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     // could not run". On the no-completed-cycle arm the human line must make an explicit
     // NON-CLAIM (n/a), never a confident CONSISTENT — the JSON keeps the two-value
     // `verdict` enum + the `measured:false` qualifier (AC-6's binding contract).
-    if measured {
-        println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, computed_wip, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS);
-    } else {
-        println!("Little's Law: WIP={} computed=n/a n/a (insufficient completed data — no completed cycle)", in_flight);
+    match (measured, computed_wip) {
+        (true, Some(cw)) => println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, cw, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS),
+        // A completed cycle exists but fewer than two specs arrived, so there is no
+        // arrival window to divide by: the four-state rule prints a NON-CLAIM for the
+        // missing window, never a fabricated figure.
+        (true, None) => println!("Little's Law: WIP={} computed=n/a n/a (fewer than 2 specs — no arrival window)", in_flight),
+        (false, _) => println!("Little's Law: WIP={} computed=n/a n/a (insufficient completed data — no completed cycle)", in_flight),
     }
     // ── The four KPIs (#3365, AC1-AC4) — ONE render site, `health` only ─────
     // `metrics` gains no copy: it reads the same store through a different spec
@@ -442,9 +469,9 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     }
     println!("Record integrity: {}", if integrity.is_empty() { "OK" } else { "TAMPER DETECTED" });
     for p in &integrity { println!("  {}", p); }
-    println!("Calls by agent:");
+    println!("Events by agent:");
     for (k, v) in &by_agent { println!("  {} : {}", k, v); }
-    println!("Calls by phase:");
+    println!("Events by phase:");
     for (k, v) in &by_phase { println!("  {} : {}", k, v); }
     if overdue.is_empty() {
         println!("SLA-overdue blockers (>{}m): none", BLOCK_SLA_MINS);

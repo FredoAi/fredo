@@ -38,7 +38,6 @@ pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
     }
     let mut phase_starts: BTreeMap<String, i64> = BTreeMap::new();
     let mut phase_completes: BTreeMap<String, i64> = BTreeMap::new();
-    let mut calls = 0usize;
     let mut rework = 0usize;
     let mut blocked = 0usize;
     let mut failures = 0usize;
@@ -46,7 +45,6 @@ pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
     for e in &events {
         let ts = chrono::DateTime::parse_from_rfc3339(&e.ts).map(|t| t.timestamp()).unwrap_or(0);
         match e.event_name.as_str() {
-            "state_machine.call" => calls += 1,
             "phase.started" => { phase_starts.entry(e.phase.clone()).or_insert(ts); }
             "phase.completed" => { phase_completes.insert(e.phase.clone(), ts); }
             "transition" => {
@@ -83,7 +81,7 @@ pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
     let (current_round, _) = retry_state(issue);
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-            "issue": issue, "events": events.len(), "agent_calls": calls,
+            "issue": issue, "events": events.len(),
             "phase_durations_min": durations, "rework_loops": rework,
             "blocked_count": blocked, "failures": failures, "round": current_round,
             "rework_root_causes": rework_causes, "ad_hoc_scripts": adhoc,
@@ -92,7 +90,6 @@ pub(crate) fn metrics_per_issue(issue: u32, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     println!("=== Issue #{} Metrics ===", issue);
-    println!("Agent calls: {}", calls);
     println!("Round: {}", current_round);
     println!("Phase durations (minutes):");
     for (k, v) in &durations { println!("  {} : {}", k, v); }
@@ -183,9 +180,9 @@ pub(crate) fn metrics_aggregate(json: bool) -> anyhow::Result<()> {
     }
     println!("Rework transitions: {}", rework);
     println!("Failure events: {}", failures);
-    println!("Calls by agent:");
+    println!("Events by agent:");
     for (k, v) in &by_agent { println!("  {} : {}", k, v); }
-    println!("Calls by phase:");
+    println!("Events by phase:");
     for (k, v) in &by_phase { println!("  {} : {}", k, v); }
     Ok(())
 }

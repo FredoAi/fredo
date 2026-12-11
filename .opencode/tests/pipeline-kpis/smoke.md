@@ -44,14 +44,15 @@ rather than plausibly.
   phrase is missing (the AC's "the reader can state what it is measured over without opening the
   code").
 
-- [ ] **S-6: The neighbours this slice must NOT change are still exactly as `origin/main` has them.**
-  `rust-script .opencode/scripts/pipeline-state.rs --action metrics --issue 3365 --json` still
-  carries the `agent_calls` key and `--action metrics --issue 3365` still prints the
-  `Agent calls:` line; `--action health` still prints the `First-pass rate:`, `Throughput:` and
-  `Calls by agent:` lines in their current shape.
-  **Reddens when:** this slice retires `agent_calls`, corrects `First-pass rate`/`Throughput`, or
-  relabels `Calls by …` — all of that is **follow-up #3400's** AC5, and landing it here is a scope
-  violation (regression cases R-2, R-3 and R-9).
+- [ ] **S-6: The retired value stays retired, and the corrected labels stay corrected.**
+  `rust-script .opencode/scripts/pipeline-state.rs --action metrics --issue 3365 --json` carries
+  **no** `agent_calls` key and `--action metrics --issue 3365` prints **no** `Agent calls:` line;
+  `--action health` prints `Events by agent:` and `Events by phase:` and contains no `Calls by`
+  token; `--action health --json` still carries the `by_agent` / `by_phase` keys.
+  **Reddens when:** `agent_calls` is re-introduced in either rendering, a label reverts to
+  `Calls by …`, or one of the two JSON keys is renamed. This is #3400's retirement, landed here
+  (R-17, R-18, and the inverted harness pin C-11); `.opencode/tests/kpi-census/` owns the full
+  coverage and the registry comparison.
 
 ---
 
