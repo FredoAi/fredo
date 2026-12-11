@@ -6,9 +6,10 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
 
 > **Scope guard, read first.** The KPI census, the registry pin, the three live-example corrections
 > (`First-pass rate`'s parenthetical, `Throughput`'s time span, the `Calls by …` labels) and the
-> `agent_calls` retirement were split out to **follow-up #3400**. In THIS slice those surfaces must
-> stay **byte-identical to `origin/main`** — a correction or a removal landing here is a scope
-> violation, not a bonus. R-15..R-17 assert exactly that.
+> `agent_calls` retirement were split out to **follow-up #3400 and have now LANDED** (spec #3400).
+> This suite therefore asserts the POST-#3400 surface: the retired key absent (R-17), the corrected
+> labels present (R-2), the corrected figures with their own pins (R-3, R-4). The census suite
+> `.opencode/tests/kpi-census/` owns the emitted-key registry comparison; run it alongside this one.
 
 > Every "unchanged" claim is bound as an **empty diff over a named path with a command control** —
 > the same command over a path the change DOES touch must print a non-empty reading. A non-change
@@ -30,22 +31,25 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
       re-derivation — a red one means a new KPI leaked into a shared helper (e.g. a percentile
       helper reused by `little_law`).
 
-- [ ] **R-2: `by_agent` / `by_phase` keep their NAMES and their LABELS.**
-      `--action health --json` and `--action metrics --all --json` still carry the keys `by_agent`
-      and `by_phase`, and the human lines still read `Calls by agent:` / `Calls by phase:` exactly
-      as at `origin/main`. The label correction is **#3400's**; renaming a key or relabelling here
-      breaks every consumer of the report.
+- [ ] **R-2: `by_agent` / `by_phase` keep their NAMES; the labels state the EVENT population.**
+      `--action health --json` and `--action metrics --all --json` carry the keys `by_agent` and
+      `by_phase`, and the human lines read `Events by agent:` / `Events by phase:` — the counts are
+      EVENTS, not calls (`test-scripts.ps1` C-10; `health.rs:445/447`, `metrics.rs:186/188` under
+      #3400). **Reddens when:** a label reverts to `Calls by …`, or a JSON key is renamed — every
+      consumer of the report reads those two key names.
 
-- [ ] **R-3: `First-pass rate` is byte-identical to `origin/main`.** The human line still prints the
-      percentage over `spec_issues.len()` beside the fraction over `passed_issues`
-      (`commands/health.rs:314`) — that mismatch is **#3400's** defect to correct, with its own pin.
-      This slice must not "fix" it: `pass_k.p` reads the JSON `first_pass_rate` (`:261`), which is
-      already over the spec population and needs no change.
+- [ ] **R-3: `First-pass rate` states ONE population.** The human line reads
+      `First-pass rate: {pct}% ({n}/{spec_issues} specs passed with zero rework)` — the percentage
+      and the fraction over the SAME `spec_issues.len()` (`commands/health.rs:378-379` under
+      #3400). **Reddens when:** the fraction's denominator is `passed_issues` again (the pre-#3400
+      `134/257`-shaped line), or the percentage stops deriving from `first_pass_rate`.
 
-- [ ] **R-4: `Throughput` is byte-identical to `origin/main`.** Its time span is still taken over
-      `all` events (`commands/health.rs:122-125`). Correcting the span is **#3400's** (R-5.4 there),
-      and with it `little_law.computed_wip` — so no row here asserts a re-derived `computed_wip`,
-      and a `Throughput` change in this diff is a scope violation.
+- [ ] **R-4: `Throughput` takes its span over the spec population's arrival events.** The JSON
+      `throughput_per_hr` is `Option<f64>` derived from the first event of the earliest spec to the
+      first event of the last-arriving spec (`commands/health.rs:138-141` under #3400), so a
+      non-spec fixture log cannot move it, and `little_law.computed_wip` / `deviation` / `verdict`
+      are re-derived from it (band `0.25`, floor `1.0` UNCHANGED). **Reddens when:** the span is
+      taken over `all` events again (the pre-#3400 defect), or a band constant is relaxed.
 
 - [ ] **R-5: `rework_per_10_points` stays absent.** `--action health --json` carries no such key
       (retired by #3360; pinned absent at `test-scripts.ps1:3330`, `:4138`). No new pin may
@@ -56,13 +60,19 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
       changes neither. A change to one and not the other is the duplicate-population defect this
       spec's census sibling removes.
 
-- [ ] **R-7: `first_pass_rate` (the JSON float) is unchanged.** It is
-      `first_pass_issues / spec_issues.len()` (`commands/health.rs:261`); `pass_k.p` reads it as it
-      stands.
+- [ ] **R-7: `first_pass_rate` (the JSON float) is unchanged, and `pass_k.p` still reads it.**
+      `first_pass_rate` remains `first_pass_issues / spec_issues.len()` and `pass_k.p` equals it
+      exactly (`commands/kpi.rs:392`; pinned at `test-scripts.ps1:4684`). **Reddens when:** the
+      correction changes the JSON float or the coupled `pass_k.p` — the denominator fix is
+      human-line only.
 
-- [ ] **R-8: The `improvement` copies are untouched.** `--action improvement --json` still re-emits
-      `raw.spec_rework_total` and `raw.throughput_per_hr` (`commands/improvement.rs:193`). This
-      slice corrects nothing that feeds them, so the two copies cannot diverge as a result of it.
+- [ ] **R-8: The `improvement` copies are untouched and pinned EQUAL.** `--action improvement --json`
+      still re-emits `raw.spec_rework_total` and `raw.throughput_per_hr` from
+      `commands/improvement.rs:193`, which this spec does NOT edit, and on a 2+ spec record
+      `raw.throughput_per_hr` is bit-equal to `health --json .throughput_per_hr`
+      (`test-scripts.ps1` C-9). **Reddens when:** `improvement.rs` is edited, or the two copies
+      disagree on a 2+ spec record (they disagreed before #3400: `0.09397179569134434` vs
+      `0.09402890167327851`).
 
 - [ ] **R-9: The empty store still says what an empty store means.** On a store with no `*.jsonl`,
       `--action health` prints `No metrics recorded yet.` — not a report of zeros, and not a
@@ -104,16 +114,18 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
 
 ## The AC5 surfaces this slice must LEAVE ALONE (owner: ST-1..ST-4 — the scope guard)
 
-- [ ] **R-17: `agent_calls` / `Agent calls:` are still PRESENT.** `--action metrics --issue <N>
-      --json` still carries the `agent_calls` key and the human rendering still prints the
-      `Agent calls:` line, and the harness pin at `test-scripts.ps1:1630` still asserts its
-      presence. The retirement — and the inversion of that pin — is **#3400's**; a diff that removes
-      either here is a scope violation (and would leave #3400 with nothing to retire).
+- [ ] **R-17: `agent_calls` / `Agent calls:` are RETIRED.** `--action metrics --issue <N> --json`
+      carries **no** `agent_calls` key and the human rendering prints **no** `Agent calls:` line;
+      the harness pin at `test-scripts.ps1:1626-1632` (C-11) asserts the absence over BOTH
+      renderings and still asserts a positive leg (`Round:` plus the phase-durations block).
+      **Reddens when:** either spelling is re-introduced — the census row reads `RETIRED` for the
+      population it wrongly claimed (`state_machine.call`, one per context read).
 
-- [ ] **R-18: The machine's emitted-key contract is untouched.**
-      `.opencode/skills/retro-analysis/SKILL.md` still names `agent_calls` in its per-issue key list.
-      The one-line correction is #3400's companion edit to its own retirement; making it here would
-      make the machine's document disagree with the machine's output.
+- [ ] **R-18: The machine's emitted-key contract matches its document.**
+      `.opencode/skills/retro-analysis/SKILL.md:22` no longer names `agent_calls` in its per-issue
+      key list (it keeps `phase_durations_min`, `rework_loops`, `blocked_count`, `transitions`).
+      **Reddens when:** the skill's key list and `metrics --issue`'s emitted keys disagree — the
+      document must not name a key the verb no longer emits.
 
 ## Overlapping prior suites (run these too when the surface is touched)
 
