@@ -9,6 +9,18 @@ not a destination.
 cited (P1/P2 below); the delta predicate reads `hits=51 new=0` at the tip, with all 89 baseline
 regions dispositioned.
 
+**#3415 extends this record (landed on `spec/3415`).** `orchestrator` 194,038 → 39,972, `tester`
+138,063 → 30,839, `qa-expert` 136,271 → 39,739 bytes, each with its own BEFORE heading/id baseline,
+shed-rule table and reconciliation row below; the AC2 disposition table is RE-CUT against a scan taken
+at the #3415 tip, so its arithmetic line now reads **77 resolved + 12 retained**; the delta predicate
+reads `hits=13 new=0` at the delivery tip `spec/3415` = `ebaaead`+C5 (the ST-4 worktree, **19** files —
+the four `reference/` files this issue created are in the population; a pre-rebase reading of
+`hits=38` was taken on a 17-file tree and is superseded), with no `NEWREGION`. The three files' recorded
+byte ceilings were still the
+pre-trim values at this commit and are re-cut by the NEXT commit (the stamp is THIS commit — the last
+one that changes anything under `docs/agentic-pipeline/playbooks/`), so the receipt
+`git diff --stat <stamp> <tip> -- docs/agentic-pipeline/playbooks` is EMPTY.
+
 ## BEFORE reading (G-443: taken FIRST, before the landing's first playbook edit)
 
 Tree: `.worktrees/3406`, detached at `102196e6c76c551f01a1302aef359c0be824a3ed`, playbooks and
@@ -56,6 +68,16 @@ One in-process census over `playbooks/references.md` (592 records, 6,252 lines, 
 
 The six totals reproduce the plan's recorded `-Grep` counts exactly. `C2` reads 0 because
 `references-query.ps1 -Grep` walks only `### G-NNN` records.
+
+**Re-derivation (2026-12-11, #3415) — re-measured, not copied.** The same walk, executed at the #3415
+tip over the store's **594** `### G-\d{3}:` records (every line after a record heading is that record's
+body; a record COUNTS for `<f>` when its heading or a body line mentions `playbooks/<f>`; `C2` when such
+a line matches `playbooks/<f>:[0-9]+`; else `C1` when a line carries `home:` and the path; `C3 = total −
+C1 − C2`), reproduced the six rows **exactly**: 306 / 169 / 214 / 220 / 118 / 27, `C2 = 0` and `C3 = 0`
+for all six. The trims edit no record, so a moved number would have been a finding; none moved. The two
+extra records since the parent census are #3406's own `G-606` and the note below, and the note sits
+BEFORE the first record so it is in no record's body (which is why `C2` for `qa-expert.md` and
+`orchestrator.md` is still 0 despite the note naming both as line addresses).
 
 **Correction (2026-12-11) — `C2 = 0` above is a TOOL-SCOPE false negative, not a reading of the
 store.** The two historical line addresses DO exist: a whole-file grep finds `references.md:217`
@@ -401,6 +423,653 @@ END IDS auditor.md
 ```
 
 
+### Baseline: orchestrator.md (#3415, ST-1)
+
+BEFORE counts: **194,038 bytes / 506 lines; 21 headings; 276 id occurrences (178 distinct)**. Tree: `.worktrees/3415-a`, detached at `53898466bf27d65935edeeec740c6414dc0006ec`, taken **before the first edit** to the playbook (G-443).
+
+```
+BEGIN HEADINGS orchestrator.md
+Purpose
+When dispatched
+Inputs
+Workflow
+When a refusal's remedy is a ROLE ACTION you are about to take, re-derive the fact first
+A dispatched role's report is a CLAIM about an artifact, never the artifact (G-563)
+A decision that changes the value the spec SHIPS re-conditions the clauses that name it (G-548)
+Re-conditioning an acceptance clause is argued on its PREMISE, never on a reading (G-557)
+A plan that aged across a landed spec is refreshed on VALUES, not locations (G-550)
+A cancelled or silent child is invisible on the record — liveness is your reading (G-569 / G-572)
+Every dispatch settles its session id (Spec #3361 — the token join key)
+Retry rounds (tester FAIL → implementation)
+Post-merge defects → a follow-up spec
+Actions (the Orchestrator's action set)
+Artifacts produced
+Subagent final-report issues (consume + track)
+A blocked role is RESUMED, and the resume names the grant's scope and spelling
+GitHub conventions
+Verification (definition of done)
+Guardrails
+References
+END HEADINGS orchestrator.md
+BEGIN IDS orchestrator.md
+G-255
+G-381
+G-019
+G-233
+G-460
+G-409
+G-570
+G-453
+G-002
+G-214
+G-518
+G-579
+G-237
+G-578
+G-517
+G-048
+G-104
+G-239
+G-160
+G-160
+G-052
+G-500
+G-054
+G-013
+G-569
+G-572
+G-180
+G-482
+G-307
+G-313
+G-345
+G-375
+G-180
+G-375
+G-345
+G-580
+G-523
+G-563
+G-536
+G-515
+G-537
+G-518
+G-489
+G-522
+G-548
+G-443
+G-513
+G-557
+G-548
+G-550
+G-549
+G-569
+G-572
+G-572
+G-394
+G-019
+G-214
+G-054
+G-499
+G-501
+G-500
+G-175
+G-583
+G-427
+G-132
+G-428
+G-542
+G-542
+G-398
+G-368
+G-401
+G-542
+G-052
+G-529
+G-001
+G-534
+G-001
+G-531
+G-487
+G-078
+G-339
+G-095
+G-428
+G-095
+G-428
+G-427
+G-339
+G-020
+G-104
+G-013
+G-223
+G-020
+G-104
+G-013
+G-223
+G-123
+G-581
+G-582
+G-591
+G-590
+G-593
+G-091
+G-282
+G-473
+G-009
+G-539
+G-520
+G-024
+G-024
+G-105
+G-305
+G-032
+G-540
+G-105
+G-172
+G-110
+G-223
+G-223
+G-562
+G-521
+G-518
+G-537
+G-394
+G-357
+G-357
+G-307
+G-357
+G-596
+G-449
+G-180
+G-357
+G-456
+G-396
+G-398
+G-398
+G-239
+G-521
+G-239
+G-578
+G-530
+G-527
+G-531
+G-533
+G-536
+G-515
+G-534
+G-536
+G-523
+G-537
+G-180
+G-517
+G-262
+G-262
+G-536
+G-521
+G-493
+G-207
+G-510
+G-401
+G-336
+G-207
+G-476
+G-466
+G-374
+G-007
+G-450
+G-451
+G-381
+G-403
+G-366
+G-568
+G-525
+G-514
+G-583
+G-404
+G-577
+G-411
+G-462
+G-463
+G-541
+G-316
+G-561
+G-447
+G-446
+G-440
+G-440
+G-447
+G-490
+G-517
+G-544
+G-440
+G-452
+G-449
+G-466
+G-466
+G-466
+G-381
+G-466
+G-187
+G-507
+G-431
+G-432
+G-434
+G-357
+G-240
+G-295
+G-412
+G-404
+G-406
+G-314
+G-279
+G-407
+G-514
+G-409
+G-150
+G-499
+G-543
+G-595
+G-597
+G-410
+G-414
+G-415
+G-416
+G-416
+G-417
+G-418
+G-167
+G-419
+G-430
+G-431
+G-432
+G-419
+G-553
+G-555
+G-445
+G-554
+G-337
+G-441
+G-442
+G-558
+G-554
+G-555
+G-444
+G-445
+G-342
+G-545
+G-443
+G-422
+G-019
+G-423
+G-424
+G-426
+G-022
+G-052
+G-368
+G-160
+G-159
+G-549
+G-421
+G-436
+G-032
+G-357
+G-464
+G-465
+G-467
+G-502
+G-504
+G-506
+G-506
+G-487
+G-488
+G-489
+G-325
+G-569
+G-569
+G-325
+END IDS orchestrator.md
+```
+
+### Baseline: tester.md (#3415, ST-2)
+
+BEFORE counts: **138,063 bytes / 198 lines; 9 headings; 184 id occurrences (143 distinct)**. Tree: `.worktrees/3415-b`, detached at `53898466bf27d65935edeeec740c6414dc0006ec`, taken **before the first edit** (G-443).
+
+```
+BEGIN HEADINGS tester.md
+Purpose
+When dispatched
+Inputs
+Workflow
+Artifacts produced
+GitHub conventions
+Verification (definition of done)
+Guardrails
+References
+END HEADINGS tester.md
+BEGIN IDS tester.md
+G-051
+G-073
+G-074
+G-075
+G-357
+G-434
+G-408
+G-410
+G-256
+G-053
+G-414
+G-445
+G-444
+G-415
+G-520
+G-447
+G-537
+G-521
+G-314
+G-443
+G-548
+G-513
+G-581
+G-576
+G-578
+G-441
+G-430
+G-418
+G-429
+G-499
+G-469
+G-552
+G-435
+G-560
+G-512
+G-316
+G-419
+G-466
+G-509
+G-547
+G-180
+G-428
+G-136
+G-307
+G-343
+G-596
+G-394
+G-569
+G-571
+G-456
+G-345
+G-058
+G-037
+G-060
+G-076
+G-077
+G-088
+G-059
+G-055
+G-013
+G-108
+G-010
+G-040
+G-213
+G-216
+G-527
+G-525
+G-565
+G-539
+G-524
+G-530
+G-529
+G-531
+G-532
+G-508
+G-457
+G-545
+G-375
+G-049
+G-041
+G-042
+G-080
+G-012
+G-067
+G-052
+G-032
+G-449
+G-092
+G-448
+G-451
+G-450
+G-470
+G-471
+G-472
+G-009
+G-034
+G-144
+G-145
+G-188
+G-171
+G-402
+G-024
+G-208
+G-178
+G-477
+G-478
+G-279
+G-301
+G-425
+G-446
+G-440
+G-535
+G-583
+G-326
+G-554
+G-338
+G-323
+G-319
+G-372
+G-110
+G-396
+G-399
+G-282
+G-517
+G-462
+G-433
+G-437
+G-482
+G-575
+G-574
+G-481
+G-476
+G-489
+G-348
+G-492
+G-135
+G-336
+G-586
+G-588
+G-584
+G-503
+G-421
+G-436
+END IDS tester.md
+```
+
+### Baseline: qa-expert.md (#3415, ST-3)
+
+BEFORE counts: **136,271 bytes / 243 lines; 10 headings; 232 id occurrences (155 distinct)**. Tree: `.worktrees/3415-c`, detached at `53898466bf27d65935edeeec740c6414dc0006ec`, taken **before the first edit** (G-443).
+
+```
+BEGIN HEADINGS qa-expert.md
+Purpose
+When dispatched
+Inputs
+Workflow
+Artifacts produced
+GitHub conventions
+Verification (definition of done)
+Guardrails
+Perceptual a11y rows (single-sourced)
+References
+END HEADINGS qa-expert.md
+BEGIN IDS qa-expert.md
+G-409
+G-408
+G-007
+G-410
+G-560
+G-443
+G-088
+G-130
+G-172
+G-414
+G-238
+G-413
+G-415
+G-416
+G-273
+G-256
+G-466
+G-476
+G-520
+G-374
+G-316
+G-524
+G-240
+G-098
+G-563
+G-550
+G-419
+G-526
+G-590
+G-593
+G-592
+G-542
+G-554
+G-555
+G-170
+G-469
+G-558
+G-470
+G-315
+G-306
+G-472
+G-169
+G-213
+G-216
+G-220
+G-223
+G-221
+G-495
+G-491
+G-228
+G-235
+G-253
+G-254
+G-265
+G-275
+G-299
+G-300
+G-314
+G-033
+G-406
+G-150
+G-279
+G-452
+G-449
+G-447
+G-571
+G-574
+G-575
+G-576
+G-577
+G-404
+G-525
+G-440
+G-418
+G-509
+G-597
+G-500
+G-501
+G-583
+G-532
+G-531
+G-528
+G-529
+G-503
+G-552
+G-511
+G-505
+G-196
+G-475
+G-517
+G-546
+G-431
+G-564
+G-544
+G-271
+G-561
+G-320
+G-547
+G-180
+G-515
+G-516
+G-446
+G-437
+G-435
+G-512
+G-513
+G-377
+G-411
+G-417
+G-430
+G-444
+G-473
+G-445
+G-441
+G-477
+G-478
+G-178
+G-136
+G-428
+G-322
+G-323
+G-371
+G-372
+G-024
+G-093
+G-393
+G-535
+G-461
+G-462
+G-463
+G-460
+G-457
+G-545
+G-566
+G-397
+G-403
+G-366
+G-423
+G-424
+G-425
+G-438
+G-426
+G-479
+G-480
+G-494
+G-482
+G-484
+G-485
+G-486
+G-490
+G-549
+G-499
+G-585
+G-586
+G-584
+END IDS qa-expert.md
+```
+
 ### The pristine duplication scan (the AC2 BEFORE reading)
 
 ```
@@ -424,9 +1093,9 @@ delta mode of the predicate (`-Baseline`) reads `new` against that file.
 | `software-architect.md` | trimmed (≤40,000) | see its table below | `reference/software-architect-guidance.md`, store |
 | `developer.md` | trimmed (≤30,000) | see its table below | `reference/developer-guidance.md`, store |
 | `auditor.md` | trimmed (≤40,000) | see its table below | `reference/auditor-guidance.md`, store |
-| `orchestrator.md` | ratchet (trim is #3415) | 0 | - |
-| `tester.md` | ratchet (trim is #3415) | 0 | - |
-| `qa-expert.md` | ratchet (trim is #3415) | 0 | - |
+| `orchestrator.md` | trimmed (≤40,000) | see its table below | `reference/orchestrator-guidance.md`, store |
+| `tester.md` | trimmed (≤40,000) | see its table below | `reference/tester-guidance.md`, store |
+| `qa-expert.md` | trimmed (≤40,000) | see its table below | `reference/qa-expert-guidance.md`, store |
 | `curator.md` | ratchet | 0 | - |
 | `machinist.md` | ratchet | 0 | - |
 | `toolsmith.md` | ratchet | 0 | - |
@@ -437,10 +1106,7 @@ delta mode of the predicate (`-Baseline`) reads `new` against that file.
 
 | `#` | `playbook:lines` | `rule` | `rule key` | `G-ids` | `destination kind` | `destination anchor` | `proof (executed read)` | `owner` |
 
-`destination kind` is exactly one of `CORE` (compacted in place, no store record), `REFERENCE`
-(`reference/<role>-guidance.md`), `STORE` (`references.md#G-NNN`, permitted only for case-law the
-store already carries — the proof is an `-Id` read quoting the record's own heading), or `LEDGER`
-(the single historical-address note, #3415's).
+`destination kind` is exactly one of `CORE` (compacted in place, no store record), `REFERENCE` (`reference/<role>-guidance.md`) or `STORE` (`references.md#G-NNN`, permitted only for case-law the store already carries — the proof is an `-Id` read quoting the record's own heading). **A fourth kind, `LEDGER`, is documented in the #3406 text but REFUSED by the parser** (`Get-SingleHomeDefects` reddens `unknown destination kind 'LEDGER'`); #3415's historical-address note is therefore not a row in this map — its proof is REQ-2a — and no `LEDGER` row may be emitted anywhere.
 
 `proof (executed read)` is the command AND the line it returned. For a `STORE` row it is the record
 heading the id resolves to; for `REFERENCE`/`CORE` a row states the file and the section anchor.
@@ -660,6 +1326,296 @@ heading the id resolves to; for `REFERENCE`/`CORE` a row states the file and the
 | 36 | auditor.md:96 | A mid-round permission or skill change is audited on its ARGUMENT and its PIN, never on the owner's assurance (G-534). | a-mid-round-permission-or-skill-change-is | G-534, G-532, G-531 | STORE | references.md#G-534 | -Id G-534 -> "### G-534: a_permission_pin_that_asserts_only_its_holders_permits_every_other_role" | ST-4 |
 
 
+## orchestrator.md — shed rules (#3415, ST-1)
+
+`removed lines (diff)` for this file is reconciled below; every row's proof is an executed read taken in the ST-1 worktree at the trim commit.
+
+| # | file:line | rule | rule key | G-ids | KIND | anchor | proof | owner |
+|---|---|---|---|---|---|---|---|---|
+| 1 | orchestrator.md:33 | The planning cluster's lean-brief doctrine: inline the verbatim acceptance criteria, ONE edit to the agent's own section, one read with a bounded sibling re-read, both planner fallbacks | planning-cluster-lean-brief | G-255, G-381, G-019, G-233 | REFERENCE | reference/orchestrator-guidance.md#3-workflow-expansion--planning-and-staffing | grep '^## 3\.' -> "## 3. Workflow expansion — planning and staffing" | ST-1 |
+| 2 | orchestrator.md:34 | The resumed-planning pass must leave each orchestrator-owned heading existing exactly once, so a duplicated stub cannot ship as the governing plan | resumed-run-heading-once |  | CORE | playbooks/orchestrator.md#Workflow | grep 'On a RESUMED run' -> "**On a RESUMED run** each heading exists EXACTLY ONCE" | ST-1 |
+| 3 | orchestrator.md:35 | Convergence returns unowned runtime claims, unowned test data, and keeps the plan readable as one contract | convergence-return-unowned | G-460, G-409, G-570 | CORE | playbooks/orchestrator.md#Workflow | grep 'Unowned runtime claims are returned' -> found in step 4 | ST-1 |
+| 4 | orchestrator.md:43 | Read what the test-suite persist actually did: a declared-but-unseeded directory is skipped silently | suite-persist-readback | G-453 | CORE | playbooks/orchestrator.md#Workflow | grep 'skipped SILENTLY' -> found in step 5 | ST-1 |
+| 5 | orchestrator.md:44 | Staffing doctrine: posted plan as the brief source, design pins named, one worktree per developer, one owner per registry block, worktrees removed before testing | staffing-and-worktrees | G-214, G-518, G-579, G-237, G-578 | REFERENCE | reference/orchestrator-guidance.md#3-workflow-expansion--planning-and-staffing | grep 'requires: chain is one developer' -> found in §3 | ST-1 |
+| 6 | orchestrator.md:36 | Serving currency and the pre-tester sync: the served tree supplies the sandbox, playbook and common rules | serving-currency-and-sync | G-239, G-052, G-500, G-054 | CORE | playbooks/orchestrator.md#Workflow | grep 'Serving currency (G-052)' -> found in step 9 | ST-1 |
+| 7 | orchestrator.md:45 | Review pushes against the plan and its verification comment, reading the branch rather than the actor | review-pushes-read-branch | G-517 | CORE | playbooks/orchestrator.md#Workflow | grep 'read the branch, not the actor' -> found in step 7 | ST-1 |
+| 8 | orchestrator.md:49 | Blocker handling, dependency re-read, model-availability triage, and the append-only observations log | blocker-handling-and-observations | G-048 | REFERENCE | reference/orchestrator-guidance.md#10-the-record-the-report-and-the-observations-log | grep 'observations log is appended' -> found in §10 | ST-1 |
+| 9 | orchestrator.md:55 | A refusal whose remedy is an action you are about to take is re-derived before the action | refusal-remedy-rederive | G-523 | REFERENCE | reference/orchestrator-guidance.md#4-convergence--the-checks-this-role-owes | grep 'refusal is evidence about the MEASUREMENT' -> "**A refusal is evidence about the MEASUREMENT before it is a claim about the world (G-523).**" | ST-1 |
+| 10 | orchestrator.md:103 | A dispatched role's report is a claim about an artifact: one command per claim, a completed result is not a completion, an unverified claim is re-derived on a fresh session | report-is-a-claim | G-563 | STORE | references.md#G-563 | -Id G-563 -> "### G-563: subagent_report_is_a_claim_not_the_artifact" | ST-1 |
+| 11 | orchestrator.md:157 | A decision that changes what the spec ships re-conditions the clauses naming it, and dead controls are corrected with it | shipped-value-reconditions-clauses | G-548, G-443, G-513 | STORE | references.md#G-513 | -Id G-513 -> "### G-513: a_change_that_alters_a_pins_precondition_retires_its_subject" | ST-1 |
+| 12 | orchestrator.md:183 | Re-conditioning an acceptance clause is argued on its premise, never on a reading | premise-not-reading | G-557 | REFERENCE | reference/orchestrator-guidance.md#4-convergence--the-checks-this-role-owes | grep 'PREMISE, never on a reading' -> "**A narrowing is argued on its PREMISE, never on a reading (G-557, G-558).**" | ST-1 |
+| 13 | orchestrator.md:203 | A plan that aged across a landed spec is refreshed on values, not locations, and re-reserves its suite ids | aged-plan-refresh-values | G-550, G-549 | REFERENCE | reference/orchestrator-guidance.md#4-convergence--the-checks-this-role-owes | grep 'refreshed on VALUES' -> "**A plan that aged is refreshed on VALUES, not locations (G-550, G-549).**" | ST-1 |
+| 14 | orchestrator.md:225 | A cancelled or silent child is invisible on the record: three liveness readings, directory listing before re-dispatch, evidence ordering | child-liveness-readings | G-569, G-572, G-394 | REFERENCE | reference/orchestrator-guidance.md#7-evidence-verdicts-and-the-tester-brief | grep 'Take the span receipt BEFORE' -> found in §7 | ST-1 |
+| 15 | orchestrator.md:278 | Retry rounds: the architect authors the fix plan, the machine stamps it, the posted plan is the brief, one round authority | retry-round-fix-plan | G-427, G-499, G-501, G-500, G-175, G-583 | REFERENCE | reference/orchestrator-guidance.md#5-retries-fix-plans-and-human-authorized-rework | grep 'Root cause class' -> found in §5 | ST-1 |
+| 16 | orchestrator.md:290 | Human-authorized rework: the auth switch bypasses only that leg's guard, post-verdict opens a new round, drafts are held aside | human-authorized-rework | G-132, G-428 | REFERENCE | reference/orchestrator-guidance.md#5-retries-fix-plans-and-human-authorized-rework | grep 'authorization event' -> found in §5 | ST-1 |
+| 17 | orchestrator.md:296 | The gate doc-sync, the declared landing set, the machine-PR route and the post-merge checkout restore | gate-landing-and-restore | G-542, G-398, G-368 | STORE | references.md#G-542 | -Id G-542 -> "### G-542: an_ownership_gate_that_permits_every_path_it_cannot_attribute" | ST-1 |
+| 18 | orchestrator.md:301 | Cleanup teardown order: env stop, build-output GC, report-only disk guard, prune, final-status, close | cleanup-teardown-order | G-401, G-336 | REFERENCE | reference/orchestrator-guidance.md#8-the-gate-the-landing-and-the-teardown | grep 'Teardown order' -> "**Teardown order (G-401).**" | ST-1 |
+| 19 | orchestrator.md:348 | A blocked role is resumed, the resume names the grant's scope and spelling, and four faults have three owners | blocked-role-resume-loop | G-529, G-531, G-534 | REFERENCE | reference/orchestrator-guidance.md#9-blocked-roles-routing-and-the-queue | grep 'routing loop has two halves' -> found in §9 | ST-1 |
+| 20 | orchestrator.md:360 | A scope block is answered by rescoping the planning file first; a plan over the 15 SP cap is reported, never filed | scope-block-rescope | G-487 | CORE | playbooks/orchestrator.md#A-blocked-role-is-RESUMED | grep 'SCOPE decision rather than a grant' -> found (byte-identical to the pre-trim line) | ST-1 |
+| 21 | orchestrator.md:368 | Draft-flush discipline: one publisher per draft, destination-gated fix plans, stale drafts held aside | draft-flush-discipline | G-078, G-339, G-095, G-428, G-020, G-104, G-013 | REFERENCE | reference/orchestrator-guidance.md#7-evidence-verdicts-and-the-tester-brief | grep 'One publisher per draft' -> "**One publisher per draft (G-339, G-428, G-078, G-095, G-020, G-223).**" | ST-1 |
+| 22 | orchestrator.md:389 | The record-anchored orchestration rule and the untrusted-content rule | record-anchored-and-untrusted | G-539 | STORE | references.md#G-539 | -Id G-539 -> "### G-539: a_reading_taken_through_a_rendering_of_its_subject" | ST-1 |
+| 23 | orchestrator.md:391 | Write the contract and leave the rows to the sole test author | contract-not-rows | G-520 | STORE | references.md#G-520 | -Id G-520 -> "### G-520: assertion_observes_a_property_the_defect_also_satisfies" | ST-1 |
+| 24 | orchestrator.md:481 | Overlapping specs: the repo root is a leased resource and the scarcer resource is the dispatcher's attention | overlap-lease-and-attention | G-506 | STORE | references.md#G-506 | -Id G-506 -> "### G-506: parallel_spec_overlap_rides_on_unenforced_shared_invariants" | ST-1 |
+
+## tester.md — shed rules (#3415, ST-2)
+
+| # | file:line | rule | rule key | G-ids | KIND | anchor | proof | owner |
+|---|---|---|---|---|---|---|---|---|
+| 1 | tester.md:16 | wake protocol: read the context block and treat a RETRY attempt as a re-test of the failing cases only | wake-retry-protocol |  | CORE | playbooks/tester.md#Workflow | search "RETRY — completing missed ACs" -> found at tester.md step 0 | ST-2 |
+| 2 | tester.md:17 | a missing or gappy durable suite is blocked and routed to the QA Expert, never authored by the tester | missing-suite-block-route | G-053 | CORE | playbooks/tester.md#Workflow | search "does NOT write one" -> found at tester.md step 1 | ST-2 |
+| 3 | tester.md:18 | serving currency of the driven root is proven before the round drives | serving-currency-preflight | G-052, G-032 | REFERENCE | reference/tester-guidance.md#serving-currency | search "currency is TWO-PART" -> section in reference | ST-2 |
+| 4 | tester.md:24 | user-observable ACs are driven in the webview; telemetry and CLI emit corroborate only | webview-primary-drive |  | CORE | playbooks/tester.md#Workflow | search "Drive the app MANUALLY through its UI" -> found | ST-2 |
+| 5 | tester.md:25 | a DOM structure snapshot accompanies every UI screenshot as locate-able evidence | dom-snapshot-alongside-screenshot |  | CORE | playbooks/tester.md#Workflow | search "Capture DOM/HTML structure" -> found | ST-2 |
+| 6 | tester.md:26 | in-app opencode sessions are driven through the Terminal feature, never the binary; overlay is loading, prompts need a trailing carriage return | terminal-in-app-drive | G-051, G-037, G-058 | REFERENCE | reference/tester-guidance.md#terminal | search "Starting OpenCode…" -> section in reference | ST-2 |
+| 7 | tester.md:27 | fixture drive discipline: store-gated completion, one fixture per launch, DOM only on completed sessions, reachable mechanism | fixture-drive-discipline | G-073, G-074, G-075 | REFERENCE | reference/tester-guidance.md#fixtures | search "one fixture per launch" -> section in reference | ST-2 |
+| 8 | tester.md:28 | every evidence image is opened, described in words, and must depict the asserted state | evidence-image-description |  | REFERENCE | reference/tester-guidance.md#evidence-images | search "descriptive view" -> section in reference | ST-2 |
+| 9 | tester.md:29 | a capture of the wrong state is withdrawn, never filed beside a disclosure | withdraw-wrong-state-capture |  | CORE | playbooks/tester.md#Workflow | search "is WITHDRAWN" -> found at tester.md step 3 | ST-2 |
+| 10 | tester.md:30 | the environment console is checked after every interaction and its errors reach the verdict | console-check-every-test |  | CORE | playbooks/tester.md#Workflow | search "tauri_read_logs" -> found at tester.md step 3 | ST-2 |
+| 11 | tester.md:31 | suite edits land before the capture; the capture is the last branch write; a moved head invalidates the verdict | post-capture-branch-write | G-357, G-434 | CORE | playbooks/tester.md#Workflow | search "LAST branch-writing action" -> found | ST-2 |
+| 12 | tester.md:33 | the one Tests Runs comment carries verdict, per-AC table and attached evidence; attach is the primary route | tests-runs-single-verdict | G-013, G-108 | STORE | references.md#G-013 | -Id G-013 -> "### G-013: tests_runs_verdict_line_format" | ST-2 |
+| 13 | tester.md:34 | a failing round posts a partial verdict and the Orchestrator re-dispatches; no reopen action exists | fail-partial-verdict-redispatch |  | CORE | playbooks/tester.md#Workflow | search "There is no reopen action" -> found | ST-2 |
+| 14 | tester.md:44 | verdict, blockers and suite persistence all go through the state machine | github-writes-via-machine | G-415 | STORE | references.md#G-415 | -Id G-415 -> "### G-415: acceptance_evidence_scheduled_into_a_consumed_draft" | ST-2 |
+| 15 | tester.md:51 | the plan verification policy decides the method; static is settled by reads, live needs a real receipt | verification-policy-method | G-408, G-410 | REFERENCE | reference/tester-guidance.md#verification-policy | search "logic-verified, no discriminating run" -> section in reference | ST-2 |
+| 16 | tester.md:52 | a live receipt comes from the app's own OTLP ingestion, never the CLI emit path | live-receipt-otlp-source | G-256 | REFERENCE | reference/tester-guidance.md#live-receipt | search "CLI emit path routes to the RTDB" -> section in reference | ST-2 |
+| 17 | tester.md:53 | every UNVERIFIED or FAIL row names its blocker with the exact attempted command | named-blocker-per-row | G-053 | CORE | playbooks/tester.md#Verification (definition of done) | search "named blocker" -> found in verification list | ST-2 |
+| 18 | tester.md:54 | amendment-deferred legs are out of scope, not FAIL or UNVERIFIED | amendment-deferred-scope | G-414, G-428, G-136 | STORE | references.md#G-414 | -Id G-414 -> "### G-414: human_evidence_acceptance_criteria_planned_into_the_round" | ST-2 |
+| 19 | tester.md:55 | a green absence guard is evidence only for the vocabulary it declares | absence-guard-vocabulary | G-445 | REFERENCE | reference/tester-guidance.md#absence-guards | search "declared classes" -> section in reference | ST-2 |
+| 20 | tester.md:56 | a sweep's enumerated file set is verified before its rows are | sweep-set-before-rows | G-444 | REFERENCE | reference/tester-guidance.md#sweeps | search "every result line has a disposition" -> section in reference | ST-2 |
+| 21 | tester.md:57 | an AC whose evidence record is a consumed draft is an evidence-plumbing plan defect | consumed-draft-evidence | G-415 | REFERENCE | reference/tester-guidance.md#consumed-drafts | search "consumed by their transition" -> section in reference | ST-2 |
+| 22 | tester.md:59 | the tested commit is stated on its own line and a mid-round head move is re-verified | tested-commit-head-move | G-434 | CORE | playbooks/tester.md#Verification (definition of done) | search "Tested commit:" -> found | ST-2 |
+| 23 | tester.md:60 | a comparator pin is credited on its control leg, not on its green | comparator-control-leg | G-520, G-447 | REFERENCE | reference/tester-guidance.md#receipt-law | search "comparison you have never seen fail" -> section in reference | ST-2 |
+| 24 | tester.md:61 | a receipt produced by another role is reproduced; the tester's own reading governs | reproduce-foreign-receipt | G-537, G-521, G-314 | REFERENCE | reference/tester-guidance.md#receipt-law | search "your result is the record" -> section in reference | ST-2 |
+| 25 | tester.md:62 | every receipt names the tree condition and carries a discriminating control | receipt-tree-condition | G-443, G-548, G-513 | REFERENCE | reference/tester-guidance.md#receipt-law | search "deciding receipt is taken in the tree" -> section in reference | ST-2 |
+| 26 | tester.md:63 | build-arm differentials isolate each arm's artifact and target directory | differential-arm-isolation | G-581, G-576, G-578 | REFERENCE | reference/tester-guidance.md#receipt-law | search "share one artifact store" -> section in reference | ST-2 |
+| 27 | tester.md:64 | an absence guard carries a universe receipt, not only a verdict | absence-guard-universe | G-441, G-430 | REFERENCE | reference/tester-guidance.md#absence-guards | search "BUILT tree AND in a pristine checkout" -> section in reference | ST-2 |
+| 28 | tester.md:65 | a green title does not prove its assertions cover the title | title-vs-assertion-body | G-418 | REFERENCE | reference/tester-guidance.md#receipt-law | search "the assertion is the proof" -> section in reference | ST-2 |
+| 29 | tester.md:66 | a cited test or plan-declared proof is opened before it is credited | cited-assertion-exists | G-429, G-499 | REFERENCE | reference/tester-guidance.md#receipt-law | search "declared-but-unwritten test" -> section in reference | ST-2 |
+| 30 | tester.md:67 | an instrument that passes on two empty sets, or a dead control leg, is not an instrument | empty-set-instrument | G-469, G-552 | REFERENCE | reference/tester-guidance.md#receipt-law | search "two empty sets compare equal" -> section in reference | ST-2 |
+| 31 | tester.md:68 | executed status is reported, not a passed count | executed-status-not-count | G-435 | REFERENCE | reference/tester-guidance.md#receipt-law | search "asset-gated on this host" -> section in reference | ST-2 |
+| 32 | tester.md:69 | another platform's CI leg is verified there or recorded as a named limitation | cross-platform-leg-limit | G-560 | REFERENCE | reference/tester-guidance.md#receipt-law | search "ubuntu leg is not run on this host" -> section in reference | ST-2 |
+| 33 | tester.md:70 | a shared literal is verified by the suite that owns its consumers; a retained pin is re-read for its subject | shared-literal-consumer-suite | G-512, G-513 | REFERENCE | reference/tester-guidance.md#receipt-law | search "FULL unit suite" -> section in reference | ST-2 |
+| 34 | tester.md:71 | a sequenced recipe is disclosed with its discriminator and its limits | sequenced-recipe-disclosure | G-316 | REFERENCE | reference/tester-guidance.md#receipt-law | search "state the DISCRIMINATOR" -> section in reference | ST-2 |
+| 35 | tester.md:72 | suite titles, constants and pinned paths are re-derived from committed sources before driving | suite-text-against-sources | G-419 | REFERENCE | reference/tester-guidance.md#suite-text | search "Grep every" -> section in reference | ST-2 |
+| 36 | tester.md:73 | a row that cannot be satisfied literally is routed, never passed by intent | unrunnable-literal-row-routed | G-466 | REFERENCE | reference/tester-guidance.md#plan-defects | search "refused literal PASS" -> section in reference | ST-2 |
+| 37 | tester.md:74 | a FAIL of the unchanged tree is an instrument defect before a product finding | unchanged-tree-fail-instrument | G-509 | REFERENCE | reference/tester-guidance.md#receipt-law | search "STRICTER than the product" -> section in reference | ST-2 |
+| 38 | tester.md:75 | a re-taken repeat is an instrument defect and the published range names its selection | retaken-repeat-selection | G-547, G-180 | REFERENCE | reference/tester-guidance.md#receipt-law | search "recompute the decision with those repeats DROPPED" -> section in reference | ST-2 |
+| 39 | tester.md:76 | a same-tree identity substitution is a weaker warrant and is disclosed as such | same-tree-identity-weaker | G-443 | REFERENCE | reference/tester-guidance.md#receipt-law | search "same-tree identity, NOT a fresh execution" -> section in reference | ST-2 |
+| 40 | tester.md:77 | a human amendment that supersedes an observable names the durable-suite rows | amendment-supersedes-observable | G-428, G-136 | REFERENCE | reference/tester-guidance.md#plan-defects | search "record the supersession old → new VERBATIM" -> section in reference | ST-2 |
+| 41 | tester.md:78 | E-SPAN is a named environment blocker, not a hunt | espan-named-blocker | G-307, G-343 | REFERENCE | reference/tester-guidance.md#blockers | search "record E-SPAN with the exact failed command" -> section in reference | ST-2 |
+| 42 | tester.md:79 | the span producer and the capture endpoint are agreed before the measured role runs | span-producer-capture-point | G-596, G-394 | REFERENCE | reference/tester-guidance.md#blockers | search "BOTH endpoints" -> section in reference | ST-2 |
+| 43 | tester.md:80 | the live gate receipt is taken before the capture budget is spent; a silent freeze is environment-first | receipt-before-captures | G-569, G-394 | REFERENCE | reference/tester-guidance.md#blockers | search "sixteen real captures" -> section in reference | ST-2 |
+| 44 | tester.md:81 | a directive-shaped pin is credited only by a leg that evaluates it | directive-pin-leg | G-571 | REFERENCE | reference/tester-guidance.md#suite-text | search "@ts-expect-error" -> section in reference | ST-2 |
+| 45 | tester.md:82 | force UTF-8 before a byte-exact capture of native output | utf8-native-capture |  | REFERENCE | reference/tester-guidance.md#receipt-law | search "UTF-16LE" -> section in reference | ST-2 |
+| 46 | tester.md:92 | isolated-env span capture arms the product's own isolation lever before boot; the external-session leg is the sanctioned exception | terminal-isolation-lever | G-456, G-345 | REFERENCE | reference/tester-guidance.md#terminal | search "FREDO_REQUIRE_ENV_ISOLATION" -> section in reference | ST-2 |
+| 47 | tester.md:93 | the Terminal terminal is a separate Tauri window driven over PTY IPC, never the main DOM | terminal-separate-window | G-058, G-037 | STORE | references.md#G-058 | -Id G-058 -> "### G-058: run_cli_terminal_is_separate_window_driven_via_pty_ipc" | ST-2 |
+| 48 | tester.md:94 | the AC's full fixture node set is generated before asserting | full-fixture-node-set | G-060 | REFERENCE | reference/tester-guidance.md#fixtures | search "≥3 chat nodes" -> section in reference | ST-2 |
+| 49 | tester.md:95 | fixture sessions are resolved by marker content, never invented labels | fixture-marker-resolution | G-076 | STORE | references.md#G-076 | -Id G-076 -> "### G-076: fixture_receipts_keyed_on_invented_labels" | ST-2 |
+| 50 | tester.md:96 | synthetic fixtures are injected through the subscribed transport with a conforming encoding | synthetic-fixture-transport | G-077 | STORE | references.md#G-077 | -Id G-077 -> "### G-077: synthetic_fixtures_routed_through_unsubscribed_transports" | ST-2 |
+| 51 | tester.md:97 | fixture evidence cannot close a behaviour class the fixtures do not model | fixture-cannot-model-real-shapes | G-088, G-208 | STORE | references.md#G-088 | -Id G-088 -> "### G-088: fixture_injected_evidence_closes_unmodeled_real_shapes" | ST-2 |
+| 52 | tester.md:98 | a named fixture lever that cannot satisfy the row's predicate is a plan defect, substituted with disclosure | fixture-lever-qualification | G-256 | REFERENCE | reference/tester-guidance.md#plan-defects | search "do not loop on it" -> section in reference | ST-2 |
+| 53 | tester.md:99 | motion is judged against the webview's reduced-motion state | reduced-motion-state | G-059, G-055 | REFERENCE | reference/tester-guidance.md#motion | search "prefers-reduced-motion" -> section in reference | ST-2 |
+| 54 | tester.md:100 | the verdict line starts with the bare token, the heading rule, and the line-scoped live-evidence rule | verdict-line-form | G-013, G-108 | CORE | playbooks/tester.md#Verification (definition of done) | search "Verdict: **PASS**" -> found | ST-2 |
+| 55 | tester.md:101 | UI-library selectors are verified against real rendered attributes | ui-library-selector | G-010 | STORE | references.md#G-010 | -Id G-010 -> "### G-010: reactflow_edge_selector_dom_attribute" | ST-2 |
+| 56 | tester.md:102 | layout width is measured, not a zoom-scaled rect | layout-width-not-rect | G-040 | STORE | references.md#G-040 | -Id G-040 -> "### G-040: zoom_scaled_rect_width_misread_as_layout_width" | ST-2 |
+| 57 | tester.md:103 | motion evidence needs short synchronous sampling | synchronous-motion-sampling | G-055 | REFERENCE | reference/tester-guidance.md#motion | search "delayed/`setTimeout`-based async sampling" -> section in reference | ST-2 |
+| 58 | tester.md:104 | rendered-pixel visibility needs a dense diff for periodic paints | dense-pixel-diff | G-213 | STORE | references.md#G-213 | -Id G-213 -> "### G-213: sparse_point_pixel_sampling_aliases_on_periodic_patterns" | ST-2 |
+| 59 | tester.md:105 | a perceived-motion AC is judged on rendered pixels over time | perceived-motion-pixels | G-216 | STORE | references.md#G-216 | -Id G-216 -> "### G-216: motion_ac_verified_by_animation_property_existence" | ST-2 |
+| 60 | tester.md:106 | a failed (or passing) drive is localised to a layer before it is read; a pre-existing red beside a new fixture is the fixture's leak | failed-drive-layer-bisect | G-527, G-525, G-565 | REFERENCE | reference/tester-guidance.md#drives | search "call the product's own action directly first" -> section in reference | ST-2 |
+| 61 | tester.md:107 | a reading taken through a rendering of its subject is a claim about the rendering | rendering-layer-reading | G-539 | STORE | references.md#G-539 | -Id G-539 -> "### G-539: a_reading_taken_through_a_rendering_of_its_subject" | ST-2 |
+| 62 | tester.md:109 | a reading's scope is part of its evidence: report the executed count and population | reading-scope-population | G-524 | REFERENCE | reference/tester-guidance.md#receipt-law | search "zero as a vacuous receipt" -> section in reference | ST-2 |
+| 63 | tester.md:110 | a preserved set is reported by its encoded assertion, not a count | preserved-set-assertion | G-530 | REFERENCE | reference/tester-guidance.md#receipt-law | search "transcribed count" -> section in reference | ST-2 |
+| 64 | tester.md:111 | a property a fix unblocked is named as newly observable, with both sides | newly-observable-property | G-529 | REFERENCE | reference/tester-guidance.md#receipt-law | search "unarmed control first in the same round" -> section in reference | ST-2 |
+| 65 | tester.md:112 | a red test you did not write is attributed before repair; a compile failure is not a drive | attribute-foreign-red-test | G-531 | REFERENCE | reference/tester-guidance.md#receipt-law | search "compile failure is also not a drive" -> section in reference | ST-2 |
+| 66 | tester.md:113 | a determinism comparison is an instrument-independence question | determinism-instrument-independence | G-532 | REFERENCE | reference/tester-guidance.md#receipt-law | search "shares a buffer, a sink" -> section in reference | ST-2 |
+| 67 | tester.md:114 | screenshots attach to the verdict post by a relative path under the draft directory | evidence-attach-route |  | CORE | playbooks/tester.md#Workflow | search "e2e/ac1.png" -> found at tester.md step 6 | ST-2 |
+| 68 | tester.md:115 | a failed evidence post is a named channel blocker probed once, shadowed values first | evidence-channel-blocker | G-180, G-508 | REFERENCE | reference/tester-guidance.md#evidence-channel | search "suspect an ambient/stale value SHADOWING" -> section in reference | ST-2 |
+| 69 | tester.md:116 | a copied lever is force-refreshed per leg; a script you authored is a probe, not the row's evidence | scratch-lever-refresh | G-457, G-545 | REFERENCE | reference/tester-guidance.md#drives | search "re-copy it (`-Force`)" -> section in reference | ST-2 |
+| 70 | tester.md:117 | the sanctioned substitute when the telemetry read cannot authenticate, with the query quoted | telemetry-read-substitute | G-375 | REFERENCE | reference/tester-guidance.md#store-reads | search "loopback:password.fredo.postgres" -> section in reference | ST-2 |
+| 71 | tester.md:118 | element handles are re-queried after every state-mutating step | requery-after-mutation | G-049 | STORE | references.md#G-049 | -Id G-049 -> "### G-049: webview_element_handle_stale_across_rerender" | ST-2 |
+| 72 | tester.md:119 | session-lifetime aggregates are never compared to per-run snapshot rows | session-vs-snapshot-rows | G-041 | STORE | references.md#G-041 | -Id G-041 -> "### G-041: per_run_snapshot_row_vs_session_lifetime_aggregate" | ST-2 |
+| 73 | tester.md:120 | a clamped fit and a never-firing fit are discriminated by the transform | fit-transform-discriminator | G-042 | STORE | references.md#G-042 | -Id G-042 -> "### G-042: clamped_fit_masquerades_as_never_firing" | ST-2 |
+| 74 | tester.md:121 | the fixture cost ceiling: minimal viable real drives, a free model, sign-off above a handful of turns | fixture-cost-ceiling | G-080 | REFERENCE | reference/tester-guidance.md#fixtures | search "MINIMAL viable volume" -> section in reference | ST-2 |
+| 75 | tester.md:122 | the consuming feature is opened before generating the events under test | consuming-feature-before-events | G-012 | STORE | references.md#G-012 | -Id G-012 -> "### G-012: ece_unregistered_contract_no_buffering" | ST-2 |
+| 76 | tester.md:123 | Terminal fixture preflight order is strict and an env cycle resets UI state | fixture-preflight-order | G-012, G-067 | REFERENCE | reference/tester-guidance.md#fixtures | search "preflight order is strict" -> section in reference | ST-2 |
+| 77 | tester.md:124 | the MCP driver namespace is probed before any ref-based tool | mcp-namespace-probe | G-067 | STORE | references.md#G-067 | -Id G-067 -> "### G-067: recurring_tauri_driver_mcp_webview_staleness_resolveref_not" | ST-2 |
+| 78 | tester.md:125 | serving currency is two-part: branch/HEAD and a clean tree diff for the round's paths | serving-currency-two-part | G-052, G-032 | REFERENCE | reference/tester-guidance.md#serving-currency | search "a correct branch ref and HEAD do not prove" -> section in reference | ST-2 |
+| 79 | tester.md:126 | the effective data directory is proven before a profile-shaping leg | effective-data-dir | G-449 | REFERENCE | reference/tester-guidance.md#environment | search "read the EFFECTIVE data directory" -> section in reference | ST-2 |
+| 80 | tester.md:127 | tool discipline: bounded polling only, never more than three identical calls, time-boxed rounds | bounded-polling | G-092 | CORE | playbooks/tester.md#Guardrails | search "bounded polling only" -> found | ST-2 |
+| 81 | tester.md:128 | a committed launcher is invoked through its caller contract; a child must not hold the call open | launcher-caller-contract | G-448 | REFERENCE | reference/tester-guidance.md#environment | search "DESCENDANT tree" -> section in reference | ST-2 |
+| 82 | tester.md:129 | the observation window is sized to the leg or a healthy long leg reads as a hang | observation-window-sizing | G-451, G-450 | REFERENCE | reference/tester-guidance.md#environment | search "is a CUT — not a hang" -> section in reference | ST-2 |
+| 83 | tester.md:130 | first-green gate for foreign instruments, clause-by-clause aggregate reads | first-green-foreign-instruments | G-314, G-470, G-471, G-472 | REFERENCE | reference/tester-guidance.md#environment | search "one POSITIVE reading plus at least one refusal" -> section in reference | ST-2 |
+| 84 | tester.md:134 | opencode's own runtime dirs are never read; truncated output is re-read narrowly | out-of-repo-runtime-dirs | G-009, G-024 | CORE | playbooks/tester.md#Guardrails | search "NOT the repo" -> found | ST-2 |
+| 85 | tester.md:135 | fetch before any branch-evidence or branch-state claim | fetch-before-branch-claim | G-034 | CORE | playbooks/tester.md#Guardrails | search "Fetch before any branch-evidence" -> found | ST-2 |
+| 86 | tester.md:136 | evidence attaches to the verdict post, so it never races a branch | attach-route-no-branch-race | G-144 | STORE | references.md#G-144 | -Id G-144 -> "### G-144: concurrent_evidence_upload_race" | ST-2 |
+| 87 | tester.md:137 | navigating to the telemetry settings section may wedge the bridge | telemetry-settings-wedge | G-145 | STORE | references.md#G-145 | -Id G-145 -> "### G-145: settings_telemetry_section_wedges_mcp_bridge" | ST-2 |
+| 88 | tester.md:138 | a UI state window shorter than the driver cadence is driven in one in-page script | short-window-single-script | G-188 | STORE | references.md#G-188 | -Id G-188 -> "### G-188: ui_state_window_shorter_than_driver_cadence" | ST-2 |
+| 89 | tester.md:139 | pre-measurement and fallback frames are disclosed, never relaxed | pre-measurement-frame | G-171 | STORE | references.md#G-171 | -Id G-171 -> "### G-171: pre_measurement_fallback_frame_below_bound" | ST-2 |
+| 90 | tester.md:140 | a plan-named lever is verified by its exact symbol before being declared absent | exact-symbol-before-absence | G-402, G-024 | REFERENCE | reference/tester-guidance.md#plan-defects | search "A single-tree search or a non-exact query" -> section in reference | ST-2 |
+| 91 | tester.md:141 | an absence is never proven with the surface whose absence is the claim | absence-not-via-absent-surface | G-408 | STORE | references.md#G-408 | -Id G-408 -> "### G-408: absence_claim_proven_through_the_surface_it_declares_absent" | ST-2 |
+| 92 | tester.md:142 | a synthetic action fixture does not terminate the generation | synthetic-action-generation-tail | G-208 | STORE | references.md#G-208 | -Id G-208 -> "### G-208: synthetic_selection_injection_does_not_terminate_the_generation" | ST-2 |
+| 93 | tester.md:143 | a documentation-content row quotes what it read and binds the claim allowlist | docs-row-quotes-and-allowlist | G-178, G-477, G-478 | REFERENCE | reference/tester-guidance.md#suite-text | search "claim allowlist" -> section in reference | ST-2 |
+| 94 | tester.md:144 | an env-gated leg sets its variable inside the script and proves the gate was active | env-gate-inside-script | G-279, G-301 | REFERENCE | reference/tester-guidance.md#environment | search "ParameterAlreadyBound" -> section in reference | ST-2 |
+| 95 | tester.md:145 | a test that reads a built artifact builds it or proves it fresh | built-artifact-freshness | G-425 | STORE | references.md#G-425 | -Id G-425 -> "### G-425: built_artifact_test_depends_on_caller_suite_order" | ST-2 |
+| 96 | tester.md:146 | artifact rows are bound to an identity and no later leg may rewrite what they measured | artifact-identity-binding | G-446 | REFERENCE | reference/tester-guidance.md#receipt-law | search "Observing a build hook IS a build" -> section in reference | ST-2 |
+| 97 | tester.md:147 | a reading that cannot differ between the defect and the fix is a failed drive | indiscriminate-reading-failed-drive | G-520 | REFERENCE | reference/tester-guidance.md#receipt-law | search "what the broken build would have printed" -> section in reference | ST-2 |
+| 98 | tester.md:148 | a committed doc naming an unreachable instrument is checked for reachability, not toolset listing | instrument-reachability-check | G-440 | REFERENCE | reference/tester-guidance.md#plan-defects | search "check the REACHABILITY, not the toolset listing" -> section in reference | ST-2 |
+| 99 | tester.md:149 | a fixture changed in the round requires a reinstall before the test | fixture-change-reinstall | G-520 | REFERENCE | reference/tester-guidance.md#fixtures | search "already-installed package still carries the OLD build" -> section in reference | ST-2 |
+| 100 | tester.md:150 | a disclosed limitation and a disclosed broken instrument are different classes; recurrence makes it a standing defect | limitation-vs-broken-instrument | G-180 | REFERENCE | reference/tester-guidance.md#blockers | search "ownerless standing defect" -> section in reference | ST-2 |
+| 101 | tester.md:151 | a named blocker is a claim about the world and the record may already refute it | blocker-claim-vs-record | G-535 | REFERENCE | reference/tester-guidance.md#blockers | search "Search the record for a prior refutation" -> section in reference | ST-2 |
+| 102 | tester.md:152 | an AC is narrowed only on proven unreachability after enumerating shipped entry points | ac-narrowing-proven-unreachability | G-583 | REFERENCE | reference/tester-guidance.md#blockers | search "test-only in-memory bridge with no production publisher" -> section in reference | ST-2 |
+| 103 | tester.md:153 | an environment wedge is not a verdict | env-wedge-not-verdict | G-326 | STORE | references.md#G-326 | -Id G-326 -> "### G-326: env_wedge_mid_testing_yields_a_pass_token_with_unverified_rows" | ST-2 |
+| 104 | tester.md:154 | partial evidence stays UNVERIFIED; plan defects are named as plan defects; stale rows reported at discovery | plan-defect-naming | G-326, G-316, G-419, G-554 | REFERENCE | reference/tester-guidance.md#plan-defects | search "reported BY ROW ID AT THE MOMENT OF DISCOVERY" -> section in reference | ST-2 |
+| 105 | tester.md:155 | a recurring wedge needs an evidence-order change, not a re-issue | recurring-wedge-evidence-order | G-338 | STORE | references.md#G-338 | -Id G-338 -> "### G-338: recurring_webview_bridge_wedge_needs_an_evidence_order_change" | ST-2 |
+| 106 | tester.md:156 | a stage script's exit 0 does not prove runtime readiness from the named install dir | stage-exit-not-readiness | G-323, G-319 | STORE | references.md#G-323 | -Id G-323 -> "### G-323: stage_script_exit_zero_does_not_prove_fixture_dir_runtime_readiness" | ST-2 |
+| 107 | tester.md:157 | an unreachable plan-named live fixture is substituted and disclosed | unreachable-fixture-substitute | G-372 | STORE | references.md#G-372 | -Id G-372 -> "### G-372: plan_named_credentialed_live_fixture_unreachable_by_the_tester" | ST-2 |
+| 108 | tester.md:158 | the tester may block, for a suite, tooling or untestable-case gap | tester-may-block | G-394 | CORE | playbooks/tester.md#Guardrails | search "The tester MAY `block`" -> found | ST-2 |
+| 109 | tester.md:159 | the app is driven with the built-in driver session, never a scratch MCP client | built-in-driver-only | G-110 | CORE | playbooks/tester.md#Guardrails | search "never a scratch MCP client" -> found | ST-2 |
+| 110 | tester.md:160 | an absent tauri tool surface is a transient session condition | absent-tauri-tools-transient | G-396 | STORE | references.md#G-396 | -Id G-396 -> "### G-396: tauri_mcp_server_registration_absent_in_a_session" | ST-2 |
+| 111 | tester.md:161 | a directly denied tool is usually reachable through the sanctioned runner | denied-tool-via-runner | G-399, G-053 | STORE | references.md#G-399 | -Id G-399 -> "### G-399: directly_denied_verification_tool_declared_unverified_without_the_wrapper" | ST-2 |
+| 112 | tester.md:162 | the actual gate command is named and a local substitution disclosed | gate-command-named | G-282 | STORE | references.md#G-282 | -Id G-282 -> "### G-282: local_toolchain_lags_ci_so_a_lint_gate_fails_only_in_ci" | ST-2 |
+| 113 | tester.md:163 | a substitution's premise is re-checked before it is relied on | substitution-premise-recheck | G-517 | STORE | references.md#G-517 | -Id G-517 -> "### G-517: a_briefs_substitution_premise_is_stale_and_downgrades_every_receipt" | ST-2 |
+| 114 | tester.md:164 | a recipe the tooling structurally refuses is a plan defect | structurally-refused-recipe | G-316 | STORE | references.md#G-316 | -Id G-316 -> "### G-316: qa_row_lever_and_temporal_expectation_not_validated_against_runtime_semantics" | ST-2 |
+| 115 | tester.md:165 | a destructive lever is not an irreducible blocker until the non-destructive shape is tried | destructive-lever-shape | G-462 | REFERENCE | reference/tester-guidance.md#blockers | search "restate the OBSERVABLE" -> section in reference | ST-2 |
+| 116 | tester.md:166 | a negative control receipts the precondition it depends on | negative-control-precondition | G-443 | REFERENCE | reference/tester-guidance.md#receipt-law | search "voids the inference it exists to support" -> section in reference | ST-2 |
+| 117 | tester.md:167 | a prescribed poison-and-rebuild leg is not a drive until the producer order is traced | poison-rebuild-producer-order | G-447 | REFERENCE | reference/tester-guidance.md#drives | search "a compile, a generator or a cache restore" -> section in reference | ST-2 |
+| 118 | tester.md:168 | a red required check over a green compile is a wiring finding reproduced both ways | red-check-green-compile | G-433, G-437 | REFERENCE | reference/tester-guidance.md#environment | search "warm cache is not a receipt" -> section in reference | ST-2 |
+| 119 | tester.md:170 | a cold whole-suite red is not a regression until it reproduces in isolation | cold-suite-red-triage |  | REFERENCE | reference/tester-guidance.md#environment | search "isolate the file → warm re-run → paired control" -> section in reference | ST-2 |
+| 120 | tester.md:171 | a focus-gated activation needs a disclosed focus step; window focus is ordered | focus-gated-activation | G-482 | REFERENCE | reference/tester-guidance.md#drives | search "every leg that needs focus on the main window runs BEFORE" -> section in reference | ST-2 |
+| 121 | tester.md:172 | a receipt that executed zero tests is a failed drive | zero-test-receipt | G-435 | REFERENCE | reference/tester-guidance.md#receipt-law | search "running 0 tests" -> section in reference | ST-2 |
+| 122 | tester.md:173 | a mutation pair's receipt is the named pin, and a restored tree is not a restored artifact | mutation-pair-named-pin | G-575, G-576, G-574 | REFERENCE | reference/tester-guidance.md#receipt-law | search "NAMES pin" -> section in reference | ST-2 |
+| 123 | tester.md:174 | a capture that returned zero bytes is a failed drive | zero-byte-capture | G-469 | REFERENCE | reference/tester-guidance.md#receipt-law | search "assert it is NON-EMPTY" -> section in reference | ST-2 |
+| 124 | tester.md:175 | a windows-only red on a green-on-CI suite is a convention finding | line-ending-convention-finding | G-481 | STORE | references.md#G-481 | -Id G-481 -> "### G-481: cross_platform_property_not_held_on_the_windows_checkout" | ST-2 |
+| 125 | tester.md:176 | every literal and precondition a row gives is re-derived and the target it MEANS is driven | rederive-literal-and-target | G-476, G-110 | STORE | references.md#G-476 | -Id G-476 -> "### G-476: suite_row_cannot_fail_or_cannot_run" | ST-2 |
+| 126 | tester.md:178 | background jobs are reaped before the verdict; a write outage is a channel limit | reap-jobs-write-outage | G-489 | STORE | references.md#G-489 | -Id G-489 -> "### G-489: session_degradation_must_not_become_a_second_write_or_a_stale_notification" | ST-2 |
+| 127 | tester.md:179 | live instruments are named literally; the gate is never satisfied by fabrication or downgrade | name-live-instruments | G-348 | CORE | playbooks/tester.md#Verification (definition of done) | search "never satisfy the gate by fabrication" -> found | ST-2 |
+| 128 | tester.md:180 | a lever that cannot produce its precondition is UNVERIFIED-by-method with a substitute; a one-off anomaly is a named residual | lever-precondition-residual | G-440, G-447, G-492 | REFERENCE | reference/tester-guidance.md#blockers | search "NAMED RESIDUAL" -> section in reference | ST-2 |
+| 129 | tester.md:181 | a capture aid on the element does not survive its re-render | capture-aid-page-level | G-135 | STORE | references.md#G-135 | -Id G-135 -> "### G-135: before_after_evidence_shared_path_overwrite" | ST-2 |
+| 130 | tester.md:182 | a slot's ports held by a prior env are reclaimed by its own env id | prior-env-port-reclaim | G-336 | STORE | references.md#G-336 | -Id G-336 -> "### G-336: orphan_os_socket_on_an_isolated_env_slot_is_unreclaimable_by_down" | ST-2 |
+| 131 | tester.md:183 | a structural search names a completing instrument and records its completion | completing-search-instrument | G-586 | REFERENCE | reference/tester-guidance.md#receipt-law | search "print an examined/excluded/hits marker" -> section in reference | ST-2 |
+| 132 | tester.md:184 | a self-heal belt is credited only on the forced-stuck control | belt-forced-stuck-control | G-588 | REFERENCE | reference/tester-guidance.md#receipt-law | search "forces the stuck state" -> section in reference | ST-2 |
+| 133 | tester.md:185 | a suppression is credited only on its trace | suppression-trace-only | G-584 | REFERENCE | reference/tester-guidance.md#receipt-law | search "the hang signature, not a PASS" -> section in reference | ST-2 |
+| 134 | tester.md:186 | a self-test that proves an executable path must call it | self-test-must-call-path | G-503 | STORE | references.md#G-503 | -Id G-503 -> "### G-503: instrument_self_check_asserts_the_name_is_mentioned_not_that_the_read_resolves" | ST-2 |
+| 135 | tester.md:187 | a native viewport capture is not a hide witness | native-capture-not-hide-witness | G-539 | STORE | references.md#G-539 | -Id G-539 -> "### G-539: a_reading_taken_through_a_rendering_of_its_subject" | ST-2 |
+| 136 | tester.md:188 | after a squash-merged round a trunk diff is an identity reading, never an absence reading | trunk-diff-identity-reading | G-421, G-436 | STORE | references.md#G-421 | -Id G-421 -> "### G-421: spec_branch_recreated_after_a_squash_merged_round_does_not_descend_from_main" | ST-2 |
+
+## qa-expert.md — shed rules (#3415, ST-3)
+
+| # | file:line | rule | rule key | G-ids | KIND | anchor | proof | owner |
+|---|---|---|---|---|---|---|---|---|
+| 1 | qa-expert.md:28 | reproduce the real transfer class for a streamed or resumable AC | streamed-transfer-class | G-130 | STORE | references.md#G-130 | -Id G-130 -> "### G-130: scale_independent_stub_misses_stream_stall" | ST-3 |
+| 2 | qa-expert.md:92 | a perceived-motion AC needs a rendered-over-time metric | perceived-motion-metric | G-216 | STORE | references.md#G-216 | -Id G-216 -> "### G-216: motion_ac_verified_by_animation_property_existence" | ST-3 |
+| 3 | qa-expert.md:83 | a retirement's durable-row set is derived from its own sites and landed before the verdict | retirement-set-derived-and-landed | G-554, G-555 | STORE | references.md#G-554 | -Id G-554 -> "### G-554: durable_row_recut_must_land_before_the_verdict" | ST-3 |
+| 4 | qa-expert.md:138 | prefer a construction proof when the property is a non-change | construction-proof-for-non-change | G-544 | STORE | references.md#G-544 | -Id G-544 -> "### G-544: a_proof_that_needs_a_second_concurrent_instance_of_a_single_tenant_resource" | ST-3 |
+| 5 | qa-expert.md:140 | a numeric bound derived from the plan constants is box-model arithmetic | box-model-bound-derivation | G-561 | STORE | references.md#G-561 | -Id G-561 -> "### G-561: derived_bound_omits_a_dimension_the_plan_mandates" | ST-3 |
+| 6 | qa-expert.md:147 | a negative leg is designed against the producer order | negative-leg-producer-order | G-447 | STORE | references.md#G-447 | -Id G-447 -> "### G-447: negative_leg_fixture_written_into_an_output_tree_the_build_regenerates_before_the_gate_reads_it" | ST-3 |
+| 7 | qa-expert.md:131 | run a whole-plan drivability census against the named executor | drivability-census | G-440 | STORE | references.md#G-440 | -Id G-440 -> "### G-440: plan_binds_a_proof_its_named_executor_structurally_cannot_produce" | ST-3 |
+| 8 | qa-expert.md:148 | an asset-gated pin is never a row's sole ground | asset-gated-pin-corroboration | G-435 | STORE | references.md#G-435 | -Id G-435 -> "### G-435: early_returning_test_is_reported_as_a_pass_so_a_cited_green_run_proves_nothing_executed" | ST-3 |
+| 9 | qa-expert.md:32 | a row's evidence record is a non-draft durable artifact | non-draft-evidence-record | G-415 | STORE | references.md#G-415 | -Id G-415 -> "### G-415: acceptance_evidence_scheduled_into_a_consumed_draft" | ST-3 |
+| 10 | qa-expert.md:114 | a surface-unchanged row is the failability gate read backwards | unchanged-surface-row-inverted | G-374 | STORE | references.md#G-374 | -Id G-374 -> "### G-374: qa_row_contradicts_the_subtask_that_satisfies_it" | ST-3 |
+| 11 | qa-expert.md:163 | a stage script's exit zero is not runtime readiness from the named dir | stage-exit-vs-readiness | G-323 | STORE | references.md#G-323 | -Id G-323 -> "### G-323: stage_script_exit_zero_does_not_prove_fixture_dir_runtime_readiness" | ST-3 |
+| 12 | qa-expert.md:104 | an error-path edge needs an induction lever | error-edge-induction-lever | G-300 | STORE | references.md#G-300 | -Id G-300 -> "### G-300: qa_error_path_edge_without_an_induction_lever" | ST-3 |
+| 13 | qa-expert.md:100 | a listability lever must land a qualifying row | listability-qualifying-row | G-256 | STORE | references.md#G-256 | -Id G-256 -> "### G-256: listability_fixture_lever_emits_no_qualifying_row" | ST-3 |
+| 14 | qa-expert.md:109 | a comparator row ships a corrupted-input control leg | comparator-row-control-leg | G-520 | STORE | references.md#G-520 | -Id G-520 -> "### G-520: assertion_observes_a_property_the_defect_also_satisfies" | ST-3 |
+| 15 | qa-expert.md:114 | every row must be able to fail and to run | row-failability-and-runnability | G-476 | STORE | references.md#G-476 | -Id G-476 -> "### G-476: suite_row_cannot_fail_or_cannot_run" | ST-3 |
+| 16 | qa-expert.md:89 | an instrument derives its state and absence is a reading | instrument-derives-state | G-470, G-315, G-472, G-306 | REFERENCE | reference/qa-expert-guidance.md#copy-and-store-claims | '^## Copy and store claims' -> :648 | ST-3 |
+| 17 | qa-expert.md:79 | an absence or exact-set row names the base it was read at | absence-row-read-base | G-550 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 18 | qa-expert.md:80 | an exact-set row over a shared constant names its other consumers | shared-constant-exclusivity | G-590, G-593 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 19 | qa-expert.md:81 | a content-box row measures the intrinsic union and the live stamp | content-box-union | G-592 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 20 | qa-expert.md:82 | land a suite by explicit path | explicit-path-stage | G-542 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 21 | qa-expert.md:85 | a keep-out row needs a present measurable element | keep-out-row-subject-present | G-170 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 22 | qa-expert.md:86 | a one-owner row binds an instrument that fails on absence | one-owner-empty-pair-instrument | G-469 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 23 | qa-expert.md:87 | an AC versus retained-invariant conflict is surfaced not decided | retained-invariant-conflict | G-558 | REFERENCE | reference/qa-expert-guidance.md#evidence | '^## Evidence' -> :228 | ST-3 |
+| 24 | qa-expert.md:90 | animation-frame sampling for a separation or clearance AC | separation-frame-sampling | G-169 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 25 | qa-expert.md:91 | periodic or thin-line paint visibility needs a dense diff | dense-diff-visibility | G-213 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 26 | qa-expert.md:93 | state forcing recipes validated against the shipped mapping | state-recipe-shipped-mapping | G-220, G-223 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 27 | qa-expert.md:94 | a rendered-perceptibility floor is derived and its metric declared | perceptibility-floor-derivation | G-221 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 28 | qa-expert.md:95 | do the legibility arithmetic at the smallest rendered box | legibility-smallest-box | G-221 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 29 | qa-expert.md:96 | a perceptual row samples the phase the asset authored | perceptual-phase-sampling | G-495, G-491, G-228 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 30 | qa-expert.md:97 | a contrast floor clears the pre-change control or is two-tier | contrast-floor-two-tier | G-235 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 31 | qa-expert.md:98 | a layout row exercises every render state whose stack differs | layout-every-render-state | G-253 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 32 | qa-expert.md:99 | a CLI help row asserts the value set | cli-help-value-set | G-254 | CORE | playbooks/qa-expert.md#Guardrails | '## Guardrails' -> present in the trimmed playbook; the one-liner is the whole rule | ST-3 |
+| 33 | qa-expert.md:101 | drive the AC trigger from the pre-feature state | pre-feature-trigger-state | G-265 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 34 | qa-expert.md:102 | an external-runtime error path needs an in-repo lever | external-error-induction-lever | G-275 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 35 | qa-expert.md:103 | verify the row mechanism is current not a stale comment | current-mechanism-trace | G-299 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 36 | qa-expert.md:105 | a build-from-source row needs the actual run | build-from-source-run | G-314, G-033 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 37 | qa-expert.md:106 | a gated suite row needs a first-green precondition | gated-suite-first-green | G-406, G-150, G-279 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 38 | qa-expert.md:107 | validate a recipe against the shipped grammar and branch order | recipe-shipped-grammar | G-316 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 39 | qa-expert.md:108 | walk an isolation override's precedence from the resolver | isolation-precedence | G-452, G-449 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 40 | qa-expert.md:110 | a pin names the instrument that evaluates it | pin-instrument-named | G-571 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 41 | qa-expert.md:111 | a self-loading file row is an external gate row | external-gate-row | G-574 | CORE | playbooks/qa-expert.md#Guardrails | '## Guardrails' -> present; the one-liner carries both clauses | ST-3 |
+| 42 | qa-expert.md:112 | a mutation row names its expected collateral and the restore-rebuild | mutation-collateral-and-rebuild | G-575, G-576 | REFERENCE | reference/qa-expert-guidance.md#copy-and-store-claims | '^## Copy and store claims' -> :648 | ST-3 |
+| 43 | qa-expert.md:113 | a control the row adopts is traced to its subject | adopted-control-traced | G-577, G-404, G-525, G-406 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 44 | qa-expert.md:115 | every receipt names its population and derives its set | receipt-population-and-set | G-524, G-509, G-597 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 45 | qa-expert.md:116 | a row's evidence binds the cause detail or a second channel | cause-detail-second-channel | G-500 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 46 | qa-expert.md:117 | an evidence ask never demands a forbidden disclosure | uniform-disclosure-evidence | G-501 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 47 | qa-expert.md:118 | a row that seeds a seam states what production must supply | seam-seeding-disclosed | G-525 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 48 | qa-expert.md:119 | a row's evidence class is derived from reachability | evidence-class-reachability | G-583 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 49 | qa-expert.md:120 | a two-run row names the isolation between the runs | run-isolation-named | G-532 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 50 | qa-expert.md:121 | an unrun pin is rescheduled not dropped | withdrawn-pin-rescheduled | G-531 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 51 | qa-expert.md:122 | a forbidden-state row is inverted not relaxed | forbidden-state-inversion | G-526 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 52 | qa-expert.md:123 | an async row synchronises on the settled observable | async-settled-observable | G-528 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 53 | qa-expert.md:124 | an unblocked property gets its row with the control first | unblocked-property-row | G-529 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 54 | qa-expert.md:126 | a fixture self-check asserts the read resolves | fixture-self-check-read | G-503 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 55 | qa-expert.md:127 | a folded record asserts every value it formats | folded-record-assertions | G-552, G-511 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 56 | qa-expert.md:128 | a reused code is not a description of the condition | reused-code-observable | G-505 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 57 | qa-expert.md:129 | a persistence or ownership claim gets a real-store leg | real-store-leg | G-196 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 58 | qa-expert.md:130 | a copy row is a state matrix over the datum | copy-state-matrix | G-475 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 59 | qa-expert.md:132 | a mutating row needs the role that may edit | mutation-role-reach | G-517 | REFERENCE | reference/qa-expert-guidance.md#drivability | '^## Drivability' -> :160 | ST-3 |
+| 60 | qa-expert.md:133 | a row's method spells an invocation its executor can run | method-runnable-invocation | G-316 | REFERENCE | reference/qa-expert-guidance.md#drivability | '^## Drivability' -> :160 | ST-3 |
+| 61 | qa-expert.md:135 | a row claiming two producers agree executes both | two-producer-equality | G-546 | REFERENCE | reference/qa-expert-guidance.md#drivability | '^## Drivability' -> :160 | ST-3 |
+| 62 | qa-expert.md:136 | an absence guard's evidence allowlist names the seeded suite | guard-allowlist-seeded-suite | G-431 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 63 | qa-expert.md:137 | a search-result row has the search run at authoring | search-result-run-at-authoring | G-564 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 64 | qa-expert.md:139 | split a judgement criterion into the achievable and judged tiers | judgement-tier-split | G-440, G-414 | REFERENCE | reference/qa-expert-guidance.md#drivability | '^## Drivability' -> :160 | ST-3 |
+| 65 | qa-expert.md:141 | the compared dimension is derived from the product rule | comparator-dimension-product-rule | G-509 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 66 | qa-expert.md:142 | a recorded artifact is produced by the run it names | recorded-artifact-provenance | G-511 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 67 | qa-expert.md:143 | a repeated measurement binds the per-repeat disposition | repeat-disposition-invariance | G-547, G-180 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 68 | qa-expert.md:144 | a plan premise gets a measuring row | premise-measuring-row | G-515 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 69 | qa-expert.md:145 | a falsified premise becomes a scored regression pin | falsified-premise-pin | G-516 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 70 | qa-expert.md:146 | an artifact row is bound to an identity | artifact-identity-binding | G-446 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 71 | qa-expert.md:149 | a row over a shared literal names the owning suite | shared-literal-owner-suite | G-512, G-513 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 72 | qa-expert.md:150 | verify the observable is inside the mechanism's coverage | mechanism-coverage-check | G-404, G-377 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 73 | qa-expert.md:151 | a binding AC proof is immutable | binding-proof-immutable | G-411 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 74 | qa-expert.md:152 | a projection row asserts its fields on the projection | projection-field-assertion | G-418, G-417 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 75 | qa-expert.md:153 | suite text and source-scan claims are literal facts | literal-suite-facts | G-419 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 76 | qa-expert.md:154 | a bound absence guard proves the literal predicate | guard-literal-predicate | G-430 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 77 | qa-expert.md:155 | a sweep's file set is an executed enumeration | sweep-executed-enumeration | G-444, G-473 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 78 | qa-expert.md:156 | an absence row binds the clause vocabulary | absence-vocabulary-remainder | G-445 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 79 | qa-expert.md:157 | an absence row binds the guard's scan universe | guard-scan-universe | G-441 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 80 | qa-expert.md:158 | every receipt names its tree condition | receipt-tree-condition | G-443 | REFERENCE | reference/qa-expert-guidance.md#absence-and-guards | '^## Absence and guards' -> :533 | ST-3 |
+| 81 | qa-expert.md:159 | a documentation row binds the claim allowlist | documentation-claim-allowlist | G-477, G-478, G-178 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 82 | qa-expert.md:160 | suite literals are re-derived at every rescope | rescope-literal-re-derivation | G-136, G-428 | REFERENCE | reference/qa-expert-guidance.md#rendered-and-a11y-rows | '^## Rendered and a11y rows' -> :483 | ST-3 |
+| 83 | qa-expert.md:161 | an artifact literal is sourced from the enforcing script | artifact-literal-source | G-320 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 84 | qa-expert.md:162 | no literal out-of-repo toolchain path in a plan command | no-out-of-repo-path | G-322 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 85 | qa-expert.md:164 | an identity AC renders the name positively | rename-positive-render | G-371 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 86 | qa-expert.md:165 | a named live fixture is reachable end-to-end | fixture-reachability | G-372 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 87 | qa-expert.md:166 | a glob cannot prove a suite absent | glob-false-negative | G-024, G-093 | REFERENCE | reference/qa-expert-guidance.md#artifacts-and-instruments | '^## Artifacts and instruments' -> :597 | ST-3 |
+| 88 | qa-expert.md:167 | a speech row is derived from the fixture's capability | fixture-capability-expectation | G-393 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 89 | qa-expert.md:167 | a blocker predicate is written in product terms | blocker-predicate-product-terms | G-535 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 90 | qa-expert.md:168 | a global-service row names its precondition and lever | global-service-lever | G-461, G-462, G-463 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 91 | qa-expert.md:169 | a row's expected text is read against the plan's own pins | expected-text-plan-pins | G-466 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 92 | qa-expert.md:170 | a runtime fact needs a probe owner or an unverified marker | runtime-fact-probe-owner | G-460 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 93 | qa-expert.md:171 | a durable executable lever is not a suite row | durable-lever-script-home | G-457, G-545 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 94 | qa-expert.md:172 | a seeded instrument is authored with its subject | instrument-first-green-leg | G-566 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 95 | qa-expert.md:173 | a state-shape change needs multi-target rows | state-shape-multi-target | G-397 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 96 | qa-expert.md:174 | a gate class needs a rendered leg per member | gate-class-every-member | G-403, G-366 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 97 | qa-expert.md:175 | an icon-only control asserts its accessible name | icon-only-accessible-name | G-423 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 98 | qa-expert.md:177 | a literal aggregate claim gets one end-to-end case | aggregate-single-case | G-424 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 99 | qa-expert.md:178 | a built-artifact row owns its artifact | built-artifact-ownership | G-425 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 100 | qa-expert.md:179 | a row presses the decided mechanism | decided-mechanism-row | G-438 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 101 | qa-expert.md:180 | a display glyph denotes an intent not a character key | glyph-intent-binding | G-426 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 102 | qa-expert.md:181 | a CI-workflow spec is static with a real run as its receipt | ci-workflow-static-receipt | G-410 | CORE | playbooks/qa-expert.md#Guardrails | '## Guardrails' -> present; stated in full on the Workflow policy line too | ST-3 |
+| 103 | qa-expert.md:182 | an equality row names both schemas and ordered sets | equality-both-schemas | G-479, G-480, G-494 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 104 | qa-expert.md:183 | a focus-gated activation names the focus step | focus-gated-activation | G-482 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 105 | qa-expert.md:184 | a filtered command names the filter that selects | filtered-command-count | G-435 | CORE | playbooks/qa-expert.md#Guardrails | '## Guardrails' -> present; distinct key from the asset-gated G-435 rule | ST-3 |
+| 106 | qa-expert.md:186 | bind the shipped default the degraded path and the mid-transition | default-degraded-midtransition | G-484, G-485, G-486 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 107 | qa-expert.md:187 | state-machine rows drive repeated edges and occurrence-return | repeated-edges-performance | G-490, G-491 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 108 | qa-expert.md:188 | a lever that mutates a served artifact names its substitute | served-artifact-mutation | G-440 | CORE | playbooks/qa-expert.md#Guardrails | '## Guardrails' -> present; distinct key from the census rule above | ST-3 |
+| 109 | qa-expert.md:189 | a durable-suite row-id range is reserved across specs | row-id-range-reservation | G-549 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 110 | qa-expert.md:190 | a pin a plan declares is a deliverable to author | declared-pin-authored | G-499 | REFERENCE | reference/qa-expert-guidance.md#test-data-and-levers | '^## Test data and levers' -> :289 | ST-3 |
+| 111 | qa-expert.md:204 | a regression row asserts the behaviour not a byte comparison | regression-behaviour-not-bytes | G-585 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 112 | qa-expert.md:205 | a structural row names a completing instrument | structural-completing-instrument | G-586 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+| 113 | qa-expert.md:206 | a suppression row asserts the trace the suppression leaves | suppression-trace-row | G-584 | REFERENCE | reference/qa-expert-guidance.md#row-validity | '^## Row validity' -> :9 | ST-3 |
+
 ## Reconciliation (removed lines vs the map)
 
 `removed lines (diff)` is taken from the branch diff INDEPENDENTLY of the map
@@ -671,6 +1627,9 @@ lines`; `residual` must read `0`.
 | software-architect.md | 140 | 86 | 54 | 0 |
 | developer.md | 90 | 75 | 15 | 0 |
 | auditor.md | 38 | 36 | 2 | 0 |
+| orchestrator.md | 398 | 24 | 374 | 0 |
+| tester.md | 157 | 136 | 21 | 0 |
+| qa-expert.md | 168 | 113 | 55 | 0 |
 
 
 ## AC2 disposition — `89 = resolved + retained`
@@ -681,99 +1640,110 @@ compacted rule, the store record, or the guidance expansion). It is **retained w
 when the window still appears in both files: either a shared `## References` citation line, or a pair
 involving a playbook this issue does not trim.
 
+**Re-cut at the #3415 tip (2026-12-11) — re-measured, not carried.** For each of the 89 committed
+`baseline.txt` rows the checker's own normalization (strip backticks, `**` and `__`; collapse whitespace
+runs; lower-case) was applied to both named files at the tip, and the row's 160-character window was
+tested in each — with `?`, the baseline's ASCII escape for a non-ASCII byte, matched as any single
+character. A row is `resolved` when EITHER named file no longer carries its window, `retained` when both
+still do. Reading: **77 resolved + 12 retained**, and every retained row's peer is a playbook this issue
+does not trim (curator 2, machinist 6, product-owner 2, ui-ux-expert 2), so no row is a shared
+`## References` line. The delta predicate's own `hits=13` answers a DIFFERENT question — how many
+160-character windows appear in two files at all, whatever pair the baseline recorded for them — and it
+must not be read as the retained count; `new=0` is the predicate's claim, and this table's 89 rows are
+the disposition's.
+
 | # | region (pair) | window (first 60 chars) | disposition | named reason / where it now lives |
 |---|---|---|---|---|
-| 1 | playbooks/auditor.md <-> playbooks/developer.md | ication from a fresh worktree with no build output, or a "cl | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 2 | playbooks/curator.md <-> playbooks/references.md | e record-improvement action's machine side owns only the det | retained | pair involving a playbook this issue does not trim: playbooks/curator.md |
-| 3 | playbooks/curator.md <-> playbooks/references.md | machine-written on_the_go_improvement stub with a real recor | retained | pair involving a playbook this issue does not trim: playbooks/curator.md |
-| 4 | playbooks/developer.md <-> playbooks/machinist.md | path a derived-value fix must not shift, the deliberate dire | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 5 | playbooks/developer.md <-> playbooks/tester.md | equivalent runner (cargo test) and disclose the substitution | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 6 | playbooks/developer.md <-> playbooks/tester.md | you rely on it (g-517). a prescribed substitution ? "tool x  | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 7 | playbooks/developer.md <-> playbooks/tester.md | hat the brief said, what is actually available, what you ran | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 8 | playbooks/developer.md <-> playbooks/references.md | date search with a newly named path re-introduces the defect | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 9 | playbooks/developer.md <-> playbooks/references.md | atform-dependent input ? a scratch/temp root, a home or conf | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 10 | playbooks/developer.md <-> playbooks/tester.md | n. ## references - docs/agentic-pipeline/common-rules.md - d | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 11 | playbooks/developer.md <-> playbooks/product-owner.md | s - docs/agentic-pipeline/common-rules.md - docs/agentic-pip | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 12 | playbooks/developer.md <-> playbooks/orchestrator.md | -rules.md - docs/agentic-pipeline/permissions.md (your deny- | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 13 | playbooks/developer.md <-> playbooks/product-owner.md | andbox - read before acting; final report must end with '##  | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 14 | playbooks/machinist.md <-> playbooks/references.md | tip), it opens no delivery pull request when a merged one al | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 15 | playbooks/machinist.md <-> playbooks/references.md |  wrong default in a measurement (a displayed statistic, a du | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 16 | playbooks/machinist.md <-> playbooks/software-architect.md | path a derived-value fix must not shift, the deliberate dire | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 17 | playbooks/machinist.md <-> playbooks/references.md | nst a document shape the file did not have (a nested-key spe | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 18 | playbooks/machinist.md <-> playbooks/references.md |  only its holders has stated an omission, not a minimal set, | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 19 | playbooks/machinist.md <-> playbooks/references.md |  rewrite an assertion held write reach to the tree an assert | retained | pair involving a playbook this issue does not trim: playbooks/machinist.md |
-| 20 | playbooks/orchestrator.md <-> playbooks/references.md | criterion describes; where a criterion names a condition, th | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 21 | playbooks/orchestrator.md <-> playbooks/tester.md | ever read opencode's own runtime dirs (g-009 family) ? they  | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 22 | playbooks/orchestrator.md <-> playbooks/references.md | ransition runs ? and carry its required elements into the br | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 23 | playbooks/orchestrator.md <-> playbooks/references.md | t or a driver ? any artifact a downstream gate or parser rea | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 24 | playbooks/orchestrator.md <-> playbooks/references.md | ll that renders without a result as not executed and re-issu | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 25 | playbooks/orchestrator.md <-> playbooks/references.md |  after its effect is a notification, not a cancellation ? th | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 26 | playbooks/orchestrator.md <-> playbooks/references.md |  waiting for its slot ports ? especially with a build failur | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 27 | playbooks/orchestrator.md <-> playbooks/references.md | led by the legacy teardown), then retry the isolated up. nev | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 28 | playbooks/orchestrator.md <-> playbooks/qa-expert.md | ntity synchronously with no motion, that surface is a mount  | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 29 | playbooks/orchestrator.md <-> playbooks/references.md | allback), re-read every section that binds it ? the plan's o | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 30 | playbooks/orchestrator.md <-> playbooks/software-architect.md | ? integration-test targets, #[cfg(test)] modules inside prod | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 31 | playbooks/orchestrator.md <-> playbooks/references.md | tance clause, name the trigger that demonstrates it and conf | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 32 | playbooks/orchestrator.md <-> playbooks/qa-expert.md | ed, fielded record (reader + version, os, route, ordered log | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 33 | playbooks/orchestrator.md <-> playbooks/software-architect.md |  binding the model lacks), record an explicit inert resoluti | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 34 | playbooks/orchestrator.md <-> playbooks/references.md | re/release is explicit ? acquired by the align, released whe | retained | pair involving a playbook this issue does not trim: playbooks/orchestrator.md |
-| 35 | playbooks/orchestrator.md <-> playbooks/product-owner.md | -rules.md - docs/agentic-pipeline/permissions.md (your deny- | retained | shared `## References` citation line (identical scaffolding across playbooks) |
-| 36 | playbooks/product-owner.md <-> playbooks/qa-expert.md | andbox - read before acting; final report must end with '##  | retained | shared `## References` citation line (identical scaffolding across playbooks) |
-| 37 | playbooks/qa-expert.md <-> playbooks/references.md | duces the real timing/volume class ? a real transfer, or a f | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 38 | playbooks/qa-expert.md <-> playbooks/software-architect.md | ated with any resolutions) stays in the a2a file; the triage | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 39 | playbooks/qa-expert.md <-> playbooks/software-architect.md | triage.md) carries your section draft and ## discussion poin | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 40 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | rt section + agent-tagged ## discussion points). the state m | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 41 | playbooks/qa-expert.md <-> playbooks/software-architect.md | ). anything that must reach the issue timeline (a product ow | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 42 | playbooks/qa-expert.md <-> playbooks/references.md | g a zero diff over it), a carried-forward reading that quote | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 43 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  cluster, one process, one bind, nothing changed, never a se | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 44 | playbooks/qa-expert.md <-> playbooks/references.md | verage constants and a per-target floor ? corroborated by a  | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 45 | playbooks/qa-expert.md <-> playbooks/references.md | s a full cycle, or supplement a fixed short window with a fu | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 46 | playbooks/qa-expert.md <-> playbooks/references.md | e in the required-test-data line; when only a non-qualifying | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 47 | playbooks/qa-expert.md <-> playbooks/references.md | e asserting an error/failure path ? even when it is not a ba | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 48 | playbooks/qa-expert.md <-> playbooks/references.md | ed test artifact actually exists in the tree (a deliberately | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 49 | playbooks/qa-expert.md <-> playbooks/software-architect.md | 5's argument face): on #3245 the plan asserted a placed surf | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 50 | playbooks/qa-expert.md <-> playbooks/references.md | thetic input to the event the substrate actually emits (a ca | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 51 | playbooks/qa-expert.md <-> playbooks/references.md | lement ? each padding, border, gap and inset its own accepta | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 52 | playbooks/qa-expert.md <-> playbooks/references.md | nd never about the build's cache state. state the one observ | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 53 | playbooks/qa-expert.md <-> playbooks/software-architect.md | path in a plan command (g-322). name such a flag optional an | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 54 | playbooks/qa-expert.md <-> playbooks/references.md | ry; when the staged copy does not become ready, drive the re | retained | pair involving a playbook this issue does not trim: playbooks/qa-expert.md |
-| 55 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  test runner, a guard driver or a harness probe whose subjec | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 56 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  a synthesis onto a bindable character is unavoidable, enume | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 57 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | ). ## references - docs/agentic-pipeline/common-rules.md - d | retained | shared `## References` citation line (identical scaffolding across playbooks) |
-| 58 | playbooks/qa-expert.md <-> playbooks/software-architect.md | dbox - read before acting; final report must end with '## is | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 59 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | h + references usage) - docs/agentic-pipeline/pipeline.md#ph | retained | shared `## References` citation line (identical scaffolding across playbooks) |
-| 60 | playbooks/references.md <-> playbooks/software-architect.md | ant) or host-internal (called by host code only ? never regi | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 61 | playbooks/references.md <-> playbooks/software-architect.md |  the shared canceller would end a live hold (the inverse def | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 62 | playbooks/references.md <-> playbooks/software-architect.md | rigger is undefined for this measurement, the rule below gov | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 63 | playbooks/references.md <-> playbooks/tester.md | guage, an accent, a resolution) must be named by the ac or i | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 64 | playbooks/references.md <-> playbooks/tester.md | spositions are then a blank reading (a row fail) or the driv | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 65 | playbooks/references.md <-> playbooks/software-architect.md | ssible before this change and possible after it, and is that | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 66 | playbooks/references.md <-> playbooks/software-architect.md | ing constraint (state the numbers ? the prompt-token count a | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 67 | playbooks/references.md <-> playbooks/software-architect.md | es the invariant's precondition, which sub-task owns keeping | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 68 | playbooks/references.md <-> playbooks/software-architect.md | breaks is usually an ordinary assertion in a module the remo | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 69 | playbooks/references.md <-> playbooks/tester.md | ng, not a product wedge, and not evidence about the leg. re- | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 70 | playbooks/references.md <-> playbooks/software-architect.md |  that asserts every projected surface in a single snapshot;  | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 71 | playbooks/references.md <-> playbooks/software-architect.md |  if the proof genuinely cannot be met, the only route is a p | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 72 | playbooks/references.md <-> playbooks/software-architect.md | lassification requirement, confirm the statement reaches the | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 73 | playbooks/references.md <-> playbooks/software-architect.md |  an observable the mechanism certainly covers, and record an | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 74 | playbooks/references.md <-> playbooks/software-architect.md | plements g-377 (a dependency-provided observable must be pro | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 75 | playbooks/references.md <-> playbooks/tester.md | e that defines it, or search the whole workspace for the exa | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 76 | playbooks/references.md <-> playbooks/software-architect.md | sumer in the same change. a derived mirror kept for compatib | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 77 | playbooks/references.md <-> playbooks/tester.md |  the script and is not subject to the direct deny or the no- | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 78 | playbooks/references.md <-> playbooks/tester.md | tory; when the staged copy does not become ready, drive the  | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 79 | playbooks/references.md <-> playbooks/tester.md | rd it as an explicit observation with raw numbers and judge  | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 80 | playbooks/references.md <-> playbooks/tester.md | the default paid model selected. a fixture costing more than | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 81 | playbooks/references.md <-> playbooks/tester.md | in the feature's durable smoke suite (written by the develop | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 82 | playbooks/references.md <-> playbooks/tester.md | ms window on a quiescent graph (a live-streaming graph resta | retained | pair involving a playbook this issue does not trim: playbooks/references.md |
-| 83 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md |  resolve discussion ? answer every ## discussion point aimed | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 84 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | pdated with any resolutions) stays in the a2a file; the tria | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 85 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | triage.md) carries your section draft and ## discussion poin | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 86 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | ). anything that must reach the issue timeline (a product ow | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 87 | playbooks/software-architect.md <-> playbooks/tester.md | andbox - read before acting; final report must end with '##  | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 88 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | dbox - read before acting; final report must end with '## is | resolved | the trim removed one side's copy (minimum home kept: playbook CORE, store record, or guidance expansion) |
-| 89 | playbooks/tester.md <-> playbooks/ui-ux-expert.md | andbox - read before acting; final report must end with '##  | retained | shared `## References` citation line (identical scaffolding across playbooks) |
-
-**Arithmetic:** 89 baseline regions = **41 resolved** + **48 retained** (of which **5** are shared `## References` citation lines and **43** are pairs involving a playbook this issue does not trim). Every region is dispositioned exactly once; none is dropped.
+| 1 | playbooks/auditor.md <-> playbooks/developer.md | ication from a fresh worktree with no build output, or a "cl | resolved | resolved: playbooks/auditor.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 2 | playbooks/curator.md <-> playbooks/references.md | e record-improvement action's machine side owns only the det | retained | retained: pair involving a playbook this issue does not trim (playbooks/curator.md); the window still reads in both files |
+| 3 | playbooks/curator.md <-> playbooks/references.md | machine-written on_the_go_improvement stub with a real recor | retained | retained: pair involving a playbook this issue does not trim (playbooks/curator.md); the window still reads in both files |
+| 4 | playbooks/developer.md <-> playbooks/machinist.md | path a derived-value fix must not shift, the deliberate dire | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 5 | playbooks/developer.md <-> playbooks/tester.md | equivalent runner (cargo test) and disclose the substitution | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 6 | playbooks/developer.md <-> playbooks/tester.md | you rely on it (g-517). a prescribed substitution ? "tool x  | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 7 | playbooks/developer.md <-> playbooks/tester.md | hat the brief said, what is actually available, what you ran | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 8 | playbooks/developer.md <-> playbooks/references.md | date search with a newly named path re-introduces the defect | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 9 | playbooks/developer.md <-> playbooks/references.md | atform-dependent input ? a scratch/temp root, a home or conf | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 10 | playbooks/developer.md <-> playbooks/tester.md | n. ## references - docs/agentic-pipeline/common-rules.md - d | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 11 | playbooks/developer.md <-> playbooks/product-owner.md | s - docs/agentic-pipeline/common-rules.md - docs/agentic-pip | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 12 | playbooks/developer.md <-> playbooks/orchestrator.md | -rules.md - docs/agentic-pipeline/permissions.md (your deny- | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 13 | playbooks/developer.md <-> playbooks/product-owner.md | andbox - read before acting; final report must end with '##  | resolved | resolved: playbooks/developer.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 14 | playbooks/machinist.md <-> playbooks/references.md | tip), it opens no delivery pull request when a merged one al | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 15 | playbooks/machinist.md <-> playbooks/references.md |  wrong default in a measurement (a displayed statistic, a du | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 16 | playbooks/machinist.md <-> playbooks/software-architect.md | path a derived-value fix must not shift, the deliberate dire | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 17 | playbooks/machinist.md <-> playbooks/references.md | nst a document shape the file did not have (a nested-key spe | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 18 | playbooks/machinist.md <-> playbooks/references.md |  only its holders has stated an omission, not a minimal set, | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 19 | playbooks/machinist.md <-> playbooks/references.md |  rewrite an assertion held write reach to the tree an assert | retained | retained: pair involving a playbook this issue does not trim (playbooks/machinist.md); the window still reads in both files |
+| 20 | playbooks/orchestrator.md <-> playbooks/references.md | criterion describes; where a criterion names a condition, th | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 21 | playbooks/orchestrator.md <-> playbooks/tester.md | ever read opencode's own runtime dirs (g-009 family) ? they  | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 22 | playbooks/orchestrator.md <-> playbooks/references.md | ransition runs ? and carry its required elements into the br | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 23 | playbooks/orchestrator.md <-> playbooks/references.md | t or a driver ? any artifact a downstream gate or parser rea | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 24 | playbooks/orchestrator.md <-> playbooks/references.md | ll that renders without a result as not executed and re-issu | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 25 | playbooks/orchestrator.md <-> playbooks/references.md |  after its effect is a notification, not a cancellation ? th | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 26 | playbooks/orchestrator.md <-> playbooks/references.md |  waiting for its slot ports ? especially with a build failur | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 27 | playbooks/orchestrator.md <-> playbooks/references.md | led by the legacy teardown), then retry the isolated up. nev | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 28 | playbooks/orchestrator.md <-> playbooks/qa-expert.md | ntity synchronously with no motion, that surface is a mount  | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 29 | playbooks/orchestrator.md <-> playbooks/references.md | allback), re-read every section that binds it ? the plan's o | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 30 | playbooks/orchestrator.md <-> playbooks/software-architect.md | ? integration-test targets, #[cfg(test)] modules inside prod | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 31 | playbooks/orchestrator.md <-> playbooks/references.md | tance clause, name the trigger that demonstrates it and conf | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 32 | playbooks/orchestrator.md <-> playbooks/qa-expert.md | ed, fielded record (reader + version, os, route, ordered log | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 33 | playbooks/orchestrator.md <-> playbooks/software-architect.md |  binding the model lacks), record an explicit inert resoluti | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 34 | playbooks/orchestrator.md <-> playbooks/references.md | re/release is explicit ? acquired by the align, released whe | resolved | resolved: playbooks/orchestrator.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 35 | playbooks/orchestrator.md <-> playbooks/product-owner.md | -rules.md - docs/agentic-pipeline/permissions.md (your deny- | retained | retained: pair involving a playbook this issue does not trim (playbooks/product-owner.md); the window still reads in both files |
+| 36 | playbooks/product-owner.md <-> playbooks/qa-expert.md | andbox - read before acting; final report must end with '##  | retained | retained: pair involving a playbook this issue does not trim (playbooks/product-owner.md); the window still reads in both files |
+| 37 | playbooks/qa-expert.md <-> playbooks/references.md | duces the real timing/volume class ? a real transfer, or a f | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 38 | playbooks/qa-expert.md <-> playbooks/software-architect.md | ated with any resolutions) stays in the a2a file; the triage | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 39 | playbooks/qa-expert.md <-> playbooks/software-architect.md | triage.md) carries your section draft and ## discussion poin | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 40 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | rt section + agent-tagged ## discussion points). the state m | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 41 | playbooks/qa-expert.md <-> playbooks/software-architect.md | ). anything that must reach the issue timeline (a product ow | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 42 | playbooks/qa-expert.md <-> playbooks/references.md | g a zero diff over it), a carried-forward reading that quote | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 43 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  cluster, one process, one bind, nothing changed, never a se | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 44 | playbooks/qa-expert.md <-> playbooks/references.md | verage constants and a per-target floor ? corroborated by a  | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 45 | playbooks/qa-expert.md <-> playbooks/references.md | s a full cycle, or supplement a fixed short window with a fu | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 46 | playbooks/qa-expert.md <-> playbooks/references.md | e in the required-test-data line; when only a non-qualifying | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 47 | playbooks/qa-expert.md <-> playbooks/references.md | e asserting an error/failure path ? even when it is not a ba | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 48 | playbooks/qa-expert.md <-> playbooks/references.md | ed test artifact actually exists in the tree (a deliberately | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 49 | playbooks/qa-expert.md <-> playbooks/software-architect.md | 5's argument face): on #3245 the plan asserted a placed surf | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 50 | playbooks/qa-expert.md <-> playbooks/references.md | thetic input to the event the substrate actually emits (a ca | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 51 | playbooks/qa-expert.md <-> playbooks/references.md | lement ? each padding, border, gap and inset its own accepta | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 52 | playbooks/qa-expert.md <-> playbooks/references.md | nd never about the build's cache state. state the one observ | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 53 | playbooks/qa-expert.md <-> playbooks/software-architect.md | path in a plan command (g-322). name such a flag optional an | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 54 | playbooks/qa-expert.md <-> playbooks/references.md | ry; when the staged copy does not become ready, drive the re | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 55 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  test runner, a guard driver or a harness probe whose subjec | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 56 | playbooks/qa-expert.md <-> playbooks/software-architect.md |  a synthesis onto a bindable character is unavoidable, enume | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 57 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | ). ## references - docs/agentic-pipeline/common-rules.md - d | resolved | resolved: playbooks/qa-expert.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 58 | playbooks/qa-expert.md <-> playbooks/software-architect.md | dbox - read before acting; final report must end with '## is | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 59 | playbooks/qa-expert.md <-> playbooks/ui-ux-expert.md | h + references usage) - docs/agentic-pipeline/pipeline.md#ph | retained | retained: pair involving a playbook this issue does not trim (playbooks/ui-ux-expert.md); the window still reads in both files |
+| 60 | playbooks/references.md <-> playbooks/software-architect.md | ant) or host-internal (called by host code only ? never regi | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 61 | playbooks/references.md <-> playbooks/software-architect.md |  the shared canceller would end a live hold (the inverse def | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 62 | playbooks/references.md <-> playbooks/software-architect.md | rigger is undefined for this measurement, the rule below gov | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 63 | playbooks/references.md <-> playbooks/tester.md | guage, an accent, a resolution) must be named by the ac or i | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 64 | playbooks/references.md <-> playbooks/tester.md | spositions are then a blank reading (a row fail) or the driv | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 65 | playbooks/references.md <-> playbooks/software-architect.md | ssible before this change and possible after it, and is that | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 66 | playbooks/references.md <-> playbooks/software-architect.md | ing constraint (state the numbers ? the prompt-token count a | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 67 | playbooks/references.md <-> playbooks/software-architect.md | es the invariant's precondition, which sub-task owns keeping | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 68 | playbooks/references.md <-> playbooks/software-architect.md | breaks is usually an ordinary assertion in a module the remo | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 69 | playbooks/references.md <-> playbooks/tester.md | ng, not a product wedge, and not evidence about the leg. re- | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 70 | playbooks/references.md <-> playbooks/software-architect.md |  that asserts every projected surface in a single snapshot;  | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 71 | playbooks/references.md <-> playbooks/software-architect.md |  if the proof genuinely cannot be met, the only route is a p | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 72 | playbooks/references.md <-> playbooks/software-architect.md | lassification requirement, confirm the statement reaches the | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 73 | playbooks/references.md <-> playbooks/software-architect.md |  an observable the mechanism certainly covers, and record an | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 74 | playbooks/references.md <-> playbooks/software-architect.md | plements g-377 (a dependency-provided observable must be pro | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 75 | playbooks/references.md <-> playbooks/tester.md | e that defines it, or search the whole workspace for the exa | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 76 | playbooks/references.md <-> playbooks/software-architect.md | sumer in the same change. a derived mirror kept for compatib | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 77 | playbooks/references.md <-> playbooks/tester.md |  the script and is not subject to the direct deny or the no- | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 78 | playbooks/references.md <-> playbooks/tester.md | tory; when the staged copy does not become ready, drive the  | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 79 | playbooks/references.md <-> playbooks/tester.md | rd it as an explicit observation with raw numbers and judge  | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 80 | playbooks/references.md <-> playbooks/tester.md | the default paid model selected. a fixture costing more than | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 81 | playbooks/references.md <-> playbooks/tester.md | in the feature's durable smoke suite (written by the develop | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 82 | playbooks/references.md <-> playbooks/tester.md | ms window on a quiescent graph (a live-streaming graph resta | resolved | resolved: playbooks/tester.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 83 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md |  resolve discussion ? answer every ## discussion point aimed | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 84 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | pdated with any resolutions) stays in the a2a file; the tria | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 85 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | triage.md) carries your section draft and ## discussion poin | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 86 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | ). anything that must reach the issue timeline (a product ow | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 87 | playbooks/software-architect.md <-> playbooks/tester.md | andbox - read before acting; final report must end with '##  | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 88 | playbooks/software-architect.md <-> playbooks/ui-ux-expert.md | dbox - read before acting; final report must end with '## is | resolved | resolved: playbooks/software-architect.md no longer carries the window (its single home is the CORE claim, the store record, or the guidance expansion) |
+| 89 | playbooks/tester.md <-> playbooks/ui-ux-expert.md | andbox - read before acting; final report must end with '##  | retained | retained: pair involving a playbook this issue does not trim (playbooks/ui-ux-expert.md); the window still reads in both files |
+**Arithmetic:** 89 baseline regions = **77 resolved** + **12 retained** (of which **0** are shared `## References` citation lines and **12** are pairs involving a playbook this issue does not trim). Every region is dispositioned exactly once; none is dropped.
 
 
 ## Where the two instruments stop
@@ -783,3 +1753,5 @@ involving a playbook this issue does not trim.
   that is the receiver census's job, and the six map pins re-execute it.
 - The store keeps growing (~26,121 chars per curation pass), so this trim's saving regrows in ~1.5
   specs. Accepted, dated risk: the reduction is one-time and is not claimed durable.
+
+

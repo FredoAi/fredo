@@ -17518,17 +17518,20 @@ Test-Script "playbook-ceilings: failable-control" {
   }
 }
 
-# The three LOWERED targets are read as LITERALS (#3406 ST-6): at zero headroom a row's ceiling
-# equals its measured size, so `green-root` alone stays green on a completely untrimmed tree.
-# This pin is the one that can fail on the pre-trim tree, and it reads the recorded numbers,
-# never a derived value.
+# The six LOWERED targets are read as LITERALS (#3406 ST-6, extended to six by #3415 ST-4): at zero
+# headroom a row's ceiling equals its measured size, so `green-root` alone stays green on a
+# completely untrimmed tree. This pin is the one that can fail on the pre-trim tree, and it reads
+# the recorded numbers, never a derived value.
 Test-Script "playbook-ceilings: lowered-targets (three trim targets are literals)" {
   if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
   $src = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PlaybookCeilingsScript).Path)
   $expect = @(
     @{ Name = 'software-architect.md'; Target = 40000 },
     @{ Name = 'developer.md';          Target = 30000 },
-    @{ Name = 'auditor.md';            Target = 40000 }
+    @{ Name = 'auditor.md';            Target = 40000 },
+    @{ Name = 'orchestrator.md';       Target = 40000 },
+    @{ Name = 'tester.md';             Target = 40000 },
+    @{ Name = 'qa-expert.md';          Target = 40000 }
   )
   foreach ($e in $expect) {
     $m = [regex]::Match($src, "Name\s*=\s*'" + [regex]::Escape($e.Name) + "';\s*Bytes\s*=\s*(\d+)")
@@ -17549,7 +17552,7 @@ Test-Script "playbook-ceilings: lowered-targets (three trim targets are literals
     if ([int]$row.Groups[1].Value -gt $e.Target) { throw "$($e.Name): measured $($row.Groups[1].Value) is over its target $($e.Target)" }
   }
   $global:LASTEXITCODE = 0
-  return "three lowered targets read as literals (40000/30000/40000) and met by the shipped tree"
+  return "six lowered targets read as literals (40000/30000/40000/40000/40000/40000) and met by the shipped tree"
 }
 
 # A copy of the checker with one table row removed exits 2 (fail-closed), naming the
@@ -17597,10 +17600,17 @@ function Get-TrimCensusDefects {
   $im = [regex]::Match($inv, "(?s)BEGIN IDS " + [regex]::Escape($Name) + "\r?\n(.*?)\r?\nEND IDS")
   if (-not $bm.Success) { return @("${Name}: no HEADINGS baseline block in the inventory") }
   if (-not $im.Success) { return @("${Name}: no IDS baseline block in the inventory") }
-  foreach ($h in @($bm.Groups[1].Value -split "`r?`n" | Where-Object { $_ -ne '' })) {
+  # NON-EMPTY assertion (#3415 ST-4). An empty BEGIN/END block iterates ZERO times, so a baseline
+  # with no members would pass this census vacuously - it can witness no loss. An empty block is
+  # therefore a defect naming the file and WHICH block is empty, never a silent green.
+  $hmembers = @($bm.Groups[1].Value -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+  $imembers = @($im.Groups[1].Value -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+  if ($hmembers.Count -eq 0) { $defects += "${Name}: the HEADINGS baseline block is EMPTY (zero members - the census would pass vacuously)" }
+  if ($imembers.Count -eq 0) { $defects += "${Name}: the IDS baseline block is EMPTY (zero members - the census would pass vacuously)" }
+  foreach ($h in $hmembers) {
     if ($curHeads -notcontains $h) { $defects += "${Name}: heading LOST: $h" }
   }
-  foreach ($i in @($im.Groups[1].Value -split "`r?`n" | Where-Object { $_ -ne '' })) {
+  foreach ($i in $imembers) {
     if ($curIds -notcontains $i) { $defects += "${Name}: id LOST: $i" }
   }
   return $defects
@@ -17701,7 +17711,7 @@ function Get-PartitionDefects {
     if ($residual -ne 0) { $defects += "reconciliation: $file residual=$residual (must be 0)" }
     if (($rows + $inplace) -ne $removed) { $defects += "reconciliation: $file rows($rows)+inplace($inplace) != removed($removed)" }
   }
-  if ($reconRows -lt 3) { $defects += "reconciliation: $reconRows row(s), expected one per trimmed playbook" }
+  if ($reconRows -lt 6) { $defects += "reconciliation: $reconRows row(s), expected one per trimmed playbook (six after #3415)" }
 
   # Re-derive the store partition and compare with the inventory's table.
   $partSection = Get-InvestSection -Text $inv -HeadingPattern '### The store'
@@ -17748,7 +17758,7 @@ Test-Script "trim-loss: heading-and-id-census (P1+P2, closed scope table)" {
   if (-not (Test-Path -LiteralPath $TrimInventory)) { throw "inventory missing: $TrimInventory" }
   $defects = @()
   $checked = 0
-  foreach ($n in @('software-architect.md','developer.md','auditor.md')) {
+  foreach ($n in @('software-architect.md','developer.md','auditor.md','orchestrator.md','tester.md','qa-expert.md')) {
     $p = "docs/agentic-pipeline/playbooks/$n"
     if (-not (Test-Path -LiteralPath $p)) { throw "trimmed playbook missing: $p" }
     $defects += @(Get-TrimCensusDefects -InventoryPath $TrimInventory -PlaybookPath $p -Name $n)
@@ -17772,7 +17782,7 @@ Test-Script "trim-loss: disposition-partition (recon equation + store partition 
   if (-not (Test-Path -LiteralPath $TrimInventory)) { throw "inventory missing: $TrimInventory" }
   $defects = @(Get-PartitionDefects -InventoryPath $TrimInventory -StorePath "docs/agentic-pipeline/playbooks/references.md")
   if ($defects.Count -gt 0) { throw "partition failed ($($defects.Count)): $($defects -join '; ')" }
-  return "3 reconciliation rows at residual=0; the 6-file store partition re-derived and equal; 89 = resolved + retained"
+  return "6 reconciliation rows at residual=0; the 6-file store partition re-derived and equal; 89 = resolved + retained"
 }
 
 Test-Script "shed-receivers: planted-loss (P1/P2, the recon equation and a vanished home)" {
@@ -17813,7 +17823,25 @@ Test-Script "shed-receivers: planted-loss (P1/P2, the recon equation and a vanis
     $d4 = @(Get-SingleHomeDefects -InventoryPath $scratchInv2 -PlaybookDir "docs/agentic-pipeline/playbooks" -ReferenceDir "docs/agentic-pipeline/reference" -StorePath "docs/agentic-pipeline/playbooks/references.md")
     if (($d4 -join ' ') -notmatch 'G-999') { throw "arm 4: a rule pointing at an absent record was NOT reported (got: $($d4 -join '; '))" }
 
-    return "4 arms reddened and NAMED: heading, id, deleted row (residual), absent record"
+    # arm 5 (#3415 ST-4): a retired ## heading on one of THIS spec's three files reddens by name.
+    # The #3406 arms plant on auditor.md; this one proves the census for a file #3415 trimmed.
+    $pbO = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath "docs/agentic-pipeline/playbooks/orchestrator.md").Path)
+    $pbO2 = $pbO -replace '(?m)^## Workflow\r?\n', "## Workflow Retired`n"
+    if ($pbO2 -eq $pbO) { throw "arm 5 could not retire the Workflow heading on orchestrator.md - the control is not aimed" }
+    $scratchPbO = Join-Path $Probe 'orchestrator.md'
+    [System.IO.File]::WriteAllText($scratchPbO, $pbO2)
+    $d5 = @(Get-TrimCensusDefects -InventoryPath $TrimInventory -PlaybookPath $scratchPbO -Name 'orchestrator.md')
+    if (($d5 -join ' ') -notmatch 'heading LOST: Workflow') { throw "arm 5: a retired heading on orchestrator.md was NOT reported (got: $($d5 -join '; '))" }
+
+    # arm 6 (#3415 ST-4): an EMPTY BEGIN IDS block is a DEFECT, not a vacuous pass.
+    $invE = [regex]::Replace($inv, '(?s)(BEGIN IDS orchestrator\.md\r?\n).*?(\r?\nEND IDS orchestrator\.md)', '$1$2')
+    if ($invE -eq $inv) { throw "arm 6 could not empty the orchestrator.md IDS block" }
+    $scratchInvE = Join-Path $Probe 'inventory-empty-ids.md'
+    [System.IO.File]::WriteAllText($scratchInvE, $invE)
+    $d6 = @(Get-TrimCensusDefects -InventoryPath $scratchInvE -PlaybookPath "docs/agentic-pipeline/playbooks/orchestrator.md" -Name 'orchestrator.md')
+    if (($d6 -join ' ') -notmatch 'IDS baseline block is EMPTY') { throw "arm 6: an EMPTY IDS block was NOT reported (got: $($d6 -join '; '))" }
+
+    return "6 arms reddened and NAMED: heading, id, deleted row (residual), absent record, this spec's file heading, empty IDS block"
   } finally { Remove-Item -LiteralPath $Probe -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

@@ -13,7 +13,10 @@ running app, that step is a false gate and is removed, not satisfied.
   eleven `CHECK n/11` lines, and one terminal `RESULT:` line. **Reddens when:** the
   runner cannot be found (the persist step at `planning -> implementation` wrote nothing
   and the folder is missing), or it exits 2 with `RESULT: FAIL-CLOSED (<reason>)` - a
-  required input is absent, which is an instrument problem and never a finding.
+  required input is absent, which is an instrument problem and never a finding; or the
+  interpreter exits non-zero **before** the first `ROOT=` line with a `ParserError` /
+  `CHECKS: ran=0 of 11` - a runner that does not parse is an instrument defect, and it is
+  reported as one, not as a `FAIL-CLOSED` subject reading.
 
 - [ ] S-2 The harness runs and its total has not dropped - `powershell -File
   .opencode/scripts/test-scripts.ps1` exits 0 and its `=== Results ===` block prints

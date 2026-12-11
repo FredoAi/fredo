@@ -41,32 +41,39 @@ $ErrorActionPreference = 'Stop'
 #   software-architect.md  118929 -> 40000  (-78929; measured 39711, the trim target is the ceiling)
 #   developer.md            78794 -> 30000  (-48794; measured 27570)
 #   auditor.md              47135 -> 40000  ( -7135; measured 28513)
-#   orchestrator.md        193970 -> 194038 (+68)   route bullet only (trim is #3415)
-#   tester.md              137995 -> 138063 (+68)   route bullet only (trim is #3415)
-#   qa-expert.md           136203 -> 136271 (+68)   route bullet only (trim is #3415)
+# Multi-row re-cut (#3415 ST-4, the successor of the stamp above): the three remaining trims
+# landed on spec/3415 and are re-cut here in one commit, each delta named:
+#   orchestrator.md        194038 -> 40000 (-154066; measured 39972)
+#   tester.md              138063 -> 40000  (-98063; measured 30839)
+#   qa-expert.md           136271 -> 40000  (-96271; measured 39739)
+#   (the three rows the #3406 landing wrote as "route bullet only (trim is #3415)" - +68 each,
+#    measured 194038 / 138063 / 136271 at that stamp - are the rows replaced by the three above)
 #   curator.md              23303 ->  23274 (-29)   route bullet + list compaction
 #   machinist.md            36351 ->  36387 (+36)   route bullet, moved to the section's last line
 #   toolsmith.md            16526 ->  16562 (+36)   route bullet, moved to the section's last line
 #   ui-ux-expert.md         24081 ->  24149 (+68)   route bullet only
 #   product-owner.md        14962 ->  15030 (+68)   route bullet only
-# The three trimmed rows record their TARGET (the AC), so a regrowth inside the target still
-# reddens nothing below it but any growth past it does; the eight ratchets record their measured
+# The five RATCHET rows were re-verified at this re-cut against the served tree and every one
+# measures its recorded value exactly (curator 23274, machinist 36387, toolsmith 16562,
+# ui-ux-expert 24149, product-owner 15030) - so there is no ratchet drift to disclose.
+# The SIX trimmed rows record their TARGET (the AC), so a regrowth inside the target still
+# reddens nothing below it but any growth past it does; the five ratchets record their measured
 # size, so delta=0 at this stamp and any unrecorded edit reddens.
 # Re-cut: change the rows the landing moved plus the MeasuredAt stamp, in a diff that names each
 # delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
 # a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '4004fd1e2e938a39da12304bbb0457254cb5a109'
+$MeasuredAt = 'b73eff2d0c9487a1318382c141412ae2f2072671'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 40000 },
   @{ Name = 'curator.md';            Bytes = 23274 },
   @{ Name = 'developer.md';          Bytes = 30000 },
   @{ Name = 'machinist.md';          Bytes = 36387 },
-  @{ Name = 'orchestrator.md';       Bytes = 194038 },
+  @{ Name = 'orchestrator.md';       Bytes = 40000 },
   @{ Name = 'product-owner.md';      Bytes = 15030 },
-  @{ Name = 'qa-expert.md';          Bytes = 136271 },
+  @{ Name = 'qa-expert.md';          Bytes = 40000 },
   @{ Name = 'software-architect.md'; Bytes = 40000 },
-  @{ Name = 'tester.md';             Bytes = 138063 },
+  @{ Name = 'tester.md';             Bytes = 40000 },
   @{ Name = 'toolsmith.md';          Bytes = 16562 },
   @{ Name = 'ui-ux-expert.md';       Bytes = 24149 }
 )
