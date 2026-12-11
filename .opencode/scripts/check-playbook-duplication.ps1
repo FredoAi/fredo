@@ -399,7 +399,7 @@ function Get-DuplicationResult {
   foreach ($d in $dupLines) { $lines.Add($d) }
   foreach ($d in $newRegions) {
     $parts = $d -split ' ', 4
-    $lines.Add("NEWREGION $($parts[0]) $($parts[1])")
+    $lines.Add("NEWREGION $($parts[1]) $($parts[2])")
   }
 
   if ($null -ne $baselineWindows) {
