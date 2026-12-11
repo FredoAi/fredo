@@ -6356,6 +6356,79 @@ Test-Script "audit-record spec size records no attribute when the plan has no Ef
   }
 }
 
+# Spec #3404 (AC-3/AC-5, R-4a): the planning template now carries an early TRIAGE
+# total as its own marker (`- **Triage total:**`), which is a different spelling from
+# the size marker. This case is the discriminator: a plan whose triage marker reads
+# 40 and whose `## Staffing Plan` carries the canonical size line reading 4 must
+# record FOUR. A first-match reader would record 40.
+#   The plan body keeps the triage line WITHOUT the em-dash parenthetical: this
+#   harness is ASCII-only inside quoted strings (PowerShell 5.1 decodes a BOM-less
+#   script through the local ANSI code page), and the reader matches
+#   `Triage total:` either way, so nothing is lost.
+Test-Script "audit-record spec size reads the triage total as triage, not as the spec size" {
+  $url = Mock-IssueCreate "temp: spec size triage" "spec-size triage scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  try {
+    $plan = Join-Path $env:TEMP "fredo-spec-size-triage.md"
+    $planBody = "## Triage Plan`n`n## Software Architect`n`n### Triage Census (the cheap band - written FIRST, before any modelling)`n`n- **Triage total:** 40 story points (mechanical surface count - NOT the recorded spec size)`n`n## Staffing Plan`n`n- **Effort:** 4 story points (fixture total - the recorded size).`n"
+    [System.IO.File]::WriteAllText($plan, $planBody, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $plan" 2>&1 | Out-Null
+    Remove-Item $plan -Force -ErrorAction SilentlyContinue
+    $draftDir = ".opencode/tmp/$issueNum"
+    New-Item -ItemType Directory -Path $draftDir -Force | Out-Null
+    [System.IO.File]::WriteAllText("$draftDir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1 | Out-Null
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict success --reason "ok" 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
+    if ($outStr -notmatch "SPEC SIZE RECORDED: 4 story points") { throw "Expected SPEC SIZE RECORDED: 4, got: $outStr" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    if ($ev.attributes.storyPoints -ne "4") { throw "expected storyPoints=4 (the Staffing Plan total, never the triage 40), got: $($ev.attributes.storyPoints)" }
+    return "triage 40 is not the size; storyPoints=4 recorded on #$issueNum"
+  } finally {
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# Spec #3404 (AC-3, R-4b): the FALLBACK arm - the same body with `## Staffing Plan`
+# removed. Only the marker SPELLING saves this arm, so a section-scope-only fix would
+# pass the case above while leaving this one open: the triage total must still not be
+# read as the size, and no storyPoints attribute may be recorded.
+Test-Script "audit-record spec size does not read the triage total when no Staffing Plan exists" {
+  $url = Mock-IssueCreate "temp: spec size triage fallback" "spec-size triage fallback scratch" "audit"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  try {
+    $plan = Join-Path $env:TEMP "fredo-spec-size-triage-fallback.md"
+    $planBody = "## Triage Plan`n`n## Software Architect`n`n### Triage Census (the cheap band - written FIRST, before any modelling)`n`n- **Triage total:** 40 story points (mechanical surface count - NOT the recorded spec size)`n"
+    [System.IO.File]::WriteAllText($plan, $planBody, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $plan" 2>&1 | Out-Null
+    Remove-Item $plan -Force -ErrorAction SilentlyContinue
+    $draftDir = ".opencode/tmp/$issueNum"
+    New-Item -ItemType Directory -Path $draftDir -Force | Out-Null
+    [System.IO.File]::WriteAllText("$draftDir/tests-runs.md", "Verdict: PASS`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*", [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $issueNum --agent tester --action post-comments 2>&1 | Out-Null
+    $out = & rust-script $ps --issue $issueNum --agent auditor --action audit-record --verdict success --reason "ok" 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -ne 0) { throw "audit-record failed (exit $LASTEXITCODE): $outStr" }
+    if ($outStr -notmatch "spec size not recorded") { throw "Expected the spec-size miss note, got: $outStr" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "audit.verdict" } | Select-Object -Last 1
+    if ($null -ne $ev.attributes.storyPoints) { throw "expected no storyPoints attribute (the triage 40 is not a size), got: $($ev.attributes.storyPoints)" }
+    return "no Staffing Plan -> no storyPoints attribute, triage 40 unread on #$issueNum"
+  } finally {
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # --- Single-writer permissions (opencode.json) ---
 Write-Host "Permissions (opencode.json):" -ForegroundColor Cyan
 
@@ -13455,12 +13528,18 @@ Test-Script "shim: no installed opencode -> SHADOWED=none (no false shadow)" {
 
 # --- Pipeline checks (P6: plan drivability + product-subtree diff) ---
 Write-Host "Pipeline checks (P6):" -ForegroundColor Cyan
-Test-Script "plan-drivability: -SelfTest passes all three controls" {
+# Spec #3404 (AC-6): the census's self-test is now the ORDER + MARKER pin, so the
+# pin asserts the exact `RESULT: CLEAN (13 controls)` line - the `ui-structure-retained`
+# precedent ("a bare 'a self-test exists' pin would pass on a vacuous one"). An exit
+# code alone would still be 0 for a 12-control implementation, and a silently removed
+# control reddens by name here.
+Test-Script "plan-drivability: -SelfTest passes all thirteen controls" {
   $out = & powershell -NoProfile -File ".opencode/scripts/check-plan-drivability.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
   if ($code -ne 0) { throw "plan-drivability self-test failed (exit $code): $text" }
-  return "plan-drivability self-test passes"
+  if ($text -notmatch 'RESULT: CLEAN \(13 controls\)') { throw "plan-drivability must print 'RESULT: CLEAN (13 controls)': $text" }
+  return "plan-drivability self-test passes (13 controls)"
 }
 Test-Script "ui-surface-declared: -SelfTest passes all eleven controls" {
   $out = & powershell -NoProfile -File ".opencode/scripts/check-ui-surface-declared.ps1" -SelfTest 2>&1

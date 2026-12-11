@@ -124,7 +124,7 @@ The plan is one comment per feature, structured per-agent. Each `##` section is 
 
 | Section (`##`) | Content | Produced by |
 |----------------|---------|-------------|
-| Software Architect | Domain Model (file:line), Requirements (EARS behavioral + prose constraints), API Contracts & Data Models, Sub-issue Decomposition + Effort Estimates (the `- [ ]` work checklist) | Software Architect |
+| Software Architect | The technical section of the plan — its subsection order and both number markers are declared in ONE place, `templates/triage-plan-template.md` (the plan's `- [ ]` sub-task lines are the work checklist) | Software Architect |
 | UI/UX Expert | Design Assets (or "N/A") | UI/UX Expert |
 | QA Expert | QA Plan (test-case table) | QA Expert |
 | Summary | Goal + acceptance criteria | Orchestrator |
@@ -138,10 +138,8 @@ The plan is one comment per feature, structured per-agent. Each `##` section is 
 > Backlog: #<backlog> — filled from the agreed triage drafts.
 
 ## Software Architect
-### Domain Model (file:line)
-### Requirements (EARS behavioral + prose constraints)
-### API Contracts & Data Models
-### Sub-issue Decomposition + Effort Estimates
+<!-- subsection order + the two number markers: docs/agentic-pipeline/templates/triage-plan-template.md
+     (the ONE declaration - do not restate the subsection list here) -->
 - [ ] Sub-task 1: <intent + non-goals + EARS # + files>
 
 ## UI/UX Expert
