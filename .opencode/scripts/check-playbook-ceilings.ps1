@@ -33,29 +33,42 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------
 # CEILINGS - the governed set (measured byte lengths; NOT derived at run time)
-# Measured at:  7ca6a56f5697fdc61887bbe1e865204ef1c0638e
+# Measured at:  4004fd1e2e938a39da12304bbb0457254cb5a109
 # Measured with: powershell -File .opencode/scripts/run-exitcode.ps1 -Command `
 #   "(Get-ChildItem -LiteralPath docs/agentic-pipeline/playbooks -Filter *.md).ForEach({ $_.Name + '=' + $_.Length })"
-# Re-cut (#3404 ST-2): software-architect.md 117456 -> 118929 (+1473), the census pointer the
-# commit above carries. Every other row is unchanged - their files did not move - so a re-cut
-# that also moved a second row would be an unrecorded edit, not a measurement.
-#   Measured with: node -e "console.log(require('fs').statSync('<path>').size)"
-# Slice 1 records each playbook at its measured size (delta=0: a ratchet, no headroom).
-# Re-cut: change ONE row plus the MeasuredAt stamp, in a diff that names the delta.
+# Multi-row re-cut (#3406 ST-6): the trim landing moved ELEVEN rows in one commit, so all
+# eleven are re-cut together and the deltas are named:
+#   software-architect.md  118929 -> 40000  (-78929; measured 39889, the trim target is the ceiling)
+#   developer.md            78794 -> 30000  (-48794; measured 27570)
+#   auditor.md              47135 -> 40000  ( -7135; measured 28513)
+#   orchestrator.md        193970 -> 194038 (+68)   route bullet only (trim is #3415)
+#   tester.md              137995 -> 138063 (+68)   route bullet only (trim is #3415)
+#   qa-expert.md           136203 -> 136271 (+68)   route bullet only (trim is #3415)
+#   curator.md              23303 ->  23274 (-29)   route bullet + list compaction
+#   machinist.md            36351 ->  36387 (+36)   route bullet, moved to the section's last line
+#   toolsmith.md            16526 ->  16562 (+36)   route bullet, moved to the section's last line
+#   ui-ux-expert.md         24081 ->  24149 (+68)   route bullet only
+#   product-owner.md        14962 ->  15030 (+68)   route bullet only
+# The three trimmed rows record their TARGET (the AC), so a regrowth inside the target still
+# reddens nothing below it but any growth past it does; the eight ratchets record their measured
+# size, so delta=0 at this stamp and any unrecorded edit reddens.
+# Re-cut: change the rows the landing moved plus the MeasuredAt stamp, in a diff that names each
+# delta. A stamp names the LAST commit whose playbooks are byte-identical to this table's tree -
+# a commit cannot name itself, so the trim commit is the stamp and the re-cut is its successor.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '7ca6a56f5697fdc61887bbe1e865204ef1c0638e'
+$MeasuredAt = '4004fd1e2e938a39da12304bbb0457254cb5a109'
 $Ceilings = @(
-  @{ Name = 'auditor.md';            Bytes = 47135 },
-  @{ Name = 'curator.md';            Bytes = 23303 },
-  @{ Name = 'developer.md';          Bytes = 78794 },
-  @{ Name = 'machinist.md';          Bytes = 36351 },
-  @{ Name = 'orchestrator.md';       Bytes = 193970 },
-  @{ Name = 'product-owner.md';      Bytes = 14962 },
-  @{ Name = 'qa-expert.md';          Bytes = 136203 },
-  @{ Name = 'software-architect.md'; Bytes = 118929 },
-  @{ Name = 'tester.md';             Bytes = 137995 },
-  @{ Name = 'toolsmith.md';          Bytes = 16526 },
-  @{ Name = 'ui-ux-expert.md';       Bytes = 24081 }
+  @{ Name = 'auditor.md';            Bytes = 40000 },
+  @{ Name = 'curator.md';            Bytes = 23274 },
+  @{ Name = 'developer.md';          Bytes = 30000 },
+  @{ Name = 'machinist.md';          Bytes = 36387 },
+  @{ Name = 'orchestrator.md';       Bytes = 194038 },
+  @{ Name = 'product-owner.md';      Bytes = 15030 },
+  @{ Name = 'qa-expert.md';          Bytes = 136271 },
+  @{ Name = 'software-architect.md'; Bytes = 40000 },
+  @{ Name = 'tester.md';             Bytes = 138063 },
+  @{ Name = 'toolsmith.md';          Bytes = 16562 },
+  @{ Name = 'ui-ux-expert.md';       Bytes = 24149 }
 )
 $Excluded = @('references.md')   # the curated STORE: grows each curation pass
 

@@ -17518,6 +17518,40 @@ Test-Script "playbook-ceilings: failable-control" {
   }
 }
 
+# The three LOWERED targets are read as LITERALS (#3406 ST-6): at zero headroom a row's ceiling
+# equals its measured size, so `green-root` alone stays green on a completely untrimmed tree.
+# This pin is the one that can fail on the pre-trim tree, and it reads the recorded numbers,
+# never a derived value.
+Test-Script "playbook-ceilings: lowered-targets (three trim targets are literals)" {
+  if (-not (Test-Path -LiteralPath $PlaybookCeilingsScript)) { throw "checker missing: $PlaybookCeilingsScript" }
+  $src = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $PlaybookCeilingsScript).Path)
+  $expect = @(
+    @{ Name = 'software-architect.md'; Target = 40000 },
+    @{ Name = 'developer.md';          Target = 30000 },
+    @{ Name = 'auditor.md';            Target = 40000 }
+  )
+  foreach ($e in $expect) {
+    $m = [regex]::Match($src, "Name\s*=\s*'" + [regex]::Escape($e.Name) + "';\s*Bytes\s*=\s*(\d+)")
+    if (-not $m.Success) { throw "no ceiling row for $($e.Name)" }
+    $got = [int]$m.Groups[1].Value
+    if ($got -ne $e.Target) { throw "$($e.Name): recorded ceiling $got, expected the lowered target $($e.Target)" }
+  }
+  # and the shipped tree must actually be at or below each target (a literal that nothing meets
+  # is a target, not a measurement).
+  $out = & powershell -NoProfile -File $PlaybookCeilingsScript 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "the checker is not green on the shipped tree`n$outStr" }
+  foreach ($e in $expect) {
+    $row = [regex]::Match($outStr, 'MEASURED ' + [regex]::Escape($e.Name) + ' bytes=(\d+) ceiling=(\d+) delta=(-?\d+)')
+    if (-not $row.Success) { throw "no MEASURED row for $($e.Name)`n$outStr" }
+    if ([int]$row.Groups[2].Value -ne $e.Target) { throw "$($e.Name): the run reports ceiling=$($row.Groups[2].Value), not $($e.Target)" }
+    if ([int]$row.Groups[1].Value -gt $e.Target) { throw "$($e.Name): measured $($row.Groups[1].Value) is over its target $($e.Target)" }
+  }
+  $global:LASTEXITCODE = 0
+  return "three lowered targets read as literals (40000/30000/40000) and met by the shipped tree"
+}
+
 # A copy of the checker with one table row removed exits 2 (fail-closed), naming the
 # missing entry - the closed-class direction the table itself must not let slip.
 Test-Script "playbook-ceilings: row-removed" {
@@ -17637,23 +17671,40 @@ function Get-SingleHomeDefects {
 
 # The two equations: the removed-line reconciliation, and the store-hit partition re-derived
 # from the store itself (not read back from the table).
+function Get-InvestSection {
+  param([string]$Text, [string]$HeadingPattern)
+  $m = [regex]::Match($Text, '(?s)(?m)^' + $HeadingPattern + '.*?(?=\r?\n#{2,3} )')
+  if ($m.Success) { return $m.Value }
+  return ''
+}
+
 function Get-PartitionDefects {
   param([string]$InventoryPath, [string]$StorePath)
   $defects = @()
   $inv = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $InventoryPath).Path)
+  # The reconciliation table and the store-partition table share a row SHAPE, so each is parsed
+  # inside its own section - a scoping rule, not a guess about the numbers.
+  $reconSection = Get-InvestSection -Text $inv -HeadingPattern '## Reconciliation'
+  if ([string]::IsNullOrWhiteSpace($reconSection)) { $defects += "reconciliation: section not found" }
   $reconRows = 0
-  foreach ($r in [regex]::Matches($inv, '(?m)^\| ([a-z0-9-]+\.md) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|')) {
+  foreach ($r in [regex]::Matches($reconSection, '(?m)^\| ([a-z0-9-]+\.md) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|')) {
     $reconRows++
+    $file = $r.Groups[1].Value
     $removed = [int]$r.Groups[2].Value
     $rows = [int]$r.Groups[3].Value
     $inplace = [int]$r.Groups[4].Value
     $residual = [int]$r.Groups[5].Value
-    if ($residual -ne 0) { $defects += "reconciliation: $($r.Groups[1].Value) residual=$residual (must be 0)" }
-    if (($rows + $inplace) -ne $removed) { $defects += "reconciliation: $($r.Groups[1].Value) rows($rows)+inplace($inplace) != removed($removed)" }
+    # The "sum of row spans" column is the table's own row count, so a row that vanishes from
+    # the map moves this equation (the enumeration and the map are independent).
+    $actual = ([regex]::Matches($inv, '(?m)^\| \d+ \| ' + [regex]::Escape($file) + ':\d+ \|')).Count
+    if ($actual -ne $rows) { $defects += "reconciliation: $file records $rows row span(s) but the map carries $actual row(s)" }
+    if ($residual -ne 0) { $defects += "reconciliation: $file residual=$residual (must be 0)" }
+    if (($rows + $inplace) -ne $removed) { $defects += "reconciliation: $file rows($rows)+inplace($inplace) != removed($removed)" }
   }
   if ($reconRows -lt 3) { $defects += "reconciliation: $reconRows row(s), expected one per trimmed playbook" }
 
   # Re-derive the store partition and compare with the inventory's table.
+  $partSection = Get-InvestSection -Text $inv -HeadingPattern '### The store'
   $storeLines = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $StorePath).Path)
   $recs = @()
   $cur = $null
@@ -17680,7 +17731,7 @@ function Get-PartitionDefects {
       if ($addr) { $c2++ } elseif ($hasHome) { $c1++ }
     }
     $c3 = $total - $c1 - $c2
-    $m = [regex]::Match($inv, '(?m)^\| ' + [regex]::Escape($f) + ' \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$')
+    $m = [regex]::Match($partSection, '(?m)^\| ' + [regex]::Escape($f) + ' \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$')
     if (-not $m.Success) { $defects += "partition: no inventory row for $f"; continue }
     $iTotal = [int]$m.Groups[1].Value; $iC1 = [int]$m.Groups[2].Value; $iC2 = [int]$m.Groups[3].Value; $iC3 = [int]$m.Groups[4].Value
     if (($iC1 + $iC2 + $iC3) -ne $iTotal) { $defects += "partition: $f inventory equation $iC1+$iC2+$iC3 != $iTotal" }
@@ -17752,7 +17803,7 @@ Test-Script "shed-receivers: planted-loss (P1/P2, the recon equation and a vanis
     $scratchInv = Join-Path $Probe 'inventory.md'
     [System.IO.File]::WriteAllText($scratchInv, $inv.Remove($line.Index, $line.Length))
     $d3 = @(Get-PartitionDefects -InventoryPath $scratchInv -StorePath "docs/agentic-pipeline/playbooks/references.md")
-    if (($d3 -join ' ') -notmatch 'residual=') { throw "arm 3: a deleted row did NOT move the reconciliation (got: $($d3 -join '; '))" }
+    if (($d3 -join ' ') -notmatch 'reconciliation:') { throw "arm 3: a deleted row did NOT move the reconciliation (got: $($d3 -join '; '))" }
 
     # arm 4: a rule whose home no longer exists is reported by key.
     $inv4 = $inv -replace '(?m)^(\| \d+ \| auditor\.md:\d+ \| [^|]* \| [^|]* \| )G-536', '${1}G-999'
