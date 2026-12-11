@@ -40,6 +40,12 @@ mod app {
     pub(crate) mod upload;
 }
 
+/// The build identity — ONE implementation of the value/sentinel grammar and the
+/// `git` argv, `#[path]`-included by `build.rs` as well (see the file header). The
+/// crate half reads the value `build.rs` stamped at build time; nothing here
+/// resolves anything at runtime.
+mod build_identity;
+
 mod adapters;
 
 mod commands;
@@ -61,6 +67,10 @@ pub(crate) mod prelude {
 
     pub(crate) use serde::{Deserialize, Serialize};
     pub(crate) use base64::Engine as _;
+
+    // The build identity: `IDENTITY_KEY` + `embedded()` for every writer, so the
+    // stamp's key and its value have ONE spelling in the crate.
+    pub(crate) use crate::build_identity::*;
 
     pub(crate) use crate::domain::config::*;
     pub(crate) use crate::domain::phase::*;
@@ -223,6 +233,13 @@ pub(crate) struct ActionArgs {
     /// `human.review` operator note (`--note`) recorded on the event.
     pub(crate) note: Option<String>,    /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
     pub(crate) reviewer: Option<String>,
+    /// `metrics --by-build` (R-5/AC5): segment the read by the build identity each
+    /// event carries. Owned by this file for the whole spec — the READ BODY lives
+    /// in `commands/metrics.rs`; the argv surface lives here with every other flag.
+    pub(crate) by_build: bool,
+    /// `metrics --by-build --since <rfc3339>` (R-5/AC5): the window start. Defaults
+    /// to 720h before now; the RESOLVED window is what the read prints.
+    pub(crate) since: Option<String>,
 }
 
 
@@ -281,6 +298,8 @@ pub(crate) fn parse_args() -> ActionArgs {
         intent: val("--intent"),
         note: val("--note"),
         reviewer: val("--reviewer"),
+        by_build: args.iter().any(|a| a == "--by-build"),
+        since: val("--since"),
     }
 }
 
@@ -297,11 +316,18 @@ pub(crate) fn main() {
     // production surface. They are accepted ONLY under FREDO_MOCK_GH=1; otherwise
     // they are unknown actions (removed from the shipped action set).
     let is_mock_verb = matches!(a.action.as_str(), "mock-gh" | "mock-git" | "mock-commit");
+    // The `--by-build` read's argv is validated HERE, at the entry point that owns
+    // the CLI surface, so the read itself never has to defend against a malformed
+    // window: a `--since` that is not RFC 3339 would otherwise be silently coerced
+    // into the default window and printed as a real measurement of a window nobody
+    // asked for. The READ BODY is `commands/metrics.rs`.
     let result = if wants_help {
         print_action_help();
         Ok(())
     } else if is_mock_verb && !crate::adapters::mock::mock_mode() {
         Err(anyhow::anyhow!("unknown action: {}", a.action))
+    } else if let Err(e) = by_build_argv(&a) {
+        Err(e)
     } else {
         match a.action.as_str() {
         "context" => {
@@ -389,6 +415,21 @@ If you are blocked on missing context, report the gap instead of re-reading.",
         eprintln!("ERROR: {}", e);
         std::process::exit(1);
     }
+}
+
+
+/// Validate the `--by-build` read's argv pair at the entry point. `main.rs` owns the
+/// CLI surface, so the read body never has to defend against a malformed window.
+fn by_build_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    if !a.by_build {
+        return Ok(());
+    }
+    if let Some(since) = a.since.as_deref() {
+        chrono::DateTime::parse_from_rfc3339(since).map_err(|e| anyhow::anyhow!(
+            "--since must be an RFC 3339 timestamp (got {:?}): {}", since, e
+        ))?;
+    }
+    Ok(())
 }
 
 

@@ -18,3 +18,10 @@ serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
+
+[lints.rust]
+# `identity_reader` is the cfg `build.rs` emits for the package's own targets; it
+# gates the crate-side half of `src/build_identity.rs`. Declaring it here is what
+# keeps the build script's own compilation (where the cfg is legitimately absent)
+# free of `unexpected_cfgs` warnings.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(identity_reader)'] }

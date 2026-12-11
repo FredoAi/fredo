@@ -246,6 +246,12 @@ pub(crate) fn append_event(
 
 
 /// Append an event with structured `attributes` (e.g. `[("from", "intake"), ("to", "triage")]`).
+///
+/// Every line this writer produces ALSO carries `fredo.pipeline.build` (AC-1): the
+/// identity of the build that emitted it, read from the value `build.rs` embedded
+/// at compile time. The attribute is additive — a reader that does not know the
+/// key is unaffected — and the emit path performs no spawn, no file read and no
+/// per-event resolution (AC-2).
 pub(crate) fn append_event_attrs(
     issue: u32,
     event_name: &str,
@@ -257,7 +263,10 @@ pub(crate) fn append_event_attrs(
 ) -> anyhow::Result<()> {
     let mut entity = HashMap::new();
     entity.insert("issueId".into(), issue.to_string());
-    let attributes: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut attributes: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    // AC-1's stamp. Inserted AFTER the caller's attributes so the embedded value is
+    // authoritative even if a caller ever passes the same key.
+    attributes.insert(IDENTITY_KEY.to_string(), embedded().to_string());
     // Retry ordinal: how many times this event_name has fired for this issue before.
     let attempt = read_issue_events(issue)
         .iter()
@@ -321,6 +330,9 @@ pub(crate) fn machine_log_path() -> anyhow::Result<PathBuf> {
 
 /// Append one machine-landing event. Mirrors `append_event_attrs` byte-for-byte in
 /// LINE SHAPE and reuses its validate-on-append rule; only the destination differs.
+///
+/// The stamp is the SAME key and the SAME value as the per-issue writer's (AC-1):
+/// one binary emits events carrying one identity, whichever log they land in.
 pub(crate) fn append_machine_event(
     event_name: &str,
     actor: &str,
@@ -334,7 +346,8 @@ pub(crate) fn append_machine_event(
     // reader cannot mistake a landing for a spec's event and no per-issue aggregate
     // can attribute it to #0.
     entity.insert("entityType".to_string(), "machine".to_string());
-    let attributes: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut attributes: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    attributes.insert(IDENTITY_KEY.to_string(), embedded().to_string());
     let attempt = read_machine_events().iter().filter(|e| e.event_name == event_name).count() as u32 + 1;
     let event = MetricEvent {
         ts: ports().clock.now_rfc3339(),
