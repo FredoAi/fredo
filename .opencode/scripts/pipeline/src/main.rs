@@ -112,6 +112,11 @@ pub(crate) mod prelude {
     pub(crate) use crate::commands::metrics::*;
     pub(crate) use crate::commands::audit::*;
     pub(crate) use crate::commands::trunk_bypass::*;
+    // The four KPIs (#3365): only what the `health` verb consumes is re-exported, so
+    // a name added to `kpi` cannot silently collide with the rest of the prelude.
+    pub(crate) use crate::commands::kpi::{
+        HumanIntervention, InterventionComponent, Latency, PassK, ToolCallAccuracy, requested_k,
+    };
     pub(crate) use crate::commands::run_action::*;
     pub(crate) use crate::commands::triage_init::*;
     pub(crate) use crate::commands::tests_commit::*;
@@ -240,6 +245,11 @@ pub(crate) struct ActionArgs {
     /// `metrics --by-build --since <rfc3339>` (R-5/AC5): the window start. Defaults
     /// to 720h before now; the RESOLVED window is what the read prints.
     pub(crate) since: Option<String>,
+    /// `health --k <N>` (#3365 ST-2): the pass^k queue depth. Kept as the RAW string
+    /// so a malformed value is refused BY NAME at validation instead of silently
+    /// parsing to `None` (a defaulted `--k abc` is an accepted-and-discarded flag).
+    /// Validated `1..=20` and refused on every action other than `health`.
+    pub(crate) k: Option<String>,
 }
 
 
@@ -300,6 +310,7 @@ pub(crate) fn parse_args() -> ActionArgs {
         reviewer: val("--reviewer"),
         by_build: args.iter().any(|a| a == "--by-build"),
         since: val("--since"),
+        k: val("--k"),
     }
 }
 
@@ -327,6 +338,8 @@ pub(crate) fn main() {
     } else if is_mock_verb && !crate::adapters::mock::mock_mode() {
         Err(anyhow::anyhow!("unknown action: {}", a.action))
     } else if let Err(e) = by_build_argv(&a) {
+        Err(e)
+    } else if let Err(e) = k_argv(&a) {
         Err(e)
     } else {
         match a.action.as_str() {
@@ -429,6 +442,27 @@ fn by_build_argv(a: &ActionArgs) -> anyhow::Result<()> {
             "--since must be an RFC 3339 timestamp (got {:?}): {}", since, e
         ))?;
     }
+    Ok(())
+}
+
+
+/// Validate `--k` at the entry point that owns the CLI surface (#3365 ST-2).
+///
+/// `--k` is a **`health`-only** flag. Supplied to any other verb it is REFUSED by
+/// name — naming both `--k` and the verb — because a flag that is accepted and
+/// discarded is the trap the next reader falls into, and a silent CLAMP fabricates a
+/// population. Supplied to `health` its value is validated here (by name, `1..=20`),
+/// so the read body never has to defend against a malformed queue depth.
+fn k_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    let Some(raw) = a.k.as_deref() else { return Ok(()) };
+    if a.action != "health" {
+        anyhow::bail!(
+            "--k is a `health`-only flag: it was supplied with action `{}`, which does not consume it \
+             (an accepted-and-discarded flag is a fabricated population)",
+            a.action
+        );
+    }
+    crate::commands::kpi::parse_k(raw)?;
     Ok(())
 }
 

@@ -4157,6 +4157,884 @@ Test-Script "health retires the story-point-normalised rework intensity" {
   }
 }
 
+# --- Spec #3365: the four KPIs (AC1-AC4) --------------------------------------
+#
+# `health` now reports tool-call accuracy (K1), pass^k (K2), latency p50/p95 (K4)
+# and the human-intervention rate (K5). EVERY pin below runs on its OWN fixture
+# root through the `New-MockHealthStore` seam (`FREDO_MOCK_STORE` pointed at a
+# throwaway dir and restored in `finally`), because `health` aggregates EVERY
+# `*.jsonl` under the record dir: a pin run over the accumulated harness store
+# could not assert a KNOWN population. The seam supplies what production supplies;
+# it is NOT evidence that the product isolates itself (G-525).
+#
+# Every row names the DEFECT world it differs from (G-520):
+#   * a declared-action-only K1 population reads 83.3% on k1-unknown, not 50.0%;
+#   * a refusal-blind K1 reads 10/11 on k1-refused, not 10/13;
+#   * a constant pass^k passes a shape check and reddens on k2-p40 / k2-p100;
+#   * an unfloored p95 reads 100.0 at n=19 (the sample maximum, not a percentile);
+#   * a COALESCE-style component reads 0 where the absent arm must read null.
+
+# K1-1 / K1-2 / K1-9. The present arm: six DISTINCT keys, the denominator printed
+# with its population, and the documented gaps stated beside the figure.
+Test-Script "K1-1/K1-2: tool-call accuracy states its population in both renderings (k1-present)" {
+  $store = New-MockHealthStore "k1-present"
+  try {
+    # 12 mapped successes (6 `Same` comment + 6 `Alias` issue.edited) + 3 failures:
+    # 2 unknown-action and 1 declared-action.
+    $events = @()
+    for ($i = 1; $i -le 6; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kp-c$i" -EventName "comment" -IssueId "910001")
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kp-e$i" -EventName "issue.edited" -IssueId "910001" -Actor "product-owner")
+    }
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kp-f1" -EventName "state_machine.failure" -IssueId "910001" -Outcome "failure" -Attributes @{ action = "frobnicate" })
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kp-f2" -EventName "state_machine.failure" -IssueId "910001" -Outcome "failure" -Attributes @{ action = "frobnicate" })
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kp-f3" -EventName "state_machine.failure" -IssueId "910001" -Outcome "failure" -Attributes @{ action = "transition" })
+    Add-MockHealthLog $store "910001" $events
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    $k1 = $j.tool_call_accuracy
+    if ($null -eq $k1) { throw "health --json carries no tool_call_accuracy object: $jsonRaw" }
+    $keys = @($k1.PSObject.Properties.Name | Sort-Object)
+    $want = @("denominator", "double_recorded", "numerator", "rate", "state", "unknown_action", "unmeasured")
+    if (($keys -join ",") -ne ($want -join ",")) { throw "tool_call_accuracy must carry exactly seven keys (R-1.1), got: $($keys -join ',')" }
+    if ($k1.numerator -ne 12) { throw "numerator must be 12, got $($k1.numerator)" }
+    if ($k1.denominator -ne 15) { throw "denominator must be 15 (12 successes + 3 failures), got $($k1.denominator)" }
+    if ($null -eq $k1.rate -or [Math]::Abs(([double]$k1.rate) - 0.8) -gt 1e-9) { throw "rate must be 0.8 (12/15), got '$($k1.rate)'" }
+    if ($k1.unknown_action -ne 2) { throw "unknown_action must be 2, got $($k1.unknown_action)" }
+    if ($k1.unmeasured -ne 0) { throw "unmeasured must be 0 over a NON-ZERO outcome population, got $($k1.unmeasured)" }
+    if ($k1.double_recorded -ne 0) { throw "double_recorded must be 0 in this store (no self-recorded failure), got $($k1.double_recorded)" }
+    if ($k1.state -ne "present") { throw "state must be present, got '$($k1.state)'" }
+    $line = "Tool-call accuracy: 80.0% (12/15 action outcomes; unknown_action 2; unmeasured 0)"
+    if ($human -notmatch [regex]::Escape($line)) { throw "the human line must be '$line', got: $human" }
+    if ($human -notmatch [regex]::Escape("silent no-op")) { throw "the human rendering must state the silent-no-op gap (R-1.8): $human" }
+    if ($human -notmatch [regex]::Escape("outcome RECORD")) { throw "the human rendering must name the outcome RECORD as the unit (R-1.8): $human" }
+    if ($human -notmatch [regex]::Escape("errs LOW")) { throw "the human rendering must state the double-record consequence (R-1.8 amended): $human" }
+    return "k1-present: 12/15 = 80.0%, unknown_action 2, unmeasured 0, double_recorded 0; both renderings agree"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-1 (ledger leg) / R-1.12. The machine ledger is the SECOND sink of K1's ONE
+# population: a mapped action success written there enters the numerator. A reader
+# that only scanned state/issues/*.jsonl would stay at 12/15 here.
+Test-Script "K1-1/R-1.12: a machine-ledger success joins the K1 population (k1-ledger)" {
+  $store = New-MockHealthStore "k1-ledger"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 6; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kl-c$i" -EventName "comment" -IssueId "910101")
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kl-e$i" -EventName "issue.edited" -IssueId "910101" -Actor "product-owner")
+    }
+    for ($i = 1; $i -le 2; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kl-f$i" -EventName "state_machine.failure" -IssueId "910101" -Outcome "failure" -Attributes @{ action = "frobnicate" })
+    }
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kl-f3" -EventName "state_machine.failure" -IssueId "910101" -Outcome "failure" -Attributes @{ action = "transition" })
+    Add-MockHealthLog $store "910101" $events
+    # The ledger half: ONE mapped action success, in the machine ledger's own line shape.
+    Add-MockMachineLog $store @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kl-m1" -EventName "comment" -IssueId "" -Actor "orchestrator")
+    )
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $k1 = $j.tool_call_accuracy
+    if ($k1.numerator -ne 13) { throw "the ledger success must enter the numerator (13), got $($k1.numerator) - a machine-ledger success outside the read means the population line and the pin disagree" }
+    if ($k1.denominator -ne 16) { throw "denominator must be 16, got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - 0.8125) -gt 1e-9) { throw "rate must be 0.8125 (13/16), got '$($k1.rate)'" }
+    return "k1-ledger: 13/16 = 0.8125 (the ledger success entered the numerator)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-3. Unknown actions stay IN the denominator: the declared-only population reads
+# 83.3% on this exact store, which is the false green AC1 exists to remove.
+Test-Script "K1-3: unknown actions stay in the denominator (k1-unknown, direction DOWN)" {
+  $store = New-MockHealthStore "k1-unknown"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 10; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ku-c$i" -EventName "comment" -IssueId "910201")
+    }
+    for ($i = 1; $i -le 2; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ku-d$i" -EventName "state_machine.failure" -IssueId "910201" -Outcome "failure" -Attributes @{ action = "transition" })
+    }
+    for ($i = 1; $i -le 8; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ku-u$i" -EventName "state_machine.failure" -IssueId "910201" -Outcome "failure" -Attributes @{ action = "no-such-action" })
+    }
+    Add-MockHealthLog $store "910201" $events
+
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+
+    $k1 = $j.tool_call_accuracy
+    if ($k1.denominator -ne 20) { throw "denominator must be 20 (10 + 2 + 8), got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - 0.5) -gt 1e-9) { throw "rate must be 0.5, got '$($k1.rate)' - a declared-action-only population reads 0.833" }
+    if ($k1.unknown_action -ne 8) { throw "unknown_action must be 8, got $($k1.unknown_action)" }
+    if ($human -match [regex]::Escape("83.3%")) { throw "the declared-action-only rate (83.3%) is printed: $human" }
+    if ($human -match [regex]::Escape("(10/12")) { throw "the denominator is 12 (declared-only): $human" }
+    return "k1-unknown: 10/20 = 50.0%, unknown_action 8 (no 83.3% anywhere)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-4. The clean control: without it, K1-3's down-move is satisfied by a rate that
+# never moves up (a constant 0).
+Test-Script "K1-4: a clean store reads 100% with a literal zero unknown_action (k1-clean)" {
+  $store = New-MockHealthStore "k1-clean"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 20; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kc-$i" -EventName "comment" -IssueId "910301")
+    }
+    Add-MockHealthLog $store "910301" $events
+    $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
+    $j = ConvertFrom-MockHealthJson $jsonRaw
+    $k1 = $j.tool_call_accuracy
+    if ($k1.denominator -ne 20) { throw "denominator must be 20, got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - 1.0) -gt 1e-9) { throw "rate must be 1.0, got '$($k1.rate)'" }
+    if ($k1.unknown_action -ne 0) { throw "unknown_action must be the LITERAL 0 over a non-zero denominator, got '$($k1.unknown_action)'" }
+    if ($k1.state -ne "present") { throw "state must be present, got '$($k1.state)'" }
+    return "k1-clean: 20/20 = 100.0%, unknown_action 0 (a literal zero, not absent)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-5. A declared action whose map row is `None` has NO observable outcome, so its
+# failure and its refusal are BOTH unmeasured - never in the denominator, never in
+# unknown_action. A reader that treats every declared action as an outcome-owner
+# reads denominator 13 on both legs.
+Test-Script "K1-5: a None-row outcome is unmeasured, never in the denominator (k1-none-row)" {
+  $store = New-MockHealthStore "k1-none-row"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 10; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kn-c$i" -EventName "comment" -IssueId "910401")
+    }
+    for ($i = 1; $i -le 2; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kn-d$i" -EventName "state_machine.failure" -IssueId "910401" -Outcome "failure" -Attributes @{ action = "transition" })
+    }
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kn-n1" -EventName "state_machine.failure" -IssueId "910401" -Outcome "failure" -Attributes @{ action = "health" })
+    Add-MockHealthLog $store "910401" $events
+
+    $j1 = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $k1 = $j1.tool_call_accuracy
+    if ($k1.denominator -ne 12) { throw "leg 1: denominator must stay 12 (the None-row failure is uncountable), got $($k1.denominator)" }
+    if ($k1.unmeasured -ne 1) { throw "leg 1: unmeasured must be 1, got $($k1.unmeasured)" }
+    if ($k1.unknown_action -ne 0) { throw "leg 1: a None-row failure must NOT read as an unknown action, got $($k1.unknown_action)" }
+    if ([Math]::Abs(([double]$k1.rate) - (10.0 / 12.0)) -gt 1e-9) { throw "leg 1: rate must be 10/12, got '$($k1.rate)'" }
+
+    # Leg 2: a `blocked` outcome on the declared None-row action `audit`.
+    $events2 = @($events) + @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "kn-a1" -EventName "audit" -IssueId "910401" -Outcome "blocked")
+    )
+    Add-MockHealthLog $store "910401" $events2
+    $j2 = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $k2 = $j2.tool_call_accuracy
+    if ($k2.denominator -ne 12) { throw "leg 2: the None-row REFUSAL must not enter the denominator, got $($k2.denominator)" }
+    if ($k2.unmeasured -ne 2) { throw "leg 2: unmeasured must be 2, got $($k2.unmeasured)" }
+    return "k1-none-row: denominator 12 on both legs; unmeasured 1 then 2 (unknown_action 0)"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-6. `state_machine.call` is a context read, not an action outcome: 50 of them,
+# the entry-guard `blocked` arm included, must move NO K1 figure. A blocked call that
+# entered the failure side is exactly the >100% defect.
+Test-Script "K1-6: state_machine.call is on neither side, its blocked arm included (k1-present+calls)" {
+  $plain = New-MockHealthStore "k1-plain"
+  $calls = New-MockHealthStore "k1-calls"
+  try {
+    $base = @()
+    for ($i = 1; $i -le 12; $i++) {
+      $base += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kq-c$i" -EventName "comment" -IssueId "910501")
+    }
+    for ($i = 1; $i -le 3; $i++) {
+      $base += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kq-f$i" -EventName "state_machine.failure" -IssueId "910501" -Outcome "failure" -Attributes @{ action = "no-such-action" })
+    }
+    Add-MockHealthLog $plain "910501" $base
+    $withCalls = @($base)
+    for ($i = 1; $i -le 50; $i++) {
+      $outcome = if ($i % 2 -eq 0) { "success" } else { "blocked" }
+      $withCalls += (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kq-s$i" -EventName "state_machine.call" -IssueId "910501" -Outcome $outcome -Actor "developer")
+    }
+    Add-MockHealthLog $calls "910501" $withCalls
+
+    $a = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $plain @("--action", "health", "--json"))).tool_call_accuracy
+    $b = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $calls @("--action", "health", "--json"))).tool_call_accuracy
+    if ($b.denominator -ne 15) { throw "the call-heavy root's denominator must still be 15, got $($b.denominator)" }
+    foreach ($f in @("numerator", "denominator", "rate", "unknown_action", "unmeasured", "state")) {
+      if ("$($a.$f)" -ne "$($b.$f)") { throw "tool_call_accuracy.$f moved when 50 state_machine.call events were added: '$($a.$f)' -> '$($b.$f)'" }
+    }
+    return "k1-present+calls: byte-identical (12/15, unknown 3) with and without 50 call events (blocked arm included)"
+  } finally {
+    Remove-MockHealthStore $plain
+    Remove-MockHealthStore $calls
+  }
+}
+
+# K1-7. The unestablished arm: a zero denominator reads `unmeasured` with the 0
+# printed, and the rendering carries NO `unmeasured` key at all (the word `absent`
+# belongs to K5's components).
+Test-Script "K1-7: the unestablished arm prints unmeasured (0 action outcomes) (k1-empty)" {
+  $store = New-MockHealthStore "k1-empty"
+  try {
+    Add-MockHealthLog $store "910601" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ke-c1" -EventName "state_machine.call" -IssueId "910601"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ke-p1" -EventName "phase.started" -IssueId "910601" -Phase "planning")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $k1 = $j.tool_call_accuracy
+    if ($null -ne $k1.rate) { throw "the empty arm's rate must be null, got '$($k1.rate)'" }
+    if ($k1.state -ne "unestablished") { throw "state must be unestablished, got '$($k1.state)'" }
+    if ($k1.denominator -ne 0) { throw "denominator must be 0, got $($k1.denominator)" }
+    $line = "Tool-call accuracy: unmeasured (0 action outcomes)"
+    if ($human -notmatch [regex]::Escape($line)) { throw "the human line must be exactly '$line', got: $human" }
+    if ($human -match [regex]::Escape("unmeasured 0")) { throw "the unestablished arm must NOT render 'unmeasured 0': $human" }
+    if ($human -match [regex]::Escape("unmeasured absent")) { throw "the unestablished arm must NOT render 'unmeasured absent': $human" }
+    return "k1-empty: rate null, state unestablished, denominator 0; line = 'unmeasured (0 action outcomes)'"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-8. The fixture the AC names: 3 failures over 1 call. The retired pair reads
+# 300% here; a correct implementation reads 0.0 with denominator 3.
+Test-Script "K1-8: the 3-failures/1-call store reads 0.0 inside [0,1] (k1-old-ratio)" {
+  $store = New-MockHealthStore "k1-old-ratio"
+  try {
+    Add-MockHealthLog $store "910701" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ko-f1" -EventName "state_machine.failure" -IssueId "910701" -Outcome "failure" -Attributes @{ action = "a" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ko-f2" -EventName "state_machine.failure" -IssueId "910701" -Outcome "failure" -Attributes @{ action = "b" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ko-f3" -EventName "state_machine.failure" -IssueId "910701" -Outcome "failure" -Attributes @{ action = "c" }),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ko-c1" -EventName "state_machine.call" -IssueId "910701")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $k1 = $j.tool_call_accuracy
+    if ($k1.denominator -ne 3) { throw "denominator must be 3 (the CALL is not the denominator), got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - 0.0) -gt 1e-9) { throw "rate must be 0.0, got '$($k1.rate)'" }
+    if ([double]$k1.rate -gt 1.0 -or [double]$k1.rate -lt 0.0) { throw "the rate left [0,1]: '$($k1.rate)'" }
+    if ($human -match [regex]::Escape("300")) { throw "a >100% figure is printed: $human" }
+    return "k1-old-ratio: 0/3 = 0.0%, denominator 3, no 300% anywhere"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-10. The second `state_machine.failure` emit site carries NO `action` (a
+# best-effort project-Status sync): it is a failure of a SIDE EFFECT, so it is
+# unmeasured - not an unknown action and not in the denominator.
+Test-Script "K1-10: a sync-project-status failure is unmeasured, not unknown (k1-sync-status)" {
+  $store = New-MockHealthStore "k1-sync-status"
+  try {
+    $events = @()
+    for ($i = 1; $i -le 10; $i++) {
+      $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ks-c$i" -EventName "comment" -IssueId "910801")
+    }
+    $events += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ks-f1" -EventName "state_machine.failure" -IssueId "910801" -Outcome "failure" -Attributes @{ site = "sync-project-status"; phase = "testing" })
+    Add-MockHealthLog $store "910801" $events
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $k1 = $j.tool_call_accuracy
+    if ($k1.denominator -ne 10) { throw "the action-less failure must not enter the denominator (10), got $($k1.denominator)" }
+    if ($k1.unmeasured -ne 1) { throw "unmeasured must be 1, got $($k1.unmeasured)" }
+    if ($k1.unknown_action -ne 0) { throw "a side-effect failure must NOT read as an unknown action, got $($k1.unknown_action)" }
+    if ([Math]::Abs(([double]$k1.rate) - 1.0) -gt 1e-9) { throw "rate must be 1.0, got '$($k1.rate)'" }
+    return "k1-sync-status: 10/10 = 100.0%, unmeasured 1, unknown_action 0"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-12 / R-1.10 / R-1.11. The refused-declared-action arm, with THREE controls in
+# the same pin. Pre-R-1.10 the dominant refusal shape (`blocked` on the action's own
+# event, returning Ok(())) sat on NEITHER side - the exact "population chosen to
+# exclude the failures" defect AC1 exists to remove.
+Test-Script "K1-12: a refused declared action is a failed outcome, with three controls (k1-refused)" {
+  $store = New-MockHealthStore "k1-refused"
+  $twin = New-MockHealthStore "k1-refused-twin"
+  $ctrl2 = New-MockHealthStore "k1-refused-call"
+  $ctrl3 = New-MockHealthStore "k1-refused-block"
+  try {
+    $succ = @()
+    for ($i = 1; $i -le 10; $i++) {
+      $succ += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kr-c$i" -EventName "comment" -IssueId "911001")
+    }
+    $unknown = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kr-u1" -EventName "state_machine.failure" -IssueId "911001" -Outcome "failure" -Attributes @{ action = "undeclared-thing" })
+    $r1 = (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kr-r1" -EventName "transition" -IssueId "911001" -Outcome "blocked")
+    $r2 = (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kr-r2" -EventName "transition" -IssueId "911001" -Outcome "blocked")
+
+    Add-MockHealthLog $store "911001" (@($succ) + @($unknown, $r1, $r2))
+    $k1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1.numerator -ne 10) { throw "numerator must be 10, got $($k1.numerator)" }
+    if ($k1.denominator -ne 13) { throw "denominator must be 13 (10 + 2 refusals + 1 unknown), got $($k1.denominator) - refusals dropped is the pre-R-1.10 world" }
+    if ([Math]::Abs(([double]$k1.rate) - (10.0 / 13.0)) -gt 1e-9) { throw "rate must be 10/13, got '$($k1.rate)'" }
+    if ($k1.unknown_action -ne 1) { throw "unknown_action must be 1, got $($k1.unknown_action)" }
+    if ($k1.unmeasured -ne 0) { throw "a refused DECLARED action is a failure, not unmeasured; unmeasured=$($k1.unmeasured)" }
+
+    # Control 1 (the down-move): the same store WITHOUT the two refusals reads 10/11.
+    Add-MockHealthLog $twin "911001" (@($succ) + @($unknown))
+    $k1t = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $twin @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1t.denominator -ne 11) { throw "control 1: the no-refusal twin must read denominator 11, got $($k1t.denominator)" }
+    if (-not ([double]$k1t.rate -gt [double]$k1.rate)) { throw "control 1: adding refusals must move the rate DOWN ('$($k1t.rate)' -> '$($k1.rate)')" }
+
+    # Control 2: `state_machine.call` with outcome blocked changes nothing.
+    $calls = @($succ) + @($unknown, $r1, $r2)
+    for ($i = 1; $i -le 4; $i++) {
+      $calls += (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "kr-s$i" -EventName "state_machine.call" -IssueId "911001" -Outcome "blocked" -Actor "developer")
+    }
+    Add-MockHealthLog $ctrl2 "911001" $calls
+    $k1c = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $ctrl2 @("--action", "health", "--json"))).tool_call_accuracy
+    if ("$($k1c.numerator)/$($k1c.denominator)/$($k1c.unknown_action)/$($k1c.unmeasured)" -ne "$($k1.numerator)/$($k1.denominator)/$($k1.unknown_action)/$($k1.unmeasured)") {
+      throw "control 2: a blocked state_machine.call moved K1 ($($k1c.numerator)/$($k1c.denominator) vs $($k1.numerator)/$($k1.denominator))"
+    }
+
+    # Control 3: the `block` ACTION's own event (outcome success) is ONE success on
+    # the success side and NEVER a failure.
+    $withBlock = @($succ) + @($unknown, $r1, $r2) + @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "kr-b1" -EventName "block" -IssueId "911001" -Outcome "success" -Attributes @{ reason = "waiting" })
+    )
+    Add-MockHealthLog $ctrl3 "911001" $withBlock
+    $k1b = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $ctrl3 @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1b.numerator -ne 11) { throw "control 3: the block event must move the numerator 10 -> 11, got $($k1b.numerator)" }
+    if ($k1b.denominator -ne 14) { throw "control 3: denominator must move 13 -> 14, got $($k1b.denominator)" }
+    if (($k1b.denominator - $k1b.numerator) -ne 3) { throw "control 3: the failure count must stay 3, got $($k1b.denominator - $k1b.numerator)" }
+    return "k1-refused: 10/13 = 76.9%, unknown 1; twin 10/11 (down-move), blocked call inert, block = ONE success"
+  } finally {
+    Remove-MockHealthStore $store
+    Remove-MockHealthStore $twin
+    Remove-MockHealthStore $ctrl2
+    Remove-MockHealthStore $ctrl3
+  }
+}
+
+# K1-13 / R-1.13 (DISCRIMINATING). `audit-record` writes `outcome:"passed"`, not
+# `"success"` (`app/audit.rs:351-353`), so a GLOBAL `outcome == "success"` predicate
+# excludes every audit success from the numerator AND every audit restart from the
+# failure side. This pin REDDENS on the pre-correction implementation, which reads
+# 4/4 = 1.0 on this store.
+Test-Script "K1-13: an audit pass enters the numerator and a restart the denominator (k1-audit)" {
+  $store = New-MockHealthStore "k1-audit"
+  try {
+    $succ = @()
+    for ($i = 1; $i -le 4; $i++) {
+      $succ += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ka-t$i" -EventName "transition" -IssueId "911101")
+    }
+    $passed = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ka-p1" -EventName "audit.verdict" -IssueId "911101" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    $restart = (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ka-f1" -EventName "audit.verdict" -IssueId "911101" -Phase "audit" -Outcome "failed" -Actor "auditor" -Attributes @{ rootCause = "defect" })
+
+    # Leg 1: 4 transitions + one passing verdict + one restart verdict.
+    Add-MockHealthLog $store "911101" (@($succ) + @($passed, $restart))
+    $k1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1.numerator -ne 5) { throw "the PASSING verdict must enter the numerator (5), got $($k1.numerator) - a global outcome==success predicate reads 4" }
+    if ($k1.denominator -ne 6) { throw "the RESTART verdict must enter the denominator (6), got $($k1.denominator)" }
+    if ([Math]::Abs(([double]$k1.rate) - (5.0 / 6.0)) -gt 1e-9) { throw "rate must be 5/6 = 0.8333, got '$($k1.rate)'" }
+    if ($k1.unknown_action -ne 0 -or $k1.unmeasured -ne 0) { throw "no audit record may fall into a bucket: unknown=$($k1.unknown_action) unmeasured=$($k1.unmeasured)" }
+
+    # Leg 2: without the passing verdict the numerator drops 5 -> 4 over 5 (the
+    # `passed` record really moves the numerator; a constant would not).
+    Add-MockHealthLog $store "911101" (@($succ) + @($restart))
+    $k2 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k2.numerator -ne 4 -or $k2.denominator -ne 5) { throw "leg 2: without the passed record the store must read 4/5, got $($k2.numerator)/$($k2.denominator)" }
+    if ([Math]::Abs(([double]$k2.rate) - 0.8) -gt 1e-9) { throw "leg 2: rate must be 0.8, got '$($k2.rate)'" }
+
+    # Leg 3 (the None-row control): a `human.review` REJECT carries a failure token on
+    # a `None` row, so it is UNMEASURED - never a failure, and never in this denominator.
+    $reject = (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ka-r1" -EventName "human.review" -IssueId "911101" -Phase "done" -Outcome "failed" -Actor "product-owner" -Attributes @{ decision = "reject" })
+    Add-MockHealthLog $store "911101" (@($succ) + @($restart, $reject))
+    $k3 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k3.denominator -ne 5) { throw "leg 3: a None-row reject must NOT enter the denominator (5), got $($k3.denominator)" }
+    if ($k3.unmeasured -ne 1) { throw "leg 3: the reject must be unmeasured (1), got $($k3.unmeasured)" }
+    return "k1-audit: 5/6 = 83.3% (pass in, restart in); without the pass 4/5 = 80.0%; a reject is unmeasured"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-14 / R-1.14 (DISCRIMINATING). `remove-worktree` records its OWN `outcome:"failed"`
+# event (`app/verb_flows.rs:294`) and then bails, so `main.rs:406-414` appends a
+# `state_machine.failure` for the same call. The failure arm must read the `failed`
+# token (a `blocked`-only arm misses it), and BOTH records are counted - the over-count
+# is printed as `double_recorded`, never suppressed, because a suppression rule cannot
+# tell this pair from the same action failing before its own match. This pin REDDENS
+# on the pre-correction implementation, which reads 6/6 = 1.0 on leg 1.
+Test-Script "K1-14: a self-recorded failure counts, and its dispatcher twin is printed (k1-selfrecorded)" {
+  $store = New-MockHealthStore "k1-selfrecorded"
+  try {
+    $succ = @()
+    for ($i = 1; $i -le 6; $i++) {
+      $succ += (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kw-c$i" -EventName "comment" -IssueId "911201")
+    }
+    $own = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kw-w1" -EventName "remove-worktree" -IssueId "911201" -Phase "implementation" -Outcome "failed" -Actor "developer" -Message "remove-worktree failed: git error")
+    $dispatch = (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kw-w2" -EventName "state_machine.failure" -IssueId "911201" -Outcome "failure" -Actor "developer" -Attributes @{ action = "remove-worktree" } -Message "remove-worktree failed: git error")
+
+    # Leg 1: the action's OWN failed record, with NO dispatcher record.
+    Add-MockHealthLog $store "911201" (@($succ) + @($own))
+    $k1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k1.numerator -ne 6) { throw "leg 1: numerator must be 6, got $($k1.numerator)" }
+    if ($k1.denominator -ne 7) { throw "leg 1: the 'failed' token must enter the denominator (7), got $($k1.denominator) - a blocked-only arm reads 6" }
+    if ([Math]::Abs(([double]$k1.rate) - (6.0 / 7.0)) -gt 1e-9) { throw "leg 1: rate must be 6/7 = 0.8571, got '$($k1.rate)'" }
+    if ($k1.double_recorded -ne 0) { throw "leg 1: no dispatcher record exists yet, so no pair (0), got $($k1.double_recorded)" }
+
+    # Leg 2: the dispatcher's record for the SAME call. Both count; the pair is printed.
+    Add-MockHealthLog $store "911201" (@($succ) + @($own, $dispatch))
+    $k2 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k2.denominator -ne 8) { throw "leg 2: both records must count (denominator 8), got $($k2.denominator)" }
+    if ($k2.double_recorded -ne 1) { throw "leg 2: the pair must be PRINTED as double_recorded 1, got $($k2.double_recorded) - a suppressed record hides a failure class" }
+    if ($k2.numerator -ne 6) { throw "leg 2: numerator must stay 6, got $($k2.numerator)" }
+
+    # Control: a dispatcher failure with NO self-recorded twin is NOT a pair - that is
+    # the shape a PRE-MATCH failure produces, and a suppression rule would lose it.
+    Add-MockHealthLog $store "911201" (@($succ) + @($dispatch))
+    $k3 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).tool_call_accuracy
+    if ($k3.denominator -ne 7 -or $k3.double_recorded -ne 0) { throw "control: a solo dispatcher failure must read denominator 7 with double_recorded 0, got $($k3.denominator)/$($k3.double_recorded)" }
+    return "k1-selfrecorded: 6/7 = 85.7% (own failed record); + dispatcher twin -> 6/8 with double_recorded 1; solo dispatcher is not a pair"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K1-11 (structural). The outcome-event map is TOTAL over the action surface and in
+# ACTION_SPECS ORDER: a new action without a row reddens, and a reorder reddens (a
+# set comparison would let a silent re-key pass).
+Test-Script "K1-11: OUTCOME_EVENT_MAP is total and ordered over ACTION_SPECS" {
+  $src = Get-MachineSource
+  $mapBlock = [regex]::Match($src, '(?s)const OUTCOME_EVENT_MAP: &\[\(&str, OutcomeEvent\)\] = &\[(.*?)\n\];').Groups[1].Value
+  $specBlock = [regex]::Match($src, '(?s)const ACTION_SPECS: &\[ActionSpec\] = &\[(.*?)\n\];').Groups[1].Value
+  if ([string]::IsNullOrWhiteSpace($mapBlock)) { throw "could not locate OUTCOME_EVENT_MAP - the pin would read an empty table" }
+  if ([string]::IsNullOrWhiteSpace($specBlock)) { throw "could not locate ACTION_SPECS - the pin would read an empty table" }
+  $mapNames = @([regex]::Matches($mapBlock, '\("([^"]+)",\s*OutcomeEvent::') | ForEach-Object { $_.Groups[1].Value })
+  $specNames = @([regex]::Matches($specBlock, 'name:\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  if ($mapNames.Count -eq 0) { throw "the map scan visited 0 rows - a failed instrument, not a clean bill" }
+  if ($specNames.Count -eq 0) { throw "the ACTION_SPECS scan visited 0 actions - a failed instrument, not a clean bill" }
+  $alias = @([regex]::Matches($mapBlock, 'OutcomeEvent::Alias\(')).Count
+  $aliasToken = @([regex]::Matches($mapBlock, 'OutcomeEvent::AliasToken\(')).Count
+  $none = @([regex]::Matches($mapBlock, 'OutcomeEvent::None')).Count
+  $same = @([regex]::Matches($mapBlock, 'OutcomeEvent::Same')).Count
+  # R-1.10's failure vocabulary is DECLARED and asserted VERBATIM, so widening it is a
+  # deliberate, visible edit rather than a silent string.
+  $failureTokens = [regex]::Match($src, 'const FAILURE_TOKENS: &\[&str\] = &\[(.*?)\];').Groups[1].Value
+  if ([string]::IsNullOrWhiteSpace($failureTokens)) { throw "could not locate FAILURE_TOKENS - the pin would read an empty vocabulary" }
+  $tokens = @([regex]::Matches($failureTokens, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  Write-Host -NoNewline "    map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count) ($same Same + $alias Alias + $aliasToken AliasToken + $none None; failure tokens: $($tokens -join ',')) ... "
+  if ($mapNames.Count -ne $specNames.Count) { throw "map rows=$($mapNames.Count) but ACTION_SPECS=$($specNames.Count) - a new action must declare its outcome event" }
+  if (($mapNames -join ",") -ne ($specNames -join ",")) {
+    throw "OUTCOME_EVENT_MAP is not ORDERED-equal to ACTION_SPECS. map: $($mapNames -join ',') | specs: $($specNames -join ',')"
+  }
+  if (($same + $alias + $aliasToken + $none) -ne $mapNames.Count) { throw "the kind recount ($same+$alias+$aliasToken+$none) does not add up to $($mapNames.Count) rows" }
+  if (($tokens -join ",") -ne "blocked,failed") { throw "FAILURE_TOKENS must be exactly ['blocked','failed'], got: $($tokens -join ',')" }
+  return "map rows=$($mapNames.Count) == ACTION_SPECS=$($specNames.Count); ordered-equal ($same Same + $alias Alias + $aliasToken AliasToken + $none None); FAILURE_TOKENS=$($tokens -join ',')"
+}
+
+# K2-1 / K2-2 / K2-3. pass^k is DERIVED at read time (three roots, three values) and
+# the label's EXPONENT moves with --k. A hardcoded 0.125 passes a shape check and
+# reddens the p=0.4 and p=1.0 legs.
+Test-Script "K2-1/K2-2/K2-3: pass^k is p^k, recomputed, with the exponent in the label" {
+  $p50 = New-MockHealthStore "k2-p50"
+  $p40 = New-MockHealthStore "k2-p40"
+  $p100 = New-MockHealthStore "k2-p100"
+  try {
+    # p = 0.5: two passed specs, one of them reworked.
+    foreach ($spec in @(@{ Id = "920001"; Rework = $true }, @{ Id = "920002"; Rework = $false })) {
+      $evs = @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$($spec.Id)-a" -EventName "create-issue" -IssueId $spec.Id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$($spec.Id)-b" -EventName "phase.started" -IssueId $spec.Id -Phase "planning")
+      )
+      if ($spec.Rework) {
+        $evs += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$($spec.Id)-c" -EventName "transition" -IssueId $spec.Id -Phase "implementation" -Message "testing -> implementation")
+      }
+      $evs += (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$($spec.Id)-d" -EventName "audit.verdict" -IssueId $spec.Id -Phase "audit" -Outcome "passed" -Actor "auditor")
+      Add-MockHealthLog $p50 $spec.Id $evs
+    }
+    # p = 0.4: five passed specs, three reworked.
+    for ($i = 1; $i -le 5; $i++) {
+      $id = "92010$i"
+      $evs = @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-d" -EventName "audit.verdict" -IssueId $id -Phase "audit" -Outcome "passed" -Actor "auditor")
+      )
+      if ($i -le 3) {
+        $evs += (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-c" -EventName "transition" -IssueId $id -Phase "implementation" -Message "testing -> implementation")
+      }
+      Add-MockHealthLog $p40 $id $evs
+    }
+    # p = 1.0: one passed spec, no rework.
+    Add-MockHealthLog $p100 "920201" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "920201-a" -EventName "create-issue" -IssueId "920201" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "920201-d" -EventName "audit.verdict" -IssueId "920201" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $p50 @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $p50 @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    if ([Math]::Abs(([double]$j.pass_k.p) - 0.5) -gt 1e-9) { throw "p must be 0.5, got '$($j.pass_k.p)'" }
+    if ($null -eq $j.pass_k.p -or [Math]::Abs(([double]$j.pass_k.p) - [double]$j.first_pass_rate) -gt 1e-9) { throw "pass_k.p must BE the JSON first_pass_rate ('$($j.pass_k.p)' vs '$($j.first_pass_rate)')" }
+    if ($j.pass_k.k -ne 3) { throw "the default k must be 3, got $($j.pass_k.k)" }
+    if ([Math]::Abs(([double]$j.pass_k.value) - 0.125) -gt 1e-9) { throw "value must be 0.125, got '$($j.pass_k.value)'" }
+    if ($j.pass_k.state -ne "present") { throw "state must be present, got '$($j.pass_k.state)'" }
+    if ($human -notmatch [regex]::Escape("Pass^3: 12.5% (p=50.0%, k=3)")) { throw "the human pass^k line is wrong: $human" }
+
+    $k5 = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $p50 @("--action", "health", "--k", "5", "--json"))
+    if ($k5.pass_k.k -ne 5) { throw "--k 5 must reach the verb, got k=$($k5.pass_k.k)" }
+    if ([Math]::Abs(([double]$k5.pass_k.value) - 0.03125) -gt 1e-12) { throw "--k 5 on p=0.5 must read 0.03125, got '$($k5.pass_k.value)'" }
+    $k5HumanRaw = Invoke-MockHealthStore $p50 @("--action", "health", "--k", "5")
+    $k5Human = if ($k5HumanRaw -is [array]) { $k5HumanRaw -join "`n" } else { "$k5HumanRaw" }
+    if ($k5Human -notmatch [regex]::Escape("Pass^5:")) { throw "the label's EXPONENT must move with k: $k5Human" }
+    if ($k5Human -match [regex]::Escape("Pass^3:")) { throw "the label stayed Pass^3 at --k 5: $k5Human" }
+
+    $v40 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $p40 @("--action", "health", "--json"))).pass_k
+    if ([Math]::Abs(([double]$v40.p) - 0.4) -gt 1e-9) { throw "k2-p40 must read p=0.4, got '$($v40.p)'" }
+    if ([Math]::Abs(([double]$v40.value) - 0.064) -gt 1e-9) { throw "k2-p40 must read 0.064, got '$($v40.value)'" }
+    $v100 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $p100 @("--action", "health", "--json"))).pass_k
+    if ([Math]::Abs(([double]$v100.value) - 1.0) -gt 1e-9) { throw "k2-p100 must read 1.0, got '$($v100.value)'" }
+    return "pass^k recomputed on three roots (0.125 / 0.064 / 1.0); --k 5 -> 0.03125 and label Pass^5"
+  } finally {
+    Remove-MockHealthStore $p50
+    Remove-MockHealthStore $p40
+    Remove-MockHealthStore $p100
+  }
+}
+
+# K2-4. `--k` is validated by NAME (never clamped) and REFUSED on every other verb:
+# an accepted-and-discarded flag is the trap the next reader falls into.
+Test-Script "K2-4: --k is refused by name on health and on every other verb" {
+  foreach ($bad in @("0", "21", "abc")) {
+    $out = & rust-script $ps --action health --k $bad 2>&1
+    $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+    if ($LASTEXITCODE -eq 0) { throw "--k $bad must be refused, got exit 0: $outStr" }
+    if ($outStr -notmatch [regex]::Escape("--k")) { throw "the --k $bad refusal must name --k, got: $outStr" }
+    if ($outStr -match "Backtrace") { throw "the --k $bad refusal is a panic/backtrace, not a named refusal: $outStr" }
+  }
+  $m = & rust-script $ps --action metrics --all --k 5 2>&1
+  $mStr = if ($m -is [array]) { $m -join "`n" } else { "$m" }
+  if ($LASTEXITCODE -eq 0) { throw "metrics --k 5 must be refused, got exit 0: $mStr" }
+  if ($mStr -notmatch [regex]::Escape("--k")) { throw "the metrics refusal must name --k, got: $mStr" }
+  if ($mStr -notmatch "metrics") { throw "the metrics refusal must name the VERB, got: $mStr" }
+  $global:LASTEXITCODE = 0
+  return "--k 0 / 21 / abc refused on health; metrics --k 5 refused naming both --k and metrics"
+}
+
+# K2-5 / K2-6. The two unmeasured arms are DISTINGUISHABLE: an empty population has
+# no `p` at all, while "nothing passed" has a MEASURED p=0.0 and still a null value.
+Test-Script "K2-5/K2-6: the empty and nothing-passed arms are distinguishable" {
+  $empty = New-MockHealthStore "k2-empty"
+  $nopass = New-MockHealthStore "k2-nopass"
+  try {
+    Add-MockHealthLog $empty "920301" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "k2e-c1" -EventName "state_machine.call" -IssueId "920301")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $empty @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $empty @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    if ($null -ne $j.pass_k.p) { throw "an empty spec population must have p=null, got '$($j.pass_k.p)'" }
+    if ($null -ne $j.pass_k.value) { throw "an empty spec population must have value=null, got '$($j.pass_k.value)'" }
+    if ($j.pass_k.state -ne "unestablished") { throw "state must be unestablished, got '$($j.pass_k.state)'" }
+    if ($human -notmatch [regex]::Escape("Pass^3: unmeasured (p unmeasured, k=3)")) { throw "the empty arm's human line is wrong: $human" }
+
+    foreach ($id in @("920401", "920402")) {
+      Add-MockHealthLog $nopass $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-b" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "$id-c" -EventName "close-issue" -IssueId $id -Phase "cleanup")
+      )
+    }
+    $n = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $nopass @("--action", "health", "--json"))
+    $nHumanRaw = Invoke-MockHealthStore $nopass @("--action", "health")
+    $nHuman = if ($nHumanRaw -is [array]) { $nHumanRaw -join "`n" } else { "$nHumanRaw" }
+    if ($null -eq $n.pass_k.p -or [Math]::Abs(([double]$n.pass_k.p) - 0.0) -gt 1e-9) { throw "the nothing-passed arm must still report a MEASURED p=0.0, got '$($n.pass_k.p)'" }
+    if ($null -ne $n.pass_k.value) { throw "the nothing-passed arm must read value=null, NEVER 0.0, got '$($n.pass_k.value)'" }
+    if ($nHuman -notmatch [regex]::Escape("Pass^3: unmeasured (p=0.0%, k=3)")) { throw "the nothing-passed human line is wrong: $nHuman" }
+    return "empty: p null / value null / unmeasured; nothing-passed: p=0.0 measured / value null"
+  } finally {
+    Remove-MockHealthStore $empty
+    Remove-MockHealthStore $nopass
+  }
+}
+
+# K4-1 / K4-2 / K4-8. The exact values on a known heavy-tailed distribution, the
+# `n == completed_specs` clause (ONE vector, not a second derivation), and the
+# method string byte-identical in both renderings. A `max` implementation reads
+# 200.0 for p95 and linear interpolation reads 105.0: only nearest-rank reads 100.0.
+Test-Script "K4-1/K4-2/K4-8: p50/p95 exact on a heavy tail, same vector, stated method (k4-n20)" {
+  $store = New-MockHealthStore "k4-n20"
+  try {
+    for ($i = 1; $i -le 20; $i++) {
+      $id = "9300$('{0:D2}' -f $i)"
+      $hrs = if ($i -le 18) { $i } elseif ($i -eq 19) { 100 } else { 200 }
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-b" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs $hrs) -EventId "$id-c" -EventName "close-issue" -IssueId $id -Phase "cleanup")
+      )
+    }
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $lat = $j.latency
+    if ($null -eq $lat) { throw "health --json carries no latency object" }
+    if ($lat.n -ne 20) { throw "n must be 20, got $($lat.n)" }
+    if ($lat.n -ne $j.little_law.completed_specs) { throw "latency.n ($($lat.n)) must equal little_law.completed_specs ($($j.little_law.completed_specs)) - a second vector" }
+    if ([Math]::Abs(([double]$lat.p50_hrs) - 10.0) -gt 1e-9) { throw "p50 must be 10.0, got '$($lat.p50_hrs)'" }
+    if ([Math]::Abs(([double]$lat.p95_hrs) - 100.0) -gt 1e-9) { throw "p95 must be 100.0 (a max reads 200.0, interpolation 105.0), got '$($lat.p95_hrs)'" }
+    if ([Math]::Abs(([double]$lat.mean_hrs) - 23.55) -gt 0.01) { throw "mean must be 23.55, got '$($lat.mean_hrs)'" }
+    if ([double]$lat.mean_hrs * 3 -ge [double]$lat.p95_hrs) { throw "the fixture must keep mean well below p95 (a mean-only report hides the tail)" }
+    if ($lat.p50_state -ne "present" -or $lat.p95_state -ne "present") { throw "both percentiles must be present at n=20: $($lat.p50_state)/$($lat.p95_state)" }
+    if ([string]::IsNullOrWhiteSpace($lat.method)) { throw "latency.method is absent from the JSON contract" }
+    if ($human -notmatch [regex]::Escape($lat.method)) { throw "the human rendering must carry the method string BYTE-IDENTICALLY: $human" }
+    foreach ($needle in @("nearest-rank", "ceil(q*n)-1", "n>=3", "n>=20")) {
+      if ($lat.method -notmatch [regex]::Escape($needle)) { throw "the method string omits '$needle': $($lat.method)" }
+    }
+    if ($human -notmatch [regex]::Escape("Latency: p50 10.0h, p95 100.0h, mean 23.6h (n=20;")) { throw "the human latency line is wrong: $human" }
+    return "k4-n20: n=20, p50 10.0h, p95 100.0h, mean 23.55h; n == completed_specs; method byte-identical"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K4-3 / K4-4 / K4-5. The floors are PER-PERCENTILE and INCLUSIVE. One shared floor
+# either over-reports p95 (an unfloored p95 at n=19 IS the sample maximum) or
+# under-reports p50 (an exclusive n>3 floor reports unmeasured on an honest median).
+Test-Script "K4-3/K4-4/K4-5: the percentile floors are per-percentile and inclusive" {
+  $n19 = New-MockHealthStore "k4-n19"
+  $n10 = New-MockHealthStore "k4-n10"
+  $n3 = New-MockHealthStore "k4-n3"
+  try {
+    # One spec per cycle value: create-issue + planning at t0, close-issue at t0+C.
+    $mk = {
+      param([string]$Store, [string]$Prefix, [int[]]$Values)
+      for ($i = 0; $i -lt $Values.Count; $i++) {
+        $id = "$Prefix$('{0:D3}' -f $i)"
+        Add-MockHealthLog $Store $id @(
+          (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+          (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-b" -EventName "phase.started" -IssueId $id -Phase "planning"),
+          (New-MockHealthEvent -Ts (Get-MockHealthTs $Values[$i]) -EventId "$id-c" -EventName "close-issue" -IssueId $id -Phase "cleanup")
+        )
+      }
+    }
+    & $mk $n19 "9311" (@(1..18) + @(100))
+    $j19 = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $n19 @("--action", "health", "--json"))
+    $l19 = $j19.latency
+    if ($l19.n -ne 19) { throw "k4-n19: n must be 19, got $($l19.n)" }
+    if ([Math]::Abs(([double]$l19.p50_hrs) - 10.0) -gt 1e-9) { throw "k4-n19: p50 must still be measured at n=19 (10.0), got '$($l19.p50_hrs)'" }
+    if ($null -ne $l19.p95_hrs) { throw "k4-n19: p95 must be NULL at n=19 (a sample maximum is not a percentile), got '$($l19.p95_hrs)'" }
+    if ($l19.p95_state -ne "unmeasured") { throw "k4-n19: p95_state must be unmeasured, got '$($l19.p95_state)'" }
+    $h19Raw = Invoke-MockHealthStore $n19 @("--action", "health")
+    $h19 = if ($h19Raw -is [array]) { $h19Raw -join "`n" } else { "$h19Raw" }
+    if ($h19 -notmatch [regex]::Escape("n too small")) { throw "k4-n19: the human rendering must print 'n too small': $h19" }
+    if ($h19 -notmatch [regex]::Escape("n>=20")) { throw "k4-n19: the human rendering must state the floor: $h19" }
+
+    & $mk $n10 "9312" @(1..10)
+    $l10 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $n10 @("--action", "health", "--json"))).latency
+    if ([Math]::Abs(([double]$l10.p50_hrs) - 5.0) -gt 1e-9) { throw "k4-n10: p50 must be 5.0, got '$($l10.p50_hrs)'" }
+    if ($null -ne $l10.p95_hrs) { throw "k4-n10: p95 must be null in the SAME reading, got '$($l10.p95_hrs)'" }
+
+    & $mk $n3 "9313" @(2, 4, 9)
+    $l3 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $n3 @("--action", "health", "--json"))).latency
+    if ([Math]::Abs(([double]$l3.p50_hrs) - 4.0) -gt 1e-9) { throw "k4-n3: p50 must be measured at n=3 (the floor is INCLUSIVE) and read 4.0, got '$($l3.p50_hrs)'" }
+    if ($null -ne $l3.p95_hrs) { throw "k4-n3: p95 must be null, got '$($l3.p95_hrs)'" }
+    return "n=19 p50 10.0 / p95 null; n=10 p50 5.0 / p95 null; n=3 p50 4.0 (inclusive floor)"
+  } finally {
+    Remove-MockHealthStore $n19
+    Remove-MockHealthStore $n10
+    Remove-MockHealthStore $n3
+  }
+}
+
+# K4-6 / K4-7. n=2 and n=1 measure NO percentile: an unfloored formula returns an
+# observed value for both, which is a percentile from one observation.
+Test-Script "K4-6/K4-7: n=2 and n=1 measure no percentile at all" {
+  $n2 = New-MockHealthStore "k4-n2"
+  $n1 = New-MockHealthStore "k4-n1"
+  try {
+    Add-MockHealthLog $n2 "931001" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n2-a1" -EventName "create-issue" -IssueId "931001" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n2-a2" -EventName "phase.started" -IssueId "931001" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "n2-a3" -EventName "close-issue" -IssueId "931001" -Phase "cleanup")
+    )
+    Add-MockHealthLog $n2 "931002" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n2-b1" -EventName "create-issue" -IssueId "931002" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n2-b2" -EventName "phase.started" -IssueId "931002" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "n2-b3" -EventName "close-issue" -IssueId "931002" -Phase "cleanup")
+    )
+    $l2 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $n2 @("--action", "health", "--json"))).latency
+    if ($l2.n -ne 2) { throw "k4-n2: n must be 2, got $($l2.n)" }
+    if ($null -ne $l2.p50_hrs) { throw "k4-n2: p50 must be null, got '$($l2.p50_hrs)'" }
+    if ($null -ne $l2.p95_hrs) { throw "k4-n2: p95 must be null, got '$($l2.p95_hrs)'" }
+    if ($l2.p50_state -ne "unmeasured" -or $l2.p95_state -ne "unmeasured") { throw "k4-n2: both states must be unmeasured" }
+
+    Add-MockHealthLog $n1 "931101" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n1-a1" -EventName "create-issue" -IssueId "931101" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "n1-a2" -EventName "phase.started" -IssueId "931101" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "n1-a3" -EventName "close-issue" -IssueId "931101" -Phase "cleanup")
+    )
+    $l1 = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $n1 @("--action", "health", "--json"))).latency
+    if ($null -ne $l1.p50_hrs) { throw "k4-n1: p50 must not equal the single observation (7.0), got '$($l1.p50_hrs)'" }
+    if ($null -ne $l1.p95_hrs) { throw "k4-n1: p95 must be null, got '$($l1.p95_hrs)'" }
+    return "n=2 and n=1: both percentiles null/unmeasured"
+  } finally {
+    Remove-MockHealthStore $n2
+    Remove-MockHealthStore $n1
+  }
+}
+
+# K5-1 / K5-2. The rate with its raw count and its TWO components under their own
+# keys. A per-EVENT numerator or a merged "interventions" counter reddens here.
+Test-Script "K5-1/K5-2: the intervention rate carries its raw count and separate components (k5-known)" {
+  $store = New-MockHealthStore "k5-known"
+  try {
+    Add-MockHealthLog $store "940001" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "k1-a" -EventName "create-issue" -IssueId "940001" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "k1-b" -EventName "unblock" -IssueId "940001" -Phase "implementation")
+    )
+    Add-MockHealthLog $store "940002" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "k2-a" -EventName "create-issue" -IssueId "940002" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "k2-b" -EventName "human.review" -IssueId "940002" -Phase "done" -Outcome "success" -Attributes @{ decision = "accept" })
+    )
+    foreach ($id in @("940003", "940004")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner")
+      )
+    }
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $hi = $j.human_intervention
+    if ([Math]::Abs(([double]$hi.rate) - 0.5) -gt 1e-9) { throw "rate must be 0.5 (2/4), got '$($hi.rate)'" }
+    if ($hi.intervened_specs -ne 2) { throw "intervened_specs must be 2, got $($hi.intervened_specs)" }
+    if ($hi.denominator -ne 4) { throw "the denominator must be the 4 created specs, got $($hi.denominator)" }
+    if ($hi.raw_action_count -ne 2) { throw "raw_action_count must be 2, got $($hi.raw_action_count)" }
+    if ($hi.unblock_events.count -ne 1 -or $hi.unblock_events.state -ne "present") { throw "unblock_events must be present/1, got $($hi.unblock_events.state)/$($hi.unblock_events.count)" }
+    if ($hi.human_review_events.count -ne 1 -or $hi.human_review_events.state -ne "present") { throw "human_review_events must be present/1, got $($hi.human_review_events.state)/$($hi.human_review_events.count)" }
+    if ($human -notmatch [regex]::Escape("Human intervention: 50.0% (2/4 specs; unblock 1, human.review 1)")) { throw "the human intervention line is wrong: $human" }
+    return "k5-known: 2/4 = 50.0%, raw_action_count 2, components unblock 1 + human.review 1"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K5-3. An absent COMPONENT is null, never 0: a COALESCE-style counter prints 0, and
+# an inferred intervention is a fabricated numerator.
+Test-Script "K5-3: an absent component is null, never zero (k5-unblock-only)" {
+  $store = New-MockHealthStore "k5-unblock-only"
+  try {
+    Add-MockHealthLog $store "940101" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ku1-a" -EventName "create-issue" -IssueId "940101" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ku1-b" -EventName "unblock" -IssueId "940101" -Phase "implementation")
+    )
+    Add-MockHealthLog $store "940102" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ku2-a" -EventName "create-issue" -IssueId "940102" -Actor "product-owner")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $hi = $j.human_intervention
+    if ($hi.human_review_events.state -ne "absent") { throw "human_review_events.state must be absent, got '$($hi.human_review_events.state)'" }
+    if ($null -ne $hi.human_review_events.count) { throw "an absent component's count must be NULL, got '$($hi.human_review_events.count)' (a fabricated zero)" }
+    if ($null -eq $hi.human_review_events.PSObject.Properties['count']) { throw "the count key must be PRESENT with a null value (an omitted key is indistinguishable from 'not measured')" }
+    if ($hi.raw_action_count -ne 1) { throw "raw_action_count must be 1 (the absent component contributes nothing), got $($hi.raw_action_count)" }
+    if ($human -notmatch [regex]::Escape("human.review absent")) { throw "the human rendering must print the literal 'human.review absent': $human" }
+    if ($human -match [regex]::Escape("human.review 0")) { throw "the human rendering prints a fabricated 'human.review 0': $human" }
+    return "k5-unblock-only: human_review absent/null, raw_action_count 1, literal 'human.review absent'"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K5-4. The rate dedupes per SPEC while the raw count keeps every action: a spec that
+# needed two interventions counts ONCE in the rate and TWICE in the raw count.
+Test-Script "K5-4: a two-action spec counts once in the rate, twice in the raw count (k5-two-action)" {
+  $store = New-MockHealthStore "k5-two-action"
+  try {
+    Add-MockHealthLog $store "940201" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "kt-a" -EventName "create-issue" -IssueId "940201" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "kt-b" -EventName "unblock" -IssueId "940201" -Phase "implementation"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "kt-c" -EventName "unblock" -IssueId "940201" -Phase "implementation")
+    )
+    foreach ($id in @("940202", "940203", "940204")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner")
+      )
+    }
+    $hi = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))).human_intervention
+    if ([Math]::Abs(([double]$hi.rate) - 0.25) -gt 1e-9) { throw "rate must be 0.25 (ONE intervened spec of 4), got '$($hi.rate)' - a per-event numerator reads 0.5" }
+    if ($hi.intervened_specs -ne 1) { throw "intervened_specs must be 1, got $($hi.intervened_specs)" }
+    if ($hi.raw_action_count -ne 2) { throw "raw_action_count must be 2 (deduped away reads 1), got $($hi.raw_action_count)" }
+    if ($hi.unblock_events.count -ne 2) { throw "unblock_events.count must be 2, got $($hi.unblock_events.count)" }
+    return "k5-two-action: rate 0.25 (1/4), raw_action_count 2, unblock 2"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+# K5-5. `manual close` is NOT a component: `close-issue --to-phase done` always
+# leaves the issue open for the human, so a close component would read 100% by
+# construction forever. The two roots differ ONLY in that every spec carries one.
+Test-Script "K5-5: manual close is not a component of the intervention rate" {
+  $plain = New-MockHealthStore "k5-close-plain"
+  $closed = New-MockHealthStore "k5-close-closed"
+  try {
+    foreach ($id in @("940301", "940302", "940303", "940304")) {
+      Add-MockHealthLog $plain $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner")
+      )
+      Add-MockHealthLog $closed $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-a" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-b" -EventName "close-issue" -IssueId $id -Phase "cleanup")
+      )
+    }
+    $a = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $plain @("--action", "health", "--json"))).human_intervention
+    $b = (ConvertFrom-MockHealthJson (Invoke-MockHealthStore $closed @("--action", "health", "--json"))).human_intervention
+    if ("$($a.rate)/$($a.raw_action_count)/$($a.intervened_specs)" -ne "$($b.rate)/$($b.raw_action_count)/$($b.intervened_specs)") {
+      throw "adding a close-issue event moved the intervention figure: '$($a.rate)/$($a.raw_action_count)' -> '$($b.rate)/$($b.raw_action_count)'"
+    }
+    if ([Math]::Abs(([double]$b.rate) - 0.0) -gt 1e-9) { throw "a non-zero denominator with no intervention must read a MEASURED 0.0, got '$($b.rate)'" }
+    if ($b.raw_action_count -ne 0) { throw "raw_action_count must be 0, got $($b.raw_action_count)" }
+    $humanRaw = Invoke-MockHealthStore $closed @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    if ($human -notmatch [regex]::Escape("(0/4 specs; unblock absent, human.review absent)")) { throw "the human line must name exactly the two components: $human" }
+    if ($human -match "manual close") { throw "the human line names a 'manual close' component: $human" }
+    if ($human -match "close-issue") { throw "the human line names a close-issue component: $human" }
+    return "close-issue pair: identical rate/raw count (0.0 over 4 specs); exactly two components named"
+  } finally {
+    Remove-MockHealthStore $plain
+    Remove-MockHealthStore $closed
+  }
+}
+
+# K5-6. An empty spec population reads `unmeasured`, never 0.
+Test-Script "K5-6: an empty population is unmeasured, never zero (k5-empty)" {
+  $store = New-MockHealthStore "k5-empty"
+  try {
+    Add-MockHealthLog $store "940401" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "k5e-a" -EventName "state_machine.call" -IssueId "940401")
+    )
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
+    $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
+    $hi = $j.human_intervention
+    if ($null -ne $hi.rate) { throw "an empty population must read rate=null, got '$($hi.rate)'" }
+    if ($hi.state -ne "unestablished") { throw "state must be unestablished, got '$($hi.state)'" }
+    if ($hi.denominator -ne 0) { throw "denominator must be 0, got $($hi.denominator)" }
+    if ($human -notmatch [regex]::Escape("Human intervention: unmeasured")) { throw "the human line must read unmeasured: $human" }
+    return "k5-empty: rate null, state unestablished, denominator 0"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
 # Revision linkage (self-improvement): create-issue --revises records BOTH the
 # create-issue attribute (coverage) and a forward `feature.revised` event on the
 # NEW issue — so "did this spec revise an earlier one?" is machine-readable, and

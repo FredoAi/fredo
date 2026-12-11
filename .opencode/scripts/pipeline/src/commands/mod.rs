@@ -37,6 +37,7 @@ pub(crate) mod metrics;
 pub(crate) mod build_identity;
 pub(crate) mod audit;
 pub(crate) mod health;
+pub(crate) mod kpi;
 pub(crate) mod improvement;
 pub(crate) mod verify;
 pub(crate) mod trunk_bypass;
