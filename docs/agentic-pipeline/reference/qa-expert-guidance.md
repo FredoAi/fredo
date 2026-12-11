@@ -1,0 +1,691 @@
+# QA Expert — guidance and worked cases
+
+> On-demand expansion for [`../playbooks/qa-expert.md`](../playbooks/qa-expert.md). **Never read at
+> wake.** The playbook carries each rule's imperative and the test that falsifies it; this file
+> carries the worked case behind it — the round it was earned in, the shape that failed, the counter
+> shape that passed. A store record remains the third step for any id: `references-query -Id G-NNN`.
+> Sections are named for the subject of a rule, and the playbook points at them by name.
+
+## Row validity
+
+The question underneath every other rule in this file is whether a row can distinguish the world it
+is meant to catch from the world it must pass on. Three checks get asked before a row binds, and the
+counter-moves below are what each check has caught.
+
+**Failability (G-476).** State the value or identity the row asserts and name the control that makes
+it fail: reverting the change must redden it, or the pre-change tree must fail to satisfy it. An
+assertion that a thing EXISTS is not failability. A round once ratified an icon-swap row written as
+"an svg is present" — the replaced glyph satisfied it — and it only became a proof after it compared
+glyph identity and the implementation was shown to redden on a revert of that glyph.
+
+**Runnability (G-476).** Derive every literal and every precondition from the tree that will actually
+be driven: the real window label, the real test id, the real constant, the route the round's verbs
+can reach. A route that closes a window by a label the app never renders is a silent no-op; a
+precondition the round's own quit verb destroys can only block or be improvised.
+
+**Difference (G-520).** The subtle one, and the reason two adjacent guardrails exist. A row can be
+failable in principle and still read identically in both worlds because it observes a property both
+of them satisfy. The canonical case is a value that crosses a serializer or a persistence boundary
+and gets pinned by the SHAPE OF ITS CARRIER rather than by a round trip back to what went in: a
+literal that only had to "open with a quote" was satisfied by a double-quoted carrier and broke every
+outline the product had ever written. Before a row binds, write the one-line mutation that must turn
+it red, then confirm the row sees that mutation. Prefer a column or field that can actually differ
+between the two worlds. When the evidence is an outcome token, enumerate every path that can emit it
+and show the guarded path is not one of them — an outcome the failure also produces cannot evidence
+its absence.
+
+**Comparators (G-520).** A comparison can be green under a comparator that answers "equal"
+unconditionally, and no corruption of the input will expose it, because corrupting the input only
+proves the subject can notice a difference. So a comparison row ships two legs in the same test: the
+comparison on real input, and a corrupted input that must make the comparison red. A green
+comparison without its control is recorded as *not yet shown to discriminate* — never as a pass. The
+best form is the one where the control cannot reach the real input at all, for instance a fixture
+built into the test binary whose corrupted variant is an in-memory copy; that closes the
+write-then-restore hazard by construction instead of by ordering.
+
+**Instrument (G-571).** A pin is a claim that can only be read if something executes it. A
+`@ts-expect-error` directive asserts a type-check failure, and a directory the type-check program
+excludes plus a runner that does not type-check means no leg in the round ever read it; it read as
+coverage to a reviewer and to every source scan. Ask, of each pin, which tool evaluates this
+assertion: a type-level directive needs the file inside the type-check program, a compiler attribute
+needs a build in the verification set, a linter suppression needs that linter on a leg. When no such
+instrument exists, re-pin the property in the language that does run and say which instrument reads
+the replacement.
+
+**Adopted controls (G-577).** When the row names an existing pin, guard or harness case as its
+acceptance control, open that control's body and trace its path to the subject before the row binds:
+name the call it makes and the gate or decider it reaches. A control that runs, passes and never
+invokes the deciding code — it posts through a mock helper, asserts a neighbouring surface, or drives
+the happy path upstream of the gate — is vacuous however green it is. Replace it, or add a case that
+does reach the gate, and prove the replacement reddens on the defect. Keep the neighbours distinct:
+G-404 asks whether the product mechanism's input is covered, G-476 whether the row can fail or run,
+G-525 whether the capture point is reached in the harness's world, G-406 whether an adopted suite has
+ever run.
+
+**Cause detail (G-500, G-501).** A refusal code, an exit status or a single failure bucket is not a
+diagnosis: two independent causes can emit the same token, so a round that fixes the reported one
+re-fails the same rows on the other. Where a row is the sole evidence for a fix decision, bind at
+least two channels that can disagree — the child's rendered outcome, the host's log line for the same
+call, a read-back on the host side, an executed store leg. The mirror case matters as much: a
+security or privacy contract that requires a uniform response means the row asserts the UNIFORMITY
+(identical text across distinct causes, no existence signal) and proves the distinction out of band.
+An instrument that gains discrimination by weakening the uniform response is not admissible.
+
+**Evidence class (G-583).** Write the class beside the row. `live` means a user action reaches the
+code under test through a shipped call chain; derive it by walking back from the code to the action,
+then forward through every call, and put both in the row. `seam` means a committed seam is exercised
+with an injected fixture and the row says what production must supply. `structural` means a census,
+a conformance test or a static pin, and it is never credited as behavioural: a census, a conformance
+test that already passes on the pre-fix tree, and a metric about carriers all read the same in the
+world where nobody can reach the feature. A limitation named in the plan's risk list does not stop a
+row depending on it, because the risk list is prose and the row is a proof.
+
+**Isolation between acquisitions (G-532).** When the ground is that two runs match, two snapshots are
+equal, a before and after differ, or an A/B flips exactly one variable, the test data line states how
+the two acquisitions were kept independent: a fresh buffer, sink, instance or schema per run, with
+nothing one run writes reachable from the other. If the second acquisition could not have produced a
+different result, the reading is a verdict about the apparatus.
+
+**Withdrawn pins (G-531).** A developer withdrawing a pin it could not run is doing the right thing;
+the obligation does not dissolve with it. Record what the pin would have proved, the blocker that
+stopped it, and the change that unblocks it, and write the row against that post-change state so it
+runs unconditionally when it lands. A withdrawn pin nobody reschedules is a gap wearing a clean plan.
+
+**Forbidden states (G-526).** Ask whether an absence stays required after the work lands. If the
+change is what makes the state appear, the row you are writing is green today and red on the fix, and
+no sensitivity setting rescues it: restate it over the required property (exactly one at the named
+site rather than none anywhere) and carry a non-vacuity guard so a zero-population scan cannot
+satisfy the positive form. Say beside the row why any remaining absence is still required, so a
+later reader can tell a deliberate absence from a stale one.
+
+**Async effects (G-528).** Name the settled observable — the rendered value, the store entry, the
+emitted event — and wait and read that, never the invocation. Establish the order from the source;
+where the row is a durable case, keep the deliberate-delay reproduction that shows the interleaving
+is real, because a row that can sample before the effect is a race that passes locally and fails in
+CI, and the agent who meets it will loosen the assertion instead of ordering the read.
+
+**Unblocked properties (G-529).** When a capsule adds a grant, a seam or a re-point that makes
+something observable for the first time, the row that observes it belongs to that capsule's
+acceptance, and the unarmed or inactive control is ordered BEFORE the active leg in the same round.
+When two worlds were previously indistinguishable — a denial and an inert mechanism read the same —
+say so, so the pair is read as a discriminator rather than as a formality.
+
+**Population (G-524, G-509, G-597).** A cross-cutting invariant cannot be receipted by the module the
+change touched. Name the invariant's scope in the row, bind the whole-scope instrument, and quote its
+executed count; a zero-population reading is a failed instrument, not a pass. Where a row enumerates
+the members a surface can be in, derive each member from the code path that paints or emits it and
+give every member, including the ones you remove, a site. A set repaired by trimming the set that was
+wrong inherits the wrongness, because the error was in how the set was derived: a re-cut that dropped
+an unpaintable state also dropped a state the product genuinely paints on an ordinary failure settle.
+The control for a narrowing is a witnessed member of the removed set that the product does produce.
+Where the contract is an either/or, the row set owes one row per branch, with the default branch
+getting its own row before the emphasised one, and each row's expected value differing between the
+branches — a set in which every row passes on both branches leaves the clause unfalsifiable.
+
+**Fixture self-checks (G-503).** A fixture's built-in check asserts that the read resolves to a
+non-empty value for its subject, not that the source mentions the identifier. A check that only greps
+for a name cannot see a read path aimed at a property nobody writes, so the fixture passes its own
+gate while every read prints empty; make it non-vacuous with a mutation control. When the path being
+proved is executable — a P/Invoke export, a DLL load, a dispatch — the check must CALL it: a source
+mention cannot see a wrong library, a missing export or an unbound entry point.
+
+**Folded records (G-552, G-511).** When your harness derives a field from other fields, the reducer
+asserts each input is present before publishing and refuses the fold by name when one did not
+resolve — a formatter cannot fail on its own, and a null folds deterministically, so the artifact's
+hash stays stable while the sentence is nonsense. The same row owns the record's identity: the block
+that reports a run's numbers takes that run's own commit, timestamp and binary identity from an
+artifact the run wrote, never a neighbouring artefact's stamp.
+
+**Reused codes and copies (G-505, G-475).** When the code vocabulary is frozen and a condition has no
+honest code, keep the code and bind the row to the observable plus a copy that does not misdescribe
+the condition. Never let a consumer borrow another context's sentence. For a copy row, drive the
+state that discriminates the claim: a status sentence whose sibling is a setting is judged with the
+control off and the capability working, and a retained sentence must be read against every reachable
+state of the surface it now sits on.
+
+**Real-store legs (G-196).** Unit coverage against a fake and an observation of the handler body
+cannot reach store semantics: a write to an absent key creating the first row, an identical write
+being a no-op that does not advance the version, a re-declare plus restart leaving the row intact.
+Bind one env-gated integration leg for those, take its first-green precondition (G-406), quote its
+run line by line, and record a unit-only proof as a disclosed substitution with what it cannot show.
+
+**Behaviour over bytes (G-585, G-586, G-584).** A preserved path is preserved by a row that fails if
+the behaviour changed — the action still dispatches, the turn still settles — with byte identity as a
+control rather than the proof, because a byte-equality reading can be true while the path is already
+broken. A structural row names the sanctioned search or the committed wrapper and records examined,
+excluded and hit counts plus the exit: an abandoned scan and a complete zero-hit scan print the same
+nothing, so "not measured" must never become "not present". A suppression row reads the trace the
+suppression leaves; "nothing happened" is satisfied equally by a hang and by a silent refusal.
+
+## Drivability
+
+An individually plausible row set can be collectively undrivable, and the executor pays the
+difference in a whole round: one drive reported 34 of 43 rows green with four failures and five
+unverified, and none of the nine problem rows was a product defect.
+
+**Observe it (G-440).** For every live row ask whether the named executor can observe the thing.
+Take it by consequence, not plausibility: follow the synthetic input to the event the substrate
+actually emits (a canvas that consumes gestures through its own handler emits nothing a driver's
+typing path produces), check that geometry and layering make the named pointer or keyboard target
+exist at all (one maximised window means no target "outside" it), and confirm every environment
+precondition a row demands is compatible with every other row sharing that environment — two legs
+needing opposite values of one seam are two environments or two sequential boots, never one. Re-read
+each row's stated mechanism against its stated expected value, because a mechanism that performs the
+action its own expectation forbids is a defect in the prose.
+
+**Perform it (G-440, G-517).** A row whose mechanism is a mutation — delete a key and capture the
+compile failure, invert an assertion, corrupt a fixture — needs the role that may EDIT, not the role
+that may read. A role's reaches are separate facts: read, run, edit, land, and build. The sole-test-
+author principle is an authorship fact and says nothing about edit reach; a plan that assigned a
+product-source deletion to the author of the suite whose edit grant covers the test trees and the
+scratch tree was undrivable as written. When the mutation must happen in a tree the observing role
+cannot write, re-cut the row around the observation the editing role's verified receipt establishes.
+When a leg needs a native rebuild no single role can both perform and measure, split by role: the one
+that can build executes the measurement, the one that can observe verifies it independently, and the
+row names which receipt the verifier reads.
+
+**Value it (G-440).** Ask a third question the first two miss: can the expected value exist at all, in
+the form it is written? One row expected a derived aggregate to read zero while the aggregate's own
+class anchor counted a helper window, so no build of that framework could ever read zero; the repair
+was to anchor the predicate on the subject and print the exclusion in the same receipt. Another named
+the mechanism that would implement a contract where the shipped code implements the same contract by a
+different idiom — assert the contract, never the idiom.
+
+**Method (G-452, G-316, G-544).** The row's own command is part of producibility. An ancestry proof
+spelled with a verb the executor's allowlist omits, or with a `..` range the sandbox treats as
+chaining, forces either a disclosed substitution or an undrivable row nobody needed. Validate the
+recipe against the shipped grammar and the resolver's branch order, against the visibility flags of
+every surface it opens, and against the provisioned tooling's own invariants: a second instance of a
+one-per-thing resource, or a capability a script refuses by an ownership or serialization rule, is a
+plan defect to fix at authoring, not a refusal for the tester to absorb. Where two instances cannot
+coexist, the row states the order AND the discriminator that makes the sequenced form a real proof —
+a value only the instance under test could have produced. Where the property is a non-change, prefer
+a construction proof: an empty diff over the named sources with a command control that does read
+non-empty establishes it more strongly than a second live world the one-root lease makes unobtainable.
+
+**Geometry (G-476).** Establish that two surfaces can be co-present in the shipped architecture before
+placing one over the other; two surfaces in different webview contexts can never be composited. When
+the product refuses a tier, the observable is the refusal — the typed refusal with its copy plus the
+classifier's verdict for that origin — which is drivable everywhere and is exactly what the scope
+boundary claims.
+
+**Two producers (G-546).** When the ground is that a product path and a committed writer emit the
+same artifact, both operands must come from their own producer on the same input. A second operand
+re-serialised from the subject's own input measures the schema you wrote: it passes while the peer
+differs, and it passes in the defect world and the correct one alike. Where the peer is committed,
+running it is the cheapest reading available; where only one producer can run, narrow the claim to
+what ran and record the unexecuted half as a named gap.
+
+**Judgement tiers (G-440, G-414).** Some criteria carry a judgement no machine makes: two
+performances that must be "visibly distinct", an announcement a person must find sensible. Bind two
+tiers at authoring — the structural tier the round can fail (every member is real and byte-distinct,
+every member applies its own asset, only the fallback member applies the fallback, the applied
+identity on every mount path) and the judgement tier with the instrument that carries it and the role
+that reads it. When no role can be that reader — a single agent cannot be blind to sheets it authored
+— say so, and require the verdict to record the judgement tier as a named method limitation. It is
+neither a pass on the structural tier alone nor a failure.
+
+## Evidence
+
+**Non-draft records (G-415).** A written artifact named as evidence must be a posted timeline comment
+or a committed, non-consumed path. The per-issue scratch drafts — the developer summary, the
+tests-runs draft, the triage plan, a fix plan — are posted and then consumed by the transition, so
+they are gone when the tester looks; a consumed draft may be the authoring channel, never the record.
+
+**Base (G-550).** An absence or exact-set row is exactly the shape an intervening spec breaks, and a
+re-read cannot see an addition. Write the base into the row, and on any refresh or re-convergence
+re-execute the row's own predicate at that base rather than re-reading its line number, recording the
+command and its output beside the row. When the literal has already reached the durable suite, re-cut
+it in the same round the plan is corrected, because the suite is what the next round follows
+verbatim.
+
+**Shared constants and permission files (G-590, G-593).** A least-privilege addition normally adds a
+separate class constant and leaves the dual-purpose one untouched, so a row pinning one constant
+asserts exclusivity — exactly one matching artifact, exactly its entries — with a second-match
+control that must redden. A capability permission row names each entry's production caller and binds
+the file, never the plan's count, which ages.
+
+**Content boxes (G-592).** Bind the box to the content's own elements plus the declared gutter, never
+to a container the window sized; require the stamp to report the current size and drive the live
+stamp path rather than only the constants feeding it. The independent derivation is the row's oracle,
+and the capture must agree with it.
+
+**Landing a suite (G-542).** Stage explicit paths. A directory-scoped add sweeps another hand's
+uncommitted work into your commit, and the commit message then attributes it to the wrong author;
+name each file you touched.
+
+**Retirements (G-554, G-555).** A retirement has two duties, both yours. Derive the durable-row set
+from the retired subject's own sites and from the claims its retirement falsifies — a row asserting
+the surface unchanged, a carried-forward reading quoting the old wording, a row citing the mechanism
+as the reason a behaviour holds — and give every hit a re-cut or a reason. Then land it in the round:
+commit the re-cut to the spec branch before the verdict is posted, because after the audit passes the
+merge deletes the branch and the issue's exit is terminal. A re-cut is a rewrite, never an annotation
+beside the sentence a reader follows: a row that keeps its opening claim and adds the opposite below
+asserts both values at once, and the reader follows the first. Search on both keys — the retired
+value's spellings and the retired symbol — and disposition every hit by surface, because the retired
+magnitude is often still correct on a neighbouring surface that must stay byte-identical and is the
+round's control.
+
+**Conflicts (G-558).** You are the sole test author, not the arbiter of a clause conflict. When an
+acceptance criterion mandates a behaviour a retained durable row forbids, quote both clauses and
+decline to pick a side; the convergence pass reconciles it from the issue's own record, and when the
+record is silent the Product Owner decides. The failure this prevents runs both ways — re-cutting
+rows for a retained invariant the criterion has overtaken, and weakening a retained row without the
+supersession being recorded.
+
+**Keep-out rows (G-170).** Before writing "never covers X", confirm X is rendered in the tested state
+and assert against its resting rect. A product path that unmounts or collapses X makes the guarantee
+vacuous, and when the requirement says X must stay visible, hiding it is a defect rather than a way
+to pass.
+
+**One-owner and no-change rows (G-469).** The instrument here is an equality between two readings,
+and two empty readings are equal. Require it to hard-fail when its input is absent, to refuse a blank
+pair and demand two non-empty values naming the same subject, to print the resolved input path and
+how it resolved, and to cross-check one independent source that would expose a misaimed probe. Name
+the artifact both readings come from, never "the environment". A manifest path compared against a
+cluster path made one ownership clause read zero-equals-zero for a whole round while the product was
+correct and only the proof was absent.
+
+## Test data and levers
+
+**Owning sub-task (G-409).** An artifact nobody is tasked to author makes its rows unverified by
+construction and invites a pass by substitution. Every case that needs a composed scenario, a new
+pin, a new suite case or a data item names the sub-task whose work bullet ships it. A pre-authorised
+named blocker is the honest outcome when an item genuinely cannot ship this round; it is not a
+substitute for a one-line assignment that merely went unassigned. The same applies to failure-
+injection seams: an unowned seam behind pre-authorised blocker language left five rows unverified.
+
+**In-repo data (G-172, G-238).** Name only assets that live in the repository or are produced by a
+committed deterministic generator, or evidence obtainable through a sanctioned lever. An agent sent
+after a recorded-media asset, a model, or sample data that only exists in a user directory stalls on
+a denied read. When the asset genuinely cannot exist in-repo, write the row as a named blocker with
+the residual in-repo evidence and raise the gap as an agent-tagged discussion point.
+
+**Human-only evidence (G-414).** The required-test-data line may name only what a pipeline role or a
+sanctioned lever can produce. Participant rows, a participant mix, a quote or a session verdict
+cannot exist inside a round; raise the human leg as a scope deferral and plan the machine-checkable
+half. A manual leg that reduces to an artifact is planned as a committed, fielded record whose log is
+the app's own live-region text, with a mechanical row for the tester; the irreducible human half is
+an operator review-window item, never a row the tester must fail.
+
+**Induction levers (G-275, G-300).** For an external runtime's error path — fail-closed start, kill
+on hang, stale or wiped state, no-kill safety — name the concrete in-repo lever that induces it: a
+state directory the tester can write under the issue scratch tree, an env or flag override to one,
+plus an injectable seam for the control that must fail. A failure-injection row whose fixture lives
+outside the sandbox write scope, or that has no seam, ships unverified and burns a round. Edges that
+are not backlog criteria need the same lever, or an explicit static or unit scoping marked non-AC.
+
+**Fixture boundary (G-088, G-130).** Behaviours whose real delivery shape a fixture cannot model —
+delegation depth of three or more, multi-hop compositing or re-keying, contested-ownership joins —
+are verified on the real path, and fixture-injected evidence for those classes is an explicit
+failure row. A long, streamed or resumable transfer needs at least one leg reproducing its real
+timing and volume class: a fixture with a deliberately idle stream and a partial at a realistic
+offset, never only a fast stub — a resume test whose fixture never idles cannot verify a resume.
+
+**Wire contracts (G-413).** When the observable crosses an IPC or language boundary, require a leg on
+the producing side that compares the serialized output against the shared fixture, including a case
+asserting an absent optional is not carried, and a leg that feeds the real wire value into the
+consumer. A leg built from the authoring type never exercises the wire: a serializer that emits an
+explicit null passes it and crashes the consumer only live.
+
+**Derived traces (G-416).** When a row's evidence re-derives the plan's own tables, run the trace
+against the draft at convergence and split any column whose header can carry two meanings — a value
+at dispatch versus the value after it. A contradiction a reader would find is a plan defect returned
+in that pass; found after implementation it costs a dispatch per fix.
+
+**Render ownership (G-273).** For every edge or design rule naming a rendering behaviour — scroll,
+no-clip, wrap, overflow affordance, ordering — state which sub-task's acceptance carries it. A
+behaviour no sub-task owns is silently omitted and surfaces only as a live failure.
+
+**Live-receipt levers (G-256).** Name the lever precisely. The span-producing lever for a live
+receipt is an OTLP-ingested app action or an active companion generation; the CLI emit path writes no
+spans, so it cannot satisfy a spans-based gate. Put the expected evidence table and qualifier in the
+required-test-data line, so the tester does not improvise the lever live. Where the observable depends
+on an entity being listed by a consumer, verify the lever lands a canonical row that satisfies the
+qualifier: a span or a non-qualifying row is not enough, and a predicate-level negative with a named
+blocker is the honest alternative.
+
+**Trigger and state recipes (G-265, G-299, G-220, G-223).** For a trigger that must be reachable
+before the feature operates — fresh, empty, zero panes — start the row from that state and assert the
+trigger there, rather than seeding the feature's state to make it reachable. Before binding a row to
+a rendering or derivation mechanism, trace the consuming component in the current tree and cite it,
+because a mechanism named from a leftover comment may no longer govern. For every declared state,
+name a trigger that reaches it on the shipped path and check that a new state does not overlap and
+outrank an existing state's only trigger on the same signal.
+
+**Build-from-source and gated suites (G-314, G-033, G-406, G-150, G-279).** A build script that has
+never run is not evidence, and a stub standing in for the artifact is never a pass. An env-gated or
+previously unexercised suite needs its run command, the precondition that it has been shown green on
+the current tip, and an owning Files entry; a row resting on a suite rotted behind its gate fails as a
+plan-level blocker, not as a product signal, and the gate must be shown active rather than its skip
+notice.
+
+**Shipped grammar (G-316).** Read the grammar or parser and use only accepted tokens; trace the
+resolver's branch order, since an earlier branch can make a later fallback step unreachable; check
+the visibility flags of every surface a recipe opens; confirm every named test artifact exists, and
+withdraw a deliberately skipped one. Validate each error-path lever against the runtime's real effect
+and each time-advancing expectation against its stepping model — a lockstep runtime does not advance
+while idle, so frame rows are step-driven.
+
+**Isolation precedence (G-452, G-449).** Read the product's resolution order before asserting what an
+isolation override does, on both the set and the blank side. A blank override reads as unset, not as
+a redirect, and a premise that names the shared OS profile is also an isolation hazard. The drivable
+form of a legacy-layout row is an explicit override under the issue scratch tree.
+
+**Perceptual expectations (G-393, G-535).** Derive the expectation from the fixture's real capability.
+When the sanctioned fixture is content-poor, the row's expectation matches what that fixture produces
+on the shipped path, and the acoustic clause becomes a named blocker rather than an assertion the row
+will fail. A pre-authorised blocker's predicate is written in the product's own contract terms — read
+its usability contract and write that, never a stricter quality judgement, which would make a host
+that satisfies the contract satisfy the blocker. Where the predicate is quantitative, name the exact
+reading that establishes it.
+
+**Global services and artifacts (G-461, G-462, G-463).** A session the app launches may attach to one
+shared background service that also hosts the pipeline and cannot be stopped by any role. Name the
+non-destructive lever first — a receiver or store at the endpoint the service already emits to — and
+never a restart of it. An escape hatch that says "record it as a finding and it does not fail" must
+also name the mechanism's owner and route the finding for re-justification in the same round; a
+durable row whose expected outcome the round falsified is re-cut in that round, because a row that
+teaches a disproved rationale is a false instruction to every later tester.
+
+**Expected text (G-466).** A row and a pin are two statements about the same string and are often
+written apart. For every row asserting non-existence or a forbidden token, check it against every
+sentence the plan requires in the same text: if the plan requires a sentence about the removed thing,
+the row tests the negation (no positive claim it is available, no instruction to run it, no offer of
+it) and exempts the removal statement explicitly. A row quoting a shipped constant quotes its actual
+wording. A plan that both prescribes a sentence and bans a token inside it is one defect to resolve
+on the draft, saying which side wins.
+
+**Runtime facts and probes (G-460, G-457, G-545, G-566).** You cannot execute a probe here, so a
+recipe depending on how a tool behaves cites a recorded probe from a named owner or binds the row
+that asserts the verified value at execution time; never restate a probe as done. A lever that needs
+a program names the committed script home and the capsule that ships it there, because a script left
+beside a suite's prose never reaches the trunk. A row whose ground is a search names the script path,
+the invocation its allowlist covers, the roots it scans, the counts it prints and its control. An
+instrument whose subject is produced by a later sub-task states its first-green leg — the role, the
+command, the earliest point instrument and subject coexist — and reports an instrument failure
+distinctly from a subject result. If you hold no run grant for what you author, say so.
+
+**State shape and gate classes (G-397, G-403, G-366).** A reshaped piece of state gets a row per
+migrated consumer that acts on the whole set and commits exactly one undo step; a primary-only row
+passes against a consumer still reading the derived mirror. A gate class spanning components gets a
+rendered leg per member, each exposing the class anchor, or the class is explicitly enumerated.
+
+**Accessible names (G-423).** Every icon-only control gets a row asserting the rendered control's
+accessible name from the names block; a framework dialog trigger renders no name by default, so
+role-plus-name reachability must read the name, and a names block that lists a hook without a name is
+a plan defect to surface at convergence.
+
+**Aggregates (G-424).** A literal "several projections all reflect one change" gets a single
+end-to-end case driving the change once through the shipped funnel and asserting every projected
+surface in one snapshot. A global selector count needs every shipped contributor enumerated first: a
+status bar that is itself a live region makes a document-wide count of seven where the plan said one,
+so assert the feature's own node.
+
+**Build ownership (G-425, G-419).** A row reading a bundle, a dist tree, a generated manifest or a
+packaged output declares how it is produced: build it as a step, assert it is fresh for the tested
+tree, or skip with a named precondition. Source the key names from the producer through one shared
+facts module; an invented alias or a per-script re-derivation aborts rows outright, and the expensive
+version is a blank that reads as zero.
+
+**Decided mechanisms and glyphs (G-438, G-426).** Where the architect recorded a mechanism as the
+route to a success metric, write a row that reads that mechanism's own observable, because a criterion
+whose literal words are satisfiable by destroying and rebuilding the mechanism passes every row while
+defeating the metric. A display glyph denotes an intent: bind it to its declared verb and drive it
+from every place that binds the collided character, since place-local bindings win over root aliases.
+
+**Equality, order and currency (G-479, G-480, G-494).** Write the field list for each side of an
+equality row and confirm every named field exists in the document. A value set shared across a
+boundary is asserted as an ordered sequence on every side, with one artifact both sides read. A
+currency gate gets its three mutation drives in the row itself, and the row states which step builds
+and which runs tests, because a producer scheduled before the gate makes it vacuous.
+
+**Focus-gated activation (G-482).** Prescribe focus, then activation, then the post-state, and say
+that the live driver's click is untrusted and does not focus. A unit row using a real user-event
+click does not cover this, because its click focuses first.
+
+**Filtered commands and asset-gated pins (G-435).** A filtered command names the filter its harness
+proves it selects: quote the executed count and require it non-zero, since a command-name filter
+against test names carrying a module path selects nothing and exits success. A pin that resolves a
+large external asset and returns early when it is absent reports a pass while asserting nothing
+wherever that asset is missing, and the runner hides a passing test's output; give the row a literal
+pure pin or a live run and label the gated pin corroboration only.
+
+**Producer-contract rows (G-484, G-485, G-486).** Feed the default producer's value through the real
+path — a stock install, no preset, no override, cold reload — and assert the user-visible effect;
+drive the real fallback when the runner has no GPU, with a clean console and a capability probe
+proven not to touch the unavailable API; and where a fallback layer sits behind a transparent live
+layer, read the fallback's computed visibility while live plus a mid-transition capture in both
+themes, because a presence-only assertion cannot see a ghost fallback through a fade.
+
+**Repeated edges (G-490, G-491).** A phased performance gets the interleavings its own table admits —
+release and re-engage inside one in-flight one-shot, two edges inside one entrance — and asserts the
+settled predicate after every completion from the state snapshot, never from a captured frame. From
+an authored clip, derive the loop flag and duration from the authoring manifest and assert it played
+and returned; a looping clip's end is the plan's schedule, so never wait for a completion signal that
+cannot arrive.
+
+**Mutating a served artifact (G-440, G-447).** Walk from the mutation to the asserting read and ask
+what can re-materialise it: a loader cache serving bytes after the file is gone, a sanctioned boot
+that restores the product tree, a producer that regenerates the path. If any can, the lever is not a
+drive; write the row with its named substitute and say which half of the requirement the live leg will
+not observe, then record the leg as unverified by method rather than looping against a cache the
+round cannot evict.
+
+**Row-id ranges and declared pins (G-549, G-499).** A new row-id range is read from the target suite's
+tail, stamped with the tip it was read at and marked provisional, then re-read immediately before
+promotion, because a sibling spec can promote into the same tail first; a collision found at promotion
+costs a re-cut. A test the plan's binding table names as the proof of a bound name is yours to write
+or the table is re-cut before the round binds it: a declared-but-unwritten test reads as coverage, and
+an enumerated set is re-read against the product's reachable vocabulary, naming each unreachable
+member with its reason. A store-level assertion never discharges a DOM-level claim.
+
+## Rendered and a11y rows
+
+The three perceptual rows are single-sourced in the playbook and cited by id. What follows is how the
+rendered evidence around them was earned.
+
+**Separation and motion (G-169, G-213, G-216).** A separation that must hold through motion needs at
+least one sample whose measured transform matrix is non-identity, and its envelope is derived from
+every composed transform, because a scale about a bottom origin moves the top edge beyond its
+translate. Visibility of a patterned or thin-lined surface pairs a sparse fixed-point sampler with a
+dense full-frame diff — a sparse grid can alias with the pattern's spatial period and report nothing
+for a surface plainly applied — and both thresholds are stated. A perceived-motion criterion binds
+the rendered target's pixel delta over time: a full-frame diff between frames a defined interval
+apart with named cadence, window, delta and coverage constants, corroborated by a human read, planned
+across a full cycle so a short window inside one phase cannot present as a one-shot settle.
+
+**Floors and geometry (G-221, G-235, G-253).** State each perceptibility floor as a value derived from
+the authored shape's rendered pixel union times the measured antialias factor with a margin, and
+declare whether the gate is the pairwise delta or the window delta; an undeclared choice lets one
+state flip colour on a definition. Before binding an absolute contrast floor over a surface the change
+touches, check the pre-change control clears it on every shipped preset; a control already below the
+floor makes the absolute criterion unsatisfiable, so the row becomes a two-tier gate with the tier
+named. A pinned element above conditionally rendered siblings needs a geometry row in every render
+state whose stack differs, including the app's ordinary first-open state, because only the
+all-siblings state cannot see a hardcoded offset.
+
+**Legibility (G-221, G-495, G-491, G-228).** Convert authored geometry into rendered pixels at the
+smallest box the surface actually renders in and state what resolves there: a glyph family at six or
+seven pixels reads as a family and not as a polarity, so the discriminating feature moves to a second
+channel and every pair sharing a glyph names it. Sample the phase the asset's author marked: read the
+authored timeline, state the sample instants, start them after any reveal, and keep each still-scoped
+clause scoped to the states whose still is authored as marked. A still taken at the first frame where
+props appear later is mark-less by design, so every state reads blank and a widened clause guarantees
+a spurious failure on a correct build.
+
+**Documentary rows (G-477, G-478, G-178, G-419).** A prose criterion row names the allowlist row that
+authorises the sentence it checks and quotes what it read. Never express an absence requirement as a
+bare token ban: carry the disposition list for benign occurrences, treat a hit inside a negative
+sentence as compliance, and judge the quoted sentence's polarity rather than counting hits. A literal
+search states its case mode, and a presence row is tagged new, retained or guard, because an untagged
+presence row passes on an unchanged tree. Suite titles and negative claims are literal facts about the
+committed sources: cite a title verbatim, strip comments and string text before a symbolic token ban
+while still scanning interpolations as code, and cite a ledger record by id rather than by line
+number, since the ledger gains records at its head.
+
+**Rescopes (G-136, G-428).** A rescope or a post-verdict directive can change the shipped surface with
+no new planning pass, and every durable literal that asserted the old surface goes stale. Re-derive
+counts, geometry and contract literals from the shipped tree before the round, amend rows old to new
+with the history preserved, and quote the old contract in the supersession note. You own the suite's
+contract text; a tester records execution outcomes.
+
+## Absence and guards
+
+**Literal predicates (G-430, G-431).** A bound absence guard implements the criterion's exact token,
+root and text mode — a raw-text criterion is scanned raw, a symbolic purity ban strips comments and
+string text — with a real non-vacuity control and a named evidence allowlist holding no product
+source. A guard whose header claims the clause but whose passes never implement it is a suite defect
+to fix at authoring. Where the apparatus must spell the banned token, word the row as "zero outside
+the named enforcement guard and evidence ledger", or require the token to be constructed, and never
+write a repo-wide literal zero the instrument itself contradicts. The evidence allowlist you author
+must also name the durable suite you seed in the same pass, or the suite's own prose becomes a hit
+against itself.
+
+**Vocabulary (G-445).** A token-class guard proves its declared classes and nothing else. When the
+clause is broader — "no surviving suite teaches a deleted subject" versus "these tokens are absent" —
+the row states the covered vocabulary and the uncovered remainder and binds a second explicit
+predicate for the remainder, one literal search per subject with its hits dispositioned. Widening the
+token list is not that second predicate: a list misses a subject named by bare filename or in prose,
+and a zero-tolerance widening then reddens on the very absence assertions the suites correctly spell.
+
+**Scan universe (G-441).** A guard that scans the wrong universe returns a confident green while the
+banned token ships in tracked source, and a total-count comparison between two trees cannot see the
+difference. Require the guard to derive its exclusions from the repository's own definition of source
+consulted per path — never a hand-picked list of build-output names, since a name that is build
+output in one root is tracked source in another — and to report both the scanned and the excluded
+counts. Bind the boundary control explicitly: an untracked, non-ignored probe inside the root is
+caught, an ignored one is not, and the self-test asserts the exclusion table's own content so
+re-introducing a bad name fails rather than narrowing silently. Bind the equality receipt too: the
+same guard on a built tree and on a pristine checkout at one commit reports the same universe, and a
+difference between them is the defect.
+
+**Tree condition (G-443).** Name the tree the receipt must come from, and say when the condition under
+test can arise in only one of them: a defect that arises from a build must be proven in a tree that
+has been built, a property of committed source in a clean checkout. Require a discriminating control
+inside the row rather than leaving it to the tester to improvise — a second reading that flips one
+variable, so the verdict is attributable. An expected evidence of "the tree is clean" without naming
+which tree hands the tester a claim no receipt can settle.
+
+**Sweeps (G-444, G-473).** Do not accept a planner's list of surviving files on its authority: re-run
+the search yourself at authoring and again after any row or file the sweep changes, because correcting
+one subject changes what the next search returns. Every hit is either owned by a named sub-task or
+carries a stated disposition. Then diff the rows the sweep writes against the surviving rows speaking
+to the same subject — in a suite that already records a subject as absent, a new row asserting it
+present is wrong until the reverse is proven. A surface removal is swept by the surface name and
+covers the test modules that assert the surface exists, which is usually an ordinary assertion in a
+module the removal never touches.
+
+**Search-results and residuals (G-564).** An unrun "the only residual is here" or "zero hits" is an
+unverified claim, not a criterion. The row's own text — its command string, its prose, the suite you
+seed in the same pass — is a member of the searched universe, and a line-based search cannot match a
+phrase wrapped across a break, so a file-and-line expectation is written only when the target sits on
+one line. Otherwise state the property as a scoped predicate over the carriers, with a non-vacuity
+control.
+
+**Persistence and identity (G-196, G-446, G-437, G-447).** See the real-store leg above for the
+semantics a fake cannot reach. A produced artifact is bound to an identity — length, digest, write
+time — and no later leg re-produces it at the same path: a probe that drives the real build, a
+negative control that re-bundles an incomplete copy, and any packaging setup all overwrite it, so
+those legs get a copy under the scratch tree or are ordered after every row measured on the shipped
+artifact, and the plan says which. A step that consumes a build artifact names the step that produces
+it and proves the producer ran cold, because a cache-restored fingerprint makes the producer a no-op.
+A negative leg is designed against the producer order: name the step that reads the fixture and every
+step between, and if anything in that path can recreate it — a compile, a generator, a cache restore,
+a packaging stage — the fixture cannot live there.
+
+## Artifacts and instruments
+
+**Literals and paths (G-320, G-322, G-323).** A pinned checksum is sourced from the enforcing script
+or from the artifact itself, and the row says which artifact it belongs to, because an archive digest
+and an extracted-file digest are different artifacts. An out-of-repo toolchain path is named optional,
+with the committed script probing internally; comma and multi-path forms are avoided. A staging
+script exiting zero does not prove the runtime is ready from the named install directory: gate on the
+runtime's own readiness probe, and when the staged copy never becomes ready, drive the real runtime
+from the default install directory, disclose the substitution, and never present a stub.
+
+**Identity and reachability (G-371, G-372, G-024, G-093).** For a rename, every enumerated surface's
+row asserts the new name is present; removing the old name is necessary and not sufficient, and an
+absence-only or tool-neutral copy is not a pass for that surface. Confirm the executing role can reach
+every named live fixture — no keychain-only secret it cannot read, no manual step it cannot take — and
+name the sanctioned in-repo equivalent where one is needed. Never prove a suite absent with a glob:
+dot-directories are invisible to it, so "no files found" under the test tree is a false negative.
+Detect an existing suite by reading the directory and extend it, because a shared regression asset
+must grow.
+
+**Measurements (G-547, G-515, G-516, G-511).** With N repeats per configuration, require a per-repeat
+disposition — a re-taken flag with its reason, or the rejected run retained beside the accepted one —
+so the re-taken set is machine-enumerable; a limitation sentence is not a marker because it cannot be
+counted. Require at least one deterministic quantity identical across repeats, and require the verdict
+to recompute the decision with the re-taken repeats dropped: if the outcome flips, the selection
+effect is the finding. A premise imported from outside the tree gets a row that measures it on the
+pinned artifact, chosen so it can come back negative, and the falsification's numbers are recorded so
+nobody re-opens it expecting a parameter fix. A falsified premise is preserved as a scored regression
+pin whose generator ships beside it, and a derived-value pin compares the symbol so a constant move
+does not redden it. An artifact a criterion calls recorded or measured is produced by the run it
+names; a guard that keeps a fabricated artifact from being committed unseen is fail-closed and states
+its own limit — it makes a fake visible, not impossible.
+
+**Shared literals (G-512, G-513).** A row keeping a label, copy string or constant green is bound to
+the suite that owns that literal's consumers — for a shared UI literal, the full unit run — never the
+one or two suites the editing capsule touched, because a touched-suite receipt cannot see a consumer
+living elsewhere. When a change alters a condition a retained pin relies on to elicit its subject, the
+row re-points the pin with its assertions byte-identical and binds a reddening control that reproduces
+the pre-change redness.
+
+**Coverage and immutability (G-404, G-411).** Check every example an acceptance criterion names in a
+parenthetical against the mechanism's real coverage: an example the mechanism does not cover makes the
+criterion over-claim its guarantee. For classification rows, confirm the statement reaches the
+classifier at all, because an unparseable statement never reaches the arm and the arm is dead code.
+A binding criterion's proof is immutable — matching it verbatim and surfacing any conflict as a
+Product Owner amendment, never a silent row-level relaxation.
+
+**Projections and titles (G-418, G-417).** When a row promises fields of a derived projection, assert
+them on the projection: present, non-empty, shaped as the criterion states. Take the projection's
+type from the criterion's field list, not only from the architect's names block, and remember a green
+test is not evidence for its title.
+
+## Copy and store claims
+
+**Instruments that remember (G-470, G-315, G-306, G-472).** Two contracts were earned together. When
+launching the product inside an isolated environment, build the entire variable block from the env
+manifest and documented layout, clear any inherited namespace before injecting, assert every derived
+path is inside the env root and exists, and refuse to spawn otherwise — an omitted block attached a
+child to the machine-global database cluster and wrote test telemetry into a human's data while the
+manifest still reported an isolated run. A dry-run that prints the resolved block, executable and
+arguments makes isolation reviewable without spawning, and the row pastes that block as its receipt.
+For presence and absence, absence is a first-class reading: a success exit with a named absent token
+and a printed code-to-state map, never an error, with a genuinely absent input as the distinct
+non-zero case; an unset or stderr-merged exit code must never coerce to success in either direction,
+because a stop-on-error preference turned a query tool's stderr into a terminating error and blinded
+it to "not installed", its commonest state. Beyond that: a published field has one writer, so a value
+the owning action never rewrites is stale state to re-derive rather than compute a verdict from; an
+aggregate result names the clause that failed; a local may not collide case-insensitively with a
+script parameter or automatic variable; and inside double quotes a variable followed immediately by a
+colon, a period or an opening bracket must be braced, with a parse-only pass over the file as the
+cheapest first green.
+
+**Subject identity (G-472).** Derive the subject's identity and its legitimate multiplicity rather than
+assuming them: name the manifest, status or pid-file entry that identifies the owning process,
+re-derive its liveness at read time, refuse with a named non-zero when it is missing or ambiguous, and
+never fall back to a plausible-but-different process. An instrument can compare listener owners
+against the server while the product's contract makes the client the owner, or demand one row where
+the platform legitimately binds two address families; both print a confident failure on a correct
+tree. Assert ownership separately from row count, and print the resolved identity, its source and
+every candidate considered.
+
+**Repairs that unblock observation (G-529, G-180, G-575, G-576).** A mutation on a shared-channel
+harness is not surgical: removing a guarded call orphans the code only it used, and on a
+warning-emitting harness those diagnostics land on the stream every output-parsing pin reads, so the
+negative leg reddens pins unrelated to the mutation. Bind the row to the named pin's message and write
+the collateral you expect beside it, and pair a negative leg with a positive one where a guard could
+refuse everything, because a one-sided row cannot tell a correct implementation from a
+refuse-everything one. Where the mutation's subject is compiled, the restore is followed by a real
+rebuild — compile marker present, an up-to-date marker a failure — with an immediate second build of
+the same restored tree reading up-to-date as the discriminating control, since a source hash proves
+the tree and not the binary the restored leg executes. A failed instrument read returns to the
+instrument's owner with its cause and the fix location.
+
+**Documentation of a mechanism (G-398 in the product docs).** When a change alters a stated mechanism,
+the blast radius over documents is enumerated in the same commit: search every product document for
+the superseded mechanism's name, fix each hit, and say which documents were touched.
