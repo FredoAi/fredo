@@ -17,6 +17,7 @@
 //!    is declared for the package root, `HEAD` and the RESOLVED REF, so a source
 //!    edit and a ref-only move both re-run this script.
 
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 #[path = "src/build_identity.rs"]
@@ -183,14 +184,59 @@ fn git_path(pkg: &str, path: &str) -> Option<String> {
 
 /// Is this a LINKED worktree (a `.worktrees/<N>` checkout) rather than the primary
 /// one? The git dir and the common git dir differ exactly when it is.
+///
+/// **The two answers are not spelled the same way.** Measured on this host,
+/// `--git-dir` answers `C:/Code/fredo/.git` while `--git-common-dir` answers
+/// `../../../.git`, so a raw string comparison reports the PRIMARY worktree as
+/// linked — and `tree_member`'s `trunk` branch becomes unreachable, so the operator's
+/// own checkout names the repo directory instead of `@trunk`. Both sides are
+/// therefore resolved to the ABSOLUTE form first (the same `--path-format`
+/// discipline `git_path` uses for CF-3) and lexically normalised before comparing,
+/// with the plain form kept as the older-git fallback so a mixed pair still compares
+/// equal.
 fn is_linked_worktree(pkg: &str) -> bool {
     match (
-        git_stdout(pkg, build_identity::GIT_DIR_ARGV),
-        git_stdout(pkg, build_identity::GIT_COMMON_DIR_ARGV),
+        git_dir(pkg, build_identity::GIT_DIR_ARGV, "--git-dir"),
+        git_dir(pkg, build_identity::GIT_COMMON_DIR_ARGV, "--git-common-dir"),
     ) {
         (Some(dir), Some(common)) => dir != common,
+        // Fail SAFE, as before: an unreadable side keeps "not linked", which can only
+        // mislabel a linked worktree as `trunk` — never the reverse.
         _ => false,
     }
+}
+
+/// One `rev-parse` directory answer, resolved to a canonical form: the ABSOLUTE
+/// spelling when git supports `--path-format` (the flag must follow `rev-parse`),
+/// else the plain spelling — and either way normalised against the package root, so
+/// `C:/Code/fredo/.git` and `../../../.git` are ONE path.
+fn git_dir(pkg: &str, plain: &[&str], flag: &str) -> Option<String> {
+    let absolute = ["rev-parse", "--path-format=absolute", flag];
+    if let Some(answer) = git_stdout(pkg, &absolute) {
+        return Some(normalise_against(pkg, &answer));
+    }
+    git_stdout(pkg, plain).map(|answer| normalise_against(pkg, &answer))
+}
+
+/// Lexical normalisation of a git path answer against the package root (the build
+/// script's CWD): `..` segments are collapsed and separators unified, with NO
+/// filesystem access — so it works for a path that does not exist and cannot fail.
+fn normalise_against(pkg: &str, answer: &str) -> String {
+    let answer = Path::new(answer);
+    let joined: PathBuf = if answer.is_absolute() {
+        answer.to_path_buf()
+    } else {
+        Path::new(pkg).join(answer)
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::ParentDir => { out.pop(); }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.to_string_lossy().replace('\\', "/")
 }
 
 /// Run `git -C <pkg> <argv>`, returning `(success, stdout, stderr)`.
