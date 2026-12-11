@@ -4,7 +4,7 @@ The rule-home map the plan's `### API Contracts` section 2 defines, plus the AC2
 Committed inside the merged diff: a table of destinations that exists only in a timeline comment is
 not a destination.
 
-**Status: landed with the trims.** `software-architect` 118,929 → 39,9xx, `developer` 78,794 →
+**Status: landed with the trims.** `software-architect` 118,929 → 39,889, `developer` 78,794 →
 27,570, `auditor` 47,135 → 28,513 bytes; every pre-trim heading and every pre-trim `G-NNN` id still
 cited (P1/P2 below); the delta predicate reads `hits=51 new=0` at the tip, with all 89 baseline
 regions dispositioned.
