@@ -23,8 +23,73 @@ every QA row that cannot be driven as written:
 
 Run it before `transition planning → implementation`; fix every `PROBLEM:` line
 first. Exit codes: **0 = drivable**, **1 = not drivable**, **2 = error**.
-`-WarnOnly` reports problems but exits 0 (advisory). `-SelfTest` runs the three
+`-WarnOnly` reports problems but exits 0 (advisory). `-SelfTest` runs the thirteen
 built-in controls.
+
+### The planning-order + number-marker pin (Spec #3404)
+
+The same script is also the STRUCTURAL PIN for the plan's shape — the thing that
+reddens when the triage step is moved after Domain Model, or when either number
+marker disappears. It asserts the shape on two artifacts, with **deliberately
+different tolerances**, and each takes its own `PROBLEM:` family so a correct
+implementation cannot be reddened by the other arm's rule:
+
+- **Template arm** (`Test-TemplateOrder`) — runs ALWAYS, and resolves
+  `docs/agentic-pipeline/templates/triage-plan-template.md` from `$PSScriptRoot`
+  (two levels up, the same root convention `check-playbook-ceilings.ps1` uses, so it
+  measures identically in the repo root and in a `.worktrees/<N>` checkout). It
+  requires the template's `## Software Architect` to OPEN with the subsection whose
+  normalised heading prefix is `triagecensus`, and both markers to exist: the triage
+  marker (`- **Triage total:**` plus a `story point` tail) and the canonical size
+  marker in `## Staffing Plan` (`- **Effort:**` plus a `story point` tail). A
+  **PLACEHOLDER token is accepted and a digit run is NOT required** — the template is
+  a scaffold, and a digit in it would become a default spec size for every A2A file
+  seeded from it.
+- **Plan arm** (`Test-PlanOrder`) — runs ONLY over a document carrying the FULL plan
+  skeleton: all seven required `##` headings must be **PRESENT**, and the test is a
+  SUPERSET, never an exact count (the posted `## Triage Plan` body begins with a
+  title heading and the A2A file ends with `## Discussion`/`## Convergence`, so both
+  real artifacts carry MORE than seven — an exact-count read would judge neither of
+  them and would be vacuous by construction). A document carrying a SUBSET (a QA
+  fixture, a fragment draft, a fix-plan extract) is **not judged and produces no
+  line**. On a full skeleton it asserts the same heading-identity order AND both
+  markers on the plan: the triage marker in the **FIRST** `###` subsection of
+  `## Software Architect`, and the canonical size line (marker + **digit run** +
+  `story point`) in `## Staffing Plan`. An absent marker and a still-placeholder
+  marker both refuse — so "both numbers are recorded" is enforced by a refusal, not
+  by a template instruction alone.
+- **Heading identity, never text position** — headings match on a NORMALISED PREFIX
+  (lowercase, alphanumerics only), mirroring `domain/doc.rs` → `section_key_matches`,
+  so a suffixed heading (`### Requirements (EARS)`) matches and a RENAMED one does
+  not. A census moved to SECOND is still refused even though the heading is present.
+- **The line-class filter — ONE shared helper for BOTH marker arms.** Marker presence
+  is read from ORDINARY BODY LINES only: a line whose trimmed text starts with `>`
+  (a blockquote) is ignored, and so is any line inside a triple-backtick fence. The
+  shipped template's `## Staffing Plan` carries an explanatory blockquote that quotes
+  the size marker, and `ensure_triage_a2a` copies it into EVERY A2A file — without the
+  filter the plan arm would refuse a correct plan and the template arm would pass on
+  prose alone. **Declared boundary:** an INDENTED code block is not detected and is
+  out of scope for this filter.
+- **Polarity (unchanged):** 0 = clean, 1 = refused, 2 = could not judge. A missing or
+  unreadable template is exit **2** and is taken BEFORE the two composed child gates
+  (`RESULT: ERROR (template unreadable: <path>)`), so neither `$uiCode -eq 2` nor
+  `$a11yCode -eq 2` can swallow it; under `-WarnOnly` it degrades to `RESULT: WARN` +
+  exit 0. Every new `PROBLEM:` joins the SAME merged list the children append to, so
+  `RESULT: DRIVABLE (no undrivable QA rows)` still prints only when everything is
+  clean.
+- **`-SelfTest` runs THIRTEEN controls** (`RESULT: CLEAN (13 controls)`) and the
+  harness pin asserts that exact string: C-1..C-3 are the pre-existing QA-data-row
+  controls, C-4 the shipped template (green), C-5 the pre-change order and C-6 a
+  census moved to second (both refused — C-6's input still CONTAINS the heading, so
+  only identity matching can refuse it), C-7 the triage marker deleted, C-8 the
+  template's size marker deleted, C-9 a full skeleton with the triage step after
+  Domain Model, C-10 a 3-section fragment (not judged), C-11 a full skeleton with the
+  triage marker absent AND the size marker still a placeholder (refused naming both),
+  C-12 a full skeleton whose only size line is the copied blockquote, C-13 the
+  template's real scaffold line removed leaving only that blockquote. Every control
+  drives the SAME predicate the real tree is judged by — there is no parallel
+  implementation in the test, and every refusal control is aimed at a MUTATION of the
+  shipped template or of an inline full-skeleton plan, never at a second predicate.
 
 ## 2. Product-subtree diff
 
@@ -92,7 +157,7 @@ refuses a plan whose design decision was SKIPPED rather than recorded:
   (`- true: <claim> | row: <id>` / `- false: <claim> | row: <id>`).
 
 Run the census before `transition planning -> implementation`. `-SelfTest` runs the eleven built-in
-controls of this gate (the census keeps its own three). The record formats are the contract in
+controls of this gate (the census keeps its own thirteen). The record formats are the contract in
 `docs/agentic-pipeline/playbooks/ui-ux-expert.md` ("The design record").
 
 ## 6. UI structure retained
