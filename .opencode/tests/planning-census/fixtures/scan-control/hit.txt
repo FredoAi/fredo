@@ -1,0 +1,11 @@
+Non-vacuity control for the retired-order-spelling scan (spec #3404).
+
+This file deliberately contains ONE retired spelling, so that
+`SCAN(.opencode/tests/planning-census/fixtures/scan-control, .../tokens-retired-order-spellings.txt)`
+must read `HITS: 1`. A scan reading 0 here is a FAILED INSTRUMENT, not evidence that the spellings
+are gone from `docs/agentic-pipeline`.
+
+It sits OUTSIDE every scanned root (`docs/agentic-pipeline`, `.opencode/scripts/pipeline/src`) by
+construction, so it can never be a self-hit against the absence row it controls (G-431).
+
+## Scope & intent
