@@ -38,6 +38,31 @@ use crate::prelude::*;
 // A re-dispatch OVERWRITES the role's record and CLEARS its marker (the
 // supersession is resolved); the event log keeps both facts append-only.
 
+// ── The join key (Spec #3361 — which session spent these tokens) ─────────────
+//
+// The dispatch record says WHICH role/phase was told to read WHICH commit; the
+// telemetry store says how many tokens a SESSION spent. Nothing joined them, so
+// per-spec/per-role/per-phase token burn was invisible. The `session` field is that
+// join key, and it is one column of exact string equality against
+// `telemetry_spans.session_id` — never a role/phase/time-window/prefix match (an
+// inference would be a FABRICATED attribution, which AC-2/AC-5 forbid more strictly
+// than a missing one).
+//
+// The write side is FROZEN to three literals:
+//   "ses_…"        — the session id verbatim (the value the `subagent` tool result
+//                    carries as `task_id`, the key a resume dispatch already knows)
+//   "unattributed" — a NAMED absence: the session could not be determined (with a
+//                    required reason on the `dispatch.session` event)
+//   "pending"      — the record was written before the role ran (the #3201
+//                    pre-write) and has not been settled yet
+//
+// The read side is LENIENT by design, and that is what lets a pre-change record
+// survive: an ABSENT `session` key is projected to the read-side literal `legacy`
+// (a named absence meaning "recorded before the field existed; its session was never
+// captured"). `legacy` lands in the `unattributed` bucket with `reason=legacy`, and
+// NO WRITER CAN EMIT IT — a serde `default` applies on deserialization only, so the
+// writer is structurally unable to omit the field.
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DispatchRecord {
     pub(crate) role: String,
@@ -51,6 +76,60 @@ pub(crate) struct DispatchRecord {
     pub(crate) round: u32,
     #[serde(default, rename = "recordedAt")]
     pub(crate) recorded_at: String,
+    /// The session this dispatch started — one of the three WRITTEN literals, or the
+    /// READ-SIDE `legacy` projection of an absent key (a pre-#3361 record). Never
+    /// `null`, never `""`, never omitted by a writer.
+    #[serde(default = "legacy_session_state")]
+    pub(crate) session: String,
+}
+
+
+/// The read-side literal for a record that predates the `session` field. It is a
+/// NAMED absence, never a guessed id, and no writer may emit it.
+pub(crate) fn legacy_session_state() -> String {
+    SESSION_LEGACY.to_string()
+}
+
+
+/// A session could not be determined — a named absence (requires a reason).
+pub(crate) const SESSION_UNATTRIBUTED: &str = "unattributed";
+/// The record was written before the role ran and has not been settled yet.
+pub(crate) const SESSION_PENDING: &str = "pending";
+/// READ-SIDE ONLY: the record predates the `session` field. No writer may emit it.
+pub(crate) const SESSION_LEGACY: &str = "legacy";
+
+
+/// The three literals a WRITER may emit. `legacy` is deliberately absent: it exists
+/// only on the read path, so the read-side projection can never be reached from a
+/// writer (which would collapse a derived absence into a declared one).
+pub(crate) const WRITTEN_SESSION_LITERALS: [&str; 2] = [SESSION_UNATTRIBUTED, SESSION_PENDING];
+
+
+/// Validate a `--session-id` value: a non-empty, whitespace-free opencode session id.
+/// The three reserved literals are REFUSED (typed error) so no writer can emit
+/// `legacy`/`unattributed`/`pending` as if it were an id — the read-side `legacy`
+/// projection stays unreachable from every writer, and a declared absence can never be
+/// smuggled in through the attributed door.
+pub(crate) fn validated_session_id(raw: &str) -> anyhow::Result<String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        anyhow::bail!(
+            "--session-id is blank — record the session id verbatim (observed shape `ses_…`), or settle the record as unattributed with `--unattributed --reason \"<why>\"`"
+        );
+    }
+    if value.chars().any(|c| c.is_whitespace()) {
+        anyhow::bail!(
+            "--session-id `{}` contains whitespace — a session id is one whitespace-free token; the join is exact string equality, so a padded value would match no span",
+            value
+        );
+    }
+    if value == SESSION_LEGACY || WRITTEN_SESSION_LITERALS.contains(&value) {
+        anyhow::bail!(
+            "--session-id `{}` is a RESERVED literal, not a session id. `unattributed`/`pending` are written states with their own routes (`--unattributed --reason`, or no flag at all), and `legacy` is a read-side projection of a record that predates the field — accepting it here would make a derived absence indistinguishable from a real id",
+            value
+        );
+    }
+    Ok(value.to_string())
 }
 
 
@@ -183,6 +262,9 @@ pub(crate) struct DispatchStatus {
     pub(crate) tip: Option<String>,
     pub(crate) why: String,
     pub(crate) recorded_at: String,
+    /// The record's `session` (the join key, Spec #3361). `None` for a marker whose
+    /// record is gone — an absence with no record to read, never a guessed value.
+    pub(crate) session: Option<String>,
 }
 
 
@@ -214,6 +296,7 @@ pub(crate) fn dispatch_statuses(issue: u32) -> Vec<DispatchStatus> {
             tip: tip_sha,
             why,
             recorded_at: rec.recorded_at,
+            session: Some(rec.session),
         });
     }
     // A marker whose record is gone (scratch cleaned, or a role never re-dispatched).
@@ -249,6 +332,7 @@ pub(crate) fn dispatch_statuses(issue: u32) -> Vec<DispatchStatus> {
                     _ => String::new(),
                 },
                 recorded_at: String::new(),
+                session: None,
             });
         }
     }
@@ -292,30 +376,41 @@ pub(crate) fn dispatch_lines(issue: u32, statuses: &[DispatchStatus]) -> Vec<(St
     statuses
         .iter()
         .map(|s| {
+            // The join key (Spec #3361) renders beside the targeted commit so a reader
+            // can see WHICH session this dispatch started — a dispatch whose session
+            // reads `pending` is visibly unsettled, and `unattributed`/`legacy` are
+            // named absences rather than blanks.
+            let session = match s.session.as_deref() {
+                Some(x) if !x.is_empty() => format!(" (session {})", x),
+                _ => String::new(),
+            };
             let text = match s.state {
                 DispatchState::Current => format!(
-                    "{} targeted {} — CURRENT (tip is {})",
+                    "{} targeted {}{} — CURRENT (tip is {})",
                     s.role,
                     s.target,
+                    session,
                     s.tip.as_deref().unwrap_or(&s.target)
                 ),
                 DispatchState::Stale => format!(
-                    "{} targeted {} — STALE: tip is now {}. The artifact this role was told to read may be gone, so a verdict may never arrive. Verify the artifact at the target before waiting; when nothing landed, declare it (`--action dispatch-superseded --role {} --reason \"<why>\"`) and re-dispatch against the current tip, stating in the brief what changed",
+                    "{} targeted {}{} — STALE: tip is now {}. The artifact this role was told to read may be gone, so a verdict may never arrive. Verify the artifact at the target before waiting; when nothing landed, declare it (`--action dispatch-superseded --role {} --reason \"<why>\"`) and re-dispatch against the current tip, stating in the brief what changed",
                     s.role,
                     s.target,
+                    session,
                     s.tip.as_deref().unwrap_or("<unresolved>"),
                     s.role
                 ),
                 DispatchState::Superseded => format!(
-                    "{} targeted {} — SUPERSEDED{}. This dispatch is VOID, not pending: re-dispatch against the current tip{}",
+                    "{} targeted {}{} — SUPERSEDED{}. This dispatch is VOID, not pending: re-dispatch against the current tip{}",
                     s.role,
                     s.target,
+                    session,
                     if s.reason.is_empty() { String::new() } else { format!(" ({})", s.reason) },
                     if s.recorded_at.is_empty() { String::new() } else { format!(" (recorded {})", s.recorded_at) }
                 ),
                 DispatchState::Unmeasured => format!(
-                    "{} targeted {} — UNMEASURED: {}. Treat this dispatch as unverified, never as current",
-                    s.role, s.target, s.why
+                    "{} targeted {}{} — UNMEASURED: {}. Treat this dispatch as unverified, never as current",
+                    s.role, s.target, session, s.why
                 ),
             };
             ("Dispatch:".to_string(), text)

@@ -23,6 +23,113 @@ pub(crate) fn run_superseded(a: &ActionArgs) -> anyhow::Result<()> {
 }
 
 
+/// `dispatch-session` — settle the join key of an already-recorded dispatch (Spec #3361).
+pub(crate) fn run_session(a: &ActionArgs) -> anyhow::Result<()> {
+    if !require_actor_recording(a)? {
+        return Ok(());
+    }
+    let issue = req_issue(a)?;
+    record_dispatch_session(issue, &a.actor, a)
+}
+
+
+/// `dispatch-session` — settle a `pending` dispatch record's `session` field, AFTER the
+/// `subagent` tool result told the Orchestrator which session it started. The record is
+/// written BEFORE the role runs (the #3201 guarantee), so a fresh dispatch cannot know
+/// its session id at pre-write time; this action is the second write point, and it is
+/// the only route from `pending` to an attributed id (or to the `unattributed` sentinel).
+///
+/// Non-gameable, mirroring `dispatch-superseded`:
+///   - an UNRECORDED role is refused (nothing to settle);
+///   - a `legacy` record is refused — it predates the field, so a settle here would
+///     write a session id no span can carry (a FABRICATED attribution);
+///   - a record already settled as a DIFFERENT value is refused — a dispatch starts
+///     exactly one session;
+///   - an identical repeat is a NO-OP (no event, no write).
+pub(crate) fn record_dispatch_session(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
+    let role = validated_role(a, "dispatch-session")?;
+    let reason = a.reason.as_deref().map(|s| s.trim().to_string()).unwrap_or_default();
+    if a.session_id.is_some() && a.unattributed {
+        anyhow::bail!(
+            "dispatch-session takes EITHER --session-id <id> OR --unattributed --reason \"<why>\" — never both. A session id and a named absence are different readings, and a record carrying both would be neither"
+        );
+    }
+    let session = if a.unattributed {
+        if reason.is_empty() {
+            anyhow::bail!(
+                "dispatch-session --unattributed requires --reason \"<why the session could not be determined>\" — a named absence with no reason is indistinguishable from a blank field, which is exactly the silence AC-2 forbids"
+            );
+        }
+        SESSION_UNATTRIBUTED.to_string()
+    } else {
+        let Some(raw) = a.session_id.as_deref() else {
+            anyhow::bail!(
+                "dispatch-session requires --session-id <id> (the id the `subagent` tool result carries) or --unattributed --reason \"<why>\" (a named absence)"
+            );
+        };
+        if !reason.is_empty() {
+            anyhow::bail!(
+                "dispatch-session --reason belongs to the --unattributed settle only — an attributed session needs no reason, and a reason on an attributed settle would blur a declaration with a measurement"
+            );
+        }
+        validated_session_id(raw)?
+    };
+    let Some(mut rec) = read_dispatch_record(issue, &role) else {
+        anyhow::bail!(
+            "no recorded dispatch for `{}` on #{} — nothing to settle. A dispatch is recorded with `--action dispatch --role {}` before the role runs; settling an UNRECORDED dispatch would assert a fact the machine never had",
+            role, issue, role
+        );
+    };
+    if rec.session == SESSION_LEGACY {
+        anyhow::bail!(
+            "the recorded dispatch for `{}` on #{} predates the `session` field (read-side literal `legacy`) — re-dispatch to capture it (`--action dispatch --role {} --session-id <id>`). Settling it here would write a session id that was never captured, and no span can carry it: a fabricated attribution",
+            role, issue, role
+        );
+    }
+    if rec.session == session {
+        println!(
+            "NO-OP: the dispatch for `{}` on #{} already records session `{}` — nothing to settle",
+            role, issue, session
+        );
+        return Ok(());
+    }
+    if rec.session != SESSION_PENDING {
+        anyhow::bail!(
+            "the recorded dispatch for `{}` on #{} is already settled as `{}` — a dispatch starts exactly ONE session, so a second settle naming `{}` is refused. Re-dispatch the role to record a new session",
+            role, issue, rec.session, session
+        );
+    }
+    rec.session = session.clone();
+    let path = dispatch_record_path(issue, &role)?;
+    std::fs::write(&path, serde_json::to_string_pretty(&rec)?)?;
+    // The phase is the RECORD's own phase (the dispatch's phase), read from disk rather
+    // than from GitHub: a settle must stay drivable on a scratch issue whose record
+    // exists but whose issue does not (the `tokens` contract's fixture rule).
+    let phase = if rec.phase.is_empty() { "unknown".to_string() } else { rec.phase.clone() };
+    let mut attrs: Vec<(&str, &str)> = vec![("role", role.as_str()), ("session", session.as_str())];
+    if session == SESSION_UNATTRIBUTED {
+        attrs.push(("reason", reason.as_str()));
+    }
+    append_event_attrs(
+        issue,
+        "dispatch.session",
+        actor,
+        &phase,
+        "success",
+        &format!("dispatch to {} settled session {}", role, session),
+        &attrs,
+    )?;
+    println!(
+        "DISPATCH SESSION SETTLED: {} — session `{}` recorded on .opencode/tmp/{}/dispatch-{}.json",
+        role, session, issue, role
+    );
+    if session == SESSION_UNATTRIBUTED {
+        println!("NAMED ABSENCE: reason — {}", reason);
+    }
+    Ok(())
+}
+
+
 /// `dispatch` — record the commit a role was dispatched against, BEFORE it runs.
 pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow::Result<()> {
     let role = validated_role(a, "dispatch")?;
@@ -47,6 +154,13 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
     };
     let branch = format!("spec/{}", issue);
     let (round, _) = retry_state(issue);
+    // The join key (Spec #3361): a resume dispatch knows the session id up front, so
+    // it can be recorded BEFORE the role runs; otherwise the record is `pending` and
+    // `dispatch-session` settles it once the `subagent` tool result carries the id.
+    let session = match a.session_id.as_deref() {
+        Some(raw) => validated_session_id(raw)?,
+        None => SESSION_PENDING.to_string(),
+    };
     let rec = DispatchRecord {
         role: role.clone(),
         target: target.clone(),
@@ -54,6 +168,7 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
         phase: phase.as_str().to_string(),
         round,
         recorded_at: ports().clock.now_rfc3339(),
+        session: session.clone(),
     };
     let path = dispatch_record_path(issue, &role)?;
     if let Some(parent) = path.parent() {
@@ -77,14 +192,16 @@ pub(crate) fn record_dispatch(issue: u32, actor: &str, a: &ActionArgs) -> anyhow
             ("branch", branch.as_str()),
             ("round", &round.to_string()),
             ("target_source", source.as_str()),
+            ("session", session.as_str()),
         ],
     )?;
     println!(
-        "DISPATCH RECORDED: {} @ {} ({}) — round {}; the context block now compares this target against the tip, so a moved branch is a REPORTED fact, not a silence",
+        "DISPATCH RECORDED: {} @ {} ({}) — round {}; session {}; the context block now compares this target against the tip, so a moved branch is a REPORTED fact, not a silence",
         role,
         short_sha(&target),
         source,
-        round
+        round,
+        session
     );
     if cleared {
         println!("NOTE: cleared a prior supersession marker for `{}` — this dispatch supersedes it", role);

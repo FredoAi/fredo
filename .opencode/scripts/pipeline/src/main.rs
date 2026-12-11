@@ -29,6 +29,7 @@ mod app {
     pub(crate) mod root_lease;
     pub(crate) mod measured;
     pub(crate) mod dispatch;
+    pub(crate) mod tokens;
     pub(crate) mod metrics;
     pub(crate) mod audit;
     pub(crate) mod verify;
@@ -79,6 +80,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::app::root_lease::*;
     pub(crate) use crate::app::measured::*;
     pub(crate) use crate::app::dispatch::*;
+    pub(crate) use crate::app::tokens::*;
     pub(crate) use crate::app::metrics::*;
     pub(crate) use crate::app::audit::*;
     pub(crate) use crate::app::verify::*;
@@ -211,6 +213,13 @@ pub(crate) struct ActionArgs {
     /// Defaults to the resolved spec-branch tip; recorded so a moved tip is a
     /// REPORTED fact rather than an ambiguous silence (#3201).
     pub(crate) target: Option<String>,
+    /// `dispatch --session-id <id>` / `dispatch-session --session-id <id>` (#3361):
+    /// the session the dispatch started — the join key to `telemetry_spans.session_id`.
+    /// The three reserved literals (`legacy`/`unattributed`/`pending`) are REFUSED.
+    pub(crate) session_id: Option<String>,
+    /// `dispatch-session --unattributed` (#3361): settle the record as a NAMED absence
+    /// (requires `--reason`) instead of a session id.
+    pub(crate) unattributed: bool,
     /// `human.review` operator note (`--note`) recorded on the event.
     pub(crate) note: Option<String>,    /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
     pub(crate) reviewer: Option<String>,
@@ -250,6 +259,8 @@ pub(crate) fn parse_args() -> ActionArgs {
         image: val("--image"),
         feature: val("--feature"),
         target: val("--target"),
+        session_id: val("--session-id"),
+        unattributed: args.iter().any(|a| a == "--unattributed"),
         role: val("--role"),
         tool: val("--tool"),
         pattern: val("--pattern"),

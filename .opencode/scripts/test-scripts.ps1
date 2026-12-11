@@ -13960,6 +13960,151 @@ Test-Script "dispatch-superseded: places the marker, context reports SUPERSEDED,
   }
 }
 
+# --- The dispatch record's session join key (Spec #3361) ---
+# The record says WHICH role/phase was told to read WHICH commit; the telemetry store
+# says how many tokens a SESSION spent. The `session` field is that join key, and it is
+# one column of exact string equality — an inference would be a FABRICATED attribution.
+# The write side is frozen to three literals (`ses_…` | `unattributed` | `pending`); the
+# read side projects an ABSENT key to `legacy` (a record that predates the field), which
+# no writer can emit. These pins drive both write points and every refusal.
+Write-Host "Dispatch session join key (#3361):" -ForegroundColor Cyan
+
+Test-Script "dispatch-session: settles pending, refuses an unrecorded role, refuses a conflicting id, and NO-OPs on an identical repeat" {
+  $url = Mock-IssueCreate "temp: dispatch session" "dispatch session scratch" "testing"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    # An UNRECORDED role has nothing to settle (mirrors dispatch-superseded's refusal: a
+    # settle would assert a fact the machine never had).
+    $none = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id ses_abc123 2>&1
+    $noneStr = if ($none -is [array]) { $none -join "`n" } else { "$none" }
+    if ($noneStr -notmatch "no recorded dispatch") { throw "settling an unrecorded role must be refused, got: $noneStr" }
+    # A dispatch with NO --session-id writes `pending` — the third WRITTEN literal, and the
+    # state that makes the pre-write (before the role runs) honest.
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role tester --target $target 2>&1 | Out-Null
+    $pending = Get-Content (Join-Path $dir "dispatch-tester.json") -Raw | ConvertFrom-Json
+    if ($pending.session -ne "pending") { throw "a dispatch with no --session-id must record 'pending', got: '$($pending.session)'" }
+    $evRec = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.recorded" } | Select-Object -Last 1
+    if (-not $evRec) { throw "no dispatch.recorded event" }
+    if ($evRec.attributes.session -ne "pending") { throw "the dispatch.recorded event must carry the written session, got: '$($evRec.attributes.session)'" }
+    # The three reserved literals are REFUSED as --session-id values, so the read-side
+    # `legacy` projection stays unreachable from every writer.
+    foreach ($reserved in @("legacy", "unattributed", "pending")) {
+      $r = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id $reserved 2>&1
+      $rStr = if ($r -is [array]) { $r -join "`n" } else { "$r" }
+      if ($rStr -notmatch "RESERVED literal") { throw "reserved literal '$reserved' must be refused, got: $rStr" }
+    }
+    # The settle: pending -> attributed, one dispatch.session event, NO reason on it.
+    $settle = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id ses_abc123 2>&1
+    $settleStr = if ($settle -is [array]) { $settle -join "`n" } else { "$settle" }
+    if ($LASTEXITCODE -ne 0) { throw "dispatch-session failed: $settleStr" }
+    if ($settleStr -notmatch "DISPATCH SESSION SETTLED") { throw "expected the settled line, got: $settleStr" }
+    $settled = Get-Content (Join-Path $dir "dispatch-tester.json") -Raw | ConvertFrom-Json
+    if ($settled.session -ne "ses_abc123") { throw "the record must carry the supplied id verbatim, got: '$($settled.session)'" }
+    $ev = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.session" } | Select-Object -Last 1
+    if (-not $ev) { throw "no dispatch.session event" }
+    if ($ev.attributes.role -ne "tester") { throw "event role wrong: $($ev.attributes.role)" }
+    if ($ev.attributes.session -ne "ses_abc123") { throw "event session wrong: $($ev.attributes.session)" }
+    if ($null -ne $ev.attributes.reason) { throw "an attributed settle must carry NO reason, got: '$($ev.attributes.reason)'" }
+    # A conflicting second settle is refused — a dispatch starts exactly ONE session.
+    $conflict = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id ses_def456 2>&1
+    $conflictStr = if ($conflict -is [array]) { $conflict -join "`n" } else { "$conflict" }
+    if ($conflictStr -notmatch "already settled") { throw "a conflicting second settle must be refused, got: $conflictStr" }
+    # An identical repeat is a NO-OP and appends NO second event.
+    $noop = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role tester --session-id ses_abc123 2>&1
+    $noopStr = if ($noop -is [array]) { $noop -join "`n" } else { "$noop" }
+    if ($noopStr -notmatch "NO-OP") { throw "an identical repeat must be a NO-OP, got: $noopStr" }
+    $evs = @(Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.session" })
+    if ($evs.Count -ne 1) { throw "the NO-OP must not append a second dispatch.session event (got $($evs.Count))" }
+    # The unattributed route: a NAMED absence with a REQUIRED reason and no id.
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role developer --target $target 2>&1 | Out-Null
+    $noReason = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --unattributed 2>&1
+    $noReasonStr = if ($noReason -is [array]) { $noReason -join "`n" } else { "$noReason" }
+    if ($noReasonStr -notmatch "requires --reason") { throw "a reasonless unattributed settle must be refused, got: $noReasonStr" }
+    $both = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --session-id ses_x --unattributed --reason "x" 2>&1
+    $bothStr = if ($both -is [array]) { $both -join "`n" } else { "$both" }
+    if ($bothStr -notmatch "never both") { throw "an id + unattributed settle must be refused, got: $bothStr" }
+    $unattr = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --unattributed --reason "the subagent tool result carried no session id" 2>&1
+    $unattrStr = if ($unattr -is [array]) { $unattr -join "`n" } else { "$unattr" }
+    if ($LASTEXITCODE -ne 0) { throw "the unattributed settle failed: $unattrStr" }
+    $rec2 = Get-Content (Join-Path $dir "dispatch-developer.json") -Raw | ConvertFrom-Json
+    if ($rec2.session -ne "unattributed") { throw "the record must carry 'unattributed', got: '$($rec2.session)'" }
+    $ev2 = Get-Content (Mock-IssueLog $issueNum) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "dispatch.session" } | Select-Object -Last 1
+    if ($ev2.attributes.session -ne "unattributed") { throw "event session wrong: $($ev2.attributes.session)" }
+    if ([string]::IsNullOrWhiteSpace($ev2.attributes.reason)) { throw "an unattributed settle must carry a NON-EMPTY reason" }
+    # `dispatch --session-id` records the id at PRE-WRITE time (a resume dispatch knows it).
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role software-architect --target $target --session-id ses_resume_1 2>&1 | Out-Null
+    $rec3 = Get-Content (Join-Path $dir "dispatch-software-architect.json") -Raw | ConvertFrom-Json
+    if ($rec3.session -ne "ses_resume_1") { throw "dispatch --session-id must record the id verbatim, got: '$($rec3.session)'" }
+    # The context block renders the session BESIDE the targeted commit (the record-side half
+    # alone is the precondition, not the observable).
+    $ctx = & rust-script $ps --issue $issueNum --agent orchestrator 2>&1
+    $ctxStr = if ($ctx -is [array]) { $ctx -join "`n" } else { "$ctx" }
+    if ($ctxStr -notmatch "software-architect targeted aaaa1111[0-9a-f]* \(session ses_resume_1\)") { throw "the context block must render the session beside the target, got: $ctxStr" }
+    return "dispatch-session: pending->id, pending->unattributed (reason required), unrecorded/conflicting refusals, reserved literals refused, identical repeat NO-OP, context renders the session (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+Test-Script "dispatch-session: refuses a legacy record (it predates the session field)" {
+  $url = Mock-IssueCreate "temp: dispatch session legacy" "dispatch session legacy scratch" "testing"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $dir = ".opencode/tmp/$issueNum"
+  try {
+    $target = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # The PRE-change shape, byte-for-byte: six fields, NO `session` key (the live record of a
+    # planning round — `.opencode/tmp/3361/dispatch-software-architect.json`).
+    $legacy = '{ "role": "developer", "target": "aaaa1111bbbb2222cccc3333dddd4444eeee5555", "branch": "spec/' + $issueNum + '", "phase": "implementation", "round": 1, "recordedAt": "2026-12-10T00:00:00+00:00" }'
+    [System.IO.File]::WriteAllText((Join-Path $dir "dispatch-developer.json"), $legacy, [System.Text.UTF8Encoding]::new($false))
+    # Settling it would write a session id that was never captured -> REFUSED by name.
+    $ref = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --session-id ses_x 2>&1
+    $refStr = if ($ref -is [array]) { $ref -join "`n" } else { "$ref" }
+    if ($refStr -notmatch "predates") { throw "a legacy record must be refused, naming the missing field, got: $refStr" }
+    # A refused settle writes NOTHING: the record still carries no session key.
+    $raw = Get-Content (Join-Path $dir "dispatch-developer.json") -Raw
+    if ($raw -match '"session"') { throw "a refused settle must not write the field, got: $raw" }
+    # The read side projects the ABSENT key to `legacy` and surfaces it as an unattributed
+    # record with reason=legacy — never dropped, never `pending`, never `attributed`.
+    $tok = & rust-script $ps --action tokens --issue $issueNum 2>&1
+    $tokStr = if ($tok -is [array]) { $tok -join "`n" } else { "$tok" }
+    if ($LASTEXITCODE -ne 0) { throw "tokens failed: $tokStr" }
+    if ($tokStr -notmatch "reason=legacy") { throw "the legacy record must read reason=legacy, got: $tokStr" }
+    $tokLines = if ($tok -is [array]) { $tok } else { @("$tok") }
+    $pendingIdx = [array]::IndexOf([string[]]$tokLines, "pending:")
+    if ($pendingIdx -lt 0) { throw "the tokens report must carry a pending bucket, got: $tokStr" }
+    if ($tokLines[$pendingIdx + 1] -notmatch "records: 0") { throw "a legacy record must NOT land in pending (nothing will ever settle it), got: $($tokLines[$pendingIdx + 1])" }
+    $attrIdx = [array]::IndexOf([string[]]$tokLines, "attributed:")
+    if ($attrIdx -lt 0) { throw "the tokens report must carry an attributed bucket, got: $tokStr" }
+    if ($tokLines[$attrIdx + 1] -notmatch "none") { throw "a legacy record must NOT land in attributed (a fabricated attribution), got: $($tokLines[$attrIdx + 1])" }
+    # CONTROL: a re-dispatch overwrites the record with a written literal, and THEN a settle
+    # succeeds — the refusal is scoped to the legacy shape, not to settling in general.
+    [System.IO.File]::WriteAllText((Mock-StorePath "remote-tracking-sha"), $target, [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --action mock-git --gitargs "push -u origin spec/$issueNum" 2>&1 | Out-Null
+    & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch --role developer --target $target 2>&1 | Out-Null
+    $ok = & rust-script $ps --issue $issueNum --agent orchestrator --action dispatch-session --role developer --session-id ses_after_redispatch 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a re-dispatched record must be settleable (the control), got: $okStr" }
+    return "dispatch-session: a six-field (pre-change) record reads legacy, is refused a settle and stays byte-identical; a re-dispatched record settles (#$issueNum)"
+  } finally {
+    Remove-Item (Mock-StorePath "remote-tracking-sha") -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$issueNum") -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 Test-Script "dispatch: an unreadable tip reports UNMEASURED, never CURRENT (G-523)" {
   # The #3241 shape one layer out: "the tip did not move" must never be inferred from
   # a FAILED read. A default-to-current here would report a dispatch as live on a
