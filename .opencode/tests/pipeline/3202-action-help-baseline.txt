@@ -1,7 +1,7 @@
 pipeline-state — actions (actor gate)
 
   context                      any
-  create-issue                 product-owner | orchestrator
+  create-issue                 product-owner
   edit-issue                   product-owner | orchestrator
   link-revision                orchestrator | product-owner
   comment                      any
