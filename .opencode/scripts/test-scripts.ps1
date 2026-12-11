@@ -13347,6 +13347,7 @@ $scripts = @(
   "check-ports-seam.ps1",
   "check-plan-drivability.ps1",
   "check-playbook-ceilings.ps1",
+  "check-playbook-duplication.ps1",
   "references-query.ps1",
   "check-ui-surface-declared.ps1",
   "check-a11y-rows-declared.ps1",
@@ -17540,6 +17541,71 @@ Test-Script "playbook-ceilings: row-removed" {
     return "row-removed copy exits 2 naming developer.md (fail-closed)"
   } finally {
     Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# --- Playbook prose duplication (Spec #3406, AC2) ---
+# The predicate is a whole-tree property, so its pins are the CONTROLS: the
+# self-test count (a deleted control reddens by name) and one two-world planted
+# control built on a synthetic universe, so the pin measures the predicate and
+# never the shipped tree's own reading.
+$PlaybookDupScript = ".opencode/scripts/check-playbook-duplication.ps1"
+
+Test-Script "playbook-duplication: selftest-count" {
+  if (-not (Test-Path -LiteralPath $PlaybookDupScript)) { throw "checker missing: $PlaybookDupScript" }
+  $out = & powershell -NoProfile -File $PlaybookDupScript -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $outStr = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "expected exit 0 from -SelfTest, got $code`n$outStr" }
+  if ($outStr -notmatch '(?m)^RESULT: CLEAN \(9 controls\)\s*$') { throw "did not print the exact 'RESULT: CLEAN (9 controls)'`n$outStr" }
+  $global:LASTEXITCODE = 0
+  return "self-test printed RESULT: CLEAN (9 controls)"
+}
+
+Test-Script "playbook-duplication: planted-control (two worlds, one predicate)" {
+  if (-not (Test-Path -LiteralPath $PlaybookDupScript)) { throw "checker missing: $PlaybookDupScript" }
+  $root = Join-Path $env:TEMP ("fredo-dup-pin-" + [Guid]::NewGuid().ToString('N'))
+  $pd = Join-Path $root 'docs/agentic-pipeline/playbooks'
+  $rd = Join-Path $root 'docs/agentic-pipeline/reference'
+  try {
+    New-Item -ItemType Directory -Path $pd -Force | Out-Null
+    New-Item -ItemType Directory -Path $rd -Force | Out-Null
+    # A synthetic universe, built by assembly: each member repeats a DIFFERENT unit
+    # past one window, so no 160-character window is shared and the only possible
+    # red is the plant. Nothing here can collide with the shipped tree.
+    Set-Content -LiteralPath (Join-Path $pd 'references.md') -Value ((('store record unit ') * 20) -join '') -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $pd 'developer.md') -Value ((('developer body unit ') * 20) -join '') -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $pd 'auditor.md') -Value ((('auditor body unit ') * 20) -join '') -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $rd 'developer-guidance.md') -Value ((('guidance body unit ') * 20) -join '') -Encoding ASCII
+
+    # World 1 - pristine: exit 0.
+    $clean = & powershell -NoProfile -File $PlaybookDupScript -Root $root 2>&1
+    $cleanCode = $LASTEXITCODE
+    $cleanStr = if ($clean -is [array]) { $clean -join "`n" } else { "$clean" }
+    if ($cleanCode -ne 0) { throw "the synthetic pristine world must read exit 0, got $cleanCode`n$cleanStr" }
+    if ($cleanStr -notmatch 'hits=0') { throw "the synthetic pristine world did not report hits=0`n$cleanStr" }
+
+    # World 2 - the SAME tree plus one 200-character block planted in two files. The
+    # block is APERIODIC (a counter-derived token stream) so it yields one region.
+    $tokens = @()
+    for ($i = 1; $i -le 60; $i++) { $tokens += ('w' + (($i * 37) % 997)) }
+    $block = ($tokens -join ' ')
+    if ($block.Length -gt 200) { $block = $block.Substring(0, 200) }
+    $global:LASTEXITCODE = 0
+    [System.IO.File]::AppendAllText((Join-Path $pd 'developer.md'), "`n" + $block + "`n")
+    [System.IO.File]::AppendAllText((Join-Path $rd 'developer-guidance.md'), "`n" + $block + "`n")
+    $red = & powershell -NoProfile -File $PlaybookDupScript -Root $root 2>&1
+    $redCode = $LASTEXITCODE
+    $redStr = if ($red -is [array]) { $red -join "`n" } else { "$red" }
+    if ($redCode -ne 1) { throw "the planted world must exit 1, got $redCode`n$redStr" }
+    if ($redStr -notmatch 'RESULT: DUPLICATE \(hits=1\)') { throw "the planted world did not report exactly one region`n$redStr" }
+    if ($redStr -notmatch 'DUPLICATE [^\n]*playbooks/developer\.md:\d+') { throw "the planted world did not name the playbook`n$redStr" }
+    if ($redStr -notmatch 'DUPLICATE [^\n]*reference/developer-guidance\.md:\d+') { throw "the planted world did not name the reference file`n$redStr" }
+    $global:LASTEXITCODE = 0
+    return "pristine world exit 0 hits=0; planted world exit 1 naming both files (one region)"
+  } finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
   }
 }
 
