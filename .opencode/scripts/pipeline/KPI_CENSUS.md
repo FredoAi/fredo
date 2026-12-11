@@ -173,3 +173,26 @@ it stays retired and is not re-added.
 | health (human) | coverage: disclosure line | the K1 silent-no-op / outcome-RECORD / errs-LOW disclosure sentence | C-12 | PINNED |
 | metrics-all (human) | Events by agent: | the by_agent event counts, over the spec set | C-10 | CORRECTED |
 | metrics-all (human) | Events by phase: | the by_phase event counts, over the spec set | C-10 | CORRECTED |
+
+## Out-of-boundary residual
+
+`improvement --json` also emits two copies of figures this registry owns elsewhere, and they sit
+**outside the registry boundary**: the registry covers `health`, the three `metrics` renderings
+(`--all`, `--issue <N>`, `--by-build`) and the eight human-only figures, while `improvement` has no
+arm among them (the verb set the pins compare against is frozen at `test-scripts.ps1:5106` and
+`:5311`). They are recorded here as an **out-of-boundary residual** — named with a disposition, not
+dropped and not given a row, because a row would break the parser contract and the 118-row count.
+
+- `improvement --json`'s `raw.spec_rework_total` and `raw.throughput_per_hr` (`improvement.rs:190-194`)
+  are **NOT edited** — `improvement.rs` is byte-identical to `main`. The copies are frozen evidence,
+  not a second source of truth: this census records them, it never re-derives them.
+- On the **≥2-spec** domain the equality between the two renderings is pinned by **C-9**, which
+  asserts `health.throughput_per_hr` and `improvement --json`'s `raw.throughput_per_hr` are bit-equal
+  on a 3-spec fixture; `raw.spec_rework_total` aliases `health`'s `spec_rework_total` because both
+  count the same `rework` event set.
+- On the **`<2`-spec** arm the copies deliberately diverge and the divergence is recorded, not
+  hidden: `health` reads `null` and prints `unmeasured` (fewer than 2 specs leaves no arrival
+  window), while the frozen `improvement` copy keeps its **`0.0` sentinel** (`improvement.rs:128`).
+  That is a **degenerate-arm divergence** — a statement about an arm with no measurable population —
+  and it is NOT a read-time disagreement on the operator record (278 specs), where the two copies
+  agree as C-9 pins them.
