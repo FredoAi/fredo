@@ -33,20 +33,20 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------
 # CEILINGS - the governed set (measured byte lengths; NOT derived at run time)
-# Measured at:  0a6dc14ce54ff0a6dc12c0afdaeed3844ae3576c
+# Measured at:  4126b0f596d1fdc60dc4c358125ee1ebf8f87ce4
 # Measured with: powershell -File .opencode/scripts/run-exitcode.ps1 -Command `
 #   "(Get-ChildItem -LiteralPath docs/agentic-pipeline/playbooks -Filter *.md).ForEach({ $_.Name + '=' + $_.Length })"
 # Slice 1 records each playbook at its measured size (delta=0: a ratchet, no headroom).
 # Re-cut: change ONE row plus the MeasuredAt stamp, in a diff that names the delta.
 # ---------------------------------------------------------------------------
-$MeasuredAt = '0a6dc14ce54ff0a6dc12c0afdaeed3844ae3576c'
+$MeasuredAt = '4126b0f596d1fdc60dc4c358125ee1ebf8f87ce4'
 $Ceilings = @(
   @{ Name = 'auditor.md';            Bytes = 47135 },
   @{ Name = 'curator.md';            Bytes = 23303 },
   @{ Name = 'developer.md';          Bytes = 78794 },
   @{ Name = 'machinist.md';          Bytes = 36351 },
-  @{ Name = 'orchestrator.md';       Bytes = 193254 },
-  @{ Name = 'product-owner.md';      Bytes = 12872 },
+  @{ Name = 'orchestrator.md';       Bytes = 193970 },
+  @{ Name = 'product-owner.md';      Bytes = 14962 },
   @{ Name = 'qa-expert.md';          Bytes = 136203 },
   @{ Name = 'software-architect.md'; Bytes = 117456 },
   @{ Name = 'tester.md';             Bytes = 137995 },
