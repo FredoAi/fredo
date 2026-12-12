@@ -428,38 +428,52 @@ emitting site, so an observed newline can never forge a second `KEY=value` line)
 | 9 | `TOP_HWND=0x<hex>` or `none` | the overlay's top-level window — `GetAncestor(WindowFromPoint(X,Y), GA_ROOT)` |
 | 10 | `CHILD_HWND=0x<hex>` or `none` | the child HWND the route TARGETED (`none` when the point is not over a child) |
 | 11 | `CHILD_HWND_CLASS=<class>` or `none` | **DATA, never an expectation** (see below) |
-| 12 | `KEYBOARD_FOCUS_BEFORE=0x<hex>` or `none` | `GetGUIThreadInfo(…).hwndFocus` of the target thread, BEFORE the focus step |
-| 13 | `FOCUS_SET=true\|false` | `AttachThreadInput` + `SetFocus` result |
-| 14 | `KEYBOARD_FOCUS_AFTER=0x<hex>` or `none` | the same read AFTER the focus step |
-| 15 | `KEYBOARD_FOCUS_IS_CHILD=true\|false` | **the premise proof** (see below) |
-| 16 | `TYPING_MODE=Unicode\|Vk` | which event family was used |
-| 17 | `TEXT_LENGTH=<n>` | the `-Text` length |
-| 18 | `TYPED_EVENTS=<n>` | events the OS took (`0` on the control arm) |
-| 19 | `EXPECTED_EVENTS=<n>` | events the plan held (`0` on the control arm) |
-| 20 | `EXPECTED_TEXT=<sanitised -Text>` | what the receiving-side read must find |
-| 21 | `RECEIVING_ELEMENT=Instruction for Fredo` or `absent` | the FIRST descendant `Edit` whose UIA `Name` is the product's own aria-label |
-| 22 | `RECEIVING_VALUE_SOURCE=UIA.ValuePattern\|UIA.LegacyIAccessible\|absent` | which GETTER produced the value |
-| 23 | `DELIVERED_TEXT=<sanitised observed value>` | what the receiving side actually holds |
-| 24 | `DELIVERED_TEXT_LENGTH=<n>` | its length (`0` when nothing was read) |
-| 25 | `DELIVERY_MATCH=true\|false` | the judge: byte-equal (`-ceq`) AND both sides non-empty |
-| 26 | `WITHHOLD_DELIVERY=true\|false` | which arm this run was |
-| 27 | `KEY=<submit key>` / `VK=<code>` / `KEY_EVENTS_SENT=<n>` | the submit — printed **ONLY** when the read observed the delivery |
-| 28 | `RESULT=OK` / `RESULT=REFUSED` / `RESULT=FAILED_DRIVE` | the verdict line |
-| 29 | `REASON=<code>` | on a refusal / failed drive |
-| 30 | `STATE=<sentence>` | a refusal / failed drive that names one |
-| 31 | `WIN32_ERROR=<n>` | on a failed cursor placement or send |
-| 32 | `GOT_X=[…] GOT_Y=[…]` / `GOT_KEY=[…]` | echo of the offending value on an exit-2 USAGE refusal |
+| 12 | `FOCUS_THREAD_ID=<n>` | **DATA** — the DECIMAL thread id that owns the focus target (`GetWindowThreadProcessId`'s RETURN value), i.e. the input queue every focus read below was taken on |
+| 13 | `FOCUS_OWNER_PID=<n>` | **DATA** — that thread's process id (the same call's `out` parameter). The pair is what makes "read on the product's own queue" a reading, not a claim |
+| 14 | `KEYBOARD_FOCUS_BEFORE=0x<hex>` or `none` or `unreadable` | the `hwndFocus` of the **owning thread of the focus target** (the child when the point resolves to one, else the top-level), read via `GetGUIThreadInfo`, BEFORE the focus step. Three states: `0x…` = the read ran and a window has focus; `none` = the read ran and no window of that thread has focus; `unreadable` = the read ITSELF failed (distinct from `none`) |
+| 15 | `FOCUS_ATTACH=true\|false` | **DATA** — whether `AttachThreadInput` to the focus target's thread succeeded. A `false` with `KEYBOARD_FOCUS_AFTER` equal to the target is a LEGAL reading (the click already focused it) |
+| 16 | `SETFOCUS_RESULT=0x<hex>` or `none` | **DATA** — the handle `SetFocus` returned, which is the window that PREVIOUSLY held focus (NULL both on failure and when nothing had focus). Never the boolean |
+| 17 | `FOCUS_SET=true\|false` | the step TOOK — `KEYBOARD_FOCUS_AFTER` is a handle equal to the focus target. A STATE reading of the re-read, never a causation claim about our own call |
+| 18 | `KEYBOARD_FOCUS_AFTER=0x<hex>` or `none` or `unreadable` | the same read of the same thread AFTER the focus step (same three states) |
+| 19 | `KEYBOARD_FOCUS_IS_CHILD=true\|false` | **the premise proof** (see below) |
+| 20 | `TYPING_MODE=Unicode\|Vk` | which event family was used |
+| 21 | `TEXT_LENGTH=<n>` | the `-Text` length |
+| 22 | `TYPED_EVENTS=<n>` | events the OS took (`0` on the control arm) |
+| 23 | `EXPECTED_EVENTS=<n>` | events this arm is **CONTRACTED** to emit: `0` on the control arm, the plan length otherwise (so `TYPED_EVENTS == EXPECTED_EVENTS` holds on BOTH arms) |
+| 24 | `EXPECTED_TEXT=<sanitised -Text>` | what the receiving-side read must find |
+| 25 | `RECEIVING_ELEMENT=Instruction for Fredo` or `absent` | the FIRST descendant `Edit` whose UIA `Name` is the product's own aria-label |
+| 26 | `RECEIVING_VALUE_SOURCE=UIA.ValuePattern\|UIA.LegacyIAccessible\|absent` | which GETTER produced the value |
+| 27 | `DELIVERED_TEXT=<sanitised observed value>` | what the receiving side actually holds |
+| 28 | `DELIVERED_TEXT_LENGTH=<n>` | its length (`0` when nothing was read) |
+| 29 | `DELIVERY_MATCH=true\|false` | the judge: byte-equal (`-ceq`) AND both sides non-empty |
+| 30 | `WITHHOLD_DELIVERY=true\|false` | which arm this run was |
+| 31 | `KEY=<submit key>` / `VK=<code>` / `KEY_EVENTS_SENT=<n>` | the submit — printed **ONLY** when the read observed the delivery |
+| 32 | `RESULT=OK` / `RESULT=REFUSED` / `RESULT=FAILED_DRIVE` | the verdict line |
+| 33 | `REASON=<code>` | on a refusal / failed drive |
+| 34 | `STATE=<sentence>` | a refusal / failed drive that names one |
+| 35 | `WIN32_ERROR=<n>` | on a failed cursor placement or send |
+| 36 | `GOT_X=[…] GOT_Y=[…]` / `GOT_KEY=[…]` | echo of the offending value on an exit-2 USAGE refusal |
 
-> **Two of those keys are READINGS, not expectations — and one of them is the whole point.**
+> **Three groups of those keys are READINGS, not expectations — and one of them is the whole point.**
 > - **`CHILD_HWND_CLASS` is DATA.** The class the composer point resolves to is recorded verbatim and
 >   never judged against a literal: `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`, an inner host
 >   and `none` are all legal readings. A row that expects one spelling asserts the WebView2 build, not
 >   the route.
+> - **`FOCUS_THREAD_ID`, `FOCUS_OWNER_PID`, `FOCUS_ATTACH` and `SETFOCUS_RESULT` are DATA too** — they
+>   are never judged, they are what makes "the read was taken on the product's own queue, and the attach
+>   either took or did not" a reading instead of a claim. `FOCUS_SET` is the only verdict among them, and
+>   it is derived from the re-read, never from `SetFocus`'s ambiguous return value.
 > - **`KEYBOARD_FOCUS_IS_CHILD` is the PREMISE PROOF.** The old route *assumed* the keystrokes landed
 >   on the focused child; this line makes it a reading (`KEYBOARD_FOCUS_AFTER` equals `CHILD_HWND`).
->   When the point resolves to no child, the top-level window is focused instead — the receipt then
->   reads `CHILD_HWND=none` / `KEYBOARD_FOCUS_IS_CHILD=false`, a NAMED reading rather than a silent
->   pass.
+>   The read that backs it is taken on the **owning thread of the focus target** — focus belongs to the
+>   input queue that owns the HWND under the point, so the queue read is the child's when the point
+>   resolves to one and the top-level's otherwise (that is `FOCUS_THREAD_ID`/`FOCUS_OWNER_PID`), never
+>   an arbitrary thread. `KEYBOARD_FOCUS_BEFORE`/`KEYBOARD_FOCUS_AFTER` have THREE states, and
+>   `unreadable` (the `GetGUIThreadInfo` read itself failed) is NOT `none` (the read ran and no window of
+>   that thread had focus) — an unreadable read is fail-closed: it never equals `CHILD_HWND`, so no
+>   correct tree can pass through it. When the point resolves to no child, the top-level window is
+>   focused instead — the receipt then reads `CHILD_HWND=none` / `KEYBOARD_FOCUS_IS_CHILD=false`, a NAMED
+>   reading rather than a silent pass.
 
 #### `-WithholdDelivery` — the control arm must redden
 
@@ -479,8 +493,12 @@ RESULT=FAILED_DRIVE
 and exit `3`. **A control-arm run that ends `RESULT=OK` is a defect of the instrument, never evidence
 of delivery** — the instrument's own hermetic self-test control 10 (the judge is false for a
 one-byte difference, a case difference, an empty expected and an empty observed) is what keeps
-`DELIVERY_MATCH` from being vacuously true. It is refused by name on any action other than `Turn`
-(`REASON=withhold-delivery-turn-only`), so it can never be silently ignored.
+`DELIVERY_MATCH` from being vacuously true. The same control also drives the two decisions the arm
+depends on: the arm's expected-event arithmetic (`Get-ExpectedTypingEvents` is `0` with
+`-WithholdDelivery` and the plan length without it, so the guard cannot exit before the receipt) and
+the failure-reason precedence (the arm's code first, then `receiving-element-absent`, then
+`receiving-value-unreadable`, then a plain mismatch). It is refused by name on any action other than
+`Turn` (`REASON=withhold-delivery-turn-only`), so it can never be silently ignored.
 
 #### Exit 3 — the meaning is EXTENDED, never renumbered
 

@@ -94,14 +94,18 @@
 #   VK_PACKET (wVk 0, scan = the code unit) and are not judged by this probe.
 #
 #   -Action Turn ALSO proves the TWO halves it used to assume (Spec #3389).
-#   (1) THE FOCUS PREMISE: the keyboard focus of the TARGET thread was ON the runtime
-#   webview's CHILD HWND. WindowFromPoint(X,Y) names the child, GetAncestor(GA_ROOT) the
-#   overlay's top-level window, and GetGUIThreadInfo(targetThread).hwndFocus is read
-#   BEFORE and AFTER an AttachThreadInput + SetFocus step (the technique window-control.ps1
-#   already sanctions, extended from the top-level to the child). The receipt prints
-#   TOP_HWND, CHILD_HWND, CHILD_HWND_CLASS (DATA - the class the point resolves to, never
-#   an expectation), KEYBOARD_FOCUS_BEFORE, FOCUS_SET, KEYBOARD_FOCUS_AFTER and
-#   KEYBOARD_FOCUS_IS_CHILD, so the route PROVES its own premise instead of asserting it.
+#   (1) THE FOCUS PREMISE: the keyboard focus of the FOCUS TARGET's OWNING THREAD was ON
+#   the runtime webview's CHILD HWND. WindowFromPoint(X,Y) names the child, GetAncestor
+#   (GA_ROOT) the overlay's top-level window, and GetGUIThreadInfo(<the thread that owns
+#   the focus target>).hwndFocus is read BEFORE and AFTER an AttachThreadInput + SetFocus
+#   step (the technique window-control.ps1 already sanctions, extended from the top-level
+#   to the child). Focus is per INPUT QUEUE, so the read is taken on the queue that owns
+#   the target HWND, and `unreadable` (the read itself failed) stays distinct from `none`
+#   (the read ran and no window of that thread has focus). The receipt prints TOP_HWND,
+#   CHILD_HWND, CHILD_HWND_CLASS (DATA - the class the point resolves to, never an
+#   expectation), FOCUS_THREAD_ID, FOCUS_OWNER_PID, KEYBOARD_FOCUS_BEFORE, FOCUS_ATTACH,
+#   SETFOCUS_RESULT, FOCUS_SET, KEYBOARD_FOCUS_AFTER and KEYBOARD_FOCUS_IS_CHILD, so the
+#   route PROVES its own premise instead of asserting it.
 #   (2) THE DELIVERY IS OBSERVED: the typed text is read back from the RECEIVING side - the
 #   overlay's own UI Automation tree - in THIS process, AFTER the typing and BEFORE the
 #   submit key. The read is a GETTER only (ValuePattern.Value, else
@@ -289,12 +293,17 @@ public static System.IntPtr WindowFromPointXY(int x, int y) {
     return WindowFromPoint(p);
 }
 
-// The keyboard focus of a THREAD, with cbSize filled here for the same reason.
-public static System.IntPtr GetFocusOfThread(uint threadId) {
+// The keyboard focus of a THREAD, with cbSize filled here for the same reason. The
+// RETURN VALUE keeps the two worlds apart that round 1 collapsed into Zero: true + Zero
+// is "the read ran and no window of that thread has focus", false is "the read itself
+// failed" (GetGUIThreadInfo said no, e.g. the id named no GUI thread).
+public static bool TryGetFocusOfThread(uint threadId, out System.IntPtr focus) {
     GUITHREADINFO info = new GUITHREADINFO();
     info.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(GUITHREADINFO));
-    if (!GetGUIThreadInfo(threadId, ref info)) { return System.IntPtr.Zero; }
-    return info.hwndFocus;
+    focus = System.IntPtr.Zero;
+    if (!GetGUIThreadInfo(threadId, ref info)) { return false; }
+    focus = info.hwndFocus;
+    return true;
 }
 
 // ---- OS read-back probe (WH_KEYBOARD_LL) ----------------------------------
@@ -732,6 +741,17 @@ function Format-Handle {
     return ('0x' + $Handle.ToInt64().ToString('X'))
 }
 
+# Render a KEYBOARD-FOCUS reading as one receipt token, keeping THREE states apart:
+# 0x<hex> (the read ran and a window has focus), none (the read ran and no window of that
+# thread has focus) and unreadable (the read ITSELF failed). Collapsing `unreadable` into
+# `none` is exactly what made round 1's thread-id misread read as a legitimate `none`.
+# Pure, so CONTROL 10 drives the three-way split hermetically.
+function Format-FocusReading {
+    param([bool]$Ok, [System.IntPtr]$Handle)
+    if (-not $Ok) { return 'unreadable' }
+    return (Format-Handle -Handle $Handle)
+}
+
 # The CHILD HWND the route targets. WindowFromPoint can resolve to the top-level window
 # itself (the point is not over a child); that is reported as `none`, never as a child.
 function Resolve-ChildTarget {
@@ -753,33 +773,45 @@ function Get-WindowClass {
     return $name
 }
 
-# The keyboard focus of a THREAD (GetGUIThreadInfo.hwndFocus), or IntPtr.Zero when the
-# read fails. This is the read the route's premise is built on: the foreground window is
-# NOT the keyboard focus - focus is per thread.
+# The keyboard focus of a THREAD (GetGUIThreadInfo.hwndFocus) as a THREE-STATE reading:
+# @{ Ok; Hwnd }, where Ok=$false means the read ITSELF failed (the id named no GUI queue,
+# or GetGUIThreadInfo returned FALSE) and Ok=$true with Hwnd=Zero means the read ran and
+# no window of that thread has focus. This is the read the route's premise is built on:
+# the foreground window is NOT the keyboard focus - focus is per INPUT QUEUE.
 function Get-KeyboardFocus {
     param([uint32]$ThreadId)
-    if ($ThreadId -eq 0) { return [System.IntPtr]::Zero }
-    return [QaOverlay.Native]::GetFocusOfThread($ThreadId)
+    if ($ThreadId -eq 0) { return @{ Ok = $false; Hwnd = [System.IntPtr]::Zero } }
+    $focus = [System.IntPtr]::Zero
+    $ok = [QaOverlay.Native]::TryGetFocusOfThread($ThreadId, [ref]$focus)
+    return @{ Ok = [bool]$ok; Hwnd = $focus }
 }
 
 # Move the keyboard focus onto $Target with the AttachThreadInput + SetFocus technique
 # window-control.ps1 already sanctions, extended from the top-level to the child HWND.
-# Returns $true when SetFocus reported a handle; the CALLER re-reads the focus, because
-# SetFocus's return value alone is never the verdict.
+# Returns @{ Attached; SetFocusResult } - DATA, never a verdict: SetFocus returns the
+# window that PREVIOUSLY held focus (NULL both on failure AND when nothing had focus), so
+# the CALLER re-reads the focus and derives the state from that re-read.
 function Invoke-FocusStep {
     param([System.IntPtr]$Target)
-    if ($Target -eq [System.IntPtr]::Zero) { return $false }
+    $result = @{ Attached = $false; SetFocusResult = [System.IntPtr]::Zero }
+    if ($Target -eq [System.IntPtr]::Zero) { return $result }
     $selfThread = [QaOverlay.Native]::GetCurrentThreadId()
+    $targetOwnerPid = [uint32]0
+    # GetWindowThreadProcessId RETURNS the thread id and writes the PROCESS id through the
+    # out parameter. Round 1 captured the out parameter as the thread id, so AttachThreadInput
+    # was handed a process id, failed, and SetFocus then ran on an unattached queue and could
+    # not take - the receipt's FOCUS_SET=false / KEYBOARD_FOCUS_* = none.
     $targetThread = [uint32]0
-    [void][QaOverlay.Native]::GetWindowThreadProcessId($Target, [ref]$targetThread)
-    if ($targetThread -eq 0) { return $false }
+    $targetThread = [QaOverlay.Native]::GetWindowThreadProcessId($Target, [ref]$targetOwnerPid)
+    if ($targetThread -eq 0) { return $result }
     $attached = $false
     try {
         if ($targetThread -ne $selfThread) {
             $attached = [QaOverlay.Native]::AttachThreadInput($selfThread, $targetThread, $true)
         }
-        $set = [QaOverlay.Native]::SetFocus($Target)
-        return ($set -ne [System.IntPtr]::Zero)
+        $result.SetFocusResult = [QaOverlay.Native]::SetFocus($Target)
+        $result.Attached = [bool]$attached
+        return $result
     } finally {
         if ($attached) { [void][QaOverlay.Native]::AttachThreadInput($selfThread, $targetThread, $false) }
     }
@@ -795,6 +827,29 @@ function Test-DeliveryMatch {
     if ([string]::IsNullOrEmpty($Expected)) { return $false }
     if ([string]::IsNullOrEmpty($Observed)) { return $false }
     return ($Observed -ceq $Expected)
+}
+
+# The typing events THIS ARM is contracted to emit: 0 on the -WithholdDelivery control arm,
+# the plan length otherwise. The guard in Turn compares $typed against THIS, never against
+# the plan - comparing the arm's 0 with the plan is what exited the control arm on a
+# pre-read guard BEFORE its own receipt (Spec #3389 round 1). Pure, so CONTROL 10 drives it.
+function Get-ExpectedTypingEvents {
+    param([bool]$WithholdDelivery, [int]$PlanEvents)
+    if ($WithholdDelivery) { return 0 }
+    return $PlanEvents
+}
+
+# The ONE delivery-failure decision, in the documented precedence: the control arm FIRST
+# (no typing event was emitted, so nothing can have been observed), then the element-absent
+# reading, then the value-unreadable reading, then a plain mismatch. '' means no failure, so
+# the submit is reached. Pure, so CONTROL 10 drives the precedence hermetically.
+function Resolve-DeliveryFailureReason {
+    param([bool]$WithholdDelivery, [bool]$ElementFound, [string]$ValueSource, [bool]$DeliveryMatch)
+    if ($WithholdDelivery) { return 'delivered-text-not-observed' }
+    if (-not $ElementFound) { return 'receiving-element-absent' }
+    if ($ValueSource -eq 'absent') { return 'receiving-value-unreadable' }
+    if (-not $DeliveryMatch) { return 'delivered-text-not-observed' }
+    return ''
 }
 
 # Read the composer's value from the RECEIVING side: the UI Automation tree of $TopHwnd.
@@ -1066,24 +1121,54 @@ function Invoke-SelfTest {
         Write-Output ('CONTROL 9: FAIL (' + $abiWhy + ')'); $failed++
     }
 
-    # 10. THE DELIVERY JUDGE (Spec #3389) - the control that makes DELIVERY_MATCH unable
-    #     to be vacuously true. Hermetic: Test-DeliveryMatch is pure, so no window, no UIA
-    #     tree and no typing are involved. Arms: byte-equal -> true; a one-byte difference
-    #     -> false; a CASE difference -> false (-ceq is case-sensitive); an EMPTY expected
-    #     -> false; an EMPTY observed -> false (non-delivery is never a PASS, AC-2's
-    #     non-vacuity clause); both empty -> false.
+    # 10. THE DELIVERY JUDGE + THE CONTROL ARM'S DECISIONS (Spec #3389) - the controls that
+    #     make DELIVERY_MATCH unable to be vacuously true AND make the -WithholdDelivery arm
+    #     executable and its reading failable. Hermetic: every helper is pure, so no window,
+    #     no UIA tree and no typing are involved. Arm groups:
+    #     (a) judge: byte-equal -> true; a one-byte difference -> false; a CASE difference ->
+    #         false (-ceq is case-sensitive); an EMPTY expected -> false; an EMPTY observed ->
+    #         false (non-delivery is never a PASS, AC-2's non-vacuity clause); both empty -> false.
+    #     (b) withhold arm: Get-ExpectedTypingEvents is 0 WITH -WithholdDelivery (so the
+    #         decided receipt `TYPED_EVENTS=0 EXPECTED_EVENTS=0` is what the guard checks)
+    #         and the plan length WITHOUT it - round 1's `0 -ne 10` pre-read exit cannot
+    #         recur, a no-op implementation fails arm one and an always-zero one fails arm two.
+    #     (c) reason precedence: Resolve-DeliveryFailureReason returns the withhold code
+    #         FIRST, then element-absent, then value-unreadable, then !match, and '' when
+    #         nothing failed (so the submit is reached).
+    #     (d) focus reading: Format-FocusReading keeps `none` (the read ran) apart from
+    #         `unreadable` (the read failed) - the split round 1 collapsed into `none`.
     $judgeEqual = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'a1b2c3'
     $judgeDiff = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'a1b2c4'
     $judgeCase = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'A1B2C3'
     $judgeEmptyExpected = Test-DeliveryMatch -Expected '' -Observed 'a1b2c3'
     $judgeEmptyObserved = Test-DeliveryMatch -Expected 'a1b2c3' -Observed ''
     $judgeBothEmpty = Test-DeliveryMatch -Expected '' -Observed ''
-    if ($judgeEqual -and -not $judgeDiff -and -not $judgeCase -and -not $judgeEmptyExpected -and -not $judgeEmptyObserved -and -not $judgeBothEmpty) {
-        Write-Output 'CONTROL 10: PASS (judge: byte-equal -> true; one-byte, case, empty-expected, empty-observed and both-empty -> false - non-vacuous)'
+    $judgeOk = ($judgeEqual -and -not $judgeDiff -and -not $judgeCase -and -not $judgeEmptyExpected -and -not $judgeEmptyObserved -and -not $judgeBothEmpty)
+    $armWithholdPlan10 = Get-ExpectedTypingEvents -WithholdDelivery $true -PlanEvents 10
+    $armNormalPlan10 = Get-ExpectedTypingEvents -WithholdDelivery $false -PlanEvents 10
+    $armWithholdPlan1 = Get-ExpectedTypingEvents -WithholdDelivery $true -PlanEvents 1
+    $armsOk = (($armWithholdPlan10 -eq 0) -and ($armNormalPlan10 -eq 10) -and ($armWithholdPlan1 -eq 0))
+    $reasonWithhold = Resolve-DeliveryFailureReason -WithholdDelivery $true -ElementFound $true -ValueSource 'UIA.ValuePattern' -DeliveryMatch $false
+    $reasonWithholdAbsent = Resolve-DeliveryFailureReason -WithholdDelivery $true -ElementFound $false -ValueSource 'absent' -DeliveryMatch $false
+    $reasonElementAbsent = Resolve-DeliveryFailureReason -WithholdDelivery $false -ElementFound $false -ValueSource 'absent' -DeliveryMatch $false
+    $reasonValueUnreadable = Resolve-DeliveryFailureReason -WithholdDelivery $false -ElementFound $true -ValueSource 'absent' -DeliveryMatch $false
+    $reasonMismatch = Resolve-DeliveryFailureReason -WithholdDelivery $false -ElementFound $true -ValueSource 'UIA.ValuePattern' -DeliveryMatch $false
+    $reasonNone = Resolve-DeliveryFailureReason -WithholdDelivery $false -ElementFound $true -ValueSource 'UIA.ValuePattern' -DeliveryMatch $true
+    $reasonsOk = (($reasonWithhold -eq 'delivered-text-not-observed') -and ($reasonWithholdAbsent -eq 'delivered-text-not-observed') -and ($reasonElementAbsent -eq 'receiving-element-absent') -and ($reasonValueUnreadable -eq 'receiving-value-unreadable') -and ($reasonMismatch -eq 'delivered-text-not-observed') -and ($reasonNone -eq ''))
+    $focusSampleHandle = [System.IntPtr]::new([int64]0x123)
+    $focusOkHandle = Format-FocusReading -Ok $true -Handle $focusSampleHandle
+    $focusOkZero = Format-FocusReading -Ok $true -Handle ([System.IntPtr]::Zero)
+    $focusFailed = Format-FocusReading -Ok $false -Handle $focusSampleHandle
+    $focusReadingsOk = (($focusOkHandle -eq '0x123') -and ($focusOkZero -eq 'none') -and ($focusFailed -eq 'unreadable'))
+    if ($judgeOk -and $armsOk -and $reasonsOk -and $focusReadingsOk) {
+        Write-Output 'CONTROL 10: PASS (judge: byte-equal -> true; one-byte, case, empty-expected, empty-observed and both-empty -> false - non-vacuous; withhold arm: withhold plan 10 -> 0, no-withhold plan 10 -> 10, withhold plan 1 -> 0 - non-vacuous; reason precedence: withhold -> delivered-text-not-observed, withhold with the element absent -> delivered-text-not-observed, element absent -> receiving-element-absent, source absent -> receiving-value-unreadable, mismatch -> delivered-text-not-observed, match -> none - non-vacuous; focus reading: ok+handle -> 0x123, ok+zero -> none, failed read -> unreadable - non-vacuous)'
         $passed++
     } else {
         $judgeWhy = 'equal=[' + $judgeEqual + '] diff=[' + $judgeDiff + '] case=[' + $judgeCase + '] emptyExpected=[' + $judgeEmptyExpected + '] emptyObserved=[' + $judgeEmptyObserved + '] bothEmpty=[' + $judgeBothEmpty + ']'
-        Write-Output ('CONTROL 10: FAIL (' + $judgeWhy + ')'); $failed++
+        $armWhy = 'withhold10=[' + $armWithholdPlan10 + '] normal10=[' + $armNormalPlan10 + '] withhold1=[' + $armWithholdPlan1 + ']'
+        $reasonWhy = 'withhold=[' + $reasonWithhold + '] withholdAbsent=[' + $reasonWithholdAbsent + '] elementAbsent=[' + $reasonElementAbsent + '] valueUnreadable=[' + $reasonValueUnreadable + '] mismatch=[' + $reasonMismatch + '] none=[' + $reasonNone + ']'
+        $focusWhy = 'okHandle=[' + $focusOkHandle + '] okZero=[' + $focusOkZero + '] failed=[' + $focusFailed + ']'
+        Write-Output ('CONTROL 10: FAIL (' + $judgeWhy + ' ' + $armWhy + ' ' + $reasonWhy + ' ' + $focusWhy + ')'); $failed++
     }
 
     # 11. THE RECEIPT SANITISER (Spec #3389) - a value-bearing field must render as ONE
@@ -1509,22 +1594,36 @@ if ($Action -eq 'Turn') {
     Write-Output ('CHILD_HWND=' + (Format-Handle -Handle $childHwnd))
     Write-Output ('CHILD_HWND_CLASS=' + (ConvertTo-ReceiptValue -Value (Get-WindowClass -Handle $childHwnd)))
 
-    # The premise, read from the TARGET THREAD before and after the focus step. When the
-    # point resolves to no child, the top-level window is focused instead - which is
-    # exactly what the product's own CompanionOverlay::focus() does - and the receipt
-    # then reads CHILD_HWND=none / KEYBOARD_FOCUS_IS_CHILD=false (a named reading, never
-    # a silent pass).
-    $topThread = [uint32]0
-    if ($topHwnd -ne [System.IntPtr]::Zero) { [void][QaOverlay.Native]::GetWindowThreadProcessId($topHwnd, [ref]$topThread) }
-    $focusBefore = Get-KeyboardFocus -ThreadId $topThread
-    Write-Output ('KEYBOARD_FOCUS_BEFORE=' + (Format-Handle -Handle $focusBefore))
+    # The premise, read from the FOCUS TARGET's OWNING THREAD before and after the focus
+    # step. Focus belongs to the input queue that owns the HWND under the point, so the
+    # target is the child when the point resolves to one and the top-level otherwise (which
+    # is exactly what the product's own CompanionOverlay::focus() does); the receipt then
+    # reads CHILD_HWND=none / KEYBOARD_FOCUS_IS_CHILD=false (a named reading, never a silent
+    # pass). GetWindowThreadProcessId RETURNS the thread id and writes the PID through the
+    # out parameter: both are DATA here, so "the read was taken on the product's own queue"
+    # is a reading and not a claim.
     $focusTarget = $childHwnd
     if ($focusTarget -eq [System.IntPtr]::Zero) { $focusTarget = $topHwnd }
-    $focusSet = Invoke-FocusStep -Target $focusTarget
+    $focusThread = [uint32]0
+    $focusOwnerPid = [uint32]0
+    if ($focusTarget -ne [System.IntPtr]::Zero) {
+        $focusThread = [QaOverlay.Native]::GetWindowThreadProcessId($focusTarget, [ref]$focusOwnerPid)
+    }
+    Write-Output ('FOCUS_THREAD_ID=' + $focusThread)
+    Write-Output ('FOCUS_OWNER_PID=' + $focusOwnerPid)
+    $focusBefore = Get-KeyboardFocus -ThreadId $focusThread
+    Write-Output ('KEYBOARD_FOCUS_BEFORE=' + (Format-FocusReading -Ok $focusBefore.Ok -Handle $focusBefore.Hwnd))
+    $focusStep = Invoke-FocusStep -Target $focusTarget
+    Write-Output ('FOCUS_ATTACH=' + (Format-Flag -Value $focusStep.Attached))
+    Write-Output ('SETFOCUS_RESULT=' + (Format-Handle -Handle $focusStep.SetFocusResult))
+    # FOCUS_SET is the STATE the re-read shows ("the focus target holds the keyboard focus
+    # after the step"), never a causation claim about our call: a FOCUS_ATTACH=false with
+    # KEYBOARD_FOCUS_AFTER == CHILD_HWND is a legal reading (the click already focused it).
+    $focusAfter = Get-KeyboardFocus -ThreadId $focusThread
+    $focusSet = ($focusAfter.Ok -and $focusAfter.Hwnd -ne [System.IntPtr]::Zero -and $focusAfter.Hwnd -eq $focusTarget)
     Write-Output ('FOCUS_SET=' + (Format-Flag -Value $focusSet))
-    $focusAfter = Get-KeyboardFocus -ThreadId $topThread
-    Write-Output ('KEYBOARD_FOCUS_AFTER=' + (Format-Handle -Handle $focusAfter))
-    $focusIsChild = ($childHwnd -ne [System.IntPtr]::Zero -and $focusAfter -eq $childHwnd)
+    Write-Output ('KEYBOARD_FOCUS_AFTER=' + (Format-FocusReading -Ok $focusAfter.Ok -Handle $focusAfter.Hwnd))
+    $focusIsChild = ($childHwnd -ne [System.IntPtr]::Zero -and $focusAfter.Ok -and $focusAfter.Hwnd -eq $childHwnd)
     Write-Output ('KEYBOARD_FOCUS_IS_CHILD=' + (Format-Flag -Value $focusIsChild))
 
     # 4) Type the turn - still in THIS process. -WithholdDelivery is the CONTROL arm: it
@@ -1540,11 +1639,15 @@ if ($Action -eq 'Turn') {
     if (-not $WithholdDelivery) {
         $typed = [QaOverlay.Native]::SendInput([uint32]$textInputs.Length, $textInputs, $cbSize)
     }
+    # The guard compares against the events THIS ARM is contracted to emit (0 on the control
+    # arm), never against the plan: `0 -ne 10` is what exited the arm on a pre-read guard in
+    # round 1, before its own receipt could be printed.
+    $expectedEvents = Get-ExpectedTypingEvents -WithholdDelivery ([bool]$WithholdDelivery) -PlanEvents $textInputs.Length
     Write-Output ('TYPING_MODE=' + $Mode)
     Write-Output ('TEXT_LENGTH=' + $Text.Length)
     Write-Output ('TYPED_EVENTS=' + $typed)
-    Write-Output ('EXPECTED_EVENTS=' + $textInputs.Length)
-    if ($typed -ne $textInputs.Length) {
+    Write-Output ('EXPECTED_EVENTS=' + $expectedEvents)
+    if ($typed -ne $expectedEvents) {
         Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
         Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned typing events'
     }
@@ -1573,20 +1676,25 @@ if ($Action -eq 'Turn') {
     Write-Output ('DELIVERY_MATCH=' + (Format-Flag -Value $deliveryMatch))
     Write-Output ('WITHHOLD_DELIVERY=' + (Format-Flag -Value ([bool]$WithholdDelivery)))
 
+    # The failure code is ONE decision in the documented precedence (the control arm FIRST,
+    # then the element-absent reading, then value-unreadable, then a plain mismatch), and the
+    # STATE sentence is kept byte-identical per code - F-42 quotes the element-absent one.
     # The control arm is checked FIRST: R-2 binds its receipt (WITHHOLD_DELIVERY=true,
     # DELIVERY_MATCH=false, REASON=delivered-text-not-observed) no matter what the tree
     # holds, because no typing event was emitted and so nothing can have been delivered.
-    if ($WithholdDelivery) {
-        Write-FailedDrive 'delivered-text-not-observed' 'the R-2 control arm withheld every typing event, so no delivered text could be observed; the submit key was NOT pressed'
-    }
-    if (-not $readback.ElementFound) {
-        Write-FailedDrive 'receiving-element-absent' 'no Edit node named "Instruction for Fredo" was found in the overlay accessibility tree (the composer is not open / the overlay is not shown); the submit key was NOT pressed'
-    }
-    if ($readback.ValueSource -eq 'absent') {
-        Write-FailedDrive 'receiving-value-unreadable' 'the composer Edit was found but exposes no Value pattern, so the delivered text could not be read; the submit key was NOT pressed'
-    }
-    if (-not $deliveryMatch) {
-        Write-FailedDrive 'delivered-text-not-observed' ('the receiving side did not read the expected text (expected length ' + $expectedText.Length + ', observed length ' + $observedText.Length + '); the submit key was NOT pressed')
+    $failureCode = Resolve-DeliveryFailureReason -WithholdDelivery ([bool]$WithholdDelivery) -ElementFound ([bool]$readback.ElementFound) -ValueSource $readback.ValueSource -DeliveryMatch ([bool]$deliveryMatch)
+    if ($failureCode -ne '') {
+        $failureState = ''
+        if ($failureCode -eq 'receiving-element-absent') {
+            $failureState = 'no Edit node named "Instruction for Fredo" was found in the overlay accessibility tree (the composer is not open / the overlay is not shown); the submit key was NOT pressed'
+        } elseif ($failureCode -eq 'receiving-value-unreadable') {
+            $failureState = 'the composer Edit was found but exposes no Value pattern, so the delivered text could not be read; the submit key was NOT pressed'
+        } elseif ($WithholdDelivery) {
+            $failureState = 'the R-2 control arm withheld every typing event, so no delivered text could be observed; the submit key was NOT pressed'
+        } else {
+            $failureState = ('the receiving side did not read the expected text (expected length ' + $expectedText.Length + ', observed length ' + $observedText.Length + '); the submit key was NOT pressed')
+        }
+        Write-FailedDrive $failureCode $failureState
     }
 
     # 6) Submit - only reached when the delivery was OBSERVED.
