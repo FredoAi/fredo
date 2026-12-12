@@ -27,7 +27,8 @@
 import React from 'react';
 import { Box, Text, chakra } from '@chakra-ui/react';
 
-import { ORDER_TICKER_ROW_H } from './replySurfaceLayout';
+import { ORDER_TICKER_ROW_H, REPLY_MARGIN } from './replySurfaceLayout';
+import type { ReplyAvatarRect } from './replySurfaceLayout';
 import type { OrderFlight } from '../../order/orderFlight';
 
 /**
@@ -64,6 +65,98 @@ export const ORDER_UNDO_TESTID = 'fredo-order-undo';
  * both seats and the placement decision lives where the seat geometry does.
  */
 export const ORDER_TICKER_SEAT_ANCHOR_TESTID = 'fredo-order-ticker-seat';
+
+/**
+ * Spec #3295 R3-C (F-13) — the SEAT anchor's gap (px) between the ticker row's
+ * right edge and the avatar's box.
+ *
+ * EXTRACTED, not changed: the shipped anchor pinned `right: calc(100% + 12px)`
+ * inside the 160 px seat slot, so the painted distance is identical. It is a
+ * NUMBER here because the R3-C anchor is portalled (see `CompanionEntity`), and a
+ * portal has no seat-slot containing block for a percentage to resolve against —
+ * the placement is numbers derived from `avatarRect`.
+ */
+export const ORDER_TICKER_SEAT_GAP = 12;
+
+/**
+ * The seat ticker row's width (px) — the shipped `width: '240px'` on the anchor,
+ * named because `seatTickerRect` needs it as a NUMBER to clamp with.
+ */
+export const ORDER_TICKER_SEAT_WIDTH = 240;
+
+/**
+ * Spec #3295 R3-C (F-13) — the seat ticker's LAYER.
+ *
+ * The seat ticker is a durable RECORD, not decoration: AC3/AC4 require a refusal
+ * to be user-observable in the platform-default shape, which is an app frame OPEN
+ * over the desktop. Round 2 left the anchor at `z-index: auto` inside `Home.tsx`'s
+ * transformed desktop box (`style={{ transform: 'translateZ(0)' }}`, Home.tsx:282)
+ * — the SAME stacking context that holds the window frames (`windowStore` assigns
+ * them 1..N) — so a maximised frame painted straight over it.
+ *
+ * 1300 is read from the tree, never chosen by taste: frames sit at 1..N
+ * (`windowStore.ts:22,108-110`), the launcher chrome overlay is 1200
+ * (`LauncherChrome.tsx:304`), the composer card is 103/120
+ * (`CompanionComposer.tsx:966`), and the confirmation dialog is Chakra's `modal`
+ * step (`OrderConfirmation.tsx:334`). The contract is
+ * **`max(frameZ) < 1300 < dialogZ`** — above every window frame, still below the
+ * dialog that must cover the record.
+ *
+ * `banner` is explicitly NOT the answer: it is the 1200 step and would TIE with
+ * the launcher chrome overlay, leaving the paint order to DOM position.
+ */
+export const ORDER_TICKER_SEAT_Z = 1300;
+
+/** The viewport `seatTickerRect` clamps into (CSS px). */
+export interface OrderTickerViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Spec #3295 R3-C (F-13) — the seat anchor's VIEWPORT placement, pure.
+ *
+ * A portal loses the CSS containing block, so the shipped
+ * `right: calc(100% + 12px)` cannot survive the move: with `position: fixed` that
+ * percentage resolves against the viewport, not the avatar. The replacement input
+ * is the entity's own `avatarRect` — a viewport LAYOUT rect derived from the
+ * offset chain (transform-immune) and already the value `SpeechBubble` consumes —
+ * so there is no second measurement and no second source of truth. This function
+ * is the ONE copy of the arithmetic, so the component and its unit legs cannot
+ * disagree.
+ *
+ * The side stays LEFT by decision: the whole band directly ABOVE the avatar
+ * belongs to the speech bubble (`SEAT_SIDES` is `['above','right','left']` and the
+ * seat passes `allowBelow: false`), so `left` is the side the record can take. A
+ * seat near the viewport's left edge is CLAMPED, never flipped — a flip would move
+ * the record into the bubble's band.
+ *
+ * Both axes are clamped inside `REPLY_MARGIN` (8, the shipped viewport inset —
+ * reused, never re-invented). When the viewport is narrower/shorter than the row
+ * plus both insets, the LEADING inset wins (`Math.max` outside) so the row keeps
+ * its left/top edge on screen instead of being pushed off it.
+ */
+export function seatTickerRect(
+  avatarRect: ReplyAvatarRect,
+  viewport: OrderTickerViewport,
+  width: number = ORDER_TICKER_SEAT_WIDTH,
+  rowH: number = ORDER_TICKER_ROW_H,
+): { left: number; top: number } {
+  const clampIn = (value: number, max: number): number =>
+    Math.max(REPLY_MARGIN, Math.min(value, max));
+
+  return {
+    left: clampIn(
+      avatarRect.left - ORDER_TICKER_SEAT_GAP - width,
+      viewport.width - width - REPLY_MARGIN,
+    ),
+    top: clampIn(
+      avatarRect.top + avatarRect.height / 2 - rowH / 2,
+      viewport.height - rowH - REPLY_MARGIN,
+    ),
+  };
+}
+
 /** `Undo <label>` — the control's own name, bound to the record's label. */
 export function orderUndoLabel(actionLabel: string): string {
   return `Undo ${actionLabel}`;
