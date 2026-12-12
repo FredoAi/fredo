@@ -12,16 +12,32 @@ Verdict: **SUCCESS**
 
 ## Per-AC re-derivation
 
-| AC | Verdict | Evidence in the record | Basis |
-|----|---------|------------------------|-------|
-| AC1 | PASS | <the recorded evidence — the `## Tests Runs` row and its live receipt> | <how the plan's stated observable is met> |
-| AC2 | PASS | <recorded evidence> | <...> |
-| AC3 | UNVERIFIED | <named blocker: the specific tool failure / environment wedge / data absence, with the command or query attempted> | <why it cannot be judged — never a guess> |
+| AC | Verdict | Evidence in the record | Basis | Channel |
+|----|---------|------------------------|-------|---------|
+| AC1 | PASS | <the recorded evidence — the `## Tests Runs` row and its live receipt> | <how the plan's stated observable is met> | REPRODUCED — `powershell -File .opencode/scripts/test-scripts.ps1` @ `<sha7>` — `Total: 452, Passed: 452` |
+| AC2 | PASS | <recorded evidence> | <...> | RE-DERIVED — `playbooks/auditor.md:49-56` (substitute channel: source read; strength: weaker than an executed reading) |
+| AC3 | UNVERIFIED | <named blocker: the specific tool failure / environment wedge / data absence, with the command or query attempted> | <why it cannot be judged — never a guess> | RE-DERIVED — <the record read that established the blocker> (strength: <what the reading cannot rule out>) |
+
+> **The two vocabularies of the trailing `Channel` cell.** **`REPRODUCED`** — the Auditor
+> *executed the instrument in this audit* and quotes its own output; the cell carries the
+> command, the commit it ran at, and the verdict line it printed. **`RE-DERIVED`** — a source
+> or record read; the cell names the substitute channel **and its strength** (G-534). The two
+> are not degrees of confidence in one reading: a re-derived row is the honest form when the
+> instrument is not held or the reading is not executable, and it must say so rather than
+> borrow the reproduction's word. Both worked cells above are examples, not defaults.
 
 > **The two rules this table is judged by.** (1) **The row key IS the declared id** — `AC<n>`, taken
 > from the issue body's `## Acceptance criteria` numbered bullets. A row keyed with any other
 > vocabulary matches no declared id, so it judges nothing and the verdict is refused. (2) **The
 > judged cell must carry `PASS`/`FAIL`/`UNVERIFIED`** — anything else leaves that criterion unjudged.
+
+> **The rule that governs the `Channel` cell: malformed is NOT POSTED.** A row whose `Channel` cell
+> is missing, or names neither vocabulary, is malformed; so is a `REPRODUCED` row that does not
+> name the command **and** the commit it ran at (the verdict line belongs with them). A malformed
+> draft is the Auditor's own to fix before it is posted — `audit-record` cannot refuse it
+> (`domain/verdict.rs` keys cell 1 and judges cell 2 only), so the refusal lives here and in the
+> Auditor's definition of done, never in the parser. The column is **last** for the same reason:
+> an inserted column would shift `Verdict` out of cell 2 and silently unjudge every row.
 
 <!-- Every acceptance criterion maps to the evidence the record actually holds.
      A PASS with no supporting evidence is a false PASS and is rejected.
