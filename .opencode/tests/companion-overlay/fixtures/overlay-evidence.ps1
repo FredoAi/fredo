@@ -93,6 +93,29 @@
 #   VIRTUAL-KEY channel (Key / Vk mode); Unicode-mode characters are expected as
 #   VK_PACKET (wVk 0, scan = the code unit) and are not judged by this probe.
 #
+#   -Action Turn ALSO proves the TWO halves it used to assume (Spec #3389).
+#   (1) THE FOCUS PREMISE: the keyboard focus of the TARGET thread was ON the runtime
+#   webview's CHILD HWND. WindowFromPoint(X,Y) names the child, GetAncestor(GA_ROOT) the
+#   overlay's top-level window, and GetGUIThreadInfo(targetThread).hwndFocus is read
+#   BEFORE and AFTER an AttachThreadInput + SetFocus step (the technique window-control.ps1
+#   already sanctions, extended from the top-level to the child). The receipt prints
+#   TOP_HWND, CHILD_HWND, CHILD_HWND_CLASS (DATA - the class the point resolves to, never
+#   an expectation), KEYBOARD_FOCUS_BEFORE, FOCUS_SET, KEYBOARD_FOCUS_AFTER and
+#   KEYBOARD_FOCUS_IS_CHILD, so the route PROVES its own premise instead of asserting it.
+#   (2) THE DELIVERY IS OBSERVED: the typed text is read back from the RECEIVING side - the
+#   overlay's own UI Automation tree - in THIS process, AFTER the typing and BEFORE the
+#   submit key. The read is a GETTER only (ValuePattern.Value, else
+#   LegacyIAccessiblePattern.Value; never SetValue and no other pattern is invoked) of the
+#   FIRST descendant Edit whose Name is the product's own aria-label
+#   "Instruction for Fredo". A failed read NEVER presses submit: RECEIVING_ELEMENT=absent
+#   and RECEIVING_VALUE_SOURCE=absent are named readings with their own REASON codes, never
+#   a PASS. Every observed VALUE-bearing field (EXPECTED_TEXT, DELIVERED_TEXT,
+#   CHILD_HWND_CLASS) is sanitised of CR/LF/tab at the EMITTING site, so an observed
+#   newline can never forge a second KEY=value receipt line.
+#   -WithholdDelivery is the CONTROL: it withholds ONLY the typing events and the turn must
+#   then report RESULT=FAILED_DRIVE with REASON=delivered-text-not-observed. A run that
+#   passes without delivery is a defect of this instrument, not a success.
+#
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: the capture was written and read back, or the input was delivered, or
 #      -SelfTest passed every control.
@@ -101,7 +124,15 @@
 #      the command returned success=false, the data URL could not be decoded/written,
 #      or -SelfTest reddened a control.
 #   3  FAILED_DRIVE: SendInput inserted fewer events than the plan expected, or the
-#      cursor could not be placed, so the input was not delivered.
+#      cursor could not be placed, so the input was not delivered - OR the input was sent
+#      but the delivered text was not observed in the RECEIVING side: the receiving-side
+#      read is what makes "delivered" a reading instead of a claim, and it distinguishes
+#      the three observation failures by REASON=delivered-text-not-observed (the read
+#      happened and did not find the expected text, and the -WithholdDelivery control arm),
+#      REASON=receiving-element-absent (the composer is not open: no Edit node named
+#      "Instruction for Fredo" in the overlay accessibility tree) and
+#      REASON=receiving-value-unreadable (the tree is reachable but the control exposes no
+#      Value pattern). A failed read never presses the submit key.
 #   An absence is a first-class READING (exit 2 with REASON=...), never a PASS.
 #
 # USAGE (the tester's allowlisted form - `powershell -File .opencode/tests/*`)
@@ -120,10 +151,18 @@
 #       -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Turn -X 640 -Y 520 -Text "hello from the overlay" -Mode Vk
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Turn -X 640 -Y 520 -Text "a1b2c3" -WithholdDelivery
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action Turn -X 640 -Y 520 -Text "a1b2c3" -ReadbackTimeoutMs 3000
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
 #
 #   -Port defaults to 9223; for an isolated env pass -Manifest <env-root>/manifest.json
 #   (the script reads ports.mcp) or the explicit -Port.
+#   -WithholdDelivery is the R-2 non-vacuity control arm of -Action Turn: it skips ONLY
+#   the typing events (the click, the foreground wait and the focus step still run), so
+#   the turn MUST then redden. -ReadbackTimeoutMs bounds the receiving-side read
+#   (default 2000) and, like -FocusWaitMs, must stay under the overlay's ~60 s auto-hide.
 #   -Mode Unicode|Vk selects the typing event family (default Unicode).
 #   Input actions hide the console by default; -KeepConsole disables the hide (for a
 #   debug run), -DetachConsole also FreeConsole, -ForegroundTitleMatch "Fredo" waits
@@ -177,6 +216,12 @@ param(
     [string]$ForegroundTitleMatch = '',
     [int]$FocusWaitMs = 1500,
 
+    # Spec #3389: -WithholdDelivery is the R-2 non-vacuity control arm of -Action Turn
+    # (it withholds ONLY the typing events); -ReadbackTimeoutMs bounds the
+    # receiving-side UI Automation read that runs between typing and submit.
+    [switch]$WithholdDelivery,
+    [int]$ReadbackTimeoutMs = 2000,
+
     [switch]$SelfTest
 )
 
@@ -209,6 +254,48 @@ public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(__UNION_OF
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(System.IntPtr hWnd, System.Text.StringBuilder s, int n);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hWnd);
+
+// ---- Spec #3389: window locate + keyboard-focus read -----------------------
+// The focus PREMISE of the typed-turn route, read from the OS instead of assumed:
+// which HWND the composer point resolves to, and where the TARGET thread's keyboard
+// focus actually is. GetGUIThreadInfo is the ONLY reading of "the keyboard focus of
+// that thread" (the foreground window is not the same thing - FOCUS is per thread).
+[StructLayout(LayoutKind.Sequential)]
+public struct RECT { public int left; public int top; public int right; public int bottom; }
+[StructLayout(LayoutKind.Sequential)]
+public struct GUITHREADINFO {
+    public uint cbSize; public uint flags;
+    public System.IntPtr hwndActive; public System.IntPtr hwndFocus;
+    public System.IntPtr hwndCapture; public System.IntPtr hwndMenuOwner;
+    public System.IntPtr hwndMoveSize; public System.IntPtr hwndCaret;
+    public RECT rcCaret;
+}
+[DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(POINT p);
+[DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr hWnd, uint gaFlags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(System.IntPtr hWnd, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
+[DllImport("user32.dll", SetLastError = true)] public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO info);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+[DllImport("user32.dll", SetLastError = true)] public static extern System.IntPtr SetFocus(System.IntPtr hWnd);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+
+// The window under a point. The point is built HERE so no marshalled struct field has
+// to be written from script: an INPUT-shaped mistake in the LOCATE would silently read
+// the wrong window (the same class of defect #3295 measured on the input layout).
+public static System.IntPtr WindowFromPointXY(int x, int y) {
+    POINT p = new POINT();
+    p.X = x;
+    p.Y = y;
+    return WindowFromPoint(p);
+}
+
+// The keyboard focus of a THREAD, with cbSize filled here for the same reason.
+public static System.IntPtr GetFocusOfThread(uint threadId) {
+    GUITHREADINFO info = new GUITHREADINFO();
+    info.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(GUITHREADINFO));
+    if (!GetGUIThreadInfo(threadId, ref info)) { return System.IntPtr.Zero; }
+    return info.hwndFocus;
+}
 
 // ---- OS read-back probe (WH_KEYBOARD_LL) ----------------------------------
 // The self-test proves the event PLAN; a low-level hook proves the OS's
@@ -319,6 +406,11 @@ $MOUSEEVENTF_LEFTUP = [uint32]0x0004
 $KEYEVENTF_KEYUP = [uint32]0x0002
 $KEYEVENTF_UNICODE = [uint32]0x0004
 $SW_HIDE = 0
+$GA_ROOT = [uint32]2
+
+# The composer textarea's UIA Name, taken from the product's OWN aria-label (never a
+# geometry guess): the receiving-side read selects its Edit node by this exact name.
+$receivingElementName = 'Instruction for Fredo'
 
 # ---------------------------------------------------------------------------
 # Receipt / refusal helpers
@@ -611,6 +703,156 @@ function Wait-Foreground {
 }
 
 # ---------------------------------------------------------------------------
+# Spec #3389: the receipt sanitiser, the window locate, the keyboard-focus step
+# and the receiving-side (UI Automation) readback
+# ---------------------------------------------------------------------------
+
+# Sanitise EVERY value that goes into a KEY=value receipt line. An observed value can
+# carry the newline the receiving side renders, and a raw newline would let one field
+# FORGE a second receipt line (e.g. an observed "AAA<LF>DELIVERY_MATCH=true" would print
+# a fake verdict). CR, LF and TAB all become ONE space - the window-a11y.ps1 Format-Node
+# precedent - so a value always renders as exactly one line (CONTROL 11 drives this).
+function ConvertTo-ReceiptValue {
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return '' }
+    return ($Value -replace "[`t`r`n]", ' ')
+}
+
+# Render a boolean the way the receipt contract spells it (true|false, never True|False).
+function Format-Flag {
+    param([bool]$Value)
+    if ($Value) { return 'true' }
+    return 'false'
+}
+
+# Render a window handle as one receipt token: 0x<hex> or the literal none.
+function Format-Handle {
+    param([System.IntPtr]$Handle)
+    if ($Handle -eq [System.IntPtr]::Zero) { return 'none' }
+    return ('0x' + $Handle.ToInt64().ToString('X'))
+}
+
+# The CHILD HWND the route targets. WindowFromPoint can resolve to the top-level window
+# itself (the point is not over a child); that is reported as `none`, never as a child.
+function Resolve-ChildTarget {
+    param([System.IntPtr]$Child, [System.IntPtr]$Top)
+    if ($Child -eq [System.IntPtr]::Zero) { return [System.IntPtr]::Zero }
+    if ($Top -ne [System.IntPtr]::Zero -and $Child -eq $Top) { return [System.IntPtr]::Zero }
+    return $Child
+}
+
+# A window's class name (a DATA reading: the class the point resolves to, recorded
+# verbatim and never judged against an expected literal).
+function Get-WindowClass {
+    param([System.IntPtr]$Handle)
+    if ($Handle -eq [System.IntPtr]::Zero) { return 'none' }
+    $sb = New-Object System.Text.StringBuilder 512
+    [void][QaOverlay.Native]::GetClassNameW($Handle, $sb, $sb.Capacity)
+    $name = $sb.ToString()
+    if ([string]::IsNullOrEmpty($name)) { return 'none' }
+    return $name
+}
+
+# The keyboard focus of a THREAD (GetGUIThreadInfo.hwndFocus), or IntPtr.Zero when the
+# read fails. This is the read the route's premise is built on: the foreground window is
+# NOT the keyboard focus - focus is per thread.
+function Get-KeyboardFocus {
+    param([uint32]$ThreadId)
+    if ($ThreadId -eq 0) { return [System.IntPtr]::Zero }
+    return [QaOverlay.Native]::GetFocusOfThread($ThreadId)
+}
+
+# Move the keyboard focus onto $Target with the AttachThreadInput + SetFocus technique
+# window-control.ps1 already sanctions, extended from the top-level to the child HWND.
+# Returns $true when SetFocus reported a handle; the CALLER re-reads the focus, because
+# SetFocus's return value alone is never the verdict.
+function Invoke-FocusStep {
+    param([System.IntPtr]$Target)
+    if ($Target -eq [System.IntPtr]::Zero) { return $false }
+    $selfThread = [QaOverlay.Native]::GetCurrentThreadId()
+    $targetThread = [uint32]0
+    [void][QaOverlay.Native]::GetWindowThreadProcessId($Target, [ref]$targetThread)
+    if ($targetThread -eq 0) { return $false }
+    $attached = $false
+    try {
+        if ($targetThread -ne $selfThread) {
+            $attached = [QaOverlay.Native]::AttachThreadInput($selfThread, $targetThread, $true)
+        }
+        $set = [QaOverlay.Native]::SetFocus($Target)
+        return ($set -ne [System.IntPtr]::Zero)
+    } finally {
+        if ($attached) { [void][QaOverlay.Native]::AttachThreadInput($selfThread, $targetThread, $false) }
+    }
+}
+
+# The ONE delivery judge. Case-sensitive byte equality (-ceq, the contract's operator)
+# AND both sides non-empty: an empty observed value is NON-DELIVERY, never a PASS
+# (AC-2's non-vacuity clause), and an empty expected value can never match anything.
+# Pure, so CONTROL 10 drives it hermetically (equal -> true; differing -> false;
+# empty expected -> false; empty observed -> false).
+function Test-DeliveryMatch {
+    param([string]$Expected, [string]$Observed)
+    if ([string]::IsNullOrEmpty($Expected)) { return $false }
+    if ([string]::IsNullOrEmpty($Observed)) { return $false }
+    return ($Observed -ceq $Expected)
+}
+
+# Read the composer's value from the RECEIVING side: the UI Automation tree of $TopHwnd.
+# The selector is the FIRST descendant Edit whose Name is the product's own aria-label,
+# and the read is a GETTER only (ValuePattern.Value, else LegacyIAccessiblePattern.Value;
+# no pattern is ever invoked and SetValue is never called). Bounded by $TimeoutMs because
+# the DOM may need a tick after the keystrokes land.
+# Returns @{ ElementFound; ValueSource = 'UIA.ValuePattern'|'UIA.LegacyIAccessible'|'absent';
+#            Value; Error }.
+function Read-ReceivingValue {
+    param([System.IntPtr]$TopHwnd, [string]$ElementName, [int]$TimeoutMs)
+    $result = @{ ElementFound = $false; ValueSource = 'absent'; Value = ''; Error = '' }
+    if ($TopHwnd -eq [System.IntPtr]::Zero) { return $result }
+    try {
+        Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+        Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+    } catch {
+        $result.Error = ('uia-assembly-unavailable: ' + $_.Exception.Message)
+        return $result
+    }
+    $deadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(0, $TimeoutMs))
+    while ($true) {
+        try {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($TopHwnd)
+            if ($null -ne $root) {
+                $typeCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+                $nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $ElementName)
+                $condition = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@($typeCondition, $nameCondition))
+                $element = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                if ($null -ne $element) {
+                    $result.ElementFound = $true
+                    $pattern = $null
+                    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+                        $result.ValueSource = 'UIA.ValuePattern'
+                        $result.Value = [string]([System.Windows.Automation.ValuePattern]$pattern).Current.Value
+                    } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pattern)) {
+                        $result.ValueSource = 'UIA.LegacyIAccessible'
+                        $result.Value = [string]([System.Windows.Automation.LegacyIAccessiblePattern]$pattern).Current.Value
+                    } else {
+                        $result.ValueSource = 'absent'
+                        $result.Value = ''
+                    }
+                }
+            }
+        } catch {
+            $result.Error = $_.Exception.Message
+        }
+        # An absent element is a READING, not something to wait out: only a present
+        # element with a not-yet-populated value is worth another tick.
+        if (-not $result.ElementFound) { break }
+        if ($result.ValueSource -ne 'absent' -and $result.Value.Length -gt 0) { break }
+        if ([DateTime]::UtcNow -ge $deadline) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    return $result
+}
+
+# ---------------------------------------------------------------------------
 # Bridge (raw WebSocket command; ONE fixed command, typed args)
 # ---------------------------------------------------------------------------
 
@@ -824,6 +1066,52 @@ function Invoke-SelfTest {
         Write-Output ('CONTROL 9: FAIL (' + $abiWhy + ')'); $failed++
     }
 
+    # 10. THE DELIVERY JUDGE (Spec #3389) - the control that makes DELIVERY_MATCH unable
+    #     to be vacuously true. Hermetic: Test-DeliveryMatch is pure, so no window, no UIA
+    #     tree and no typing are involved. Arms: byte-equal -> true; a one-byte difference
+    #     -> false; a CASE difference -> false (-ceq is case-sensitive); an EMPTY expected
+    #     -> false; an EMPTY observed -> false (non-delivery is never a PASS, AC-2's
+    #     non-vacuity clause); both empty -> false.
+    $judgeEqual = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'a1b2c3'
+    $judgeDiff = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'a1b2c4'
+    $judgeCase = Test-DeliveryMatch -Expected 'a1b2c3' -Observed 'A1B2C3'
+    $judgeEmptyExpected = Test-DeliveryMatch -Expected '' -Observed 'a1b2c3'
+    $judgeEmptyObserved = Test-DeliveryMatch -Expected 'a1b2c3' -Observed ''
+    $judgeBothEmpty = Test-DeliveryMatch -Expected '' -Observed ''
+    if ($judgeEqual -and -not $judgeDiff -and -not $judgeCase -and -not $judgeEmptyExpected -and -not $judgeEmptyObserved -and -not $judgeBothEmpty) {
+        Write-Output 'CONTROL 10: PASS (judge: byte-equal -> true; one-byte, case, empty-expected, empty-observed and both-empty -> false - non-vacuous)'
+        $passed++
+    } else {
+        $judgeWhy = 'equal=[' + $judgeEqual + '] diff=[' + $judgeDiff + '] case=[' + $judgeCase + '] emptyExpected=[' + $judgeEmptyExpected + '] emptyObserved=[' + $judgeEmptyObserved + '] bothEmpty=[' + $judgeBothEmpty + ']'
+        Write-Output ('CONTROL 10: FAIL (' + $judgeWhy + ')'); $failed++
+    }
+
+    # 11. THE RECEIPT SANITISER (Spec #3389) - a value-bearing field must render as ONE
+    #     KEY=value line. Driven on a genuinely dirty value (CR, LF and TAB) and on the
+    #     FORGERY this prevents: an observed value carrying a newline plus a fake verdict
+    #     line must NOT split into two receipt lines. NON-VACUITY: the same assertion run
+    #     against the UNSANITISED value MUST find two lines, so a no-op sanitiser reddens
+    #     here instead of passing. A clean value must survive unchanged (the transform is
+    #     not a lossy rewrite of ordinary text).
+    $dirtyValue = 'ab' + "`r" + "`n" + 'cd' + "`t" + 'ef'
+    $cleanValue = ConvertTo-ReceiptValue -Value $dirtyValue
+    $forgeryRaw = 'AAA' + "`n" + 'DELIVERED_TEXT_LENGTH=99'
+    $forgerySanitised = ConvertTo-ReceiptValue -Value $forgeryRaw
+    $cleanLineCount = @(('DELIVERED_TEXT=' + $cleanValue) -split "`n").Count
+    $forgedLineCount = @(('DELIVERED_TEXT=' + $forgerySanitised) -split "`n").Count
+    $rawForgedLineCount = @(('DELIVERED_TEXT=' + $forgeryRaw) -split "`n").Count
+    $cleanUnchanged = ((ConvertTo-ReceiptValue -Value 'a1b2c3') -eq 'a1b2c3')
+    $noControlChars = ($cleanValue -notmatch "[`t`r`n]") -and ($forgerySanitised -notmatch "[`t`r`n]")
+    # Each control character becomes ONE space (the Format-Node precedent), so a CRLF
+    # pair renders as two spaces - still one line, which is the property under test.
+    if ($cleanLineCount -eq 1 -and $forgedLineCount -eq 1 -and $rawForgedLineCount -eq 2 -and $cleanUnchanged -and $noControlChars -and $cleanValue -eq 'ab  cd ef') {
+        Write-Output 'CONTROL 11: PASS (CR/LF/tab sanitised at the emitting site: one KEY=value line, a forging value is neutered, the raw value WOULD forge 2 lines, a clean value is unchanged - non-vacuous)'
+        $passed++
+    } else {
+        $sanitiseWhy = 'cleanLines=[' + $cleanLineCount + '] forgedLines=[' + $forgedLineCount + '] rawForgedLines=[' + $rawForgedLineCount + '] cleanUnchanged=[' + $cleanUnchanged + '] noControlChars=[' + $noControlChars + '] clean=[' + $cleanValue + ']'
+        Write-Output ('CONTROL 11: FAIL (' + $sanitiseWhy + ')'); $failed++
+    }
+
     if ($failed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $passed + ' controls passed)')
         exit 0
@@ -834,6 +1122,13 @@ function Invoke-SelfTest {
 
 if ($SelfTest -or $Action -eq 'SelfTest') {
     Invoke-SelfTest
+}
+
+# -WithholdDelivery is the R-2 control arm of -Action Turn ONLY. Silently ignoring it on
+# another action would let a caller believe the control ran while it delivered normally,
+# so it is refused by name instead.
+if ($WithholdDelivery -and $Action -ne 'Turn') {
+    Write-Refusal 'withhold-delivery-turn-only' '-WithholdDelivery is the non-vacuity control arm of -Action Turn; it does nothing on any other action'
 }
 
 # ---------------------------------------------------------------------------
@@ -1156,6 +1451,9 @@ if ($Action -eq 'Turn') {
 
     Assert-InputLayout
 
+    # The receipt begins here (contract key order: ACTION first).
+    Write-Output 'ACTION=Turn'
+
     # Hide the console ONCE for the whole turn.
     $consoleHandle = [int64]0
     if (-not $KeepConsole) {
@@ -1200,14 +1498,48 @@ if ($Action -eq 'Turn') {
         Write-Output 'FOREGROUND_AFTER_CLICK=none'
     }
 
-    # 3) Type the turn, then submit - still in THIS process.
+    # 3) LOCATE the child HWND under the composer point and read the keyboard-focus
+    #    premise. TOP_HWND is the overlay's top-level window; CHILD_HWND is the child the
+    #    route TARGETS (`none` when the point resolves to the top-level itself).
+    $windowAtPoint = [QaOverlay.Native]::WindowFromPointXY($parsedX, $parsedY)
+    $topHwnd = [System.IntPtr]::Zero
+    if ($windowAtPoint -ne [System.IntPtr]::Zero) { $topHwnd = [QaOverlay.Native]::GetAncestor($windowAtPoint, $GA_ROOT) }
+    $childHwnd = Resolve-ChildTarget -Child $windowAtPoint -Top $topHwnd
+    Write-Output ('TOP_HWND=' + (Format-Handle -Handle $topHwnd))
+    Write-Output ('CHILD_HWND=' + (Format-Handle -Handle $childHwnd))
+    Write-Output ('CHILD_HWND_CLASS=' + (ConvertTo-ReceiptValue -Value (Get-WindowClass -Handle $childHwnd)))
+
+    # The premise, read from the TARGET THREAD before and after the focus step. When the
+    # point resolves to no child, the top-level window is focused instead - which is
+    # exactly what the product's own CompanionOverlay::focus() does - and the receipt
+    # then reads CHILD_HWND=none / KEYBOARD_FOCUS_IS_CHILD=false (a named reading, never
+    # a silent pass).
+    $topThread = [uint32]0
+    if ($topHwnd -ne [System.IntPtr]::Zero) { [void][QaOverlay.Native]::GetWindowThreadProcessId($topHwnd, [ref]$topThread) }
+    $focusBefore = Get-KeyboardFocus -ThreadId $topThread
+    Write-Output ('KEYBOARD_FOCUS_BEFORE=' + (Format-Handle -Handle $focusBefore))
+    $focusTarget = $childHwnd
+    if ($focusTarget -eq [System.IntPtr]::Zero) { $focusTarget = $topHwnd }
+    $focusSet = Invoke-FocusStep -Target $focusTarget
+    Write-Output ('FOCUS_SET=' + (Format-Flag -Value $focusSet))
+    $focusAfter = Get-KeyboardFocus -ThreadId $topThread
+    Write-Output ('KEYBOARD_FOCUS_AFTER=' + (Format-Handle -Handle $focusAfter))
+    $focusIsChild = ($childHwnd -ne [System.IntPtr]::Zero -and $focusAfter -eq $childHwnd)
+    Write-Output ('KEYBOARD_FOCUS_IS_CHILD=' + (Format-Flag -Value $focusIsChild))
+
+    # 4) Type the turn - still in THIS process. -WithholdDelivery is the CONTROL arm: it
+    #    withholds ONLY the typing events (the click, the foreground wait and the focus
+    #    step above still ran), so the judge below can only read "not delivered".
     if ($Mode -eq 'Vk') {
         $textInputs = Build-VkTextInput -TextValue $Text
         if ($null -eq $textInputs) { Write-Refusal 'vk-mode-unsupported-char' 'Vk mode supports ASCII letters, digits and space only; use -Mode Unicode for punctuation' }
     } else {
         $textInputs = Build-UnicodeTextInput -TextValue $Text
     }
-    $typed = [QaOverlay.Native]::SendInput([uint32]$textInputs.Length, $textInputs, $cbSize)
+    $typed = 0
+    if (-not $WithholdDelivery) {
+        $typed = [QaOverlay.Native]::SendInput([uint32]$textInputs.Length, $textInputs, $cbSize)
+    }
     Write-Output ('TYPING_MODE=' + $Mode)
     Write-Output ('TEXT_LENGTH=' + $Text.Length)
     Write-Output ('TYPED_EVENTS=' + $typed)
@@ -1217,6 +1549,47 @@ if ($Action -eq 'Turn') {
         Write-FailedDrive 'type-not-delivered' 'SendInput inserted fewer than the planned typing events'
     }
 
+    # 5) READ the delivered text back from the RECEIVING side (the overlay's own
+    #    accessibility tree), in THIS process, AFTER the typing and BEFORE the submit key.
+    #    The three observation failures are named readings, and NONE of them presses submit.
+    $expectedText = ConvertTo-ReceiptValue -Value $Text
+    Write-Output ('EXPECTED_TEXT=' + $expectedText)
+    $readback = Read-ReceivingValue -TopHwnd $topHwnd -ElementName $receivingElementName -TimeoutMs $ReadbackTimeoutMs
+    if ($readback.Error -ne '' -and -not $readback.ElementFound) {
+        Write-Refusal (ConvertTo-ReceiptValue -Value $readback.Error) 'the receiving side could not be read at all, so no delivery reading was taken (no submit was pressed)'
+    }
+    $observedText = ConvertTo-ReceiptValue -Value $readback.Value
+    $elementLabel = 'absent'
+    if ($readback.ElementFound) { $elementLabel = $receivingElementName }
+    Write-Output ('RECEIVING_ELEMENT=' + (ConvertTo-ReceiptValue -Value $elementLabel))
+    Write-Output ('RECEIVING_VALUE_SOURCE=' + $readback.ValueSource)
+    Write-Output ('DELIVERED_TEXT=' + $observedText)
+    Write-Output ('DELIVERED_TEXT_LENGTH=' + $observedText.Length)
+    # The judge is the printed predicate itself. On the control arm the delivery is
+    # withheld by construction, so DELIVERY_MATCH is false there WHATEVER the tree holds
+    # (CONTROL 10 is what proves the judge itself cannot be vacuously true).
+    $deliveryMatch = $false
+    if (-not $WithholdDelivery) { $deliveryMatch = Test-DeliveryMatch -Expected $expectedText -Observed $observedText }
+    Write-Output ('DELIVERY_MATCH=' + (Format-Flag -Value $deliveryMatch))
+    Write-Output ('WITHHOLD_DELIVERY=' + (Format-Flag -Value ([bool]$WithholdDelivery)))
+
+    # The control arm is checked FIRST: R-2 binds its receipt (WITHHOLD_DELIVERY=true,
+    # DELIVERY_MATCH=false, REASON=delivered-text-not-observed) no matter what the tree
+    # holds, because no typing event was emitted and so nothing can have been delivered.
+    if ($WithholdDelivery) {
+        Write-FailedDrive 'delivered-text-not-observed' 'the R-2 control arm withheld every typing event, so no delivered text could be observed; the submit key was NOT pressed'
+    }
+    if (-not $readback.ElementFound) {
+        Write-FailedDrive 'receiving-element-absent' 'no Edit node named "Instruction for Fredo" was found in the overlay accessibility tree (the composer is not open / the overlay is not shown); the submit key was NOT pressed'
+    }
+    if ($readback.ValueSource -eq 'absent') {
+        Write-FailedDrive 'receiving-value-unreadable' 'the composer Edit was found but exposes no Value pattern, so the delivered text could not be read; the submit key was NOT pressed'
+    }
+    if (-not $deliveryMatch) {
+        Write-FailedDrive 'delivered-text-not-observed' ('the receiving side did not read the expected text (expected length ' + $expectedText.Length + ', observed length ' + $observedText.Length + '); the submit key was NOT pressed')
+    }
+
+    # 6) Submit - only reached when the delivery was OBSERVED.
     $keyInputs = Build-KeyPressInput -VirtualKey $submitVk
     $keySent = [QaOverlay.Native]::SendInput([uint32]$keyInputs.Length, $keyInputs, $cbSize)
     Write-Output ('KEY=' + $submitName)
