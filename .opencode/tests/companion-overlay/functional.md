@@ -1218,8 +1218,13 @@
     `## Status` comment on #3383 is not a route (that prefix is reserved for blockers/escalations).
 
 - [ ] **F-47 [structural] The durable re-cut landed: F-5's deferral and the three exit-3 sentences cite THIS instrument.**
-      Read this file's F-5 (`:296-302` at the read base) and the three `FAILED_DRIVE` sentences
-      (`:29`, `:312`, `:404` at the read base) at the TESTED tip.
+      Read this file at the TESTED tip: **F-5** (its amended-seam title and deferral clause at
+      `:232-242`, and its re-cut statement at `:305-318`) and the three `FAILED_DRIVE` sentences with
+      the second-instrument sentence each is paired with — the header's window-control read-back
+      sentence `:29` (paired `:33-39`), **F-5**'s Edge `:330` (paired `:332-335`), **F-11**'s Edge
+      `:426` (paired `:427-429`). Those line numbers were read at the tip `2fdb5df` and they are HINTS
+      only: this file grows between rounds, so the ROW IDS are the binding target and a moved line is
+      never a FAIL of this row. Every bare `:NNN` here is into THIS file (not a fixture).
   - **Expected:** F-5's `DEFERRED to #3389` clause is REWRITTEN (not annotated beside the old
     sentence) to point at this section's rows `F-36`…`F-43` and to say the mechanism is now
     MEASURED rather than waived; the three exit-3 sentences each name the SECOND instrument that

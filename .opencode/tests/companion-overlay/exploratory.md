@@ -54,16 +54,25 @@
 
 ## The input route (#3389) — probes with no scripted row
 
-- [ ] **E-11. WHICH child does the click point resolve to, and does `SetFocus` on THAT child deliver?**
-      The route's premise is `GetAncestor(WindowFromPoint, GA_ROOT)` = the overlay and
-      `WindowFromPoint` = the child it focuses — but a point inside a WebView2 can resolve to
-      `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`, or an inner host HWND, and focusing the
-      WRONG one reads `FOCUS_SET=true` while nothing types. Record the observed `CHILD_HWND_CLASS`
-      verbatim on at least three points inside the composer (top-left, centre, bottom-right), and
-      whether `KEYBOARD_FOCUS_AFTER` equals the reported child on each. **A class that varies by point
-      is a finding to promote into F-36's expected block**: the instrument must then focus the HWND
-      that RECEIVES the keys, and which one that is becomes DATA the row quotes rather than a
-      prefix it asserts.
+- [ ] **E-11. WHICH child does the click point resolve to, and is the keyboard focus ROOTED inside it — with no focus force?**
+      The route MOVES nothing now: `-Action Turn` prints `FOCUS_ATTACH=skipped`,
+      `SETFOCUS_RESULT=skipped`, `FOCUS_SET=skipped` and only READS the queue focus
+      (`fixtures/overlay-evidence.ps1:1782-1799`), so the probe's question is the TREE STATE — never a
+      forced landing. A point inside a WebView2 can resolve to `Chrome_WidgetWin_0`,
+      `Chrome_RenderWidgetHostHWND`, or an inner host HWND, and the click legitimately leaves the
+      child's PARENT focused (`KEYBOARD_FOCUS_IS_CHILD=false` in the ordinary measured reading), so
+      identity alone says nothing. Drive one `Turn` per point on at least three points inside the
+      composer (top-left, centre, bottom-right) and record `CHILD_HWND_CLASS` verbatim from each,
+      together with that run's `KEYBOARD_FOCUS_AFTER`, `FOCUS_TREE_ROOT` and
+      `KEYBOARD_FOCUS_ON_TARGET`. **A point whose reading is off-target (`FOCUS_TREE_ROOT` ≠
+      `TOP_HWND`) or `unreadable` is now a REFUSED route** — exit 2, `RESULT=REFUSED`,
+      `REASON=focus-not-on-target` / `focus-unreadable`, and NO typing event
+      (`Assert-DeliveryPreconditions`, `:904-924`, called at `:1805` before the typing plan is built):
+      record that point's refusal reading, never "nothing types". **A class or state that varies by
+      point** is a finding to promote into F-36's expected block: the instrument must type into the
+      HWND the queue actually has focused INSIDE the target's tree, and which one that is stays DATA
+      the rows quote rather than a prefix they assert. Every bare `:NNN` here is into
+      `fixtures/overlay-evidence.ps1`, read at the tip `2fdb5df`.
 - [ ] **E-12. Two `Turn` drives inside ONE auto-hide window.** Run F-37, then immediately re-run the
       same `Turn` with a fresh nonce while the reply may still be streaming. Does the second delivery
       land, or does the composer refuse input while the turn is in flight (`readOnly` / a streaming
