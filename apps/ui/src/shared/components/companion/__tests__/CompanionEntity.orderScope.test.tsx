@@ -440,7 +440,10 @@ describe('ST-FP3 — the confirmation does not read its app name from the flight
     // …and the user's CANCEL settles naming that app, not an empty one. (Cancel
     // needs no grant, so this row isolates the NAME from the authorisation.)
     act(() => {
-      (container.querySelector('[data-testid="fredo-order-confirmation-cancel"]') as HTMLElement | null)
+      // Spec #3295 R2-A — the dialog is portalled to document.body, so its
+      // controls are queried from the DOCUMENT, not the (now-empty) render
+      // container. The assertion is unchanged.
+      (document.querySelector('[data-testid="fredo-order-confirmation-cancel"]') as HTMLElement | null)
         ?.click();
     });
 
@@ -502,7 +505,9 @@ describe('ST-FP3 — the confirmation does not read its app name from the flight
 
     // The user's own click — the ONE authorising event.
     act(() => {
-      (container.querySelector('[data-testid="fredo-order-confirmation-confirm"]') as HTMLElement | null)
+      // Spec #3295 R2-A — portalled dialog: query the DOCUMENT, not the render
+      // container (see the cancel leg above). The assertion is unchanged.
+      (document.querySelector('[data-testid="fredo-order-confirmation-confirm"]') as HTMLElement | null)
         ?.click();
     });
 

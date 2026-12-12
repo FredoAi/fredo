@@ -64,7 +64,7 @@
  */
 
 import React, { useEffect, useId, useRef } from 'react';
-import { Box, chakra, Dialog, HStack, Icon, Text } from '@chakra-ui/react';
+import { Box, chakra, Dialog, HStack, Icon, Portal, Text } from '@chakra-ui/react';
 import { LuTriangleAlert } from 'react-icons/lu';
 
 import type { OrderInvocation } from '../../order/orderActions';
@@ -329,255 +329,257 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
         if (!details.open) onCancel();
       }}
     >
-      <Dialog.Backdrop bg="overlay.scrim" />
-      <Dialog.Positioner>
-        <Dialog.Content
-          data-testid={ORDER_CONFIRMATION_TESTID}
-          // The variant discriminator a row can read without parsing prose.
-          data-order-undoable={undoable ? 'true' : 'false'}
-          // aria-modal EXPLICITLY: chord suppression keys on
-          // `[role="dialog"][aria-modal="true"]`, not on the role alone, so
-          // focus inside an undecided confirmation cannot be stolen.
-          aria-modal="true"
-          // NAMED FROM THE SUBTREE. An `aria-label` here would erase the verb,
-          // the consequence and the warning from a screen-reader user.
-          aria-labelledby={titleId}
-          aria-describedby={irreversible ? consequenceId : undefined}
-          bg="bg.surface"
-          borderWidth="1px"
-          borderColor="border.default"
-          borderRadius="md"
-          boxShadow="shadow.dialog"
-          // The dialog widens ONLY when the payload group renders, so a
-          // payload-less action's dialog is byte-identical to the shipped one.
-          maxW={payloadDeclared ? 'lg' : 'md'}
-        >
-          <Dialog.Header>
-            <HStack gap="2" align="center">
-              {irreversible ? (
-                <Icon as={LuTriangleAlert} boxSize="16px" color="status.error" aria-hidden="true" />
-              ) : null}
-              <Dialog.Title id={titleId} color="fg.default" fontSize="md" fontWeight="600">
-                {ORDER_CONFIRMATION_TITLE}
-              </Dialog.Title>
-            </HStack>
-          </Dialog.Header>
+      <Portal>
+        <Dialog.Backdrop bg="overlay.scrim" />
+        <Dialog.Positioner zIndex="modal">
+          <Dialog.Content
+            data-testid={ORDER_CONFIRMATION_TESTID}
+            // The variant discriminator a row can read without parsing prose.
+            data-order-undoable={undoable ? 'true' : 'false'}
+            // aria-modal EXPLICITLY: chord suppression keys on
+            // `[role="dialog"][aria-modal="true"]`, not on the role alone, so
+            // focus inside an undecided confirmation cannot be stolen.
+            aria-modal="true"
+            // NAMED FROM THE SUBTREE. An `aria-label` here would erase the verb,
+            // the consequence and the warning from a screen-reader user.
+            aria-labelledby={titleId}
+            aria-describedby={irreversible ? consequenceId : undefined}
+            bg="bg.surface"
+            borderWidth="1px"
+            borderColor="border.default"
+            borderRadius="md"
+            boxShadow="shadow.dialog"
+            // The dialog widens ONLY when the payload group renders, so a
+            // payload-less action's dialog is byte-identical to the shipped one.
+            maxW={payloadDeclared ? 'lg' : 'md'}
+          >
+            <Dialog.Header>
+              <HStack gap="2" align="center">
+                {irreversible ? (
+                  <Icon as={LuTriangleAlert} boxSize="16px" color="status.error" aria-hidden="true" />
+                ) : null}
+                <Dialog.Title id={titleId} color="fg.default" fontSize="md" fontWeight="600">
+                  {ORDER_CONFIRMATION_TITLE}
+                </Dialog.Title>
+              </HStack>
+            </Dialog.Header>
 
-          <Dialog.Body>
-            <HStack align="baseline" gap="1" wrap="wrap">
-              <Text
-                data-testid={ORDER_CONFIRMATION_VERB_TESTID}
-                color="fg.default"
-                fontSize="sm"
-                fontWeight="600"
-              >
-                {label}
-              </Text>
-              <Text color="fg.muted" fontSize="sm">
-                in {appName}
-              </Text>
-            </HStack>
-
-            {payloadDeclared ? (
-              <Box
-                mt="2"
-                p="2"
-                bg="bg.canvas"
-                borderWidth="1px"
-                borderColor="border.subtle"
-                borderRadius="4px"
-                display="flex"
-                flexDirection="column"
-                gap="6px"
-              >
-                <Text color="fg.muted" fontSize="11px" lineHeight="1.4">
-                  {ORDER_PAYLOAD_LABEL}
-                </Text>
-
-                {/*
-                  The verbatim block: the ONLY scroll region in the dialog, so
-                  the warning and the footer never leave the view. A `div` with
-                  `tabindex="0"` and NO click/key handler — a div has no
-                  activation behaviour, so Enter here confirms nothing.
-                */}
-                <chakra.div
-                  role="group"
-                  aria-label={ORDER_PAYLOAD_LABEL}
-                  tabIndex={0}
-                  data-order-payload={payload === null ? undefined : JSON.stringify(payload)}
-                  data-order-payload-bytes={payload === null ? undefined : payloadBytes}
-                  data-contrast-pair="canvas|default|fg-default"
-                  fontFamily="mono"
-                  fontSize="12px"
-                  lineHeight="1.6"
+            <Dialog.Body>
+              <HStack align="baseline" gap="1" wrap="wrap">
+                <Text
+                  data-testid={ORDER_CONFIRMATION_VERB_TESTID}
                   color="fg.default"
-                  whiteSpace="pre-wrap"
-                  overflowWrap="anywhere"
-                  tabSize={4}
-                  maxHeight="132px"
-                  overflowY="auto"
-                  overflowX="hidden"
-                  overscrollBehavior="contain"
-                  _focusVisible={{
-                    outline: '2px solid',
-                    outlineColor: 'accent.focusRing',
-                    outlineOffset: '2px',
-                  }}
+                  fontSize="sm"
+                  fontWeight="600"
                 >
-                  {blockText}
-                </chakra.div>
+                  {label}
+                </Text>
+                <Text color="fg.muted" fontSize="sm">
+                  in {appName}
+                </Text>
+              </HStack>
 
-                {payloadMissing ? (
-                  <Text fontSize="12px" fontWeight="600" color="fg.default">
-                    {ORDER_PAYLOAD_MISSING_LINE}
+              {payloadDeclared ? (
+                <Box
+                  mt="2"
+                  p="2"
+                  bg="bg.canvas"
+                  borderWidth="1px"
+                  borderColor="border.subtle"
+                  borderRadius="4px"
+                  display="flex"
+                  flexDirection="column"
+                  gap="6px"
+                >
+                  <Text color="fg.muted" fontSize="11px" lineHeight="1.4">
+                    {ORDER_PAYLOAD_LABEL}
                   </Text>
-                ) : null}
 
-                {payloadEmpty ? (
-                  <Text fontSize="12px" fontWeight="600" color="fg.default">
-                    {ORDER_PAYLOAD_EMPTY_LINE}
-                  </Text>
-                ) : null}
-
-                {payload !== null ? (
-                  <Box
-                    borderTopWidth="1px"
-                    borderColor="border.subtle"
-                    pt="6px"
+                  {/*
+                    The verbatim block: the ONLY scroll region in the dialog, so
+                    the warning and the footer never leave the view. A `div` with
+                    `tabindex="0"` and NO click/key handler — a div has no
+                    activation behaviour, so Enter here confirms nothing.
+                  */}
+                  <chakra.div
+                    role="group"
+                    aria-label={ORDER_PAYLOAD_LABEL}
+                    tabIndex={0}
+                    data-order-payload={payload === null ? undefined : JSON.stringify(payload)}
+                    data-order-payload-bytes={payload === null ? undefined : payloadBytes}
+                    data-contrast-pair="canvas|default|fg-default"
                     fontFamily="mono"
                     fontSize="12px"
+                    lineHeight="1.6"
                     color="fg.default"
-                    data-order-submit={ORDER_SUBMIT_SEQUENCE_HEX}
+                    whiteSpace="pre-wrap"
+                    overflowWrap="anywhere"
+                    tabSize={4}
+                    maxHeight="132px"
+                    overflowY="auto"
+                    overflowX="hidden"
+                    overscrollBehavior="contain"
+                    _focusVisible={{
+                      outline: '2px solid',
+                      outlineColor: 'accent.focusRing',
+                      outlineOffset: '2px',
+                    }}
                   >
-                    {`Then Enter - \\x${ORDER_SUBMIT_SEQUENCE_HEX}, 1 byte.`}
-                  </Box>
-                ) : null}
+                    {blockText}
+                  </chakra.div>
 
-                {payload !== null ? (
-                  <Text
-                    fontFamily="mono"
-                    fontSize="11px"
-                    lineHeight="1.4"
-                    color="fg.muted"
-                    lineClamp={2}
-                    data-contrast-pair="canvas|default|fg-muted"
-                  >
-                    {describePayloadBytes(payload)}
+                  {payloadMissing ? (
+                    <Text fontSize="12px" fontWeight="600" color="fg.default">
+                      {ORDER_PAYLOAD_MISSING_LINE}
+                    </Text>
+                  ) : null}
+
+                  {payloadEmpty ? (
+                    <Text fontSize="12px" fontWeight="600" color="fg.default">
+                      {ORDER_PAYLOAD_EMPTY_LINE}
+                    </Text>
+                  ) : null}
+
+                  {payload !== null ? (
+                    <Box
+                      borderTopWidth="1px"
+                      borderColor="border.subtle"
+                      pt="6px"
+                      fontFamily="mono"
+                      fontSize="12px"
+                      color="fg.default"
+                      data-order-submit={ORDER_SUBMIT_SEQUENCE_HEX}
+                    >
+                      {`Then Enter - \\x${ORDER_SUBMIT_SEQUENCE_HEX}, 1 byte.`}
+                    </Box>
+                  ) : null}
+
+                  {payload !== null ? (
+                    <Text
+                      fontFamily="mono"
+                      fontSize="11px"
+                      lineHeight="1.4"
+                      color="fg.muted"
+                      lineClamp={2}
+                      data-contrast-pair="canvas|default|fg-muted"
+                    >
+                      {describePayloadBytes(payload)}
+                    </Text>
+                  ) : null}
+                </Box>
+              ) : null}
+
+              {payloadDeclared ? (
+                <Text
+                  mt="3"
+                  color="fg.muted"
+                  fontSize="13px"
+                  data-order-session={sessionId}
+                >
+                  {sessionId === '' ? (
+                    orderSessionAttribution('')
+                  ) : (
+                    <>
+                      {'Typed into the session you have open now - '}
+                      <chakra.span fontFamily="mono" fontSize="11px" title={sessionId}>
+                        {sessionId.slice(0, 8)}
+                      </chakra.span>
+                      .
+                    </>
+                  )}
+                </Text>
+              ) : null}
+
+              {irreversible ? (
+                <Box
+                  id={consequenceId}
+                  data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
+                  mt={payloadDeclared ? '4' : '2'}
+                >
+                  {/* The warning is SEPARATE exposed text, never inside a button —
+                      so no control's `aria-label` can hide it. */}
+                  <Text color="status.error" fontSize="sm" fontWeight="600">
+                    {orderIrreversibleWarning(appName, label, consequence ?? '')}
                   </Text>
-                ) : null}
-              </Box>
-            ) : null}
+                  <Text color="fg.muted" fontSize="sm">
+                    {ORDER_IRREVERSIBLE_NOTICE}
+                  </Text>
+                </Box>
+              ) : (
+                <Box
+                  data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
+                  mt={payloadDeclared ? '4' : '2'}
+                >
+                  {/* Bound to the DECLARED `undoable` datum — not a promise about
+                      what the registry will hold. */}
+                  <Text color="fg.muted" fontSize="sm">
+                    {ORDER_UNDOABLE_NOTICE}
+                  </Text>
+                </Box>
+              )}
+            </Dialog.Body>
 
-            {payloadDeclared ? (
-              <Text
-                mt="3"
-                color="fg.muted"
+            <Dialog.Footer gap="2">
+              <chakra.button
+                type="button"
+                ref={cancelRef}
+                data-testid={ORDER_CONFIRMATION_CANCEL_TESTID}
+                onClick={onCancel}
+                px="3"
+                height="28px"
+                borderRadius="sm"
                 fontSize="13px"
-                data-order-session={sessionId}
+                color="fg.muted"
+                bg="transparent"
+                border="1px solid"
+                borderColor="border.default"
+                cursor="pointer"
+                _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+                _focusVisible={{
+                  outline: '2px solid',
+                  outlineColor: 'accent.focusRing',
+                  outlineOffset: '2px',
+                }}
               >
-                {sessionId === '' ? (
-                  orderSessionAttribution('')
-                ) : (
-                  <>
-                    {'Typed into the session you have open now - '}
-                    <chakra.span fontFamily="mono" fontSize="11px" title={sessionId}>
-                      {sessionId.slice(0, 8)}
-                    </chakra.span>
-                    .
-                  </>
-                )}
-              </Text>
-            ) : null}
+                {ORDER_CONFIRMATION_CANCEL_LABEL}
+              </chakra.button>
 
-            {irreversible ? (
-              <Box
-                id={consequenceId}
-                data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
-                mt={payloadDeclared ? '4' : '2'}
+              {/*
+                The confirm control: visible text EQUALS its accessible name (no
+                icon, no badge, no aria-label) — an aria-label here would erase the
+                only thing that names the action.
+
+                THE AC-7 USER EVENT: `onConfirm` is the sole entry into
+                `confirmOrder`. No keyboard shortcut, no Enter-to-confirm, no timer.
+              */}
+              <chakra.button
+                type="button"
+                data-testid={ORDER_CONFIRMATION_CONFIRM_TESTID}
+                data-contrast-pair={
+                  irreversible ? 'status-solid|default|label' : 'control-solid|default|label'
+                }
+                onClick={onConfirm}
+                px="3"
+                height="28px"
+                borderRadius="sm"
+                fontSize="13px"
+                fontWeight="600"
+                bg={irreversible ? 'status.errorTint' : 'accent.solid'}
+                color={irreversible ? 'fg.default' : 'accent.contrast'}
+                cursor="pointer"
+                _hover={{ bg: irreversible ? 'status.errorTint' : 'accent.strong' }}
+                _focusVisible={{
+                  outline: '2px solid',
+                  outlineColor: 'accent.focusRing',
+                  outlineOffset: '2px',
+                }}
               >
-                {/* The warning is SEPARATE exposed text, never inside a button —
-                    so no control's `aria-label` can hide it. */}
-                <Text color="status.error" fontSize="sm" fontWeight="600">
-                  {orderIrreversibleWarning(appName, label, consequence ?? '')}
-                </Text>
-                <Text color="fg.muted" fontSize="sm">
-                  {ORDER_IRREVERSIBLE_NOTICE}
-                </Text>
-              </Box>
-            ) : (
-              <Box
-                data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
-                mt={payloadDeclared ? '4' : '2'}
-              >
-                {/* Bound to the DECLARED `undoable` datum — not a promise about
-                    what the registry will hold. */}
-                <Text color="fg.muted" fontSize="sm">
-                  {ORDER_UNDOABLE_NOTICE}
-                </Text>
-              </Box>
-            )}
-          </Dialog.Body>
-
-          <Dialog.Footer gap="2">
-            <chakra.button
-              type="button"
-              ref={cancelRef}
-              data-testid={ORDER_CONFIRMATION_CANCEL_TESTID}
-              onClick={onCancel}
-              px="3"
-              height="28px"
-              borderRadius="sm"
-              fontSize="13px"
-              color="fg.muted"
-              bg="transparent"
-              border="1px solid"
-              borderColor="border.default"
-              cursor="pointer"
-              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-              _focusVisible={{
-                outline: '2px solid',
-                outlineColor: 'accent.focusRing',
-                outlineOffset: '2px',
-              }}
-            >
-              {ORDER_CONFIRMATION_CANCEL_LABEL}
-            </chakra.button>
-
-            {/*
-              The confirm control: visible text EQUALS its accessible name (no
-              icon, no badge, no aria-label) — an aria-label here would erase the
-              only thing that names the action.
-
-              THE AC-7 USER EVENT: `onConfirm` is the sole entry into
-              `confirmOrder`. No keyboard shortcut, no Enter-to-confirm, no timer.
-            */}
-            <chakra.button
-              type="button"
-              data-testid={ORDER_CONFIRMATION_CONFIRM_TESTID}
-              data-contrast-pair={
-                irreversible ? 'status-solid|default|label' : 'control-solid|default|label'
-              }
-              onClick={onConfirm}
-              px="3"
-              height="28px"
-              borderRadius="sm"
-              fontSize="13px"
-              fontWeight="600"
-              bg={irreversible ? 'status.errorTint' : 'accent.solid'}
-              color={irreversible ? 'fg.default' : 'accent.contrast'}
-              cursor="pointer"
-              _hover={{ bg: irreversible ? 'status.errorTint' : 'accent.strong' }}
-              _focusVisible={{
-                outline: '2px solid',
-                outlineColor: 'accent.focusRing',
-                outlineOffset: '2px',
-              }}
-            >
-              {confirmLabel}
-            </chakra.button>
-          </Dialog.Footer>
-        </Dialog.Content>
-      </Dialog.Positioner>
+                {confirmLabel}
+              </chakra.button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
     </Dialog.Root>
   );
 }

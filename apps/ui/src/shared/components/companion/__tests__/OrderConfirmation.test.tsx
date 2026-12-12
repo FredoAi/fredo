@@ -276,7 +276,12 @@ describe('OrderConfirmation — the safety interaction contract (AC-7)', () => {
 
 describe('OrderConfirmation — it adds NO second announcement channel', () => {
   it('declares no aria-live region anywhere in the subtree', async () => {
-    const { container } = renderConfirmation(IRREVERSIBLE);
+    // Spec #3295 R2-A — the dialog is portalled OUT of the render container to
+    // `document.body` so it escapes the desktop's transformed stacking context.
+    // These DOM-scoped assertions therefore read from render's `baseElement`
+    // (the document body, which HOLDS the portal), never the now-empty render
+    // container. The queried elements and every assertion are unchanged.
+    const { baseElement: container } = renderConfirmation(IRREVERSIBLE);
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     // The ONE polite region in the product stays the companion entity's; this
     // dialog is announced by focus entering a `dialog`, a different mechanism.
@@ -336,7 +341,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   it('a PRESENT payload renders the bytes verbatim, the submit row and the summary', async () => {
     const text = 'echo FREDO-W3295-AC2';
     const invocation = terminalInvocation(text);
-    const { container } = renderTerminal(invocation);
+    const { baseElement: container } = renderTerminal(invocation);
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const block = container.querySelector<HTMLElement>('[data-order-payload]');
@@ -377,7 +382,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
 
   it('a control byte is substituted IN PLACE and named by the summary', async () => {
     const text = 'echo hi\r';
-    const { container } = renderTerminal(terminalInvocation(text));
+    const { baseElement: container } = renderTerminal(terminalInvocation(text));
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const block = container.querySelector<HTMLElement>('[data-order-payload]');
@@ -390,7 +395,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
 
   it('a multi-line payload counts real line breaks', async () => {
     const text = 'echo one\necho two';
-    const { container } = renderTerminal(terminalInvocation(text));
+    const { baseElement: container } = renderTerminal(terminalInvocation(text));
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     expect(container.textContent).toContain('2 lines');
     expect(describePayloadBytes(text)).toBe(
@@ -399,7 +404,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   });
 
   it('an EMPTY payload is disclosed as Enter-only and is still ADMITTED', async () => {
-    const { container } = renderTerminal(terminalInvocation(''));
+    const { baseElement: container } = renderTerminal(terminalInvocation(''));
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const block = container.querySelector<HTMLElement>('[data-order-payload]');
@@ -413,7 +418,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   });
 
   it('a MISSING payload shows (missing) and NO submit row (the claim would be false)', async () => {
-    const { container } = renderTerminal(terminalInvocation());
+    const { baseElement: container } = renderTerminal(terminalInvocation());
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const block = container.querySelector<HTMLElement>('[role="group"]');
@@ -431,7 +436,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
       sessionId: '',
       text: 'echo hi',
     });
-    const { container } = renderTerminal(invocation as OrderInvocation);
+    const { baseElement: container } = renderTerminal(invocation as OrderInvocation);
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const attribution = container.querySelector<HTMLElement>('[data-order-session]');
@@ -443,7 +448,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   it('a payload-less action renders EXACTLY as today (the conditional control)', async () => {
     // The shipped Wireframe invocation declares no payload arg, so the group,
     // the widening, the extra focus stop and the attribution are all absent.
-    const { container } = renderConfirmation();
+    const { baseElement: container } = renderConfirmation();
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     expect(container.querySelector('[data-order-payload]')).toBeNull();
     expect(container.querySelector('[data-order-submit]')).toBeNull();
@@ -461,7 +466,7 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   it('the block is NO second confirm route: Enter and click on it confirm nothing', async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
-    const { container } = renderTerminal(terminalInvocation('echo hi'), { onConfirm, onCancel });
+    const { baseElement: container } = renderTerminal(terminalInvocation('echo hi'), { onConfirm, onCancel });
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
 
     const block = container.querySelector<HTMLElement>('[role="group"]');
@@ -478,9 +483,43 @@ describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () =>
   });
 
   it('the payload dialog adds NO aria-live region (the one polite region stays the entity’s)', async () => {
-    const { container } = renderTerminal(terminalInvocation('echo hi'));
+    const { baseElement: container } = renderTerminal(terminalInvocation('echo hi'));
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     expect(container.querySelectorAll('[aria-live]')).toHaveLength(0);
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 R2-A — the dialog escapes the window stacking context (F-6)      */
+/* ------------------------------------------------------------------------- */
+
+describe('OrderConfirmation — it escapes the window stacking context (Spec #3295 R2-A / F-6)', () => {
+  it('ports the dialog to document.body, OUTSIDE the transformed desktop container', async () => {
+    // The desktop container (Home.tsx:282) sets `transform: translateZ(0)`, which
+    // creates a STACKING CONTEXT. A dialog left inside it is painted beneath a
+    // maximised window frame — the F-6 defect. This pin proves the dialog is
+    // portalled OUT: render it inside a transformed container and assert the
+    // content is no longer a descendant of that container (nor of the render
+    // root), but a child of `document.body` through the Positioner.
+    renderWithChakra(
+      <div data-testid="transformed-desktop" style={{ transform: 'translateZ(0)' }}>
+        <OrderConfirmation
+          invocation={invocation()}
+          appName={APP}
+          label={LABEL}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+      </div>,
+    );
+    const root = await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+    const desktop = screen.getByTestId('transformed-desktop');
+
+    // NOT a descendant of the transformed (stacking-context) container.
+    expect(desktop.contains(root)).toBe(false);
+    // Mounted under document.body: <Dialog.Content> < <Dialog.Positioner> < body.
+    expect(document.body.contains(root)).toBe(true);
+    expect(root.parentElement?.parentElement).toBe(document.body);
   });
 });

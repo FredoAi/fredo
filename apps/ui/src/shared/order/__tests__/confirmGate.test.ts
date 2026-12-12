@@ -500,7 +500,15 @@ describe('Spec #3295 AC3 — the confirmOrder CALL SITE count is exactly ONE', (
   const token = `${'confirm'}${'Order'}`;
 
   it('counts exactly ONE call site in the shipped production population', () => {
-    const { userEvent, other } = classifyConfirmOrderCallSites(productionCode());
+    // F-14 (round-2 D-1) — the COUNT RECEIPT. The row is discharged by a PRINTED
+    // line, not by a green tick: `M` is the very population this count is taken
+    // over (the same `productionCode()` array the classifier consumed), so the
+    // reading can never be a second, mismatched number.
+    const population = productionCode();
+    const { userEvent, other } = classifyConfirmOrderCallSites(population);
+    console.log(
+      `confirmOrder call sites: ${userEvent.length} over ${population.length} scanned non-test sources`,
+    );
     // The shape half stays true, and the count is the same as before the slice.
     expect(other).toEqual([]);
     expectCount(userEvent, 1);
@@ -530,5 +538,96 @@ describe('Spec #3295 AC3 — the confirmOrder CALL SITE count is exactly ONE', (
     ]);
     expect(two.userEvent).toHaveLength(2);
     expect(() => expectCount(two.userEvent, 1)).toThrow(/expected exactly 1/);
+  });
+});
+
+/**
+ * Spec #3295 R2-D (F-16) — the ui-sdk `allow` ABSENCE sweep.
+ *
+ * REQ-W11 / row F-16 requires that the ui-sdk bridge's `allow` callback plays no
+ * part in any `terminal.*` order path. That callback is what
+ * `createAgent({ allow })` / `registerTools(agent, { allow })` passes to approve
+ * or refuse an agent-requested action; the order path must be gated ONLY by its
+ * own confirmGate, never through it.
+ *
+ * Round 1 discharged this row with a bare `git grep` that returned 0 hits — a
+ * VACUOUS absence read (an instrument that sees nothing anywhere is
+ * indistinguishable from a broken one). THIS is the committed instrument, and it
+ * is only a gate because it can SEE:
+ *
+ *   - it scans CODE (comment-stripped, the file's stated predicate mode) over the
+ *     three subtrees the order path spans;
+ *   - a POSITIVE CONTROL proves the scope matcher FINDS the dependency scope where
+ *     it legitimately lives — the seam's one dependency-scope import — with cardinality
+ *     refused in BOTH directions (0 = blind, 2+ = the seam's invariant broke; G-468);
+ *   - a second control proves the `allow`-callback matcher matches a planted
+ *     callback AND discriminates it from prose ("swallow:" is not an `allow`);
+ *   - the scope token is spelled by CONCATENATION so this file can never satisfy
+ *     its own scan (G-431).
+ *
+ * Blind spots (stated, not hidden): a `.js`/`.jsx`/`.mjs` file (this glob is
+ * `*.{ts,tsx}`), an ALIASED module path (a tsconfig alias could reach the scope
+ * without the literal appearing), and a RUNTIME-COMPUTED scope string.
+ */
+describe('Spec #3295 R2-D — the ui-sdk `allow` callback is ABSENT from the order path (F-16)', () => {
+  // Self-reference guard (G-431): the scope is assembled so no literal in this
+  // test's source matches the sweep's own needle.
+  const SCOPE = '@ui-sdk' + '/';
+
+  /**
+   * An `allow`-shaped CALLBACK — a property key (`allow:`) or a call/assignment
+   * (`allow(`/`allow =`). The `\b` is load-bearing: it keeps prose such as
+   * `swallow:` (which merely CONTAINS the letters) out of the match.
+   */
+  const ALLOW_CALLBACK = /\ballow\s*[:=(]/g;
+
+  function allowCallbackHits(source: string): number {
+    return (source.match(ALLOW_CALLBACK) ?? []).length;
+  }
+
+  /** Production (comment-stripped) sources across the order path's three subtrees. */
+  function orderPathSources(): Array<{ path: string; source: string }> {
+    return productionCode().filter(
+      (entry) =>
+        entry.path.includes('/shared/order/') ||
+        entry.path.includes('/applications/terminal/') ||
+        entry.path.includes('/shared/components/companion/'),
+    );
+  }
+
+  it('the ui-sdk scope appears NOWHERE in the order path — and the sweep can SEE it elsewhere', () => {
+    const population = orderPathSources();
+    // A zero-file scan is a FAILED DRIVE, never a pass.
+    expect(population.length).toBeGreaterThan(20);
+    const orderHits = population
+      .filter((entry) => entry.source.includes(SCOPE))
+      .map((entry) => entry.path);
+    expect(orderHits).toEqual([]);
+
+    // POSITIVE CONTROL — the matcher must FIND the scope where it legitimately
+    // lives: the seam's one dependency-scope import. Cardinality is refused BOTH ways
+    // (0 = a blind matcher; 2+ = the seam's "only here" invariant broke).
+    const seamHits = productionCode().filter((entry) => entry.source.includes(SCOPE));
+    expect(seamHits.map((entry) => entry.path)).toEqual([
+      '/src/shared/app-agent/index.ts',
+    ]);
+    // Exactly ONE occurrence in that file (the import specifier) — not a second.
+    expect(countOccurrences(seamHits[0]?.source ?? '', SCOPE)).toBe(1);
+  });
+
+  it('no `allow`-shaped callback EXISTS in the order path (the matcher can SEE one)', () => {
+    const population = orderPathSources();
+    const orderHits = population
+      .filter((entry) => allowCallbackHits(entry.source) > 0)
+      .map((entry) => entry.path);
+    expect(orderHits).toEqual([]);
+
+    // POSITIVE CONTROL — the matcher finds a planted callback...
+    expect(allowCallbackHits('const a = createAgent({ allow: () => true });')).toBe(1);
+    // ...in the invocation form too (`registerTools(agent, { allow: … })`)...
+    expect(allowCallbackHits('registerTools(agent, { allow: (step) => true })')).toBe(1);
+    // ...and DISCRIMINATES: prose that merely contains the letters is not a callback.
+    expect(allowCallbackHits('// swallow: it clears on Escape')).toBe(0);
+    expect(allowCallbackHits('const swallowed = true;')).toBe(0);
   });
 });
