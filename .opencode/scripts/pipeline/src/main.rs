@@ -238,6 +238,12 @@ pub(crate) struct ActionArgs {
     /// `human.review` operator note (`--note`) recorded on the event.
     pub(crate) note: Option<String>,    /// `human.review` reviewer identity (`--reviewer`) recorded on the event.
     pub(crate) reviewer: Option<String>,
+    /// `close-issue --maint <commit>` (the MACHINE close): the DECLARED landing commit
+    /// a machine edit is closed on. It belongs to no spec, so it must not ride a spec's
+    /// gate — but `done` is never earned by a role's assertion: the commit must be
+    /// reachable from `origin/main` AND a posted landing-evidence comment must name it.
+    /// Consumed by `close-issue` only; the menu validator refuses it elsewhere.
+    pub(crate) maint: Option<String>,
     /// `metrics --by-build` (R-5/AC5): segment the read by the build identity each
     /// event carries. Owned by this file for the whole spec — the READ BODY lives
     /// in `commands/metrics.rs`; the argv surface lives here with every other flag.
@@ -308,6 +314,7 @@ pub(crate) fn parse_args() -> ActionArgs {
         intent: val("--intent"),
         note: val("--note"),
         reviewer: val("--reviewer"),
+        maint: val("--maint"),
         by_build: args.iter().any(|a| a == "--by-build"),
         since: val("--since"),
         k: val("--k"),
@@ -340,6 +347,8 @@ pub(crate) fn main() {
     } else if let Err(e) = by_build_argv(&a) {
         Err(e)
     } else if let Err(e) = k_argv(&a) {
+        Err(e)
+    } else if let Err(e) = maint_argv(&a) {
         Err(e)
     } else {
         match a.action.as_str() {
@@ -463,6 +472,24 @@ fn k_argv(a: &ActionArgs) -> anyhow::Result<()> {
         );
     }
     crate::commands::kpi::parse_k(raw)?;
+    Ok(())
+}
+
+
+/// Validate `--maint` at the entry point that owns the CLI surface.
+///
+/// It is a **`close-issue`-only** flag: the landed commit a machine edit is closed on.
+/// Supplied to any other verb it is REFUSED by name, because an accepted-and-discarded
+/// flag would let a caller believe it had DECLARED a landing commit when the verb never
+/// read it — the same fabricated-evidence shape `--k` refuses.
+fn maint_argv(a: &ActionArgs) -> anyhow::Result<()> {
+    if a.maint.is_some() && a.action != "close-issue" {
+        anyhow::bail!(
+            "--maint is a `close-issue`-only flag (the landed-commit proof for a machine close): \
+             it was supplied with action `{}`, which does not consume it",
+            a.action
+        );
+    }
     Ok(())
 }
 

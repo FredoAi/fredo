@@ -909,6 +909,26 @@ pub(crate) fn mock_git_in(cwd: &str, args: &[&str]) -> anyhow::Result<String> {
                 if mock_file(&["spec-behind-main"]).exists() {
                     anyhow::bail!("git merge-base --is-ancestor: origin/main is not an ancestor");
                 }
+                // THE PER-COMMIT REFUSAL ARM (the machine-close proof): `off-trunk-commits`
+                // names the shas that are NOT on the trunk, one per line. A sha matches
+                // case-insensitively and by PREFIX in either direction (a short sha in
+                // the declaration names a full sha in the store and vice versa), so the
+                // harness can drive "declared commit is off-trunk" without moving the
+                // global `spec-behind-main` lever every other descent pin relies on.
+                let tested = args.iter().skip(1).find(|a| !a.starts_with('-')).copied().unwrap_or("");
+                if let Some(raw) = mock_read(&mock_file(&["off-trunk-commits"])) {
+                    let t = tested.trim().to_ascii_lowercase();
+                    let off = raw.lines().any(|l| {
+                        let l = l.trim().to_ascii_lowercase();
+                        !l.is_empty() && !t.is_empty() && (l.starts_with(&t) || t.starts_with(&l))
+                    });
+                    if off {
+                        anyhow::bail!(
+                            "git merge-base --is-ancestor: `{}` is not an ancestor of `origin/main`",
+                            tested
+                        );
+                    }
+                }
                 return Ok(String::new());
             }
             Ok(String::new())
