@@ -1129,6 +1129,45 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   field's own target predicate and the field-blur cancel, adds **no** `document`/`window` listener, and
   is **not a fourth platform chord** — the three chords are unchanged.
 
+- **Terminal orders (Spec #3295) — a second declared surface, and the first `destructive` one addressed to a SESSION.**
+  The companion can type a confirmed payload into the PTY of the terminal session the user has bound Fredo
+  to (#3293), and type nothing anywhere else. `terminal.run_command` is declared once in
+  `shared/order/terminalOrderSurface.ts` (`risk: 'destructive'`, `undoable: false`, with its `consequence`)
+  and registered from the terminal's own mount by `registerTerminalOrderSurface()` — the same
+  one-mount/one-disposer shape as Wireframe — with the executor census keyed by the explicit
+  `TerminalOrderActionId` union, so a declaration without its executor is a **compile** error and the
+  registry-wide coverage totality (`readOrderCoverage()` / `assertOrderCoverageTotal()`) covers it in both
+  directions. **The target is the bound session, never the focused window:** `applications/terminal/`
+  `boundSession.ts` publishes the terminal's selection into a module-scoped registry (the companion's tree
+  runs in a different React tree) and resolves exactly the shipped four absence states
+  (`present` / `unestablished` / `unreachable` / `absent`), with `sessionId: ''` for every non-present one.
+  **The publisher reconciles, because the resolver may not:** the resolver's contract forbids it calling
+  `list_terminal_sessions`, so `TerminalWindow` publishes only a session whose `status === 'running'` (a
+  persisted record, a closed session and a client-only `pending-` id all publish `null`) and the resolver
+  adds the belt that a blank id is `absent` — a `present` state can therefore never carry `''`, even if a
+  registry entry goes stale between publish and resolve. **The write is verbatim by construction:** the
+  executor writes `args.text` plus **only** `TERMINAL_SUBMIT_SEQUENCE` (`'\r'`), never re-reads model input,
+  and the confirmation's payload disclosure is derived from that same `args.text`, so displayed and written
+  cannot be two values — and because the payload is a fingerprint argument, a one-character change is a
+  different invocation with no grant. The executor contract gained **one** arm —
+  `{ status: 'pending'; settle(): Promise<SettledOrderOutcome> }` — because the shipped outcome was
+  synchronous when its only instance was in-process while a PTY write is async IPC: the dispatcher keeps the
+  flight in its running state, awaits `settle()` inside an async IIFE with a `.catch`, then settles and
+  pushes the ONE reply; `settle()` may not itself return `pending`. **The record is durable and outlives the
+  window:** `applications/terminal/orderAudit.ts` writes through the shipped application store
+  (`feature_terminal_order_runs`) — no new command, permission or capability — where the **returned count is
+  the fact** (the frontend wrapper swallows every error and returns `0`; the Rust insert returns
+  `rows_affected` under `ON CONFLICT DO NOTHING`), so any count other than exactly 1 refuses
+  `audit-unavailable` and writes **zero bytes**. Ordering is insert `pending` → PTY write → atomic UPDATE,
+  so a crash leaves a truthful `pending` row; the write and the record are deliberately **not** one
+  transaction, and that limit is disclosed rather than asserted away. The order record itself lives in
+  `shared/components/companion/OrderTicker.tsx` and is mounted in the **seat** as a sibling of the
+  `aria-hidden` reply wrapper — portalled to `document.body` and positioned fixed from the avatar's measured
+  `avatarRect`, with the contract `max(frameZ) < ORDER_TICKER_SEAT_Z (1300) < dialogZ`, because a maximised
+  in-window app frame otherwise paints over it (the same stacking class the confirmation dialog carries). A
+  terminal the user has moved to its **own** window is a typed `unreachable` refusal, because the order
+  dispatcher does not exist in that webview.
+
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (the engine group, toggle + behaviour settings, voice input, Teleport tip) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.
 - **Home seat + one Fredo (#2853, re-modelled in #2870)**: the launcher's centre slot is Fredo's **home seat**, rendered unconditionally as a 160 × 160 (1:1, `AVATAR_SEAT.home`) slot plus its `mb="4"` margin (the 80 × 100 `AVATAR_SM` box is now the away/floating overlay, #3284) — the command bar never shifts (the old `!companionPresent` gate that unmounted the slot is removed). `isAway` (a transient, never-persisted `CompanionContext` flag, synced over the existing `companion-presence` broadcast with an `away` field) records whether Fredo is home; the seat renders the shared interactive `CompanionEntity` when the companion is ON and home, the decorative `FredoAvatar` when OFF, and the token-native `EmptySeat` placeholder when away. **Turning the companion ON activates the role in place — it never relocates Fredo, and no bottom-right/corner position state exists.** The interactive body (`CompanionEntity.tsx`) is shared by the seat and the fixed away overlay; **teleport (Ctrl+right-click) is the only relocation mechanism**, and every relocation (TELEPORT/`markAway`) clears any stale auto-hide state so the relocated Fredo is present at its new location. The welcome greeting fires **exactly once per profile** — on the **first-ever visible session** (a fresh launch, where the companion is now visible by default, or a manual OFF→ON while the persisted `Fredo_companion_welcome_seen` flag is absent), never on every OFF→ON turn-on: it presents `showMessage(WELCOME_TEXT, 4000)` — the `SpeechBubble` welcome bubble, fade-only under `prefers-reduced-motion` — and then persists `Fredo_companion_welcome_seen`, so later launches never re-present it. After an idle period with no interaction Fredo auto-returns home — default **60 s**, configurable in **Settings → Companion** (key `Fredo_companion_idle_timeout`, integer seconds, range 5–3600 via `usePersistedSetting`; invalid/cleared/≤0 values fall back to 60, out-of-range values clamp). Any interaction (click/joke, double-click/game, Ctrl+right-click teleport) resets the timer, and an open Tic-Tac-Toe, an active joke stream, or a reply being read (pointer over it or keyboard focus inside it, #2883) *suppresses* the return while in use (continuous-interaction gate). Auto-return is transient — it never rewrites the persisted visibility preference. The idle timer is **host-owned** (`isHosting = away && isInThisWindow`; only the window currently displaying the companion arms it) and transient presence is synced across webview windows via the global `companion-presence` broadcast, so the main-window seat shows the empty placeholder while the companion is hosted in the terminal window and is re-occupied on the host's idle-settle.
