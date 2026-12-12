@@ -1,18 +1,34 @@
 # Terminal Order — Functional
 
-> **Feature:** the DESTRUCTIVE half of the companion's terminal order surface — `terminal.run_command`
-> types the confirmed bytes into a bound terminal session's pty, under the shipped confirmation gate.
+> **Feature:** BOTH halves of the companion's terminal order surface. The WRITE half,
+> `terminal.run_command`, types the confirmed bytes into a bound terminal session's pty under the
+> shipped confirmation gate. The READ half, `terminal.read_output`, reads a bounded, attributed and
+> honestly-clipped tail of the same bound session and changes nothing.
 >
-> **Spec:** #3295 (slice A). **The READ half (`terminal.read_output`) is #3421** and has no row here:
-> no tail bound, no truncation marker, no read outcome is asserted in this suite.
+> **Specs:** #3295 (slice A, the write — F-1…F-46) and **#3421 (slice B, the read — F-47…F-61 plus the
+> two documentation cases `DOC-ARCH-1` and `DOC-SEC-1`)**.
+> The read's rows live here because the two halves share one declaration file
+> (`terminalOrderSurface.ts`), one copy module (`orderReply.ts`), one dispatch channel and one bound
+> target; a second directory would split one surface's suite in two.
+>
+> **(Re-cut #3421, history preserved.** This header read "the DESTRUCTIVE half … The READ half
+> (`terminal.read_output`) is #3421 and has no row here: no tail bound, no truncation marker, no read
+> outcome is asserted in this suite." That sentence was true under slice A and is FALSE once the read
+> declares. The same re-cut amends F-1 ("exactly ONE action"), F-2 (`declared === 5`) and
+> `regression.md`'s R-11 ("the read action … is NOT declared here"); the old contract is quoted in
+> each row's re-cut note so a reader can see what changed and why.)
 >
 > **Verification policy: live.** Every `F-` case below is a runtime observable; the `[structural]`
 > and `[seam]` tags mark the clause families that are NOT user-reachable (a byte-unchanged artifact
 > set, a coverage/capability census, a source count) and are never credited as behavioural evidence.
+> This feature emits NO telemetry span, so a live receipt is a **webview** receipt (ticker text and
+> `title`, the polite live region, `data-companion-spoken`, a screenshot) — never a `telemetry_spans`
+> query, which cannot exist for a slice that emits nothing.
 >
 > **The plan is the contract.** These cases are the executable form of the `## QA Expert` table in the
-> implementation plan for #3295; the `F-n` ids are the same ids, and the plan row is the wording of
-> record. When they disagree, the plan wins and this file is repaired (the Tester never writes suites).
+> implementation plans for #3295 (the write) and #3421 (the read); the `F-n` ids are the same ids, and
+> the plan row is the wording of record. When they disagree, the plan wins and this file is repaired
+> (the Tester never writes suites).
 >
 > **Driving levers (never a fabricated payload).**
 > - **L-1, the real target path:** terminal open in the `main` window (in-window is the platform
@@ -48,22 +64,34 @@
 
 ## AC1 — declared and classified, executor in the same change
 
-- [ ] **F-1 (REQ-W1a) [structural] — exactly ONE action, with the published fields.**
+- [ ] **F-1 (REQ-W1a) [structural] — the WRITE's declaration, with the published fields (re-cut).**
+  > **Re-cut #3421:** this case asserted "one action" and `toHaveLength(1)`. The read is the SECOND
+  > declaration on this surface, so the population is now TWO and the "exactly one" claim moves to
+  > F-47/F-59 (the terminal's set is derived from its own declarations). The write's OWN fields are
+  > unchanged and remain this case's subject.
   Register the terminal order surface, then read `readOrderSurface('terminal')`.
-  **Expected:** one action; `id === 'terminal.run_command'`; `risk === 'destructive'`;
-  `undoable === false`; non-empty `consequence`; `args` = `sessionId` + `text`, both required;
-  registration did not throw.
-  **FAIL if:** a second declaration exists, `risk` is another class, `consequence` is empty,
-  `sessionId` is not declared, or registration threw.
+  **Expected:** `actions` has length 2; the `terminal.run_command` member has
+  `id === 'terminal.run_command'`; `risk === 'destructive'`; `undoable === false`; non-empty
+  `consequence`; `args` = `sessionId` + `text`, both required; registration did not throw.
+  **FAIL if:** `terminal.run_command` is absent, `risk` is another class, `consequence` is empty,
+  `sessionId` is not declared, registration threw, or the surface reads a single action (the read
+  never landed — F-47 names that world).
 
 - [ ] **F-2 (REQ-W1b) [structural] — coverage is TOTAL with BOTH mounts, both directions.**
+  > **Re-cut #3421:** this case asserted `declared === 5` and census keys
+  > `exactly ['terminal.run_command']`. The read is the terminal's second declaration, so both
+  > readings move by one: `declared === 6` (wireframe's 4 + terminal's 2) and the census carries the
+  > union's two keys. The SET is derived in F-47 from `TERMINAL_ORDER_SURFACE.actions` — never
+  > appended to a literal, and never subtracted from #3295's list.
   Register the wireframe surface AND the terminal surface in one file, then `readOrderCoverage()` and
   `assertOrderCoverageTotal()`.
-  **Expected:** `declared === 5`, `classified === 5`, `unclassified === []`, `orphans === []`, both
-  registries present, terminal census keys = exactly `['terminal.run_command']`.
-  **FAIL if:** declared reads 4 or 6+, an orphan appears, or the census carries a second key.
+  **Expected:** `declared === 6`, `classified === 6`, `unclassified === []`, `orphans === []`, both
+  registries present, terminal census keys = exactly `['terminal.run_command','terminal.read_output']`;
+  the suite PRINTS the `[order coverage]` counts line.
+  **FAIL if:** declared reads 5 (the read did not land) or 7+ (a third declaration), an orphan
+  appears, or the census carries a key without a declaration (or vice versa).
   **Do not** rewrite the shipped 4-of-4 row in `orderClassification.test.ts` — its population is
-  registration-scoped and remains correct.
+  registration-scoped (only wireframe mounts there) and remains correct (G-524).
 
 - [ ] **F-3 (REQ-W2) [structural] — the coverage assertion REDDENS both ways.**
   (a) a declaration with no executor ⇒ orphan named + throw; (b) an executor with no declaration ⇒
@@ -563,3 +591,317 @@
   `[data-order-session]` — the attribution line does not render at all; C7's present-and-empty rule
   applies whenever that line DOES render, which F-7 asserts), and Enter or Space on the payload
   block does NOT confirm (no grant, no bytes, ticker unchanged); Escape still cancels.
+
+---
+
+# The READ half — `terminal.read_output` (#3421)
+
+> **What these cases exist for:** a read must be **honest about what it clipped**. The failure this
+> slice prevents is the companion claiming to have seen more than he was given, so the bound, the
+> amount returned, the session attribution and the truncation marker are assertions, not prose.
+>
+> **Driving levers (all shipped; nothing fabricated).**
+> - **L-1, the bound target:** as for the write — teleport onto the terminal frame in `main` and read
+>   the shape-invariant facts (`{kind:'bound', binding:{appId:'terminal', hostingId:'main'}}` plus
+>   `readBoundTerminalSession()` reading `present` with the live session id).
+> - **L-2, the channel:** `{skill:'order', arguments:{action:'terminal.read_output', arguments:{}}}`
+>   through the committed `order_skill_lever_take` seam. **The UNARMED read runs first and is the
+>   control** (`armed:false`, nothing dispatches) — a green armed run beside an unmeasured unarmed one
+>   proves nothing.
+> - **L-3, the pty receipt:** `get_pty_buffer({sessionId})` and `list_terminal_sessions` through
+>   `__TAURI__.core.invoke` (both already granted to the built-in window class).
+> - **L-4, the fixture content:** bytes are placed in the bound session through the product's own
+>   terminal input path. Production supplies them through the write action or the user's keystrokes;
+>   the fixture supplies them directly and says so (G-525). Two fixtures are required:
+>   **BIG** — at least 1200 retained bytes whose FIRST output line is `FREDO-R-1` and whose LAST
+>   output is `FREDO-TAIL-3421`; **SMALL** — between 1 and 1024 retained bytes (a freshly spawned
+>   session). Both lengths are READ from `get_pty_buffer` and printed; the length IS the precondition.
+>
+> **Receipts named below:** the flight text and state on `[data-testid="fredo-order-ticker"]`
+> (`data-order-state`, and the row's `title` which carries the full sentence the one-line clamp
+> cannot paint), the polite live region `[data-testid="fredo-companion-live-region"]`, the speech
+> receipt `data-companion-spoken`, the pty's own buffer, and `application_store_query
+> {applicationId:'terminal', tableName:'order_runs'}`.
+>
+> **Token hygiene (G-431):** this suite SPELLS the read's id and both copy prefixes, so any committed
+> absence sweep over the tree must allow `.opencode/tests/terminal-order/**` — zero outside the named
+> guard, the ledger and this suite.
+>
+> **Row-id note:** the two documentation cases are `DOC-ARCH-1` and `DOC-SEC-1` because the UI/UX Copy
+> contract names exactly those two row ids. `F-60` was authored as one combined doc case and then SPLIT;
+> the id is retired and must never be reused (G-549).
+
+## AC1 — declared, classified, and REACHABLE (R-1, R-1a, R-1b)
+
+- [ ] **F-47 (R-1, R-1b) [structural] — the read is declared and census-covered, with the set DERIVED.**
+  Register `registerWireframeOrderSurface()` then `registerTerminalOrderSurface()`; read
+  `readOrderCoverage()`, `readOrderSurface('terminal').actions`, `Object.keys(TERMINAL_ORDER_EXECUTORS)`;
+  call `assertOrderCoverageTotal()`.
+  **Expected:** the terminal's ids are SET-EQUAL to `TERMINAL_ORDER_SURFACE.actions.map(a => a.id)`
+  (the product's own emission point), exactly 2 members, containing `terminal.read_output`; the same
+  set equals the census keys; `declared === 6`, `classified === 6`, `orphans === []`,
+  `unclassified === []`; `assertOrderCoverageTotal()` throws nothing and reports `declared: 6`; the
+  suite prints its `[order coverage] … declared=6 … terminalCensusKeys=…` line.
+  **FAIL if:** `declared` reads 5 or 7; the expected set is written as a literal `['terminal.read_output']`
+  or appended to a previous literal instead of derived; a census key has no declaration (or the
+  reverse) and the assertion returns instead of throwing; registration throws; the printed counts line
+  is absent.
+  **Boundary controls, BOTH directions, on fixtures:** a third terminal declaration ⇒ `declared: 7`
+  plus a set mismatch; a declaration whose executor is missing ⇒ an orphan by name AND
+  `pnpm --filter @fredo/ui build` fails on the `Record<TerminalOrderActionId, …>` annotation (the
+  restore leg is the same build returning to exit 0 with zero TypeScript errors).
+  **Edge:** the shipped `orderClassification.test.ts` 4-of-4 row must STAY 4 (registration-scoped
+  population) — rewriting it to 6 is itself a defect.
+  **Instrument:** `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/terminalOrderSurface.test.ts`
+  (the assertions are the owning sub-task's deliverable, not QA's).
+
+- [ ] **F-48 (R-1a) [structural] — the read's declaration rules, on the SHIPPED mechanism.**
+  Register four mutants of the read declaration plus the shipped pair.
+  **Expected:** (a) `risk:'read'` + `undoable:true` ⇒ `OrderSurfaceRegistrationError` naming
+  "a read action must declare undoable: false"; (b) `risk:'read'` + a non-empty `consequence` ⇒ throws
+  naming "a read action cannot declare a consequence"; (c) `undoable` ABSENT ⇒ the same undoable
+  throw (the shipped test is `!== false`, so an omitted field reddens); (d) `classifyOrder('terminal',
+  'terminal.read_output')` reads `{risk:'read', undoable:false}` BY VALUE; a thrown registration
+  publishes nothing; the shipped pair registers clean in the same run.
+  **FAIL if:** a mutant registers; a mutant throws a generic `Error`; legs (a) and (b) produce the same
+  message; the shipped declaration is affected; or (d) passes while (a) is red.
+  **Corrected reading (measured, not papered):** the AC-1 parenthetical attributes the
+  `changing`/`destructive` reddening to a registration throw. The shipped `assertDeclarable`
+  special-cases ONLY `risk === 'read'`, so a `destructive` + `undoable:true` + no-consequence mutant
+  REGISTERS CLEANLY — leg (d) is what reddens it, and leg (e) records the one non-read shape that does
+  throw (`undoable:false` with a blank consequence: "an irreversible action MUST declare a consequence").
+  **Edge:** `risk:'unknown'` is not declarable at all (it is the classifier's fail-closed verdict).
+
+- [ ] **F-49 (R-1 / §3a) — the read is EXECUTED through dispatch, not merely covered (the G-525 row).**
+  Bind (L-1) to a `present` session holding BIG, arm L-2, dispatch the read, read the flight text.
+  **Expected:** the reply is an output sentence carrying `FREDO-TAIL-3421`; the flight settles `done`;
+  `get_pty_buffer` is invoked exactly once for the dispatch (seam counter).
+  **FAIL if:** the reply is `I can't carry out that order in Terminal yet.` — the shipped adapter's
+  reading at `useOrderSkillDispatch.ts:206-212` (`{status:'failed'}` with no token routes to
+  `orderRefusedUnknownReply`, `:286-288`), i.e. a read declared + census-covered and still refused; or
+  the reply is `I lost track of the run - check the terminal before retrying.` (a widened adapter whose
+  token is unmapped at `:433-437`); or the pty counter reads 0 while the reply claims output.
+  **Both defect sentences are asserted absent** — a row that only checks one passes the other's defect.
+
+## AC2 — no bound session ⇒ a typed refusal and NOTHING read (R-2, R-2a, R-2b)
+
+- [ ] **F-50 (R-2) — no bound session ⇒ refused, with a typed reason and NO read.**
+  Three legs, each in a fresh turn: **(a)** no teleport, companion over the terminal, ONE session
+  selected and focused (the fallback-to-focus / "the only session" world); **(b)** teleport onto the
+  terminal frame, then close that frame so the publish disposer removes the registry entry;
+  **(c)** no binding, TWO sessions open.
+  **Expected, every leg:** ticker `data-order-state="refused"`; the ticker text, the live region's
+  text and `data-companion-spoken` are all exactly
+  `Nothing was read - Fredo is not pointed at a terminal.`; the `get_pty_buffer` invocation count for
+  the dispatch is 0; no fragment of any live session's buffer appears in the reply; the pty buffers are
+  byte-identical before and after. Leg (b) reads `unestablished`, never `absent`.
+  **FAIL if:** an output sentence appears; the count is 1+; the sentence carries the WRITE prefix
+  `Nothing was typed - `; leg (b) reads `absent`; or the case is claimed green while only asserting
+  that nothing threw — the COUNT is the row.
+  **Edge:** a buffer diff alone does NOT discriminate here (a read never mutates the buffer, so
+  "unchanged" is also satisfied by a read that happened). The seam count separates the two worlds; the
+  sentence is the live half.
+
+- [ ] **F-51 (R-2) — the other three absence conditions, and a dead session read as a LIMIT.**
+  Legs: **(a)** bound here, no session selected; **(b)** the selected session ENDS
+  (`list_terminal_sessions` no longer lists it, so the mount publishes `null`); **(c)** bound to
+  `wireframe` while a live terminal session exists; **(d)** bound `{appId:'terminal',
+  hostingId:'terminal'}`, dispatched from `main`.
+  **Expected, every leg:** `data-order-state="refused"`; the sentence is the READ family's for that
+  condition — `Nothing was read - that terminal has no session open.` (a and b) or
+  `Nothing was read - that terminal is open in its own window.` (d); the four read sentences are
+  pairwise DISTINCT; `get_pty_buffer` count 0 everywhere; on (b) the ended session's retained buffer is
+  NOT read.
+  **FAIL if:** a leg resolves a session anyway; the ended-session leg produces an output sentence (the
+  slice reopened #3295's addressability contract by reading a dead session's buffer); two conditions
+  share a sentence; a leg reads `Nothing was read - that terminal session is no longer there.` where
+  the RESOLVER's state was one of the four (a transport fault reported as an addressability verdict).
+  **Edge:** leg (d) needs the terminal rendering in its OWN window. A whole binding naming THIS webview
+  with no terminal mounted is `unestablished` (leg c's world), never `absent`.
+
+- [ ] **F-52 (R-2a / §3c) — the read has its OWN copy family; the write's stays byte-identical.**
+  Instantiate `TERMINAL_NOTHING_READ_PREFIX`, `terminalReadRefusalReply` for its four conditions,
+  `terminalReadOutputReply` for the three output shapes; cross them against the write's seven
+  sentences and its prefix.
+  **Expected:** the prefix is `'Nothing was read - '`; the 4×7 cross product has **0 equal pairs**; no
+  read sentence CONTAINS `Nothing was typed`; every read sentence is ASCII-only with no leading or
+  trailing whitespace and no curly quotes; and the write's `TERMINAL_NOTHING_TYPED_PREFIX`,
+  `TerminalRefusalCondition`'s seven members, `TERMINAL_REFUSAL_SENTENCES`'s seven strings and
+  `terminalOrderSettleLostReply()` are BYTE-IDENTICAL to the pre-slice text (quote each as the
+  baseline, read at the same commit as the diff base).
+  **FAIL if:** a read sentence carries the write prefix; any pair is equal; `unreadable` was ADDED to
+  the write's union (which forces a dead write sentence through the `Record` — a sentence for an arm
+  the write can never produce); a write sentence moved by one byte; or the read's sentences live
+  anywhere but `orderReply.ts` (a second copy source).
+  **Edge:** `webview-unreachable` is a shared condition NAME with two DIFFERENT sentences — name
+  equality must not imply sentence equality.
+
+- [ ] **F-53 (R-2b / §6) [absence row] — a dispatched read writes NO order-run row, with a POSITIVE control.**
+  Read `application_store_query {applicationId:'terminal', tableName:'order_runs'}` (count and rows)
+  before and after a performed read and after a refused read; then dispatch one
+  `terminal.run_command` in the same round and read the SAME query again.
+  **Expected:** both read dispatches leave the count UNCHANGED and no returned row carries
+  `action_id === 'terminal.read_output'`; the positive control adds exactly ONE row with
+  `action_id === 'terminal.run_command'`; the physical table `feature_terminal_order_runs` read through
+  SQL Studio agrees. **Base:** the same run, at the tested tip, named in the verdict.
+  **FAIL if:** the count moves for a read; the positive control adds 0 rows (the query is broken — a
+  FAILED INSTRUMENT, never a pass); `action_id` ever reads `terminal.read_output`; or the assertion is
+  a bare empty list with no positive control.
+
+## AC3 — bounded, attributed, honestly clipped (R-3, R-3a, R-3b, R-3c, R-3d)
+
+- [ ] **F-54 (R-3, R-3c) — the CLIPPED read.**
+  Bind to BIG (L-1, L-4), dispatch the read; read the flight text, the ticker text AND its `title`, the
+  live region, `data-companion-spoken`, and `get_pty_buffer` independently.
+  **Expected:** `returnedBytes === TERMINAL_READ_TAIL_BOUND_BYTES` (printed value 1024) and
+  `retainedBytes === get_pty_buffer().length` (**two producers agree, both executed**); `truncated ===
+  true`; the sentence's FIRST segment is `Read the last R of M bytes of session S - the beginning was
+  clipped.` with R/M/S from the same run and S the FULL id `list_terminal_sessions` reports; the tail
+  follows after one newline; the text ENDS with `FREDO-TAIL-3421` and does NOT contain `FREDO-R-1`;
+  the ticker's `title` carries the same complete string.
+  **FAIL if:** `returnedBytes === retainedBytes` (nothing was clipped); `truncated === false`; the clip
+  phrase is absent or follows the tail (the one-clamped row would paint arbitrary terminal bytes with
+  no attribution); the text contains `FREDO-R-1` (a HEAD slice — the most-recent-bytes rule inverted);
+  S is absent or shortened; `retainedBytes` differs from the pty receipt's length.
+  **Edges:** a multi-byte character straddling the 1024-byte boundary ⇒ the decoded tail starts on a
+  character boundary (no U+FFFD first character) while `returnedBytes` still counts RAW bytes (1024
+  bytes and fewer rendered characters is not a contradiction); a tail carrying CSI, an OSC sequence, a
+  C0 control, `\r\n` and a lone `\r` ⇒ escapes stripped, `\r\n` and `\r` both render `\n`, `\t`
+  survives; a buffer of EXACTLY 1024 bytes ⇒ `truncated === false` (the bound is inclusive).
+
+- [ ] **F-55 (R-3) — the WHOLE read: no clip where nothing was clipped (the discriminator against F-54).**
+  Fresh session; read `get_pty_buffer().length` FIRST (the precondition: between 1 and 1024); dispatch
+  the read.
+  **Expected:** `returnedBytes === retainedBytes === get_pty_buffer().length`; `truncated === false`;
+  the sentence reads `Read R bytes of session S.` with NO clip phrase; the tail verbatim.
+  **FAIL if:** a clip phrase appears; `truncated === true`; `returnedBytes` differs from the pty length;
+  or F-54 and F-55 produce the same sentence SHAPE (the marker would then be hardcoded, not derived).
+  Read F-54 and F-55 as a PAIR — the discrimination is that the two worlds read differently.
+  **Edge:** if the fresh session's banner already exceeds 1024 bytes, record the measured length and
+  mark this case **UNVERIFIED** — never a FAIL, never a PASS by plausible reading.
+
+- [ ] **F-56 (R-3a) [seam] — a zero-byte read is a FINDING, not a refusal and not an empty string.**
+  Call `readTerminalTail([], 'S')` and `terminalReadOutputReply` on the returned facts; then attempt the
+  live leg (read a session immediately after spawn) and record the measured retained length.
+  **Expected:** `{text:'', returnedBytes:0, retainedBytes:0, truncated:false}` and the sentence
+  `Read 0 bytes of session S - there is no output in it yet.`; the rendered reply is NOT an empty
+  string, does NOT carry `Nothing was read - `, and the settled ticker never shows `Working in
+  Terminal…` as its outcome.
+  **FAIL if:** the reply is empty; the reply is the refusal family's sentence (a finding worded as a
+  failure); `0` renders as `truncated: true`; or the session id is omitted.
+  **Named blocker (carried, not invented):** no shipped lever produces an EMPTY retained buffer (a
+  spawned session prints its prompt), which is why the ground is the pure mechanism + formatter. A live
+  0-byte session would upgrade the case to live.
+
+- [ ] **F-57 (R-3b) [seam] — an unreadable session is a TYPED outcome, never an empty result.**
+  Stub the IPC seam so `get_pty_buffer` REJECTS with `Unknown session: S`; then again with a
+  non-matching transport message.
+  **Expected:** `{status:'failed', detail:'unreadable'}`; the flight settles `failed`; the reply is
+  `Nothing was read - that terminal session is no longer there.`; NO `Read … bytes` sentence appears;
+  the audit-row count is unchanged (F-53's query).
+  **FAIL if:** the reply is blank or claims bytes ("no output" wording for a transport fault); the
+  settle carries no token (routing to `I lost track of the run …`, which claims uncertainty where the
+  fault is known); or only the first rejection is mapped while the second claims a zero-byte success.
+  **Edge:** no live lever exists (the resolver refuses a non-present target before an invocation
+  exists), matching F-46's precedent for the dead-PTY write.
+
+- [ ] **F-58 (R-3d / §3b / §5) — the tail REACHES the surfaces, as ONE datum (sibling surfaces).**
+  After a performed read, read in one instant: the ticker's text cell and `title`, the polite live
+  region `[data-testid="fredo-companion-live-region"]`, `data-companion-spoken`, and the reply card's
+  rendered tier (`data-reply-tier`). Then run one `terminal.run_command` settle and one
+  `wireframe.selection.describe` in the same round.
+  **Expected:** all four readings are the SAME string, equal to `terminalReadOutputReply(facts)`
+  computed from the facts the run reports (session, returnedBytes, retainedBytes, truncated). A tail
+  too long for the card's 92 px content box takes the SHIPPED grown tier, so the reply renders inside
+  the shipped `ReplyScrollArea` (`role="region"`, labelled) with the summary sentence on the first
+  line and the bytes after it (the pre-wrap newline is a REAL break). The write's settle with no
+  `text` still reads `Done - Command text in Terminal`; `describe` still reads
+  `Done - Describe selection in Wireframe` (it carries `detail`, not `text`).
+  **FAIL if:** any surface reads `Done - Terminal output in Terminal` (the pre-fix reading at
+  `useOrderSkillDispatch.ts:429-431`, where a `performed` settle DROPS `settled.text`); the surfaces
+  disagree; the flight text is empty so the ticker falls back to `Working in Terminal…`; only the
+  summary renders and the tail is dropped; the summary and the tail run together on one line; or the
+  write's / describe's sentences moved.
+  **Edge:** the speech channel is RECORDED, never graded for audibility — the content clause is scoped
+  to what `data-companion-spoken` carries. Judge the reply at the HOME seat: the away/floating overlay
+  keeps the shipped FIXED 240x120 card with no growth band, so a ~1 KiB tail is paint-clipped there
+  while the text node and the speech receipt still carry the whole sentence — the shipped behaviour of
+  every long reply (stated as a limitation in the UI/UX record), never a FAIL for this case.
+
+- [ ] **F-61 (R-2 / §3d) [seam + live] — the attribution cannot be re-targeted by the model.**
+  Bind to session A; open a second live session B with a distinct marker; dispatch
+  `{action:'terminal.read_output', arguments:{sessionId:'B'}}`.
+  **Expected:** the `get_pty_buffer` invocation's argument is A's id (the resolver's), never B's; the
+  reply names A and carries A's marker; B's marker appears on no surface; no write reaches either pty.
+  **FAIL if:** the invocation receives B's id (a silent re-target AC-2 forbids); the reply names B; B's
+  marker appears; or the case passes while only checking the reply's prose.
+  **Edge:** the bound-target step is `useOrderSkillDispatch.ts:703-709`, keyed on the WRITE's id today —
+  an unwidened step leaves `sessionId` ABSENT and the read runs against `''`, which reads
+  `Nothing was read - that terminal session is no longer there.` while a live bound session exists
+  (F-49's failure mode from the other side). Record WHICH reading occurred.
+
+## AC4 — no new capability; the exemption unchanged (R-4)
+
+- [ ] **F-59 (R-4) [structural] — the artifacts are BYTE-UNCHANGED and the declared set is exact.**
+  Run the committed pin and the two cargo censuses; hash the seven pinned artifacts; read
+  `TerminalFeature.agentComponents()` and the terminal's declared ids.
+  **Expected:** 7 of 7 digests equal their baselines (`permissions/app/default.toml`,
+  `capabilities/app-commands.json`, `capabilities/installed-app-commands.json`,
+  `capabilities/overlay-commands.json`, `src/runtime/command_manifest.rs`, `src/lib.rs`, `Cargo.toml`
+  — all under `apps/tauri/src-tauri/`), and `git diff origin/main HEAD --` over the same seven is
+  empty; the installed tier reaches `installed-*` from exactly ONE file
+  (`installed-app-commands.json`, identifier `installed-app-commands`, windows `['installed-*']`) whose
+  permissions are EXACTLY `['allow-installed-app-invoke']` with 0 `core:*` entries; the capabilities
+  census's file count is printed and non-zero; `agentComponents()` is `[]`; the terminal declares
+  exactly the 2 ids its own declarations name.
+  **FAIL if:** a digest differs; the diff is non-empty; the installed tier gains a capability, a
+  permission or a `core:*` entry; the census reads ZERO files (a failed instrument); `agentComponents()`
+  is non-empty; or a boundary control passes on its mutated input (a command added to the manifest; a
+  grant added to `app-commands.json`; a THIRD terminal declaration).
+  **Population (G-593):** each capability entry is bound by its FILE, and `allow-get-pty-buffer` — now
+  with a second production caller, `readTerminalOutput` in `terminalOrderSurface.ts`, beside the replay
+  path `SessionTerminal.tsx:259-266` — must be FOUND by the same sweep (a non-vacuity control, so a
+  wrong path cannot read as "no entry").
+  **Blind spot:** a NEW file added under `capabilities/`/`permissions/` is not a change to a named file
+  (the installed-tier leg F-59 above catches that shape only for `installed-*`).
+
+- [ ] **DOC-ARCH-1 (R-4) [documentation row] — the architecture doc's terminal-order claim matches the SHIPPED facts.**
+  Read the terminal-orders passage of `docs/ARCHITECTURE.md`; compare each claim to
+  `terminalOrderSurface.ts` and `orderReply.ts`. (The Copy contract's `true:`/`false:` pair is this
+  case.)
+  **Expected:** the bullet names BOTH declared terminal order actions (`terminal.run_command` and
+  `terminal.read_output`) and states that the read returns at most the last 1024 raw buffer bytes with
+  the session attribution and the clipping disclosure PRECEDING the tail — as shipped facts
+  [NEW]/[RETAINED], with every retained statement about the write keeping its meaning. Quote the
+  sentence read and the sentence removed.
+  **FAIL if:** the doc still asserts the surface declares exactly ONE action; or names the read without
+  its bound and clipping disclosure (an unbounded read implied — the honesty property undocumented);
+  or states intent ("will read", "should be bounded") rather than a shipped fact; or a retained write
+  statement changed; or the absence search was never executed (quote the hit counts).
+  **Case mode:** exact-phrase search run at the time of the reading; the falsified sentence's search
+  returns 0 hits outside `.opencode/tests/terminal-order/**` and the plan (both spell the old wording
+  deliberately). Judge the sentence's POLARITY, not its heading.
+
+- [ ] **DOC-SEC-1 (R-4) [documentation row] — the security doc presents the READ, not only the write.**
+  Read the terminal order section of `docs/SECURITY.md`; compare each claim to the modules.
+  **Expected:** the section names `terminal.read_output` as a non-destructive read that raises NO
+  confirmation, writes NO `feature_terminal_order_runs` row, and returns a normalised, bounded
+  (1024-byte) tail with the session attribution; all four write guarantees are byte-identical
+  [RETAINED]; any quoted reply literal matches `orderReply.ts`'s export character for character.
+  **FAIL if:** the section still presents the surface as the write only (a security reader concludes no
+  read exists); a write guarantee changed; the read is described as prompting, as recording a run, or as
+  unbounded; or a quoted literal differs by one character.
+  **Edge:** the doc's "no audit row" claim is cross-checked against F-53's executed count in the same
+  round — a doc claim with no row behind it is an opinion.
+
+## The a11y trio — RECORDED OMISSION, no case here
+
+> The `## UI/UX Expert` section of the plan records `**Motion/chrome:** none` with its reason: this
+> slice ships no animation and no interactive control, so there is no subject for `A11Y-FOCUS`,
+> `A11Y-REDUCED-MOTION` or `A11Y-TARGET-SIZE` on the read's delta. The three properties are still
+> scored on the ANCESTOR surfaces by this file's F-39/F-40/F-41, which run as regression this round.
+> The one new rendered state — a tail long enough to take the reply card's grown tier and its
+> `ReplyScrollArea` — is a SHIPPED treatment for any long reply and is asserted inside F-58, not as a
+> new a11y subject. If a later round adds a control or motion to this reply, the trio becomes
+> required and is authored then.
+
