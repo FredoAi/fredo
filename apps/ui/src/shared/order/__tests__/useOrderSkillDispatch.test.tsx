@@ -839,6 +839,14 @@ describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and th
   let insertCount = 1;
   let updateCount = 1;
   let writeError: Error | null = null;
+  /**
+   * Spec #3421 ST-3 — the READ's IPC surface: the retained buffer `get_pty_buffer`
+   * answers with (`unknown`, so a non-array "transport absence" leg is expressible)
+   * and the rejection the unknown-session arm raises. Both are the suite's seam:
+   * production supplies a real PTY buffer, the fixture supplies these.
+   */
+  let ptyBuffer: unknown = [];
+  let ptyReject: Error | null = null;
   let holdWrite: Promise<void> | null = null;
   let releaseWrite: (() => void) | null = null;
   let disposeTerminal: (() => void) | null = null;
@@ -848,6 +856,8 @@ describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and th
     insertCount = 1;
     updateCount = 1;
     writeError = null;
+    ptyBuffer = [];
+    ptyReject = null;
     holdWrite = null;
     releaseWrite = null;
     resetCompanionBindingForTests();
@@ -869,6 +879,12 @@ describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and th
           if (holdWrite !== null) await holdWrite;
           if (writeError !== null) throw writeError;
           return undefined;
+        case 'get_pty_buffer':
+          // Spec #3421 ST-3 — the read's ONE IPC call. A rejection is the shipped
+          // `Unknown session: …`; a non-array answer stands in for a transport
+          // absence (no command answered).
+          if (ptyReject !== null) throw ptyReject;
+          return ptyBuffer;
         default:
           return undefined;
       }
@@ -1090,6 +1106,190 @@ describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and th
       expect(writes()).toHaveLength(0);
       await waitFor(() => expect(updates()).toHaveLength(1));
       expect(updates()[0]?.setCols).toEqual({ outcome: 'refused', reason: 'target-changed' });
+    });
+  });
+
+  /* ----------------------------------------------------------------------- */
+  /* Spec #3421 ST-3 — the dispatcher's THREE widenings                       */
+  /*                                                                          */
+  /* Three sites keyed on the WRITE's id alone and each would silently        */
+  /* swallow the read. They are one change because a partial landing leaves   */
+  /* the read reachable-but-inert — declared, classified, census-covered and  */
+  /* still useless to the user (G-525). Each widening gets its own failing    */
+  /* observation below, because the three fail with DIFFERENT readings:       */
+  /*                                                                          */
+  /*   widening 1 — the bound-target key: an unwidened step leaves sessionId  */
+  /*                ABSENT, so the read runs against `''` and answers the      */
+  /*                `unreadable` sentence while a live bound session exists;   */
+  /*   widening 2 — the executor adapter: an unwidened adapter returns        */
+  /*                `{status:'failed'}` on the SYNCHRONOUS arm, which reads    */
+  /*                "I can't carry out that order in Terminal yet." — and a    */
+  /*                widened adapter with an UNMAPPED token reads "I lost       */
+  /*                track of the run …" instead;                            */
+  /*   widening 3 — the performed settle: dropping `settled.text` renders     */
+  /*                "Done - Terminal output in Terminal" and no tail at all.   */
+  /* ----------------------------------------------------------------------- */
+
+  describe('Spec #3421 ST-3 — the READ is bound, dispatched and rendered (three widenings)', () => {
+    const READ = 'terminal.read_output';
+    const READ_UNESTABLISHED = 'Nothing was read - Fredo is not pointed at a terminal.';
+    const READ_ABSENT = 'Nothing was read - that terminal has no session open.';
+    const READ_WEBVIEW = 'Nothing was read - that terminal is open in its own window.';
+    const READ_UNREADABLE = 'Nothing was read - that terminal session is no longer there.';
+    /** Widening 2's PRE-FIX reading: the synchronous `{status:'failed'}` arm. */
+    const CANNOT_CARRY_OUT = "I can't carry out that order in Terminal yet.";
+
+    /** The ASCII bytes of a string — the retained buffer, as `get_pty_buffer` answers. */
+    function bytesOf(text: string): number[] {
+      return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
+    }
+
+    function dispatchRead(extra: Record<string, string> = {}) {
+      return dispatchOrderSelection({ action: READ, arguments: { ...extra } });
+    }
+
+    /** Every `get_pty_buffer` invocation this dispatch issued (the seam count). */
+    function reads(): Array<Record<string, unknown> | undefined> {
+      return calls.filter((call) => call.command === 'get_pty_buffer').map((call) => call.args);
+    }
+
+    it('widening 2 + 3 — the read EXECUTES and its sentence IS the flight/bubble/speech text (F-49, F-58)', async () => {
+      bindHere(RESOLVED_SESSION);
+      const tail = 'FREDO-TAIL-3421';
+      ptyBuffer = bytesOf(tail);
+      const expected = `Read ${tail.length} bytes of session ${RESOLVED_SESSION}.\nFREDO-TAIL-3421`;
+
+      const outcome = dispatchRead();
+      // The read is async IPC, so the honest synchronous answer is "in flight".
+      expect(outcome.kind).toBe('pending');
+      expect(readOrderFlight()?.state).toBe('running');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('done'));
+
+      // ONE datum: the ticker's text and the bubble/live-region/speech text are the
+      // SAME string, and it is the copy module's sentence — the dispatcher composes
+      // none of it.
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(expected);
+      expect(readOrderFlight()?.text).toBe(expected);
+
+      // The two DEFECT readings this row rejects, as different strings.
+      expect(pushedReplies[pushedReplies.length - 1]).not.toBe(CANNOT_CARRY_OUT);
+      expect(pushedReplies[pushedReplies.length - 1]).not.toBe(SETTLE_LOST);
+
+      // It really read the bound session — one invocation, and no order-run row.
+      expect(reads()).toHaveLength(1);
+      expect(reads()[0]?.sessionId).toBe(RESOLVED_SESSION);
+      expect(inserts()).toHaveLength(0);
+      expect(updates()).toHaveLength(0);
+    });
+
+    it('widening 2 — a zero-byte buffer is the FINDING sentence, never a refusal (R-3a)', async () => {
+      bindHere(RESOLVED_SESSION);
+      ptyBuffer = [];
+      dispatchRead();
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('done'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(
+        `Read 0 bytes of session ${RESOLVED_SESSION} - there is no output in it yet.`,
+      );
+      expect(pushedReplies[pushedReplies.length - 1].startsWith('Nothing was read')).toBe(false);
+    });
+
+    it('widening 1 — every non-`present` target refuses in the READ words and reads NOTHING (F-50)', async () => {
+      // (a) no binding at all.
+      let outcome = dispatchRead();
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(READ_UNESTABLISHED);
+
+      // (b) bound here, but no LIVE session published (the resolved `absent`).
+      bindHere(null);
+      outcome = dispatchRead();
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(READ_ABSENT);
+
+      // (c) the terminal lives in ANOTHER webview — the resolver's boundary reading.
+      hydrateCompanionBinding({ appId: 'terminal', hostingId: 'terminal' });
+      outcome = dispatchRead();
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(READ_WEBVIEW);
+
+      // Every leg: the READ family (never the write's `Nothing was typed - `), a
+      // refused flight, and — the reading that matters — ZERO reads and ZERO rows.
+      // A read never mutates the buffer, so a buffer diff could not discriminate;
+      // the invocation count does.
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('refused'));
+      expect(reads()).toHaveLength(0);
+      expect(inserts()).toHaveLength(0);
+      expect(updates()).toHaveLength(0);
+      expect(READ_UNESTABLISHED.startsWith('Nothing was typed')).toBe(false);
+
+      // The four read sentences are pairwise distinct — one condition, one sentence.
+      expect(new Set([READ_UNESTABLISHED, READ_ABSENT, READ_WEBVIEW, READ_UNREADABLE]).size).toBe(4);
+    });
+
+    it('widening 1 — a model-supplied sessionId is OVERWRITTEN by the resolver (F-61 / AC-2)', async () => {
+      bindHere(RESOLVED_SESSION);
+      ptyBuffer = bytesOf('ok\n');
+
+      dispatchRead({ sessionId: 'model-named-session' });
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('done'));
+
+      // The command was addressed to the BOUND session, never the model's.
+      expect(reads()[0]?.sessionId).toBe(RESOLVED_SESSION);
+      expect(pushedReplies[pushedReplies.length - 1]).toContain(RESOLVED_SESSION);
+      expect(pushedReplies[pushedReplies.length - 1]).not.toContain('model-named-session');
+    });
+
+    it('widening 2 — a rejected read is the typed `unreadable` sentence, never the lost-track one (F-57)', async () => {
+      bindHere(RESOLVED_SESSION);
+      ptyReject = new Error(`Unknown session: ${RESOLVED_SESSION}`);
+
+      dispatchRead();
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('failed'));
+
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(READ_UNREADABLE);
+      // The unmapped-token reading (the DEFECT), asserted ABSENT.
+      expect(pushedReplies[pushedReplies.length - 1]).not.toBe(SETTLE_LOST);
+      expect(pushedReplies[pushedReplies.length - 1]).not.toBe(CANNOT_CARRY_OUT);
+      // "no output" wording for a transport fault would claim bytes that were never read.
+      expect(pushedReplies[pushedReplies.length - 1]).not.toContain('Read ');
+      expect(inserts()).toHaveLength(0);
+      expect(updates()).toHaveLength(0);
+    });
+
+    it('widening 2 — a non-array answer is a transport ABSENCE, not a successful zero read', async () => {
+      bindHere(RESOLVED_SESSION);
+      // No command answered (a dev-mode bridge): that is a fault, not a session
+      // that held nothing — collapsing it into "Read 0 bytes" would be a lie.
+      ptyBuffer = undefined;
+
+      dispatchRead();
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('failed'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(READ_UNREADABLE);
+      expect(pushedReplies[pushedReplies.length - 1]).not.toContain('Read 0 bytes');
+    });
+
+    it('widening 3 is SCOPED — the write and `wireframe.selection.describe` keep their shipped sentences', async () => {
+      // The write: it carries NO `text`, so it must still read the shipped sentence.
+      bindHere(RESOLVED_SESSION);
+      const asked = dispatchTerminal('echo FREDO-W3421');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      confirmOrderExecution(asked.invocation, 'Terminal');
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('done'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe('Done - Command text in Terminal');
+
+      // `wireframe.selection.describe` carries `detail`, NOT `text`, and settles on
+      // the SYNCHRONOUS arm — so the new rule cannot reach it.
+      placeFredo('wireframe', 'Wireframe');
+      const described = dispatchOrderSelection({
+        action: 'wireframe.selection.describe',
+        arguments: {},
+      });
+      expect(described.kind).toBe('performed');
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(
+        'Done - Describe selection in Wireframe',
+      );
+      expect(readOrderFlight()?.text).toBe('Done - Describe selection in Wireframe');
     });
   });
 });

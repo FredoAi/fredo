@@ -1,10 +1,21 @@
 /**
- * Spec #3295 ST-3 — Terminal's declared order surface and its ONE write executor.
+ * Spec #3295 ST-3 — Terminal's declared order surface, and Spec #3421 ST-2 — its
+ * READ half beside the write.
  *
- * Exactly ONE action is declared: `terminal.run_command`. It is the only path by
- * which the companion may type into a PTY, and it is `destructive` +
- * irreversible, so the gate can never run it without a confirmation that shows
- * the exact bytes.
+ * TWO actions are declared, and they are the terminal's two capabilities:
+ *
+ *   - `terminal.run_command` — the only path by which the companion may type
+ *     into a PTY. `destructive` + irreversible, so the gate can never run it
+ *     without a confirmation that shows the exact bytes.
+ *   - `terminal.read_output` — the only path by which the companion may read a
+ *     session's recent output. `read` + `undoable: false` + NO `consequence`
+ *     (`assertDeclarable` refuses a read that carries one), so the gate grants it
+ *     without a confirmation and without touching the grant store.
+ *
+ * The read adds no backend capability: it exposes the already-registered
+ * `get_pty_buffer` through a classified, bounded surface, and the bound is
+ * enforced HERE (see [`TERMINAL_READ_TAIL_BOUND_BYTES`]) rather than in the
+ * backend, which keeps returning the whole 256 KiB retained buffer.
  *
  * ## Declarations, census and registration are ONE hand (AC1)
  *
@@ -43,16 +54,19 @@
  *
  * ## Non-goals (binding)
  *
- * Declares exactly ONE action. Uses NO computed key in the executor record (it
- * would widen the id type and lose the exhaustiveness above). Re-implements none
- * of Wireframe's undo/stale logic (this action is not undoable and returns no undo
- * closure). Never catches a fault and reports `performed`. Appends nothing except
- * the submit sequence.
+ * Declares exactly TWO actions (one write, one read) and no third. Uses NO
+ * computed key in the executor record (it would widen the id type and lose the
+ * exhaustiveness above). Re-implements none of Wireframe's undo/stale logic
+ * (neither action is undoable and neither returns an undo closure). Never catches
+ * a fault and reports `performed`. Appends nothing except the submit sequence.
+ * The READ writes NO order-run row — the durable table keeps meaning "runs of
+ * `terminal.run_command`".
  */
 
 import { registerOrderSurface } from './actionRisk';
 import { registerOrderExecutors } from './orderClassification';
 import type { FredoOrderAction, FredoOrderSurface } from './orderActions';
+import { terminalReadOutputReply, type TerminalReadOutputFacts } from './orderReply';
 import {
   beginTerminalOrderRun,
   settleTerminalOrderRun,
@@ -114,9 +128,40 @@ export const TERMINAL_RUN_COMMAND_ACTION: FredoOrderAction = {
   ],
 };
 
-/** Terminal's declared action table — exactly one entry. */
+/**
+ * Spec #3421 ST-2 — the READ half. The only path by which the companion may read
+ * a terminal session's recent output.
+ *
+ * ## `read`, `undoable: false`, and NO `consequence` — all three enforced
+ *
+ * `assertDeclarable` (`actionRisk.ts:148-166`) special-cases `risk === 'read'`:
+ * it THROWS for `undoable !== false` and for a non-blank `consequence`, so this
+ * declaration's shape is the only one registration accepts. The classification
+ * the gate reads is `{ risk: 'read', undoable: false }`, which resolves to
+ * `granted` in `resolveOrderConfirmation` WITHOUT consulting or consuming the
+ * grant store — a read must never prompt.
+ *
+ * `label` is a headless noun phrase (`Terminal output`) for the same reason the
+ * write's is (`Command text`): every shipped order template composes around it.
+ *
+ * `sessionId` is declared for the SAME reason the write declares it: the
+ * dispatcher injects it from the bound-target resolver and a model-supplied value
+ * is overwritten, never honoured. That is what keeps "no guessed session" true
+ * even for a model that names one.
+ */
+export const TERMINAL_READ_OUTPUT_ACTION: FredoOrderAction = {
+  id: 'terminal.read_output',
+  label: 'Terminal output',
+  description: 'Read the recent output of the bound terminal session. Changes nothing.',
+  risk: 'read',
+  undoable: false,
+  // NO `consequence` — `actionRisk.ts:156-160` refuses a read that declares one.
+  args: [{ name: 'sessionId', type: 'string', required: true }],
+};
+
+/** Terminal's declared action table — the write, then the read. */
 export const TERMINAL_ORDER_SURFACE: FredoOrderSurface = {
-  actions: [TERMINAL_RUN_COMMAND_ACTION],
+  actions: [TERMINAL_RUN_COMMAND_ACTION, TERMINAL_READ_OUTPUT_ACTION],
 };
 
 /* ------------------------------------------------------------------------- */
@@ -135,16 +180,22 @@ export const TERMINAL_ORDER_SURFACE: FredoOrderSurface = {
  * | `payload-rejected`   | `payload-rejected`                 |
  * | `unreachable`        | `pty-unreachable` (the PTY refused)|
  * | `audit-unavailable`  | `audit-unavailable`                |
+ * | `unreadable`         | `unreadable` — SPEC #3421: the read's ONE token |
  *
  * The last row is the ONE place two different user situations share a token:
  * `unreachable` also names the WEBVIEW case, which is the resolver's and never
  * this executor's — so this module's `unreachable` is always the dead-PTY one.
+ *
+ * `unreadable` (Spec #3421) is the READ's only token and is never produced by the
+ * write: it is `get_pty_buffer` rejecting, which is a fault of a DIFFERENT
+ * capability than `unreachable` (that one is about bytes the user asked to send).
  */
 export type TerminalOrderRefusalToken =
   | 'target-changed'
   | 'payload-rejected'
   | 'unreachable'
-  | 'audit-unavailable';
+  | 'audit-unavailable'
+  | 'unreadable';
 
 /** How a terminal order settled. Never `pending` — a settle must resolve. */
 export type TerminalOrderSettledOutcome =
@@ -168,10 +219,11 @@ export type TerminalOrderExecutor = (
  *
  * Spelled explicitly so the `Record<TerminalOrderActionId, TerminalOrderExecutor>`
  * annotation is exhaustive: adding a member to the union without a key (or a key
- * without a member) fails `pnpm --filter @fredo/ui build`. #3421 appends its
- * `terminal.read_output` member here.
+ * without a member) fails `pnpm --filter @fredo/ui build`. #3421 appended its
+ * `terminal.read_output` member here in the SAME change that added its
+ * declaration and its census key — the three are one set.
  */
-export type TerminalOrderActionId = 'terminal.run_command';
+export type TerminalOrderActionId = 'terminal.run_command' | 'terminal.read_output';
 
 /* ------------------------------------------------------------------------- */
 /* The executor                                                               */
@@ -280,6 +332,181 @@ export function runTerminalCommand(
 }
 
 /* ------------------------------------------------------------------------- */
+/* Spec #3421 ST-2 — the READ executor and the declared bound                 */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The declared, ENFORCED truncation bound of `terminal.read_output`, in RAW
+ * BUFFER bytes (Spec #3421 R-3).
+ *
+ * 1/256 of the session's retained buffer (`OUTPUT_BUFFER_CAP = 256 * 1024`,
+ * `terminal/state.rs:5`) — strictly smaller by two orders of magnitude, so the
+ * backend keeps returning the whole buffer (`get_pty_buffer` is unchanged and
+ * must stay so) and this executor is the ONE place the bound is applied.
+ *
+ * The value is sized for the channel that actually constrains it: the reply is
+ * SPOKEN as well as shown (`useOrderSkillDispatch` hands the same string to
+ * `speakCompanionReply`), and ~1 KiB is roughly 5-12 rendered terminal lines at
+ * 80-200 columns — the last command, the last tool line, a failing assertion —
+ * while remaining ONE bounded utterance. It is deliberately NOT the 8 192 B
+ * structured-leg context-injection budget: that one is a budget for text nobody
+ * reads aloud.
+ *
+ * Pinned by value in the suite: `returnedBytes === 1024` is QA's receipt that the
+ * bound is the declared one and not the buffer's length.
+ */
+export const TERMINAL_READ_TAIL_BOUND_BYTES = 1024;
+
+/**
+ * The read's result — the SAME shape the copy module renders
+ * ([`TerminalReadOutputFacts`]), aliased here so the executor and the sentence can
+ * never describe different facts. Import direction is surface -> reply; the copy
+ * module imports nothing from here.
+ */
+export type TerminalReadResult = TerminalReadOutputFacts;
+
+/** How many leading UTF-8 continuation bytes (0x80-0xBF) a tail may open with. */
+function countLeadingContinuationBytes(bytes: readonly number[]): number {
+  let skipped = 0;
+  while (skipped < 3 && skipped < bytes.length) {
+    const byte = bytes[skipped];
+    if (!(byte >= 0x80 && byte <= 0xbf)) break;
+    skipped += 1;
+  }
+  return skipped;
+}
+
+/**
+ * Normalise a decoded tail into something a user can read without seeing the
+ * terminal's own control traffic (Spec #3421 §`Non-behavioral requirements`):
+ * `\r\n` and a lone `\r` both become `\n`, CSI (`ESC [ … final-byte`) and OSC
+ * (`ESC ] … BEL | ST`) sequences are stripped, and every C0 control except `\n`
+ * and `\t` is removed. Order matters: the line-ending rule runs FIRST (so `\r` is
+ * never merely dropped as a control char), then the escape sequences (so their
+ * parameter bytes are still there to match), then the residue.
+ *
+ * A residual `ESC` from a sequence this rule does not name (e.g. a charset
+ * selector) is stripped by the C0 rule, and its printable tail is left alone —
+ * this is a NORMALISER, never an over-claim that the text is clean.
+ */
+function normaliseTerminalTail(decoded: string): string {
+  return decoded
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\u001b\][\s\S]*?(?:\u0007|\u001b\\)/g, '') // OSC … BEL | ST
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '') // CSI … final byte
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''); // C0 minus \n \t
+}
+
+/**
+ * Build the bounded read result from a session's retained buffer — PURE, no IPC,
+ * no DOM, no state, so AC-3 has a machine-readable receipt without widening the
+ * settle wire (Spec #3421 R-3, R-3a).
+ *
+ * The mechanism, in the order the requirement states it:
+ *
+ *   1. **tail-slice** — the LAST `TERMINAL_READ_TAIL_BOUND_BYTES` raw bytes.
+ *      `returnedBytes` is that slice's length (a HEAD slice is the requirement
+ *      inverted: the user is told what was last printed, not what was printed
+ *      first);
+ *   2. **UTF-8 boundary trim** — a tail that opens mid-character skips its leading
+ *      continuation bytes (at most 3) so the decode starts on a character
+ *      boundary. This changes only the RENDERING: `returnedBytes` still counts raw
+ *      bytes, so "1024 bytes returned" beside fewer rendered characters is not a
+ *      contradiction;
+ *   3. **normalisation** — [`normaliseTerminalTail`];
+ *   4. **truncation stamp** — `truncated` is DERIVED (`retained > returned`), so a
+ *      result can never claim to be whole while it was clipped.
+ *
+ * An empty buffer is `{ text: '', returnedBytes: 0, retainedBytes: 0, truncated:
+ * false }` — the zero-byte FINDING (R-3a), which the copy module words as a
+ * finding rather than a refusal.
+ */
+export function readTerminalTail(
+  raw: readonly number[],
+  sessionId: string,
+): TerminalReadResult {
+  const source: readonly number[] = Array.isArray(raw) ? raw : [];
+  const session = typeof sessionId === 'string' ? sessionId : '';
+  const retainedBytes = source.length;
+  if (retainedBytes === 0) {
+    return { sessionId: session, text: '', returnedBytes: 0, retainedBytes: 0, truncated: false };
+  }
+
+  const start = Math.max(0, retainedBytes - TERMINAL_READ_TAIL_BOUND_BYTES);
+  const slice: number[] = [];
+  for (let index = start; index < retainedBytes; index += 1) {
+    slice.push(source[index] & 0xff);
+  }
+  const returnedBytes = slice.length;
+  const boundaryTrimmed = slice.slice(countLeadingContinuationBytes(slice));
+  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(
+    Uint8Array.from(boundaryTrimmed),
+  );
+
+  return {
+    sessionId: session,
+    text: normaliseTerminalTail(decoded),
+    returnedBytes,
+    retainedBytes,
+    truncated: retainedBytes > returnedBytes,
+  };
+}
+
+/**
+ * Read `terminal.read_output` — the bound session's recent output, bounded,
+ * attributed and honest about what it clipped.
+ *
+ * ## `pending` + `settle`, like the write
+ *
+ * `get_pty_buffer` is async IPC, so a synchronous `performed` would be a claim
+ * made before the read resolved. The contract's ONE extension is the `pending`
+ * arm; the dispatcher awaits `settle()`.
+ *
+ * ## NO order-run row (Spec #3421 §6, R-2b)
+ *
+ * This executor calls NEITHER `beginTerminalOrderRun` NOR `settleTerminalOrderRun`
+ * and never `recordTerminalRefusal` — the durable table `feature_terminal_order_runs`
+ * keeps meaning "runs of `terminal.run_command`", and its `action_id` column can
+ * still only ever hold the write's id. The read's trace is the flight state plus
+ * the ONE reply sentence.
+ *
+ * ## One fault, one token
+ *
+ * `get_pty_buffer` raises ONE error — an unknown session — and any rejection (and
+ * any non-array answer, which is a transport absence rather than a buffer) is the
+ * typed `unreadable`. A transport absence is NEVER collapsed into a successful
+ * `Read 0 bytes` finding: `0` is only ever "looked, and the count is zero".
+ */
+export function readTerminalOutput(
+  args: Readonly<Record<string, string>>,
+): TerminalOrderOutcome {
+  const sessionId = argSessionId(args);
+
+  return {
+    status: 'pending',
+    settle: async (): Promise<TerminalOrderSettledOutcome> => {
+      let buffer: number[] | undefined;
+      try {
+        buffer = await adapterBridge.invoke<number[]>('get_pty_buffer', { sessionId });
+      } catch {
+        // `Unknown session: …` — the bound session is gone.
+        return refused('unreadable');
+      }
+      if (!Array.isArray(buffer)) {
+        // No command answered (a dev-mode bridge, a transport absence). That is a
+        // fault, not a session that held nothing.
+        return refused('unreadable');
+      }
+      return {
+        status: 'performed',
+        text: terminalReadOutputReply(readTerminalTail(buffer, sessionId)),
+      };
+    },
+  };
+}
+
+/* ------------------------------------------------------------------------- */
 /* The census + the registration                                              */
 /* ------------------------------------------------------------------------- */
 
@@ -296,6 +523,7 @@ export const TERMINAL_ORDER_EXECUTORS: Readonly<
   Record<TerminalOrderActionId, TerminalOrderExecutor>
 > = Object.freeze({
   'terminal.run_command': runTerminalCommand,
+  'terminal.read_output': readTerminalOutput,
 });
 
 /**

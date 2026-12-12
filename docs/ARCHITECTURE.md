@@ -1129,15 +1129,18 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   field's own target predicate and the field-blur cancel, adds **no** `document`/`window` listener, and
   is **not a fourth platform chord** — the three chords are unchanged.
 
-- **Terminal orders (Spec #3295) — a second declared surface, and the first `destructive` one addressed to a SESSION.**
+- **Terminal orders (Specs #3295, #3421) — a second declared surface: the first `destructive` one addressed to a SESSION, and its bounded, attributed `read`.**
   The companion can type a confirmed payload into the PTY of the terminal session the user has bound Fredo
-  to (#3293), and type nothing anywhere else. `terminal.run_command` is declared once in
-  `shared/order/terminalOrderSurface.ts` (`risk: 'destructive'`, `undoable: false`, with its `consequence`)
-  and registered from the terminal's own mount by `registerTerminalOrderSurface()` — the same
-  one-mount/one-disposer shape as Wireframe — with the executor census keyed by the explicit
-  `TerminalOrderActionId` union, so a declaration without its executor is a **compile** error and the
-  registry-wide coverage totality (`readOrderCoverage()` / `assertOrderCoverageTotal()`) covers it in both
-  directions. **The target is the bound session, never the focused window:** `applications/terminal/`
+  to (#3293), and type nothing anywhere else; it can also **read** that session's recent output (#3421).
+  **The surface declares two actions, and the declarations are the population:** `terminal.run_command`
+  (`risk: 'destructive'`, `undoable: false`, with its `consequence`) and `terminal.read_output`
+  (`risk: 'read'`, `undoable: false`, and **no** `consequence` — registration refuses a read that declares
+  one), both in `shared/order/terminalOrderSurface.ts`, both registered from the terminal's own mount by
+  `registerTerminalOrderSurface()` — the same one-mount/one-disposer shape as Wireframe — with the executor
+  census keyed by the explicit `TerminalOrderActionId` union, so a declaration without its executor is a
+  **compile** error and the registry-wide coverage totality (`readOrderCoverage()` /
+  `assertOrderCoverageTotal()`) covers it in both directions.
+  **The target is the bound session, never the focused window:** `applications/terminal/`
   `boundSession.ts` publishes the terminal's selection into a module-scoped registry (the companion's tree
   runs in a different React tree) and resolves exactly the shipped four absence states
   (`present` / `unestablished` / `unreachable` / `absent`), with `sessionId: ''` for every non-present one.
@@ -1167,6 +1170,28 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   in-window app frame otherwise paints over it (the same stacking class the confirmation dialog carries). A
   terminal the user has moved to its **own** window is a typed `unreachable` refusal, because the order
   dispatcher does not exist in that webview.
+
+  **The read (`terminal.read_output`) is bounded, attributed and honest about what it clipped (#3421).** It
+  returns at most the last **`TERMINAL_READ_TAIL_BOUND_BYTES` = 1024 raw buffer bytes** of the bound session
+  — 1/256 of that session's 256 KiB retained buffer (`OUTPUT_BUFFER_CAP`) — enforced in the executor, so
+  `get_pty_buffer` still returns the whole buffer and the bound is the DECLARATION's, never a choice the
+  model can make. The result is **attributed** to the session the bytes came from (`sessionId` in both the
+  facts and the sentence, never the app id), and the two counts are **raw buffer bytes**
+  (`returnedBytes` / `retainedBytes`), so "1024 bytes returned" beside a shorter rendered string is not a
+  contradiction. A clipped read is **marked as such**, and the attribution plus the clipping disclosure are
+  the sentence's FIRST segment (`Read the last 1024 of 2048 bytes of session … - the beginning was clipped.`)
+  **preceding the tail**, which follows after one newline — because the order ticker paints exactly one
+  clamped row, anything placed after the tail would be invisible there. The tail itself is normalised
+  (escape sequences stripped, `\r\n` and lone `\r` rendered `\n`) and is the buffer's **most recent** bytes,
+  never its first. A zero-byte buffer is a **finding** with its own sentence (`Read 0 bytes of session … -
+  there is no output in it yet.`), and a session that cannot be read — a rejected `get_pty_buffer`, the
+  shipped command's one error — settles the typed `unreadable` outcome, never an empty result that reads as
+  "no output". Because a `read` is granted **without a confirmation** (`confirmGate.ts`: `read ⇒ granted`,
+  the grant store neither consulted nor consumed), the read never prompts; it also writes **no**
+  `feature_terminal_order_runs` row, so that table keeps meaning "runs of `terminal.run_command`" and its
+  `action_id` column can still only ever hold the write's id. Its three dispatch sites — the bound-target
+  key, the terminal executor adapter and the `performed` settle — handle the read in the same change that
+  declares it.
 
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (the engine group, toggle + behaviour settings, voice input, Teleport tip) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.
