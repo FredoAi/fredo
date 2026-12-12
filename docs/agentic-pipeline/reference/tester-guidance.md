@@ -69,8 +69,13 @@ driven.
   text is invisible to a DOM snapshot. Confirm it with `tauri_manage_window action="list"` plus a
   direct `windowId='terminal'` canvas/textarea inspection, and open it from the maomaolabs desktop
   toolbar item (`button[aria-label="Terminal"]`), not from inside another feature's view (G-058).
-- **Drive the PTY over IPC.** `tauri_webview_execute_js` → `__TAURI__.core.invoke('write_pty_input',
-  { data: "<cmd>\r" })`, and read back with `__TAURI__.core.invoke('get_pty_buffer', {})`. The
+- **Drive the PTY over IPC, session-scoped.** `tauri_webview_execute_js` →
+  `__TAURI__.core.invoke('write_pty_input', { sessionId, data: "<cmd>\r" })`, and read back with
+  `__TAURI__.core.invoke('get_pty_buffer', { sessionId })`. **The `sessionId` is mandatory and the
+  unscoped spellings (`{ data }` / `{}` accepted without an id) are STALE in this file** — they
+  predate #2934, which made every PTY command session-scoped, and the product's own resolver
+  overwrites a caller-named session with the bound one, so a count or a buffer read against an
+  invented id measures nothing (G-058; corrected 2026-12-12, #3421). The
   trailing `\r` is mandatory: the canvas swallows webview keyboard events, so a prompt without it is
   typed but never submitted and echoes with no reply — the classic misdiagnosis of a dead model
   (G-037). `tauri_ipc_execute_command` does not expose feature-specific PTY commands: "Unsupported
@@ -94,6 +99,21 @@ driven.
   machine-global shared service, and every span is dropped silently — the `0 spans / many logs`
   split is that signature, not an emission defect (G-345). Verify the child's own command line
   carries the standalone form before scoring a zero.
+- **A native sibling window is judged by the WINDOW LIST, never by the call that moves it (G-614).**
+  Two measured shapes, both hit while driving the terminal's own window (#3421). (a) That window
+  takes the OS foreground from `main`, so a focus-dependent instrument of the main window reports the
+  terminal's title (`FOREGROUND_AFTER_CLICK=… title=[Terminal]`) — a FAILED DRIVE, never a product
+  finding. Run every main-window focus leg BEFORE a sibling window opens, or close it and confirm the
+  window list first; an in-round focus re-claim may not exist (G-482). (b) Closing that window through
+  the bridge kills the target webview INSIDE the call, so the JS call reports a timeout although the
+  close succeeded — take the verdict from the window list after the call, and treat the timeout as an
+  expected shape. Carry the label-to-window map in the row so the next round does not re-diagnose it.
+- **A retained PTY buffer is never empty on this product, so a "zero bytes" row is seam-only (G-440).**
+  Measured 2026-12-12 (#3421): a freshly spawned session read **267** bytes before anything was typed,
+  and no shipped lever empties a retained buffer. A row requiring an empty-buffer read is written at
+  AUTHORING as seam-plus-formatter with that measured floor quoted and the live limb declared a named
+  method residual — never as a live row with a hopeful expected value. If a lever that empties the
+  buffer ever ships, this line is what tells the next planner it did.
 
 ## fixtures
 
@@ -187,6 +207,16 @@ driven.
   the surface re-renders and displaces a fixed-position element; assert every measurement with the
   magnification OFF and state which captures were magnified and at what factor (G-135).
 
+- **An image path is never spelled in PROSE — and the disclosure line is where it comes back (G-104).**
+  The verdict's evidence gate is per-LINE: a line carrying an image extension with no `https://` on the
+  same line is refused as unviewable evidence, and the draft does not post. The Screenshot cells are
+  usually clean; what trips it is a well-meant "where the frames live" line in Caveats naming the file
+  `e2e/<name>.png` in full — writing the path reads as diligence, which is why it survives a review.
+  Name the frame descriptively (`the AC1 clipped-read frame`) or keep the token inside a markdown image
+  ref; before ANY transition that will flush a verdict, scan the whole draft — Caveats and disclosures
+  first — for an image extension outside a ref. #3421 was refused three times in one round on exactly
+  this line, at a cost of three blocked events and no round.
+
 ## absence-guards
 
 - **A green absence guard is evidence only for the vocabulary it declares.** Compare the AC's clause
@@ -209,6 +239,18 @@ driven.
 ## receipt-law
 
 The long form of the receipt rules the playbook states in one line each.
+
+- **An invocation COUNT is taken at the product's own dispatch seam (G-613).** Four rows here assert
+  "nothing was read", which is a count, not an absence of errors. Two surfaces a plan naturally
+  implies cannot carry it, both measured 2026-12-12 (#3421): an invoke a leg issues through
+  `execute_js` never arrives at the driver's monitor (that channel shows only bridge-internal
+  traffic), and the platform's internals object rejects a patch, being neither writable nor
+  configurable. The count is taken at the product's own adapter seam (its bridge object with a
+  settable invoke), around the single action under test, and it is a MEASUREMENT only as a pair: the
+  performed leg reads 1 with the call's arguments, every refusal leg reads 0. A zero beside no
+  performed leg is a blind instrument; expect exactly one `get_pty_buffer` for a performed read and
+  none for a refusal. Name the seam in the verdict like any other instrument (G-348) — a substituted
+  instrument is legitimate when named, never when silent.
 
 - **The tree condition, and a discriminating control (G-443).** A verification measured in a fresh
   checkout with no build output is a receipt for that checkout, not for the built tree the defect

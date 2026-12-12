@@ -44,7 +44,10 @@ Tested commit: <bare sha of the spec tip you tested — 7-40 hex characters; the
      earlier post is accepted as-is (no attach added). NEVER a bare filename, an absolute
      path, a scratch `.opencode/tmp/` path, or a prose image token — those are dead strings
      on GitHub, unrenderable and unclickable; the state machine REFUSES any draft whose
-     image references are neither `https://` nor a relative-under-draft-dir file. An AC
+     image references are neither `https://` nor a relative-under-draft-dir file. The refusal is
+     PER LINE (an image extension with no `https://` on the same line), and the line that trips it
+     is usually a Caveats/disclosure line that spells a frame's path in full — name the frame
+     descriptively there (G-104). An AC
      with no observable visual rendering (backend/telemetry-only) states
      `n/a — not visually observable` in the Screenshot cell — never omit the row, never
      reuse one image for all ACs. -->
