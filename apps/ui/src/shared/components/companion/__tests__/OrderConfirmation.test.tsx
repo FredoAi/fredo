@@ -15,6 +15,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 import {
@@ -521,5 +523,75 @@ describe('OrderConfirmation — it escapes the window stacking context (Spec #32
     // Mounted under document.body: <Dialog.Content> < <Dialog.Positioner> < body.
     expect(document.body.contains(root)).toBe(true);
     expect(root.parentElement?.parentElement).toBe(document.body);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 R4-A — the pinned design is NO motion under reduced motion (F-40) */
+/* ------------------------------------------------------------------------- */
+
+/** vitest runs with cwd = apps/ui (the package root) — the family's source-read idiom. */
+function readConfirmationSource(): string {
+  return readFileSync(
+    resolve(process.cwd(), 'src/shared/components/companion/OrderConfirmation.tsx'),
+    'utf8',
+  );
+}
+
+/** The one declaration the design pin rests on, anchored on the element that owns it. */
+const REDUCE_FRAGMENT = "_motionReduce={{ animation: 'none !important' }}";
+
+/**
+ * `Dialog.Content`'s OWN opening tag — the bound the pin is anchored to.
+ *
+ * Delimited by the tag itself (its first `>` on a line of its own) rather than a
+ * character window: fixed windows either go stale when a comment grows or silently
+ * widen until they cover a neighbouring element. A file-wide `toContain` would be
+ * satisfied by any future edit to any other subject in this module.
+ */
+function contentOpeningTag(text: string): string {
+  return /<Dialog\.Content\b[\s\S]*?\n\s*>/.exec(text)?.[0] ?? '';
+}
+
+describe('OrderConfirmation — NO motion under reduced motion (Spec #3295 R4-A / F-40)', () => {
+  it('the DIALOG CONTENT slot carries an important reduce condition, and no weaker form satisfies it', () => {
+    // The subject is the CONTENT SLOT, not this file: F-40 measured
+    // `animationName: "scale-in, fade-in"` / `animationDuration: "0.2s"` on it and
+    // `matchedReduceRules: []`. That motion is NOT declared here — it is Chakra's
+    // `dialog` recipe (`_open` → `scale-in, fade-in`), so a "no motion" design pin
+    // has to be asserted AGAINST the recipe, never assumed from the absence of
+    // motion props. This pin owns the property the row reads.
+    const source = readConfirmationSource();
+
+    // One content slot: the tag capture below is unambiguous.
+    expect(source.match(/<Dialog\.Content\b/g)).toHaveLength(1);
+
+    const tag = contentOpeningTag(source);
+    // NON-VACUITY: the capture is really the content element's opening tag, so a
+    // failed capture cannot make the assertions below pass on an empty string.
+    expect(tag).toContain('data-testid={ORDER_CONFIRMATION_TESTID}');
+
+    // THE PIN — the condition is ON `Dialog.Content`, with the `important`
+    // qualifier that makes it win from the declaration alone.
+    expect(tag).toContain(REDUCE_FRAGMENT);
+
+    // One declaration on the tag, one in the file: no second copy can satisfy the
+    // anchored match, and no second declaration can shadow this one.
+    expect(tag.split('_motionReduce')).toHaveLength(2);
+    expect(source.split(REDUCE_FRAGMENT)).toHaveLength(2);
+
+    // MUTATION CONTROL A — the DEFECT (round 3's measured world: no reduce
+    // condition at all). Removing the fragment must defeat the pin.
+    const defectWorld = source.replace(REDUCE_FRAGMENT, '');
+    expect(contentOpeningTag(defectWorld)).not.toContain(REDUCE_FRAGMENT);
+
+    // MUTATION CONTROL B — the measured-INERT shape. The recipe's `_open` rule is
+    // `.css-X:is([open], [data-open], [data-state=open])` (specificity 0,2,0) inside
+    // `@layer recipes`; a bare `animation: 'none'` is `.css-X` (0,1,0) unlayered, so
+    // it survives only while Chakra emits props unlayered (`disableLayers` — the
+    // shape every UI test renders under — inverts it). Dropping the qualifier must
+    // defeat the pin, or the pin is not testing precedence at all.
+    const inertWorld = source.replace(REDUCE_FRAGMENT, "_motionReduce={{ animation: 'none' }}");
+    expect(contentOpeningTag(inertWorld)).not.toContain(REDUCE_FRAGMENT);
   });
 });

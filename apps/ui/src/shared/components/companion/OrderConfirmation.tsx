@@ -352,6 +352,15 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
             // The dialog widens ONLY when the payload group renders, so a
             // payload-less action's dialog is byte-identical to the shipped one.
             maxW={payloadDeclared ? 'lg' : 'md'}
+            // The design pins NO motion, but the motion is not ours: the `dialog`
+            // recipe animates this slot (`_open` -> scale-in/fade-in), from
+            // `.css-X:is([open], [data-open], [data-state=open])` (0,2,0) inside
+            // `@layer recipes`. A bare reduce block is `.css-X` (0,1,0) unlayered,
+            // so it wins only while props stay outside every layer — the opposite
+            // of `disableLayers`, which every UI test renders under. So the
+            // preference outranks a normal declaration outright, as `companion.css`
+            // already does for the streaming cursor.
+            _motionReduce={{ animation: 'none !important' }}
           >
             <Dialog.Header>
               <HStack gap="2" align="center">
