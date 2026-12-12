@@ -10,6 +10,9 @@ import {
   COMPANION_GROUNDING_VERSION,
   registerCompanionGrounding,
 } from '../../../shared/companion/grounding';
+import { readHostingWebviewId } from '../../../shared/window-system/windowIdentity';
+import { registerTerminalOrderSurface } from '../../../shared/order/terminalOrderSurface';
+import { publishTerminalSelection } from '../boundSession';
 import { getApplications } from '../../applicationRegistry';
 import {
   COPILOT_AUTH_COMMAND,
@@ -593,6 +596,47 @@ export const TerminalWindow: React.FC = () => {
   const selectedSessionLabel = selected
     ? sessionDisplayTitle(selected, allSessions, persistedById)
     : selectedRecord?.title ?? null;
+
+  // #3295 R2-B (F-20/F-21) — the ONE selection that has a LIVE writer.
+  //
+  // `selectedId` is NOT the live session, and publishing it as if it were was the
+  // round-1 defect: the keep-valid effect above deliberately keeps a PERSISTED
+  // record selected (a row with no process, so a fresh mount with zero live
+  // sessions selects `previous[0]`), a session that exits stays selected through
+  // its record, and `pending-` ids are client-only. Only a `running` session has a
+  // writer — `commands.rs:1062-1070` sets `session.writer` AND
+  // `TerminalSessionStatus::Running` inside the one lock, while `state.rs:286-288`
+  // (`finalize_exited`) / `:261-262` (`finalize_resume_failed`) clear the writer and
+  // KEEP the row. So `status === 'running'` is exactly "a write will be accepted".
+  //
+  // This reconciliation belongs to the PUBLISHER, not the resolver: the resolver's
+  // non-goals forbid it calling `list_terminal_sessions`, and it must never guess a
+  // session. Because the id is derived from the backend list (`sessions` — never
+  // `pending`), a close/exit re-derives `null` here and the publish below re-runs,
+  // which is what makes the resolver's `absent` arm reachable from a dead or empty
+  // terminal instead of aiming a write at a dead writer.
+  const orderTargetSessionId = useMemo(
+    () => sessions.find((s) => s.id === selectedId && s.status === 'running')?.id ?? null,
+    [sessions, selectedId],
+  );
+
+  // #3295 ST-4 (AC4) — this window publishes WHICH session it is showing into the
+  // module-scoped registry the bound-target resolver reads (`boundSession.ts`). The
+  // resolver runs in the DISPATCHING webview's React tree, so the answer cannot ride
+  // component state. Published on LIVE-SELECTION CHANGE only (never per render — a
+  // per-render publish would flap the resolver), with the publish's own disposer as
+  // the cleanup, exactly the shape of `registerCompanionGrounding` below.
+  useEffect(
+    () => publishTerminalSelection(readHostingWebviewId(), orderTargetSessionId),
+    [orderTargetSessionId],
+  );
+
+  // #3295 ST-4 (AC1) — the ONE mount that registers Terminal's declared order
+  // surface AND its executor census (`registerTerminalOrderSurface` publishes
+  // executors first, then the surface). One call site, one disposer: a second
+  // registration would double-register and mask a broken disposer. The existing
+  // `registerCompanionGrounding` effect below is untouched — a different publish.
+  useEffect(() => registerTerminalOrderSurface(), []);
 
   // #3151 ST-2 (AC5) — this window owns the Terminal selection, so it registers the
   // application-level companion grounding source. The provider is a live closure over

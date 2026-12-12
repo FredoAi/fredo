@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Portal } from '@chakra-ui/react';
 import { useCompanion } from '../../contexts/CompanionContext';
 import type { CompanionPosition, CompanionState } from '../../contexts/CompanionContext';
 import { SpeechBubble } from './SpeechBubble';
@@ -122,6 +123,13 @@ import {
 import type { OrderInvocation } from '../../order/orderActions';
 import { peekOrderUndoLabel } from '../../order/orderUndo';
 import { OrderConfirmation } from './OrderConfirmation';
+import {
+  ORDER_TICKER_SEAT_ANCHOR_TESTID,
+  ORDER_TICKER_SEAT_WIDTH,
+  ORDER_TICKER_SEAT_Z,
+  OrderTicker,
+  seatTickerRect,
+} from './OrderTicker';
 
 // #2883 ST-6 — the plan-declared ADDITIVE `SpeechBubble` props (`## API Contracts
 // & Data Models`). Typed here so this workstream compiles before ST-4 attaches
@@ -2153,6 +2161,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // control appears at the settle and is REMOVED when the registry is emptied —
     // never rendered-but-disabled.
     const undoLabel = orderFlight === null || !canUndoOrder() ? null : peekOrderUndoLabel();
+    // Spec #3295 R2-C — ONE undo handler for BOTH ticker seats (the overlay card
+    // and the in-window seat). Written once here so the two surfaces cannot drift
+    // into two expressions for the same control.
+    const undoOrderForFlight = useCallback(() => {
+      undoOrderExecution(orderFlight?.appName ?? '');
+    }, [orderFlight]);
     // The pending confirmation's invocation. It lives in component state because
     // it is a DECISION DIALOG, not a durable record: R-6c's "leaving drops it"
     // is the placement ending, which unmounts this tree.
@@ -2617,6 +2631,20 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         }
       : {};
 
+    // ── Spec #3295 R3-C (F-13) — the seat ticker's VIEWPORT placement ───────────
+    // The record is PORTALLED to `document.body` (below), so it LEAVES `Home.tsx`'s
+    // transformed desktop box — the stacking context that also holds the window
+    // frames (round 2's defect: the anchor was `z-index: auto` in that context, so
+    // a maximised frame painted over it). A portal has no containing block, so the
+    // shipped `right: calc(100% + 12px)` cannot survive it: the anchor is placed
+    // `position: fixed` from `avatarRect` — this entity's OWN transform-immune
+    // viewport measurement, the same value `SpeechBubble` consumes, re-measured on
+    // every commit plus `resize`/capture-phase `scroll` (`measureAvatarRect`), so a
+    // moving avatar carries the row with no new measurement API.
+    // Gated on a MEASURED rect: before the first measurement the row renders
+    // NOWHERE — never at (0, 0).
+    const seatTickerPlacement = avatarRect === null ? null : seatTickerRect(avatarRect, viewport);
+
     return (
       <>
         {/* #2871 a11y (REQ-15 / DR-6): the bubble is DECORATIVE to assistive tech —
@@ -2738,6 +2766,66 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           </SpeechBubble>
         </div>
 
+        {/* Spec #3295 R2-C (F-13) — the order RECORD in the default (in-window)
+            shape. AC3/AC4 require a refusal to be user-observable, and the
+            composer that used to hold this row mounts only on the away overlay,
+            so in the seat a refusal left its sentence in the store and nothing on
+            screen. It is mounted from the SAME flight subscription the overlay
+            card reads (`orderFlight`), so it is independent of the reply-push
+            generation gate — a refusal is visible in every shape.
+
+            A SIBLING of the reply wrapper above, never a child: that wrapper is
+            `aria-hidden` whenever no reply is on screen, and a durable record
+            nested there would be invisible to assistive tech.
+
+            Spec #3295 R3-C (F-13) — PORTALLED, and that is the fix, not a detail.
+            Round 2 rendered this anchor in-flow inside the seat, i.e. inside the
+            SAME stacking context as the window frames (`Home.tsx:282`'s
+            `transform: translateZ(0)` desktop box) at `z-index: auto` — so a
+            maximised frame painted over a DOM-correct row. The confirmation dialog
+            had exactly that defect in round 1 and was fixed by being portalled;
+            this is the second surface of the same class, so it takes the same
+            mechanism rather than a second one. `position: fixed` + `ORDER_TICKER_SEAT_Z`
+            (`max(frameZ) < 1300 < dialogZ`) put the record above every app frame
+            while the dialog that must cover it still does.
+
+            Placement: pinned BESIDE the avatar, on the LEFT, centred vertically —
+            now derived from the entity's measured `avatarRect` instead of the lost
+            seat-slot containing block (`seatTickerRect`). That side is derived, not
+            chosen by eye — `SEAT_SIDES` is `['above', 'right', 'left']` and the seat
+            passes `allowBelow: false` (`replySurfaceLayout.ts`), and
+            `SpeechBubble`'s base card sits at `bottom: calc(100% + 10px tail)` plus
+            a 10 px gap, i.e. the whole band directly ABOVE the avatar is the
+            bubble's. So `left` is the last side the band can take, and a below-seat
+            row would land on the command bar (the launcher's seat slot carries
+            `mb="4"` and the bar follows). A seat near the viewport's edge is
+            CLAMPED inside `REPLY_MARGIN`, never flipped into the bubble's band. */}
+        {surface === 'seat' && orderFlight !== null && seatTickerPlacement !== null && (
+          <Portal>
+            <div
+              data-testid={ORDER_TICKER_SEAT_ANCHOR_TESTID}
+              style={{
+                position: 'fixed',
+                left: `${seatTickerPlacement.left}px`,
+                top: `${seatTickerPlacement.top}px`,
+                width: `${ORDER_TICKER_SEAT_WIDTH}px`,
+                // The escape from the frames' stacking context, not a nudge: see
+                // `ORDER_TICKER_SEAT_Z`'s contract.
+                zIndex: ORDER_TICKER_SEAT_Z,
+                // The row's full sentence lives in `title` while `lineClamp` clips
+                // the paint, so hover must keep working (unchanged from round 2).
+                pointerEvents: 'auto',
+              }}
+            >
+              <OrderTicker
+                orderFlight={orderFlight}
+                undoLabel={undoLabel}
+                onUndoOrder={undoLabel === null ? undefined : undoOrderForFlight}
+              />
+            </div>
+          </Portal>
+        )}
+
         {/* #2871 a11y — the ONE `role="status" aria-live="polite"` region for the
             companion reply (visually hidden). It holds a DISCRETE announcement set
             on send and on completion/error, never the per-token stream, so it can
@@ -2834,13 +2922,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             // The Undo control's datum + handler. `undoLabel` is `null` when no
             // record remains, so the control leaves the tree with its record.
             undoLabel={undoLabel}
-            onUndoOrder={
-              undoLabel === null
-                ? undefined
-                : () => {
-                    undoOrderExecution(orderFlight?.appName ?? '');
-                  }
-            }
+            onUndoOrder={undoLabel === null ? undefined : undoOrderForFlight}
           />
         ) : null}
 

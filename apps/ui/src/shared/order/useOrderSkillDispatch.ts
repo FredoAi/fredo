@@ -93,6 +93,9 @@ import {
   orderRefusedUnknownReply,
   orderSupersededReply,
   orderUndoReply,
+  terminalOrderRefusalReply,
+  terminalOrderSettleLostReply,
+  type TerminalRefusalCondition,
 } from './orderReply';
 import {
   hasOrderUndo,
@@ -101,6 +104,20 @@ import {
 } from './orderUndo';
 import { readOrderSurface } from './actionRisk';
 import { runWireframeOrder } from './wireframeOrderSurface';
+import {
+  TERMINAL_RUN_COMMAND_ACTION,
+  TERMINAL_SUBMIT_SEQUENCE,
+  runTerminalCommand,
+} from './terminalOrderSurface';
+import {
+  readBoundTerminalSession,
+  type BoundTerminalTarget,
+} from '../../applications/terminal/boundSession';
+import {
+  beginTerminalOrderRun,
+  settleTerminalOrderRun,
+  type TerminalOrderRecord,
+} from '../../applications/terminal/orderAudit';
 import {
   awaitOrderConfirmation,
   beginOrderFlight,
@@ -133,7 +150,39 @@ export type OrderDispatchOutcome =
   | { readonly kind: 'needs-confirmation'; readonly invocation: OrderInvocation }
   | { readonly kind: 'performed'; readonly text: string; readonly undoable: boolean }
   | { readonly kind: 'failed'; readonly text: string }
+  /**
+   * Spec #3295 ST-6 — the ONE new arm. An out-of-process action (the terminal
+   * write) has STARTED but not resolved: the flight stays in its shipped
+   * `running` state, and the executor's `settle()` arm settles it and pushes the
+   * ONE reply when the IPC resolves. This is not a second loop — the async
+   * continuation runs exactly once, in `.catch`-guarded code.
+   */
+  | { readonly kind: 'pending' }
   | { readonly kind: 'ignored' };
+
+/**
+ * A terminal-style settle's terminal verdict (Spec #3295 contracts §2). Never
+ * `pending`: an action that never resolves is not an outcome.
+ */
+export type SettledOrderOutcome =
+  | { readonly status: 'performed'; readonly text?: string; readonly detail?: string }
+  | { readonly status: 'failed'; readonly text?: string; readonly detail?: string };
+
+/**
+ * What an executor returns.
+ *
+ * The shipped arm stays SYNCHRONOUS (its only instances — Wireframe's — are
+ * in-process). `pending` is the ONE extension: both PTY commands are async IPC,
+ * so a synchronous `performed` would be a claim made before the write resolved.
+ * `detail` carries the typed refusal token; `settle()` is called ONCE.
+ */
+export type OrderExecutorOutcome =
+  | {
+      readonly status: 'performed' | 'unchanged' | 'failed';
+      readonly undo?: () => boolean;
+      readonly detail?: string;
+    }
+  | { readonly status: 'pending'; readonly settle: () => Promise<SettledOrderOutcome> };
 
 /**
  * The executor registry: `appId` → the app's SHIPPED mechanism.
@@ -145,10 +194,26 @@ export type OrderDispatchOutcome =
 export type OrderExecutor = (
   actionId: string,
   args: Readonly<Record<string, string>>,
-) => { readonly status: 'performed' | 'unchanged' | 'failed'; readonly undo?: () => boolean };
+) => OrderExecutorOutcome;
+
+/**
+ * Spec #3295 ST-6 — Terminal's executor, adapted to the registry's
+ * `(actionId, args)` shape.
+ *
+ * The terminal declares exactly ONE action, and an id that is not it is a typed
+ * failure rather than a silent no-op or a delegation to the only mechanism.
+ */
+function runTerminalOrder(
+  actionId: string,
+  args: Readonly<Record<string, string>>,
+): OrderExecutorOutcome {
+  if (actionId !== TERMINAL_RUN_COMMAND_ACTION.id) return { status: 'failed' };
+  return runTerminalCommand(args);
+}
 
 const EXECUTORS: Readonly<Record<string, OrderExecutor>> = Object.freeze({
   wireframe: runWireframeOrder,
+  terminal: runTerminalOrder,
 });
 
 /** Read the model's `arguments` object as the string-valued arg bag. */
@@ -190,12 +255,26 @@ function executeOrder(
     return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
   }
 
-  let outcome: ReturnType<OrderExecutor>;
+  let outcome: OrderExecutorOutcome;
   try {
     outcome = executor(invocation.actionId, invocation.args);
   } catch {
     // An executor fault is a typed failure, never a thrown turn.
     return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
+  }
+
+  if (outcome.status === 'pending') {
+    // Spec #3295 ST-6 — ONE new arm, not a second loop. The dialog has been
+    // dismissed by the confirm that got us here, so the ticker is the in-flight
+    // surface: re-begin the record (the same order) in its shipped `running`
+    // state. The async arm owns the outcome from here.
+    beginOrderFlight({
+      orderId: `order-${invocation.fingerprint}-${Date.now()}`,
+      appId: invocation.appId,
+      appName,
+    });
+    settlePendingOrder(outcome, appName, label);
+    return { kind: 'pending' };
   }
 
   if (outcome.status === 'unchanged') {
@@ -277,6 +356,96 @@ function settleReply(text: string): void {
 function askReply(question: string): void {
   pushAppOpenReply({ kind: 'ambiguous', text: question });
   speakCompanionReply(question);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 ST-6 — the async arm (the `pending`/`settle` outcome)            */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The executor's typed refusal TOKEN → the user-facing CONDITION and the flight
+ * state it settles as (Spec #3295 contracts §9).
+ *
+ * The two `unreachable` conditions deliberately share a token and NOT a sentence:
+ * the executor's `unreachable` is always the dead-PTY one (`pty-unreachable`),
+ * while the RESOLVER's `unreachable` state is the webview boundary, refused
+ * before an invocation exists. `audit-unavailable` is a `refused` (nothing ran);
+ * a dead PTY is a `failed` (the write was attempted and rejected).
+ */
+function refusalConditionForToken(
+  token: string | undefined,
+): { readonly condition: TerminalRefusalCondition; readonly state: 'refused' | 'failed' } | null {
+  switch (token) {
+    case 'target-changed':
+      return { condition: 'target-changed', state: 'refused' };
+    case 'payload-rejected':
+      return { condition: 'payload-rejected', state: 'refused' };
+    case 'audit-unavailable':
+      return { condition: 'audit-unavailable', state: 'refused' };
+    case 'unreachable':
+      return { condition: 'pty-unreachable', state: 'failed' };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Spec #3295 ST-6 — settle an out-of-process order and push its ONE reply.
+ *
+ * The flight is left in its shipped `running` state while the write is in
+ * flight (the dialog is already gone — the in-flight surface is the ticker),
+ * then this continuation settles it:
+ *
+ *   - `performed`                  → `done`   + `Done - <label> in <App>`
+ *   - a typed refusal token        → `refused`/`failed` + the condition's sentence
+ *   - a THROWN settle              → `failed` + the settle-lost sentence (an
+ *                                    outcome we do not have, never a claim that
+ *                                    nothing ran)
+ *
+ * A LATE settle (the placement moved on, so the flight read returns `null`) must
+ * STILL push its sentence: a destructive action that reports nothing at all is
+ * the silent failure this slice exists to prevent. `settleOrderFlight` returning
+ * `null` is therefore ignored, not treated as an error.
+ */
+function settlePendingOrder(
+  outcome: Extract<OrderExecutorOutcome, { status: 'pending' }>,
+  appName: string,
+  label: string,
+): void {
+  void (async (): Promise<void> => {
+    let settled: SettledOrderOutcome | null = null;
+    try {
+      settled = await outcome.settle();
+    } catch {
+      // A faulted settle: the run may or may not have happened.
+      settled = null;
+    }
+
+    let state: 'done' | 'failed' | 'refused';
+    let text: string;
+    if (settled === null) {
+      state = 'failed';
+      text = terminalOrderSettleLostReply();
+    } else if (settled.status === 'performed') {
+      state = 'done';
+      text = orderPerformedReply(appName, label);
+    } else {
+      const refusal = refusalConditionForToken(settled.detail);
+      if (refusal === null) {
+        state = 'failed';
+        text = terminalOrderSettleLostReply();
+      } else {
+        state = refusal.state;
+        text = terminalOrderRefusalReply(refusal.condition);
+      }
+    }
+
+    settleOrderFlight({ state, text });
+    settleReply(text);
+  })().catch(() => {
+    // The arm must never escape the dispatcher: the reply channel is best-effort
+    // and a thrown push must not become an unhandled rejection.
+  });
 }
 
 /* ------------------------------------------------------------------------- */
@@ -390,6 +559,99 @@ function declaredLabelFor(appId: string, actionId: string): string {
   );
 }
 
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 ST-6 — the bound-target step and the pre-invocation recorder     */
+/* ------------------------------------------------------------------------- */
+
+/** `crypto.randomUUID()`, with the shipped app's fallback for a runtime without it. */
+function mintOrderRunId(): string {
+  const webCrypto = typeof crypto === 'undefined' ? undefined : crypto;
+  if (webCrypto !== undefined && typeof webCrypto.randomUUID === 'function') {
+    return webCrypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Record a PRE-INVOCATION refusal (REQ-W17, protocol A).
+ *
+ * The three absence arms (`unestablished` / `absent` / webview `unreachable`)
+ * happen BEFORE an invocation exists, so nothing is bracketed here: the row is
+ * written directly with `outcome: 'refused'` and the resolver's own token as its
+ * `reason`.
+ *
+ * `commandText` is the text as it WOULD have been handed to the PTY (payload +
+ * the submit sequence), so the row answers "what was going to be typed" on the
+ * same terms the executor's accepted row does; a missing/non-string payload
+ * (nothing existed to send) is `''`. `sessionId` is `''` on every non-present
+ * state by the resolver's own invariant.
+ *
+ * The call is not awaited (the dispatch itself is synchronous and the refusal
+ * has ALREADY been pushed); a failed insert is reported as the record's ABSENCE
+ * — never as `audit-unavailable`, because the run was already refused for a
+ * different reason.
+ */
+function recordTerminalRefusal(
+  target: BoundTerminalTarget,
+  modelArgs: Readonly<Record<string, string>>,
+): void {
+  const rawText: unknown = modelArgs.text;
+  const record: TerminalOrderRecord = {
+    id: mintOrderRunId(),
+    sessionId: target.sessionId,
+    commandText: typeof rawText === 'string' ? `${rawText}${TERMINAL_SUBMIT_SEQUENCE}` : '',
+    actionId: TERMINAL_RUN_COMMAND_ACTION.id,
+    outcome: 'refused',
+    reason: target.state,
+    hostingId: target.hostingId,
+    recordedAt: Date.now(),
+  };
+
+  void (async (): Promise<void> => {
+    try {
+      const begun = await beginTerminalOrderRun(record);
+      // EXEMPT BY NAME (the adapter's rule): the row that would carry this
+      // refusal is the row that failed, so no row can exist for it.
+      if (!begun.ok) return;
+      await settleTerminalOrderRun(record.id, 'refused', target.state);
+    } catch {
+      // A settle that cannot find its row leaves the truthful `pending` residue —
+      // never a fabricated `refused`. The refusal itself already reached the user.
+    }
+  })();
+}
+
+/**
+ * Refuse an order that cannot be AIMED (AC4 / REQ-W12–W14): no whole binding, a
+ * binding to another application, another webview, or no live session.
+ *
+ * Zero bytes are written, the flight settles `refused` with the ONE sentence for
+ * the resolved state, and the durable row records the same reason. The turn
+ * HALTS: a chain whose first step cannot be addressed cannot be continued
+ * against a declared shape (the same rule the un-buildable-invocation arm uses).
+ */
+function refuseUnboundTerminal(
+  target: BoundTerminalTarget,
+  modelArgs: Readonly<Record<string, string>>,
+  appId: string,
+  appName: string,
+  turn: OrderTurnState,
+): OrderDispatchOutcome {
+  turn.halted = true;
+  const condition: TerminalRefusalCondition =
+    target.state === 'unreachable'
+      ? 'webview-unreachable'
+      : target.state === 'absent'
+        ? 'absent'
+        : 'unestablished';
+  const text = terminalOrderRefusalReply(condition);
+  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
+  settleOrderFlight({ state: 'refused', text });
+  settleReply(text);
+  recordTerminalRefusal(target, modelArgs);
+  return { kind: 'refused', text };
+}
+
 /**
  * Refuse a DISPLACED selection with the shipped copy (R-5a).
  *
@@ -429,7 +691,24 @@ function dispatchWithinTurn(
   const appId = placement?.appId ?? '';
   const appName = placement?.appName ?? '';
 
-  const invocation = buildOrderInvocation(appId, actionId, readArgBag(selection.arguments));
+  const modelArgs = readArgBag(selection.arguments);
+
+  // ── Spec #3295 hop 3–4: the bound-target step, BEFORE the fingerprint. ──────
+  // The model supplies ONLY the payload. `sessionId` is written HERE from the
+  // resolver and any model-supplied session id is overwritten — never honoured,
+  // because a model-named session would be a silent re-target (AC4). The step is
+  // keyed on the ACTION id (not on a registered surface), so a terminal that is
+  // not mounted in this webview still reads its typed `unestablished` refusal
+  // rather than falling through to the unknown-refusal sentence.
+  if (actionId === TERMINAL_RUN_COMMAND_ACTION.id) {
+    const target = readBoundTerminalSession();
+    if (target.state !== 'present') {
+      return refuseUnboundTerminal(target, modelArgs, appId, appName, turn);
+    }
+    modelArgs.sessionId = target.sessionId;
+  }
+
+  const invocation = buildOrderInvocation(appId, actionId, modelArgs);
   if (invocation === null) {
     // No dispatchable order at all: nothing later in this turn can be reasoned
     // about against a declared shape, so the chain halts here too.
@@ -488,6 +767,12 @@ function dispatchWithinTurn(
   if (outcome.kind === 'performed') {
     settleOrderFlight({ state: 'done', text: outcome.text });
     settleReply(outcome.text);
+    return outcome;
+  }
+  if (outcome.kind === 'pending') {
+    // Spec #3295 ST-6 — the write STARTED. The flight stays in its shipped
+    // `running` state and the async arm settles it (and pushes the ONE reply) when
+    // the IPC resolves; settling it here would claim an outcome nobody has yet.
     return outcome;
   }
   if (outcome.kind === 'ignored') return outcome;
@@ -582,6 +867,12 @@ export function confirmOrderExecution(
   if (outcome.kind === 'refused') {
     settleOrderFlight({ state: 'refused', text: outcome.text });
     settleReply(outcome.text);
+    return outcome;
+  }
+  if (outcome.kind === 'pending') {
+    // Spec #3295 ST-6 — the terminal write is in flight. The dialog is already
+    // gone and the flight is `running`; the async arm settles it. Treating this
+    // as a failure here would report a refusal for a write that is still running.
     return outcome;
   }
   // `needs-confirmation` after a successful mint cannot happen (the grant is

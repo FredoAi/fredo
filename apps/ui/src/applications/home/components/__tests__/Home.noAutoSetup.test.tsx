@@ -69,6 +69,22 @@ vi.mock('@/shared/window-system/zoneLayoutStore', () => ({
 vi.mock('@/shared/window-system/windowStore', () => ({ updateWindow: spies.updateWindow }));
 vi.mock('@/shared/window-system/appPresentationStore', () => ({
   hydrateAppPresentation: vi.fn().mockResolvedValue(undefined),
+  // The rest of the real module's surface: the terminal's presentation module
+  // (reached through the order dispatcher's terminal surface, Spec #3295 ST-6)
+  // reads these at MODULE scope, so a partial mock would crash collection instead
+  // of failing an assertion. Values mirror the shipped defaults.
+  APP_PRESENTATION_KEY: 'app_window_presentation',
+  LEGACY_TERMINAL_PRESENTATION_KEY: 'terminal_presentation_mode',
+  DEFAULT_APP_PRESENTATION: 'same-window',
+  normalizeAppPresentation: (raw: unknown) => (raw === 'new-window' ? 'new-window' : 'same-window'),
+  getAppPresentation: () => 'same-window',
+  getAppPresentationSnapshot: () => ({}),
+  subscribeAppPresentation: () => () => {},
+  isAppPresentationHydrated: () => true,
+  setAppPresentation: vi.fn(),
+  useAppPresentation: () => 'same-window',
+  useAppPresentationMap: () => ({}),
+  resetAppPresentationStoreForTests: vi.fn(),
 }));
 vi.mock('@/shared/window-system/appWindows', () => ({ createAppOpener: () => spies.openApp }));
 

@@ -25,6 +25,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitFor } from '@testing-library/react';
 
 import {
   ORDER_SKILL_NAME,
@@ -49,11 +50,25 @@ import { resetOrderSurfacesForTests } from '../actionRisk';
 import { resetOrderUndoForTests } from '../orderUndo';
 import {
   ORDER_FLIGHT_STATES,
+  clearOrderFlight,
   readOrderConfirmationRequest,
   readOrderFlight,
   resetOrderFlightForTests,
 } from '../orderFlight';
 import { registerWireframeOrderSurface } from '../wireframeOrderSurface';
+import { registerTerminalOrderSurface } from '../terminalOrderSurface';
+import { resetOrderExecutorsForTests } from '../orderClassification';
+import {
+  hydrateCompanionBinding,
+  resetCompanionBindingForTests,
+} from '../../companion/companionBindingStore';
+import {
+  publishTerminalSelection,
+  resetTerminalSelectionsForTests,
+} from '../../../applications/terminal/boundSession';
+import { resetTerminalOrderAuditForTests } from '../../../applications/terminal/orderAudit';
+import { adapterBridge } from '../../utils/adapterBridge';
+import { resetHostingWebviewIdForTests } from '../../window-system/windowIdentity';
 import {
   resetPlacementForTests,
   placeFredo,
@@ -797,5 +812,284 @@ describe('THE GREEN-GREEN CONTROL — a single selection emits NO refusal', () =
     expect(outcome.kind).toBe('performed');
     expect(readOrderTurn()).toBeNull();
     expect(supersededReplies()).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 ST-6 — the bound target, the async arm and the audit calls       */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and the record', () => {
+  const RESOLVED_SESSION = 'sess-aaaa-bbbb-cccc-dddd';
+  const UNESTABLISHED = 'Nothing was typed - Fredo has no terminal to type into.';
+  const ABSENT = 'Nothing was typed - that terminal has no session open.';
+  const WEBVIEW_UNREACHABLE = 'Nothing was typed - that terminal is open in its own window.';
+  const TARGET_CHANGED = 'Nothing was typed - the terminal changed since I showed you the text.';
+  const PAYLOAD_REJECTED = 'Nothing was typed - there was no text to send.';
+  const AUDIT_UNAVAILABLE = 'Nothing was typed - I could not record the run, so I did not type it.';
+  const PTY_UNREACHABLE = 'Nothing was typed - that terminal session has closed.';
+  const SETTLE_LOST = 'I lost track of the run - check the terminal before retrying.';
+
+  interface Call {
+    readonly command: string;
+    readonly args?: Record<string, unknown>;
+  }
+
+  let calls: Call[] = [];
+  let insertCount = 1;
+  let updateCount = 1;
+  let writeError: Error | null = null;
+  let holdWrite: Promise<void> | null = null;
+  let releaseWrite: (() => void) | null = null;
+  let disposeTerminal: (() => void) | null = null;
+
+  beforeEach(() => {
+    calls = [];
+    insertCount = 1;
+    updateCount = 1;
+    writeError = null;
+    holdWrite = null;
+    releaseWrite = null;
+    resetCompanionBindingForTests();
+    resetTerminalSelectionsForTests();
+    resetTerminalOrderAuditForTests();
+    resetHostingWebviewIdForTests();
+    adapterBridge.setWindowLabel(() => 'main');
+    // The terminal's REAL surface + executor census, registered as its mount does.
+    disposeTerminal = registerTerminalOrderSurface();
+    placeFredo('terminal', 'Terminal');
+    adapterBridge.setInvoke((async (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args });
+      switch (command) {
+        case 'application_store_insert':
+          return insertCount;
+        case 'application_store_update':
+          return updateCount;
+        case 'write_pty_input':
+          if (holdWrite !== null) await holdWrite;
+          if (writeError !== null) throw writeError;
+          return undefined;
+        default:
+          return undefined;
+      }
+    }) as never);
+  });
+
+  afterEach(() => {
+    disposeTerminal?.();
+    disposeTerminal = null;
+    adapterBridge.setInvoke(undefined as never);
+    adapterBridge.setWindowLabel(undefined);
+    resetCompanionBindingForTests();
+    resetTerminalSelectionsForTests();
+    resetTerminalOrderAuditForTests();
+    resetHostingWebviewIdForTests();
+    resetOrderExecutorsForTests();
+    vi.restoreAllMocks();
+  });
+
+  function writes(): Array<Record<string, unknown> | undefined> {
+    return calls.filter((call) => call.command === 'write_pty_input').map((call) => call.args);
+  }
+
+  function inserts(): Array<Record<string, unknown>> {
+    return calls
+      .filter((call) => call.command === 'application_store_insert')
+      .map((call) => (call.args?.rows as Array<Record<string, unknown>>)[0]);
+  }
+
+  function updates(): Array<Record<string, unknown> | undefined> {
+    return calls
+      .filter((call) => call.command === 'application_store_update')
+      .map((call) => call.args);
+  }
+
+  function dispatchTerminal(text?: string, extra: Record<string, string> = {}) {
+    const args: Record<string, string> = { ...extra };
+    if (text !== undefined) args.text = text;
+    return dispatchOrderSelection({ action: 'terminal.run_command', arguments: args });
+  }
+
+  /** Bind Fredo to this webview's terminal and publish the session it shows. */
+  function bindHere(sessionId: string | null): void {
+    hydrateCompanionBinding({ appId: 'terminal', hostingId: 'main' });
+    publishTerminalSelection('main', sessionId);
+  }
+
+  /** The pre-invocation refusal's durable row (written asynchronously, never awaited by the dispatch). */
+  async function awaitRefusalRow(reason: string): Promise<void> {
+    await waitFor(() => expect(updates().length).toBeGreaterThan(0));
+    expect(updates()[updates().length - 1]?.setCols).toEqual({ outcome: 'refused', reason });
+  }
+
+  describe('AC4 — a target that cannot be resolved refuses with ZERO bytes and a record', () => {
+    it('no binding at all ⇒ `unestablished`', async () => {
+      const outcome = dispatchTerminal('echo hi');
+      expect(outcome.kind).toBe('refused');
+      if (outcome.kind === 'refused') expect(outcome.text).toBe(UNESTABLISHED);
+      expect(writes()).toHaveLength(0);
+      expect(readOrderFlight()?.state).toBe('refused');
+      await awaitRefusalRow('unestablished');
+    });
+
+    it('a binding to ANOTHER application ⇒ `unestablished`', async () => {
+      hydrateCompanionBinding({ appId: 'wireframe', hostingId: 'main' });
+      const outcome = dispatchTerminal('echo hi');
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(UNESTABLISHED);
+      expect(writes()).toHaveLength(0);
+      await awaitRefusalRow('unestablished');
+    });
+
+    it('the terminal in ANOTHER webview ⇒ `unreachable` (the webview sentence, not the PTY one)', async () => {
+      hydrateCompanionBinding({ appId: 'terminal', hostingId: 'terminal' });
+      const outcome = dispatchTerminal('echo hi');
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(WEBVIEW_UNREACHABLE);
+      // The two `unreachable` conditions never share a sentence.
+      expect(outcome.text).not.toBe(PTY_UNREACHABLE);
+      expect(writes()).toHaveLength(0);
+      await awaitRefusalRow('unreachable');
+    });
+
+    it('bound here but NO terminal surface mounted ⇒ `unestablished` (never `absent`)', async () => {
+      hydrateCompanionBinding({ appId: 'terminal', hostingId: 'main' });
+      const outcome = dispatchTerminal('echo hi');
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(UNESTABLISHED);
+      expect(writes()).toHaveLength(0);
+      await awaitRefusalRow('unestablished');
+    });
+
+    it('bound here with NO live session ⇒ `absent`, and the durable row records the reason', async () => {
+      bindHere(null);
+      const outcome = dispatchTerminal('echo hi');
+      if (outcome.kind !== 'refused') throw new Error('expected a refusal');
+      expect(outcome.text).toBe(ABSENT);
+      // Every zero-byte sentence begins with the ONE prefix.
+      expect(outcome.text.startsWith('Nothing was typed - ')).toBe(true);
+      expect(writes()).toHaveLength(0);
+
+      // The pre-invocation refusal leaves a durable row: `refused`, the token, the
+      // model's text and the unresolved session ('' — never a guessed id).
+      await awaitRefusalRow('absent');
+      const row = inserts()[0];
+      expect(row).toMatchObject({
+        session_id: '',
+        command_text: 'echo hi\r',
+        action_id: 'terminal.run_command',
+        reason: 'absent',
+      });
+    });
+  });
+
+  describe('the pending arm — the ONE async outcome', () => {
+    it('confirm starts the write, keeps the flight `running`, then settles done with the shipped sentence', async () => {
+      bindHere(RESOLVED_SESSION);
+      // A model-named session must never survive: it is overwritten from the resolver.
+      const asked = dispatchTerminal('echo FREDO-W3295', { sessionId: 'model-named-session' });
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      expect(asked.invocation.args.sessionId).toBe(RESOLVED_SESSION);
+
+      const confirmed = confirmOrderExecution(asked.invocation, 'Terminal');
+      // The arm reports IN FLIGHT, and the flight is not settled by the return.
+      expect(confirmed.kind).toBe('pending');
+      expect(readOrderFlight()?.state).toBe('running');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('done'));
+      // Exactly ONE reply, in the shipped formatter's words.
+      expect(pushedReplies[pushedReplies.length - 1]).toBe('Done - Command text in Terminal');
+      // The write carried the payload verbatim + the submit byte, to the RESOLVED
+      // session (never the model's id).
+      expect(writes()).toEqual([
+        { sessionId: RESOLVED_SESSION, data: 'echo FREDO-W3295\r' },
+      ]);
+      // The durable row settles ACCEPTED with the exact bytes.
+      await waitFor(() => expect(updates()).toHaveLength(1));
+      expect(updates()[0]?.setCols).toEqual({ outcome: 'accepted', reason: '' });
+      expect(inserts()[0]).toMatchObject({
+        session_id: RESOLVED_SESSION,
+        command_text: 'echo FREDO-W3295\r',
+        outcome: 'pending',
+      });
+    });
+
+    it('the PTY rejects the write ⇒ `failed` + the dead-PTY sentence (never the webview one)', async () => {
+      bindHere(RESOLVED_SESSION);
+      writeError = new Error(`Unknown session: ${RESOLVED_SESSION}`);
+      const asked = dispatchTerminal('echo hi');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      confirmOrderExecution(asked.invocation, 'Terminal');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('failed'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(PTY_UNREACHABLE);
+      await waitFor(() => expect(updates()).toHaveLength(1));
+      expect(updates()[0]?.setCols).toEqual({ outcome: 'refused', reason: 'unreachable' });
+    });
+
+    it('a failed audit insert ⇒ `refused` + audit sentence, and ZERO bytes written', async () => {
+      bindHere(RESOLVED_SESSION);
+      insertCount = 0;
+      const asked = dispatchTerminal('echo hi');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      confirmOrderExecution(asked.invocation, 'Terminal');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('refused'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(AUDIT_UNAVAILABLE);
+      // The count was not one, so the run must not touch the PTY.
+      expect(writes()).toHaveLength(0);
+    });
+
+    it('a lost settle ⇒ `failed` + the settle-lost sentence (it does NOT claim nothing ran)', async () => {
+      bindHere(RESOLVED_SESSION);
+      updateCount = 0;
+      const asked = dispatchTerminal('echo hi');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      confirmOrderExecution(asked.invocation, 'Terminal');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('failed'));
+      const sentence = pushedReplies[pushedReplies.length - 1];
+      expect(sentence).toBe(SETTLE_LOST);
+      // The write DID happen — a zero-byte sentence here would be a lie.
+      expect(writes()).toHaveLength(1);
+      expect(sentence.startsWith('Nothing was typed')).toBe(false);
+    });
+
+    it('a LATE settle still pushes its sentence when the flight record is gone', async () => {
+      bindHere(RESOLVED_SESSION);
+      holdWrite = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+      const asked = dispatchTerminal('echo hi');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      confirmOrderExecution(asked.invocation, 'Terminal');
+
+      // The placement moved on while the write was in flight: the record is gone.
+      clearOrderFlight();
+      expect(readOrderFlight()).toBeNull();
+
+      releaseWrite?.();
+      await waitFor(() =>
+        expect(pushedReplies).toContain('Done - Command text in Terminal'),
+      );
+      // A destructive action that reports nothing is the silent failure this slice
+      // exists to prevent — the sentence is pushed even with no ticker to read.
+      expect(readOrderFlight()).toBeNull();
+    });
+
+    it('a target-changed settle names the move, not a dead PTY', async () => {
+      bindHere(RESOLVED_SESSION);
+      const asked = dispatchTerminal('echo hi');
+      if (asked.kind !== 'needs-confirmation') throw new Error('expected a confirmation');
+      // The user leaves after confirming: the executor re-resolves and refuses.
+      publishTerminalSelection('main', null);
+      confirmOrderExecution(asked.invocation, 'Terminal');
+
+      await waitFor(() => expect(readOrderFlight()?.state).toBe('refused'));
+      expect(pushedReplies[pushedReplies.length - 1]).toBe(TARGET_CHANGED);
+      expect(writes()).toHaveLength(0);
+      await waitFor(() => expect(updates()).toHaveLength(1));
+      expect(updates()[0]?.setCols).toEqual({ outcome: 'refused', reason: 'target-changed' });
+    });
   });
 });
