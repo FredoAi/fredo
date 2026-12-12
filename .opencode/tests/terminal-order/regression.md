@@ -1,8 +1,9 @@
 # Terminal Order — Regression
 
-> **The "must not change" baseline for #3295 (slice A, `terminal.run_command`).** These are the
-> behaviours a change to the terminal's order surface is NOT allowed to move. A red case here is a
-> regression in THIS slice, even when every functional case is green.
+> **The "must not change" baseline for the terminal order surface.** Opened by #3295 (slice A,
+> `terminal.run_command`) and EXTENDED by **#3421 (slice B, `terminal.read_output`)**: every case
+> below is a behaviour a change to this surface is NOT allowed to move. A red case here is a
+> regression in the current slice, even when every functional case is green.
 >
 > **Tree condition:** the served tree at the spec tip (T-A) for behaviour; a detached `origin/main`
 > worktree (T-C) for the byte/digest readings.
@@ -53,9 +54,17 @@
 - [ ] **R-10 — the exemption holds.** `TerminalFeature.agentComponents()` is still `[]` and the
   conformance census reports the terminal `exempt` — this slice records no component action and
   reopens no part of #3289's exemption set.
-- [ ] **R-11 — the terminal is still a registered application with exactly ONE order action.**
-  `registerApplication(terminalFeature)` is intact, and `readOrderSurface('terminal')` carries only
-  `terminal.run_command` (the read action belongs to #3421 and is NOT declared here).
+- [ ] **R-11 — the terminal is still a registered application whose order actions are exactly the
+  ones it declares.**
+  > **Re-cut #3421:** this case read "`readOrderSurface('terminal')` carries only
+  > `terminal.run_command` (the read action belongs to #3421 and is NOT declared here)". That sentence
+  > was the correct contract for #3295 and is FALSE once the read declares. The observable is now the
+  > SET derived from the terminal's own declarations (F-47), not a single literal.
+  `registerApplication(terminalFeature)` is intact, and `readOrderSurface('terminal')` carries exactly
+  the ids `TERMINAL_ORDER_SURFACE.actions` names — two members after #3421
+  (`terminal.run_command`, `terminal.read_output`), with the census keys equal to the same set.
+  **FAIL if:** the surface carries one id (the read never landed — a #3421 regression) or three+ (a
+  declaration outside the declared set), or the census and the surface disagree.
 
 ## 3. The ACL and the command set (the AC6 baseline, re-read not remembered)
 
@@ -83,3 +92,48 @@
   on the tested tip: Passed == Total, zero failures, Total >= the measured baseline 448 (pristine
   `main @ b1032e7`). The UI suite (`pnpm --filter @fredo/ui test:run`) exits 0 and its printed counts
   are quoted in the verdict.
+
+## 6. What #3421 must not move (the read's own baseline)
+
+- [ ] **R-16 — the write's copy family is BYTE-IDENTICAL.** `TERMINAL_NOTHING_TYPED_PREFIX`
+  (`'Nothing was typed - '`), `TerminalRefusalCondition`'s seven members, `TERMINAL_REFUSAL_SENTENCES`'s
+  seven strings and `terminalOrderSettleLostReply()` all match the pre-slice text character for
+  character. **FAIL if:** the read's family was built by EXTENDING the write's union (adding
+  `unreadable` there forces a dead write sentence through the exhaustive `Record`), or any write
+  sentence moved. (F-52 is the scored row; this case is the baseline a later spec re-reads.)
+
+- [ ] **R-17 — a `read` order still never renders the confirmation, and the write's gate is untouched.**
+  Dispatch `terminal.read_output` with a bound session ⇒ NO dialog (`[data-testid="fredo-order-confirmation"]`
+  never appears), the read executes, and the grant store is neither consulted nor consumed. Then
+  dispatch `terminal.run_command` ⇒ the dialog DOES appear, exactly as before.
+  **FAIL if:** a dialog appears for the read, the grant store gains or loses a record during the read,
+  or the write's dialog stops rendering. (Extends R-6, which covers `wireframe.selection.describe`.)
+
+- [ ] **R-18 — the write's run record is unchanged.** A confirmed `terminal.run_command` still writes
+  exactly one `feature_terminal_order_runs` row with `action_id === 'terminal.run_command'`, the exact
+  `command_text` (payload + `\r`) and the resolved `session_id` (F-25/F-26 of `functional.md`).
+  **FAIL if:** the read's landing changed the write's row shape, its `action_id`, or the single-row
+  rule (the read writes NO row at all — F-53).
+
+- [ ] **R-19 — the flight store stays single-record and its `performed` fallback is unchanged.** One
+  order in flight; `readOrderFlight()` returns it; a WRITE settle that carries no `text` still reads
+  `Done - Command text in Terminal`, and `wireframe.selection.describe` still reads
+  `Done - Describe selection in Wireframe` (it carries `detail`, not `text`).
+  **FAIL if:** the `performed + non-empty text` rule changed the reply for a settle that carries none,
+  or the flight store gained a history.
+
+- [ ] **R-20 — no new backend surface, and no second consumer changed its reading.** The seven pinned
+  artifacts are byte-unchanged (F-59), `allow-get-pty-buffer` still carries BOTH production callers
+  (the replay path `SessionTerminal.tsx:259-266` and the read), `write_pty_input` is still reached only
+  through the confirmed write path, and `pnpm --filter @fredo/ui build` exits 0 with zero TypeScript
+  errors (the `Record<TerminalOrderActionId, …>` annotation is the compile-time half of the pairing).
+  **FAIL if:** a digest moves, the replay path's reading changes, or the build reddens.
+
+- [ ] **R-21 — the ancestor surfaces' a11y properties are UNCHANGED, and are re-scored rather than assumed.**
+  Execute this suite's F-39 (`A11Y-FOCUS`), F-40 (`A11Y-REDUCED-MOTION`) and F-41 (`A11Y-TARGET-SIZE`)
+  against the SHIPPED confirmation-dialog surfaces in the same round, and quote each reading.
+  **Why this case exists:** #3421 carries no `A11Y-*` case of its own (the plan's UI/UX record declares
+  `**Motion/chrome:** none` with its reason), so this re-run is what keeps that omission honest — the
+  properties are not UNASSERTED, they are asserted where the subjects live.
+  **FAIL if:** any of the three reads a regression, or the case is claimed green without the three
+  readings quoted (a missing reading is UNVERIFIED, never a pass).
