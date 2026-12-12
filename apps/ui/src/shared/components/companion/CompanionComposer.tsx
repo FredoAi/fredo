@@ -60,6 +60,7 @@ import {
   MODEL_AUDIO_LISTENING_ANNOUNCEMENT,
 } from '../../../applications/home/components/launcher/LauncherCommandBar';
 import type { OrderFlight } from '../../order/orderFlight';
+import { OrderTicker } from './OrderTicker';
 import type { OrderInvocation } from '../../order/orderActions';
 // Spec #3293 ST-3 round 3 (P-3) — the composer keeps the text on a non-accepted turn.
 import type { CompanionSendResult } from './companionDispatch';
@@ -159,34 +160,20 @@ export const COMPANION_COMPOSER_CAPTURE_ATTR = 'data-order-capture';
 export type CompanionOrderCaptureState = 'idle' | 'armed' | 'starting' | 'listening';
 
 // ── Spec #3243 ST-8 — the order ticker + undo controls ──────────────────────
-/**
- * The ticker ROW root. It is STATIC text in the accessibility tree, never a live
- * region: its appearance is not an announcement. Making it live "so the states
- * are easy to observe" would violate AC-3 on its own — the ONE polite region
- * stays `CompanionEntity`'s, and this row is the durable *record* of an order
- * (recognition over recall), not a notification.
- */
-export const ORDER_TICKER_TESTID = 'fredo-order-ticker';
-/**
- * The `data-order-state` attribute: the published states, read without parsing
- * prose — `running`, `needs-confirmation`, `done`, `failed`, `refused`, and
- * `needs-clarification` (Spec #3245 ST-2: the ask — Fredo asked which action was
- * meant and is waiting for the answer; the row text is the QUESTION itself, never
- * the `Working in <App>…` fallback, which would claim work while Fredo waits).
- */
-export const ORDER_TICKER_STATE_ATTR = 'data-order-state';
-/**
- * The app the ORDER runs in — the app resolved at SUBMIT, NOT the app the user
- * is in now. After a move the target chip names the new app while this keeps
- * naming the original one: two claims, one subject each (G-475b).
- */
-export const ORDER_TICKER_TARGET_APP_ATTR = 'data-order-target-app';
-/** The Undo control. REMOVED from the tree when its record is gone — never disabled. */
-export const ORDER_UNDO_TESTID = 'fredo-order-undo';
-/** `Undo <label>` — the control's own name, bound to the record's label. */
-export function orderUndoLabel(actionLabel: string): string {
-  return `Undo ${actionLabel}`;
-}
+//
+// Spec #3295 R2-C — the ticker and its vocabulary MOVED to `OrderTicker.tsx`
+// (the in-window seat mounts the same row, and the composer is overlay-only),
+// and are re-exported here so every existing importer and every row's literal
+// stays valid. One source, one layout, no forked state tokens.
+export {
+  ORDER_TICKER_TESTID,
+  ORDER_TICKER_STATE_ATTR,
+  ORDER_TICKER_TARGET_APP_ATTR,
+  ORDER_UNDO_TESTID,
+  ORDER_TICKER_WORKING_COPY,
+  orderUndoLabel,
+  orderTickerWorkingText,
+} from './OrderTicker';
 
 /** Inner padding on the composer card (the textarea takes the rest). */
 const COMPOSER_PAD = 4;
@@ -329,13 +316,11 @@ export interface CompanionComposerProps {
   readonly inputFocusNonce?: number;
 }
 
-/** The order ticker's own copy for the `running` state (see `orderReply.ts` for the rest). */
-export const ORDER_TICKER_WORKING_COPY = 'Working in {app}…';
-
-/** Format the running ticker text with the ORIGINAL app's name. */
-export function orderTickerWorkingText(appName: string): string {
-  return ORDER_TICKER_WORKING_COPY.replace('{app}', appName);
-}
+/**
+ * The order ticker's own copy for the `running` state lives with the ticker
+ * (`OrderTicker.tsx`) and is re-exported above. Kept out of this file so the
+ * composer cannot become a second copy source for the ticker's vocabulary.
+ */
 
 /** The capture lifecycle the caller supplies (see `capture` above). */
 export interface CompanionCaptureControls {
@@ -1245,58 +1230,17 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       </Box>
 
       {/* ── Spec #3243 ST-8 — the order ticker (STATIC, never a live region) ──
-          The durable record of the order, and the answer for a user who looks
-          back after moving to another app. Its appearance is deliberately NOT an
-          announcement: AC-3 requires the MOVE to be silent, and a live region
-          here would announce on every state change (the exact defect the plan
-          warns about). The text node carries the FULL sentence — CSS lineClamp
-          clips paint, never the accessible name. */}
+          Spec #3295 R2-C — the SAME component the in-window seat mounts, so the
+          overlay card and the seat record are one layout and one vocabulary.
+          Its appearance is deliberately NOT an announcement: AC-3 requires the
+          MOVE to be silent, and a live region here would announce on every state
+          change (the exact defect the plan warns about). */}
       {orderFlight !== undefined && orderFlight !== null && (
-        <Box
-          data-testid={ORDER_TICKER_TESTID}
-          {...{ [ORDER_TICKER_STATE_ATTR]: orderFlight.state }}
-          {...{ [ORDER_TICKER_TARGET_APP_ATTR]: orderFlight.appId }}
-          display="flex"
-          alignItems="center"
-          gap="1"
-          height={`${ORDER_TICKER_ROW_H}px`}
-          minWidth={0}
-        >
-          <Text
-            flex="1"
-            minWidth={0}
-            color="fg.muted"
-            fontSize="11px"
-            lineHeight={`${ORDER_TICKER_ROW_H}px`}
-            lineClamp={1}
-            // The sighted hover fallback; the accessible text is the full node.
-            title={orderFlight.text !== '' ? orderFlight.text : orderTickerWorkingText(orderFlight.appName)}
-          >
-            {orderFlight.text !== '' ? orderFlight.text : orderTickerWorkingText(orderFlight.appName)}
-          </Text>
-          {/* The Undo control is REMOVED from the tree once its record is gone —
-              never left rendered-but-disabled, which would be a dead control. */}
-          {orderFlight.state === 'done' && undoLabel !== undefined && undoLabel !== null && onUndoOrder !== undefined && (
-            <chakra.button
-              type="button"
-              data-testid={ORDER_UNDO_TESTID}
-              aria-label={orderUndoLabel(undoLabel)}
-              onClick={onUndoOrder}
-              flexShrink={0}
-              px="2"
-              height="24px"
-              borderRadius="sm"
-              fontSize="11px"
-              color="fg.muted"
-              bg="transparent"
-              cursor="pointer"
-              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-              _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
-            >
-              Undo
-            </chakra.button>
-          )}
-        </Box>
+        <OrderTicker
+          orderFlight={orderFlight}
+          undoLabel={undoLabel}
+          onUndoOrder={onUndoOrder}
+        />
       )}
     </Box>
   );

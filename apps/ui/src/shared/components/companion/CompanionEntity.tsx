@@ -122,6 +122,7 @@ import {
 import type { OrderInvocation } from '../../order/orderActions';
 import { peekOrderUndoLabel } from '../../order/orderUndo';
 import { OrderConfirmation } from './OrderConfirmation';
+import { ORDER_TICKER_SEAT_ANCHOR_TESTID, OrderTicker } from './OrderTicker';
 
 // #2883 ST-6 — the plan-declared ADDITIVE `SpeechBubble` props (`## API Contracts
 // & Data Models`). Typed here so this workstream compiles before ST-4 attaches
@@ -2153,6 +2154,12 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // control appears at the settle and is REMOVED when the registry is emptied —
     // never rendered-but-disabled.
     const undoLabel = orderFlight === null || !canUndoOrder() ? null : peekOrderUndoLabel();
+    // Spec #3295 R2-C — ONE undo handler for BOTH ticker seats (the overlay card
+    // and the in-window seat). Written once here so the two surfaces cannot drift
+    // into two expressions for the same control.
+    const undoOrderForFlight = useCallback(() => {
+      undoOrderExecution(orderFlight?.appName ?? '');
+    }, [orderFlight]);
     // The pending confirmation's invocation. It lives in component state because
     // it is a DECISION DIALOG, not a durable record: R-6c's "leaving drops it"
     // is the placement ending, which unmounts this tree.
@@ -2738,6 +2745,47 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           </SpeechBubble>
         </div>
 
+        {/* Spec #3295 R2-C (F-13) — the order RECORD in the default (in-window)
+            shape. AC3/AC4 require a refusal to be user-observable, and the
+            composer that used to hold this row mounts only on the away overlay,
+            so in the seat a refusal left its sentence in the store and nothing on
+            screen. It is mounted from the SAME flight subscription the overlay
+            card reads (`orderFlight`), so it is independent of the reply-push
+            generation gate — a refusal is visible in every shape.
+
+            A SIBLING of the reply wrapper above, never a child: that wrapper is
+            `aria-hidden` whenever no reply is on screen, and a durable record
+            nested there would be invisible to assistive tech.
+
+            Placement: pinned BESIDE the avatar, on the LEFT, centred vertically.
+            That side is derived, not chosen by eye — `SEAT_SIDES` is
+            `['above', 'right', 'left']` and the seat passes `allowBelow: false`
+            (`replySurfaceLayout.ts`), and `SpeechBubble`'s base card sits at
+            `bottom: calc(100% + 10px tail)` plus a 10 px gap, i.e. the whole band
+            directly ABOVE the avatar is the bubble's. So `left` is the last side
+            the band can take, and a below-seat row would land on the command bar
+            (the launcher's seat slot carries `mb="4"` and the bar follows). */}
+        {surface === 'seat' && orderFlight !== null && (
+          <div
+            data-testid={ORDER_TICKER_SEAT_ANCHOR_TESTID}
+            style={{
+              position: 'absolute',
+              // Right edge 12 px left of the avatar's 160 px box, growing leftward.
+              right: 'calc(100% + 12px)',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              width: '240px',
+              pointerEvents: 'auto',
+            }}
+          >
+            <OrderTicker
+              orderFlight={orderFlight}
+              undoLabel={undoLabel}
+              onUndoOrder={undoLabel === null ? undefined : undoOrderForFlight}
+            />
+          </div>
+        )}
+
         {/* #2871 a11y — the ONE `role="status" aria-live="polite"` region for the
             companion reply (visually hidden). It holds a DISCRETE announcement set
             on send and on completion/error, never the per-token stream, so it can
@@ -2834,13 +2882,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             // The Undo control's datum + handler. `undoLabel` is `null` when no
             // record remains, so the control leaves the tree with its record.
             undoLabel={undoLabel}
-            onUndoOrder={
-              undoLabel === null
-                ? undefined
-                : () => {
-                    undoOrderExecution(orderFlight?.appName ?? '');
-                  }
-            }
+            onUndoOrder={undoLabel === null ? undefined : undoOrderForFlight}
           />
         ) : null}
 
