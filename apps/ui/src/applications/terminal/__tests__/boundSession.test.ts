@@ -13,6 +13,10 @@
  *  - a whole binding naming THIS webview with no terminal mounted reads
  *    `unestablished`, NOT `absent` (the C2 correction — "never established"
  *    versus "reachable, nothing there");
+ *  - `present` may never carry a BLANK id (round 2's belt): `null` and `''` both
+ *    read `absent`, and a real id still reads `present` (the discrimination
+ *    control). This REPLACES round 1's "only `null` is `absent`" expectation,
+ *    which let a stale/blank publish be reported as a live target;
  *  - a whole terminal binding naming ANOTHER hosting reads `unreachable` even when
  *    a live selection exists for this one (a resolver that "found" the local copy
  *    would have widened the target);
@@ -173,16 +177,68 @@ describe('boundSession — the C2 order: NOT MOUNTED is `unestablished`, NO SESS
     expect(target).toEqual({ state: 'absent', sessionId: '', hostingId: THIS_HOSTING });
   });
 
-  it('only `null` is absent: a blank-string session id still reads `present`', () => {
-    // The resolver ECHOES what the terminal published and never invents an
-    // identity. In product the publisher passes `selectedId ?? null`, so a blank id
-    // cannot arise; if it ever did, the PTY refuses the write rather than the
-    // resolver typing somewhere else.
+  // ── THE BELT (R2-B). Round 1's expectation here was "only `null` is `absent`":
+  // a blank-string id read `present` and the write was aimed at nothing. That leg
+  // is RE-CUT deliberately: `present` may never carry a blank id, so a blank id is
+  // `absent` — the same reading as `null`, because both mean "nothing to address".
+  it('only a blank id is absent: a BLANK published session id ⇒ absent (the belt)', () => {
     const { target } = resolveWith(
       { appId: 'terminal', hostingId: THIS_HOSTING },
       present(''),
     );
-    expect(target.state).toBe('present');
+    expect(target).toEqual({ state: 'absent', sessionId: '', hostingId: THIS_HOSTING });
+  });
+
+  it('a WHITESPACE-only published session id ⇒ absent (a blank id by any spelling)', () => {
+    const { target } = resolveWith(
+      { appId: 'terminal', hostingId: THIS_HOSTING },
+      present('   '),
+    );
+    expect(target).toEqual({ state: 'absent', sessionId: '', hostingId: THIS_HOSTING });
+  });
+
+  it('the belt does NOT swallow a real id: a non-blank id is still `present` (non-vacuity control)', () => {
+    // Without this control the two legs above are satisfied by a resolver that
+    // answers `absent` to everything — the belt must discriminate, not simply
+    // refuse.
+    const { target } = resolveWith(
+      { appId: 'terminal', hostingId: THIS_HOSTING },
+      present(SESSION),
+    );
+    expect(target).toEqual({ state: 'present', sessionId: SESSION, hostingId: THIS_HOSTING });
+  });
+
+  it('FORCED STUCK STATE: an entry that goes stale between publish and resolve is never `present`', () => {
+    // The publisher RECONCILES (it publishes `null` for a selection with no
+    // `running` writer), so in product this entry is not produced. The belt exists
+    // for the state the publisher cannot cover: an entry read AFTER its id cleared
+    // — a stale publish, a mid-flight teardown, a future publisher that forgets.
+    // The resolver is forbidden to call `list_terminal_sessions`, so it cannot
+    // check liveness itself; it must refuse a blank id on sight.
+    //
+    // Remove the blank-id branch in step 5 and this leg REDDENS with
+    // `{ state: 'present', sessionId: '' }` — a confirmation offered for a write
+    // that has nowhere to land, which is exactly round 1's F-20/F-21 defect.
+    const binding = { appId: 'terminal', hostingId: THIS_HOSTING };
+    let sessionId: string | null = SESSION;
+    const staleEntryReader = (hostingId: string): TerminalSelectionEntry => ({ hostingId, sessionId });
+
+    // Live at publish time: addressable.
+    expect(resolveBoundTerminalTarget(binding, THIS_HOSTING, staleEntryReader)).toEqual({
+      state: 'present',
+      sessionId: SESSION,
+      hostingId: THIS_HOSTING,
+    });
+
+    // The session is gone; the entry is now blank but still installed.
+    sessionId = '';
+    const after = resolveBoundTerminalTarget(binding, THIS_HOSTING, staleEntryReader);
+    expect(after.state).toBe('absent');
+    expect(after.sessionId).toBe('');
+
+    // ...and a `null`-cleared entry reads the same way (one reading, two spellings).
+    sessionId = null;
+    expect(resolveBoundTerminalTarget(binding, THIS_HOSTING, staleEntryReader).state).toBe('absent');
   });
 });
 
@@ -199,6 +255,8 @@ describe('boundSession — `sessionId` is "" for EVERY non-present state (one ta
     { why: 'not mounted here', binding: { appId: 'terminal', hostingId: THIS_HOSTING }, entry: null, state: 'unestablished' },
     { why: 'another window', binding: { appId: 'terminal', hostingId: OTHER_HOSTING }, entry: null, state: 'unreachable' },
     { why: 'no session', binding: { appId: 'terminal', hostingId: THIS_HOSTING }, entry: present(null), state: 'absent' },
+    { why: 'blank session id', binding: { appId: 'terminal', hostingId: THIS_HOSTING }, entry: present(''), state: 'absent' },
+    { why: 'whitespace session id', binding: { appId: 'terminal', hostingId: THIS_HOSTING }, entry: present('  '), state: 'absent' },
   ];
 
   for (const row of NON_PRESENT) {

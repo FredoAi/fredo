@@ -31,7 +31,8 @@
  *   2  a whole binding to another application                        → `unestablished`
  *   3  a whole terminal binding naming ANOTHER hosting               → `unreachable`
  *   4  no registry entry for this hosting (nothing mounted here)      → `unestablished`
- *   5  an entry whose `sessionId` is `null` (no live/selected session) → `absent`
+ *   5  an entry whose `sessionId` is BLANK — `null` or `''` (nothing  → `absent`
+ *      live to address)
  *   6  otherwise                                                      → `present`
  *
  * Steps 1–2 return BEFORE the registry is consulted. That is not an
@@ -112,7 +113,11 @@ export interface BoundTerminalTarget {
 /** One hosting's published selection. `sessionId: null` means "no session". */
 export interface TerminalSelectionEntry {
   readonly hostingId: string;
-  /** `null` when the terminal is showing no session. Only `null` is `absent`. */
+  /**
+   * `null` — or a BLANK string — means "no session to address". Only a non-blank
+   * id is `present`: a `present` state may never carry `''`, or a caller that
+   * trusts `state` alone would aim a write at an empty id.
+   */
   readonly sessionId: string | null;
 }
 
@@ -134,10 +139,14 @@ function hostingKey(value: unknown): string {
 /**
  * Publish the session THIS terminal surface is showing for `hostingId`.
  *
- * Called by `TerminalWindow`'s mount effect (on selection CHANGE, never per
- * render) with `readHostingWebviewId()` and `selectedId ?? null`. Module-scoped
- * rather than component state because the resolver runs in a DIFFERENT React
- * tree (the companion's) and must survive the terminal's re-renders.
+ * Called by `TerminalWindow`'s effect (on the LIVE selection's CHANGE, never per
+ * render) with `readHostingWebviewId()` and the reconciled id
+ * (`sessions.find(s => s.id === selectedId && s.status === 'running')?.id ?? null`).
+ * The publisher is the reconciler because this module's resolver is forbidden to
+ * call `list_terminal_sessions`: an id that is merely *selected* (a persisted
+ * record, a closed session, a client-only `pending-` row) is published as `null`.
+ * Module-scoped rather than component state because the resolver runs in a
+ * DIFFERENT React tree (the companion's) and must survive the terminal's re-renders.
  *
  * The returned disposer is IDEMPOTENT and STALE-SAFE: a later publish for the
  * same hosting replaces the entry, and the older disposer must not remove the
@@ -227,17 +236,23 @@ export function resolveBoundTerminalTarget(
   const entry = readSelection(here);
   if (entry === null || typeof entry !== 'object') return unestablished(bindingHosting);
 
-  // ── Step 5: mounted here, with no live or selected session. ─────────────────
-  // ONLY `null` is `absent` (the publish contract's "no session" value). A blank
-  // string is carried through as `present` rather than rewritten: the resolver
-  // echoes what the terminal published and never invents an identity. In product
-  // the publisher passes `selectedId ?? null`, so a blank id cannot arise; if one
-  // ever did, the PTY itself refuses the write (the `unreachable` arm) rather
-  // than the resolver typing somewhere else.
+  // ── Step 5: mounted here, with no LIVE session to address. ──────────────────
+  // `null` is the publisher's "no session" value, and a BLANK id is the same
+  // reading: a `present` state may never carry `''`. Two states produce a blank
+  // id and both must fail closed HERE, before a confirmation is offered:
+  //   • the publisher reconciled a dead selection to `null` (the normal path), and
+  //   • a registry entry that went STALE between publish and resolve (the belt:
+  //     the resolver cannot check liveness — its non-goals forbid
+  //     `list_terminal_sessions` — so it must not report `present` for an entry
+  //     that carries no id). Round 1 read `present` here and attempted a write at
+  //     a dead writer; `__tests__/boundSession.test.ts` forces that stuck state.
   if (entry.sessionId === null) return target('absent', '', bindingHosting);
 
-  // ── Step 6: a session to address. ──────────────────────────────────────────
+  // A non-string is not an id either; treat it exactly like a blank one.
   const sessionId = typeof entry.sessionId === 'string' ? entry.sessionId : '';
+  if (sessionId.trim() === '') return target('absent', '', bindingHosting);
+
+  // ── Step 6: a session to address. ──────────────────────────────────────────
   return target('present', sessionId, bindingHosting);
 }
 

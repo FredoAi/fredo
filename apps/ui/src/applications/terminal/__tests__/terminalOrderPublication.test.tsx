@@ -6,11 +6,17 @@
  * registry and the resolver; the suite supplies the PTY list and no Tauri), because
  * the property under test is a MOUNT-SCOPED lifetime, not a pure function's answer:
  *
- *  - `publishTerminalSelection(readHostingWebviewId(), selectedId ?? null)` runs from
- *    the mount, so the bound-target resolver in the DISPATCHING webview can read the
- *    session this window is showing;
- *  - the publish follows a selection CHANGE (a stale entry would aim a write at the
- *    session the user just left);
+ *  - `publishTerminalSelection(readHostingWebviewId(), <LIVE selection>)` runs from
+ *    the mount, so the bound-target resolver in the DISPATCHING webview can read
+ *    the session this window is showing;
+ *  - **round 2 (R2-B):** the published value is the LIVE selection
+ *    (`sessions.find(s => s.id === selectedId && s.status === 'running')?.id ?? null`)
+ *    — never a persisted record, never a closed session, never a client-only
+ *    `pending-` id — so the resolver's `absent` arm is reachable from a dead or
+ *    empty terminal (F-20/F-21 was a seam-vs-component gap: the seam published
+ *    `null` while the component published the selection);
+ *  - the publish follows a LIVE-selection CHANGE (a stale entry would aim a write
+ *    at the session the user just left, or at one with no writer);
  *  - `registerTerminalOrderSurface()` makes the declaration AND its executor census
  *    registry-wide visible at that same mount — one call site, one disposer;
  *  - on unmount BOTH are withdrawn (a dead window must not stay addressable).
@@ -21,14 +27,22 @@
 
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
+import {
+  hydrateCompanionBinding,
+  resetCompanionBindingForTests,
+} from '@/shared/companion/companionBindingStore';
 import { readOrderCoverage, resetOrderExecutorsForTests } from '@/shared/order/orderClassification';
 import { readOrderSurface, resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
-import { readTerminalSelection, resetTerminalSelectionsForTests } from '../boundSession';
+import {
+  readBoundTerminalSession,
+  readTerminalSelection,
+  resetTerminalSelectionsForTests,
+} from '../boundSession';
 import type { PersistedTerminalSession, TerminalSessionInfo } from '../sessionModel';
 
 vi.mock('ghostty-web', () => {
@@ -91,16 +105,52 @@ function session(id: string): TerminalSessionInfo {
   };
 }
 
+/** A persisted record — a session with NO process in this window. */
+function record(id: string): PersistedTerminalSession {
+  return {
+    id,
+    cli: 'shell',
+    workDir: 'C:\\Code\\fredo',
+    title: 'Resumable',
+    createdAt: 1,
+    lastActiveAt: 1,
+  };
+}
+
+/**
+ * The host's event handlers, by event name — the mount subscribes to
+ * `terminal-exited` (and friends) through `adapterBridge.listen`, so capturing
+ * them is what lets this suite drive a REAL session exit.
+ */
+let listeners: Map<string, Set<(payload: unknown) => void>> = new Map();
+
+function emit(event: string, payload: unknown): void {
+  act(() => {
+    for (const handler of listeners.get(event) ?? []) handler(payload);
+  });
+}
+
 beforeEach(() => {
   sessions = [];
   persisted = [];
+  listeners = new Map();
   localStorage.clear();
   resetTerminalSelectionsForTests();
   resetOrderSurfacesForTests();
   resetOrderExecutorsForTests();
+  resetCompanionBindingForTests();
   resetHostingWebviewIdForTests();
   adapterBridge.setInvoke(invoke as never);
-  adapterBridge.setListen((async () => () => {}) as never);
+  adapterBridge.setListen(
+    (async (event: string, handler: (payload: never) => void) => {
+      const set = listeners.get(event) ?? new Set<(payload: unknown) => void>();
+      set.add(handler as unknown as (payload: unknown) => void);
+      listeners.set(event, set);
+      return () => {
+        set.delete(handler as unknown as (payload: unknown) => void);
+      };
+    }) as never,
+  );
   adapterBridge.setWindowLabel(() => 'main');
 });
 
@@ -109,10 +159,12 @@ afterEach(() => {
   resetTerminalSelectionsForTests();
   resetOrderSurfacesForTests();
   resetOrderExecutorsForTests();
+  resetCompanionBindingForTests();
   adapterBridge.setInvoke(undefined as never);
   adapterBridge.setListen(undefined as never);
   adapterBridge.setWindowLabel(undefined);
   resetHostingWebviewIdForTests();
+  listeners = new Map();
   vi.clearAllMocks();
   localStorage.clear();
 });
@@ -157,5 +209,61 @@ describe('Spec #3295 ST-4 — the terminal publishes and registers at its ONE mo
     expect(rowButton).not.toBeNull();
     fireEvent.click(rowButton as HTMLButtonElement);
     await waitFor(() => expect(readTerminalSelection('main')?.sessionId).toBe('b'));
+  });
+
+  // ── ROUND 2 (R2-B) — the publisher RECONCILES: only a LIVE session is published.
+  //
+  // Round 1's defect was a SEAM-vs-COMPONENT gap: the unit seam published `null`
+  // correctly while the component published `selectedId ?? null`, so the resolver
+  // read `present` for a persisted/closed id, offered a confirmation, and only the
+  // dead PTY refused after the user had confirmed (F-20/F-21). These two legs
+  // therefore drive the REAL component and read the resolver's own answer — a
+  // seam-only pin is exactly what was green while the product was wrong.
+
+  it('publishes NULL when NO session is live (a persisted record is selected): the resolver reads `absent` (F-20)', async () => {
+    // `list_terminal_sessions → []`, one persisted record: the keep-valid effect
+    // selects `previous[0]` — a row with no process. Round 1 published that id.
+    sessions = [];
+    persisted = [record('dead-session')];
+    hydrateCompanionBinding({ appId: 'terminal', hostingId: 'main' });
+    renderWithChakra(<TerminalWindow />);
+
+    // The persisted record IS the selection (it renders as a Previous row).
+    await screen.findByTestId('terminal-previous-session-row-dead-session');
+    await waitFor(() => expect(readTerminalSelection('main')?.sessionId).toBeNull());
+
+    // The resolver's own reading, from the registry the component filled.
+    expect(readBoundTerminalSession()).toEqual({
+      state: 'absent',
+      sessionId: '',
+      hostingId: 'main',
+    });
+    // `absent` carries no id at all — the dead record is never named as a target.
+    expect(readBoundTerminalSession().sessionId).not.toBe('dead-session');
+  });
+
+  it('re-publishes NULL when the selected session EXITS: the resolver reads `absent`, never the closed id (F-21)', async () => {
+    sessions = [session('a')];
+    hydrateCompanionBinding({ appId: 'terminal', hostingId: 'main' });
+    renderWithChakra(<TerminalWindow />);
+
+    // Live: the selection is addressable.
+    await waitFor(() => expect(readTerminalSelection('main')?.sessionId).toBe('a'));
+    expect(readBoundTerminalSession()).toEqual({
+      state: 'present',
+      sessionId: 'a',
+      hostingId: 'main',
+    });
+
+    // The PTY exits. The shipped `terminal-exited` listener flips the row to
+    // `exited`; the live-id memo re-derives `null` and the publish re-runs.
+    emit('terminal-exited', { sessionId: 'a' });
+
+    await waitFor(() => expect(readTerminalSelection('main')?.sessionId).toBeNull());
+    expect(readBoundTerminalSession()).toEqual({
+      state: 'absent',
+      sessionId: '',
+      hostingId: 'main',
+    });
   });
 });
