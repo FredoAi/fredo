@@ -45,7 +45,8 @@
 #   (one SendInput left click), Type (SendInput Unicode text), Key (one SendInput
 #   named key), Turn (click + wait + type + submit in ONE process - the PREFERRED
 #   input route, because no new shell can re-steal the foreground mid-turn),
-#   SelfTest (hermetic). It sends exactly ONE fixed WebSocket command
+#   ProbeKey (send ONE known key and read back what the OS made of it), SelfTest
+#   (hermetic). It sends exactly ONE fixed WebSocket command
 #   (`capture_native_screenshot`) with typed arguments. It has NO free-form command,
 #   NO script/expression parameter, NO eval, and NO write-and-execute seam: the
 #   `windowLabel` is a window label (data), never code.
@@ -65,6 +66,32 @@
 #   keystrokes. The receipt prints TYPING_MODE= so the two runs are distinguishable.
 #   Vk mode REFUSES a character it cannot represent (punctuation) rather than
 #   silently dropping it.
+#
+#   INPUT STRUCTURE - the defect #3295 measured, and why -Action ProbeKey exists.
+#   The native `INPUT` union starts at offset 8 on x64 (it holds a ULONG_PTR, so the
+#   union's alignment is the pointer width) and at 4 on x86. A hardcoded union offset of
+#   4 on x64 shifts every KEYBDINPUT/MOUSEINPUT field by -4, so the OS
+#   reads `dwFlags` as `wVk`, `time` as `dwFlags` and a mouse click's flags as
+#   `mouseData`: each key arrives as key:"Unidentified", code:"", keyCode = the low
+#   word of dwFlags (2 = KEYUP, 4 = Unicode down, 6 = Unicode up), no focusin fires,
+#   and NO text is typed - all while SendInput returns the full event count, because
+#   sizeof(INPUT) still rounds to the native 40 (the struct's 8-byte alignment pads
+#   the SHIFTED struct, so cbSize was never the tell). The offset is therefore
+#   EMITTED for the running pointer size, every input action REFUSES a layout that
+#   does not match the native ABI, and -SelfTest asserts the MARSHALLED offsets -
+#   not the event plan, which is exactly what passed while the keys were anonymous.
+#
+#   -Action ProbeKey -Key Tab installs a low-level keyboard hook, sends the key and
+#   prints the vkCode the OS assigned to it:
+#   PROBE_READBACK_0=[kind=down vk=9 scan=0 flags=0x10] and
+#   PROBE_READBACK_1=[kind=up vk=9 scan=0 flags=0x90]. It CONSUMES the injected
+#   events it observes, so probing cannot type into the focused window. Measured on the
+#   broken layout these read vk=0 (down) and vk=2 (the KEYUP's dwFlags read as wVk) and
+#   the KEYUP itself arrives as a second "down", because dwFlags is shifted too.
+#   PROBE_VERDICT=MATCH (exit 0) is delivery-of-CONTENT; PROBE_VERDICT=ANONYMOUS
+#   (exit 2, REASON=readback-mismatch) is the failure itself, named. It reads back the
+#   VIRTUAL-KEY channel (Key / Vk mode); Unicode-mode characters are expected as
+#   VK_PACKET (wVk 0, scan = the code unit) and are not judged by this probe.
 #
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: the capture was written and read back, or the input was delivered, or
@@ -88,6 +115,8 @@
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Key -Key Enter
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+#       -Action ProbeKey -Key Tab
+#   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Turn -X 640 -Y 520 -Text "hello from the overlay"
 #   powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
 #       -Action Turn -X 640 -Y 520 -Text "hello from the overlay" -Mode Vk
@@ -106,7 +135,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('Capture', 'Click', 'Type', 'Key', 'Turn', 'SelfTest')]
+    [ValidateSet('Capture', 'Click', 'Type', 'Key', 'Turn', 'ProbeKey', 'SelfTest')]
     [string]$Action = 'Capture',
 
     # The window to capture (a label, never code). Default is this spec's overlay.
@@ -153,15 +182,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-Add-Type -Namespace QaOverlay -Name Native -MemberDefinition @'
+# The native INPUT union offset. The union holds a ULONG_PTR, so its alignment - and
+# therefore its offset inside INPUT - is the POINTER WIDTH: 8 on x64, 4 on x86. It is
+# emitted into the struct below instead of hardcoded, because a fixed 4 on x64 shifts
+# every KEYBDINPUT/MOUSEINPUT field and the OS reads `dwFlags` as `wVk`: every key
+# then arrives with anonymous content (#3295 measured key:"Unidentified", keyCode 2/4/6).
+$inputUnionOffset = 4
+if ([System.IntPtr]::Size -eq 8) { $inputUnionOffset = 8 }
+
+$inputNativeDefinition = @'
 [StructLayout(LayoutKind.Sequential)]
 public struct POINT { public int X; public int Y; }
 [StructLayout(LayoutKind.Sequential)]
 public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public System.IntPtr dwExtraInfo; }
 [StructLayout(LayoutKind.Sequential)]
 public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public System.IntPtr dwExtraInfo; }
+// __UNION_OFFSET__ is replaced at Add-Type time with the pointer-width rule above.
 [StructLayout(LayoutKind.Explicit)]
-public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public MOUSEINPUT mi; [FieldOffset(4)] public KEYBDINPUT ki; }
+public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(__UNION_OFFSET__)] public MOUSEINPUT mi; [FieldOffset(__UNION_OFFSET__)] public KEYBDINPUT ki; }
 [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int cbSize);
 [DllImport("user32.dll", SetLastError = true)] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
@@ -171,7 +209,107 @@ public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(System.IntPtr hWnd, System.Text.StringBuilder s, int n);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hWnd);
+
+// ---- OS read-back probe (WH_KEYBOARD_LL) ----------------------------------
+// The self-test proves the event PLAN; a low-level hook proves the OS's
+// INTERPRETATION of it, which is the property #3295 found broken. It records the
+// vkCode/scanCode/flags the OS assigned to INJECTED events and CONSUMES them, so a
+// probe can never type into whatever window happens to be focused.
+[StructLayout(LayoutKind.Sequential)]
+public struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public System.IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Sequential)]
+public struct PROBEMSG { public System.IntPtr hwnd; public uint message; public System.IntPtr wParam; public System.IntPtr lParam; public uint time; public int ptX; public int ptY; public uint lPrivate; }
+
+public static class KeyProbe {
+    private const int WH_KEYBOARD_LL = 13;
+    private const uint PM_REMOVE = 1;
+    private const uint LLKHF_INJECTED = 0x10;
+    private const uint WM_KEYUP = 0x0101;
+    private const uint WM_SYSKEYUP = 0x0105;
+
+    private delegate System.IntPtr LowLevelKeyboardProc(int nCode, System.IntPtr wParam, System.IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern System.IntPtr SetWindowsHookExW(int idHook, LowLevelKeyboardProc lpfn, System.IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(System.IntPtr hhk);
+    [DllImport("user32.dll")]
+    private static extern System.IntPtr CallNextHookEx(System.IntPtr hhk, int nCode, System.IntPtr wParam, System.IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PeekMessageW(out PROBEMSG lpMsg, System.IntPtr hWnd, uint min, uint max, uint remove);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern System.IntPtr GetModuleHandleW(string lpModuleName);
+
+    private static readonly object gate = new object();
+    private static readonly System.Collections.Generic.List<string> seen = new System.Collections.Generic.List<string>();
+    private static System.IntPtr hook = System.IntPtr.Zero;
+    private static LowLevelKeyboardProc proc;
+    private static System.Threading.Thread pump;
+    private static System.Threading.ManualResetEvent ready = new System.Threading.ManualResetEvent(false);
+    private static volatile bool armed;
+    private static int armError;
+
+    // How many injected events the hook has recorded since Arm().
+    public static int Count { get { lock (gate) { return seen.Count; } } }
+
+    // Arm the hook. Returns 0 when the hook is installed, else the Win32 error.
+    public static int Arm() {
+        lock (gate) { seen.Clear(); }
+        armError = -1;
+        armed = true;
+        ready = new System.Threading.ManualResetEvent(false);
+        proc = new LowLevelKeyboardProc(OnKey);
+        pump = new System.Threading.Thread(Pump);
+        pump.IsBackground = true;
+        pump.Start();
+        if (!ready.WaitOne(2000)) { armed = false; return -1; }
+        return armError;
+    }
+
+    // Disarm the hook and return the records ("kind=... vk=... scan=... flags=...").
+    public static string[] Disarm() {
+        armed = false;
+        if (pump != null) { pump.Join(2000); }
+        lock (gate) { return seen.ToArray(); }
+    }
+
+    private static void Pump() {
+        hook = SetWindowsHookExW(WH_KEYBOARD_LL, proc, GetModuleHandleW(null), 0);
+        if (hook == System.IntPtr.Zero) {
+            armError = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            armed = false;
+            ready.Set();
+            return;
+        }
+        armError = 0;
+        ready.Set();
+        PROBEMSG msg;
+        while (armed) {
+            while (PeekMessageW(out msg, System.IntPtr.Zero, 0, 0, PM_REMOVE)) { }
+            System.Threading.Thread.Sleep(5);
+        }
+        UnhookWindowsHookEx(hook);
+        hook = System.IntPtr.Zero;
+    }
+
+    private static System.IntPtr OnKey(int nCode, System.IntPtr wParam, System.IntPtr lParam) {
+        if (nCode >= 0) {
+            KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)System.Runtime.InteropServices.Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+            if ((k.flags & LLKHF_INJECTED) != 0) {
+                uint code = (uint)wParam.ToInt64();
+                string kind = (code == WM_KEYUP || code == WM_SYSKEYUP) ? "up" : "down";
+                lock (gate) {
+                    seen.Add("kind=" + kind + " vk=" + k.vkCode + " scan=" + k.scanCode + " flags=0x" + k.flags.ToString("X"));
+                }
+                return (System.IntPtr)1;
+            }
+        }
+        return CallNextHookEx(hook, nCode, wParam, lParam);
+    }
+}
 '@
+
+Add-Type -Namespace QaOverlay -Name Native -MemberDefinition ($inputNativeDefinition -replace '__UNION_OFFSET__', [string]$inputUnionOffset)
 
 # INPUT.type / flags
 $INPUT_MOUSE = [uint32]0
@@ -224,6 +362,62 @@ function Test-CaptureRequest {
     if ($QualityValue -lt 0 -or $QualityValue -gt 100) { return 'quality-invalid (-Quality must be 0..100)' }
     if ($MaxWidthValue -lt 0) { return 'maxwidth-invalid (-MaxWidth must be >= 0)' }
     return ''
+}
+
+# The native INPUT union offset for a pointer width: the union holds a ULONG_PTR, so
+# its alignment is the pointer width (x64 -> 8, x86 -> 4). This is the ONE rule the
+# struct is emitted from, and the rule the ABI check judges against.
+function Get-ExpectedInputUnionOffset {
+    param([int]$PointerBytes)
+    if ($PointerBytes -eq 8) { return 8 }
+    return 4
+}
+
+# Read the MARSHALLED layout straight from the compiled struct - the bytes SendInput
+# hands the OS, not the source and not the event plan.
+function Get-InputLayoutFacts {
+    return @{
+        PointerBytes = [int][System.IntPtr]::Size
+        MouseOffset = [int][System.Runtime.InteropServices.Marshal]::OffsetOf([type][QaOverlay.Native+INPUT], 'mi')
+        KeyboardOffset = [int][System.Runtime.InteropServices.Marshal]::OffsetOf([type][QaOverlay.Native+INPUT], 'ki')
+        InputSize = [int][System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+        MouseSize = [int][System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+MOUSEINPUT])
+        KeyboardFlagsOffset = [int][System.Runtime.InteropServices.Marshal]::OffsetOf([type][QaOverlay.Native+KEYBDINPUT], 'dwFlags')
+    }
+}
+
+# Judge a layout against the native ABI; return '' when it matches, else a refusal code
+# naming the mismatch. This is the check the fixture shipped WITHOUT, which is why its
+# plan-only self-test passed while every injected key arrived anonymous (#3295).
+function Test-InputLayout {
+    param([hashtable]$Facts)
+    if ($null -eq $Facts) { return 'input-layout-unreadable (the marshalled INPUT could not be inspected)' }
+    $expected = Get-ExpectedInputUnionOffset -PointerBytes $Facts.PointerBytes
+    if ($Facts.MouseOffset -ne $expected -or $Facts.KeyboardOffset -ne $expected) {
+        return ('input-union-offset-mismatch (mi@' + $Facts.MouseOffset + ' ki@' + $Facts.KeyboardOffset + ', native ' + $expected + ' for ' + $Facts.PointerBytes + '-byte pointers: the OS would read KEYBDINPUT.dwFlags as wVk, so every key arrives anonymous)')
+    }
+    if ($Facts.KeyboardFlagsOffset -ne 4) {
+        return ('keybdinput-dwflags-offset-mismatch (dwFlags@' + $Facts.KeyboardFlagsOffset + ', native 4)')
+    }
+    $expectedSize = $expected + $Facts.MouseSize
+    if ($Facts.InputSize -ne $expectedSize) {
+        return ('input-size-mismatch (' + $Facts.InputSize + ', native ' + $expectedSize + ' = union offset + sizeof(MOUSEINPUT))')
+    }
+    return ''
+}
+
+# Read the live marshalled layout and return '' when SendInput will read it correctly.
+function Get-InputLayoutViolation {
+    return (Test-InputLayout -Facts (Get-InputLayoutFacts))
+}
+
+# The pre-flight every input action runs before it sends: a struct that does not match
+# the ABI must REFUSE, never deliver keys with anonymous content.
+function Assert-InputLayout {
+    $violation = Get-InputLayoutViolation
+    if ($violation -ne '') {
+        Write-Refusal $violation 'the marshalled INPUT does not match the native ABI, so every injected key would arrive with anonymous content (no event was sent)'
+    }
 }
 
 # Map a key NAME (or a single printable character) to a Win32 virtual-key code.
@@ -594,6 +788,42 @@ function Invoke-SelfTest {
         Write-Output ('CONTROL 8: FAIL (' + $why + ')'); $failed++
     }
 
+    # 9. NATIVE INPUT ABI - the control that did NOT exist when this fixture shipped
+    #    green and delivered anonymous keys (#3295). It reads the MARSHALLED struct, not
+    #    the event plan: the union offset must equal the pointer-width rule (x64 -> 8,
+    #    x86 -> 4), KEYBDINPUT.dwFlags must sit at 4, and sizeof(INPUT) must be the union
+    #    offset + sizeof(MOUSEINPUT). NON-VACUITY: the exact failure that shipped
+    #    (offset 4 on 64-bit), a shifted dwFlags and a short INPUT are each rejected, and
+    #    the 32-bit layout is ACCEPTED (the rule is not "8 always").
+    $abiFacts = Get-InputLayoutFacts
+    $abiReal = Test-InputLayout -Facts $abiFacts
+    # The SHIPPED #3295 struct on x64: union at 4, yet sizeof(INPUT) is STILL 40 because the
+    # struct's 8-byte alignment pads the shifted layout - so cbSize never was the tell, and
+    # only an OFFSET assertion catches it. The other arms are exact synthetic layouts.
+    $abiShippedBug = Test-InputLayout -Facts @{
+        PointerBytes = 8; MouseOffset = 4; KeyboardOffset = 4
+        InputSize = 40; MouseSize = 32; KeyboardFlagsOffset = 4
+    }
+    $abiShiftedFlags = Test-InputLayout -Facts @{
+        PointerBytes = 8; MouseOffset = 8; KeyboardOffset = 8
+        InputSize = 40; MouseSize = 32; KeyboardFlagsOffset = 5
+    }
+    $abiShortSize = Test-InputLayout -Facts @{
+        PointerBytes = 8; MouseOffset = 8; KeyboardOffset = 8
+        InputSize = 36; MouseSize = 32; KeyboardFlagsOffset = 4
+    }
+    $abi32 = Test-InputLayout -Facts @{
+        PointerBytes = 4; MouseOffset = 4; KeyboardOffset = 4
+        InputSize = 28; MouseSize = 24; KeyboardFlagsOffset = 4
+    }
+    if ($abiReal -eq '' -and $abiShippedBug -ne '' -and $abiShiftedFlags -ne '' -and $abiShortSize -ne '' -and $abi32 -eq '') {
+        Write-Output ('CONTROL 9: PASS (INPUT union at native offset ' + $abiFacts.MouseOffset + '/' + $abiFacts.KeyboardOffset + ' for ' + $abiFacts.PointerBytes + '-byte pointers, size ' + $abiFacts.InputSize + '; the shipped 4-on-x64 (size still 40), a shifted dwFlags and a short struct all rejected, the 32-bit layout accepted - non-vacuous)')
+        $passed++
+    } else {
+        $abiWhy = 'real=[' + $abiReal + '] shippedBug=[' + $abiShippedBug + '] shiftedFlags=[' + $abiShiftedFlags + '] shortSize=[' + $abiShortSize + '] x86=[' + $abi32 + ']'
+        Write-Output ('CONTROL 9: FAIL (' + $abiWhy + ')'); $failed++
+    }
+
     if ($failed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $passed + ' controls passed)')
         exit 0
@@ -671,6 +901,9 @@ if ($Action -eq 'Click') {
         Write-Refusal 'click-coordinate-invalid' '-X and -Y must be integers (a bound 0 is legal; a blank or non-numeric value is not)'
     }
 
+    # A struct the OS cannot read makes the click a move (no side effect, no focus).
+    Assert-InputLayout
+
     # Hide THIS process's console FIRST so it cannot reclaim the foreground after the
     # click hands focus to the app. The read-back (CONSOLE_VISIBLE_AFTER) is the receipt.
     $consoleHandle = [int64]0
@@ -734,6 +967,8 @@ if ($Action -eq 'Type') {
         Write-Refusal 'text-required' 'Type needs -Text (the literal text to type into the focused control)'
     }
 
+    Assert-InputLayout
+
     $consoleHandle = [int64]0
     if (-not $KeepConsole) {
         $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
@@ -788,6 +1023,8 @@ if ($Action -eq 'Key') {
         Write-Refusal 'key-unknown' 'pass a named key (Enter, Tab, Escape, Backspace, Space, Up/Down/Left/Right, Home, End, PageUp/PageDown, Delete, F1..F12) or a single letter/digit'
     }
 
+    Assert-InputLayout
+
     $consoleHandle = [int64]0
     if (-not $KeepConsole) {
         $hide = Hide-OwnConsole -DetachConsole:$DetachConsole
@@ -824,6 +1061,72 @@ if ($Action -eq 'Key') {
 }
 
 # ---------------------------------------------------------------------------
+# Action: ProbeKey - send ONE known key and READ BACK how the OS interpreted it
+# ---------------------------------------------------------------------------
+#
+# The receipt from -Action Key proves SendInput inserted the planned events; it cannot
+# prove the OS read them as a key. This action closes that gap with a low-level
+# keyboard hook (WH_KEYBOARD_LL): it records the vkCode/scanCode/flags the OS assigned
+# to the INJECTED events and consumes them, so a probe never types into the focused
+# window. PROBE_VERDICT=MATCH is content-delivered; ANONYMOUS is the #3295 failure,
+# named at the layer that produced it.
+
+if ($Action -eq 'ProbeKey') {
+    $vk = Get-VirtualKey $Key
+    if ($null -eq $vk) {
+        Write-Output ('GOT_KEY=[' + $Key + ']')
+        Write-Refusal 'key-unknown' 'ProbeKey needs a named key (Enter, Tab, Escape, ...) or a single letter/digit'
+    }
+
+    Assert-InputLayout
+
+    $armError = [QaOverlay.Native+KeyProbe]::Arm()
+    if ($armError -ne 0) {
+        Write-Refusal ('hook-unavailable (win32 ' + $armError + ')') 'the low-level keyboard hook could not be installed, so how the OS read the injected key was NOT observed'
+    }
+
+    $inputs = Build-KeyPressInput -VirtualKey $vk
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaOverlay.Native+INPUT])
+    $sent = [QaOverlay.Native]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
+    if ($sent -ne $inputs.Length) {
+        [void][QaOverlay.Native+KeyProbe]::Disarm()
+        Write-Output ('WIN32_ERROR=' + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        Write-FailedDrive 'probe-not-sent' 'SendInput inserted fewer than the planned probe events, so no read-back was possible'
+    }
+
+    # Bounded wait for the hook to see both events (down + up).
+    $deadline = [DateTime]::UtcNow.AddMilliseconds(2000)
+    while ([DateTime]::UtcNow -lt $deadline -and [QaOverlay.Native+KeyProbe]::Count -lt 2) {
+        Start-Sleep -Milliseconds 20
+    }
+    $readback = [QaOverlay.Native+KeyProbe]::Disarm()
+
+    Write-Output 'ACTION=ProbeKey'
+    Write-Output ('KEY=' + $Key)
+    Write-Output ('EXPECTED_VK=' + $vk)
+    Write-Output ('PROBE_EVENTS_SENT=' + $sent)
+    Write-Output ('PROBE_EVENTS_SEEN=' + $readback.Length)
+    for ($i = 0; $i -lt $readback.Length; $i++) { Write-Output ('PROBE_READBACK_' + $i + '=[' + $readback[$i] + ']') }
+
+    $downOk = $false
+    $upOk = $false
+    foreach ($rec in $readback) {
+        if ($rec -like ('kind=down vk=' + $vk + ' *')) { $downOk = $true }
+        if ($rec -like ('kind=up vk=' + $vk + ' *')) { $upOk = $true }
+    }
+    # MATCH is the presence of the EXPECTED pair, not a total count: an unrelated injected
+    # event from another tool must not turn a good read-back red.
+    if ($downOk -and $upOk) {
+        Write-Output 'PROBE_VERDICT=MATCH'
+        Write-Output 'RESULT=OK'
+        exit 0
+    }
+
+    Write-Output 'PROBE_VERDICT=ANONYMOUS'
+    Write-Refusal 'readback-mismatch' ('the OS did not read the injected key as VK ' + $vk + ' (down=' + $downOk + ' up=' + $upOk + '); the events were delivered but their CONTENT was anonymous')
+}
+
+# ---------------------------------------------------------------------------
 # Action: Turn - click the composer, wait for focus, type, submit (ONE process)
 # ---------------------------------------------------------------------------
 #
@@ -850,6 +1153,8 @@ if ($Action -eq 'Turn') {
         Write-Output ('GOT_KEY=[' + $Key + ']')
         Write-Refusal 'key-unknown' 'the submit key must be a named key or a single letter/digit'
     }
+
+    Assert-InputLayout
 
     # Hide the console ONCE for the whole turn.
     $consoleHandle = [int64]0
