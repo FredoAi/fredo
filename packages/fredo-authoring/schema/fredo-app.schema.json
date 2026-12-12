@@ -33,6 +33,13 @@
           "type": "array",
           "uniqueItems": true
         },
+        "orderActions": {
+          "description": "The order actions this package DECLARES — the reach an assistant may be offered, each with its risk attached. Legal only at manifestVersion 2: a version-1 manifest carrying this key is refused as an unknown field. An empty list and an absent key both mean the package declares no action; nothing acts on a declaration until the host's act leg exists.",
+          "items": {
+            "$ref": "#/$defs/orderAction"
+          },
+          "type": "array"
+        },
         "version": {
           "const": 1,
           "description": "The capability-contract major. It is versioned separately from manifestVersion and is additive within a major.",
@@ -111,6 +118,143 @@
       ],
       "type": "object"
     },
+    "orderAction": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "risk": {
+                "const": "read"
+              }
+            },
+            "required": [
+              "risk"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "consequence"
+              ]
+            },
+            "properties": {
+              "undoable": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "risk": {
+                "enum": [
+                  "changing",
+                  "destructive"
+                ]
+              },
+              "undoable": {
+                "const": false
+              }
+            },
+            "required": [
+              "undoable",
+              "risk"
+            ]
+          },
+          "then": {
+            "properties": {
+              "consequence": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "consequence"
+            ]
+          }
+        }
+      ],
+      "description": "One declared order action. The declarability rule: risk is one of the declarable classes; a read action is undoable: false and carries no consequence; an irreversible non-read action MUST carry a consequence. The field set mirrors the host's order action exactly — a row carries no routing key, because a declaration nothing reads would look accepted.",
+      "properties": {
+        "args": {
+          "description": "The declared arguments; an empty list when the action takes none.",
+          "items": {
+            "$ref": "#/$defs/orderActionArgument"
+          },
+          "type": "array"
+        },
+        "consequence": {
+          "description": "The sentence shown before an irreversible action runs. Required when undoable is false and risk is not read; forbidden on a read action (a vacuous warning is a lie). Omit the key when it is not required — an unset optional is an absent key, never null.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "description": {
+          "description": "Model-facing sentence — the only offer description for this action.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable action id, unique within the package (e.g. notes.create).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "description": "Human label used by the confirmation verb.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "risk": {
+          "description": "The declared risk class. \"unknown\" is deliberately absent: it is the classifier's fail-closed verdict for a declaration that is absent or unreadable, never a value an application may declare.",
+          "enum": [
+            "read",
+            "changing",
+            "destructive"
+          ]
+        },
+        "undoable": {
+          "description": "True iff the application's OWN mechanism can revert this action. A read action must declare false (there is nothing to revert).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "description",
+        "risk",
+        "undoable",
+        "args"
+      ],
+      "type": "object"
+    },
+    "orderActionArgument": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Non-empty and unique within the action's argument list.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether the model must supply the argument.",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "The declared argument type.",
+          "enum": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "required"
+      ],
+      "type": "object"
+    },
     "retention": {
       "additionalProperties": false,
       "description": "A table's row bound. maxRows is REQUIRED when this object is present, because a declaration whose maxRows is absent or null leaves the table with no row bound at all (\"maxRows\": null and a ttlDays-only retention are both refused). At most 10000 (declaring exactly 10000 is allowed; 10001 is refused).",
@@ -168,7 +312,7 @@
   "$id": "https://fredo.dev/schemas/fredo-app-1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
+  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs and order_actions.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. `manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` (the declared order surface); a version-1 manifest carrying it is refused as an unknown field, and every version-1 package keeps installing. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself; (7) the uniqueness of an action id within the package and of an argument name within a row, and the blank/whitespace-only forms of those names. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
   "properties": {
     "capabilities": {
       "$ref": "#/$defs/capabilities"
@@ -209,8 +353,11 @@
       "type": "string"
     },
     "manifestVersion": {
-      "const": 1,
-      "description": "The one manifest schema this build understands.",
+      "description": "The manifest schemas this build reads, newest last. Version 2 adds exactly one capability key — capabilities.orderActions — and keeps capabilities.version at 1 (the capability contract is additive within a major).",
+      "enum": [
+        1,
+        2
+      ],
       "type": "integer"
     },
     "version": {
@@ -227,7 +374,7 @@
     "engines",
     "entry"
   ],
-  "title": "Fredo application manifest (manifestVersion 1)",
+  "title": "Fredo application manifest (manifestVersion 1 or 2)",
   "type": "object",
   "x-fredo-data-caps": {
     "limitsAreInclusive": true,
@@ -245,7 +392,8 @@
     "module": ".js"
   },
   "x-fredo-generated-from": [
-    "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions)",
+    "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions, SUPPORTED_MANIFEST_VERSIONS, capability_keys_for)",
+    "applications/installed_apps/order_actions.rs (the order-action declaration keys, the declarable risk vocabulary and the argument-type vocabulary)",
     "applications/installed_apps/mod.rs (SUPPORTED_MANIFEST_VERSION, CAPABILITY_MANIFEST_VERSION, InstalledAppRefusalCode::ALL)",
     "applications/installed_apps/authority.rs (CapabilityId::ALL and its high-risk subset)",
     "infrastructure/application_data/declaration.rs (DeclaredColumnType, ColumnOwner)"

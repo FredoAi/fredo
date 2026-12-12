@@ -195,16 +195,35 @@ function keyList(object) {
   return Object.keys(object);
 }
 
-function unknownKeyViolation(object, allowed, where, fieldPrefix) {
+/** Every `manifestVersion` the schema publishes, in order (an `enum`, or a lone `const`). */
+function acceptedManifestVersions() {
+  const manifestVersion = schemaNode().properties.manifestVersion;
+  return Array.isArray(manifestVersion.enum) ? manifestVersion.enum : [manifestVersion.const];
+}
+
+/**
+ * The version clause of an unknown-field detail.
+ *
+ * The frozen category sentence says the package "declares a field this version of
+ * Fredo doesn't recognise", so the detail names the version the package
+ * DECLARED — never the accepted set, which would assert the key is legal at v1.
+ */
+function declaredVersionClause(declaredVersion) {
+  return declaredVersion === undefined || declaredVersion === null
+    ? 'unreadable'
+    : String(declaredVersion);
+}
+
+function unknownKeyViolation(object, allowed, where, fieldPrefix, declaredVersion) {
   const allowedSet = new Set(allowed);
   for (const key of Object.keys(object)) {
     if (!allowedSet.has(key)) {
       return {
         code: 'manifest_unknown_field',
         field: `${fieldPrefix}${key}`,
-        detail: `${where} carries the unknown field "${key}"; manifestVersion ${
-          schemaNode().properties.manifestVersion.const
-        } defines exactly ${JSON.stringify(allowed)}`,
+        detail: `${where} carries the unknown field "${key}"; manifestVersion ${declaredVersionClause(
+          declaredVersion,
+        )} defines exactly ${JSON.stringify(allowed)}`,
       };
     }
   }
@@ -265,7 +284,13 @@ export function validateManifest(manifest, options = {}) {
     ];
   }
 
-  const unknownTop = unknownKeyViolation(manifest, keyList(top), 'fredo-app.json', '');
+  const unknownTop = unknownKeyViolation(
+    manifest,
+    keyList(top),
+    'fredo-app.json',
+    '',
+    typeof manifest.manifestVersion === 'number' ? manifest.manifestVersion : undefined,
+  );
   if (unknownTop !== null) return [unknownTop];
 
   // manifestVersion
@@ -293,12 +318,12 @@ export function validateManifest(manifest, options = {}) {
       },
     ];
   }
-  if (rawVersion !== top.manifestVersion.const) {
+  if (!acceptedManifestVersions().includes(rawVersion)) {
     return [
       {
         code: 'unsupported_manifest_version',
         field: 'manifestVersion',
-        detail: `manifestVersion ${rawVersion} is not supported; this Fredo reads manifestVersion ${top.manifestVersion.const}`,
+        detail: `manifestVersion ${rawVersion} is not supported; this Fredo reads manifestVersion ${acceptedManifestVersions().join(' or ')}`,
       },
     ];
   }
@@ -388,7 +413,7 @@ export function validateManifest(manifest, options = {}) {
     ];
   }
   const enginesKeys = keyList(schema.$defs.engines.properties);
-  const unknownEngines = unknownKeyViolation(manifest.engines, enginesKeys, 'engines', '');
+  const unknownEngines = unknownKeyViolation(manifest.engines, enginesKeys, 'engines', '', rawVersion);
   if (unknownEngines !== null) return [unknownEngines];
   if (typeof manifest.engines.fredo !== 'string') {
     return [
@@ -414,7 +439,7 @@ export function validateManifest(manifest, options = {}) {
     ];
   }
   const entryKeys = keyList(schema.$defs.entry.properties);
-  const unknownEntry = unknownKeyViolation(manifest.entry, entryKeys, 'entry', '');
+  const unknownEntry = unknownKeyViolation(manifest.entry, entryKeys, 'entry', '', rawVersion);
   if (unknownEntry !== null) return [unknownEntry];
   for (const field of ['document', 'module']) {
     if (typeof manifest.entry[field] !== 'string') {
@@ -440,7 +465,7 @@ export function validateManifest(manifest, options = {}) {
 
   // capabilities
   if (manifest.capabilities !== undefined && manifest.capabilities !== null) {
-    const violation = validateCapabilities(manifest.capabilities, schema);
+    const violation = validateCapabilities(manifest.capabilities, schema, rawVersion);
     if (violation !== null) return [violation];
   }
 
@@ -471,7 +496,7 @@ export function validateManifest(manifest, options = {}) {
   return validateEnginesRange(manifest.engines.fredo, options.fredoVersion);
 }
 
-function validateCapabilities(capabilities, schema) {
+function validateCapabilities(capabilities, schema, declaredVersion) {
   if (!isPlainObject(capabilities)) {
     return {
       code: 'manifest_invalid_field',
@@ -480,7 +505,19 @@ function validateCapabilities(capabilities, schema) {
     };
   }
   const definition = schema.$defs.capabilities;
-  const unknown = unknownKeyViolation(capabilities, keyList(definition.properties), 'capabilities', 'capabilities.');
+  // The closed key set is versioned by `manifestVersion` (the parser's
+  // `capability_keys_for`): a v1 manifest carrying `capabilities.orderActions` is
+  // an unknown field at v1, because at v1 it genuinely is one.
+  const allowedKeys = keyList(definition.properties).filter(
+    (key) => key !== 'orderActions' || declaredVersion >= 2,
+  );
+  const unknown = unknownKeyViolation(
+    capabilities,
+    allowedKeys,
+    'capabilities',
+    'capabilities.',
+    declaredVersion,
+  );
   if (unknown !== null) return unknown;
 
   if (capabilities.version === undefined) {
@@ -523,6 +560,7 @@ function validateCapabilities(capabilities, schema) {
       keyList(dataDefinition.properties),
       'capabilities.data',
       'capabilities.data.',
+      declaredVersion,
     );
     if (unknownData !== null) return unknownData;
     if (data.tables === undefined) {
@@ -546,6 +584,7 @@ function validateCapabilities(capabilities, schema) {
         table,
         index,
         resolveRef(dataDefinition.properties.tables.items),
+        declaredVersion,
       );
       if (violation !== null) return violation;
     }
@@ -595,6 +634,161 @@ function validateCapabilities(capabilities, schema) {
         };
       }
       seen.add(entry);
+    }
+  }
+
+  // capabilities.orderActions (manifestVersion 2 only; Spec #3291)
+  const orderViolation = validateOrderActions(capabilities, definition, declaredVersion);
+  if (orderViolation !== null) return orderViolation;
+
+  return null;
+}
+
+/**
+ * The ONE declarability rule, mirrored from
+ * `applications/installed_apps/order_actions.rs::read_order_actions`.
+ *
+ * Key sets, the declarable risk vocabulary and the argument-type vocabulary are
+ * read from the generated schema (`$defs.orderAction` /
+ * `$defs.orderActionArgument`); only the cross-field half — which the schema
+ * publishes as `if/then` — is expressed here in code, in the parser's order, so
+ * the two readers agree on the code AND the exact field path (G-494).
+ */
+function validateOrderActions(capabilities, definition, declaredVersion) {
+  const declared = capabilities.orderActions;
+  if (declared === undefined || declared === null) return null;
+  if (!Array.isArray(declared)) {
+    return {
+      code: 'manifest_invalid_field',
+      field: 'capabilities.orderActions',
+      detail: `capabilities.orderActions must be an array of action declarations (found ${typeName(
+        declared,
+      )})`,
+    };
+  }
+
+  const actionSchema = resolveRef(definition.properties.orderActions.items);
+  const argumentSchema = resolveRef(actionSchema.properties.args.items);
+  const actionKeys = keyList(actionSchema.properties);
+  const argumentKeys = keyList(argumentSchema.properties);
+  const risks = actionSchema.properties.risk.enum;
+  const argumentTypes = argumentSchema.properties.type.enum;
+
+  const invalid = (field, detail) => ({ code: 'manifest_invalid_field', field, detail });
+  const blank = (value) => typeof value !== 'string' || value.trim() === '';
+  const seenIds = new Set();
+
+  for (const [index, row] of declared.entries()) {
+    const path = `capabilities.orderActions[${index}]`;
+    if (!isPlainObject(row)) {
+      return invalid(path, `${path} must be an action declaration object`);
+    }
+    const unknown = unknownKeyViolation(row, actionKeys, path, `${path}.`, declaredVersion);
+    if (unknown !== null) return unknown;
+
+    if (blank(row.id)) {
+      return invalid(`${path}.id`, `${path}.id must be a non-empty action id`);
+    }
+    if (row.id !== row.id.trim()) {
+      return invalid(`${path}.id`, `${path}.id "${row.id}" has surrounding whitespace`);
+    }
+    if (seenIds.has(row.id)) {
+      return invalid(`${path}.id`, `"${row.id}" is declared more than once`);
+    }
+    seenIds.add(row.id);
+
+    if (blank(row.label)) {
+      return invalid(`${path}.label`, `${path}.label is required: an order action needs a human label`);
+    }
+    if (blank(row.description)) {
+      return invalid(
+        `${path}.description`,
+        `${path}.description is required: the model-facing sentence is the only offer description`,
+      );
+    }
+    if (typeof row.risk !== 'string' || !risks.includes(row.risk)) {
+      return invalid(
+        `${path}.risk`,
+        `${path}.risk ${JSON.stringify(row.risk)} is not declarable; the declarable risks are ${JSON.stringify(
+          risks,
+        )} ("unknown" is the classifier's fail-closed verdict, never a value an application may declare)`,
+      );
+    }
+    if (typeof row.undoable !== 'boolean') {
+      return invalid(`${path}.undoable`, `${path}.undoable must be a boolean`);
+    }
+    if (
+      row.consequence !== undefined &&
+      row.consequence !== null &&
+      typeof row.consequence !== 'string'
+    ) {
+      return invalid(`${path}.consequence`, `${path}.consequence must be a string when present`);
+    }
+    const consequence = row.consequence === undefined ? null : row.consequence;
+    const consequenceIsBlank = consequence === null || consequence.trim() === '';
+
+    if (row.risk === 'read') {
+      if (row.undoable !== false) {
+        return invalid(`${path}.undoable`, `${path}: a read action must declare undoable: false`);
+      }
+      if (!consequenceIsBlank) {
+        return invalid(`${path}.consequence`, `${path}: a read action cannot declare a consequence`);
+      }
+    } else if (row.undoable === false && consequenceIsBlank) {
+      return invalid(
+        `${path}.consequence`,
+        `${path}: an irreversible action MUST declare a non-empty consequence (an un-warnable irreversible action cannot ship)`,
+      );
+    }
+
+    if (!Array.isArray(row.args)) {
+      return invalid(
+        `${path}.args`,
+        `${path}.args is required; declare an empty array when the action takes no arguments`,
+      );
+    }
+    const names = new Set();
+    for (const [argumentIndex, argument] of row.args.entries()) {
+      const argumentPath = `${path}.args[${argumentIndex}]`;
+      if (!isPlainObject(argument)) {
+        return invalid(argumentPath, `${argumentPath} must be an argument declaration object`);
+      }
+      const unknownArgument = unknownKeyViolation(
+        argument,
+        argumentKeys,
+        argumentPath,
+        `${argumentPath}.`,
+        declaredVersion,
+      );
+      if (unknownArgument !== null) return unknownArgument;
+
+      if (blank(argument.name)) {
+        return invalid(
+          `${argumentPath}.name`,
+          `${argumentPath}: every declared argument needs a non-empty name`,
+        );
+      }
+      if (names.has(argument.name)) {
+        return invalid(
+          `${argumentPath}.name`,
+          `${argumentPath}: the argument "${argument.name}" is declared twice`,
+        );
+      }
+      names.add(argument.name);
+      if (!argumentTypes.includes(argument.type)) {
+        return invalid(
+          `${argumentPath}.type`,
+          `${argumentPath}: the argument "${argument.name}" has the unknown type ${JSON.stringify(
+            argument.type,
+          )}; the declared types are ${JSON.stringify(argumentTypes)}`,
+        );
+      }
+      if (typeof argument.required !== 'boolean') {
+        return invalid(
+          `${argumentPath}.required`,
+          `${argumentPath}: the argument "${argument.name}" must declare required`,
+        );
+      }
     }
   }
 
@@ -733,7 +927,7 @@ function validateDeclaredDataBudget(tables, schema) {
   return null;
 }
 
-function validateTable(table, index, tableSchema) {
+function validateTable(table, index, tableSchema, declaredVersion) {
   const path_ = `capabilities.data.tables[${index}]`;
   if (!isPlainObject(table)) {
     return { code: 'manifest_invalid_field', field: path_, detail: `${path_} must be an object` };
@@ -748,7 +942,7 @@ function validateTable(table, index, tableSchema) {
         '(your own sessions and tool activity), which an installed application may never declare',
     };
   }
-  const unknown = unknownKeyViolation(table, keyList(tableSchema.properties), path_, `${path_}.`);
+  const unknown = unknownKeyViolation(table, keyList(tableSchema.properties), path_, `${path_}.`, declaredVersion);
   if (unknown !== null) return unknown;
 
   const columnSchema = resolveRef(tableSchema.properties.columns.items);

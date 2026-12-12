@@ -52,8 +52,40 @@ use crate::infrastructure::application_data::declaration::{
 use super::authority::CapabilityId;
 use super::{
     InstalledAppError, InstalledAppRefusalCode, InstalledAppResult, CAPABILITY_MANIFEST_VERSION,
-    HOST_FREDO_VERSION, SUPPORTED_MANIFEST_VERSION,
+    HOST_FREDO_VERSION,
 };
+
+#[path = "order_actions.rs"]
+pub mod order_actions;
+
+/// Every `manifestVersion` this build reads, in ascending order.
+///
+/// Spec #3291 (D-9): the accepted set replaces the exact-equality check,
+/// because `store::read_manifest_file` **re-runs the whole parser on every
+/// call** — an exact-equality bump to 2 would make every already-installed
+/// `manifestVersion: 1` package unreadable on its next call, and
+/// `authority::read_authority_grants` fails closed to ZERO REACH on an
+/// unreadable manifest: a silent, total capability regression.
+///
+/// `manifestVersion: 2` adds exactly one capability key
+/// ([`order_actions::MANIFEST_ORDER_ACTIONS_KEY`]); `capabilities.version` stays
+/// [`CAPABILITY_MANIFEST_VERSION`], because the capability contract is additive
+/// within a major.
+pub const SUPPORTED_MANIFEST_VERSIONS: [u32; 2] = [1, 2];
+
+/// The `capabilities` object keys a given `manifestVersion` defines.
+///
+/// v1 defines the shipped three; v2 adds `orderActions`. The set is closed for
+/// each version, so a v1 package carrying `capabilities.orderActions` is refused
+/// with [`InstalledAppRefusalCode::ManifestUnknownField`] at the exact path
+/// `capabilities.orderActions` — no new refusal code is added.
+pub fn capability_keys_for(manifest_version: u32) -> Vec<&'static str> {
+    let mut keys = MANIFEST_CAPABILITIES_KEYS.to_vec();
+    if manifest_version >= 2 {
+        keys.push(order_actions::MANIFEST_ORDER_ACTIONS_KEY);
+    }
+    keys
+}
 
 /// The built-in applications a package may never claim (R-3.2 / `id_reserved`).
 ///
@@ -162,6 +194,13 @@ pub struct InstalledAppCapabilities {
     /// The declared `high-risk.*` ids, sorted by wire spelling.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub high_risk: Vec<CapabilityId>,
+    /// The declared order surface (`manifestVersion: 2` only; Spec #3291).
+    ///
+    /// `None` — the key is absent — declares nothing. `Some(vec![])` is the
+    /// declared-empty form; BOTH mean "declares no action" and both read as zero
+    /// declared actions ([`order_actions::read_installed_order_actions`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_actions: Option<Vec<order_actions::InstalledOrderAction>>,
 }
 
 /// The `capabilities.data` object: the declared tables.
@@ -386,7 +425,13 @@ pub fn parse_manifest(bytes: &[u8]) -> InstalledAppResult<AppManifest> {
         ));
     };
 
-    reject_unknown_keys(&object, &MANIFEST_TOP_LEVEL_KEYS, "fredo-app.json", "")?;
+    reject_unknown_keys(
+        &object,
+        &MANIFEST_TOP_LEVEL_KEYS,
+        "fredo-app.json",
+        "",
+        declared_manifest_version(&object),
+    )?;
 
     let manifest_version = read_manifest_version(&object)?;
 
@@ -428,9 +473,9 @@ pub fn parse_manifest(bytes: &[u8]) -> InstalledAppResult<AppManifest> {
         ));
     }
 
-    let engines = read_engines(&object)?;
-    let entry = read_entry(&object)?;
-    let capabilities = read_capabilities(&object, &id, &version)?;
+    let engines = read_engines(&object, Some(manifest_version))?;
+    let entry = read_entry(&object, Some(manifest_version))?;
+    let capabilities = read_capabilities(&object, manifest_version, &id, &version)?;
 
     let description = match object.get("description") {
         None | Some(Value::Null) => None,
@@ -475,13 +520,26 @@ pub fn parse_manifest(bytes: &[u8]) -> InstalledAppResult<AppManifest> {
 /// `field_prefix` is the dotted path of the object being scanned (`""` at the
 /// top level, `"capabilities."` for the capability object), so a refusal names
 /// the exact manifest path rather than a bare key.
+///
+/// `declared_version` is the version the PACKAGE declared — never the accepted
+/// set. The frozen category sentence this detail accompanies says the package
+/// "declares a field this version of Fredo doesn't recognise", so the detail must
+/// name the version that did not recognise it; interpolating the accepted set
+/// `[1, 2]` would assert the key is legal at v1 (the exact misdescription UIX-1
+/// forbids). It is `None` only where the version could not be read at all (the
+/// top-level scan runs before `manifestVersion` is validated).
 fn reject_unknown_keys(
     object: &Map<String, Value>,
     allowed: &[&str],
     where_: &str,
     field_prefix: &str,
+    declared_version: Option<u32>,
 ) -> InstalledAppResult<()> {
     let allowed: BTreeSet<&str> = allowed.iter().copied().collect();
+    let declared = match declared_version {
+        Some(version) => version.to_string(),
+        None => "unreadable".to_string(),
+    };
     for key in object.keys() {
         if !allowed.contains(key.as_str()) {
             return Err(InstalledAppError::field(
@@ -489,13 +547,25 @@ fn reject_unknown_keys(
                 format!("{field_prefix}{key}"),
                 format!(
                     "{where_} carries the unknown field \"{key}\"; manifestVersion \
-                     {SUPPORTED_MANIFEST_VERSION} defines exactly {:?}",
+                     {declared} defines exactly {:?}",
                     allowed
                 ),
             ));
         }
     }
     Ok(())
+}
+
+/// The `manifestVersion` the payload DECLARED, read best-effort.
+///
+/// Used only by the top-level unknown-key scan, which runs before
+/// [`read_manifest_version`] validates the value — so the scan's detail can still
+/// name the version the package declared instead of the accepted set.
+fn declared_manifest_version(object: &Map<String, Value>) -> Option<u32> {
+    object
+        .get("manifestVersion")
+        .and_then(Value::as_u64)
+        .and_then(|raw| u32::try_from(raw).ok())
 }
 
 fn read_string_field(object: &Map<String, Value>, key: &str) -> InstalledAppResult<String> {
@@ -514,7 +584,7 @@ fn read_string_field(object: &Map<String, Value>, key: &str) -> InstalledAppResu
     }
 }
 
-/// `manifestVersion`: present, numeric, and exactly [`SUPPORTED_MANIFEST_VERSION`].
+/// `manifestVersion`: present, numeric, and one of [`SUPPORTED_MANIFEST_VERSIONS`].
 fn read_manifest_version(object: &Map<String, Value>) -> InstalledAppResult<u32> {
     let value = object.get("manifestVersion").ok_or_else(|| {
         InstalledAppError::field(
@@ -551,21 +621,38 @@ fn read_manifest_version(object: &Map<String, Value>) -> InstalledAppResult<u32>
         )
     })?;
 
-    if version != SUPPORTED_MANIFEST_VERSION {
+    if !SUPPORTED_MANIFEST_VERSIONS.contains(&version) {
         return Err(InstalledAppError::field(
             InstalledAppRefusalCode::UnsupportedManifestVersion,
             "manifestVersion",
             format!(
                 "manifestVersion {version} is not supported; this Fredo reads \
-                 manifestVersion {SUPPORTED_MANIFEST_VERSION}"
+                 manifestVersion {}",
+                supported_manifest_versions_clause()
             ),
         ));
     }
     Ok(version)
 }
 
+/// The accepted versions as an English clause (`1 or 2`), for refusal details.
+fn supported_manifest_versions_clause() -> String {
+    let mut versions = SUPPORTED_MANIFEST_VERSIONS.iter();
+    let Some(first) = versions.next() else {
+        return "none".to_string();
+    };
+    let mut clause = first.to_string();
+    for version in versions {
+        clause.push_str(&format!(" or {version}"));
+    }
+    clause
+}
+
 /// `engines`: an object with exactly `fredo: string`.
-fn read_engines(object: &Map<String, Value>) -> InstalledAppResult<EnginesDeclaration> {
+fn read_engines(
+    object: &Map<String, Value>,
+    declared_version: Option<u32>,
+) -> InstalledAppResult<EnginesDeclaration> {
     let Some(Value::Object(engines)) = object.get("engines") else {
         return Err(match object.get("engines") {
             Some(_) => InstalledAppError::field(
@@ -581,7 +668,7 @@ fn read_engines(object: &Map<String, Value>) -> InstalledAppResult<EnginesDeclar
         });
     };
 
-    reject_unknown_keys(engines, &MANIFEST_ENGINES_KEYS, "engines", "")?;
+    reject_unknown_keys(engines, &MANIFEST_ENGINES_KEYS, "engines", "", declared_version)?;
 
     let fredo = read_string_field(engines, "fredo").map_err(|error| InstalledAppError {
         code: error.code,
@@ -593,7 +680,10 @@ fn read_engines(object: &Map<String, Value>) -> InstalledAppResult<EnginesDeclar
 }
 
 /// `entry`: an object with exactly `document` and `module`, both valid paths.
-fn read_entry(object: &Map<String, Value>) -> InstalledAppResult<EntryDeclaration> {
+fn read_entry(
+    object: &Map<String, Value>,
+    declared_version: Option<u32>,
+) -> InstalledAppResult<EntryDeclaration> {
     let Some(Value::Object(entry)) = object.get("entry") else {
         return Err(match object.get("entry") {
             Some(_) => InstalledAppError::field(
@@ -609,7 +699,7 @@ fn read_entry(object: &Map<String, Value>) -> InstalledAppResult<EntryDeclaratio
         });
     };
 
-    reject_unknown_keys(entry, &MANIFEST_ENTRY_KEYS, "entry", "")?;
+    reject_unknown_keys(entry, &MANIFEST_ENTRY_KEYS, "entry", "", declared_version)?;
 
     let document = read_string_field(entry, "document").map_err(|error| InstalledAppError {
         code: error.code,
@@ -648,6 +738,7 @@ fn read_entry(object: &Map<String, Value>) -> InstalledAppResult<EntryDeclaratio
 /// reach nothing.
 fn read_capabilities(
     object: &Map<String, Value>,
+    manifest_version: u32,
     app_id: &str,
     app_version: &str,
 ) -> InstalledAppResult<Option<InstalledAppCapabilities>> {
@@ -666,21 +757,27 @@ fn read_capabilities(
         ));
     };
 
+    // The closed key set is versioned by `manifestVersion` (D-9): a v1 package
+    // carrying `capabilities.orderActions` is `ManifestUnknownField` at the exact
+    // path, because at v1 the field genuinely is one this version does not define.
     reject_unknown_keys(
         capabilities,
-        &MANIFEST_CAPABILITIES_KEYS,
+        &capability_keys_for(manifest_version),
         "capabilities",
         "capabilities.",
+        Some(manifest_version),
     )?;
 
     let version = read_capability_version(capabilities)?;
-    let data = read_capability_data(capabilities, app_id, app_version)?;
+    let data = read_capability_data(capabilities, manifest_version, app_id, app_version)?;
     let high_risk = read_high_risk(capabilities)?;
+    let order_actions = order_actions::read_order_actions(capabilities)?;
 
     Ok(Some(InstalledAppCapabilities {
         version,
         data,
         high_risk,
+        order_actions,
     }))
 }
 
@@ -877,6 +974,7 @@ fn check_declared_data_budget(
 /// `capabilities.data`: presence declares the `data.tables` capability.
 fn read_capability_data(
     capabilities: &Map<String, Value>,
+    manifest_version: u32,
     app_id: &str,
     app_version: &str,
 ) -> InstalledAppResult<Option<CapabilityDataDeclaration>> {
@@ -900,6 +998,7 @@ fn read_capability_data(
         &MANIFEST_CAPABILITY_DATA_KEYS,
         "capabilities.data",
         "capabilities.data.",
+        Some(manifest_version),
     )?;
 
     let Some(tables_value) = data.get("tables") else {
@@ -921,7 +1020,7 @@ fn read_capability_data(
 
     let mut tables: Vec<ApplicationDataTableDeclaration> = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
-        tables.push(read_capability_table(entry, index)?);
+        tables.push(read_capability_table(entry, index, manifest_version)?);
     }
 
     // The shared declaration model is the ONE table validator (NFR-6): the
@@ -953,6 +1052,7 @@ fn read_capability_data(
 fn read_capability_table(
     value: &Value,
     index: usize,
+    manifest_version: u32,
 ) -> InstalledAppResult<ApplicationDataTableDeclaration> {
     let path = format!("capabilities.data.tables[{index}]");
 
@@ -980,7 +1080,13 @@ fn read_capability_table(
     }
 
     let prefix = format!("{path}.");
-    reject_unknown_keys(table, &MANIFEST_CAPABILITY_TABLE_KEYS, path.as_str(), &prefix)?;
+    reject_unknown_keys(
+        table,
+        &MANIFEST_CAPABILITY_TABLE_KEYS,
+        path.as_str(),
+        &prefix,
+        Some(manifest_version),
+    )?;
 
     serde_json::from_value::<ApplicationDataTableDeclaration>(value.clone()).map_err(|error| {
         InstalledAppError::field(
@@ -1827,13 +1933,50 @@ mod tests {
     }
 
     #[test]
-    fn a_future_manifest_version_is_unsupported() {
+    fn a_manifest_version_beyond_the_accepted_set_is_unsupported() {
+        // Spec #3291 (D-9): the accepted set is `[1, 2]`, so version 3 — not
+        // version 2 — is the unsupported one.
         let mut value = valid_manifest_json();
-        value["manifestVersion"] = serde_json::json!(2);
-        let error = parse_value(&value).expect_err("version 2");
+        value["manifestVersion"] = serde_json::json!(3);
+        let error = parse_value(&value).expect_err("version 3");
         assert_eq!(error.code, InstalledAppRefusalCode::UnsupportedManifestVersion);
         assert_eq!(error.field.as_deref(), Some("manifestVersion"));
-        assert!(error.detail.contains("manifestVersion 2"));
+        assert!(error.detail.contains("manifestVersion 3"));
+    }
+
+    #[test]
+    fn the_accepted_manifest_version_set_is_one_and_two() {
+        assert_eq!(
+            SUPPORTED_MANIFEST_VERSIONS,
+            [1, 2],
+            "the reader consults the accepted SET, newest last"
+        );
+        assert_eq!(
+            CAPABILITY_MANIFEST_VERSION, 1,
+            "capabilities.version stays 1: the capability contract is additive within a major"
+        );
+        assert_eq!(
+            capability_keys_for(1),
+            MANIFEST_CAPABILITIES_KEYS.to_vec(),
+            "v1 defines exactly the shipped three capability keys"
+        );
+        let mut v2 = MANIFEST_CAPABILITIES_KEYS.to_vec();
+        v2.push("orderActions");
+        assert_eq!(
+            capability_keys_for(2),
+            v2,
+            "v2 adds exactly one capability key: orderActions"
+        );
+    }
+
+    #[test]
+    fn a_version_two_manifest_without_order_actions_still_parses() {
+        // D-9's forward direction: bumping the manifestVersion alone is legal.
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(2);
+        let manifest = parse_value(&value).expect("a v2 manifest is accepted");
+        assert_eq!(manifest.manifest_version, 2);
+        assert_eq!(manifest.capabilities, None);
     }
 
     // ── id ─────────────────────────────────────────────────────────────────
@@ -2165,6 +2308,159 @@ mod tests {
         assert_eq!(code_of(&value), InstalledAppRefusalCode::ManifestInvalidField);
     }
 
+    // ── capabilities.orderActions (Spec #3291, D-9/D-10) ───────────────────
+
+    /// A valid `manifestVersion: 2` manifest declaring `rows`.
+    fn v2_with_order_actions(rows: Value) -> Value {
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(2);
+        value["capabilities"] = serde_json::json!({ "version": 1, "orderActions": rows });
+        value
+    }
+
+    fn valid_order_row(id: &str) -> Value {
+        serde_json::json!({
+            "id": id,
+            "label": "Create note",
+            "description": "Create a note with the given text.",
+            "risk": "changing",
+            "undoable": true,
+            "args": [{ "name": "text", "type": "string", "required": true }]
+        })
+    }
+
+    fn order_row_refusal(rows: Value) -> InstalledAppError {
+        parse_value(&v2_with_order_actions(rows)).expect_err("expected a refusal")
+    }
+
+    #[test]
+    fn a_v2_package_declares_its_order_actions_in_declaration_order() {
+        let value = v2_with_order_actions(serde_json::json!([
+            valid_order_row("notes.create"),
+            {
+                "id": "notes.purge",
+                "label": "Purge all notes",
+                "description": "Delete every note irreversibly.",
+                "risk": "destructive",
+                "undoable": false,
+                "consequence": "Every note is deleted as soon as you confirm; this cannot be undone.",
+                "args": []
+            }
+        ]));
+        let manifest = parse_value(&value).expect("a valid v2 declaration installs");
+        assert_eq!(manifest.manifest_version, 2);
+        let capabilities = manifest.capabilities.as_ref().expect("declared");
+        assert_eq!(
+            capabilities.version, 1,
+            "capabilities.version stays 1 on a v2 manifest"
+        );
+        let rows = capabilities.order_actions.as_ref().expect("declared actions");
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["notes.create", "notes.purge"],
+            "rows keep DECLARATION order"
+        );
+
+        // The canonical copy round-trips through serde unchanged.
+        let encoded = serde_json::to_value(&manifest).expect("encode");
+        let reparsed = parse_value(&encoded).expect("reparse");
+        assert_eq!(reparsed, manifest);
+        assert_eq!(
+            encoded["capabilities"]["orderActions"][1]["consequence"],
+            serde_json::json!(
+                "Every note is deleted as soon as you confirm; this cannot be undone."
+            )
+        );
+    }
+
+    #[test]
+    fn an_order_row_with_an_unknown_risk_is_refused_at_its_path() {
+        let mut row = valid_order_row("notes.mystery");
+        row["risk"] = serde_json::json!("unknown");
+        let error = order_row_refusal(serde_json::json!([row]));
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.orderActions[0].risk"));
+    }
+
+    #[test]
+    fn an_order_row_refusal_names_the_index_and_the_field() {
+        let mut row = valid_order_row("notes.create");
+        row["undoable"] = serde_json::json!(false);
+        let error = order_row_refusal(serde_json::json!([valid_order_row("notes.list"), row]));
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.orderActions[1].consequence"),
+            "an irreversible changing row without a consequence is refused at index 1"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_order_action_id_is_refused_at_the_second_index() {
+        let error = order_row_refusal(serde_json::json!([
+            valid_order_row("notes.create"),
+            valid_order_row("notes.create")
+        ]));
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.orderActions[1].id"));
+    }
+
+    #[test]
+    fn a_version_one_manifest_carrying_order_actions_names_the_declared_version() {
+        // UIX-1 / QA-0: the category sentence is frozen and stays TRUE only
+        // because the detail names the version the package DECLARED. Interpolating
+        // the accepted set would assert `orderActions` is legal at v1.
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(1);
+        value["capabilities"] =
+            serde_json::json!({ "version": 1, "orderActions": [valid_order_row("notes.create")] });
+        let error = parse_value(&value).expect_err("a v1 manifest cannot declare order actions");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestUnknownField);
+        assert_eq!(error.field.as_deref(), Some("capabilities.orderActions"));
+        assert!(
+            error.detail.contains("manifestVersion 1 "),
+            "the detail must name the DECLARED version: {}",
+            error.detail
+        );
+        assert!(
+            !error.detail.contains("[1, 2]") && !error.detail.contains("manifestVersion 1 or 2"),
+            "the detail must never interpolate the accepted set: {}",
+            error.detail
+        );
+    }
+
+    #[test]
+    fn a_version_one_manifest_without_order_actions_still_parses() {
+        // D-9's regression direction: every already-installed package keeps
+        // installing and re-reading.
+        let mut value = valid_manifest_json();
+        value["capabilities"] = serde_json::json!({ "version": 1 });
+        let manifest = parse_value(&value).expect("a v1 package still installs");
+        let capabilities = manifest.capabilities.expect("declared");
+        assert_eq!(capabilities.order_actions, None);
+    }
+
+    #[test]
+    fn an_empty_order_actions_array_is_a_legal_empty_declaration() {
+        let manifest = parse_value(&v2_with_order_actions(serde_json::json!([])))
+            .expect("an empty declared list is legal");
+        let capabilities = manifest.capabilities.expect("declared");
+        assert_eq!(
+            capabilities.order_actions,
+            Some(Vec::new()),
+            "an empty declared list is zero declared actions, never an error"
+        );
+    }
+
+    #[test]
+    fn the_frozen_refusal_vocabulary_gains_no_code() {
+        assert_eq!(
+            InstalledAppRefusalCode::ALL.len(),
+            22,
+            "the order-action rules reuse manifest_invalid_field / manifest_unknown_field"
+        );
+    }
+
     // ── Precedence ─────────────────────────────────────────────────────────
 
     #[test]
@@ -2235,6 +2531,10 @@ mod tests {
 /// itself and could never fail.
 #[cfg(test)]
 mod schema_artifact {
+    use super::order_actions::{
+        INSTALLED_ORDER_ARGUMENT_TYPES, INSTALLED_ORDER_RISKS,
+        MANIFEST_ORDER_ACTION_ARGUMENT_KEYS, MANIFEST_ORDER_ACTION_REQUIRED_KEYS,
+    };
     use super::*;
     use crate::infrastructure::application_data::declaration::{ColumnOwner, DeclaredColumnType};
     use serde_json::{json, Value};
@@ -2291,13 +2591,16 @@ mod schema_artifact {
         let schema = json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "https://fredo.dev/schemas/fredo-app-1.json",
-            "title": "Fredo application manifest (manifestVersion 1)",
+            "title": "Fredo application manifest (manifestVersion 1 or 2)",
             "description": concat!(
                 "The manifest a Fredo compatibility package carries at its archive root as ",
                 "fredo-app.json. GENERATED from the Rust parser's own constants ",
-                "(applications/installed_apps/manifest.rs) — never edit it by hand. ",
+                "(applications/installed_apps/manifest.rs and order_actions.rs) — never edit it by hand. ",
                 "`additionalProperties` is false at every object level: an unknown key is refused, ",
                 "because a declaration this build does not read must never look accepted. ",
+                "`manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` ",
+                "(the declared order surface); a version-1 manifest carrying it is refused as an ",
+                "unknown field, and every version-1 package keeps installing. ",
                 "NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) ",
                 "whether engines.fredo's semver RANGE admits the running Fredo (the two failure ",
                 "families are distinct: a malformed range is engines_range_invalid, a well-formed ",
@@ -2309,7 +2612,9 @@ mod schema_artifact {
                 "(5) the declared-data row total — the sum of every table's declared row ",
                 "budget (its retention.maxRows, or the per-table default for a table that ",
                 "declares no retention object) — which JSON Schema cannot express; ",
-                "(6) the per-table default row budget itself. ",
+                "(6) the per-table default row budget itself; ",
+                "(7) the uniqueness of an action id within the package and of an argument name ",
+                "within a row, and the blank/whitespace-only forms of those names. ",
                 "`capabilities` is optional and its absence means ZERO ",
                 "declared reach — never 'everything except a deny list'."
             ),
@@ -2319,8 +2624,13 @@ mod schema_artifact {
             "properties": {
                 "manifestVersion": {
                     "type": "integer",
-                    "const": SUPPORTED_MANIFEST_VERSION,
-                    "description": "The one manifest schema this build understands."
+                    "enum": SUPPORTED_MANIFEST_VERSIONS,
+                    "description": concat!(
+                        "The manifest schemas this build reads, newest last. Version 2 adds ",
+                        "exactly one capability key — capabilities.orderActions — and keeps ",
+                        "capabilities.version at 1 (the capability contract is additive within ",
+                        "a major)."
+                    )
                 },
                 "id": {
                     "type": "string",
@@ -2501,12 +2811,128 @@ mod schema_artifact {
                                 "The consent-gated capability ids this package asks to use. Each ",
                                 "one needs a per-application user consent before its first use."
                             )
+                        },
+                        "orderActions": {
+                            "type": "array",
+                            "items": { "$ref": "#/$defs/orderAction" },
+                            "description": concat!(
+                                "The order actions this package DECLARES — the reach an assistant ",
+                                "may be offered, each with its risk attached. Legal only at ",
+                                "manifestVersion 2: a version-1 manifest carrying this key is ",
+                                "refused as an unknown field. An empty list and an absent key both ",
+                                "mean the package declares no action; nothing acts on a ",
+                                "declaration until the host's act leg exists."
+                            )
                         }
                     },
                     "description": concat!(
                         "The declared backend reach. ABSENT means zero reach — never ",
                         "\"everything except a deny list\". An installed application reaches nothing ",
                         "else: there is no backend command of its own to declare."
+                    )
+                },
+                "orderActionArgument": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": MANIFEST_ORDER_ACTION_ARGUMENT_KEYS,
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Non-empty and unique within the action's argument list."
+                        },
+                        "type": {
+                            "enum": INSTALLED_ORDER_ARGUMENT_TYPES,
+                            "description": "The declared argument type."
+                        },
+                        "required": {
+                            "type": "boolean",
+                            "description": "Whether the model must supply the argument."
+                        }
+                    }
+                },
+                "orderAction": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": MANIFEST_ORDER_ACTION_REQUIRED_KEYS,
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Stable action id, unique within the package (e.g. notes.create)."
+                        },
+                        "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Human label used by the confirmation verb."
+                        },
+                        "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Model-facing sentence — the only offer description for this action."
+                        },
+                        "risk": {
+                            "enum": INSTALLED_ORDER_RISKS,
+                            "description": concat!(
+                                "The declared risk class. \"unknown\" is deliberately absent: it is ",
+                                "the classifier's fail-closed verdict for a declaration that is ",
+                                "absent or unreadable, never a value an application may declare."
+                            )
+                        },
+                        "undoable": {
+                            "type": "boolean",
+                            "description": concat!(
+                                "True iff the application's OWN mechanism can revert this action. ",
+                                "A read action must declare false (there is nothing to revert)."
+                            )
+                        },
+                        "consequence": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": concat!(
+                                "The sentence shown before an irreversible action runs. Required ",
+                                "when undoable is false and risk is not read; forbidden on a read ",
+                                "action (a vacuous warning is a lie). Omit the key when it is not ",
+                                "required — an unset optional is an absent key, never null."
+                            )
+                        },
+                        "args": {
+                            "type": "array",
+                            "items": { "$ref": "#/$defs/orderActionArgument" },
+                            "description": "The declared arguments; an empty list when the action takes none."
+                        }
+                    },
+                    "allOf": [
+                        {
+                            "if": {
+                                "properties": { "risk": { "const": "read" } },
+                                "required": ["risk"]
+                            },
+                            "then": {
+                                "properties": { "undoable": { "const": false } },
+                                "not": { "required": ["consequence"] }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "undoable": { "const": false },
+                                    "risk": { "enum": ["changing", "destructive"] }
+                                },
+                                "required": ["undoable", "risk"]
+                            },
+                            "then": {
+                                "required": ["consequence"],
+                                "properties": { "consequence": { "minLength": 1 } }
+                            }
+                        }
+                    ],
+                    "description": concat!(
+                        "One declared order action. The declarability rule: risk is one of the ",
+                        "declarable classes; a read action is undoable: false and carries no ",
+                        "consequence; an irreversible non-read action MUST carry a consequence. ",
+                        "The field set mirrors the host's order action exactly — a row carries no ",
+                        "routing key, because a declaration nothing reads would look accepted."
                     )
                 }
             },
@@ -2530,7 +2956,8 @@ mod schema_artifact {
                 .map(|code| code.as_str())
                 .collect::<Vec<_>>(),
             "x-fredo-generated-from": [
-                "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions)",
+                "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions, SUPPORTED_MANIFEST_VERSIONS, capability_keys_for)",
+                "applications/installed_apps/order_actions.rs (the order-action declaration keys, the declarable risk vocabulary and the argument-type vocabulary)",
                 "applications/installed_apps/mod.rs (SUPPORTED_MANIFEST_VERSION, CAPABILITY_MANIFEST_VERSION, InstalledAppRefusalCode::ALL)",
                 "applications/installed_apps/authority.rs (CapabilityId::ALL and its high-risk subset)",
                 "infrastructure/application_data/declaration.rs (DeclaredColumnType, ColumnOwner)"
@@ -2644,6 +3071,90 @@ mod schema_artifact {
                 "document": ENTRY_DOCUMENT_EXTENSION,
                 "module": ENTRY_MODULE_EXTENSION
             })
+        );
+    }
+
+    /// F-2 (Spec #3291) — the generated artifact carries the order-action
+    /// contract: `manifestVersion` is an ordered `enum`, `capabilities` gains
+    /// `orderActions`, and the row publishes the declarability rule as `if/then`.
+    #[test]
+    fn the_schema_carries_the_order_action_contract() {
+        let schema: Value =
+            serde_json::from_str(&generate_manifest_schema()).expect("the schema parses");
+
+        assert_eq!(
+            schema["properties"]["manifestVersion"]["enum"],
+            json!(SUPPORTED_MANIFEST_VERSIONS),
+            "manifestVersion is the accepted SET, in order"
+        );
+        assert!(
+            schema["properties"]["manifestVersion"].get("const").is_none(),
+            "manifestVersion is an ordered enum, not a single const"
+        );
+
+        let order_actions = &schema["$defs"]["capabilities"]["properties"]["orderActions"];
+        assert_eq!(order_actions["type"], json!("array"));
+        assert_eq!(order_actions["items"]["$ref"], json!("#/$defs/orderAction"));
+
+        let action = &schema["$defs"]["orderAction"];
+        assert_eq!(action["additionalProperties"], json!(false));
+        assert_eq!(
+            action["required"],
+            json!(MANIFEST_ORDER_ACTION_REQUIRED_KEYS),
+            "consequence is conditionally required, so it is not a plain required key"
+        );
+        assert_eq!(
+            action["properties"]["risk"]["enum"],
+            json!(INSTALLED_ORDER_RISKS),
+            "the risk enum is the DECLARABLE vocabulary"
+        );
+        assert!(
+            !action["properties"]["risk"]["enum"]
+                .as_array()
+                .expect("array")
+                .iter()
+                .any(|value| value.as_str() == Some("unknown")),
+            "the schema's risk enum must never admit the unknown verdict"
+        );
+        assert_eq!(
+            action["properties"]["args"]["items"]["$ref"],
+            json!("#/$defs/orderActionArgument")
+        );
+        assert_eq!(
+            schema["$defs"]["orderActionArgument"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            schema["$defs"]["orderActionArgument"]["required"],
+            json!(MANIFEST_ORDER_ACTION_ARGUMENT_KEYS)
+        );
+        assert_eq!(
+            schema["$defs"]["orderActionArgument"]["properties"]["type"]["enum"],
+            json!(INSTALLED_ORDER_ARGUMENT_TYPES)
+        );
+
+        // The cross-field half of the rule is published as an if/then pair.
+        let rules = action["allOf"]
+            .as_array()
+            .expect("the declarability rule is published");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules[0]["if"]["properties"]["risk"]["const"],
+            json!("read")
+        );
+        assert_eq!(
+            rules[0]["then"]["properties"]["undoable"]["const"],
+            json!(false)
+        );
+        assert_eq!(rules[0]["then"]["not"]["required"], json!(["consequence"]));
+        assert_eq!(
+            rules[1]["if"]["properties"]["undoable"]["const"],
+            json!(false)
+        );
+        assert_eq!(
+            rules[1]["then"]["required"],
+            json!(["consequence"]),
+            "an irreversible non-read row must carry a consequence"
         );
     }
 
