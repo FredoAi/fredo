@@ -215,7 +215,11 @@
   reads `unestablished`** (never `absent`, never `unreachable`) — the C2 clause at the predicate.
   **FAIL if:** a partial binding resolves to `absent`/`present`, the registry is consulted on a
   malformed binding, or a missing registry entry reads `absent`/`unreachable`.
-  **Edge:** an entry whose `sessionId` is `''` is still `present` — only `null` is `absent`.
+  **Edge:** step 5's absence vocabulary is the SHIPPED one (round 2's belt, `boundSession.ts`): `null`,
+  `''`, a whitespace-only id AND a non-string id ALL read `absent` with `sessionId === ''`; a REAL
+  non-blank id still reads `present` carrying that id (the NON-VACUITY control — a resolver answering
+  `absent` to everything reddens it). Round 1's "`''` is still `present`; only `null` is `absent`" is
+  the DEFECT this row guards against, not the rule.
 
 - [ ] **F-20 (REQ-W13a) — bound here, no session selected ⇒ `absent`.**
   **Expected:** `absent`; zero bytes; one row with `reason='absent'`, empty `session_id`; the
