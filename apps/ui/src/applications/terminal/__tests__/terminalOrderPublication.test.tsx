@@ -38,6 +38,7 @@ import {
 } from '@/shared/companion/companionBindingStore';
 import { readOrderCoverage, resetOrderExecutorsForTests } from '@/shared/order/orderClassification';
 import { readOrderSurface, resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
+import { TERMINAL_ORDER_SURFACE } from '@/shared/order/terminalOrderSurface';
 import {
   readBoundTerminalSession,
   readTerminalSelection,
@@ -179,12 +180,17 @@ describe('Spec #3295 ST-4 — the terminal publishes and registers at its ONE mo
       expect(readTerminalSelection('main')?.sessionId).toBe('a'),
     );
 
-    // The declaration + its executor census are registry-wide visible.
+    // The declaration + its executor census are registry-wide visible. Spec #3421
+    // ST-3 re-cut: the expected set (and the count) is DERIVED from the surface's
+    // own declarations — never appended to the pre-#3421 one-id literal, which is
+    // exactly the drift this row exists to catch.
     const surface = readOrderSurface('terminal');
-    expect(surface?.actions.map((action) => action.id)).toEqual(['terminal.run_command']);
+    expect(surface?.actions.map((action) => action.id)).toEqual(
+      TERMINAL_ORDER_SURFACE.actions.map((action) => action.id),
+    );
     const coverage = readOrderCoverage();
     expect(coverage.apps).toEqual(['terminal']);
-    expect(coverage.declared).toBe(1);
+    expect(coverage.declared).toBe(TERMINAL_ORDER_SURFACE.actions.length);
     // Both directions of the declared<->executor pairing are covered at the mount.
     expect(coverage.orphans).toEqual([]);
     expect(coverage.unclassified).toEqual([]);

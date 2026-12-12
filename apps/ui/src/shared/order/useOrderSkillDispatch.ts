@@ -95,6 +95,8 @@ import {
   orderUndoReply,
   terminalOrderRefusalReply,
   terminalOrderSettleLostReply,
+  terminalReadRefusalReply,
+  type TerminalReadRefusalCondition,
   type TerminalRefusalCondition,
 } from './orderReply';
 import {
@@ -105,8 +107,10 @@ import {
 import { readOrderSurface } from './actionRisk';
 import { runWireframeOrder } from './wireframeOrderSurface';
 import {
+  TERMINAL_READ_OUTPUT_ACTION,
   TERMINAL_RUN_COMMAND_ACTION,
   TERMINAL_SUBMIT_SEQUENCE,
+  readTerminalOutput,
   runTerminalCommand,
 } from './terminalOrderSurface';
 import {
@@ -200,15 +204,26 @@ export type OrderExecutor = (
  * Spec #3295 ST-6 — Terminal's executor, adapted to the registry's
  * `(actionId, args)` shape.
  *
- * The terminal declares exactly ONE action, and an id that is not it is a typed
- * failure rather than a silent no-op or a delegation to the only mechanism.
+ * ## Spec #3421 ST-3 — dispatch BOTH declared actions, and refuse only a stranger
+ *
+ * The terminal declares TWO actions: the destructive write and the bounded read.
+ * Each is dispatched to its own shipped mechanism here, so a declared, classified,
+ * census-covered read is actually EXECUTED rather than refused at dispatch. An id
+ * that is neither is still a typed failure — never a silent no-op and never a
+ * delegation to "the only mechanism".
+ *
+ * This branch is load-bearing rather than cosmetic: before it, the read fell
+ * through to `{ status: 'failed' }`, the SYNCHRONOUS arm, which routes to
+ * `orderRefusedUnknownReply` and tells the user *I can't carry out that order in
+ * Terminal yet* about an action that is fully shipped.
  */
 function runTerminalOrder(
   actionId: string,
   args: Readonly<Record<string, string>>,
 ): OrderExecutorOutcome {
-  if (actionId !== TERMINAL_RUN_COMMAND_ACTION.id) return { status: 'failed' };
-  return runTerminalCommand(args);
+  if (actionId === TERMINAL_RUN_COMMAND_ACTION.id) return runTerminalCommand(args);
+  if (actionId === TERMINAL_READ_OUTPUT_ACTION.id) return readTerminalOutput(args);
+  return { status: 'failed' };
 }
 
 const EXECUTORS: Readonly<Record<string, OrderExecutor>> = Object.freeze({
@@ -390,14 +405,42 @@ function refusalConditionForToken(
 }
 
 /**
+ * Spec #3421 ST-3 — the settle's typed token → the ONE sentence, over BOTH
+ * terminal actions' vocabularies.
+ *
+ * `unreadable` is the READ's only token (the write can never produce it: it is
+ * `get_pty_buffer` rejecting) and it renders the READ's own sentence from
+ * `orderReply.ts`. Every write token keeps the sentence it shipped with, byte for
+ * byte — the mapping is additive, never a rewrite.
+ *
+ * An unmapped token yields `null`, and the caller renders the settle-lost
+ * sentence. That is the DEFECT reading, not a fallback: a widened adapter whose
+ * token arrived unmapped claims uncertainty where the fault is known.
+ */
+function refusalForToken(
+  token: string | undefined,
+): { readonly state: 'refused' | 'failed'; readonly text: string } | null {
+  if (token === 'unreadable') {
+    return { state: 'failed', text: terminalReadRefusalReply('unreadable') };
+  }
+  const refusal = refusalConditionForToken(token);
+  if (refusal === null) return null;
+  return { state: refusal.state, text: terminalOrderRefusalReply(refusal.condition) };
+}
+
+/**
  * Spec #3295 ST-6 — settle an out-of-process order and push its ONE reply.
  *
  * The flight is left in its shipped `running` state while the write is in
  * flight (the dialog is already gone — the in-flight surface is the ticker),
  * then this continuation settles it:
  *
- *   - `performed`                  → `done`   + `Done - <label> in <App>`
- *   - a typed refusal token        → `refused`/`failed` + the condition's sentence
+ *   - `performed`                  → `done`   + the settle's own `text` when it
+ *                                    carries one (Spec #3421: the read's bounded
+ *                                    tail), else `Done - <label> in <App>`
+ *   - a typed refusal token        → `refused`/`failed` + the condition's sentence,
+ *                                    over BOTH actions' vocabularies (the read's
+ *                                    `unreadable` maps to its own sentence)
  *   - a THROWN settle              → `failed` + the settle-lost sentence (an
  *                                    outcome we do not have, never a claim that
  *                                    nothing ran)
@@ -428,15 +471,36 @@ function settlePendingOrder(
       text = terminalOrderSettleLostReply();
     } else if (settled.status === 'performed') {
       state = 'done';
-      text = orderPerformedReply(appName, label);
+      // ── Spec #3421 ST-3 — the ONE new rule on this arm. ────────────────────
+      // A `performed` settle that CARRIES text is that text; every settle that
+      // carries none keeps the shipped `orderPerformedReply`. Before this rule
+      // the arm DROPPED `settled.text`, so the read's bounded tail had no route
+      // to a user-visible surface at all — the read would be declared, covered
+      // and INERT (G-525).
+      //
+      // The rule is scoped by what each action puts on the wire, and that is why
+      // it moves nothing else:
+      //   - `terminal.run_command` carries NO `text` → `Done - Command text in
+      //     Terminal`, byte-identical;
+      //   - `wireframe.selection.describe` carries `detail`, not `text`, and is a
+      //     SYNCHRONOUS `performed` (it never reaches this arm) → `Done - Describe
+      //     selection in Wireframe`, byte-identical;
+      //   - only `terminal.read_output` puts its payload on `text`.
+      text =
+        typeof settled.text === 'string' && settled.text !== ''
+          ? settled.text
+          : orderPerformedReply(appName, label);
     } else {
-      const refusal = refusalConditionForToken(settled.detail);
+      // A `failed` settle with a token this dispatcher does NOT map renders the
+      // lost-track sentence — that is a defect reading, never a fallback: the
+      // read's `unreadable` is mapped above, so it can never land here.
+      const refusal = refusalForToken(settled.detail);
       if (refusal === null) {
         state = 'failed';
         text = terminalOrderSettleLostReply();
       } else {
         state = refusal.state;
-        text = terminalOrderRefusalReply(refusal.condition);
+        text = refusal.text;
       }
     }
 
@@ -653,6 +717,51 @@ function refuseUnboundTerminal(
 }
 
 /**
+ * Spec #3421 ST-3 — refuse a terminal READ that cannot be AIMED, in the READ's
+ * own vocabulary, and record NOTHING.
+ *
+ * The read shares the write's three absence conditions but not its sentences
+ * (`TERMINAL_NOTHING_READ_PREFIX`), so the condition is mapped here and rendered
+ * by `terminalReadRefusalReply`. It shares the write's ADDRESSABILITY exactly: no
+ * whole binding, another application, another webview, or no live session — the
+ * read never guesses a session, never reads revealing bytes, and never reads a
+ * dead session's retained buffer.
+ *
+ * Two deliberate differences from `refuseUnboundTerminal`, both AC-2's:
+ *
+ *   - **zero invocations.** Nothing downstream of this return can reach
+ *     `get_pty_buffer`; the refusal precedes `buildOrderInvocation`, the gate and
+ *     the executor. The count is the row.
+ *   - **no durable row.** `recordTerminalRefusal` stamps
+ *     `TERMINAL_RUN_COMMAND_ACTION.id`, so routing a READ refusal through it would
+ *     put a `terminal.read_output` dispatch into `feature_terminal_order_runs` and
+ *     falsify the table's documented meaning ("runs of `terminal.run_command`").
+ *     The read's trace is the flight state plus the ONE reply sentence.
+ *
+ * The turn HALTS, exactly as the write's refusal does: a chain whose first step
+ * cannot be addressed cannot be continued against a declared shape.
+ */
+function refuseUnboundTerminalRead(
+  target: BoundTerminalTarget,
+  appId: string,
+  appName: string,
+  turn: OrderTurnState,
+): OrderDispatchOutcome {
+  turn.halted = true;
+  const condition: TerminalReadRefusalCondition =
+    target.state === 'unreachable'
+      ? 'webview-unreachable'
+      : target.state === 'absent'
+        ? 'absent'
+        : 'unestablished';
+  const text = terminalReadRefusalReply(condition);
+  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
+  settleOrderFlight({ state: 'refused', text });
+  settleReply(text);
+  return { kind: 'refused', text };
+}
+
+/**
  * Refuse a DISPLACED selection with the shipped copy (R-5a).
  *
  * It pushes and speaks the sentence but deliberately does NOT settle the flight:
@@ -700,9 +809,22 @@ function dispatchWithinTurn(
   // keyed on the ACTION id (not on a registered surface), so a terminal that is
   // not mounted in this webview still reads its typed `unestablished` refusal
   // rather than falling through to the unknown-refusal sentence.
-  if (actionId === TERMINAL_RUN_COMMAND_ACTION.id) {
+  //
+  // ── Spec #3421 ST-3: the key covers BOTH declared terminal actions. ─────────
+  // The read resolves its target EXACTLY as the write does — same resolver, same
+  // `present` requirement, same overwrite of a model-supplied `sessionId` — so
+  // AC-2's "no guessed session" holds for a model that names one. Its refusal
+  // must NOT travel the write's recorder (which stamps the write's action id);
+  // it renders its own sentence family and writes no row.
+  if (
+    actionId === TERMINAL_RUN_COMMAND_ACTION.id ||
+    actionId === TERMINAL_READ_OUTPUT_ACTION.id
+  ) {
     const target = readBoundTerminalSession();
     if (target.state !== 'present') {
+      if (actionId === TERMINAL_READ_OUTPUT_ACTION.id) {
+        return refuseUnboundTerminalRead(target, appId, appName, turn);
+      }
       return refuseUnboundTerminal(target, modelArgs, appId, appName, turn);
     }
     modelArgs.sessionId = target.sessionId;
