@@ -10,6 +10,9 @@ import {
   COMPANION_GROUNDING_VERSION,
   registerCompanionGrounding,
 } from '../../../shared/companion/grounding';
+import { readHostingWebviewId } from '../../../shared/window-system/windowIdentity';
+import { registerTerminalOrderSurface } from '../../../shared/order/terminalOrderSurface';
+import { publishTerminalSelection } from '../boundSession';
 import { getApplications } from '../../applicationRegistry';
 import {
   COPILOT_AUTH_COMMAND,
@@ -593,6 +596,24 @@ export const TerminalWindow: React.FC = () => {
   const selectedSessionLabel = selected
     ? sessionDisplayTitle(selected, allSessions, persistedById)
     : selectedRecord?.title ?? null;
+
+  // #3295 ST-4 (AC4) — this window publishes WHICH session it is showing into the
+  // module-scoped registry the bound-target resolver reads (`boundSession.ts`). The
+  // resolver runs in the DISPATCHING webview's React tree, so the answer cannot ride
+  // component state. Published on selection CHANGE only (never per render — a
+  // per-render publish would flap the resolver), with the publish's own disposer as
+  // the cleanup, exactly the shape of `registerCompanionGrounding` below.
+  useEffect(
+    () => publishTerminalSelection(readHostingWebviewId(), selectedId ?? null),
+    [selectedId],
+  );
+
+  // #3295 ST-4 (AC1) — the ONE mount that registers Terminal's declared order
+  // surface AND its executor census (`registerTerminalOrderSurface` publishes
+  // executors first, then the surface). One call site, one disposer: a second
+  // registration would double-register and mask a broken disposer. The existing
+  // `registerCompanionGrounding` effect below is untouched — a different publish.
+  useEffect(() => registerTerminalOrderSurface(), []);
 
   // #3151 ST-2 (AC5) — this window owns the Terminal selection, so it registers the
   // application-level companion grounding source. The provider is a live closure over

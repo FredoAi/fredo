@@ -13,7 +13,7 @@
  * focus, no scrim confirmation, and NO `aria-live` region (the ONE polite
  * region in the product stays the companion entity's).
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
@@ -25,10 +25,29 @@ import {
   ORDER_CONFIRMATION_TESTID,
   ORDER_CONFIRMATION_TITLE,
   ORDER_CONFIRMATION_VERB_TESTID,
+  ORDER_PAYLOAD_EMPTY_GLYPH,
+  ORDER_PAYLOAD_EMPTY_LINE,
+  ORDER_PAYLOAD_LABEL,
+  ORDER_PAYLOAD_MISSING_GLYPH,
+  ORDER_PAYLOAD_MISSING_LINE,
+  ORDER_SUBMIT_SEQUENCE_HEX,
   OrderConfirmation,
+  describePayloadBytes,
   orderConfirmationConfirmLabel,
+  renderPayloadGlyphs,
 } from '../OrderConfirmation';
 import type { OrderInvocation } from '../../../order/orderActions';
+import { buildOrderInvocation } from '../../../order/orderActions';
+import {
+  registerOrderSurface,
+  resetOrderSurfacesForTests,
+} from '../../../order/actionRisk';
+import {
+  TERMINAL_ORDER_SURFACE,
+  TERMINAL_RUN_COMMAND_ACTION,
+  TERMINAL_SUBMIT_SEQUENCE,
+} from '../../../order/terminalOrderSurface';
+import { TERMINAL_APP_ID as TERMINAL_RUN_APP_ID } from '../../../../applications/terminal/presentation';
 
 const APP = 'Wireframe';
 const LABEL = 'Fill element';
@@ -261,6 +280,206 @@ describe('OrderConfirmation — it adds NO second announcement channel', () => {
     await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     // The ONE polite region in the product stays the companion entity's; this
     // dialog is announced by focus entering a `dialog`, a different mechanism.
+    expect(container.querySelectorAll('[aria-live]')).toHaveLength(0);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 ST-5 — Byte-Faithful Disclosure                                 */
+/* ------------------------------------------------------------------------- */
+
+describe('OrderConfirmation — the payload disclosure (Spec #3295 ST-5)', () => {
+  const SESSION = 'a1b2c3d4-0000-4000-8000-000000000000';
+  let disposeSurface: (() => void) | null = null;
+
+  beforeEach(() => {
+    // The REAL Terminal declaration, registered as an app surface would: the
+    // group's presence is decided by the DECLARATION, so the dialog can only be
+    // driven by registering one.
+    disposeSurface = registerOrderSurface(TERMINAL_RUN_APP_ID, TERMINAL_ORDER_SURFACE);
+  });
+
+  afterEach(() => {
+    disposeSurface?.();
+    disposeSurface = null;
+    resetOrderSurfacesForTests();
+  });
+
+  function terminalInvocation(text?: string): OrderInvocation {
+    const args: Record<string, string> = { sessionId: SESSION };
+    if (text !== undefined) args.text = text;
+    const invocation = buildOrderInvocation(
+      TERMINAL_RUN_APP_ID,
+      TERMINAL_RUN_COMMAND_ACTION.id,
+      args,
+    );
+    if (invocation === null) throw new Error('the fixture invocation could not be built');
+    return invocation;
+  }
+
+  function renderTerminal(
+    target: OrderInvocation,
+    handlers: { onConfirm?: () => void; onCancel?: () => void } = {},
+  ) {
+    return renderWithChakra(
+      <OrderConfirmation
+        invocation={target}
+        appName="Terminal"
+        label="Command text"
+        onConfirm={handlers.onConfirm ?? (() => {})}
+        onCancel={handlers.onCancel ?? (() => {})}
+      />,
+    );
+  }
+
+  it('a PRESENT payload renders the bytes verbatim, the submit row and the summary', async () => {
+    const text = 'echo FREDO-W3295-AC2';
+    const invocation = terminalInvocation(text);
+    const { container } = renderTerminal(invocation);
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[data-order-payload]');
+    expect(block).not.toBeNull();
+    // The row's equality subject: the attribute IS the invocation's args.text.
+    expect(block?.getAttribute('data-order-payload')).toBe(JSON.stringify(text));
+    expect(JSON.parse(block?.getAttribute('data-order-payload') ?? 'null')).toBe(text);
+    expect(block?.getAttribute('data-order-payload-bytes')).toBe(
+      String(new TextEncoder().encode(text).length),
+    );
+    // The block is DERIVED from the same value.
+    expect(block?.textContent).toBe(renderPayloadGlyphs(text));
+    // The block is its own focus stop and carries the group's label.
+    expect(block).toHaveAttribute('tabindex', '0');
+    expect(block?.getAttribute('aria-label')).toBe(ORDER_PAYLOAD_LABEL);
+
+    const submit = container.querySelector<HTMLElement>('[data-order-submit]');
+    expect(submit?.getAttribute('data-order-submit')).toBe(ORDER_SUBMIT_SEQUENCE_HEX);
+    // The row NAMES the escape, so the appended byte is legible.
+    expect(submit?.textContent).toContain(`\\x${ORDER_SUBMIT_SEQUENCE_HEX}`);
+    expect(submit?.textContent).toContain('1 byte');
+
+    expect(container.textContent).toContain(describePayloadBytes(text));
+
+    const attribution = container.querySelector<HTMLElement>('[data-order-session]');
+    // C7: the exact value, so a row can tell "blank" from "not published".
+    expect(attribution?.getAttribute('data-order-session')).toBe(SESSION);
+    // The visible sentence names the short form (a 36-char id at 13px is noise).
+    expect(attribution?.textContent).toContain(SESSION.slice(0, 8));
+    expect(attribution?.textContent).not.toContain(SESSION);
+  });
+
+  it('the submit token is the SAME byte the executor appends (ordered equality)', () => {
+    expect(ORDER_SUBMIT_SEQUENCE_HEX).toBe('0d');
+    expect(TERMINAL_SUBMIT_SEQUENCE).toHaveLength(1);
+    expect(parseInt(ORDER_SUBMIT_SEQUENCE_HEX, 16)).toBe(TERMINAL_SUBMIT_SEQUENCE.charCodeAt(0));
+  });
+
+  it('a control byte is substituted IN PLACE and named by the summary', async () => {
+    const text = 'echo hi\r';
+    const { container } = renderTerminal(terminalInvocation(text));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[data-order-payload]');
+    // The CR is visible as an escape — never dropped (which would read as a
+    // payload that submits nothing).
+    expect(block?.textContent).toBe('echo hi\\x0d');
+    expect(container.textContent).toContain('control characters: \\x0d x1 at byte 7');
+    expect(container.textContent).toContain('8 bytes - 1 line');
+  });
+
+  it('a multi-line payload counts real line breaks', async () => {
+    const text = 'echo one\necho two';
+    const { container } = renderTerminal(terminalInvocation(text));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+    expect(container.textContent).toContain('2 lines');
+    expect(describePayloadBytes(text)).toBe(
+      `${new TextEncoder().encode(text).length} bytes - 2 lines - no control characters`,
+    );
+  });
+
+  it('an EMPTY payload is disclosed as Enter-only and is still ADMITTED', async () => {
+    const { container } = renderTerminal(terminalInvocation(''));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[data-order-payload]');
+    expect(block?.textContent).toBe(ORDER_PAYLOAD_EMPTY_GLYPH);
+    // The byte count is the ADMITTED empty string's: zero payload bytes...
+    expect(block?.getAttribute('data-order-payload-bytes')).toBe('0');
+    // ...and the loud line states exactly what IS sent.
+    expect(container.textContent).toContain(ORDER_PAYLOAD_EMPTY_LINE);
+    // The submit row stays: Enter is the ONE byte this run writes.
+    expect(container.querySelector('[data-order-submit]')).not.toBeNull();
+  });
+
+  it('a MISSING payload shows (missing) and NO submit row (the claim would be false)', async () => {
+    const { container } = renderTerminal(terminalInvocation());
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[role="group"]');
+    expect(block?.textContent).toBe(ORDER_PAYLOAD_MISSING_GLYPH);
+    expect(container.textContent).toContain(ORDER_PAYLOAD_MISSING_LINE);
+    // Nothing will be typed, so "Then Enter" must not be claimed.
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    // The exact-value hooks are absent rather than fabricated.
+    expect(block?.getAttribute('data-order-payload')).toBeNull();
+    expect(block?.getAttribute('data-order-payload-bytes')).toBeNull();
+  });
+
+  it('a BLANK session id is present-and-empty, never omitted', async () => {
+    const invocation = buildOrderInvocation(TERMINAL_RUN_APP_ID, TERMINAL_RUN_COMMAND_ACTION.id, {
+      sessionId: '',
+      text: 'echo hi',
+    });
+    const { container } = renderTerminal(invocation as OrderInvocation);
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const attribution = container.querySelector<HTMLElement>('[data-order-session]');
+    expect(attribution).not.toBeNull();
+    expect(attribution?.getAttribute('data-order-session')).toBe('');
+    expect(attribution?.textContent).toBe('Typed into the session you have open now.');
+  });
+
+  it('a payload-less action renders EXACTLY as today (the conditional control)', async () => {
+    // The shipped Wireframe invocation declares no payload arg, so the group,
+    // the widening, the extra focus stop and the attribution are all absent.
+    const { container } = renderConfirmation();
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+    expect(container.querySelector('[data-order-payload]')).toBeNull();
+    expect(container.querySelector('[data-order-submit]')).toBeNull();
+    expect(container.querySelector('[data-order-session]')).toBeNull();
+    expect(container.querySelectorAll('[role="group"]')).toHaveLength(0);
+    // The shipped rendering survives byte-for-byte in its own terms.
+    expect(screen.getByTestId(ORDER_CONFIRMATION_CONSEQUENCE_TESTID)).toHaveTextContent(
+      'You can undo this afterwards.',
+    );
+    expect(screen.getByTestId(ORDER_CONFIRMATION_CONFIRM_TESTID)).toHaveTextContent(
+      'Run Fill element',
+    );
+  });
+
+  it('the block is NO second confirm route: Enter and click on it confirm nothing', async () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const { container } = renderTerminal(terminalInvocation('echo hi'), { onConfirm, onCancel });
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
+
+    const block = container.querySelector<HTMLElement>('[role="group"]');
+    expect(block).not.toBeNull();
+    fireEvent.keyDown(block as HTMLElement, { key: 'Enter' });
+    fireEvent.keyUp(block as HTMLElement, { key: 'Enter' });
+    fireEvent.click(block as HTMLElement);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // The ONE exit is still the confirm control.
+    fireEvent.click(screen.getByTestId(ORDER_CONFIRMATION_CONFIRM_TESTID));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('the payload dialog adds NO aria-live region (the one polite region stays the entity’s)', async () => {
+    const { container } = renderTerminal(terminalInvocation('echo hi'));
+    await screen.findByTestId(ORDER_CONFIRMATION_TESTID);
     expect(container.querySelectorAll('[aria-live]')).toHaveLength(0);
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
   });

@@ -334,6 +334,31 @@ function countCalls(haystack: string, name: string): number {
   return countOccurrences(haystack, `${name}(`);
 }
 
+/**
+ * Spec #3295 ST-6 (C5, AC3) — the COUNT pin a source sweep needs before it is an
+ * absence check.
+ *
+ * A sweep that reports "no non-user-event call sites" proves nothing about HOW
+ * MANY user-event call sites exist: a sweep that matched nothing (a moved
+ * directory, a renamed token, a broken glob) prints the same empty list as a
+ * correct product. So a `0` read is a BROKEN INSTRUMENT — a FAILED DRIVE — and is
+ * refused exactly as a `2+` read is. The test exercises both on synthetic
+ * sources, because a helper is only a gate if it can fail.
+ */
+function expectCount(sites: readonly string[], expected: number): void {
+  if (sites.length === 0) {
+    throw new Error(
+      'FAILED DRIVE: the sweep matched 0 sites. An empty population is a broken ' +
+        'instrument, not "nothing to worry about" — re-point the sweep before reading it.',
+    );
+  }
+  if (sites.length !== expected) {
+    throw new Error(
+      `expected exactly ${expected} call site(s), counted ${sites.length}: ${sites.join(', ')}`,
+    );
+  }
+}
+
 describe("confirmGate — AC-7's source sweep (repo-wide, with a positive control)", () => {
   it('the sweep instrument is NOT VACUOUS: it scans a real tree and can SEE a seeded match', () => {
     const sources = productionSources();
@@ -460,5 +485,50 @@ describe("confirmGate — AC-7's source sweep (repo-wide, with a positive contro
     expect(gate?.source).toContain('invocation.risk');
     expect(gate?.source).toContain('invocation.fingerprint');
     expect(gate?.source).not.toContain('invocation.args');
+  });
+});
+
+/**
+ * Spec #3295 ST-6 (C5 / AC3) — the COUNT pin, and the helper proved to fail.
+ *
+ * The shipped sweep above asserts that the NON-user-event set is empty. That is
+ * half of "no second confirm path": it cannot tell "unchanged" from "one fewer",
+ * and it prints the same empty list when the population is empty. This block adds
+ * the count and drives the helper on synthetic 0- and 2-call sources.
+ */
+describe('Spec #3295 AC3 — the confirmOrder CALL SITE count is exactly ONE', () => {
+  const token = `${'confirm'}${'Order'}`;
+
+  it('counts exactly ONE call site in the shipped production population', () => {
+    const { userEvent, other } = classifyConfirmOrderCallSites(productionCode());
+    // The shape half stays true, and the count is the same as before the slice.
+    expect(other).toEqual([]);
+    expectCount(userEvent, 1);
+    // The one site is the named boundary arrow in the dispatcher.
+    expect(userEvent).toHaveLength(1);
+    expect(userEvent[0]).toContain('/shared/order/useOrderSkillDispatch.ts');
+  });
+
+  it('the helper REFUSES a 0 read as a FAILED DRIVE (an empty sweep is not a pass)', () => {
+    const zero = classifyConfirmOrderCallSites([
+      { path: '/src/shared/order/no-calls.ts', source: 'export const nothing = 1;' },
+    ]);
+    expect(zero.userEvent).toHaveLength(0);
+    expect(zero.other).toHaveLength(0);
+    expect(() => expectCount([], 1)).toThrow(/FAILED DRIVE/);
+    expect(() => expectCount(zero.userEvent, 1)).toThrow(/FAILED DRIVE/);
+  });
+
+  it('the helper REFUSES a 2-call source (the count, not just the shape)', () => {
+    const two = classifyConfirmOrderCallSites([
+      {
+        path: '/src/shared/order/two-calls.ts',
+        source:
+          `const a = onConfirm => ${token}(invocation);\n` +
+          `const b = onConfirm => ${token}(other);`,
+      },
+    ]);
+    expect(two.userEvent).toHaveLength(2);
+    expect(() => expectCount(two.userEvent, 1)).toThrow(/expected exactly 1/);
   });
 });

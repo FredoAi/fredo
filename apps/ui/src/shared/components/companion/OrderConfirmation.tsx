@@ -24,6 +24,30 @@
  * auto-focus on Confirm — a second confirm path would be a second entry into
  * `confirmOrder`, which is exactly what AC-7's structural chain forbids.
  *
+ * ## Spec #3295 ST-5 — `Byte-Faithful Disclosure`
+ *
+ * When (and ONLY when) the action's DECLARATION names the payload argument
+ * (`text`), the body gains ONE bordered group between the verb row and the
+ * warning:
+ *
+ *   - the verbatim payload (`white-space: pre-wrap`, the ONLY scroll region,
+ *     `max-height: 132px`) with every non-printable byte substituted in place as
+ *     `\xNN`, so a trailing CR is legible rather than invisible;
+ *   - the named submit row (`data-order-submit="0d"`), because the executor
+ *     appends `\r` after the payload;
+ *   - the byte summary row (size, line count, control bytes);
+ *   - the attribution line carrying `data-order-session`.
+ *
+ * Three renderings, all total: **present** (a non-empty string), **empty**
+ * (`''` ⇒ `(empty)` and the loud "Enter goes to whatever is already at the
+ * prompt" line — an empty payload is ADMITTED and writes exactly one byte
+ * `0x0D`), and **missing** (absent/non-string ⇒ `(missing)`, and NO submit row,
+ * because that claim would be false).
+ *
+ * A payload-less action renders **exactly as it does today** — the group, the
+ * widening, the extra focus stop and the block are all conditional on the
+ * declaration. That is the control that proves the group is conditional.
+ *
  * ## Non-goals (BINDING)
  *
  *  - It adds NO `aria-live` region. The ONE polite region in the product stays
@@ -31,6 +55,10 @@
  *    which is a different mechanism carrying a different fact (the dialog's
  *    name, not the order's outcome).
  *  - It adds NO second submit/dispatch route: it calls `onConfirm`/`onCancel`.
+ *    The payload block is a `div` with `tabindex="0"`, no click handler and no
+ *    key handler — Enter on it does nothing.
+ *  - It neither imports `confirmGate` nor any grant vocabulary: the surface
+ *    cannot mint. Its one new import is `readOrderAction` (a registry READ).
  *  - A `read` NEVER renders it (the gate returns `granted`); this component
  *    renders only when asked to.
  */
@@ -40,6 +68,7 @@ import { Box, chakra, Dialog, HStack, Icon, Text } from '@chakra-ui/react';
 import { LuTriangleAlert } from 'react-icons/lu';
 
 import type { OrderInvocation } from '../../order/orderActions';
+import { readOrderAction } from '../../order/actionRisk';
 import {
   ORDER_IRREVERSIBLE_NOTICE,
   ORDER_UNDOABLE_NOTICE,
@@ -62,6 +91,152 @@ export const ORDER_CONFIRMATION_CANCEL_LABEL = 'Cancel';
 /** `Run <label>` — the confirm control's accessible name AND its visible text. */
 export function orderConfirmationConfirmLabel(label: string): string {
   return `Run ${label}`;
+}
+
+// ── Spec #3295 ST-5 — the payload disclosure's published literals ────────────
+
+/** The declared argument name that turns this dialog into a payload disclosure. */
+export const ORDER_PAYLOAD_ARG_NAME = 'text';
+/** The declared argument name the attribution line names (the bound session, C7). */
+export const ORDER_SESSION_ARG_NAME = 'sessionId';
+
+/**
+ * `0x0D` as the DOM-visible submit token.
+ *
+ * A module CONSTANT rather than an import of the terminal application's surface
+ * module: `shared → application` is an inversion, and this component must stay
+ * usable by any payload-bearing declaration. The suite pins the two sides equal
+ * (`parseInt(ORDER_SUBMIT_SEQUENCE_HEX, 16) === TERMINAL_SUBMIT_SEQUENCE.charCodeAt(0)`),
+ * the same mirror-and-equal pattern the buffer-cap mirror uses.
+ */
+export const ORDER_SUBMIT_SEQUENCE_HEX = '0d';
+
+/** The group's own label — the block is TEXT, not a description of it. */
+export const ORDER_PAYLOAD_LABEL = 'The text that will be typed';
+/** The empty-payload glyph (an ADMITTED payload: Enter only). */
+export const ORDER_PAYLOAD_EMPTY_GLYPH = '(empty)';
+/** The missing-payload glyph (no payload existed to render). */
+export const ORDER_PAYLOAD_MISSING_GLYPH = '(missing)';
+/** The empty payload's loud line: exactly ONE byte `0x0D` is sent. */
+export const ORDER_PAYLOAD_EMPTY_LINE =
+  'Nothing is typed first - Enter goes to whatever is already at the prompt.';
+/** The missing payload's line: nothing can be typed at all. */
+export const ORDER_PAYLOAD_MISSING_LINE = 'The text did not arrive - nothing can be typed.';
+
+const UTF8_ENCODER = new TextEncoder();
+
+function escapeByte(byte: number): string {
+  return `\\x${byte.toString(16).padStart(2, '0')}`;
+}
+
+/**
+ * A code point the block must SUBSTITUTE rather than paint.
+ *
+ * LF is preserved (the payload's own line structure) and TAB is preserved (a real
+ * tab, `tab-size: 4`), so neither is a "control character" here. Every C0 control,
+ * DEL and the C1 range is substituted IN PLACE by the `\xNN` escape of each of its
+ * UTF-8 bytes — a literal CR in a `pre-wrap` text node is a segment break the HTML
+ * input stream normalises away, which is exactly how a dialog would show
+ * `npm test` while the executor's write submitted the line.
+ */
+function isSubstitutedControl(codePoint: number): boolean {
+  if (codePoint === 0x0a || codePoint === 0x09) return false;
+  return (
+    (codePoint >= 0x00 && codePoint <= 0x1f) ||
+    codePoint === 0x7f ||
+    (codePoint >= 0x80 && codePoint <= 0x9f)
+  );
+}
+
+/**
+ * The block's textContent — the payload's bytes made legible.
+ *
+ * DERIVED from `args.text`, never re-typed or normalised: one value, two
+ * renderings, so a hand-typed or normalised block is a mismatch a row can
+ * compute.
+ */
+export function renderPayloadGlyphs(text: string): string {
+  let rendered = '';
+  for (const character of text) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (!isSubstitutedControl(codePoint)) {
+      rendered += character;
+      continue;
+    }
+    for (const byte of UTF8_ENCODER.encode(character)) rendered += escapeByte(byte);
+  }
+  return rendered;
+}
+
+/**
+ * The byte summary row's exact grammar (Spec #3295 UI/UX §4):
+ *
+ *   `<bytes> bytes - <n> line|lines - <tail>`
+ *   tail := no control characters | control characters: <up to 3 escapes>
+ *   then, when present: ` - leading space x<n>` / ` - trailing space x<n>` /
+ *   ` - trailing tab x<n>`
+ *
+ * `<bytes>` is the UTF-8 length (what the pty receives), and each escape's
+ * `at byte <index>` is its 0-based offset in that same byte stream. The line
+ * count exists so a WRAP (at ~64 mono cells) is distinguishable from a real line
+ * break — a reader who sees two visual lines under `1 line` knows the second
+ * wrapped.
+ */
+export function describePayloadBytes(text: string): string {
+  const bytes = UTF8_ENCODER.encode(text);
+  const lines = text.split('\n').length;
+  const segments = [`${bytes.length} bytes - ${lines} ${lines === 1 ? 'line' : 'lines'}`];
+
+  interface ControlEscape {
+    readonly escape: string;
+    count: number;
+    readonly first: number;
+  }
+
+  const escapes = new Map<string, ControlEscape>();
+  let byteIndex = 0;
+  for (const character of text) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (isSubstitutedControl(codePoint)) {
+      const escape = Array.from(UTF8_ENCODER.encode(character), escapeByte).join('');
+      const existing = escapes.get(escape);
+      if (existing === undefined) {
+        escapes.set(escape, { escape, count: 1, first: byteIndex });
+      } else {
+        existing.count += 1;
+      }
+    }
+    byteIndex += UTF8_ENCODER.encode(character).length;
+  }
+
+  const ordered = [...escapes.values()].sort((left, right) => left.first - right.first);
+  if (ordered.length === 0) {
+    segments.push('no control characters');
+  } else {
+    const named = ordered
+      .slice(0, 3)
+      .map((entry) => `${entry.escape} x${entry.count} at byte ${entry.first}`);
+    const remaining = ordered.length - named.length;
+    segments.push(
+      `control characters: ${named.join(', ')}${remaining > 0 ? ` and ${remaining} more` : ''}`,
+    );
+  }
+
+  const leadingSpaces = /^ +/.exec(text)?.[0].length ?? 0;
+  const trailingSpaces = / +$/.exec(text)?.[0].length ?? 0;
+  const trailingTabs = /\t+$/.exec(text)?.[0].length ?? 0;
+  if (leadingSpaces > 0) segments.push(`leading space x${leadingSpaces}`);
+  if (trailingSpaces > 0) segments.push(`trailing space x${trailingSpaces}`);
+  if (trailingTabs > 0) segments.push(`trailing tab x${trailingTabs}`);
+
+  return segments.join(' - ');
+}
+
+/** The attribution sentence when the bound session id is known. */
+export function orderSessionAttribution(id: string): string {
+  const value = typeof id === 'string' ? id.trim() : '';
+  if (value === '') return 'Typed into the session you have open now.';
+  return `Typed into the session you have open now - ${value.slice(0, 8)}.`;
 }
 
 export interface OrderConfirmationProps {
@@ -107,6 +282,36 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
   const irreversible = !undoable;
   const confirmLabel = orderConfirmationConfirmLabel(label);
 
+  // The group's PRESENCE is decided by the DECLARATION (a registry READ), never
+  // by the invocation alone: an action declaring no payload arg keeps today's
+  // DOM exactly, which is the control that proves the block is conditional.
+  const declaresPayload =
+    readOrderAction(invocation.appId, invocation.actionId)?.args.some(
+      (argument) => argument.name === ORDER_PAYLOAD_ARG_NAME,
+    ) ?? false;
+
+  const rawPayload: unknown = declaresPayload
+    ? (invocation.args[ORDER_PAYLOAD_ARG_NAME] as unknown)
+    : undefined;
+  // Present = a string; missing = absent or not a string. `''` is a STRING and is
+  // therefore the ADMITTED empty payload (C4), not a missing one.
+  const payload = typeof rawPayload === 'string' ? rawPayload : null;
+  const payloadDeclared = declaresPayload;
+  const payloadMissing = payloadDeclared && payload === null;
+  const payloadEmpty = payload === '';
+  const payloadBytes = payload === null ? 0 : UTF8_ENCODER.encode(payload).length;
+
+  const rawSession: unknown = payloadDeclared
+    ? (invocation.args[ORDER_SESSION_ARG_NAME] as unknown)
+    : undefined;
+  const sessionId = typeof rawSession === 'string' ? rawSession : '';
+
+  const blockText = payloadMissing
+    ? ORDER_PAYLOAD_MISSING_GLYPH
+    : payloadEmpty
+      ? ORDER_PAYLOAD_EMPTY_GLYPH
+      : renderPayloadGlyphs(payload ?? '');
+
   return (
     <Dialog.Root
       role="dialog"
@@ -143,7 +348,9 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
           borderColor="border.default"
           borderRadius="md"
           boxShadow="shadow.dialog"
-          maxW="md"
+          // The dialog widens ONLY when the payload group renders, so a
+          // payload-less action's dialog is byte-identical to the shipped one.
+          maxW={payloadDeclared ? 'lg' : 'md'}
         >
           <Dialog.Header>
             <HStack gap="2" align="center">
@@ -171,8 +378,123 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
               </Text>
             </HStack>
 
+            {payloadDeclared ? (
+              <Box
+                mt="2"
+                p="2"
+                bg="bg.canvas"
+                borderWidth="1px"
+                borderColor="border.subtle"
+                borderRadius="4px"
+                display="flex"
+                flexDirection="column"
+                gap="6px"
+              >
+                <Text color="fg.muted" fontSize="11px" lineHeight="1.4">
+                  {ORDER_PAYLOAD_LABEL}
+                </Text>
+
+                {/*
+                  The verbatim block: the ONLY scroll region in the dialog, so
+                  the warning and the footer never leave the view. A `div` with
+                  `tabindex="0"` and NO click/key handler — a div has no
+                  activation behaviour, so Enter here confirms nothing.
+                */}
+                <chakra.div
+                  role="group"
+                  aria-label={ORDER_PAYLOAD_LABEL}
+                  tabIndex={0}
+                  data-order-payload={payload === null ? undefined : JSON.stringify(payload)}
+                  data-order-payload-bytes={payload === null ? undefined : payloadBytes}
+                  data-contrast-pair="canvas|default|fg-default"
+                  fontFamily="mono"
+                  fontSize="12px"
+                  lineHeight="1.6"
+                  color="fg.default"
+                  whiteSpace="pre-wrap"
+                  overflowWrap="anywhere"
+                  tabSize={4}
+                  maxHeight="132px"
+                  overflowY="auto"
+                  overflowX="hidden"
+                  overscrollBehavior="contain"
+                  _focusVisible={{
+                    outline: '2px solid',
+                    outlineColor: 'accent.focusRing',
+                    outlineOffset: '2px',
+                  }}
+                >
+                  {blockText}
+                </chakra.div>
+
+                {payloadMissing ? (
+                  <Text fontSize="12px" fontWeight="600" color="fg.default">
+                    {ORDER_PAYLOAD_MISSING_LINE}
+                  </Text>
+                ) : null}
+
+                {payloadEmpty ? (
+                  <Text fontSize="12px" fontWeight="600" color="fg.default">
+                    {ORDER_PAYLOAD_EMPTY_LINE}
+                  </Text>
+                ) : null}
+
+                {payload !== null ? (
+                  <Box
+                    borderTopWidth="1px"
+                    borderColor="border.subtle"
+                    pt="6px"
+                    fontFamily="mono"
+                    fontSize="12px"
+                    color="fg.default"
+                    data-order-submit={ORDER_SUBMIT_SEQUENCE_HEX}
+                  >
+                    {`Then Enter - \\x${ORDER_SUBMIT_SEQUENCE_HEX}, 1 byte.`}
+                  </Box>
+                ) : null}
+
+                {payload !== null ? (
+                  <Text
+                    fontFamily="mono"
+                    fontSize="11px"
+                    lineHeight="1.4"
+                    color="fg.muted"
+                    lineClamp={2}
+                    data-contrast-pair="canvas|default|fg-muted"
+                  >
+                    {describePayloadBytes(payload)}
+                  </Text>
+                ) : null}
+              </Box>
+            ) : null}
+
+            {payloadDeclared ? (
+              <Text
+                mt="3"
+                color="fg.muted"
+                fontSize="13px"
+                data-order-session={sessionId}
+              >
+                {sessionId === '' ? (
+                  orderSessionAttribution('')
+                ) : (
+                  <>
+                    {'Typed into the session you have open now - '}
+                    <chakra.span fontFamily="mono" fontSize="11px" title={sessionId}>
+                      {sessionId.slice(0, 8)}
+                    </chakra.span>
+                    .
+                  </>
+                )}
+              </Text>
+            ) : null}
+
             {irreversible ? (
-              <Box id={consequenceId} data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID} mt="2">
+              <Box
+                id={consequenceId}
+                data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
+                mt={payloadDeclared ? '4' : '2'}
+              >
                 {/* The warning is SEPARATE exposed text, never inside a button —
                     so no control's `aria-label` can hide it. */}
                 <Text color="status.error" fontSize="sm" fontWeight="600">
@@ -183,7 +505,10 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                 </Text>
               </Box>
             ) : (
-              <Box data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID} mt="2">
+              <Box
+                data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
+                mt={payloadDeclared ? '4' : '2'}
+              >
                 {/* Bound to the DECLARED `undoable` datum — not a promise about
                     what the registry will hold. */}
                 <Text color="fg.muted" fontSize="sm">

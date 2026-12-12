@@ -175,6 +175,77 @@ export function orderSupersededReply(appName: string, label: string): string {
   return `One thing at a time - ${what}${where} was not carried out. Ask me for it on its own.`;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Spec #3295 ST-6 — the terminal write path's refusal / outcome family        */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Every ZERO-BYTE outcome of the terminal write path begins with these three
+ * words, so a user reads the first phrase and knows whether anything reached
+ * their shell without parsing the rest (Spec #3295, `Byte-Faithful Disclosure`
+ * §7). Exported as a CONSTANT so a row asserts it by `startsWith` rather than by
+ * eyeballing six sentences.
+ *
+ * The one sentence that must NOT carry it is [`terminalOrderSettleLostReply`]:
+ * a faulted settle genuinely does not know whether bytes were written, and
+ * claiming nothing ran would be a lie.
+ */
+export const TERMINAL_NOTHING_TYPED_PREFIX = 'Nothing was typed - ';
+
+/**
+ * The CLOSED condition set the terminal write path can refuse in (Spec #3295
+ * binding names §10). Keyed to the published TOKENS, with `unreachable` split
+ * into TWO conditions on purpose: a webview boundary and a dead PTY are one
+ * token with two different facts and two different user next-actions, so they
+ * must never share a sentence.
+ */
+export type TerminalRefusalCondition =
+  | 'unestablished' // no whole binding / partial / another app / no terminal mounted here
+  | 'absent' // bound here, no live or selected session
+  | 'webview-unreachable' // bound, but the terminal renders in another window
+  | 'target-changed' // the session moved between the display and the run
+  | 'payload-rejected' // no string payload arrived
+  | 'audit-unavailable' // the record did not report exactly one row
+  | 'pty-unreachable'; // the PTY rejected the write (unknown session / no active writer)
+
+/**
+ * The sentence per condition, WITHOUT the shared prefix.
+ *
+ * A `Record` over the closed union, so a new condition is a COMPILE error until
+ * it is worded — there is no silent fallback sentence. No member reuses
+ * `orderRefusedUnknownReply`'s "can't carry out" wording (rule 2 / G-505): that
+ * is a different fault with a different next action.
+ */
+const TERMINAL_REFUSAL_SENTENCES: Readonly<Record<TerminalRefusalCondition, string>> = Object.freeze({
+  unestablished: 'Fredo has no terminal to type into.',
+  absent: 'that terminal has no session open.',
+  'webview-unreachable': 'that terminal is open in its own window.',
+  'target-changed': 'the terminal changed since I showed you the text.',
+  'payload-rejected': 'there was no text to send.',
+  'audit-unavailable': 'I could not record the run, so I did not type it.',
+  'pty-unreachable': 'that terminal session has closed.',
+});
+
+/**
+ * The ONE sentence for a typed terminal refusal. Zero bytes reached the shell in
+ * every one of these conditions, which is what the shared prefix states.
+ */
+export function terminalOrderRefusalReply(condition: TerminalRefusalCondition): string {
+  return `${TERMINAL_NOTHING_TYPED_PREFIX}${TERMINAL_REFUSAL_SENTENCES[condition]}`;
+}
+
+/**
+ * The sentence for a settle that FAULTED (an accepted run whose record could not
+ * be updated — `TerminalOrderSettleError`).
+ *
+ * Deliberately NOT prefixed: a faulted settle does not know whether the bytes
+ * reached the shell, so it states uncertainty and tells the user what to do
+ * instead of borrowing a zero-byte sentence it cannot prove.
+ */
+export function terminalOrderSettleLostReply(): string {
+  return 'I lost track of the run - check the terminal before retrying.';
+}
+
 /**
  * The confirmation's statement for an UNDOABLE change. It is bound to the
  * declared `undoable` datum (not a promise about what will be registered), and
