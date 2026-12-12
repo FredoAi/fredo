@@ -30,6 +30,13 @@
 > READ-BACK, never from the call's return value; `-DryRun` prints the resolved block. Run it as
 > `powershell -File .opencode/tests/companion-overlay/fixtures/window-control.ps1 ...`. A refusal
 > (exit 2) and a failed drive (exit 3) are DISTINCT readings — neither is a product PASS or FAIL.
+> **`RESULT=FAILED_DRIVE` / exit 3 is emitted by a SECOND instrument too**
+> (`fixtures/overlay-evidence.ps1`, the evidence instrument this suite also ships — #3389 extended its
+> `Turn` action): there exit 3 means the input was not delivered **or was not OBSERVED on the
+> receiving side**, with three additional `REASON=` codes (`delivered-text-not-observed`,
+> `receiving-element-absent`, `receiving-value-unreadable`). Read the code, not the token: a
+> `window-control.ps1` drive and an `overlay-evidence.ps1` drive are RULED differently, and neither
+> one is a product finding on its own. Rows F-36…F-48 are the second instrument's.
 >
 > **Every Rust leg runs through `cargo-isolated.ps1 -Verb test`** — the app is UP during the round and
 > holds the shared target dir's DLL, so a bare `cargo test` dies with `os error 32`.
@@ -224,13 +231,15 @@
 
 - [ ] **F-5 [live] + [seam] The AMENDED interactive seam: the composer opens on a real click, the window
       takes OS focus on the composer-open edge, and the product's own report names the focused input — the
-      typed turn/reply is DEFERRED to #3389.**
+      typed turn/reply is MEASURED by F-36…F-43 (the deferral to #3389 is DISCHARGED).**
       Spec #3383's AC-2 was **AMENDED 2026-12-10**: the interactive clause is now the composer-open/focus
-      handshake plus the product's `rendered`/`activeElement` report, and the end-to-end typed turn and its
-      reply are **DEFERRED to the instrument follow-up #3389** (OPEN, label `backlog` — *"…drive synthetic
-      keystrokes into a runtime-created WebView2 webview, so that an overlay's end-to-end turn is
-      verifiable"*). This row judges the amended seam and nothing more: it asserts NO reply text, NO
-      `replyTextLength > 0`, and NO `companion.injection` span.
+      handshake plus the product's `rendered`/`activeElement` report, and the end-to-end typed turn was
+      **DEFERRED to the instrument follow-up #3389** (*"…drive synthetic keystrokes into a
+      runtime-created WebView2 webview, so that an overlay's end-to-end turn is verifiable"*) — **that
+      follow-up has since landed the instrument and the deferral is discharged**: the typed-turn half is
+      measured by F-36…F-43 in this file, and #3383 remains UN-revised (its AC-2 stays narrowed; it is
+      not re-opened by this suite). This row judges the amended seam and nothing more: it asserts NO
+      reply text, NO `replyTextLength > 0`, and NO `companion.injection` span.
       Three steps, each an instrument run (record every exit code):
       (1) **activate the target** — `overlay-evidence.ps1 -Action Click -X <cx> -Y <cy>` at the target's
       centre (`cx = rect.x + rect.width/2`, `cy = rect.y + rect.height/2`, from
@@ -293,13 +302,22 @@
     (two-sided: `null` at mount and the focused test id after a real focus), and the Rust focus-edge pin
     `only_the_user_composer_open_edge_requests_focus`
     (`-ExtraArgs '--lib,--,companion_overlay'`). A green on them is never the live seam (G-429).
-  - **DEFERRED — a NAMED LIMITATION owned by #3389, never a PASS and never a FAIL-by-intent.** The typed
-    turn (`-Action Type` + `-Action Key -Key Enter`) and the reply on the overlay are OUT of this row. The
-    round-8 receipts localise the gap: the textarea IS the focused element, the overlay IS frontmost, 44
-    events were sent in BOTH Unicode and VK modes (a Type-only run included, so "Enter submitted and
-    cleared the field" is excluded), and the field stayed EMPTY. Do **NOT** record this leg as PASS
-    (nothing was typed) and do **NOT** record it as FAIL (the AC was amended, the mechanism is proven, the
-    instrument is the defect — G-414). Record it by name: **DEFERRED to #3389**.
+  - **The typed turn is NO LONGER DEFERRED — it is MEASURED by this suite's own rows (re-cut by #3389).**
+    The instrument limitation that forced the deferral is closed by `fixtures/overlay-evidence.ps1`'s
+    extended `Turn` action, and the delivery is measured in THIS file: **F-36** (the keyboard focus landed
+    on the child HWND), **F-37** (the text is read back from the receiving side, byte-equal), **F-38** (the
+    product's own `activeElement=` report from the same drive), **F-39** (the `-Mode Vk` paired control),
+    **F-40** (the `-WithholdDelivery` control reddens the same command), **F-42/F-43** (the two
+    `REASON=` branches). Those rows — not this one — carry #3383's deferred AC-2 interactive evidence
+    (recorded in #3389's `## Tests Run` verdict; #3383 is NOT revised, and nothing is written to its
+    timeline). **The history that made the deferral necessary is retained above and is not evidence
+    either way:** the round-8 receipts read `activeElement=fredo-companion-composer-input`, the overlay
+    frontmost, 44 events sent in BOTH Unicode and VK modes (a Type-only run included, so "Enter submitted
+    and cleared the field" is excluded), and the field stayed EMPTY — a sending-side success with a
+    receiving-side null. That reading is now a FAILED DRIVE F-37/F-40 must distinguish, not a permanent
+    limitation. **This row still judges the amended seam and NOTHING MORE:** it asserts no reply text, no
+    `replyTextLength > 0` and no `companion.injection` span, because the instrument stops at the submit key
+    and the reply is #3383's own observable.
   - **Control (FAIL):** a build whose composer-open edge never requests focus emits NO `composer-focus`
     line and no refusal either — the seam is not implemented; a build that requests focus on the SHOW path
     (the arrival steals the foreground) reddens the probe receipt's `FOREGROUND_AFTER=none` leg; a build
@@ -310,7 +328,11 @@
     while `composer-focus` claims a confirmed activation.
   - **Edge:** read the SETTLED composer-open state, never the transition instant (G-528). An instrument
     exit 2 (REFUSED) or 3 (FAILED_DRIVE) is a FAILED DRIVE, never a product FAIL — the input may simply not
-    have been delivered (the Windows foreground lock); record `CURSOR_AT` / `SENDINPUT_SENT`. If step (2)'s
+    have been delivered (the Windows foreground lock); record `CURSOR_AT` / `SENDINPUT_SENT`. **On the
+    evidence instrument (`-Action Turn`) exit 3 has a SECOND meaning as well** — the text was delivered but
+    not OBSERVED on the receiving side (`REASON=delivered-text-not-observed`,
+    `receiving-element-absent`, `receiving-value-unreadable`; rows F-36…F-43), so the ruling depends on the
+    `REASON=` code in the same block, never on the exit code alone. If step (2)'s
     click opens no composer (the capture shows the avatar only), record the leg UNVERIFIED-by-method with
     those readings, never a FAIL. A ~60 s auto-hide bounds every drive — take the capture immediately after
     step (2). The overlay's DOM is not injectable (`tauri_webview_*` times out on the runtime-created
@@ -402,7 +424,10 @@
     never re-shows leaves the post-restore capture empty while its transition line claims a show.
   - **Edge:** the harness refuses on an absent/ambiguous subject (exit 2) — a REFUSAL is a failed
     drive, never a PASS; `RESULT=FAILED_DRIVE` (exit 3) is a failed drive too, never a product
-    finding. Record the harness's `TARGET_HWND`, `TARGET_TITLE` and exit code. Do NOT attempt a capture
+    finding. **This row's instrument is `window-control.ps1`, whose exit 3 means only "the drive did
+    not land"** — the evidence instrument's exit 3 additionally covers "delivered but not OBSERVED"
+    (F-36…F-43); never port a `REASON=` expectation from one to the other. Record the harness's
+    `TARGET_HWND`, `TARGET_TITLE` and exit code. Do NOT attempt a capture
     of the HIDDEN window — its viewport is not the reading; the line + the report are.
 
 - [ ] **F-12 [live] The overlay HIDES when the target is no longer frontmost.**
@@ -886,3 +911,281 @@
     implementation from a refuse-everything one).
   - **Edge:** if the case does not exist at the tested tip, record it as an implementation gap against
     its owning sub-task — never a PASS and never a silent drop (G-531).
+
+## The INPUT route: synthetic keystrokes into a RUNTIME-CREATED webview (#3389)
+
+> **Seeded by Spec #3389** (QA Expert). Read base for this section: the planning tip `a29be334`.
+> Row ids `F-35`…`F-48` are **PROVISIONAL** — re-read this file's tail at the tested tip before
+> promoting them (G-549).
+>
+> **The instrument is the SAME fixture this file already ships** —
+> `fixtures/overlay-evidence.ps1` with its `Turn` action EXTENDED (child-HWND locate + focus
+> readback, the receiving-side UIA read, the `-WithholdDelivery` control arm, `-ReadbackTimeoutMs`).
+> Its BINDING contract — invocation string, receipt keys, `REASON=` codes, exit codes, "what it
+> will not do" — is the plan's `### API Contracts & Data Models`; these rows consume those names and
+> invent none.
+>
+> **Two receipt keys are DATA, never expectations.** `CHILD_HWND_CLASS` is RECORDED (whichever
+> Chromium child the click point resolved to — `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`,
+> …): the route's premise is `KEYBOARD_FOCUS_AFTER == CHILD_HWND`, so pinning a class prefix would
+> redden a correct implementation (G-271). Likewise a row names WHICH `REASON=` code it expects; a
+> different code is a different finding, not a near miss.
+>
+> **The read is read-only UI Automation, in the SAME process as the delivery** (`ValuePattern.Value`
+> getter, `LegacyIAccessiblePattern.Value` fallback). No row may move it into
+> `.opencode/scripts/window-a11y.ps1`: that file's #3244 reader contract bans `ValuePattern`,
+> `SetFocus` and `SendInput` and is pinned at `test-scripts.ps1:14235-14253`.
+>
+> **Test data and its owner.** The drive runs over `installed-<id>` with the overlay shown and the
+> composer open, in an isolated env (`dev-env.ps1 -Action Up -Spec 3389 -EnvId <id> -EnvSlot <n>
+> -RequireIsolation` → `<env-root>/manifest.json`) [shipped script]. The app pid comes from
+> `window-a11y.ps1 -List` [shipped script]. The composer point is
+> `hosting_screen_rect{hostingId:'companion-overlay'}` + the report's `avatar=` rect × scale
+> [shipped product]. `NONCE` is an **ALNUM-ONLY** literal of 4–32 chars, drawn fresh per round
+> [ST-3 fixes the shape]: `-Mode Vk` REFUSES punctuation (self-test control 5's
+> `Vk punct refused` arm), so a hyphenated nonce turns the Vk leg into an exit-2 usage refusal
+> rather than a delivery reading. `-WithholdDelivery` and `-ReadbackTimeoutMs` are **ST-1**'s
+> deliverables.
+
+- [ ] **F-35 [live] The composer's receiving element is REACHABLE before any typing (the read-only pre-flight).**
+      Resolve the app pid with `powershell -File .opencode/scripts/window-a11y.ps1 -List`, then with
+      the overlay shown and the composer OPEN run
+      `powershell -File .opencode/scripts/window-a11y.ps1 -ProcessId <app pid> -MaxNodes 1200`.
+  - **Expected:** the walk prints `TRUNCATED=0` and carries a node line whose control type is `Edit`
+    and whose name is exactly `Instruction for Fredo`; quote `NODES=` and the node line.
+  - **Control (FAIL):** the DEFECT world (composer not open / the overlay never shown / the wrong
+    pid) prints `NODES=<n>` with NO `Edit`+`Instruction for Fredo` line — and that must be recorded
+    as **UNVERIFIED (receiving element not reachable)**, never as a PASS. A `TRUNCATED=1` walk is
+    also a FAIL of this row: the node may sit beyond the cap, so its absence is not a reading.
+  - **Edge:** this pre-flight settles the CHEAP half of the route (the tree exists) before any
+    typing; it does NOT settle value exposure — F-43 owns that. Do not record F-35 as evidence that
+    text can be read.
+
+- [ ] **F-36 [live] The route proves its OWN premise: the keyboard focus landed on the CHILD HWND it targeted.**
+      One process:
+      `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE>`
+      where `<cx>,<cy>` is the composer point.
+  - **Expected:** `TOP_HWND=0x…` and `CHILD_HWND=0x…` are BOTH present and DIFFERENT;
+    `CHILD_HWND_CLASS` is NON-EMPTY (recorded verbatim); `FOCUS_SET=true`;
+    `KEYBOARD_FOCUS_AFTER` equals `CHILD_HWND`; `KEYBOARD_FOCUS_IS_CHILD=true`; exit 0.
+  - **Control (FAIL):** `CHILD_HWND=none` (the point resolved to the top-level window — the
+    instrument says so rather than guessing), `FOCUS_SET=false` (the `AttachThreadInput` + `SetFocus`
+    step did not land), or `KEYBOARD_FOCUS_IS_CHILD=false` with `KEYBOARD_FOCUS_AFTER=TOP_HWND` —
+    **that last one is the round-8 world of #3383**: the top-level window was frontmost, the DOM
+    activeElement was the input, 44 events were sent, and nothing was typed. It must read as a
+    FAILED DRIVE here, never as a pass with a plausible-looking receipt (G-476).
+  - **Edge:** a receipt that OMITS any of `TOP_HWND`/`CHILD_HWND`/`CHILD_HWND_CLASS`/`FOCUS_SET`/
+    `KEYBOARD_FOCUS_AFTER`/`KEYBOARD_FOCUS_IS_CHILD` is a CONTRACT break — record it as a finding
+    against ST-1, never as "the key was not applicable". `KEYBOARD_FOCUS_BEFORE` is recorded, not
+    asserted: on a composer that is already focused it legitimately reads the child.
+
+- [ ] **F-37 [live] The delivered text is OBSERVED on the receiving side, byte-equal, in the same process.**
+      The same single run as F-36 — one invocation prints both halves; read the whole receipt block.
+  - **Expected:** `ACTION=Turn`, `TYPING_MODE=Unicode`, `EXPECTED_TEXT=<NONCE>`,
+    `RECEIVING_ELEMENT=Instruction for Fredo`,
+    `RECEIVING_VALUE_SOURCE=UIA.ValuePattern` (or the contract's `UIA.LegacyIAccessible`),
+    `DELIVERED_TEXT=<NONCE>` (`-ceq`, case-sensitive, byte-equal), `DELIVERED_TEXT_LENGTH=<NONCE
+    length>`, `DELIVERY_MATCH=true`, `RESULT=OK`, exit 0.
+  - **Control (FAIL):** `DELIVERY_MATCH=true` while `DELIVERED_TEXT` is EMPTY (AC-2's literal
+    non-vacuity clause — an empty observed value is non-delivery), a one-byte difference between
+    `DELIVERED_TEXT` and `EXPECTED_TEXT` (a dropped/duplicated code unit reads differently from a
+    wrong element only in this comparison), `RECEIVING_VALUE_SOURCE=absent` (then F-43's branch
+    governs and the run MUST be exit 3), or `DELIVERY_MATCH=true` with `EXPECTED_TEXT` empty.
+  - **Edge:** the read must sit BETWEEN the typing and the submit key in the SAME process. A read
+    taken by a SECOND shell races the ~60 s auto-hide and reads `RECEIVING_ELEMENT=absent` on a
+    correct build — record that as a FAILED DRIVE of the row, never as a product finding.
+
+- [ ] **F-38 [live] The identity half comes from the PRODUCT's own report, from the SAME drive.**
+      After F-36/F-37, read the overlay's log lines inside the run's own time window:
+      `powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -Query "SELECT timestamp, level, message FROM telemetry_logs WHERE target = 'fredo::companion_overlay' ORDER BY timestamp DESC" -Manifest <env-root>/manifest.json`
+  - **Expected:** the composer-open `resized` line (the box change that opening the composer forces)
+    carries `activeElement=fredo-companion-composer-input`, AND the resting report line carries
+    `activeElement=none` — **both from this one drive**, so a stuck constant reddens one side — AND
+    one INFO line carries `reason="composer-focus"`.
+  - **Control (FAIL):** `activeElement=none` on the composer-open line (no focus was handed to the
+    input), or only the RESTING line carrying an `activeElement` value (the constant-defect world),
+    or NO line inside the run window (a line from an earlier session is stale and is not evidence).
+    A `reason="focus-unconfirmed"` WARN pair instead of `composer-focus` is the shipped REFUSED
+    control — record it as the environment finding it is (F-5 already owns that lever).
+  - **Edge:** the channel is the report, never an injected script — the overlay's JS channel is
+    wedged (`tauri_webview_*` times out). Quote the line verbatim WITH its timestamp, because R-4
+    binds this line to this drive.
+
+- [ ] **F-39 [live] The `-Mode Vk` PAIRED control separates "wrong focused element" from "WebView2 drops Unicode".**
+      A second process:
+      `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE> -Mode Vk`
+  - **Expected:** `TYPING_MODE=Vk`; `EXPECTED_EVENTS` and `TYPED_EVENTS` are EQUAL and non-zero
+    (self-test control 5 fixes the arithmetic: `Vk ab=4`, `Vk AB=8`, so `EXPECTED_EVENTS = 2 ×
+    len(NONCE)` for a lowercase alnum nonce); `DELIVERED_TEXT=<NONCE>`, `DELIVERY_MATCH=true`,
+    exit 0.
+  - **Control (FAIL):** the Unicode run (F-37) is RED and this Vk run is GREEN → the cause was the
+    Unicode event family, not the element; the Unicode run is GREEN and this one is RED with
+    `TYPED_EVENTS` short → the Vk event plan (an anonymous-key world) is the cause; BOTH red →
+    the cause is the focused element or the read, and neither typing mode is evidence of delivery.
+    A run that exits 2 with `REASON=vk-mode-unsupported-char` is a TEST-DATA defect (the nonce
+    carried punctuation), not a reading — re-draw an ALNUM nonce and re-run.
+  - **Edge:** `TYPING_MODE` must be in the receipt, or the two runs are indistinguishable after the
+    fact. `ProbeKey -Key Tab` is NOT a substitute for this row: it reads the virtual-key channel
+    back from a hook and can be `MATCH` while nothing reaches the textarea.
+
+- [ ] **F-40 [live] THE CONTROL — withholding the delivery must redden the SAME command, and must not press submit.**
+      Immediately after F-37, with the composer open and the same point:
+      `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE> -WithholdDelivery`
+  - **Expected:** `WITHHOLD_DELIVERY=true`, `DELIVERED_TEXT` EMPTY, `DELIVERED_TEXT_LENGTH=0`,
+    `DELIVERY_MATCH=false`, `RESULT=FAILED_DRIVE`, `REASON=delivered-text-not-observed`, **exit 3**,
+    AND the route's other half demonstrably still ran: `CLICK_EVENTS_SENT=<n>` equal to the planned
+    click events, `FOREGROUND_AFTER_CLICK=0x…` (NOT `none`), `FOCUS_SET=true`; AND **no
+    `KEY_EVENTS_SENT=` line** — a failed read must never fire a turn.
+  - **Control (FAIL):** `DELIVERY_MATCH=true`, `RESULT=OK`, exit 0, or a non-empty `DELIVERED_TEXT` —
+    any of those means the instrument can pass without delivery (AC-2's failure). `REASON=` absent,
+    or a different code, is a CONTRACT deviation, not the control. `FOREGROUND_AFTER_CLICK=none`
+    with the click short is the control failing for the WRONG reason: record the failing half and
+    re-run — a control that never reached the route it controls is vacuous (G-577). A
+    `KEY_EVENTS_SENT=` line reddens even when everything else reads correctly.
+  - **Edge:** `-WithholdDelivery` skips ONLY the typing events; if it also skipped the click or the
+    focus step, the receipt shows it (`CLICK_EVENTS_SENT`/`FOCUS_SET`) and the row records that as
+    an ST-1 defect. One process, one run — the control is EXECUTED, never asserted from the source.
+
+- [ ] **F-41 [structural] BOTH new self-test controls exist and neither is vacuous — the exact-match JUDGE (CONTROL 10) and the CR/LF/tab SANITISER (CONTROL 11).**
+      `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action SelfTest"`
+  - **Expected:** `EXITCODE=0`; **both** `CONTROL 10: PASS` and `CONTROL 11: PASS`; `SELFTEST: PASS
+    (11 controls passed)`; the CONTROL 10 text names its four arms — equal → true, differing → false,
+    empty EXPECTED → false, empty OBSERVED → false — and the CONTROL 11 text names the sanitiser's
+    reading (a value carrying CR, LF and TAB renders as ONE single-line `KEY=value` entry) with the
+    forged-second-line value among its arms. Quote BOTH control lines verbatim.
+  - **Control (FAIL):** the run reads `SELFTEST: PASS (9 controls passed)` **or** `SELFTEST: PASS
+    (10 controls passed)` — one of the two new controls is ABSENT, so the judge (or the sanitiser)
+    has NO reddening control, every F-37 green is uncorroborated and the plan's `DELIVERY_MATCH`
+    claim rests on an unexercised comparator — or `CONTROL 10:`/`CONTROL 11:` is missing from the
+    output, `SELFTEST: FAIL`, or `EXITCODE≠0`.
+    A judge that returns true for two empty strings is the specific defect the empty-arms exist to
+    catch: an empty observed value would then PASS a withheld run. A sanitiser that lets a CR through
+    is the defect CONTROL 11's forged-line arm catches: one receipt line becomes two, and a reader
+    parses a `KEY=value` the instrument never emitted.
+  - **Edge:** this row is `[structural]` and is NEVER evidence that delivery happened (G-583). It is
+    the two controls' own proof; F-37/F-40 carry the behaviour and the sanitiser's behavioural half
+    is CONTROL 11's reading, not this row's. If the case count is 11 but either control's arms are
+    not named, record a disclosure rather than a pass — a count alone does not show WHICH comparison
+    (or WHICH transform) the control performed.
+
+- [ ] **F-42 [live] The `receiving-element-absent` branch is a NAMED reading — never a PASS and never a submit.**
+      Induction lever: drive the SAME `Turn` at a point on the TARGET window instead of the
+      overlay's composer (`hosting_screen_rect{hostingId:'installed-<id>'}` centre), with the
+      overlay's composer CLOSED:
+      `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <tx> -Y <ty> -Text <NONCE>`
+  - **Expected:** exit 3; `REASON=receiving-element-absent`; `RECEIVING_ELEMENT=absent`;
+    `RECEIVING_VALUE_SOURCE=absent`; `DELIVERY_MATCH=false`; `RESULT=FAILED_DRIVE`; and NO
+    `KEY_EVENTS_SENT=` line.
+  - **Control (FAIL):** exit 0 with any `DELIVERY_MATCH=true` — in particular
+    `DELIVERY_MATCH=true` produced by comparing an EMPTY observed value against an EMPTY expected
+    one (the vacuity AC-2 forbids) — or `REASON=delivered-text-not-observed` (the wrong branch: the
+    element was never found, so no value was ever read; the two codes name different worlds), or a
+    submit line present (a turn fired on input the instrument never saw).
+  - **Edge:** this is also the reading a read taken AFTER the ~60 s auto-hide produces on a correct
+    build — so the code is a FAILED DRIVE of THAT drive, and the round's ruling on it depends on
+    WHICH cause the receipt shows (`CURSOR_AT`, `CLICK_EVENTS_SENT`, `FOREGROUND_AFTER_CLICK` are
+    all present in the same block). If the composer never opened at the click point, that is a
+    premise failure of the row's setup, not this branch.
+
+- [ ] **F-43 [live] The `receiving-value-unreadable` branch: absence is a READING, and the route never turns absence into a pass.**
+      No in-repo lever manufactures "the tree is reachable but the value is not exposed" — this row
+      reads whatever the BUILD under test exposes, from F-37's own receipt:
+      `RECEIVING_VALUE_SOURCE=` and the exit code.
+  - **Expected — ONE of two named worlds, both honest:**
+    (i) `RECEIVING_VALUE_SOURCE=UIA.ValuePattern` (or `UIA.LegacyIAccessible`) with
+    `DELIVERY_MATCH=true` and exit 0 — the value is exposed and the route works; or
+    (ii) `RECEIVING_VALUE_SOURCE=absent` with `RECEIVING_ELEMENT=Instruction for Fredo`,
+    `RESULT=FAILED_DRIVE`, `REASON=receiving-value-unreadable`, exit 3 — the tree is reachable and
+    the VALUE is not. Shape (ii) is the plan's declared UNVERIFIED mechanism coming back NEGATIVE:
+    record it, and the round states that the route falls through to the issue's declared fallback
+    (the documented operator lever) as a PO-visible route change — never a silent PASS.
+  - **Control (FAIL):** `RECEIVING_VALUE_SOURCE=absent` while `RESULT=OK`/exit 0/`DELIVERY_MATCH=true`
+    — absence coerced to success, which is exactly the reading #3383's round 8 could not
+    distinguish; `RECEIVING_ELEMENT=absent` together with a `RECEIVING_VALUE_SOURCE` that is NOT
+    `absent` (no element was found, so no source can be named — a fabricated source); or a
+    `DELIVERED_TEXT` that demonstrably came from another channel than the named source.
+  - **Edge:** the two worlds are BOTH acceptable outcomes of the row and they are NOT
+    interchangeable: (i) is a PASS of R-1, (ii) is a FAILED DRIVE that must be recorded as such.
+    A round that reports (ii) as "not applicable" has converted a negative mechanism fact into a
+    missing measurement.
+
+- [ ] **F-44 [structural] AC-3: the invocation is the SHIPPED form and `opencode.json` did not change.**
+      `git diff --stat origin/main -- opencode.json` and read the tester's allow rule at
+      `opencode.json:452`.
+  - **Expected:** the diff over `opencode.json` is EMPTY; the rule is exactly
+    `powershell -File .opencode/tests/*` (population: the tester's `.opencode/tests` shell rule —
+    **one** rule, quoted, executed count 1); every command in this section is spelled
+    `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 …`.
+  - **Control (FAIL):** any non-empty diff over `opencode.json` (a permission addition rode the
+    branch — AC-3 allows one only if DECLARED in the same change, and this plan declares none), or
+    an invocation carrying `-NoProfile` between `powershell` and `-File` (that string is NOT
+    covered by `powershell -File .opencode/tests/*`, so the row would be undrivable while looking
+    runnable), or an invocation of the instrument from `.opencode/scripts/` (that tree is allowed
+    script-BY-NAME only).
+  - **Edge:** this row is the ALLOW-rule half. It proves the string matches — it does not prove
+    the run succeeds; F-45 does, by running it.
+
+- [ ] **F-45 [live] AC-3: the instrument IS runnable by the Tester as shipped — executed, not read off the allowlist.**
+      Population: the two runs of this section's driving rows — F-37 (subject, exit 0) and F-40
+      (control, exit 3), **2 runs**, each a `powershell -File .opencode/tests/…` invocation from the
+      Tester's own shell.
+  - **Expected:** both invocations ran with NO permission prompt and NO sandbox refusal; F-37
+    exited 0 and F-40 exited 3; the receipt blocks are captured in the verdict.
+  - **Control (FAIL):** either invocation is refused by the sandbox — then AC-3 is unmet: record the
+    refusal VERBATIM (the exact command string and the refusal text) and re-cut the row, never a
+    PASS by reading the rule. A denied `powershell -File .opencode/tests/*` under the tester's own
+    role is an escalation, and the plan's zero-grant premise is falsified.
+  - **Edge:** the Tester holds `powershell -File .opencode/scripts/run-exitcode.ps1*` for
+    exit-code-bearing commands, but the instrument must ALSO be runnable in its bare form — a role
+    that can only reach it through a wrapper has not shown AC-3's "as shipped". F-41 uses the
+    wrapper (the self-test's exit code is the reading there); F-37/F-40 use the bare form.
+
+- [ ] **F-46 [live] AC-4: the deferred AC-2 evidence is RECORDED for #3383 by the round's own verdict.**
+      Read the POSTED `## Tests Runs` verdict for #3389 (a non-draft artifact).
+  - **Expected:** the verdict quotes, for ONE drive: `DELIVERED_TEXT=<NONCE>`,
+    `CHILD_HWND=0x…`, `KEYBOARD_FOCUS_AFTER=0x…` (equal to `CHILD_HWND`), and the
+    `activeElement=fredo-companion-composer-input` log line WITH its timestamp from F-38 — and it
+    names **#3383** as the consumer of that evidence.
+  - **Control (FAIL):** any of the four quoted from a DIFFERENT drive (a timestamp outside the run
+    window), the `activeElement` line quoted without its timestamp (unbindable to a drive), a claim
+    about REPLY text or `replyTextLength > 0` (the instrument stops at the submit key — that is
+    #3383's own observable), or a verdict that still describes the typed turn as deferred/waived.
+  - **Edge:** #3383 is NOT revised by #3389 (the PO recorded that explicitly), so this row writes
+    NOTHING to #3383's timeline; the evidence lives in #3389's verdict by the PO's decision. A
+    `## Status` comment on #3383 is not a route (that prefix is reserved for blockers/escalations).
+
+- [ ] **F-47 [structural] The durable re-cut landed: F-5's deferral and the three exit-3 sentences cite THIS instrument.**
+      Read this file's F-5 (`:296-302` at the read base) and the three `FAILED_DRIVE` sentences
+      (`:29`, `:312`, `:404` at the read base) at the TESTED tip.
+  - **Expected:** F-5's `DEFERRED to #3389` clause is REWRITTEN (not annotated beside the old
+    sentence) to point at this section's rows `F-36`…`F-43` and to say the mechanism is now
+    MEASURED rather than waived; the three exit-3 sentences each name the SECOND instrument that
+    emits `RESULT=FAILED_DRIVE` (`fixtures/overlay-evidence.ps1`) and the extended meaning (exit 3
+    also covers "the delivered text was not OBSERVED", with its three new `REASON=` codes).
+  - **Control (FAIL):** a sentence still reads `RESULT=FAILED_DRIVE`/exit 3 with only the
+    sending-side meaning (the reader then treats an unobserved delivery as a product FAIL); F-5
+    still reads `DEFERRED to #3389` with no pointer (an appended note beside the old sentence is an
+    ANNOTATION, not a re-cut — G-555); or the re-cut claims the instrument proves the turn END-TO-END
+    (it stops at the submit key).
+  - **Edge:** the three sentences are about TWO different instruments — `window-control.ps1` also
+    emits `RESULT=FAILED_DRIVE` (`:246`, `:298`, `:473`) and is deliberately untouched by this
+    spec. The re-cut must say which instrument each sentence is about, or a future reader will
+    "repair" the harness's own code meaning.
+
+- [ ] **F-48 [structural] The instrument's FROZEN surface and its harness pins survive the extension.**
+      `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/test-scripts.ps1"`
+  - **Expected:** `EXITCODE=0`; the summary block's `Total:` and `Passed:` are EQUAL (population: the
+    harness's whole script set — quote both numbers, G-524); `All pipeline scripts validated.` is
+    printed; and the three `overlay-evidence:` pins are among the PASS lines — the self-test pin, the
+    closed-action-set/seam pin (which pins the EXACT `ValidateSet` string, the four seam absences,
+    the fixed `capture_native_screenshot` command and the `execute_js` absence) and the pointer-width
+    / ABI pin (`Assert-InputLayout` at ≥ 5 call sites, `CONTROL 9:` present).
+  - **Control (FAIL):** a failed pin (the harness names it), `Total:` ≠ `Passed:`, or a seam pin
+    that now reddens — e.g. the extension adds a parameter named `$Command`/`$Script`/`$Expression`/
+    `$Code`, or an `Invoke-Expression`/`Invoke-Command`/`Start-Process` call, or a new action (which
+    breaks the pinned `ValidateSet` string). A `Start-Process` in particular would move the work into
+    a SECOND shell and destroy the single-process premise F-37/F-40 depend on.
+  - **Edge:** read the pin NAMES, not only the exit code: the harness's own population includes
+    every role playbook and script, so a green over a changed population is not this row's claim —
+    the claim is the three `overlay-evidence:` pins. The harness is the ONE instrument that evaluates
+    them (G-571).
