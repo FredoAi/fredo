@@ -431,7 +431,8 @@
 
   **Expected:** all three stops observed within four presses; each read returns `focusVisible: true`,
   `outlineStyle: "solid"`, `outlineWidth: "2px"`, `outlineOffset: "2px"`, `outlineColorNorm` equal to
-  `ringTokenNorm` (the resolved `--accent-strong`, i.e. `accent.focusRing`, `system.ts:289`), the
+  `ringTokenNorm` (the resolved `--accent-strong` — `accent.focusRing` maps to it, `contract/tokens.ts:30`,
+  asserted at `globalFocusVisible.test.ts:222`), the
   screenshot shows a ring on each, and `inDialog: true` — in BOTH `dark` and `light-default`. Initial
   focus is Cancel, never Confirm and never the block.
 
