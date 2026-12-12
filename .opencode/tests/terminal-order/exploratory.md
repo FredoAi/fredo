@@ -72,3 +72,42 @@
 - With the lever UNARMED, attempt `order_skill_lever_take`: is it inert (`armed:false`) and does the
   product dispatch nothing? This is the control every armed run depends on — a green armed run beside
   an unmeasured unarmed one proves nothing.
+
+---
+
+## The READ half (#3421) — the bound and the disclosure
+
+- **The boundary itself.** Fill the buffer so that `get_pty_buffer().length` reads exactly 1024, then
+  1023, then 1025. Does `truncated` flip exactly at the boundary (true only above 1024), and does the
+  sentence at 1024 claim nothing was clipped? (The bound is inclusive — a `>=` comparison in the code
+  would clip a buffer that fits, and F-54/F-55 would both still look plausible.)
+- **A cut in the middle of a character.** Place a multi-byte character so that its lead byte sits at
+  offset 1022. Does the decoded tail start on a character boundary, or does a replacement character
+  appear as the first rendered glyph? And does `returnedBytes` still read 1024 (raw bytes) while the
+  rendered character count is smaller — the plan says that is not a contradiction, so check that the
+  sentence does not read like one.
+- **A two-kilobyte single line with no newline.** Is the disclosure still the FIRST thing in the
+  sentence, and does the ticker's one-clamped row show the attribution rather than a wall of bytes?
+  Does the reply bubble scroll, clip, or grow the bubble (which would be a surface the plan has not
+  counted)?
+- **A tail that ends mid-escape.** Put an unterminated OSC sequence (`ESC ] …` with no BEL/ST) inside
+  the last 1024 bytes. Is it stripped, or does it leak control bytes into the rendered sentence?
+- **The buffer is a moving target.** Read while the shell is still producing output: is `retainedBytes`
+  a snapshot taken before the decode, and does the `get_pty_buffer` receipt taken a second later still
+  contain the same tail? A read that reports a length it never saw is the same "claims more than it was
+  given" defect at a smaller scale.
+- **The 256 KiB ceiling.** Grow a session to the buffer cap and read: is `retainedBytes` at the cap,
+  `returnedBytes` still bounded, and does the read allocate a bounded copy rather than copying the whole
+  buffer (watch the reply latency)?
+- **A session that ends mid-read.** Close the bound session between the target resolve and the pty
+  call. Is the reading `unreadable` (a transport fault, F-57's world) or `absent` (addressability)? The
+  two sentences are different and the user's next action is different.
+- **Two reads in one turn.** Dispatch two reads in the same generation. Does the second behave like a
+  displaced order (`One thing at a time …`) or does the turn funnel allow both? Either answer is a
+  finding worth recording against the plan's funnel.
+- **A read beside a write in the same turn.** Does the read count as a turn step that displaces the
+  write (or the reverse)? The write must still be the step that runs.
+- **What is actually SPOKEN.** The read's sentence carries up to ~1 KiB of terminal output to the speech
+  channel. Is that a bounded utterance (one sentence, no runaway), or does the companion speak a
+  thousand raw bytes of build log?
+
