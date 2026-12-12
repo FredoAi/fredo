@@ -36,27 +36,34 @@ pub(crate) fn clear_comment_cache(issue: u32) {
 }
 
 
-pub(crate) fn issue_comments_partitioned(issue: u32) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let comments: Vec<serde_json::Value> = {
+/// The issue's comments from the READ-side cache, with the read FAILURE PROPAGATED.
+///
+/// `issue_comments_partitioned` deliberately folds an unreadable timeline to an EMPTY
+/// one (every evidence reader must still answer), but a DECIDING caller may not: the
+/// machine-close proof must distinguish "no comment names this commit" from "the
+/// comments could not be read" (G-523), so this helper keeps the third state. One gh
+/// invocation per process either way — the cache is shared.
+pub(crate) fn read_issue_comments(issue: u32) -> anyhow::Result<Vec<serde_json::Value>> {
+    {
         let cache = comment_cache();
-        let hit = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&issue).cloned();
-        match hit {
-            Some(v) => v,
-            None => {
-                // `--json comments` ONLY (#3304): gh rejects `--comments` together
-                // with `--json` ("specify only one of --comments or --json"), and the
-                // swallowed error read the whole timeline as empty.
-                let json = run_gh(&[
-                    "issue", "view", &issue.to_string(), "--json", "comments",
-                ])
-                .unwrap_or_else(|_| "{\"comments\":[]}".to_string());
-                let parsed: serde_json::Value = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
-                let arr = parsed.get("comments").and_then(|c| c.as_array()).cloned().unwrap_or_default();
-                cache.lock().unwrap_or_else(|p| p.into_inner()).insert(issue, arr.clone());
-                arr
-            }
+        if let Some(v) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&issue).cloned() {
+            return Ok(v);
         }
-    };
+    }
+    // `--json comments` ONLY (#3304): gh rejects `--comments` together
+    // with `--json` ("specify only one of --comments or --json"), and the
+    // swallowed error read the whole timeline as empty.
+    let json = run_gh(&["issue", "view", &issue.to_string(), "--json", "comments"])?;
+    let parsed: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|e| anyhow::anyhow!("the issue comments payload was not parseable JSON: {}", e))?;
+    let arr = parsed.get("comments").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    comment_cache().lock().unwrap_or_else(|p| p.into_inner()).insert(issue, arr.clone());
+    Ok(arr)
+}
+
+
+pub(crate) fn issue_comments_partitioned(issue: u32) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let comments = read_issue_comments(issue).unwrap_or_default();
     let mut trusted = Vec::new();
     let mut flagged = Vec::new();
     for c in &comments {
@@ -953,6 +960,78 @@ clear_comment_cache(issue);
 }
 
 
+/// Does `body` name the commit `commit`?
+///
+/// "Names" is a 7–40-character ASCII-hex RUN at a token boundary, where either side is a
+/// prefix of the other — so a comment quoting the SHORT sha names a commit declared in
+/// full (and vice versa), while a digit run inside prose, a PR number, or a word that
+/// merely CONTAINS a sha never counts. Case-insensitive: git's hex is case-blind.
+fn body_names_commit(body: &str, commit: &str) -> bool {
+    let commit = commit.to_ascii_lowercase();
+    let mut run = String::new();
+    for ch in body.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_hexdigit() {
+            run.push(ch.to_ascii_lowercase());
+        } else {
+            if (7..=40).contains(&run.len()) && (commit.starts_with(&run) || run.starts_with(&commit)) {
+                return true;
+            }
+            run.clear();
+        }
+    }
+    false
+}
+
+
+/// The MACHINE-CLOSE proof, half 1: the declared commit is ON THE TRUNK.
+///
+/// `done` is not earned by a role asserting the work is finished; it is earned by a
+/// commit that actually landed. The ancestry read is the measurement, and it FAILS
+/// CLOSED: an unreadable/unknown object takes the same refusal arm as an off-trunk
+/// commit, because neither is a landed change (the refusal names the commit and the
+/// remedy — land it through `land-machine-pr`).
+fn machine_landing_commit_on_trunk(commit: &str) -> Result<(), String> {
+    if !(7..=40).contains(&commit.len()) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "`--maint {}` is not a commit sha — a machine close must DECLARE the landed commit as a bare 7–40 hex-character sha, so the record names what it closes on",
+            commit
+        ));
+    }
+    // Refresh the trunk ref best-effort: a failed fetch is not evidence the commit is
+    // off-trunk, and the ancestry read below is the measurement that decides.
+    let _ = run_cmd("git", &["fetch", "origin", "main"]);
+    match run_cmd("git", &["merge-base", "--is-ancestor", commit, "origin/main"]) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(format!(
+            "the declared landing commit `{}` is NOT reachable from `origin/main`, so the work it claims to record is not on the trunk. A machine close is earned by a landed commit, never by a role asserting the work is finished — if it is not on `main` yet, land it through `land-machine-pr` first, then close on the merged commit",
+            commit
+        )),
+    }
+}
+
+
+/// The MACHINE-CLOSE proof, half 2: a POSTED landing-evidence comment names the commit.
+///
+/// `Ok(Some(body))` = the evidence comment; `Ok(None)` = a MEASURED absence (the
+/// timeline was read and no trusted comment names it); `Err` = the timeline could not be
+/// read, which is NEVER folded into "no evidence" (G-523) — the caller refuses naming
+/// the unmeasured read.
+fn machine_landing_evidence(issue: u32, commit: &str) -> anyhow::Result<Option<String>> {
+    // Prove READABILITY first, so an unreadable timeline takes the measurement-failure
+    // arm instead of reading as an empty evidence set.
+    read_issue_comments(issue).map_err(|e| anyhow::anyhow!(
+        "could not read #{}'s comments to verify the landing-evidence precondition, so the evidence set is UNMEASURED: {}",
+        issue, e
+    ))?;
+    let (trusted, flagged) = issue_comments_partitioned(issue);
+    flag_untrusted_comments(issue, &flagged);
+    Ok(trusted.iter().find_map(|c| {
+        let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
+        if body_names_commit(body, commit) { Some(body.trim().to_string()) } else { None }
+    }))
+}
+
+
 /// `close-issue` — moved VERBATIM out of the dispatcher (ST-5 / AC2). The command
 /// module applies the actor gate; this is the flow body.
 pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
@@ -962,37 +1041,113 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     if to_str != "done" && to_str != "canceled" {
         anyhow::bail!("close-issue --to-phase must be done|canceled");
     }
+    // TWO DISJOINT CHANNELS, ONE ACTION. `ACTION_SPECS` admits both roles because it
+    // gates the ACTION, never its arguments, so the role/argument pairing is enforced
+    // HERE in both directions: the orchestrator closes a completed SPEC (cleanup, the
+    // spec's gates); the machinist closes a LANDED MACHINE EDIT (any phase, NO spec
+    // gate, earned by the two proofs below). Neither role may use the other's channel.
+    //
+    // WHY THIS EXISTS: a machine edit belongs to no spec, and the doctrine is that it
+    // must not ride a spec's gate. Before this channel the only `done` path ran through
+    // cleanup ← post-audit ← audit ← testing ← implementation ← planning, so a landed,
+    // verified machine edit could never be closed and accumulated forever as an open
+    // `backlog` issue with its evidence comment sitting on the timeline.
+    let maint_supplied = a.maint.is_some();
+    let maint_commit: Option<String> = a.maint.as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let machine_close = maint_commit.is_some();
+    if maint_supplied && !machine_close {
+        let msg = "`--maint` requires the landed commit it declares (a bare 7–40 hex-character sha) — a blank declaration names nothing".to_string();
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    if machine_close && a.actor != "machinist" {
+        let msg = format!(
+            "`--maint` closes a LANDED MACHINE EDIT and is machinist-only (actor `{}` may not use it) — a completed spec is closed by the orchestrator from cleanup",
+            a.actor
+        );
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    if !machine_close && a.actor == "machinist" {
+        let msg = "the machinist closes a machine edit ONLY with `--maint <commit>` (the landed-commit proof) — the spec close is the orchestrator's, from cleanup".to_string();
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
+    if machine_close && to_str != "done" {
+        let msg = "`--maint` closes as done only — the declared landing commit proves a DONE close; a machine edit is not abandoned through it".to_string();
+        append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+        println!("BLOCKED: {}", msg);
+        return Ok(());
+    }
     if to_str == "done" {
-        // A feature closes as done from the Cleanup phase (teardown complete;
-        // the SI's success audit verdict was already recorded as the audit →
-        // post-audit gate, and the post-audit ran before cleanup). Sub-issues
-        // were removed — the plan issue is closed alongside
-        // the feature by the cleanup close only (it never holds a phase label).
-        if phase != Phase::Cleanup {
-            let msg = format!("issue is in {}, only cleanup-phase features can close as done", phase.as_str());
-            append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
-            println!("BLOCKED: {}", msg);
-            return Ok(());
-        }
-        let (ok, reason) = exit_guard_passes(Phase::Cleanup, issue);
-        if !ok {
-            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &reason)?;
-            println!("BLOCKED: {}", reason);
-            return Ok(());
-        }
-        // Guardrail (Spec #1499 false-PASS): the `done` close path must not
-        // bypass the verification checks that audit-record enforces.
-        let (_, _, _, _, verification_ok, vreason, vnotes) = verification_status_with_notes(issue);
-        if !verification_ok {
-            let msg = format!("cannot close as done: {}", vreason);
-            append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
-            println!("BLOCKED: {}", msg);
-            return Ok(());
-        }
-        // A tolerance that passes SILENTLY is indistinguishable from a check
-        // that never ran (#3243): state the acceptance in the output.
-        for n in &vnotes {
-            println!("NOTE: {}", n);
+        if let Some(commit) = &maint_commit {
+            // MACHINE CLOSE — NO spec gate. The change belongs to no spec, so it must
+            // not ride one; the phase is irrelevant (a machine edit is not on a phase
+            // chain). The two proofs ARE the gate, and both must hold.
+            if phase == Phase::Done {
+                let msg = "issue is already in done — nothing to close".to_string();
+                append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+            if let Err(reason) = machine_landing_commit_on_trunk(commit) {
+                append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &reason)?;
+                println!("BLOCKED: {}", reason);
+                return Ok(());
+            }
+            match machine_landing_evidence(issue, commit) {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let msg = format!(
+                        "no posted landing-evidence comment names the declared commit `{}`. The second proof is the record: post ONE comment naming the landing (the PR / merged commit and the paths it carried — `--action comment --prefix Status`) and re-run. A machine close is earned by a commit on the trunk AND a comment that names it, never by a role asserting the work is finished",
+                        commit
+                    );
+                    append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+                    println!("BLOCKED: {}", msg);
+                    return Ok(());
+                }
+                Err(e) => {
+                    append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &e.to_string())?;
+                    println!("BLOCKED: {}", e);
+                    return Ok(());
+                }
+            }
+        } else {
+            // SPEC CLOSE. A feature closes as done from the Cleanup phase (teardown
+            // complete; the SI's success audit verdict was already recorded as the
+            // audit → post-audit gate, and the post-audit ran before cleanup).
+            if phase != Phase::Cleanup {
+                let msg = format!("issue is in {}, only cleanup-phase features can close as done", phase.as_str());
+                append_event(issue, "close-issue", &a.actor, phase.as_str(), "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+            let (ok, reason) = exit_guard_passes(Phase::Cleanup, issue);
+            if !ok {
+                append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &reason)?;
+                println!("BLOCKED: {}", reason);
+                return Ok(());
+            }
+            // Guardrail (Spec #1499 false-PASS): the `done` close path must not
+            // bypass the verification checks that audit-record enforces.
+            let (_, _, _, _, verification_ok, vreason, vnotes) = verification_status_with_notes(issue);
+            if !verification_ok {
+                let msg = format!("cannot close as done: {}", vreason);
+                append_event(issue, "close-issue", &a.actor, "cleanup", "blocked", &msg)?;
+                println!("BLOCKED: {}", msg);
+                return Ok(());
+            }
+            // A tolerance that passes SILENTLY is indistinguishable from a check
+            // that never ran (#3243): state the acceptance in the output.
+            for n in &vnotes {
+                println!("NOTE: {}", n);
+            }
         }
     } else if phase == Phase::Done {
         // canceled: allowed from any phase except done.
@@ -1003,17 +1158,39 @@ pub(crate) fn close_issue_flow(a: &ActionArgs) -> anyhow::Result<()> {
     }
     let reason = if to_str == "done" { "completed" } else { "not planned" };
     if to_str == "done" {
-        // Swap cleanup → done so the issue carries the `done` label, and
-        // record the phase transition (cleanup → done). The issue is NOT
-        // closed by the machine — the human closes it manually after human
-        // review (done = pipeline-complete + awaiting human close).
-        swap_phase_label(issue, Phase::Cleanup, Phase::Done)?;
+        if let Some(commit) = &maint_commit {
+            // MACHINE CLOSE tail — the spec's teardown/outcome artefacts do not apply.
+            // The issue carries the `done` label and stays OPEN for the human (same
+            // contract as a spec close). The terminal event is the SAME `close-issue`
+            // record every reader already understands (health / improvement / cycle),
+            // carrying `closed_as: done` plus the declared landing `maint` commit, so a
+            // later reader can join the close to the trunk commit it was earned by.
+            swap_phase_label(issue, phase, Phase::Done)?;
+            if release_root_lease(issue) {
+                println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
+            }
+            append_event_attrs(issue, "phase.completed", &a.actor, phase.as_str(), "success",
+                &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", "done")])?;
+            append_event_attrs(issue, "phase.started", &a.actor, "done", "success",
+                "started done", &[("phase", "done"), ("from", phase.as_str())])?;
+            // Mirror the done status onto the project Status field (issue stays OPEN).
+            let _ = sync_project_status(issue, "done");
+            println!("MACHINE CLOSE -> DONE: #{} labeled done on landed commit {} (issue left OPEN for human close)", issue, commit);
+            append_event_attrs(issue, "close-issue", &a.actor, phase.as_str(), "success",
+                &format!("labeled done on landed commit {}, awaiting human close ({})", commit, to_str),
+                &[("closed_as", to_str), ("maint", commit)])?;
+            return Ok(());
+        }
+        // SPEC CLOSE tail. Swap cleanup → done so the issue carries the `done` label,
+        // and record the phase transition. The issue is NOT closed by the machine — the
+        // human closes it manually after human review.
+        swap_phase_label(issue, phase, Phase::Done)?;
         // M1 ROOT LEASE: the spec closed — release (never inferred).
         if release_root_lease(issue) {
             println!("ROOT LEASE RELEASED: #{} no longer holds the repo root (closed as done)", issue);
         }
-        append_event_attrs(issue, "phase.completed", &a.actor, "cleanup", "success", "completed cleanup", &[("phase", "cleanup"), ("to", "done")])?;
-        append_event_attrs(issue, "phase.started", &a.actor, "done", "success", "started done", &[("phase", "done"), ("from", "cleanup")])?;
+        append_event_attrs(issue, "phase.completed", &a.actor, phase.as_str(), "success", &format!("completed {}", phase.as_str()), &[("phase", phase.as_str()), ("to", "done")])?;
+        append_event_attrs(issue, "phase.started", &a.actor, "done", "success", "started done", &[("phase", "done"), ("from", phase.as_str())])?;
         // Deterministic ad-hoc-script surfacing (#3077): re-run at the close
         // so the printed list + the `ad-hoc-scripts` event reflect the final
         // scratch tree even when the cleanup entry predates it. Additive and

@@ -40,6 +40,13 @@ pub(crate) enum ActionGate {
 
 
 pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
+    // `close-issue` admits TWO roles because it serves two DISJOINT channels, and the
+    // action gate can only see the action: the orchestrator closes a completed SPEC
+    // (`--to-phase done` from cleanup, or `canceled`); the machinist closes a LANDED
+    // MACHINE EDIT (`--to-phase done --maint <commit>`, any phase, no spec gate, earned
+    // by a commit on `origin/main` + a comment naming it). `close_issue_flow` enforces
+    // the role/argument pairing in BOTH directions, so neither role can use the other's
+    // channel — this gate is the admission, not the whole contract.
     ActionSpec { name: "context", gate: ActionGate::Any },
     ActionSpec { name: "create-issue", gate: ActionGate::Roles(&["product-owner"]) },
     ActionSpec { name: "edit-issue", gate: ActionGate::Roles(&["product-owner", "orchestrator"]) },
@@ -51,7 +58,7 @@ pub(crate) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec { name: "transition", gate: ActionGate::Roles(&["orchestrator"]) },
     ActionSpec { name: "block", gate: ActionGate::Roles(&["orchestrator", "developer", "tester"]) },
     ActionSpec { name: "unblock", gate: ActionGate::Roles(&["orchestrator", "developer", "tester"]) },
-    ActionSpec { name: "close-issue", gate: ActionGate::Roles(&["orchestrator"]) },
+    ActionSpec { name: "close-issue", gate: ActionGate::Roles(&["orchestrator", "machinist"]) },
     ActionSpec { name: "create-worktree", gate: ActionGate::Roles(&["developer"]) },
     ActionSpec { name: "remove-worktree", gate: ActionGate::Roles(&["developer"]) },
     ActionSpec { name: "update-plan", gate: ActionGate::Roles(&["orchestrator"]) },

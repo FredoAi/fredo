@@ -9875,6 +9875,94 @@ Test-Script "Cleanup phase: done-close gated to cleanup" {
   }
 }
 
+# The MACHINE-CLOSE channel (#3392 follow-up): a landed machine edit belongs to NO
+# spec, so it must not ride a spec's gate — and it must still be closeable. Before
+# this, `done` was reachable only through cleanup ← post-audit ← audit ← testing ←
+# implementation ← planning, so a verified machine batch could never leave `backlog`.
+# `close-issue --to-phase done --maint <commit>` closes it from ANY phase, and `done`
+# is EARNED by two proofs: the declared commit is reachable from `origin/main`, AND a
+# POSTED landing-evidence comment names it. Neither a role's assertion nor a comment
+# alone can close it.
+Test-Script "machine close: done is earned by an on-trunk commit + a comment naming it" {
+  $url = Mock-IssueCreate "temp: machine close" "machine edit scratch" "backlog"
+  if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
+  $urlStr = if ($url -is [array]) { $url -join "" } else { "$url" }
+  $m = [regex]::Match($urlStr, "issues/(\d+)")
+  if (-not $m.Success) { throw "Could not parse issue number from: $urlStr" }
+  $issueNum = [int]$m.Groups[1].Value
+  $offTrunk = Join-Path $env:FREDO_MOCK_STORE "off-trunk-commits"
+  $utf8 = [System.Text.UTF8Encoding]::new($false)
+  $dir = ".opencode/tmp/$issueNum"
+  $log = Mock-IssueLog $issueNum
+  $onTrunk = "57fc911"
+  $off = "deadbee"
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # (1) ROLE PAIRING, both directions, and the flag's menu. The gate admits both
+    #     roles to the ACTION; the FLOW must keep the two channels disjoint.
+    $orch = & rust-script $ps --issue $issueNum --agent orchestrator --action close-issue --to-phase done --maint $onTrunk 2>&1
+    $orchStr = if ($orch -is [array]) { $orch -join "`n" } else { "$orch" }
+    if ($orchStr -notmatch "machinist-only") { throw "the orchestrator must not use the machine-close channel, got: $orchStr" }
+    $global:LASTEXITCODE = 0
+    $bare = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done 2>&1
+    $bareStr = if ($bare -is [array]) { $bare -join "`n" } else { "$bare" }
+    if ($bareStr -notmatch "ONLY with") { throw "the machinist must not use the spec-close channel, got: $bareStr" }
+    $global:LASTEXITCODE = 0
+    $wrongVerb = & rust-script $ps --issue $issueNum --agent machinist --action metrics --maint $onTrunk 2>&1
+    $wrongVerbStr = if ($wrongVerb -is [array]) { $wrongVerb -join "`n" } else { "$wrongVerb" }
+    if ($wrongVerbStr -notmatch "only flag") { throw "--maint on a non-close verb must be refused by name, got: $wrongVerbStr" }
+    $global:LASTEXITCODE = 0
+    # (2) OFF-TRUNK is refused EVEN WHEN a comment names it: the commit is the proof,
+    #     not the comment.
+    [System.IO.File]::WriteAllText($offTrunk, "$off`n", $utf8)
+    $evOff = Join-Path $dir "landing-off.md"
+    [System.IO.File]::WriteAllText($evOff, "Landing: PR #3427 merged as $off (machine surface).", $utf8)
+    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $evOff" 2>&1 | Out-Null
+    $global:LASTEXITCODE = 0
+    $offOut = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done --maint $off 2>&1
+    $offOutStr = if ($offOut -is [array]) { $offOut -join "`n" } else { "$offOut" }
+    if ($offOutStr -notmatch "NOT reachable from") { throw "an off-trunk commit must be refused naming the trunk, got: $offOutStr" }
+    $global:LASTEXITCODE = 0
+    $stOff = Mock-IssueState $issueNum
+    if ($stOff.Labels -contains "done") { throw "an OFF-TRUNK commit closed the issue as done" }
+    if ($stOff.State -ne "OPEN") { throw "a refused machine close must leave the issue OPEN, got $($stOff.State)" }
+    # (3) ON-TRUNK but with NO comment naming it: the second proof is the record.
+    Remove-Item -LiteralPath $offTrunk -Force -ErrorAction SilentlyContinue
+    $noEv = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done --maint $onTrunk 2>&1
+    $noEvStr = if ($noEv -is [array]) { $noEv -join "`n" } else { "$noEv" }
+    if ($noEvStr -notmatch "landing-evidence comment") { throw "an on-trunk commit without a naming comment must be refused, got: $noEvStr" }
+    $global:LASTEXITCODE = 0
+    # (3b) A non-sha declaration is refused by name.
+    $bad = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done --maint HEAD 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($badStr -notmatch "not a commit sha") { throw "a non-sha --maint must be refused, got: $badStr" }
+    $global:LASTEXITCODE = 0
+    # (4) BOTH PROOFS HOLD → done, issue OPEN (the human closes it manually).
+    $evOn = Join-Path $dir "landing-on.md"
+    [System.IO.File]::WriteAllText($evOn, "Landing: PR #3427 merged as $onTrunk (machine surface: the state machine + skill).", $utf8)
+    & rust-script $ps --action mock-gh --ghargs "issue comment $issueNum --body-file $evOn" 2>&1 | Out-Null
+    $ok = & rust-script $ps --issue $issueNum --agent machinist --action close-issue --to-phase done --maint $onTrunk 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "machine close failed: $okStr" }
+    if ($okStr -notmatch "MACHINE CLOSE -> DONE") { throw "expected the machine close, got: $okStr" }
+    if ($okStr -notmatch "labeled done") { throw "expected the done label, got: $okStr" }
+    $st = Mock-IssueState $issueNum
+    if ($st.State -ne "OPEN") { throw "the machine close must LEAVE THE ISSUE OPEN for the human, got $($st.State)" }
+    if ($st.Labels -notcontains "done") { throw "expected the done label, got: $($st.Labels)" }
+    # The terminal record is the SAME `close-issue` event every reader understands,
+    # joined to the trunk commit it was earned by (never a new terminal event kind).
+    $ev = Get-Content $log | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "close-issue" -and $_.attributes.closed_as -eq "done" -and $_.attributes.maint -eq $onTrunk } | Select-Object -Last 1
+    if (-not $ev) { throw "no close-issue event carrying closed_as=done + maint=$onTrunk in the record" }
+    if ($ev.phase -ne "backlog") { throw "the machine close must record the FROM phase (backlog), got $($ev.phase)" }
+    return "machine close: off-trunk REFUSED even with a naming comment; on-trunk without a comment REFUSED; both proofs -> done label from backlog, issue OPEN, close-issue event names maint=$onTrunk (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $offTrunk -Force -ErrorAction SilentlyContinue
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # Ad-hoc-script surfacing (the #3077 lesson): scripts an agent improvised under
 # `.opencode/tmp/<issue>/` must be listed deterministically at the cleanup/close
 # boundary so recurring ones can be routed to the Toolsmith. The scan is additive
