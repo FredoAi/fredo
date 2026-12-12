@@ -6659,8 +6659,12 @@ Test-Script "Guard-evidence roles can run the retirement/prose guards they must 
   }
   # tester: the wrapper route its rows are written in (direct access is deliberately not needed).
   if ((Get-ShellEffect "tester" $viaWrapper) -ne "allow") { $failures += "tester cannot drive the guard through run-exitcode" }
-  # Negatives: the grant must not generalise to other scripts, and the read-only
-  # auditor stays denied by deliberate decision (it judges the record, not the tree).
+  # Negatives: the grant must not generalise to other scripts, and the auditor stays
+  # denied THIS guard -- check-navigation-prose-retired.ps1 -- by deliberate decision
+  # (#3153): it judges the record, not the tree. This is NOT the same case as
+  # guard-universe.ps1: that guard re-runs the tester's own universe predicate (plain
+  # reproduction), which the auditor is now granted (#3422); this one stays a judge's
+  # lever and stays denied. Its assertion below is byte-identical.
   foreach ($cmd in @(
     "powershell -File .opencode/scripts/dev-env.ps1 -Action Status",
     "powershell -File .opencode/scripts/check-another-retired.ps1"
@@ -6669,7 +6673,7 @@ Test-Script "Guard-evidence roles can run the retirement/prose guards they must 
   }
   if ((Get-ShellEffect "auditor" $direct) -ne "deny") { $failures += "auditor guard-execution must stay denied (judges the record, not the tree)" }
   if ($failures.Count -gt 0) { throw "Guard-evidence gap: $($failures -join '; ')" }
-  return "developer: $guard direct + via run-exitcode; tester: via run-exitcode; grant narrow, auditor denied"
+  return "developer: $guard (check-navigation-prose-retired.ps1) direct + via run-exitcode; tester: via run-exitcode; grant narrow; auditor denied THIS guard only (guard-universe.ps1 is granted for reproduction)"
 }
 
 # Orchestrator may merge a FEATURE branch but never main/master (incl. --ff-only)
@@ -7127,13 +7131,17 @@ Test-Script "a permission need is answered by an already-granted route (document
 # nobody argued for) has to argue with a test instead of passing unremarked.
 #
 # THE MINIMAL SET, and why each role (the full argument is in permissions.md):
-#   guard-universe.ps1       -> developer, tester.
-#       Absence-EVIDENCE producers. The tester drives absence rows and must carry
-#       the universe receipt (G-441: run it in a built tree AND a pristine
-#       checkout); the developer authors such guards and, in #3201 ST-8, must RUN
-#       the committed instrument rather than hand-roll a divergent copy. NOT the
-#       auditor: #3153's recorded decision, an absence guard is exactly the kind
-#       of predicate a judge should not be handed the lever for.
+#   guard-universe.ps1       -> developer, tester, auditor.
+#       Absence-EVIDENCE producers plus the REPRODUCER. The tester drives absence
+#       rows and must carry the universe receipt (G-441: run it in a built tree AND
+#       a pristine checkout); the developer authors such guards and, in #3201 ST-8,
+#       must RUN the committed instrument rather than hand-roll a divergent copy;
+#       the auditor RE-RUNS the tester's own universe predicate against the tree --
+#       that is reproduction, not authorship (#3422). This SUPERSEDES the earlier
+#       "NOT the auditor: #3153's recorded decision": #3153 withholds the lever from
+#       a judge that would AUTHOR or LAUNCH the predicate, and the auditor authors
+#       nothing here. The navigation/prose guard stays denied for that reason (its
+#       pin is elsewhere in this file); the two guards are not the same case.
 #   check-plan-drivability   -> orchestrator only.
 #       The PLANNING-EXIT instrument; G-440's convergence gate lives in the
 #       orchestrator playbook. #3201 recorded "no session in this lane holds
@@ -7159,29 +7167,40 @@ Test-Script "a permission need is answered by an already-granted route (document
 Test-Script "pipeline-checks scripts reach their documented consumers and no others (a skill entry is not a grant)" {
   $allAgents = @((Get-Content "opencode.json" -Raw | ConvertFrom-Json).agents.PSObject.Properties.Name)
   $scripts = @(
-    @{ Name = "guard-universe.ps1";         Roles = @("developer", "tester") },
-    @{ Name = "check-plan-drivability.ps1"; Roles = @("orchestrator") },
-    @{ Name = "product-subtree-diff.ps1";   Roles = @("tester", "orchestrator") },
-    @{ Name = "ledger-audit.ps1";           Roles = @("curator") }
+    @{ Name = "guard-universe.ps1";         Suffix = " -SelfTest";        FileRoles = @("developer", "tester", "auditor");                                         NoProfileRoles = @("developer", "tester", "auditor") },
+    @{ Name = "test-scripts.ps1";           Suffix = "";                  FileRoles = @("tester", "machinist", "toolsmith", "curator", "orchestrator", "auditor"); NoProfileRoles = @("auditor") },
+    @{ Name = "run-exitcode.ps1";           Suffix = ' -Command "x"';     FileRoles = @("developer", "tester", "auditor");                                         NoProfileRoles = @("auditor") },
+    @{ Name = "check-plan-drivability.ps1"; Suffix = " -SelfTest";        FileRoles = @("orchestrator");                                                           NoProfileRoles = @("orchestrator") },
+    @{ Name = "product-subtree-diff.ps1";   Suffix = " -SelfTest";        FileRoles = @("tester", "orchestrator");                                                 NoProfileRoles = @("tester", "orchestrator") },
+    @{ Name = "ledger-audit.ps1";           Suffix = " -SelfTest";        FileRoles = @("curator");                                                                NoProfileRoles = @("curator") }
   )
-  # BOTH documented spellings: the `pipeline-checks` skill spells them
-  # `powershell -NoProfile -File ...`, a dispatch brief typically spells
-  # `powershell -File ...`, and an exact script-path glob covers ONLY the prefix it
-  # was given (#3181). So both forms are granted and both are pinned, because a
-  # grant that covers one spelling is the #3243 "dead tool" defect wearing a green.
-  $forms = @("powershell -File", "powershell -NoProfile -File")
+  # BOTH documented spellings, and the holder set is PER (SCRIPT, SPELLING): the
+  # `pipeline-checks` skill spells them `powershell -NoProfile -File ...`, a dispatch
+  # brief typically spells `powershell -File ...`, and an exact script-path glob
+  # covers ONLY the prefix it was given (#3181). A grant that covers one spelling is
+  # the #3243 "dead tool" defect wearing a green. The holder set is per-spelling
+  # because five existing holders (test-scripts, run-exitcode) hold the bare `-File`
+  # form ONLY -- a per-SCRIPT holder set would redden five currently-correct cells.
+  # The per-row Suffix is the probe the trailing `*` must cover (a bare script, the
+  # guard's -SelfTest, the wrapper's -Command); the wildcard is what covers the four
+  # guard parameters, so no extra rule is owed per parameter.
+  $forms = @(
+    @{ Form = "powershell -File";           RolesKey = "FileRoles" },
+    @{ Form = "powershell -NoProfile -File"; RolesKey = "NoProfileRoles" }
+  )
   $failures = @()
   $checked = 0
   foreach ($s in $scripts) {
-    foreach ($form in $forms) {
-      $cmd = "$form .opencode/scripts/$($s.Name) -SelfTest"
+    foreach ($f in $forms) {
+      $cmd = "$($f.Form) .opencode/scripts/$($s.Name)$($s.Suffix)"
+      $roles = $s[$f.RolesKey]
       foreach ($agent in $allAgents) {
         $eff = Get-ShellEffect $agent $cmd
-        $want = if ($s.Roles -contains $agent) { "allow" } else { "deny" }
+        $want = if ($roles -contains $agent) { "allow" } else { "deny" }
         $checked++
         if ($eff -ne $want) {
           $why = if ($want -eq "allow") { "documented consumer" } else { "NOT in the enumerated minimal set" }
-          $failures += "${agent}: $($s.Name) [$form] is '$eff', expected '$want' ($why)"
+          $failures += "${agent}: $($s.Name) [$($f.Form)] is '$eff', expected '$want' ($why)"
         }
       }
     }
@@ -7194,7 +7213,76 @@ Test-Script "pipeline-checks scripts reach their documented consumers and no oth
     $failures += "scanned $checked cells, expected $expectedCells; the enumeration is not the population it claims"
   }
   if ($failures.Count -gt 0) { throw "pipeline-checks grant gaps: $($failures -join '; ')" }
-  return "4 scripts x 2 spellings x $($allAgents.Count) agents = $checked cells: each script allowed ONLY for its enumerated consumers"
+
+  # --- WORLD B: the FAILABLE leg (#3422). Prove the reading is LOAD-BEARING: a pin
+  # that can never redden is the vacuous-instrument defect wearing a green (G-476/
+  # G-520). Copy the live config to a %TEMP% scratch, drop the Auditor's SIX
+  # reproduction-set (shell, auditor) rules by EXACT resource match, and re-evaluate
+  # the SAME cells against the scratch copy through the existing -ConfigPath seam
+  # (Get-PermissionEffect / Get-ShellEffect). With the grants removed, EXACTLY the
+  # six auditor allow-cells must fall to 'deny' -- each line NAMING agent + script +
+  # spelling, never a bare count (a count would pass a wrong six). The world-A leg
+  # above is the control that stops world B being satisfied by a dead evaluator: if
+  # the evaluator stopped resolving `allow`, the 25 allow cells would already report
+  # deny in world A. The leg is UNCONDITIONAL and %TEMP% only; the scratch dir is
+  # deleted in a finally, and the file is written with NO BOM.
+  $reproductionResources = @(
+    "powershell -File .opencode/scripts/test-scripts.ps1*",
+    "powershell -NoProfile -File .opencode/scripts/test-scripts.ps1*",
+    "powershell -File .opencode/scripts/run-exitcode.ps1*",
+    "powershell -NoProfile -File .opencode/scripts/run-exitcode.ps1*",
+    "powershell -File .opencode/scripts/guard-universe.ps1*",
+    "powershell -NoProfile -File .opencode/scripts/guard-universe.ps1*"
+  )
+  $scratchDir = Join-Path $env:TEMP ("fredo-grant-scratch-" + [guid]::NewGuid().ToString("N"))
+  try {
+    New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+    $scratchConfig = Join-Path $scratchDir "opencode.json"
+    $liveConfig = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $keptRules = @()
+    foreach ($rule in @($liveConfig.agents.auditor.permissions)) {
+      # ONE-LINE AUTHORING MUTATION POINT: flip $drop to $false to skip the removal ->
+      # world B must redden naming the six cells that did not fall (the failable pair).
+      $drop = ($rule.action -eq "shell") -and ($rule.effect -eq "allow") -and ($reproductionResources -contains [string]$rule.resource)
+      if (-not $drop) { $keptRules += $rule }
+    }
+    $liveConfig.agents.auditor.permissions = @($keptRules)
+    $scratchJson = $liveConfig | ConvertTo-Json -Depth 100
+    [System.IO.File]::WriteAllText($scratchConfig, $scratchJson, [System.Text.UTF8Encoding]::new($false))
+    # The six cells that MUST fall, derived from the SAME per-spelling table: every
+    # (script, spelling) where the Auditor is a holder -- exactly 6 (3 scripts x 2).
+    $expectedFallen = @()
+    foreach ($s in $scripts) {
+      foreach ($f in $forms) {
+        if (($s[$f.RolesKey]) -contains "auditor") {
+          $expectedFallen += "auditor: $($s.Name) [$($f.Form)] is 'deny', expected 'allow'"
+        }
+      }
+    }
+    # Re-evaluate the same cells against the scratch copy; collect the auditor cells
+    # that now resolve to deny.
+    $fell = @()
+    foreach ($s in $scripts) {
+      foreach ($f in $forms) {
+        if (($s[$f.RolesKey]) -contains "auditor") {
+          $cmd = "$($f.Form) .opencode/scripts/$($s.Name)$($s.Suffix)"
+          if ((Get-ShellEffect "auditor" $cmd $scratchConfig) -eq "deny") {
+            $fell += "auditor: $($s.Name) [$($f.Form)] is 'deny', expected 'allow'"
+          }
+        }
+      }
+    }
+    # SET equality, NAMED -- never a count, so a wrong six cannot pass.
+    $missing = @($expectedFallen | Where-Object { $fell -notcontains $_ })
+    $extra   = @($fell | Where-Object { $expectedFallen -notcontains $_ })
+    if ($expectedFallen.Count -ne 6 -or $fell.Count -ne 6 -or $missing.Count -gt 0 -or $extra.Count -gt 0) {
+      throw "failable leg WORLD B: with the six auditor reproduction-set rules removed from a scratch config, the SAME cells must drop to EXACTLY the six named auditor cells (expected 6, got $($fell.Count)). missing=[$($missing -join ' ; ')] extra=[$($extra -join ' ; ')]"
+    }
+  } finally {
+    Remove-Item $scratchDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  return "6 scripts x 2 spellings x $($allAgents.Count) agents = $checked cells world A green; world B drops the six named auditor cells"
 }
 
 # THE SOLE-TEST-AUTHOR GRANT GAP (#3201 AC2). The plan parks the AC2

@@ -152,7 +152,7 @@ written. These layers stop a loop; keep them enabled:
 | `developer` | **allow (all files)** | `git checkout/restore/switch/add/commit/rebase/stash`, `git worktree add*/remove*` (#3098), `git push origin HEAD:spec/<N>` (never main/master/force), `cargo/pnpm/npm/npx/node/rustc`, **`cargo-isolated.ps1`** (additive convenience: `cargo*` already covers every verb it wraps, so this is a narrower route to the same capability, not a widening — and it is the collision-free one, since the wrapper's out-of-tree target dir cannot meet the live env's DLL lock), **`guard-universe.ps1`** (both spellings — the committed absence instrument it must RUN per #3201 ST-8 rather than hand-roll a divergent copy), `copilot*` (Copilot CLI live-capture leg, spec #2933), `Remove-Item .opencode/*`, `run-exitcode.ps1`, `check-navigation-prose-retired.ps1` (#3153), `gate-release-artifact.ps1` + `gate-artifact-window.ps1` (#3181, `-File` and `-NoProfile -File` forms) | NO `gh pr create/edit`, NO `git push` to main/master/force, NO `git merge main/master`, NO `git commit --no-verify`. **Read-only wrappers only** — the two `powershell -File` entries are a thin exit-code printer (`run-exitcode.ps1`, 39 lines: `Invoke-Expression` + `EXITCODE=<n>`) and a file-scanner absence guard that reads its roots and writes transient probes under its own roots **and deletes them**; neither performs a product write. They are granted per-script, never as a `.opencode/scripts/*` wildcard. **NO `git pull`** — deliberately not granted (#3098): sync with `git fetch` then `git rebase origin/spec/<N>`, since a bare pull can merge main outside the SHA-pinned form. Deliberately excluded from `product-subtree-diff.ps1` (a head-moving judgement the tester/orchestrator record) and `ledger-audit.ps1` (the Curator's ledger). `external_directory` denies opencode's runtime dir and re-allows `~/.cargo/registry/src/**` (pinned dependency sources, path-scoped) - no other path is granted. |
 | `tester` | tmp + refs + `.opencode/tests/**` | `dev-env.ps1`, `test-scripts.ps1`, `telemetry-query.ps1`, `git checkout/add/commit`, `git worktree add*/remove*` (#3098), `git push origin HEAD:spec/<N>`, `bun/npm/pnpm`, `cargo check/clippy/test` (CI-parity re-run of the Rust gates), **`cargo-isolated.ps1`** (the out-of-tree target-dir wrapper — the sanctioned remedy for the `os error 32` artefact lock while a dev instance is up), **`window-a11y.ps1`** (the committed read-only native accessibility reader for `installed-*`/`app-*` child windows, which `tauri_webview_*` cannot reach), **`guard-universe.ps1`** + **`product-subtree-diff.ps1`** (both spellings — the committed absence instrument whose universe receipt a PASS row must carry, G-441, and the product-subtree delta that justifies a supersede, G-434), `copilot*` (Copilot CLI live-capture leg, spec #2933), `Test-Path`, `fredo`, `Copy-Item/New-Item/Remove-Item/Set-Content .opencode/*`, `$env:OPENCODE_ENABLE_TELEMETRY=...`, `gate-release-artifact.ps1` + `gate-artifact-window.ps1` (#3181, both invocation forms), `gh release download*` (#3181 — fetches the historical `app-v0.2.4` installer for the AC5 fail-closed demonstration), `opencode*` + `Get-FileHash*` + `powershell -File .opencode/tests/*` (#3197 — the external-session live-capture leg, the artifact-currency hash proof, and the durable suite scripts the QA authors) | NO raw `Remove-Item` outside `.opencode/*` - the store is reset via `dev-env.ps1 -Action Clean`, NOT a direct path (sandbox denies it, G-009). **NO `git pull`** (same decision as the developer: fetch + rebase). NO gh writes, NO command chains. **NO `powershell -NoProfile -File` form** — the `-NoProfile` spelling does not match the granted `.opencode/tmp/*` / `.opencode/tests/*` resource patterns (one wasted round-trip per leg); the four `pipeline-checks` script grants are the deliberate exception and hold **both** spellings per-script, because the skill spells `-NoProfile` and a brief typically does not. **`opencode` is the external-session leg ONLY**, never an in-app driver or a diagnosis route (see the note below) — in-app live sessions are launched through Fredo's Terminal feature (`write_pty_input`). `external_directory` **denies by default** — the app-data directory, the installed-plugin path, and `~/.cargo/registry/src/**` (pinned dependency sources, path-scoped) are the only re-allowed paths (G-009), so no other out-of-repo read/write is reachable. |
 | `orchestrator` | **allow** | `dev-env.ps1`, `test-scripts.ps1`, **`check-plan-drivability.ps1`** (both spellings — the planning-exit drivability census, G-440's convergence gate), **`product-subtree-diff.ps1`** (both spellings — the two-endpoint product diff that makes a post-capture delta judgement auditable, G-357/G-434), `git add/commit/push`, `git merge` (never main/master), `git checkout`, `git restore`, `git push origin HEAD:spec/<N>`, `bun/npm/pnpm/cargo`, `.opencode/*` file ops, `$env:OPENCODE_ENABLE_TELEMETRY=...` | NO `git push origin main` (denied — the post-audit gate opens + merges (reviewed, no `--admin`) the single `maint/<N>` SPEC MAINT PR through the machine's `maint-pr` action instead), NO force-push, NO merge of main/master, NO gh writes. Deliberately excluded from `guard-universe.ps1` (the absence-evidence producers' instrument; the orchestrator records the census, not the universe) and `ledger-audit.ps1` (the Curator's). NO direct `opencode` CLI invocation — live opencode sessions run only via Fredo's Terminal feature. **`subagent` allow set (#3357):** `software-architect`, `ui-ux-expert`, `qa-expert`, `developer`, `tester`, `auditor`, `curator`, `toolsmith`, `machinist`, **`product-owner`**. The PO is in the set because the Orchestrator is the role that dispatches it — at intake (the PO hands off to the Orchestrator, and a body correction mid-round is the PO's alone: a `--body-file` `edit-issue` is refused in `implementation`/`testing`/`audit` for every actor except `product-owner`, so an issue whose body blocks its own gate can only be unstuck by dispatching the actor that may edit it). Its absence was a standing gap, not a per-spec quirk: the dispatchable set and the set of roles whose actions the Orchestrator must be able to request had drifted. |
-| `auditor` | tmp only | `inspect-webview-config.ps1` (read-only static inspector — re-executes the predicate it judges; the mutating harness/probe scripts stay DENIED) | Read-only verification gate — no code/plan/test/record edits; its only output is the `audit-record` verdict. No gh/git writes. **Deliberately excluded from all four `pipeline-checks` scripts**: `guard-universe.ps1` is an absence guard (the #3153 rule — a judge is not handed the lever for the predicate it judges), and it re-derives a product-subtree delta from the `git diff*` read set it already holds rather than repeating the tester's instrument. |
+| `auditor` | tmp only | `inspect-webview-config.ps1` (read-only static inspector — re-executes the predicate it judges) plus the **reproduction set** — `test-scripts.ps1`, `run-exitcode.ps1`, `guard-universe.ps1`, each in **both** spellings (it re-runs the harness, the numeric exit-code wrapper and the universe guard it grades; the trailing `*` on each covers the guard's `-Root`/`-Tokens`/`-PristineRoot`/`-AllowHits` and the wrapper's `-Command`) | Read-only verification gate — no code/plan/test/record edits; its only output is the `audit-record` verdict. No gh/git writes. The reproduction set re-produces a reading a report asserted; it holds **no mutating instrument, no launcher, and no write verb of its own at all** (the `%TEMP%` scratch the granted scripts touch is a property of those scripts, never of the Auditor's command surface). `check-navigation-prose-retired.ps1` stays **denied** (see "Guard-evidence access" below — a different decision this change does not amend); `product-subtree-diff.ps1` and `ledger-audit.ps1` stay excluded on their own ownership reasons. |
 | `curator` | tmp + `docs/agentic-pipeline/**` (`principles.md` denied) | `test-scripts.ps1` (validates its own pipeline-doc edits), **`ledger-audit.ps1`** (both spellings — the ledger's own hygiene read: records/Pending/stale/stubs/duplicate ids, which IS the curation step) | Durable lessons only — edits playbooks/`references.md`/pipeline docs; never product source. No gh/git writes. |
 | `toolsmith` | tmp + `.opencode/skills/**` + `.opencode/scripts/**` (`pipeline-state.rs` denied) + `.opencode/tests/**` | `test-scripts.ps1`, `inspect-webview-config.ps1` (runs the guard it must prove), **`cargo*`**, **`cargo-isolated.ps1` + `window-a11y.ps1`** (the two committed tools it ships — a role that cannot execute its own artifact can only ever smoke-test it by harness proxy) | Reusable capability only — every script ships with its skill + a test. No gh/git writes. `cargo*` is what lets the tool-building role actually BUILD: without it the toolsmith could not run the cargo-wrapper leg it must smoke-test. |
 | `machinist` | tmp + `.opencode/scripts/pipeline-state.rs` + **`.opencode/scripts/pipeline/**`** (the machine crate the shim fronts) + **`.opencode/scripts/check-ports-seam.ps1`** (the seam guard that scans it) + `.opencode/pipeline.json` + `.opencode/skills/pipeline-state/**` + `docs/agentic-pipeline/state-machine.md` + `docs/agentic-pipeline/permissions.md` (the sandbox contract this role owns — without it the "document a sandbox change in the same pass" rule is unexecutable by the only role allowed to change the sandbox) | `test-scripts.ps1`, `git worktree list*`, `git rev-parse*` (read-only tree identity — the machine must be able to verify a worktree claim it is asked to judge, #3197) | The state machine, permissions/sandbox, and measurement. Every state-machine edit passes `test-scripts.ps1`. No gh/git writes. **Holds `land-machine-pr`** (with the orchestrator) — the reviewed landing for a machine edit that belongs to no spec: it needs no shell grant because it is a state-machine ACTION, and the action itself stages only a declared path set and merges only on a green required check, never `--admin`. |
@@ -164,16 +164,23 @@ guard must be able to **execute** it. `developer` (authoring role) carries
 `check-navigation-prose-retired.ps1` **and** `run-exitcode.ps1` so it can both run the guard
 and capture the numeric `EXITCODE=`/`HITS:` receipt; `tester` (verifying role) drives the
 same guard through its existing `run-exitcode.ps1 -Command "..."` route, which is how its
-rows are written (G-399) — no extra direct grant is needed. The `auditor` is **deliberately
-not** widened *for this guard*: it re-derives the tester's rows from the record, not from the
-tree, and an absence guard is exactly the kind of predicate a judge should not be handed the
-lever for (auditor playbook, "Never research code or telemetry"; its sandbox's baseline read
-set is the record). The single exception is the **static, read-only** config inspector
-(`inspect-webview-config.ps1`) — see "Inspector re-execution" below: it re-executes, it never
-launches, mutates, or manufactures evidence. Any future guard that a role must evidence gets
-the same per-script treatment via `set-permission` — never a general `.opencode/scripts/*`
-glob. Pinned by the harness
-assertion `Guard-evidence roles can run the retirement/prose guards they must prove (#3153)`.
+rows are written (G-399) — no extra direct grant is needed. The `auditor` stays **deliberately
+not** widened *for the navigation/prose guard*: it re-derives the tester's rows from the
+record, not from the tree, and an absence guard is exactly the kind of predicate a judge
+should not be handed the lever for (auditor playbook, "Never research code or telemetry"; its
+sandbox's baseline read set is the record). **The universe guard is a different case and is now
+granted** (see "The Auditor's reproduction set" below): `guard-universe.ps1` does not author or
+launch anything — it re-runs the Tester's own universe predicate against the tree, which IS the
+reproduction the Auditor's verdict now owes (G-607's `presence ≠ resolution`), and the Auditor
+authored nothing it is handed the lever for. The config inspector
+(`inspect-webview-config.ps1`) remains the **static, read-only** re-execution it always was —
+see "Inspector re-execution" below: it re-executes, it never launches, mutates, or manufactures
+evidence. Any future guard that a role must evidence gets the same per-script treatment via
+`set-permission` — never a general `.opencode/scripts/*` glob. Pinned by the harness
+assertions `Guard-evidence roles can run the retirement/prose guards they must prove (#3153)`
+(the navigation/prose guard stays denied) and
+`pipeline-checks scripts reach their documented consumers and no others (a skill entry is not a
+grant)` (the universe guard's Auditor cell is a holder, both spellings).
 
 **Release-gate execution (#3181).** A role that must RUN the release gate must be able to
 execute its two committed scripts. `developer` (authors the harness, runs
@@ -205,13 +212,16 @@ grants for denials the pipeline hit repeatedly across recent specs:
 - **`inspect-webview-config.ps1` is per-script granted to `toolsmith` and `auditor`** (it was
   already held by `software-architect`, `developer`, and `tester`). `toolsmith` authors the
   probe and must be able to RUN the guard it ships; `auditor` must be able to re-execute the
-  predicate it judges instead of only reading it. This is the one deliberate widening of
-  `auditor`: the inspector is **static and read-only** — it parses `tauri.conf.json`, the
-  capability set, and the bridge registration, launches nothing, and writes nothing — so
-  re-running it re-derives an inspection result rather than producing evidence. The **live**
-  probe (`launch-artifact-probe.ps1`) and the validation harness (`test-scripts.ps1`) remain
-  DENIED to the auditor; it still does not research the tree or manufacture evidence (the
-  #3153 rule stands for every mutating/launching script).
+  predicate it judges instead of only reading it. It is **static and read-only** — it parses
+  `tauri.conf.json`, the capability set, and the bridge registration, launches nothing, and
+  writes nothing — so re-running it re-derives an inspection result rather than producing
+  evidence. It is no longer the Auditor's *only* widening (the reproduction set below is a
+  second, argued grant), but the boundary it established is unchanged: the **live** probe
+  (`launch-artifact-probe.ps1`) and every other mutating/launching script remain DENIED to the
+  auditor, which still does not research the tree or manufacture evidence (the #3153 rule
+  stands for every mutating/launching script). The harness is now granted — but as a
+  **re-run of a committed, read-only oracle**, not as evidence manufacture (see "The Auditor's
+  reproduction set").
 - **`webview-security-evidence` is granted as a `skill`** to `tester`, `developer`, `auditor`,
   and `toolsmith` — the roles that cite it. It was documented but granted to no role, so the
   skill that names the two committed probes was unreachable by every agent told to use it. A
@@ -236,12 +246,18 @@ that ships is not shipped until its documented consumer holds the grant for the 
 invocation string, and that grant is pinned against the enumerated minimal set.** Rationale per
 script and the deliberate exclusions:
 
-- **`guard-universe.ps1`** → `developer` + `tester`. The two **absence-evidence producers**.
-  `tester` drives absence rows and must carry the universe receipt (G-441: the same commit in a
-  built tree *and* a pristine checkout). `developer` authors such guards and must **run** the
-  committed instrument rather than hand-roll a divergent copy (#3201 ST-8). **Not `auditor`** —
-  the #3153 decision stands: an absence guard is exactly the kind of predicate a judge should
-  not be handed the lever for.
+- **`guard-universe.ps1`** → `developer` + `tester` + `auditor`. The two **absence-evidence
+  producers** plus the **reproducer**. `tester` drives absence rows and must carry the universe
+  receipt (G-441: the same commit in a built tree *and* a pristine checkout). `developer`
+  authors such guards and must **run** the committed instrument rather than hand-roll a
+  divergent copy (#3201 ST-8). `auditor` **re-runs the Tester's own universe predicate against
+  the tree** — that is reproduction, not authorship: the #3153 rule withholds the lever from a
+  judge that would *author or launch* the predicate, and the Auditor authors nothing here; it
+  reproduces the receipt a PASS row rests on (G-607's `presence ≠ resolution`). This supersedes
+  the earlier "Not `auditor`" note: the reason it gave — "an absence guard is the kind of
+  predicate a judge should not be handed the lever for" — does not apply to re-running an
+  instrument another role authored. The **navigation/prose** guard stays denied for exactly
+  that reason (see "Guard-evidence access" above); the two guards are not the same case.
 - **`check-plan-drivability.ps1`** → `orchestrator` only. The **planning-exit** instrument;
   G-440's whole-plan drivability census is the Orchestrator's convergence gate. #3201 recorded
   that "no session in this lane holds `powershell -File .opencode/scripts/*`", so the census was
@@ -271,6 +287,81 @@ a grant)`** enumerates the expected set per script and asserts **every** (script
 agent) cell — allowed for its consumers, **denied for every other role**, and the visited cell
 count must equal the declared population (G-524, so a typo'd script name cannot report "all
 correct" over an empty scan). A later "grant everything" pass has to argue with that test.
+
+**The Auditor's reproduction set (Spec #3422) — the written minimality argument.** The
+Auditor is the last gate on every spec; before this change it could only re-*read* the readings
+it graded. Its own disclosure named the gap exactly — *"no `test-scripts.ps1` grant — the three
+legs are the Tester's executed readings corroborated structurally, disclosed"* (#3406, #3415) —
+so the grant is bounded by that reported string and nothing wider: the harness, the numeric
+exit-code wrapper, and the universe guard, **each in both invocation spellings**. The trailing
+`*` on each rule covers the four `guard-universe.ps1` parameters (`-Root`, `-Tokens`,
+`-PristineRoot`, `-AllowHits`) and the wrapper's `-Command "…"`; they are documented by the
+wildcard, not added as extra rules. A read-only script outside the reported gap (e.g.
+`disk-space-guard.ps1`) is **excluded by the ceiling**, never granted because it looks harmless
+(an unneeded capability is a widening).
+
+| Grant rule | Why this role needs *this* spelling |
+|---|---|
+| `test-scripts.ps1`, `-File` | The oracle. Every machine spec's total and most pins are this harness; the Auditor's own disclosure names it as the reading it could not take. |
+| `test-scripts.ps1`, `-NoProfile -File` | The spelling every playbook and skill actually writes; the bare-only grant has been refused on record three times (`M-HARNESS-SPELLING`) and each refusal cost a round. |
+| `run-exitcode.ps1`, `-File` | The numeric `EXITCODE=<n>` channel the Tester's rows are written in (G-399). Without it the Auditor can read a printed number but cannot reproduce it. |
+| `run-exitcode.ps1`, `-NoProfile -File` | Same spelling argument; it is also the wrapper the Auditor uses to re-run a *denied-verb* command through the sanctioned route. |
+| `guard-universe.ps1`, `-File` | The universe receipt (scanned / excluded / hits / `-PristineRoot` equality) is a Tester row's observable (G-441). Re-running the Tester's predicate against the tree is **reproduction**; without it the Auditor reads a receipt it cannot reproduce (G-607). |
+| `guard-universe.ps1`, `-NoProfile -File` | Same spelling argument; the `pipeline-checks` skill documents this guard with `-NoProfile`. |
+
+**Retained, not new:** `inspect-webview-config.ps1` (one spelling) and `references-query.ps1`
+(both spellings) stay exactly as they were. **No other role's set changes** (AC7): `developer`
+holds `edit: *` and its own wrapper route; `tester` already holds all three; `orchestrator`
+holds the harness but records verdicts rather than reproducing numeric receipts; `machinist`
+authors and runs the harness but the wrapper and the guard are not its instruments;
+`curator`/`toolsmith` own docs/tooling with no audit reading resting on them; and
+`qa-expert`/`software-architect`/`ui-ux-expert` hold no shell grant by design.
+
+**The exclusion set — every one of the 30 non-granted scripts, one line each.** The derived
+population of committed `.opencode/scripts/*.ps1` is **35**; the received set is **5** (the
+three granted scripts plus the two retained helpers), so the exclusion set is the remaining
+**30** — set-equal to `population − received`, each absent from it:
+
+- `window-a11y.ps1` — attaches to a live child window to read native accessibility state; the audit drives no app, and the tester owns that evidence.
+- `wait-telemetry.ps1` — bounded poll of the LIVE telemetry store; the audit has no live env and holds no telemetry grant (the deliberate boundary), so a poller would be a second unreachable capability.
+- `verify-installer-payload.ps1` — its subject is a produced installer, not the record; release-gate owner.
+- `verify-env-isolation.ps1` — env-isolation trace reader; the audit starts no environment.
+- `verify-domain-boundary.ps1` — crate boundary guard; a product-tree guard whose owner moves the tree.
+- `stage-engine-payload.ps1` — writes the staged engine payload into the install tree; excluded on the write boundary.
+- `setup-version-shim.ps1` — writes a fixture `opencode` shim onto a PATH; a launcher, not a reading.
+- `product-subtree-diff.ps1` — head-moving delta instrument pinned to `tester`+`orchestrator`; the Auditor re-derives the delta from the `git diff*` it holds.
+- `process-hygiene.ps1` — process inventory plus an opt-in `-KillOrphans`; it mutates host process state.
+- `pre-commit.ps1` — the trunk-commit hook; it guards commits the Auditor never makes.
+- `check-ports-seam.ps1` — the machine-crate port-seam guard; the Machinist's instrument, and the harness executes it.
+- `check-a11y-rows-declared.ps1` — plan-row census (a planning artifact's shape), not a record reading.
+- `check-navigation-retired.ps1` — a retirement guard; sibling of the prose guard whose auditor denial is pinned, excluded for the same reason.
+- `check-playbook-duplication.ps1` — playbook duplication guard; the harness executes it, so the harness grant covers the reading.
+- `cargo-isolated.ps1` — out-of-tree cargo wrapper; it builds product code, and the audit runs no build (AC5 forbids overlap with one).
+- `check-playbook-ceilings.ps1` — playbook byte ceilings; the harness's `green-root` pin executes it, covered by the harness grant.
+- `check-navigation-prose-retired.ps1` — the #3153 guard the auditor is **explicitly and separately denied**; granting it would reverse an argued decision this change does not amend.
+- `build-output-gc.ps1` — deletes build output; destructive.
+- `check-plan-drivability.ps1` — the planning-exit census, `orchestrator`-gated; it runs before the audit exists.
+- `check-companion-commands-retired.ps1` — retirement guard for CLI commands; a product-tree guard.
+- `gate-artifact-window.ps1` — the in-window CDP hook; it launches and drives a live artifact.
+- `disk-space-guard.ps1` — read-only and harmless, but outside the reported gap and no audit row rests on it: excluded by the **ceiling**, not by a write concern.
+- `dev-env.ps1` — mutates the environment (starts and writes the store).
+- `check-ui-surface-declared.ps1` — UI-surface census over a plan's file list; a planning instrument.
+- `check-ui-structure-retained.ps1` — UI structure guard; a product-tree guard.
+- `check-sqlite-retired.ps1` — sqlite-retirement guard; a product-tree guard.
+- `gate-release-artifact.ps1` — release gate; it builds and launches the artifact.
+- `ledger-audit.ps1` — ledger hygiene, `curator`-only.
+- `launch-artifact-probe.ps1` — launches a live artifact probe; the launcher boundary.
+- `new-synthetic-pe.ps1` — writes a synthetic PE DLL for the payload gates' negative legs; a write, for a release scenario.
+
+Four `.psm1` modules live beside these scripts (`fredo-cdp`, `gate-artifact-negative`,
+`detach-process`, `pg-credential`) — they are *dependencies* of granted scripts (e.g.
+`run-exitcode.ps1` imports `detach-process.psm1`), not invocation surfaces, so they are neither
+granted nor listed as exclusions; and `telemetry-query.ps1` sits under
+`.opencode/skills/telemetry-query/`, outside the `*.ps1` population, and stays **not granted**
+(the standing, deliberate no-telemetry boundary). The set is pinned by the harness assertion
+`pipeline-checks scripts reach their documented consumers and no others (a skill entry is not a
+grant)`, which reads the live agent population and asserts **allow** for each enumerated holder
+and **deny** for every other cell.
 
 **Promoted-tool execution — the consumer must be able to invoke what it is told to use.** Two tools were committed under `.opencode/scripts/` (Spec #3241) and, for a full round, were **dead code**: no role that needed them could invoke either, because each is spelled `powershell -File …`, which no `cargo*`-style rule covers.
 
