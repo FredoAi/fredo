@@ -48,3 +48,12 @@
       exit **2** with `REASON=no-match`. **A harness that cannot resolve the target is a failed
       instrument for F-8/F-9/F-10/F-11/F-26 — find out now, not at F-8.** Record `TARGET_HWND`,
       `TARGET_TITLE` and both exit codes; `-DryRun` prints the resolved block without acting.
+- [ ] **S-10: The evidence instrument's own self-test is green BEFORE any drive (#3389)** — run
+      `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File
+      .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action SelfTest"` and read
+      `EXITCODE=0` plus `SELFTEST: PASS (N controls passed)`. **Quote N**: 9 at the pre-#3389 tip, 11
+      once BOTH new controls land — `CONTROL 10:` (judge) and `CONTROL 11:` (CR/LF/tab sanitiser);
+      F-41 asserts both, and a reading of 10 means only one of them shipped. A red self-test is a failed
+      INSTRUMENT, not a product reading — every F-36…F-48 leg is unrunnable until it is green. This is also the
+      cheapest confirmation that the fixture parses under PowerShell 5.1 (its ASCII-only control 7 is
+      part of the same run).
