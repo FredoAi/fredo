@@ -276,6 +276,13 @@ describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/RE
     registerTerminalOrderSurface();
 
     const report = readOrderCoverage();
+    // The report's OWN counts, printed so the receipt carries a reading rather than
+    // a claim that an assertion passed.
+    console.info(
+      `[order coverage] apps=${report.apps.join(',')} declared=${report.declared} ` +
+        `classified=${report.classified} unclassified=${report.unclassified.length} ` +
+        `orphans=${report.orphans.length} terminalCensusKeys=${Object.keys(TERMINAL_ORDER_EXECUTORS).join(',')}`,
+    );
     // The terminal mount is the fifth declaration this round.
     expect(report.declared).toBe(5);
     expect(report.classified).toBe(5);
