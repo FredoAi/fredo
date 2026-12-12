@@ -246,6 +246,146 @@ export function terminalOrderSettleLostReply(): string {
   return 'I lost track of the run - check the terminal before retrying.';
 }
 
+/* ------------------------------------------------------------------------- */
+/* Spec #3421 ST-1 — the terminal READ path's copy family                      */
+/*                                                                            */
+/* The read is NOT a write, so it does not borrow the write's disclosure:    */
+/* `TERMINAL_NOTHING_TYPED_PREFIX` tells the user about bytes that were never */
+/* at risk. Every sentence below is the READ's own, composed here and nowhere */
+/* else (one copy source), and the write's family above is left byte-identical. */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Every ZERO-OUTPUT refusal of the terminal read path begins with these three
+ * words, so the user reads the first phrase and knows whether anything was
+ * looked at without parsing the rest (the read half of #3295's
+ * `Byte-Faithful Disclosure` §7).
+ *
+ * Deliberately NOT the write's `TERMINAL_NOTHING_TYPED_PREFIX`
+ * (`'Nothing was typed - '`): a refused read typed nothing and READ nothing,
+ * and telling a user about "typing" when they asked what a terminal is doing
+ * describes a different capability (G-505 — no fault borrows another fault's
+ * sentence, and no capability borrows another capability's disclosure).
+ */
+export const TERMINAL_NOTHING_READ_PREFIX = 'Nothing was read - ';
+
+/**
+ * The CLOSED condition set the terminal READ path can refuse in.
+ *
+ * ## Derived, never extended
+ *
+ * The three addressability conditions are SHARED with the write and are
+ * `Extract`ed from [`TerminalRefusalCondition`], so the read's union can never
+ * drift from the write's on the names they have in common. `unreadable` is the
+ * read's ONE new literal — the `get_pty_buffer` rejection (an unknown session),
+ * which has no write-side analogue.
+ *
+ * `unreadable` is deliberately NOT added to `TerminalRefusalCondition`: that
+ * union is the key domain of the write's exhaustive `TERMINAL_REFUSAL_SENTENCES`
+ * `Record`, so appending a member there would force a WRITE sentence for a
+ * condition the write can never produce — a dead sentence asserting an
+ * impossible arm. The read therefore derives its subset and carries its own
+ * `Record`.
+ */
+export type TerminalReadRefusalCondition =
+  | Extract<TerminalRefusalCondition, 'unestablished' | 'absent' | 'webview-unreachable'>
+  | 'unreadable'; // `get_pty_buffer` rejected — the session is gone
+
+/**
+ * The read's sentence per condition, WITHOUT the shared prefix.
+ *
+ * A `Record` over the read's closed union, so a new read condition is a COMPILE
+ * error until it is worded. Three names are shared with the write and the
+ * SENTENCES are not: `webview-unreachable` keeps `'that terminal is open in its
+ * own window.'` word-for-word (the fact is identical), but the prefix makes the
+ * rendered sentence differ — sharing a condition NAME is not sharing a sentence.
+ */
+const TERMINAL_READ_REFUSAL_SENTENCES: Readonly<Record<TerminalReadRefusalCondition, string>> =
+  Object.freeze({
+    unestablished: 'Fredo is not pointed at a terminal.',
+    absent: 'that terminal has no session open.',
+    'webview-unreachable': 'that terminal is open in its own window.',
+    unreadable: 'that terminal session is no longer there.',
+  });
+
+/**
+ * The ONE sentence for a typed terminal READ refusal. Nothing was read in every
+ * one of these conditions, which is what the shared prefix states.
+ */
+export function terminalReadRefusalReply(condition: TerminalReadRefusalCondition): string {
+  return `${TERMINAL_NOTHING_READ_PREFIX}${TERMINAL_READ_REFUSAL_SENTENCES[condition]}`;
+}
+
+/**
+ * The facts the read's output sentence renders (Spec #3421 §`API Contracts`).
+ *
+ * `returnedBytes` / `retainedBytes` are **RAW BUFFER bytes** — the field names
+ * say so, and that is what keeps "1024 bytes returned" beside 400 rendered
+ * characters from reading as a contradiction. The tail is NORMALISED text, so
+ * only the counts can describe what the session actually held.
+ */
+export interface TerminalReadOutputFacts {
+  /** The bound session the bytes came from — attribution, never the app id. */
+  readonly sessionId: string;
+  /** The normalised, decoded tail (`''` iff nothing was returned). */
+  readonly text: string;
+  /** Raw buffer bytes this read covered. */
+  readonly returnedBytes: number;
+  /** The whole retained buffer at read time, in raw bytes. */
+  readonly retainedBytes: number;
+  /** `retainedBytes > returnedBytes` — the tail is a tail. */
+  readonly truncated: boolean;
+}
+
+/** A byte count that can be rendered honestly (a `NaN` count is a lie). */
+function readByteCount(value: number): number {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+/**
+ * The ONE sentence for a read that RETURNED bytes (Spec #3421 R-3, R-3a, R-3c).
+ *
+ * ## The summary is the FIRST segment, and that is load-bearing
+ *
+ * The order ticker paints exactly ONE clamped row (`OrderTicker.tsx:188-214`),
+ * so a ~1 KiB tail would otherwise paint only arbitrary terminal bytes. The
+ * attribution + clipping disclosure therefore lead the string and the tail
+ * follows after ONE newline — a real line break under the reply bubble's
+ * `pre-wrap`, and the whole string is still reachable in the ticker's `title` and
+ * its accessible text node.
+ *
+ * ## Three shapes, and "clipped" is DERIVED from the comparison
+ *
+ * - `returnedBytes === 0` — a FINDING, not a refusal (R-3a): the read looked and
+ *   the session held nothing yet. Worded so it can never be confused with the
+ *   `Nothing was read - ` refusal family, and never rendered as `''`.
+ * - `returnedBytes < retainedBytes` — clipped: the disclosure names BOTH counts.
+ * - otherwise — the whole buffer. Which shape is rendered is decided by the
+ *   COMPARISON of the two counts, never by a hardcoded flag, so a result that
+ *   says it is whole while it was clipped is not producible here.
+ *
+ * The tail is appended VERBATIM (it is terminal output, not authored copy — so
+ * the copy rules below apply to the summary segment), and the separator newline
+ * is emitted only when there IS a tail.
+ */
+export function terminalReadOutputReply(facts: TerminalReadOutputFacts): string {
+  const sessionId = typeof facts.sessionId === 'string' ? facts.sessionId : '';
+  const returned = readByteCount(facts.returnedBytes);
+  const retained = readByteCount(facts.retainedBytes);
+  const text = typeof facts.text === 'string' ? facts.text : '';
+  const tail = text === '' ? '' : `\n${text}`;
+  if (returned === 0) {
+    return `Read 0 bytes of session ${sessionId} - there is no output in it yet.`;
+  }
+  if (returned < retained) {
+    return (
+      `Read the last ${returned} of ${retained} bytes of session ${sessionId}` +
+      ` - the beginning was clipped.${tail}`
+    );
+  }
+  return `Read ${returned} bytes of session ${sessionId}.${tail}`;
+}
+
 /**
  * The confirmation's statement for an UNDOABLE change. It is bound to the
  * declared `undoable` datum (not a promise about what will be registered), and

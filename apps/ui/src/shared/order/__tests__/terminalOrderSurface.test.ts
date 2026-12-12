@@ -1,14 +1,15 @@
 /**
- * Spec #3295 ST-3 — Terminal's declared order surface, its ONE executor, and the
- * AC6 digest pin.
+ * Spec #3295 ST-3 — Terminal's declared order surface and its write executor;
+ * Spec #3421 ST-2 — the READ half (declaration, executor, declared bound).
  *
  * Three groups live here, and they are deliberately in ONE file because they are
  * one change:
  *
- *  1. **The declaration + census (AC1).** Exactly one action, `destructive` +
- *     irreversible with a consequence; the census keyed by the declared-id union;
- *     coverage TOTAL with both mounts registered, and the assertion proved to
- *     redden in BOTH directions on a fixture (so "no orphans" is not vacuous).
+ *  1. **The declaration + census (AC1).** The declared action SET, derived from
+ *     the surface the product emits (never a transcribed literal); the census
+ *     keyed by the declared-id union; coverage TOTAL with both mounts registered,
+ *     and the assertion proved to redden in BOTH directions on a fixture (so "no
+ *     orphans" is not vacuous) plus both directions of the declared-set boundary.
  *  2. **The executor arms (AC2/AC5, seam class).** Production supplies
  *     `adapterBridge.invoke` and the durable adapter; the suite supplies the PTY's
  *     answer and the store's counts. Every arm asserts what reached the PTY (or
@@ -19,7 +20,9 @@
  *     would be false. The seven files were verified content-identical to
  *     `b1032e7` with `git diff --stat b1032e7 -- <the seven paths>` (empty), and
  *     the pin's own normalisation is CRLF→LF before SHA-256 so a line-ending churn
- *     is not mistaken for a capability change.
+ *     is not mistaken for a capability change. #3421 EXTENDED this pin (it added
+ *     no command, grant, capability or dependency, so the seven digests are
+ *     unmoved) and re-cut its declared-set rows.
  *
  * `ghostty-web` is mocked because this file also reads the terminal FEATURE class
  * (its `agentComponents()` exemption, AC6). No component is rendered.
@@ -58,14 +61,19 @@ vi.mock('ghostty-web', () => {
 import {
   TERMINAL_ORDER_EXECUTORS,
   TERMINAL_ORDER_SURFACE,
+  TERMINAL_READ_OUTPUT_ACTION,
+  TERMINAL_READ_TAIL_BOUND_BYTES,
   TERMINAL_RUN_COMMAND_ACTION,
   TERMINAL_SUBMIT_SEQUENCE,
+  readTerminalOutput,
+  readTerminalTail,
   registerTerminalOrderSurface,
   runTerminalCommand,
   type TerminalOrderActionId,
   type TerminalOrderRefusalToken,
   type TerminalOrderSettledOutcome,
 } from '../terminalOrderSurface';
+import { terminalReadOutputReply } from '../orderReply';
 import {
   classifyOrder,
   listOrderSurfaceAppIds,
@@ -79,7 +87,7 @@ import {
   registerOrderExecutors,
   resetOrderExecutorsForTests,
 } from '../orderClassification';
-import { buildOrderInvocation, fingerprintOrder } from '../orderActions';
+import { buildOrderInvocation, fingerprintOrder, type FredoOrderAction } from '../orderActions';
 import { confirmOrder, resetOrderGrantsForTests, resolveOrderConfirmation } from '../confirmGate';
 import {
   WIREFRAME_ORDER_EXECUTORS,
@@ -190,9 +198,23 @@ afterEach(() => {
 /* AC1 — the declaration                                                      */
 /* ------------------------------------------------------------------------- */
 
-describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => {
-  it('declares `terminal.run_command` with the published fields', () => {
-    expect(TERMINAL_ORDER_SURFACE.actions).toHaveLength(1);
+describe('terminalOrderSurface — the DECLARED ACTION SET (REQ-W1 / R-1)', () => {
+  it('declares the write and the read, derived from the surface the product emits', () => {
+    // G-509: the expected set is DERIVED from `TERMINAL_ORDER_SURFACE.actions` —
+    // never a literal `['terminal.read_output']`, and never last round's literal
+    // with a member appended. The two exported declarations are the ONE authority
+    // for what this app offers, so the population's size and members are read off
+    // them rather than transcribed beside them.
+    const declaredIds = TERMINAL_ORDER_SURFACE.actions.map((action) => action.id);
+    expect(declaredIds).toHaveLength(2);
+    expect(declaredIds).toContain(TERMINAL_RUN_COMMAND_ACTION.id);
+    expect(declaredIds).toContain(TERMINAL_READ_OUTPUT_ACTION.id);
+    // The read's published id and label are the plan's published bindings.
+    expect(TERMINAL_READ_OUTPUT_ACTION.id).toBe('terminal.read_output');
+    expect(TERMINAL_READ_OUTPUT_ACTION.label).toBe('Terminal output');
+  });
+
+  it('the write is `destructive` + irreversible with a consequence (unchanged by this slice)', () => {
     expect(TERMINAL_RUN_COMMAND_ACTION.id).toBe('terminal.run_command');
     expect(TERMINAL_RUN_COMMAND_ACTION.label).toBe('Command text');
     expect(TERMINAL_RUN_COMMAND_ACTION.description.trim()).not.toBe('');
@@ -201,7 +223,20 @@ describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => 
     expect((TERMINAL_RUN_COMMAND_ACTION.consequence ?? '').trim()).not.toBe('');
   });
 
-  it('declares exactly the two arguments, both required — the target is in the fingerprint', () => {
+  it('the read is `read` + `undoable: false` and declares NO consequence (R-1)', () => {
+    expect(TERMINAL_READ_OUTPUT_ACTION.risk).toBe('read');
+    expect(TERMINAL_READ_OUTPUT_ACTION.undoable).toBe(false);
+    // `assertDeclarable` refuses a read that carries one, so an ABSENT key is the
+    // only shape that can register — asserted on the key, not on falsiness.
+    expect('consequence' in TERMINAL_READ_OUTPUT_ACTION).toBe(false);
+    expect(TERMINAL_READ_OUTPUT_ACTION.consequence).toBeUndefined();
+    expect(TERMINAL_READ_OUTPUT_ACTION.description.trim()).not.toBe('');
+    expect(TERMINAL_READ_OUTPUT_ACTION.args.map((arg) => [arg.name, arg.type, arg.required])).toEqual(
+      [['sessionId', 'string', true]],
+    );
+  });
+
+  it("declares exactly the write's two arguments, both required — the target is in the fingerprint", () => {
     expect(TERMINAL_RUN_COMMAND_ACTION.args.map((arg) => [arg.name, arg.type, arg.required])).toEqual(
       [
         ['sessionId', 'string', true],
@@ -210,18 +245,33 @@ describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => 
     );
   });
 
-  it('registers cleanly (the `assertDeclarable` gate ran and passed)', () => {
+  it('registers cleanly and publishes the SAME set the declaration states (R-1b)', () => {
     expect(() => registerTerminalOrderSurface()).not.toThrow();
-    expect(readOrderSurface('terminal')?.actions.map((action) => action.id)).toEqual([
-      'terminal.run_command',
-    ]);
+    // Derived on BOTH sides: the expected side is the product's own declaration,
+    // the actual side is what the registry published for this app.
+    expect(readOrderSurface('terminal')?.actions.map((action) => action.id)).toEqual(
+      TERMINAL_ORDER_SURFACE.actions.map((action) => action.id),
+    );
   });
 
-  it('classifies `destructive` — pinned on the VALUE, with sibling classes read in the same run', () => {
+  it('classifies the read to `read`/`false` BY VALUE, and the write to `destructive` (R-1a leg d)', () => {
     registerWireframeOrderSurface();
     registerTerminalOrderSurface();
+    // The read's CLASSIFICATION is the leg a `changing`/`destructive`/`unknown`
+    // declaration reddens: `assertDeclarable` special-cases only `risk:'read'`, so
+    // a wrong risk class REGISTERS and it is this pin (read by value) that fails.
+    expect(classifyOrder('terminal', 'terminal.read_output')).toEqual({
+      risk: 'read',
+      undoable: false,
+      consequence: null,
+    });
+    expect(classifyOrder('terminal', 'terminal.read_output')).toStrictEqual({
+      risk: 'read',
+      undoable: false,
+      consequence: null,
+    });
     // Value equality, not truthiness/membership: a classifier returning one class
-    // for everything is caught by the two siblings below.
+    // for everything is caught by the siblings below.
     expect(classifyOrder('terminal', 'terminal.run_command').risk).toStrictEqual('destructive');
     expect(classifyOrder('wireframe', 'wireframe.element.fill').risk).toStrictEqual('changing');
     expect(classifyOrder('wireframe', 'wireframe.element.delete').risk).toStrictEqual(
@@ -234,7 +284,7 @@ describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => 
     );
   });
 
-  it('REFUSES a declaration that cannot be warned about, and still accepts the shipped one', () => {
+  it('REFUSES a WRITE declaration that cannot be warned about, and still accepts the shipped pair', () => {
     // A `destructive`/non-undoable declaration with no consequence cannot ship.
     expect(() =>
       registerOrderSurface('fixture', {
@@ -247,21 +297,7 @@ describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => 
         ],
       }),
     ).toThrow(/consequence/);
-    // The other half of the pair: a `read` WITH a consequence is refused too.
-    expect(() =>
-      registerOrderSurface('fixture', {
-        actions: [
-          {
-            ...TERMINAL_RUN_COMMAND_ACTION,
-            id: 'fixture.read-with-consequence',
-            risk: 'read',
-            undoable: false,
-            consequence: 'this read claims a consequence it cannot have',
-          },
-        ],
-      }),
-    ).toThrow(/consequence/);
-    // And the shipped declaration is unaffected by those refusals.
+    // And the shipped declaration is unaffected by that refusal.
     expect(() => registerTerminalOrderSurface()).not.toThrow();
   });
 });
@@ -270,32 +306,39 @@ describe('terminalOrderSurface — exactly ONE declared action (REQ-W1)', () => 
 /* AC1 — coverage, both directions                                            */
 /* ------------------------------------------------------------------------- */
 
-describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/REQ-W2)', () => {
-  it('reports 5 declared / 5 classified and NO orphan in either direction', () => {
+describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/REQ-W2 / R-1b)', () => {
+  it('reports 6 declared / 6 classified and NO orphan in either direction', () => {
     registerWireframeOrderSurface();
     registerTerminalOrderSurface();
 
     const report = readOrderCoverage();
     // The report's OWN counts, printed so the receipt carries a reading rather than
-    // a claim that an assertion passed.
+    // a claim that an assertion passed. This is the line QA's F-47 quotes.
     console.info(
       `[order coverage] apps=${report.apps.join(',')} declared=${report.declared} ` +
         `classified=${report.classified} unclassified=${report.unclassified.length} ` +
         `orphans=${report.orphans.length} terminalCensusKeys=${Object.keys(TERMINAL_ORDER_EXECUTORS).join(',')}`,
     );
-    // The terminal mount is the fifth declaration this round.
-    expect(report.declared).toBe(5);
-    expect(report.classified).toBe(5);
+    // The population DERIVED from the two mounts' own declarations (non-vacuity),
+    // and the pinned reading beside it: wireframe's 4 + terminal's 2.
+    expect(report.declared).toBe(
+      WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length,
+    );
+    expect(report.declared).toBe(6);
+    expect(report.classified).toBe(6);
     expect(report.unclassified).toEqual([]);
     expect(report.orphans).toEqual([]);
     expect(report.apps).toContain('terminal');
     expect(report.apps).toContain('wireframe');
 
-    // The census is the declared-id union, exactly.
-    expect(Object.keys(TERMINAL_ORDER_EXECUTORS)).toEqual(['terminal.run_command']);
+    // The census is the declared-id union, exactly — derived on BOTH sides.
+    expect(Object.keys(TERMINAL_ORDER_EXECUTORS)).toEqual(
+      TERMINAL_ORDER_SURFACE.actions.map((action) => action.id),
+    );
+    expect(Object.keys(TERMINAL_ORDER_EXECUTORS)).toContain('terminal.read_output');
 
     // The assertion itself passes and returns the same population.
-    expect(assertOrderCoverageTotal().declared).toBe(5);
+    expect(assertOrderCoverageTotal().declared).toBe(6);
   });
 
   it('REDDENS direction 2: a declaration with no executor is an orphan', () => {
@@ -335,6 +378,65 @@ describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/RE
 });
 
 /* ------------------------------------------------------------------------- */
+/* The declared-set boundary, in BOTH directions (F-47's controls)            */
+/* ------------------------------------------------------------------------- */
+
+/** The registry's declared set for `terminal`, and whether the census pairs it. */
+function terminalSetReading(): {
+  readonly declared: readonly string[];
+  readonly censusKeys: readonly string[];
+  readonly paired: boolean;
+} {
+  const declared = (readOrderSurface('terminal')?.actions ?? []).map((action) => action.id);
+  const censusKeys = Object.keys(TERMINAL_ORDER_EXECUTORS);
+  const paired =
+    declared.length === 0
+      ? false
+      : declared.every((id) => censusKeys.includes(id)) &&
+        censusKeys.every((id) => declared.includes(id));
+  return { declared, censusKeys, paired };
+}
+
+describe('terminalOrderSurface — the declared-set boundary reddens in BOTH directions', () => {
+  it('the shipped pair is the derived set (the green control)', () => {
+    registerTerminalOrderSurface();
+    const reading = terminalSetReading();
+    expect(reading.declared).toEqual(TERMINAL_ORDER_SURFACE.actions.map((action) => action.id));
+    expect(reading.declared).toHaveLength(2);
+    expect(reading.paired).toBe(true);
+  });
+
+  it('a THIRD declaration reddens: declared reads 7 and the census no longer pairs', () => {
+    registerWireframeOrderSurface();
+    // The product's own surface with one extra terminal declaration, registered
+    // through the shipped machinery — so the control exercises the REAL reading
+    // rather than a hand-rolled count.
+    registerOrderSurface('terminal', {
+      actions: [
+        ...TERMINAL_ORDER_SURFACE.actions,
+        { ...TERMINAL_RUN_COMMAND_ACTION, id: 'terminal.third' },
+      ],
+    });
+    registerOrderExecutors('terminal', TERMINAL_ORDER_EXECUTORS);
+
+    expect(readOrderCoverage().declared).toBe(7);
+    expect(terminalSetReading().paired).toBe(false);
+    expect(() => assertOrderCoverageTotal()).toThrow(/terminal\.third/);
+  });
+
+  it('a REMOVED declaration reddens: declared reads 5 and the census no longer pairs', () => {
+    registerWireframeOrderSurface();
+    // The read dropped from the declaration while the census keeps its executor.
+    registerOrderSurface('terminal', { actions: [TERMINAL_RUN_COMMAND_ACTION] });
+    registerOrderExecutors('terminal', TERMINAL_ORDER_EXECUTORS);
+
+    expect(readOrderCoverage().declared).toBe(5);
+    expect(terminalSetReading().paired).toBe(false);
+    expect(() => assertOrderCoverageTotal()).toThrow(/terminal\.read_output/);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
 /* Registration lifetime                                                      */
 /* ------------------------------------------------------------------------- */
 
@@ -342,7 +444,7 @@ describe('terminalOrderSurface — ONE mount, ONE disposer', () => {
   it('the disposer clears the surface AND the census', () => {
     const dispose = registerTerminalOrderSurface();
     expect(listOrderSurfaceAppIds()).toContain('terminal');
-    expect(readOrderCoverage().declared).toBe(1);
+    expect(readOrderCoverage().declared).toBe(TERMINAL_ORDER_SURFACE.actions.length);
 
     dispose();
 
@@ -544,36 +646,376 @@ describe('terminalOrderSurface — the executor arms (protocol B: the row comes 
     expect(callsTo('application_store_update')).toHaveLength(0);
   });
 
-  it('every refusal token is a member of the published write-path vocabulary', () => {
+  it('every refusal token is a member of the published vocabulary', () => {
+    // SPEC #3421: the union gained the READ's ONE token. The set is stated in full
+    // because `refused()` is the only construction site — a token outside the union
+    // cannot be built — so this row pins the POPULATION, and the read's token is
+    // asserted here rather than appended to a write-only list.
     const published: readonly TerminalOrderRefusalToken[] = [
       'target-changed',
       'payload-rejected',
       'unreachable',
       'audit-unavailable',
+      'unreadable',
     ];
-    // The union is the vocabulary: a token outside it cannot be constructed
-    // (`refused()` is the one construction site), so this row pins the SET.
-    expect(new Set(published).size).toBe(4);
+    expect(new Set(published).size).toBe(5);
   });
 });
 
 /* ------------------------------------------------------------------------- */
-/* AC6 — no component action, exactly one order action                        */
+/* R-1a — the READ's declaration rules, on the SHIPPED mechanism (F-48)       */
 /* ------------------------------------------------------------------------- */
 
-describe('terminalOrderSurface — AC6: the #3289 exemption and the ONE order action', () => {
-  it('agentComponents() is [] while the order surface carries exactly one action', () => {
+/** A read declaration with one field removed, fed to the gate as-is. */
+function readDeclarationWithout(field: 'undoable'): FredoOrderAction {
+  const mutant: Record<string, unknown> = { ...TERMINAL_READ_OUTPUT_ACTION };
+  delete mutant[field];
+  return mutant as unknown as FredoOrderAction;
+}
+
+describe('terminalOrderSurface — the read declaration is refused in every wrong SHAPE (R-1a)', () => {
+  it('REFUSES a read declared `undoable: true`', () => {
+    expect(() =>
+      registerOrderSurface('fixture', {
+        actions: [{ ...TERMINAL_READ_OUTPUT_ACTION, id: 'fixture.read-undoable', undoable: true }],
+      }),
+    ).toThrow(/a read action must declare undoable: false/);
+  });
+
+  it('REFUSES a read whose `undoable` is ABSENT (the shipped test is `!== false`)', () => {
+    // A `=== true` implementation would wrongly ADMIT this mutant, which is why the
+    // absent case is its own leg rather than a corollary of the `true` one.
+    const mutant = readDeclarationWithout('undoable');
+    expect(mutant.undoable).toBeUndefined();
+    expect(() =>
+      registerOrderSurface('fixture', {
+        actions: [{ ...mutant, id: 'fixture.read-no-undoable' }],
+      }),
+    ).toThrow(/a read action must declare undoable: false/);
+  });
+
+  it('REFUSES a read that declares a CONSEQUENCE (a vacuous warning is a lie)', () => {
+    expect(() =>
+      registerOrderSurface('fixture', {
+        actions: [
+          {
+            ...TERMINAL_READ_OUTPUT_ACTION,
+            id: 'fixture.read-consequence',
+            consequence: 'this read claims a consequence it cannot have',
+          },
+        ],
+      }),
+    ).toThrow(/a read action cannot declare a consequence/);
+  });
+
+  it('the two refusals are DIFFERENT messages (one mechanism, two conditions)', () => {
+    const undoableError = (() => {
+      try {
+        registerOrderSurface('fixture', {
+          actions: [
+            { ...TERMINAL_READ_OUTPUT_ACTION, id: 'fixture.read-undoable', undoable: true },
+          ],
+        });
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    })();
+    const consequenceError = (() => {
+      try {
+        registerOrderSurface('fixture', {
+          actions: [
+            {
+              ...TERMINAL_READ_OUTPUT_ACTION,
+              id: 'fixture.read-consequence',
+              consequence: 'x',
+            },
+          ],
+        });
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    })();
+    expect(undoableError).not.toBe('');
+    expect(consequenceError).not.toBe('');
+    expect(undoableError).not.toBe(consequenceError);
+  });
+
+  it('a THROWING registration publishes NOTHING, and the shipped pair still registers', () => {
+    expect(() =>
+      registerOrderSurface('fixture-refused', {
+        actions: [
+          { ...TERMINAL_RUN_COMMAND_ACTION, id: 'fixture-refused.ok' },
+          { ...TERMINAL_READ_OUTPUT_ACTION, id: 'fixture-refused.bad', undoable: true },
+        ],
+      }),
+    ).toThrow(/a read action must declare undoable: false/);
+    // Nothing partial was published by the refused surface…
+    expect(readOrderSurface('fixture-refused')).toBeNull();
+    expect(listOrderSurfaceAppIds()).not.toContain('fixture-refused');
+    // …and the positive leg runs in the same assertion.
+    expect(() => registerTerminalOrderSurface()).not.toThrow();
+    expect(readOrderSurface('terminal')?.actions).toHaveLength(
+      TERMINAL_ORDER_SURFACE.actions.length,
+    );
+  });
+
+  it('a `destructive` + `undoable: true` mutant REGISTERS — the classification pin is what reddens it', () => {
+    // The corrected reading (QA F-48, measured): `assertDeclarable` special-cases
+    // ONLY `risk === 'read'`, so a wrong risk class sails through registration. The
+    // leg that catches it is the classification pin BY VALUE, asserted here on the
+    // mutant itself — with the shipped read beside it as the control.
+    const mutant: FredoOrderAction = {
+      ...TERMINAL_READ_OUTPUT_ACTION,
+      id: 'fixture.read-as-destructive',
+      risk: 'destructive',
+      undoable: true,
+    };
+    expect(() => registerOrderSurface('fixture', { actions: [mutant] })).not.toThrow();
+    expect(classifyOrder('fixture', 'fixture.read-as-destructive')).toEqual({
+      risk: 'destructive',
+      undoable: true,
+      consequence: null,
+    });
+    // The control: the shipped declaration classifies to the read class.
+    registerTerminalOrderSurface();
+    expect(classifyOrder('terminal', 'terminal.read_output')).toEqual({
+      risk: 'read',
+      undoable: false,
+      consequence: null,
+    });
+  });
+
+  it('`unknown` is not declarable at all (a mutation that would otherwise read as classified)', () => {
+    expect(() =>
+      registerOrderSurface('fixture', {
+        actions: [{ ...TERMINAL_READ_OUTPUT_ACTION, id: 'fixture.read-unknown', risk: 'unknown' }],
+      }),
+    ).toThrow(/not declarable/);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* R-3 — the DECLARED bound and the pure tail mechanism (F-54/F-55/F-56)      */
+/* ------------------------------------------------------------------------- */
+
+/** The raw bytes of a UTF-8 string, as the PTY command hands them over. */
+function utf8(text: string): number[] {
+  return [...new TextEncoder().encode(text)];
+}
+
+describe('terminalOrderSurface — the declared bound and `readTerminalTail` (R-3)', () => {
+  it('the bound is 1024 raw bytes, two orders of magnitude below the 256 KiB buffer', () => {
+    expect(TERMINAL_READ_TAIL_BOUND_BYTES).toBe(1024);
+    expect(TERMINAL_READ_TAIL_BOUND_BYTES).toBeLessThan(256 * 1024);
+  });
+
+  it('a CLIPPED read: the LAST 1024 bytes, attributed, truncated, honest about the counts (F-54)', () => {
+    // The first output line and the last command output, with more than a bound's
+    // worth of filler between them.
+    const raw = utf8(`FREDO-R-1\n${'x'.repeat(1200)}\nFREDO-TAIL-3421\n`);
+    expect(raw.length).toBeGreaterThan(TERMINAL_READ_TAIL_BOUND_BYTES);
+
+    const result = readTerminalTail(raw, 'sess-bound');
+
+    // returnedBytes is the declared bound and retainedBytes the WHOLE buffer, both
+    // in RAW bytes — the field names say so.
+    expect(result.returnedBytes).toBe(TERMINAL_READ_TAIL_BOUND_BYTES);
+    expect(result.retainedBytes).toBe(raw.length);
+    expect(result.truncated).toBe(true);
+    expect(result.sessionId).toBe('sess-bound');
+    // The MOST RECENT bytes: the last marker survives, the first does not (a HEAD
+    // slice is this requirement inverted).
+    expect(result.text).toContain('FREDO-TAIL-3421');
+    expect(result.text).not.toContain('FREDO-R-1');
+    // The stamp is DERIVED from the comparison, never a flag the caller supplies.
+    expect(result.truncated).toBe(result.retainedBytes > result.returnedBytes);
+  });
+
+  it('a WHOLE read: no clip where nothing was clipped (F-55, the discriminator)', () => {
+    const raw = utf8('FREDO-TAIL-3421\n');
+    const result = readTerminalTail(raw, 'sess-bound');
+    expect(result.returnedBytes).toBe(raw.length);
+    expect(result.retainedBytes).toBe(raw.length);
+    expect(result.truncated).toBe(false);
+    expect(result.text).toBe('FREDO-TAIL-3421\n');
+  });
+
+  it('a buffer of EXACTLY the bound is NOT truncated (the bound is inclusive)', () => {
+    const raw = utf8('y'.repeat(TERMINAL_READ_TAIL_BOUND_BYTES));
+    const result = readTerminalTail(raw, 'S');
+    expect(result.returnedBytes).toBe(TERMINAL_READ_TAIL_BOUND_BYTES);
+    expect(result.retainedBytes).toBe(TERMINAL_READ_TAIL_BOUND_BYTES);
+    expect(result.truncated).toBe(false);
+    expect(result.text).toHaveLength(TERMINAL_READ_TAIL_BOUND_BYTES);
+  });
+
+  it('an EMPTY buffer is the zero-byte FINDING, never a refusal and never a string (F-56)', () => {
+    const result = readTerminalTail([], 'S');
+    expect(result).toEqual({
+      sessionId: 'S',
+      text: '',
+      returnedBytes: 0,
+      retainedBytes: 0,
+      truncated: false,
+    });
+  });
+
+  it('a tail opening mid-character skips the continuation bytes — and still counts RAW bytes', () => {
+    // The crab is 4 bytes; the 1024-byte slice starts at its SECOND byte, so the
+    // decode would otherwise begin with U+FFFD.
+    const raw = utf8(`${'x'.repeat(1000)}\u{1F980}${'z'.repeat(1021)}`);
+    expect(raw.length - TERMINAL_READ_TAIL_BOUND_BYTES).toBe(1001);
+
+    const result = readTerminalTail(raw, 'S');
+
+    expect(result.returnedBytes).toBe(TERMINAL_READ_TAIL_BOUND_BYTES);
+    expect(result.text.startsWith('z')).toBe(true);
+    expect(result.text.includes('\uFFFD')).toBe(false);
+  });
+
+  it('normalises escapes and control bytes, and keeps `\\n` and `\\t`', () => {
+    const raw = utf8('a\u001b[31mred\u001b[0m\r\nb\rc\u001b]0;title\u0007d\u0000e\tf');
+    expect(readTerminalTail(raw, 'S').text).toBe('ared\nb\ncde\tf');
+  });
+
+  it('a bare `\\r` and `\\r\\n` both render one `\\n`', () => {
+    expect(readTerminalTail(utf8('one\r\ntwo\rthree\r\n'), 'S').text).toBe('one\ntwo\nthree\n');
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* R-3 / R-3a / R-3b / R-2b — the READ executor                               */
+/* ------------------------------------------------------------------------- */
+
+/** Settle one read. */
+async function settleRead(
+  args: Readonly<Record<string, string>>,
+): Promise<TerminalOrderSettledOutcome> {
+  return readTerminalOutput(args).settle();
+}
+
+describe('terminalOrderSurface — the READ executor', () => {
+  it('performs the read, renders the ONE sentence, and writes NO order-run row (R-3, R-2b)', async () => {
+    bindSession();
+    const buffer = utf8('FREDO-TAIL-3421\n');
+    answer = async (call) => (call.command === 'get_pty_buffer' ? buffer : undefined);
+
+    const outcome = await settleRead({ sessionId: SESSION });
+
+    expect(outcome.status).toBe('performed');
+    expect(outcome.text).toBe(
+      `Read ${buffer.length} bytes of session ${SESSION}.\nFREDO-TAIL-3421\n`,
+    );
+    // The sentence is the copy module's, computed from the same facts — one datum.
+    expect(outcome.text).toBe(
+      terminalReadOutputReply(readTerminalTail(buffer, SESSION)),
+    );
+    // The command ran exactly once, against the invocation's session.
+    expect(callsTo('get_pty_buffer')).toEqual([{ sessionId: SESSION }]);
+    // ABSENCE ROW (F-53): the read writes NO durable run row, and it never touched
+    // the order-run table's proposal either. `feature_terminal_order_runs` keeps
+    // meaning "runs of `terminal.run_command`".
+    expect(callsTo('application_store_insert')).toHaveLength(0);
+    expect(callsTo('application_store_update')).toHaveLength(0);
+  });
+
+  it('an unknown session is a TYPED outcome, never an empty result (R-3b)', async () => {
+    bindSession();
+    answer = async (call) => {
+      if (call.command === 'get_pty_buffer') throw new Error(`Unknown session: ${SESSION}`);
+      return undefined;
+    };
+
+    const outcome = await settleRead({ sessionId: SESSION });
+
+    expect(outcome).toEqual({ status: 'failed', detail: 'unreadable' });
+    // The refusal writes no row either — the absence holds in BOTH directions.
+    expect(callsTo('application_store_insert')).toHaveLength(0);
+    expect(callsTo('application_store_update')).toHaveLength(0);
+  });
+
+  it('a NON-ARRAY answer is a transport fault, never a successful zero-byte read', async () => {
+    bindSession();
+    answer = async () => undefined;
+
+    // `0` must only ever mean "looked, and the count is zero" — an absence of an
+    // answer is a different fact, and collapsing the two would claim bytes the read
+    // never saw.
+    expect(await settleRead({ sessionId: SESSION })).toEqual({
+      status: 'failed',
+      detail: 'unreadable',
+    });
+  });
+
+  it('an EMPTY buffer is a zero-byte FINDING with its own sentence (R-3a)', async () => {
+    bindSession();
+    answer = async (call) => (call.command === 'get_pty_buffer' ? [] : undefined);
+
+    const outcome = await settleRead({ sessionId: SESSION });
+
+    expect(outcome).toEqual({
+      status: 'performed',
+      text: `Read 0 bytes of session ${SESSION} - there is no output in it yet.`,
+    });
+  });
+
+  it('an absent `sessionId` never falls back to the binding — the resolver is not consulted here', async () => {
+    // The companion IS bound to a live session; a resolver-consulting executor
+    // would read ITS buffer. The executor instead honours exactly what the
+    // dispatcher injected, which is what makes AC-2 true even for a model that
+    // names its own session.
+    bindSession(SESSION);
+    answer = async (call) => {
+      if (call.command !== 'get_pty_buffer') return undefined;
+      const asked = (call.args ?? {}).sessionId;
+      if (asked !== SESSION) throw new Error(`Unknown session: ${String(asked)}`);
+      return utf8('BOUND-BUFFER\n');
+    };
+
+    const outcome = await settleRead({});
+
+    expect(callsTo('get_pty_buffer')).toEqual([{ sessionId: '' }]);
+    expect(outcome).toEqual({ status: 'failed', detail: 'unreadable' });
+    expect(`${outcome.text ?? ''}`).not.toContain('BOUND-BUFFER');
+  });
+
+  it('the read settles `pending` first, exactly like the write', () => {
+    const pending = readTerminalOutput({ sessionId: SESSION });
+    expect(pending.status).toBe('pending');
+    expect(typeof pending.settle).toBe('function');
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* AC6 — no component action, and exactly the declared order actions          */
+/* ------------------------------------------------------------------------- */
+
+describe('terminalOrderSurface — AC6: the #3289 exemption and the declared order actions', () => {
+  it('agentComponents() is [] while the order surface carries exactly its declarations', () => {
     registerTerminalOrderSurface();
     const feature = new TerminalFeature();
     // The READ-contract exemption is unchanged — and it is an exemption, not a
     // coverage grant: it appears in no order path.
     expect(feature.agentComponents()).toEqual([]);
-    expect(readOrderSurface('terminal')?.actions.map((action) => action.id)).toEqual([
+    // Derived from the product's OWN declarations (G-509), never a transcribed
+    // literal: a third declaration or a removed one moves this reading.
+    expect(readOrderSurface('terminal')?.actions.map((action) => action.id)).toEqual(
+      TERMINAL_ORDER_SURFACE.actions.map((action) => action.id),
+    );
+    // The declared-id UNION is the census key domain. Spelled explicitly because a
+    // TYPE cannot be derived from a runtime array — the pairing is the
+    // `Record<TerminalOrderActionId, …>` annotation's COMPILE-time job — and this
+    // row proves the runtime set the compiler was checked against is the
+    // declaration the product actually emits.
+    const unionIds: readonly TerminalOrderActionId[] = [
       'terminal.run_command',
-    ]);
-    // The declared-id UNION is the same single member (the census key domain).
-    const unionIds: readonly TerminalOrderActionId[] = ['terminal.run_command'];
-    expect(unionIds).toEqual(readOrderSurface('terminal')?.actions.map((action) => action.id));
+      'terminal.read_output',
+    ];
+    expect([...unionIds].sort()).toEqual(
+      [...TERMINAL_ORDER_SURFACE.actions.map((action) => action.id)].sort(),
+    );
   });
 });
 
