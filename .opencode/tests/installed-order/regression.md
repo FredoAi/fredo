@@ -6,26 +6,41 @@
 >
 > **Verification policy: `static`** (the plan's anchored value): every case is a committed instrument's
 > exit. **Nothing acts in this slice** — no case here may be credited as an acted outcome.
+>
+> **Value refresh (pre-testing, spec #3291): every pinned literal and line reference below was
+> re-derived at the spec-branch tip `fac7cef523ce989fb37630468375675d52466280`.** Each value carries
+> `[re-derived]` (read at this tip, source named) or `[carried]` (re-checked, unchanged). The landed
+> delta that moved this file: `terminal.read_output` (#3421) is in the branch's base (`origin/main`
+> `462ae65`) and NOT in the plan's served tree (`57fc9113`), so the built-in declared population is
+> **6** and the census-with-one-installed-app reading is **8**. Case ids are STABLE.
 
 ---
 
 ## Must-not-change baseline
 
-- [ ] **R-O1 — the shipped declared-action population is 5, and stays 5.**
+- [ ] **R-O1 — the shipped declared-action population is 6, and stays 6.**
   `wireframe.selection.describe`/`read`, `wireframe.element.fill`/`changing`, `wireframe.element.delete`/`destructive`,
-  `wireframe.document.new`/`destructive` (4) + `terminal.run_command`/**destructive**/irreversible (1) — in
-  registration order. This slice adds NO built-in action and reclassifies none. The pin
-  `terminalOrderSurface.test.ts:287-298` (`declared === 5`, `classified === 5`, `orphans === []`,
-  `apps` contains `wireframe` and `terminal`) stays green and UNEDITED. **A move of the count is a
-  defect**, not an accepted delta.
+  `wireframe.document.new`/`destructive` (4) + `terminal.run_command`/**destructive**/irreversible (1) +
+  `terminal.read_output`/**read**/`undoable: false`/no `consequence` (1) — in registration order, and
+  the terminal's two are the terminal surface's own array order (`terminalOrderSurface.ts:163-165`
+  `[re-derived]`). This slice adds NO built-in action and reclassifies none. The pin
+  `terminalOrderSurface.test.ts:310-341` `[re-derived]` — the pre-refresh `:287-298` is the
+  "unwarnable declaration" block, NOT a count — asserts `declared === 6` (`:327`),
+  `classified === 6` (`:328`), `unclassified === []`, `orphans === []`, `apps` contains `wireframe`
+  and `terminal` (`:331-332`), beside the DERIVED sum
+  `WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length` (`:324-326`). It
+  stays green and UNEDITED. **A move of the count is a defect**, not an accepted delta.
 
 - [ ] **R-O2 — D-11's exact-equality report row is RE-CUT to the new field set, and stays exact.**
-  `shared/order/__tests__/orderClassification.test.ts:220-232` compares the WHOLE report with
-  `toEqual({apps, declared, classified, unclassified, orphans})`. The three new fields (`exempt`,
-  `installedPopulation`, `installedFailures`) make it RED, so it is re-cut IN THE SAME CHANGE to the
-  new field list — **never `toMatchObject`**, which would delete the population claim's regression
-  invariant. **FAILS IF** the re-cut loosens the comparison, drops a field from the expectation, or
-  the shipped row is left red.
+  TWO rows compare the WHOLE report: `shared/order/__tests__/orderClassification.test.ts:235-258`
+  (shipped population, `toEqual` at `:241-254`) and `:339-355` (empty registry). Both are `[re-derived]`
+  — the pre-refresh `:220-232` addresses the one-action/zero-action edge test, NOT the report row.
+  The landed re-cut adds `exempt` (`[doom decided 0, launcher proposed 0]`), `installedPopulation`
+  (`'not-observed'` — no enumeration ran in that suite, the honest default) and `installedFailures`
+  (`[]`) to the expectation, and keeps the shipped `declared: 4` (wireframe ONLY is mounted there, so
+  this row is also the control that the built-in count is unaffected). **Never `toMatchObject`**, which
+  would delete the population claim's regression invariant. **FAILS IF** the re-cut loosens the
+  comparison, drops a field from the expectation, or either row is left red.
 
 - [ ] **R-O3 — the order GATE is untouched.**
   `shared/order/confirmGate.ts` (verdicts, grant store, `mintOrderGrant` provenance, `ORDER_GRANT_LIMIT`
@@ -35,55 +50,69 @@
 - [ ] **R-O4 — the dispatcher's shipped semantics are untouched.**
   `shared/order/useOrderSkillDispatch.ts` keeps its at-most-one-act-per-turn rule, its single lawful
   `read` → act pair, its halt on `unknown`, and its one dispatch entry
-  (`export function dispatchOrderSelection(`, `:801`). This slice adds no run, no step list and no
-  outcome body (that is #3433's, D-13).
+  (`export function dispatchOrderSelection(`, `:923` `[re-derived]` — the pre-refresh `:801` is
+  stale; `:923` is the ONE declaration of that entry in the tree). This slice adds no run, no step
+  list and no outcome body (that is #3433's, D-13).
 
 - [ ] **R-O5 — a v1 package still installs and still has reach.**
-  The accepted manifest-version set becomes `[1, 2]` (D-9), so a `manifestVersion: 1` package still
-  parses, still installs, and `read_authority_grants` still returns its grants per call —
-  `authority.rs:361-383` fails closed to ZERO REACH on an unreadable manifest, so an exact-equality
-  bump would brick every already-installed package. `CAPABILITY_MANIFEST_VERSION` stays **1**
-  (`mod.rs:116`) and `capabilities.version` inside the document stays 1.
+  The accepted manifest-version set becomes `[1, 2]` (D-9) — `SUPPORTED_MANIFEST_VERSIONS` at
+  `manifest.rs:74` `[re-derived]`, consulted by the reader at `manifest.rs:587-644` `[re-derived]` —
+  so a `manifestVersion: 1` package still parses, still installs, and `read_authority_grants` still
+  returns its grants per call — `authority.rs:361-383` `[carried]` fails closed to ZERO REACH on an
+  unreadable manifest, so an exact-equality bump would brick every already-installed package.
+  `CAPABILITY_MANIFEST_VERSION` stays **1** (`mod.rs:116` `[carried]`) and `capabilities.version`
+  inside the document stays 1 (`manifest.rs:827` `[re-derived]`); the legacy `SUPPORTED_MANIFEST_VERSION`
+  const stays **1** (`mod.rs:105`) with its own pin at `mod.rs:454` `[re-derived]`.
   **FAILS IF** a v1 package is refused, or `read_manifest_version` still demands exact equality.
 
 - [ ] **R-O6 — both refusal vocabularies are frozen.**
   `InstalledAppRefusalCode::ALL` stays **22** with byte-identical ordered wire strings
-  (`mod.rs:175-279`); `CapabilityRefusalCode::ALL` stays **6**, ordered
-  (`authority.rs:172-209`). This slice adds NO code to either. A new code, a renamed wire string or a
+  (`mod.rs:175-279` `[carried]`; the count is pinned at `mod.rs:359` and `manifest.rs:2455-2462`
+  `[re-derived]`); `CapabilityRefusalCode::ALL` stays **6**, ordered (`authority.rs:172-197`
+  `[re-derived]` — the enum plus its `ALL`, which now ends at `:197`; the pre-refresh `:172-209`
+  overran into `as_str`). This slice adds NO code to either. A new code, a renamed wire string or a
   reorder is a defect (the frontend's `INSTALL_REFUSAL_COPY` map keys on exactly these strings).
 
 - [ ] **R-O7 — no new transport, no second event pair, no CSP change.**
   `bootstrap.js` is untouched: it still names exactly ONE transport command
-  (`"installed_app_invoke"` count `== 1`, `scheme.rs:1610-1614`), still exposes `invoke: invokeAction`,
-  and still assigns `window.__FREDO_INSTALLED__` once (`bootstrap.js:517`). The event pair stays
-  `fredo:installed-agent:request` / `fredo:installed-agent:reply` (`shared/app-agent/index.ts:147`,
-  `:150`). **A byte-equality reading of the file is a CONTROL, never the assertion** (G-585): the
-  assertion is the behaviour (one route, one command, one pair).
+  (`"installed_app_invoke"` count `== 1`, `scheme.rs:1610-1614` `[carried]`), still exposes
+  `invoke: invokeAction` (`bootstrap.js:523` `[re-derived]`), and still assigns
+  `window.__FREDO_INSTALLED__` once (`bootstrap.js:517` `[carried]`). The event pair stays
+  `fredo:installed-agent:request` / `fredo:installed-agent:reply`
+  (`shared/app-agent/index.ts:167`, `:170` `[re-derived]` — the pre-refresh `:147`, `:150` are stale).
+  **A byte-equality reading of the file is a CONTROL, never the assertion** (G-585): the assertion is
+  the behaviour (one route, one command, one pair).
 
 - [ ] **R-O8 — the installed tier's authority surface is no wider.**
   The two owning pin groups stay green and UNEDITED: `runtime::capability_guard` (exactly one
   capability matches `installed-*`, one permission `allow-installed-app-invoke`, no `core:*`, one
   command; `app-commands.json` still targets `["main","terminal","doom","app-*"]` with
-  `["default"]`) and `installed_apps::scheme` (the 8-directive `INSTALLED_APP_CSP` byte-equal, the
-  audit's three mutation legs still redden). `DISPATCH_TABLE` stays **8** rows in order.
+  `["default"]`) and `installed_apps::scheme` (the 8-directive `INSTALLED_APP_CSP` byte-equal,
+  `scheme.rs:79` `[carried]`; the audit's three mutation legs still redden,
+  `scheme.rs:1476-1509` `[re-derived]`). `DISPATCH_TABLE` stays **8** rows in order
+  (`dispatch.rs:87-96` `[carried]`).
 
-- [ ] **R-O9 — the terminal's shipped declaration is untouched (SA-2).**
+- [ ] **R-O9 — the terminal's shipped declarations are untouched (SA-2).**
   `terminal.run_command` keeps its `destructive` class, `undoable: false`, its non-empty `consequence`
-  and its executor (`terminalOrderSurface.ts:102-120`, `:295`); the terminal is NOT an exempt surface
-  and its action stays INSIDE the census. Its suite (`terminalOrderSurface.test.ts`) stays green and
-  unedited. **FAILS IF** the slice removes, reclassifies or exempts the terminal's action — that would
-  reverse a `done` spec's acceptance behaviour (#3295) under an issue that adds no check by doing it.
+  and its executor (`terminalOrderSurface.ts:116-129` `[re-derived]` — the pre-refresh `:102-120` is
+  inside the doc comment above it; executor `runTerminalCommand` `:264-332`, census key `:525`), and
+  `terminal.read_output` keeps its `read` class, `undoable: false` and NO `consequence`
+  (`:152-160` `[re-derived]`; executor `readTerminalOutput` `:481-507`, census key `:526`). The
+  terminal is NOT an exempt surface and both actions stay INSIDE the census. Its suite
+  (`terminalOrderSurface.test.ts`) stays green and unedited. **FAILS IF** the slice removes,
+  reclassifies or exempts either terminal action — that would reverse a `done` spec's acceptance
+  behaviour (#3295's write, #3421's read) under an issue that adds no check by doing it.
 
 ---
 
 ## Re-cuts this landing owes (in place, in the same change)
 
-| # | Pin | Today's reading | After this slice | Owner |
+| # | Pin | Reading at the tip (re-derived) | Landed state at `fac7cef` | Owner |
 |---|---|---|---|---|
-| 1 | `shared/order/__tests__/orderClassification.test.ts:220-232` | `toEqual({apps, declared: 4, classified: 4, unclassified: [], orphans: []})` | the same row with the three new fields added to the expectation (values read from the report, not invented) | ST-4 |
-| 2 | `terminalOrderSurface.test.ts:287-298` | `declared === 5` with 2 apps | UNCHANGED — this is the control that the installed population did not leak into the built-in count | ST-4 |
-| 3 | `packages/fredo-authoring/schema/fredo-app.schema.json` | `manifestVersion` a `const: 1` | regenerated: `enum: [1, 2]` + `$defs.capabilities.orderActions` (never hand-edited; the drift gate proves it) | ST-1 |
-| 4 | `manifest.rs` tests `assert_eq!(SUPPORTED_MANIFEST_VERSION, 1)` | exact equality on 1 | re-cut to the accepted-SET assertion `[1, 2]` on `SUPPORTED_MANIFEST_VERSIONS` (the const the reader consults), with the single-version pin retained for `CAPABILITY_MANIFEST_VERSION` | ST-1 |
+| 1 | `shared/order/__tests__/orderClassification.test.ts:235-258` (was `:220-232`) | `toEqual({apps: [WIREFRAME_APP_ID], declared: 4, classified: 4, unclassified: [], orphans: [], exempt: [doom decided 0, launcher proposed 0], installedPopulation: 'not-observed', installedFailures: []})` | RE-CUT and GREEN: the whole-report rows carry the three new fields (`:241-254`; empty-registry twin `:342-354`) — `toEqual`, never `toMatchObject` | ST-4 |
+| 2 | `terminalOrderSurface.test.ts:310-341` (was `:287-298`) | `declared === 6` with 2 apps (`:327`) | UNCHANGED by this slice — the control that the installed population did not leak into the built-in count. Its `6` is #3421's read half landing before this branch was cut, NOT this slice's delta | ST-4 |
+| 3 | `packages/fredo-authoring/schema/fredo-app.schema.json` | `manifestVersion` is an ordered `enum: [1, 2]` (`manifest.rs:2625-2634`) + `$defs.capabilities.orderActions` | REGENERATED and GREEN (the drift gate `schema_matches_the_committed_artifact`, `manifest.rs:3002`, proves it) | ST-1 |
+| 4 | `manifest.rs` tests | `SUPPORTED_MANIFEST_VERSIONS = [1, 2]` (`manifest.rs:74`), asserted at `manifest.rs:1950`; the legacy `SUPPORTED_MANIFEST_VERSION = 1` (`mod.rs:105`) keeps its own exact pin at `mod.rs:454`; `CAPABILITY_MANIFEST_VERSION` = 1 at `mod.rs:116` | RE-CUT and GREEN: the accepted-SET assertion on the const the reader consults, with the single-version pins retained | ST-1 |
 
 ---
 
@@ -112,3 +141,8 @@ become a hit against itself. The tokens this file spells (`installed_app_invoke`
 `window.__FREDO_INSTALLED__`, `dispatchOrderSelection`, `terminal.run_command`) are exactly the tokens
 the sweep and the Rust pins count, and they are spelled here on purpose: the allowlist is the root,
 not a hand-maintained list.
+
+**Caveat, recorded at the tip:** the host sweep itself is NOT in the tree at `fac7cef` (ST-5 has not
+landed — no `apps/ui/src/shared/order/__tests__/orderDispatchPaths.test.ts`, and no `/src/**` raw sweep
+in the order scope), so F-10 and F-14 are `UNVERIFIED — instrument absent`, never PASS. The Rust half
+(F-11) IS landed and green.

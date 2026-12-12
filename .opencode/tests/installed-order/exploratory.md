@@ -5,6 +5,11 @@
 > `F-` row (keeping the origin note); a probe that stays a judgement is recorded here with its reading.
 >
 > These probes are cheap: every one is a source/fixture reading, no launch is needed.
+>
+> **Value refresh (pre-testing, spec #3291):** the one pinned literal these probes quote (E-8's
+> comparison count) was re-derived at `fac7cef523ce989fb37630468375675d52466280` — the built-in
+> declared population is **6**, not 5 (#3421's `terminal.read_output` is in this branch's base). No
+> probe's SUBJECT changed.
 
 - [ ] **E-1 — `"orderActions": []` versus the key being ABSENT.**
   Probe: a package whose manifest carries an EMPTY array, and one whose manifest omits the key.
@@ -50,4 +55,6 @@
   does the new observation report the app in `installedFailures` (a failed read is never a zero) or
   remove it from the population with the marker still `'observed'` — and is that distinction visible
   in the printed counts? A reading where the two are indistinguishable is a finding (it is the same
-  trap as `declared = 5`).
+  trap as the unobserved/observed **6**: both print the same declared count, so only the
+  `installedPopulation` marker separates them — `[re-derived]` at `fac7cef`, where the built-in
+  population is 6).
