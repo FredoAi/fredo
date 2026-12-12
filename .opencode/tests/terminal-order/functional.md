@@ -380,10 +380,177 @@
 
 ## Perceptual a11y (definitions single-sourced in the playbook — `A11Y-*` rows)
 
-- [ ] **F-39 — `A11Y-FOCUS`.** The dialog's three focus stops (payload block, Cancel, Confirm) each
-  show their ring in BOTH presets; initial focus is Cancel.
-- [ ] **F-40 — `A11Y-REDUCED-MOTION`.** Under `reduce`, the group, the footer and `Dialog.Content`
-  report no animation/transition/transform.
+> **Two named instruments, neither improvised (G-110).** Browser-level reads are
+> `tauri_webview_execute_js` (computed style, the loaded CSSOM, `:focus-visible`); REAL keyboard input is
+> `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key` (Win32
+> `SendInput`, committed by #3383, covered by the Tester's existing
+> `powershell -File .opencode/tests/*` grant — the tester allowlist in `opencode.json`). **`window-a11y.ps1` is
+> NOT usable for these rows, for two structural reasons:** it is READ-ONLY by construction (no
+> `SendKeys`/`keybd_event`/`SendInput`; harness-pinned at
+> `.opencode/scripts/test-scripts.ps1:14059-14077`), so it cannot move focus; and it reads only UIA
+> `Name`/`ControlType`/`IsOffscreen`/`Bounds` (`.opencode/scripts/window-a11y.ps1:399-408`), so it has no
+> computed-style channel and can never see a ring. It is also the CHILD-window reader, while this dialog
+> lives in `main` (reachable by `tauri_webview_*`).
+
+- [ ] **F-39 — `A11Y-FOCUS` [live].** The dialog's three focus stops (payload block, Cancel, Confirm)
+  each show their ring in BOTH presets; initial focus is Cancel.
+
+  **Method (drivable — replaces round 2's probe, which could not set the state it read).**
+  1. **First-green the instrument (G-406/G-314).**
+     `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest`
+     → `SELFTEST: PASS (…)`, exit 0. A red here is an INSTRUMENT defect, returned to its author.
+  2. **Set the preset BEFORE any dialog is open** (the dialog is modal, so its backdrop makes the
+     settings surface unreachable while it is up). Launcher → `Settings` → `Appearance`
+     (`SettingsSurface.tsx:170`), then drive the PRODUCT's own control and read it back —
+     `tauri_webview_execute_js`:
+     `(() => { const s = document.querySelector('select[aria-label="Theme presets"]'); if (!s) return 'NO_SELECT'; s.value = 'dark'; s.dispatchEvent(new Event('change', { bubbles: true })); const p = document.createElement('span'); p.style.backgroundColor = 'var(--body-bg)'; document.body.appendChild(p); const bg = getComputedStyle(p).backgroundColor; p.remove(); return JSON.stringify({ value: s.value, bodyBg: bg }); })()`
+     → `{"value":"dark","bodyBg":"rgb(12, 17, 23)"}` (the preset's own `bodyBg` `#0c1117`, `theme.ts:263`,
+     resolved through a probe element so both serializations agree). Repeat with `'light-default'` →
+     `rgb(255, 255, 255)` (`theme.ts:244`). **A `bodyBg` that does not CHANGE means the preset never
+     applied: record it and stop — every ring read after it is in the wrong world.**
+  3. **Mint the dialog** through L-2 (armed lever + `llm-skill-call`/`llm-done`), terminal bound with one
+     live session (F-6's shape). Read **initial focus**:
+     `document.activeElement.getAttribute('data-testid')` → `fredo-order-confirmation-cancel`
+     (`OrderConfirmation.tsx:327`). **Do NOT judge a ring here** — this focus is programmatic, so
+     `:focus-visible` is legitimately absent; the row judges focus **moved by keyboard**.
+  4. **One real Tab, then one read, three times** (the trap wraps inside the dialog, so at most four
+     presses cover all three stops). Drive:
+     `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Tab -ForegroundTitleMatch "Fredo"`
+     → exit 0, `KEY=Tab`, `VK=9`, `EXPECTED_EVENTS=2`, `EVENTS_SENT=2`, `RESULT=OK`, and the receipt's
+     `FOREGROUND_AFTER_CLICK=0x… title=[…]` line (its name is the instrument's) naming the **Fredo**
+     window. Read, per press, via `tauri_webview_execute_js`:
+     `(() => { const el = document.activeElement; const cs = getComputedStyle(el); const norm = (v) => { const p = document.createElement('span'); p.style.color = v; document.body.appendChild(p); const o = getComputedStyle(p).color; p.remove(); return o; }; return JSON.stringify({ stop: el.getAttribute('data-testid') || (el.getAttribute('role') === 'group' ? 'payload-group' : el.tagName.toLowerCase()), inDialog: !!el.closest('[data-testid="fredo-order-confirmation"]'), focusVisible: el.matches(':focus-visible'), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, outlineOffset: cs.outlineOffset, outlineColor: cs.outlineColor, outlineColorNorm: norm(cs.outlineColor), ringTokenNorm: norm('var(--accent-strong)') }); })()`
+     plus one `tauri_webview_screenshot` per stop.
+
+  **Why round 2's drive could not work (the reading was the instrument, not the ring).**
+  `tauri_webview_keyboard` delivers `isTrusted === false` key events
+  (`.opencode/tests/wireframe/exploratory.md:153-155`), and Chromium sets its "the last input was the
+  keyboard" flag only from a TRUSTED event — so a synthetic Tab can neither set `:focus-visible` nor be
+  treated as keyboard navigation. Its `matches(':focus-visible') === false` was therefore guaranteed.
+  `SendInput` inserts a genuine OS key event: the same one a user produces.
+
+  **Expected:** all three stops observed within four presses; each read returns `focusVisible: true`,
+  `outlineStyle: "solid"`, `outlineWidth: "2px"`, `outlineOffset: "2px"`, `outlineColorNorm` equal to
+  `ringTokenNorm` (the resolved `--accent-strong`, i.e. `accent.focusRing`, `system.ts:289`), the
+  screenshot shows a ring on each, and `inDialog: true` — in BOTH `dark` and `light-default`. Initial
+  focus is Cancel, never Confirm and never the block.
+
+  **FAIL if:** a stop reads `focusVisible: false` or `outlineStyle: "none"` after a DELIVERED Tab in
+  either preset; `outlineColorNorm` differs from `ringTokenNorm` (a ring that ignores the theme); initial
+  focus lands on Confirm or the block; or focus leaves the dialog (`inDialog: false`).
+
+  **FAILED DRIVE, not a FAIL** (label it so): `FOREGROUND_AFTER_CLICK` names anything but the Fredo
+  window, `EVENTS_SENT != EXPECTED_EVENTS`, the script exits 3, or `document.activeElement` did not
+  change while the app had the foreground. Then repeat the leg ONCE with ONE real activation click —
+  `-Action Click -X <cx> -Y <cy>` at the dialog's title-row centre, taken from
+  `tauri_manage_window action="list"`'s window origin + the title's `getBoundingClientRect()` (a point a
+  few px above the title is still inside the header or on the backdrop, and the backdrop's click does
+  nothing — `OrderConfirmation.tsx:322`) — and record both receipts. **Do NOT activate with
+  `tauri_webview_interact`:** it is a synthetic `.click()` (`detail === 0`, no `pointerdown`) and does not
+  take OS focus (`.opencode/tests/wireframe/exploratory.md:151-152`).
+
+  **Edge:** the block scrolled to an end (a ring can clip at a scroll edge) — record the scroll position;
+  a user preset whose accent approaches its ground (the ring is the deepened `--accent-strong`, so the
+  token comparison still holds).
+
+- [ ] **F-40 — `A11Y-REDUCED-MOTION` [structural + live].** Under `reduce`, the payload group, the
+  submit row, the footer and `Dialog.Content` report no animation/transition/transform.
+
+  **Method (drivable).** The row's FAIL clause is a property of the LOADED CSSOM, and that is what is
+  read — never a forced preference.
+  1. **Mint the dialog** (F-39 step 3) so the subjects exist and `Dialog.Content` is `data-state="open"`
+     (the `_open` animation only exists in that state).
+  2. **One `tauri_webview_execute_js` call, the whole read:**
+     ```js
+     (() => {
+       const root = document.querySelector('[data-testid="fredo-order-confirmation"]');
+       if (!root) return 'NO_DIALOG';
+       const subjects = {
+         'payload-group': [root.querySelector('[role="group"][tabindex="0"]')],
+         'submit-row': [root.querySelector('[data-order-submit]')],
+         'footer-buttons': Array.from(root.querySelectorAll('[data-testid="fredo-order-confirmation-cancel"], [data-testid="fredo-order-confirmation-confirm"]')),
+         'dialog-content': [root],
+       };
+       const media = [];
+       const walk = (rules) => { for (const r of rules) {
+         const cond = (r.conditionText || (r.media && r.media.mediaText) || '');
+         if (/prefers-reduced-motion\s*:\s*reduce/i.test(cond)) media.push(r);
+         if (r.cssRules) walk(r.cssRules);
+       } };
+       for (const s of Array.from(document.styleSheets)) { try { walk(s.cssRules); } catch (e) {} }
+       for (const s of Array.from(document.adoptedStyleSheets || [])) walk(s.cssRules);
+       const out = { matchMedia: matchMedia('(prefers-reduced-motion: reduce)').matches, reduceRuleCount: media.length, subjects: {} };
+       for (const [name, els] of Object.entries(subjects)) {
+         out.subjects[name] = els.filter(Boolean).map((e) => {
+           const cs = getComputedStyle(e);
+           const matched = [];
+           for (const rule of media) for (const ir of Array.from(rule.cssRules || [])) {
+             if (!ir.selectorText) continue;
+             const hit = ir.selectorText.split(',').some((sel) => {
+               const s = sel.trim();
+               if (s.indexOf('::') >= 0) return false;
+               try { return e.matches(s); } catch (err) { return false; }
+             });
+             if (hit) matched.push({ sel: ir.selectorText, css: ir.style.cssText });
+           }
+           return { animationName: cs.animationName, animationDuration: cs.animationDuration,
+                    transitionProperty: cs.transitionProperty, transitionDuration: cs.transitionDuration,
+                    transform: cs.transform, matchedReduceRules: matched };
+         });
+       }
+       return JSON.stringify(out);
+     })()
+     ```
+     It walks `document.styleSheets` AND `document.adoptedStyleSheets`, descends every grouping rule, and
+     keeps every rule whose condition text matches `/prefers-reduced-motion\s*:\s*reduce/i`; a subject's
+     `matchedReduceRules` are that rule's inner rules whose selector list matches the ELEMENT
+     (pseudo-element selectors are skipped, since `Element.matches` cannot evaluate them).
+  3. **Record `matchMedia` — the host's LIVE answer.** It reads `false` on this host; that is a
+     recording, not a verdict.
+  4. **Owning-pin leg (absence NAMED, never invented — G-429/G-499):**
+     `pnpm --filter @fredo/ui exec vitest run src/shared/components/companion/OrderConfirmation`
+     → quote the file + every test NAME. None asserts reduced motion: the only `_motionReduce` pin in the
+     companion family is `CompanionSettingsPanel.theming.test.tsx:130-142`, a DIFFERENT surface.
+
+  **Expected (pass condition, per subject):** at least one of — (a) the default motion properties are
+  already inert (`animationName: "none"`, `transitionDuration: "0s"`, `transform: "none"`) so there is
+  nothing to suppress; (b) `matchedReduceRules` contains a rule setting the corresponding property to
+  `none`/`0s` (`animation`/`animation-name: none`, `transition`/`transition-property: none`/
+  `transition-duration: 0s`); (c) an owning pin that asserts THIS subject's reduce behaviour executes
+  green.
+
+  **FAIL if:** a subject carries motion and none of (a)/(b)/(c) holds.
+
+  **Predicted reading from the shipped sources — MEASURE it, do not copy it (G-515).** The QA role holds
+  no webview tool, so this is a source prediction, not a measurement: `dialog-content` is predicted to
+  read `animationName: "scale-in, fade-in"` with `matchedReduceRules: []` (Chakra's `motionPreset.scale`
+  `_open`, `@chakra-ui/react/dist/esm/theme/recipes/dialog.js:188-194`, and no `_motionReduce` in the
+  recipe's `content` base `:38-57`), and `footer-buttons` to read `transitionProperty: "common"` /
+  `transitionDuration: "moderate"` with `matchedReduceRules: []`
+  (`theme/recipes/button.js:24-25`). The payload group and the submit row are plain `Box`/`div` and are
+  predicted inert. If the read matches that prediction the row is a FAIL with two named causes, and the
+  fix is IN THIS SLICE'S FILE — Chakra's `motionReduce` condition (`preset-base.js:153`, spelled
+  `_motionReduce`; precedent `CompanionSettingsPanel.theming.test.tsx:141`) on `Dialog.Content`
+  (`animation: 'none'`) and on the two footer buttons (`transition: 'none'`) in
+  `OrderConfirmation.tsx`. That condition compiles to a real `@media (prefers-reduced-motion: reduce)`
+  rule, so the SAME read then finds it — that is this reading's discrimination.
+
+  **Named method limitation (the live preference flip).** The reduce PREFERENCE cannot be forced in this
+  webview, and round 2's probe is the proof: after overriding
+  `window.matchMedia('(prefers-reduced-motion: reduce)')` to `matches: true` and re-opening, the dialog
+  still reported `scale-in, fade-in 0.2s`. The reason is structural, not a Chakra quirk: the animation is
+  a CSS declaration and CSS media queries are evaluated by the renderer's style engine, so a JS
+  `matchMedia` override changes only the JS API and can activate no rule. The DEV lever
+  `window.__FREDO_QA_REDUCED_MOTION__` does not substitute either — it is read by `useReducedMotion` only
+  (`useReducedMotion.ts:36-41`, `qaAvatarFlowLever.ts:79-83`) and reaches no CSS. **What would be needed
+  to measure the live flip:** a CDP `Emulation.setEmulatedMedia` lever (the MCP driver exposes none) or
+  the host's own OS setting (Windows → Accessibility → Visual effects → Animation effects off); neither is
+  held. So the reduce state is NOT observed live, and the loaded-CSSOM membership plus the owning pin
+  carry the row — the playbook's own operational form, `qa-expert.md:222`.
+
+  **Edge:** `Dialog.Backdrop`/`Dialog.Positioner` are outside this row's subject set; a subject nested in
+  `@supports`/`@layer` is still walked (the recursion is unconditional).
+
 - [ ] **F-41 — `A11Y-TARGET-SIZE`.** Cancel and Confirm each >= 24x24 CSS px; a same-size DECORATIVE
   element must NOT fail.
 - [ ] **F-43 — the disclosure adds no control surface.** A payload-less action renders exactly as

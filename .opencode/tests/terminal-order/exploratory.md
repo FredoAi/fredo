@@ -53,9 +53,15 @@
 ## The gate boundary
 
 - With the payload block focused, press Enter, Space, and `Ctrl+Enter`: does anything confirm?
-- Tab backwards from Confirm to Cancel to the block: does focus order match the DOM and does every
-  stop show its ring in both presets?
-- With `prefers-reduced-motion: reduce` forced, open the dialog: does anything animate?
+- Tab forwards from Cancel through Confirm and back to the block with REAL OS input
+  (`overlay-evidence.ps1 -Action Key -Key Tab`; a synthetic `tauri_webview_keyboard` Tab is
+  `isTrusted === false` and moves nothing): does focus order match the DOM, does every stop show its ring
+  in BOTH presets, and does the trap ever let focus out of the dialog? (F-39 is the scored row.)
+- With the dialog open, enumerate the loaded CSSOM's `@media (prefers-reduced-motion: reduce)` rules and
+  ask which of the dialog's own elements any of them matches: if the answer is "none for
+  `Dialog.Content` and none for the two footer buttons", the surface animates for a user who asked for
+  reduce. The preference itself CANNOT be forced here (a `matchMedia` override changes no CSS rule) — say
+  so rather than implying the state was observed. (F-40 is the scored row.)
 - A payload-less action (any wireframe action) with the terminal bound: does the dialog look exactly
   like the pre-slice one (no group, no widening)?
 - Dispatch `terminal.run_command` while the companion is bound to Wireframe: does it refuse, and does
