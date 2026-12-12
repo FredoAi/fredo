@@ -7,6 +7,19 @@ the playbook's, so you can navigate either way.
 ## Verification (definition of done)
 Planning is done when the technical section is written under your `## Software Architect` heading, cross-reviewed in `## Discussion`, and every point aimed at it is resolved: every domain-model claim cites file:line, every requirement maps to a checklist item, behavioral requirements are in EARS with constraints in prose, sub-tasks are file-independent with intent + non-goals, effort estimates are present, and open questions are recorded as `## Discussion` points.
 
+- **The doc census reads TWO axes, and the contract docs are only one of them (G-612).** Axis one is
+  familiar: a documented claim the diff falsifies names its doc and its owning sub-task. Axis two is
+  the one a contract-keyed census cannot see — the product documents kept by USER QUESTION, above all
+  the FAQ. Ask of every shipped capability: *which question does this now answer, and is its
+  counterpart already answered?* A capability usually arrives as a PAIR (the write and the read, the
+  enable and the disable, the removal and the addition); when one half already answers a question, the
+  other half's entry is in the delta by symmetry, owned exactly like any other doc hit. Worked case
+  (#3421): the plan named `ARCHITECTURE.md` (a sentence it falsified) and `SECURITY.md` (which
+  presented the write only) — both correct — while neither the FAQ's "Can Fredo type into my
+  terminal?" nor its missing sibling was any sub-task's line, so the read half's answer was written at
+  the gate. A census that is right about both contract docs and silent about the FAQ is not a
+  near-miss: it is a category the plan never opened.
+
 - **EARS REQ IDs are AC-aligned** — number them R-1..R-5 to match AC1..AC5 1:1 (a multi-behavior AC gets sub-clauses under the SAME REQ id). The QA Expert keys its rows to your ids; if they drift the tester's mapping breaks (G-022).
 - **Cross-cutting mechanism decisions are YOUR binding contract** — persistence/storage/transport/limits choices are decided by the Architect and declared in `## Discussion` as soon as you make them; flag any section that contradicts your contract (G-023). **A decision that names a mechanism as the route to a SUCCESS METRIC carries that mechanism's observable (G-438):** write the metric's measurable form AND the row that presses it beside the decision, or any cheaper implementation meeting the adjacent criterion's literal text satisfies it (#3147: "module stays cached" was the mechanism, re-open working was the text, and every open re-created the document with all rows green). **The mechanism the plan or the PO backlog names is itself a DECISION the plan OWNS (G-567):** a sub-task that finds it unworkable ESCALATES the coverage gap with evidence, and a replacement lands as a plan amendment (#3289).
 - **Payload-field claims must be LIVE-verified, not fixture-verified** — cite the REAL span shape from `telemetry_spans` (or the plugin emission source) for the target event type, never a hand-built fixture, which can carry fields real spans never emit (G-028: fixtures carried `is_subagent` while live spans carry NULL). When the shape is unverifiable at planning time, declare a Phase-0 live diagnostic sub-task as the FIRST implementation step.

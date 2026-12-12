@@ -173,6 +173,22 @@ needing opposite values of one seam are two environments or two sequential boots
 each row's stated mechanism against its stated expected value, because a mechanism that performs the
 action its own expectation forbids is a defect in the prose.
 
+**Count it at a seam that exists (G-613).** A row asserting an INVOCATION COUNT — "nothing was read",
+"no command ran", "exactly one call" — is an observation row, so its instrument is named like any
+other, and the two surfaces a plan naturally implies cannot carry it: the driver's IPC monitor returns
+an empty capture for invokes issued from `execute_js`, and the platform's internals object is not
+writable. Name the product's own dispatch seam in the row, and make the count a PAIR — one leg where
+the same instrument reads 1 with the call's arguments, and every refusal leg where it reads 0. A zero
+with no performed leg beside it is a blind instrument wearing a measurement's clothes.
+
+**A native sibling window is a neighbour of the measurement, not part of it (G-614).** A row that
+drives or reads a native window (the terminal's own window, an installed application's window) names
+the window label it targets and the window-list reading that settles the outcome, and never reads the
+outcome from the call that moves it: a close issued to that window kills its own target inside the
+call and returns a timeout while succeeding. Order any main-window focus row BEFORE a sibling window
+opens — the sibling takes the OS foreground, and a focus instrument then reports the sibling's title
+and satisfies no row.
+
 **Perform it (G-440, G-517).** A row whose mechanism is a mutation — delete a key and capture the
 compile failure, invert an assertion, corrupt a fixture — needs the role that may EDIT, not the role
 that may read. A role's reaches are separate facts: read, run, edit, land, and build. The sole-test-
