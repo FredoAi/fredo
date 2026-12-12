@@ -16,14 +16,21 @@
 > `terminal.run_command` + `terminal.read_output`), not 5: `terminal.read_output` (#3421) is in this
 > branch's base (`origin/main` `462ae65`) and was absent from the planning-time served tree
 > (`57fc9113`).
+>
+> **Execution status — round 1 at `a74b50b05c848aa5f57430761fdac2600fb7196e` (policy `static`):**
+> S-3 and S-6 are settled from the committed instrument runs (receipts inline below). S-1, S-2, S-4,
+> S-5 and S-7 need a running webview and are **out of this round's policy** (`static`) — they are
+> **not scored** and no AC depends on them; they stay `- [ ]` for a future `live` round rather than
+> being ticked by inference.
 
 - [ ] **S-1: App window renders** — `tauri_webview_dom_snapshot(type="structure")` returns a non-empty
-  `<body>`.
+  `<body>`. **Not scored — `static` policy** (no running webview in this round); not AC evidence.
 
 - [ ] **S-2: No console errors** — `tauri_read_logs(source="console", lines=50)` shows no `Error:`,
-  no `Uncaught`, and no `Maximum update depth exceeded`.
+  no `Uncaught`, and no `Maximum update depth exceeded`. **Not scored — `static` policy**; not AC
+  evidence.
 
-- [ ] **S-3: The order surface is still wired** — with Wireframe open and a Terminal open, the census
+- [x] **S-3: The order surface is still wired** — with Wireframe open and a Terminal open, the census
   reads the shipped population: 2 registered apps (`wireframe`, `terminal`) and **6** declared actions
   (`[re-derived]` at `fac7cef`: 4 wireframe + `terminal.run_command` + `terminal.read_output`), no
   orphan in either direction. (Read the printed `[order coverage #3291] apps=… declared=…` line
@@ -31,18 +38,30 @@
   (`terminalOrderSurface.test.ts:317-321`) that the mounted suites emit, or the suite case itself; a
   `declared` that is anything other than **6** is a FAIL — 5 is the stale pre-#3421 reading, 4 means
   the terminal is unmounted.)
+  **Receipt (round 1, `a74b50b`):** C1 printed
+  `[order coverage] apps=wireframe,terminal declared=6 classified=6 unclassified=0 orphans=0
+  terminalCensusKeys=terminal.run_command,terminal.read_output` and
+  `[order coverage #3291] apps=wireframe,terminal declared=6 … exempt=doom:0,launcher:0` →
+  **6 / 0 orphans**. Both runs `EXITCODE=0`.
 
 - [ ] **S-4: Telemetry Settings accessible** — the settings surface opens (gear/nav) with its sections
-  visible.
+  visible. **Not scored — `static` policy**; not AC evidence.
 
 - [ ] **S-5: Screenshot captured** — `tauri_webview_screenshot(format="jpeg", quality=80,
-  filePath=".opencode/tmp/3291/e2e/smoke.jpeg")` succeeds.
+  filePath=".opencode/tmp/3291/e2e/smoke.jpeg")` succeeds. **Not scored — `static` policy**; not AC
+  evidence.
 
-- [ ] **S-6: The slice's unit suites are green before any scored drive** —
+- [x] **S-6: The slice's unit suites are green before any scored drive** —
   `pnpm --filter @fredo/ui test:run shared/order`, `pnpm --filter @fredo/ui test:run shared/app-agent`,
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked installed_apps` and
   `… --lib --locked capability_guard`, each through `run-exitcode.ps1`; quote every `EXITCODE=` line.
+  **Receipt (round 1, `a74b50b`):** `EXITCODE=0` on all four — 384 tests (17 files), 37 tests (4
+  files), 341 cargo tests (0 failed / 1 ignored) and 15 cargo tests (0 failed). Green precondition met.
 
 - [ ] **S-7: A v1 package still installs and opens** — install a `manifestVersion: 1` package from the
   Settings pane and open it from the launcher. (D-9's backwards-compatibility requirement: the bump is
-  forward-only signalling.)
+  forward-only signalling.) **Not scored — `static` policy** (install/launch is a live drive). The
+  machine-checkable half is settled statically by F-1(k)/R-O5: a v1 manifest without `orderActions`
+  parses `Ok` (`manifest::tests::a_version_one_manifest_without_order_actions_still_parses`), the kit
+  agrees, and `SUPPORTED_MANIFEST_VERSIONS` is `[1, 2]`.
+

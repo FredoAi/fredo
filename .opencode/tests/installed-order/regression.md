@@ -18,7 +18,7 @@
 
 ## Must-not-change baseline
 
-- [ ] **R-O1 — the shipped declared-action population is 6, and stays 6.**
+- [x] **R-O1 — the shipped declared-action population is 6, and stays 6.**
   `wireframe.selection.describe`/`read`, `wireframe.element.fill`/`changing`, `wireframe.element.delete`/`destructive`,
   `wireframe.document.new`/`destructive` (4) + `terminal.run_command`/**destructive**/irreversible (1) +
   `terminal.read_output`/**read**/`undoable: false`/no `consequence` (1) — in registration order, and
@@ -31,7 +31,7 @@
   `WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length` (`:324-326`). It
   stays green and UNEDITED. **A move of the count is a defect**, not an accepted delta.
 
-- [ ] **R-O2 — D-11's exact-equality report row is RE-CUT to the new field set, and stays exact.**
+- [x] **R-O2 — D-11's exact-equality report row is RE-CUT to the new field set, and stays exact.**
   TWO rows compare the WHOLE report: `shared/order/__tests__/orderClassification.test.ts:235-258`
   (shipped population, `toEqual` at `:241-254`) and `:339-355` (empty registry). Both are `[re-derived]`
   — the pre-refresh `:220-232` addresses the one-action/zero-action edge test, NOT the report row.
@@ -42,19 +42,19 @@
   would delete the population claim's regression invariant. **FAILS IF** the re-cut loosens the
   comparison, drops a field from the expectation, or either row is left red.
 
-- [ ] **R-O3 — the order GATE is untouched.**
+- [x] **R-O3 — the order GATE is untouched.**
   `shared/order/confirmGate.ts` (verdicts, grant store, `mintOrderGrant` provenance, `ORDER_GRANT_LIMIT`
   = 20) is not edited; `confirmGate.test.ts` stays green, including its source sweep
   (`mintOrderGrant` is CALLED only from `confirmGate.ts`) and its AC-7 user-event classification.
 
-- [ ] **R-O4 — the dispatcher's shipped semantics are untouched.**
+- [x] **R-O4 — the dispatcher's shipped semantics are untouched.**
   `shared/order/useOrderSkillDispatch.ts` keeps its at-most-one-act-per-turn rule, its single lawful
   `read` → act pair, its halt on `unknown`, and its one dispatch entry
   (`export function dispatchOrderSelection(`, `:923` `[re-derived]` — the pre-refresh `:801` is
   stale; `:923` is the ONE declaration of that entry in the tree). This slice adds no run, no step
   list and no outcome body (that is #3433's, D-13).
 
-- [ ] **R-O5 — a v1 package still installs and still has reach.**
+- [x] **R-O5 — a v1 package still installs and still has reach.**
   The accepted manifest-version set becomes `[1, 2]` (D-9) — `SUPPORTED_MANIFEST_VERSIONS` at
   `manifest.rs:74` `[re-derived]`, consulted by the reader at `manifest.rs:587-644` `[re-derived]` —
   so a `manifestVersion: 1` package still parses, still installs, and `read_authority_grants` still
@@ -65,7 +65,7 @@
   const stays **1** (`mod.rs:105`) with its own pin at `mod.rs:454` `[re-derived]`.
   **FAILS IF** a v1 package is refused, or `read_manifest_version` still demands exact equality.
 
-- [ ] **R-O6 — both refusal vocabularies are frozen.**
+- [x] **R-O6 — both refusal vocabularies are frozen.**
   `InstalledAppRefusalCode::ALL` stays **22** with byte-identical ordered wire strings
   (`mod.rs:175-279` `[carried]`; the count is pinned at `mod.rs:359` and `manifest.rs:2455-2462`
   `[re-derived]`); `CapabilityRefusalCode::ALL` stays **6**, ordered (`authority.rs:172-197`
@@ -73,7 +73,7 @@
   overran into `as_str`). This slice adds NO code to either. A new code, a renamed wire string or a
   reorder is a defect (the frontend's `INSTALL_REFUSAL_COPY` map keys on exactly these strings).
 
-- [ ] **R-O7 — no new transport, no second event pair, no CSP change.**
+- [x] **R-O7 — no new transport, no second event pair, no CSP change.**
   `bootstrap.js` is untouched: it still names exactly ONE transport command
   (`"installed_app_invoke"` count `== 1`, `scheme.rs:1610-1614` `[carried]`), still exposes
   `invoke: invokeAction` (`bootstrap.js:523` `[re-derived]`), and still assigns
@@ -83,7 +83,7 @@
   **A byte-equality reading of the file is a CONTROL, never the assertion** (G-585): the assertion is
   the behaviour (one route, one command, one pair).
 
-- [ ] **R-O8 — the installed tier's authority surface is no wider.**
+- [x] **R-O8 — the installed tier's authority surface is no wider.**
   The two owning pin groups stay green and UNEDITED: `runtime::capability_guard` (exactly one
   capability matches `installed-*`, one permission `allow-installed-app-invoke`, no `core:*`, one
   command; `app-commands.json` still targets `["main","terminal","doom","app-*"]` with
@@ -92,7 +92,7 @@
   `scheme.rs:1476-1509` `[re-derived]`). `DISPATCH_TABLE` stays **8** rows in order
   (`dispatch.rs:87-96` `[carried]`).
 
-- [ ] **R-O9 — the terminal's shipped declarations are untouched (SA-2).**
+- [x] **R-O9 — the terminal's shipped declarations are untouched (SA-2).**
   `terminal.run_command` keeps its `destructive` class, `undoable: false`, its non-empty `consequence`
   and its executor (`terminalOrderSurface.ts:116-129` `[re-derived]` — the pre-refresh `:102-120` is
   inside the doc comment above it; executor `runTerminalCommand` `:264-332`, census key `:525`), and
@@ -142,7 +142,31 @@ become a hit against itself. The tokens this file spells (`installed_app_invoke`
 the sweep and the Rust pins count, and they are spelled here on purpose: the allowlist is the root,
 not a hand-maintained list.
 
-**Caveat, recorded at the tip:** the host sweep itself is NOT in the tree at `fac7cef` (ST-5 has not
-landed — no `apps/ui/src/shared/order/__tests__/orderDispatchPaths.test.ts`, and no `/src/**` raw sweep
-in the order scope), so F-10 and F-14 are `UNVERIFIED — instrument absent`, never PASS. The Rust half
-(F-11) IS landed and green.
+**Caveat, recorded at the tip:** the host sweep is now **LANDED at `a74b50b`**
+(`apps/ui/src/shared/order/__tests__/orderDispatchPaths.test.ts`, ST-5) and green: 8/8 legs, printed
+`scanned=382 excluded=326 dispatchEntries=1 additional=0 exemptViolations=0`. The earlier
+`UNVERIFIED — instrument absent` reading (taken at `fac7cef`, before ST-5 landed) is superseded. The
+Rust half (F-11) is landed and green. Full receipts, commands and exits: see
+`functional.md` → `## Test run record`.
+
+---
+
+## Run record — round 1 (`a74b50b05c848aa5f57430761fdac2600fb7196e`, `static`)
+
+Commands (through `run-exitcode.ps1`): **C1** `pnpm --filter @fredo/ui test:run shared/order` → 17
+files / 384 tests passed, `EXITCODE=0`; **C2** `… shared/app-agent` → 4 files / 37 tests passed,
+`EXITCODE=0`; **C3** `cargo test … --lib --locked installed_apps` → 341 passed / 0 failed / 1
+ignored, `EXITCODE=0`; **C4** `cargo test … --lib --locked capability_guard` → 15 passed / 0 failed,
+`EXITCODE=0`; **C5** `pnpm --filter @fredo/authoring test` → 40 pass / 0 fail, `EXITCODE=0`.
+
+| Row | Receipt |
+|---|---|
+| R-O1 | C1 `[order coverage] apps=wireframe,terminal declared=6 classified=6 unclassified=0 orphans=0 terminalCensusKeys=terminal.run_command,terminal.read_output`; `terminalOrderSurface.test.ts` (52 tests) green, `toBe(6)` at `:327` |
+| R-O2 | C1a `orderClassification.test.ts` 32/32 — the shipped-population `toEqual` (`:241-254`) and the empty-registry twin (`:342-354`) both green with the three new fields |
+| R-O3 | C1 `confirmGate.test.ts` (34 tests) green — incl. the ONE-call-site sweep (`confirmOrder call sites: 1 over 382 scanned non-test sources`) |
+| R-O4 | C1 `useOrderSkillDispatch.test.tsx` (50 tests) green; F-10's receipt shows the entry count is 1 and the in-module call is not a second entry |
+| R-O5 | C3 `manifest::tests::a_version_one_manifest_without_order_actions_still_parses`, `a_version_one_manifest_carrying_order_actions_names_the_declared_version`, `the_accepted_manifest_version_set_is_one_and_two`; `tests::the_capability_contract_major_is_one` |
+| R-O6 | C3 `tests::all_codes_are_exactly_the_frozen_set` (22), `the_frozen_wire_strings_are_the_plans_names`, `authority::tests::refusal_codes_are_the_six_wire_strings` |
+| R-O7 | C3 `scheme::tests::the_child_client_is_the_dispatchers_single_door`, `the_bootstrap_source_carries_all_five_hooks_and_the_contracts`; source `bootstrap.js` unchanged (`scheme.rs:71` `include_str!`) |
+| R-O8 | C4 15/15 (the three owning pins named in F-15); C3 `dispatch::tests::the_dispatch_table_is_an_ordered_exact_set`; CSP pins green (F-16) |
+| R-O9 | C1 `terminalOrderSurface.test.ts` 52/52 green and UNEDITED; `terminalOrderSurface.ts:163-165` declares both ids, `:522-527` keys both executors |
