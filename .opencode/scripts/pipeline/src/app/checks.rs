@@ -4,10 +4,9 @@
 //! reviewed merge routes (`maint-pr` and `land-machine-pr`) consult the SAME
 //! implementation instead of a second copy that could drift.
 //!
-//! The extraction is behaviour-preserving for `land-machine-pr` (`await_checks(pr,
-//! REQUIRED_LEGS)` reproduces the former `await_required_checks(pr)`) and lets
-//! `maint-pr` require exactly the leg(s) its DECLARED path set brings into play via
-//! `covering_required_legs` (R-1a/R-1b), merging without `--admin`.
+//! The extraction is behaviour-preserving for the former `land-machine-pr` call and
+//! lets BOTH reviewed routes require exactly the leg(s) their DECLARED path set brings
+//! into play via `covering_required_legs` (R-1a/R-1b), merging without `--admin`.
 
 use crate::prelude::*;
 
@@ -255,10 +254,10 @@ pub(crate) fn assert_required_legs_ran(pr: &str, checks: &[CheckEntry], legs: &[
 /// every arm deterministically), and tri-state: SUCCESS is the only pass; a still-pending
 /// or never-registered check at the end of the window is a REFUSAL naming which it was.
 ///
-/// `legs` is the per-landing required set: `land-machine-pr` passes its unconditional
-/// `REQUIRED_LEGS`, `maint-pr` passes `covering_required_legs(&declared)`. An EMPTY set
-/// still requires the `validate` rollup to be SUCCESS — it is never "no checks at all"
-/// (the empty POPULATION arm below refuses).
+/// `legs` is the per-landing required set, computed by BOTH reviewed routes with the
+/// ONE predicate `covering_required_legs(&declared)` — no route carries a hardcoded set
+/// (#3392). An EMPTY set still requires the `validate` rollup to be SUCCESS — it is
+/// never "no checks at all" (the empty POPULATION arm below refuses).
 ///
 /// Returns the covering-leg `LegVerdict` on the SUCCESS path (every refusal path still
 /// `bail!`s), and prints the ONE disclosure line

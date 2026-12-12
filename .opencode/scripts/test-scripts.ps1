@@ -15274,7 +15274,10 @@ Test-Script "composition: sync-then-verdict passes when the merge left the produ
 
 # #3198: `sync-spec-branch` — the machine merges the trunk into the live spec branch
 # because no agent holds a usable `git merge` (developer: denied; orchestrator: no
-# checkout/merge; grants are restart-inert). Clean merge: recorded `spec-branch.synced`.
+# checkout/merge) and a round does not widen its own sandbox: a mid-run grant is a
+# permission decision the Machinist makes, and such a grant is re-read in the running
+# session (#3356 measured it) — but it is still not a step a running round takes on
+# itself. Clean merge: recorded `spec-branch.synced`.
 Test-Script "sync-spec-branch: clean merge records spec-branch.synced" {
   $url = Mock-IssueCreate "temp: sync clean" "sync clean scratch" "ready-for-dev"
   if ($LASTEXITCODE -ne 0) { throw "gh issue create failed: $url" }
@@ -16651,6 +16654,105 @@ Test-Script "land-machine-pr records the covering-leg verdicts and RETIRES the c
     Remove-Item (Mock-StorePath "refs\maint\mlegrec$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-StorePath "local-refs\maint\mlegrec$issueNum") -Force -ErrorAction SilentlyContinue
     Remove-Item (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3392 — `land-machine-pr` COMPUTES its required legs from the DECLARED set (the SAME
+# `covering_required_legs` predicate `maint-pr` uses). Before the fix the verb passed an
+# unconditional `REQUIRED_LEGS = &["docs-validate"]`, so a landing the `docs` CI path
+# filter does NOT cover — a `.opencode/skills/**`-only set — demanded a leg that nothing
+# claimed: the filter correctly SKIPPED it, the gate read SKIPPED as "not run" and refused
+# after a ~10-minute poll, leaving a stray open PR. This pin is the LANDING direction: the
+# declared set is covered by NO leg, `docs-validate` is SKIPPED, and the landing must
+# MERGE while naming the weakness — `legs=none`, `leg_verdicts=none`, `rollup_only=true`,
+# `skipped_legs=docs-validate`.
+# REDDENING (pre-#3392): the unconditional leg set refused this landing (exit non-zero,
+# `docs-validate SKIPPED (not run)`), so the merge assertions never ran.
+Test-Script "land-machine-pr lands an unprefixed .opencode/skills path and records rollup_only=true" {
+  $url = Mock-IssueCreate "temp: machine empty covering" "machine empty covering scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $branch = "maint/mlemp$issueNum"
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $declared = ".opencode/skills/scratch-$issueNum.md"
+  try {
+    Clear-StagingClaim 0
+    Clear-DirtyTreeMarkers
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    # `skipped` = aggregate `validate: SUCCESS` while `docs-validate: SKIPPED` — exactly
+    # what the real CI reports for a path outside the `docs` filter.
+    [System.IO.File]::WriteAllText($validate, "skipped", [System.Text.UTF8Encoding]::new($false))
+    $ok = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $okStr = if ($ok -is [array]) { $ok -join "`n" } else { "$ok" }
+    if ($LASTEXITCODE -ne 0) { throw "a landing covered by NO leg must merge on the rollup alone, got exit ${LASTEXITCODE}: $okStr" }
+    if ($okStr -notmatch "MACHINE PR MERGED") { throw "expected MACHINE PR MERGED, got: $okStr" }
+    # The weakness is DISCLOSED on stdout, never silent.
+    if ($okStr -notmatch "R-1b DISCLOSURE") { throw "an empty covering set must be disclosed, got: $okStr" }
+    if ($okStr -notmatch "LEG VERDICT: legs=none; leg_verdicts=none; rollup_only=true; skipped_legs=docs-validate") {
+      throw "the LEG VERDICT line must name the empty-covering shape, got: $okStr"
+    }
+    $ev = Get-Content (Mock-MachineLog) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" } | Select-Object -Last 1
+    if (-not $ev) { throw "no merged land-machine-pr event recorded" }
+    if ($ev.attributes.legs -ne "none") { throw "empty covering must record legs=none, got: '$($ev.attributes.legs)'" }
+    if ($ev.attributes.leg_verdicts -ne "none") { throw "empty covering must record leg_verdicts=none, got: '$($ev.attributes.leg_verdicts)'" }
+    if ($ev.attributes.rollup_only -ne "true") { throw "empty covering must record rollup_only=true, got: '$($ev.attributes.rollup_only)'" }
+    if ($ev.attributes.skipped_legs -ne "docs-validate") { throw "empty covering must NAME the skipped leg, got: '$($ev.attributes.skipped_legs)'" }
+    return "land-machine-pr lands a .opencode/skills-only set (no covering leg) and records legs=none, rollup_only=true, skipped_legs=docs-validate (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mlemp$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mlemp$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim 0
+    Mock-Cleanup $issueNum
+    $global:LASTEXITCODE = 0
+  }
+}
+
+# #3392 — the CONTROL that keeps the refusal FAILABLE. The fix is about WHICH legs are
+# required, never about tolerating a missing one: a declared path the `docs` filter DOES
+# cover (`docs/FAQ.md`) makes `docs-validate` a COVERING leg, and a SKIPPED covering leg
+# must still refuse — naming the leg and its conclusion — with nothing merged.
+# GREEN-GREEN (it refuses before and after the fix): a "fix" that stopped refusing here
+# would be the wrong repair, and this pin is what reddens it.
+Test-Script "land-machine-pr still REFUSES a covering leg that did not run" {
+  $url = Mock-IssueCreate "temp: machine covering refusal" "machine covering refusal scratch" "post-audit"
+  $issueNum = if ($url -match 'issues/(\d+)') { [int]$Matches[1] } else { throw "no issue from mock: $url" }
+  $branch = "maint/mlempr$issueNum"
+  $dirtyContent = Join-Path $env:FREDO_MOCK_STORE "dirty-content"
+  $validate = Join-Path $env:FREDO_MOCK_STORE "validate-check"
+  $declared = "docs/FAQ.md"
+  try {
+    Clear-StagingClaim 0
+    Clear-DirtyTreeMarkers
+    $env:FREDO_CHECK_ATTEMPTS = "1"
+    [System.IO.File]::WriteAllText($dirtyContent, $declared, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($validate, "skipped", [System.Text.UTF8Encoding]::new($false))
+    $bad = & rust-script $ps --agent machinist --action land-machine-pr --branch $branch --path $declared 2>&1
+    $badStr = if ($bad -is [array]) { $bad -join "`n" } else { "$bad" }
+    if ($LASTEXITCODE -eq 0) { throw "a SKIPPED covering leg must REFUSE, got exit 0: $badStr" }
+    if ($badStr -match "MACHINE PR MERGED") { throw "a refused landing must never merge, got: $badStr" }
+    if ($badStr -notmatch "docs-validate") { throw "the refusal must NAME the covering leg, got: $badStr" }
+    if ($badStr -notmatch "SKIPPED") { throw "the refusal must state the leg's conclusion, got: $badStr" }
+    if ($badStr -notmatch "REQUIRED LEGS for this landing: docs-validate") { throw "a covered landing must state its required leg, got: $badStr" }
+    $ev = Get-Content (Mock-MachineLog) -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event_name -eq "land-machine-pr" -and $_.attributes.merged -eq "true" }
+    if ($ev) { throw "a refused landing must record NO merged event" }
+    return "land-machine-pr still refuses a SKIPPED covering leg by name; nothing merged (#$issueNum)"
+  } finally {
+    Remove-Item -LiteralPath $dirtyContent -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $validate -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Mock-MachineLog) -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\FREDO_CHECK_ATTEMPTS -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "refs\maint\mlempr$issueNum") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\maint\mlempr$issueNum") -Force -ErrorAction SilentlyContinue
+    Clear-StagingClaim 0
     Mock-Cleanup $issueNum
     $global:LASTEXITCODE = 0
   }

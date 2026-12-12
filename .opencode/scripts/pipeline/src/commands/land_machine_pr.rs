@@ -70,7 +70,9 @@ pub(crate) fn find_pr_for_head(branch: &str, state: &str) -> anyhow::Result<Opti
 //     route the post-audit gate (`maint-pr`) now uses;
 //   - it is not a rollup check on its own: `validate` accepts `skipped` for its legs,
 //     so `validate == success` is ALSO satisfied when every substantive leg skipped.
-//     The legs that should have run must have run (see `assert_required_legs_ran`);
+//     The legs whose CI path filters COVER the declared set must have run (see
+//     `assert_required_legs_ran`); with no covering leg the gate discloses
+//     `rollup_only: true` instead of inventing a leg to demand (#3392);
 //   - it needs no spec branch and no phase — the machine is not a spec;
 //   - the verdict is the PR's STATE, not the merge command's exit status.
 //
@@ -79,19 +81,19 @@ pub(crate) fn find_pr_for_head(branch: &str, state: &str) -> anyhow::Result<Opti
 // "CI WIRING: NOT YET APPLIED" claim in `SKILL.md` is an OPERATOR-SIDE artefact, not a
 // spec's.
 
-/// The legs that must have RUN for a landing on THIS verb's surface. Every path
-/// `land-machine-pr` accepts is inside its machine landing surface
-/// (`machine_landing_paths()` = the spec surface, MINUS the named
-/// `MACHINE_SURFACE_EXCLUSIONS` it cannot review, plus `.opencode/tests`), and every
-/// entry that survives that composition is the `docs` path filter's territory — so
-/// `docs-validate` is the leg whose absence or skip means "the check said yes without
-/// measuring anything". This set is deliberately UNCONDITIONAL (a `.opencode/skills`-only
-/// machine landing's latent `docs-validate: SKIPPED` refusal is preserved — AC5, out of
-/// this round's scope). `research/spikes` is excluded from the surface for exactly this
-/// reason: the `docs` filter does not cover it, so a landing carrying it could never be
-/// reviewable-green (#3237). The check engine itself lives in `app/checks.rs`
-/// (`await_checks`); this constant is the machine verb's wrapper set.
-pub(crate) const REQUIRED_LEGS: &[&str] = &["docs-validate"];
+// NO UNCONDITIONAL REQUIRED-LEG SET (#3392). This verb used to pass a hardcoded
+// `REQUIRED_LEGS = &["docs-validate"]` to `await_checks`, which demanded a leg for
+// landings the `docs` CI path filter does not cover at all. Measured consequence: a
+// `.opencode/skills/**`-only machine landing reached the keep with
+// `docs-validate: SKIPPED` (the filter correctly says that leg is not triggered), the
+// gate read SKIPPED as "not run" and refused — after a ~10-minute poll, leaving a stray
+// open `maint/*` PR. The refusal named a leg that nothing claimed, so the remedy it
+// implied ("make the leg run") did not exist. The required legs are therefore COMPUTED
+// FROM THE DECLARED PATH SET by the SAME `covering_required_legs` predicate `maint-pr`
+// uses (ONE predicate, both reviewed routes — a second copy of the CI filter is what
+// made the two routes disagree). The refusal stays FAILABLE: a leg whose filter DOES
+// cover a declared path and did not RUN (ABSENT/SKIPPED) still refuses by name, because
+// the fix is about WHICH legs are required, never about tolerating a missing one.
 
 
 /// **Land a reviewed MACHINE PR.** See the block comment above for why the verb exists.
@@ -241,9 +243,24 @@ pub(crate) fn land_machine_pr(actor: &str, phase: &str, a: &ActionArgs) -> anyho
         ),
     };
     let (pr_n, url) = open_or_replace_maint_pr(&branch, &title, &body)?;
-    // The reviewed merge: wait for the REQUIRED check(s) to be green, then merge WITHOUT
-    // `--admin` — the same reviewed route `maint-pr` now uses.
-    let verdict = await_checks(&pr_n, REQUIRED_LEGS)?;
+    // The reviewed merge: wait for the leg(s) whose CI path filters cover the DECLARED
+    // set to have RUN and SUCCEEDED, then merge WITHOUT `--admin` — the same reviewed
+    // route (and the same predicate) `maint-pr` uses. An EMPTY covering set (e.g. a
+    // `.opencode/skills/**`-only landing, which the `docs` filter does not cover) means
+    // no substantive leg is required: the `validate` rollup is then the only gate, and
+    // the fact is DISCLOSED on stdout and recorded (`rollup_only: true`) rather than
+    // left silent. `await_checks` still refuses an empty check POPULATION, so this is
+    // never "no checks at all".
+    let covering = covering_required_legs(&declared);
+    if covering.is_empty() {
+        println!(
+            "R-1b DISCLOSURE: the declared landing set is covered by NO required CI leg's path filter, so only the `validate` rollup is required to be SUCCESS for this MACHINE PR — the leg normally required for a covered landing (`docs-validate`) is SKIPPED by design here. This is weaker than a covered landing and is stated, never silent; the landing event records `rollup_only: true`. Declared set: {}.",
+            declared.join(", ")
+        );
+    } else {
+        println!("REQUIRED LEGS for this landing: {}", covering.join(", "));
+    }
+    let verdict = await_checks(&pr_n, &covering)?;
     let merge_cmd = run_gh(&["pr", "merge", &pr_n, "--squash"]);
     await_maint_pr_merged(&pr_n).map_err(|e| match &merge_cmd {
         Ok(_) => e,
