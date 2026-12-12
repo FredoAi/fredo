@@ -14089,7 +14089,7 @@ Test-Script "window-a11y: read-only, no input-driving API (#3244 refusal)" {
 
 Write-Host "Overlay evidence instrument (Spec #3383):" -ForegroundColor Cyan
 
-Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan both modes, console-hide, ASCII)" {
+Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan both modes, console-hide, native INPUT ABI, ASCII)" {
   $out = & powershell -NoProfile -File ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -SelfTest 2>&1
   $code = $LASTEXITCODE
   $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
@@ -14100,7 +14100,7 @@ Test-Script "overlay-evidence: -SelfTest passes (decode, refusal, input plan bot
 
 Test-Script "overlay-evidence: closed action set, no free-form code seam" {
   $src = Get-Content ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -Raw
-  if ($src -notmatch "ValidateSet\('Capture', 'Click', 'Type', 'Key', 'Turn', 'SelfTest'\)") {
+  if ($src -notmatch "ValidateSet\('Capture', 'Click', 'Type', 'Key', 'Turn', 'ProbeKey', 'SelfTest'\)") {
     throw "overlay-evidence lacks the closed action ValidateSet"
   }
   # No script/expression/eval seam: the bridge sends ONE fixed command, and the
@@ -14128,6 +14128,43 @@ Test-Script "overlay-evidence: closed action set, no free-form code seam" {
   foreach ($s in $seams) { if ($probe -match $s) { $caught = $true } }
   if (-not $caught) { throw "the free-form-seam patterns do not fire on a real seam (vacuous pin)" }
   return "overlay-evidence: closed actions, fixed capture_native_screenshot command, no free-form seam"
+}
+
+# The #3295 tooling defect, pinned as a SOURCE invariant: the fixture's keyboard channel
+# self-tested green for two rounds while every injected key arrived anonymous, because a
+# hardcoded [FieldOffset(4)] put the KEYBDINPUT union at the wrong offset on x64 and the
+# self-test only validated the event PLAN. A "simplification" back to a fixed offset must
+# redden here, and the ABI must stay ASSERTED (control 9) and ENFORCED (pre-flight).
+Test-Script "overlay-evidence: INPUT union offset follows the pointer width, ABI asserted + enforced (#3295)" {
+  $src = Get-Content ".opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1" -Raw
+  if ($src -notmatch [regex]::Escape('[FieldOffset(__UNION_OFFSET__)]')) {
+    throw "the INPUT struct does not take its union offset from the emitted pointer-width rule"
+  }
+  if ($src -match [regex]::Escape('FieldOffset(4)')) {
+    throw "a hardcoded 4 union offset is back (the #3295 defect: the OS reads dwFlags as wVk)"
+  }
+  if ($src -notmatch [regex]::Escape('if ([System.IntPtr]::Size -eq 8)')) {
+    throw "the pointer-width rule (x64 -> 8) is missing"
+  }
+  if ($src -notmatch [regex]::Escape('function Get-ExpectedInputUnionOffset')) {
+    throw "the expected-offset rule is missing"
+  }
+  if ($src -notmatch [regex]::Escape('function Test-InputLayout')) {
+    throw "the native-ABI check is missing (the self-test must assert the ABI, not only the plan)"
+  }
+  if ($src -notmatch [regex]::Escape('CONTROL 9:')) {
+    throw "the self-test does not carry the ABI control"
+  }
+  # Every input action must run the pre-flight, and the probe must exist: a fixture that
+  # can DELIVER keys has to be able to READ BACK what the OS made of them.
+  $preflights = ([regex]::Matches($src, [regex]::Escape('Assert-InputLayout'))).Count
+  if ($preflights -lt 5) {
+    throw "only $preflights Assert-InputLayout call sites (expected the 4 input actions + the probe)"
+  }
+  if ($src -notmatch [regex]::Escape("if (`$Action -eq 'ProbeKey')")) {
+    throw "the ProbeKey read-back action is missing"
+  }
+  return "overlay-evidence: union offset emitted for the pointer width, ABI asserted + enforced, read-back probe shipped (#3295)"
 }
 
 # --- PostgreSQL credential/port resolver (G-375 / M-TELEMETRY-HELPER) --------

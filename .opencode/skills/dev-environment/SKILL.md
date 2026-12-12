@@ -336,9 +336,33 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Type -Text "hello from the overlay"
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Key -Key Enter
 
-# Hermetic self-test (format / refusal / input plan BOTH modes / console-hide / ASCII)
+# OS READ-BACK: send one known key and print the vkCode the OS assigned to it (the
+# check that distinguishes "the events were delivered" from "the keys had CONTENT").
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action ProbeKey -Key Tab
+
+# Hermetic self-test (format / refusal / input plan BOTH modes / console-hide / native INPUT
+# ABI / ASCII)
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest
 ```
+
+> **The INPUT struct is emitted from the POINTER WIDTH, and the ABI is asserted (#3295).**
+> The native `INPUT` union holds a `ULONG_PTR`, so it starts at offset **8 on x64** and 4 on
+> x86. For two rounds this fixture hardcoded 4, which shifted every `KEYBDINPUT`/
+> `MOUSEINPUT` field and made the OS read `dwFlags` as `wVk`: `-Action Key -Key Tab`
+> returned a clean `RESULT=OK`/`EVENTS_SENT=2` receipt while the app got
+> `key:"Unidentified"`, `code:""`, `keyCode:2`, no `focusin` and no `activeElement` move
+> (Unicode-mode typing read 4/6 the same way), and NOTHING was typed. `sizeof(INPUT)` still
+> rounds to the native 40 because the struct's 8-byte alignment pads the shifted layout, so
+> `cbSize` and the event count were never the tell. Two consequences for reading a receipt:
+> - `-SelfTest` control 9 asserts the **marshalled offsets and size** (not the event plan),
+>   so a layout regression reddens the instrument instead of silently delivering anonymous
+>   keys; every input action also refuses a non-native layout before sending.
+> - `EVENTS_SENT=<n>` alone is **not** delivery of content. `-Action ProbeKey -Key Tab`
+>   prints `PROBE_READBACK_<n>=[kind=down vk=9 scan=… flags=0x10]` and
+>   `PROBE_VERDICT=MATCH` (exit 0) from a low-level keyboard hook that records the injected
+>   events and consumes them (so probing never types into the focused window). `ANONYMOUS`
+>   (exit 2, `REASON=readback-mismatch`) is the failure itself. It reads the virtual-key
+>   channel; Unicode-mode characters are expected as `VK_PACKET` (`wVk 0`).
 
 - **Port:** `-Port` defaults to `9223`; for an isolated env pass `-Manifest <env-root>/manifest.json`
   (the script reads `ports.mcp`) or the explicit `-Port`.
