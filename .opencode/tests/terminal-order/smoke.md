@@ -1,6 +1,7 @@
 # Terminal Order — Smoke
 
-> Standard boot + core-path sanity for the terminal order surface (#3295 slice A). Run first; a red
+> Standard boot + core-path sanity for the terminal order surface (#3295 slice A, the write; #3421
+> slice B, the read). Run first; a red
 > case here means the round cannot judge the functional cases at all.
 >
 > Commands read as the Tester's sandbox admits them: `tauri_*` MCP tools, `pnpm*`, `cargo test*`,
@@ -47,3 +48,11 @@
   filePath=".opencode/tmp/<issue>/e2e/smoke.jpeg")` succeeds; attach it to the posted `## Tests Runs`.
 - [ ] **S-9: The build gate is green before the drive.** `pnpm --filter @fredo/ui build` exits 0 on the
   served tip (one build at a time). A red build means no behavioural row may be credited.
+- [ ] **S-10: The read path is live (#3421).** With the companion bound (`present`) to a terminal
+  session whose retained buffer is non-empty: arm the lever, dispatch
+  `{skill:'order', arguments:{action:'terminal.read_output', arguments:{}}}`, and read three things —
+  (a) the reply is an output sentence naming the session and a byte count (`Read … bytes of session …`),
+  never `I can't carry out that order in Terminal yet.` and never `I lost track of the run …`;
+  (b) `[data-testid="fredo-order-confirmation"]` NEVER appears (a read never prompts); (c) the flight
+  settles `done` on the ticker. Then repeat with the lever UNARMED as the control (`armed:false`,
+  nothing dispatched). A red here means the read is unreachable and no `F-` read case can be judged.
