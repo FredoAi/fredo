@@ -17,8 +17,13 @@
 > **Driving levers (never a fabricated payload).**
 > - **L-1, the real target path:** terminal open in the `main` window (in-window is the platform
 >   default) with a session selected; the companion teleported onto the terminal frame so the host
->   records `{appId:'terminal', hostingId:'main'}`; receipt = the composer chip
->   `[data-testid="fredo-companion-composer-target"]` names Terminal.
+>   records `{appId:'terminal', hostingId:'main'}`. **Receipt = the shape-invariant facts:** the
+>   teleport returns `{kind:'bound', binding:{appId:'terminal', hostingId:'main'}}` and
+>   `readBoundTerminalSession()` reads `present` with the live session id. The placement is minted with
+>   the product's own `placeFredo('terminal','Terminal')` (`shared/placement/placementStore.ts:97`),
+>   because the composer — and its target chip — mounts only when `surface === 'overlay' &&
+>   composerOpen` (`CompanionEntity.tsx:2786`); in the in-window seat the chip has NO mount, which is a
+>   pre-existing product shape (#3120/#3151), not a slice defect (see S-4).
 > - **L-2, the shipped `llm-skill-call` channel:**
 >   `{skill:'order', arguments:{action:'terminal.run_command', arguments:{text}}}`. Producer when no
 >   model is wanted: the committed `FREDO_ORDER_SKILL_LEVER` + `FREDO_ORDER_SKILL_SCRIPT` +

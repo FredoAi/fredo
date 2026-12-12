@@ -13,10 +13,26 @@
 - [ ] **S-3: The terminal is reachable and has a session.** Open Terminal from the launcher/dock; its
   frame renders; `list_terminal_sessions` (via `__TAURI__.core.invoke`) returns at least one live
   session; the session shows a prompt.
-- [ ] **S-4: The companion is placed and bound over the terminal.** The composer chip
-  `[data-testid="fredo-companion-composer-target"]` names Terminal and the binding resolves (the
-  teleport recorded `{terminal, main}`). If the chip names another app, the binding drive (L-1) has
-  not run and no order row is drivable.
+- [ ] **S-4: The companion is placed and bound over the terminal, and the bound-target resolver reads
+  it `present`.** Teleport the avatar onto the terminal's frame in `main` (L-1), then read the
+  shape-invariant facts. **Expected:** (a) **placement** — `readPlacement()` returns
+  `appId === 'terminal'` (minted with the product's own `placeFredo('terminal','Terminal')`, the
+  function the composer calls, `shared/placement/placementStore.ts:97`; the composer is not reachable
+  in-window, so disclose the substitution); (b) **binding** — `companion_binding_teleport` returned
+  `{kind:'bound', binding:{appId:'terminal', hostingId:'main'}}`, i.e. the HOST recorded the real
+  binding; (c) **resolver** — `readBoundTerminalSession()` returns `state === 'present'` with
+  `sessionId` equal to the live id `list_terminal_sessions` reports, and `readTerminalSelection('main')`
+  carries that same id.
+  **The composer chip is NOT this row's receipt in-window:** `CompanionComposer` mounts only when
+  `surface === 'overlay' && composerOpen` (`CompanionEntity.tsx:2786`), and the platform default is the
+  in-window **seat** — so `[data-testid="fredo-companion-composer-target"]` has **no mount** there.
+  That is a pre-existing product shape (#3120/#3151), not a slice defect: record
+  **"chip: no mount (seat)"** as a SHAPE FACT and never as a FAIL, and assert the chip only in a shape
+  where the composer does mount.
+  **FAIL if:** the teleport returns a refusal or a binding other than
+  `{appId:'terminal', hostingId:'main'}`; the resolver reads anything but `present`; the resolver's
+  `sessionId` differs from the live id `list_terminal_sessions` reports; the placement is absent or
+  names another app; or — **where the composer mounts** — the chip names an app other than Terminal.
 - [ ] **S-5: The order channel is live.** With the lever armed, `order_skill_lever_take` returns
   `armed:true` and a selection; with it UNARMED the same call returns `armed:false` and nothing
   dispatches. (Both readings in one round — the unarmed one is the control.)
