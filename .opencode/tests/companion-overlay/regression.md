@@ -83,3 +83,51 @@
       token-ban guard is added over the test tree, enumerate this suite in its evidence allowlist**
       (G-431) rather than narrowing the guard silently — and if a guard already bans a token this
       suite must name, construct the token instead of writing it out.
+
+## The evidence instrument's frozen surface (#3389)
+
+> Seeded by Spec #3389 (QA Expert), read base the planning tip `a29be334`; ids `R-16`…`R-21` are
+> **PROVISIONAL** (re-read the tail at the tested tip, G-549). The instrument is
+> `fixtures/overlay-evidence.ps1`, whose `Turn` action #3389 extends; these are the surfaces that
+> must NOT move while it is extended. The functional side of the extension is `F-35`…`F-48`.
+
+- [ ] **R-16.** The INSTRUMENT PINS in `test-scripts.ps1` stay green — the whole harness run
+      (`powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File
+      .opencode/scripts/test-scripts.ps1"`, `EXITCODE=0`, `Total:` = `Passed:`), and with it the three
+      `overlay-evidence:` pins: `-SelfTest` PASS, the closed-action-set/seam pin, and the
+      pointer-width/ABI pin. **FAIL if:** the `ValidateSet` line (`:138`, pinned BY EXACT STRING at
+      `test-scripts.ps1:14279`) changes, a fourth seam is introduced
+      (`Invoke-Expression`/`Invoke-Command`/`Start-Process`, or a `[string]$Script|$Expression|$Code|$Command`
+      parameter), the fixed `capture_native_screenshot` command or the `execute_js` absence moves, or
+      `Assert-InputLayout` drops below 5 call sites. **A new ACTION is a FAIL by construction** — the
+      extension must ride the existing `Turn`, never add a member.
+- [ ] **R-17.** `window-a11y.ps1` stays a FAITHFUL READER: no `ValuePattern`, `SetFocus`, `SendInput`,
+      `SendKeys`, `SetValue`, `PostMessage`, `SetForegroundWindow` in it, and it still declares "not an
+      automation client" (`test-scripts.ps1:14235-14253`). **FAIL if:** the receiving-side read is put
+      there instead of in the fixture — the pin reddens by name, and the tree has then lost its one
+      sanctioned read-only reader.
+- [ ] **R-18.** The instrument's EXISTING receipts are unchanged: `-Action Capture` still writes an
+      image and prints `IMAGE_BYTES=`/`IMAGE_PATH=`/`RESULT=OK`; `Click`/`Type`/`Key`/`ProbeKey` still
+      print their shipped lines and exit 0 on a delivered drive; `-Action Click` still prints
+      `EVENT`-level `RESULT=OK`. **FAIL if:** the extension changes a shipped key's NAME or meaning, or
+      a shipped action's exit code — the suites and rounds that read those keys are outside this spec.
+      Assert the BEHAVIOUR (a run still prints its block), never a byte comparison (G-585).
+- [ ] **R-19.** `window-control.ps1` is NOT touched — a DIFFERENT instrument with its own
+      `RESULT=FAILED_DRIVE` (`:246`, `:298`, `:473`) and its own action set
+      (`List|Move|Resize|Minimize|Restore|Foreground|Click`). **FAIL if:** this spec edits that file,
+      or a row expects the evidence instrument's `REASON=` codes from it (or the harness's exit-3
+      meaning from the evidence instrument).
+- [ ] **R-20.** The instrument's SELF-PROPERTIES stay: ASCII-only source (control 7 — a non-ASCII byte
+      in a BOM-less `.ps1` unparses the whole file under PowerShell 5.1) and the native INPUT ABI rule
+      (control 9 + the pointer-width `[FieldOffset(__UNION_OFFSET__)]` emission + the pre-flight on
+      every input action). **FAIL if:** a smart quote / en-dash lands in the file, or a hardcoded
+      `[FieldOffset(4)]` returns — the #3295 defect that delivered 44 anonymous keys while every
+      count looked right.
+- [ ] **R-21.** ZERO product change: `git diff --stat origin/main -- apps/` is EMPTY, and no Cargo
+      manifest/lock moves (`apps/tauri/src-tauri/Cargo.toml`, `Cargo.lock`) — the UIA read uses the
+      in-box .NET Framework `UIAutomationClient`/`UIAutomationTypes` assemblies, exactly as
+      `window-a11y.ps1:216-221` already does. **FAIL if:** any `apps/**` path or Cargo file appears in
+      the diff (the issue forbids a product change, and a new native dependency re-triggers the llama
+      reconfigure) — plus the neighbouring suites (`companion-teleport-binding`, `companion`,
+      `app-intelligibility` incl. its re-cut `R-21`, `installable-apps`) stay green: run them, do not
+      duplicate their rows.
