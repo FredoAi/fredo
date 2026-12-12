@@ -320,17 +320,26 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
     -Action Capture -WindowLabel companion-overlay -OutPath .opencode/tmp/<issue>/e2e/overlay-composer.png
 
 # Drive a turn in ONE process (PREFERRED: no new shell can re-steal the foreground
-# between the click and the keystrokes) - click composer, wait, locate + focus the
-# child HWND, type, READ THE RECEIVING SIDE, then submit:
+# between the click and the keystrokes) - click composer, wait, locate the child HWND,
+# READ the keyboard focus of its input queue (never force it), REFUSE unless that focus
+# is inside the target webview, type, READ THE RECEIVING SIDE, then submit:
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
     -Action Turn -X 640 -Y 520 -Text "a1b2c3"
 
 # THE NON-VACUITY CONTROL ARM: the SAME command plus -WithholdDelivery withholds ONLY
-# the typing events (the click, the foreground wait and the focus step still run), so
-# the turn MUST report RESULT=FAILED_DRIVE / REASON=delivered-text-not-observed and
+# the typing events (the click, the foreground wait and the focus READ still run - the
+# route never forces the focus), so the turn MUST report
+# RESULT=FAILED_DRIVE / REASON=delivered-text-not-observed and
 # exit 3. A PASS here is a defect of the instrument, never evidence of delivery.
 powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
     -Action Turn -X 640 -Y 520 -Text "a1b2c3" -WithholdDelivery
+
+# THE FAIL-CLOSED LEVER: -FocusWaitMs 0 makes Wait-Foreground return `none` before it
+# reads, so the receipt shows FOREGROUND_AFTER_CLICK=none and the delivery gate REFUSES
+# (REASON=foreground-not-target, exit 2) before any typing event exists. It is the
+# induction lever for the refusal row, and it proves the gate is reachable, not decorative:
+powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 `
+    -Action Turn -X 640 -Y 520 -Text "a1b2c3" -FocusWaitMs 0
 
 # Paired typing-mode control: if Unicode keystrokes do not reach the textarea but the
 # composer holds focus, re-run with -Mode Vk (plain virtual-key events). This separates
@@ -410,10 +419,12 @@ powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1
 #### The typed-turn receipt (`-Action Turn`) — the route proves its own premise
 
 `Turn` is the PREFERRED input route: ONE process hides the console once, clicks the composer point,
-waits for the foreground, locates the child HWND and sets keyboard focus on it, types, **reads the
-delivered text back from the receiving side**, and only then presses submit. Its receipt is the key set
-below, in the order the happy path emits it (values that carry text are sanitised of CR/LF/tab at the
-emitting site, so an observed newline can never forge a second `KEY=value` line):
+waits for the foreground, locates the child HWND, **READS** the keyboard focus of that child's owning
+input queue (it never moves it), **fails closed before building the typing plan** unless the focus is
+inside the target webview, types, **reads the delivered text back from the receiving side**, and only
+then presses submit. Its receipt is the key set below, in the order the happy path emits it (values
+that carry text are sanitised of CR/LF/tab at the emitting site, so an observed newline can never
+forge a second `KEY=value` line):
 
 | # | Key | Reading |
 |---|---|---|
@@ -424,62 +435,88 @@ emitting site, so an observed newline can never forge a second `KEY=value` line)
 | 5 | `CURSOR_AT=<x>,<y>` | the point the cursor actually reached |
 | 6 | `CLICK_SENT=<x>,<y>` | the click that opened/focused the composer |
 | 7 | `CLICK_EVENTS_SENT=<n>` | how many of the click's 2 events the OS took |
-| 8 | `FOREGROUND_AFTER_CLICK=0x<hex> title=[…]` or `none` | which NON-CONSOLE window took the foreground |
+| 8 | `FOREGROUND_AFTER_CLICK=0x<hex> title=[…]` or `none` | which NON-CONSOLE window took the foreground. `none` is what the delivery gate REFUSES on (`REASON=foreground-not-target`), so it is never silently "the keys landed somewhere" |
 | 9 | `TOP_HWND=0x<hex>` or `none` | the overlay's top-level window — `GetAncestor(WindowFromPoint(X,Y), GA_ROOT)` |
 | 10 | `CHILD_HWND=0x<hex>` or `none` | the child HWND the route TARGETED (`none` when the point is not over a child) |
 | 11 | `CHILD_HWND_CLASS=<class>` or `none` | **DATA, never an expectation** (see below) |
 | 12 | `FOCUS_THREAD_ID=<n>` | **DATA** — the DECIMAL thread id that owns the focus target (`GetWindowThreadProcessId`'s RETURN value), i.e. the input queue every focus read below was taken on |
 | 13 | `FOCUS_OWNER_PID=<n>` | **DATA** — that thread's process id (the same call's `out` parameter). The pair is what makes "read on the product's own queue" a reading, not a claim |
-| 14 | `KEYBOARD_FOCUS_BEFORE=0x<hex>` or `none` or `unreadable` | the `hwndFocus` of the **owning thread of the focus target** (the child when the point resolves to one, else the top-level), read via `GetGUIThreadInfo`, BEFORE the focus step. Three states: `0x…` = the read ran and a window has focus; `none` = the read ran and no window of that thread has focus; `unreadable` = the read ITSELF failed (distinct from `none`) |
-| 15 | `FOCUS_ATTACH=true\|false` | **DATA** — whether `AttachThreadInput` to the focus target's thread succeeded. A `false` with `KEYBOARD_FOCUS_AFTER` equal to the target is a LEGAL reading (the click already focused it) |
-| 16 | `SETFOCUS_RESULT=0x<hex>` or `none` | **DATA** — the handle `SetFocus` returned, which is the window that PREVIOUSLY held focus (NULL both on failure and when nothing had focus). Never the boolean |
-| 17 | `FOCUS_SET=true\|false` | the step TOOK — `KEYBOARD_FOCUS_AFTER` is a handle equal to the focus target. A STATE reading of the re-read, never a causation claim about our own call |
-| 18 | `KEYBOARD_FOCUS_AFTER=0x<hex>` or `none` or `unreadable` | the same read of the same thread AFTER the focus step (same three states) |
-| 19 | `KEYBOARD_FOCUS_IS_CHILD=true\|false` | **the premise proof** (see below) |
-| 20 | `TYPING_MODE=Unicode\|Vk` | which event family was used |
-| 21 | `TEXT_LENGTH=<n>` | the `-Text` length |
-| 22 | `TYPED_EVENTS=<n>` | events the OS took (`0` on the control arm) |
-| 23 | `EXPECTED_EVENTS=<n>` | events this arm is **CONTRACTED** to emit: `0` on the control arm, the plan length otherwise (so `TYPED_EVENTS == EXPECTED_EVENTS` holds on BOTH arms) |
-| 24 | `EXPECTED_TEXT=<sanitised -Text>` | what the receiving-side read must find |
-| 25 | `RECEIVING_ELEMENT=Instruction for Fredo` or `absent` | the FIRST descendant `Edit` whose UIA `Name` is the product's own aria-label |
-| 26 | `RECEIVING_VALUE_SOURCE=UIA.ValuePattern\|UIA.LegacyIAccessible\|absent` | which GETTER produced the value |
-| 27 | `DELIVERED_TEXT=<sanitised observed value>` | what the receiving side actually holds |
-| 28 | `DELIVERED_TEXT_LENGTH=<n>` | its length (`0` when nothing was read) |
-| 29 | `DELIVERY_MATCH=true\|false` | the judge: byte-equal (`-ceq`) AND both sides non-empty |
-| 30 | `WITHHOLD_DELIVERY=true\|false` | which arm this run was |
-| 31 | `KEY=<submit key>` / `VK=<code>` / `KEY_EVENTS_SENT=<n>` | the submit — printed **ONLY** when the read observed the delivery |
-| 32 | `RESULT=OK` / `RESULT=REFUSED` / `RESULT=FAILED_DRIVE` | the verdict line |
-| 33 | `REASON=<code>` | on a refusal / failed drive |
-| 34 | `STATE=<sentence>` | a refusal / failed drive that names one |
-| 35 | `WIN32_ERROR=<n>` | on a failed cursor placement or send |
-| 36 | `GOT_X=[…] GOT_Y=[…]` / `GOT_KEY=[…]` | echo of the offending value on an exit-2 USAGE refusal |
+| 14 | `KEYBOARD_FOCUS_BEFORE=0x<hex>` or `none` or `unreadable` | the `hwndFocus` of the **owning thread of the focus target** (the child when the point resolves to one, else the top-level), read via `GetGUIThreadInfo` immediately after the foreground wait. Three states: `0x…` = the read ran and a window has focus; `none` = the read ran and no window of that thread has focus; `unreadable` = the read ITSELF failed (distinct from `none`) |
+| 15 | `FOCUS_ATTACH=skipped` | the documented LITERAL: this route attempts **no focus force**, so there is no input-queue attach to report (`false`/`none` would read as a step that ran and failed) |
+| 16 | `SETFOCUS_RESULT=skipped` | the same literal for the same reason: no focus-setter call is made, so there is no previously-focused handle to report |
+| 17 | `FOCUS_SET=skipped` | the same literal. It is **no longer a verdict**: "did the step take" cannot be read from a step the route does not take |
+| 18 | `KEYBOARD_FOCUS_AFTER=0x<hex>` or `none` or `unreadable` | the **GATING read**: the same queue read taken by the bounded, read-only wait (`-FocusWaitMs`; no input, no focus mutation), in the same three states |
+| 19 | `FOCUS_TREE_ROOT=0x<hex>` or `none` | `GetAncestor(<the focused HWND>, GA_ROOT)` — the root of the **focused** window's own tree, so another window's widget shows up as a root that is not `TOP_HWND`. `none` when the read is `none` or `unreadable` |
+| 20 | `KEYBOARD_FOCUS_IS_CHILD=true\|false` | the **RAW identity**, meaning unchanged: does the focused HWND equal `CHILD_HWND`. On this build it is `false` in the ordinary case — the queue focus is the child's PARENT (see the tree test below) |
+| 21 | `KEYBOARD_FOCUS_ON_TARGET=true\|false` | the **TREE STATE** the delivery gate judges: `true` only when the focused HWND is the child or an ancestor of it **strictly below `TOP_HWND`**, with `FOCUS_TREE_ROOT` equal to `TOP_HWND`. `off-target` and `unreadable` both print `false`, and the gate's `REASON=` names which |
+| 22 | `TYPING_MODE=Unicode\|Vk` | which event family was used |
+| 23 | `TEXT_LENGTH=<n>` | the `-Text` length |
+| 24 | `TYPED_EVENTS=<n>` | events the OS took (`0` on the control arm) |
+| 25 | `EXPECTED_EVENTS=<n>` | events this arm is **CONTRACTED** to emit: `0` on the control arm, the plan length otherwise (so `TYPED_EVENTS == EXPECTED_EVENTS` holds on BOTH arms) |
+| 26 | `EXPECTED_TEXT=<sanitised -Text>` | what the receiving-side read must find |
+| 27 | `RECEIVING_ELEMENT=Instruction for Fredo` or `absent` | the FIRST descendant `Edit` whose UIA `Name` is the product's own aria-label |
+| 28 | `RECEIVING_VALUE_SOURCE=UIA.ValuePattern\|UIA.LegacyIAccessible\|absent` | which GETTER produced the value |
+| 29 | `DELIVERED_TEXT=<sanitised observed value>` | what the receiving side actually holds |
+| 30 | `DELIVERED_TEXT_LENGTH=<n>` | its length (`0` when nothing was read) |
+| 31 | `DELIVERY_MATCH=true\|false` | the judge: byte-equal (`-ceq`) AND both sides non-empty |
+| 32 | `WITHHOLD_DELIVERY=true\|false` | which arm this run was |
+| 33 | `KEY=<submit key>` / `VK=<code>` / `KEY_EVENTS_SENT=<n>` | the submit — printed **ONLY** when the read observed the delivery |
+| 34 | `RESULT=OK` / `RESULT=REFUSED` / `RESULT=FAILED_DRIVE` | the verdict line |
+| 35 | `REASON=<code>` | on a refusal / failed drive |
+| 36 | `STATE=<sentence>` | a refusal / failed drive that names one |
+| 37 | `WIN32_ERROR=<n>` | on a failed cursor placement or send |
+| 38 | `GOT_X=[…] GOT_Y=[…]` / `GOT_KEY=[…]` | echo of the offending value on an exit-2 USAGE refusal |
 
 > **Three groups of those keys are READINGS, not expectations — and one of them is the whole point.**
 > - **`CHILD_HWND_CLASS` is DATA.** The class the composer point resolves to is recorded verbatim and
 >   never judged against a literal: `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`, an inner host
 >   and `none` are all legal readings. A row that expects one spelling asserts the WebView2 build, not
 >   the route.
-> - **`FOCUS_THREAD_ID`, `FOCUS_OWNER_PID`, `FOCUS_ATTACH` and `SETFOCUS_RESULT` are DATA too** — they
->   are never judged, they are what makes "the read was taken on the product's own queue, and the attach
->   either took or did not" a reading instead of a claim. `FOCUS_SET` is the only verdict among them, and
->   it is derived from the re-read, never from `SetFocus`'s ambiguous return value.
-> - **`KEYBOARD_FOCUS_IS_CHILD` is the PREMISE PROOF.** The old route *assumed* the keystrokes landed
->   on the focused child; this line makes it a reading (`KEYBOARD_FOCUS_AFTER` equals `CHILD_HWND`).
->   The read that backs it is taken on the **owning thread of the focus target** — focus belongs to the
->   input queue that owns the HWND under the point, so the queue read is the child's when the point
->   resolves to one and the top-level's otherwise (that is `FOCUS_THREAD_ID`/`FOCUS_OWNER_PID`), never
->   an arbitrary thread. `KEYBOARD_FOCUS_BEFORE`/`KEYBOARD_FOCUS_AFTER` have THREE states, and
->   `unreadable` (the `GetGUIThreadInfo` read itself failed) is NOT `none` (the read ran and no window of
->   that thread had focus) — an unreadable read is fail-closed: it never equals `CHILD_HWND`, so no
->   correct tree can pass through it. When the point resolves to no child, the top-level window is
->   focused instead — the receipt then reads `CHILD_HWND=none` / `KEYBOARD_FOCUS_IS_CHILD=false`, a NAMED
->   reading rather than a silent pass.
+> - **`FOCUS_THREAD_ID` and `FOCUS_OWNER_PID` are DATA too** — they are never judged, they are what makes
+>   "the read was taken on the product's own queue" a reading instead of a claim.
+>   **`FOCUS_ATTACH` / `SETFOCUS_RESULT` / `FOCUS_SET` are the literal `skipped`**, and that literal is the
+>   contract: this route makes **no focus-mutating call at all**, so printing `false`/`none` would read as
+>   a step that ran and failed. They are kept as keys so an older receipt and a newer one can be compared
+>   field by field; none of the three is a verdict any more.
+> - **`KEYBOARD_FOCUS_IS_CHILD` is the RAW IDENTITY** — did the queue's `hwndFocus` equal `CHILD_HWND` — and
+>   **`KEYBOARD_FOCUS_ON_TARGET` is the PREMISE**. The old route *assumed* the keystrokes landed on the
+>   focused child and then **forced** the queue to make that true; forcing it is what #3389 round 2
+>   measured as destructive (it landed on a **sibling webview's** widget in 4 runs of 5 and the typed text
+>   never arrived). So the premise is now a **tree test**, evaluated on a read and never on a write:
+>   - ON-TARGET means the focused HWND is the pointed-at child **or an ancestor of it strictly below
+>     `TOP_HWND`** (the child and the top-level are both excluded from the ancestry set), **and**
+>     `FOCUS_TREE_ROOT` equals `TOP_HWND`. The **ancestry** half rejects a sibling widget inside the same
+>     window; the **root** half rejects another window's widget; and **excluding the bare top-level**
+>     keeps the #3383 round-8 world (`44 events sent, field empty`) RED instead of passing it.
+>   - On this build the queue's focus after a normal click is the child's **immediate parent**
+>     (`Chrome_WidgetWin_1`, `KEYBOARD_FOCUS_BEFORE`), **not** the `Chrome_RenderWidgetHostHWND` the point
+>     resolves to: Chromium routes keys arriving at that parent into the render host and the DOM, which is
+>     exactly why the delivery works with no force. `KEYBOARD_FOCUS_IS_CHILD=false` is therefore the
+>     ORDINARY reading and is not a failure — `KEYBOARD_FOCUS_ON_TARGET` is the line to judge.
+>   - The read is taken on the **owning thread of the focus target** — focus belongs to the input queue
+>     that owns the HWND under the point — never an arbitrary thread. `KEYBOARD_FOCUS_BEFORE`/
+>     `KEYBOARD_FOCUS_AFTER` have THREE states, and `unreadable` (the `GetGUIThreadInfo` read itself
+>     failed) is NOT `none` (the read ran and no window of that thread had focus). Both non-on-target
+>     states are fail-closed: the delivery gate refuses instead of typing.
+>
+> **Exit 2 — the `Turn` delivery gate (three codes).** Before the typing plan is built, `Turn` refuses
+> when the foreground is not the target's (`REASON=foreground-not-target`: `FOREGROUND_AFTER_CLICK=none`,
+> or a foreground whose `GA_ROOT` is not `TOP_HWND`), when the focus read itself failed
+> (`REASON=focus-unreadable`) or when the focus is not inside the target webview
+> (`REASON=focus-not-on-target`, with `KEYBOARD_FOCUS_AFTER`, `CHILD_HWND`, `TOP_HWND` and
+> `FOCUS_TREE_ROOT` in its `STATE=`). A refused `Turn` receipt therefore carries **no**
+> `TYPED_EVENTS=` / `EXPECTED_TEXT=` / `WITHHOLD_DELIVERY=` / `DELIVERED_TEXT=` / `KEY_EVENTS_SENT=` line:
+> it is impossible to type into another window, and exit 2 can never be confused with exit 3's
+> "delivered but not observed". `-FocusWaitMs 0` drives this deterministically (see the invocation
+> block above). The gate is a `Turn` route property: standalone `Click` / `Type` / `Key` keep typing into
+> whatever holds focus, which is what the two-process discriminating control depends on.
 
 #### `-WithholdDelivery` — the control arm must redden
 
 The SAME command plus `-WithholdDelivery` withholds ONLY the typing events: no typing `SendInput` is
 issued at all (`TYPED_EVENTS=0`, `EXPECTED_EVENTS=0`), while the click, the foreground wait and the
-focus step still run. Nothing can have been delivered, so the turn's receipt must read:
+**focus read** still run (the route never forces the focus, on either arm). Nothing can have been
+delivered, so the turn's receipt must read:
 
 ```
 WITHHOLD_DELIVERY=true
@@ -498,7 +535,17 @@ depends on: the arm's expected-event arithmetic (`Get-ExpectedTypingEvents` is `
 `-WithholdDelivery` and the plan length without it, so the guard cannot exit before the receipt) and
 the failure-reason precedence (the arm's code first, then `receiving-element-absent`, then
 `receiving-value-unreadable`, then a plain mismatch). It is refused by name on any action other than
-`Turn` (`REASON=withhold-delivery-turn-only`), so it can never be silently ignored.
+`Turn` (`REASON=withhold-delivery-turn-only`), so it can never be silently ignored. **The delivery gate
+runs on this arm too** (it precedes the typing plan), so an arm run whose focus is not on target refuses
+with exit 2 and never reaches the exit-3 receipt above — that is the gate working, not the arm failing.
+
+Control 10 additionally carries the **focus-on-target** arm group (child / ancestor → `on-target`;
+sibling, another window's widget, the bare top-level, and a failed read → not `on-target`/`unreadable`)
+and a **source-absence** arm: the self-test reads its own source and asserts the `Turn` path makes **no**
+input-queue-attach and **no** focus-setter call — the token is assembled from parts so the control cannot
+count its own fixture, a planted call of each name must make the scan fire and a decoy getter must not.
+That is the durable half of read-not-force: the destructive mutation cannot come back without reddening
+the instrument. The control count stays **11**.
 
 #### Exit 3 — the meaning is EXTENDED, never renumbered
 
