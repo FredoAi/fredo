@@ -266,4 +266,43 @@ describe('Spec #3295 ST-4 — the terminal publishes and registers at its ONE mo
       hostingId: 'main',
     });
   });
+
+  it('does NOT publish a client-only `pending-` id as live (a spawn in flight): the resolver reads `absent`', async () => {
+    // `spawn_terminal_session` never resolves, so the OPTIMISTIC row
+    // (`pending-<uuid>`, status `starting`, a id the backend has never heard of) IS
+    // the selection for as long as this leg runs. Only a `running` row is published.
+    adapterBridge.setInvoke(
+      (async (command: string) => {
+        switch (command) {
+          case 'list_terminal_sessions':
+            return sessions;
+          case 'list_persisted_terminal_sessions':
+            return persisted;
+          case 'get_pty_buffer':
+            return [];
+          case 'get_setting':
+            return null;
+          case 'spawn_terminal_session':
+            return new Promise(() => {});
+          default:
+            return undefined;
+        }
+      }) as never,
+    );
+    hydrateCompanionBinding({ appId: 'terminal', hostingId: 'main' });
+    renderWithChakra(<TerminalWindow />);
+
+    // A launch intent spawns from the SAME single spawner the mount owns.
+    emit('terminal-open-request', { cli: 'shell', workDir: 'C:\\Code\\fredo' });
+
+    // The optimistic row is selected and rendered…
+    await screen.findByTestId(/^terminal-session-row-pending-/);
+    // …and is NOT addressable: the client-only id is never published as a target.
+    expect(readTerminalSelection('main')?.sessionId).toBeNull();
+    expect(readBoundTerminalSession()).toEqual({
+      state: 'absent',
+      sessionId: '',
+      hostingId: 'main',
+    });
+  });
 });
