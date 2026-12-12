@@ -814,16 +814,18 @@ pub(crate) fn last_staging_refusal(issue: u32) -> Option<String> {
 // spec record needs is its OWN spec gate's business — so the family is added HERE, to the
 // spec surface, and deliberately NOT to the machine surface.
 //
-// The machine surface is not merely a semantic mismatch for it, it is UNLANDABLE for it,
-// and that is the decisive reason: `land-machine-pr` merges ONLY on a green required check
-// and its `REQUIRED_LEGS` is `docs-validate`, which the `docs` path filter in
-// `.github/workflows/validate.yml` triggers on `docs/**`, `.opencode/tests/**`, the guard
-// scripts and `pipeline-state.rs` — NOT on `research/**`. A research-only machine landing
-// therefore reaches the keep with `docs-validate: SKIPPED` and is refused as
-// not-reviewable-green, correctly but uselessly: a surface that exists and cannot be
-// landed is not a correction path. The spec gate carries no such dependency: it requires
-// only the leg(s) its declared paths' filters cover (`docs-validate` for a `docs/**` set,
-// NONE for a `research/**` one) and merges reviewed, without `--admin`.
+// The machine surface is the WRONG gate for it, and now for a stated POLICY reason
+// rather than a mechanical impossibility. (Until #3392 this note argued the landing was
+// UNLANDABLE there: `land-machine-pr` required `docs-validate` unconditionally, and the
+// `docs` path filter triggers on `docs/**`, `.opencode/tests/**`, the guard scripts and
+// `pipeline-state.rs` — NOT on `research/**` — so a research-only machine landing reached
+// the keep with `docs-validate: SKIPPED` and was refused as not-reviewable-green. That
+// refusal named a leg nothing claimed; #3392 fixed the class, and the gate now requires
+// exactly the legs the DECLARED set covers. So a research-only landing there would now
+// merge on the `validate` rollup ALONE, disclosed as `rollup_only: true`.) The exclusion
+// stays because a merged SPEC RECORD is the SPEC's deliverable: its correction belongs on
+// the gate that reviewed it, which requires the legs its own declared paths' filters cover
+// and merges reviewed without `--admin`.
 //
 // The widening stays BOUNDED: `maint-pr` still lands only a DECLARED set that must be
 // SET-EQUAL to the dirty in-domain paths, and every path must still attribute to this run
