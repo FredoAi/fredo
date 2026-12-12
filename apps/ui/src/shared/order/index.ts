@@ -40,26 +40,47 @@ export type { OrderClassification, OrderRiskClass } from './actionRisk';
  * The MODEL as data (Spec #3245 ST-1): one row per closed class, the derived
  * per-surface table, and the registry-wide coverage receipt.
  *
- * `registerOrderExecutors` is DELIBERATELY NOT exported — the same rule as
- * `mintOrderGrant` below. It is the seam by which an app DECLARES its executor
- * census at the mount that registers its surface
- * (`registerWireframeOrderSurface()`), and `readOrderCoverage()` already reads
- * that census. Re-exporting the writer would let any consumer of this barrel
- * register executors for an app that never mounted, so the coverage report would
- * describe a population no app declared. Consumers read the report; only an
- * app's own mount publishes into it.
+ * The installed tier's ONE registrar lives beside that census (Spec #3291 ST-4):
+ * `registerInstalledOrderSurface()` derives the SURFACE and the EXECUTOR CENSUS
+ * from ONE record set, and it is exported here because the installed declaration
+ * arrives over the reply event rather than from an app's own mount — the reply
+ * path in `shared/app-agent/index.ts` is its ONLY caller, and it is the caller of
+ * the ONE declaration channel.
+ *
+ * `registerOrderExecutors` is still DELIBERATELY NOT exported — the same rule as
+ * `mintOrderGrant` below, and the registrar above does not weaken it. It is the
+ * seam by which an app DECLARES its executor census at the mount that registers
+ * its surface (`registerWireframeOrderSurface()`), and `readOrderCoverage()`
+ * already reads that census. Re-exporting the writer would let any consumer of
+ * this barrel register executors for an app that never mounted, so the coverage
+ * report would describe a population no app declared. Consumers read the report;
+ * only an app's own mount publishes into it. `registerInstalledOrderSurface` takes
+ * the app's OWN declared records and keys the census by their ids, so it cannot
+ * describe an executor the same record set did not declare.
  */
 export {
+  INSTALLED_ORDER_UNSHIPPED,
   ORDER_CLASSIFICATION_MODEL,
+  ORDER_EXEMPT_SURFACES,
   OrderCoverageError,
+  assertInstalledPopulationObserved,
   assertOrderCoverageTotal,
   orderClassificationTable,
   readOrderCoverage,
+  recordInstalledOrderPopulation,
+  registerInstalledOrderSurface,
+  resetInstalledOrderPopulationForTests,
 } from './orderClassification';
 export type {
+  InstalledOrderActionRecord,
+  InstalledOrderPopulationFailure,
+  InstalledOrderPopulationObservation,
+  InstalledOrderPopulationState,
+  InstalledOrderUnshipped,
   OrderClassRule,
   OrderClassificationRow,
   OrderCoverageReport,
+  OrderExemptSurfaceDeclaration,
 } from './orderClassification';
 
 export {

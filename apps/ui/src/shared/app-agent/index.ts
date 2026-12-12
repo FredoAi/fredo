@@ -32,9 +32,29 @@
  * is enforced by `apps/ui/scripts/sdk-pin-guard.mjs` (R-10/R-11), which fails the
  * build when the resolved `@ui-sdk/*` version differs, when a second declaration
  * exists (R-13), or when anything outside this module imports `@ui-sdk/*` (R-12).
+ *
+ * # Spec #3291 ST-3 — the installed ORDER declarations ride the same pair
+ *
+ * The module also carries the installed tier's DECLARATION read: `orders` on the
+ * existing reply, projected into the shipped order registry through ST-4's ONE
+ * registrar (`registerInstalledOrderSurface`, imported from `../order`), and the
+ * population enumerator (`readInstalledOrderPopulation`) that reports ONE
+ * observation to the coverage census. It is a CALLER of the order module, never a
+ * second writer into it: the census module must stay synchronous and IPC-free, and
+ * a direct write into its registry from here is exactly the shape the barrel's own
+ * rule forbids (`shared/order/index.ts`).
  */
 import type { AgentComponent as BridgeAgentComponent } from '@ui-sdk/react/agent';
 import { adapterBridge } from '../utils/adapterBridge';
+import { listInstalledApps } from '../installed-apps/client';
+import {
+  readOrderCoverage,
+  recordInstalledOrderPopulation,
+  registerInstalledOrderSurface,
+  type InstalledOrderActionRecord,
+  type InstalledOrderPopulationFailure,
+  type OrderCoverageReport,
+} from '../order';
 
 /**
  * The exact `@ui-sdk/*` beta this interface was written against.
@@ -159,6 +179,15 @@ export interface InstalledSnapshotReply {
   /** The `AppSnapshot`-shaped snapshot the installed seam delivered. */
   readonly snapshot?: AppSnapshot;
   readonly reason?: string;
+  /**
+   * Spec #3291 ST-3 — the host-read order declarations from the package MANIFEST.
+   *
+   * An **ABSENT KEY** when nothing is declared (an empty declared set and an absent
+   * `capabilities.orderActions` resolve to the same wire, G-413) — NEVER `null` and
+   * never `[]`. Present on a reply whose snapshot leg failed: a closed window can
+   * still declare.
+   */
+  readonly orders?: readonly InstalledOrderActionRecord[];
 }
 
 /**
@@ -213,4 +242,163 @@ export async function readInstalledAppSnapshot(appId: string): Promise<AppSnapsh
 
     void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
   });
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3291 ST-3 — the installed ORDER declarations, over the SAME pair      */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * A reply never arrived inside the window.
+ *
+ * A typed token rather than a silent zero: "the host could not answer" and "the
+ * app declares nothing" are different facts, and the population receipt must be
+ * able to say which one it holds (Spec #3291 F-8).
+ */
+export const INSTALLED_ORDER_REPLY_UNAVAILABLE = 'reply-unavailable';
+
+/** The installed listing itself could not be read. */
+export const INSTALLED_ORDER_LISTING_UNAVAILABLE = 'installed-listing-unavailable';
+
+/** One installed application whose order declarations could not be read. */
+export interface InstalledOrderDeclarationRead {
+  /** The installed application the read was made for. */
+  readonly appId: string;
+  /**
+   * The reply's `orders`, or `null` for the ABSENT key.
+   *
+   * `null` is the legitimate "declares nothing" answer — the wire rule carries an
+   * EMPTY declared set as an absent key (G-413), so `null` never means "the read
+   * failed". A failed read is `failure !== ''`, and `records` is then `null`.
+   */
+  readonly records: readonly InstalledOrderActionRecord[] | null;
+  /** `''` when a reply arrived; a typed token when one did not. */
+  readonly failure: string;
+}
+
+/**
+ * Read ONE installed application's declared order actions through the host, and
+ * REGISTER them through the shipped registry (Spec #3291 ST-3).
+ *
+ * The declaration lives in the package MANIFEST, which the host already re-reads
+ * per call, so it rides the EXISTING request/reply pair the snapshot leg uses —
+ * `orders` on the same reply, host-filled, independent of whether the snapshot leg
+ * succeeded (a closed window can still declare). No new command, no new event, no
+ * new capability.
+ *
+ * The reply's records go to `registerInstalledOrderSurface()` (ST-4) — the ONE
+ * introduced registrar, imported from `../order` (the ONE import site). This module
+ * deliberately writes NO census internals: a direct write into the declaration
+ * registry or the executor census from here is the shape the barrel's own rule
+ * forbids (`shared/order/index.ts` — *"only an app's own mount publishes into it"*),
+ * and the registrar's one-record-set contract is what keeps the surface and its
+ * census from describing different populations.
+ *
+ * A reply whose `orders` key is ABSENT registers NOTHING and is not a failure. A
+ * record set the declarability rule refuses registers nothing and is recorded by
+ * the REGISTRAR as a population failure — never dropped here.
+ */
+export async function readInstalledOrderDeclarations(
+  appId: string,
+): Promise<InstalledOrderDeclarationRead> {
+  // Normalise WITHOUT an application-id equality comparison: the seam carries no
+  // per-app enablement branch, and `censusPerAppBranches` bans that token shape on
+  // this read path (conformance.ts). A non-string id here is a broken caller only.
+  const key = `${appId ?? ''}`.trim();
+  if (key === '') {
+    return { appId: '', records: null, failure: 'installed-order-needs-an-app-id' };
+  }
+  const requestId = crypto.randomUUID();
+
+  return new Promise<InstalledOrderDeclarationRead>((resolve) => {
+    let settled = false;
+    let unlisten: (() => void) | undefined;
+
+    const finish = (
+      records: readonly InstalledOrderActionRecord[] | null,
+      failure: string,
+    ): void => {
+      if (settled) return;
+      settled = true;
+      if (unlisten) {
+        unlisten();
+      }
+      clearTimeout(timer);
+      if (failure === '' && records !== null) {
+        // ONE record set -> the surface AND its executor census (ST-4's registrar).
+        registerInstalledOrderSurface(key, records);
+      }
+      resolve({ appId: key, records, failure });
+    };
+
+    const timer = setTimeout(() => finish(null, INSTALLED_ORDER_REPLY_UNAVAILABLE), INSTALLED_SNAPSHOT_TIMEOUT_MS);
+
+    void adapterBridge
+      .listen<InstalledSnapshotReply>(INSTALLED_SNAPSHOT_REPLY_EVENT, (payload) => {
+        if (!payload || payload.requestId !== requestId) return;
+        // The ABSENT key is the wire's "nothing is declared" — never a failure, and
+        // never an empty surface (which would change every count for nothing).
+        const orders = Array.isArray(payload.orders) ? payload.orders : null;
+        finish(orders, '');
+      })
+      .then((stop) => {
+        unlisten = stop;
+        if (settled) stop();
+      });
+
+    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
+  });
+}
+
+/**
+ * Enumerate the INSTALLED application population and report ONE observation to the
+ * coverage census (Spec #3291 ST-3 / R-1c).
+ *
+ * This is the capsule's only IPC, and it lives HERE rather than beside the census
+ * because the census module must stay synchronous, pure and IPC-free. The shape is
+ * the two edges it owns: `listInstalledApps()` (the ONE installed listing) and the
+ * reply pair above, one request per app.
+ *
+ * Three properties the marker exists for:
+ *   - a ZERO installed population READS as `'observed'` — the observation ran and
+ *     found nothing, which is a reading;
+ *   - an app whose declarations could not be read is a FAILURE entry naming the app
+ *     and the reason, never a zero (a zero is "declares nothing");
+ *   - an enumeration that could not start (`listInstalledApps()` refused) is
+ *     `observed: false`, with the refusal retained as the failure's reason.
+ */
+export async function readInstalledOrderPopulation(): Promise<OrderCoverageReport> {
+  const failures: InstalledOrderPopulationFailure[] = [];
+  let observed = false;
+  let complete = false;
+
+  try {
+    const apps = await listInstalledApps();
+    observed = true;
+    const appIds: string[] = [];
+    for (const entry of apps) {
+      const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+      if (id === '') {
+        failures.push({ appId: '', reason: 'malformed-installed-app-entry' });
+        continue;
+      }
+      appIds.push(id);
+    }
+    for (const appId of appIds) {
+      const read = await readInstalledOrderDeclarations(appId);
+      if (read.failure !== '') failures.push({ appId, reason: read.failure });
+    }
+    complete = true;
+  } catch (error) {
+    failures.push({
+      appId: '',
+      reason:
+        error instanceof Error && error.message.trim() !== ''
+          ? error.message
+          : INSTALLED_ORDER_LISTING_UNAVAILABLE,
+    });
+  }
+
+  recordInstalledOrderPopulation({ complete, observed, failures });
+  return readOrderCoverage();
 }

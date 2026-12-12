@@ -28,19 +28,28 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  INSTALLED_ORDER_UNSHIPPED,
   ORDER_CLASSIFICATION_MODEL,
   OrderCoverageError,
+  assertInstalledPopulationObserved,
   assertOrderCoverageTotal,
   orderClassificationTable,
   readOrderCoverage,
+  readOrderExecutorsForTests,
+  recordInstalledOrderPopulation,
+  registerInstalledOrderSurface,
   registerOrderExecutors,
+  resetInstalledOrderPopulationForTests,
   resetOrderExecutorsForTests,
+  type InstalledOrderActionRecord,
   type OrderClassificationRow,
 } from '../orderClassification';
 import {
   ORDER_RISK_CLASSES,
   classifyOrder,
   classifyOrderAction,
+  listOrderSurfaceAppIds,
+  readOrderSurface,
   registerOrderSurface,
   resetOrderSurfacesForTests,
   unknownOrderClassification,
@@ -52,6 +61,10 @@ import {
   WIREFRAME_ORDER_SURFACE,
   registerWireframeOrderSurface,
 } from '../wireframeOrderSurface';
+import {
+  TERMINAL_ORDER_SURFACE,
+  registerTerminalOrderSurface,
+} from '../terminalOrderSurface';
 import { WIREFRAME_APP_ID } from '../../../applications/wireframe/model/document';
 import type { FredoOrderAction, FredoOrderSurface } from '../orderActions';
 
@@ -75,11 +88,13 @@ function executor(): () => void {
 beforeEach(() => {
   resetOrderSurfacesForTests();
   resetOrderExecutorsForTests();
+  resetInstalledOrderPopulationForTests();
 });
 
 afterEach(() => {
   resetOrderSurfacesForTests();
   resetOrderExecutorsForTests();
+  resetInstalledOrderPopulationForTests();
 });
 
 /* ------------------------------------------------------------------------- */
@@ -219,12 +234,23 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
 
   it('reports 4 of 4 declared, 4 of 4 executors, 1 app (the executed count)', () => {
     const report = assertOrderCoverageTotal();
+    // Spec #3291 ST-4 — the WHOLE report, re-cut to the extended field list (the
+    // ordered field list IS the contract). Deliberately `toEqual`, never
+    // `toMatchObject`: this row is the installed population's only regression
+    // invariant, and a matcher that ignored a new field would delete it.
     expect(report).toEqual({
       apps: [WIREFRAME_APP_ID],
       declared: 4,
       classified: 4,
       unclassified: [],
       orphans: [],
+      exempt: [
+        { surfaceId: 'doom', provenance: 'decided', declared: 0 },
+        { surfaceId: 'launcher', provenance: 'proposed', declared: 0 },
+      ],
+      // No enumeration ran in this suite: the honest default, never a guessed zero.
+      installedPopulation: 'not-observed',
+      installedFailures: [],
     });
     // "4 of 4 executors" — the census half of the report, stated explicitly
     // because the report itself carries orphans rather than a count.
@@ -312,12 +338,19 @@ describe('orderClassification — the totality assertion fails closed', () => {
 
   it('throws on an EMPTY registry (a zero population is a failed drive)', () => {
     expect(() => assertOrderCoverageTotal()).toThrow(/zero population/);
+    // Spec #3291 ST-4 — the second whole-report row, re-cut for the same reason.
     expect(readOrderCoverage()).toEqual({
       apps: [],
       declared: 0,
       classified: 0,
       unclassified: [],
       orphans: [],
+      exempt: [
+        { surfaceId: 'doom', provenance: 'decided', declared: 0 },
+        { surfaceId: 'launcher', provenance: 'proposed', declared: 0 },
+      ],
+      installedPopulation: 'not-observed',
+      installedFailures: [],
     });
   });
 
@@ -331,5 +364,295 @@ describe('orderClassification — the totality assertion fails closed', () => {
     expect(rows[0].risk).toBe('unknown');
     expect(rows[0].undoable).toBe(false);
     expect(rows[0].consequence).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3291 ST-4 — the installed population, the exemption datum and the     */
+/* reddening control on BOTH tiers                                            */
+/* ------------------------------------------------------------------------- */
+
+/** One installed declaration record (the host's camelCase wire projection). */
+function installedRecord(
+  overrides: Partial<InstalledOrderActionRecord> = {},
+): InstalledOrderActionRecord {
+  return {
+    id: 'installed.note.create',
+    label: 'Create note',
+    description: 'Create a note with the given text.',
+    risk: 'changing',
+    undoable: true,
+    args: [],
+    ...overrides,
+  };
+}
+
+/* ------------------------------------------------------------------------- */
+/* F-12 — the exemption datum is REPORTED, and the terminal is not a member    */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3291 F-12 — the exemption datum is DECLARED, and the terminal is inside the census', () => {
+  it('reports doom (decided) then launcher (proposed), each declaring NOTHING', () => {
+    registerWireframeOrderSurface();
+    registerTerminalOrderSurface();
+
+    const report = readOrderCoverage();
+    // The counts are PRINTED: this row's claim is a set and a count, so a green
+    // exit over an empty population would be a failed drive (G-524/G-586).
+    console.info(
+      `[order coverage #3291] apps=${report.apps.join(',')} declared=${report.declared} ` +
+        `classified=${report.classified} unclassified=${report.unclassified.length} ` +
+        `orphans=${report.orphans.length} ` +
+        `exempt=${report.exempt.map((member) => `${member.surfaceId}:${member.declared}`).join(',')} ` +
+        `installedPopulation=${report.installedPopulation} ` +
+        `installedFailures=${report.installedFailures.length}`,
+    );
+
+    // EXACT and IN ORDER — the datum, not a derivation of it.
+    expect(report.exempt).toEqual([
+      { surfaceId: 'doom', provenance: 'decided', declared: 0 },
+      { surfaceId: 'launcher', provenance: 'proposed', declared: 0 },
+    ]);
+
+    // The terminal is NOT exempt: its shipped actions are INSIDE the count.
+    expect(report.exempt.map((member) => member.surfaceId)).not.toContain('terminal');
+    expect(report.apps).toContain('terminal');
+    expect(report.declared).toBe(
+      WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length,
+    );
+    // The pinned reading, beside the derived one. The plan recorded `5` from a
+    // reading of main at `57fc9113`; #3421's `terminal.read_output` (`e5dea3c`,
+    // "Spec #3421 ST-1") landed before this spec branch was cut, so the terminal
+    // now declares TWO actions and the shipped built-in population is 6. The
+    // PROPERTY this pin protects is unchanged: the installed population must never
+    // leak into the built-in count (Assertion: installed population is added only
+    // by `registerInstalledOrderSurface`).
+    expect(report.declared).toBe(6);
+    expect(report.classified).toBe(6);
+    expect(report.unclassified).toEqual([]);
+    expect(report.orphans).toEqual([]);
+    expect(() => assertOrderCoverageTotal()).not.toThrow();
+  });
+
+  it('does not INFER exemption: an unregistered `doom` is still a DECLARED member', () => {
+    // Today `doom` registers no order surface, so an INFERRED set ("not
+    // registered, therefore exempt") reads identically here — which is why the
+    // datum is a const and the discriminating control is F-13's probe below.
+    registerWireframeOrderSurface();
+    expect(readOrderCoverage().apps).not.toContain('doom');
+    expect(readOrderCoverage().exempt[0]).toEqual({
+      surfaceId: 'doom',
+      provenance: 'decided',
+      declared: 0,
+    });
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* F-13 — an added path into an exempt surface REDDENS the census             */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3291 F-13 — a declaration on an exempt surface THROWS, naming the surface', () => {
+  it('reddens for `doom`, and the zero reading returns once the probe is disposed', () => {
+    registerWireframeOrderSurface();
+    const dispose = registerOrderSurface('doom', { actions: [action({ id: 'doom.run' })] });
+
+    expect(readOrderCoverage().exempt[0]).toEqual({
+      surfaceId: 'doom',
+      provenance: 'decided',
+      declared: 1,
+    });
+    // A REPORT is not a gate: the assertion must refuse it too.
+    expect(() => assertOrderCoverageTotal()).toThrow(OrderCoverageError);
+    expect(() => assertOrderCoverageTotal()).toThrow(/doom/);
+
+    dispose();
+    // The zero reading is RE-TAKEN, so the throw is attributable to the probe.
+    expect(readOrderCoverage().exempt[0]?.declared).toBe(0);
+    expect(() => assertOrderCoverageTotal()).not.toThrow();
+  });
+
+  it('reddens for `launcher` (the proposed member) on the same terms', () => {
+    registerWireframeOrderSurface();
+    const dispose = registerOrderSurface('launcher', { actions: [action({ id: 'launcher.focus' })] });
+
+    expect(readOrderCoverage().exempt[1]).toEqual({
+      surfaceId: 'launcher',
+      provenance: 'proposed',
+      declared: 1,
+    });
+    expect(() => assertOrderCoverageTotal()).toThrow(/launcher/);
+
+    dispose();
+    expect(readOrderCoverage().exempt[1]?.declared).toBe(0);
+  });
+
+  it('reddens on an EXECUTOR census alone (no declaration needed)', () => {
+    registerWireframeOrderSurface();
+    const dispose = registerOrderExecutors('doom', { 'doom.run': executor() });
+    expect(readOrderCoverage().exempt[0]?.declared).toBe(0);
+    expect(() => assertOrderCoverageTotal()).toThrow(/doom/);
+    dispose();
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* F-7 / F-8 — the census reports the installed population on the same terms   */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3291 F-7/F-8 — the installed population and the failure that is never a zero', () => {
+  it('counts an installed app declaring 2 beside the shipped built-ins', () => {
+    registerWireframeOrderSurface();
+    const baseline = readOrderCoverage().declared;
+    const dispose = registerInstalledOrderSurface('notes-app', [
+      installedRecord({ id: 'notes.create' }),
+      installedRecord({
+        id: 'notes.purge',
+        risk: 'destructive',
+        undoable: false,
+        consequence: 'Every note is deleted as soon as you confirm; this cannot be undone.',
+      }),
+    ]);
+    recordInstalledOrderPopulation({ complete: true, observed: true });
+
+    const report = assertOrderCoverageTotal();
+    console.info(
+      `[installed-order census] apps=${report.apps.join(',')} declared=${report.declared} ` +
+        `classified=${report.classified} unclassified=${report.unclassified.length} ` +
+        `orphans=${report.orphans.length} installedPopulation=${report.installedPopulation} ` +
+        `installedFailures=${report.installedFailures.length}`,
+    );
+
+    expect(report.declared).toBe(baseline + 2);
+    expect(report.classified).toBe(report.declared);
+    expect(report.unclassified).toEqual([]);
+    expect(report.orphans).toEqual([]);
+    expect(report.apps).toContain('notes-app');
+    expect(report.installedPopulation).toBe('observed');
+    expect(report.installedFailures).toEqual([]);
+    // The pairing datum, BY REFERENCE — never invoked, never read as behaviour.
+    const census = readOrderExecutorsForTests('notes-app');
+    expect(Object.keys(census ?? {})).toEqual(['notes.create', 'notes.purge']);
+    expect(census?.['notes.create']).toBe(INSTALLED_ORDER_UNSHIPPED);
+    expect(assertInstalledPopulationObserved(report)).toBe(report);
+
+    dispose();
+    resetInstalledOrderPopulationForTests();
+    expect(readOrderCoverage().declared).toBe(baseline);
+  });
+
+  it('an unobserved census FAILS CLOSED (it is not a zero)', () => {
+    registerWireframeOrderSurface();
+    const report = readOrderCoverage();
+    expect(report.installedPopulation).toBe('not-observed');
+    expect(report.installedFailures).toEqual([]);
+    // The count reads exactly like an observed zero population; only the MARKER
+    // tells them apart, so the two-tier receipt refuses this one.
+    expect(() => assertInstalledPopulationObserved(report)).toThrow(/not observed/);
+    // …and the declared-population assertion still holds: they are different claims.
+    expect(() => assertOrderCoverageTotal()).not.toThrow();
+  });
+
+  it('a FAILED read is a failure: named, not observed, and BOTH assertions throw', () => {
+    registerWireframeOrderSurface();
+    recordInstalledOrderPopulation({
+      complete: false,
+      observed: true,
+      failures: [{ appId: 'notes-app', reason: 'reply-unavailable' }],
+    });
+
+    const report = readOrderCoverage();
+    expect(report.installedFailures).toEqual([
+      { appId: 'notes-app', reason: 'reply-unavailable' },
+    ]);
+    expect(report.installedPopulation).toBe('not-observed');
+    expect(() => assertOrderCoverageTotal()).toThrow(/notes-app/);
+    expect(() => assertInstalledPopulationObserved(report)).toThrow(/notes-app/);
+  });
+
+  it('an EMPTY declaration set registers NOTHING (an empty surface is not a declaration)', () => {
+    registerWireframeOrderSurface();
+    const before = listOrderSurfaceAppIds().length;
+    const dispose = registerInstalledOrderSurface('notes-app', []);
+    expect(listOrderSurfaceAppIds()).toHaveLength(before);
+    expect(readOrderSurface('notes-app')).toBeNull();
+    expect(readOrderCoverage().installedFailures).toEqual([]);
+    dispose();
+  });
+
+  it('a registrar refusal is REPORTED on the next observation, never dropped', () => {
+    registerWireframeOrderSurface();
+    registerInstalledOrderSurface('notes-app', [
+      installedRecord({ id: 'notes.bad', risk: 'unknown' as never }),
+    ]);
+    expect(readOrderSurface('notes-app')).toBeNull();
+
+    recordInstalledOrderPopulation({ complete: true, observed: true });
+    const report = readOrderCoverage();
+    expect(report.installedFailures).toHaveLength(1);
+    expect(report.installedFailures[0]?.appId).toBe('notes-app');
+    expect(report.installedFailures[0]?.reason).toMatch(/unknown/);
+    expect(report.installedPopulation).toBe('not-observed');
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* F-9 — the reddening control: an `unknown` verdict THROWS on BOTH tiers      */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3291 F-9 — the reddening control, with an unreddened pass case beside it', () => {
+  it('(a) PASS: a valid declaration plus its executor returns with unclassified === []', () => {
+    registerOrderSurface('probe-app', { actions: [action({ id: 'probe.valid' })] });
+    registerOrderExecutors('probe-app', { 'probe.valid': executor() });
+    expect(assertOrderCoverageTotal().unclassified).toEqual([]);
+  });
+
+  it('(b) RED, built-in: a risk mutated PAST registration is unclassified and throws', () => {
+    const probe = action({ id: 'probe.mutated' });
+    registerOrderSurface('probe-app', { actions: [probe] });
+    registerOrderExecutors('probe-app', { 'probe.mutated': executor() });
+
+    // Registration REFUSES `unknown`, so the probe mutates PAST it — and the
+    // LANDING assertion runs FIRST: a registration that silently ignored the probe
+    // would otherwise read identically to a correct one (the non-vacuity guard).
+    (probe as unknown as { risk: string }).risk = 'unknown';
+    expect(readOrderSurface('probe-app')?.actions[0]?.risk).toBe('unknown');
+
+    expect(readOrderCoverage().unclassified).toEqual([
+      { appId: 'probe-app', actionId: 'probe.mutated' },
+    ]);
+    expect(() => assertOrderCoverageTotal()).toThrow(OrderCoverageError);
+    expect(() => assertOrderCoverageTotal()).toThrow(/probe-app\/probe\.mutated/);
+  });
+
+  it('(c) RED, installed: the same probe through the registrar throws the same', () => {
+    const probe = installedRecord({ id: 'notes.mutated' });
+    registerInstalledOrderSurface('notes-app', [probe]);
+    recordInstalledOrderPopulation({ complete: true, observed: true });
+
+    (probe as unknown as { risk: string }).risk = 'unknown';
+    expect(readOrderSurface('notes-app')?.actions[0]?.risk).toBe('unknown');
+
+    expect(readOrderCoverage().unclassified).toEqual([
+      { appId: 'notes-app', actionId: 'notes.mutated' },
+    ]);
+    expect(() => assertOrderCoverageTotal()).toThrow(/notes-app\/notes\.mutated/);
+  });
+
+  it('(d) after the probe is disposed the pass case reads again', () => {
+    const probe = installedRecord({ id: 'notes.probe' });
+    const dispose = registerInstalledOrderSurface('notes-app', [probe]);
+    recordInstalledOrderPopulation({ complete: true, observed: true });
+    expect(() => assertOrderCoverageTotal()).not.toThrow();
+
+    (probe as unknown as { risk: string }).risk = 'unknown';
+    expect(() => assertOrderCoverageTotal()).toThrow(OrderCoverageError);
+
+    dispose();
+    resetInstalledOrderPopulationForTests();
+    // Nothing of the probe survives — the registry is empty, so the assertion's
+    // failure would be the ZERO population, not the probe.
+    expect(readOrderCoverage().apps).toEqual([]);
+    expect(() => assertOrderCoverageTotal()).toThrow(/zero population/);
   });
 });
