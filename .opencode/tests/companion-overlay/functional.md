@@ -927,8 +927,16 @@
 >
 > **Two receipt keys are DATA, never expectations.** `CHILD_HWND_CLASS` is RECORDED (whichever
 > Chromium child the click point resolved to — `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`,
-> …): the route's premise is `KEYBOARD_FOCUS_AFTER == CHILD_HWND`, so pinning a class prefix would
-> redden a correct implementation (G-271). Likewise a row names WHICH `REASON=` code it expects; a
+> …): the route's premise is **R-1(b)′** — `FOCUS_TREE_ROOT` equal to `TOP_HWND` together with
+> `KEYBOARD_FOCUS_ON_TARGET=true` (the focused HWND is the pointed-at child itself OR an ancestor of
+> it strictly below `TOP_HWND`, never the bare top-level and never another window's widget) and
+> `DELIVERED_TEXT` byte-equal, with **no focus force** (`FOCUS_ATTACH`/`SETFOCUS_RESULT`/`FOCUS_SET`
+> all `skipped`) — so pinning a class prefix, or the raw-identity key `KEYBOARD_FOCUS_IS_CHILD`
+> (which legitimately reads `false` in the ordinary measured case, because the click leaves the
+> child's PARENT focused), would redden a correct implementation (G-271). **The literal
+> `KEYBOARD_FOCUS_AFTER == CHILD_HWND` is DECLINED** by the Product Owner as a plan-added sub-clause
+> stricter than AC-1 (`## Status` on #3389, 2026-12-12: R-1(b)′ accepted, AC-1 unchanged), so no row
+> in this section asserts it. Likewise a row names WHICH `REASON=` code it expects; a
 > different code is a different finding, not a near miss.
 >
 > **The read is read-only UI Automation, in the SAME process as the delivery** (`ValuePattern.Value`
@@ -961,23 +969,36 @@
     typing; it does NOT settle value exposure — F-43 owns that. Do not record F-35 as evidence that
     text can be read.
 
-- [ ] **F-36 [live] The route proves its OWN premise: the keyboard focus landed on the CHILD HWND it targeted.**
+- [ ] **F-36 [live] The route proves its OWN premise WITHOUT moving the focus: the reading is ROOTED inside the targeted webview.**
       One process:
       `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE>`
-      where `<cx>,<cy>` is the composer point.
+      where `<cx>,<cy>` is the composer point. The clause under test is **R-1(b)′** — the Product
+      Owner's decision on #3389 (accepted; the literal `KEYBOARD_FOCUS_AFTER == CHILD_HWND` declined,
+      AC-1 unchanged) — against the shipped fixture at the read base `spec/3389` @ `d2ae7a5`
+      (`overlay-evidence.ps1:1782-1799`; the gate at `:1805`). Every bare `:NNN[-NNN]` reference in
+      this row is into that fixture, never into this file.
   - **Expected:** `TOP_HWND=0x…` and `CHILD_HWND=0x…` are BOTH present and DIFFERENT;
-    `CHILD_HWND_CLASS` is NON-EMPTY (recorded verbatim); `FOCUS_SET=true`;
-    `KEYBOARD_FOCUS_AFTER` equals `CHILD_HWND`; `KEYBOARD_FOCUS_IS_CHILD=true`; exit 0.
-  - **Control (FAIL):** `CHILD_HWND=none` (the point resolved to the top-level window — the
-    instrument says so rather than guessing), `FOCUS_SET=false` (the `AttachThreadInput` + `SetFocus`
-    step did not land), or `KEYBOARD_FOCUS_IS_CHILD=false` with `KEYBOARD_FOCUS_AFTER=TOP_HWND` —
-    **that last one is the round-8 world of #3383**: the top-level window was frontmost, the DOM
-    activeElement was the input, 44 events were sent, and nothing was typed. It must read as a
-    FAILED DRIVE here, never as a pass with a plausible-looking receipt (G-476).
-  - **Edge:** a receipt that OMITS any of `TOP_HWND`/`CHILD_HWND`/`CHILD_HWND_CLASS`/`FOCUS_SET`/
-    `KEYBOARD_FOCUS_AFTER`/`KEYBOARD_FOCUS_IS_CHILD` is a CONTRACT break — record it as a finding
-    against ST-1, never as "the key was not applicable". `KEYBOARD_FOCUS_BEFORE` is recorded, not
-    asserted: on a composer that is already focused it legitimately reads the child.
+    `CHILD_HWND_CLASS` is NON-EMPTY (recorded verbatim, never judged); `KEYBOARD_FOCUS_AFTER` is
+    PRESENT (one of `0x…` / `none` / `unreadable`); `FOCUS_TREE_ROOT=0x…` EQUAL to `TOP_HWND`;
+    `KEYBOARD_FOCUS_ON_TARGET=true`; `FOCUS_ATTACH=skipped`, `SETFOCUS_RESULT=skipped`,
+    `FOCUS_SET=skipped` (the documented literal meaning **this route attempts no focus force** —
+    `false`/`none` would read as a step that ran and failed); delivery byte-equal in the SAME block
+    (`DELIVERED_TEXT=<NONCE>`, `DELIVERY_MATCH=true`), `RESULT=OK`, exit 0.
+  - **Control (FAIL):** `KEYBOARD_FOCUS_ON_TARGET=false` with `FOCUS_TREE_ROOT` ≠ `TOP_HWND` (round 2's
+    red world: the focus on a SIBLING webview's widget, e.g. `0x2F0592`/`0x690216` under root
+    `0xA509B2`); **or** `KEYBOARD_FOCUS_AFTER` equal to `TOP_HWND` (the round-8 world of #3383: the
+    bare top-level window held focus, 44 events were sent, nothing was typed — `TOP_HWND` is excluded
+    from the ancestry set, so that world reads `off-target`); **or** `KEYBOARD_FOCUS_AFTER=unreadable`;
+    **or** `CHILD_HWND=none` (the point resolved to the top-level window itself, `:789-794`); **or**
+    any of the named keys omitted. Each of those is a FAILED DRIVE, never a pass with a
+    plausible-looking receipt (G-476).
+  - **Edge:** a receipt that OMITS any of `TOP_HWND`/`CHILD_HWND`/`CHILD_HWND_CLASS`/
+    `KEYBOARD_FOCUS_AFTER`/`FOCUS_TREE_ROOT`/`KEYBOARD_FOCUS_ON_TARGET`/`FOCUS_ATTACH`/
+    `SETFOCUS_RESULT`/`FOCUS_SET` is a CONTRACT break — record it as a finding against ST-3R-1, never
+    as "the key was not applicable". `KEYBOARD_FOCUS_BEFORE` and `KEYBOARD_FOCUS_IS_CHILD` are
+    RECORDED, not asserted: `KEYBOARD_FOCUS_IS_CHILD` is the RAW identity (does the focused HWND equal
+    `CHILD_HWND`) and legitimately reads `false` on this build, because the click leaves the child's
+    PARENT focused — asserting it `true` would redden a correct implementation (G-271).
 
 - [ ] **F-37 [live] The delivered text is OBSERVED on the receiving side, byte-equal, in the same process.**
       The same single run as F-36 — one invocation prints both halves; read the whole receipt block.
@@ -1033,40 +1054,71 @@
       `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE> -WithholdDelivery`
   - **Expected:** `WITHHOLD_DELIVERY=true`, `DELIVERED_TEXT` EMPTY, `DELIVERED_TEXT_LENGTH=0`,
     `DELIVERY_MATCH=false`, `RESULT=FAILED_DRIVE`, `REASON=delivered-text-not-observed`, **exit 3**,
-    AND the route's other half demonstrably still ran: `CLICK_EVENTS_SENT=<n>` equal to the planned
-    click events, `FOREGROUND_AFTER_CLICK=0x…` (NOT `none`), `FOCUS_SET=true`; AND **no
-    `KEY_EVENTS_SENT=` line** — a failed read must never fire a turn.
+    AND the route's other half demonstrably still ran: `CLICK_EVENTS_SENT` equal to the planned click
+    events (the shipped click plan is the two-event array at `overlay-evidence.ps1:583-599`, so `2`;
+    every later bare `:NNN` reference in this row is into that fixture),
+    `FOREGROUND_AFTER_CLICK=0x…` (NOT `none`) **rooted at `TOP_HWND`**, and
+    `KEYBOARD_FOCUS_ON_TARGET=true`; AND **no `KEY_EVENTS_SENT=` line** — a failed read must never fire
+    a turn. Quote the `FOREGROUND_AFTER_CLICK`, `TOP_HWND` and `KEYBOARD_FOCUS_ON_TARGET` lines beside
+    the exit code; the two rooted/on-target halves are also EXECUTED by the shipped gate, because the
+    arm reaching exit 3 at all proves them: `Assert-DeliveryPreconditions` (`:904-924`) refuses
+    `foreground-not-target` / `focus-unreadable` / `focus-not-on-target` with **exit 2**, and it runs
+    BEFORE the typing plan is built (`:1805`, typing plan at `:1812-1817`) — on BOTH arms.
   - **Control (FAIL):** `DELIVERY_MATCH=true`, `RESULT=OK`, exit 0, or a non-empty `DELIVERED_TEXT` —
     any of those means the instrument can pass without delivery (AC-2's failure). `REASON=` absent,
     or a different code, is a CONTRACT deviation, not the control. `FOREGROUND_AFTER_CLICK=none`
     with the click short is the control failing for the WRONG reason: record the failing half and
     re-run — a control that never reached the route it controls is vacuous (G-577). A
-    `KEY_EVENTS_SENT=` line reddens even when everything else reads correctly.
+    `KEY_EVENTS_SENT=` line reddens even when everything else reads correctly. Exit **2** reddens this
+    row: the gate refused to drive, so the arm never reached the delivery half it exists to control.
   - **Edge:** `-WithholdDelivery` skips ONLY the typing events; if it also skipped the click or the
-    focus step, the receipt shows it (`CLICK_EVENTS_SENT`/`FOCUS_SET`) and the row records that as
-    an ST-1 defect. One process, one run — the control is EXECUTED, never asserted from the source.
+    focus READ, the receipt shows it (`CLICK_EVENTS_SENT` short, or `KEYBOARD_FOCUS_ON_TARGET` absent —
+    the focus block is printed on BOTH arms, `:1775-1799`) and the row records that as an ST-3R-1
+    defect. One process, one run — the control is EXECUTED, never asserted from the source.
 
-- [ ] **F-41 [structural] BOTH new self-test controls exist and neither is vacuous — the exact-match JUDGE (CONTROL 10) and the CR/LF/tab SANITISER (CONTROL 11).**
+- [ ] **F-41 [structural] BOTH self-test controls exist and neither is vacuous — CONTROL 10 (judge, withhold arm, reason precedence, focus reading, focus on target, source absence) and CONTROL 11 (the CR/LF/tab sanitiser).**
       `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action SelfTest"`
   - **Expected:** `EXITCODE=0`; **both** `CONTROL 10: PASS` and `CONTROL 11: PASS`; `SELFTEST: PASS
-    (11 controls passed)`; the CONTROL 10 text names its four arms — equal → true, differing → false,
-    empty EXPECTED → false, empty OBSERVED → false — and the CONTROL 11 text names the sanitiser's
-    reading (a value carrying CR, LF and TAB renders as ONE single-line `KEY=value` entry) with the
-    forged-second-line value among its arms. Quote BOTH control lines verbatim.
+    (11 controls passed)`; the CONTROL 10 text names its **SIX arm groups** — (1) judge, (2) withhold
+    arm, (3) reason precedence, (4) focus reading, (5) focus on target, (6) source absence — with the
+    judge's arms (byte-equal → true; one-byte, case, empty-expected, empty-observed and both-empty →
+    false) and the focus-on-target arms (child+root==top → on-target, parent/ancestor+root==top →
+    on-target, sibling in the same root → off-target, another window (root≠top) → off-target,
+    top-level itself → off-target, failed read → unreadable) named inside them; and the CONTROL 11
+    text names the sanitiser's reading (a value carrying CR, LF and TAB renders as ONE single-line
+    `KEY=value` entry) with the forged-second-line value among its arms. The shipped CONTROL 10 line
+    to match against (read base `spec/3389` @ `d2ae7a5`, `overlay-evidence.ps1:1328`; every later bare
+    `:NNN` reference in this row is into that fixture), quoted in full:
+    `CONTROL 10: PASS (judge: byte-equal -> true; one-byte, case, empty-expected,
+    empty-observed and both-empty -> false - non-vacuous; withhold arm: withhold plan 10 -> 0,
+    no-withhold plan 10 -> 10, withhold plan 1 -> 0 - non-vacuous; reason precedence: withhold ->
+    delivered-text-not-observed, withhold with the element absent -> delivered-text-not-observed,
+    element absent -> receiving-element-absent, source absent -> receiving-value-unreadable, mismatch
+    -> delivered-text-not-observed, match -> none - non-vacuous;
+    focus reading: ok+handle -> 0x123, ok+zero -> none, failed read -> unreadable - non-vacuous; focus
+    on target: child+root==top -> on-target, parent/ancestor+root==top -> on-target, sibling in the
+    same root -> off-target, another window (root!=top) -> off-target, top-level itself -> off-target,
+    failed read -> unreadable - non-vacuous; source absence: no input-queue attach and no focus setter
+    call in this file or in the Turn path region (0 file-wide, 0 in the region, the region carries the
+    gate), a planted call of each name -> 2, a decoy getter -> 0 - non-vacuous)`. Quote BOTH control
+    lines verbatim from the run.
   - **Control (FAIL):** the run reads `SELFTEST: PASS (9 controls passed)` **or** `SELFTEST: PASS
-    (10 controls passed)` — one of the two new controls is ABSENT, so the judge (or the sanitiser)
-    has NO reddening control, every F-37 green is uncorroborated and the plan's `DELIVERY_MATCH`
-    claim rests on an unexercised comparator — or `CONTROL 10:`/`CONTROL 11:` is missing from the
-    output, `SELFTEST: FAIL`, or `EXITCODE≠0`.
-    A judge that returns true for two empty strings is the specific defect the empty-arms exist to
-    catch: an empty observed value would then PASS a withheld run. A sanitiser that lets a CR through
-    is the defect CONTROL 11's forged-line arm catches: one receipt line becomes two, and a reader
-    parses a `KEY=value` the instrument never emitted.
+    (10 controls passed)` — a control is ABSENT, so the judge (or the sanitiser) has NO reddening
+    control, every F-37 green is uncorroborated and the plan's `DELIVERY_MATCH` claim rests on an
+    unexercised comparator — or `CONTROL 10:`/`CONTROL 11:` is missing from the output, `SELFTEST:
+    FAIL`, or `EXITCODE≠0`. **Or the count reads 11 while CONTROL 10 names fewer than the six
+    groups:** each group is a separate decision the control must drive, and the SOURCE-ABSENCE group
+    is specifically the Product Owner's durability arm — without it the round-3 falsification (the
+    focus force is gone, and stays gone) is narrative only (G-516), so its absence is a FAIL, not a
+    disclosure. A judge that returns true for two empty strings is the specific defect the empty-arms
+    exist to catch: an empty observed value would then PASS a withheld run. A sanitiser that lets a
+    CR through is the defect CONTROL 11's forged-line arm catches: one receipt line becomes two, and
+    a reader parses a `KEY=value` the instrument never emitted.
   - **Edge:** this row is `[structural]` and is NEVER evidence that delivery happened (G-583). It is
     the two controls' own proof; F-37/F-40 carry the behaviour and the sanitiser's behavioural half
-    is CONTROL 11's reading, not this row's. If the case count is 11 but either control's arms are
-    not named, record a disclosure rather than a pass — a count alone does not show WHICH comparison
-    (or WHICH transform) the control performed.
+    is CONTROL 11's reading, not this row's. The source-absence group reads THIS FILE's own text
+    (`$PSCommandPath`, `:1305-1326`), which is how it can prove the force is absent with no live
+    drive — but it proves only the ABSENCE of a call, never the live focus state (F-36 owns that).
 
 - [ ] **F-42 [live] The `receiving-element-absent` branch is a NAMED reading — never a PASS and never a submit.**
       Induction lever: drive the SAME `Turn` at a point on the TARGET window instead of the
@@ -1090,10 +1142,13 @@
 - [ ] **F-43 [live] The `receiving-value-unreadable` branch: absence is a READING, and the route never turns absence into a pass.**
       No in-repo lever manufactures "the tree is reachable but the value is not exposed" — this row
       reads whatever the BUILD under test exposes, from F-37's own receipt:
-      `RECEIVING_VALUE_SOURCE=` and the exit code.
+      `RECEIVING_VALUE_SOURCE=` and the exit code. **Row shape (re-cut, round 3):** this row binds the
+      SOURCE fact and NOTHING else; the delivery OUTCOME is F-37's reading. A row that binds a
+      value-source fact to a delivery outcome has no legal world when the source reads and the
+      delivery fails — which is exactly the state round 2 measured.
   - **Expected — ONE of two named worlds, both honest:**
-    (i) `RECEIVING_VALUE_SOURCE=UIA.ValuePattern` (or `UIA.LegacyIAccessible`) with
-    `DELIVERY_MATCH=true` and exit 0 — the value is exposed and the route works; or
+    (i) `RECEIVING_VALUE_SOURCE=UIA.ValuePattern` (or `UIA.LegacyIAccessible`) — **the value is
+    EXPOSED on this build**; the delivery outcome is NOT part of this world and is read in F-37; or
     (ii) `RECEIVING_VALUE_SOURCE=absent` with `RECEIVING_ELEMENT=Instruction for Fredo`,
     `RESULT=FAILED_DRIVE`, `REASON=receiving-value-unreadable`, exit 3 — the tree is reachable and
     the VALUE is not. Shape (ii) is the plan's declared UNVERIFIED mechanism coming back NEGATIVE:
@@ -1105,9 +1160,11 @@
     `absent` (no element was found, so no source can be named — a fabricated source); or a
     `DELIVERED_TEXT` that demonstrably came from another channel than the named source.
   - **Edge:** the two worlds are BOTH acceptable outcomes of the row and they are NOT
-    interchangeable: (i) is a PASS of R-1, (ii) is a FAILED DRIVE that must be recorded as such.
-    A round that reports (ii) as "not applicable" has converted a negative mechanism fact into a
-    missing measurement.
+    interchangeable: (i) is the PASS of R-1's SOURCE half, (ii) is a FAILED DRIVE that must be
+    recorded as such. World (i) arriving with a RED F-37 is a legal, coherent pair — record F-43 as
+    PASS on the source fact and F-37 as the delivery finding, because the two rows assert different
+    facts. A round that reports (ii) as "not applicable" has converted a negative mechanism fact
+    into a missing measurement.
 
 - [ ] **F-44 [structural] AC-3: the invocation is the SHIPPED form and `opencode.json` did not change.**
       `git diff --stat origin/main -- opencode.json` and read the tester's allow rule at
@@ -1143,13 +1200,19 @@
 - [ ] **F-46 [live] AC-4: the deferred AC-2 evidence is RECORDED for #3383 by the round's own verdict.**
       Read the POSTED `## Tests Runs` verdict for #3389 (a non-draft artifact).
   - **Expected:** the verdict quotes, for ONE drive: `DELIVERED_TEXT=<NONCE>`,
-    `CHILD_HWND=0x…`, `KEYBOARD_FOCUS_AFTER=0x…` (equal to `CHILD_HWND`), and the
+    `CHILD_HWND=0x…`, the focus fact as **`KEYBOARD_FOCUS_AFTER=0x…` PLUS `FOCUS_TREE_ROOT=0x…`
+    (equal to that same drive's `TOP_HWND`) PLUS `KEYBOARD_FOCUS_ON_TARGET=true`**, and the
     `activeElement=fredo-companion-composer-input` log line WITH its timestamp from F-38 — and it
-    names **#3383** as the consumer of that evidence.
-  - **Control (FAIL):** any of the four quoted from a DIFFERENT drive (a timestamp outside the run
-    window), the `activeElement` line quoted without its timestamp (unbindable to a drive), a claim
-    about REPLY text or `replyTextLength > 0` (the instrument stops at the submit key — that is
-    #3383's own observable), or a verdict that still describes the typed turn as deferred/waived.
+    names **#3383** as the consumer of that evidence. The third value is R-1(b)′'s TREE-ROOTED focus
+    fact, not the declined `KEYBOARD_FOCUS_AFTER == CHILD_HWND` equality.
+  - **Control (FAIL):** any of them quoted from a DIFFERENT drive (a timestamp outside the run
+    window), the `activeElement` line quoted without its timestamp (unbindable to a drive), a focus
+    fact quoted as a bare `KEYBOARD_FOCUS_AFTER` with no `FOCUS_TREE_ROOT`/`KEYBOARD_FOCUS_ON_TARGET`
+    pair (a handle alone cannot be read as on-target), a drive whose `FOCUS_TREE_ROOT` ≠ `TOP_HWND` or
+    whose `KEYBOARD_FOCUS_ON_TARGET=false` recorded as satisfying AC-4 (an off-target focus certified
+    as the deferred evidence), a claim about REPLY text or `replyTextLength > 0` (the instrument stops
+    at the submit key — that is #3383's own observable), or a verdict that still describes the typed
+    turn as deferred/waived.
   - **Edge:** #3383 is NOT revised by #3389 (the PO recorded that explicitly), so this row writes
     NOTHING to #3383's timeline; the evidence lives in #3389's verdict by the PO's decision. A
     `## Status` comment on #3383 is not a route (that prefix is reserved for blockers/escalations).
@@ -1189,3 +1252,34 @@
     every role playbook and script, so a green over a changed population is not this row's claim —
     the claim is the three `overlay-evidence:` pins. The harness is the ONE instrument that evaluates
     them (G-571).
+
+- [ ] **F-49 [live] The FAIL-CLOSED gate REFUSES before any typing event exists — its induction lever is `-FocusWaitMs 0`.**
+      A third process, with the overlay shown and the composer open, at the SAME composer point:
+      `powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -Action Turn -X <cx> -Y <cy> -Text <NONCE> -FocusWaitMs 0`
+      The lever is a shipped parameter (`overlay-evidence.ps1:251`) whose documented meaning is
+      "0 disables the wait": `Wait-Foreground` returns `IntPtr.Zero` **before reading anything** when
+      the bound is ≤ 0 (`:730-732`), so the receipt deterministically reads
+      `FOREGROUND_AFTER_CLICK=none` and `Assert-DeliveryPreconditions` refuses on its FIRST arm
+      (`:911-913`). Read base `spec/3389` @ `d2ae7a5`; every bare `:NNN[-NNN]` reference in this row
+      is into that fixture, never into this file.
+  - **Expected:** `FOREGROUND_AFTER_CLICK=none`; `REASON=foreground-not-target`; a `STATE=` line
+    naming that no non-console foreground window was read and that NO typing event was sent;
+    `RESULT=REFUSED`; **exit 2**; and the click itself still ran — `CLICK_SENT=<cx>,<cy>` plus
+    `CLICK_EVENTS_SENT=2` (the shipped click plan is the two-event array at `:583-599`, and the click
+    precedes the wait at `:1734-1745`). The block must contain **NO** `TYPED_EVENTS=`, `EXPECTED_TEXT=`,
+    `WITHHOLD_DELIVERY=`, `DELIVERED_TEXT=` or `KEY_EVENTS_SENT=` line — the refusal exits inside
+    `Write-Refusal` (`:460-466`) before the typing plan is even built (`:1812-1817`).
+  - **Control (FAIL):** exit 3 (a refusal reported as a failed drive — exit 3 means "delivered but not
+    observed" and must never describe a route that typed nothing), any typing or submit line
+    (`TYPED_EVENTS=`/`EXPECTED_TEXT=`/`DELIVERED_TEXT=`/`KEY_EVENTS_SENT=`), or `RESULT=OK`. A
+    `REASON=focus-not-on-target`/`focus-unreadable` also reddens this row: those are the gate's THIRD
+    and FOURTH arms, so the lever did not drive the foreground arm the row claims — record the code
+    the run actually printed and re-run rather than restating the expected code.
+  - **Edge:** this row proves the **RECEIPT SHAPE of the refusal and the CODE ORDER** (the gate at
+    `:1805` precedes the typing plan at `:1812-1817`); it does **NOT** claim an observation of the
+    composer's emptiness — the run typed into nothing anywhere, so "the composer stayed empty" is not
+    this row's reading and must not be reported as one. The keys printed ABOVE the gate
+    (`CLICK_*`, `TOP_HWND`, `CHILD_HWND`, `CHILD_HWND_CLASS`, `FOCUS_*`, `KEYBOARD_FOCUS_*`) are
+    present in this block by construction: none of them is the row's premise, and `F-36` is the row
+    that reads them on an actual drive. Re-draw the composer point before this run like every other
+    drive (the ~60 s auto-hide bound is unchanged).
