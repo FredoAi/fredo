@@ -275,12 +275,14 @@ describe('CompanionSettingsPanel turn-on → canonical context (#2870 ST-1)', ()
     const toggle = await screen.findByLabelText('Show Fredo Companion');
     // Persisted preference starts OFF — no greeting before the user turns it on.
     expect(screen.getByTestId('companion-state-probe').getAttribute('data-message')).toBe('');
-    expect(screen.getByTestId('companion-state-probe').getAttribute('data-visible')).toBe('false');
 
     // #3287 — the visibility default is now `true`, so the controlled Switch
     // paints ON for the pre-load frame and flips OFF when the stored `'false'`
-    // resolves. Let that settle before the user interaction (a real user clicks
-    // the settled control, not the reconciling frame).
+    // resolves. Let that settle before asserting AND before the user interaction
+    // (a real user clicks the settled control, not the reconciling frame).
+    await waitFor(() => {
+      expect(screen.getByTestId('companion-state-probe').getAttribute('data-visible')).toBe('false');
+    });
     await act(async () => {});
 
     fireEvent.click(screen.getByLabelText('Show Fredo Companion'));

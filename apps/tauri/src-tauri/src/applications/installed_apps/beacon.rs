@@ -88,6 +88,7 @@ use tauri::{AppHandle, Emitter, Listener, Manager};
 use crate::infrastructure::storage::span_store::SpanStore;
 use crate::infrastructure::telemetry::TelemetrySpan;
 
+use super::manifest::order_actions::{read_installed_order_actions, InstalledOrderAction};
 use super::scheme::{self, ServedResponse};
 use super::window;
 use super::InstalledAppError;
@@ -770,6 +771,14 @@ struct AgentRequest {
 /// `snapshot` is the `AppSnapshot`-shaped JSON (`{ appId, components }`) the
 /// seam delivered — the SAME value [`request_agent_snapshot`] parsed off the
 /// beacon, passed through unwrapped.
+///
+/// `orders` is the application's DECLARED order surface (Spec #3291), read by the
+/// **host** from the package manifest — never from the document — so it is
+/// present even on a reply whose snapshot leg failed (a closed window can still
+/// declare). It is an ABSENT key when nothing is declared: an empty declared set,
+/// whether the manifest omitted `capabilities.orderActions` or declared
+/// `"orderActions": []`, serializes as no key at all — never `null`, never `[]`
+/// (G-413).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentReply {
@@ -779,6 +788,33 @@ struct AgentReply {
     snapshot: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    orders: Option<Vec<InstalledOrderAction>>,
+}
+
+/// Build the correlated reply from the snapshot leg's outcome and the
+/// HOST-read declaration set.
+///
+/// The absent-key rule lives here, at the ONE place the reply is assembled: the
+/// declaration list is resolved FIRST and an empty list — both producer shapes
+/// (`None` and `Some(vec![])`) — becomes `None`, so the field is skipped rather
+/// than serialized as `null` or `[]`.
+fn agent_reply(
+    request_id: &str,
+    snapshot: Result<serde_json::Value, BeaconFailure>,
+    orders: Vec<InstalledOrderAction>,
+) -> AgentReply {
+    let (ok, snapshot, reason) = match snapshot {
+        Ok(value) => (true, Some(value), None),
+        Err(failure) => (false, None, Some(failure.reason().to_string())),
+    };
+    AgentReply {
+        request_id: request_id.to_string(),
+        ok,
+        snapshot,
+        reason,
+        orders: if orders.is_empty() { None } else { Some(orders) },
+    }
 }
 
 /// Install the frontend's installed-tier request listener.
@@ -805,24 +841,18 @@ fn install_agent_request_listener(app: &AppHandle) {
         };
         let handle = handle.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let reply = match request_agent_snapshot(
+            // The declaration is HOST-read from the canonical manifest, PER CALL,
+            // before and independently of the snapshot leg (Spec #3291 D-12): a
+            // closed window still declares, and no cached set survives the call.
+            let orders = super::commands_install::app_data_dir(&handle)
+                .map(|data_dir| read_installed_order_actions(&data_dir, &request.app_id))
+                .unwrap_or_default();
+            let snapshot = request_agent_snapshot(
                 &handle,
                 &request.app_id,
                 Duration::from_millis(BEACON_TIMEOUT_MS),
-            ) {
-                Ok(snapshot) => AgentReply {
-                    request_id: request.request_id.clone(),
-                    ok: true,
-                    snapshot: Some(snapshot),
-                    reason: None,
-                },
-                Err(failure) => AgentReply {
-                    request_id: request.request_id.clone(),
-                    ok: false,
-                    snapshot: None,
-                    reason: Some(failure.reason().to_string()),
-                },
-            };
+            );
+            let reply = agent_reply(&request.request_id, snapshot, orders);
             let _ = handle.emit(AGENT_REPLY_EVENT, reply);
         });
     });
@@ -1407,5 +1437,172 @@ mod tests {
         let decoded: String =
             serde_json::from_str(&nonce_literal_json_text(raw)).expect("still valid JSON");
         assert_eq!(decoded, nonce, "the hostile value round-trips byte-exactly");
+    }
+
+    // ── 7. The declared order surface on the reply (Spec #3291, ST-2) ───────
+
+    const ORDER_APP_ID: &str = "qa3291-installed";
+
+    /// One valid declaration row, in the manifest's own wire shape.
+    fn order_row() -> serde_json::Value {
+        serde_json::json!({
+            "id": "notes.create",
+            "label": "Create note",
+            "description": "Create a note with the given text.",
+            "risk": "changing",
+            "undoable": true,
+            "args": [{ "name": "text", "type": "string", "required": true }]
+        })
+    }
+
+    /// A canonical `manifestVersion: 2` manifest; `order_actions` omits the key
+    /// when `None` and writes the DECLARED ARRAY when `Some` (so the two
+    /// producer shapes — absent and `[]` — are both expressible).
+    fn v2_manifest(order_actions: Option<serde_json::Value>) -> serde_json::Value {
+        let mut capabilities = serde_json::json!({ "version": 1 });
+        if let Some(rows) = order_actions {
+            capabilities["orderActions"] = rows;
+        }
+        serde_json::json!({
+            "manifestVersion": 2,
+            "id": ORDER_APP_ID,
+            "displayName": "QA 3291",
+            "version": "1.0.0",
+            "engines": { "fredo": ">=0.1.0" },
+            "entry": { "document": "index.html", "module": "main.js" },
+            "capabilities": capabilities
+        })
+    }
+
+    /// An install root holding `<id>/manifest.json` — the canonical copy the host
+    /// re-reads per call. Returns the app-data dir (the tempdir keeps it alive).
+    fn install_root_with(manifest: &serde_json::Value) -> tempfile::TempDir {
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        let app_dir = data_dir.path().join("installed-apps").join(ORDER_APP_ID);
+        std::fs::create_dir_all(&app_dir).expect("mkdir");
+        std::fs::write(
+            app_dir.join("manifest.json"),
+            serde_json::to_vec_pretty(manifest).expect("serialize manifest"),
+        )
+        .expect("write manifest");
+        data_dir
+    }
+
+    /// Rewrite the canonical manifest of an existing install root.
+    fn rewrite_manifest(data_dir: &std::path::Path, manifest: &serde_json::Value) {
+        let app_dir = data_dir.join("installed-apps").join(ORDER_APP_ID);
+        std::fs::write(
+            app_dir.join("manifest.json"),
+            serde_json::to_vec_pretty(manifest).expect("serialize manifest"),
+        )
+        .expect("rewrite manifest");
+    }
+
+    /// A snapshot the seam would have delivered, for the success leg.
+    fn delivered_snapshot() -> serde_json::Value {
+        serde_json::json!({ "appId": ORDER_APP_ID, "components": [] })
+    }
+
+    /// F-4 (a)/(b)/(c): the absent-key rule, proven on the SERIALIZED payload —
+    /// an absent declared list and a declared-empty list both serialize as NO
+    /// `orders` key, and a present list serializes its exact record shape.
+    #[test]
+    fn the_orders_key_is_absent_when_nothing_is_declared() {
+        // (a) the manifest omits `capabilities.orderActions`.
+        let absent = install_root_with(&v2_manifest(None));
+        let orders = read_installed_order_actions(absent.path(), ORDER_APP_ID);
+        assert!(orders.is_empty(), "an absent key declares nothing");
+        let wire = serde_json::to_string(&agent_reply("req-a", Ok(delivered_snapshot()), orders))
+            .expect("serialize");
+        assert!(
+            !wire.contains("\"orders\""),
+            "an absent declaration set must serialize as NO orders key: {wire}"
+        );
+
+        // (b) the manifest DECLARES the empty list — `Some(vec![])` on the
+        // producer side — and the wire shape is IDENTICAL.
+        let declared_empty = install_root_with(&v2_manifest(Some(serde_json::json!([]))));
+        let orders = read_installed_order_actions(declared_empty.path(), ORDER_APP_ID);
+        assert!(orders.is_empty(), "a declared-empty list is zero actions");
+        let wire = serde_json::to_string(&agent_reply("req-b", Ok(delivered_snapshot()), orders))
+            .expect("serialize");
+        assert!(
+            !wire.contains("\"orders\""),
+            "a DECLARED EMPTY set must also serialize as NO orders key: {wire}"
+        );
+    }
+
+    /// F-4 (c): a present declaration serializes exactly one record with the record
+    /// key set (no routing field), camelCase, `consequence` omitted when unset.
+    #[test]
+    fn a_declared_order_surface_serializes_its_records() {
+        let data_dir = install_root_with(&v2_manifest(Some(serde_json::json!([order_row()]))));
+        let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
+        assert_eq!(orders.len(), 1, "one declared row is read");
+        let wire = serde_json::to_string(&agent_reply("req-c", Ok(delivered_snapshot()), orders))
+            .expect("serialize");
+        let reply: serde_json::Value = serde_json::from_str(&wire).expect("the reply parses");
+        let records = reply["orders"].as_array().expect("orders is an array");
+        assert_eq!(records.len(), 1);
+        let record = records[0].as_object().expect("a record object");
+        let mut keys: Vec<&str> = record.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["args", "description", "id", "label", "risk", "undoable"]);
+        assert_eq!(
+            record.get("capability"),
+            None,
+            "a declaration carries no routing field (D-10)"
+        );
+        assert_eq!(record["risk"], serde_json::json!("changing"));
+    }
+
+    /// F-4 (d): a reply whose snapshot leg FAILED still carries the declaration —
+    /// the declaration is host-read from the manifest, not from the document.
+    #[test]
+    fn a_failed_snapshot_leg_still_carries_the_declaration() {
+        let data_dir = install_root_with(&v2_manifest(Some(serde_json::json!([order_row()]))));
+        let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
+        let reply = agent_reply("req-d", Err(BeaconFailure::NotOpen), orders);
+        assert!(!reply.ok);
+        assert!(reply.snapshot.is_none(), "a failed leg carries no snapshot");
+        assert_eq!(reply.reason.as_deref(), Some("not-open"));
+        assert_eq!(
+            reply.orders.as_ref().map(Vec::len),
+            Some(1),
+            "a closed window can still declare"
+        );
+    }
+
+    /// F-4 edge: the read has NO cache — a manifest rewritten on disk is observed
+    /// on the next call.
+    #[test]
+    fn the_declaration_read_is_per_call() {
+        let data_dir = install_root_with(&v2_manifest(None));
+        assert!(
+            read_installed_order_actions(data_dir.path(), ORDER_APP_ID).is_empty(),
+            "nothing is declared yet"
+        );
+
+        rewrite_manifest(
+            data_dir.path(),
+            &v2_manifest(Some(serde_json::json!([order_row()]))),
+        );
+        assert_eq!(
+            read_installed_order_actions(data_dir.path(), ORDER_APP_ID).len(),
+            1,
+            "the NEW declaration is read on the next call — no cached set survives"
+        );
+    }
+
+    /// An unreadable install declares nothing: the reply falls back to the absent
+    /// key rather than an optimistic or partial set.
+    #[test]
+    fn an_unreadable_manifest_declares_nothing_on_the_reply() {
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
+        assert!(orders.is_empty());
+        let wire = serde_json::to_string(&agent_reply("req-e", Ok(delivered_snapshot()), orders))
+            .expect("serialize");
+        assert!(!wire.contains("\"orders\""));
     }
 }

@@ -40,12 +40,46 @@
  * Registry reads (which apps are live, what each declares) are delegated to
  * `actionRisk.ts`; this module holds no declaration of its own beyond the model
  * rows. Pure: no React, no DOM, no IPC, no app state.
+ *
+ * ## Spec #3291 ST-4 — the installed population, the exemption datum and the ONE
+ * ## installed registrar
+ *
+ * The census above reads only the HOST registry (`actionRisk.ts`), which is the
+ * whole population a built-in application declares into. An installed application
+ * declares in its package manifest and reaches the host webview over the EXISTING
+ * installed-agent reply (no new command, no new event pair), so its declarations
+ * arrive at the reply path. This module owns three things for that tier, and it
+ * owns them HERE because it already owns the executor census and the census that
+ * reads it — one module owns the pairing and its only writer:
+ *
+ *   1. `registerInstalledOrderSurface()` — the ONE installed registrar. It takes
+ *      ONE record set and derives BOTH the declared surface (through the shipped
+ *      `registerOrderSurface`) and the executor census (through the shipped
+ *      `registerOrderExecutors`), so it cannot publish a census for a surface it
+ *      did not also declare. A record the ONE declarability rule refuses
+ *      (`actionRisk.ts:113-194`) is registered NOWHERE and is recorded as a
+ *      population failure — never silently dropped.
+ *   2. the population MARKER (`recordInstalledOrderPopulation`) — a module-scoped,
+ *      last-observation-wins datum that makes an installed population of ZERO
+ *      READABLE. Without it an UNOBSERVED read and an OBSERVED zero print the same
+ *      counts; the marker is the only thing that discriminates them (G-520).
+ *   3. the EXEMPTION datum (`ORDER_EXEMPT_SURFACES`) — DECLARED, never inferred
+ *      from "no surface is registered": a `doom` surface absent today and an
+ *      inferred exemption read identically on this tree. The Product Owner's
+ *      2026-12-12 ruling (SA-2) binds the set: Doom (decided), the launcher
+ *      (proposed), and the TERMINAL IS NOT A MEMBER — its `terminal.read_output`
+ *      and `terminal.run_command` stay inside this census and the shipped gate.
+ *
+ * The module stays pure and synchronous (`:42`): the enumeration that needs the two
+ * IPC edges (`listInstalledApps()` and the reply pair) lives in
+ * `shared/app-agent/index.ts` and pushes ONE observation in.
  */
 
 import {
   classifyOrderAction,
   listOrderSurfaceAppIds,
   readOrderSurface,
+  registerOrderSurface,
   type OrderRiskClass,
 } from './actionRisk';
 import type { FredoOrderAction, FredoOrderSurface } from './orderActions';
@@ -150,6 +184,34 @@ export function orderClassificationTable(
 /* 3. Coverage — the registry-wide totality receipt (AC4)                     */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * One exempt surface, as the census REPORTS it (Spec #3291 R-2b).
+ *
+ * `provenance` is carried verbatim because it is a decision, not a deduction:
+ * `decided` is the Product Owner's ruling, `proposed` is a surface whose exemption
+ * is still the human's to confirm. Dropping it would make a proposal read like a
+ * decision.
+ */
+export interface OrderExemptSurfaceDeclaration {
+  /** The surface id an application could register a surface under. */
+  readonly surfaceId: 'doom' | 'launcher';
+  /** `decided` (ruled) or `proposed` (awaiting the human) — never inferred. */
+  readonly provenance: 'decided' | 'proposed';
+  /** Declared actions found for this surface id — MUST be 0. */
+  readonly declared: number;
+}
+
+/** One installed application whose order declarations could not be read. */
+export interface InstalledOrderPopulationFailure {
+  /** The installed application id, or `''` when the listing itself failed. */
+  readonly appId: string;
+  /** Why the read failed — a typed token or the host's own refusal message. */
+  readonly reason: string;
+}
+
+/** Whether the installed population was OBSERVED (never inferred from a count). */
+export type InstalledOrderPopulationState = 'observed' | 'not-observed';
+
 /** The registry-wide coverage report — AC1/AC4's receipt. */
 export interface OrderCoverageReport {
   /** Every app that registered a surface, in registration order. */
@@ -167,6 +229,23 @@ export interface OrderCoverageReport {
    * with no mechanism behind it is the half a declaration-only count cannot see.
    */
   readonly orphans: readonly { readonly appId: string; readonly actionId: string }[];
+  /**
+   * The DECLARED exemption datum, in the datum's own order (Spec #3291 R-2b).
+   * Reported, never inferred: an exempt surface must carry no declared action.
+   */
+  readonly exempt: readonly OrderExemptSurfaceDeclaration[];
+  /**
+   * Whether the installed tier was ENUMERATED (Spec #3291 R-1c). `'not-observed'`
+   * is the honest default: a zero installed population and an unread one print the
+   * same counts, so the count alone can never answer the question.
+   */
+  readonly installedPopulation: InstalledOrderPopulationState;
+  /**
+   * Installed applications whose declarations could not be read (must be EMPTY).
+   * A failed read is a FAILURE, never a zero — this list is what keeps the two
+   * distinguishable (Spec #3291 R-1c / F-8).
+   */
+  readonly installedFailures: readonly InstalledOrderPopulationFailure[];
 }
 
 /** Thrown by `assertOrderCoverageTotal()` when the population is not total. */
@@ -214,6 +293,214 @@ export function resetOrderExecutorsForTests(): void {
 }
 
 /**
+ * Test-only: READ one app's executor census (the pairing value, verbatim).
+ *
+ * The report speaks orphans rather than values, so a suite that must pin WHAT an
+ * executor is (the frozen `INSTALLED_ORDER_UNSHIPPED` datum, Spec #3291 F-5a) has
+ * no other lawful read: the census map is module-scoped and deliberately not
+ * exported. Diagnostics only — no product consumer.
+ */
+export function readOrderExecutorsForTests(
+  appId: string,
+): Readonly<Record<string, unknown>> | null {
+  const key = safeId(appId).trim();
+  if (key === '') return null;
+  return executorCensus.get(key) ?? null;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 4. The installed tier — ONE registrar, ONE marker, ONE exemption datum      */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The camelCase projection of the host's `InstalledOrderAction` (Spec #3291 ST-4).
+ *
+ * Declared HERE (beside the registrar that consumes it) and re-exported through
+ * the barrel, so the wire reply type's `orders` and the registrar share ONE
+ * definition — a second projection would be a second rule (G-494).
+ */
+export interface InstalledOrderActionRecord {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** `unknown` is the classifier's VERDICT, never a declaration — absent here. */
+  readonly risk: 'read' | 'changing' | 'destructive';
+  readonly undoable: boolean;
+  /** ABSENT KEY unless the declarability rule requires it (a non-read, non-undoable row). */
+  readonly consequence?: string;
+  readonly args: readonly {
+    readonly name: string;
+    readonly type: 'string' | 'number' | 'boolean';
+    readonly required: boolean;
+  }[];
+}
+
+/**
+ * The frozen, typed SCHEDULED GAP (Spec #3291 D-13 / G-525).
+ *
+ * Every installed declaration is paired with this datum in the executor census
+ * until #3433 ships the act leg, so `assertOrderCoverageTotal()`'s pairing
+ * invariant holds and the missing mechanism is EXPLICIT and typed rather than a
+ * silently absent executor. It is a datum, never a function body: no row may run
+ * it, read it as behaviour, or credit it as an acted outcome. Its production
+ * consumer is #3433's dispatcher.
+ */
+export interface InstalledOrderUnshipped {
+  readonly kind: 'unshipped';
+  readonly detail: 'act-leg-not-shipped';
+}
+
+/** The ONE instance — compared by REFERENCE, so no second copy can drift. */
+export const INSTALLED_ORDER_UNSHIPPED: InstalledOrderUnshipped = Object.freeze({
+  kind: 'unshipped',
+  detail: 'act-leg-not-shipped',
+});
+
+/**
+ * The DECLARED exemption datum (Spec #3291 R-2b / SA-2, 2026-12-12).
+ *
+ * Two members and no third: `doom` (decided) and `launcher` (proposed). The
+ * TERMINAL is deliberately NOT a member — it declares two actions
+ * (`terminal.run_command`, `terminal.read_output`) and both stay inside this
+ * census and the shipped gate. An INFERRED exemption ("not registered, therefore
+ * exempt") is refused by construction: this const is the datum the census reads.
+ */
+export const ORDER_EXEMPT_SURFACES: readonly {
+  readonly surfaceId: 'doom' | 'launcher';
+  readonly provenance: 'decided' | 'proposed';
+}[] = Object.freeze([
+  Object.freeze({ surfaceId: 'doom', provenance: 'decided' }),
+  Object.freeze({ surfaceId: 'launcher', provenance: 'proposed' }),
+] as const);
+
+/**
+ * The observation the installed enumerator pushes into the census ONCE per
+ * enumeration (Spec #3291 R-1c). `complete` and `observed` are separate because
+ * they fail differently: an enumeration that could not start (`observed: false`)
+ * never enumerated, while one that ran and lost an app (`complete: true` with a
+ * failure) enumerated and must not read as a full population.
+ */
+export interface InstalledOrderPopulationObservation {
+  /** True iff every enumerated app was asked and answered. */
+  readonly complete: boolean;
+  /** True iff the installed listing itself could be read. */
+  readonly observed: boolean;
+  /** Per-app failures carried by THIS observation (the read's own, not the registrar's). */
+  readonly failures?: readonly InstalledOrderPopulationFailure[];
+}
+
+/** Module-scoped: the population marker (last observation wins). */
+let installedPopulationState: InstalledOrderPopulationState = 'not-observed';
+
+/** Module-scoped: the failures the last observation reported. */
+let installedPopulationFailures: InstalledOrderPopulationFailure[] = [];
+
+/** Module-scoped: registrar failures recorded since the last observation. */
+const pendingRegistrarFailures: InstalledOrderPopulationFailure[] = [];
+
+/** A failure reason from anything thrown by the shipped registration. */
+function failureReason(error: unknown): string {
+  if (error instanceof Error && typeof error.message === 'string' && error.message.trim() !== '') {
+    return error.message;
+  }
+  return typeof error === 'string' && error.trim() !== '' ? error : 'registration-failed';
+}
+
+/**
+ * Register an INSTALLED application's declared order surface AND its executor
+ * census from ONE record set (Spec #3291 ST-4 / D-12).
+ *
+ * The set is the reply's `orders` key, projected into `InstalledOrderActionRecord`
+ * by the barrel's consumer. Three properties, all deliberate:
+ *
+ *   - **No second registry.** The surface goes through the shipped
+ *     `registerOrderSurface` (the ONE declaration registry) and the census through
+ *     the shipped `registerOrderExecutors`, keyed by the record set's own ids — so
+ *     this function cannot describe a population no declaration declared.
+ *   - **An empty (or absent) set registers NOTHING.** "Declares no actions" is a
+ *     legitimate answer, not an empty surface: registering one would add the app to
+ *     `listOrderSurfaceAppIds()` and change every count for nothing.
+ *   - **Fail-closed, and never silent.** A record the ONE declarability rule
+ *     refuses makes the shipped registration THROW, so the whole surface is
+ *     withdrawn (executors first — they were published before the surface), and the
+ *     refusal is recorded as a population failure naming the app and the rule's own
+ *     message (which names `appId/actionId` and the offending field).
+ *
+ * The returned disposer withdraws the surface and its census; the reply path keeps
+ * it for the lifetime of the declaration (last registration wins, as the shipped
+ * registrars are).
+ */
+export function registerInstalledOrderSurface(
+  appId: string,
+  records: readonly InstalledOrderActionRecord[] | null | undefined,
+): () => void {
+  const key = safeId(appId).trim();
+  const list: readonly InstalledOrderActionRecord[] = Array.isArray(records) ? records : [];
+  if (key === '') {
+    pendingRegistrarFailures.push({ appId: '', reason: 'installed-order-needs-an-app-id' });
+    return () => undefined;
+  }
+  if (list.length === 0) {
+    // Absent key / empty declared set: nothing to declare, nothing to census.
+    return () => undefined;
+  }
+
+  const executors: Record<string, unknown> = {};
+  for (const record of list) {
+    const candidate = record as Partial<InstalledOrderActionRecord> | null;
+    const actionId = candidate === null ? '' : safeId(candidate.id).trim();
+    if (actionId !== '') executors[actionId] = INSTALLED_ORDER_UNSHIPPED;
+  }
+
+  const disposeExecutors = registerOrderExecutors(key, executors);
+  try {
+    // The SHIPPED registration is the ONE declarability rule — this module never
+    // restates it (G-494). An invalid record throws, so nothing partial publishes.
+    const disposeSurface = registerOrderSurface(key, { actions: list });
+    return () => {
+      disposeSurface();
+      disposeExecutors();
+    };
+  } catch (error) {
+    disposeExecutors();
+    pendingRegistrarFailures.push({ appId: key, reason: failureReason(error) });
+    return () => undefined;
+  }
+}
+
+/**
+ * Record ONE installed-population observation (Spec #3291 R-1c).
+ *
+ * Last observation wins, and the marker is `'observed'` IFF the enumeration ran,
+ * completed and carried no failure — on either channel: the observation's own
+ * per-app read failures, or the registrar's refusals recorded since the previous
+ * observation (Spec #3291 F-6's "reported on the next observation").
+ */
+export function recordInstalledOrderPopulation(
+  observation: InstalledOrderPopulationObservation,
+): void {
+  const carried: InstalledOrderPopulationFailure[] = Array.isArray(observation.failures)
+    ? observation.failures.map((failure) => ({
+        appId: safeId(failure?.appId).trim(),
+        reason: typeof failure?.reason === 'string' ? failure.reason : 'unknown-failure',
+      }))
+    : [];
+  installedPopulationFailures = [...pendingRegistrarFailures, ...carried];
+  pendingRegistrarFailures.length = 0;
+  installedPopulationState =
+    observation.complete === true && observation.observed === true && installedPopulationFailures.length === 0
+      ? 'observed'
+      : 'not-observed';
+}
+
+/** Test-only: forget the population marker and every recorded failure. */
+export function resetInstalledOrderPopulationForTests(): void {
+  installedPopulationState = 'not-observed';
+  installedPopulationFailures = [];
+  pendingRegistrarFailures.length = 0;
+}
+
+/**
  * The registry-wide coverage report. Never throws: a caller (a diagnostic, a
  * test's non-vacuity leg) can READ the gaps. `assertOrderCoverageTotal()` is the
  * fail-closed one.
@@ -253,13 +540,36 @@ export function readOrderCoverage(): OrderCoverageReport {
     }
   }
 
-  return { apps, declared, classified, unclassified, orphans };
+  const exempt: OrderExemptSurfaceDeclaration[] = ORDER_EXEMPT_SURFACES.map((member) => {
+    const surface = readOrderSurface(member.surfaceId);
+    return {
+      surfaceId: member.surfaceId,
+      provenance: member.provenance,
+      declared: surface === null ? 0 : surface.actions.length,
+    };
+  });
+
+  return {
+    apps,
+    declared,
+    classified,
+    unclassified,
+    orphans,
+    exempt,
+    installedPopulation: installedPopulationState,
+    installedFailures: [...installedPopulationFailures],
+  };
 }
 
 /**
  * `readOrderCoverage()`, but THROWS `OrderCoverageError` when the population is
- * not total — an unclassified declaration, an orphan on either side, or NO app
- * registered at all (a zero population is a failed drive, never a pass).
+ * not total — an unclassified declaration, an orphan on either side, an action
+ * declared on an EXEMPT surface, an installed population that failed to read, or
+ * NO app registered at all (a zero population is a failed drive, never a pass).
+ *
+ * The installed-population FAILURE refusal lives here (Spec #3291 ST-4); the
+ * "was it observed at all" half is `assertInstalledPopulationObserved()`, so a
+ * suite that never enumerates the installed tier is not asked to pretend it did.
  */
 export function assertOrderCoverageTotal(): OrderCoverageReport {
   const report = readOrderCoverage();
@@ -268,6 +578,16 @@ export function assertOrderCoverageTotal(): OrderCoverageReport {
       'no application registered an order surface, so coverage is unproven ' +
         '(a zero population is a failed drive, never a pass)',
     );
+  }
+  for (const member of report.exempt) {
+    const census = executorCensus.get(member.surfaceId) ?? {};
+    if (member.declared > 0 || Object.keys(census).length > 0) {
+      throw new OrderCoverageError(
+        `the "${member.surfaceId}" surface is exempt (${member.provenance}) and must declare no ` +
+          `order action: it declares ${member.declared} and publishes ` +
+          `${Object.keys(census).length} executor(s)`,
+      );
+    }
   }
   if (report.unclassified.length > 0) {
     const named = report.unclassified.map((gap) => `${gap.appId}/${gap.actionId}`).join(', ');
@@ -280,6 +600,45 @@ export function assertOrderCoverageTotal(): OrderCoverageReport {
     throw new OrderCoverageError(
       `every declared action needs an executor and every executor a declaration; ` +
         `unpaired: ${named}`,
+    );
+  }
+  if (report.installedFailures.length > 0) {
+    const named = report.installedFailures
+      .map((failure) => `${failure.appId === '' ? 'installed-apps' : failure.appId} (${failure.reason})`)
+      .join(', ');
+    throw new OrderCoverageError(
+      `the installed order population must be read, and a failed read is a failure, never a ` +
+        `zero: ${named}`,
+    );
+  }
+  return report;
+}
+
+/**
+ * The two-tier receipt (Spec #3291 R-1c): the installed population must have been
+ * OBSERVED and must carry no failure.
+ *
+ * `assertOrderCoverageTotal()` proves the declared population is total; this
+ * assertion proves the population was actually READ. They are separate because a
+ * census that only reads the host registry reports a perfectly total built-in
+ * population — the installed tier's silence is precisely what it cannot detect.
+ */
+export function assertInstalledPopulationObserved(report: OrderCoverageReport): OrderCoverageReport {
+  if (report.installedPopulation !== 'observed') {
+    const named = report.installedFailures
+      .map((failure) => `${failure.appId === '' ? 'installed-apps' : failure.appId} (${failure.reason})`)
+      .join(', ');
+    throw new OrderCoverageError(
+      `the installed order population was not observed, so its coverage is unproven` +
+        (named === '' ? ' (no enumeration was recorded)' : `: ${named}`),
+    );
+  }
+  if (report.installedFailures.length > 0) {
+    const named = report.installedFailures
+      .map((failure) => `${failure.appId === '' ? 'installed-apps' : failure.appId} (${failure.reason})`)
+      .join(', ');
+    throw new OrderCoverageError(
+      `the installed order population must carry no failure: ${named}`,
     );
   }
   return report;
