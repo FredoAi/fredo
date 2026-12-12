@@ -51,3 +51,31 @@
       overlay's own avatar — does the composer open (the surface is interactive) while the rest of the
       third-party window still receives its own clicks? Record both readings; this is the design's
       "small owned surface, not a full-size sheet" rationale in the field.
+
+## The input route (#3389) — probes with no scripted row
+
+- [ ] **E-11. WHICH child does the click point resolve to, and does `SetFocus` on THAT child deliver?**
+      The route's premise is `GetAncestor(WindowFromPoint, GA_ROOT)` = the overlay and
+      `WindowFromPoint` = the child it focuses — but a point inside a WebView2 can resolve to
+      `Chrome_WidgetWin_0`, `Chrome_RenderWidgetHostHWND`, or an inner host HWND, and focusing the
+      WRONG one reads `FOCUS_SET=true` while nothing types. Record the observed `CHILD_HWND_CLASS`
+      verbatim on at least three points inside the composer (top-left, centre, bottom-right), and
+      whether `KEYBOARD_FOCUS_AFTER` equals the reported child on each. **A class that varies by point
+      is a finding to promote into F-36's expected block**: the instrument must then focus the HWND
+      that RECEIVES the keys, and which one that is becomes DATA the row quotes rather than a
+      prefix it asserts.
+- [ ] **E-12. Two `Turn` drives inside ONE auto-hide window.** Run F-37, then immediately re-run the
+      same `Turn` with a fresh nonce while the reply may still be streaming. Does the second delivery
+      land, or does the composer refuse input while the turn is in flight (`readOnly` / a streaming
+      guard)? Record both receipts, the composer's `activeElement` after each, and whether the first
+      `DELIVERED_TEXT` was still in the textarea when the second click arrived — **a residue after a
+      submit is a READING to record, not a defect this probe predicts**: whether the submit clears the
+      textarea is the product's behaviour, and the probe's job is to record it, never to assume it. If
+      the second drive is refused, that is a
+      SUITE-shape finding: every row in this suite assumes one drive per auto-hide window.
+- [ ] **E-13. `-KeepConsole` / `-DetachConsole` and whether the console steals the delivery.** Run the
+      same `Turn` three ways — default hide, `-KeepConsole`, `-DetachConsole` — and compare
+      `CONSOLE_HIDDEN=`, `FOREGROUND_AFTER_CLICK=` and the delivery outcome. A default-hide run that
+      delivers while `-KeepConsole` does not (or vice versa) localises the remaining failure to the
+      FOREGROUND handshake rather than to the webview's input queue — and would re-cut F-36's
+      `FOREGROUND_AFTER_CLICK` expectation, which today only requires "not `none`".
