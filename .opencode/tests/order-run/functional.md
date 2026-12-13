@@ -183,19 +183,28 @@
 
 ## R-2d / R-2f — an `unknown` step refuses the WHOLE run, in the shipped vocabulary
 
-- [ ] **F-RUN-8 `[live]` — an unresolved step makes the run `unknown`, non-confirmable and unexecuted, with NO new refusal code.**
-  Drive a 2-step run: step 1 is a valid `changing` action, step 2 an action id the app does NOT
-  declare (e.g. `notes.qa-undeclared`).
-  **Expected:** run risk `unknown`; **no** enabled confirm control; zero executor effects (the app's
-  dataset byte-identical); `readOrderGrants().length` 0 after the attempt; the visible refusal is the
-  SHIPPED `orderRefusedUnknownReply` sentence; the record's entries are `not-run` with the run's
-  `refused-unknown` decision.
-  **FAILS IF:** a clickable confirm exists, ANY executor runs, or a refusal token appears that is not
-  in the shipped vocabulary (the closed-set pins redden — `CapabilityRefusalCode::ALL` 6 in order,
+- [ ] **F-RUN-8 `[live]` — an unresolved step makes the MULTI-step run `unknown`, non-confirmable and unexecuted, with NO new refusal code; a ONE-step run keeps the shipped ASK.**
+  Drive TWO runs in the same round. **(a) MULTI-step:** step 1 is a valid `changing` action, step 2 an
+  action id the app does NOT declare (e.g. `notes.qa-undeclared`). **(b) ONE-step:** the undeclared id
+  alone.
+  **Expected (a):** run risk `unknown`; **no** enabled confirm control; zero executor effects (the app's
+  dataset byte-identical); `readOrderGrants().length` 0 after the attempt; the visible reply is the
+  SHIPPED `orderRefusedUnknownReply` sentence; `readOrderFlight()?.run` carries `gateDecision:
+  'refused-unknown'`, `state: 'settled'` and **one `not-run` entry per step**.
+  **Expected (b) — the landed entry path, not the sketch:** a ONE-step run IS the shipped single order,
+  so the landed `unknownRunDisposition` (`useOrderSkillDispatch.ts`) answers it with the SHIPPED ASK —
+  `orderAskWhichActionReply` naming the app and its declared actions — the ticker carries that question
+  (`needs-clarification`), nothing executes, and the record still holds one `not-run` entry under
+  `refused-unknown`. **A question is NOT a refusal, and neither is a success.**
+  **FAILS IF:** a clickable confirm exists for either run, ANY executor runs in either run, the
+  MULTI-step run ASKS instead of refusing (a menu cannot re-author an ordered list), the ONE-step run
+  refuses instead of asking (the shipped unsure path lost), or a refusal token appears that is not in
+  the shipped vocabulary (the closed-set pins redden — `CapabilityRefusalCode::ALL` 6 in order,
   `InstalledAppRefusalCode::ALL` 22).
-  **Edge:** the unknown step at index 0 and at the last index; a run of ONE unknown step; an app that
-  declares nothing at all; a `read` step beside the unknown (the run is NOT read — `unknown`
-  dominates).
+  **Edge:** the unknown step at index 0 and at the last index; an app that declares nothing at all (the
+  ask carries no candidates — the shipped empty-options arm); a `read` step beside the unknown (the run
+  is NOT read — `unknown` dominates); the ONE-step and MULTI-step runs driven back-to-back, whose
+  outcomes must DIFFER (the discriminator that the ask did not simply die with the funnel).
 
 ## ST-3 — the turn funnel is RETIRED (no second gate)
 
@@ -249,17 +258,26 @@
 
 - [ ] **F-RUN-11 `[live]` — the settle sentence family names the condition, and no member borrows another's wording.**
   Drive each outcome in the same round: performed (F-RUN-2), cancelled (F-RUN-3), halted (F-RUN-4),
-  unrenderable (a 9-step run — `order-confirmation` F-CF-3), nothing-to-do (a turn with no `order`
-  selection: `orderRunNothingToDoReply`).
-  **Expected:** each settle sentence equals its formatter's SHAPE (`Done - N actions in <App>` /
+  unrenderable (a 9-step run — `order-confirmation` F-CF-3), and — **UNIT leg, re-cut** — the
+  nothing-to-do sentence.
+  **The nothing-to-do leg is UNIT-ONLY, and this row says so instead of driving it:** the copy is
+  reached iff the dispatcher is handed an EMPTY selection list (`dispatchOrderSelections([])`), and the
+  hook can only ever call it with at least one selection — so a live drive would have to narrate an
+  ordinary turn that produces no order at all, which is not this row's subject. The unit leg calls the
+  EXPORTED `dispatchOrderSelections([])` with a placement established and asserts the returned
+  `kind: 'refused'` carries `orderRunNothingToDoReply`'s sentence verbatim (`There was nothing to carry
+  out in <App>.`), that NO dialog renders and NO record entry is written (nothing was attempted). A
+  unit leg is the honest scope for an arm no production selection can reach.
+  **Expected:** each LIVE settle sentence equals its formatter's SHAPE (`Done - N actions in <App>` /
   `Cancelled - <label> in <App>. Nothing was changed.` / `Stopped - <label> in <App> (<detail>).
-  Nothing after it ran.` / `That is more than 8 actions at once - nothing was run. Ask me for fewer.` /
-  `There was nothing to carry out in <App>.`), each appears ONCE, and no member contains
+  Nothing after it ran.` / `That is more than 8 actions at once - nothing was run. Ask me for fewer.`
+  / `There was nothing to carry out in <App>.`), each appears ONCE, and no member contains
   `can't carry out` / `couldn't` (the unknown-refusal vocabulary — the shipped rule
   `orderReply.ts:104-114, 157-176`).
   **FAILS IF:** two outcomes share a sentence, a sentence names the wrong app/service, a performed
-  sentence prints for a refused/halted run ("empty success"), or the max in the too-long sentence is a
-  literal that disagrees with `ORDER_RUN_MAX_STEPS`.
+  sentence prints for a refused/halted run ("empty success"), the max in the too-long sentence is a
+  literal that disagrees with `ORDER_RUN_MAX_STEPS`, or the nothing-to-do leg is reported as a LIVE
+  reading (that substitution is the defect — record it `unit leg` or not at all).
   **Edge:** a run label of ONE step versus N (the singular/plural form); an app name containing a
   period.
 

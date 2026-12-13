@@ -15,7 +15,11 @@
 > `ORDER_CONFIRMATION_TESTID` (`fredo-order-confirmation`), `ORDER_CONFIRMATION_VERB_TESTID`,
 > `ORDER_CONFIRMATION_CONSEQUENCE_TESTID`, `ORDER_CONFIRMATION_CONFIRM_TESTID`,
 > `ORDER_CONFIRMATION_CANCEL_TESTID`, `data-order-undoable`, and the copy formatters
-> `orderRunUnrenderableReply` / `orderRunTooLongReply` / `orderRefusedUnknownReply`.
+> `orderRunUnrenderableReply` / `orderRunTooLongReply` / `orderRefusedUnknownReply`. The unrenderable
+> formatter's LANDED signature is `orderRunUnrenderableReply(appName: string, cause:
+> OrderRunUnrenderableCause)` — **the app clause is part of the sentence**
+> (`I can't show you exactly <noun> would do in <App>, so I did not run it.`), and the second parameter is
+> the closed `cause` union, never a free-text reason.
 >
 > **RETIRED hook (Convergence Ruling 2):** `data-order-step-outcome` ships NOWHERE — the dialog
 > unmounts on confirm, so a per-step outcome has no paint site. No row here keys on it, by design: the
@@ -94,7 +98,13 @@
   declaring the payload argument → cause `second-payload`; (d) zero steps (`no-steps`).
   **Expected:** in every case `[data-testid="fredo-order-confirmation-confirm"]` count **0**; the
   settle sentence is the matching formatter — (a) `orderRunTooLongReply` naming **8** (read from
-  `ORDER_RUN_MAX_STEPS`, never a typed literal); (b)(c) `orderRunUnrenderableReply(appName, cause)`
+  `ORDER_RUN_MAX_STEPS`, never a typed literal); (b)(c) `orderRunUnrenderableReply(appName, cause)` —
+  the REAL landed signature (`appName: string, cause: OrderRunUnrenderableCause`), whose sentence carries
+  the APP CLAUSE the plan's sketch omitted: `I can't show you exactly <noun> would do in <App>, so I did
+  not run it.` with the per-cause noun bound verbatim from `ORDER_RUN_UNRENDERABLE_NOUNS` —
+  `over-budget` → `an argument too long to show you in full`; `second-payload` → `more than one payload
+  in one run`. The row asserts the app NAME appears in the sentence (a sketch-shaped assertion that
+  checked only the cause would pass a sentence naming no app);
   with that CAUSE (`over-budget` / `second-payload`) — the argument block is never clipped to fit, never
   `title`-only, and never narrowed to the renderable subset; (d) `orderRunNothingToDoReply`. If the
   dialog opens at all it shows the refusal, not 7 of 9 rows; zero executors run.

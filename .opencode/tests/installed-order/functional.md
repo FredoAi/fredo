@@ -291,15 +291,25 @@
   BEACON_TIMEOUT_MS = 2000`, `BEACON_NONCE_STORE_CAP = 64`, `BEACON_MAX_NODES = 120` unchanged; the run
   report projects ≤ `RUN_REPORT_MAX_NODES = 24` components beside ≤ `ORDER_RUN_MAX_STEPS = 8`
   outcomes.
-  **(d) an oversize report is a TYPED failure** — a report past the cap surfaces as the record detail
-  token `report-oversize`, never as an empty success; `scheme.rs` is **NOT edited** (the route, the
-  nonce store and the bounds are reused verbatim).
+  **(d) an oversize report is a TYPED failure, and the two LAYERS use DIFFERENT literals — this row
+  names both so a verdict grepping Rust never reads a false negative.** The **HOST** speaks its own
+  vocabulary: the beacon outcome's `reason()` is **`oversize`** (`beacon.rs:309`, the ingress span's
+  `reason` field) and the correlated reply's `reason` string **starts with `oversize: `**
+  (`beacon.rs:2701`, `reason.starts_with("oversize: ")`) — the typed `BeaconOutcome::Oversize` /
+  `BeaconFailure::Oversize { bytes }`, never a silent drop. The **FRONTEND RECORD** speaks its own: the
+  run entry's `detail` is the record token **`report-oversize`** (`OrderRunEntry.detail`, the same class
+  as `step-timeout`), never a `CapabilityRefusalCode`. **The row's assertion is the CHAIN, not one
+  spelling:** host `oversize` (outcome + reply prefix) ⇒ the frontend maps it to the record detail
+  `report-oversize` on the affected step ⇒ the settle is a named failure, **never an empty success**.
+  `scheme.rs` is **NOT edited** (the route, the nonce store and the bounds are reused verbatim).
   **FAILS IF:** a new payload KIND or a second `classify_payload` arm appears; the statement concatenates
   a step value into SOURCE (the hostile-literal leg reddens); an oversize report is silently dropped or
-  truncated into a success; `scheme.rs` differs from the base.
+  truncated into a success; `scheme.rs` differs from the base; **or the row is judged on ONE layer only**
+  — grepping Rust for `report-oversize` (or the frontend for `oversize`) finds nothing and that is a
+  READING ERROR, not a defect (the cross-layer mapping is the subject).
   **Edge:** a nonce containing a quote; a report at EXACTLY the byte cap (accepted — the boundary
   control); an app that reports an `outcomes` index the run never had (rejected, and the run names why);
-  a step whose label is 4 KB.
+  a step whose label is 4 KB (host `oversize` ⇒ record `report-oversize`).
 
 - [ ] **F-19 [seam] (R-4c, ST-5) — a refusal crosses back as the SHIPPED code, and the absent case carries no key.**
   **Expected:** an installed step the tier refuses yields `InstalledOrderStepOutcome.status: 'refused'`

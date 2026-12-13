@@ -63,5 +63,10 @@
   forward-only signalling.) **Not scored — `static` policy** (install/launch is a live drive). The
   machine-checkable half is settled statically by F-1(k)/R-O5: a v1 manifest without `orderActions`
   parses `Ok` (`manifest::tests::a_version_one_manifest_without_order_actions_still_parses`), the kit
-  agrees, and `SUPPORTED_MANIFEST_VERSIONS` is `[1, 2]`.
+  agrees, and `SUPPORTED_MANIFEST_VERSIONS` is **`[1, 2, 3]`** (`manifest.rs:80`, `[u32; 3]`) — **re-cut
+  by Spec #3433 ST-1** (this row previously read `[1, 2]`): `manifestVersion: 3` is LEGAL and is the only
+  version at which a row may carry the routing key `hostAction`
+  (`MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION = 3`); a v3 package without `orderActions` is still
+  `Ok`, and a **v2** row carrying `hostAction` is refused as an unknown field at
+  `capabilities.orderActions[i].hostAction` — the shipped codes, none added.
 
