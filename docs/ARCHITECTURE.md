@@ -1128,7 +1128,9 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   act. A run carries at most `ORDER_RUN_MAX_STEPS` = 8 steps; an over-long, unrenderable or empty run is
   refused by name rather than narrowed to a renderable subset. A one-selection `dispatchOrderSelection`
   with no turn open is its own ONE-step run — the shipped single order (the same sentence, gate and
-  executor) — and emits no refusal. The outcome is rendered from the one
+  executor) — and emits no refusal. The run datum, its identity and its total renderability live in
+  `shared/order/orderRun.ts`; the per-attempt record rides the turn's flight (`shared/order/orderFlight.ts`
+  `run`), placement-scoped and single-run. The outcome is rendered from the one
   copy source `shared/order/orderReply.ts` and spoken through `shared/companion/companionSpeech.ts` (one
   utterance at a time; a host with no voice records `claimed: false` and the sentence routes to the
   polite region instead). The order field's **hold-Space gesture** is FIELD-SCOPED: it delegates every
@@ -1231,7 +1233,10 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   (`runInstalledOrderSteps` → a `steps` request on the one installed-agent event pair, with `outcomes` +
   `snapshotBound` in the reply). `assertOrderCoverageTotal()` stays FAILABLE — it throws for a declaration
   with no descriptor and for a descriptor with no declaration — so the pairing is no longer a tautology,
-  and the built-in census is untouched.
+  and the built-in census is untouched. The declarations reach that registry through ONE production
+  caller, `shared/app-agent/useInstalledOrderPopulation.ts` (mounted beside the dispatcher): it refreshes
+  the installed-app store and re-reads the declared population on mount and on any install/remove/disable,
+  so a cold boot registers the surfaces without a manual re-read.
 
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (the engine group, toggle + behaviour settings, voice input, Teleport tip) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.
