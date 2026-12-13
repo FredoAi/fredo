@@ -699,15 +699,34 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   **Leg 2:** ST-4's suite with `captureProjectIdentity` yielding no id — no request with an invented
   literal, nothing appended. **FAIL:** `Unreachable` or `Absent` for a blank id, a defaulted literal, or no
   positive leg.
-- [ ] **F-35 (R-3.2) — `[seam]` the block path is bounded at 250 ms and never retries.**
-  `-Action SeedBulk -Project qa-3143-bulk -Count 10000`, then `-Action Block -Project qa-3143-bulk -Repeat 5`,
-  then the same after `-Action StopDb`. **EXPECTED:** five elapsed values all `<= 250` ms with p95 printed
-  (all five shown, not p95 alone); exactly one reply line per request; the five replies identical in
-  `state`/`tokens`/`tags` (the invariance control); the down leg answers `Unreachable` inside the bound.
-  **FAIL:** any bound exceeded, a second reply line (a retry), or disagreement across repeats.
+- [ ] **F-35 (R-3.2) — `[seam]` the block path is bounded and never retries: the bound is asserted on the
+  PRODUCT's constants, the round trip is recorded as TRANSPORT.** **Premise re-cut (G-557, round 1):** the
+  old clause asserted the **fixture client's** observed round trip `<= 250 ms`, assuming that client
+  measured the prompt path. It does not: `-Action Block` measures the **renderer's own wait plus the pipe
+  round trip**, while the prompt-visible bound is (a) the renderer's `MEMORY_READ_TIMEOUT_MS` and (b) the
+  plugin's `MEMORY_PIPE_TIMEOUT_MS` abort — **both read from the source, never retyped**
+  (`infrastructure/storage/memory_read.rs` and `apps/opencode-plugin/src/memory.ts`).
+  Drive: `-Action SeedBulk -Project qa-3143-bulk -Count 10000`, then
+  `-Action Block -Project qa-3143-bulk -Repeat 5` (**up arm**), then the same after `-Action StopDb`
+  (**down arm**).
+  **EXPECTED — up arm (the NFR's own observable):** p95 `<= MEMORY_READ_TIMEOUT_MS` (250 ms) on the 10k-row
+  project, all five values printed and p95 computed from them.
+  **EXPECTED — down arm:** every reply is `state=Unreachable` with `tokens=0`/`tags=0`/`bursts=0`/
+  `memories=0` and **no `block` key**; exactly **one reply line per request**; the five replies are
+  **identical** (invariance, G-547); and each client-observed round trip is `< 2 × MEMORY_READ_TIMEOUT_MS`
+  — the **no-retry ceiling**, because a retry after the renderer's timeout cannot complete under two full
+  waits. The measured `251–264 ms` is recorded as **transport overhead** (`observed − bound` = 1–14 ms),
+  never as a bound breach and never silently dropped.
+  **FAIL:** the up-arm p95 exceeds the renderer's configured bound; a request produces more than one reply
+  line; the five replies disagree; a down-arm round trip reaches `2 ×` the bound (a retry stall); a
+  non-zero count or a `block` key appears; or the receipt reports the client-observed time as the
+  prompt-path bound, or drops the overrun.
 - [ ] **F-36 (R-3.3) — `[live]` when the cluster returns the block returns, with no restart — a THIRD
-  prompt in the SAME session.** `-Action StartDb` (prints `DB_STARTED port=… open_after_ms=…`), then
-  `write_pty_input` prompt 3 on **the same `sessionId` as F-32's session**, reply from the same buffer,
+  prompt in the SAME session.** `-Action StartDb` — it now carries the env's port through the postmaster
+  option (`invocation=… -o -p <port> … start`) and reports `DB_STARTED port=… bound_port=… open_after_ms=…`,
+  where `bound_port` is re-read from the server-written `postmaster.pid` line 4 (a wrong-port start is a
+  loud refusal, not a timeout); if the port cannot be resolved after the stop it refuses naming `-PgPort`.
+  Then `write_pty_input` prompt 3 on **the same `sessionId` as F-32's session**, reply from the same buffer,
   render query after. **EXPECTED:** the record reads `Present` again with the same `project_id`, the pipe
   answers with a block, and prompt 3 is answered in that session; no app restart, no process bounce, no
   cache flush, no re-spawn. `telemetry_logs` IS the receipt here (the store is back).

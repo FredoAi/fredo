@@ -48,12 +48,23 @@
   "the cluster returns" has a lever after "the cluster went down" removed the pid file. Neither
   predicate is weakened to make the other pass.
 
+  START PORT (repaired after testing round 1). `pg_ctl -D <data>` alone brings the cluster back on the
+  data dir's DEFAULT port (5432) while the app's pool stays pinned to this env's port, so the app never
+  reconnects and "the cluster returns" is unobservable. `Get-PgCtlStartArgs` is the ONE construction of
+  the start invocation and carries `-o "-p <port>"`; `StartDb` then re-reads `postmaster.pid` line 4 (the
+  port the SERVER recorded, through the same reader the app's own port repair uses) and refuses to report
+  `DB_STARTED` unless it equals the resolved port. The port must therefore be resolvable: the pid-file
+  rung is gone after a stop, so `StartDb` needs `-PgPort` (or a manifest whose `ports.pg` is non-zero) and
+  refuses by name rather than defaulting.
+
   SELF-TEST: `-Action SelfTest` runs hermetic controls (no psql, no cluster, no pipe): the seeded
   corpora carry the properties the plan's rows need; the WRITE scope guard refuses a foreign id and
   accepts an own id while the READ path accepts a product id; the SQL templates expand with no
   leftover placeholder and neutralise a quote payload; every SQL text is free of DDL and of
-  `telemetry_` writes; the action set is closed; the pipe name is derived both ways; and both data-dir
-  predicates are driven on a scratch dir in both directions. No registry line is owed for this script
+  `telemetry_` writes; the action set is closed; the pipe name is derived both ways; both data-dir
+  predicates are driven on a scratch dir in both directions; and the START INVOCATION is asserted to
+  carry the resolved port, with the pre-fix form (no `-o` pair) as the control that must NOT satisfy the
+  predicate. No registry line is owed for this script
   (`.opencode/scripts/test-scripts.ps1` is the state machine's own harness and holds no per-fixture
   registry; it is the Machinist's grant, not QA's), which is why the self-test lives here.
 
@@ -652,24 +663,59 @@ function Invoke-StopDb {
   Write-Info ("DB_STOPPED port={0} closed_after_ms={1} pg_ctl_exit={2}" -f $script:PgPort, $closedMs, $code)
 }
 
+# The ONE construction of the `pg_ctl start` invocation, so the self-test can assert the PORT is carried
+# without starting anything. `-o "-p <port>"` is what binds the env's ephemeral port: `pg_ctl -D <data>`
+# with no `-o` brings the cluster back on the data dir's default (5432) while the app's pool is pinned to
+# the env's port, so "the cluster returns" is unobservable (round-1 testing, third fixture finding).
+function Get-PgCtlStartArgs {
+  param(
+    [string]$DataDir,
+    [string]$LogFile,
+    [int]$Port,
+    [int]$WaitSec = 60
+  )
+  if ([string]::IsNullOrWhiteSpace($DataDir)) { throw 'refused: no data dir for the start invocation' }
+  if ([string]::IsNullOrWhiteSpace($LogFile)) { throw 'refused: no log file for the start invocation' }
+  if ($Port -le 0 -or $Port -gt 65535) {
+    throw ("refused: the start invocation needs this env's PostgreSQL port (got {0}) - without the postmaster option the cluster binds its default 5432 and the app never reconnects" -f $Port)
+  }
+  if ($WaitSec -lt 5) { throw "refused: -WaitSec $WaitSec is below 5" }
+  return @('-D', $DataDir, '-l', $LogFile, '-o', ("-p {0}" -f $Port), '-w', '-t', "$WaitSec", 'start')
+}
+
 function Invoke-StartDb {
   Assert-PgTools
   $dataDir = Resolve-PgDataDirForStart -Root $Root
   $logFile = Join-Path $dataDir 'qa-restart.log'
-  Write-Info ("STARTING data_dir={0} port={1} log={2}" -f $dataDir, $script:PgPort, $logFile)
+  $startArgs = Get-PgCtlStartArgs -DataDir $dataDir -LogFile $logFile -Port $script:PgPort -WaitSec $WaitSec
+  Write-Info ("STARTING data_dir={0} log={1} invocation={2} {3}" -f $dataDir, $logFile, $script:PgCtlBin, ($startArgs -join ' '))
 
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
-  try { $out = & $script:PgCtlBin -D $dataDir -l $logFile -w -t $WaitSec start 2>&1 } finally { $ErrorActionPreference = $previous }
+  try { $out = & $script:PgCtlBin @startArgs 2>&1 } finally { $ErrorActionPreference = $previous }
   $code = $LASTEXITCODE
   foreach ($line in @($out)) { Write-Info ("  pg_ctl: {0}" -f $line) }
 
   $openMs = Wait-PortState -Port $script:PgPort -Open $true -Seconds $WaitSec
   if ($openMs -lt 0) {
-    Write-Fail ("the port {0} does not ACCEPT connections {1}s after pg_ctl start (exit {2}) - 'when PostgreSQL returns' cannot be graded; read {3}" -f $script:PgPort, $WaitSec, $code, $logFile)
+    Write-Fail ("the port {0} does not ACCEPT connections {1}s after pg_ctl start (exit {2}) - 'when PostgreSQL returns' cannot be graded. The invocation was: {3}. Read {4}" -f $script:PgPort, $WaitSec, $code, ($startArgs -join ' '), $logFile)
     exit 3
   }
-  Write-Info ("DB_STARTED port={0} open_after_ms={1} pg_ctl_exit={2}" -f $script:PgPort, $openMs, $code)
+
+  # Second, INDEPENDENT channel: the port the SERVER itself recorded in `postmaster.pid` line 4 (the same
+  # reader the app's own port repair uses). A cluster that came back on its default port would accept on a
+  # port we are not probing, so this cross-check names the wrong-port start instead of reporting a timeout.
+  $pidFile = Join-Path $dataDir 'postmaster.pid'
+  $boundPort = Read-PgPostmasterPidPort -EnvRoot $Root
+  if ($boundPort -le 0) {
+    Write-Fail ("pg_ctl reported start and port {0} accepts, but {1} has no readable line 4 - the bound port is UNVERIFIED (refusing to report DB_STARTED without it)" -f $script:PgPort, $pidFile)
+    exit 3
+  }
+  if ($boundPort -ne $script:PgPort) {
+    Write-Fail ("the cluster came back on port {0} but this env serves {1}: the app's pool is pinned to {1}, so 'the cluster returns' is NOT achieved. Invocation: {2}" -f $boundPort, $script:PgPort, ($startArgs -join ' '))
+    exit 3
+  }
+  Write-Info ("DB_STARTED port={0} bound_port={1} open_after_ms={2} pg_ctl_exit={3}" -f $script:PgPort, $boundPort, $openMs, $code)
 }
 
 function Assert-PgTools {
@@ -905,12 +951,43 @@ function Invoke-SelfTest {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
   }
 
+  # 12: the START INVOCATION carries the resolved PORT (`-o "-p <port>"`). The data-dir control above
+  #     cannot see this defect (it grades the path, not the command), which is exactly how a wrong-port
+  #     start escaped a green self-test. The predicate must be FAILABLE: the pre-fix invocation (no `-o`
+  #     pair) must NOT satisfy it, and port 0 must be refused rather than defaulted.
+  $controls++
+  try {
+    $startInv = Get-PgCtlStartArgs -DataDir 'C:\qa\postgres' -LogFile 'C:\qa\postgres\qa-restart.log' -Port 55136 -WaitSec 60
+    $joined = $startInv -join ' '
+    if ($joined -cnotmatch '(^|\s)-o\s+-p\s+55136(\s|$)') {
+      $failures += 'the START invocation does not carry the resolved port through -o "-p <port>" (got: ' + $joined + ')'
+    }
+    if ($joined -cnotmatch '(^|\s)start$') {
+      $failures += "the START invocation does not end in the 'start' verb (got: $joined)"
+    }
+    if ($joined -cnotmatch '(^|\s)-D\s') {
+      $failures += "the START invocation does not name the data dir (got: $joined)"
+    }
+    $oldJoined = (@('-D', 'C:\qa\postgres', '-l', 'C:\qa\postgres\qa-restart.log', '-w', '-t', '60', 'start') -join ' ')
+    if ($oldJoined -cmatch '(^|\s)-o\s+-p\s+55136(\s|$)') {
+      $failures += 'the port predicate ALSO matches the pre-fix invocation, so it cannot discriminate the defect'
+    }
+    $refusedPort = $false
+    try { $null = Get-PgCtlStartArgs -DataDir 'C:\qa\postgres' -LogFile 'C:\qa\postgres\qa-restart.log' -Port 0 -WaitSec 60 } catch { $refusedPort = $true }
+    if (-not $refusedPort) { $failures += 'the START invocation ACCEPTED port 0 instead of refusing (a defaulted port is the defect)' }
+    $refusedData = $false
+    try { $null = Get-PgCtlStartArgs -DataDir '' -LogFile 'C:\qa\postgres\qa-restart.log' -Port 55136 -WaitSec 60 } catch { $refusedData = $true }
+    if (-not $refusedData) { $failures += 'the START invocation ACCEPTED an empty data dir' }
+  } catch {
+    $failures += "the START invocation control threw: $($_.Exception.Message)"
+  }
+
   if ($failures.Count -gt 0) {
     foreach ($f in $failures) { Write-Output "SELFTEST FAIL: $f" }
     Write-Output 'SELFTEST: FAIL'
     exit 1
   }
-  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions)" -f $controls)
+  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions, start invocation carries the port)" -f $controls)
 }
 
 # ---------------------------------------------------------------------------
@@ -935,7 +1012,12 @@ if ($Action -eq 'StopDb' -or $Action -eq 'StartDb') {
   Import-Module $modulePath -Force -ErrorAction Stop
   $resolved = Resolve-PgPort -ExplicitPort $PgPort -ManifestPort $manifestPort -EnvRoot $Root
   if ($resolved.Port -le 0) {
-    Write-Fail "PostgreSQL port unresolved (0) for env root $Root - re-resolve it (G-307): dev-env.ps1 -Action Status"
+    if ($Action -eq 'StartDb') {
+      # After a StopDb the pid-file rung is GONE by design, so the manifest is the only automatic rung.
+      Write-Fail "PostgreSQL port unresolved (0) for env root $Root. -Action StopDb removed postmaster.pid, so the pid-file repair is impossible: pass -PgPort <this env's port> (the value StopDb printed, or dev-env.ps1 -Action Status / the manifest's ports.pg), then re-run. The cluster must come back on the SAME port the app's pool is pinned to."
+    } else {
+      Write-Fail "PostgreSQL port unresolved (0) for env root $Root - re-resolve it (G-307): dev-env.ps1 -Action Status, then pass -PgPort or -Manifest."
+    }
     exit 2
   }
   $script:PgPort = $resolved.Port
