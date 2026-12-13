@@ -85,7 +85,6 @@ import {
   orderRunNothingToDoReply,
   orderRunPerformedReply,
   orderRunTooLongReply,
-  orderRunUnaddressableReply,
   orderRunUnrenderableReply,
   orderUndoReply,
   terminalOrderRefusalReply,
@@ -144,6 +143,16 @@ import {
 import { readPlacement } from '../placement/placementStore';
 import { readHostingWebviewId } from '../window-system/windowIdentity';
 import { locateAppDescriptionSource } from '../app-intelligibility/description';
+import {
+  INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE,
+  runInstalledOrderSteps,
+  type InstalledOrderRunResult,
+  type InstalledOrderStepOutcome,
+} from '../app-agent';
+import {
+  installedOrderExecutorFor,
+  type InstalledOrderActionRecord,
+} from './orderClassification';
 import { pushAppOpenReply } from '../components/companion/skillBridge';
 import { speakCompanionReply } from '../companion/companionSpeech';
 
@@ -437,11 +446,12 @@ function addressedHostingId(appId: string): string {
  * `index` is stamped by `buildOrderRun` from the AUTHORED position (a run is an
  * ordered list), so the value passed here is a placeholder.
  *
- * `hostAction` is `null` — the built-in / app-local datum. An installed row's
- * routing key is its manifest declaration's (`InstalledOrderActionRecord
- * .hostAction`, ST-6's record extension) and is consumed by the installed
- * executor that ships with it; stamping a guess here would be a host action the
- * package never declared.
+ * `hostAction` is the DECLARATION's routing key (`InstalledOrderActionRecord
+ * .hostAction`): `null` for a built-in step and for an INSTALLED APP-LOCAL step
+ * (the package's own code applies it — `installedOrderExecutorFor`'s `mode:
+ * 'local'`), and the declared host action for a capability-bearing one. It is the
+ * declaration's datum, never the payload's: nothing a model supplies can name a
+ * host action.
  */
 function buildRunStep(
   appId: string,
@@ -457,8 +467,46 @@ function buildRunStep(
     undoable: classification.undoable,
     consequence: classification.consequence,
     args,
-    hostAction: null,
+    hostAction: declaredHostActionFor(appId, actionId),
   };
+}
+
+/**
+ * The REGISTERED declaration for one installed action, as its record shape.
+ *
+ * `registerInstalledOrderSurface` publishes the host's record set AS the surface
+ * (`{ actions: records }`), so the surface's action object for an installed app IS
+ * the `InstalledOrderActionRecord` — its `hostAction` is present at runtime even
+ * though `FredoOrderAction` does not declare that member. This is the ONE read of
+ * it; the cast is documented rather than hidden because the routing key is the
+ * declaration's own datum and has no other synchronous source.
+ *
+ * `null` for a built-in app (no installed record exists) and for an id the app
+ * does not declare.
+ */
+function installedDeclarationFor(
+  appId: string,
+  actionId: string,
+): InstalledOrderActionRecord | null {
+  if (locateAppDescriptionSource(appId)?.origin !== 'installed') return null;
+  const action = readOrderSurface(appId)?.actions.find((candidate) => candidate.id === actionId);
+  return action === undefined ? null : (action as unknown as InstalledOrderActionRecord);
+}
+
+/**
+ * The step's routing key, or `null` when it has none.
+ *
+ * `invoke` vs `local` is `installedOrderExecutorFor`'s rule (ST-6's ONE derivation
+ * from the record), so this function does not restate it: a `local` step carries
+ * NO host action (the package's own code applies it), and an `invoke` step carries
+ * the declared name verbatim.
+ */
+function declaredHostActionFor(appId: string, actionId: string): string | null {
+  const declaration = installedDeclarationFor(appId, actionId);
+  if (declaration === null) return null;
+  if (installedOrderExecutorFor(declaration).mode !== 'invoke') return null;
+  const hostAction = typeof declaration.hostAction === 'string' ? declaration.hostAction.trim() : '';
+  return hostAction === '' ? null : hostAction;
 }
 
 /** The record entry for one step, as the gate's verdict and the step's outcome describe it. */
@@ -644,23 +692,6 @@ export function dispatchOrderSelections(
     // NOTHING was attempted, so the record has no entries and says so with its
     // own state — never a fabricated entry for work that never began.
     return refuseRunWithRecord(run, appName, verdict, text, 'not-started');
-  }
-
-  // ── The addressed target ───────────────────────────────────────────────────
-  // An INSTALLED run's steps address that package's OWN window; this dispatcher
-  // acts in the window Fredo is placed in, and the capability-scoped relay that
-  // crosses the boundary is the installed leg's. Until it ships, the honest
-  // answer is the unaddressable one — never a dialog the user cannot act on,
-  // never a silent no-op and never a claim that something ran. Placed AFTER the
-  // gate so the record's verdict is the one the gate actually returned.
-  if (run.targetTier === 'installed') {
-    return refuseRunWithRecord(
-      run,
-      appName,
-      verdict,
-      orderRunUnaddressableReply(appName),
-      'not-started',
-    );
   }
 
   if (verdict === 'needs-confirmation') {
@@ -860,7 +891,133 @@ export function executeOrderRun(run: OrderRun, appName: string): OrderDispatchOu
   // A granted verdict is the only way in — the gate ran once, upstream, and the
   // grant was minted by the user's confirm and consumed by that same gate read.
   beginOrderRunRecord(run, 'granted');
+  // ── The tier decides the MECHANISM, and nothing else does ─────────────────
+  // An INSTALLED run crosses ONCE: its whole ordered list rides the existing
+  // request pair into the package's own window and its per-step outcomes come back
+  // on the same beacon (Spec #3433 ST-5's carrier, ST-6's `runInstalledOrderSteps`).
+  // The built-in path below is unchanged and stays the ONLY user of `EXECUTORS` —
+  // no installed entry is added to it, and no command or capability is added
+  // anywhere: the installed tier is exactly the wire it already had.
+  if (run.targetTier === 'installed') return crossInstalledOrderRun(run, appName);
   return advanceRun(run, { completed: 0, carriedText: '' }, 0, appName);
+}
+
+/**
+ * Carry an INSTALLED run across the boundary and map its report back onto the
+ * record (Spec #3433 ST-6's seam, wired HERE — the run's dispatch lives in this
+ * module, so this is the carrier's first and only production call site).
+ *
+ * The carrier is a single bounded await (`INSTALLED_ORDER_RUN_TIMEOUT_MS`, 8000)
+ * that RESOLVES with a typed result and never throws. Two shapes come back:
+ *
+ *   - **outcomes** — one per attempted step, mapped in ORDER: `performed` on a
+ *     `read` step is the record's `unchanged` (a read changes nothing), a tier
+ *     refusal carries its SHIPPED `CapabilityRefusalCode` as the entry's `detail`,
+ *     and the first non-`performed` step HALTS the run (later steps `not-run`);
+ *   - **a run-level failure token** (`step-timeout`, `report-oversize`,
+ *     `report-unavailable`) — nothing was reported, so the record settles with
+ *     that token as its RUN-LEVEL `detail` and one `failed` entry per attempted
+ *     step. The token is the plan's record vocabulary, never a new refusal code.
+ *
+ * A reinstated client-side refusal for an installed app is deliberately ABSENT:
+ * the app's own window is reachable through the carrier, so refusing before the
+ * crossing would be the pre-ST-5 placeholder this slice removes.
+ */
+function crossInstalledOrderRun(run: OrderRun, appName: string): OrderDispatchOutcome {
+  const carried = run.steps.map((step) => ({ actionId: step.actionId, args: step.args }));
+  void (async (): Promise<void> => {
+    let result: InstalledOrderRunResult | null = null;
+    try {
+      result = await runInstalledOrderSteps(run.appId, carried);
+    } catch {
+      // The carrier is documented to resolve rather than throw; a throw is still a
+      // report we do not have — never a claim that something ran.
+      result = null;
+    }
+
+    if (result === null) {
+      failInstalledRun(run, appName, INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE);
+      return;
+    }
+    if (!result.ok || result.failure !== '') {
+      const token = result.failure === '' ? INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE : result.failure;
+      failInstalledRun(run, appName, token);
+      return;
+    }
+    applyInstalledOutcomes(run, appName, result.outcomes);
+  })().catch(() => {
+    // The arm must never escape the dispatcher: a thrown push must not become an
+    // unhandled rejection, and the record keeps whatever it already said.
+  });
+  return { kind: 'pending' };
+}
+
+/**
+ * Record a run whose report never arrived, as a TYPED failure at RUN level.
+ *
+ * The token is the run's subject (one report, not one step), so it lands on
+ * `OrderRunRecord.detail` — the field ST-2b added for exactly this. Every
+ * attempted step still gets an entry (`failed`, no per-entry code): the steps were
+ * dispatched across the boundary and none of them resolved, and omitting them
+ * would be the silent hole the per-attempt record exists to prevent.
+ */
+function failInstalledRun(
+  run: OrderRun,
+  appName: string,
+  token: string,
+): OrderDispatchOutcome {
+  for (const step of run.steps) {
+    recordOrderRunEntry(entryFor(step, 'granted', 'failed', ''));
+  }
+  settleOrderRunRecord('settled', token);
+  const label = run.steps[0]?.label ?? '';
+  const text = orderRunHaltedReply(appName, label, token);
+  settleOrderFlight({ state: 'failed', text });
+  settleReply(text);
+  return { kind: 'failed', text };
+}
+
+/**
+ * Map the carrier's per-step report onto the record, in the run's AUTHORED order.
+ *
+ * `index` is the host's own position token; a step it did not report is a PARTIAL
+ * report, which halts the run with the `report-unavailable` record token rather
+ * than being silently skipped (a skipped step would read as "nothing to say").
+ */
+function applyInstalledOutcomes(
+  run: OrderRun,
+  appName: string,
+  outcomes: readonly InstalledOrderStepOutcome[],
+): OrderDispatchOutcome {
+  const reported = new Map<number, InstalledOrderStepOutcome>();
+  for (const outcome of outcomes) {
+    if (outcome === null || typeof outcome !== 'object') continue;
+    if (typeof outcome.index === 'number') reported.set(outcome.index, outcome);
+  }
+
+  const progress: RunProgress = { completed: 0, carriedText: '' };
+  for (const step of run.steps) {
+    const outcome = reported.get(step.index);
+    if (outcome === undefined) {
+      // A partial report: this step was attempted and nothing came back for it.
+      return haltOrderRun(
+        run,
+        entryFor(step, 'granted', 'failed', INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE),
+      );
+    }
+    const detail = typeof outcome.detail === 'string' ? outcome.detail : '';
+    if (outcome.status === 'refused') {
+      // The tier's own shipped code (e.g. `consent_required`) is the entry's
+      // detail — the SAME subject the terminal path's refusals use.
+      return haltOrderRun(run, entryFor(step, 'granted', 'refused', detail));
+    }
+    if (outcome.status === 'failed') {
+      return haltOrderRun(run, attemptedEntry(step, 'granted', 'failed', detail));
+    }
+    recordOrderRunEntry(attemptedEntry(step, 'granted', outcome.status, ''));
+    progress.completed += 1;
+  }
+  return finishOrderRun(run, progress, appName);
 }
 
 /**
