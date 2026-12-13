@@ -222,6 +222,225 @@
 
 ---
 
+## #3433 — the ACT leg: the routing key, the host carrier, the frontend seam, the census swap (R-2h, R-3a, R-4a–R-4d)
+
+> **Spec #3433 EXTENDS this suite IN PLACE** (every #3291 row above keeps its id and its subject).
+> The rows below are the act leg's: the declared row gains its **routing key** (`hostAction`,
+> `manifestVersion: 3`), the host carries an ORDERED step list into the installed document and brings
+> the per-step `outcomes` back on the EXISTING beacon, the frontend seam `runInstalledOrderSteps`
+> rides the EXISTING request/reply pair, and the frozen `INSTALLED_ORDER_UNSHIPPED` datum is REPLACED
+> by a real executor descriptor.
+>
+> **Evidence class per row** (G-583): `seam` = the row drives the REAL production entry with a
+> fixture the production path also supplies, and names that supplier; `structural` = a census, an
+> absence sweep or a static pin, never credited as behaviour; `live` = a running system.
+> **Policy:** #3291's rows above were authored under a `static` policy and stay as executed. The rows
+> below belong to #3433, whose plan declares `live` ONCE — and two of them (F-23, F-24) are the live
+> receipts that spec cannot ship without.
+>
+> **Row ids are PROVISIONAL** (`F-17`..`F-26`), reserved at `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`
+> after reading this file's tail (`F-16`); re-read before promotion (G-549).
+>
+> **Constants re-derived at that tip** (never carried): `DISPATCH_TABLE` **8** rows in order
+> (`installed_apps/dispatch.rs:87-96`) · `CapabilityId::ALL` **4** (`authority.rs:97`) ·
+> `CapabilityRefusalCode::ALL` **6** in order (`authority.rs:188-197`) · `BEACON_MAX_BYTES`
+> **16384** and `BEACON_MAX_NODES` **120** (`beacon.rs:110`, `:132`) · `SUPPORTED_MANIFEST_VERSIONS`
+> `[1, 2]` → **`[1, 2, 3]`** (`manifest.rs:74`) · `MANIFEST_ORDER_ACTION_KEYS` **7** → **8** for v3,
+> `MANIFEST_ORDER_ACTION_REQUIRED_KEYS` **6** (`order_actions.rs:66-81`) · `ORDER_RUN_MAX_STEPS`
+> **8** and `RUN_REPORT_MAX_NODES` **24** (the plan's binding names) · `INSTALLED_SNAPSHOT_TIMEOUT_MS`
+> **4000** shipped, `INSTALLED_ORDER_RUN_TIMEOUT_MS` **8000** new (`shared/app-agent/index.ts:173`).
+
+- [ ] **F-17 [seam] (R-2h, ST-1) — the routing key across its FOUR readers: a v3 row with `hostAction` installs, and every reader refuses the same two wrong shapes at the SAME field path.**
+  **Producer:** the fixture package is QA's (`build-behaviour-fixtures.mjs`, plan D-1); the readers are
+  the product's. **Four legs, one value:**
+  **(a) Rust rule** — `read_order_actions` accepts `hostAction` at `manifestVersion: 3`; a **v2**
+  package carrying `hostAction` is `ManifestUnknownField` at
+  `capabilities.orderActions[0].hostAction`; a `hostAction` naming an action NOT in `DISPATCH_TABLE`
+  is `ManifestInvalidField` at the same path. A v3 row WITHOUT `hostAction` is legal (the app-local
+  step kind).
+  **(b) generated schema** — `packages/fredo-authoring/schema/fredo-app.schema.json` equals the
+  in-memory regeneration (the drift gate `schema_matches_the_committed_artifact`), with
+  `manifestVersion.enum` an ordered `[1,2,3]` and the row `$defs` carrying `hostAction`
+  conditional on the declared version. **Regenerated, never hand-edited** — the generator runs
+  `cargo test … write_the_committed_schema -- --ignored`.
+  **(c) authoring kit** — `validate.mjs` refuses the SAME two shapes with the SAME `code` AND `field`
+  as (a), via the committed `node packages/fredo-authoring/bin/fredo-app.mjs check <dir> --json`.
+  **(d) registrar** — the serialized reply's record carries `hostAction` in the PRESENT case and
+  carries NO `hostAction` key at all in the ABSENT case (G-413: absent, never `null`).
+  **Expected:** all four agree; v1 and v2 keep their EXACT key sets (v1 has no `orderActions`, v2 has
+  the shipped 7); no new refusal code (the installer vocabulary stays frozen).
+  **FAILS IF:** a v2 package carrying `hostAction` is ACCEPTED (the named mutation: v2's key set gains
+  `hostAction` — leg (a) and (b) both redden); the schema is hand-edited (drift gate red); the kit
+  accepts what Rust refuses (code or field disagree); `hostAction: ""` is accepted (an empty routing
+  target is not a routing target).
+  **Edge:** a `hostAction` naming `application_data_declare` (a table row, legal but not an order
+  action); a v3 manifest with NO `orderActions`; a v3 row whose `consequence` is absent (the
+  declarability rule unchanged); the same `hostAction` on two rows (legal — the declaration is the
+  per-row datum).
+
+- [ ] **F-18 [seam] (R-2h, R-3a, ST-5) — the carrier: a host-authored statement, ONE accepted payload kind, `outcomes` as an ADDED key, bounds reused verbatim.**
+  **Legs (all executed):**
+  **(a) the statement places DATA at a string position** — `run_order_statement(nonce, steps_json,
+  max_nodes)` built like `report_agent_statement` (`beacon.rs:495-508`): a step label/arg containing
+  `'`, `\`, a newline and `</script>` round-trips intact and can never close the literal (unit leg);
+  the caller splits back out on decode.
+  **(b) `classify_payload` is UNCHANGED** — a beacon body carrying `appId` + `components` + `outcomes`
+  is the ONE kind (`installed.beacon.ingress` `accepted`); a body with `outcomes` but NO `components`
+  is `malformed`; a body of a NEW kind is `malformed` (there is no second arm).
+  **(c) the bounds are the shipped ones** — `BEACON_MAX_BYTES = 16384`, `BEACON_NONCE_TTL_MS =
+  BEACON_TIMEOUT_MS = 2000`, `BEACON_NONCE_STORE_CAP = 64`, `BEACON_MAX_NODES = 120` unchanged; the run
+  report projects ≤ `RUN_REPORT_MAX_NODES = 24` components beside ≤ `ORDER_RUN_MAX_STEPS = 8`
+  outcomes.
+  **(d) an oversize report is a TYPED failure** — a report past the cap surfaces as the record detail
+  token `report-oversize`, never as an empty success; `scheme.rs` is **NOT edited** (the route, the
+  nonce store and the bounds are reused verbatim).
+  **FAILS IF:** a new payload KIND or a second `classify_payload` arm appears; the statement concatenates
+  a step value into SOURCE (the hostile-literal leg reddens); an oversize report is silently dropped or
+  truncated into a success; `scheme.rs` differs from the base.
+  **Edge:** a nonce containing a quote; a report at EXACTLY the byte cap (accepted — the boundary
+  control); an app that reports an `outcomes` index the run never had (rejected, and the run names why);
+  a step whose label is 4 KB.
+
+- [ ] **F-19 [seam] (R-4c, ST-5) — a refusal crosses back as the SHIPPED code, and the absent case carries no key.**
+  **Expected:** an installed step the tier refuses yields `InstalledOrderStepOutcome.status: 'refused'`
+  with `detail` equal to the shipped wire spelling (`consent_required`, `action_not_declared`,
+  `action_not_grantable`, `scope_denied`, `caller_unknown`, `app_not_installed`) — the SAME code the
+  tier already emits, never a run-specific code; a PERFORMED step carries **no `detail` key** (absent,
+  never `null`, never `''`).
+  **FAILS IF:** a seventh code appears (`refusal_codes_are_the_six_wire_strings` reddens), a refusal is
+  reported as `failed` (the tier's decision is not a fault — R-4/authority point 4), or `detail: null`
+  is emitted.
+  **Edge:** a performed step beside a refused one in the same report; a refusal on the LAST step (the
+  halt path, `order-run` F-RUN-4).
+
+- [ ] **F-20 [seam] (R-1b, R-2h, ST-6) — the frontend seam rides the EXISTING pair, and its absent-`steps` shape is byte-identical to the shipped read.**
+  **Expected:**
+  **(a)** with `steps` ABSENT, the request payload emitted by `readInstalledAppSnapshot` /
+  `readInstalledOrderDeclarations` is byte-identical to the pre-change payload (`{requestId, appId}` —
+  no `steps` key at all), and the reply's `orders` behaviour is unchanged;
+  **(b)** with `steps` PRESENT, `runInstalledOrderSteps(appId, steps)` resolves an
+  `InstalledOrderRunResult` carrying `outcomes` (≤ 8) and `snapshotBound` present **iff** the reply's
+  `snapshot` came from the run report (`24`), absent otherwise;
+  **(c)** no new event pair, command or capability — the events are still
+  `fredo:installed-agent:request` / `:reply` (`shared/app-agent/index.ts:167-170` ↔
+  `beacon.rs:146-148`);
+  **(d)** the await is bounded by `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000` and settles as a TYPED
+  failure (the record detail token `step-timeout`), never as a silent zero.
+  **FAILS IF:** a `steps`-absent request gains a key (the read leg's wire contract changes for
+  everybody), `snapshotBound` is absent while the snapshot was bounded (the bound becomes unreadable —
+  an "exposes 24" claim), a timeout resolves as success, or a new event/command name appears.
+  **Edge:** a reply carrying `outcomes` with NO `snapshot`; an app that answers `ok:false` with a
+  `reason`; two runs in flight in the same turn (the requestId correlation separates them).
+
+- [ ] **F-21 [structural] (R-4c, AC-4 clause (e) retained by #3291) — the installed ACL is NOT widened: a construction proof over the named files, with a control that bites.**
+  **Expected:** an EMPTY diff over the five named paths — `installed_apps/scheme.rs`,
+  `installed_apps/dispatch.rs`, `installed_apps/authority.rs`, `installed_apps/scope.rs`, and every
+  file under `capabilities/` — against the spec branch's base (print the diffstat, it must be empty);
+  `DISPATCH_TABLE` **8** rows in order; `CapabilityId::ALL` **4** in order;
+  `CapabilityRefusalCode::ALL` **6** in order; `capabilities/` is still **5** files (directory listing,
+  never a Glob — G-024); `installed-app-commands.json` still `windows:["installed-*"]`,
+  `permissions:["allow-installed-app-invoke"]`, no `webviews`, no `core:*`.
+  **The control:** a COPY of the dispatch-table assertion with a planted 9th row must go RED (a
+  green pin that could not fail is not evidence).
+  **FAILS IF:** any of the five paths differs from base; a 9th dispatch row, a 5th capability id, a 7th
+  code or a 6th capability file appears.
+  **Edge:** a `hostAction` naming a table row is NOT a widening (the table is unchanged — the name is
+  the declaration's datum); a capability JSON reformat with identical semantics still fails the empty
+  diff (report it, do not wave it through).
+
+- [ ] **F-22 [seam] (R-4a, R-4b, ST-6) — the census swap: each declaration pairs with a REAL route, and the coverage assertion stays FAILABLE.**
+  **Expected:** `installedOrderExecutorFor(record)` returns
+  `{ kind: 'installed-host-instruction', actionId, mode }` with `mode: 'invoke'` iff the record carries
+  `hostAction` and `'local'` otherwise; the installed census (`readOrderExecutorsForTests(appId)`)
+  holds that descriptor per declared id; `assertOrderCoverageTotal()` PASSES over the real population
+  and THROWS `OrderCoverageError` for a planted declaration with no descriptor (the reddening control —
+  the assertion must still be able to fail, or the swap silently retired the invariant).
+  **FAILS IF:** `mode` is `'invoke'` for a record with no `hostAction` (an app-local step routed to the
+  capability relay — the named mutation: ignore the record's routing key), the coverage assertion
+  passes for an unpaired declaration (a tautology pinned green), or a record's id is not the descriptor's
+  key.
+  **Edge:** an empty declared set (nothing registered, no surface added); a descriptor for a record
+  whose `hostAction` names a table row the package does not declare (the tier decides per call — F-24);
+  the built-in census untouched.
+
+- [ ] **F-23 [live] (R-4b, R-4d, SC-2 pass+refuse) — the installed leg: refused without confirmation, executes WITH it, and BOTH attempts are recorded in DISTINCT shapes.**
+  **Fixture:** `qa3433-notes` installed and open in its own `installed-<id>` window (plan D-1).
+  **Attempt 1 (a dispatch that reaches the gate without a satisfying confirmation — the AC-4(b)
+  reddening control):** nothing runs; `application_data_read` on the app's declared table is
+  byte-identical before/after; the app's own window is unchanged; the record carries **one `refused`
+  entry per step** with the gate's own verdict `gateDecision: 'needs-confirmation'` (Convergence Ruling
+  8). **A zero-entry record here is the CANCEL's shape (`order-run` F-RUN-3) and is a FAIL on this row.**
+  **Attempt 2 (confirm):** the destructive step executes; the change is observable in the app's OWN
+  window (its rendered note count/text); the record carries a `performed` entry.
+  **Expected:** the two attempts' shapes are DISTINGUISHABLE in the record (one `refused` entry per
+  step, then a `performed` entry), R-4d satisfied by the refused attempt's own entries; the app's
+  persisted rows differ ONLY by attempt 2's change.
+  **FAILS IF:** the unconfirmed attempt changes anything, the refused attempt writes ZERO entries or a
+  single entry for a multi-step run, the refused attempt's outcome reads `performed`, or the change is
+  observable only in a step log (the human's screenshot decision: it must be visible in what the user
+  sees).
+  **Edge:** a stale grant from a DIFFERENT run (refused — `order-run` F-RUN-7); the app closed at
+  confirm time (the unaddressable refusal); an app-local step (`hostAction` absent) applying through
+  the DOM event and recording `performed` too; a 3-step run refusing at step 2, where steps 2 and 3
+  each owe a `refused` entry.
+
+- [ ] **F-24 [live] (R-4c — THE SECOND LIVE RECEIPT this spec cannot ship without) — a REAL refusal in a THIRD-PARTY installed app, carrying the EXISTING code, with the app UNCHANGED; and a consent revoked between two calls refuses the second.**
+  **Fixture:** `qa3433-notes`, open, declaring `high-risk.database-query` (so the `notes.query` step is
+  consent-gated). Consent state read from Settings → Installed apps (the shipped consent section used
+  by `installable-apps` F-7.18), and the document line's `mount=` recorded before anything.
+  **Leg 1 (the refusal):** run the `notes.query` step with the confirmation NOT satisfied (cancel the
+  dialog, then re-drive the same step through the app's own instruction path — the capability-scoped
+  channel is entered unchanged). **Expected:** the attempt is REFUSED, the refusal carries the shipped
+  `consent_required` (or `action_not_declared` for an undeclared capability) in the record's `detail`,
+  the app's data is byte-identical, and the rejection is visible as a refusal — never an empty success.
+  **Leg 2 (the re-read is REAL, not cached):** with the grant HELD, run the step once (it succeeds and
+  the result is observable); REVOKE the consent; run the SAME step again. **Expected:** the second call
+  refuses with `consent_required`, the app is unchanged by it, the record carries one `performed` and
+  one `refused` entry, and NO restart or window reload was needed (record the `mount=` before/after —
+  unchanged).
+  **FAILS IF:** the second call SUCCEEDS (consent cached — the authority the tier forbids), the code
+  is anything outside the shipped six, the app changes, or the refusal appears only in the host log
+  while the record shows a success.
+  **Edge:** the revoke landing between two steps of ONE run (the halt path, `order-run` F-RUN-4);
+  re-granting and calling again (succeeds — the re-read is real in BOTH directions, the positive
+  control); a declared-but-unconsented capability the app never invokes in the same run.
+
+- [ ] **F-25 [live] (R-4a, AC-4 clause (a)) — the installed READ action crosses the capability-scoped channel and changes nothing.**
+  **Fixture:** `qa3433-notes` open, `notes.list` (`read`, `hostAction: application_data_read`) in the
+  run, no confirmation rendered for a read-only run.
+  **Expected:** the app's declared table's rows are byte-identical before/after (an
+  `application_data_read` taken by the HOST, plus the app's own rendered count); `order-run` F-RUN-2's
+  no-dialog/no-grant clauses hold for this run; the record entry is `unchanged` (the vocabulary's
+  member for "ran and changed nothing" — `performed` on a read is a FAIL, because R-1b's outcome must
+  not claim a change); the crossing appears in `telemetry_spans` as an `installed.beacon.ingress`
+  attempt for that app.
+  **FAILS IF:** any persisted row changes, a dialog renders, a grant is minted/consumed, or the entry
+  claims `performed`.
+  **Edge:** a read run of THREE read steps; an `unknown` step beside the read (the run is `unknown`,
+  `order-run` F-RUN-8); the app's table empty (a `0` population is a reading here, not a failed drive —
+  say so, because the read's claim is "nothing changed", not "something was read").
+
+- [ ] **F-26 [structural] (R-4b, ST-6 — the retirement's durable rows, re-cut in the same pass) — `INSTALLED_ORDER_UNSHIPPED` is GONE and every durable row that asserted it is REWRITTEN.**
+  Instrument: the DURABLE sweep `.opencode/tests/installed-order/sweep-census-datum-retirement.ps1`
+  (ST-6's capsule ships it — the home is named so the receipt is re-runnable, G-457), run at the repo
+  root in text mode.
+  **Expected:** the token set `INSTALLED_ORDER_UNSHIPPED|InstalledOrderUnshipped|act-leg-not-shipped`
+  appears ZERO times in `apps/ui/src/shared/order/orderClassification.ts`,
+  `apps/ui/src/shared/order/index.ts` and `.opencode/tests/**` with the printed examined/excluded/hits,
+  and its `-PlantedToken` control reports the hit in a temp copy (non-vacuity); **this file's row F-5a
+  is REWRITTEN** — its expected census value is now the `InstalledOrderExecutorDescriptor`, and its
+  printed-receipt line `[installed-order F-5a] … executor={"kind":"unshipped",…}` in the #3291 run
+  record is annotated as a HISTORICAL receipt, not the current contract (a re-cut is a REWRITE, never
+  an annotation beside the sentence a reader follows, G-555); `apps/ui/src/shared/order/__tests__/
+  orderClassification.test.ts`'s and `shared/app-agent/__tests__/installedOrder.test.ts`'s rows naming
+  the retired datum are re-cut in the same pass.
+  **FAILS IF:** the token survives in product source or a durable suite, or a row asserts BOTH the
+  retired datum and the descriptor (two authorities for one census entry).
+  **Edge:** the barrel's export list (both names dropped); a doc sentence naming the retired datum
+  (`docs/ARCHITECTURE.md:1219` — ST-7's row, `order-run` F-RUN-14).
+
+---
+
 ## What a FAIL looks like
 
 A failing case is recorded with the command, its FULL output, the exit code and the tree condition
