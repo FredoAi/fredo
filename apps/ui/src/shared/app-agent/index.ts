@@ -494,14 +494,30 @@ export async function runInstalledOrderSteps(
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 5, ST-R5-1). `listen` returns a promise, so
+        // this handler is not registered with the bridge until the microtask after
+        // `listen()` was called. The host answers a refusal in the SAME millisecond
+        // it is asked (`{ok:false, reason:'not-open'}`), so an ask issued on the next
+        // statement leaves before the handler exists, the reply is dropped by the
+        // event plumbing, and only the backstop below can settle the run — naming a
+        // timeout the host never had. The `settled` guard keeps a stop after the
+        // backstop already fired from asking into a closed run.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, {
+          requestId,
+          appId: key,
+          steps: carried,
+        });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle as the
+        // typed no-report failure (never a throw, never a silent wait for the
+        // backstop to name a timeout nothing was addressed to).
+        finish(unrunnableResult(key, INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE));
       });
-
-    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, {
-      requestId,
-      appId: key,
-      steps: carried,
-    });
   });
 }
 
