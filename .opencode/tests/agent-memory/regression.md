@@ -1,0 +1,253 @@
+# agent-memory — Regression
+
+> "Must NOT change" baseline for the **agent-memory store (M1)** slice (issue #3142). Any FAIL is a
+> regression. Run on every testing phase that touches the storage layer, the ingest classifier path,
+> or the plugin emitter.
+>
+> **Verification policy: static-leaning, with live corroboration where the invariant is a runtime
+> fact.** These rows assert that something is UNCHANGED, so most are provable from committed source
+> and the committed suites. Where the invariant is a behaviour of the running store (the tombstone
+> gate, `'unscoped'` unreadability, the classifier's terminal derivation) the executor runs the
+> integration leg or the live drive named in the row.
+>
+> **HD-2 amendment (2026-11-26): R-9 was RE-CUT and R-16..R-18 were ADDED.** ST-7 edits
+> `crates/telemetry-domain/src/attrs.rs` and `crates/telemetry-domain/src/classifier/agent.rs`, which
+> the original baseline declared untouched — the old absolute "any diff to `attrs.rs` is a FAIL"
+> would now fail a **correct** build, so R-9 states the confined-and-justified shape instead (one new
+> helper, every existing extract rule byte-identical), with the old contract quoted. R-16..R-18 pin
+> what HD-2 must preserve.
+>
+> **Every invariant names its CONSTRUCTION SITE and its OWNER (G-514).** "X stays green" is not a
+> work item — each row states which artifact/call/seam produces the invariant's precondition, which
+> sub-task owns keeping it, and the re-point line where this change alters that precondition.
+>
+> **Tree-currency (re-pointed 2026-12-13).** The classifier and its classification RULES moved out of
+> `apps/tauri/src-tauri/src/infrastructure/rtdb/` into the **`telemetry-domain`** crate
+> (`apps/tauri/src-tauri/crates/telemetry-domain/src/`): `attrs.rs`, `merge.rs`, `rows.rs`,
+> `event.rs` moved with it and `ingest.rs` was split into
+> `classifier/{mod,agent,session,turn,tool,relationship}.rs` — **`infrastructure/rtdb/ingest.rs` no
+> longer exists**. Rows below cite the current paths; a line number is only cited where it was
+> re-read against the tree, otherwise the citation carries *verify against main at implementation
+> time*. No row binds to a #3244 module.
+
+## Must NOT change (regression invariants)
+
+- [ ] **R-1 — the tombstone contract: delete stamps `deleted_at` AND writes the tombstone in ONE transaction, and the writer skips tombstoned `(project_id, content_key)`.**
+  **Construction site:** `MemoryStore::delete` (ST-2, `infrastructure/storage/memory_store.rs`) emits
+  the `deleted_at` UPDATE and the `memory_tombstones` INSERT in a single `sqlx` transaction; the
+  tombstone gate lives in the projection's pre-insert filter (ST-4, `memory_projection.rs`), reading
+  `memory_tombstones` before every `insert_records`.
+  **Owner:** ST-2 (the atomic delete) + ST-4 (the gate that honours it).
+  **Precondition this change alters:** none — both are NEW in this slice. This row exists so a later
+  refactor cannot split the pair.
+  **Executable leg:** `FREDO_TEST_PG=1 cargo test --locked --test memory_projection_e2e -- tombstone`
+  (ST-5's deliverable). A delete whose tombstone lands in a SEPARATE statement is a FAIL even if the
+  final state matches — the window is the bug.
+  **FAIL:** `deleted_at` set with no tombstone row, a tombstone written outside the delete's
+  transaction, or a re-run that resurrects the row.
+
+- [ ] **R-2 — `'unscoped'` rows are STORED but unreadable by every helper, including a query for the literal `'unscoped'`.**
+  **Construction site:** `UNSCOPED_PROJECT_ID = "unscoped"` and the refusal inside
+  `MemoryStore::read_records` / `read_record` (ST-2). It must be a guard **inside the one read path**,
+  never a second read path — a separate "scoped" query would leave `read_records('unscoped')`
+  reachable.
+  **Owner:** ST-2 (the refusal) + ST-3 (`resolve_project_id` writes the literal, never an empty
+  string).
+  **Precondition this change alters:** none — new. Later specs (#3143's read path) must inherit the
+  refusal rather than re-implement it.
+  **Executable leg:** the suite leg `-- unscoped`; quote each helper's 0 count.
+  **FAIL:** any helper returning an `'unscoped'` row, an empty-string `project_id` accepted by
+  `NOT NULL`, or the refusal implemented as a second read path.
+
+- [ ] **R-3 — the frozen refusal-code vocabulary is untouched.**
+  **Construction site:** `InstalledAppRefusalCode::ALL` — the frozen 22-code vocabulary declared at
+  `applications/installed_apps/mod.rs:165` (*verify against main at implementation time*), surfaced to
+  consumers through the `x-fredo-refusal-codes` manifest extension
+  (`applications/installed_apps/manifest.rs:2087`) and pinned by the schema assertions at
+  `manifest.rs:2174` and `scheme.rs:1362` ("the bootstrap must not author the host's refusal code").
+  **Owner:** **nobody in this slice** — and that is the point. #3142 adds no refusal code (it ships no
+  IPC surface and no installed-app path). The invariant is that no capsule quietly extends this
+  vocabulary while adding the memory store.
+  **Precondition this change alters:** none. A new code here would be a vocabulary change belonging to
+  the Product Owner, never a silent extension (G-505).
+  **FAIL:** any diff to `InstalledAppRefusalCode`, to `x-fredo-refusal-codes`, or to the two pins
+  above.
+
+- [ ] **R-4 — `PG_TELEMETRY_DDL` and `PG_RTDB_ROWS_DDL` are byte-unchanged.**
+  **Construction site:** `PG_RTDB_ROWS_DDL` (`infrastructure/storage/engine.rs:457`) and
+  `PG_TELEMETRY_DDL` (`engine.rs:533`), both *verify against main at implementation time*. The memory
+  DDL lands as a NEW const beside them (`PG_MEMORY_DDL`), registered as the third slice-3 initializer
+  in `register_slice3_pg_schema_inits` (`engine.rs:614-617`).
+  **Owner:** ST-1 (it edits `engine.rs` and is the only capsule allowed to).
+  **Re-point line (G-514) — this change DOES alter a neighbouring precondition:** the count test
+  `register_slice3_pg_schema_inits_registers_one_init_per_store` (`engine.rs:1121-1131`, currently
+  asserting **2**) MUST be re-cut to assert **3** by ST-1 in the same landing. A `cargo check`-clean
+  tree that leaves it at 2 reddens the suite — expected work, not a discovery (G-512).
+  **FAIL:** any byte change inside the two existing DDL consts, or a count test still asserting 2.
+
+- [ ] **R-5 — no second DDL source: the memory tables are created ONLY by `PG_MEMORY_DDL`.**
+  **Construction site:** the single `PG_MEMORY_DDL` const + `ensure_memory_schema_on_pg`, registered
+  in `register_slice3_pg_schema_inits`. There is no runtime `CREATE TABLE` for memory anywhere else and
+  no `application_data` table (its declared columns cap at TEXT/INTEGER/REAL/BLOB and cannot carry
+  `tsvector`, generated columns or `SET STORAGE`).
+  **Owner:** ST-1 (the DDL) + ST-2 (`ensure_schema` delegating to it, never authoring its own).
+  **Evidence allowlist (G-431) — scoped so the proof cannot count itself:** the `CREATE TABLE` scan
+  runs over **product source only** (`apps/**`) and must find the `memory_records` statement exactly
+  **once**. It **excludes** `.opencode/tests/agent-memory/**` (this suite records the DDL as an
+  expectation) and `docs/**` (`ARCHITECTURE.md` names the tables by ST-1's doc contract) — a
+  repo-wide "exactly once" would self-hit and be unsatisfiable as written. Quote the scanned file
+  count beside the hit count (G-441).
+  **FAIL:** a second `CREATE TABLE.*memory_records` in product source, or a test-only DDL path that
+  production uses.
+
+- [ ] **R-6 — no `pgvector`, no external vector DB, no second process for storage.**
+  **Construction site:** `apps/tauri/src-tauri/Cargo.toml` — verified to contain **no** `pgvector`
+  dependency today. The DDL declares `embedding BYTEA` (populated in a later slice), and the
+  embeddings columns are declared-and-unpopulated, which is what makes the dependency unnecessary.
+  **Owner:** ST-1 (DDL) + ST-4 (the projection, which must not embed).
+  **Precondition this change alters:** none. This is a forbidden-change invariant carried from the
+  backlog's `research/41` §5 non-goals.
+  **FAIL:** a `pgvector`/vector-DB dependency added, an embedding column typed as a vector, or a
+  second storage process/`llama-server` spawn.
+
+- [ ] **R-7 — the store stays a SIBLING over the shared `EngineHandle`: reads inside `begin_read_only`, writes on the shared pool, no private connection/pool/process.**
+  **Construction site:** `MemoryStore { engine: Arc<EngineHandle> }` (ST-2, `memory_store.rs`),
+  mirroring `SpanStore` (`span_store.rs:77-86`). Reads route through
+  `begin_read_only(pool)` (`engine.rs:163-169`); the ONE pool is built at `engine.rs:345` on the
+  background task and installed once into the handle (`EngineHandle::install`, `engine.rs:211-216`,
+  swap-once/first-wins). No `PgPoolOptions::new()` may appear in `memory_store.rs` — the only shipped
+  constructors are `engine.rs:345`, `db_client/connect.rs:353` and
+  `llm_server/…/persist.rs:152`.
+  **Owner:** ST-2.
+  **Precondition this change alters:** none — the seam already exists and is used by both sibling
+  stores.
+  **Executable leg:** the live count
+  `SELECT count(*) FROM pg_stat_activity WHERE datname='fredo' AND backend_type='client backend' AND pid <> pg_backend_pid()`
+  must be ≤ `PG_POOL_MAX_CONNECTIONS` (8) with the probe's own backend excluded.
+  **Instrument limit, stated (G-469):** `application_name` is set nowhere in the crate, so
+  `count(DISTINCT application_name)` cannot discriminate one pool from three — do not use it as the
+  one-pool proof; use the source plus the bounded count.
+  **FAIL:** a private connection/pool, `MemoryStore::open` dialling its own URL, a read outside
+  `begin_read_only`, or a backend count above the cap.
+
+- [ ] **R-8 — the single canonical-upsert observer install is unchanged in CARDINALITY and placement.**
+  **Construction site:** `install_row_upsert_observer(Arc::new(ApplicationDataUpsertObserver { … }))`
+  in `lib.rs:806-809` (*verify against main at implementation time*) — exactly ONE call, a direct
+  depth-0 statement of the Tauri setup closure, never gated by a subscription or an open UI.
+  **Owner:** **ST-5** (it re-cuts the guard and adds the memory member to the composite).
+  **Re-point line (G-514) — this change DOES alter the composite:** the guard
+  `tests/feature_data_while_closed.rs:132-180` asserts the composite feeds `watches.on_canonical_row`
+  and `engine.on_row_upsert`; ST-5 adds the memory member to the SAME composite and re-cuts the
+  guard's positive assertions in the same landing. The install COUNT stays exactly 1 — the memory
+  member must never become a second `install_row_upsert_observer(` call.
+  **FAIL:** a second install call, an install moved behind a gate or into a nested block, or the
+  guard red without being re-cut.
+
+- [ ] **R-9 — the ingest classifier's extraction rules are untouched — RE-CUT BY HD-2: `attrs.rs` GAINS ONE HELPER and no extract rule changes.**
+  **The old text, quoted because it is no longer true:** *"the ingest classifier's extraction rules are untouched: `rtdb/attrs.rs` does not change. … **FAIL:** any diff to `rtdb/attrs.rs` in this spec's landing."*
+  **That FAIL condition is now WRONG and would fail a correct build**, because HD-2 assigns the helper's home to ST-7 (`row_event_state_from_op` + its pins, in `crates/telemetry-domain/src/attrs.rs` or beside `span_timing_ns` in `crates/telemetry-domain/src/classifier/agent.rs` — ONE of the two, never a second parse). The re-cut invariant, stated in a form that can still fail:
+  **Construction site:** `crates/telemetry-domain/src/attrs.rs` is the ONE shared extract implementation (NFR-6) — the live classifier and the canonical backfill both call it. AC-5's project emission lives in the **plugin** (ST-6) and its resolution in `memory_project.rs` (ST-3), so neither needs `attrs.rs`.
+  **The re-cut invariant:** `attrs.rs` may gain **exactly one new function** — ST-7's row-state helper — **plus** its `#[cfg(test)]` pins. **Every existing extract rule must remain byte-identical**, and `req_11_event_state_from_span` in particular must keep its own contract unchanged for non-session spans (`crates/telemetry-domain/src/attrs.rs:718-727` — re-read; it still tests `endTimeUnixNano` by **presence**, which is why R-17's zero-read guard may not reuse it verbatim).
+  **Owner:** **ST-7** (the one permitted addition). No other capsule may touch this file.
+  **FAIL:** a second symbol added to `attrs.rs`; any byte change to an existing extract function (especially `req_11_event_state_from_span`, `resolve_op_name`, `otlp_attrs_to_payload`, `resolve_provider_token`); or a change that forks a shared rule rather than adding the row-state helper.
+
+- [ ] **R-10 — `telemetry_purge` still deletes exactly the three telemetry tables and nothing else.**
+  **Construction site:** `SpanStore::purge_all` (`span_store.rs:265-285`,
+  *verify against main at implementation time*) issues exactly three `DELETE`s —
+  `telemetry_spans`, `telemetry_metrics`, `telemetry_logs` — and `telemetry_purge`
+  (`applications/telemetry/commands.rs:26-30`) calls it.
+  **Owner:** **no capsule in this slice.** This is a recorded LIMITATION, not something #3142 fixes:
+  a memory row survives the purge, and `docs/SECURITY.md`'s retention sentence is corrected by ST-1
+  (G-398). The purge-dialog copy fix is deferred to **#3143**.
+  **What this row grades:** the purge's SCOPE is unchanged — it must not START deleting `memory_*`
+  in this slice (that would silently destroy retained memories), and it must not STOP deleting the
+  three telemetry tables. Quote the observed behaviour.
+  **FAIL:** a `memory_*` DELETE added to `purge_all` in this slice, or a telemetry table dropped from
+  it.
+
+- [ ] **R-11 — no new `gen_ai.*` attribute outside the OTel GenAI registry.**
+  **Construction site:** `crates/telemetry-domain/src/attrs.rs` (extraction) + the plugin's `genai-conventions.ts` and
+  `telemetry-constants.ts` (emission). The project-identity carrier is deliberately **flat and
+  non-`gen_ai.*`** — `project.id` / `project.directory` (`ATTR_PROJECT_ID` / `ATTR_PROJECT_DIRECTORY`,
+  ST-3/ST-6).
+  **Owner:** ST-6 (emitter) with ST-3 (constants).
+  **Precondition this change alters:** none — the carrier is additive and namespaced outside the
+  registry, so the registry-vocabulary rule is satisfied by construction.
+  **FAIL:** any `gen_ai.*` key invented for project identity, or a registry key emitted under a
+  retired name (`gen_ai.system` instead of `gen_ai.provider.name`).
+
+- [ ] **R-12 — build hygiene: `cargo check` 0 warnings, clippy clean, no `#[allow(...)]`, `anyhow::Result` throughout.**
+  **Construction site:** the crate's own gates — `cargo check` and
+  `cargo clippy --locked -- -D warnings` from `apps/tauri/src-tauri/`, plus `cargo test --locked`.
+  **Owner:** every capsule, verified per developer receipt.
+  **FAIL:** any warning, a clippy error, an added `#[allow(...)]`, or a red test. `cargo check` alone
+  does NOT clear the gate.
+
+## Linked suites (overlapping surface — run alongside)
+
+- [ ] **R-13:** inherit and run `.opencode/tests/postgres-stores/regression.md` — the store engine
+  seam, the shared pool, and the RTDB row-pipeline preservation contract (it pins the write-behind
+  constants, the sole emission path, and merge/seq semantics this slice must not disturb).
+- [ ] **R-14:** inherit and run `.opencode/tests/application-data/regression.md` — the dynamic-identifier
+  surface and the declared-table read/watch/write layer, which shares the `EngineHandle` this store
+  becomes a third sibling of.
+- [ ] **R-15:** re-run `.opencode/tests/opencode-plugin/functional.md` F-23..F-45 legs that assert the
+  emitted key vocabulary (the V2 port contract). AC-5's emission is ADDITIVE, so those PASSes must
+  stay green — a changed existing attribute is a regression, not an addition.
+
+## HD-2 classifier invariants (added by the 2026-11-26 amendment pass — ST-7)
+
+> **Why these are REGRESSION rows and not functional ones.** They assert a behaviour that must hold
+> **after** the change, guarding against the change being made wrongly or being reverted by accident.
+> HD-2 is the one part of this slice that edits the shared ingest classifier, so its invariants are
+> the ones a later refactor is most likely to break silently.
+
+- [ ] **R-16 — an `OP_SESSION` row derives its state from span timing, and the old blanket `Init` pin is DELIBERATELY re-cut (not silently flipped).**
+  **Old contract, quoted (this is what the tree did before ST-7):** `let event_state = if op_name == OP_SESSION { EventState::Init } else { req_11_event_state_from_span(span) };` (`infrastructure/rtdb/ingest.rs:508-512` — **that file no longer exists**; today's equivalent is `crates/telemetry-domain/src/classifier/agent.rs:139-144`) — every span that resolved to `OP_SESSION` produced `RowState::Init` **however complete the span**, so no OTLP-derived agent-session row was ever terminal.
+  **New contract:** a new helper `row_event_state_from_op(span, &op_name)` decides the **row** state; for `OP_SESSION` it yields `Response` iff the span has a real end time, and it defers to the existing helper byte-identically for every other op. `row_state_of` receives that value at the row build (`crates/telemetry-domain/src/classifier/agent.rs:335`, applied at `:346`).
+  **The pins that MUST be re-cut in the same landing (named; a silent flip is a defect):**
+  `tests/copilot_capture_pg.rs:344` `assert_eq!(session.state, RowState::Init)` → `RowState::Response`, with a comment recording that the pin was REQ-609's **delivery** contract and is now row-scoped; and `attrs.rs`'s `is_subagent_span_and_req_11_state_pins` (`crates/telemetry-domain/src/attrs.rs:1218-1232`), whose two existing assertions on `req_11_event_state_from_span` stay **verbatim** while the new helper's pins are added beside them (`OP_SESSION` + completed → `Response`; `"0"` → `Init`; absent → `Init`; non-numeric → `Init`).
+  **Construction site:** `crates/telemetry-domain/src/attrs.rs` (helper + its `#[cfg(test)]` module) and `crates/telemetry-domain/src/classifier/agent.rs` (the row-state derivation only).
+  **Owner:** **ST-7.**
+  **FAIL:** `tests/copilot_capture_pg.rs:344` still asserting `Init` (a red suite, not a discovery); any diff to `row_state_of` (`crates/telemetry-domain/src/classifier/mod.rs:532-539`), the correlation-minting path (`classifier/mod.rs:405-491`) or the composite copy (`classifier/session.rs:53-67`); or a completed `OP_SESSION` span yielding anything but `Response`.
+
+- [ ] **R-17 — the ZERO-READ guard: a missing, non-numeric, or `0` end time is NOT completed.**
+  **Why this row exists (the defect it prevents):** `req_11_event_state_from_span` tests `endTimeUnixNano` by **presence** (`.is_some()`, `crates/telemetry-domain/src/attrs.rs:718-727`), and the classifier's input is protobuf→JSON with `with-serde` (`Cargo.toml:99`), where an **unended** `uint64` serializes as `"0"`. A naive reuse of that helper therefore marks **every in-flight session complete on its first export** — a worse bug than the one HD-2 fixes, and silent.
+  **The invariant:** the `OP_SESSION` arm treats a missing key, a non-numeric value, and the string `"0"` all as **NOT completed**, mirroring `span_timing_ns`'s own `ns == 0 → None` rule (`crates/telemetry-domain/src/classifier/agent.rs:475-491`, guard at `:485-487` — re-read) so the row `state` and `ended_at_ns` agree by construction.
+  **Construction site:** `row_event_state_from_op` (`attrs.rs`, or beside `span_timing_ns` in `classifier/agent.rs`) — the guard lives in the helper, not at the call site, so it cannot be bypassed.
+  **Owner:** **ST-7.**
+  **Executable legs:** the four unit pins above **plus** functional **F-18** (the live two-phase control).
+  **FAIL:** a `"0"` end time yielding `Response`; or a `"0"` end time starting a projection (F-18 phase 1 count ≥ 1).
+
+- [ ] **R-18 — the HD-2 blast radius: every consumer of `agent_session_rows.state` is dispositioned, and REQ-609 keeps its subject.**
+  **Why:** ST-7 moves the `state` of every span-derived agent row from `Init` to `Response`, and that value is read by shipped declarations. A change without a per-surface disposition is the defect HD-2 deliverable 4 exists to prevent.
+  | Surface | Disposition | What the tester verifies |
+  |---|---|---|
+  | `application_data/session_rollup.rs:632` — `terminal_states: [Response, Timeout]` | **UNCHANGED — re-validated** | The config filters **chat** rows for `visible_turn_count` (`compute_facts` `:246-255` reads `chat.state`), not agent rows; `Response` is already a member, so the predicate cannot change. **Verify the literal is byte-identical** — no edit is the correct outcome, and its absence is not an omission. |
+  | `application_data/declaration.rs:570` — the same literal (registry default) | **UNCHANGED — re-validated** | Identical reasoning, same field, same consumer. Byte-identical. |
+  | `apps/ui/src/applications/mission-monitor/lib/dataDeclaration.ts:63` — `terminalStates: ['Response','Timeout']` | **UNCHANGED — re-validated** | Frontend echo of the same declared rollup; it consumes the rollup, not agent rows. Byte-identical. |
+  | `infrastructure/telemetry/mod.rs:292-296` — the REQ-609 comment | **UNCHANGED — subject explicitly preserved** | Its subject is the **event-path** `EventState` (the ECE delivery contract), not the classifier's row `state`; HD-2 scopes the change to row derivation. **Verify ST-7 made NO edit to this file**, and that the comment still describes its own (unchanged) path truthfully. |
+  | `useMissionMonitor` / `rowDerivation.ts` agent-session node builders | **CLOSED — provably unaffected (re-validated by the tester)** | HD-2.3 ran this check instead of deferring it: `useMissionMonitor.ts:4` imports only `ChatRow, ToolUseRow` (no `AgentSessionRow`), so **no UI surface ever receives an agent row** and `chatRowStatus(row: ChatRow)` (`rowDerivation.ts:174`) never sees one. The tester re-runs the same read and records it; a changed import is the FAIL. |
+  | `rtdb/store.rs:254-261` + `crates/telemetry-domain/src/rows.rs:36-42` — the `Timeout` vocabulary | **UNAFFECTED** | No new `RowState` variant is introduced; a completed span yields `Response`, and the span path still derives no `Error` for sessions. `Timeout`'s unreachable status is unchanged by HD-2. |
+  **Owner:** **ST-7** (the dispositions) — the tester only verifies them.
+  **Executable leg:** `cargo test --locked` (the re-cut capture test + the attrs pins green) and, for the UI row, a static read of the two import sites named above.
+  **FAIL:** any edit to a "UNCHANGED — re-validated" surface; `AgentSessionRow` appearing in `useMissionMonitor.ts`'s import; `tests/copilot_capture_pg.rs:344` still `Init`; or an audit that finds ST-7 edited `telemetry/mod.rs`.
+
+## Suite-level pass/fail
+
+PASS = R-1..R-18 green. Any split delete/tombstone, any readable `'unscoped'` row, a touched refusal
+vocabulary, a byte change in `PG_TELEMETRY_DDL`/`PG_RTDB_ROWS_DDL`, a second DDL source, a
+`pgvector`/vector-DB dependency, a private connection or second pool, a second observer install,
+**more than the ONE permitted addition to `crates/telemetry-domain/src/attrs.rs` (R-9's re-cut)**, a `memory_*` delete inside
+`telemetry_purge`, a new non-registry `gen_ai.*` key, **a `"0"`/absent end time yielding `Response`
+(R-17)**, **an unre-cut `tests/copilot_capture_pg.rs:344` or a missing HD-2 disposition (R-16/R-18)**,
+or any build warning = **FAIL**.
+
+> **Two notes that keep this section honest after HD-2.**
+> **(1) `attrs.rs` is no longer absolutely untouchable.** It was, before the human's decision;
+> R-9's re-cut replaces the absolute ban with a confinable one because ST-7 legitimately owns one new
+> function there. A tester who greps this file for "any diff" and fails on ST-7's helper is applying a
+> superseded rule — the re-cut row governs.
+> **(2) A green regression suite is not evidence of the feature.** R-16..R-18 can all pass while the
+> projection produces nothing; that is `functional.md` F-16/F-17's job. Never let this file's PASS
+> stand in for them.
