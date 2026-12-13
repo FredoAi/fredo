@@ -210,23 +210,35 @@
 
 - [ ] **F-RUN-9 `[structural]` — the retired funnel symbols are ABSENT from product source, and the durable rows asserting them are RE-CUT in the same round.**
   Instrument: the DURABLE sweep `.opencode/tests/order-classification/sweep-order-funnel-retirement.ps1`
-  (ST-3's capsule ships it there — G-457 names the home, so the receipt is re-runnable), run at the repo
-  root in text mode with comments and string text stripped and `node_modules` excluded, over
-  `beginOrderTurn|endOrderTurn|readOrderTurn|resetOrderTurnForTests|admitToTurn|recordTurnStep|OrderTurnState`.
-  **Expected:** the sweep prints examined / excluded / hits and reports **0** hits in product source
-  at the named spec tip (the round names the commit); the durable re-cut set is LANDED before the
-  verdict — `.opencode/tests/order-classification/functional.md` **F-C12** rewritten to the run's halt
-  (`OrderRun`'s refusal arm) with its old text preserved in the row's history note, and
-  `apps/ui/src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`'s funnel rows rewritten (the
-  file's `:32,36,37,38,114,164,568,571,598,607,634,637,658,664,683,693,706,712,733,745,746,762,764,765,766,777,782,793,798,813`
-  hits). **The non-vacuity control:** the same sweep run over a COPY with one token planted in a
-  product file must report a hit and exit non-zero.
-  **FAILS IF:** any retired symbol survives in product source; a suite row still ASSERTS the funnel
-  behaviour (a re-cut is a REWRITE, never an annotation beside the sentence a reader follows, G-555);
-  or the sweep reports `0` hits with a `0` examined count (a failed drive).
-  **Edge:** a comment-only mention (the sweep strips comments — state the text mode so a correct tree
-  is not reddened); `dispatchOrderSelection` surviving as the single-selection WRAPPER (binding name —
-  it is not retired, only superseded).
+  — **authored by QA in the round-2 pass** (the row and its instrument ship together: G-457 names the
+  committed home so the receipt is re-runnable). **The TESTER executes it** (QA holds no generic shell):
+  `powershell -File .opencode/tests/order-classification/sweep-order-funnel-retirement.ps1` at the repo
+  root (add `-Root <path>` only to point it elsewhere; `-PlantedToken <symbol>` defaults to the first of
+  the seven).
+  **Expected:** the sweep prints, per root, `PRODUCT ROOT: <n> file(s) read, <m> excluded` then
+  `PRODUCT SOURCE: <n> file(s) examined, <m> excluded, expected 0 hit line(s)`, and reports **0** hits
+  in product source at the named spec tip (the round names the commit) — over
+  `beginOrderTurn`, `endOrderTurn`, `readOrderTurn`, `resetOrderTurnForTests`, `admitToTurn`,
+  `recordTurnStep`, `OrderTurnState`, in TEXT MODE with comments and string literals stripped
+  (`node_modules`, `target`, `dist`, `build`, `gen`, `.git` excluded and counted). Durable mentions under
+  `.opencode/tests/**` are **reported, never counted as product** (`DURABLE MENTION (reported, not a
+  violation) <path>:<line> :: <symbol>`) — a row must name what it retires. The durable re-cut set is
+  LANDED before the verdict — `.opencode/tests/order-classification/functional.md` **F-C12** rewritten to
+  the run's record, and `apps/ui/src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`'s funnel rows
+  rewritten (the file's `:32,36,37,38,114,164,568,571,598,607,634,637,658,664,683,693,706,712,733,745,746,762,764,765,766,777,782,793,798,813`
+  hits — **the TS half is product-tree work QA cannot perform; a surviving funnel row there is reported
+  to the developer, never edited by QA**).
+  **The control arms (fail closed, `NOT RUN` = exit 2):** the matcher FIRES on a planted symbol
+  (`CONTROL: planted=… -> <k> hit(s), expected > 0`), a COMMENT mention stays SILENT, and a STRING mention
+  stays SILENT — so "0 hits" cannot be produced by a matcher that never ran or by one that ignores the
+  text mode. A `0`-examined population is `NOT RUN`, never green.
+  **FAILS IF:** any retired symbol survives in product source (outside comments/strings); a suite row
+  still ASSERTS the funnel behaviour (a re-cut is a REWRITE, never an annotation beside the sentence a
+  reader follows, G-555); the sweep reports `0` hits with a `0` examined count; or the control arms do not
+  fire / a comment or string mention reddens.
+  **Edge:** a comment-only mention (silent BY DESIGN — the text mode is the contract); a test title
+  quoting a symbol (silent for the same reason); `dispatchOrderSelection` surviving as the
+  single-selection WRAPPER (a binding name — NOT retired, and deliberately outside the pattern set).
 
 ## The live receipt this spec cannot ship without
 

@@ -1,0 +1,152 @@
+{
+  "description": "Committed expected-output manifest for the Spec #3433 order fixtures. Read each fixture id, its declaration table and (for the v2 sibling) its refusal code and field from HERE. The sha256 pins are written by the FIRST --write-expected run on a checkout (QA authors this file but cannot execute node); --verify REFUSES (exit 2) while any pin is null and exits 1 on a mismatch.",
+  "generator": ".opencode/tests/installable-apps/fixtures/build-order-fixtures.mjs",
+  "schemaVersion": 1,
+  "pinned": false,
+  "dispatchableHostActions": [
+    "application_data_read",
+    "application_data_write",
+    "application_data_delete",
+    "application_data_declare",
+    "db_query_execute",
+    "db_result_page",
+    "pg_database_reset",
+    "spawn_terminal_session"
+  ],
+  "zipPolicy": {
+    "method": "stored (0)",
+    "dosTimestamp": "1980-01-01T00:00:00 (dosTime 0x0000, dosDate 0x0021)",
+    "entryOrder": "fredo-app.json, index.html, main.js"
+  },
+  "declarations": [
+    {
+      "id": "notes.list",
+      "risk": "read",
+      "undoable": false,
+      "hostAction": "application_data_read",
+      "consequence": null,
+      "args": []
+    },
+    {
+      "id": "notes.query",
+      "risk": "read",
+      "undoable": false,
+      "hostAction": "db_query_execute",
+      "consequence": null,
+      "args": [
+        {
+          "name": "connectionId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "notes.create",
+      "risk": "changing",
+      "undoable": true,
+      "hostAction": "application_data_write",
+      "consequence": null,
+      "args": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "notes.purge",
+      "risk": "destructive",
+      "undoable": false,
+      "hostAction": "application_data_delete",
+      "consequence": "Every note in this app is deleted, permanently.",
+      "args": []
+    },
+    {
+      "id": "notes.archive-purge",
+      "risk": "destructive",
+      "undoable": false,
+      "hostAction": null,
+      "consequence": "Every archived note is removed for good; the archive cannot be rebuilt.",
+      "args": []
+    },
+    {
+      "id": "notes.focus",
+      "risk": "changing",
+      "undoable": true,
+      "hostAction": null,
+      "consequence": null,
+      "args": [
+        {
+          "name": "noteId",
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "qa3433-notes",
+      "displayName": "QA3433 Notes",
+      "version": "1.0.0",
+      "manifestVersion": 3,
+      "file": "qa3433-notes-1.0.0.zip",
+      "bytes": null,
+      "sha256": null,
+      "expects": null,
+      "expectsStage": "none (installs and runs)",
+      "entries": [
+        {
+          "name": "fredo-app.json",
+          "bytes": null
+        },
+        {
+          "name": "index.html",
+          "bytes": null
+        },
+        {
+          "name": "main.js",
+          "bytes": null
+        }
+      ]
+    },
+    {
+      "id": "qa3433-notes-v2-routed",
+      "displayName": "QA3433 Notes (v2 routed)",
+      "version": "1.0.0",
+      "manifestVersion": 2,
+      "file": "qa3433-notes-v2-routed-1.0.0.zip",
+      "bytes": null,
+      "sha256": null,
+      "expects": "manifest_unknown_field",
+      "expectsStage": "install",
+      "expectsField": "capabilities.orderActions[0].hostAction",
+      "entries": [
+        {
+          "name": "fredo-app.json",
+          "bytes": null
+        },
+        {
+          "name": "index.html",
+          "bytes": null
+        },
+        {
+          "name": "main.js",
+          "bytes": null
+        }
+      ]
+    }
+  ]
+}

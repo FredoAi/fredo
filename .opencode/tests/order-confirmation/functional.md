@@ -27,8 +27,14 @@
 > F-RUN-5) and the ticker's ONE settle sentence (`order-run` F-RUN-11). The dialog's per-step hooks are
 > `data-order-step-index` and `data-order-step-risk`, both READ-ONLY.
 >
-> **Row ids are PROVISIONAL** (`F-CF-1`..`F-CF-7`), reserved at
+> **Row ids are PROVISIONAL** (`F-CF-1`, `F-CF-1b`, `F-CF-2`..`F-CF-4`), reserved at
 > `6c027efe2d6b2f0293c6aae434815a47b4d4aab4` (G-549).
+>
+> **The complete authored row set is FIVE rows:** `F-CF-1`, `F-CF-1b`, `F-CF-2`, `F-CF-3`, `F-CF-4`.
+> The planning prose's range (`F-CF-2`..`F-CF-7`) is STALE — it was written before the rows were
+> authored, and rounds 1–2 confirmed the set: FIVE rows, each mapped to a requirement in this file's
+> mapping table with no gap and no lost row. A verdict that hunts for `F-CF-5`/`F-CF-6`/`F-CF-7` is
+> reading the stale range, not a missing row (ruling recorded by the Architect in the round-2 Fix Plan).
 
 ---
 
@@ -77,18 +83,27 @@
 ## R-2b — the consequence sentences, painted AND in the accessible description
 
 - [ ] **F-CF-2 `[live]` — every irreversible step's declared `consequence` is shown, and the dialog's accessible description includes every such sentence in the run.**
-  Drive a run with TWO irreversible steps, each declaring its own consequence (the fixture's
-  `notes.purge` and a second destructive action, or the same action twice with the same sentence).
-  **Expected:** `[data-testid="fredo-order-confirmation-consequence"]` text contains each declared
-  sentence VERBATIM; `aria-describedby` on `fredo-order-confirmation` resolves to a node whose text
-  contains EVERY such sentence (read the computed attribute AND the referenced node's text); an
-  `undoable: true` step and a `read` step contribute NO consequence text (their declarations carry
-  none).
+  Drive a run with TWO irreversible steps, each declaring **its own DIFFERENT** sentence. **The two
+  declarations are named, and they are the fixture's own** (`qa3433-notes`, authored by
+  `build-order-fixtures.mjs`):
+  - **`notes.purge`** — `destructive`, `undoable: false`, consequence
+    `Every note in this app is deleted, permanently.`
+  - **`notes.archive-purge`** — `destructive`, `undoable: false`, **app-local (no `hostAction`)**, its own
+    DIFFERENT consequence `Every archived note is removed for good; the archive cannot be rebuilt.`
+  The distinction is what makes the row FAILABLE: with ONE sentence, "only the first was included" and
+  "all of them were included" print the SAME text, so the named mutation `consequences[0]` could not
+  redden. The generator's own catalog self-check pins that the two sentences are non-empty and DISTINCT
+  (`.opencode/tests/installable-apps/fixtures/build-order-fixtures.mjs` → `catalogProblems()`), so a
+  fixture that collapsed them would be red before this row ran.
+  **Expected:** `[data-testid="fredo-order-confirmation-consequence"]` text contains BOTH declared
+  sentences VERBATIM; `aria-describedby` on `fredo-order-confirmation` resolves to a node whose text
+  contains BOTH (read the computed attribute AND the referenced node's text); an `undoable: true` step
+  and a `read` step contribute NO consequence text (their declarations carry none).
   **FAILS IF:** only the first consequence is included (the named mutation: `consequences[0]`), a
   sentence is truncated or ellipsized in the description, or a step without a consequence renders an
   empty line/`null` placeholder.
-  **Edge:** a consequence containing a newline and a quote; two irreversible steps with the SAME
-  sentence (both must appear — a dedupe would hide one step's warning); a changing-undoable step.
+  **Edge:** a consequence containing a newline and a quote; a run in which the SAME action appears twice
+  (both occurrences must appear — a dedupe would hide one step's warning); a changing-undoable step.
 
 ## R-2g — an unrenderable run is REFUSED, named, and never narrowed
 

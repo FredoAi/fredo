@@ -434,16 +434,29 @@
   **Fixture:** `qa3433-notes`, open, declaring `high-risk.database-query` (so the `notes.query` step is
   consent-gated). Consent state read from Settings → Installed apps (the shipped consent section used
   by `installable-apps` F-7.18), and the document line's `mount=` recorded before anything.
-  **Leg 1 (the refusal):** run the `notes.query` step with the confirmation NOT satisfied (cancel the
-  dialog, then re-drive the same step through the app's own instruction path — the capability-scoped
-  channel is entered unchanged). **Expected:** the attempt is REFUSED, the refusal carries the shipped
-  `consent_required` (or `action_not_declared` for an undeclared capability) in the record's `detail`,
-  the app's data is byte-identical, and the rejection is visible as a refusal — never an empty success.
+  **Leg 1 (the refusal):** drive the `notes.query` step **as an unconsented consent-gated read step**.
+  It is a `read`, so its run renders **NO dialog** (`order-run` F-RUN-2 pins that: the `read` arm
+  returns `granted` without touching the store) — the refusal is the TIER's, from
+  `high-risk.database-query` being declared but not consented, and it is reached through the app's own
+  instruction path (the capability-scoped channel is entered unchanged). **Expected:** the attempt is
+  REFUSED, the refusal carries the shipped `consent_required` in the record's `detail`, the app's data
+  is byte-identical, and the rejection is visible as a refusal — never an empty success.
+  *(Round-2 re-cut: this leg previously said "cancel the dialog, then re-drive" — a literal that
+  contradicted F-RUN-2's no-dialog pin for a `read` run. The EXPECTED value is unchanged.)*
   **Leg 2 (the re-read is REAL, not cached):** with the grant HELD, run the step once (it succeeds and
-  the result is observable); REVOKE the consent; run the SAME step again. **Expected:** the second call
-  refuses with `consent_required`, the app is unchanged by it, the record carries one `performed` and
-  one `refused` entry, and NO restart or window reload was needed (record the `mount=` before/after —
-  unchanged).
+  the result is observable); REVOKE the consent; run the SAME step again. **Precondition, named so the
+  drive is runnable:** a granted `notes.query` forwards to the shipped `query_execute` with
+  `DbQueryArgs` (`applications/db_client/types.rs:258-273`), whose REQUIRED wire members are
+  `connectionId`, `sql`, `mode` and `confirmedStatementHashes`. The declaration carries only
+  `connectionId` and `sql` (`build-order-fixtures.mjs`), so the FIXTURE fills `mode: 'single'` and
+  `confirmedStatementHashes: []` from its own adapter — and the step's `args` MUST carry a
+  **`connectionId`** of a connection that exists at drive time plus a `sql` string. The tester reads the
+  `connectionId` from the Database Client state **at drive time** (never typed from this plan) and passes
+  it in the lever script's step args; if no connection can be established, this leg is reported
+  **BLOCKED (environment)** with that receipt — the re-read claim is still proven by the revoke half.
+  **Expected:** the second call refuses with `consent_required`, the app is unchanged by it, the record
+  carries one `performed` and one `refused` entry, and NO restart or window reload was needed (record
+  the `mount=` before/after — unchanged).
   **FAILS IF:** the second call SUCCEEDS (consent cached — the authority the tier forbids), the code
   is anything outside the shipped six, the app changes, or the refusal appears only in the host log
   while the record shows a success.
