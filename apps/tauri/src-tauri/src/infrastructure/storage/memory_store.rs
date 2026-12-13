@@ -1,0 +1,574 @@
+//! MemoryStore — durable, project-scoped, provenance-bearing agent memory
+//! (Spec #3142, ST-2).
+//!
+//! Every read and write routes through the ONE shared [`EngineHandle`], exactly
+//! like [`super::span_store::SpanStore`]: no per-store `Mutex<Connection>`, no
+//! second pool, no process, and **no touch of `telemetry_spans`** (the store
+//! owns the memory family only).
+//!
+//! ## Schema
+//!
+//! The DDL lives in ONE place — [`PG_MEMORY_DDL`] in `storage/engine.rs` — and is
+//! run by the startup schema-init registry
+//! (`StorageEngineState::register_slice3_pg_schema_inits`) as the THIRD
+//! initializer, as well as by [`MemoryStore::ensure_schema`]. There is no second
+//! DDL source (NFR-6 spirit).
+//!
+//! ## The four contracts this module exists to hold
+//!
+//! - **Insert identity is `(project_id, record_id)`.** `insert_records` uses
+//!   `ON CONFLICT (project_id, record_id) DO NOTHING`, so re-projecting the same
+//!   occurrence is a no-op and never mutates `created_at` or `source_excerpt`
+//!   (AC-2).
+//! - **Delete is a tombstone, in ONE transaction** (AC-3). [`MemoryStore::delete`]
+//!   stamps `deleted_at` AND writes the `(project_id, content_key)` tombstone on
+//!   the same transaction, so no interleaving can leave a deleted record without
+//!   its tombstone (or the reverse). The tombstone is the key a re-projection
+//!   consults, which is what makes "deleted stays deleted" survive a re-run.
+//! - **Deletion is invisible to reads.** Every read carries `deleted_at IS NULL`
+//!   (AC-3's "absent from every read helper").
+//! - **`'unscoped'` is a dead end** (AC-4). A read for the literal
+//!   [`UNSCOPED_PROJECT_ID`] — or for a blank project id — returns **zero rows**
+//!   without touching the engine, AND the SQL carries
+//!   `project_id <> 'unscoped'` so a future caller that bypasses the guard still
+//!   cannot read them. A row stored there is retained; it is simply never
+//!   addressable.
+//!
+//! ## Non-goals (declared, not implied)
+//!
+//! No ranking, no search, no `tsvector` query (`tsv` is declared and left
+//! unpopulated for the read-path slice), no retention, and no model/network I/O.
+//! This slice ships the store and ONE writer; **nothing can read it through the
+//! product yet**.
+
+use anyhow::Result;
+use std::sync::Arc;
+
+use crate::infrastructure::storage::engine::{
+    begin_read_only, EngineHandle, StoreEngine, PG_MEMORY_DDL,
+};
+
+/// The project id used when a session carries no attributable project identity.
+///
+/// A row stored under it is **never readable**: every read helper answers with an
+/// empty result for this literal (AC-4), so an unscoped memory can be excluded but
+/// never mis-attributed.
+pub const UNSCOPED_PROJECT_ID: &str = "unscoped";
+
+/// The physical column order every read projects (the ONE list, so a reader can
+/// never drift from the writer). `tsv` is deliberately absent — it is generated
+/// from `text` and no query reads it in this slice.
+const MEMORY_COLUMNS: &str = "record_id, content_key, project_id, kind, text, \
+     source_excerpt, source_span_ids, scope_session_id, trust, confidence, \
+     importance, reinforcement_count, start_time_ns, created_at, last_seen_at, \
+     valid_from, valid_to, deleted_at, source_evicted_at, distilled_text, \
+     embedding, embedding_model";
+
+/// The ONE insert statement: occurrence identity is `(project_id, record_id)`, so a
+/// duplicate projection is ignored, never overwritten (AC-2). `tsv` is a generated
+/// column and is never written.
+const INSERT_SQL: &str = "INSERT INTO memory_records (
+        record_id, content_key, project_id, kind, text, source_excerpt,
+        source_span_ids, scope_session_id, trust, confidence, importance,
+        reinforcement_count, start_time_ns, created_at, last_seen_at,
+        valid_from, valid_to, deleted_at, source_evicted_at,
+        distilled_text, embedding, embedding_model
+    ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10, $11,
+        $12, $13, $14, $15,
+        $16, $17, $18, $19,
+        $20, $21, $22
+    )
+    ON CONFLICT (project_id, record_id) DO NOTHING";
+
+/// The delete half: stamp `deleted_at` and hand back the `content_key` the
+/// tombstone is keyed on, in the SAME transaction.
+const DELETE_STAMP_SQL: &str = "UPDATE memory_records
+        SET deleted_at = $3
+      WHERE project_id = $1
+        AND record_id = $2
+        AND deleted_at IS NULL
+      RETURNING content_key";
+
+/// The tombstone half of the delete: keyed by `(project_id, content_key)` so the
+/// SAME content cannot be re-inserted by a re-projection (AC-3). First-stamp wins.
+const TOMBSTONE_SQL: &str = "INSERT INTO memory_tombstones (project_id, content_key, deleted_at)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (project_id, content_key) DO NOTHING";
+
+/// The scope guard every read carries: an `'unscoped'` row is stored but never
+/// addressable (AC-4), even if the front-end guard were bypassed.
+const READABLE_SCOPE_SQL: &str = "deleted_at IS NULL AND project_id <> 'unscoped'";
+
+/// The memory kind domain — 1:1 with the `CHECK (kind IN (...))` on the column.
+///
+/// This slice writes `Episode` only; `Fact` and `Procedure` exist so the domain is
+/// closed and the read-path slice needs no schema change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryKind {
+    /// A durable, de-contextualised assertion.
+    Fact,
+    /// A record of one session-shaped occurrence (the only kind written here).
+    Episode,
+    /// A reusable how-to.
+    Procedure,
+}
+
+impl MemoryKind {
+    /// The SQL spelling (the `CHECK` domain values).
+    pub fn as_sql(self) -> &'static str {
+        match self {
+            MemoryKind::Fact => "fact",
+            MemoryKind::Episode => "episode",
+            MemoryKind::Procedure => "procedure",
+        }
+    }
+
+    /// Parse the SQL spelling. `None` for anything outside the domain, so a
+    /// malformed row surfaces as an error rather than a silently defaulted kind.
+    pub fn from_sql(value: &str) -> Option<Self> {
+        match value {
+            "fact" => Some(MemoryKind::Fact),
+            "episode" => Some(MemoryKind::Episode),
+            "procedure" => Some(MemoryKind::Procedure),
+            _ => None,
+        }
+    }
+}
+
+/// The trust tier assigned at write time — 1:1 with the `CHECK (trust IN (...))`.
+///
+/// There is no `Unknown`: a tier is decided before INSERT (AC-7), never left NULL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryTrust {
+    /// User-stated or deterministically derived from the session's own facts.
+    Authoritative,
+    /// Derived from observed-but-untrusted material (an agent reply, raw row JSON).
+    Observation,
+}
+
+impl MemoryTrust {
+    /// The SQL spelling (the `CHECK` domain values).
+    pub fn as_sql(self) -> &'static str {
+        match self {
+            MemoryTrust::Authoritative => "authoritative",
+            MemoryTrust::Observation => "observation",
+        }
+    }
+
+    /// Parse the SQL spelling. `None` outside the domain (never a silent default).
+    pub fn from_sql(value: &str) -> Option<Self> {
+        match value {
+            "authoritative" => Some(MemoryTrust::Authoritative),
+            "observation" => Some(MemoryTrust::Observation),
+            _ => None,
+        }
+    }
+}
+
+/// One durable memory row (does NOT cross IPC in this slice, so no serde rename).
+///
+/// `created_at` / `last_seen_at` / `valid_from` / `valid_to` / `deleted_at` /
+/// `source_evicted_at` are RFC 3339 TEXT stamps, matching the rest of the store.
+/// `distilled_text` / `embedding` / `embedding_model` are carried now and left
+/// unpopulated — the read-path slice (#3143) fills them without a migration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemoryRecord {
+    pub record_id: String,
+    pub content_key: String,
+    pub project_id: String,
+    pub kind: MemoryKind,
+    pub text: String,
+    pub source_excerpt: String,
+    pub source_span_ids: Vec<String>,
+    pub scope_session_id: Option<String>,
+    pub trust: MemoryTrust,
+    pub confidence: Option<f64>,
+    pub importance: Option<f64>,
+    pub reinforcement_count: i64,
+    pub start_time_ns: Option<i64>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+    pub valid_from: Option<String>,
+    pub valid_to: Option<String>,
+    pub deleted_at: Option<String>,
+    pub source_evicted_at: Option<String>,
+    pub distilled_text: Option<String>,
+    pub embedding: Option<Vec<u8>>,
+    pub embedding_model: Option<String>,
+}
+
+/// Whether a project id is a **dead end** for reads: the literal `'unscoped'`, or a
+/// blank/whitespace-only id (which resolves to `'unscoped'` upstream). Such a row is
+/// stored and retained, but no read helper will ever return it (AC-4).
+pub fn is_unreadable_scope(project_id: &str) -> bool {
+    let trimmed = project_id.trim();
+    trimmed.is_empty() || trimmed == UNSCOPED_PROJECT_ID
+}
+
+/// The durable memory store, a sibling of `SpanStore` on the shared engine handle.
+pub struct MemoryStore {
+    engine: Arc<EngineHandle>,
+}
+
+impl MemoryStore {
+    /// Wrap the shared engine handle. The store never opens its own connection.
+    pub fn open(engine: Arc<EngineHandle>) -> Result<Self> {
+        Ok(MemoryStore { engine })
+    }
+
+    /// Create the `memory_records` + `memory_tombstones` tables and indexes
+    /// (idempotent). Runs the SAME [`PG_MEMORY_DDL`] the startup initializer runs —
+    /// no second DDL source.
+    pub async fn ensure_schema(&self) -> Result<()> {
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+        sqlx::raw_sql(PG_MEMORY_DDL).execute(&pg.pool).await?;
+        Ok(())
+    }
+
+    /// Insert records, idempotent on `(project_id, record_id)`. Returns the number
+    /// of rows actually inserted — a re-projection of the same occurrence
+    /// contributes 0 and mutates nothing (AC-2).
+    pub async fn insert_records(&self, records: &[MemoryRecord]) -> Result<usize> {
+        if records.is_empty() {
+            return Ok(0);
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+        let mut inserted = 0usize;
+        for record in records {
+            // `reinforcement_count` is INTEGER (the DDL's own type), so the i64
+            // field is clamped before the narrowing cast — never a silent wrap.
+            let reinforcement_count =
+                record.reinforcement_count.clamp(0, i64::from(i32::MAX)) as i32;
+            inserted += sqlx::query(INSERT_SQL)
+                .bind(&record.record_id)
+                .bind(&record.content_key)
+                .bind(&record.project_id)
+                .bind(record.kind.as_sql())
+                .bind(&record.text)
+                .bind(&record.source_excerpt)
+                .bind(record.source_span_ids.as_slice())
+                .bind(&record.scope_session_id)
+                .bind(record.trust.as_sql())
+                .bind(record.confidence)
+                .bind(record.importance)
+                .bind(reinforcement_count)
+                .bind(record.start_time_ns)
+                .bind(&record.created_at)
+                .bind(&record.last_seen_at)
+                .bind(&record.valid_from)
+                .bind(&record.valid_to)
+                .bind(&record.deleted_at)
+                .bind(&record.source_evicted_at)
+                .bind(&record.distilled_text)
+                .bind(record.embedding.as_deref())
+                .bind(&record.embedding_model)
+                .execute(&pg.pool)
+                .await?
+                .rows_affected() as usize;
+        }
+        Ok(inserted)
+    }
+
+    /// Delete one record: stamp `deleted_at` AND write its
+    /// `(project_id, content_key)` tombstone in **ONE transaction** (AC-3).
+    ///
+    /// Returns `true` when a live record was stamped, `false` when there was nothing
+    /// live to delete (already deleted, or absent) — in which case no tombstone is
+    /// written, because the first delete already wrote its own.
+    pub async fn delete(&self, project_id: &str, record_id: &str) -> Result<bool> {
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+        let deleted_at = chrono::Utc::now().to_rfc3339();
+
+        let mut tx = pg.pool.begin().await?;
+        let content_key: Option<String> = sqlx::query_scalar(DELETE_STAMP_SQL)
+            .bind(project_id)
+            .bind(record_id)
+            .bind(&deleted_at)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(content_key) = content_key else {
+            // Nothing live: commit the (empty) transaction so the connection is
+            // released cleanly, and report the no-op honestly.
+            tx.commit().await?;
+            return Ok(false);
+        };
+        sqlx::query(TOMBSTONE_SQL)
+            .bind(project_id)
+            .bind(&content_key)
+            .bind(&deleted_at)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Read every live record of one project, inside `begin_read_only`.
+    ///
+    /// An `'unscoped'` (or blank) project id returns **zero rows** without touching
+    /// the engine (AC-4). Deleted records are absent (AC-3).
+    pub async fn read_records(&self, project_id: &str) -> Result<Vec<MemoryRecord>> {
+        if is_unreadable_scope(project_id) {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.unreadable_scope",
+                "refusing a memory read for an unreadable project scope"
+            );
+            return Ok(Vec::new());
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        let sql = format!(
+            "SELECT {MEMORY_COLUMNS} FROM memory_records WHERE project_id = $1 AND {READABLE_SCOPE_SQL} \
+             ORDER BY created_at ASC, record_id ASC"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(project_id)
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        rows.iter().map(memory_from_pg_row).collect()
+    }
+
+    /// Read one live record of one project, inside `begin_read_only`.
+    ///
+    /// Same scope rule as [`Self::read_records`]: an `'unscoped'` project id is a
+    /// dead end (AC-4), and a deleted record is absent (AC-3).
+    pub async fn read_record(
+        &self,
+        project_id: &str,
+        record_id: &str,
+    ) -> Result<Option<MemoryRecord>> {
+        if is_unreadable_scope(project_id) {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.unreadable_scope",
+                "refusing a memory read for an unreadable project scope"
+            );
+            return Ok(None);
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        let sql = format!(
+            "SELECT {MEMORY_COLUMNS} FROM memory_records \
+             WHERE project_id = $1 AND record_id = $2 AND {READABLE_SCOPE_SQL}"
+        );
+        let row = sqlx::query(&sql)
+            .bind(project_id)
+            .bind(record_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        row.as_ref().map(memory_from_pg_row).transpose()
+    }
+}
+
+/// Map one `memory_records` row (the [`MEMORY_COLUMNS`] projection order).
+///
+/// A value outside the `kind` / `trust` domain is an ERROR, never a defaulted
+/// variant: a malformed row must surface, not be quietly reclassified.
+fn memory_from_pg_row(row: &sqlx::postgres::PgRow) -> Result<MemoryRecord> {
+    use sqlx::Row as _;
+
+    let kind: String = row.try_get(3)?;
+    let trust: String = row.try_get(8)?;
+    Ok(MemoryRecord {
+        record_id: row.try_get(0)?,
+        content_key: row.try_get(1)?,
+        project_id: row.try_get(2)?,
+        kind: MemoryKind::from_sql(&kind)
+            .ok_or_else(|| anyhow::anyhow!("[memory] unknown kind {kind:?}"))?,
+        text: row.try_get(4)?,
+        source_excerpt: row.try_get(5)?,
+        source_span_ids: row.try_get(6)?,
+        scope_session_id: row.try_get(7)?,
+        trust: MemoryTrust::from_sql(&trust)
+            .ok_or_else(|| anyhow::anyhow!("[memory] unknown trust tier {trust:?}"))?,
+        confidence: row.try_get(9)?,
+        importance: row.try_get(10)?,
+        reinforcement_count: i64::from(row.try_get::<i32, _>(11)?),
+        start_time_ns: row.try_get(12)?,
+        created_at: row.try_get(13)?,
+        last_seen_at: row.try_get(14)?,
+        valid_from: row.try_get(15)?,
+        valid_to: row.try_get(16)?,
+        deleted_at: row.try_get(17)?,
+        source_evicted_at: row.try_get(18)?,
+        distilled_text: row.try_get(19)?,
+        embedding: row.try_get(20)?,
+        embedding_model: row.try_get(21)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(project_id: &str) -> MemoryRecord {
+        MemoryRecord {
+            record_id: format!("{project_id}:episode:s1"),
+            content_key: format!("{project_id}:s1"),
+            project_id: project_id.to_string(),
+            kind: MemoryKind::Episode,
+            text: "one deterministic episode".to_string(),
+            source_excerpt: "the user's own words".to_string(),
+            source_span_ids: vec!["span-a".to_string()],
+            scope_session_id: Some("s1".to_string()),
+            trust: MemoryTrust::Authoritative,
+            confidence: None,
+            importance: None,
+            reinforcement_count: 0,
+            start_time_ns: None,
+            created_at: "2026-12-13T00:00:00Z".to_string(),
+            last_seen_at: None,
+            valid_from: None,
+            valid_to: None,
+            deleted_at: None,
+            source_evicted_at: None,
+            distilled_text: None,
+            embedding: None,
+            embedding_model: None,
+        }
+    }
+
+    // -- The closed domains -----------------------------------------------------
+
+    #[test]
+    fn kind_and_trust_round_trip_and_reject_unknown_values() {
+        for kind in [MemoryKind::Fact, MemoryKind::Episode, MemoryKind::Procedure] {
+            assert_eq!(MemoryKind::from_sql(kind.as_sql()), Some(kind));
+        }
+        assert_eq!(MemoryKind::from_sql("unknown"), None);
+        assert_eq!(MemoryKind::from_sql(""), None);
+
+        for trust in [MemoryTrust::Authoritative, MemoryTrust::Observation] {
+            assert_eq!(MemoryTrust::from_sql(trust.as_sql()), Some(trust));
+        }
+        // 'unknown' is NOT a declarable tier — it must never parse.
+        assert_eq!(MemoryTrust::from_sql("unknown"), None);
+    }
+
+    // -- AC-4: unscoped is a dead end -------------------------------------------
+
+    #[test]
+    fn unscoped_and_blank_scopes_are_unreadable() {
+        assert!(is_unreadable_scope(UNSCOPED_PROJECT_ID));
+        assert!(is_unreadable_scope(""), "a blank project id resolves to unscoped");
+        assert!(is_unreadable_scope("   "), "a whitespace project id is blank");
+        assert!(!is_unreadable_scope("proj-a"));
+        assert!(!is_unreadable_scope("Unscoped"), "the sentinel is exact, not a case-fold");
+    }
+
+    #[tokio::test]
+    async fn an_unscoped_read_is_empty_even_with_no_engine_installed() {
+        // AC-4's second clause: the guard runs BEFORE the engine is touched, so a
+        // query for the literal 'unscoped' returns nothing even while the pool is
+        // pending — it can never fall through to a real read.
+        let engine = EngineHandle::new_pending();
+        let store = MemoryStore::open(engine).expect("open");
+        assert!(store.read_records(UNSCOPED_PROJECT_ID).await.unwrap().is_empty());
+        assert!(store
+            .read_record(UNSCOPED_PROJECT_ID, "any")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store.read_records("  ").await.unwrap().is_empty());
+    }
+
+    // -- AC-10: a sibling store on the shared handle, failing closed -------------
+
+    #[tokio::test]
+    async fn the_store_fails_closed_without_an_installed_pool() {
+        // No private connection and no fallback data plane: every engine-backed op
+        // reports the structured fail-closed error while the handle is Pending.
+        let store = MemoryStore::open(EngineHandle::new_pending()).expect("open");
+        assert!(store.ensure_schema().await.is_err());
+        assert!(store.insert_records(&[record("proj-a")]).await.is_err());
+        assert!(store.delete("proj-a", "rec").await.is_err());
+        assert!(store.read_records("proj-a").await.is_err());
+        assert!(store.read_record("proj-a", "rec").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn inserting_nothing_is_a_no_op_without_touching_the_engine() {
+        let store = MemoryStore::open(EngineHandle::new_pending()).expect("open");
+        assert_eq!(store.insert_records(&[]).await.unwrap(), 0);
+    }
+
+    // -- The statements the contracts live in -----------------------------------
+    //
+    // These are the failable controls: delete the predicate or the conflict clause
+    // and the corresponding test reddens. They pin BEHAVIOUR that a live-PG leg
+    // (the QA AC-1..AC-4 rows) then proves end to end.
+
+    #[test]
+    fn insert_is_idempotent_on_the_occurrence_key() {
+        assert!(
+            INSERT_SQL.contains("ON CONFLICT (project_id, record_id) DO NOTHING"),
+            "a re-projection must be ignored, never overwrite (AC-2)"
+        );
+        assert!(!INSERT_SQL.contains("DO UPDATE"), "never mutate an existing record");
+        // `tsv` is generated from `text`; writing it would be a runtime error.
+        assert!(!INSERT_SQL.contains("tsv"));
+    }
+
+    #[test]
+    fn every_read_excludes_deleted_and_unscoped_rows() {
+        assert!(MEMORY_COLUMNS.contains("record_id"));
+        assert!(
+            !MEMORY_COLUMNS.contains("tsv"),
+            "the generated column is never read"
+        );
+        assert!(
+            READABLE_SCOPE_SQL.contains("deleted_at IS NULL"),
+            "a deleted record must be absent from every read (AC-3)"
+        );
+        assert!(
+            READABLE_SCOPE_SQL.contains("project_id <> 'unscoped'"),
+            "an unscoped row must be unreachable even when queried literally (AC-4)"
+        );
+    }
+
+    #[test]
+    fn delete_stamps_and_tombstones_on_the_content_key() {
+        assert!(DELETE_STAMP_SQL.contains("SET deleted_at = $3"));
+        assert!(
+            DELETE_STAMP_SQL.contains("AND deleted_at IS NULL"),
+            "the stamp is a one-way transition, never re-applied"
+        );
+        assert!(
+            DELETE_STAMP_SQL.contains("RETURNING content_key"),
+            "the tombstone is keyed on the record's own content key"
+        );
+        assert!(TOMBSTONE_SQL.contains("INSERT INTO memory_tombstones"));
+        assert!(TOMBSTONE_SQL.contains("(project_id, content_key, deleted_at)"));
+        assert!(TOMBSTONE_SQL.contains("ON CONFLICT (project_id, content_key) DO NOTHING"));
+    }
+
+    #[test]
+    fn the_store_never_touches_the_telemetry_tables() {
+        // Non-goal, pinned: MemoryStore owns the memory family only.
+        for statement in [
+            INSERT_SQL,
+            DELETE_STAMP_SQL,
+            TOMBSTONE_SQL,
+            MEMORY_COLUMNS,
+            READABLE_SCOPE_SQL,
+            PG_MEMORY_DDL,
+        ] {
+            assert!(!statement.contains("telemetry_spans"), "{statement}");
+            assert!(!statement.contains("telemetry_logs"), "{statement}");
+            assert!(!statement.contains("telemetry_metrics"), "{statement}");
+        }
+    }
+}

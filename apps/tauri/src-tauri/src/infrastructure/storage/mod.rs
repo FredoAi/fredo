@@ -2,6 +2,7 @@ pub mod boot_config;
 pub mod engine;
 pub mod application_store;
 pub mod embedded_pg;
+pub mod memory_store;
 pub mod settings_cache;
 pub mod span_store;
 
@@ -17,6 +18,14 @@ pub use boot_config::{
     resolve_app_data_dir, BootConfig, BOOT_CONFIG_FILENAME, BOOT_PID_KEY, DATA_DIR_ENV,
 };
 pub use settings_cache::SettingsCache;
+
+// The durable agent-memory store (Spec #3142 ST-2): `MemoryStore` + its record /
+// domain types, a sibling of `SpanStore` on the same shared engine handle. The
+// `'unscoped'` sentinel is exported so the resolver and the projection share ONE
+// spelling.
+pub use memory_store::{
+    is_unreadable_scope, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust, UNSCOPED_PROJECT_ID,
+};
 
 // The storage engine seam (Spec #2975 ST-1) re-exported at the module root so
 // consumers read `storage::{EngineHandle, StoreEngine, ...}`. Spec #2976 ST-1

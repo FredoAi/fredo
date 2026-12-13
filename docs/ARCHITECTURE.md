@@ -325,6 +325,7 @@ src-tauri/src/
     |   +-- settings_cache.rs   — volatile sync settings cache hydrated once from the PostgreSQL `settings` table
     |   +-- application_store.rs    — DynamicTableStore (typed application-level tables on the shared engine)
     |   +-- span_store.rs       — SpanStore (telemetry span persistence on PostgreSQL)
+    |   +-- memory_store.rs     — MemoryStore (durable agent memory: tombstoned delete in one transaction, scoped reads that refuse `'unscoped'`; Spec #3142)
     +-- telemetry/              — Telemetry tracing + metrics + logging
     |   +-- mod.rs              — SpanCollector + SpanBuffer
     |   +-- metrics_collector.rs — MetricCollector
