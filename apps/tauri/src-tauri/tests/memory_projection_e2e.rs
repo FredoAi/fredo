@@ -98,6 +98,13 @@ const SESSION_IDEMPOTENT: &str = "e2e-3142-idem";
 const SESSION_TOMBSTONE: &str = "e2e-3142-tomb";
 const SESSION_UNSCOPED: &str = "e2e-3142-unscoped";
 const SESSION_NO_SPANS: &str = "e2e-3142-nospans";
+/// The resurrection leg's session (round 2, F-3): the tombstoned content key it
+/// leaves behind must refuse a DIFFERENT `record_id` that maps to it.
+const SESSION_RESURRECT: &str = "e2e-3142-resurrect";
+/// The AC-3 liveness discriminator (round 2, F-2): a FRESH session in the SAME
+/// project must still insert, so the deleted session's zero is the tombstone's
+/// doing and not a dead trigger chain.
+const SESSION_TOMBSTONE_FRESH: &str = "e2e-3142-tomb-fresh";
 
 fn pg_enabled() -> bool {
     matches!(std::env::var(GATE_ENV).as_deref(), Ok("1"))
@@ -620,59 +627,107 @@ async fn memory_projection_suite() {
             "AC-3: a (project_id, content_key) tombstone exists"
         );
 
-        // Re-run the projection for the same session, with a discriminator that
-        // proves the run happened (a different project mints its own row).
+        // ── (1) SAME-project re-run, called DIRECTLY: produced-then-zero ───────
+        // The session's own `raw_json` is the byte-identical input the trigger
+        // used, and `record_id`/`content_key` depend only on
+        // (project, kind, session, PROJECTION_VERSION), so this call lands on the
+        // SAME keys. A run that errored or never ran cannot return `Ok(0)`.
+        let tomb_raw_json: String = sqlx::query_scalar(
+            "SELECT raw_json FROM agent_session_rows \
+             WHERE session_id = $1 AND correlation_id = $1",
+        )
+        .bind(SESSION_TOMBSTONE)
+        .fetch_one(&pool)
+        .await
+        .expect("read the terminal row's own raw_json");
+        let tomb_group = RollupGroup {
+            session_id: SESSION_TOMBSTONE.to_string(),
+            ..Default::default()
+        };
+        let tomb_facts_config = SessionRollupProjection {
+            kind: SessionRollupKind::SessionRollup,
+            exclude_dispatch_names: vec!["build".to_string(), "plan".to_string()],
+            terminal_states: MEMORY_FACT_TERMINAL_STATES.to_vec(),
+        };
+        let tomb_facts = compute_facts(&tomb_group, &tomb_facts_config);
+        assert_eq!(
+            harness
+                .projection
+                .project_session(SESSION_TOMBSTONE, &tomb_group, &tomb_facts, &tomb_raw_json)
+                .await
+                .expect("a re-projection after a delete is not an error"),
+            0,
+            "AC-3: re-projecting the SAME session under the SAME project inserts 0 rows"
+        );
+
+        // ── (2) the SHIPPED trigger, same project, with a liveness discriminator
+        // A per-turn correlation id (`{session}_2`) is the own-row form the
+        // predicate accepts; the payload keeps `project.id: PROJECT_A`, so this
+        // re-drives the SAME project the row was deleted from — the round-1 leg's
+        // `PROJECT_B` re-drive could never re-project `PROJECT_A` at all.
         let per_turn = format!("{SESSION_TOMBSTONE}_2");
         harness
             .drive_terminal_row(
                 SESSION_TOMBSTONE,
                 Some(&per_turn),
-                json!({ "agentName": "qa-3142", "project.id": PROJECT_B }),
+                json!({ "agentName": "qa-3142", "project.id": PROJECT_A }),
+            )
+            .await;
+        // The discriminator: a FRESH session in the SAME project still inserts, so
+        // the zero below is the tombstone's doing and not a dead trigger chain.
+        harness
+            .drive_chat(SESSION_TOMBSTONE_FRESH, "a fresh session still writes")
+            .await;
+        harness
+            .insert_span(SESSION_TOMBSTONE_FRESH, "span-e2e-3142-tomb-fresh")
+            .await;
+        harness
+            .drive_terminal_row(
+                SESSION_TOMBSTONE_FRESH,
+                None,
+                json!({ "agentName": "qa-3142", "project.id": PROJECT_A }),
             )
             .await;
         assert_eq!(
-            harness.await_memory_rows_for_project(PROJECT_B, 1).await,
+            harness.await_memory_rows(SESSION_TOMBSTONE_FRESH, 1).await,
             1,
-            "the re-run must actually project (else the zero below is vacuous)"
+            "the liveness discriminator: a fresh session in the SAME project inserts"
         );
-        // The tombstoned row still EXISTS (soft-deleted), so the AC-3 reading is
-        // "zero LIVE rows": no second row was inserted.
-        let live_rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM memory_records WHERE project_id = $1 AND deleted_at IS NULL",
+
+        // …and the deleted session's content is untouched: its one row is the
+        // soft-deleted original, zero LIVE rows, and the tombstone is intact.
+        assert_eq!(
+            harness.memory_rows(SESSION_TOMBSTONE).await,
+            1,
+            "the deleted session keeps exactly its one (deleted) row — nothing added"
+        );
+        let live_for_session: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM memory_records \
+             WHERE project_id = $1 AND scope_session_id = $2 AND deleted_at IS NULL",
         )
         .bind(PROJECT_A)
+        .bind(SESSION_TOMBSTONE)
         .fetch_one(&pool)
         .await
-        .expect("count the project's live memory rows");
+        .expect("count the session's live memory rows");
         assert_eq!(
-            live_rows, 0,
-            "AC-3: a re-run after the delete inserts exactly 0 NEW (live) rows"
+            live_for_session, 0,
+            "AC-3: zero LIVE rows for the deleted session after the same-project re-drive"
         );
-        let total_rows: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM memory_records WHERE project_id = $1")
-                .bind(PROJECT_A)
-                .fetch_one(&pool)
-                .await
-                .expect("count every memory row of the project");
-        assert_eq!(
-            total_rows, 1,
-            "the only row is the deleted one — the re-run inserted nothing"
-        );
-        assert_eq!(
+        assert!(
             harness
                 .projection
                 .store()
-                .read_records(PROJECT_A)
+                .read_record(PROJECT_A, &record_id)
                 .await
-                .expect("read after the re-run")
-                .len(),
-            0,
-            "AC-3: the record stays absent after the re-run"
+                .expect("read one after the re-drive")
+                .is_none(),
+            "AC-3: the record stays absent from read_record after the re-drive"
         );
         assert_eq!(
             harness.tombstone_count(PROJECT_A).await,
             1,
-            "AC-3: the tombstone survives the re-run (and is not duplicated)"
+            "AC-3: the tombstone survives the re-drive (and is not duplicated)"
         );
         // A second delete is an honest no-op, never an error and never a second
         // tombstone.
@@ -686,6 +741,123 @@ async fn memory_projection_suite() {
             "a second delete of an already-deleted row reports false"
         );
         assert_eq!(harness.tombstone_count(PROJECT_A).await, 1);
+        drop(harness);
+        pool.close().await;
+    }
+
+    // Phase 3b — THE FAILABILITY LEG (round 2, F-3): a tombstoned `content_key`
+    // must block a DIFFERENT `record_id` that maps to it. This is the exact shape
+    // a `PROJECTION_VERSION` bump produces — the version is in `record_id`
+    // (`memory_projection.rs`) and NOT in `content_key` — so an occurrence-key
+    // conflict clause alone cannot stop the resurrection. RED on the un-fixed
+    // tree (1 inserted / 1 row); GREEN only when the store consults the tombstone.
+    {
+        let pool = build_pool(&url, &unique_schema("memory_resurrect")).await;
+        let mut harness = Harness::new(pool.clone()).await;
+        harness
+            .drive_chat(SESSION_RESURRECT, "prove the tombstone blocks a new record id")
+            .await;
+        harness
+            .insert_span(SESSION_RESURRECT, "span-e2e-3142-resurrect")
+            .await;
+        harness
+            .drive_terminal_row(
+                SESSION_RESURRECT,
+                None,
+                json!({ "agentName": "qa-3142", "project.id": PROJECT_A }),
+            )
+            .await;
+        assert_eq!(
+            harness.await_memory_rows(SESSION_RESURRECT, 1).await,
+            1,
+            "produced-then-one: the leg needs a real row to delete before its zero means anything"
+        );
+
+        // The pre-delete record, cloned verbatim — `record_id`, `content_key`, and
+        // every other field, so the variant below differs in ONE thing only.
+        let produced = harness
+            .projection
+            .store()
+            .read_records(PROJECT_A)
+            .await
+            .expect("read the produced record")[0]
+            .clone();
+        assert!(
+            !produced.record_id.is_empty() && !produced.content_key.is_empty(),
+            "the produced record carries both keys"
+        );
+        assert!(
+            harness
+                .projection
+                .store()
+                .delete(PROJECT_A, &produced.record_id)
+                .await
+                .expect("delete the produced record"),
+            "the delete must stamp the live row (true)"
+        );
+        assert_eq!(
+            harness.tombstone_count(PROJECT_A).await,
+            1,
+            "the delete leaves exactly one tombstone for (project_id, content_key)"
+        );
+
+        // The PROJECTION_VERSION-bump shape: SAME content key, NEW record id.
+        let mut variant = produced.clone();
+        variant.record_id = format!("{}-v2", produced.record_id);
+        assert_eq!(
+            variant.content_key, produced.content_key,
+            "the version lives in record_id, not in content_key — this is the resurrection shape"
+        );
+        assert_eq!(
+            harness
+                .projection
+                .store()
+                .insert_records(std::slice::from_ref(&variant))
+                .await
+                .expect("the insert must not error"),
+            0,
+            "AC-3's second clause: a tombstoned content key must refuse a DIFFERENT record id"
+        );
+        let physically_written: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM memory_records WHERE project_id = $1 AND record_id = $2",
+        )
+        .bind(PROJECT_A)
+        .bind(&variant.record_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count the variant row");
+        assert_eq!(
+            physically_written, 0,
+            "the refused row is physically never written (not merely counted out)"
+        );
+
+        // GREEN-GREEN control (G-522): the gate is keyed to the tombstone, not a
+        // blanket refusal of writes — an untombstoned content key still inserts.
+        let mut other = produced.clone();
+        other.record_id = format!("{}-other", produced.record_id);
+        other.content_key = format!("{}-other", produced.content_key);
+        assert_eq!(
+            harness
+                .projection
+                .store()
+                .insert_records(std::slice::from_ref(&other))
+                .await
+                .expect("a fresh content key inserts"),
+            1,
+            "a candidate whose content key carries NO tombstone must still be written"
+        );
+        let other_written: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM memory_records WHERE project_id = $1 AND record_id = $2",
+        )
+        .bind(PROJECT_A)
+        .bind(&other.record_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count the control row");
+        assert_eq!(
+            other_written, 1,
+            "the control row IS written — the skip is the tombstone's, not a blanket refusal"
+        );
         drop(harness);
         pool.close().await;
     }
