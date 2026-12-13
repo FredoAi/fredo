@@ -121,6 +121,7 @@ import {
 import {
   readBoundTerminalSession,
   type BoundTerminalTarget,
+  type TerminalTargetState,
 } from '../../applications/terminal/boundSession';
 import {
   beginTerminalOrderRun,
@@ -558,27 +559,24 @@ export function dispatchOrderSelections(
     return refuseWithoutRun(appId, appName, orderRunNothingToDoReply(appName));
   }
 
-  // The bound-target step, BEFORE the fingerprint (Spec #3295 hop 3–4): the
-  // model supplies only the payload, and `sessionId` is written HERE from the
-  // resolver — a model-named session would be a silent re-target. A terminal
-  // whose target is not `present` refuses the whole run in the terminal path's
-  // OWN vocabulary, exactly as it did as a single order.
+  // ── The bound-target resolution, ONCE, BEFORE the fingerprint ──────────────
+  // (Spec #3295 hop 3–4) The model supplies only the payload; `sessionId` is
+  // written HERE from the resolver — a model-named session would be a silent
+  // re-target. ONE read for the whole run: every step addresses the SAME bound
+  // target, and a per-selection read could describe a session the refusal never
+  // meant.
+  //
+  // A non-`present` answer does NOT refuse here (Spec #3433 ST-3b): the run is
+  // BUILT, gated and refused through the run RECORD, so the resolver's state is
+  // readable as the record's run-level `detail` (F-RUN-13 / RULING 5). The FIRST
+  // terminal selection decides — the run is refused as a whole.
+  const boundTarget = readRunBoundTarget(selections);
   const steps: OrderRunStep[] = [];
   for (const selection of selections) {
     const actionId = typeof selection.action === 'string' ? selection.action.trim() : '';
     const modelArgs = readArgBag(selection.arguments);
-    if (
-      actionId === TERMINAL_RUN_COMMAND_ACTION.id ||
-      actionId === TERMINAL_READ_OUTPUT_ACTION.id
-    ) {
-      const target = readBoundTerminalSession();
-      if (target.state !== 'present') {
-        if (actionId === TERMINAL_READ_OUTPUT_ACTION.id) {
-          return refuseUnboundTerminalRead(target, appId, appName);
-        }
-        return refuseUnboundTerminal(target, modelArgs, appId, appName);
-      }
-      modelArgs.sessionId = target.sessionId;
+    if (boundTarget !== null && boundTarget.target.state === 'present' && isTerminalAction(actionId)) {
+      modelArgs.sessionId = boundTarget.target.sessionId;
     }
     steps.push(buildRunStep(appId, actionId, modelArgs));
   }
@@ -605,6 +603,19 @@ export function dispatchOrderSelections(
 
   // ── THE ONE GATE DECISION FOR THE RUN ─────────────────────────────────────
   const verdict = resolveOrderConfirmation(run.gateInvocation);
+
+  // ── The bound target (Spec #3295 AC4; tokens by RULING 5 / GAP-5) ─────────
+  // A run whose bound window/instance is not `present` cannot be AIMED at all, so
+  // it is refused BEFORE the unknown and renderability arms — the shipped
+  // precedence — in the terminal path's OWN sentence, and the resolver's state is
+  // stamped on the record as its run-level `detail`. Zero entries, because no
+  // step was attempted; `present` stamps NOTHING (the key is ABSENT).
+  if (boundTarget !== null && boundTarget.target.state !== 'present') {
+    if (boundTarget.actionId === TERMINAL_READ_OUTPUT_ACTION.id) {
+      return refuseUnboundTerminalRead(boundTarget.target, run, appName, verdict);
+    }
+    return refuseUnboundTerminal(boundTarget.target, boundTarget.args, run, appName, verdict);
+  }
 
   if (verdict === 'refused-unknown') {
     const disposition = unknownRunDisposition(run, appName);
@@ -702,7 +713,84 @@ function runRefusalText(
   return orderRefusedUnknownReply(appName);
 }
 
-/** Settle a run that never became a run at all (nothing to do, ungrounded) — flight only. */
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-3b — the run's BOUND TARGET and its run-level record token    */
+/*                                                                            */
+/* The record carries ONE run-level `detail` (ST-2b's `OrderRunRecord.detail?`) */
+/* for a refusal that happened before any step could be attempted — otherwise   */
+/* the state that refused the run has nowhere to live (F-RUN-13 / RULING 5).   */
+/* The vocabulary is the plan's, unchanged: THREE facts, THREE tokens, and     */
+/* `present` carries NONE — the key is ABSENT, never `''` and never `null`.    */
+/* ------------------------------------------------------------------------- */
+
+/** The record tokens for the three non-`present` bound-target states. */
+export type BoundTargetDetailToken =
+  | 'target-unreachable'
+  | 'target-unestablished'
+  | 'target-absent';
+
+/**
+ * The token per state, over the CLOSED union — so a fifth resolver state is a
+ * COMPILE error until it is worded, and `present`'s `undefined` is stated here
+ * (where the reader looks) rather than hidden in a call site's `if`.
+ */
+const BOUND_TARGET_DETAIL_TOKENS: Readonly<
+  Record<TerminalTargetState, BoundTargetDetailToken | undefined>
+> = Object.freeze({
+  present: undefined,
+  unreachable: 'target-unreachable',
+  unestablished: 'target-unestablished',
+  absent: 'target-absent',
+});
+
+/** The run-level record token for a resolved bound-target state (`present` ⇒ none). */
+function boundTargetDetailToken(state: TerminalTargetState): BoundTargetDetailToken | undefined {
+  return BOUND_TARGET_DETAIL_TOKENS[state];
+}
+
+/** True iff `actionId` is one of the terminal's declared actions. */
+function isTerminalAction(actionId: string): boolean {
+  return (
+    actionId === TERMINAL_RUN_COMMAND_ACTION.id || actionId === TERMINAL_READ_OUTPUT_ACTION.id
+  );
+}
+
+/** The run's bound target, as the FIRST terminal selection in it resolves. */
+interface RunBoundTarget {
+  readonly target: BoundTerminalTarget;
+  /** That selection's action id — it decides the refusal's SENTENCE family. */
+  readonly actionId: string;
+  /** That selection's arg bag — the durable row's "what was going to be typed". */
+  readonly args: Readonly<Record<string, string>>;
+}
+
+/**
+ * Resolve the run's bound target ONCE, from its first terminal selection, or
+ * `null` when the run declares no terminal step at all.
+ *
+ * The resolver is the shipped four-state one; this function adds no state and no
+ * fallback. It runs BEFORE the fingerprint so `sessionId` can be stamped from the
+ * resolver (never from the model) — and it returns the NON-`present` answer as
+ * well, because the refusal that follows needs the state to name its token.
+ */
+function readRunBoundTarget(
+  selections: readonly OrderSkillSelection[],
+): RunBoundTarget | null {
+  for (const selection of selections) {
+    const actionId = typeof selection.action === 'string' ? selection.action.trim() : '';
+    if (!isTerminalAction(actionId)) continue;
+    return {
+      target: readBoundTerminalSession(),
+      actionId,
+      args: readArgBag(selection.arguments),
+    };
+  }
+  return null;
+}
+
+/**
+ * Settle a run that never became a run at all (nothing to do, ungrounded) — flight only.
+ */
 function refuseWithoutRun(appId: string, appName: string, text: string): OrderDispatchOutcome {
   beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
   settleOrderFlight({ state: 'refused', text });
@@ -718,6 +806,12 @@ function refuseWithoutRun(appId: string, appName: string, text: string): OrderDi
  * settled with the state that says what happened: `not-started` when nothing was
  * attempted (an unrenderable or unaddressable run), which is also the shape that
  * cannot carry entries.
+ *
+ * `detail` (Spec #3433 ST-3b) is the run's OWN token, and ONLY a run-level fact
+ * may be passed: the bound-target state (`target-*`), or a record token the plan
+ * lists for the run as a whole. A per-ENTRY code (`consent_required`, a step's
+ * `step-timeout`) belongs on the entry that earned it and MUST NOT be moved here
+ * — the two are different subjects, one run versus one attempted action.
  */
 function refuseRunWithRecord(
   run: OrderRun,
@@ -725,9 +819,10 @@ function refuseRunWithRecord(
   verdict: OrderGateVerdict,
   text: string,
   state: OrderRunRecordState,
+  detail?: string,
 ): OrderDispatchOutcome {
-  beginOrderRunRecord(run, verdict);
-  settleOrderRunRecord(state);
+  beginOrderRunRecord(run, verdict, detail);
+  settleOrderRunRecord(state, detail);
   settleOrderFlight({ state: 'refused', text });
   settleReply(text);
   return { kind: 'refused', text };
@@ -989,19 +1084,26 @@ function recordTerminalRefusal(
 }
 
 /**
- * Refuse an order that cannot be AIMED (AC4 / REQ-W12–W14): no whole binding, a
+ * Refuse a run that cannot be AIMED (AC4 / REQ-W12–W14): no whole binding, a
  * binding to another application, another webview, or no live session.
  *
  * Zero bytes are written, the flight settles `refused` with the ONE sentence for
  * the resolved state, and the durable row records the same reason. The WHOLE RUN
  * is refused: every step of a run addresses the same bound target, so a run whose
  * target cannot be addressed cannot be aimed at all.
+ *
+ * **The record carries the resolver's STATE** (Spec #3433 ST-3b / F-RUN-13): the
+ * run-level `detail` is the matching `target-*` token, so the three absence facts
+ * stay distinguishable in the record — and the record is `not-started` with ZERO
+ * entries, because no step was attempted. `present` never reaches here, which is
+ * why a present target stamps nothing rather than an empty token.
  */
 function refuseUnboundTerminal(
   target: BoundTerminalTarget,
   modelArgs: Readonly<Record<string, string>>,
-  appId: string,
+  run: OrderRun,
   appName: string,
+  verdict: OrderGateVerdict,
 ): OrderDispatchOutcome {
   const condition: TerminalRefusalCondition =
     target.state === 'unreachable'
@@ -1010,11 +1112,16 @@ function refuseUnboundTerminal(
         ? 'absent'
         : 'unestablished';
   const text = terminalOrderRefusalReply(condition);
-  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
-  settleOrderFlight({ state: 'refused', text });
-  settleReply(text);
+  const outcome = refuseRunWithRecord(
+    run,
+    appName,
+    verdict,
+    text,
+    'not-started',
+    boundTargetDetailToken(target.state),
+  );
   recordTerminalRefusal(target, modelArgs);
-  return { kind: 'refused', text };
+  return outcome;
 }
 
 /**
@@ -1041,12 +1148,14 @@ function refuseUnboundTerminal(
  *
  * The WHOLE RUN is refused, exactly as the write's refusal: every step of a run
  * addresses the same bound target, so a chain whose target cannot be addressed
- * cannot be aimed at all.
+ * cannot be aimed at all — and the record carries the resolver's `target-*` token
+ * as its run-level `detail`, with zero entries (nothing was attempted).
  */
 function refuseUnboundTerminalRead(
   target: BoundTerminalTarget,
-  appId: string,
+  run: OrderRun,
   appName: string,
+  verdict: OrderGateVerdict,
 ): OrderDispatchOutcome {
   const condition: TerminalReadRefusalCondition =
     target.state === 'unreachable'
@@ -1055,10 +1164,14 @@ function refuseUnboundTerminalRead(
         ? 'absent'
         : 'unestablished';
   const text = terminalReadRefusalReply(condition);
-  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
-  settleOrderFlight({ state: 'refused', text });
-  settleReply(text);
-  return { kind: 'refused', text };
+  return refuseRunWithRecord(
+    run,
+    appName,
+    verdict,
+    text,
+    'not-started',
+    boundTargetDetailToken(target.state),
+  );
 }
 
 /**
