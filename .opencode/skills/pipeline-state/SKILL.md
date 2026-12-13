@@ -59,7 +59,7 @@ Run `--action help` to enumerate the shipped action set with each action's actor
 
 ### Verdict stamp (`Tested commit:`)
 
-When a `## Tests Runs` verdict stamps `Tested commit:`, the machine reads the **leading whitespace-delimited token** (backticks trimmed) as the commit and ignores the rest of the line — so `Tested commit: 34567eb5 (spec/3198 tip; served tree …; env …)` validates against `34567eb5`, not the whole tail. Only a bare **7–40 hex-character sha** is accepted; a malformed leading token is refused, naming the value it recognised, with the hint *put the context on the next line*. (The offline harness's synthetic `mock-sha` is accepted only under `FREDO_MOCK_GH=1`.)
+When a `## Tests Runs` verdict stamps `Tested commit:`, the machine reads the **leading whitespace-delimited token of the FIRST such line, markdown-emphasis-tolerantly** (`*`, `_` and backticks trimmed from both ends of the value and of the token) as the commit and ignores the rest of the line — so `Tested commit: 34567eb5 (spec/3198 tip; served tree …; env …)`, `**Tested commit: 500b5a0** (test-only pin re-cut)`, ``Tested commit: `500b5a0` `` and the bare `Tested commit: 500b5a0` all validate against their sha, not the whole tail (#3142: a bold wrap read as `500b5a0**` blocked `testing → audit`). Only a bare **7–40 hex-character sha** is accepted; a malformed leading token is still refused, naming the recognised (trimmed) value — `**Tested commit: v1.2.3**` refuses as `v1.2.3` — with the hint *put the context on the next line*. (The offline harness's synthetic `mock-sha` is accepted only under `FREDO_MOCK_GH=1`.)
 
 ### Reads & derived reports
 
