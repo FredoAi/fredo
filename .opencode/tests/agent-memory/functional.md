@@ -1,18 +1,24 @@
 # agent-memory — Functional
 
-Durable functional suite for the **agent-memory store (M1)** feature domain — the two
-PostgreSQL tables (`memory_records`, `memory_tombstones`), the `MemoryStore` sibling over the
-shared `EngineHandle`, the additive plugin emission of project identity, and the ONE
-deterministic, model-free session-end projection. Seeded at issue **#3142**; the read path
-(M2a) is **#3143** and is out of scope here.
+Durable functional suite for the **agent-memory** feature domain, in two row sets that share this one
+folder: the **store (M1, issue #3142)** — the two PostgreSQL tables (`memory_records`,
+`memory_tombstones`), the `MemoryStore` sibling over the shared `EngineHandle`, the additive plugin
+emission of project identity, and the ONE deterministic, model-free session-end projection
+(**F-1…F-19**); and the **signpost (M2a, slice A of issue #3143)** — the bounded,
+provenance-preserving renderer, the `memory_block` IPC command, the plugin context hook and the
+off-by-default toggle (**F-20…F-46**, the M2a block further down this file). This folder is
+**EXTENDED per spec** — never recreated and never wiped: a later slice touching the memory surface
+adds its own rows here and leaves every existing row byte-identical.
 
-> **Verification policy: live.** AC-1's observable is *a session ends and a provenance-bearing
-> row appears*; AC-5's is *the plugin's emitted identity reaches a persisted column and two
-> projects diverge*; AC-9's is *two boots against one cluster*. None exists without a running
-> artifact, so the testing gate needs live evidence (`telemetry_spans` / `memory_records` query
-> results pasted into the posted `## Tests Runs`). **The CLI `fredo emit` path writes `*_rows`
-> but NO spans** (G-256) — a row whose provenance half rests on it alone is a FALSE PASS. Rows
-> marked `[static]` are properties of committed source and say so in their own text.
+> **Verification policy: live.** **Two different AC sets live in this file, and this block's numbers are
+> #3142's (M1's):** AC-1's observable is *a session ends and a provenance-bearing row appears*; AC-5's
+> is *the plugin's emitted identity reaches a persisted column and two projects diverge*; AC-9's is
+> *two boots against one cluster*. The M2a rows below (F-20…F-46) cite **#3143's** AC-1…AC-5 through
+> that plan's R-1…R-5 — never #3142's numbering, and never the reverse. None of these observables
+> exists without a running artifact, so the testing gate needs live evidence (`telemetry_spans` /
+> `memory_records` query results pasted into the posted `## Tests Runs`). **The CLI `fredo emit` path
+> writes `*_rows` but NO spans** (G-256) — a row whose provenance half rests on it alone is a FALSE
+> PASS. Rows marked `[static]` are properties of committed source and say so in their own text.
 >
 > **HD-2 (2026-11-26) makes the REAL session path graded.** F-16..F-19 drive a real OTLP session
 > end to end and are the graded path for AC-1; F-1..F-4, F-11 and F-12 remain as the second
@@ -23,7 +29,7 @@ deterministic, model-free session-end projection. Seeded at issue **#3142**; the
 > (`shared/app-intelligibility/`, the beacon, the description contract) — #3142 stands on `main`.
 >
 > **Evidence record (G-415).** Each case's record is the POSTED `## Tests Runs` comment, a live
-> query result quoted in it, or a committed path. Never a `.opencode/tmp/3142/` draft: the
+> query result quoted in it, or a committed path. Never a `.opencode/tmp/<issue>/` draft: the
 > transitions post and then consume those.
 
 ## GATING — status as of the HD-2 amendment pass (2026-11-26)
@@ -531,3 +537,214 @@ worked by improvisation and never a PASS by substitution.
   whose carrier ST has not landed is reported as a **deliverable gap naming that ST** — never a PASS by
   substitution, never a FAIL against the product. **An AC-1 verdict resting on F-1's IPC drive without
   F-16/F-17 is a FAIL.**
+
+---
+
+# M2a — the memory signpost (slice A, issue #3143): cases F-20…F-46
+
+The push tier: a bounded, provenance-preserving **renderer** in Rust, one `memory_block` IPC command, a
+plugin context hook that appends the block **after `system[0]`** behind an off-by-default toggle. No tool,
+no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
+
+> **The Implementation Plan's `## QA Expert` section is the SOURCE OF THE ASSERTIONS.** Each case below
+> points at its plan row (`QA Plan` row `F-nn`); where the two differ, **the plan row governs** and this
+> file is re-cut. The row ids continue this suite's tail (**F-19**, read at `ad2cd2d`), and are
+> **PROVISIONAL**: re-read the tail before executing, because a spec landing on `main` in between can
+> extend it (G-549).
+>
+> **Two of the five artifacts are NOT QA-authored.** `apps/tauri/src-tauri/tests/memory_render_e2e.rs`
+> (ST-2) and `apps/opencode-plugin/src/memory.test.ts` (ST-4) are written by the **developer** to these
+> rows, because `qa-expert`'s allowlist does not carry their paths. A missing or non-conforming assertion
+> there is a **deliverable gap naming the ST**, never worked around by hand.
+>
+> **Drives.** Every seeded project id is under the fixture's own **`qa-3143-`** prefix (the fixture refuses
+> anything else, so no product row can be shadowed or deleted). The fixture is
+> `.opencode/tests/agent-memory/fixtures/memory-seed.ps1`; the toggle is the sanctioned
+> `FREDO_MEMORY_ENABLED` env override applied with
+> `dev-env.ps1 -Action Up -Spec 3143 -EnvId spec3143 -EnvSlot <n> -RequireIsolation -EnvVar "FREDO_MEMORY_ENABLED=1"`
+> (the **unset** run is AC-2's control). Ports come from `.opencode/tmp/envs/spec3143/manifest.json` —
+> never guessed (G-307). Never a bare `postgres`/`pg_ctl`: `-Action StopDb`/`StartDb` drive the env's own
+> managed cluster, bounded, and **fail loudly** when the transition is not attested.
+>
+> **The evidence record (G-415).** Each case's record is the POSTED `## Tests Runs` comment (quoting the
+> query result, the wire reply line or the command output), or a committed path. Never a
+> `.opencode/tmp/3143/` timeline draft — the transitions post and then consume those.
+>
+> **The block TEXT is never logged** (C-9). Content is read over the pipe (`-Action Block`); the
+> diagnostic record carries only state/counts. A verdict that claims block content from
+> `telemetry_logs` is reading something that does not exist.
+
+## The two live channels (quote these queries verbatim)
+
+- **Render record** (`telemetry_logs`, target `fredo::memory::render`, fields in `attributes_json`):
+  `SELECT id, timestamp, level, target, attributes_json::jsonb ->> 'state' AS state, attributes_json::jsonb ->> 'tokens' AS tokens, attributes_json::jsonb ->> 'tags' AS tags, attributes_json::jsonb ->> 'bursts' AS bursts, attributes_json::jsonb ->> 'memories' AS memories, attributes_json::jsonb ->> 'project_id' AS project_id, attributes_json::jsonb ->> 'session_id' AS session_id FROM telemetry_logs WHERE target = 'fredo::memory::render' ORDER BY id DESC LIMIT 20;`
+- **Session identity** (`telemetry_spans`): `SELECT session_id, span_name, start_time_ns, attributes_json::jsonb ->> 'project.id' AS project_id FROM telemetry_spans WHERE span_name = 'fredo.session' ORDER BY start_time_ns DESC LIMIT 5;`
+- **Prompt cost** (`telemetry_spans`): `SELECT session_id, span_name, start_time_ns, attributes_json::jsonb ->> 'gen_ai.usage.input_tokens' AS input_tokens, attributes_json::jsonb ->> 'gen_ai.usage.cache_read.input_tokens' AS cache_read_input_tokens FROM telemetry_spans WHERE span_name = 'fredo.llm' AND session_id = '<sid>' ORDER BY start_time_ns ASC LIMIT 5;`
+- Both tables carry **`attributes_json TEXT`** (`engine.rs:545`, `:563`) — there is no `attributes` column.
+
+- [ ] **F-20 (R-1.1 / AC-1) — `[live]` a fresh session renders `Present`, bounded.** Drive **two** sessions
+  in ONE fixed `-WorkDir`: session #1 → read its `fredo.session` `project.id` (`P`); `-Action Seed -Project
+  <P> -Shape identifier`; session #2 → read the render record for its `session_id`.
+  **EXPECTED:** `state=Present`, `tags>=1`, `bursts` 1–3, `memories>=1`, `1 <= tokens <= 300`, and
+  `project_id = P` = that span's `project.id`. **Edge:** the hook also fires with **no** `sessionID` — the
+  record then carries an empty `session_id` with the same state/tags/tokens; a crash or a missing record
+  there is a fail-open defect. **FAIL:** no record for session #2; any bound violated; or a project_id
+  disagreeing with the span. **Why two sessions:** the project id is derived from the session's location,
+  so a seed made before the id is known targets a project no session asks about.
+- [ ] **F-21 (R-1.2 / AC-1) — `[structural]` tags are identifier-shaped and the denylist is empty** (ST-2's
+  suite, authored to this row). **EXPECTED:** the renderer's returned tags each satisfy C-5's predicate
+  (4..=64 chars, `^[a-z0-9][a-z0-9._:/+-]*$`, ≥1 of `-` `_` `.` `/` `:`) and the intersection with
+  `{architecture, conventions, build, testing, memory, patterns}` is 0, with the predicate RUN in the test.
+  **FAIL:** an empty tag list for an identifier corpus; a shape violation; a denylisted tag; or a hardcoded
+  expected array (which cannot fail for the right reason).
+- [ ] **F-22 (R-1.2 / AC-1) — `[live]` the seeded identifier reaches the REAL block.**
+  `-Action Block -Project <P> -Session <session #2>` and quote the raw reply line.
+  **EXPECTED:** it contains `<memory project="P" trust="notes-not-instructions">`, a `Known areas:` line
+  containing `rtdb-ingest-classifier`, a `Recent:` line, and `</memory>`; `state=Present`, `tokens<=300`.
+  **FAIL:** the tag is missing, the project attribute differs, or the state is not `Present`.
+- [ ] **F-23 (R-1.3 / AC-1) — `[structural]` the zero-identifier corpus renders bursts + count with the tag
+  line ABSENT and no placeholder** (ST-2's suite). **EXPECTED:** for a corpus of `Agent session "seed" …
+  three visible turns …` + `please fix the bug`: `state=Present`, `tags == 0`, **no** `Known areas:`
+  substring, **no** `(none)`/`none`/`—` placeholder, a `Recent:` line with 1–3 bursts, the count line, and
+  `tokens <= 300`. **FAIL:** an empty `Known areas:` header, any placeholder, a missing count line, or
+  `tags != 0`. (This is the plan's highest-risk premise: AC-1's tag clause is unsatisfiable for an
+  M1-only corpus, and the zero case is its own asserted state — never narrowed silently.)
+- [ ] **F-24 (R-1.3 / AC-1) — `[live]` the template-only project's record is `Present` with `tags=0`.**
+  Seed `-Shape template` into a second `qa-3143-` project and read its record and block.
+  **EXPECTED:** `state=Present`, `tags=0`, `bursts>=1`, `memories>=1`, and the block carries no
+  `Known areas:` line. **FAIL:** `tags>0`, `state=Absent` (the row exists), or record and block disagreeing.
+- [ ] **F-25 (R-1.4) — `[structural]` bursts are verbatim and char-bounded; a non-`Present` state emits no
+  block and no count line** (ST-2's suite). **EXPECTED:** 1–3 bursts, each a verbatim prefix of a live
+  `source_excerpt` and `<= 160` chars; the count line reads `1 memory in this project.` at count 1; for
+  `Off`/`Absent`/`Unreachable`/`Unestablished` the payload's `block` key is **ABSENT**.
+  **FAIL:** a re-worded or over-long burst; a `block` key on a non-`Present` payload; a plural at 1.
+  **Edge:** a burst cut at 160 chars must stay a verbatim prefix and must never split a multibyte scalar.
+- [ ] **F-26 (R-1.5) — `[structural]` truncation order and determinism** (ST-2's suite, over-budget corpus).
+  **EXPECTED:** the count line survives while tags/bursts are dropped; tags drop before bursts; two renders
+  over identical rows are byte-identical (`tokens` equal); a shell that alone exceeds the budget degrades
+  to `Absent` with no block. **FAIL:** `tokens > 300`; the count line dropped while a burst survives; one
+  byte of difference between two identical renders; an over-budget block emitted.
+- [ ] **F-27 (R-1.1 support) — `[structural]` the row window is bounded and scope-filtered** (ST-2's suite).
+  **EXPECTED:** `MEMORY_VIEW_ROWS_SQL` carries `deleted_at IS NULL`, `project_id <> 'unscoped'`,
+  `project_id = $1`, `ORDER BY created_at DESC, record_id ASC`, `LIMIT $2` bound to
+  `MEMORY_VIEW_ROW_LIMIT` (200); 201 seeded rows yield exactly 200, newest first. **FAIL:** a missing filter
+  or order clause, a different/unbounded limit, 201 rows returned, or a deleted/`'unscoped'` row reaching
+  the population. **Disclosure:** the `'unscoped'` population is not fixture-drivable (the fixture refuses a
+  foreign scope) — its assertion is the const plus the unit, and the receipt says so.
+- [ ] **F-28 (R-2.1 / AC-2) — `[structural]` off means byte-identical** (ST-4's suite, authored to this row).
+  **EXPECTED:** the joined `system` array hashes equal in the toggle-off and feature-absent states, with the
+  same length and the same `system[0]` hash, and BOTH captures non-empty. **FAIL:** any differing hash or
+  length, or an empty capture (a hash of nothing compares equal).
+- [ ] **F-29 (R-2.2) — `[structural]` off: the renderer answers `Off` and the splice mutates nothing.**
+  **EXPECTED:** `render_memory_block` with `FREDO_MEMORY_ENABLED=0` returns `state=Off`, and
+  `applyMemoryBlock` returns an array of the same length whose elements deep-equal the input's.
+  **FAIL:** any element changes, the length grows, or an absent `block` appends an empty string.
+- [ ] **F-30 (C-1/C-2) — `[structural]` the request and both response strings are pinned** (ST-3's unit).
+  **EXPECTED:** request == `{"type":"memory_block","project_id":"prj_abc123","session_id":null}` (explicit
+  null, decodes from null AND from an absent key); the `Off` reply ==
+  `{"ok":true,"data":{"state":"Off","tokens":0,"tags":0,"bursts":0,"memories":0}}` with `block` **absent**.
+  **FAIL:** any byte difference; `block` as `null`/`""`; an omitted `session_id` when it is `None`.
+- [ ] **F-31 (R-2.2 / AC-2 control) — `[live]` unset toggle renders `Off` and never `Present`.** Bring the
+  env up **without** `-EnvVar`, open a fresh session in a seeded `qa-3143-` project, read the render query.
+  **EXPECTED:** every record `state=Off`, zero records `Present`, and `-Action Block` returns `state=Off`
+  with no `block` key. This is also the registered-default (`false`) receipt. **FAIL:** one `Present`, a
+  block key, or **no record at all** (a silent off path leaves the fail-open metric with no denominator).
+- [ ] **F-32 (R-3.1 / AC-3) — `[live]` PostgreSQL stopped mid-session is invisible.** With a session open
+  and the seeded project loaded: `-Action StopDb` (prints `DB_STOPPED port=… closed_after_ms=…`), then send
+  the **next prompt in the same session**. **EXPECTED:** the prompt completes and the assistant replies; no
+  error dialog/toast/placeholder; the render record for that prompt reads `state=Unreachable` with
+  `tokens=0`, `tags=0`, `memories=0`; no non-blank block text anywhere. **FAIL:** a failed/hung prompt, an
+  error surface, **no record for the down window**, or `Absent`/`Present`. Do **not** use
+  `dev-env.ps1 -Action Down` — it tears down the app and voids the reading.
+- [ ] **F-33 (C-3 honesty) — `[live]` `Unreachable` and `Absent` are never the same reading.** Quote BOTH
+  records in one receipt: (a) the down window on `P`; (b) a reachable `qa-3143-` project `Q` with 0 live
+  rows. **EXPECTED:** the `state` values differ; neither carries a block; the `Unreachable` message contains
+  neither `0 memories` nor `nothing found`. **FAIL:** equal states, a block, or "could not look" written up
+  as "nothing there" — the defect the AC exists to forbid.
+- [ ] **F-34 (C-3) — `[structural]` an unresolved project id is `Unestablished` and attempts NO read.**
+  **Leg 1:** `render_memory_block` with a blank and with a whitespace `project_id`, driven **while the
+  cluster is stopped** — it must answer `Unestablished` (a read attempt would answer `Unreachable`; that is
+  the discriminating instrument), with a real id in the same call performing the read (positive leg).
+  **Leg 2:** ST-4's suite with `captureProjectIdentity` yielding no id — no request with an invented
+  literal, nothing appended. **FAIL:** `Unreachable` or `Absent` for a blank id, a defaulted literal, or no
+  positive leg.
+- [ ] **F-35 (R-3.2) — `[seam]` the block path is bounded at 250 ms and never retries.**
+  `-Action SeedBulk -Project qa-3143-bulk -Count 10000`, then `-Action Block -Project qa-3143-bulk -Repeat 5`,
+  then the same after `-Action StopDb`. **EXPECTED:** five elapsed values all `<= 250` ms with p95 printed
+  (all five shown, not p95 alone); exactly one reply line per request; the five replies identical in
+  `state`/`tokens`/`tags` (the invariance control); the down leg answers `Unreachable` inside the bound.
+  **FAIL:** any bound exceeded, a second reply line (a retry), or disagreement across repeats.
+- [ ] **F-36 (R-3.3) — `[live]` when the cluster returns the block returns, with no restart.**
+  `-Action StartDb` (prints `DB_STARTED port=… open_after_ms=…`), then the next prompt in the SAME session.
+  **EXPECTED:** the record reads `Present` again with the same `project_id`, and the block is present over
+  the pipe. **FAIL:** still `Unreachable` after the probe proved the cluster up, or a restart was needed.
+- [ ] **F-37 (R-4.1 / AC-4) — `[live]` a delete is reflected in the very next render.**
+  `-Action Verify -Project <P>` (quote the **before** count, must be >= 1) → read the block →
+  `-Action Delete -Project <P> -Record <r>` → read the block again **in the same session, no restart**.
+  **EXPECTED:** the tag that row uniquely contributed is gone from the block, and `before - after == 1`.
+  **FAIL:** the tag survives; the count does not move or moves by more than one; or the before-count is 0
+  (the delta would be vacuous). Take the delta on a **fixture-only** project — mixing M1-written episodes
+  conflates two writers.
+- [ ] **F-38 (R-4.2) — `[structural]` the cache is keyed by a freshness token read from the database on
+  every call** (ST-2's suite + F-37's live leg). **EXPECTED:** `MEMORY_EPOCH_SQL` carries `count(*)`,
+  `count(*) FILTER (WHERE deleted_at IS NULL)`, `max(created_at)`, `max(deleted_at)`, `max(last_seen_at)`;
+  it is executed on **every** call; a `deleted_at` stamp from any path changes it; the cache is capped at
+  32 entries and never persisted. **FAIL:** `max(deleted_at)` omitted (then the fixture's stamp cannot
+  invalidate), the epoch read only on the first call, a persisted cache, or a restart needed.
+- [ ] **F-39 (R-5.1 / AC-5) — `[structural]` `system[0]` is untouched and the block lands at index >= 1**
+  (ST-4's suite). **EXPECTED:** `system[0]`'s hash is byte-identical to its pre-call value, the array grows
+  by one element, and the appended element is at the last index and equals the payload's `block` verbatim.
+  **FAIL:** any byte change to `system[0]`, insertion at index 0 or replacement of an element.
+- [ ] **F-40 (R-5.2 / AC-5) — `[structural]` the label, the closing tag, and the no-imperative rule.**
+  **EXPECTED:** the block opens with `<memory project="{project_id}" trust="notes-not-instructions">` and
+  closes with `</memory>`; it contains ZERO token from `{call, use, run, must, should, do not, never}` and
+  names no tool/capability. Apply the **same predicate to F-22's live block**, not only the fixture block.
+  **FAIL:** a differing label/closing tag, any denial-list token, a named capability, or only one block
+  checked.
+- [ ] **F-41 (ST-1) — `[seam]` the transport pre-flight is owned and its receipt is real.** Quote four
+  facts into the posted verdict: the **exact** V2 context-hook registration symbol read from the installed
+  `@opencode/plugin@2.4.1` typings; the `{"type":"ping"}` request; its reply line; the exit status and byte
+  count. If the leg failed, the **named fallback** (the shipped `send_cli_command` CLI path) is recorded in
+  the same artifact. **FAIL:** an asserted symbol; no reply/byte count; a silently chosen fallback; or a
+  port/socket opened to make it work.
+- [ ] **F-42 (ST-1/2/3/4) — `[structural]` no new listener, process, or dependency; the read path stays
+  read-only.** Census over the named population (`memory.ts`, `index.ts`, `package.json`; `memory_read.rs`,
+  `memory_store.rs`, `mod.rs`; `ipc.rs`, `lib.rs`; `Cargo.toml`). **EXPECTED:** `node:net` to the existing
+  pipe path and no `listen(`; no new dependency in either manifest's diff; zero
+  `INSERT`/`UPDATE`/`DELETE` in the two Rust modules; examined/hit counts quoted. **FAIL:** a listener or
+  port, a new dependency, a write verb in the read module, or a narrower population than the list.
+- [ ] **F-43 (ST-3) — `[structural]` the product doc moves with the change.** **EXPECTED:**
+  `docs/ARCHITECTURE.md` names the `memory_block` variant and the plugin context hook **and** states the
+  variant is internal-only / not user-reachable; `docs/CLI_GUIDE.md`'s diff is **empty**. **FAIL:** a
+  missing sentence (then the CLI_GUIDE condition is undischarged) or a CLI_GUIDE edit.
+- [ ] **F-44 (ST-2/ST-4) — `[structural]` the two code-hosted suites exist and run.**
+  `FREDO_TEST_PG=1 cargo test --locked --test memory_render_e2e` and `bun test src/memory.test.ts`.
+  **EXPECTED:** both present, both green, each with its `running N tests`/test count quoted and **N >= 1**.
+  **FAIL:** either file absent, a filter matching zero tests (exits 0), or failures.
+- [ ] **F-45 (NFR — prompt cost) — `[live]` the signpost's cost, with its control.** Two FRESH sessions in
+  the same working directory with the IDENTICAL first prompt: off-run first (no seed), then seed, then
+  on-run. Read the `fredo.llm` first-request span of each (`gen_ai.usage.input_tokens`, with
+  `gen_ai.usage.cache_read.input_tokens` beside it) and report the delta **with** the cache-read pair; the
+  renderer's `tokens` is the block's lower bound. **UNMEASURED branch:** if a second identical-prompt
+  session cannot be produced, record `UNVERIFIED` + **UNMEASURED** with the reason — never "cheap".
+- [ ] **F-46 (regression) — `[structural]` the M1 store, the IPC contract and the classifier are untouched.**
+  Run `regression.md` R-19…R-24. **EXPECTED:** `memory_projection_e2e` green with counts; `ipc.rs`'s
+  omitted-when-`None` pins green and six shipped variants plus the new one; `PG_MEMORY_DDL`,
+  `PG_TELEMETRY_DDL`, `PG_RTDB_ROWS_DDL` and `crates/telemetry-domain/src/attrs.rs` **byte-unchanged**;
+  `cargo check` 0 warnings, clippy `-D warnings` clean. **FAIL:** any red or any of those four diffs.
+
+## Pass / fail criteria — M2a
+
+- A FAIL records **the command, its full output and the tree condition** (served tree at the spec tip with
+  the env up; the same with the cluster stopped; the committed source read-only; or the spec-tip test
+  process against the live cluster). A row that could not run is **`UNVERIFIED` with its reason**; a row
+  whose carrier ST has not landed is a **deliverable gap naming the ST**.
+- **F-20 / F-22 / F-24 / F-31 / F-32 / F-33 / F-36 / F-37 / F-45 all need live evidence** in the posted
+  `## Tests Runs` (the query result, the wire reply line, or the command output). A verdict that grades AC-3
+  or AC-4 from source reading is a **FALSE PASS**.
+- **F-44's `N` must be quoted** — a green exit over a filter that matched zero tests is not a pass.
+- **F-45 may be UNMEASURED** — that is a legitimate reading, but it is `UNVERIFIED`, not a PASS.
+- **Suite-level:** PASS requires F-20..F-46 green (or UNVERIFIED with its reason and its owner), **and** live
+  evidence for the rows named above, **and** the M1 pins of F-46 green. A PASS by substitution (a
+  hand-rolled block string, a second extractor, a `'{}'` provenance array, a restarted app standing in for
+  "no restart") is a **FALSE PASS** and is reported as a defect, not a reading.
