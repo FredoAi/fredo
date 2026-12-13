@@ -1,7 +1,9 @@
 # agent-memory — Exploratory
 
-Unscripted probes for the **agent-memory store (M1)** — the failure surface the plan's rows do not
-grade, written as PROMPT LINES rather than as cases. A probe here has **no invented expected value**:
+Unscripted probes for the **agent-memory** feature domain — the store rows (M1, issue #3142) and the
+signpost rows (M2a, slice A of issue #3143: `functional.md` F-20…F-46) — the failure surface the
+plan's rows do not grade, written as PROMPT LINES rather than as cases. A probe here has **no invented
+expected value**:
 you observe, record what happened, and promote a confirmed finding into `functional.md` as a new
 `F-` row (keeping the origin note). A probe that turns out to be a product defect is recorded with
 the observation, not converted into a FAIL against an acceptance criterion the plan never wrote.
@@ -162,3 +164,104 @@ ask what the boundaries actually do:
   not substitute a hand-rolled derivation for the committed one.
 - Do not write to `telemetry_spans` or `memory_*` through SQL: `telemetry-query` refuses DML by
   design, and the store's delete is reachable only through the integration suite.
+
+---
+
+# M2a — the memory signpost (slice A, issue #3143): probes
+
+**Amendment to the closing bullet above (2026-12-13), recorded rather than overwritten:** the ONE
+sanctioned write lever is now the QA fixture `.opencode/tests/agent-memory/fixtures/memory-seed.ps1`,
+whose every write action refuses any project id outside its own `^qa-3143-[a-z0-9-]+$` scope (so it
+cannot touch a product row or the literal `'unscoped'`). Its `-Action Delete` stamps `deleted_at` (the
+column the store's own delete stamps), and its `-Action Cleanup` hard-deletes only its own seeded rows.
+`telemetry-query` remains read-only: never use it for DML.
+
+**What a probe is here:** no invented expected value. Observe, record the reading (including "nothing
+observed" — a reading, not a null result), and promote a confirmed finding into `functional.md` as a new
+`F-` row with its origin noted. Every probe records: the project id(s), the exact command, the SQL or
+wire reply read, and the tree condition.
+
+## Bounded truncation — where the cut actually lands
+
+- **An over-budget corpus, at each boundary.** Seed 8 long tags and 3 × 160-char bursts so the block
+  exceeds 300 tokens. Read the block over the pipe and ask: is the cut exactly at the budget (not one
+  token past), does the count line survive, and are tags dropped before bursts? Then ask the harder
+  question the plan does not answer: **is the retained subset STABLE across repeated calls** with no
+  database change? A cut that reshuffles between calls churns the prompt cache on every request.
+- **A shell that alone exceeds the budget.** Seed a project whose id is long enough that
+  `<memory project="…" trust="notes-not-instructions">` plus the closing tag cannot fit. The plan says the
+  state degrades to `Absent`; probe whether it does, or whether an over-budget block is emitted anyway,
+  and whether the record says `Absent` while the row count is non-zero (a state that contradicts its own
+  data).
+- **A burst at 160 characters, multibyte.** Seed an excerpt whose 160th character falls inside a surrogate
+  pair / combining sequence. Probe whether the burst is still a verbatim prefix and whether the string is
+  valid UTF-8 on the wire. A split scalar would fail INSERT-side or render a replacement character;
+  record which.
+- **A single very long line vs many short ones.** Seed one 5,000-char excerpt and, separately, 200 short
+  ones. Probe which produces a more useful `Known areas:` line and whether the tag ranking is dominated by
+  frequency (200 identical short rows) or recency.
+
+## Odd corpora — what the tag rule does at its edges
+
+- **Length boundaries.** Tokens of 3, 4 and 65 characters (the predicate's bounds are 4..=64). Probe
+  whether 4 is admitted and 65 rejected, both sides.
+- **All-digit and numeric-shaped tokens** (`2026`, `14`, `v1.2.3`). The rule rejects an all-digit
+  candidate; probe `v1.2.3` (it carries dots, so it may pass the marker test) and record whether that
+  reads as a useful area or as noise.
+- **Paths, URLs and symbols.** A Windows path (`C:\Code\fredo\src\lib.rs`), a POSIX path
+  (`apps/tauri/src-tauri/src/lib.rs`), a URL, a backticked symbol (`render_memory_block`). Probe which
+  survive the splitter and whether the surviving form is still recognizable to a reader.
+- **Duplicates across many rows.** Seed 50 rows all carrying `rtdb-ingest-classifier`. Probe whether the
+  tag appears once (dedup) with a frequency rank, or 50 times.
+- **A tag whose last contributor is deleted.** Seed two rows contributing the same tag, delete one,
+  render. The tag should survive (its frequency halves); delete the second and it should disappear. This
+  is F-37's mechanism one level in, and the plan does not state which way the first half goes — record it.
+- **Unicode / emoji in the excerpt.** Probe whether a tag can be produced with non-ASCII characters (the
+  predicate is `[a-z0-9]`-only, so it should not) and whether the burst renders them intact.
+
+## The cache — eviction and rebuild
+
+- **The 32-entry cap.** Render for 33 distinct `qa-3143-` projects in one process (33 fresh sessions, or
+  33 pipe calls if the hook is not needed). Probe which project's cached render was evicted and whether
+  its next render is still correct (slow, but right). A cache that returns another project's block is the
+  worst failure in the slice; look for it explicitly.
+- **A restart.** Render, restart the app, render again for the same project. Probe whether the block is
+  byte-identical to the pre-restart one (it should be — the epoch is DB-derived, not process state).
+- **A delete while the app is idle.** Stamp `deleted_at` with the fixture, then render. Probe that the
+  next render invalidates even though nothing in the process was told (F-38's live half at its sharpest).
+
+## The hook — invocation count and fail-open edges
+
+- **Records per turn.** The context hook fires per model request (5–15×/turn per `research/37` §1). Probe
+  how many render records one turn produces: the plan says INFO on a state/epoch edge and DEBUG on an
+  unchanged re-render, with the log floor at INFO. Ask whether the DEBUG lines are actually persisted (the
+  plan warns the default floor is INFO) and whether the fail-open-rate metric therefore has a usable
+  denominator.
+- **No `sessionID`.** Probe the hook firing without a session id: the record's `session_id` should be
+  empty and the state/tags/tokens unchanged. A record with an invented session id is a defect worth
+  reporting.
+- **The app dies mid-session.** Stop the app (not the database) with a session open, then send a prompt.
+  Probe whether the plugin's connect/timeout path fails open within its bound (the prompt must still go
+  out) and what the operator sees. This is the ONE transport failure the plan does not drive.
+- **The database is slow rather than dead.** Put the cluster under load (a large burst ingest) and send a
+  prompt. Probe whether the block path stays inside 250 ms or blocks the prompt; record the measured
+  elapsed time from the fixture's `-Action Block` beside the observed prompt latency.
+
+## Prompt cache — does the block churn?
+
+- **Consecutive turns in ONE session.** Read the `fredo.llm` spans across several turns and compare
+  `gen_ai.usage.cache_read.input_tokens` per turn. A stable block should keep the cache-read share high;
+  a block that changes at every turn (recency re-ordering, a timestamp, a count that moves) would show a
+  collapsing cache-read share. Probe it and record the per-turn numbers — the plan bounds the block's SIZE
+  but not its churn, and churn is what the cache actually pays for.
+
+## What NOT to do (M2a)
+
+- Do not hand-compose a block string to stand in for the renderer. If the block cannot be read over the
+  pipe or from the session, that is a **deliverable gap**, not a probe result.
+- Do not drive the toggle by any other route than `FREDO_MEMORY_ENABLED` (or, when M3 lands, the settings
+  surface). There is no UI that writes `memory.enabled` in this slice.
+- Do not use `dev-env.ps1 -Action Down` to simulate "PostgreSQL down" — it takes the app with it and voids
+  AC-3's reading. Use `-Action StopDb`.
+- Do not grade a probe. A probe produces an observation; a confirmed finding is promoted into
+  `functional.md` as a new `F-` row with its origin noted.
