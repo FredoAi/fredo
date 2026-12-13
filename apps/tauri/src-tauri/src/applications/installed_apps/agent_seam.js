@@ -4,15 +4,47 @@
  * Host-authored, embedded with `include_str!` and shipped INTO an installed-app
  * document AS PART OF the eval statement the host `eval`s
  * (`beacon.rs::report_agent_statement`) — the exact same carrier as
- * `outline_projector.js`. It defines exactly ONE global,
- * `window.__FREDO_REPORT_AGENT__`, which the host invokes as
- * `__FREDO_REPORT_AGENT__(nonce, maxNodes)`; it
- * projects the LIVE DOM into an `AppSnapshot`-shaped payload
- * (`{ appId, components: [{ref, component, label, value, actions}] }`) and
- * delivers it to the host's OWN `fredoapp` scheme handler as a same-origin
- * sub-resource load on `/__fredo/beacon?nonce=…&d=…`. The child policy already
- * permits that load (`img-src 'self'`), so there is NO CSP change and NO new
- * command and NO new capability.
+ * `outline_projector.js`. It defines exactly TWO globals:
+ *
+ *   `window.__FREDO_REPORT_AGENT__` — the REPORTER the host invokes as
+ *   `__FREDO_REPORT_AGENT__(nonce, maxNodes[, outcomes])`; it projects the LIVE
+ *   DOM into an `AppSnapshot`-shaped payload
+ *   (`{ appId, components: [{ref, component, label, value, actions}] }`) and
+ *   delivers it to the host's OWN `fredoapp` scheme handler as a same-origin
+ *   sub-resource load on `/__fredo/beacon?nonce=…&d=…`. The child policy already
+ *   permits that load (`img-src 'self'`), so there is NO CSP change and NO new
+ *   command and NO new capability.
+ *
+ *   `window.__FREDO_RUN_ORDER__` — the RUN entry point (Spec #3433 ST-5),
+ *   invoked as `__FREDO_RUN_ORDER__(nonce, stepsJson, maxNodes)`. It hands ONE
+ *   ordered list of host-authored step instructions to the application's OWN code
+ *   and reports the per-step outcomes back through the REPORTER above — the same
+ *   body kind with ONE added key (`outcomes`). There is no second uplink, no
+ *   second payload kind and no new transport.
+ *
+ * # The step instruction contract (Spec #3433 ST-5)
+ *
+ * For each step the run function dispatches ONE bubbling `fredo-order-step`
+ * `CustomEvent` whose `detail` is the instruction the HOST built from the
+ * package's own declaration:
+ *
+ *   runId      — the run's identity on this carrier (the host's per-call id)
+ *   index      — 0-based position in the ordered list
+ *   actionId   — the declared action this step applies
+ *   mode       — `invoke` (the app relays `hostAction` through
+ *                `__FREDO_INSTALLED__.invoke`) or `local` (the app applies it
+ *                itself; the declaration names no host action)
+ *   hostAction — the routing target, resolved from the DECLARATION, or `null`
+ *   source     — always `'agent'` (the attribution the app receives, R-3a)
+ *   args       — the declared arguments, as applied
+ *   respond    — the ONE outcome callback: `respond({ status, detail })` with
+ *                `status` in `performed|unchanged|failed|refused` and `detail`
+ *                carrying the tier's shipped refusal code when the TIER refused
+ *
+ * The run HALTS on the first step that neither performed nor held the run's
+ * state: no later instruction is dispatched, and an unattempted step produces no
+ * outcome at all (it was never attempted). Nothing here mutates the document —
+ * the run reads no seeded state and forces no premise (G-617).
  *
  * # One algorithm, not a second projection
  *
@@ -61,6 +93,20 @@
   // reporter in `bootstrap.js`, so both reads cover the same subtree).
   var HOOK_ROOT = "installed-app-root";
 
+  // The DOM event ONE per step the run function dispatches into this document
+  // (Spec #3433 ST-5). The application's own code listens for it; the name is a
+  // host-authored contract, kept in lockstep with `beacon.rs::ORDER_STEP_EVENT`.
+  var STEP_EVENT = "fredo-order-step";
+
+  // The outcome statuses a step may report. Anything else is a mis-report and is
+  // normalised to `failed` — never dropped, never silently read as success.
+  var OUTCOME_STATUSES = {
+    performed: true,
+    unchanged: true,
+    failed: true,
+    refused: true
+  };
+
   // UTF-8-safe base64 (the same technique the outline reporter uses: encode to
   // bytes, then btoa over the latin1 binary string).
   function base64Utf8(value) {
@@ -107,6 +153,21 @@
     return typeof nonce === "string" ? nonce : "";
   }
 
+  // The host `eval`s the step list the SAME way it evals the nonce: JSON text at
+  // a single-quoted JS string position, so the argument arrives as JSON and must
+  // be decoded here. An undecodable or non-array list dispatches nothing (the
+  // host surfaces its own typed timeout rather than running a partial plan).
+  function decodeSteps(stepsJson) {
+    if (typeof stepsJson === "string") {
+      try {
+        stepsJson = JSON.parse(stepsJson);
+      } catch (error) {
+        return [];
+      }
+    }
+    return Object.prototype.toString.call(stepsJson) === "[object Array]" ? stepsJson : [];
+  }
+
   // One projected node -> one committed AgentComponent. `ordinalByTag` carries
   // the running per-tag count so the fallback ref is a stable document-order
   // path (the same tag at the same ordinal reads the same ref across reads of an
@@ -130,7 +191,7 @@
     };
   }
 
-  window.__FREDO_REPORT_AGENT__ = function (nonce, maxNodes) {
+  window.__FREDO_REPORT_AGENT__ = function (nonce, maxNodes, outcomes) {
     try {
       nonce = decodeNonce(nonce);
       if (nonce === "") {
@@ -151,11 +212,114 @@
         components.push(toComponent(nodes[index], ordinalByTag));
       }
       var payload = { appId: currentAppId(), components: components };
+      // The run report is the SAME body kind with ONE added key (Spec #3433
+      // ST-5): a READ report carries no `outcomes` key at all — absent, never
+      // `null` and never `[]` — so the shipped read wire is unchanged.
+      if (Object.prototype.toString.call(outcomes) === "[object Array]") {
+        payload.outcomes = outcomes;
+      }
       var encoded = encodeURIComponent(base64Utf8(JSON.stringify(payload)));
       var image = new Image();
       image.src = "/__fredo/beacon?nonce=" + encodeURIComponent(nonce) + "&d=" + encoded;
     } catch (error) {
       // The uplink is best-effort; the host surfaces a timeout as a typed failure.
+    }
+  };
+
+  // The RUN entry point (Spec #3433 ST-5): hand ONE ordered list of host-authored
+  // step instructions to the application's OWN code, then report what happened on
+  // the SAME image-load uplink (via the reporter above, with its `outcomes`
+  // argument). Nothing here reads or writes the document's state: the steps are
+  // dispatched, never seeded, so a run cannot manufacture the premise it measures
+  // (G-617).
+  window.__FREDO_RUN_ORDER__ = function (nonce, stepsJson, maxNodes) {
+    try {
+      nonce = decodeNonce(nonce);
+      if (nonce === "") {
+        return;
+      }
+      var steps = decodeSteps(stepsJson);
+      if (steps.length === 0) {
+        return;
+      }
+      var root = reportRoot();
+      var outcomes = [];
+      var position = 0;
+
+      function report() {
+        // The SAME reporter the read leg calls — aliased here so the seam holds no
+        // second uplink and the statement still carries exactly ONE reporter call.
+        var reporter = window.__FREDO_REPORT_AGENT__;
+        if (typeof reporter !== "function") {
+          return;
+        }
+        reporter(nonce, typeof maxNodes === "number" ? maxNodes : 120, outcomes);
+      }
+
+      function settle(instruction, raw) {
+        var status = raw && typeof raw.status === "string" ? raw.status : "";
+        var outcome = {
+          index: instruction.index,
+          actionId: instruction.actionId,
+          status: OUTCOME_STATUSES[status] === true ? status : "failed"
+        };
+        // An unset `detail` is an ABSENT key (G-413) — never `null`.
+        if (raw && typeof raw.detail === "string" && raw.detail !== "") {
+          outcome.detail = raw.detail;
+        }
+        outcomes.push(outcome);
+        position += 1;
+        // HALT: a step that neither performed nor held the run's state stops it.
+        // An unattempted step produces NO outcome — it was never attempted.
+        if (outcome.status === "performed" || outcome.status === "unchanged") {
+          runNext();
+          return;
+        }
+        report();
+      }
+
+      function runNext() {
+        if (position >= steps.length) {
+          report();
+          return;
+        }
+        var step = steps[position] || {};
+        var answered = false;
+        var instruction = {
+          runId: typeof step.runId === "string" ? step.runId : "",
+          index: position,
+          actionId: typeof step.actionId === "string" ? step.actionId : "",
+          mode: step.mode === "invoke" ? "invoke" : "local",
+          hostAction: typeof step.hostAction === "string" ? step.hostAction : null,
+          source: "agent",
+          args: step.args && typeof step.args === "object" ? step.args : {},
+          // ONE outcome per step: a second call is ignored, so a chatty app cannot
+          // move the run's position twice.
+          respond: function (raw) {
+            if (answered) {
+              return;
+            }
+            answered = true;
+            settle(instruction, raw);
+          }
+        };
+        try {
+          root.dispatchEvent(
+            new CustomEvent(STEP_EVENT, { detail: instruction, bubbles: true })
+          );
+        } catch (error) {
+          // A dispatch that throws (a handler that rejects the detail shape) is a
+          // FAILED step, never a silent skip.
+          if (!answered) {
+            answered = true;
+            settle(instruction, { status: "failed" });
+          }
+        }
+      }
+
+      runNext();
+    } catch (error) {
+      // Best-effort by construction: the host surfaces a typed timeout.
     }
   };
 })();

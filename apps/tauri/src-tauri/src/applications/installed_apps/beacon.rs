@@ -77,8 +77,42 @@
 //!
 //! No new command and no new capability: the transport is still the host's own
 //! `fredoapp` scheme handler, entered through the same `/__fredo/beacon` path.
+//!
+//! # The act carrier: one run, the SAME body kind, one added key (Spec #3433 ST-5)
+//!
+//! The read leg asks an installed document for its snapshot. The ACT leg asks it to
+//! carry out an ordered list of steps, and needs the per-step OUTCOMES back — over
+//! the one child→host channel a `default-src 'none'` document has. So the run rides
+//! the SAME carrier, not a second one:
+//!
+//! * [`run_order_statement`] ships the shared projector + [`AGENT_SEAM_SOURCE`] and
+//!   ONE call to [`RUN_ORDER_FUNCTION`], carrying the nonce and the **serialized
+//!   step instructions**. Both values are placed at a JS **string position** through
+//!   [`js_string_literal`] (the read leg's own rule), so a step label carrying a
+//!   quote, a backslash, a newline or `</script>` round-trips byte-exactly and can
+//!   never land in SOURCE.
+//! * The seam hands each instruction to the application's OWN code on ONE bubbling
+//!   [`ORDER_STEP_EVENT`] `CustomEvent` (`mode: "invoke"` → the app relays the
+//!   declared host action; `mode: "local"` → the app applies it), then reports the
+//!   outcomes through the SAME reporter with its `outcomes` argument.
+//! * The report is therefore the ACCEPTED payload with the ONE added key
+//!   [`BEACON_OUTCOMES_KEY`]. [`classify_payload`] is **unchanged** — `appId` +
+//!   `components` are still required, so a body carrying `outcomes` but no
+//!   `components` is still `malformed`, and there is no second payload kind.
+//! * The route, the nonce store, [`BEACON_MAX_BYTES`], the nonce TTL and
+//!   [`BEACON_NONCE_STORE_CAP`] are reused verbatim; the READ leg's statement and
+//!   reply are byte-identical (the run's two reply keys are absent on a read).
+//! * The report projects at most [`RUN_REPORT_MAX_NODES`] components and the reply
+//!   states that bound (`snapshotBound`), so a bounded observation is readable
+//!   instead of claimed. Outcomes are NEVER truncated.
+//! * An over-cap report is the TYPED [`BeaconFailure::Oversize`], not a silent drop:
+//!   the ingress refusal is recorded against the live correlation so the waiting
+//!   caller fails fast and typed instead of decaying into an indistinguishable
+//!   `timeout`.
+//! * The host resolves every step's `hostAction` / `mode` from the DECLARATION
+//!   ([`read_installed_order_actions`], read per call), never from the payload.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -150,6 +184,48 @@ pub const AGENT_REPLY_EVENT: &str = "fredo:installed-agent:reply";
 /// The agent-snapshot reporter function the agent statement calls (defined in
 /// [`AGENT_SEAM_SOURCE`], Spec #3345 ST-4).
 pub const REPORT_AGENT_FUNCTION: &str = "__FREDO_REPORT_AGENT__";
+
+/// The RUN entry point the run statement calls (defined in [`AGENT_SEAM_SOURCE`],
+/// Spec #3433 ST-5). One host-authored function per leg, both shipped from the ONE
+/// seam source.
+pub const RUN_ORDER_FUNCTION: &str = "__FREDO_RUN_ORDER__";
+
+/// The ONE added key on the accepted beacon body: the per-step outcomes a RUN
+/// report carries back (Spec #3433 ST-5). The body KIND is unchanged — `appId` +
+/// `components` are still required by [`classify_payload`] — so this is a key on
+/// the accepted payload, never a second payload kind.
+pub const BEACON_OUTCOMES_KEY: &str = "outcomes";
+
+/// The DOM event the run statement dispatches ONE of, per step, into the installed
+/// document (Spec #3433 ST-5). The application's own code answers on it; the seam
+/// hardcodes the same literal and a pin keeps the two in lockstep.
+pub const ORDER_STEP_EVENT: &str = "fredo-order-step";
+
+/// The component bound a RUN report projects to (Spec #3433 ST-5).
+///
+/// Derived, not guessed: the ingress cap is [`BEACON_MAX_BYTES`] (16 KiB) and a
+/// projected component row is ~120–180 B, so 24 rows ≈ 4 KiB — leaving headroom for
+/// the outcomes (≤ one per dispatched step, ~160 B each) and for long labels. The
+/// projection is bounded HERE and the reply states the bound (`snapshotBound`), so
+/// a bounded reading is legible; the outcomes are never truncated to it.
+pub const RUN_REPORT_MAX_NODES: usize = 24;
+
+/// The `mode` a step carries when the declaration names a routing target: the
+/// application relays it through its own capability-scoped call route.
+pub const STEP_MODE_INVOKE: &str = "invoke";
+
+/// The `mode` a step carries when the declaration names NO routing target: the
+/// application's own code applies it.
+pub const STEP_MODE_LOCAL: &str = "local";
+
+/// The attribution EVERY delivered step carries (`source: "agent"`, R-3a) — the app
+/// can always tell a run's instruction from its own user interaction.
+pub const STEP_SOURCE: &str = "agent";
+
+/// The outcome statuses a run report may carry (Spec #3433 ST-5 / ST-2's record
+/// vocabulary). A status outside this set is a typed failure naming the offender,
+/// never a silently-admitted value.
+pub const ORDER_STEP_OUTCOMES: [&str; 4] = ["performed", "unchanged", "failed", "refused"];
 
 /// The projector global the eval statement defines (the installed-tier carrier).
 pub const PROJECTOR_GLOBAL: &str = "__FREDO_SIMPLIFY_DOM__";
@@ -257,6 +333,16 @@ pub enum BeaconFailure {
     EvalFailed(String),
     /// The application id was malformed or named a built-in.
     InvalidApp(String),
+    /// A RUN report arrived OVER the ingress cap, so the ingress refused it
+    /// (Spec #3433 ST-5). Typed instead of decaying into an indistinguishable
+    /// [`BeaconFailure::Timeout`]: an oversize report must surface as a named run
+    /// failure, never as an empty success.
+    Oversize { bytes: usize },
+    /// A RUN report was accepted but its shape contradicts the run the host
+    /// dispatched — an outcome for an index it never sent, a disagreeing action id,
+    /// a duplicate index, or a status outside [`ORDER_STEP_OUTCOMES`]. The payload
+    /// NAMES the offender (Spec #3433 ST-5); nothing is silently dropped.
+    InvalidReport(String),
 }
 
 impl BeaconFailure {
@@ -267,6 +353,20 @@ impl BeaconFailure {
             BeaconFailure::Timeout => "timeout",
             BeaconFailure::EvalFailed(_) => "eval-failed",
             BeaconFailure::InvalidApp(_) => "invalid-app",
+            BeaconFailure::Oversize { .. } => "oversize",
+            BeaconFailure::InvalidReport(_) => "invalid-report",
+        }
+    }
+
+    /// The typed sentence naming WHAT was wrong, when the variant carries one — so
+    /// a caller can surface "which step/entry" rather than only the token.
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            BeaconFailure::Oversize { bytes } => {
+                Some(format!("the run report was {bytes} bytes, over the ingress cap"))
+            }
+            BeaconFailure::InvalidReport(payload) => Some(payload.clone()),
+            _ => None,
         }
     }
 }
@@ -280,6 +380,12 @@ struct NonceEntry {
     created: Instant,
     /// The validated payload JSON, once a beacon delivered it.
     delivered: Option<String>,
+    /// A typed ingress REFUSAL recorded against this correlation, so a waiting
+    /// caller fails fast and typed instead of decaying into an indistinguishable
+    /// timeout (Spec #3433 ST-5: an oversize run report is a named failure, never a
+    /// silent drop). Without it, a report the ingress refuses would look exactly
+    /// like an application that never answered.
+    refused: Option<BeaconOutcome>,
     /// A nonce is single-use: once it has carried a beacon it can never again.
     consumed: bool,
 }
@@ -311,6 +417,7 @@ pub fn open_nonce_at(now: Instant) -> String {
         nonce: nonce.clone(),
         created: now,
         delivered: None,
+        refused: None,
         consumed: false,
     });
     nonce
@@ -333,6 +440,49 @@ fn take_delivered(nonce: &str) -> Option<String> {
     let mut guard = store().lock().expect("not poisoned");
     let entry = guard.iter_mut().find(|entry| entry.nonce == nonce)?;
     entry.delivered.take()
+}
+
+/// Record a typed ingress refusal against a LIVE correlation, so the waiting caller
+/// surfaces it rather than waiting out the timeout (Spec #3433 ST-5).
+///
+/// Only [`BeaconOutcome::Oversize`] is recorded: it is the one refusal that means
+/// "the report you asked for was too large", and it is reached BEFORE the nonce half
+/// of ingestion runs, so it would otherwise be invisible to the caller. An unknown
+/// or consumed nonce is left untouched — no entry is created, so the store stays
+/// bounded by [`BEACON_NONCE_STORE_CAP`] exactly as before.
+fn record_refusal(nonce: &str, outcome: BeaconOutcome) {
+    let mut guard = store().lock().expect("not poisoned");
+    if let Some(entry) = guard.iter_mut().find(|entry| entry.nonce == nonce) {
+        if !entry.consumed {
+            entry.refused = Some(outcome);
+        }
+    }
+}
+
+/// Take the refusal recorded for `nonce`, once.
+fn take_refusal(nonce: &str) -> Option<BeaconOutcome> {
+    let mut guard = store().lock().expect("not poisoned");
+    let entry = guard.iter_mut().find(|entry| entry.nonce == nonce)?;
+    entry.refused.take()
+}
+
+/// Map a recorded ingress refusal onto the CALLER-FACING typed failure
+/// (Spec #3433 ST-5).
+///
+/// [`request_via_seam`]'s poll loop calls this the moment a refusal appears, so an
+/// over-cap report surfaces as [`BeaconFailure::Oversize`] AHEAD of the timeout
+/// rather than decaying into it. Only [`BeaconOutcome::Oversize`] is ever recorded
+/// (see [`record_refusal`]); the second arm is the total mapping, not a live path,
+/// and it degrades to a named [`BeaconFailure::InvalidReport`] rather than to a
+/// success.
+fn refusal_failure(refusal: BeaconOutcome) -> BeaconFailure {
+    match refusal {
+        BeaconOutcome::Oversize { bytes } => BeaconFailure::Oversize { bytes },
+        other => BeaconFailure::InvalidReport(format!(
+            "the report was refused at the ingress: {}",
+            other.reason()
+        )),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +571,9 @@ pub fn ingest(query: Option<&str>, now: Instant) -> BeaconOutcome {
         return BeaconOutcome::Malformed;
     };
     if raw.len() > BEACON_MAX_BYTES * 2 {
-        return BeaconOutcome::Oversize { bytes: raw.len() };
+        let outcome = BeaconOutcome::Oversize { bytes: raw.len() };
+        record_refusal(&nonce, outcome.clone());
+        return outcome;
     }
 
     // Decode the base64 payload the reporter put in the query.
@@ -430,7 +582,11 @@ pub fn ingest(query: Option<&str>, now: Instant) -> BeaconOutcome {
         None => return BeaconOutcome::Malformed,
     };
     if decoded.len() > BEACON_MAX_BYTES {
-        return BeaconOutcome::Oversize { bytes: decoded.len() };
+        let outcome = BeaconOutcome::Oversize {
+            bytes: decoded.len(),
+        };
+        record_refusal(&nonce, outcome.clone());
+        return outcome;
     }
     let text = match String::from_utf8(decoded) {
         Ok(text) => text,
@@ -532,6 +688,189 @@ fn js_string_literal(value: &str) -> Result<String, InstalledAppError> {
     }
     literal.push('\'');
     Ok(literal)
+}
+
+// ---------------------------------------------------------------------------
+// The run carrier (Spec #3433 ST-5): the step instructions IN, the per-step
+// outcomes BACK — the SAME payload kind, the SAME route, ONE added key
+// ---------------------------------------------------------------------------
+
+/// One step the frontend asks the host to carry out — the manifest's OWN argument
+/// shape (`{ actionId, args }`).
+///
+/// The request deliberately carries NO routing key and NO mode: `hostAction` and
+/// `mode` are resolved from the application's DECLARATION, read per call, so a
+/// package cannot route a step by naming a host action in the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestedOrderStep {
+    action_id: String,
+    #[serde(default)]
+    args: BTreeMap<String, String>,
+}
+
+/// One step of a run, as the installed document RECEIVES it (Spec #3433 ST-5).
+///
+/// Built host-side from the declaration (`mode`, `host_action`) and the request
+/// (`run_id`, `index`, `action_id`, `args`). `source` is the attribution the app
+/// receives (R-3a) — every instruction this carrier delivers says `agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledOrderStepInstruction {
+    /// The run's identity on this carrier: one request carries exactly ONE run
+    /// (the gate runs once per run), so the carrier's per-call id IS that identity
+    /// and the host mints no second one.
+    pub run_id: String,
+    /// 0-based position in the ORDERED list.
+    pub index: usize,
+    /// The declared action this step applies.
+    pub action_id: String,
+    /// [`STEP_MODE_INVOKE`] (the app relays the declared host action) or
+    /// [`STEP_MODE_LOCAL`] (the app's own code applies it).
+    pub mode: &'static str,
+    /// The routing target, resolved from the DECLARATION — never from the payload.
+    /// `null` is an app-local step (the declaration names no host action).
+    pub host_action: Option<String>,
+    /// [`STEP_SOURCE`] — the attribution the app receives (R-3a).
+    pub source: &'static str,
+    /// The declared arguments, as applied.
+    pub args: BTreeMap<String, String>,
+}
+
+/// One step's outcome, as the application's own code reports it back
+/// (Spec #3433 ST-5).
+///
+/// `detail` carries the installed tier's SHIPPED refusal code wire spelling
+/// (`consent_required`, `action_not_declared`, …) when the TIER refused the step,
+/// and is an ABSENT key otherwise (G-413) — never `null`. The wire shape is
+/// camelCase (`actionId`), matching the instruction the app received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledOrderStepOutcome {
+    pub index: usize,
+    pub action_id: String,
+    /// One of [`ORDER_STEP_OUTCOMES`].
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Build the RUN statement (Spec #3433 ST-5) — the ONE statement that carries an
+/// ordered step list into one `installed-*` window.
+///
+/// The shared projector ships FIRST (so the seam's projector reuse resolves), then
+/// [`AGENT_SEAM_SOURCE`], then ONE call to [`RUN_ORDER_FUNCTION`]. **Both** the nonce
+/// and the serialized step list are placed at a JS **string position** through
+/// [`js_string_literal`] — the read leg's own rule — so a step label or argument
+/// carrying `'`, `\`, a newline or `</script>` round-trips byte-exactly and can
+/// never land in a SOURCE position.
+pub fn run_order_statement(
+    nonce: &str,
+    steps_json: &str,
+    max_nodes: usize,
+) -> Result<String, InstalledAppError> {
+    let nonce_literal = js_string_literal(nonce)?;
+    let steps_literal = js_string_literal(steps_json)?;
+    Ok(format!(
+        "{OUTLINE_PROJECTOR_SOURCE}\n{AGENT_SEAM_SOURCE}\n;window.{RUN_ORDER_FUNCTION}({nonce_literal}, {steps_literal}, {max_nodes});"
+    ))
+}
+
+/// Resolve a request's ordered step list against the application's DECLARATION.
+///
+/// `mode` and `host_action` come from the manifest row — never from the request — so
+/// the routing target is the declaration's datum (R-2h). A step naming an action the
+/// package does not declare has NO route to resolve and is a typed failure naming
+/// the step; the host never guesses one.
+fn order_step_instructions(
+    run_id: &str,
+    steps: &[RequestedOrderStep],
+    orders: &[InstalledOrderAction],
+) -> Result<Vec<InstalledOrderStepInstruction>, BeaconFailure> {
+    let mut instructions = Vec::with_capacity(steps.len());
+    for (index, step) in steps.iter().enumerate() {
+        let Some(row) = orders.iter().find(|row| row.id == step.action_id) else {
+            return Err(BeaconFailure::InvalidReport(format!(
+                "step {index} names \"{}\", which the application does not declare",
+                step.action_id
+            )));
+        };
+        instructions.push(InstalledOrderStepInstruction {
+            run_id: run_id.to_string(),
+            index,
+            action_id: step.action_id.clone(),
+            mode: if row.host_action.is_some() {
+                STEP_MODE_INVOKE
+            } else {
+                STEP_MODE_LOCAL
+            },
+            host_action: row.host_action.clone(),
+            source: STEP_SOURCE,
+            args: step.args.clone(),
+        });
+    }
+    Ok(instructions)
+}
+
+/// Read the per-step outcomes a RUN report carried back (Spec #3433 ST-5).
+///
+/// The report is the ACCEPTED payload with the ONE added key, so this is the only
+/// place a run's results are parsed (the body itself stays the caller's snapshot).
+/// Every entry is validated against the instructions the host itself dispatched: an
+/// outcome for an index the run never had, a duplicate index, an `actionId` that
+/// disagrees with the step at that index, or a status outside [`ORDER_STEP_OUTCOMES`]
+/// is a TYPED failure NAMING the offender — never a silently dropped entry.
+///
+/// A report with no `outcomes` key reads as zero outcomes (the seam only adds the
+/// key when it has a list); the entries are NEVER truncated, in either direction.
+fn read_order_step_outcomes(
+    payload: &serde_json::Value,
+    instructions: &[InstalledOrderStepInstruction],
+) -> Result<Vec<InstalledOrderStepOutcome>, BeaconFailure> {
+    let Some(value) = payload.get(BEACON_OUTCOMES_KEY) else {
+        return Ok(Vec::new());
+    };
+    let Some(entries) = value.as_array() else {
+        return Err(BeaconFailure::InvalidReport(format!(
+            "`{BEACON_OUTCOMES_KEY}` must be an array of step outcomes (found {value})"
+        )));
+    };
+    let mut outcomes: Vec<InstalledOrderStepOutcome> = Vec::with_capacity(entries.len());
+    for (position, entry) in entries.iter().enumerate() {
+        let outcome: InstalledOrderStepOutcome =
+            serde_json::from_value(entry.clone()).map_err(|error| {
+                BeaconFailure::InvalidReport(format!(
+                    "`{BEACON_OUTCOMES_KEY}`[{position}] is not a step outcome: {error}"
+                ))
+            })?;
+        let Some(instruction) = instructions.get(outcome.index) else {
+            return Err(BeaconFailure::InvalidReport(format!(
+                "`{BEACON_OUTCOMES_KEY}`[{position}].index {} was never dispatched ({} step(s))",
+                outcome.index,
+                instructions.len()
+            )));
+        };
+        if outcome.action_id != instruction.action_id {
+            return Err(BeaconFailure::InvalidReport(format!(
+                "`{BEACON_OUTCOMES_KEY}`[{position}].actionId \"{}\" is not step {}'s \"{}\"",
+                outcome.action_id, outcome.index, instruction.action_id
+            )));
+        }
+        if !ORDER_STEP_OUTCOMES.contains(&outcome.status.as_str()) {
+            return Err(BeaconFailure::InvalidReport(format!(
+                "`{BEACON_OUTCOMES_KEY}`[{position}].status \"{}\" is not one of {ORDER_STEP_OUTCOMES:?}",
+                outcome.status
+            )));
+        }
+        if outcomes.iter().any(|seen| seen.index == outcome.index) {
+            return Err(BeaconFailure::InvalidReport(format!(
+                "`{BEACON_OUTCOMES_KEY}`[{position}] repeats index {} (one outcome per attempted step)",
+                outcome.index
+            )));
+        }
+        outcomes.push(outcome);
+    }
+    Ok(outcomes)
 }
 
 // ---------------------------------------------------------------------------
@@ -734,6 +1073,13 @@ fn request_via_seam(
             close_nonce(&nonce);
             return serde_json::from_str(&payload).map_err(|_| BeaconFailure::Timeout);
         }
+        // A typed ingress refusal (an over-cap report) is surfaced HERE, ahead of
+        // the timeout, so an oversize run report is a named failure rather than an
+        // indistinguishable "the app never answered" (Spec #3433 ST-5).
+        if let Some(refusal) = take_refusal(&nonce) {
+            close_nonce(&nonce);
+            return Err(refusal_failure(refusal));
+        }
         if Instant::now() >= deadline {
             close_nonce(&nonce);
             record_ingress(
@@ -759,11 +1105,42 @@ fn request_via_seam(
 
 /// The request payload the frontend emits for an installed app's agent snapshot
 /// (Spec #3345 ST-4).
+///
+/// `steps` is the ACT leg's addition (Spec #3433 ST-5): ABSENT is the shipped READ
+/// leg (byte-identical on the wire — no key), PRESENT is a RUN of that ordered step
+/// list on the same correlation. `serde(default)` keeps the read request parsing
+/// exactly as it did before the field existed.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentRequest {
     request_id: String,
     app_id: String,
+    #[serde(default)]
+    steps: Option<Vec<RequestedOrderStep>>,
+}
+
+/// What one leg of the request delivered — the reply's whole content.
+///
+/// The READ leg populates `snapshot` alone (`snapshot_bound: None`, no outcomes), so
+/// its serialized reply is byte-identical to the shipped one: the run's two keys are
+/// absent, never `null` and never `[]` (G-413).
+struct AgentLeg {
+    snapshot: Option<serde_json::Value>,
+    /// The component bound the snapshot was projected to — present IFF the snapshot
+    /// came from a RUN report ([`RUN_REPORT_MAX_NODES`]).
+    snapshot_bound: Option<usize>,
+    outcomes: Vec<InstalledOrderStepOutcome>,
+}
+
+impl AgentLeg {
+    /// The shipped READ leg: the snapshot and nothing else.
+    fn snapshot_only(snapshot: serde_json::Value) -> Self {
+        Self {
+            snapshot: Some(snapshot),
+            snapshot_bound: None,
+            outcomes: Vec::new(),
+        }
+    }
 }
 
 /// The correlated reply the host emits back for an agent-snapshot request.
@@ -779,6 +1156,11 @@ struct AgentRequest {
 /// whether the manifest omitted `capabilities.orderActions` or declared
 /// `"orderActions": []`, serializes as no key at all — never `null`, never `[]`
 /// (G-413).
+///
+/// `outcomes` and `snapshotBound` are the RUN leg's two keys (Spec #3433 ST-5).
+/// Both are ABSENT on a read reply, and `snapshotBound` is present IFF the snapshot
+/// came from a run report — so the bound the post-act observation was projected to
+/// is READ rather than claimed.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentReply {
@@ -790,31 +1172,109 @@ struct AgentReply {
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     orders: Option<Vec<InstalledOrderAction>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outcomes: Option<Vec<InstalledOrderStepOutcome>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_bound: Option<usize>,
 }
 
-/// Build the correlated reply from the snapshot leg's outcome and the
-/// HOST-read declaration set.
+/// Build the correlated reply from the leg's outcome and the HOST-read declaration
+/// set.
 ///
-/// The absent-key rule lives here, at the ONE place the reply is assembled: the
+/// The absent-key rules live here, at the ONE place the reply is assembled: the
 /// declaration list is resolved FIRST and an empty list — both producer shapes
-/// (`None` and `Some(vec![])`) — becomes `None`, so the field is skipped rather
-/// than serialized as `null` or `[]`.
+/// (`None` and `Some(vec![])`) — becomes `None`, so the field is skipped rather than
+/// serialized as `null` or `[]`; a failed leg carries no snapshot, no outcomes and no
+/// bound; and an empty outcome list is skipped for the same reason.
+///
+/// A typed failure's NAMING detail is appended to the reason AFTER the token
+/// (`invalid-report: outcomes[0].index 7 was never dispatched (3 step(s))`), so a
+/// consumer can match the token by prefix while the record still names the offender.
 fn agent_reply(
     request_id: &str,
-    snapshot: Result<serde_json::Value, BeaconFailure>,
+    leg: Result<AgentLeg, BeaconFailure>,
     orders: Vec<InstalledOrderAction>,
 ) -> AgentReply {
-    let (ok, snapshot, reason) = match snapshot {
-        Ok(value) => (true, Some(value), None),
-        Err(failure) => (false, None, Some(failure.reason().to_string())),
-    };
-    AgentReply {
-        request_id: request_id.to_string(),
-        ok,
-        snapshot,
-        reason,
-        orders: if orders.is_empty() { None } else { Some(orders) },
+    let orders = if orders.is_empty() { None } else { Some(orders) };
+    match leg {
+        Ok(leg) => AgentReply {
+            request_id: request_id.to_string(),
+            ok: true,
+            snapshot: leg.snapshot,
+            reason: None,
+            orders,
+            outcomes: if leg.outcomes.is_empty() {
+                None
+            } else {
+                Some(leg.outcomes)
+            },
+            snapshot_bound: leg.snapshot_bound,
+        },
+        Err(failure) => AgentReply {
+            request_id: request_id.to_string(),
+            ok: false,
+            snapshot: None,
+            reason: Some(match failure.detail() {
+                Some(detail) => format!("{}: {detail}", failure.reason()),
+                None => failure.reason().to_string(),
+            }),
+            orders,
+            outcomes: None,
+            snapshot_bound: None,
+        },
     }
+}
+
+/// Carry an ordered step list into one installed application (Spec #3433 ST-5).
+///
+/// The ONE act-leg carrier: it resolves each step's route from the DECLARATION,
+/// `eval`s [`run_order_statement`] into the `installed-<id>` window, and waits on the
+/// SAME `/__fredo/beacon` correlation the read leg uses. The report comes back as the
+/// accepted payload with [`BEACON_OUTCOMES_KEY`], so the route, the nonce store, the
+/// size/TTL bounds and [`classify_payload`] are reused verbatim — one payload kind,
+/// one channel, no new command and no new capability.
+///
+/// The snapshot the reply carries is the report with the outcomes key REMOVED, so it
+/// stays exactly `AppSnapshot`-shaped while the outcomes travel under their own key.
+fn run_installed_order_steps(
+    app: &AppHandle,
+    run_id: &str,
+    app_id: &str,
+    steps: &[RequestedOrderStep],
+    orders: &[InstalledOrderAction],
+    timeout: Duration,
+) -> Result<AgentLeg, BeaconFailure> {
+    if steps.is_empty() {
+        return Err(BeaconFailure::InvalidReport(
+            "a run carries at least one step".to_string(),
+        ));
+    }
+    let instructions = order_step_instructions(run_id, steps, orders)?;
+    let steps_json = serde_json::to_string(&instructions).map_err(|error| {
+        BeaconFailure::InvalidReport(format!("the step list could not be serialized: {error}"))
+    })?;
+    let payload = request_via_seam(app, app_id, timeout, |nonce| {
+        run_order_statement(nonce, &steps_json, RUN_REPORT_MAX_NODES)
+    })?;
+    let outcomes = read_order_step_outcomes(&payload, &instructions)?;
+    Ok(AgentLeg {
+        snapshot: Some(run_report_snapshot(payload)),
+        snapshot_bound: Some(RUN_REPORT_MAX_NODES),
+        outcomes,
+    })
+}
+
+/// The run report's SNAPSHOT half: the accepted payload with [`BEACON_OUTCOMES_KEY`]
+/// removed (Spec #3433 ST-5).
+///
+/// The reply carries the outcomes under their OWN key, so the snapshot it carries
+/// stays exactly `AppSnapshot`-shaped (`{ appId, components }`) — a consumer never
+/// sees a run-only key on the snapshot type.
+fn run_report_snapshot(mut payload: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = payload.as_object_mut() {
+        object.remove(BEACON_OUTCOMES_KEY);
+    }
+    payload
 }
 
 /// Install the frontend's installed-tier request listener.
@@ -832,7 +1292,13 @@ pub fn install_beacon_listener(app: &AppHandle) {
     install_agent_request_listener(app);
 }
 
-/// The agent-snapshot-request listener (Spec #3345 ST-4).
+/// The agent-snapshot-request listener (Spec #3345 ST-4; the RUN branch is Spec
+/// #3433 ST-5).
+///
+/// ONE event, ONE reply shape, ONE correlation — the request's `steps` key selects
+/// the leg: ABSENT is the shipped read (byte-identical wire and reply), PRESENT is a
+/// run of that ordered list. The declaration is read before either leg, so the run's
+/// routing keys come from the manifest on EVERY call (no cached set survives).
 fn install_agent_request_listener(app: &AppHandle) {
     let handle = app.clone();
     app.listen(AGENT_REQUEST_EVENT, move |event| {
@@ -847,12 +1313,22 @@ fn install_agent_request_listener(app: &AppHandle) {
             let orders = super::commands_install::app_data_dir(&handle)
                 .map(|data_dir| read_installed_order_actions(&data_dir, &request.app_id))
                 .unwrap_or_default();
-            let snapshot = request_agent_snapshot(
-                &handle,
-                &request.app_id,
-                Duration::from_millis(BEACON_TIMEOUT_MS),
-            );
-            let reply = agent_reply(&request.request_id, snapshot, orders);
+            let timeout = Duration::from_millis(BEACON_TIMEOUT_MS);
+            let leg = match request.steps.as_deref() {
+                // The shipped READ leg, unchanged.
+                None => request_agent_snapshot(&handle, &request.app_id, timeout)
+                    .map(AgentLeg::snapshot_only),
+                // The ACT leg: one run, one correlation, the same uplink.
+                Some(steps) => run_installed_order_steps(
+                    &handle,
+                    &request.request_id,
+                    &request.app_id,
+                    steps,
+                    &orders,
+                    timeout,
+                ),
+            };
+            let reply = agent_reply(&request.request_id, leg, orders);
             let _ = handle.emit(AGENT_REPLY_EVENT, reply);
         });
     });
@@ -1291,6 +1767,16 @@ mod tests {
         assert_eq!(BeaconOutcome::ChunkIncomplete.reason(), "chunk-incomplete");
         assert_eq!(BeaconFailure::Timeout.reason(), "timeout");
         assert_eq!(BeaconFailure::NotOpen.reason(), "not-open");
+        // The run carrier's two typed failures (Spec #3433 ST-5) — a read leg's
+        // vocabulary is untouched: these are reachable only from a run report.
+        assert_eq!(
+            BeaconFailure::Oversize { bytes: 1 }.reason(),
+            "oversize"
+        );
+        assert_eq!(
+            BeaconFailure::InvalidReport("x".to_string()).reason(),
+            "invalid-report"
+        );
     }
 
     // ── 6. The agent-snapshot read (Spec #3345 ST-4) ─────────────────────────
@@ -1512,7 +1998,11 @@ mod tests {
         let absent = install_root_with(&v2_manifest(None));
         let orders = read_installed_order_actions(absent.path(), ORDER_APP_ID);
         assert!(orders.is_empty(), "an absent key declares nothing");
-        let wire = serde_json::to_string(&agent_reply("req-a", Ok(delivered_snapshot()), orders))
+        let wire = serde_json::to_string(&agent_reply(
+            "req-a",
+            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            orders,
+        ))
             .expect("serialize");
         assert!(
             !wire.contains("\"orders\""),
@@ -1524,7 +2014,11 @@ mod tests {
         let declared_empty = install_root_with(&v2_manifest(Some(serde_json::json!([]))));
         let orders = read_installed_order_actions(declared_empty.path(), ORDER_APP_ID);
         assert!(orders.is_empty(), "a declared-empty list is zero actions");
-        let wire = serde_json::to_string(&agent_reply("req-b", Ok(delivered_snapshot()), orders))
+        let wire = serde_json::to_string(&agent_reply(
+            "req-b",
+            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            orders,
+        ))
             .expect("serialize");
         assert!(
             !wire.contains("\"orders\""),
@@ -1539,7 +2033,11 @@ mod tests {
         let data_dir = install_root_with(&v2_manifest(Some(serde_json::json!([order_row()]))));
         let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
         assert_eq!(orders.len(), 1, "one declared row is read");
-        let wire = serde_json::to_string(&agent_reply("req-c", Ok(delivered_snapshot()), orders))
+        let wire = serde_json::to_string(&agent_reply(
+            "req-c",
+            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            orders,
+        ))
             .expect("serialize");
         let reply: serde_json::Value = serde_json::from_str(&wire).expect("the reply parses");
         let records = reply["orders"].as_array().expect("orders is an array");
@@ -1601,8 +2099,647 @@ mod tests {
         let data_dir = tempfile::tempdir().expect("tempdir");
         let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
         assert!(orders.is_empty());
-        let wire = serde_json::to_string(&agent_reply("req-e", Ok(delivered_snapshot()), orders))
+        let wire = serde_json::to_string(&agent_reply(
+            "req-e",
+            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            orders,
+        ))
             .expect("serialize");
         assert!(!wire.contains("\"orders\""));
+    }
+
+    // ── 8. The run carrier (Spec #3433 ST-5) ────────────────────────────────
+
+    /// `manifestVersion: 3` — the version the routing key is legal at (ST-1).
+    fn v3_manifest(order_actions: serde_json::Value) -> serde_json::Value {
+        let mut manifest = v2_manifest(Some(order_actions));
+        manifest["manifestVersion"] = serde_json::json!(3);
+        manifest
+    }
+
+    /// A declared row that names a host action (the capability-bearing shape).
+    fn routed_order_row(id: &str) -> serde_json::Value {
+        let mut row = order_row();
+        row["id"] = serde_json::json!(id);
+        row["hostAction"] = serde_json::json!("application_data_write");
+        row
+    }
+
+    /// A declared row that names NO host action (the app-local shape).
+    fn local_order_row(id: &str) -> serde_json::Value {
+        let mut row = order_row();
+        row["id"] = serde_json::json!(id);
+        row["label"] = serde_json::json!("Focus the editor");
+        row
+    }
+
+    /// One requested step — `{ actionId, args }`, and NO routing key anywhere.
+    fn requested_step(action_id: &str) -> RequestedOrderStep {
+        RequestedOrderStep {
+            action_id: action_id.to_string(),
+            args: BTreeMap::new(),
+        }
+    }
+
+    /// Evaluate ONE `js_string_literal` body exactly as the child's JS engine does:
+    /// drop the surrounding quotes, undo the two JS escapes, then `JSON.parse` the
+    /// result. This is the reader that makes a round-trip claim checkable rather
+    /// than spellable.
+    fn eval_js_string_literal(literal: &str) -> String {
+        let inner = literal
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+            .expect("a single-quoted JS string literal");
+        serde_json::from_str(&nonce_literal_json_text(inner)).expect("the body is JSON text")
+    }
+
+    /// F-18's bounds, read from the constants themselves: the run reuses the shipped
+    /// ingress verbatim and adds ONE projection bound beside it.
+    #[test]
+    fn the_beacon_bounds_are_the_planned_values() {
+        assert_eq!(BEACON_MAX_BYTES, 16 * 1024);
+        assert_eq!(BEACON_MAX_BYTES, 16384);
+        assert_eq!(BEACON_NONCE_TTL_MS, 2_000);
+        assert_eq!(BEACON_TIMEOUT_MS, 2_000);
+        assert_eq!(BEACON_NONCE_STORE_CAP, 64);
+        assert_eq!(BEACON_MAX_NODES, 120);
+        // The run leg's ONE addition, beside the shipped bounds.
+        assert_eq!(RUN_REPORT_MAX_NODES, 24);
+        assert_eq!(BEACON_OUTCOMES_KEY, "outcomes");
+        assert_eq!(ORDER_STEP_EVENT, "fredo-order-step");
+        assert_eq!(RUN_ORDER_FUNCTION, "__FREDO_RUN_ORDER__");
+        assert_eq!(STEP_MODE_INVOKE, "invoke");
+        assert_eq!(STEP_MODE_LOCAL, "local");
+        assert_eq!(STEP_SOURCE, "agent");
+        assert_eq!(
+            ORDER_STEP_OUTCOMES,
+            ["performed", "unchanged", "failed", "refused"]
+        );
+    }
+
+    /// F-18 (first half): the run statement ships the shared projector, the seam and
+    /// exactly ONE run call, and BOTH payload arguments sit at a JS string position
+    /// through the read leg's own literal rule.
+    #[test]
+    fn the_run_order_statement_ships_the_projector_the_seam_and_one_run_call() {
+        let nonce = "run-nonce";
+        let steps_json = "[{\"actionId\":\"notes.create\"}]";
+        let statement =
+            run_order_statement(nonce, steps_json, RUN_REPORT_MAX_NODES).expect("statement");
+
+        assert!(statement.contains(PROJECTOR_GLOBAL), "the shared projector must ship");
+        let projector_at = statement.find(PROJECTOR_GLOBAL).expect("projector");
+        let seam_at = statement
+            .find("window.__FREDO_RUN_ORDER__ = function")
+            .expect("the run entry point must be shipped by the seam");
+        assert!(projector_at < seam_at, "the projector must precede the seam");
+
+        // Exactly ONE run call. The token includes the opening quote of the nonce
+        // literal, so the seam's own definition can never be counted as a call.
+        let call = ["window.", RUN_ORDER_FUNCTION, "('"].concat();
+        assert_eq!(
+            statement.matches(&call).count(),
+            1,
+            "exactly ONE run call, never a second uplink path"
+        );
+        let suffix = format!(");");
+        assert!(
+            statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")),
+            "the call states the projection bound it was given: {statement}"
+        );
+        assert!(
+            statement.len() > suffix.len(),
+            "the call carries its two arguments"
+        );
+
+        // BOTH arguments are literals produced by the SAME escaping rule.
+        let nonce_literal = js_string_literal(nonce).expect("nonce literal");
+        let steps_literal = js_string_literal(steps_json).expect("steps literal");
+        assert!(
+            statement.contains(&nonce_literal),
+            "the nonce is a string-position literal, never raw source"
+        );
+        assert!(
+            statement.contains(&steps_literal),
+            "the step list is a string-position literal, never raw source"
+        );
+        let tail = format!("{nonce_literal}, {steps_literal}, {RUN_REPORT_MAX_NODES});");
+        assert!(
+            statement.ends_with(&tail),
+            "the call's argument order is (nonce, steps, maxNodes): {statement}"
+        );
+        // ...and each literal evaluates back to its exact value.
+        assert_eq!(eval_js_string_literal(&nonce_literal), nonce);
+        assert_eq!(eval_js_string_literal(&steps_literal), steps_json);
+    }
+
+    /// F-18 (hostile half): a step label/argument carrying a quote, a backslash, a
+    /// newline and `</script>` round-trips INTACT. The forbidden shape is the value
+    /// concatenated RAW into source — which this pin reddens, because a raw value is
+    /// not the literal `js_string_literal` produces.
+    #[test]
+    fn a_hostile_step_list_cannot_escape_the_run_statement_literal() {
+        let hostile = "notes.create', \\ , \n</script><script>alert(1)</script>\"";
+        let steps = serde_json::json!([{
+            "runId": "r'1", "index": 0, "actionId": "notes.create", "mode": "invoke",
+            "hostAction": "application_data_write", "source": "agent",
+            "args": { "text": hostile },
+        }]);
+        let steps_json = serde_json::to_string(&steps).expect("serialize");
+        let statement =
+            run_order_statement("n'once", &steps_json, RUN_REPORT_MAX_NODES).expect("statement");
+
+        let steps_literal = js_string_literal(&steps_json).expect("steps literal");
+        let nonce_literal = js_string_literal("n'once").expect("nonce literal");
+        assert!(
+            statement.contains(&steps_literal),
+            "the hostile list sits at a STRING position: {statement}"
+        );
+        assert!(statement.contains(&nonce_literal));
+        assert_eq!(
+            statement.matches(&format!("window.{RUN_ORDER_FUNCTION}('")).count(),
+            1
+        );
+        assert!(statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")));
+
+        // The round trip is byte-exact, and the hostile text survives it.
+        let decoded = eval_js_string_literal(&steps_literal);
+        assert_eq!(decoded, steps_json);
+        let parsed: serde_json::Value = serde_json::from_str(&decoded).expect("parses");
+        assert_eq!(parsed[0]["args"]["text"], serde_json::json!(hostile));
+        assert_eq!(eval_js_string_literal(&nonce_literal), "n'once");
+        // Every quote inside the literal body is ESCAPED, so it can never close the
+        // literal early and land the value in a source position.
+        let body = steps_literal
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+            .expect("literal");
+        let characters: Vec<char> = body.chars().collect();
+        for (index, character) in characters.iter().enumerate() {
+            if *character != '\'' {
+                continue;
+            }
+            assert!(
+                index > 0 && characters[index - 1] == '\\',
+                "an unescaped quote at char {index} could close the run literal"
+            );
+        }
+    }
+
+    /// F-18 (the body half): a body carrying `outcomes` is the SAME accepted kind —
+    /// `components` is still required, so a body with `outcomes` and no `components`
+    /// is `malformed` and `classify_payload` gains no second arm.
+    #[test]
+    fn an_outcomes_key_rides_the_one_accepted_payload_kind() {
+        let _guard = locked_store();
+        let now = Instant::now();
+        let nonce = open_nonce_at(now);
+        let body = serde_json::json!({
+            "appId": "qa3433-notes",
+            "components": [{ "ref": "a", "component": "button", "label": "A", "value": "", "actions": [] }],
+            "outcomes": [{ "index": 0, "actionId": "notes.create", "status": "performed" }],
+        });
+        let text = serde_json::to_string(&body).expect("serialize");
+        let query = format!("nonce={nonce}&d={}", encode(&text));
+        assert_eq!(
+            ingest(Some(&query), now),
+            BeaconOutcome::Accepted {
+                bytes: text.len(),
+                nodes: 1,
+                kind: BeaconPayloadKind::AgentSnapshot,
+            },
+            "the run report is accepted by the ONE payload kind — the outcomes key adds none"
+        );
+
+        // The key alone is NOT a payload: `components` is still required.
+        let outcomes_only = serde_json::json!({
+            "appId": "qa3433-notes",
+            "outcomes": [{ "index": 0, "actionId": "notes.create", "status": "performed" }],
+        });
+        assert_eq!(
+            classify_payload(&outcomes_only),
+            None,
+            "a body with `outcomes` but no `components` is not a payload — no second arm"
+        );
+        let nonce = open_nonce_at(now);
+        let text = serde_json::to_string(&outcomes_only).expect("serialize");
+        let query = format!("nonce={nonce}&d={}", encode(&text));
+        assert_eq!(ingest(Some(&query), now), BeaconOutcome::Malformed);
+    }
+
+    /// F-18 (the projection half): the report projects to `RUN_REPORT_MAX_NODES` and
+    /// the reply STATES the bound; the outcomes are never truncated to it.
+    #[test]
+    fn the_run_report_states_its_node_bound_and_never_truncates_outcomes() {
+        let statement = run_order_statement("n", "[]", RUN_REPORT_MAX_NODES).expect("statement");
+        assert!(
+            statement.ends_with(&format!(", {RUN_REPORT_MAX_NODES});")),
+            "the statement hands the seam the node bound explicitly"
+        );
+
+        // More outcomes than the NODE bound: every entry survives the read.
+        let instructions: Vec<InstalledOrderStepInstruction> = (0..(RUN_REPORT_MAX_NODES + 4))
+            .map(|index| InstalledOrderStepInstruction {
+                run_id: "r".to_string(),
+                index,
+                action_id: format!("notes.step{index}"),
+                mode: STEP_MODE_LOCAL,
+                host_action: None,
+                source: STEP_SOURCE,
+                args: BTreeMap::new(),
+            })
+            .collect();
+        let entries: Vec<serde_json::Value> = instructions
+            .iter()
+            .map(|instruction| {
+                serde_json::json!({
+                    "index": instruction.index,
+                    "actionId": instruction.action_id,
+                    "status": "unchanged",
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "appId": "x",
+            "components": [],
+            BEACON_OUTCOMES_KEY: entries,
+        });
+        let outcomes = read_order_step_outcomes(&payload, &instructions).expect("read");
+        assert_eq!(
+            outcomes.len(),
+            RUN_REPORT_MAX_NODES + 4,
+            "every reported outcome survives — the node bound never truncates them"
+        );
+
+        // The reply carries the bound, and the snapshot stays AppSnapshot-shaped.
+        let leg = AgentLeg {
+            snapshot: Some(run_report_snapshot(payload)),
+            snapshot_bound: Some(RUN_REPORT_MAX_NODES),
+            outcomes,
+        };
+        let reply = agent_reply("req-run", Ok(leg), Vec::new());
+        let wire = serde_json::to_string(&reply).expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        assert_eq!(value["snapshotBound"], serde_json::json!(24));
+        assert_eq!(
+            value[BEACON_OUTCOMES_KEY].as_array().map(Vec::len),
+            Some(RUN_REPORT_MAX_NODES + 4),
+            "the reply carries EVERY outcome"
+        );
+        assert!(
+            value["snapshot"].get(BEACON_OUTCOMES_KEY).is_none(),
+            "the snapshot stays AppSnapshot-shaped — the outcomes travel under their own key"
+        );
+    }
+
+    /// F-18 (edge): an `outcomes` index the run never had is REFUSED and NAMED.
+    #[test]
+    fn an_outcome_for_an_index_the_run_never_had_is_refused_by_name() {
+        let instructions = vec![InstalledOrderStepInstruction {
+            run_id: "r".to_string(),
+            index: 0,
+            action_id: "notes.create".to_string(),
+            mode: STEP_MODE_INVOKE,
+            host_action: Some("application_data_write".to_string()),
+            source: STEP_SOURCE,
+            args: BTreeMap::new(),
+        }];
+        let payload = serde_json::json!({
+            "appId": "x",
+            "components": [],
+            BEACON_OUTCOMES_KEY: [{ "index": 7, "actionId": "notes.create", "status": "performed" }],
+        });
+        let failure = read_order_step_outcomes(&payload, &instructions).expect_err("refused");
+        assert_eq!(failure.reason(), "invalid-report");
+        let detail = failure.detail().expect("named");
+        assert!(
+            detail.contains("index 7") && detail.contains("1 step(s)"),
+            "the failure NAMES the offender and the population: {detail}"
+        );
+
+        // The reply's reason keeps the TOKEN first and the naming after it, so a
+        // consumer can match the token by prefix while the record names the offender.
+        let reply = agent_reply("req-bad", Err(failure), Vec::new());
+        let reason = reply.reason.as_deref().expect("reason");
+        assert!(reason.starts_with("invalid-report: "), "token first: {reason}");
+        assert!(reason.contains("index 7"), "and the offender named: {reason}");
+        assert!(reply.outcomes.is_none(), "a refused report is never a success");
+    }
+
+    /// A report whose entry CONTRADICTS the dispatched run is refused by name: a
+    /// disagreeing action id, a repeated index, a status outside the record's
+    /// vocabulary, and a non-array key.
+    #[test]
+    fn a_report_that_contradicts_the_run_is_refused_by_name() {
+        let instructions: Vec<InstalledOrderStepInstruction> = ["notes.create", "notes.purge"]
+            .iter()
+            .enumerate()
+            .map(|(index, id)| InstalledOrderStepInstruction {
+                run_id: "r".to_string(),
+                index,
+                action_id: id.to_string(),
+                mode: STEP_MODE_LOCAL,
+                host_action: None,
+                source: STEP_SOURCE,
+                args: BTreeMap::new(),
+            })
+            .collect();
+
+        let contradicting = [
+            serde_json::json!([{ "index": 0, "actionId": "notes.purge", "status": "performed" }]),
+            serde_json::json!([
+                { "index": 0, "actionId": "notes.create", "status": "performed" },
+                { "index": 0, "actionId": "notes.create", "status": "performed" }
+            ]),
+            serde_json::json!([{ "index": 1, "actionId": "notes.purge", "status": "succeeded" }]),
+            serde_json::json!("not-an-array"),
+        ];
+        for outcomes in contradicting.iter() {
+            let payload = serde_json::json!({
+                "appId": "x",
+                "components": [],
+                BEACON_OUTCOMES_KEY: outcomes,
+            });
+            let failure = read_order_step_outcomes(&payload, &instructions).expect_err("refused");
+            assert_eq!(
+                failure.reason(),
+                "invalid-report",
+                "every contradiction is a typed refusal: {outcomes}"
+            );
+            assert!(
+                failure.detail().expect("named").contains(BEACON_OUTCOMES_KEY),
+                "the naming points at the key and the entry: {}",
+                failure.detail().unwrap_or_default()
+            );
+        }
+
+        // An ABSENT key is not a contradiction: a report without outcomes reads as
+        // zero outcomes (the run produced none).
+        let absent = serde_json::json!({ "appId": "x", "components": [] });
+        assert_eq!(
+            read_order_step_outcomes(&absent, &instructions).expect("empty"),
+            Vec::new()
+        );
+    }
+
+    /// F-19 (the wire half): a refusal crosses back as the SHIPPED code, and a
+    /// performed step carries NO `detail` key at all (G-413).
+    #[test]
+    fn a_refused_step_carries_the_shipped_code_and_no_other_step_carries_detail() {
+        let instructions: Vec<InstalledOrderStepInstruction> = (0..2)
+            .map(|index| InstalledOrderStepInstruction {
+                run_id: "r".to_string(),
+                index,
+                action_id: "notes.create".to_string(),
+                mode: STEP_MODE_INVOKE,
+                host_action: Some("application_data_write".to_string()),
+                source: STEP_SOURCE,
+                args: BTreeMap::new(),
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "appId": "x",
+            "components": [],
+            BEACON_OUTCOMES_KEY: [
+                { "index": 0, "actionId": "notes.create", "status": "performed" },
+                { "index": 1, "actionId": "notes.create", "status": "refused", "detail": "consent_required" },
+            ],
+        });
+        let outcomes = read_order_step_outcomes(&payload, &instructions).expect("read");
+        let wire = serde_json::to_string(&outcomes).expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        assert_eq!(value[0]["status"], serde_json::json!("performed"));
+        assert!(
+            value[0].get("detail").is_none(),
+            "a performed step carries NO detail key — never `null`"
+        );
+        assert_eq!(
+            value[1]["detail"],
+            serde_json::json!("consent_required"),
+            "the tier's SHIPPED code crosses back verbatim"
+        );
+        assert_eq!(value[1]["actionId"], serde_json::json!("notes.create"));
+        assert_eq!(value[1]["index"], serde_json::json!(1));
+        // A `detail: null` from the app is normalised to an ABSENT key, not carried.
+        let nulled = serde_json::json!({
+            "appId": "x",
+            "components": [],
+            BEACON_OUTCOMES_KEY: [{ "index": 0, "actionId": "notes.create", "status": "failed", "detail": null }],
+        });
+        let outcomes = read_order_step_outcomes(&nulled, &instructions).expect("read");
+        let wire = serde_json::to_string(&outcomes).expect("serialize");
+        assert!(
+            !wire.contains("null"),
+            "a null detail is dropped, never re-emitted: {wire}"
+        );
+    }
+
+    /// The instruction's ROUTE is the declaration's datum: the SAME request resolves
+    /// `invoke` for a row naming a host action and `local` for one that names none,
+    /// and an undeclared step is refused by name — the host never guesses a route.
+    #[test]
+    fn the_step_instructions_resolve_their_route_from_the_declaration() {
+        let data_dir = install_root_with(&v3_manifest(serde_json::json!([
+            routed_order_row("notes.create"),
+            local_order_row("notes.focus"),
+        ])));
+        let orders = read_installed_order_actions(data_dir.path(), ORDER_APP_ID);
+        assert_eq!(orders.len(), 2, "both v3 rows are read");
+
+        let steps = [requested_step("notes.create"), requested_step("notes.focus")];
+        let instructions = order_step_instructions("run-1", &steps, &orders).expect("resolved");
+        assert_eq!(instructions.len(), 2);
+        assert_eq!(instructions[0].index, 0);
+        assert_eq!(instructions[0].run_id, "run-1");
+        assert_eq!(
+            instructions[0].source, STEP_SOURCE,
+            "every delivered step is attributed to the agent (R-3a)"
+        );
+        assert_eq!(instructions[0].mode, STEP_MODE_INVOKE);
+        assert_eq!(
+            instructions[0].host_action.as_deref(),
+            Some("application_data_write"),
+            "the route is the DECLARATION's datum"
+        );
+        assert_eq!(instructions[1].mode, STEP_MODE_LOCAL);
+        assert_eq!(
+            instructions[1].host_action, None,
+            "a row naming no host action is app-local"
+        );
+        assert_eq!(instructions[1].source, STEP_SOURCE);
+
+        // The wire shape the app receives: camelCase, and `hostAction: null` for the
+        // app-local step (the plan's `string | null` shape).
+        let wire = serde_json::to_string(&instructions).expect("serialize");
+        let value: serde_json::Value = serde_json::from_str(&wire).expect("parses");
+        assert_eq!(value[0]["actionId"], serde_json::json!("notes.create"));
+        assert_eq!(value[0]["hostAction"], serde_json::json!("application_data_write"));
+        assert_eq!(value[1]["hostAction"], serde_json::Value::Null);
+        assert_eq!(value[0]["source"], serde_json::json!("agent"));
+
+        // The SAME request against a declaration that routes it differently resolves
+        // differently — the request never supplies the route.
+        let rewritten = install_root_with(&v3_manifest(serde_json::json!([
+            local_order_row("notes.create"),
+        ])));
+        let orders = read_installed_order_actions(rewritten.path(), ORDER_APP_ID);
+        let instructions = order_step_instructions("run-2", &[requested_step("notes.create")], &orders)
+            .expect("resolved");
+        assert_eq!(instructions[0].mode, STEP_MODE_LOCAL);
+        assert_eq!(instructions[0].host_action, None);
+
+        // An undeclared step has no route to resolve: a typed failure NAMING it.
+        let failure =
+            order_step_instructions("run-3", &[requested_step("notes.missing")], &orders)
+                .expect_err("refused");
+        assert!(
+            failure.detail().expect("named").contains("notes.missing"),
+            "the refusal names the undeclared action"
+        );
+    }
+
+    /// The READ leg is untouched: `steps` absent parses as no run, and its serialized
+    /// reply is BYTE-IDENTICAL to the shipped one (no `outcomes`, no `snapshotBound`).
+    #[test]
+    fn the_read_leg_request_and_reply_are_byte_identical() {
+        let request: AgentRequest =
+            serde_json::from_str("{\"requestId\":\"r\",\"appId\":\"qa3291-installed\"}")
+                .expect("the shipped read request still parses");
+        assert!(request.steps.is_none(), "an absent key is the READ leg");
+
+        let wire = serde_json::to_string(&agent_reply(
+            "req-1",
+            Ok(AgentLeg::snapshot_only(delivered_snapshot())),
+            Vec::new(),
+        ))
+        .expect("serialize");
+        assert_eq!(
+            wire,
+            "{\"requestId\":\"req-1\",\"ok\":true,\"snapshot\":{\"appId\":\"qa3291-installed\",\"components\":[]}}",
+            "the read reply is byte-identical to the shipped shape"
+        );
+        assert!(!wire.contains(BEACON_OUTCOMES_KEY));
+        assert!(!wire.contains("snapshotBound"));
+    }
+
+    /// An over-cap report is the TYPED `Oversize` failure recorded against the LIVE
+    /// correlation — never a silent drop that decays into an indistinguishable
+    /// timeout — and the run request's ordered steps parse without a routing key.
+    #[test]
+    fn an_oversize_report_is_a_typed_failure_ahead_of_the_timeout() {
+        let _guard = locked_store();
+        let now = Instant::now();
+
+        let request: AgentRequest = serde_json::from_str(
+            "{\"requestId\":\"r\",\"appId\":\"qa3433-notes\",\"steps\":[{\"actionId\":\"notes.create\",\"args\":{\"title\":\"t\"}}]}",
+        )
+        .expect("the run request parses");
+        let steps = request.steps.expect("a run");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].action_id, "notes.create");
+        assert_eq!(steps[0].args["title"], "t");
+
+        // The RAW half of the bound: a `d` over 2× the cap is refused before any
+        // decoding, and the refusal reaches the waiting caller.
+        let nonce = open_nonce_at(now);
+        let raw = "x".repeat(BEACON_MAX_BYTES * 2 + 1);
+        let query = format!("nonce={nonce}&d={raw}");
+        assert_eq!(
+            ingest(Some(&query), now),
+            BeaconOutcome::Oversize { bytes: raw.len() },
+            "the ingress still reports the shipped oversize outcome"
+        );
+        assert_eq!(
+            take_refusal(&nonce),
+            Some(BeaconOutcome::Oversize { bytes: raw.len() }),
+            "the typed refusal is recorded against the live correlation"
+        );
+        assert_eq!(take_refusal(&nonce), None, "the refusal is taken exactly once");
+
+        // The DECODED half: a body just over the cap trips the second arm.
+        let nonce = open_nonce_at(now);
+        let decoded_over = "a".repeat(BEACON_MAX_BYTES + 1);
+        let query = format!("nonce={nonce}&d={}", encode(&decoded_over));
+        assert_eq!(
+            ingest(Some(&query), now),
+            BeaconOutcome::Oversize {
+                bytes: decoded_over.len()
+            }
+        );
+        assert_eq!(
+            take_refusal(&nonce),
+            Some(BeaconOutcome::Oversize {
+                bytes: decoded_over.len()
+            })
+        );
+
+        // An unknown nonce records nothing: the store is never grown by a refusal.
+        let before = outstanding_nonces();
+        let body = agent_snapshot_json("qa3433-notes", 0);
+        let query = format!("nonce=never-issued&d={}", encode(&body));
+        assert_eq!(ingest(Some(&query), now), BeaconOutcome::UnknownNonce);
+        assert_eq!(outstanding_nonces(), before, "no entry is created for an unknown nonce");
+
+        // The MAPPING the poll loop applies: a recorded refusal becomes the caller's
+        // typed failure — `Oversize` keeps its byte count, and any other refusal is
+        // NAMED, never read as a success.
+        assert_eq!(
+            refusal_failure(BeaconOutcome::Oversize { bytes: 20_000 }),
+            BeaconFailure::Oversize { bytes: 20_000 }
+        );
+        let other = refusal_failure(BeaconOutcome::Malformed);
+        assert_eq!(other.reason(), "invalid-report");
+        assert!(other.detail().expect("named").contains("malformed"));
+
+        // The caller-facing failure is TYPED and named — never `timeout`.
+        let failure = BeaconFailure::Oversize {
+            bytes: BEACON_MAX_BYTES + 1,
+        };
+        assert_eq!(failure.reason(), "oversize");
+        let reply = agent_reply("req-oversize", Err(failure), Vec::new());
+        let reason = reply.reason.as_deref().expect("reason");
+        assert!(reason.starts_with("oversize: "), "token first: {reason}");
+        assert!(reason.contains("over the ingress cap"), "and named: {reason}");
+        assert!(!reply.ok);
+        assert!(
+            reply.outcomes.is_none(),
+            "an oversize report is never an empty success"
+        );
+        assert!(reply.snapshot.is_none());
+        assert!(reply.snapshot_bound.is_none());
+    }
+
+    /// The seam ships the run entry point, the step event, both modes, the
+    /// attribution and the ONE outcome callback — and still no second transport.
+    #[test]
+    fn the_agent_seam_defines_the_run_entry_point_and_the_outcomes_argument() {
+        assert!(AGENT_SEAM_SOURCE.contains(&format!("window.{RUN_ORDER_FUNCTION} = function")));
+        assert!(
+            AGENT_SEAM_SOURCE.contains(&format!("\"{ORDER_STEP_EVENT}\"")),
+            "the seam's DOM event literal is the host constant"
+        );
+        assert!(AGENT_SEAM_SOURCE.contains("new CustomEvent("));
+        assert!(AGENT_SEAM_SOURCE.contains(STEP_MODE_INVOKE));
+        assert!(AGENT_SEAM_SOURCE.contains(STEP_MODE_LOCAL));
+        assert!(AGENT_SEAM_SOURCE.contains(&format!("source: \"{STEP_SOURCE}\"")));
+        assert!(AGENT_SEAM_SOURCE.contains("respond: function"));
+        // The ONE added key, and ONLY when there is a list (absent, never `[]`).
+        assert!(AGENT_SEAM_SOURCE.contains("payload.outcomes = outcomes"));
+        assert!(AGENT_SEAM_SOURCE.contains("[object Array]"));
+        // The outcomes travel through the SAME reporter — one uplink, no second.
+        assert!(
+            AGENT_SEAM_SOURCE.contains("var reporter = window.__FREDO_REPORT_AGENT__"),
+            "the run reports through the read leg's reporter, never a second uplink"
+        );
+        assert_eq!(
+            AGENT_SEAM_SOURCE.matches("new Image()").count(),
+            1,
+            "ONE image-load uplink for both legs"
+        );
+        // Still no alternate transport and no framework.
+        assert!(!AGENT_SEAM_SOURCE.contains("fetch("));
+        assert!(!AGENT_SEAM_SOURCE.contains("XMLHttpRequest"));
+        assert!(!AGENT_SEAM_SOURCE.contains("@tauri-apps/api"));
+        assert!(!AGENT_SEAM_SOURCE.contains("import("));
     }
 }
