@@ -361,12 +361,17 @@
   **ONE `failed` entry per step** in the run (`failInstalledRun`, `useOrderSkillDispatch.ts:981-999`).
   **Zero steps execute in the app**, its own window/mirror is unchanged, no grant is minted or consumed,
   and no session id is fabricated anywhere.
-  **PIN (round 5 — the ordering):** the ordering pin `.opencode/tests/order-run/carrier-ask-order.ps1`
-  prints `RESULT: PASS` with both arms and its planted-swap control; a late-armed listener reddens Arm A
-  with `failure:'step-timeout'`. The row proves the observation TODAY; the pin proves the ORDERING
-  tomorrow — the carrier must arm its reply listener BEFORE it asks (a fast host answers in the same
-  millisecond), so a refactor that moves the emit back out of the registration continuation reddens a
-  durable row instead of waiting for a slow host to hide the window again.
+  **PIN (round 5, EXTENDED round 6 — the ordering, for the CLASS):** the ordering pin
+  `.opencode/tests/order-run/carrier-ask-order.ps1` prints `POPULATION: 4 row(s)`, four `PASS row` lines,
+  `CENSUS: 5 emit site(s)`, `CONTROL: 4/4` (with its containment leg), and `RESULT: PASS`; a late-armed
+  listener reddens Arm A with `failure:'step-timeout'`. The row proves the observation TODAY; the pin
+  proves the ORDERING tomorrow — every member of the request/reply class must ARM its reply listener
+  BEFORE it asks **and the emit must be NESTED in the registration's `.then()` continuation** (a fast host
+  answers in the same millisecond). The pin **reddens** if any member's emit precedes its listen, if an
+  emit sits outside its listen's `.then()` block, **or if the enumeration of emit sites grows or shrinks
+  without the population table moving** — so a refactor or a new un-armed pair reddens a durable row
+  instead of waiting for a slow host to hide the window again. Members: `readInstalledAppSnapshot`,
+  `runInstalledOrderSteps`, `readInstalledOrderDeclarations`, `gatherHostingSnapshots`.
   **FAILS IF:** the record settles `not-started` (that is the CANCELLED shape, `F-RUN-3`), the detail is a
   `target-*` token (that vocabulary belongs to Leg A), the entries are zero or one-for-many-steps, the
   host's `not-open` reason is dropped or replaced by a run-specific one, a session id appears, or the
