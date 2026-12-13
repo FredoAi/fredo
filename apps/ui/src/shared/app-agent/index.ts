@@ -264,10 +264,23 @@ export async function readInstalledAppSnapshot(appId: string): Promise<AppSnapsh
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 6, ST-R6-1 — the round-5 carrier pattern).
+        // `listen` returns a promise, so this handler is registered only in the
+        // microtask after the call: an ask issued on the next statement leaves before
+        // the handler exists, and a host reply faster than that registration is
+        // dropped — leaving only the backstop, which reads exactly like a slow app.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // existing typed gap (`null`) rather than letting the backstop name a timeout
+        // nothing was addressed to. No new vocabulary.
+        finish(null);
       });
-
-    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
   });
 }
 
@@ -620,10 +633,23 @@ export async function readInstalledOrderDeclarations(
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 6, ST-R6-1). This is the site that FIRED AT
+        // BOOT: the host resolves the declaration from the canonical manifest BEFORE
+        // any leg runs and always puts `orders` on the reply, so its answer does not
+        // wait on the document at all — the fastest reply in the population, and the
+        // one a next-statement ask loses. A lost reply left the app unregistered and
+        // the first run refused `refused-unknown`.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // OWN timer token (`:611`) rather than waiting out a bound nothing addressed.
+        finish(null, INSTALLED_ORDER_REPLY_UNAVAILABLE);
       });
-
-    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
   });
 }
 
