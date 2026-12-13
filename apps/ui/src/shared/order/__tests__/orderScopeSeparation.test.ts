@@ -14,19 +14,19 @@
  *
  *   1. An `open_app`, a `close_app` and a `doom_mode` selection each move NONE of
  *      the order observables: `readOrderFlight()` stays null, no confirmation is
- *      requested, no turn is opened, nothing is spoken on the order speech seam,
- *      the registered order surfaces are untouched, and the pushed reply is the
- *      OWNING filter's sentence — never the ask. The defect world is a route
- *      through `resolveOrderDecision`: a toggle that produces a spurious flight
- *      (and, on an unresolvable id, a spurious question) for state the user did
- *      not classify as an order.
+ *      requested, nothing is spoken on the order speech seam, and the registered
+ *      order surfaces are untouched, while the pushed reply is the OWNING
+ *      filter's sentence — never the ask. The defect world is a route through
+ *      `resolveOrderDecision`: a toggle that produces a spurious flight (and, on
+ *      an unresolvable id, a spurious question) for state the user did not
+ *      classify as an order.
  *   2. **A non-vacuity control in the same test.** An `order` selection on that
  *      SAME mounted channel DOES create a flight and pushes exactly one reply.
  *      Without it "nothing happened" and "the harness is dead" are the same
  *      reading — the failing mode this suite exists to exclude.
  *   3. An in-flight order is not disturbed by a non-order selection: the flight
- *      record, the pending confirmation and the open turn are the SAME
- *      observables afterwards, and the three owning filters still each answer.
+ *      record and the pending confirmation are the SAME observables afterwards,
+ *      and the three owning filters still each answer.
  *
  * The three owning modules are consumed, never edited (AC3): the assertions read
  * their shipped sentences through their own exported formatters/constants, so a
@@ -59,8 +59,7 @@ import {
 } from '../../companion/companionSpeech';
 import {
   ORDER_SKILL_NAME,
-  readOrderTurn,
-  resetOrderTurnForTests,
+  resetOrderRunSelectionsForTests,
   useOrderSkillDispatch,
 } from '../useOrderSkillDispatch';
 import {
@@ -122,7 +121,6 @@ function readOrderObservables() {
   return {
     flight: readOrderFlight(),
     confirmation: readOrderConfirmationRequest(),
-    turn: readOrderTurn(),
     speech: readCompanionSpeechReceipt(),
     registeredApps: [...listOrderSurfaceAppIds()],
   };
@@ -137,13 +135,11 @@ function expectOrderSideUntouched(before: ReturnType<typeof readOrderObservables
   // The baseline itself: nothing order-shaped existed before the selection.
   expect(before.flight).toBeNull();
   expect(before.confirmation).toBeNull();
-  expect(before.turn).toBeNull();
   expect(before.speech).toBeNull();
 
   // …and after it.
   expect(readOrderFlight()).toBeNull();
   expect(readOrderConfirmationRequest()).toBeNull();
-  expect(readOrderTurn()).toBeNull();
   expect(readCompanionSpeechReceipt()).toBeNull();
   expect(listOrderSurfaceAppIds()).toEqual(before.registeredApps);
 }
@@ -160,7 +156,7 @@ beforeEach(() => {
   resetOrderSurfacesForTests();
   resetOrderUndoForTests();
   resetOrderFlightForTests();
-  resetOrderTurnForTests();
+  resetOrderRunSelectionsForTests();
   resetPlacementForTests();
   resetCompanionSpeechForTests();
   resetWindowStoreForTests();
@@ -225,7 +221,7 @@ afterEach(() => {
   resetOrderSurfacesForTests();
   resetOrderUndoForTests();
   resetOrderFlightForTests();
-  resetOrderTurnForTests();
+  resetOrderRunSelectionsForTests();
   resetPlacementForTests();
   resetCompanionSpeechForTests();
   resetWindowStoreForTests();
@@ -255,6 +251,9 @@ async function mountShippedHost(): Promise<void> {
     expect(invokeMock).toHaveBeenCalledWith('get_doom_mode_status', undefined),
   );
   await waitFor(() => expect(handlers[DOOM_MODE_EVENT]).toHaveLength(1));
+  // The order filter's own TURN BOUNDARY (Spec #3433): the generation's terminal
+  // event, which is what materialises an accumulated selection into a run.
+  await waitFor(() => expect(handlers['llm-done']).toHaveLength(1));
   await act(async () => {});
 }
 
@@ -264,6 +263,22 @@ async function emitSkillCall(payload: unknown): Promise<void> {
   expect(listeners.length).toBe(3);
   await act(async () => {
     for (const listener of listeners) listener(payload as never);
+  });
+}
+
+/**
+ * Deliver the turn's TERMINAL event (`llm-done`) — the shipped generation
+ * boundary the order filter closes its run on (`useOrderSkillDispatch.ts`). An
+ * `order` selection only OPENS the turn's accumulation; the run it becomes is
+ * dispatched here, so every order selection below is followed by one of these —
+ * the pattern the durable `order-run` rows state ("N takes, N emits, one
+ * `llm-done`").
+ */
+async function finishTurn(): Promise<void> {
+  const listeners = handlers['llm-done'] ?? [];
+  expect(listeners.length).toBe(1);
+  await act(async () => {
+    for (const listener of listeners) listener(undefined as never);
   });
 }
 
@@ -280,9 +295,8 @@ describe("AC3 — an open_app selection is the open filter's, not the order disp
     const before = readOrderObservables();
 
     await emitSkillCall({ skill: OPEN_APP_SKILL_NAME, arguments: { app: 'mission-monitor' } });
-    // The instant the selection is delivered: no order record, no order turn.
+    // The instant the selection is delivered: no order record.
     expect(readOrderFlight()).toBeNull();
-    expect(readOrderTurn()).toBeNull();
     await expectReplyCount(1);
 
     // The OWNING filter answered, in its own shipped sentence (AC3's copy arm).
@@ -350,6 +364,7 @@ describe('AC3 — non-vacuity control: the SAME mounted channel DOES dispatch an
       skill: ORDER_SKILL_NAME,
       arguments: { action: 'wireframe.selection.describe' },
     });
+    await finishTurn();
     await expectReplyCount(1);
 
     // A flight EXISTS and settled `done` — the record a toggle must never mint.
@@ -362,8 +377,6 @@ describe('AC3 — non-vacuity control: the SAME mounted channel DOES dispatch an
     ]);
     // …and it is the sentence the speech seam carries (one datum, two surfaces).
     expect(readCompanionSpeechReceipt()?.text).toBe(pushed[0].text);
-    // The order turn opened — the funnel was really driven.
-    expect(readOrderTurn()).not.toBeNull();
 
     // The control differs from the baseline on every observable a toggle left
     // alone: that difference is what makes the three rows above evidence.
@@ -402,6 +415,7 @@ describe('AC3 edge — all three selections in one turn', () => {
       skill: ORDER_SKILL_NAME,
       arguments: { action: 'wireframe.selection.describe' },
     });
+    await finishTurn();
     await expectReplyCount(4);
     expect(pushed[3].text).toBe(orderPerformedReply(PLACED_APP_NAME, 'Describe selection'));
     expect(readOrderFlight()?.state).toBe('done');
@@ -409,7 +423,7 @@ describe('AC3 edge — all three selections in one turn', () => {
 });
 
 describe('AC3 edge — a selection while an order flight is in flight', () => {
-  it('leaves the flight, the pending confirmation and the open turn untouched', async () => {
+  it('leaves the flight and the pending confirmation untouched', async () => {
     await mountShippedHost();
 
     // A `changing` order stops at the confirmation: the flight is LIVE here.
@@ -417,6 +431,7 @@ describe('AC3 edge — a selection while an order flight is in flight', () => {
       skill: ORDER_SKILL_NAME,
       arguments: { action: 'wireframe.element.fill' },
     });
+    await finishTurn();
     await waitFor(() => expect(readOrderFlight()?.state).toBe('needs-confirmation'));
     const flight = readOrderFlight();
     const confirmation = readOrderConfirmationRequest();
@@ -436,9 +451,6 @@ describe('AC3 edge — a selection while an order flight is in flight', () => {
     expect(readOrderFlight()).toBe(flight);
     expect(readOrderFlight()?.state).toBe('needs-confirmation');
     expect(readOrderConfirmationRequest()).toBe(confirmation);
-    // The order funnel was not fed: the turn still records exactly ONE step.
-    expect(readOrderTurn()?.seen).toBe(1);
-    expect(readOrderTurn()?.halted).toBe(false);
     // The confirmation dialog was never replaced by an ask.
     expect(pushed.some((reply) => isTheAsk(reply.text))).toBe(false);
     expect(pushed.slice(repliesBefore).map((reply) => reply.text)).toEqual([
