@@ -16,12 +16,15 @@
 //! 3. an unknown **top-level** key ⇒ [`ManifestUnknownField`]
 //! 4. `manifestVersion` present but not a number ⇒ [`ManifestInvalidField`]
 //! 5. `manifestVersion` missing ⇒ [`ManifestInvalidField`]
-//! 6. `manifestVersion` not `1` ⇒ [`UnsupportedManifestVersion`]
+//! 6. `manifestVersion` outside [`SUPPORTED_MANIFEST_VERSIONS`] ⇒
+//!    [`UnsupportedManifestVersion`]
 //! 7. `id` / `displayName` / `version` / `entry` failures ⇒ their own codes
 //! 8. `capabilities` defects ⇒ [`ManifestUnknownField`] (an unknown key inside
-//!    the object) or [`ManifestInvalidField`] (a wrong major, an unknown
-//!    high-risk id, a needless `source`, an unusable table), always naming the
-//!    exact path (`capabilities.version`, `capabilities.highRisk[1]`, …)
+//!    the object or inside an action declaration row) or
+//!    [`ManifestInvalidField`] (a wrong major, an unknown high-risk id, a needless
+//!    `source`, an unusable table, an unroutable `hostAction`), always naming the
+//!    exact path (`capabilities.version`, `capabilities.highRisk[1]`,
+//!    `capabilities.orderActions[0].hostAction`, …)
 //! 9. `engines.fredo` `*`/empty/unparseable ⇒ [`EnginesRangeInvalid`]
 //! 10. a well-formed range excluding the host ⇒ [`HostIncompatible`]
 //!
@@ -62,22 +65,27 @@ pub mod order_actions;
 ///
 /// Spec #3291 (D-9): the accepted set replaces the exact-equality check,
 /// because `store::read_manifest_file` **re-runs the whole parser on every
-/// call** — an exact-equality bump to 2 would make every already-installed
-/// `manifestVersion: 1` package unreadable on its next call, and
-/// `authority::read_authority_grants` fails closed to ZERO REACH on an
-/// unreadable manifest: a silent, total capability regression.
+/// call** — an exact-equality bump would make every already-installed package
+/// unreadable on its next call, and `authority::read_authority_grants` fails
+/// closed to ZERO REACH on an unreadable manifest: a silent, total capability
+/// regression.
 ///
-/// `manifestVersion: 2` adds exactly one capability key
-/// ([`order_actions::MANIFEST_ORDER_ACTIONS_KEY`]); `capabilities.version` stays
-/// [`CAPABILITY_MANIFEST_VERSION`], because the capability contract is additive
-/// within a major.
-pub const SUPPORTED_MANIFEST_VERSIONS: [u32; 2] = [1, 2];
+/// * `manifestVersion: 2` adds exactly one CAPABILITY key
+///   ([`order_actions::MANIFEST_ORDER_ACTIONS_KEY`]).
+/// * `manifestVersion: 3` adds exactly one ROW key inside that block —
+///   [`order_actions::MANIFEST_ORDER_ACTION_HOST_ACTION_KEY`], the declared
+///   action's routing target (Spec #3433). It adds NO capability key, and
+///   `capabilities.version` stays [`CAPABILITY_MANIFEST_VERSION`], because the
+///   capability contract is additive within a major.
+pub const SUPPORTED_MANIFEST_VERSIONS: [u32; 3] = [1, 2, 3];
 
 /// The `capabilities` object keys a given `manifestVersion` defines.
 ///
-/// v1 defines the shipped three; v2 adds `orderActions`. The set is closed for
-/// each version, so a v1 package carrying `capabilities.orderActions` is refused
-/// with [`InstalledAppRefusalCode::ManifestUnknownField`] at the exact path
+/// v1 defines the shipped three; v2 and later add `orderActions` (v3 extends the
+/// declaration ROW, not this object — see
+/// [`order_actions::order_action_keys_for`]). The set is closed for each version,
+/// so a v1 package carrying `capabilities.orderActions` is refused with
+/// [`InstalledAppRefusalCode::ManifestUnknownField`] at the exact path
 /// `capabilities.orderActions` — no new refusal code is added.
 pub fn capability_keys_for(manifest_version: u32) -> Vec<&'static str> {
     let mut keys = MANIFEST_CAPABILITIES_KEYS.to_vec();
@@ -771,7 +779,9 @@ fn read_capabilities(
     let version = read_capability_version(capabilities)?;
     let data = read_capability_data(capabilities, manifest_version, app_id, app_version)?;
     let high_risk = read_high_risk(capabilities)?;
-    let order_actions = order_actions::read_order_actions(capabilities)?;
+    // The DECLARED version selects the row key set: a v2 row carrying the v3
+    // routing key is an unknown field at `capabilities.orderActions[i].hostAction`.
+    let order_actions = order_actions::read_order_actions(capabilities, manifest_version)?;
 
     Ok(Some(InstalledAppCapabilities {
         version,
@@ -1934,21 +1944,21 @@ mod tests {
 
     #[test]
     fn a_manifest_version_beyond_the_accepted_set_is_unsupported() {
-        // Spec #3291 (D-9): the accepted set is `[1, 2]`, so version 3 — not
-        // version 2 — is the unsupported one.
+        // Spec #3433 (ST-1): the accepted set is `[1, 2, 3]`, so version 4 — not
+        // version 3 — is the unsupported one. Version 3 is the act leg's bump.
         let mut value = valid_manifest_json();
-        value["manifestVersion"] = serde_json::json!(3);
-        let error = parse_value(&value).expect_err("version 3");
+        value["manifestVersion"] = serde_json::json!(4);
+        let error = parse_value(&value).expect_err("version 4");
         assert_eq!(error.code, InstalledAppRefusalCode::UnsupportedManifestVersion);
         assert_eq!(error.field.as_deref(), Some("manifestVersion"));
-        assert!(error.detail.contains("manifestVersion 3"));
+        assert!(error.detail.contains("manifestVersion 4"));
     }
 
     #[test]
-    fn the_accepted_manifest_version_set_is_one_and_two() {
+    fn the_accepted_manifest_version_set_is_one_two_and_three() {
         assert_eq!(
             SUPPORTED_MANIFEST_VERSIONS,
-            [1, 2],
+            [1, 2, 3],
             "the reader consults the accepted SET, newest last"
         );
         assert_eq!(
@@ -1967,6 +1977,79 @@ mod tests {
             v2,
             "v2 adds exactly one capability key: orderActions"
         );
+        assert_eq!(
+            capability_keys_for(3),
+            v2,
+            "v3 adds NO capability key — it extends the declaration ROW, not this object"
+        );
+    }
+
+    #[test]
+    fn a_v3_row_carries_its_routing_key_and_a_v2_row_may_not() {
+        // The v3 form: one row, routing to a real dispatch-table action.
+        let mut routed = valid_order_row("notes.create");
+        routed["hostAction"] = serde_json::json!("application_data_write");
+        let mut value = v2_with_order_actions(serde_json::json!([routed.clone()]));
+        value["manifestVersion"] = serde_json::json!(3);
+        let manifest = parse_value(&value).expect("a v3 routed row installs");
+        assert_eq!(manifest.manifest_version, 3);
+        let rows = manifest
+            .capabilities
+            .as_ref()
+            .expect("declared")
+            .order_actions
+            .as_ref()
+            .expect("declared actions");
+        assert_eq!(rows[0].host_action.as_deref(), Some("application_data_write"));
+
+        // The canonical copy round-trips, and the v3 record carries the key.
+        let encoded = serde_json::to_value(&manifest).expect("encode");
+        assert_eq!(
+            encoded["capabilities"]["orderActions"][0]["hostAction"],
+            serde_json::json!("application_data_write")
+        );
+        let reparsed = parse_value(&encoded).expect("the canonical v3 copy re-parses");
+        assert_eq!(reparsed, manifest);
+
+        // The SAME row on a v2 manifest is an unknown field at the row key's path.
+        let error = parse_value(&v2_with_order_actions(serde_json::json!([routed])))
+            .expect_err("a v2 row may not carry the routing key");
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestUnknownField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.orderActions[0].hostAction")
+        );
+        assert!(
+            error.detail.contains("manifestVersion 2 "),
+            "the detail names the DECLARED version: {}",
+            error.detail
+        );
+    }
+
+    #[test]
+    fn a_v3_row_naming_an_undispatchable_host_action_is_an_invalid_field() {
+        for host_action in ["", "installed_app_invoke", "notes.create"] {
+            let mut row = valid_order_row("notes.create");
+            row["hostAction"] = serde_json::json!(host_action);
+            let mut value = v2_with_order_actions(serde_json::json!([row]));
+            value["manifestVersion"] = serde_json::json!(3);
+            let error = parse_value(&value).expect_err("an unroutable host action is refused");
+            assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+            assert_eq!(
+                error.field.as_deref(),
+                Some("capabilities.orderActions[0].hostAction"),
+                "{host_action:?} must be refused at the routing key's path"
+            );
+        }
+    }
+
+    #[test]
+    fn a_v3_manifest_without_order_actions_still_parses() {
+        let mut value = valid_manifest_json();
+        value["manifestVersion"] = serde_json::json!(3);
+        let manifest = parse_value(&value).expect("a v3 manifest is accepted");
+        assert_eq!(manifest.manifest_version, 3);
+        assert_eq!(manifest.capabilities, None);
     }
 
     #[test]
@@ -2533,7 +2616,8 @@ mod tests {
 mod schema_artifact {
     use super::order_actions::{
         INSTALLED_ORDER_ARGUMENT_TYPES, INSTALLED_ORDER_RISKS,
-        MANIFEST_ORDER_ACTION_ARGUMENT_KEYS, MANIFEST_ORDER_ACTION_REQUIRED_KEYS,
+        MANIFEST_ORDER_ACTION_ARGUMENT_KEYS, MANIFEST_ORDER_ACTION_HOST_ACTION_KEY,
+        MANIFEST_ORDER_ACTION_REQUIRED_KEYS,
     };
     use super::*;
     use crate::infrastructure::application_data::declaration::{ColumnOwner, DeclaredColumnType};
@@ -2584,6 +2668,25 @@ mod schema_artifact {
             .collect()
     }
 
+    /// The host actions a row's `hostAction` may name, in the dispatch table's
+    /// order — the parser's own vocabulary (`order_actions::DISPATCH_TABLE`), so
+    /// the schema, the validator and the kit publish ONE set (G-494).
+    fn dispatch_action_names() -> Vec<&'static str> {
+        super::order_actions::dispatchable_host_actions()
+    }
+
+    /// The accepted versions that do NOT define the row's routing key — the
+    /// `if` of the version-conditional rule, derived from the accepted set.
+    fn versions_without_host_action() -> Vec<u32> {
+        SUPPORTED_MANIFEST_VERSIONS
+            .iter()
+            .copied()
+            .filter(|version| {
+                *version < super::order_actions::MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION
+            })
+            .collect()
+    }
+
     /// Build the schema text from the parser's own constants. Pure and
     /// deterministic: serde_json's map is ordered, so the serialized text is a
     /// function of these constants alone.
@@ -2591,16 +2694,24 @@ mod schema_artifact {
         let schema = json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "https://fredo.dev/schemas/fredo-app-1.json",
-            "title": "Fredo application manifest (manifestVersion 1 or 2)",
+            "title": format!(
+                "Fredo application manifest (manifestVersion {})",
+                supported_manifest_versions_clause()
+            ),
             "description": concat!(
                 "The manifest a Fredo compatibility package carries at its archive root as ",
                 "fredo-app.json. GENERATED from the Rust parser's own constants ",
-                "(applications/installed_apps/manifest.rs and order_actions.rs) — never edit it by hand. ",
+                "(applications/installed_apps/manifest.rs, order_actions.rs and dispatch.rs) — never ",
+                "edit it by hand. ",
                 "`additionalProperties` is false at every object level: an unknown key is refused, ",
                 "because a declaration this build does not read must never look accepted. ",
                 "`manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` ",
                 "(the declared order surface); a version-1 manifest carrying it is refused as an ",
                 "unknown field, and every version-1 package keeps installing. ",
+                "`manifestVersion: 3` adds exactly one ROW key inside that block, ",
+                "`capabilities.orderActions[i].hostAction` — the host action the declared action ",
+                "relays to; a version-2 row carrying it is refused as an unknown field, and a ",
+                "version-3 row may omit it (the action is then app-local). ",
                 "NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) ",
                 "whether engines.fredo's semver RANGE admits the running Fredo (the two failure ",
                 "families are distinct: a malformed range is engines_range_invalid, a well-formed ",
@@ -2627,9 +2738,11 @@ mod schema_artifact {
                     "enum": SUPPORTED_MANIFEST_VERSIONS,
                     "description": concat!(
                         "The manifest schemas this build reads, newest last. Version 2 adds ",
-                        "exactly one capability key — capabilities.orderActions — and keeps ",
-                        "capabilities.version at 1 (the capability contract is additive within ",
-                        "a major)."
+                        "exactly one capability key — capabilities.orderActions — and version 3 ",
+                        "adds exactly one ROW key inside it, capabilities.orderActions[i].hostAction ",
+                        "(the declared action's routing target; a version-2 row carrying it is an ",
+                        "unknown field). Both keep capabilities.version at 1 (the capability ",
+                        "contract is additive within a major)."
                     )
                 },
                 "id": {
@@ -2667,6 +2780,35 @@ mod schema_artifact {
                 },
                 "capabilities": { "$ref": "#/$defs/capabilities" }
             },
+            // The VERSION-CONDITIONAL half of the routing key. JSON Schema cannot
+            // compare a row against an ancestor's `manifestVersion`, so the rule is
+            // published at the root as an if/then over the declared version: every
+            // version that does NOT define `hostAction` forbids the key on every
+            // declared row (the parser refuses it as an unknown field there).
+            "allOf": [{
+                "if": {
+                    "properties": {
+                        "manifestVersion": { "enum": versions_without_host_action() }
+                    },
+                    "required": ["manifestVersion"]
+                },
+                "then": {
+                    "properties": {
+                        "capabilities": {
+                            "properties": {
+                                "orderActions": {
+                                    "items": { "not": { "required": [MANIFEST_ORDER_ACTION_HOST_ACTION_KEY] } }
+                                }
+                            }
+                        }
+                    },
+                    "description": concat!(
+                        "Before manifestVersion 3 a declaration row carries no routing key: the key ",
+                        "is refused as an unknown field at ",
+                        "capabilities.orderActions[i].hostAction."
+                    )
+                }
+            }],
             "$defs": {
                 "engines": {
                     "type": "object",
@@ -2817,11 +2959,11 @@ mod schema_artifact {
                             "items": { "$ref": "#/$defs/orderAction" },
                             "description": concat!(
                                 "The order actions this package DECLARES — the reach an assistant ",
-                                "may be offered, each with its risk attached. Legal only at ",
-                                "manifestVersion 2: a version-1 manifest carrying this key is ",
-                                "refused as an unknown field. An empty list and an absent key both ",
-                                "mean the package declares no action; nothing acts on a ",
-                                "declaration until the host's act leg exists."
+                                "may be offered, each with its risk attached. Legal at ",
+                                "manifestVersion 2 and later: a version-1 manifest carrying this key ",
+                                "is refused as an unknown field. An empty list and an absent key both ",
+                                "mean the package declares no action; a declaration acts only through ",
+                                "the host's act leg, never on its own."
                             )
                         }
                     },
@@ -2900,6 +3042,19 @@ mod schema_artifact {
                             "type": "array",
                             "items": { "$ref": "#/$defs/orderActionArgument" },
                             "description": "The declared arguments; an empty list when the action takes none."
+                        },
+                        "hostAction": {
+                            "type": "string",
+                            "enum": dispatch_action_names(),
+                            "description": concat!(
+                                "The declared action's ROUTING key (manifestVersion 3 and later): ",
+                                "the host action a capability-bearing step relays to. Must name one ",
+                                "of this list — the host's own dispatch table, never a name the ",
+                                "package invents. A version-2 row carrying it is refused as an ",
+                                "unknown field. Omit the key for an app-local action (the host ",
+                                "dispatches a DOM event and the package's own code applies it); an ",
+                                "unset optional is an absent key, never null."
+                            )
                         }
                     },
                     "allOf": [
@@ -2958,6 +3113,7 @@ mod schema_artifact {
             "x-fredo-generated-from": [
                 "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions, SUPPORTED_MANIFEST_VERSIONS, capability_keys_for)",
                 "applications/installed_apps/order_actions.rs (the order-action declaration keys, the declarable risk vocabulary and the argument-type vocabulary)",
+                "applications/installed_apps/dispatch.rs (DISPATCH_TABLE — the host actions a row's hostAction may name)",
                 "applications/installed_apps/mod.rs (SUPPORTED_MANIFEST_VERSION, CAPABILITY_MANIFEST_VERSION, InstalledAppRefusalCode::ALL)",
                 "applications/installed_apps/authority.rs (CapabilityId::ALL and its high-risk subset)",
                 "infrastructure/application_data/declaration.rs (DeclaredColumnType, ColumnOwner)"
@@ -3120,6 +3276,38 @@ mod schema_artifact {
             action["properties"]["args"]["items"]["$ref"],
             json!("#/$defs/orderActionArgument")
         );
+
+        // The ROUTING key (Spec #3433): the row publishes it, and its vocabulary is
+        // the dispatcher's own table in order — never a retyped list.
+        assert_eq!(
+            action["properties"][MANIFEST_ORDER_ACTION_HOST_ACTION_KEY]["enum"],
+            json!(dispatch_action_names()),
+            "the hostAction enum is DISPATCH_TABLE, in order"
+        );
+        assert!(
+            !action["required"]
+                .as_array()
+                .expect("array")
+                .iter()
+                .any(|key| key.as_str() == Some(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY)),
+            "the routing key is OPTIONAL: a row without it is the app-local step"
+        );
+        // ... and the schema publishes the VERSION-CONDITIONAL half: before v3 the
+        // key is forbidden on every row (the parser refuses it as unknown there).
+        let version_rules = schema["allOf"].as_array().expect("the version rule is published");
+        assert_eq!(version_rules.len(), 1);
+        assert_eq!(
+            version_rules[0]["if"]["properties"]["manifestVersion"]["enum"],
+            json!(versions_without_host_action()),
+            "the versions that do NOT define the routing key"
+        );
+        assert_eq!(
+            version_rules[0]["then"]["properties"]["capabilities"]["properties"]["orderActions"]
+                ["items"]["not"]["required"],
+            json!([MANIFEST_ORDER_ACTION_HOST_ACTION_KEY]),
+            "a pre-v3 row may not carry the routing key"
+        );
+
         assert_eq!(
             schema["$defs"]["orderActionArgument"]["additionalProperties"],
             json!(false)
