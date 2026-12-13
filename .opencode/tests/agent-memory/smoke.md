@@ -84,11 +84,18 @@ end. Full assertions live in `functional.md` F-20..F-46; the plan row is the sou
 > the stop/start legs are the fixture's `-Action StopDb`/`StartDb`.
 
 - [ ] **S-7: the QA fixture's own instrument passes its hermetic self-test** — run
-  `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest`.
-  **EXPECTED:** `SELFTEST: PASS (N controls: …)` with **no** `SELFTEST FAIL:` line; it needs no psql, no
-  cluster and no pipe. **FAIL:** any failure line, or a PASS that names fewer than the 8 declared control
-  groups (a self-test that silently skipped its own checks). Full assertions: the plan's F-41/F-42 are not
-  this row — this row grades the INSTRUMENT, not the product.
+  `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest` (no `-Manifest`
+  needed: the self-test exits before any env or port resolution).
+  **EXPECTED:** `SELFTEST: PASS (11 controls: …)` with **no** `SELFTEST FAIL:` line; it needs no psql, no
+  cluster and no pipe. The eleven groups include the three repairs this round had to make, so the row is
+  also the fixture's own regression pin: the **WRITE** scope guard refuses `QA-3143-x` (case-sensitive)
+  while the **READ** path accepts a product project id; every SQL template **expands** with no leftover
+  placeholder and a quote payload is neutralised (`psql -c` never interpolates `:'var'`); and the two
+  **data-dir predicates** are driven in both directions on a scratch root (`PG_VERSION` startable without
+  `postmaster.pid`, the pid file still required to stop).
+  **FAIL:** any failure line, a PASS naming fewer than 11 groups (a self-test that silently skipped its own
+  checks), or a self-test that needs a live cluster. This row grades the INSTRUMENT, not the product —
+  F-41/F-42 grade the product's transport and surface.
 - [ ] **S-8: the block appears for a seeded project and nothing appears when off — the fast probe.**
   **Leg A (on):** bring the env up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`, seed one row
   (`-Action Seed -Shape identifier`), open ONE fresh session in that project's directory, and read the
