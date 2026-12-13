@@ -1,0 +1,370 @@
+# order-run — Functional
+
+> **Spec #3433 (the act leg of #3291) — ST-3, the run gate + the run dispatcher + the turn record, and
+> ST-7's documented contracts.** ONE gate decision per run; steps execute in order and the run HALTS
+> on the first non-performed step; one record entry per attempted action; the shipped turn funnel is
+> RETIRED so no second gate survives it.
+>
+> **Verification policy: `live`** (declared once in the plan's `## QA Expert`). The live receipts this
+> spec cannot ship without live HERE: **F-RUN-10** (a real confirmed multi-step run, dialog → confirm →
+> the change observed in the app → one record entry per attempted action) and **`installed-order`
+> F-24** (a real refusal in a third-party installed app carrying the EXISTING refusal code).
+>
+> **Binding names** (the Architect's `### Binding Names`): `dispatchOrderSelections(selections)` ·
+> `executeOrderRun(run, appName)` · `haltOrderRun(run, entry)` · `beginOrderRunRecord` /
+> `recordOrderRunEntry` / `settleOrderRunRecord` · `OrderFlight.run` · `OrderRunEntry` /
+> `OrderRunRecord` / `OrderRunOutcome` (`performed | unchanged | failed | refused | not-run`) ·
+> `orderRunLabel` · `orderRunPerformedReply` · `orderRunHaltedReply` · `orderRunUnrenderableReply` ·
+> `orderRunTooLongReply` · `orderRunUnaddressableReply` · `orderRunNothingToDoReply` . Shipped names
+> this suite reads: `resolveOrderConfirmation` / `confirmOrder` / `readOrderGrants` /
+> `resetOrderGrantsForTests` (`shared/order/confirmGate.ts`), `readOrderFlight`
+> (`shared/order/orderFlight.ts`), `orderCancelledReply` / `orderRefusedUnknownReply`
+> (`shared/order/orderReply.ts`).
+>
+> **Row ids are PROVISIONAL** (`F-RUN-1`..`F-RUN-16`), reserved at
+> `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`; re-read the tail before promotion (G-549).
+>
+> **Driving levers (never a fabricated payload).** The run is the turn's ORDERED `order` calls, and
+> the turn is the shipped generation boundary: the first `order` selection opens it, `llm-done` /
+> `llm-error` close it (`useOrderSkillDispatch.ts:1059-1141`) — so after this change the confirmation
+> appears at **turn end**, not mid-turn.
+> - **Lever drive (primary, no model):** arm `FREDO_ORDER_SKILL_LEVER=1` and
+>   `FREDO_ORDER_SKILL_SCRIPT=<path>` (a JSON array of `{appId, action, arguments}` — the shipped
+>   `OrderSkillSelection`, camelCase), then for each entry call `order_skill_lever_take` and emit the
+>   taken selection on the shipped `llm-skill-call` channel (`tauri_ipc_emit_event`); finally emit the
+>   turn's terminal `llm-done`. One entry is consumed per call, so N takes + N emits + one `llm-done`
+>   drive an N-step run with no model. **The unarmed control runs FIRST in the same round** (G-469):
+>   with the env var unset, `order_skill_lever_take` reads `armed:false` and emits nothing.
+> - **Model drive (fallback, PATH-A):** a real turn whose transcript shows N `order` selections.
+>   Disclose `lever drive` or `PATH-A` per row; a row driven by the lever still exercises the REAL
+>   gate, dispatcher, record and copy (the lever produces a CLASSIFIED selection; it executes nothing
+>   itself — `llm_server/order_lever.rs:30-41`).
+>
+> **Receipts:** the dialog hooks (`fredo-order-confirmation*`, owned by `order-confirmation`), the
+> ticker (`fredo-order-ticker` + `data-order-state` / `data-order-target-app`), the reply surface
+> (`fredo-reply-surface`), `readOrderFlight()` (the record), `readOrderGrants()`, and a
+> `telemetry_spans` query via the `telemetry-query` skill for `installed.beacon.ingress` and
+> `companion.injection`.
+
+---
+
+## R-2a / R-2e — ONE gate decision per run
+
+- [ ] **F-RUN-1 `[live]` — a 3-step `changing` run consults the gate EXACTLY ONCE and executes all 3 steps after ONE confirm.**
+  Drive the 3-step run of the fixture app's `notes.create` (×3 with distinct `title` args, F-RUN-10's
+  script but three `changing` steps). Count, across the whole turn: dialogs
+  (`[data-testid="fredo-order-confirmation"]` occurrences over time — a second dialog means a second
+  decision), grants (`readOrderGrants().length` before, at confirm, after), and executor effects.
+  **Expected:** exactly ONE dialog for the turn; `readOrderGrants()` 0 before, **1** immediately after
+  the confirm, **0** after the run settles (one mint, one single-use consumption); the app shows 3
+  created notes (its own `[data-qa3433-notes]` rows, count 3 — not 1, not 6); one settle sentence.
+  **FAILS IF:** a dialog per step (count 3), the gate consulted inside the step loop (`grants` 3), or
+  a second confirm is demanded for step 2/3. **The mutation to name:** moving
+  `resolveOrderConfirmation` inside the step loop — the dialog count and the grant count both redden.
+  **Edge:** a mixed `[read, changing]` run (one dialog, at the max risk); a second identical turn
+  immediately after (it MUST demand a NEW confirm — the consumed grant must not authorise it); an
+  8-step run (`ORDER_RUN_MAX_STEPS`).
+
+## R-1a / R-1c — a `read` run: no dialog, no grant, no change
+
+- [ ] **F-RUN-2 `[live]` — a read-only run renders no confirmation, mints/consumes no grant, and leaves the app byte-identical.**
+  Drive one step: the id of `WIREFRAME_DESCRIBE_ACTION` (read) from `wireframeOrderSurface.ts` — read
+  the id from the tree at the run's tip, never typed from memory.
+  **Expected:** `fredo-order-confirmation` count **0** for the whole turn; `readOrderGrants().length`
+  **0** before and **0** after; the Wireframe document's `data-wireframe-element-count` and
+  `data-wireframe-stacking` **byte-identical** before/after; the settle sentence is
+  `orderRunPerformedReply`'s shape (`Done - N actions in <App>`; the copy family has NO `unchanged`
+  sentence, so the performed sentence is the honest one for a run that completed — the distinction
+  lives in the RECORD's token, not in the copy); the record has
+  exactly one entry, outcome **`unchanged`** (the vocabulary's member for ran-and-changed-nothing;
+  `performed` on a read is a FAIL because R-1b's outcome must not claim a change), `gateDecision:
+  'granted'` (the run's ONE verdict, which the shipped gate returns for a `read` without consulting
+  the store — `confirmGate.ts:170`; RULING 7: the gate IS consulted once for the run (R-2e) and its
+  `read` arm returns `granted` without touching the store (`:170-171`), `'not-consulted'` is DELETED
+  from the union, and R-1c's re-worded clause claims no GRANT consulted or consumed — never "no gate").
+  **FAILS IF:** a dialog renders, a grant is minted or consumed, or any wireframe dataset attribute
+  changes. **The mutation:** gate `read` at `needs-confirmation` — the dialog count reddens.
+  **Edge:** a read run of THREE describe steps (still zero dialogs, one settle); a read step on an
+  installed app (`installed-order` F-25); a read run whose maximum risk is `read` but which contains
+  an `unknown` step (that is NOT a read run — F-RUN-8).
+
+## R-3b — cancelled means NOT STARTED
+
+- [ ] **F-RUN-3 `[live]` — a cancelled run dispatches nothing, consumes no grant, and says so.**
+  Drive a 2-step `changing` run; at the dialog click `[data-testid="fredo-order-confirmation-cancel"]`
+  (repeat the whole case a second time with **Escape**, which routes to the same `onCancel`).
+  **Expected:** zero executor effects (the app's own dataset byte-identical — for the built-in
+  control use Wireframe's `data-wireframe-element-count`); `readOrderGrants().length` **0** before,
+  at, and after (a cancel mints nothing and consumes nothing); the settle sentence is
+  `orderCancelledReply`'s shipped shape `Cancelled - <label> in <App>. Nothing was changed.` with the
+  run label as its subject; and the record's **`state` is `not-started` with ZERO entries** — ruling 8,
+  a cancellation is NOT an attempt (the repaired sentence: this row previously carried both readings as
+  open; the Architect ruled the empty one).
+  **The OTHER shape belongs to another row:** a REFUSED attempt (a dispatch that reaches the gate
+  without a satisfying confirmation) writes **one `refused` entry per step** with
+  `gateDecision: 'needs-confirmation'` — `installed-order` F-23, the AC-4(b) reddening control. The two
+  must be distinguishable, so a cancel that writes per-step entries is this row's FAIL and a refusal
+  that writes none is F-23's.
+  **FAILS IF:** any step executes, a grant is consumed, the sentence claims `Done`/`Undone`, the
+  record's `state` is anything but `not-started`, or the cancel writes per-step entries.
+  **Edge:** Escape (the `closeOnEscape` → `onCancel` path); a cancel on a destructive run whose
+  consequence WAS shown (showing the warning must not imply the action ran); cancel then a fresh turn
+  (a new record — no entries carried over); a cancel and a refusal driven in the SAME round, whose
+  record shapes must not converge.
+
+## R-3d — a halt stops the run and is visible
+
+- [ ] **F-RUN-4 `[live]` — the first non-`performed` step halts the run; later steps are `not-run`; ONE settle sentence names the halt.**
+  Drive a 3-step run whose **step 2** fails: the lever script's step 2 is the installed fixture's
+  consent-gated action (`notes.query`, `high-risk.database-query`) with the grant REVOKED before the
+  turn (F-24's consent lever) — the tier refuses it with `consent_required`.
+  **Expected:** step 3's executor never runs (its action's observable — the app's note count — is
+  unchanged beyond step 1's single insert); entries are `[performed, refused, not-run]` with
+  `detail:'consent_required'` on the refused one; the settle sentence is `orderRunHaltedReply`'s shape
+  `Stopped - <label> in <App> (<detail>). Nothing after it ran.`; `fredo-order-ticker` shows the
+  halt state.
+  **FAILS IF:** step 3 executes, the record omits the `not-run` entry (per-attempt completeness), the
+  detail is a new token rather than the shipped `consent_required` or one of the plan's record detail
+  tokens (`step-timeout`, `report-unavailable`, `report-oversize`, `declaration-changed`,
+  `target-unreachable`), or the sentence claims `Done`.
+  **Edge:** halt on step 1 (no earlier entry); a halt whose detail is a RECORD token (`step-timeout`)
+  rather than a refusal code; an 8-step run halting at 7.
+
+## R-3c — one record entry per attempted action
+
+- [ ] **F-RUN-5 `[live]` — `readOrderFlight().run` carries one entry per attempted action with id, risk, the RUN's gate decision and that step's own outcome — plus the ADDRESSED identity.**
+  Drive a 3-step run where steps 1 and 3 are the SAME action with different args (two `notes.create`
+  steps with distinct `title`) and step 2 is `notes.purge` (destructive).
+  **Expected:** `flight.run.entries.length === 3` (two entries for the repeated action id — the record
+  is per ATTEMPT, not per distinct action); each entry's `index` 0..2, `actionId` and `risk` equal to
+  that STEP's declaration (`changing`, `destructive`, `changing` — never the run maximum on every
+  row); `gateDecision` is the RUN's single verdict on every entry and is an `OrderGateVerdict` member
+  only (`'not-consulted'` does not exist — ruling 7); `outcome` is that step's own. The record ALSO
+  carries the addressed identity — `appId` + `hostingId` + `targetTier` (`'built-in'` / `'installed'`)
+  stamped from the run datum — and `state`: `running` mid-flight, `settled` after the settle (ruling 4).
+  **FAILS IF:** entries are keyed by action id (length 2 — the named mutation), every entry carries
+  the run's max risk (mutation: pass `run.risk` into each entry), `targetTier` is absent or inferred
+  from `appId`, `hostingId` is a copy of `appId`, the record never leaves `running`, or the flight is
+  read without a placement (`readOrderFlight()` null mid-run).
+  **Edge:** the record is placement-scoped — leaving the placement discards it (record that as the
+  plan's stated scope, not a defect); a second turn replaces the record (there is no history); a
+  built-in target and an installed one in the same round, whose `targetTier`/`hostingId` pairs must
+  differ while both read (< 24 chars of difference is not needed — the VALUES are the discriminator).
+
+## R-3a — attribution: `source: 'agent'` on every delivered step
+
+- [ ] **F-RUN-6 `[seam]` — every step delivered to an app carries `source: 'agent'`, for BOTH step modes.**
+  Two legs, one run: step 1 is a capability-bearing step (`hostAction` present → `mode: 'invoke'`),
+  step 2 is app-local (`hostAction` absent → `mode: 'local'`, the host-named `fredo-order-step` DOM
+  event).
+  **Expected:** the instruction object the app's own code receives carries `source: 'agent'` on BOTH
+  steps (the fixture records `event.detail.source` / the invoke argument and renders it); the
+  built-in leg reads the same field off the executor's input. A read-only request (no `steps`) carries
+  **no** `source` key at all (absent, never `null`).
+  **FAILS IF:** the field is absent, reads `'user'`, or is present on only one mode — the mutation is
+  deleting `source` from one of the two builders.
+  **Edge:** the fixture's own handler echoes `'agent'` for both modes (a self-check that the read
+  resolves, G-503); a step with an empty args object.
+
+## R-3e — a grant minted for another identity never authorises a run
+
+- [ ] **F-RUN-7 `[seam]` — cross-identity grants are refused in BOTH directions.**
+  Unit leg (the gate's own module may import `mintOrderGrant`; the barrel deliberately does not export
+  it): mint a grant for a SINGLE action's fingerprint (`fingerprintOrder(app, act, args)`), then
+  dispatch a run of exactly that step → `resolveOrderConfirmation(run.gateInvocation)` returns
+  `'needs-confirmation'`. Reverse: mint a run grant, then dispatch the single action →
+  `'needs-confirmation'`.
+  **Expected:** both directions `needs-confirmation`, and the run grant remains UNCONSUMED by the
+  refused dispatch (a refused attempt must not spend a grant — `readOrderGrants().length` unchanged).
+  **FAILS IF:** either direction reads `'granted'` (the parallel-identity defect F-RM-2 names), or the
+  refusal consumes the grant.
+  **Edge:** a run whose steps are a PERMUTATION of another run's (a distinct identity — must not be
+  authorised); the same run replayed (the second dispatch needs a new confirm).
+
+## R-2d / R-2f — an `unknown` step refuses the WHOLE run, in the shipped vocabulary
+
+- [ ] **F-RUN-8 `[live]` — an unresolved step makes the run `unknown`, non-confirmable and unexecuted, with NO new refusal code.**
+  Drive a 2-step run: step 1 is a valid `changing` action, step 2 an action id the app does NOT
+  declare (e.g. `notes.qa-undeclared`).
+  **Expected:** run risk `unknown`; **no** enabled confirm control; zero executor effects (the app's
+  dataset byte-identical); `readOrderGrants().length` 0 after the attempt; the visible refusal is the
+  SHIPPED `orderRefusedUnknownReply` sentence; the record's entries are `not-run` with the run's
+  `refused-unknown` decision.
+  **FAILS IF:** a clickable confirm exists, ANY executor runs, or a refusal token appears that is not
+  in the shipped vocabulary (the closed-set pins redden — `CapabilityRefusalCode::ALL` 6 in order,
+  `InstalledAppRefusalCode::ALL` 22).
+  **Edge:** the unknown step at index 0 and at the last index; a run of ONE unknown step; an app that
+  declares nothing at all; a `read` step beside the unknown (the run is NOT read — `unknown`
+  dominates).
+
+## ST-3 — the turn funnel is RETIRED (no second gate)
+
+- [ ] **F-RUN-9 `[structural]` — the retired funnel symbols are ABSENT from product source, and the durable rows asserting them are RE-CUT in the same round.**
+  Instrument: the DURABLE sweep `.opencode/tests/order-classification/sweep-order-funnel-retirement.ps1`
+  (ST-3's capsule ships it there — G-457 names the home, so the receipt is re-runnable), run at the repo
+  root in text mode with comments and string text stripped and `node_modules` excluded, over
+  `beginOrderTurn|endOrderTurn|readOrderTurn|resetOrderTurnForTests|admitToTurn|recordTurnStep|OrderTurnState`.
+  **Expected:** the sweep prints examined / excluded / hits and reports **0** hits in product source
+  at the named spec tip (the round names the commit); the durable re-cut set is LANDED before the
+  verdict — `.opencode/tests/order-classification/functional.md` **F-C12** rewritten to the run's halt
+  (`OrderRun`'s refusal arm) with its old text preserved in the row's history note, and
+  `apps/ui/src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`'s funnel rows rewritten (the
+  file's `:32,36,37,38,114,164,568,571,598,607,634,637,658,664,683,693,706,712,733,745,746,762,764,765,766,777,782,793,798,813`
+  hits). **The non-vacuity control:** the same sweep run over a COPY with one token planted in a
+  product file must report a hit and exit non-zero.
+  **FAILS IF:** any retired symbol survives in product source; a suite row still ASSERTS the funnel
+  behaviour (a re-cut is a REWRITE, never an annotation beside the sentence a reader follows, G-555);
+  or the sweep reports `0` hits with a `0` examined count (a failed drive).
+  **Edge:** a comment-only mention (the sweep strips comments — state the text mode so a correct tree
+  is not reddened); `dispatchOrderSelection` surviving as the single-selection WRAPPER (binding name —
+  it is not retired, only superseded).
+
+## The live receipt this spec cannot ship without
+
+- [ ] **F-RUN-10 `[live]` — A REAL CONFIRMED RUN, END TO END: dialog with the exact step list → confirm → the change observed in the app → one record entry per attempted action.**
+  Fixture: `qa3433-notes` installed and OPEN in its own `installed-<id>` window (the fixture package
+  is QA's, see the plan's *Required test data* D-1). Lever script: step 1 `notes.create` (`changing`,
+  `{title:"alpha"}`, `hostAction: application_data_write`), step 2 `notes.purge` (`destructive`,
+  `undoable:false`, `consequence` "Every note in this app is deleted, permanently.",
+  `hostAction: application_data_delete`). Arm, take ×2, emit ×2 on `llm-skill-call`, emit `llm-done`.
+  **Expected, in this order — every clause is a receipt:**
+  1. the dialog renders the TWO steps in order, index 0/1, each with its action id, label, declared
+     risk and the arguments as applied, and the target names the app id AND its window/instance;
+  2. the destructive step's `consequence` sentence is PAINTED and appears in the dialog's accessible
+     description;
+  3. confirming executes step 1 then step 2 in that order — the app's OWN window shows the created
+     note and then the emptied table (`data-qa3433-notes` count/text before → after), i.e. the change
+     is observable in what the user sees, not only in a step log;
+  4. `readOrderFlight().run.entries` = 2 entries, both `performed`, `gateDecision: 'granted'`;
+  5. `telemetry_spans` (via the `telemetry-query` skill, the env's `manifest.json`) shows the run
+     report's `installed.beacon.ingress` span with `accepted` beside the turn's `companion.injection`
+     row.
+  **FAILS IF:** any of 1–5 is missing or reads differently; a step executes before the confirm; a
+  second dialog appears; the record has one entry for two steps; the app's window shows no change (a
+  structural log is not this receipt).
+  **Edge:** the same script cancelled (F-RUN-3) in the same round — the app must be unchanged; the
+  fixture's window CLOSED at confirm time (the unaddressable path, F-RUN-13).
+
+## R-2b/R-3d copy — one sentence per outcome, no fault borrowing another's
+
+- [ ] **F-RUN-11 `[live]` — the settle sentence family names the condition, and no member borrows another's wording.**
+  Drive each outcome in the same round: performed (F-RUN-2), cancelled (F-RUN-3), halted (F-RUN-4),
+  unrenderable (a 9-step run — `order-confirmation` F-CF-3), nothing-to-do (a turn with no `order`
+  selection: `orderRunNothingToDoReply`).
+  **Expected:** each settle sentence equals its formatter's SHAPE (`Done - N actions in <App>` /
+  `Cancelled - <label> in <App>. Nothing was changed.` / `Stopped - <label> in <App> (<detail>).
+  Nothing after it ran.` / `That is more than 8 actions at once - nothing was run. Ask me for fewer.` /
+  `There was nothing to carry out in <App>.`), each appears ONCE, and no member contains
+  `can't carry out` / `couldn't` (the unknown-refusal vocabulary — the shipped rule
+  `orderReply.ts:104-114, 157-176`).
+  **FAILS IF:** two outcomes share a sentence, a sentence names the wrong app/service, a performed
+  sentence prints for a refused/halted run ("empty success"), or the max in the too-long sentence is a
+  literal that disagrees with `ORDER_RUN_MAX_STEPS`.
+  **Edge:** a run label of ONE step versus N (the singular/plural form); an app name containing a
+  period.
+
+## SC-3 — naming an app in the turn does not open a shortcut
+
+- [ ] **F-RUN-12 `[live]` — a mentioned app is gated EXACTLY like a bound one, and the binding is unchanged for the next turn.**
+  Fredo is placed over app A (the chip reads `for <A>`); the turn names installed app B, which declares
+  a `changing` action.
+  **Expected:** the run is addressed to **B** (the dialog's target names B's id AND B's window/
+  instance); B's action passes the SAME confirmation gate (the dialog renders, the consequence rule
+  applies); after the turn the composer's target chip reads `for <A>` again and A's surface is
+  unchanged by the turn; the record's entries name B's action.
+  **FAILS IF:** the action lands in A (A's document/app data changes), the dialog is skipped because B
+  was only mentioned, or the NEXT turn does not target A.
+  **Edge:** B installed and open in its own window; B closed/unestablished → F-RUN-13; A declares no
+  order surface.
+
+## Edge — an unaddressable target runs nothing
+
+- [ ] **F-RUN-13 `[live]` — a run whose bound window/instance is not `present` runs nothing, and its sentence follows the shipped four-state resolver.**
+  Drive a run addressed to an installed app in each of the resolver's non-`present` states (an app
+  never opened → `absent`; a whole binding that cannot be established → `unestablished`; an app whose
+  window is in another webview → `unreachable`).
+  **Expected:** `unreachable` → `orderRunUnaddressableReply`; `absent` / `unestablished` → the shipped
+  `orderRefusedUnknownReply` (the plan's state table's binding: the three states keep their three user
+  next-actions); zero steps execute in every state; no step was attempted, so the record holds NO
+  per-step entries; the record's `detail` carries the MATCHING token per resolved state —
+  `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (RULING 5:
+  GAP-5 is CLOSED, three facts three tokens — the repaired sentence, which previously read one
+  collapsed token); NO session id is fabricated for a non-`present` state.
+  **FAILS IF:** the reply claims work, the app's window opens implicitly to "make it work", a
+  non-`present` state reads as success, a session id appears for an `absent`/`unestablished` target,
+  or ONE token is stamped for a different state (the collapse ruling 5 removed).
+  **Edge:** the target closing BETWEEN the dialog and the executor (the halt sentence per the re-read
+  state, carrying THAT state's token); a built-in app that is not mounted; an app id that is a reserved
+  built-in label; two different non-`present` states in one round, whose tokens must differ.
+
+## ST-7 — the documented contracts
+
+- [ ] **F-RUN-14 `[structural]` — the three product docs state what now happens, and claim no reach the tree does not have.**
+  Files (read at the tested tree, quoting the sentence — G-178): `docs/authoring-applications.md`,
+  `docs/ARCHITECTURE.md`, `docs/SECURITY.md`.
+  **Expected:**
+  (a) `authoring-applications.md` **[NEW]** states the instruction contract an installed app answers —
+  the host-named DOM event `fredo-order-step`, `source: 'agent'`, the outcome callback and
+  `hostAction` — and every named key resolves in the tree (the schema/parser accept it);
+  (b) `ARCHITECTURE.md` states the run REPLACES the turn funnel, and the stale funnel sentence the
+  Architect's stale-set table names is GONE (not merely accompanied by a new one);
+  (c) `SECURITY.md` **[RETAINED]** states the unchanged ACL as a fact and names the check that proves
+  it (one command / one capability / no `core:*`), with NO claim of a new command, capability or
+  transport anywhere in the changed hunks.
+  **FAILS IF:** a doc names a key the parser refuses (the doc lies), a doc claims a new command or
+  `core:*`, or the ARCHITECTURE funnel sentence survives — the mutation is restoring that sentence,
+  which must redden this row.
+  **Edge:** a sentence that was TRUE pre-change and is still true (judge its POLARITY, G-178); a doc
+  mention of the terminal as an ordinary (non-exempt) surface; the kit's `--help` verb list (no new
+  verb).
+
+## NFR — bounded, settling, buildable
+
+- [ ] **F-RUN-15 `[live]` — the installed leg is bounded and the turn still settles exactly once.**
+  **Expected:** with an installed app that never answers the run report, the run settles on
+  `INSTALLED_ORDER_RUN_TIMEOUT_MS` (**8000** ms) as a TYPED failure whose detail is the record token
+  `step-timeout` — never a silent success and never a hung turn; the turn emits exactly ONE `llm-done`
+  and one settle sentence; a second identical turn starts from a clean gate (no carried grant).
+  **FAILS IF:** the run hangs past 10 s, the timeout reads as `performed`, or two settle sentences
+  appear.
+  **Edge:** an app that answers `ok:false` with a `reason`; the timeout landing between two steps.
+
+- [ ] **F-RUN-16 `[structural]` — build hygiene and no new dependency.**
+  **Expected:** `cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml` — zero warnings (no new
+  `#[allow(...)]` in the added lines); `pnpm --filter @fredo/ui build` — zero TypeScript errors;
+  `pnpm --filter @fredo/ui typecheck` exit 0; the diffs of `package.json`, `apps/ui/package.json`,
+  `apps/tauri/src-tauri/Cargo.toml`, `Cargo.lock`, `pnpm-lock.yaml` show NO added dependency.
+  **FAILS IF:** a warning is suppressed rather than fixed, a TS error is left, or a package/crate is
+  added to carry the run (the slice adds no dependency).
+  **Edge:** the cargo leg needs the dev env `Down` (binary lock); a `nextest` substitution is disclosed
+  (G-282).
+
+---
+
+## Plan mapping (one row per case)
+
+| Case | Requirement | Owner sub-task | Evidence class |
+|---|---|---|---|
+| F-RUN-1 | R-2a, R-2e | ST-3 | live |
+| F-RUN-2 | R-1a, R-1c | ST-3 (+ST-2) | live |
+| F-RUN-3 | R-3b | ST-3 | live |
+| F-RUN-4 | R-3d | ST-3 (+ST-5/6) | live |
+| F-RUN-5 | R-3c | ST-3 | live |
+| F-RUN-6 | R-3a | ST-3 (+ST-5/6) | seam |
+| F-RUN-7 | R-3e | ST-3 (+ST-2) | seam |
+| F-RUN-8 | R-2d, R-2f | ST-3 (+ST-2) | live |
+| F-RUN-9 | ST-3 retirement | ST-3 | structural |
+| F-RUN-10 | AC-1/AC-3 end-to-end (receipt #1) | ST-3 (+ST-5/6) | live |
+| F-RUN-11 | R-2b, R-3d (copy) | ST-3 | live |
+| F-RUN-12 | SC-3, R-2c (addressing) | ST-3 (+ST-4) | live |
+| F-RUN-13 | R-2c/R-3b (unaddressable) | ST-3 (+ST-6) | live |
+| F-RUN-14 | ST-7 docs | ST-7 | structural |
+| F-RUN-15 | NFR bounded await | ST-6 | live |
+| F-RUN-16 | NFR build / no dependency | — (whole slice) | structural |
+
+## What a FAIL looks like
+
+A failing case records the drive used (`lever` or `PATH-A`), the command, its FULL output, the exit
+code and the tree condition (the spec-branch tip). A case that could not run is `UNVERIFIED` with its
+reason — never a PASS by plausible reading. A structural log is never accepted in place of a live
+receipt for F-RUN-10.
