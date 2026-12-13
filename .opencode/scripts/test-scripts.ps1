@@ -16421,6 +16421,75 @@ Test-Script "Tested commit: a malformed leading token refuses and names the reco
   }
 }
 
+# MARKDOWN-EMPHASIS TOLERANCE ON THE STAMP (#3142). A verdict writes its stamp the way
+# markdown invites -- `**Tested commit: <sha>**` -- and the leading-token reader took
+# `500b5a0**`, which `is_hex_sha` refused: the `testing -> audit` leg BLOCKED on a verdict
+# whose every fact was right, and the one-supersede-per-round cap left the round unable to
+# correct its own record (its bare second stamp line is unreachable -- the read takes the
+# FIRST match). The SHAPE must therefore parse. This is the end-to-end pin: the real
+# binary, a real verdict body, the audit gate. Removing the emphasis trim reddens it (the
+# bold shapes refuse again); a still-bold NON-sha must refuse and name what it read.
+Test-Script "Tested commit: markdown emphasis on the label and value still parses (#3142)" {
+  $full = "34567eb5aaaabbbbccccddddeeeeffff00001111"
+  $made = @()
+  function Invoke-EmphasisStampFixture([string]$stamp, [string]$tag) {
+    $u = Mock-IssueCreate "temp: emphasis stamp $tag" "emphasis stamp scratch" "audit"
+    $uStr = if ($u -is [array]) { $u -join "" } else { "$u" }
+    $n = [int][regex]::Match($uStr, "issues/(\d+)").Groups[1].Value
+    $prNum = New-TestedCommitScratch -IssueNum $n
+    $prFile = Join-Path $env:FREDO_MOCK_STORE "prs\$prNum.json"
+    $pr = Get-Content $prFile -Raw | ConvertFrom-Json
+    $pr.state = "MERGED"
+    $pr.headRefOid = $full
+    [System.IO.File]::WriteAllText($prFile, ($pr | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+    # No spec refs: the intended commit resolves to the MERGED PR's recorded head.
+    Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path ".opencode/tmp/$n" -Force | Out-Null
+    [System.IO.File]::WriteAllText(".opencode/tmp/$n/tests-runs.md",
+      "Verdict: PASS`n$stamp`nSELECT ... FROM telemetry_spans ... rows=1`n`n*Authored by Tester*",
+      [System.Text.UTF8Encoding]::new($false))
+    & rust-script $ps --issue $n --agent tester --action post-comments 2>&1 | Out-Null
+    $o = & rust-script $ps --issue $n --agent auditor --action audit-record --verdict success --reason "harness: emphasis stamp" 2>&1
+    $oStr = if ($o -is [array]) { $o -join "`n" } else { "$o" }
+    return @{ Issue = $n; Out = $oStr; Code = $LASTEXITCODE }
+  }
+  try {
+    # The shape that deadlocked #3142 first, then the other spellings markdown invites.
+    $shapes = @(
+      @{ Tag = "bold label and value with same-line context"; Stamp = "**Tested commit: 34567eb5** (test-only AC6 pin re-cut). All live receipts were captured on the product tree." },
+      @{ Tag = "backtick value with context";                  Stamp = 'Tested commit: `34567eb5` (served tree .serve; env spec)' },
+      @{ Tag = "italic label and value";                       Stamp = "_Tested commit: 34567eb5_ (served tree)" }
+    )
+    foreach ($c in $shapes) {
+      $r = Invoke-EmphasisStampFixture $c.Stamp $c.Tag
+      $made += $r.Issue
+      if ($r.Code -ne 0) { throw "an emphasis-wrapped stamp must PARSE ($($c.Tag)): $($r.Out)" }
+      if ($r.Out -match "not a commit sha") { throw "the emphasis wrap was read as a malformed sha ($($c.Tag)): $($r.Out)" }
+      if ($r.Out -notmatch "AUDIT PASS -> POST-AUDIT") { throw "an emphasis-wrapped stamp must clear the gate ($($c.Tag)): $($r.Out)" }
+    }
+    # CONTROL: emphasis tolerance is DELIMITERS ONLY. The inner text is still judged, and
+    # the refusal names the TRIMMED token -- a refusal naming `v1.2.3**` would mean the trim
+    # ran on the message but not on the value.
+    $ctrl = Invoke-EmphasisStampFixture "**Tested commit: v1.2.3** (ctx)" "bold non-sha control"
+    $made += $ctrl.Issue
+    if ($ctrl.Out -notmatch "not a commit sha") { throw "a bold NON-sha must still refuse, got: $($ctrl.Out)" }
+    if ($ctrl.Out -notmatch "v1\.2\.3") { throw "the refusal must NAME the trimmed token (v1.2.3), got: $($ctrl.Out)" }
+    $ctrlState = Mock-IssueState $ctrl.Issue
+    if ($ctrlState.Labels -contains "post-audit") { throw "a malformed Tested commit must not advance the issue" }
+    return "3 emphasis shapes parse through the gate; a bold non-sha still refuses and names v1.2.3"
+  } finally {
+    foreach ($n in $made) {
+      Remove-Item ".opencode/tmp/$n" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Mock-StorePath "local-refs\spec\$n") -Force -ErrorAction SilentlyContinue
+      Mock-Cleanup $n
+    }
+    Remove-Item (Join-Path $env:FREDO_MOCK_STORE "prs") -Recurse -Force -ErrorAction SilentlyContinue
+    $global:LASTEXITCODE = 0
+  }
+}
+
 # G-421 descent RE-CHECK: `implementation → testing` must refuse a branch that no
 # longer descends from the trunk (the CONFLICTING-PR case), pointing at the machine
 # action that fixes it instead of burning a test round.

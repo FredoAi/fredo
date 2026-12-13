@@ -828,30 +828,15 @@ pub(crate) fn verification_status_with_notes(issue: u32) -> (bool, bool, String,
             || t.contains("tauri_webview_")
             || t.contains("getboundingclientrect")
     });
-    // B5: a verdict may stamp the commit it tested (`Tested commit: <sha>`). The
-    // commit is the LEADING whitespace-delimited token (backticks trimmed): verdicts
+    // B5: a verdict may stamp the commit it tested (`Tested commit: <sha>`). The commit
+    // is the LEADING whitespace-delimited token of the FIRST stamp line: verdicts
     // routinely append context on the same line — `Tested commit: 34567eb5 (spec/3198
-    // tip; served tree …; env …)` — and comparing that WHOLE tail against a sha
-    // produced a nonsense refusal. Only a bare 7–40 hex sha is accepted; a malformed
-    // leading token is a hard refusal that names what it recognised and tells the
-    // tester to put the context on the next line.
-    let tested_line = latest.lines().find_map(|l| {
-        let t = l.trim().trim_start_matches('\u{feff}').trim_start_matches('>').trim()
-            .trim_start_matches('*').trim().to_lowercase();
-        t.strip_prefix("tested commit:").map(|r| r.trim().trim_matches('*').trim().to_string())
-    });
-    let (tested_commit, tested_parse_error) = match tested_line {
-        None => (None, None),
-        Some(rest) => {
-            let token = rest.split_whitespace().next().unwrap_or("").trim_matches('`').trim().to_string();
-            if is_hex_sha(&token) {
-                (Some(token.to_ascii_lowercase()), None)
-            } else {
-                let shown = if token.is_empty() { "(empty)".to_string() } else { token };
-                (None, Some(shown))
-            }
-        }
-    };
+    // tip; served tree …; env …)` — and comparing that WHOLE tail against a sha produced
+    // a nonsense refusal. `parse_tested_commit` owns the read (and the markdown-emphasis
+    // tolerance it documents); only a bare 7–40 hex sha is accepted, and a malformed
+    // leading token is a hard refusal that names what it recognised and tells the tester
+    // to put the context on the next line.
+    let (tested_commit, tested_parse_error) = parse_tested_commit(&latest);
     let intended_commit = intended_served_commit(issue);
     // #3197: the intended commit is re-resolved from the LOCAL `spec/<N>` ref, and
     // `prune` legitimately deletes that ref once the squash merge removed its remote
@@ -991,6 +976,65 @@ pub(crate) fn verification_status_with_notes(issue: u32) -> (bool, bool, String,
 }
 
 
+/// The ONE markdown-emphasis/code trim set a stamp token may carry (#3142).
+///
+/// A tester writes the stamp the way markdown invites — `**Tested commit: <sha>**`,
+/// ``Tested commit: `<sha>` ``, `_Tested commit: <sha>_` — and emphasis can wrap the
+/// LABEL, the VALUE, or both. The pre-#3142 reader trimmed backticks only, so on
+/// `**Tested commit: 500b5a0** (test-only pin re-cut)` it extracted `500b5a0**` and
+/// `is_hex_sha` refused a sha it had already read correctly; the `testing -> audit` leg
+/// then BLOCKED, and the one-supersede-per-round cap meant the spec could not correct its
+/// own record (its second stamp line, the bare one, is unreachable because the read takes
+/// the FIRST match). Parsing that as a malformed commit was measuring punctuation, not
+/// content — the same class as G-099's `static**` policy value.
+///
+/// The trim set is DELIMITERS only: `*`, `_`, backtick. The token's INNER content is
+/// still judged by `is_hex_sha` (7–40 hex, nothing else), so `**v1.2.3**` trims to
+/// `v1.2.3` and is still refused, naming what it read.
+fn trim_md_emphasis(s: &str) -> &str {
+    s.trim_matches(|c| c == '*' || c == '_' || c == '`')
+}
+
+
+/// The commit a verdict stamps, as `(commit, recognised_token)`:
+/// `(Some(sha), None)` for a readable stamp, `(None, Some(token))` for a malformed one,
+/// `(None, None)` when the verdict carries no stamp line at all.
+///
+/// The commit is the LEADING whitespace-delimited token of the FIRST `Tested commit:`
+/// line, read through its markdown wrapping (a leading `>`, and the emphasis on the label
+/// and on the value). Every one of these reads `500b5a0`:
+///
+///   * `Tested commit: 500b5a0** (test-only AC6 pin re-cut). All live receipts ...`
+///     — emphasis CLOSED on the same line, context after it (the #3142 shape)
+///   * `**Tested commit: 500b5a0** (ctx)` — emphasis wraps the label AND the value
+///   * ``Tested commit: `500b5a0` (ctx)`` — the sha in a code span
+///   * `Tested commit: 34567eb5 (spec/3198 tip; served tree ...; env ...)` — bare value
+///   * `Tested commit: 500b5a0` — no context at all
+///
+/// The emphasis is trimmed from the VALUE before the whitespace split as well as from the
+/// token after it, because emphasis may close PAST the last word of the value
+/// (`**Tested commit: 500b5a0 (ctx)**`). Only delimiters are tolerated: a value whose
+/// inner content is not a sha is still refused, and the refusal names the trimmed token.
+pub(crate) fn parse_tested_commit(verdict_body: &str) -> (Option<String>, Option<String>) {
+    let rest = match verdict_body.lines().find_map(|l| {
+        let t = l.trim().trim_start_matches('\u{feff}').trim_start_matches('>').trim()
+            .trim_start_matches('*').trim().to_lowercase();
+        t.strip_prefix("tested commit:").map(|r| r.trim().to_string())
+    }) {
+        Some(r) => r,
+        None => return (None, None),
+    };
+    let value = trim_md_emphasis(&rest).trim();
+    let token = trim_md_emphasis(value.split_whitespace().next().unwrap_or("")).trim();
+    if is_hex_sha(token) {
+        (Some(token.to_ascii_lowercase()), None)
+    } else {
+        let shown = if token.is_empty() { "(empty)".to_string() } else { token.to_string() };
+        (None, Some(shown))
+    }
+}
+
+
 /// Per-round root-cause class, parsed from the Architect-authored fix plan's
 /// required declaration line: `Root cause class: defect|technique|environment|scope`
 /// (case-insensitive). An optional markdown heading prefix (`##`) is accepted —
@@ -1020,6 +1064,110 @@ pub(crate) fn parse_root_cause_class(body: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+
+#[cfg(test)]
+mod tested_commit_parse_tests {
+    //! Executed coverage for the verdict's `Tested commit:` stamp (#3142).
+    //!
+    //! The first shape in `every_accepted_spelling_reads_the_same_sha` is the VERBATIM line
+    //! that deadlocked #3142's `testing -> audit` leg: the leading token read `500b5a0**`,
+    //! `is_hex_sha` refused it, and the one-supersede-per-round cap left the round unable to
+    //! correct its own record. These pins are the crate-side half of the harness leg that
+    //! drives the same shape through the real binary.
+    use super::*;
+
+    /// The sha every accepted stamp below carries, in the form the reader returns it.
+    const SHA: &str = "500b5a0";
+
+    fn commit(body: &str) -> Option<String> {
+        parse_tested_commit(body).0
+    }
+
+    fn refused(body: &str) -> Option<String> {
+        parse_tested_commit(body).1
+    }
+
+    #[test]
+    fn the_3142_stamp_bold_label_and_value_with_same_line_context_reads_the_sha() {
+        // Verbatim from the superseded round-1 verdict of #3142.
+        let body = "## Tests Runs (round 1)\n\nVerdict: **PASS**\n\n**Tested commit: 500b5a0** (test-only AC6 pin re-cut). All live receipts in this verdict were captured on the product tree at `d9fb3002`.\n\n*Authored by Tester*";
+        assert_eq!(commit(body).as_deref(), Some(SHA));
+        assert_eq!(refused(body), None, "a readable sha must not produce a parse error");
+    }
+
+    #[test]
+    fn every_accepted_spelling_reads_the_same_sha() {
+        let shapes = [
+            // The #3142 shape: emphasis CLOSES on the same line, context after it.
+            "Tested commit: 500b5a0** (test-only AC6 pin re-cut). All live receipts captured at `d9fb3002`.",
+            // Emphasis wraps the label AND the value.
+            "**Tested commit: 500b5a0** (ctx)",
+            // Emphasis with no context at all.
+            "**Tested commit: 500b5a0**",
+            // The value in a code span.
+            "Tested commit: `500b5a0` (ctx)",
+            // Emphasis as an italic label/value pair.
+            "Tested commit: _500b5a0_ (ctx)",
+            // The pre-existing shape the leading-token read was written for (GREEN-GREEN
+            // control: the #3142 fix must not shift it).
+            "Tested commit: 500b5a0 (spec/3198 tip; served tree .serve/3198; env spec3198)",
+            // The bare stamp.
+            "Tested commit: 500b5a0",
+        ];
+        for shape in shapes {
+            assert_eq!(commit(shape).as_deref(), Some(SHA), "shape did not parse: {:?}", shape);
+            assert_eq!(refused(shape), None, "shape produced a parse error: {:?}", shape);
+        }
+    }
+
+    #[test]
+    fn the_first_stamp_line_wins_so_the_bold_shape_cannot_be_bypassed() {
+        // #3142's record carries BOTH the bold stamped line and, later, a bare one. The read
+        // takes the FIRST match — which is exactly why the parser had to accept the emphasis
+        // rather than relying on the later line: a second `reconcile-verdict` is refused by
+        // the one-supersede-per-round cap, so the round cannot fix its own record.
+        let body = "**Tested commit: 500b5a0** (the one that counts)\nTested commit: deadbee\n";
+        assert_eq!(commit(body).as_deref(), Some(SHA));
+    }
+
+    #[test]
+    fn the_pin_measures_the_emphasis_trim_and_nothing_else() {
+        // What the pre-fix reader extracted from the #3142 line. `is_hex_sha` refuses it, so
+        // the assertions above can only hold BECAUSE the trim ran: removing the trim reddens
+        // this module instead of silently widening what counts as a sha.
+        assert!(!is_hex_sha("500b5a0**"));
+        assert!(is_hex_sha(trim_md_emphasis("500b5a0**")));
+    }
+
+    #[test]
+    fn a_non_sha_token_still_refuses_and_names_the_trimmed_token() {
+        // Emphasis tolerance must never become CONTENT tolerance: the delimiters come off,
+        // the inner text is still judged by `is_hex_sha`, and the refusal names what it read.
+        let cases = [
+            ("Tested commit: v1.2.3", "v1.2.3"),
+            ("**Tested commit: v1.2.3** (ctx)", "v1.2.3"),
+            ("Tested commit: `see-above` (ctx)", "see-above"),
+            ("Tested commit: 500b5a0x** (ctx)", "500b5a0x"),
+            ("Tested commit: **", "(empty)"),
+        ];
+        for (body, recognised) in cases {
+            assert_eq!(commit(body), None, "a non-sha token must not parse: {:?}", body);
+            assert_eq!(
+                refused(body).as_deref(),
+                Some(recognised),
+                "the refusal must name the recognised token: {:?}",
+                body
+            );
+        }
+    }
+
+    #[test]
+    fn a_verdict_with_no_stamp_line_reads_none() {
+        let body = "Verdict: PASS\n\nSELECT ... FROM telemetry_spans ... rows=1\n\n*Authored by Tester*";
+        assert_eq!(parse_tested_commit(body), (None, None));
+    }
 }
 
 
