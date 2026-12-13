@@ -57,14 +57,20 @@ export type { OrderClassification, OrderRiskClass } from './actionRisk';
  * only an app's own mount publishes into it. `registerInstalledOrderSurface` takes
  * the app's OWN declared records and keys the census by their ids, so it cannot
  * describe an executor the same record set did not declare.
+ *
+ * `installedOrderExecutorFor()` IS exported (Spec #3433 ST-6): it is a pure
+ * DERIVATION of one declaration's own route (`actionId` + `mode`), not a writer —
+ * it publishes nothing, so it cannot describe a population either. It replaces
+ * #3291's frozen scheduled-gap datum, which the act leg retires: the census now
+ * names the mechanism instead of its absence.
  */
 export {
-  INSTALLED_ORDER_UNSHIPPED,
   ORDER_CLASSIFICATION_MODEL,
   ORDER_EXEMPT_SURFACES,
   OrderCoverageError,
   assertInstalledPopulationObserved,
   assertOrderCoverageTotal,
+  installedOrderExecutorFor,
   orderClassificationTable,
   readOrderCoverage,
   recordInstalledOrderPopulation,
@@ -73,10 +79,10 @@ export {
 } from './orderClassification';
 export type {
   InstalledOrderActionRecord,
+  InstalledOrderExecutorDescriptor,
   InstalledOrderPopulationFailure,
   InstalledOrderPopulationObservation,
   InstalledOrderPopulationState,
-  InstalledOrderUnshipped,
   OrderClassRule,
   OrderClassificationRow,
   OrderCoverageReport,
