@@ -37,42 +37,28 @@
  * confirmation-shaped argument: `args` reaches only `buildOrderInvocation`'s
  * fingerprint, and the classification itself is the REGISTRY's.
  *
- * # One action per order (AC-5's NARROW reading), and the per-turn funnel
+ * # One action per order (AC-5's NARROW reading) → the RUN replaces the funnel
  *
- * The plan's AC-5 decision is binding: this slice proves the narrow reading
- * against its four declared actions, and must NOT be read as the general claim.
- * So when a turn carries more than one selection, exactly ONE step runs plus at
- * most one lawful LOOKUP ahead of it (R-5b), and the rest are refused with typed
- * copy — never a loop over the selection, which is the defect the F-21 row counts
- * document changes to catch.
+ * Spec #3243's narrow reading proved "one action per order" against the shipped
+ * declarations with a per-turn FUNNEL (a first-selection-wins arbitration). Spec
+ * #3433 RETIRES that funnel: the unit is now the RUN — the turn's ORDERED list of
+ * `order` calls, gated ONCE, executed step by step, halting on the first
+ * non-performed step, with one record entry per attempted action.
  *
- * # Why the funnel is NOT "first selection wins, refuse the rest"
- *
- * That naive rule would refuse R-5b's lawful `read` → `changing` pair, which is
- * F-22's subject, and would redden a sound row. The rule implemented below
- * arbitrates by the DECLARED RISK (the registry's, never the model's):
- *
- *   - the FIRST selection of a turn always runs;
- *   - a second runs ONLY when the first was a `read` and the second is the ACT
- *     (`changing`/`destructive`) — the one permitted two-step shape;
- *   - everything else is refused, in the shipped copy, naming the app AND the
- *     displaced action (`orderSupersededReply`). Two reads, an act-then-read and
- *     a three-step chain are all refused rather than executed.
- *
- * R-5c rides the same accumulation point (and is the reason it must exist): a
- * step that classifies `unknown` HALTS the chain, so every later selection in the
- * turn is refused and never executes. Before this funnel each event dispatched
- * independently, so nothing enforced that at all.
+ * The funnel's displacement rule is gone with it, and that is deliberate: a run's
+ * ordered steps are ALL admitted, so "one thing at a time" would refuse a lawful
+ * second step. What replaces it is R-2e — the gate runs ONCE per run and never
+ * per step — which is the property the funnel's arbitration was standing in for.
  *
  * # The turn boundary is the SHIPPED terminal signal, never a second timer
  *
- * The hook opens the window on the first `order` selection and closes it on
- * `llm-done` / `llm-error` — the same terminal events the transport already uses
- * to complete a generation (`TauriAdapter.llmChatWithSkills`), so the funnel adds
- * no timer and no second settle mechanism. A DIRECT `dispatchOrderSelection` call
- * (a test, the in-repo lever) that declares no turn is its own single-selection
- * turn, which is byte-equivalent to the pre-funnel behaviour — the green-green
- * control that keeps every single-selection row correct and refusal-free.
+ * The hook opens the turn's ACCUMULATION on the first `order` selection and
+ * materialises its run on `llm-done` / `llm-error` — the same terminal events the
+ * transport already uses to complete a generation (`TauriAdapter.
+ * llmChatWithSkills`), so the run adds no timer and no second settle mechanism.
+ * A DIRECT `dispatchOrderSelection` call (a test, the in-repo lever) with no turn
+ * open is its own ONE-step run, which is the shipped single order: the same
+ * sentence, the same label, the same gate and the same executor.
  */
 
 import { useCallback, useEffect, useRef } from 'react';
@@ -83,19 +69,29 @@ import {
   buildOrderInvocation,
   type OrderInvocation,
 } from './orderActions';
-import { confirmOrder, resolveOrderConfirmation } from './confirmGate';
+import {
+  confirmOrder,
+  resolveOrderConfirmation,
+  type OrderGateVerdict,
+} from './confirmGate';
 import { resolveOrderDecision } from './orderDecision';
 import {
+  isOrderRunUnansweredDetail,
   orderCancelledReply,
-  orderNothingToUndoReply,
   orderNeedsConfirmationReply,
-  orderPerformedReply,
+  orderNothingToUndoReply,
   orderRefusedUnknownReply,
-  orderSupersededReply,
+  orderRunHaltedReply,
+  orderRunLabel,
+  orderRunNothingToDoReply,
+  orderRunPerformedReply,
+  orderRunTooLongReply,
+  orderRunUnansweredReply,
+  orderRunUnrenderableReply,
   orderUndoReply,
   terminalOrderRefusalReply,
-  terminalOrderSettleLostReply,
   terminalReadRefusalReply,
+  type OrderRunUnansweredDetail,
   type TerminalReadRefusalCondition,
   type TerminalRefusalCondition,
 } from './orderReply';
@@ -104,7 +100,18 @@ import {
   registerOrderUndo,
   undoLastOrder,
 } from './orderUndo';
-import { readOrderSurface } from './actionRisk';
+import { classifyOrder, readOrderSurface } from './actionRisk';
+import {
+  ORDER_RUN_MAX_STEPS,
+  buildOrderRun,
+  canRenderOrderRun,
+  type OrderRun,
+  type OrderRunEntry,
+  type OrderRunOutcome,
+  type OrderRunRecordState,
+  type OrderRunRenderability,
+  type OrderRunStep,
+} from './orderRun';
 import { runWireframeOrder } from './wireframeOrderSurface';
 import {
   TERMINAL_READ_OUTPUT_ACTION,
@@ -116,6 +123,7 @@ import {
 import {
   readBoundTerminalSession,
   type BoundTerminalTarget,
+  type TerminalTargetState,
 } from '../../applications/terminal/boundSession';
 import {
   beginTerminalOrderRun,
@@ -125,13 +133,30 @@ import {
 import {
   awaitOrderConfirmation,
   beginOrderFlight,
+  beginOrderRunRecord,
   clearOrderConfirmationRequest,
   clearOrderFlight,
+  readOrderConfirmationRequest,
   readOrderFlight,
+  markOrderFlightRunning,
+  recordOrderRunEntry,
   requestOrderConfirmation,
   settleOrderFlight,
+  settleOrderRunRecord,
 } from './orderFlight';
 import { readPlacement } from '../placement/placementStore';
+import { readHostingWebviewId } from '../window-system/windowIdentity';
+import { locateAppDescriptionSource } from '../app-intelligibility/description';
+import {
+  INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE,
+  runInstalledOrderSteps,
+  type InstalledOrderRunResult,
+  type InstalledOrderStepOutcome,
+} from '../app-agent';
+import {
+  installedOrderExecutorFor,
+  type InstalledOrderActionRecord,
+} from './orderClassification';
 import { pushAppOpenReply } from '../components/companion/skillBridge';
 import { speakCompanionReply } from '../companion/companionSpeech';
 
@@ -162,6 +187,13 @@ export type OrderDispatchOutcome =
    * continuation runs exactly once, in `.catch`-guarded code.
    */
   | { readonly kind: 'pending' }
+  /**
+   * Spec #3433 ST-3 — the selection JOINED its turn's open run. Nothing has been
+   * gated, decided or executed yet: the run is materialised when the turn closes
+   * (`llm-done` / `llm-error`), which is what makes ONE gate decision per turn
+   * possible at all. Only reachable while a turn is accumulating.
+   */
+  | { readonly kind: 'buffered' }
   | { readonly kind: 'ignored' };
 
 /**
@@ -242,108 +274,6 @@ function readArgBag(raw: unknown): Record<string, string> {
     bag[key] = typeof value === 'string' ? value : JSON.stringify(value);
   }
   return bag;
-}
-
-/** The app's display name for copy — the placement's own datum, else the id. */
-function appNameFor(appId: string): string {
-  const placement = readPlacement();
-  if (placement !== null && placement.appId === appId) return placement.appName;
-  return appId;
-}
-
-/**
- * Execute one GRANTED invocation. Split out so the gate's arm is the only way in.
- */
-function executeOrder(
-  invocation: OrderInvocation,
-  appName: string,
-): OrderDispatchOutcome {
-  const action = readOrderSurface(invocation.appId)?.actions.find(
-    (candidate) => candidate.id === invocation.actionId,
-  );
-  const label = action?.label ?? invocation.actionId;
-
-  const executor = EXECUTORS[invocation.appId];
-  if (executor === undefined) {
-    // The app declares actions but ships no executor — a typed failure, never a
-    // silent no-op and never a claim that something ran.
-    return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
-  }
-
-  let outcome: OrderExecutorOutcome;
-  try {
-    outcome = executor(invocation.actionId, invocation.args);
-  } catch {
-    // An executor fault is a typed failure, never a thrown turn.
-    return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
-  }
-
-  if (outcome.status === 'pending') {
-    // Spec #3295 ST-6 — ONE new arm, not a second loop. The dialog has been
-    // dismissed by the confirm that got us here, so the ticker is the in-flight
-    // surface: re-begin the record (the same order) in its shipped `running`
-    // state. The async arm owns the outcome from here.
-    beginOrderFlight({
-      orderId: `order-${invocation.fingerprint}-${Date.now()}`,
-      appId: invocation.appId,
-      appName,
-    });
-    settlePendingOrder(outcome, appName, label);
-    return { kind: 'pending' };
-  }
-
-  if (outcome.status === 'unchanged') {
-    // Nothing changed: the performed sentence would be a claim about work that
-    // did not happen (the "UI is lying" defect). The refusal class is the honest
-    // one — it names the app and does not claim a change.
-    return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
-  }
-  if (outcome.status === 'failed') {
-    return { kind: 'failed', text: orderRefusedUnknownReply(appName) };
-  }
-
-  // Performed. An undoable change registers exactly ONE record carrying the
-  // app's OWN inverse (the closure ST-4 captured against its history entry).
-  if (invocation.undoable && typeof outcome.undo === 'function') {
-    registerOrderUndo({
-      fingerprint: invocation.fingerprint,
-      label,
-      undo: outcome.undo,
-    });
-  }
-  return {
-    kind: 'performed',
-    text: orderPerformedReply(appName, label),
-    undoable: invocation.undoable,
-  };
-}
-
-/**
- * Drive one winner invocation through the gate and (only if granted) execute.
- * Shared by the `llm-skill-call` path and the user's confirm event so both take
- * the SAME route — there is no second execution path.
- */
-function routeInvocation(
-  invocation: OrderInvocation,
-  appName: string,
-): OrderDispatchOutcome {
-  const verdict = resolveOrderConfirmation(invocation);
-  if (verdict === 'refused-unknown') {
-    // Spec #3245 ST-2 — the UNSURE arm. The gate stays exactly where it is and
-    // keeps its verdict: what this arm decides is only WHAT TO SAY about an order
-    // it refused (R-2a). A pure decision reads the registry it already read and
-    // returns either the question (the app declares actions this id is not one
-    // of) or the reason the shipped refusal is the honest answer. Nothing is
-    // executed here, no grant is minted, and no grant is consumed — the gate
-    // already refused before this branch.
-    const decision = resolveOrderDecision(invocation, appName);
-    if (decision.kind === 'ask') return { kind: 'ask', question: decision.question };
-    return { kind: 'refused', text: orderRefusedUnknownReply(appName) };
-  }
-  if (verdict === 'needs-confirmation') {
-    return { kind: 'needs-confirmation', invocation };
-  }
-  return executeOrder(invocation, appName);
 }
 
 /** Push one reply through the shipped channel AND speak it (AC-1). */
@@ -429,191 +359,64 @@ function refusalForToken(
 }
 
 /**
- * Spec #3295 ST-6 — settle an out-of-process order and push its ONE reply.
- *
- * The flight is left in its shipped `running` state while the write is in
- * flight (the dialog is already gone — the in-flight surface is the ticker),
- * then this continuation settles it:
- *
- *   - `performed`                  → `done`   + the settle's own `text` when it
- *                                    carries one (Spec #3421: the read's bounded
- *                                    tail), else `Done - <label> in <App>`
- *   - a typed refusal token        → `refused`/`failed` + the condition's sentence,
- *                                    over BOTH actions' vocabularies (the read's
- *                                    `unreadable` maps to its own sentence)
- *   - a THROWN settle              → `failed` + the settle-lost sentence (an
- *                                    outcome we do not have, never a claim that
- *                                    nothing ran)
- *
- * A LATE settle (the placement moved on, so the flight read returns `null`) must
- * STILL push its sentence: a destructive action that reports nothing at all is
- * the silent failure this slice exists to prevent. `settleOrderFlight` returning
- * `null` is therefore ignored, not treated as an error.
+ * The ONE continuation that OWNED a pending step's settle now lives on the run's
+ * step loop (`settlePendingRunStep`, below): a run records the step, then resumes
+ * at the next one, so there is no second dispatch path here — the single-action
+ * settle was the pre-run shape of exactly that continuation.
  */
-function settlePendingOrder(
-  outcome: Extract<OrderExecutorOutcome, { status: 'pending' }>,
-  appName: string,
-  label: string,
-): void {
-  void (async (): Promise<void> => {
-    let settled: SettledOrderOutcome | null = null;
-    try {
-      settled = await outcome.settle();
-    } catch {
-      // A faulted settle: the run may or may not have happened.
-      settled = null;
-    }
-
-    let state: 'done' | 'failed' | 'refused';
-    let text: string;
-    if (settled === null) {
-      state = 'failed';
-      text = terminalOrderSettleLostReply();
-    } else if (settled.status === 'performed') {
-      state = 'done';
-      // ── Spec #3421 ST-3 — the ONE new rule on this arm. ────────────────────
-      // A `performed` settle that CARRIES text is that text; every settle that
-      // carries none keeps the shipped `orderPerformedReply`. Before this rule
-      // the arm DROPPED `settled.text`, so the read's bounded tail had no route
-      // to a user-visible surface at all — the read would be declared, covered
-      // and INERT (G-525).
-      //
-      // The rule is scoped by what each action puts on the wire, and that is why
-      // it moves nothing else:
-      //   - `terminal.run_command` carries NO `text` → `Done - Command text in
-      //     Terminal`, byte-identical;
-      //   - `wireframe.selection.describe` carries `detail`, not `text`, and is a
-      //     SYNCHRONOUS `performed` (it never reaches this arm) → `Done - Describe
-      //     selection in Wireframe`, byte-identical;
-      //   - only `terminal.read_output` puts its payload on `text`.
-      text =
-        typeof settled.text === 'string' && settled.text !== ''
-          ? settled.text
-          : orderPerformedReply(appName, label);
-    } else {
-      // A `failed` settle with a token this dispatcher does NOT map renders the
-      // lost-track sentence — that is a defect reading, never a fallback: the
-      // read's `unreadable` is mapped above, so it can never land here.
-      const refusal = refusalForToken(settled.detail);
-      if (refusal === null) {
-        state = 'failed';
-        text = terminalOrderSettleLostReply();
-      } else {
-        state = refusal.state;
-        text = refusal.text;
-      }
-    }
-
-    settleOrderFlight({ state, text });
-    settleReply(text);
-  })().catch(() => {
-    // The arm must never escape the dispatcher: the reply channel is best-effort
-    // and a thrown push must not become an unhandled rejection.
-  });
-}
 
 /* ------------------------------------------------------------------------- */
-/* The per-turn funnel (AC-5 / R-5a / R-5b / R-5c)                            */
+/* The RUN (Spec #3433 ST-3) — one turn, one ordered run, ONE gate decision    */
+/*                                                                            */
+/* The turn funnel that used to live here is RETIRED. Its arbitration (one     */
+/* action per turn, a lawful lookup ahead of it, a displacement refusal) is    */
+/* what the run REPLACES: a run's ordered steps are all admitted, batched into */
+/* ONE confirmation and dispatched in ORDER. Keeping the funnel beside the run */
+/* would be two gates for one decision, which is the failure this slice exists */
+/* to remove — so the funnel's symbols are gone from this file rather than     */
+/* left dormant.                                                              */
 /* ------------------------------------------------------------------------- */
 
-/**
- * What one turn has done so far.
- *
- * `seen` counts the selections that RAN (a refused one changes nothing, so a
- * refusal can never widen the chain); `acted` records that the turn's one ACT
- * has run; `halted` records that a step could not be classified, after which
- * nothing else may run (R-5c — a failed lookup never becomes a blind act).
- */
-interface OrderTurnState {
-  seen: number;
-  acted: boolean;
-  halted: boolean;
+/** One `order` selection as the offer schema delivers it (`action` + `arguments`). */
+export interface OrderSkillSelection {
+  readonly action?: unknown;
+  readonly arguments?: unknown;
 }
 
 /**
- * The open turn, or `null` when no turn is accumulating.
+ * The OPEN turn's accumulated selections, or `null` when no turn is
+ * accumulating.
  *
- * Module-scoped for the same reason as the flight and the placement: the
- * selections of ONE turn are dispatched from the Home tree with no React owner
- * that could hold them, and the turn must survive a composer re-render between
- * two selections of the same generation.
+ * Module-scoped for the same reason as the flight and the grant store: the
+ * selections of ONE turn arrive on the Home tree's listener and the run they
+ * become is executed from there too, so no React owner exists that could hold
+ * them across a composer re-render.
+ *
+ * A turn closes on `llm-done` / `llm-error` — the SAME shipped generation
+ * boundary the funnel used, so the run adds no timer and no second settle
+ * mechanism.
  */
-let currentTurn: OrderTurnState | null = null;
+let turnSelections: OrderSkillSelection[] | null = null;
 
-/**
- * Open a turn window. The dispatcher hook calls this implicitly on the turn's
- * first selection; `llm-done`/`llm-error` close it (see the hook below), so the
- * window IS the shipped generation, never a second timer.
- */
-export function beginOrderTurn(): void {
-  currentTurn = { seen: 0, acted: false, halted: false };
-}
-
-/** Close the turn window. A selection after this starts a fresh turn. */
-export function endOrderTurn(): void {
-  currentTurn = null;
-}
-
-/** The open turn's reading, or `null`. Diagnostics/tests only. */
-export function readOrderTurn(): Readonly<OrderTurnState> | null {
-  return currentTurn === null ? null : { ...currentTurn };
-}
-
-/** Drop the open turn. TEST ONLY — the `llm-done` path closes it in product. */
-export function resetOrderTurnForTests(): void {
-  currentTurn = null;
-}
-
-/** How one selection is admitted to the turn it arrived in. */
-type TurnAdmission = 'run' | 'superseded' | 'halted';
-
-function isActRisk(invocation: OrderInvocation): boolean {
-  return invocation.risk === 'changing' || invocation.risk === 'destructive';
+/** Close the turn's accumulation and materialise its ONE run. */
+function closeRunTurn(): void {
+  if (turnSelections === null) return;
+  const selections = turnSelections;
+  turnSelections = null;
+  // An ordinary companion turn selects no order at all: it must produce NO
+  // reply (a "nothing to carry out" sentence on every generation would be the
+  // surface narrating its own silence).
+  if (selections.length === 0) return;
+  dispatchOrderSelections(selections);
 }
 
 /**
- * THE ARBITRATION. At most one ACTION per turn, with `read` steps permitted
- * ahead of it (R-5b) — and nothing permitted after it (R-5a).
- *
- * Deliberately NOT "first selection wins, refuse the rest": that naive rule
- * refuses R-5b's lawful lookup-then-act, which is a real product behaviour
- * (F-22), not a defect. The rule is stated over the DECLARED risk, which is the
- * registry's and never the model's:
- *
- *   1. a halted turn admits nothing (R-5c);
- *   2. an `unknown` classification is admitted only so the GATE can refuse it in
- *      its own words — it never runs and it halts the chain;
- *   3. the first selection is admitted;
- *   4. after the act, nothing is admitted (a second act, or an act-then-read);
- *   5. before the act, only an ACT is admitted (so a second `read` is refused —
- *      a lookup after a lookup is not a lookup-then-act);
- *   6. everything else — a second read, a two-act pair, a three-step chain — is
- *      refused.
+ * Drop the open turn's accumulation. TEST ONLY — `llm-done` closes it in
+ * product, and a suite that drives selections directly must start from an empty
+ * buffer so one case cannot leak into the next.
  */
-function admitToTurn(invocation: OrderInvocation, turn: OrderTurnState): TurnAdmission {
-  if (turn.halted) return 'halted';
-  // An unclassifiable step is handed to the gate, whose `refused-unknown` arm
-  // owns that sentence. It must not become the turn's act.
-  if (invocation.risk === 'unknown') return 'run';
-  if (turn.seen === 0) return 'run';
-  if (turn.acted) return 'superseded';
-  return isActRisk(invocation) ? 'run' : 'superseded';
-}
-
-/**
- * Record what a step that RAN did to the turn.
- *
- * `unknown` halts (R-5c); an act closes the turn's one action slot (R-5a). A
- * `read` records only that it ran, which is what lets exactly one later act
- * follow it (R-5b) while a second read cannot.
- */
-function recordTurnStep(invocation: OrderInvocation, turn: OrderTurnState): void {
-  turn.seen += 1;
-  if (invocation.risk === 'unknown') {
-    turn.halted = true;
-    return;
-  }
-  if (isActRisk(invocation)) turn.acted = true;
+export function resetOrderRunSelectionsForTests(): void {
+  turnSelections = null;
 }
 
 /** The action's declared label, for copy — the id when it does not resolve. */
@@ -621,6 +424,780 @@ function declaredLabelFor(appId: string, actionId: string): string {
   return (
     readOrderSurface(appId)?.actions.find((candidate) => candidate.id === actionId)?.label ?? actionId
   );
+}
+
+/**
+ * The window/instance a run's steps address.
+ *
+ * An INSTALLED package runs in its own `installed-<id>` window (the label
+ * vocabulary `windowIdentity.ts` mints), everything else in the window this
+ * webview IS. The origin is read from the SAME resolver `buildOrderRun` derives
+ * its `targetTier` from — one source of truth about where an app lives, used
+ * here only to NAME the window.
+ */
+function addressedHostingId(appId: string): string {
+  const origin = locateAppDescriptionSource(appId)?.origin;
+  return origin === 'installed' ? `installed-${appId}` : readHostingWebviewId();
+}
+
+/**
+ * Build ONE run step from a selection.
+ *
+ * `risk` / `undoable` / `consequence` are the DECLARATION's (`classifyOrder`),
+ * never the model's — the same construction the single-action datum used, so a
+ * run cannot be described as safer than its most dangerous step.
+ *
+ * `index` is stamped by `buildOrderRun` from the AUTHORED position (a run is an
+ * ordered list), so the value passed here is a placeholder.
+ *
+ * `hostAction` is the DECLARATION's routing key (`InstalledOrderActionRecord
+ * .hostAction`): `null` for a built-in step and for an INSTALLED APP-LOCAL step
+ * (the package's own code applies it — `installedOrderExecutorFor`'s `mode:
+ * 'local'`), and the declared host action for a capability-bearing one. It is the
+ * declaration's datum, never the payload's: nothing a model supplies can name a
+ * host action.
+ */
+function buildRunStep(
+  appId: string,
+  actionId: string,
+  args: Readonly<Record<string, string>>,
+): OrderRunStep {
+  const classification = classifyOrder(appId, actionId);
+  return {
+    index: 0,
+    actionId,
+    label: declaredLabelFor(appId, actionId),
+    risk: classification.risk,
+    undoable: classification.undoable,
+    consequence: classification.consequence,
+    args,
+    hostAction: declaredHostActionFor(appId, actionId),
+  };
+}
+
+/**
+ * The REGISTERED declaration for one installed action, as its record shape.
+ *
+ * `registerInstalledOrderSurface` publishes the host's record set AS the surface
+ * (`{ actions: records }`), so the surface's action object for an installed app IS
+ * the `InstalledOrderActionRecord` — its `hostAction` is present at runtime even
+ * though `FredoOrderAction` does not declare that member. This is the ONE read of
+ * it; the cast is documented rather than hidden because the routing key is the
+ * declaration's own datum and has no other synchronous source.
+ *
+ * `null` for a built-in app (no installed record exists) and for an id the app
+ * does not declare.
+ */
+function installedDeclarationFor(
+  appId: string,
+  actionId: string,
+): InstalledOrderActionRecord | null {
+  if (locateAppDescriptionSource(appId)?.origin !== 'installed') return null;
+  const action = readOrderSurface(appId)?.actions.find((candidate) => candidate.id === actionId);
+  return action === undefined ? null : (action as unknown as InstalledOrderActionRecord);
+}
+
+/**
+ * The step's routing key, or `null` when it has none.
+ *
+ * `invoke` vs `local` is `installedOrderExecutorFor`'s rule (ST-6's ONE derivation
+ * from the record), so this function does not restate it: a `local` step carries
+ * NO host action (the package's own code applies it), and an `invoke` step carries
+ * the declared name verbatim.
+ */
+function declaredHostActionFor(appId: string, actionId: string): string | null {
+  const declaration = installedDeclarationFor(appId, actionId);
+  if (declaration === null) return null;
+  if (installedOrderExecutorFor(declaration).mode !== 'invoke') return null;
+  const hostAction = typeof declaration.hostAction === 'string' ? declaration.hostAction.trim() : '';
+  return hostAction === '' ? null : hostAction;
+}
+
+/** The record entry for one step, as the gate's verdict and the step's outcome describe it. */
+function entryFor(
+  step: OrderRunStep,
+  gateDecision: OrderGateVerdict,
+  outcome: OrderRunOutcome,
+  detail: string,
+): OrderRunEntry {
+  return {
+    index: step.index,
+    actionId: step.actionId,
+    label: step.label,
+    risk: step.risk,
+    gateDecision,
+    outcome,
+    detail,
+  };
+}
+
+/** One step's record entry for an ATTEMPTED action — `performed` is never claimed for a `read`. */
+function attemptedEntry(
+  step: OrderRunStep,
+  gateDecision: OrderGateVerdict,
+  status: 'performed' | 'unchanged' | 'failed',
+  detail: string,
+): OrderRunEntry {
+  const outcome: OrderRunOutcome =
+    status === 'performed' ? (step.risk === 'read' ? 'unchanged' : 'performed') : status;
+  return entryFor(step, gateDecision, outcome, status === 'failed' ? detail : '');
+}
+
+/**
+ * The disposition of an `unknown` RUN, in the shipped decision's own vocabulary.
+ *
+ * A ONE-step run IS the shipped single order (its sentence is that order's, its
+ * label is the action's), so it keeps the shipped unsure path — the app's
+ * declared actions are offered as a question. A MULTI-step run REFUSES instead
+ * (R-2d): a menu cannot re-author an ordered list, so naming one candidate would
+ * not answer the order the user gave.
+ */
+function unknownRunDisposition(
+  run: OrderRun,
+  appName: string,
+): { readonly kind: 'ask'; readonly question: string } | { readonly kind: 'refuse' } {
+  if (run.steps.length !== 1) return { kind: 'refuse' };
+  const step = run.steps[0];
+  if (step === undefined) return { kind: 'refuse' };
+  const invocation = buildOrderInvocation(run.appId, step.actionId, step.args);
+  if (invocation === null) return { kind: 'refuse' };
+  const decision = resolveOrderDecision(invocation, appName);
+  return decision.kind === 'ask'
+    ? { kind: 'ask', question: decision.question }
+    : { kind: 'refuse' };
+}
+
+/**
+ * **THE RUN DISPATCHER — the ONE gate decision for one turn's ordered run.**
+ *
+ * The gate is consulted EXACTLY ONCE, on the run's own datum
+ * (`run.gateInvocation` — the shipped `OrderInvocation` shape with the reserved
+ * action-id lane, so no single-action grant can authorise a run), and NEVER per
+ * step: a run re-gated inside its step loop would be the two-gates defect and
+ * F-RUN-1's `grants 3` reading.
+ *
+ * The arms, in the ONE order the plan binds:
+ *
+ *   `refused-unknown`      → no dialog, the SHIPPED refusal (or, for a one-step
+ *                            run, the shipped question); every step records
+ *                            `not-run` under the run's own verdict; nothing runs.
+ *   unrenderable           → REFUSED with its named reason (`step-count` /
+ *                            `unrenderable-args` / `no-steps`), never narrowed to
+ *                            a renderable subset; no entries (nothing attempted).
+ *   `needs-confirmation`   → ONE dialog for the whole run, carrying every step.
+ *                            The refused-attempt shape is recorded HERE (one
+ *                            `refused` entry per step with the gate's verdict);
+ *                            a CANCEL settles it `not-started`, which empties
+ *                            them — the two shapes cannot converge (ruling 8).
+ *   `granted`              → execute, in order (`executeOrderRun`).
+ */
+export function dispatchOrderSelections(
+  selections: readonly OrderSkillSelection[],
+): OrderDispatchOutcome {
+  const placement = readPlacement();
+  // AC-3's subject: the app resolved AT SUBMIT. With no placement there is no
+  // resolved target, so the run is refused by name rather than narrated.
+  const appId = placement?.appId ?? '';
+  const appName = placement?.appName ?? '';
+
+  if (appId === '') {
+    // The UNGROUNDED composer: there is no resolved target, so there is nothing
+    // to address. Refused by name (UIUX-D7) rather than narrated as prose, and
+    // before anything is built — a run needs a target before it needs steps.
+    return refuseWithoutRun('', appName, orderRefusedUnknownReply(appName));
+  }
+
+  if (!Array.isArray(selections) || selections.length === 0) {
+    return refuseWithoutRun(appId, appName, orderRunNothingToDoReply(appName));
+  }
+
+  // ── The bound-target resolution, ONCE, BEFORE the fingerprint ──────────────
+  // (Spec #3295 hop 3–4) The model supplies only the payload; `sessionId` is
+  // written HERE from the resolver — a model-named session would be a silent
+  // re-target. ONE read for the whole run: every step addresses the SAME bound
+  // target, and a per-selection read could describe a session the refusal never
+  // meant.
+  //
+  // A non-`present` answer does NOT refuse here (Spec #3433 ST-3b): the run is
+  // BUILT, gated and refused through the run RECORD, so the resolver's state is
+  // readable as the record's run-level `detail` (F-RUN-13 / RULING 5). The FIRST
+  // terminal selection decides — the run is refused as a whole.
+  const boundTarget = readRunBoundTarget(selections);
+  const steps: OrderRunStep[] = [];
+  for (const selection of selections) {
+    const actionId = typeof selection.action === 'string' ? selection.action.trim() : '';
+    const modelArgs = readArgBag(selection.arguments);
+    if (boundTarget !== null && boundTarget.target.state === 'present' && isTerminalAction(actionId)) {
+      modelArgs.sessionId = boundTarget.target.sessionId;
+    }
+    steps.push(buildRunStep(appId, actionId, modelArgs));
+  }
+
+  const run = buildOrderRun({
+    appId,
+    appName,
+    hostingId: addressedHostingId(appId),
+    steps,
+  });
+  if (run === null) {
+    // No dispatchable run at all (the ungrounded composer, or nothing to run).
+    const text = appId === '' ? orderRefusedUnknownReply(appName) : orderRunNothingToDoReply(appName);
+    return refuseWithoutRun(appId, appName, text);
+  }
+
+  // AC-3's record is created at SUBMIT, before the gate: the ticker names the
+  // ORIGINAL app from this moment, so a later move cannot change it.
+  beginOrderFlight({
+    orderId: `order-${run.fingerprint}-${Date.now()}`,
+    appId: run.appId,
+    appName,
+  });
+
+  // ── THE ONE GATE DECISION FOR THE RUN ─────────────────────────────────────
+  const verdict = resolveOrderConfirmation(run.gateInvocation);
+
+  // ── The bound target (Spec #3295 AC4; tokens by RULING 5 / GAP-5) ─────────
+  // A run whose bound window/instance is not `present` cannot be AIMED at all, so
+  // it is refused BEFORE the unknown and renderability arms — the shipped
+  // precedence — in the terminal path's OWN sentence, and the resolver's state is
+  // stamped on the record as its run-level `detail`. Zero entries, because no
+  // step was attempted; `present` stamps NOTHING (the key is ABSENT).
+  if (boundTarget !== null && boundTarget.target.state !== 'present') {
+    if (boundTarget.actionId === TERMINAL_READ_OUTPUT_ACTION.id) {
+      return refuseUnboundTerminalRead(boundTarget.target, run, appName, verdict);
+    }
+    return refuseUnboundTerminal(boundTarget.target, boundTarget.args, run, appName, verdict);
+  }
+
+  if (verdict === 'refused-unknown') {
+    const disposition = unknownRunDisposition(run, appName);
+    beginOrderRunRecord(run, verdict);
+    for (const step of run.steps) {
+      recordOrderRunEntry(entryFor(step, verdict, 'not-run', ''));
+    }
+    settleOrderRunRecord('settled');
+    if (disposition.kind === 'ask') {
+      // TWO SURFACES, ONE DATUM (the shipped ask): the ticker renders the
+      // flight's `text`, so it carries the QUESTION ITSELF — an empty text would
+      // claim Fredo is working while he is waiting for the user.
+      settleOrderFlight({ state: 'needs-clarification', text: disposition.question });
+      askReply(disposition.question);
+      return { kind: 'ask', question: disposition.question };
+    }
+    const text = orderRefusedUnknownReply(appName);
+    settleOrderFlight({ state: 'refused', text });
+    settleReply(text);
+    return { kind: 'refused', text };
+  }
+
+  const renderability = canRenderOrderRun(run);
+  if (!renderability.renderable) {
+    const text = runRefusalText(appName, renderability);
+    // NOTHING was attempted, so the record has no entries and says so with its
+    // own state — never a fabricated entry for work that never began.
+    return refuseRunWithRecord(run, appName, verdict, text, 'not-started');
+  }
+
+  if (verdict === 'needs-confirmation') {
+    // THE REFUSED-ATTEMPT SHAPE (ruling 8): the dispatch reached the gate without
+    // a satisfying confirmation, so every step owes ONE `refused` entry carrying
+    // the gate's own verdict, and nothing runs. A later CANCEL settles this
+    // record `not-started`, which empties the entries — so the cancel's shape
+    // (zero entries) and the refused attempt's shape (one per step) stay apart.
+    beginOrderRunRecord(run, verdict);
+    for (const step of run.steps) {
+      recordOrderRunEntry(entryFor(step, verdict, 'refused', ''));
+    }
+    awaitOrderConfirmation();
+    const label = orderRunLabel(run.steps.length, run.steps[0]?.label);
+    // The dialog is the approval record, so the RUN travels with the decision —
+    // the surface renders the steps the user is approving, and the confirm path
+    // resolves THIS run from the same hand-off.
+    requestOrderConfirmation({ invocation: run.gateInvocation, label, appName, run });
+    const text = orderNeedsConfirmationReply(appName, label);
+    settleReply(text);
+    return { kind: 'needs-confirmation', invocation: run.gateInvocation };
+  }
+
+  // `granted` — a `read` run: no dialog, no GRANT consulted or consumed. The
+  // gate ITSELF was consulted once (above), which is what R-1c claims.
+  return executeOrderRun(run, appName);
+}
+
+/**
+ * The refusal sentence for an unrenderable run — one sentence per NAMED reason.
+ *
+ * `unresolved-step` is UNIT-ONLY: an unresolved id classifies `unknown`, so the
+ * live surface is the shipped refusal (or question) above and this arm exists
+ * only so the predicate stays total.
+ */
+function runRefusalText(
+  appName: string,
+  renderability: Exclude<OrderRunRenderability, { renderable: true }>,
+): string {
+  if (renderability.reason === 'step-count') {
+    // The number is the CONSTANT, so the sentence cannot disagree with the bound.
+    return orderRunTooLongReply(appName, ORDER_RUN_MAX_STEPS);
+  }
+  if (renderability.reason === 'no-steps') return orderRunNothingToDoReply(appName);
+  if (renderability.reason === 'unrenderable-args') {
+    return orderRunUnrenderableReply(appName, renderability.cause);
+  }
+  // `unresolved-step` — unit-only (see above). The shipped refusal is the honest
+  // live sentence for a run whose step cannot be described.
+  return orderRefusedUnknownReply(appName);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-3b — the run's BOUND TARGET and its run-level record token    */
+/*                                                                            */
+/* The record carries ONE run-level `detail` (ST-2b's `OrderRunRecord.detail?`) */
+/* for a refusal that happened before any step could be attempted — otherwise   */
+/* the state that refused the run has nowhere to live (F-RUN-13 / RULING 5).   */
+/* The vocabulary is the plan's, unchanged: THREE facts, THREE tokens, and     */
+/* `present` carries NONE — the key is ABSENT, never `''` and never `null`.    */
+/* ------------------------------------------------------------------------- */
+
+/** The record tokens for the three non-`present` bound-target states. */
+export type BoundTargetDetailToken =
+  | 'target-unreachable'
+  | 'target-unestablished'
+  | 'target-absent';
+
+/**
+ * The token per state, over the CLOSED union — so a fifth resolver state is a
+ * COMPILE error until it is worded, and `present`'s `undefined` is stated here
+ * (where the reader looks) rather than hidden in a call site's `if`.
+ */
+const BOUND_TARGET_DETAIL_TOKENS: Readonly<
+  Record<TerminalTargetState, BoundTargetDetailToken | undefined>
+> = Object.freeze({
+  present: undefined,
+  unreachable: 'target-unreachable',
+  unestablished: 'target-unestablished',
+  absent: 'target-absent',
+});
+
+/** The run-level record token for a resolved bound-target state (`present` ⇒ none). */
+function boundTargetDetailToken(state: TerminalTargetState): BoundTargetDetailToken | undefined {
+  return BOUND_TARGET_DETAIL_TOKENS[state];
+}
+
+/** True iff `actionId` is one of the terminal's declared actions. */
+function isTerminalAction(actionId: string): boolean {
+  return (
+    actionId === TERMINAL_RUN_COMMAND_ACTION.id || actionId === TERMINAL_READ_OUTPUT_ACTION.id
+  );
+}
+
+/** The run's bound target, as the FIRST terminal selection in it resolves. */
+interface RunBoundTarget {
+  readonly target: BoundTerminalTarget;
+  /** That selection's action id — it decides the refusal's SENTENCE family. */
+  readonly actionId: string;
+  /** That selection's arg bag — the durable row's "what was going to be typed". */
+  readonly args: Readonly<Record<string, string>>;
+}
+
+/**
+ * Resolve the run's bound target ONCE, from its first terminal selection, or
+ * `null` when the run declares no terminal step at all.
+ *
+ * The resolver is the shipped four-state one; this function adds no state and no
+ * fallback. It runs BEFORE the fingerprint so `sessionId` can be stamped from the
+ * resolver (never from the model) — and it returns the NON-`present` answer as
+ * well, because the refusal that follows needs the state to name its token.
+ */
+function readRunBoundTarget(
+  selections: readonly OrderSkillSelection[],
+): RunBoundTarget | null {
+  for (const selection of selections) {
+    const actionId = typeof selection.action === 'string' ? selection.action.trim() : '';
+    if (!isTerminalAction(actionId)) continue;
+    return {
+      target: readBoundTerminalSession(),
+      actionId,
+      args: readArgBag(selection.arguments),
+    };
+  }
+  return null;
+}
+
+/**
+ * Settle a run that never became a run at all (nothing to do, ungrounded) — flight only.
+ */
+function refuseWithoutRun(appId: string, appName: string, text: string): OrderDispatchOutcome {
+  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
+  settleOrderFlight({ state: 'refused', text });
+  settleReply(text);
+  return { kind: 'refused', text };
+}
+
+/**
+ * Settle a run that was BUILT and then refused before any step could run.
+ *
+ * The record is begun with the verdict the gate actually returned, so no entry
+ * (and no record) can describe a decision the gate did not make, and it is
+ * settled with the state that says what happened: `not-started` when nothing was
+ * attempted (an unrenderable or unaddressable run), which is also the shape that
+ * cannot carry entries.
+ *
+ * `detail` (Spec #3433 ST-3b) is the run's OWN token, and ONLY a run-level fact
+ * may be passed: the bound-target state (`target-*`), or a record token the plan
+ * lists for the run as a whole. A per-ENTRY code (`consent_required`, a step's
+ * `step-timeout`) belongs on the entry that earned it and MUST NOT be moved here
+ * — the two are different subjects, one run versus one attempted action.
+ */
+function refuseRunWithRecord(
+  run: OrderRun,
+  appName: string,
+  verdict: OrderGateVerdict,
+  text: string,
+  state: OrderRunRecordState,
+  detail?: string,
+): OrderDispatchOutcome {
+  beginOrderRunRecord(run, verdict, detail);
+  settleOrderRunRecord(state, detail);
+  settleOrderFlight({ state: 'refused', text });
+  settleReply(text);
+  return { kind: 'refused', text };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Execution — the steps, in order, halting on the first non-performed one     */
+/* ------------------------------------------------------------------------- */
+
+/** How far a run has got: the steps that completed, and whether it halted. */
+interface RunProgress {
+  completed: number;
+  /**
+   * A single-step run's own settle TEXT, when its executor put one on the wire
+   * (Spec #3421: `terminal.read_output`'s bounded tail).
+   *
+   * Scoped to a ONE-step run on purpose: a run of several steps settles with ONE
+   * run sentence, while a run of one IS the shipped single action — so its
+   * sentence must stay byte-identical, tail and all.
+   */
+  carriedText: string;
+}
+
+/**
+ * **Execute ONE granted run.** The ONLY execution path for an order now — there
+ * is no second, single-action executor beside it, because a run of one step IS
+ * the single order.
+ *
+ * The steps run in AUTHORED ORDER, each through its app's SHIPPED executor
+ * (`EXECUTORS`, `:229`) — the run adds no app behaviour and bypasses none. The
+ * first non-performed step HALTS the run: later steps record `not-run` (never
+ * omitted), and the ONE settle sentence names the halt.
+ */
+export function executeOrderRun(run: OrderRun, appName: string): OrderDispatchOutcome {
+  // ── The run is BEGINNING (the gate granted it) ────────────────────────────
+  // The flight must leave `needs-confirmation` HERE: that is the WAITING state, and
+  // a granted run that kept publishing it would report an unanswered prompt for
+  // work already in flight (the ticker's `data-order-state`, and every consumer
+  // that reads the state). `running` + an empty text is the ticker's own
+  // `Working in {app}…`, and the ONE settle (or the crossing's report) replaces it.
+  markOrderFlightRunning();
+  // A granted verdict is the only way in — the gate ran once, upstream, and the
+  // grant was minted by the user's confirm and consumed by that same gate read.
+  beginOrderRunRecord(run, 'granted');
+  // ── The tier decides the MECHANISM, and nothing else does ─────────────────
+  // An INSTALLED run crosses ONCE: its whole ordered list rides the existing
+  // request pair into the package's own window and its per-step outcomes come back
+  // on the same beacon (Spec #3433 ST-5's carrier, ST-6's `runInstalledOrderSteps`).
+  // The built-in path below is unchanged and stays the ONLY user of `EXECUTORS` —
+  // no installed entry is added to it, and no command or capability is added
+  // anywhere: the installed tier is exactly the wire it already had.
+  if (run.targetTier === 'installed') return crossInstalledOrderRun(run, appName);
+  return advanceRun(run, { completed: 0, carriedText: '' }, 0, appName);
+}
+
+/**
+ * Carry an INSTALLED run across the boundary and map its report back onto the
+ * record (Spec #3433 ST-6's seam, wired HERE — the run's dispatch lives in this
+ * module, so this is the carrier's first and only production call site).
+ *
+ * The carrier is a single bounded await (`INSTALLED_ORDER_RUN_TIMEOUT_MS`, 8000)
+ * that RESOLVES with a typed result and never throws. Two shapes come back:
+ *
+ *   - **outcomes** — one per attempted step, mapped in ORDER: `performed` on a
+ *     `read` step is the record's `unchanged` (a read changes nothing), a tier
+ *     refusal carries its SHIPPED `CapabilityRefusalCode` as the entry's `detail`,
+ *     and the first non-`performed` step HALTS the run (later steps `not-run`);
+ *   - **a run-level failure token** (`step-timeout`, `report-oversize`,
+ *     `report-unavailable`) — nothing was reported, so the record settles with
+ *     that token as its RUN-LEVEL `detail` and one `failed` entry per attempted
+ *     step. The token is the plan's record vocabulary, never a new refusal code.
+ *
+ * A reinstated client-side refusal for an installed app is deliberately ABSENT:
+ * the app's own window is reachable through the carrier, so refusing before the
+ * crossing would be the pre-ST-5 placeholder this slice removes.
+ */
+function crossInstalledOrderRun(run: OrderRun, appName: string): OrderDispatchOutcome {
+  const carried = run.steps.map((step) => ({ actionId: step.actionId, args: step.args }));
+  void (async (): Promise<void> => {
+    let result: InstalledOrderRunResult | null = null;
+    try {
+      result = await runInstalledOrderSteps(run.appId, carried);
+    } catch {
+      // The carrier is documented to resolve rather than throw; a throw is still a
+      // report we do not have — never a claim that something ran.
+      result = null;
+    }
+
+    if (result === null) {
+      failInstalledRun(run, appName, INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE);
+      return;
+    }
+    if (!result.ok || result.failure !== '') {
+      const token = result.failure === '' ? INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE : result.failure;
+      failInstalledRun(run, appName, token);
+      return;
+    }
+    applyInstalledOutcomes(run, appName, result.outcomes);
+  })().catch(() => {
+    // The arm must never escape the dispatcher: a thrown push must not become an
+    // unhandled rejection, and the record keeps whatever it already said.
+  });
+  return { kind: 'pending' };
+}
+
+/**
+ * Record a run whose report never arrived, as a TYPED failure at RUN level.
+ *
+ * The token is the run's subject (one report, not one step), so it lands on
+ * `OrderRunRecord.detail` — the field ST-2b added for exactly this. Every
+ * attempted step still gets an entry (`failed`, no per-entry code): the steps were
+ * dispatched across the boundary and none of them resolved, and omitting them
+ * would be the silent hole the per-attempt record exists to prevent.
+ *
+ * **The sentence is the UNANSWERED one, never the halt sentence** (Spec #3433
+ * ST-3d): a report that never arrived cannot support "Nothing after it ran.", so a
+ * lost report says the app did not answer and that the outcome is unknown
+ * (`orderRunUnansweredReply`). The halt sentence stays for a REPORTED failure —
+ * a step the host answered `refused`/`failed` — which is `haltOrderRun`'s arm.
+ */
+function failInstalledRun(
+  run: OrderRun,
+  appName: string,
+  token: string,
+): OrderDispatchOutcome {
+  for (const step of run.steps) {
+    recordOrderRunEntry(entryFor(step, 'granted', 'failed', ''));
+  }
+  settleOrderRunRecord('settled', token);
+  // The carrier emits exactly the three no-report tokens; a token outside that
+  // closed set can only mean the report answered unreadably, which is the same
+  // fact to the user — so it speaks the unanswered sentence under that name.
+  const detail: OrderRunUnansweredDetail = isOrderRunUnansweredDetail(token)
+    ? token
+    : 'report-unavailable';
+  const text = orderRunUnansweredReply(appName, detail);
+  settleOrderFlight({ state: 'failed', text });
+  settleReply(text);
+  return { kind: 'failed', text };
+}
+
+/**
+ * Map the carrier's per-step report onto the record, in the run's AUTHORED order.
+ *
+ * `index` is the host's own position token; a step it did not report is a PARTIAL
+ * report, which halts the run with the `report-unavailable` record token rather
+ * than being silently skipped (a skipped step would read as "nothing to say").
+ */
+function applyInstalledOutcomes(
+  run: OrderRun,
+  appName: string,
+  outcomes: readonly InstalledOrderStepOutcome[],
+): OrderDispatchOutcome {
+  const reported = new Map<number, InstalledOrderStepOutcome>();
+  for (const outcome of outcomes) {
+    if (outcome === null || typeof outcome !== 'object') continue;
+    if (typeof outcome.index === 'number') reported.set(outcome.index, outcome);
+  }
+
+  const progress: RunProgress = { completed: 0, carriedText: '' };
+  for (const step of run.steps) {
+    const outcome = reported.get(step.index);
+    if (outcome === undefined) {
+      // A partial report: this step was attempted and nothing came back for it.
+      return haltOrderRun(
+        run,
+        entryFor(step, 'granted', 'failed', INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE),
+      );
+    }
+    const detail = typeof outcome.detail === 'string' ? outcome.detail : '';
+    if (outcome.status === 'refused') {
+      // The tier's own shipped code (e.g. `consent_required`) is the entry's
+      // detail — the SAME subject the terminal path's refusals use.
+      return haltOrderRun(run, entryFor(step, 'granted', 'refused', detail));
+    }
+    if (outcome.status === 'failed') {
+      return haltOrderRun(run, attemptedEntry(step, 'granted', 'failed', detail));
+    }
+    recordOrderRunEntry(attemptedEntry(step, 'granted', outcome.status, ''));
+    progress.completed += 1;
+  }
+  return finishOrderRun(run, progress, appName);
+}
+
+/**
+ * Drive the run from `index`. Synchronous except for the ONE async arm the
+ * shipped executors already have (`pending`): the terminal's PTY write is IPC, so
+ * its settle owns the rest of the run and the flight stays `running` until it
+ * answers. Every other step resolves in this turn.
+ */
+function advanceRun(
+  run: OrderRun,
+  progress: RunProgress,
+  index: number,
+  appName: string,
+): OrderDispatchOutcome {
+  for (let cursor = index; cursor < run.steps.length; cursor += 1) {
+    const step = run.steps[cursor];
+    if (step === undefined) continue;
+
+    const executor = EXECUTORS[run.appId];
+    if (executor === undefined) {
+      // The app declares actions but ships no executor — a typed failure, never a
+      // silent no-op and never a claim that something ran.
+      return haltOrderRun(run, entryFor(step, 'granted', 'refused', ''));
+    }
+
+    let outcome: OrderExecutorOutcome;
+    try {
+      outcome = executor(step.actionId, step.args);
+    } catch {
+      // An executor fault is a typed failure, never a thrown turn.
+      return haltOrderRun(run, entryFor(step, 'granted', 'failed', ''));
+    }
+
+    if (outcome.status === 'pending') {
+      // The step STARTED and has not resolved. The flight stays `running`; the
+      // async arm records THIS step and then resumes at the next one.
+      settlePendingRunStep(run, progress, cursor, outcome, step, appName);
+      return { kind: 'pending' };
+    }
+
+    if (outcome.status === 'failed') {
+      return haltOrderRun(run, attemptedEntry(step, 'granted', 'failed', outcome.detail ?? ''));
+    }
+
+    // Performed or unchanged — the app's own inverse is registered for an
+    // undoable change, exactly as the single-action path registered it.
+    if (outcome.status === 'performed' && step.undoable && typeof outcome.undo === 'function') {
+      registerOrderUndo({
+        fingerprint: run.fingerprint,
+        label: step.label,
+        undo: outcome.undo,
+      });
+    }
+    recordOrderRunEntry(attemptedEntry(step, 'granted', outcome.status, ''));
+    progress.completed += 1;
+  }
+  return finishOrderRun(run, progress, appName);
+}
+
+/**
+ * **Halt the run on `halting`.** Records the halting entry, every LATER step as
+ * `not-run` (per-attempt completeness — a step the halt prevented is written,
+ * never omitted), settles the record, and pushes the ONE settle sentence.
+ *
+ * The sentence is the shipped vocabulary's when the step's `detail` is a token
+ * the terminal path already words (`refusalForToken`), so a terminal refusal
+ * keeps its `Nothing was typed - …` sentence byte-for-byte; otherwise it is the
+ * run's own halt sentence naming the code.
+ */
+export function haltOrderRun(run: OrderRun, halting: OrderRunEntry): OrderDispatchOutcome {
+  // A halt is reachable as its OWN step of the run's lifecycle, so it must not
+  // depend on a caller having begun the record: without one every entry below
+  // would be dropped silently, which is the "empty success" the record exists to
+  // prevent. Begun here with the halting entry's own verdict.
+  const live = readOrderFlight();
+  if (live === null || live.run === null) beginOrderRunRecord(run, halting.gateDecision);
+  recordOrderRunEntry(halting);
+  for (const step of run.steps) {
+    if (step.index <= halting.index) continue;
+    recordOrderRunEntry(entryFor(step, halting.gateDecision, 'not-run', ''));
+  }
+  settleOrderRunRecord('settled');
+  const shipped = refusalForToken(halting.detail === '' ? undefined : halting.detail);
+  const text =
+    shipped !== null
+      ? shipped.text
+      : orderRunHaltedReply(run.appName, halting.label, halting.detail);
+  const state = halting.outcome === 'refused' ? 'refused' : 'failed';
+  settleOrderFlight({ state, text });
+  settleReply(text);
+  return { kind: state, text };
+}
+
+/** The run finished with every step performed or unchanged — ONE performed sentence. */
+function finishOrderRun(
+  run: OrderRun,
+  progress: RunProgress,
+  appName: string,
+): OrderDispatchOutcome {
+  settleOrderRunRecord('settled');
+  const text =
+    run.steps.length === 1 && progress.carriedText !== ''
+      ? progress.carriedText
+      : orderRunPerformedReply(appName, run.steps.length, run.steps[0]?.label);
+  settleOrderFlight({ state: 'done', text });
+  settleReply(text);
+  return { kind: 'performed', text, undoable: run.gateInvocation.undoable };
+}
+
+/**
+ * The ONE async continuation on the dispatch path (Spec #3295's arm, kept): a
+ * `pending` step's settle decides its entry and then resumes the run.
+ *
+ * A faulted settle is a `failed` step whose detail is absent — `haltOrderRun`
+ * then renders the settle-lost sentence the terminal path ships, never a claim
+ * that the step performed.
+ */
+function settlePendingRunStep(
+  run: OrderRun,
+  progress: RunProgress,
+  index: number,
+  outcome: Extract<OrderExecutorOutcome, { status: 'pending' }>,
+  step: OrderRunStep,
+  appName: string,
+): void {
+  void (async (): Promise<void> => {
+    let settled: SettledOrderOutcome | null = null;
+    try {
+      settled = await outcome.settle();
+    } catch {
+      settled = null;
+    }
+
+    if (settled === null) {
+      haltOrderRun(run, entryFor(step, 'granted', 'failed', ''));
+      return;
+    }
+    if (settled.status === 'performed') {
+      recordOrderRunEntry(attemptedEntry(step, 'granted', 'performed', ''));
+      progress.completed += 1;
+      // The read's bounded tail (Spec #3421) is a ONE-step run's sentence.
+      if (typeof settled.text === 'string' && settled.text !== '') {
+        progress.carriedText = settled.text;
+      }
+      advanceRun(run, progress, index + 1, appName);
+      return;
+    }
+    // A typed refusal token decides the OUTCOME STATE: `refused` for a refusal
+    // the tier made, `failed` for a write that was attempted and rejected.
+    const refusal = refusalConditionForToken(settled.detail);
+    haltOrderRun(
+      run,
+      entryFor(step, 'granted', refusal === null ? 'failed' : refusal.state, settled.detail ?? ''),
+    );
+  })().catch(() => {
+    // The arm must never escape the dispatcher: the reply channel is best-effort
+    // and a thrown push must not become an unhandled rejection.
+  });
 }
 
 /* ------------------------------------------------------------------------- */
@@ -686,22 +1263,27 @@ function recordTerminalRefusal(
 }
 
 /**
- * Refuse an order that cannot be AIMED (AC4 / REQ-W12–W14): no whole binding, a
+ * Refuse a run that cannot be AIMED (AC4 / REQ-W12–W14): no whole binding, a
  * binding to another application, another webview, or no live session.
  *
  * Zero bytes are written, the flight settles `refused` with the ONE sentence for
- * the resolved state, and the durable row records the same reason. The turn
- * HALTS: a chain whose first step cannot be addressed cannot be continued
- * against a declared shape (the same rule the un-buildable-invocation arm uses).
+ * the resolved state, and the durable row records the same reason. The WHOLE RUN
+ * is refused: every step of a run addresses the same bound target, so a run whose
+ * target cannot be addressed cannot be aimed at all.
+ *
+ * **The record carries the resolver's STATE** (Spec #3433 ST-3b / F-RUN-13): the
+ * run-level `detail` is the matching `target-*` token, so the three absence facts
+ * stay distinguishable in the record — and the record is `not-started` with ZERO
+ * entries, because no step was attempted. `present` never reaches here, which is
+ * why a present target stamps nothing rather than an empty token.
  */
 function refuseUnboundTerminal(
   target: BoundTerminalTarget,
   modelArgs: Readonly<Record<string, string>>,
-  appId: string,
+  run: OrderRun,
   appName: string,
-  turn: OrderTurnState,
+  verdict: OrderGateVerdict,
 ): OrderDispatchOutcome {
-  turn.halted = true;
   const condition: TerminalRefusalCondition =
     target.state === 'unreachable'
       ? 'webview-unreachable'
@@ -709,11 +1291,16 @@ function refuseUnboundTerminal(
         ? 'absent'
         : 'unestablished';
   const text = terminalOrderRefusalReply(condition);
-  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
-  settleOrderFlight({ state: 'refused', text });
-  settleReply(text);
+  const outcome = refuseRunWithRecord(
+    run,
+    appName,
+    verdict,
+    text,
+    'not-started',
+    boundTargetDetailToken(target.state),
+  );
   recordTerminalRefusal(target, modelArgs);
-  return { kind: 'refused', text };
+  return outcome;
 }
 
 /**
@@ -738,16 +1325,17 @@ function refuseUnboundTerminal(
  *     falsify the table's documented meaning ("runs of `terminal.run_command`").
  *     The read's trace is the flight state plus the ONE reply sentence.
  *
- * The turn HALTS, exactly as the write's refusal does: a chain whose first step
- * cannot be addressed cannot be continued against a declared shape.
+ * The WHOLE RUN is refused, exactly as the write's refusal: every step of a run
+ * addresses the same bound target, so a chain whose target cannot be addressed
+ * cannot be aimed at all — and the record carries the resolver's `target-*` token
+ * as its run-level `detail`, with zero entries (nothing was attempted).
  */
 function refuseUnboundTerminalRead(
   target: BoundTerminalTarget,
-  appId: string,
+  run: OrderRun,
   appName: string,
-  turn: OrderTurnState,
+  verdict: OrderGateVerdict,
 ): OrderDispatchOutcome {
-  turn.halted = true;
   const condition: TerminalReadRefusalCondition =
     target.state === 'unreachable'
       ? 'webview-unreachable'
@@ -755,167 +1343,27 @@ function refuseUnboundTerminalRead(
         ? 'absent'
         : 'unestablished';
   const text = terminalReadRefusalReply(condition);
-  beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
-  settleOrderFlight({ state: 'refused', text });
-  settleReply(text);
-  return { kind: 'refused', text };
-}
-
-/**
- * Refuse a DISPLACED selection with the shipped copy (R-5a).
- *
- * It pushes and speaks the sentence but deliberately does NOT settle the flight:
- * the record belongs to the step that actually ran, and marking a real execution
- * `refused` because a second order arrived alongside it would be the UI lying
- * about the first. The sentence is the user's only signal for the dropped one,
- * which is exactly the gap the silent single-slot overwrite left behind.
- */
-function refuseDisplaced(appName: string, label: string): OrderDispatchOutcome {
-  const text = orderSupersededReply(appName, label);
-  settleReply(text);
-  return { kind: 'refused', text };
-}
-
-/**
- * Refuse a selection because the turn's chain HALTED (R-5c). A halted chain is a
- * fault in the first step, so this is the unknown-refusal class — not the
- * "one thing at a time" sentence, which would describe a different condition.
- */
-function refuseHalted(appName: string): OrderDispatchOutcome {
-  const text = orderRefusedUnknownReply(appName);
-  settleReply(text);
-  return { kind: 'refused', text };
-}
-
-/** The body of one dispatch, with a turn guaranteed open. */
-function dispatchWithinTurn(
-  selection: { readonly action?: unknown; readonly arguments?: unknown },
-): OrderDispatchOutcome {
-  const turn = currentTurn as OrderTurnState;
-  const actionId = typeof selection.action === 'string' ? selection.action.trim() : '';
-  const placement = readPlacement();
-  // AC-3's subject: the app resolved AT SUBMIT. With no placement there is no
-  // resolved target, so an order is refused by name (UIUX-D7) rather than
-  // narrated as prose.
-  const appId = placement?.appId ?? '';
-  const appName = placement?.appName ?? '';
-
-  const modelArgs = readArgBag(selection.arguments);
-
-  // ── Spec #3295 hop 3–4: the bound-target step, BEFORE the fingerprint. ──────
-  // The model supplies ONLY the payload. `sessionId` is written HERE from the
-  // resolver and any model-supplied session id is overwritten — never honoured,
-  // because a model-named session would be a silent re-target (AC4). The step is
-  // keyed on the ACTION id (not on a registered surface), so a terminal that is
-  // not mounted in this webview still reads its typed `unestablished` refusal
-  // rather than falling through to the unknown-refusal sentence.
-  //
-  // ── Spec #3421 ST-3: the key covers BOTH declared terminal actions. ─────────
-  // The read resolves its target EXACTLY as the write does — same resolver, same
-  // `present` requirement, same overwrite of a model-supplied `sessionId` — so
-  // AC-2's "no guessed session" holds for a model that names one. Its refusal
-  // must NOT travel the write's recorder (which stamps the write's action id);
-  // it renders its own sentence family and writes no row.
-  if (
-    actionId === TERMINAL_RUN_COMMAND_ACTION.id ||
-    actionId === TERMINAL_READ_OUTPUT_ACTION.id
-  ) {
-    const target = readBoundTerminalSession();
-    if (target.state !== 'present') {
-      if (actionId === TERMINAL_READ_OUTPUT_ACTION.id) {
-        return refuseUnboundTerminalRead(target, appId, appName, turn);
-      }
-      return refuseUnboundTerminal(target, modelArgs, appId, appName, turn);
-    }
-    modelArgs.sessionId = target.sessionId;
-  }
-
-  const invocation = buildOrderInvocation(appId, actionId, modelArgs);
-  if (invocation === null) {
-    // No dispatchable order at all: nothing later in this turn can be reasoned
-    // about against a declared shape, so the chain halts here too.
-    turn.halted = true;
-    const text = orderRefusedUnknownReply(appName);
-    beginOrderFlight({ orderId: `order-${Date.now()}`, appId, appName });
-    settleOrderFlight({ state: 'refused', text });
-    settleReply(text);
-    return { kind: 'refused', text };
-  }
-
-  const admission = admitToTurn(invocation, turn);
-  if (admission === 'halted') return refuseHalted(appName);
-  if (admission === 'superseded') {
-    return refuseDisplaced(appName, declaredLabelFor(invocation.appId, invocation.actionId));
-  }
-
-  // AC-3's record is created at SUBMIT, before the gate: the ticker names the
-  // ORIGINAL app from this moment, so a later move cannot change it.
-  beginOrderFlight({
-    orderId: `order-${invocation.fingerprint}-${Date.now()}`,
-    appId: invocation.appId,
+  return refuseRunWithRecord(
+    run,
     appName,
-  });
-
-  const outcome = routeInvocation(invocation, appName);
-  recordTurnStep(invocation, turn);
-
-  if (outcome.kind === 'ask') {
-    // Spec #3245 R-2a / D4 — TWO SURFACES, ONE DATUM. The ticker renders the
-    // flight's `text` (falling back to `Working in <App>…` when it is empty), so
-    // the settle carries the QUESTION ITSELF: an empty text would claim Fredo is
-    // working while he is waiting for the user (G-475). The bubble and the record
-    // therefore cannot disagree about what was asked.
-    //
-    // `recordTurnStep` above already halted this turn (the invocation classifies
-    // `unknown`), which is R-2d: an ask stops the chain exactly as the unknown
-    // refusal does, so a later selection in the same turn never runs.
-    settleOrderFlight({ state: 'needs-clarification', text: outcome.question });
-    askReply(outcome.question);
-    return outcome;
-  }
-  if (outcome.kind === 'needs-confirmation') {
-    // A confirmation is NOT a refusal: the order is understood and awaiting the
-    // user's decision, so it gets its OWN sentence (G-505) — never the
-    // "can't carry out" copy, which describes a fault.
-    awaitOrderConfirmation();
-    // The label is needed for the copy; read it from the declared surface.
-    const declaredLabel = declaredLabelFor(invocation.appId, invocation.actionId);
-    // Hand the INVOCATION to the surface that renders the dialog (two React
-    // trees, one module store — the same reason the flight is module-scoped).
-    requestOrderConfirmation({ invocation, label: declaredLabel, appName });
-    settleReply(orderNeedsConfirmationReply(appName, declaredLabel));
-    return outcome;
-  }
-  if (outcome.kind === 'performed') {
-    settleOrderFlight({ state: 'done', text: outcome.text });
-    settleReply(outcome.text);
-    return outcome;
-  }
-  if (outcome.kind === 'pending') {
-    // Spec #3295 ST-6 — the write STARTED. The flight stays in its shipped
-    // `running` state and the async arm settles it (and pushes the ONE reply) when
-    // the IPC resolves; settling it here would claim an outcome nobody has yet.
-    return outcome;
-  }
-  if (outcome.kind === 'ignored') return outcome;
-  // `refused` is the GATE's verdict (`refused-unknown`) and it must survive to the
-  // ticker as `refused`, not be flattened into `failed`: the two are different
-  // facts to a user (an order that could not be classified vs one that ran and
-  // broke). `failed` is reserved for an executor that resolved and then failed.
-  const state = outcome.kind === 'refused' ? 'refused' : 'failed';
-  settleOrderFlight({ state, text: outcome.text });
-  settleReply(outcome.text);
-  return outcome;
+    verdict,
+    text,
+    'not-started',
+    boundTargetDetailToken(target.state),
+  );
 }
 
 /**
  * Dispatch one `order` selection WITHOUT a model or a pointer — the in-repo
  * induction lever's landing point, and the seam every row drives.
  *
- * A call while a turn is open joins THAT turn (and is arbitrated against what the
- * turn already did). A call with no turn open is its own single-selection turn —
- * identical in behaviour to the pre-funnel dispatcher, which is what keeps every
- * one-selection row correct and refusal-free.
+ * **This is the single-selection WRAPPER** (a binding name, not a retired one):
+ * a call with no turn open is its own ONE-step run, which IS the shipped single
+ * order — the same sentence, the same label, the same gate, the same executor.
+ * A call while a turn is accumulating JOINS that turn and is executed as part of
+ * its ordered run when the turn closes: nothing is gated, decided or executed
+ * mid-turn, because a per-selection gate would be the second authority the run
+ * exists to remove.
  *
  * Returns the outcome so a test/lever can assert what happened, and pushes the
  * user-visible reply as a side effect (the same one reply per order).
@@ -924,25 +1372,13 @@ export function dispatchOrderSelection(
   selection: { readonly action?: unknown; readonly arguments?: unknown } | null | undefined,
 ): OrderDispatchOutcome {
   if (selection === null || selection === undefined) return { kind: 'ignored' };
-  if (currentTurn !== null) return dispatchWithinTurn(selection);
-  currentTurn = { seen: 0, acted: false, halted: false };
-  try {
-    return dispatchWithinTurn(selection);
-  } finally {
-    currentTurn = null;
+  if (turnSelections !== null) {
+    turnSelections.push({ action: selection.action, arguments: selection.arguments });
+    return { kind: 'buffered' };
   }
+  return dispatchOrderSelections([selection]);
 }
 
-/**
- * The user CONFIRMED an order. **The only event that can authorise a change.**
- *
- * Entered only from `OrderConfirmation`'s `onConfirm`. It mints the grant via
- * ST-5's `confirmOrder` (through the invocation the dialog was shown for) and,
- * only on success, executes. A refused confirm (no matching invocation, a
- * consumed grant, an unknown classification) lands in `refused` — NEVER
- * `running`, because a ticker that says "Working…" after a refused grant is the
- * UI lying.
- */
 /**
  * **THE USER EVENT BOUNDARY. `OrderConfirmation`'s `onConfirm`.**
  *
@@ -964,50 +1400,92 @@ const onConfirm = (invocation: OrderInvocation): boolean => confirmOrder(invocat
  * boundary above. A refused confirm (no matching invocation, a consumed grant, an
  * unknown classification) lands in `refused` — NEVER `running`, because a ticker
  * that says "Working…" after a refused grant is the UI lying.
+ *
+ * **The RUN is resolved from the pending confirmation itself** (spec #3433 ST-3):
+ * the dialog the user clicked was showing a run, so the datum they approved is
+ * the one read here — never a second store that could describe a different list.
+ * The single-action path is gone with the funnel: an order IS a run, and a run of
+ * one step is the shipped single order.
  */
 export function confirmOrderExecution(
   invocation: OrderInvocation,
   appName: string,
 ): OrderDispatchOutcome {
+  // Read the decision BEFORE the request is dropped: the run the user approved
+  // travels with it, and it is the only place that run was published.
+  const pending = readOrderConfirmationRequest();
   // The user's decision is spent — the dialog must never re-open for it.
   clearOrderConfirmationRequest();
+  const pendingRun =
+    pending !== null && pending.run !== null && pending.run.fingerprint === invocation.fingerprint
+      ? pending.run
+      : null;
+
+  // ── The run is checked BEFORE the mint ─────────────────────────────────────
+  // A confirm with no run behind it can authorise nothing (the run IS the approval
+  // record), so it must not mint: an unspent grant would be a standing
+  // authorisation for an identity nothing is waiting on — the facility the
+  // authority design refuses. Typed failure, never a silent no-op.
+  if (pendingRun === null) {
+    const text = orderRefusedUnknownReply(appName);
+    settleOrderFlight({ state: 'failed', text });
+    settleReply(text);
+    return { kind: 'failed', text };
+  }
+
   const granted = onConfirm(invocation);
   if (!granted) {
+    // A refused confirm executed nothing. The record keeps the REFUSED-ATTEMPT
+    // shape (one `refused` entry per step, the gate's own verdict) — never the
+    // cancel's zero-entry shape, which belongs to the user's own decision only.
+    beginOrderRunRecord(pendingRun, 'needs-confirmation');
+    for (const step of pendingRun.steps) {
+      recordOrderRunEntry(entryFor(step, 'needs-confirmation', 'refused', ''));
+    }
+    settleOrderRunRecord('settled');
     const text = orderRefusedUnknownReply(appName);
     settleOrderFlight({ state: 'refused', text });
     settleReply(text);
     return { kind: 'refused', text };
   }
-  // The gate now sees the live grant and returns `granted`, so the SAME
-  // `routeInvocation` executes — no second execution path.
-  const outcome = routeInvocation(invocation, appName);
-  if (outcome.kind === 'performed') {
-    settleOrderFlight({ state: 'done', text: outcome.text });
-    settleReply(outcome.text);
-    return outcome;
+
+  // The grant is live; the ONE gate read CONSUMES it (single use), and only a
+  // `granted` verdict reaches the executor — the same authority order the single
+  // action had, on the run's own identity.
+  const verdict = resolveOrderConfirmation(pendingRun.gateInvocation);
+  if (verdict !== 'granted') {
+    // The mint did not authorise THIS run's identity (a stale run, a replaced
+    // confirmation). Nothing runs; the record keeps the refused-attempt shape.
+    beginOrderRunRecord(pendingRun, verdict);
+    for (const step of pendingRun.steps) {
+      recordOrderRunEntry(entryFor(step, verdict, 'refused', ''));
+    }
+    settleOrderRunRecord('settled');
+    const text = orderRefusedUnknownReply(appName);
+    settleOrderFlight({ state: 'refused', text });
+    settleReply(text);
+    return { kind: 'refused', text };
   }
-  if (outcome.kind === 'refused') {
-    settleOrderFlight({ state: 'refused', text: outcome.text });
-    settleReply(outcome.text);
-    return outcome;
-  }
-  if (outcome.kind === 'pending') {
-    // Spec #3295 ST-6 — the terminal write is in flight. The dialog is already
-    // gone and the flight is `running`; the async arm settles it. Treating this
-    // as a failure here would report a refusal for a write that is still running.
-    return outcome;
-  }
-  // `needs-confirmation` after a successful mint cannot happen (the grant is
-  // live); treat any other shape as a typed failure rather than a silent no-op.
-  const text = orderRefusedUnknownReply(appName);
-  settleOrderFlight({ state: 'failed', text });
-  settleReply(text);
-  return { kind: 'failed', text };
+  return executeOrderRun(pendingRun, appName);
 }
 
-/** The user CANCELLED. Executes nothing, consumes no grant, and SAYS SO. */
+/**
+ * The user CANCELLED. Executes nothing, consumes no grant, and SAYS SO.
+ *
+ * **Cancelled means NOT STARTED** (R-3b): the run's record settles `not-started`
+ * with ZERO entries — a cancellation is not an attempt — and the sentence
+ * carries the run's label, reusing the shipped cancellation formatter so no new
+ * cancellation vocabulary exists.
+ */
 export function cancelOrderExecution(appName: string, label: string): OrderDispatchOutcome {
+  const pending = readOrderConfirmationRequest();
   clearOrderConfirmationRequest();
+  if (pending !== null && pending.run !== null) {
+    // `not-started` EMPTIES the record: the refused-attempt entries the gate
+    // stamped when the run became pending are dropped, so the cancel's shape (no
+    // entries) can never be confused with a refusal's (one per step).
+    settleOrderRunRecord('not-started');
+  }
   const text = orderCancelledReply(appName, label);
   settleOrderFlight({ state: 'refused', text });
   settleReply(text);
@@ -1056,12 +1534,14 @@ export function clearOrderFlightState(): void {
  * The hook. Mounted ONCE beside `useAppOpenRequests` / `useDoomModeSkill` in the
  * Home tree — the fourth filter on the ONE channel.
  *
- * **The turn window's open/close is the SHIPPED generation boundary, not a new
- * timer.** The first `order` selection of a turn opens it; `llm-done` and
+ * **The turn's open/close is the SHIPPED generation boundary, not a new timer.**
+ * The first `order` selection of a turn opens the accumulation; `llm-done` and
  * `llm-error` close it — the same two terminal events `TauriAdapter.
  * llmChatWithSkills` already uses to finish a generation (`finish()` on either).
  * A turn that emits several selections therefore accumulates them into ONE
- * arbitration window with no second settle mechanism and no timeout of our own.
+ * ordered RUN, which is gated ONCE when the turn closes: the confirmation
+ * appears at TURN END, never mid-turn, so a second selection can never be
+ * arbitrated (or gated) before the run it belongs to exists.
  */
 export function useOrderSkillDispatch(): void {
   const handleSkillCall = useCallback((payload: LlmSkillCall | null | undefined) => {
@@ -1069,9 +1549,9 @@ export function useOrderSkillDispatch(): void {
     const args = payload.arguments as
       | { readonly [ORDER_ACTION_ARG]?: unknown; readonly [ORDER_ARGUMENTS_ARG]?: unknown }
       | undefined;
-    // Open the turn on its first selection; later selections of the SAME turn
-    // join it and are arbitrated against what it already did.
-    if (readOrderTurn() === null) beginOrderTurn();
+    // Open the turn's accumulation on its first selection; later selections of
+    // the SAME turn join it and become that run's ordered steps.
+    if (turnSelections === null) turnSelections = [];
     dispatchOrderSelection({
       action: args?.[ORDER_ACTION_ARG],
       arguments: args?.[ORDER_ARGUMENTS_ARG],
@@ -1106,11 +1586,11 @@ export function useOrderSkillDispatch(): void {
 
     // The turn boundary: the generation's own terminal events. Registered
     // alongside the selection channel so a turn that emits its selections and
-    // then completes is closed exactly once — and so the NEXT turn starts with a
-    // fresh window (a second user order is a second order).
+    // then completes is MATERIALISED exactly once — and so the NEXT turn starts
+    // from an empty accumulation (a second user order is a second run).
     void adapterBridge
       .listen<void>('llm-done', () => {
-        endOrderTurn();
+        closeRunTurn();
       })
       .then((off) => {
         if (disposed) {
@@ -1126,8 +1606,8 @@ export function useOrderSkillDispatch(): void {
     void adapterBridge
       .listen<string>('llm-error', () => {
         // A failed generation ends its turn too: its selections are already
-        // arbitrated, and nothing more arrives for it.
-        endOrderTurn();
+        // accumulated, and nothing more arrives for it.
+        closeRunTurn();
       })
       .then((off) => {
         if (disposed) {

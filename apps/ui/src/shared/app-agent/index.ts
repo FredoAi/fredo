@@ -43,6 +43,15 @@
  * second writer into it: the census module must stay synchronous and IPC-free, and
  * a direct write into its registry from here is exactly the shape the barrel's own
  * rule forbids (`shared/order/index.ts`).
+ *
+ * # Spec #3433 ST-6 — the ACT leg rides the SAME pair
+ *
+ * The module also carries the installed tier's RUN: `runInstalledOrderSteps` emits
+ * the request with the run's `steps` key and reads the correlated reply's
+ * `outcomes` + `snapshotBound`, so one ordered run crosses into an installed
+ * document and its per-step results come back over the beacon the read leg already
+ * uses. It adds NO event, NO command and NO capability; the `steps` key's presence
+ * is what selects the host's run branch, so the read leg's wire is untouched.
  */
 import type { AgentComponent as BridgeAgentComponent } from '@ui-sdk/react/agent';
 import { adapterBridge } from '../utils/adapterBridge';
@@ -188,6 +197,24 @@ export interface InstalledSnapshotReply {
    * still declare.
    */
   readonly orders?: readonly InstalledOrderActionRecord[];
+  /**
+   * Spec #3433 ST-5/ST-6 — the RUN leg's per-step outcomes.
+   *
+   * An **ABSENT KEY** on a read reply and on a failed run leg (G-413) — never
+   * `null`, never `[]`. The host stops at the first step that did not settle
+   * `performed`/`unchanged`, so a halted run carries one outcome per DISPATCHED
+   * step only; mapping the missing indices to `not-run` entries is the caller's.
+   */
+  readonly outcomes?: readonly InstalledOrderStepOutcome[];
+  /**
+   * Spec #3433 ST-5/ST-6 — the component bound the reply's snapshot was projected
+   * to (`beacon::RUN_REPORT_MAX_NODES`, 24).
+   *
+   * Present **IFF** the snapshot came from a run report, so a bounded post-act
+   * observation is READ rather than claimed; absent on a read reply, where the
+   * snapshot is the projector's own unlimited one.
+   */
+  readonly snapshotBound?: number;
 }
 
 /**
@@ -237,10 +264,273 @@ export async function readInstalledAppSnapshot(appId: string): Promise<AppSnapsh
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 6, ST-R6-1 — the round-5 carrier pattern).
+        // `listen` returns a promise, so this handler is registered only in the
+        // microtask after the call: an ask issued on the next statement leaves before
+        // the handler exists, and a host reply faster than that registration is
+        // dropped — leaving only the backstop, which reads exactly like a slow app.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // existing typed gap (`null`) rather than letting the backstop name a timeout
+        // nothing was addressed to. No new vocabulary.
+        finish(null);
       });
+  });
+}
 
-    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId });
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-6 — the ACT leg: a run of ordered steps, over the SAME pair   */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * How long the ACT leg waits for a run's per-step report (Spec #3433 ST-6).
+ *
+ * Deliberately longer than the read leg's {@link INSTALLED_SNAPSHOT_TIMEOUT_MS}:
+ * one run crosses the boundary ONCE and reports every step back over the same
+ * beacon, so an 8-step run legitimately takes longer than a single snapshot read.
+ * The host's own carrier bound stays `beacon::BEACON_TIMEOUT_MS` (2000 ms) for
+ * BOTH legs, so the host always settles first with a typed reason and this await
+ * is never the deciding timer.
+ */
+export const INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000;
+
+/**
+ * A run that never reported settles as this RECORD token (R-4d) — never as a
+ * silent zero, which an `outcomes: []` would be indistinguishable from.
+ */
+export const INSTALLED_ORDER_RUN_STEP_TIMEOUT = 'step-timeout';
+
+/**
+ * A report over the ingress cap settles as this RECORD token.
+ *
+ * The host refuses the report AHEAD of the timeout (`BeaconFailure::Oversize`,
+ * reason prefix `oversize`) rather than dropping it, so the cap surfaces as a
+ * named failure instead of a silent `step-timeout`.
+ */
+export const INSTALLED_ORDER_RUN_REPORT_OVERSIZE = 'report-oversize';
+
+/**
+ * A report that answered but could not be read settles as this RECORD token.
+ *
+ * Covers the host's `invalid-report` refusal (an outcome for a step it never
+ * dispatched, a non-array `outcomes` key, an undeclared action id) and a reply
+ * that carries no outcome at all. The host's own NAMING tail travels verbatim in
+ * {@link InstalledOrderRunResult.reason}, so no detail is lost.
+ */
+export const INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE = 'report-unavailable';
+
+/**
+ * One step the frontend asks the host to carry out (mirrors
+ * `beacon::RequestedOrderStep`).
+ *
+ * Deliberately NO routing key and NO mode: `hostAction` and `mode` are resolved by
+ * the host from the application's OWN DECLARATION, read per call, so a caller can
+ * never route a step by naming a host action in the payload.
+ */
+export interface InstalledOrderRunStep {
+  readonly actionId: string;
+  readonly args: Readonly<Record<string, string>>;
+}
+
+/**
+ * One step's outcome as the host reports it back (mirrors
+ * `beacon::InstalledOrderStepOutcome`).
+ */
+export interface InstalledOrderStepOutcome {
+  /** 0-based position in the ordered list the run carried. */
+  readonly index: number;
+  readonly actionId: string;
+  readonly status: 'performed' | 'unchanged' | 'failed' | 'refused';
+  /**
+   * The installed tier's SHIPPED refusal code (`consent_required`, …) when the
+   * TIER refused the step. An **ABSENT KEY** otherwise (G-413) — never `null`.
+   */
+  readonly detail?: string;
+}
+
+/**
+ * What one run across the installed boundary answered (Spec #3433 ST-6).
+ *
+ * `failure` is `''` when the host answered, and a typed RECORD token when it did
+ * not — so "the run reported nothing" and "the run reported nothing CHANGED" are
+ * different readings, which is what keeps an empty success impossible. Every
+ * token here is the plan's record vocabulary, never a new refusal code: the six
+ * `CapabilityRefusalCode`s travel verbatim in an outcome's `detail`.
+ */
+export interface InstalledOrderRunResult {
+  readonly appId: string;
+  /** True iff the host's run leg succeeded (the reply's `ok`). */
+  readonly ok: boolean;
+  /**
+   * The report's SNAPSHOT half — `AppSnapshot`-shaped, with the run-only outcomes
+   * key removed host-side — or `null` when the reply carried none.
+   */
+  readonly snapshot: AppSnapshot | null;
+  /**
+   * The component bound the snapshot was projected to, or `null` for the ABSENT
+   * key (a read-shaped snapshot; the TS `null` is this module's representation of
+   * an absent wire key, as `records` above is for `orders`).
+   */
+  readonly snapshotBound: number | null;
+  /** Outcomes in the host's own order; `[]` when the reply carried none. */
+  readonly outcomes: readonly InstalledOrderStepOutcome[];
+  /** `''` when the host answered; a typed RECORD token when it did not. */
+  readonly failure: string;
+  /** The host's own reason, verbatim (its token plus any NAMING tail); `''` when none. */
+  readonly reason: string;
+}
+
+/** The RECORD token for a reply whose reason the host reported (Spec #3433 ST-6). */
+function runFailureToken(reason: string): string {
+  // The host appends a NAMING tail AFTER the token, so match by PREFIX — the tail
+  // is preserved verbatim in the result's `reason`.
+  const token = reason.trim().toLowerCase();
+  if (token.startsWith('oversize')) return INSTALLED_ORDER_RUN_REPORT_OVERSIZE;
+  // The host's own wait (`beacon::BEACON_TIMEOUT_MS`) and this seam's own await
+  // are the SAME fact to a caller: the run never reported.
+  if (token.startsWith('timeout')) return INSTALLED_ORDER_RUN_STEP_TIMEOUT;
+  // `invalid-report`, `not-open`, `eval-failed`, `invalid-app` — the report did not
+  // answer readably. ONE token: the distinction is the host's naming tail, which
+  // travels in `reason`, so the vocabulary is not widened here.
+  return INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE;
+}
+
+/** A run that never reached the wire — the typed gap, never a throw. */
+function unrunnableResult(appId: string, failure: string): InstalledOrderRunResult {
+  return {
+    appId,
+    ok: false,
+    snapshot: null,
+    snapshotBound: null,
+    outcomes: [],
+    failure,
+    reason: '',
+  };
+}
+
+/**
+ * Carry a RUN of ordered steps into one installed application (Spec #3433 ST-6).
+ *
+ * This is the first PRODUCTION caller of the host's act carrier (Spec #3433 ST-5):
+ * it emits the request on the EXISTING `fredo:installed-agent:request` event with
+ * the run's `steps` key, and reads the correlated reply — the outcomes under their
+ * own key, beside the report's snapshot half. **No new command, no new event pair,
+ * no new capability:** the run rides the one pair the read leg already uses, and
+ * `steps` is what selects the host's run branch (`beacon.rs` → the listener's
+ * `request.steps` match).
+ *
+ * The read leg is untouched: `readInstalledAppSnapshot` /
+ * `readInstalledOrderDeclarations` still emit `{ requestId, appId }` with NO
+ * `steps` key, so their wire stays byte-identical (F-20(a)).
+ *
+ * Resolves — never throws — with the typed result above. A run that never
+ * reported is `failure: 'step-timeout'` at
+ * {@link INSTALLED_ORDER_RUN_TIMEOUT_MS}; the app not being open, the report
+ * over the ingress cap and an unreadable report are each a named token, so
+ * "nothing was carried out" can never read as success.
+ */
+export async function runInstalledOrderSteps(
+  appId: string,
+  steps: readonly InstalledOrderRunStep[],
+): Promise<InstalledOrderRunResult> {
+  // Normalise WITHOUT an application-id equality comparison: this path carries no
+  // per-app enablement branch either (`censusPerAppBranches`, conformance.ts).
+  const key = `${appId ?? ''}`.trim();
+  if (key === '') {
+    // The sibling declaration read's own caller-error token (this module's ONE
+    // spelling for a caller that supplied no application): nothing was emitted, so
+    // no report token can describe it.
+    return unrunnableResult('', 'installed-order-needs-an-app-id');
+  }
+  const requestId = crypto.randomUUID();
+  const carried: InstalledOrderRunStep[] = (Array.isArray(steps) ? steps : []).map((step) => ({
+    actionId: typeof step?.actionId === 'string' ? step.actionId : '',
+    args: step?.args ?? {},
+  }));
+
+  return new Promise<InstalledOrderRunResult>((resolve) => {
+    let settled = false;
+    let unlisten: (() => void) | undefined;
+
+    const finish = (result: InstalledOrderRunResult): void => {
+      if (settled) return;
+      settled = true;
+      if (unlisten) {
+        unlisten();
+      }
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(
+      () => finish(unrunnableResult(key, INSTALLED_ORDER_RUN_STEP_TIMEOUT)),
+      INSTALLED_ORDER_RUN_TIMEOUT_MS,
+    );
+
+    void adapterBridge
+      .listen<InstalledSnapshotReply>(INSTALLED_SNAPSHOT_REPLY_EVENT, (payload) => {
+        if (!payload || payload.requestId !== requestId) return;
+        const reason = typeof payload.reason === 'string' ? payload.reason : '';
+        const outcomes = Array.isArray(payload.outcomes) ? payload.outcomes : [];
+        const snapshotBound =
+          typeof payload.snapshotBound === 'number' ? payload.snapshotBound : null;
+        if (!payload.ok) {
+          finish({
+            appId: key,
+            ok: false,
+            snapshot: null,
+            snapshotBound: null,
+            outcomes: [],
+            failure: runFailureToken(reason),
+            reason,
+          });
+          return;
+        }
+        finish({
+          appId: key,
+          ok: true,
+          snapshot: payload.snapshot ?? null,
+          snapshotBound,
+          outcomes,
+          // An `ok` reply that carries no outcome at all is the empty success the
+          // design forbids: the run reported nothing, so it is a failure — never
+          // a zero that reads as "nothing changed".
+          failure: outcomes.length === 0 ? INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE : '',
+          reason,
+        });
+      })
+      .then((stop) => {
+        unlisten = stop;
+        // ARM BEFORE ASK (Fix Plan round 5, ST-R5-1). `listen` returns a promise, so
+        // this handler is not registered with the bridge until the microtask after
+        // `listen()` was called. The host answers a refusal in the SAME millisecond
+        // it is asked (`{ok:false, reason:'not-open'}`), so an ask issued on the next
+        // statement leaves before the handler exists, the reply is dropped by the
+        // event plumbing, and only the backstop below can settle the run — naming a
+        // timeout the host never had. The `settled` guard keeps a stop after the
+        // backstop already fired from asking into a closed run.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, {
+          requestId,
+          appId: key,
+          steps: carried,
+        });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle as the
+        // typed no-report failure (never a throw, never a silent wait for the
+        // backstop to name a timeout nothing was addressed to).
+        finish(unrunnableResult(key, INSTALLED_ORDER_RUN_REPORT_UNAVAILABLE));
+      });
   });
 }
 
@@ -343,10 +633,23 @@ export async function readInstalledOrderDeclarations(
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 6, ST-R6-1). This is the site that FIRED AT
+        // BOOT: the host resolves the declaration from the canonical manifest BEFORE
+        // any leg runs and always puts `orders` on the reply, so its answer does not
+        // wait on the document at all — the fastest reply in the population, and the
+        // one a next-statement ask loses. A lost reply left the app unregistered and
+        // the first run refused `refused-unknown`.
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // OWN timer token (`:611`) rather than waiting out a bound nothing addressed.
+        finish(null, INSTALLED_ORDER_REPLY_UNAVAILABLE);
       });
-
-    void adapterBridge.emit(INSTALLED_SNAPSHOT_REQUEST_EVENT, { requestId, appId: key });
   });
 }
 

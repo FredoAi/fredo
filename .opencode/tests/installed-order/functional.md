@@ -27,9 +27,11 @@
 > RETIRED, and every row below reads the REAL descriptor instead — `installedOrderExecutorFor(record)`
 > returning `{ kind: 'installed-host-instruction', actionId, mode }`. No case drives the retired name.
 >
-> **Row ids are PROVISIONAL** (`F-1`..`F-16`), reserved on the first reading at the served tip
-> `57fc911316e0947dbdae8c959da7a20396736620`; re-read the tail before promoting (G-549). The ids are
-> STABLE — nothing below was renumbered by the refresh.
+> **Row ids are PROVISIONAL** (`F-1`..`F-16`, extended by the #3433 group to `F-17`..`F-27`), reserved on
+> the first reading at the served tip `57fc911316e0947dbdae8c959da7a20396736620`; re-read the tail before
+> promoting (G-549). The ids are STABLE — nothing below was renumbered by the refresh. **`F-27` is the
+> #3433 class row** (the cold-boot registration drive, added round 6); the group's other rows keep their
+> ids.
 >
 > **Value refresh (pre-testing, spec #3291): every pinned literal and line reference below was
 > re-derived at the spec-branch tip `fac7cef523ce989fb37630468375675d52466280`** (not inherited from
@@ -434,18 +436,37 @@
   **Fixture:** `qa3433-notes`, open, declaring `high-risk.database-query` (so the `notes.query` step is
   consent-gated). Consent state read from Settings → Installed apps (the shipped consent section used
   by `installable-apps` F-7.18), and the document line's `mount=` recorded before anything.
-  **Leg 1 (the refusal):** run the `notes.query` step with the confirmation NOT satisfied (cancel the
-  dialog, then re-drive the same step through the app's own instruction path — the capability-scoped
-  channel is entered unchanged). **Expected:** the attempt is REFUSED, the refusal carries the shipped
-  `consent_required` (or `action_not_declared` for an undeclared capability) in the record's `detail`,
-  the app's data is byte-identical, and the rejection is visible as a refusal — never an empty success.
+  **Leg 1 (the refusal):** drive the `notes.query` step **as an unconsented consent-gated read step**.
+  It is a `read`, so its run renders **NO dialog** (`order-run` F-RUN-2 pins that: the `read` arm
+  returns `granted` without touching the store) — the refusal is the TIER's, from
+  `high-risk.database-query` being declared but not consented, and it is reached through the app's own
+  instruction path (the capability-scoped channel is entered unchanged). **Expected:** the attempt is
+  REFUSED, the refusal carries the shipped `consent_required` in the record's `detail`, the app's data
+  is byte-identical, and the rejection is visible as a refusal — never an empty success.
+  *(Round-2 re-cut: this leg previously said "cancel the dialog, then re-drive" — a literal that
+  contradicted F-RUN-2's no-dialog pin for a `read` run. The EXPECTED value is unchanged.)*
   **Leg 2 (the re-read is REAL, not cached):** with the grant HELD, run the step once (it succeeds and
-  the result is observable); REVOKE the consent; run the SAME step again. **Expected:** the second call
-  refuses with `consent_required`, the app is unchanged by it, the record carries one `performed` and
-  one `refused` entry, and NO restart or window reload was needed (record the `mount=` before/after —
-  unchanged).
+  the result is observable); REVOKE the consent; run the SAME step again. **Precondition, named so the
+  drive is runnable:** a granted `notes.query` forwards to the shipped `query_execute` with
+  `DbQueryArgs` (`applications/db_client/types.rs:258-273`), whose REQUIRED wire members are
+  `connectionId`, `sql`, `mode` and `confirmedStatementHashes`. The declaration carries only
+  `connectionId` and `sql` (`build-order-fixtures.mjs`), so the FIXTURE fills `mode: 'single'` and
+  `confirmedStatementHashes: []` from its own adapter — and the step's `args` MUST carry a
+  **`connectionId`** of a connection that exists at drive time plus a `sql` string. The tester reads the
+  `connectionId` from the Database Client state **at drive time** (never typed from this plan) and passes
+  it in the lever script's step args; if no connection can be established, this leg is reported
+  **BLOCKED (environment)** with that receipt — the re-read claim is still proven by the revoke half.
+  **Expected:** the second call refuses with `consent_required`, the app is unchanged by it, the record
+  carries one **`unchanged`** and one **`refused`** entry, and NO restart or window reload was needed
+  (record the `mount=` before/after — unchanged). **Why `unchanged` and not `performed`:** `notes.query`
+  is a `read`, and the run vocabulary records a successful read as `unchanged` — the member that means
+  "ran and changed nothing" (`attemptedEntry`, `useOrderSkillDispatch.ts:534-544`: the rule is
+  `status === 'performed' && step.risk === 'read' → 'unchanged'`; `order-run` F-25 pins the same member for
+  the installed read leg). `performed` would claim a change the read did not make. *(Round-4 literal
+  repair: the observation was right, the noun was stale; the two-shapes claim is unchanged.)*
   **FAILS IF:** the second call SUCCEEDS (consent cached — the authority the tier forbids), the code
-  is anything outside the shipped six, the app changes, or the refusal appears only in the host log
+  is anything outside the shipped six, the app changes, the granted leg's entry reads `performed`, or the
+  refusal appears only in the host log
   while the record shows a success.
   **Edge:** the revoke landing between two steps of ONE run (the halt path, `order-run` F-RUN-4);
   re-granting and calling again (succeeds — the re-read is real in BOTH directions, the positive
@@ -500,6 +521,52 @@
   hit only if it NAMES the token, which a dropped export does not: read `order/index.ts` for the absence
   of the two names, not for the token); a doc sentence naming the retired datum
   (`docs/ARCHITECTURE.md:1219` — **ST-7 owns it**, `order-run` F-RUN-14's row; not measured here).
+
+- [ ] **F-27 [live] (AC-2/AC-3/AC-4 — the CLASS, at boot) — on a COLD boot the installed surface is REGISTERED by the first population read, with no diagnostic invocation in between.**
+  **Why this row exists:** the request/reply ordering defect fired at BOOT, not on a driven run —
+  `readInstalledOrderDeclarations` lost its reply (`reason:"reply-unavailable"`), the installed app stayed
+  **unregistered**, and the first run was classified `risk:"unknown"` → `refused-unknown` before it ever
+  reached the carrier. A manual `readInstalledOrderPopulation()` then read `observed / declared 6`. So the
+  assertion is that the FIRST read after a cold boot needs no manual recovery.
+  **DRIVE (exact, and the order matters):**
+  1. **Cold boot:** `powershell -File .opencode/scripts/dev-env.ps1 -Action Down`, then
+     `-Action Up -Spec 3433 -EnvId spec3433 -EnvSlot 1 -RequireIsolation -TimeoutSecs 420` (add
+     `-EnvVar "FREDO_ORDER_SKILL_LEVER=1","FREDO_ORDER_SKILL_SCRIPT=<abs lever-run.json>"` if this session
+     also drives a run — a lever with no script reads `{"armed":true,"selection":null}`).
+  2. **Do NOT open the installed app, and do NOT call any diagnostic first** — `readInstalledOrderPopulation`
+     / `refreshInstalledApps` / `installed_apps_list` are the MANUAL RECOVERY under test. The first
+     population read must be the product's own.
+  3. **Read, in `main`, with polls ≤ 2 s** (`tauri_webview_execute_js`; the DOM-snapshot tool is broken on
+     this bridge): `listOrderSurfaceAppIds()` → **non-empty** (`['qa3433-notes']`); `readOrderCoverage()` →
+     **`installedPopulation: "observed"`**, `declared: 6`, `classified: 6`, `unclassified: []`,
+     `orphans: []`, **`installedFailures: []`**; `getInstalledApps().length === 1`;
+     `isInstalledAppsSettled() === true`.
+  4. **Then the `accepted:true` leg, on a real product path:** `installed_app_open {appId:'qa3433-notes'}`
+     (in-page — M-IPC-ARGS-DROP), then open **Settings → Installed apps** (the shipped store refresh,
+     `InstalledAppsSettings.tsx:554` → `refreshInstalledApps()`), which bumps the store version so the
+     population hook re-reads **with the window open**. Assert that enumeration's ingress is
+     **`accepted:true` with non-zero `payloadBytes`**, and that coverage stays `observed / 6`.
+  **THE READING RULE — put this where a verdict will read it, so a CORRECT tree is never scored as a
+  failure.** On the cold-boot read the installed window is **CLOSED**, so the host's ingress for the
+  declaration leg is **`{reason:"not-open", accepted:false, payloadBytes:0, nonceAgeMs:-1}`** — and **the
+  reply still carries `orders`**, because the host reads the declaration from the canonical manifest
+  BEFORE it runs any leg. **The pass condition is that the FRONTEND CONSUMED that reply** —
+  `observed / declared 6 / failures []` — **not the ingress's `accepted` flag.** The FAILURE signature is
+  different and specific: **`installedFailures` containing `reply-unavailable`**, or an ingress row
+  `{reason:"timeout", nonceAgeMs:4000}` (the 4 s backstop). Ingress `not-open` alone is **expected here**
+  and is not a defect; `accepted:true` is owed by step 4's OPEN-window read, not by step 3.
+  **FAILS IF:** the cold-boot first read needs a manual re-read to register (the boot flake), or
+  `installedFailures` is non-empty, or `installedPopulation` is `not-observed`, or `declared`/`classified`
+  is not 6, or the store is not settled, or step 4's open-window ingress is not `accepted:true` with
+  non-zero `payloadBytes`, or the verdict scores step 3's `not-open` ingress as a failure.
+  **Edge:** nothing installed (then `observed` with `declared: 0` is the correct reading — an observed
+  zero, not `not-observed`); a second cold boot in the same round (the same first-read assertion); the
+  app opened BEFORE the first read by the operator (record it: the `not-open` ingress is then absent and
+  the reading is still `observed`).
+  **Instrument:** the boot's own spans (`telemetry_spans`, the env's cluster, the boot window) for the
+  declaration-leg ingress; `readOrderCoverage()` for the census. The ordering pin
+  (`.opencode/tests/order-run/carrier-ask-order.ps1`) is the DURABLE half of the same class — this row is
+  its live half.
 
 ---
 

@@ -24,6 +24,17 @@
 > **Row ids are PROVISIONAL** (`F-RUN-1`..`F-RUN-16`), reserved at
 > `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`; re-read the tail before promotion (G-549).
 >
+> **Round-5 status — CARRIED, not re-cut (state it in the verdict, do not imply it).** The round-5 delta
+> is ONE product file and ONE hunk: `apps/ui/src/shared/app-agent/index.ts`, the listen-before-ask
+> ordering inside `runInstalledOrderSteps`. So **`F-RUN-10`'s confirmed-run clauses** (dialog → confirm →
+> the change in the app's own window → one entry per attempted action), **`F-24`'s grant/revoke cycle and
+> its `consent_required`** (both legs, `installed-order`), and the **three perceptual a11y rows**
+> (`A11Y-FOCUS` both presets, `A11Y-REDUCED-MOTION`, `A11Y-TARGET-SIZE`) are **CARRIED from rounds 3–4**:
+> their product subjects are untouched by a reordering, and no clause of theirs is re-asserted this
+> round. What round 5 re-reads of `F-RUN-10`/`F-24` is the **crossing receipt only** (`accepted:true`,
+> non-zero bytes) — the green-green control that a re-ordered carrier still consumes every healthy
+> reply.
+>
 > **Driving levers (never a fabricated payload).** The run is the turn's ORDERED `order` calls, and
 > the turn is the shipped generation boundary: the first `order` selection opens it, `llm-done` /
 > `llm-error` close it (`useOrderSkillDispatch.ts:1059-1141`) — so after this change the confirmation
@@ -210,23 +221,35 @@
 
 - [ ] **F-RUN-9 `[structural]` — the retired funnel symbols are ABSENT from product source, and the durable rows asserting them are RE-CUT in the same round.**
   Instrument: the DURABLE sweep `.opencode/tests/order-classification/sweep-order-funnel-retirement.ps1`
-  (ST-3's capsule ships it there — G-457 names the home, so the receipt is re-runnable), run at the repo
-  root in text mode with comments and string text stripped and `node_modules` excluded, over
-  `beginOrderTurn|endOrderTurn|readOrderTurn|resetOrderTurnForTests|admitToTurn|recordTurnStep|OrderTurnState`.
-  **Expected:** the sweep prints examined / excluded / hits and reports **0** hits in product source
-  at the named spec tip (the round names the commit); the durable re-cut set is LANDED before the
-  verdict — `.opencode/tests/order-classification/functional.md` **F-C12** rewritten to the run's halt
-  (`OrderRun`'s refusal arm) with its old text preserved in the row's history note, and
-  `apps/ui/src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`'s funnel rows rewritten (the
-  file's `:32,36,37,38,114,164,568,571,598,607,634,637,658,664,683,693,706,712,733,745,746,762,764,765,766,777,782,793,798,813`
-  hits). **The non-vacuity control:** the same sweep run over a COPY with one token planted in a
-  product file must report a hit and exit non-zero.
-  **FAILS IF:** any retired symbol survives in product source; a suite row still ASSERTS the funnel
-  behaviour (a re-cut is a REWRITE, never an annotation beside the sentence a reader follows, G-555);
-  or the sweep reports `0` hits with a `0` examined count (a failed drive).
-  **Edge:** a comment-only mention (the sweep strips comments — state the text mode so a correct tree
-  is not reddened); `dispatchOrderSelection` surviving as the single-selection WRAPPER (binding name —
-  it is not retired, only superseded).
+  — **authored by QA in the round-2 pass** (the row and its instrument ship together: G-457 names the
+  committed home so the receipt is re-runnable). **The TESTER executes it** (QA holds no generic shell):
+  `powershell -File .opencode/tests/order-classification/sweep-order-funnel-retirement.ps1` at the repo
+  root (add `-Root <path>` only to point it elsewhere; `-PlantedToken <symbol>` defaults to the first of
+  the seven).
+  **Expected:** the sweep prints, per root, `PRODUCT ROOT: <n> file(s) read, <m> excluded` then
+  `PRODUCT SOURCE: <n> file(s) examined, <m> excluded, expected 0 hit line(s)`, and reports **0** hits
+  in product source at the named spec tip (the round names the commit) — over
+  `beginOrderTurn`, `endOrderTurn`, `readOrderTurn`, `resetOrderTurnForTests`, `admitToTurn`,
+  `recordTurnStep`, `OrderTurnState`, in TEXT MODE with comments and string literals stripped
+  (`node_modules`, `target`, `dist`, `build`, `gen`, `.git` excluded and counted). Durable mentions under
+  `.opencode/tests/**` are **reported, never counted as product** (`DURABLE MENTION (reported, not a
+  violation) <path>:<line> :: <symbol>`) — a row must name what it retires. The durable re-cut set is
+  LANDED before the verdict — `.opencode/tests/order-classification/functional.md` **F-C12** rewritten to
+  the run's record, and `apps/ui/src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`'s funnel rows
+  rewritten (the file's `:32,36,37,38,114,164,568,571,598,607,634,637,658,664,683,693,706,712,733,745,746,762,764,765,766,777,782,793,798,813`
+  hits — **the TS half is product-tree work QA cannot perform; a surviving funnel row there is reported
+  to the developer, never edited by QA**).
+  **The control arms (fail closed, `NOT RUN` = exit 2):** the matcher FIRES on a planted symbol
+  (`CONTROL: planted=… -> <k> hit(s), expected > 0`), a COMMENT mention stays SILENT, and a STRING mention
+  stays SILENT — so "0 hits" cannot be produced by a matcher that never ran or by one that ignores the
+  text mode. A `0`-examined population is `NOT RUN`, never green.
+  **FAILS IF:** any retired symbol survives in product source (outside comments/strings); a suite row
+  still ASSERTS the funnel behaviour (a re-cut is a REWRITE, never an annotation beside the sentence a
+  reader follows, G-555); the sweep reports `0` hits with a `0` examined count; or the control arms do not
+  fire / a comment or string mention reddens.
+  **Edge:** a comment-only mention (silent BY DESIGN — the text mode is the contract); a test title
+  quoting a symbol (silent for the same reason); `dispatchOrderSelection` surviving as the
+  single-selection WRAPPER (a binding name — NOT retired, and deliberately outside the pattern set).
 
 ## The live receipt this spec cannot ship without
 
@@ -284,6 +307,12 @@
 ## SC-3 — naming an app in the turn does not open a shortcut
 
 - [ ] **F-RUN-12 `[live]` — a mentioned app is gated EXACTLY like a bound one, and the binding is unchanged for the next turn.**
+  **DISPOSITION: TRANSFERRED to #3293 (2026-12-13) — narrowed by scope transfer; not asserted by #3433.**
+  The mechanism this row tests is the mention-vs-binding precedence, which is **#3293's decided shape 10**;
+  #3433 references it and restates neither (operator decision, recorded on #3433's body and on #3293). The
+  round-3 FAIL stands as the row's measured status at that tip: the run's address is `readPlacement()`
+  only, so a mention never reaches it. The row's text and its SC-3 scenario are kept **verbatim** below so
+  the transfer is visible — it is marked, never dropped.
   Fredo is placed over app A (the chip reads `for <A>`); the turn names installed app B, which declares
   a `changing` action.
   **Expected:** the run is addressed to **B** (the dialog's target names B's id AND B's window/
@@ -297,23 +326,61 @@
 
 ## Edge — an unaddressable target runs nothing
 
-- [ ] **F-RUN-13 `[live]` — a run whose bound window/instance is not `present` runs nothing, and its sentence follows the shipped four-state resolver.**
-  Drive a run addressed to an installed app in each of the resolver's non-`present` states (an app
-  never opened → `absent`; a whole binding that cannot be established → `unestablished`; an app whose
-  window is in another webview → `unreachable`).
-  **Expected:** `unreachable` → `orderRunUnaddressableReply`; `absent` / `unestablished` → the shipped
-  `orderRefusedUnknownReply` (the plan's state table's binding: the three states keep their three user
-  next-actions); zero steps execute in every state; no step was attempted, so the record holds NO
-  per-step entries; the record's `detail` carries the MATCHING token per resolved state —
-  `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (RULING 5:
-  GAP-5 is CLOSED, three facts three tokens — the repaired sentence, which previously read one
-  collapsed token); NO session id is fabricated for a non-`present` state.
-  **FAILS IF:** the reply claims work, the app's window opens implicitly to "make it work", a
-  non-`present` state reads as success, a session id appears for an `absent`/`unestablished` target,
-  or ONE token is stamped for a different state (the collapse ruling 5 removed).
-  **Edge:** the target closing BETWEEN the dialog and the executor (the halt sentence per the re-read
-  state, carrying THAT state's token); a built-in app that is not mounted; an app id that is a reserved
-  built-in label; two different non-`present` states in one round, whose tokens must differ.
+- [ ] **F-RUN-13 `[live]` — a bound target that is not `present` runs nothing; the TERMINAL tier speaks the four-state resolver's tokens and the INSTALLED tier speaks the host's own reason.**
+  **TWO LEGS, ONE PER TIER, and they are different mechanisms by design (round-3 ruling).**
+
+  **Leg A — a TERMINAL run (`readRunBoundTarget`, `useOrderSkillDispatch.ts:811-824`).** Drive a run
+  addressed to a terminal session in each of the resolver's non-`present` states (never opened →
+  `absent`; a binding that cannot be established → `unestablished`; the session in another webview →
+  `unreachable`).
+  **Expected (tokens/entries unchanged; the SENTENCE re-cut in round 4):** the sentence is the TERMINAL
+  write path's OWN family — `terminalOrderRefusalReply(condition)` (`shared/order/orderReply.ts:202-235`,
+  the closed set), rendered by `refuseUnboundTerminal` (`useOrderSkillDispatch.ts:1280-1303`) — **not**
+  `orderRunUnaddressableReply` and **not** `orderRefusedUnknownReply`:
+  - `webview-unreachable` → `Nothing was typed - that terminal is open in its own window.`
+  - `absent` → `Nothing was typed - that terminal has no session open.`
+  - `unestablished` → `Nothing was typed - Fredo has no terminal to type into.`
+  (Those three are the shipped literals; the `Nothing was typed - ` prefix is
+  `TERMINAL_NOTHING_TYPED_PREFIX`.) Zero steps execute; no step was attempted, so
+  the record holds NO per-step entries; the record's `detail` carries the MATCHING token —
+  `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (ruling 5,
+  three facts three tokens); NO session id is fabricated for a non-`present` state.
+  *(Round-4 literal repair: the reply names were stale — the terminal write path deliberately speaks its
+  own family and never borrows the run family's sentences; the tokens, entries and no-session clauses are
+  unchanged and PASSED.)*
+
+  **Leg B — an INSTALLED run whose `installed-<id>` window is NOT open (RE-CUT, round 3).** The installed
+  tier has **no session**: its addressable state is its own window, and the host reports that truthfully
+  as `not-open` (`beacon.rs:1055-1060`). `readRunBoundTarget` returns `null` for any non-terminal run
+  (`:816`, `isTerminalAction`) — **the terminal-session resolver is NOT this tier's mechanism**, and
+  widening it would invent a session state machine for a window and perturb the terminal rows that
+  already PASS.
+  **Expected (the product's own observable):** the run records **`state: 'settled'`** (NOT
+  `not-started`), run-level `detail: 'report-unavailable'` with the host's reason **`not-open`** carried
+  verbatim through the reply/record path (`shared/app-agent/index.ts:377-389` → `runFailureToken`), and
+  **ONE `failed` entry per step** in the run (`failInstalledRun`, `useOrderSkillDispatch.ts:981-999`).
+  **Zero steps execute in the app**, its own window/mirror is unchanged, no grant is minted or consumed,
+  and no session id is fabricated anywhere.
+  **PIN (round 5, EXTENDED round 6 — the ordering, for the CLASS):** the ordering pin
+  `.opencode/tests/order-run/carrier-ask-order.ps1` prints `POPULATION: 4 row(s)`, four `PASS row` lines,
+  `CENSUS: 5 emit site(s)`, `CONTROL: 4/4` (with its containment leg), and `RESULT: PASS`; a late-armed
+  listener reddens Arm A with `failure:'step-timeout'`. The row proves the observation TODAY; the pin
+  proves the ORDERING tomorrow — every member of the request/reply class must ARM its reply listener
+  BEFORE it asks **and the emit must be NESTED in the registration's `.then()` continuation** (a fast host
+  answers in the same millisecond). The pin **reddens** if any member's emit precedes its listen, if an
+  emit sits outside its listen's `.then()` block, **or if the enumeration of emit sites grows or shrinks
+  without the population table moving** — so a refactor or a new un-armed pair reddens a durable row
+  instead of waiting for a slow host to hide the window again. Members: `readInstalledAppSnapshot`,
+  `runInstalledOrderSteps`, `readInstalledOrderDeclarations`, `gatherHostingSnapshots`.
+  **FAILS IF:** the record settles `not-started` (that is the CANCELLED shape, `F-RUN-3`), the detail is a
+  `target-*` token (that vocabulary belongs to Leg A), the entries are zero or one-for-many-steps, the
+  host's `not-open` reason is dropped or replaced by a run-specific one, a session id appears, or the
+  app's own window shows any change.
+  **Edge:** the window closing BETWEEN the dialog and the executor (the same settled shape, the same
+  token); an installed app that IS open (Leg B is not this row — that is `F-RUN-10`); a built-in app that
+  is not mounted; an app id that is a reserved built-in label. **History note (round 3):** this row
+  previously demanded the `target-*` tokens for an installed target, which the product cannot produce —
+  `target-*` is a TERMINAL-tier vocabulary, and a verdict must not read its absence as a defect.
 
 ## ST-7 — the documented contracts
 
@@ -338,14 +405,53 @@
 
 ## NFR — bounded, settling, buildable
 
-- [ ] **F-RUN-15 `[live]` — the installed leg is bounded and the turn still settles exactly once.**
-  **Expected:** with an installed app that never answers the run report, the run settles on
-  `INSTALLED_ORDER_RUN_TIMEOUT_MS` (**8000** ms) as a TYPED failure whose detail is the record token
-  `step-timeout` — never a silent success and never a hung turn; the turn emits exactly ONE `llm-done`
-  and one settle sentence; a second identical turn starts from a clean gate (no carried grant).
-  **FAILS IF:** the run hangs past 10 s, the timeout reads as `performed`, or two settle sentences
-  appear.
-  **Edge:** an app that answers `ok:false` with a `reason`; the timeout landing between two steps.
+- [ ] **F-RUN-15 `[live]` — a HEALTHY installed document that WITHHOLDS its report: the run settles on the HOST's bound (2000 ms), exactly once.**
+  **DRIVE (exact, and the only drill this row accepts):** install the regenerated `qa3433-notes` (the
+  archive carrying the withhold token — a stale install does NOT have the lever), open it, then drive ONE
+  confirmed run of the app-local step
+  **`notes.focus` with `arguments: { noteId: '__withhold-report__' }`** through the lever
+  (`FREDO_ORDER_SKILL_LEVER=1` + the script's one entry, emitted in-page through
+  `@tauri-apps/api/event` with an OBJECT payload — M-EMIT-STRINGIFY). The app **accepts** the instruction,
+  applies it, and **deliberately never calls `respond`**; the document stays healthy and keeps painting
+  (`build-order-fixtures.mjs`'s `WITHHOLD_TOKEN` branch). **Do not** close the window: a closed window is
+  `F-RUN-13` Leg B's drive and yields a different reading (`report-unavailable` / `not-open`).
+  **Expected — six readings, each receipted:**
+  1. **the step is APPLIED in the app's own window:** the app's mirror reads
+     **`QA3433-LOG steps=1 source=agent last=notes.focus outcome=held`** (read natively: the installed
+     window is unreachable by `tauri_webview_*`) — the instruction arrived, the app is not broken, it is
+     silent;
+  2. **the run settles on the host's bound:** `detail: 'step-timeout'`, **inside 4 s of submit**
+     (the host's `BEACON_TIMEOUT_MS = 2000`, `beacon.rs:148`, applied at `:1316`);
+  3. **ONE settle sentence** (the unanswered family's, keyed by the token `step-timeout` — never a second);
+  4. **ONE `llm-done`** for the turn;
+  5. **the ingress span is the TIP reading, not the historical one:** `telemetry_spans` for
+     `installed.beacon.ingress` on THIS drive reads **`reason: "timeout"`**, `accepted: false`,
+     **`payloadBytes: 0`**, and a **real nonce age `nonceAgeMs: 2000`** (a `-1` would be the `not-open`
+     branch, i.e. the wrong drive); the span's timestamp must be inside this drive's window;
+  6. **the next turn starts clean:** `readOrderGrants().length` is **0** after the settle and a second
+     identical turn paints a NEW confirmation (no carried grant).
+  **THE TWO LAYERS, so no verdict reads a false failure:**
+  - **deciding timer: `BEACON_TIMEOUT_MS = 2000`** (`beacon.rs:148`, applied at `:1316`). The receipt that
+    proves it is the ingress span above.
+  - **backstop, NOT the deciding timer: `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`**
+    (`shared/app-agent/index.ts:288`, documented at `:285-288`: *"BOTH legs, so the host always settles
+    first with a typed reason and this await is never the deciding timer"*). It is a real await for a
+    reply that never arrives at all — **not dead code and not a defect**, and a verdict that finds it
+    unexercised must NOT read that as a failure.
+  **FAILS IF:** the app's mirror shows `outcome=held` **absent** (the lever did not reach the document — a
+  stale archive, or the token misspelled), the mirror shows `steps=0` (nothing was dispatched), the run is
+  still unsettled 4 s after submit, the detail is not `step-timeout`, the ingress span reads `not-open` /
+  `nonceAgeMs:-1` (that is the wrong drive) or is missing, two settle sentences or two `llm-done` appear,
+  the outcome reads `performed`, a grant survives the settle, or `INSTALLED_ORDER_RUN_TIMEOUT_MS` is
+  reported as the deciding timer.
+  **Edge:** a healthy app that answers `ok:false` with a `reason` (settles early, still one sentence —
+  the opposite control); the withhold step landing as step 2 of a two-step run (the host still waits for
+  the report, then settles; the row's assertions are leg-level, not position-level); the token used on a
+  ROUTED action (`notes.create`) — it is **not** a lever there (only the app-local `notes.focus` honours
+  it), which is the control that the mode is reachable only through its reserved arg.
+  **History note (round 4):** this row was UNVERIFIED for two rounds because nothing could make a
+  HEALTHY child withhold; the instrument gap was QA's (the fixture had no such mode). The mode is a
+  reserved ARGUMENT VALUE, so the declared action set is unchanged (six) and `F-12.2`/`declared:6` hold.
 
 - [ ] **F-RUN-16 `[structural]` — build hygiene and no new dependency.**
   **Expected:** `cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml` — zero warnings (no new

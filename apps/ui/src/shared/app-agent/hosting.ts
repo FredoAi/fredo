@@ -99,9 +99,27 @@ export function gatherHostingSnapshots(
       })
       .then((stop) => {
         unlisten = stop;
-        if (settled) stop();
+        // ARM BEFORE ASK (Fix Plan round 6, ST-R6-1 — the round-5 carrier pattern).
+        // `listen` returns a promise, so the handler is registered only in the
+        // microtask after the call: an ask issued on the next statement leaves before
+        // the handler exists, and a host reply faster than that registration is
+        // dropped — leaving only the backstop, which reads exactly like "nothing
+        // gathered".
+        if (settled) {
+          stop();
+          return;
+        }
+        void adapterBridge.emit(HOSTING_GATHER_REQUEST_EVENT, {
+          requestId,
+          appIds,
+        } satisfies HostingGatherRequest);
+      })
+      .catch(() => {
+        // A registration that FAILED means the ask was never sent: settle this site's
+        // existing fallback value (`:93`) rather than letting the backstop decide.
+        // This site's result carries no token channel, so there is no token to widen
+        // here — see the round-6 verification comment's reported disagreement.
+        finish([]);
       });
-
-    void adapterBridge.emit(HOSTING_GATHER_REQUEST_EVENT, { requestId, appIds } satisfies HostingGatherRequest);
   });
 }

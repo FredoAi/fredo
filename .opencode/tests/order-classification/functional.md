@@ -250,19 +250,23 @@
   class is F-C17's supplied-surface leg.
   **FAIL if:** (a)/(b) ask, or a question is emitted with an empty `options` list.
 
-- [ ] **F-C12 (AC2 / R-2d) - `[static]` an ask halts the turn; later selections never run.**
-  `useOrderSkillDispatch.test.tsx` (re-cut pin 2: the block at `:610-651`). **Expected:** with a turn
-  open, an ask is followed by `wireframe.element.fill` -> the act is `kind: 'refused'` with the
-  unknown-refusal copy, the document is unchanged, no confirmation was published, and
-  `readOrderTurn()?.halted === true`.
-  **FAIL if:** the later act runs, a confirmation appears, or the reply describes a different condition
-  (the superseded sentence).
+- [ ] **F-C12 (AC2 / R-2d) - `[static]` an unresolved step refuses the RUN; nothing runs, and every step says so.** *(RE-CUT by Spec #3433 ST-3: the funnel's `readOrderTurn()?.halted` no longer exists — the turn state was retired in place, and the run's own record carries the verdict. The row's SUBJECT is unchanged.)*
+  Instrument: `useOrderSkillDispatch.test.tsx`, driving the LANDED `dispatchOrderSelections([...])` (the
+  run dispatcher) and reading `readOrderFlight()?.run` (the flight record). **Expected:** a TWO-step run
+  whose first action id does not resolve performs NOTHING — the document is unchanged, no confirmation
+  is published, and the reply is the shipped `orderRefusedUnknownReply` (a menu cannot re-author an
+  ordered list); `readOrderFlight()?.run` carries `state: 'settled'`, `gateDecision: 'refused-unknown'`
+  and **one `not-run` entry per step**. A **ONE-step** unknown run keeps the shipped ask
+  (`orderAskWhichActionReply`) — the landed `unknownRunDisposition` — with the same `not-run` record.
+  **FAIL if:** any step executes, a confirmation appears, the MULTI-step run asks a question instead of
+  refusing, or the record omits a step.
   **Control (green-green, stated so it is not overclaimed):** on the PRE-change tree the second
-  selection is also refused, because today's unknown refusal halts - so the halt leg alone is green in
-  both worlds. The row's DISCRIMINATOR is the first step: `ask` after the change, `refused` before it,
-  and the mutation that must redden the halt leg is deleting `turn.halted = true` from the ask arm.
-  **Edge:** a `read` -> `changing` chain in the same suite still runs (R-5b unchanged, the block at
-  `:451-607` stays green).
+  selection was also refused (the funnel's halt), so "nothing ran" is green in both worlds. The row's
+  DISCRIMINATOR is the RECORD SHAPE: pre-change there is no `run` record at all, and the mutation that
+  must redden it is recording `refused` (instead of `not-run`) for a step the gate never dispatched —
+  `F-RM-4`'s record-shape pin is the unit half of exactly that.
+  **Edge:** the unknown step at index 0 and at index 1 (both dominate the run's maximum); a `read` step
+  beside the unknown (the run is still `unknown`, never `read`); a one-step unknown run (the ask).
 
 ---
 

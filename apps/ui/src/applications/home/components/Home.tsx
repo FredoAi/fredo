@@ -19,6 +19,7 @@ import { useSecretCode } from '../../../shared/hooks/useSecretCode';
 import { DOOM_SECRET_CODE, useDoomMode, useDoomModeSkill } from '../../../shared/doom-mode';
 import { useAppOpenRequests } from '../hooks/useAppOpenRequests';
 import { useOrderSkillDispatch } from '../../../shared/order/useOrderSkillDispatch';
+import { useInstalledOrderPopulation } from '../../../shared/app-agent/useInstalledOrderPopulation';
 import { PgRecoveryBanner } from '../../postgres/components/PgRecoveryBanner';
 import type { FredoApplicationClass } from '../../../shared/classes/FredoApplicationClass';
 
@@ -224,6 +225,12 @@ const HomeDesktop: React.FC<HomeDesktopProps> = ({ registerOpenFeature }) => {
   // It owns only the `order` skill name, so the three shipped filters are
   // untouched and no second dispatch route exists.
   useOrderSkillDispatch();
+
+  // Spec #3433 ST-R3-2 — the installed-order population's ONLY production caller:
+  // it refreshes the installed store (the run's targetTier/hostingId) and registers
+  // every installed app's declared surface, so an installed order classifies and
+  // is addressable here in `main` — the one tree that dispatches a turn.
+  useInstalledOrderPopulation();
 
   // Keep the refs in sync so transition callbacks always call the latest version,
   // and register the presentation-aware opener with the Home-level ref so the

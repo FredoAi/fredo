@@ -5,12 +5,15 @@
 //! The **declaration contract** of an installed application's order surface
 //! (Spec #3291, slice 1 — "declaration & reach; NOTHING ACTS"):
 //!
-//! * [`InstalledOrderAction`] — the row an author declares, mirroring the
+//! * [`InstalledOrderAction`] — the row an author declares: the field set the
 //!   frontend's `FredoOrderAction` (`apps/ui/src/shared/order/orderActions.ts`)
-//!   EXACTLY, and carrying **no routing field** (D-10): a `capability` /
-//!   `hostAction` key would be "accepted consent" for something no leg reads,
-//!   the exact failure this module's own unknown-key rule forbids. The act leg's
-//!   routing is #3433's to add under its own capability-major change.
+//!   carries, PLUS the **routing key** `hostAction` that Spec #3433 (the act leg)
+//!   adds at `manifestVersion: 3`. The routing target is the DECLARATION's datum,
+//!   never the model's — a capability-bearing step relays to the host action the
+//!   package named, and only a [`DISPATCH_TABLE`] row is dispatchable at all.
+//!   #3291's D-10 deliberately left the key out of v2 ("a routing field no leg
+//!   reads would look accepted consent"); this slice is the leg that reads it, so
+//!   the key lands behind its own version bump (`3`) and v2 keeps its exact seven.
 //! * [`read_order_actions`] — the ONE declarability rule, with FOUR readers over
 //!   ONE generated artifact (G-494): this validator, the generated authoring
 //!   schema, the authoring kit and the frontend registrar. The vocabulary arrays
@@ -23,12 +26,15 @@
 //!
 //! # Version gate
 //!
-//! `capabilities.orderActions` is legal **only** at `manifestVersion: 2`. The
-//! legality is enforced by the version-dependent capability key set
-//! ([`super::manifest::capability_keys_for`]), so a v1 package carrying the key
+//! `capabilities.orderActions` is legal **only** at `manifestVersion >= 2`, and a
+//! row's `hostAction` only at `manifestVersion >= 3`. Legality is enforced by the
+//! version-dependent CAPABILITY key set ([`super::capability_keys_for`]) and the
+//! version-dependent ROW key set ([`order_action_keys_for`]), so a v1 package
+//! carrying the capability key — or a v2 package carrying a row's routing key —
 //! is refused with the EXISTING [`InstalledAppRefusalCode::ManifestUnknownField`]
-//! code at the exact path `capabilities.orderActions` — no new refusal code is
-//! added (the set stays frozen at 22).
+//! code at the exact path (`capabilities.orderActions`,
+//! `capabilities.orderActions[i].hostAction`): no new refusal code is added (the
+//! set stays frozen at 22).
 //!
 //! # The ONE declarability rule
 //!
@@ -40,7 +46,11 @@
 //!   consequence (an un-warnable irreversible action cannot ship);
 //! * action ids are unique within the package;
 //! * every argument carries a non-empty, unique `name`, a `type` ∈
-//!   `string | number | boolean`, and a boolean `required`.
+//!   `string | number | boolean`, and a boolean `required`;
+//! * `hostAction`, when present, MUST name a [`DISPATCH_TABLE`] action — an empty
+//!   or unknown routing target is refused (an unroutable declaration is the
+//!   "accepted consent" this module exists to prevent). The key is OPTIONAL: a row
+//!   without it is an **app-local step** the package's own code applies.
 //!
 //! An invalid row is refused with [`InstalledAppRefusalCode::ManifestInvalidField`]
 //! naming the exact field path (`capabilities.orderActions[i].<field>`); an
@@ -52,17 +62,23 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::super::dispatch::DISPATCH_TABLE;
 use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
 
-/// The capability key that declares an order surface (`manifestVersion: 2` only).
+/// The capability key that declares an order surface (`manifestVersion: 2` and
+/// later).
 pub const MANIFEST_ORDER_ACTIONS_KEY: &str = "orderActions";
 
 /// The dotted path every declaration row is refused at.
 pub const CAPABILITIES_ORDER_ACTIONS: &str = "capabilities.orderActions";
 
-/// Every key one `capabilities.orderActions[i]` object defines. Closed: an
-/// unknown key is refused at its exact path, because a declaration this build
-/// does not read must never look accepted.
+/// Every key one `capabilities.orderActions[i]` object defines at
+/// `manifestVersion: 2` — the SHIPPED set #3291 closed. Closed: an unknown key is
+/// refused at its exact path, because a declaration this build does not read must
+/// never look accepted.
+///
+/// `manifestVersion: 3` extends it by exactly ONE key
+/// ([`MANIFEST_ORDER_ACTION_HOST_ACTION_KEY`]) — see [`order_action_keys_for`].
 pub const MANIFEST_ORDER_ACTION_KEYS: [&str; 7] = [
     "id",
     "label",
@@ -73,10 +89,47 @@ pub const MANIFEST_ORDER_ACTION_KEYS: [&str; 7] = [
     "args",
 ];
 
+/// The row's **routing key** (`manifestVersion: 3` and later, Spec #3433): the
+/// host action a capability-bearing step relays to.
+///
+/// It is the DECLARATION's datum — the host resolves the routing target from the
+/// manifest, never from a model-supplied payload — and it must name a
+/// [`DISPATCH_TABLE`] row to be dispatchable at all.
+pub const MANIFEST_ORDER_ACTION_HOST_ACTION_KEY: &str = "hostAction";
+
+/// The first `manifestVersion` that defines
+/// [`MANIFEST_ORDER_ACTION_HOST_ACTION_KEY`].
+pub const MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION: u32 = 3;
+
+/// The keys one `capabilities.orderActions[i]` object defines for a given
+/// `manifestVersion`.
+///
+/// v2 defines the shipped seven; v3 adds `hostAction`. Same discipline as
+/// [`super::capability_keys_for`]: the set is CLOSED per version, so the key is
+/// refused with [`InstalledAppRefusalCode::ManifestUnknownField`] at its exact
+/// path on every version that does not define it — the shipped code, none added.
+pub fn order_action_keys_for(manifest_version: u32) -> Vec<&'static str> {
+    let mut keys = MANIFEST_ORDER_ACTION_KEYS.to_vec();
+    if manifest_version >= MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION {
+        keys.push(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY);
+    }
+    keys
+}
+
+/// The host actions a row's `hostAction` may name, in [`DISPATCH_TABLE`]'s order.
+///
+/// Derived from the dispatcher's own table so the validator, the generated
+/// authoring schema and the kit publish ONE vocabulary (G-494) — a name this
+/// build cannot dispatch is refused at install rather than at the first act.
+pub fn dispatchable_host_actions() -> Vec<&'static str> {
+    DISPATCH_TABLE.iter().map(|(action, _)| *action).collect()
+}
+
 /// The keys one declaration row MUST carry. `consequence` is deliberately
 /// absent: the declarability rule makes it required for an irreversible
 /// non-`read` row and forbidden for a `read` row, so it can never be a plain
-/// `required` entry.
+/// `required` entry. `hostAction` is absent for the same reason in the other
+/// direction: it is OPTIONAL, and a row without it is an app-local step.
 pub const MANIFEST_ORDER_ACTION_REQUIRED_KEYS: [&str; 6] =
     ["id", "label", "description", "risk", "undoable", "args"];
 
@@ -135,9 +188,10 @@ pub enum InstalledOrderArgumentType {
 
 /// One action an installed application declares.
 ///
-/// The field set mirrors the frontend's `FredoOrderAction` EXACTLY (D-10) —
-/// `id, label, description, risk, undoable, consequence?, args` — and carries no
-/// routing field. The type is ALSO written into the canonical
+/// The field set is the frontend's `FredoOrderAction` EXACTLY
+/// (`id, label, description, risk, undoable, consequence?, args`) at
+/// `manifestVersion: 2`, extended at `manifestVersion: 3` by the optional routing
+/// key `hostAction` (Spec #3433). The type is ALSO written into the canonical
 /// `<id>/manifest.json`, so its wire names are the manifest's own (`camelCase`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -158,6 +212,12 @@ pub struct InstalledOrderAction {
     pub consequence: Option<String>,
     /// The declared arguments (empty when the action takes none).
     pub args: Vec<InstalledOrderActionArgument>,
+    /// The routing key (`manifestVersion: 3` only): the [`DISPATCH_TABLE`] action
+    /// a capability-bearing step relays to. `None` — the key is absent — is an
+    /// **app-local** step the package's own code applies. An unset optional is an
+    /// ABSENT key, never `null` (G-413).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_action: Option<String>,
 }
 
 
@@ -172,11 +232,14 @@ pub struct InstalledOrderAction {
 /// `capabilities` and `highRisk`) — declares zero actions. `Some(vec![])` is the
 /// declared-empty form; both mean "declares nothing" and both are legal.
 ///
-/// The caller ([`super::manifest::read_capabilities`]) has already refused the
-/// key itself on a v1 manifest through the version-dependent capability key set,
-/// so this reader only ever sees a key the declared version defines.
+/// The caller ([`super::read_capabilities`]) has already refused the key itself on
+/// a v1 manifest through the version-dependent capability key set, so this reader
+/// only ever sees a key the declared version defines. `manifest_version` is the
+/// version the PACKAGE declared (never the accepted set): it selects the ROW key
+/// set, so a v2 row carrying `hostAction` is refused as an unknown field.
 pub fn read_order_actions(
     capabilities: &Map<String, Value>,
+    manifest_version: u32,
 ) -> InstalledAppResult<Option<Vec<InstalledOrderAction>>> {
     let Some(value) = capabilities.get(MANIFEST_ORDER_ACTIONS_KEY) else {
         return Ok(None);
@@ -195,7 +258,7 @@ pub fn read_order_actions(
     let mut actions: Vec<InstalledOrderAction> = Vec::with_capacity(rows.len());
     let mut seen: Vec<String> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let action = read_order_action(index, row)?;
+        let action = read_order_action(index, row, manifest_version)?;
         if seen.contains(&action.id) {
             return Err(row_refusal(
                 &format!("{CAPABILITIES_ORDER_ACTIONS}[{index}].id"),
@@ -211,7 +274,11 @@ pub fn read_order_actions(
 
 /// One declaration row: shape, then the declarability rule, naming the exact
 /// path of the first failure.
-fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledOrderAction> {
+fn read_order_action(
+    index: usize,
+    row: &Value,
+    manifest_version: u32,
+) -> InstalledAppResult<InstalledOrderAction> {
     let path = format!("{CAPABILITIES_ORDER_ACTIONS}[{index}]");
 
     let Value::Object(object) = row else {
@@ -220,7 +287,12 @@ fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledO
             format!("{path} must be an action declaration object (found {row})"),
         ));
     };
-    reject_unknown_keys(object, &MANIFEST_ORDER_ACTION_KEYS, &path)?;
+    reject_unknown_keys(
+        object,
+        &order_action_keys_for(manifest_version),
+        &path,
+        manifest_version,
+    )?;
 
     let id = read_string(object, "id", &format!("{path}.id"))?;
     if id.trim().is_empty() {
@@ -330,7 +402,9 @@ fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledO
 
     let args_path = format!("{path}.args");
     let args = match object.get("args") {
-        Some(Value::Array(entries)) => read_order_action_arguments(entries, &args_path)?,
+        Some(Value::Array(entries)) => {
+            read_order_action_arguments(entries, &args_path, manifest_version)?
+        }
         Some(other) => {
             return Err(row_refusal(
                 &args_path,
@@ -345,6 +419,11 @@ fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledO
         }
     };
 
+    // The routing key is decided LAST so EVERY #3291 refusal keeps its exact
+    // precedence: a package that was refused before this slice is refused at the
+    // same path and with the same code (the shipped rule moved for nobody).
+    let host_action = read_host_action(object, &path, manifest_version)?;
+
     Ok(InstalledOrderAction {
         id,
         label,
@@ -353,7 +432,64 @@ fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledO
         undoable,
         consequence,
         args,
+        host_action,
     })
+}
+
+/// One row's optional `hostAction` — the routing key, defined at
+/// [`MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION`] and later.
+///
+/// Absent (or an explicit `null`, treated as absent like `consequence`) is the
+/// **app-local** step: the host dispatches the host-named DOM event and the
+/// package's own code applies it. A present value must be a NON-EMPTY name of a
+/// [`DISPATCH_TABLE`] action — an empty or unknown routing target would be a
+/// declaration the act leg can never honour, i.e. "accepted consent" for nothing.
+///
+/// On a version that does not define the key the caller has already refused it as
+/// an unknown field, so this reader returns `None` there rather than re-reading it.
+fn read_host_action(
+    object: &Map<String, Value>,
+    path: &str,
+    manifest_version: u32,
+) -> InstalledAppResult<Option<String>> {
+    if manifest_version < MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION {
+        return Ok(None);
+    }
+
+    let host_action_path = format!("{path}.{MANIFEST_ORDER_ACTION_HOST_ACTION_KEY}");
+    let host_action = match object.get(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => {
+            return Err(row_refusal(
+                &host_action_path,
+                format!("{host_action_path} must be a string when present (found {other})"),
+            ))
+        }
+    };
+
+    if host_action.trim().is_empty() {
+        return Err(row_refusal(
+            &host_action_path,
+            format!(
+                "{host_action_path} must name a host action; an empty routing target is not a \
+                 routing target"
+            ),
+        ));
+    }
+
+    let dispatchable = dispatchable_host_actions();
+    if !dispatchable.contains(&host_action.as_str()) {
+        return Err(row_refusal(
+            &host_action_path,
+            format!(
+                "{host_action_path} \"{host_action}\" is not an action this host can dispatch; the \
+                 dispatchable actions are {dispatchable:?}"
+            ),
+        ));
+    }
+
+    Ok(Some(host_action))
 }
 
 /// One row's `args`: every argument named, uniquely, with a declared type and a
@@ -361,6 +497,7 @@ fn read_order_action(index: usize, row: &Value) -> InstalledAppResult<InstalledO
 fn read_order_action_arguments(
     entries: &[Value],
     args_path: &str,
+    manifest_version: u32,
 ) -> InstalledAppResult<Vec<InstalledOrderActionArgument>> {
     let mut arguments: Vec<InstalledOrderActionArgument> = Vec::with_capacity(entries.len());
 
@@ -372,7 +509,12 @@ fn read_order_action_arguments(
                 format!("{path} must be an argument declaration object (found {entry})"),
             ));
         };
-        reject_unknown_keys(object, &MANIFEST_ORDER_ACTION_ARGUMENT_KEYS, &path)?;
+        reject_unknown_keys(
+            object,
+            &MANIFEST_ORDER_ACTION_ARGUMENT_KEYS,
+            &path,
+            manifest_version,
+        )?;
 
         let name_path = format!("{path}.name");
         let name = read_string(object, "name", &name_path)?;
@@ -435,10 +577,15 @@ fn read_order_action_arguments(
 
 /// Refuse any key in `object` that `allowed` does not define, naming the exact
 /// path (`<owner>.<key>`).
+///
+/// `declared_version` is the version the PACKAGE declared — never the accepted
+/// set — so the detail names the version that did not recognise the key, exactly
+/// as the capability-level scan does (`manifest.rs::reject_unknown_keys`).
 fn reject_unknown_keys(
     object: &Map<String, Value>,
     allowed: &[&str],
     owner_path: &str,
+    declared_version: u32,
 ) -> InstalledAppResult<()> {
     for key in object.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -446,7 +593,8 @@ fn reject_unknown_keys(
                 InstalledAppRefusalCode::ManifestUnknownField,
                 format!("{owner_path}.{key}"),
                 format!(
-                    "{owner_path} carries the unknown field \"{key}\"; it defines exactly {allowed:?}"
+                    "{owner_path} carries the unknown field \"{key}\"; manifestVersion \
+                     {declared_version} defines exactly {allowed:?}"
                 ),
             ));
         }
@@ -512,7 +660,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The canonical capabilities object a v2 manifest carries.
+    /// The `manifestVersion` every #3291 row pin was authored at.
+    const V2: u32 = 2;
+    /// The version that defines the routing key.
+    const V3: u32 = 3;
+
+    /// The canonical capabilities object a manifest carries.
     fn capabilities_with(row: Value) -> Map<String, Value> {
         capabilities_with_rows(json!([row]))
     }
@@ -533,8 +686,19 @@ mod tests {
         })
     }
 
+    /// The shipped v2 row plus its routing key.
+    fn routed_row(id: &str, host_action: Value) -> Value {
+        let mut row = valid_row(id);
+        row["hostAction"] = host_action;
+        row
+    }
+
     fn refusal(capabilities: &Map<String, Value>) -> InstalledAppError {
-        read_order_actions(capabilities).expect_err("expected a refusal")
+        read_order_actions(capabilities, V2).expect_err("expected a refusal")
+    }
+
+    fn refusal_at(capabilities: &Map<String, Value>, version: u32) -> InstalledAppError {
+        read_order_actions(capabilities, version).expect_err("expected a refusal")
     }
 
     #[test]
@@ -548,18 +712,60 @@ mod tests {
         assert_eq!(MANIFEST_ORDER_ACTION_KEYS.len(), 7);
         assert_eq!(MANIFEST_ORDER_ACTION_REQUIRED_KEYS.len(), 6);
         assert!(!MANIFEST_ORDER_ACTION_REQUIRED_KEYS.contains(&"consequence"));
+        assert!(
+            !MANIFEST_ORDER_ACTION_REQUIRED_KEYS.contains(&MANIFEST_ORDER_ACTION_HOST_ACTION_KEY),
+            "the routing key is OPTIONAL: a row without it is the app-local step"
+        );
+    }
+
+    /// The row key set is VERSION-DEPENDENT and derived from ONE shipped array —
+    /// v2 keeps its exact seven (#3291's regression set), v3 adds exactly one.
+    #[test]
+    fn the_row_key_sets_are_version_dependent() {
+        assert_eq!(
+            order_action_keys_for(V2),
+            MANIFEST_ORDER_ACTION_KEYS.to_vec(),
+            "v2 defines exactly the shipped seven row keys"
+        );
+        let mut v3 = MANIFEST_ORDER_ACTION_KEYS.to_vec();
+        v3.push(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY);
+        assert_eq!(
+            order_action_keys_for(V3),
+            v3,
+            "v3 adds exactly one row key: hostAction"
+        );
+        assert_eq!(order_action_keys_for(V3).len(), 8);
+        assert_eq!(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY, "hostAction");
+        assert_eq!(MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION, 3);
+    }
+
+    /// The routing vocabulary is the DISPATCHER's table, in its order — one
+    /// source, so the validator, the generated schema and the kit cannot drift.
+    #[test]
+    fn the_dispatchable_host_actions_are_the_dispatch_table_in_order() {
+        let actions = dispatchable_host_actions();
+        assert_eq!(
+            actions,
+            DISPATCH_TABLE
+                .iter()
+                .map(|(action, _)| *action)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(actions.len(), 8, "the shipped table is eight rows");
+        assert_eq!(actions[0], "application_data_read");
+        assert_eq!(actions[7], "spawn_terminal_session");
     }
 
     #[test]
     fn an_absent_key_declares_nothing_and_an_explicit_null_is_inert() {
         let mut capabilities = json!({ "version": 1 });
         assert_eq!(
-            read_order_actions(capabilities.as_object().expect("object")).expect("absent"),
+            read_order_actions(capabilities.as_object().expect("object"), V3).expect("absent"),
             None
         );
         capabilities["orderActions"] = Value::Null;
         assert_eq!(
-            read_order_actions(capabilities.as_object().expect("object")).expect("null"),
+            read_order_actions(capabilities.as_object().expect("object"), V3).expect("null"),
             None
         );
     }
@@ -567,7 +773,9 @@ mod tests {
     #[test]
     fn an_empty_declared_list_reads_as_zero_actions() {
         let capabilities = capabilities_with_rows(json!([]));
-        let declared = read_order_actions(&capabilities).expect("empty list").expect("declared");
+        let declared = read_order_actions(&capabilities, V2)
+            .expect("empty list")
+            .expect("declared");
         assert!(declared.is_empty());
     }
 
@@ -577,7 +785,9 @@ mod tests {
             valid_row("notes.first"),
             valid_row("notes.second")
         ]));
-        let declared = read_order_actions(&capabilities).expect("two rows").expect("declared");
+        let declared = read_order_actions(&capabilities, V2)
+            .expect("two rows")
+            .expect("declared");
         assert_eq!(
             declared.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             ["notes.first", "notes.second"]
@@ -737,7 +947,9 @@ mod tests {
     #[test]
     fn a_valid_row_serializes_the_exact_record_shape() {
         let capabilities = capabilities_with(valid_row("notes.create"));
-        let declared = read_order_actions(&capabilities).expect("valid").expect("declared");
+        let declared = read_order_actions(&capabilities, V2)
+            .expect("valid")
+            .expect("declared");
         let encoded = serde_json::to_value(&declared[0]).expect("serialize");
         let mut keys: Vec<&str> = encoded
             .as_object()
@@ -750,6 +962,13 @@ mod tests {
         assert!(
             !encoded.as_object().expect("object").contains_key("consequence"),
             "an unset consequence is an ABSENT key, never null"
+        );
+        assert!(
+            !encoded
+                .as_object()
+                .expect("object")
+                .contains_key(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY),
+            "an app-local row (no hostAction) serializes NO hostAction key, never null"
         );
         assert_eq!(encoded["risk"], json!("changing"));
         assert_eq!(encoded["args"][0]["type"], json!("string"));
@@ -766,13 +985,132 @@ mod tests {
             "consequence": "Every note is deleted as soon as you confirm; this cannot be undone.",
             "args": []
         }));
-        let declared = read_order_actions(&capabilities).expect("valid").expect("declared");
+        let declared = read_order_actions(&capabilities, V2)
+            .expect("valid")
+            .expect("declared");
         let encoded = serde_json::to_value(&declared[0]).expect("serialize");
         assert_eq!(
             encoded["consequence"],
             json!("Every note is deleted as soon as you confirm; this cannot be undone.")
         );
         assert_eq!(encoded["args"], json!([]));
+    }
+
+    // ── The routing key (Spec #3433, ST-1) ────────────────────────────────
+
+    /// F-17(a)/(d) — a v3 row CARRIES its routing key, and the serialized record
+    /// carries it (present) or omits it entirely (absent) — G-413.
+    #[test]
+    fn a_v3_row_carries_its_routing_key_onto_the_record() {
+        let capabilities = capabilities_with(routed_row("notes.create", json!("application_data_write")));
+        let declared = read_order_actions(&capabilities, V3)
+            .expect("a v3 routed row installs")
+            .expect("declared");
+        assert_eq!(
+            declared[0].host_action.as_deref(),
+            Some("application_data_write")
+        );
+
+        let encoded = serde_json::to_value(&declared[0]).expect("serialize");
+        assert_eq!(
+            encoded[MANIFEST_ORDER_ACTION_HOST_ACTION_KEY],
+            json!("application_data_write"),
+            "the PRESENT key serializes in the manifest's own camelCase spelling"
+        );
+
+        // The app-local form: a v3 row WITHOUT the key is legal, and the record
+        // carries no key at all — absent, never null (G-413 / F-17(d)).
+        let app_local = capabilities_with(valid_row("notes.focus"));
+        let declared = read_order_actions(&app_local, V3)
+            .expect("a v3 row without a routing key is the app-local step")
+            .expect("declared");
+        assert_eq!(declared[0].host_action, None);
+        let encoded = serde_json::to_value(&declared[0]).expect("serialize");
+        assert!(
+            !encoded
+                .as_object()
+                .expect("object")
+                .contains_key(MANIFEST_ORDER_ACTION_HOST_ACTION_KEY),
+            "a performed app-local row must not carry a null hostAction key"
+        );
+    }
+
+    /// F-17(a) — a v2 package carrying the routing key is the SHIPPED
+    /// `ManifestUnknownField` at the exact path. This is the mutation the QA row
+    /// names: if v2's key set gains `hostAction`, this pin reddens.
+    #[test]
+    fn a_v2_row_carrying_the_routing_key_is_an_unknown_field_at_its_path() {
+        let capabilities =
+            capabilities_with(routed_row("notes.create", json!("application_data_write")));
+        let error = refusal_at(&capabilities, V2);
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestUnknownField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.orderActions[0].hostAction"),
+            "the refusal names the ROW key path, not the capability path"
+        );
+        assert!(
+            error.detail.contains("manifestVersion 2 "),
+            "the detail names the DECLARED version: {}",
+            error.detail
+        );
+    }
+
+    /// F-17(a) — an unknown routing target is the shipped `ManifestInvalidField`
+    /// at the row key's path, and a blank one is refused too (an empty routing
+    /// target is not a routing target).
+    #[test]
+    fn a_routing_key_outside_the_dispatch_table_is_refused_at_its_path() {
+        for host_action in [
+            json!("application_data_read_all"),
+            json!("installed_app_invoke"),
+            json!(""),
+            json!("   "),
+            json!(" application_data_read"),
+        ] {
+            let capabilities = capabilities_with(routed_row("notes.create", host_action.clone()));
+            let error = refusal_at(&capabilities, V3);
+            assert_eq!(
+                error.code,
+                InstalledAppRefusalCode::ManifestInvalidField,
+                "{host_action:?} must be an invalid field, not an unknown key"
+            );
+            assert_eq!(
+                error.field.as_deref(),
+                Some("capabilities.orderActions[0].hostAction"),
+                "{host_action:?} must be refused at the routing key's path"
+            );
+        }
+
+        // A NON-STRING routing target is refused at the same path.
+        let capabilities = capabilities_with(routed_row("notes.create", json!({ "action": "x" })));
+        let error = refusal_at(&capabilities, V3);
+        assert_eq!(error.code, InstalledAppRefusalCode::ManifestInvalidField);
+        assert_eq!(
+            error.field.as_deref(),
+            Some("capabilities.orderActions[0].hostAction")
+        );
+    }
+
+    /// The routing key is the DECLARATION's datum per row: two rows may name the
+    /// same host action (F-17's edge case), and naming a legal-but-not-an-order
+    /// action (`application_data_declare`) is accepted — the table decides.
+    #[test]
+    fn two_rows_may_share_a_routing_key() {
+        let capabilities = capabilities_with_rows(json!([
+            routed_row("notes.create", json!("application_data_write")),
+            routed_row("notes.declare", json!("application_data_declare"))
+        ]));
+        let declared = read_order_actions(&capabilities, V3)
+            .expect("a shared routing key is legal")
+            .expect("declared");
+        assert_eq!(
+            declared
+                .iter()
+                .map(|row| row.host_action.as_deref().expect("routed"))
+                .collect::<Vec<_>>(),
+            ["application_data_write", "application_data_declare"]
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ lock, a temp dir or a helper module: each one can be run, re-run and reviewed on
 | `fixtures/build-package-fixtures.mjs` | **ST-2** | the seven install-validation packages — valid, no-manifest, bad-manifest, zip-slip, hash-tamper, `engines.fredo`-incompatible, reserved-`__fredo/` — plus its committed expected-output manifest naming each id and the refusal code it drives |
 | `fixtures/build-behaviour-fixtures.mjs` | **ST-7** | the five behaviour apps (+ one optional variant) + `behaviour-fixtures.expected.json` |
 | `fixtures/build-capability-fixtures.mjs` | **QA Expert (#3146)** | **eleven capability packages** (ten capability packages + the `qa3146-mirror-control` negative control). **Every openable one is SELF-DRIVING** — see §6 |
+| `fixtures/build-order-fixtures.mjs` | **QA Expert (#3433)** | **two order-surface packages** — `qa3433-notes` (`manifestVersion: 3`, SIX declared order actions, self-driving) and `qa3433-notes-v2-routed` (the F-12.2(b) BEFORE-world archive) — plus `order-fixtures.expected.json`. **See §7** |
 
 Both write to a gitignored output directory under `.opencode/tmp/3147/fixtures/` and print the
 output directory plus every produced file name and its sha256.
@@ -537,3 +538,95 @@ knowingly-false expectation). Any failure exits non-zero.
 2. A **host-side child read/inject path** (a bridge that can read or drive an `installed-*` document)
    is a **Toolsmith** item. It is routed and **non-gating this round** — no row blocks on it, and no
    row may be answered by an improvised one-off script.
+
+---
+
+## 7. The order-surface fixtures (`build-order-fixtures.mjs`, QA Expert / #3433)
+
+A **fourth** independent generator. It exists because neither candidate sibling could emit these
+packages: `build-behaviour-fixtures.mjs:68` and `build-capability-fixtures.mjs:2346` each **hard-pin
+`manifestVersion === 1`** as their own family's self-check, and D-1 is a `manifestVersion: 3` package;
+the behaviour generator also emits no `capabilities` object at all. Relaxing either pin would weaken
+another family's gate, so the v3 validator lives here, mirroring the parser's constants.
+
+### The two packages
+
+Read the ids, the declaration table and the refusal code/field from
+**`fixtures/order-fixtures.expected.json`**, never from this section.
+
+| Package | What it is |
+|---|---|
+| `qa3433-notes` | `manifestVersion: 3`, `capabilities.version: 1`, `capabilities.data.tables [{notes}]` (with its `primaryKey`/`columns` — the parser requires both), `capabilities.highRisk ["high-risk.database-query"]`, and **SIX** declared order actions. **Self-driving**: renders `[data-qa3433-notes]` (note count, titles, last action, last outcome, focus, archive) and `[data-qa3433-log]`, applies app-local steps itself and relays capability-bearing steps through `window.__FREDO_INSTALLED__.invoke(hostAction, args)`. |
+| `qa3433-notes-v2-routed` | **F-12.2(b)'s BEFORE-world archive**: the SAME manifest at `manifestVersion: 2` with `hostAction` LEFT IN PLACE, so the shipped parser refuses it as `manifest_unknown_field` at `capabilities.orderActions[0].hostAction`. |
+
+### The six declarations (why six, not five)
+
+| id | risk | undoable | hostAction | consequence |
+|---|---|---|---|---|
+| `notes.list` | `read` | false | `application_data_read` | — (forbidden on a `read` row) |
+| `notes.query` | `read` | false | `db_query_execute` | — (consent-gated: needs the declared `high-risk.database-query`) |
+| `notes.create` | `changing` | true | `application_data_write` | — |
+| `notes.purge` | `destructive` | false | `application_data_delete` | `Every note in this app is deleted, permanently.` |
+| `notes.archive-purge` | `destructive` | false | **none — app-local** | `Every archived note is removed for good; the archive cannot be rebuilt.` |
+| `notes.focus` | `changing` | true | **none — app-local** | — |
+
+The sixth row is not padding: `F-CF-2` asserts **two irreversible steps whose sentences are DISTINCT**,
+because with one sentence the row's own named mutation (`consequences[0]`) cannot redden. The
+generator's catalog self-check pins that the two sentences are non-empty and distinct, that both step
+kinds exist (one routed row, one app-local row), that `notes.query` routes to `db_query_execute`, and
+that the package declares the high-risk capability that makes it consent-gated.
+
+### Running it — the TESTER executes, QA authors
+
+QA authors this file and **cannot execute `node`**. The tester runs it through the allowed wrapper:
+
+```powershell
+# 1 — pin the bytes ONCE on this checkout (writes order-fixtures.expected.json with its sha256s,
+#     then commit that manifest — it is the drift pin every later run compares against)
+powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installable-apps/fixtures/build-order-fixtures.mjs --write-expected"
+
+# 2 — the gate: rebuild, re-run every self-check, and compare against the committed pin
+powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installable-apps/fixtures/build-order-fixtures.mjs --verify"
+```
+
+Until step 1 has run, `--verify` **refuses with exit 2** (`NOT PINNED: …`) rather than passing on
+unpinned bytes — a gate that cannot fail is not a gate. The committed manifest as authored carries
+`"pinned": false` and `sha256: null`, which is exactly that state.
+
+The install and open legs go through the product's own bridge (the MCP bridge drops command args on
+this version, so `installed_app_install` would open a picker instead):
+
+```js
+window.__TAURI_INTERNALS__.invoke('installed_app_install', { archivePath: '<abs path to qa3433-notes-1.0.0.zip>' })
+window.__TAURI_INTERNALS__.invoke('installed_app_open', { appId: 'qa3433-notes' })
+```
+
+### What it is NOT here to prove
+
+Install validation (`build-package-fixtures.mjs`), crash/hang/retry behaviour
+(`build-behaviour-fixtures.mjs`) and the capability matrix (`build-capability-fixtures.mjs`) stay in
+their own families. This generator's subject is the **declared order surface** and the step contract:
+one `fredo-order-step` CustomEvent per step, `respond({status, detail})` for the outcome, and the
+capability relay through the one existing channel.
+
+### The self-checks that run on every build (and can redden)
+
+Catalog: the closed 8-key v3 row set, the 6 required keys, `hostAction` in the 8 dispatchable names,
+risk in the three declarable classes, `read` ⇒ `undoable:false` and no consequence, irreversible ⇒
+non-empty consequence, declared args unique/typed/required, **the two irreversible sentences DISTINCT**
+(`F-CF-2`'s discriminator), one routed and one app-local row, `notes.query` → `db_query_execute`,
+`capabilities.version`/`data.tables`/`highRisk`, and the ids `qa3433-notes` + `qa3433-notes-v2-routed`
+with the v2 row still carrying `hostAction`.
+
+Archive: entry order and CRCs, the archived manifest equals the object written, `mount` exported, every
+declared action named in the module, and the mirror/step/relay needles present.
+
+**The emitted module is PARSED, not just grepped.** `main.js` is compiled with `new Function(...)` over
+its body with the `export` keywords stripped — compile-only, nothing executes — so a broken brace, an
+unterminated string or a stray template delimiter in the generated app source fails the build instead of
+failing the first mount. This gate exists because a Markdown backtick inside the app source's own
+comments once turned ordinary prose into an interpolation and the file stopped parsing: an even backtick
+COUNT is not balance, and only a parser can prove it.
+
+**Determinism** is asserted in-process on every build: each archive is built twice and the sha256s
+compared, so a clock or a random value anywhere in the bodies reddens immediately.

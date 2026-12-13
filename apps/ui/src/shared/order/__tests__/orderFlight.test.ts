@@ -26,12 +26,16 @@ import {
   ORDER_FLIGHT_STATES,
   awaitOrderConfirmation,
   beginOrderFlight,
+  beginOrderRunRecord,
   clearOrderFlight,
   readOrderFlight,
+  recordOrderRunEntry,
   resetOrderFlightForTests,
   settleOrderFlight,
+  settleOrderRunRecord,
   subscribeOrderFlight,
 } from '../orderFlight';
+import { buildOrderRun, type OrderRun, type OrderRunStep } from '../orderRun';
 import {
   clearPlacement,
   placeFredo,
@@ -275,5 +279,117 @@ describe('orderFlight — the published state vocabulary', () => {
     // text renders `Working in <App>…` while Fredo waits for the user (D4).
     expect(clarified?.text).not.toBe('');
     expect(clarified?.text.endsWith('?')).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-2b — the RUN-LEVEL detail token (F-RUN-13 / RULING 5)         */
+/* ------------------------------------------------------------------------- */
+
+/** A built run addressed at `notes-app` (the record only needs its identity). */
+function runForNotes(step: Partial<OrderRunStep> = {}): OrderRun {
+  const built = buildOrderRun({
+    appId: 'notes-app',
+    appName: 'Notes',
+    hostingId: 'hosting-1',
+    steps: [
+      {
+        index: 0,
+        actionId: 'notes.purge',
+        label: 'Purge the notes',
+        risk: 'destructive',
+        undoable: false,
+        consequence: 'Every note in this app is deleted, permanently.',
+        args: {},
+        hostAction: 'application_data_delete',
+        ...step,
+      },
+    ],
+  });
+  if (built === null) throw new Error('the run did not build');
+  return built;
+}
+
+/** Begin a flight for the next run record (a record needs a readable flight). */
+function beginNotesFlight(orderId = 'order-run-detail'): void {
+  beginOrderFlight({ orderId, appId: 'notes-app', appName: 'Notes' });
+}
+
+describe('orderFlight — the run record carries a RUN-LEVEL detail token (F-RUN-13)', () => {
+  it('a run refused before ANY attempt carries its state token and NO per-step entries', () => {
+    place('notes-app', 'Notes');
+    // RULING 5 (GAP-5): three facts, three tokens. A run whose bound
+    // window/instance is not `present` attempts NOTHING, so the token has no
+    // per-step entry to live on — it is the record's own `detail`.
+    const tokens = ['target-unreachable', 'target-unestablished', 'target-absent'] as const;
+
+    const stamped = tokens.map((token) => {
+      beginNotesFlight(`order-${token}`);
+      const begun = beginOrderRunRecord(runForNotes(), 'granted', token);
+      expect(begun?.entries).toEqual([]);
+      const settled = settleOrderRunRecord('settled');
+      // Nothing was attempted, so nothing appears as an attempt.
+      expect(settled?.entries).toEqual([]);
+      expect(settled?.detail).toBe(token);
+      return settled?.detail;
+    });
+
+    // The collapse mutation (one token for all three states) reddens HERE.
+    expect(stamped).toEqual([...tokens]);
+    expect(new Set(stamped).size).toBe(3);
+  });
+
+  it('the key is ABSENT when there is no run-level token — never "" and never null', () => {
+    place('notes-app', 'Notes');
+    beginNotesFlight();
+    const begun = beginOrderRunRecord(runForNotes(), 'granted');
+    // ABSENT-KEY rule (G-413): not `''`, not `null`, not a placeholder.
+    expect(begun !== null && 'detail' in begun).toBe(false);
+    const settled = settleOrderRunRecord('settled');
+    expect(settled !== null && 'detail' in settled).toBe(false);
+    // A settle never INVENTS a token.
+    expect(settled?.detail).toBeUndefined();
+
+    // A blank token IS no token — the shape is decided by the writer, not the
+    // call site that passed `'  '`.
+    beginNotesFlight('order-blank');
+    const blank = beginOrderRunRecord(runForNotes(), 'granted', '   ');
+    expect(blank !== null && 'detail' in blank).toBe(false);
+  });
+
+  it('a token stamped at begin survives an entry and the settle', () => {
+    place('notes-app', 'Notes');
+    beginNotesFlight();
+    beginOrderRunRecord(runForNotes(), 'granted', 'step-timeout');
+    recordOrderRunEntry({
+      index: 0,
+      actionId: 'notes.purge',
+      label: 'Purge the notes',
+      risk: 'destructive',
+      gateDecision: 'granted',
+      outcome: 'failed',
+      detail: 'step-timeout',
+    });
+    const settled = settleOrderRunRecord('settled');
+    expect(settled?.detail).toBe('step-timeout');
+    expect(settled?.entries).toHaveLength(1);
+  });
+
+  it('a CANCEL keeps the two shapes apart: not-started, zero entries, and any token is the settle\'s', () => {
+    place('notes-app', 'Notes');
+    beginNotesFlight();
+    beginOrderRunRecord(runForNotes(), 'needs-confirmation', 'target-absent');
+    recordOrderRunEntry({
+      index: 0,
+      actionId: 'notes.purge',
+      label: 'Purge the notes',
+      risk: 'destructive',
+      gateDecision: 'needs-confirmation',
+      outcome: 'refused',
+      detail: '',
+    });
+    const cancelled = settleOrderRunRecord('not-started');
+    expect(cancelled?.state).toBe('not-started');
+    expect(cancelled?.entries).toEqual([]);
   });
 });

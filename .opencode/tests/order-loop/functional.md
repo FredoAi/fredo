@@ -270,28 +270,52 @@
 
 ---
 
-## AC-5 — one action per order; lookup-then-act is the only allowed two-step
+## AC-5 — one ORDERED RUN per turn, admitted as a WHOLE (re-cut by Spec #3433)
 
-- [ ] **F-21 (R-5a) — a multi-action selection executes exactly ONE.**
-  Via the lever, deliver a selection naming TWO declared actions in one turn. **Expected:** exactly one
-  action runs (the document shows one change) and the reply is the typed one-action refusal for the
-  rest. **FAIL if:** both run, or neither runs with no typed reply.
-  **Edge:** two actions of the SAME app; two different apps (illegal — refuse).
+> **This section's rule is SUPERSEDED by the run.** #3433's ST-3 retired the turn funnel: a turn's
+> ordered `order` selections are ONE run, confirmed ONCE with every step in the same dialog (bounded by
+> `ORDER_RUN_MAX_STEPS = 8`), and every ATTEMPTED step records one entry. The funnel's
+> one-thing-at-a-time displacement (`orderSupersededReply`) retires with it (SA-11), so **F-21 is
+> RETIRED — its only claim was that the second selection was refused** — and F-22/F-23 are re-cut to
+> the run's rule rather than re-worded.
 
-- [ ] **F-22 (R-5b) — a lookup followed by an act is allowed, and only that shape.**
-  Via the lever, deliver `read` then `changing`. **Expected:** both legs run in order, the read's
-  observable is a snapshot description and the act's is a document change; exactly one dispatch funnel.
-  A three-step chain is refused. **FAIL if:** the read-then-act pair is refused, or a third step runs.
-  **Edge:** read-then-destructive (allowed); act-then-read (refused).
+- [ ] ~~**F-21 (R-5a) — a multi-action selection executes exactly ONE.**~~ **RETIRED (Spec #3433,
+  SA-11).** Its ONLY claim was displacement ("exactly one action runs … the typed one-action refusal for
+  the rest"). A run's ordered steps are ALL admitted into ONE confirmation and every attempted step gets
+  one record entry, so the assertion is the opposite of the shipped rule — it is retired, not re-worded,
+  and **must not be revived**: a surviving displacement row would redden a CORRECT run. The replacement
+  subject lives in `.opencode/tests/order-run/` (`F-RUN-1`: one confirmation, all steps; `F-RUN-5`: one
+  entry per attempted step).
 
-- [ ] **F-23 (R-5c) — a failed lookup never becomes a blind act.** *(RE-CUT by #3245: the first step's
-  reply is now a QUESTION, not a refusal — the act-after-a-failed-lookup invariant is unchanged.)*
-  Via the lever, make the first step name an action id the app does not declare. **Expected:** the
-  second step does NOT run; the reply is the ask question from `orderAskWhichActionReply` (naming the
-  app and the declared actions) and the turn HALTS; the document is unchanged. **FAIL if:** the
-  second step executes without the first step's result. *(Pre-#3245 this row read "the reply is the
-  typed refusal" — superseded in the #3245 landing; see `.opencode/tests/order-classification/` F-C12.)*
-  **Edge:** a first step that classifies `unknown`; a first step that throws.
+- [ ] **F-22 (R-5b) — a read followed by an act is ONE run: both steps are admitted and both run.**
+  Via the lever, deliver `read` then `changing`, then end the turn. **Expected:** ONE confirmation
+  carries BOTH steps (the ordered list, index 0/1, each with its own risk); after the confirm both legs
+  run IN ORDER — the read's observable is a snapshot description, the act's is a document change — and
+  `readOrderFlight()?.run.entries` has one entry per step (`unchanged` for the read, `performed` for the
+  act). **The STRICT shape the funnel enforced is GONE:** a three-step chain is a lawful run (bounded by
+  `ORDER_RUN_MAX_STEPS`), and `act`-then-`read` is lawful too, because the run's identity is the ORDERED
+  list. **FAIL if:** the read-then-act pair is refused, only one step runs, a second confirmation is
+  demanded mid-run, or more than one dialog appears.
+  **Edge:** `read`-then-`destructive` (allowed, with the consequence shown for the destructive step); an
+  `act`-then-`read` run (allowed — reversed order is a DIFFERENT identity, not an illegal one); a
+  nine-step chain (refused as `step-count`, never narrowed).
+
+- [ ] **F-23 (R-5c) — a failed lookup never becomes a blind act.** *(RE-CUT by #3245, then RE-CUT AGAIN
+  by #3433: the answer for a MULTI-step run is the shipped refusal, not the question — the ask is a
+  ONE-step run's path.)*
+  Via the lever, make the FIRST step of a TWO-step run name an action id the app does not declare.
+  **Expected:** the second step does NOT run — in fact NOTHING runs, because the unresolved step
+  classifies `unknown` and `unknown` DOMINATES the run's maximum (R-2f): the gate returns
+  `refused-unknown`, the dialog never renders, the reply is the shipped `orderRefusedUnknownReply`, and
+  `readOrderFlight()?.run.entries` carries one `not-run` entry per step under that verdict. **A
+  ONE-step unknown run keeps the shipped ask** (`orderAskWhichActionReply` — the landed
+  `unknownRunDisposition`, which only a one-step run reaches). **FAIL if:** the second step executes, or
+  a question is asked for the MULTI-step run (a menu cannot re-author an ordered list), or the document
+  changes. *(Pre-#3433 this row read "the turn HALTS"; there is no turn state to halt any more — the
+  run's own record carries the verdict, and `.opencode/tests/order-classification/` F-C12 is re-cut to
+  it.)*
+  **Edge:** the unknown step at index 0 and at index 1 (both dominate); a ONE-step unknown run (the ask
+  — the discriminator that the ask did not simply die with the funnel); a first step that throws.
 
 ---
 

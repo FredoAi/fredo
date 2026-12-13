@@ -48,6 +48,45 @@
  * widening, the extra focus stop and the block are all conditional on the
  * declaration. That is the control that proves the group is conditional.
  *
+ * ## Spec #3433 ST-4 — the RUN's step list (design direction `Consent Ledger`)
+ *
+ * A decision is made about a **RUN** — the turn's ORDERED list of orders carried
+ * out as one confirmation. The run travels with the decision
+ * (`OrderConfirmationRequest.run`), and this surface renders what the user is
+ * approving, from that ONE datum (no second store, no new prop, no edit to the
+ * caller):
+ *
+ *   - **The bound target** (`ORDER_RUN_TARGET_TESTID`): the app ID *and* the
+ *     window/instance the steps address, in the same words for a built-in app and
+ *     for an installed app in its own window. The tier is legible from those two
+ *     values and from nothing else — no badge, no colour, no second layout.
+ *   - **The ordered step list** (`ORDER_RUN_STEP_LIST_TESTID`, one
+ *     `ORDER_RUN_STEP_TESTID` per step, `data-order-step-index` /
+ *     `data-order-step-risk`, both READ-ONLY): ordinal + label, the declaration's
+ *     risk **as a WORD first** (icon second, colour third), the action id in mono,
+ *     the arguments AS APPLIED, and — for an irreversible non-`read` step — the
+ *     declared `consequence` sentence.
+ *
+ * ## The block reuses the shipped group and adds no second approval surface
+ *
+ * The block is ADDED inside the shipped `Dialog.Body` and reuses the payload
+ * group's OWN numbers (4px radius, `p="2"`, `gap="6px"`, the 13/12/11px ramp), so
+ * the dialog gains **no** new portal, **no** new z-index and **no** second scroll
+ * region (the payload group stays the dialog's ONE scroll region). It adds no
+ * interactive node (no tab stop, no ring, no target to hit), no animation and no
+ * transition, and it neither imports `confirmGate` nor any grant vocabulary —
+ * this surface still cannot mint.
+ *
+ * ## Refusal is TOTAL, never a subset (R-2g)
+ *
+ * `canRenderOrderRun` is the ONE predicate over the declared bounds. A run it
+ * refuses — no steps, more than `ORDER_RUN_MAX_STEPS`, an unresolved step (which
+ * classifies `unknown`), arguments over `ORDER_RUN_MAX_STEP_TEXT`, or a SECOND
+ * payload-bearing step — renders NOTHING confirmable here: never a clipped row,
+ * never a `title`-only fallback, never the renderable subset. The caller refuses
+ * the run and says why; this component simply paints no decision it cannot show
+ * exactly.
+ *
  * ## Non-goals (BINDING)
  *
  *  - It adds NO `aria-live` region. The ONE polite region in the product stays
@@ -69,10 +108,18 @@ import { LuTriangleAlert } from 'react-icons/lu';
 
 import type { OrderInvocation } from '../../order/orderActions';
 import { readOrderAction } from '../../order/actionRisk';
+import { readOrderConfirmationRequest } from '../../order/orderFlight';
+import {
+  canRenderOrderRun,
+  renderOrderRunStepArgs,
+  type OrderRun,
+  type OrderRunStep,
+} from '../../order/orderRun';
 import {
   ORDER_IRREVERSIBLE_NOTICE,
   ORDER_UNDOABLE_NOTICE,
   orderIrreversibleWarning,
+  orderRunLabel,
 } from '../../order/orderReply';
 
 // ── Bound DOM hooks (the published names block — consumed verbatim) ──────────
@@ -82,6 +129,21 @@ export const ORDER_CONFIRMATION_VERB_TESTID = 'fredo-order-confirmation-verb';
 export const ORDER_CONFIRMATION_CONSEQUENCE_TESTID = 'fredo-order-confirmation-consequence';
 export const ORDER_CONFIRMATION_CONFIRM_TESTID = 'fredo-order-confirmation-confirm';
 export const ORDER_CONFIRMATION_CANCEL_TESTID = 'fredo-order-confirmation-cancel';
+
+// ── Spec #3433 ST-4 — the RUN block's published hooks ────────────────────────
+
+/** The step list's node (`<ol>`) — one child per step, in the run's ORDER. */
+export const ORDER_RUN_STEP_LIST_TESTID = 'fredo-order-confirmation-steps';
+/** One step's node (`<li>`) — static text, never a control. */
+export const ORDER_RUN_STEP_TESTID = 'fredo-order-confirmation-step';
+/** The bound target: the app id AND the window/instance, as one line of text. */
+export const ORDER_RUN_TARGET_TESTID = 'fredo-order-confirmation-target';
+/** The word a step carries when its app cannot revert it. */
+export const ORDER_RUN_NOT_UNDOABLE_WORD = 'cannot be undone';
+/** The word a step carries when its app can revert it. */
+export const ORDER_RUN_UNDOABLE_WORD = 'undoable';
+/** What the window/instance clause reads when the run addressed no window. */
+export const ORDER_RUN_UNKNOWN_WINDOW_WORD = '(unknown)';
 
 /** The root's accessible name — produced by `aria-labelledby`, not `aria-label`. */
 export const ORDER_CONFIRMATION_TITLE = 'Confirm this order';
@@ -277,21 +339,51 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
 
   if (invocation === null) return null;
 
-  const undoable = invocation.undoable;
-  const consequence = invocation.consequence;
-  const irreversible = !undoable;
-  const confirmLabel = orderConfirmationConfirmLabel(label);
+  // ── Spec #3433 ST-4 — the RUN this decision is about ────────────────────────
+  //
+  // Read from the SAME hand-off the invocation came from (`OrderConfirmationRequest.run`),
+  // so no second store can describe a different list than the one being approved, and the
+  // props stay exactly the shipped five (`CompanionEntity.tsx` is untouched). The identity
+  // check is what makes a stale/leftover request inert: only the run published WITH this
+  // very invocation is painted.
+  const request = readOrderConfirmationRequest();
+  const run: OrderRun | null =
+    request !== null && request.invocation === invocation && request.run != null
+      ? request.run
+      : null;
+  // REFUSAL IS TOTAL (R-2g): a run this surface cannot show EXACTLY — no steps, over the
+  // step bound, an unresolved step (which classifies `unknown`, R-2f), arguments over the
+  // text bound, or a second payload-bearing step — is never clipped, never narrowed to a
+  // subset and never `title`-only. It renders nothing confirmable at all; the caller
+  // refuses it with the named sentence and dispatches nothing.
+  if (run !== null && !canRenderOrderRun(run).renderable) return null;
 
-  // The group's PRESENCE is decided by the DECLARATION (a registry READ), never
-  // by the invocation alone: an action declaring no payload arg keeps today's
-  // DOM exactly, which is the control that proves the block is conditional.
+  const runSteps: readonly OrderRunStep[] | null = run === null ? null : run.steps;
+  const stepCount = runSteps === null ? 0 : runSteps.length;
+
+  // The DECLARATION that decides the shipped payload group. For a run the subject is the
+  // run's payload-bearing STEP (the model refuses a SECOND one), so a one-step payload
+  // run renders the shipped group exactly as the single action did — and the group stays
+  // the dialog's ONE scroll region in every state.
+  function declaresPayloadArg(appId: string, actionId: string): boolean {
+    return (
+      readOrderAction(appId, actionId)?.args.some(
+        (argument) => argument.name === ORDER_PAYLOAD_ARG_NAME,
+      ) ?? false
+    );
+  }
+
+  const payloadStep: OrderRunStep | null =
+    runSteps === null
+      ? null
+      : (runSteps.find((step) => declaresPayloadArg(run?.appId ?? '', step.actionId)) ?? null);
   const declaresPayload =
-    readOrderAction(invocation.appId, invocation.actionId)?.args.some(
-      (argument) => argument.name === ORDER_PAYLOAD_ARG_NAME,
-    ) ?? false;
+    run === null ? declaresPayloadArg(invocation.appId, invocation.actionId) : payloadStep !== null;
+  const subjectArgs: Readonly<Record<string, string>> =
+    run === null ? invocation.args : (payloadStep?.args ?? {});
 
   const rawPayload: unknown = declaresPayload
-    ? (invocation.args[ORDER_PAYLOAD_ARG_NAME] as unknown)
+    ? (subjectArgs[ORDER_PAYLOAD_ARG_NAME] as unknown)
     : undefined;
   // Present = a string; missing = absent or not a string. `''` is a STRING and is
   // therefore the ADMITTED empty payload (C4), not a missing one.
@@ -302,7 +394,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
   const payloadBytes = payload === null ? 0 : UTF8_ENCODER.encode(payload).length;
 
   const rawSession: unknown = payloadDeclared
-    ? (invocation.args[ORDER_SESSION_ARG_NAME] as unknown)
+    ? (subjectArgs[ORDER_SESSION_ARG_NAME] as unknown)
     : undefined;
   const sessionId = typeof rawSession === 'string' ? rawSession : '';
 
@@ -311,6 +403,21 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
     : payloadEmpty
       ? ORDER_PAYLOAD_EMPTY_GLYPH
       : renderPayloadGlyphs(payload ?? '');
+
+  // ── The variant discriminator ───────────────────────────────────────────────
+  //
+  // A one-step run IS the shipped single action, so its flag is the datum the gate
+  // carried (byte-identical body). A multi-step run's variant is the LIST'S MAXIMUM: the
+  // shipped consequence rule per step (`!undoable && risk !== 'read'`), so a mixed run is
+  // irreversible when ANY step is — never "undoable" because the last one was.
+  const irreversibleSteps =
+    runSteps === null
+      ? []
+      : runSteps.filter((step) => step.undoable !== true && step.risk !== 'read');
+  const irreversible =
+    run !== null && stepCount >= 2 ? irreversibleSteps.length > 0 : !invocation.undoable;
+  const consequence = invocation.consequence;
+  const confirmLabel = orderConfirmationConfirmLabel(label);
 
   return (
     <Dialog.Root
@@ -335,7 +442,7 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
           <Dialog.Content
             data-testid={ORDER_CONFIRMATION_TESTID}
             // The variant discriminator a row can read without parsing prose.
-            data-order-undoable={undoable ? 'true' : 'false'}
+            data-order-undoable={irreversible ? 'false' : 'true'}
             // aria-modal EXPLICITLY: chord suppression keys on
             // `[role="dialog"][aria-modal="true"]`, not on the role alone, so
             // focus inside an undecided confirmation cannot be stolen.
@@ -387,6 +494,180 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                   in {appName}
                 </Text>
               </HStack>
+
+              {/*
+                ── Spec #3433 ST-4 — the RUN block (design direction `Consent Ledger`) ──
+                The bound target, then the ORDERED step list, in ONE block that reuses the
+                shipped payload group's own numbers (4px radius, p="2", gap="6px", the
+                13/12/11px ramp). ADDED inside this shipped Dialog.Body: no new portal, no
+                new z-index, no second scroll region, and no interactive node — every row is
+                static text, so the footer stays the dialog's only tab stops.
+              */}
+              {runSteps !== null ? (
+                <Box
+                  mt="2"
+                  p="2"
+                  bg="bg.canvas"
+                  borderWidth="1px"
+                  borderColor="border.subtle"
+                  borderRadius="4px"
+                  display="flex"
+                  flexDirection="column"
+                  gap="6px"
+                  data-contrast-pair="canvas|default|fg-default"
+                >
+                  {/* THE BOUND TARGET — the app ID and the window/instance, one line of
+                      TEXT (no new DOM hook). The same words for both tiers: the tier is
+                      legible from these two values and from nothing else. */}
+                  <Text
+                    data-testid={ORDER_RUN_TARGET_TESTID}
+                    fontSize="11px"
+                    lineHeight="1.4"
+                    color="fg.muted"
+                    data-contrast-pair="canvas|default|fg-muted"
+                  >
+                    {'Target '}
+                    <chakra.span fontFamily="mono" fontSize="12px" color="fg.default">
+                      {run?.appId ?? ''}
+                    </chakra.span>
+                    {' - window '}
+                    <chakra.span fontFamily="mono" fontSize="11px" color="fg.muted">
+                      {(run?.hostingId ?? '').trim() === ''
+                        ? ORDER_RUN_UNKNOWN_WINDOW_WORD
+                        : (run?.hostingId ?? '').trim()}
+                    </chakra.span>
+                  </Text>
+
+                  {/* THE ORDERED STEP LIST — an `ol` with no `tabIndex`: it is a static
+                      list, not a tab stop, and it paints no ring. Announced with its
+                      length, and each row states its own risk as a WORD first. */}
+                  <chakra.ol
+                    data-testid={ORDER_RUN_STEP_LIST_TESTID}
+                    aria-label={orderRunLabel(stepCount, runSteps[0]?.label)}
+                    listStyleType="none"
+                    margin="0"
+                    padding="0"
+                    display="flex"
+                    flexDirection="column"
+                  >
+                    {runSteps.map((step, position) => {
+                      const consequenceLine =
+                        step.undoable !== true && step.risk !== 'read'
+                          ? typeof step.consequence === 'string' && step.consequence.trim() !== ''
+                            ? step.consequence
+                            : null
+                          : null;
+                      const argText = renderOrderRunStepArgs(step.args ?? {});
+                      // The byte-faithful disclosure for the payload argument — the SAME
+                      // rendering the shipped group uses, and NEVER a scroll region: this
+                      // block grows and wraps (GAP-6), the payload group stays the dialog's
+                      // ONE scroll region.
+                      const payloadText =
+                        declaresPayload &&
+                        payloadStep !== null &&
+                        payloadStep.index === step.index
+                          ? typeof (step.args ?? {})[ORDER_PAYLOAD_ARG_NAME] === 'string'
+                            ? ((step.args ?? {})[ORDER_PAYLOAD_ARG_NAME] as string)
+                            : null
+                          : null;
+                      return (
+                        <chakra.li
+                          key={`${step.index}:${step.actionId}`}
+                          data-testid={ORDER_RUN_STEP_TESTID}
+                          data-order-step-index={step.index}
+                          data-order-step-risk={step.risk}
+                          mt={position === 0 ? '0' : '6px'}
+                          pt={position === 0 ? '0' : '6px'}
+                          borderTopWidth={position === 0 ? '0' : '1px'}
+                          borderColor="border.subtle"
+                          display="flex"
+                          flexDirection="column"
+                          gap="2px"
+                        >
+                          <HStack align="baseline" gap="2" wrap="wrap">
+                            <Text color="fg.default" fontSize="13px" fontWeight="600">
+                              {`${step.index + 1}. ${step.label}`}
+                            </Text>
+                            <Text
+                              fontSize="11px"
+                              lineHeight="1.4"
+                              color="fg.muted"
+                              data-contrast-pair="canvas|default|fg-muted"
+                            >
+                              {`${step.risk} - ${
+                                step.undoable === true
+                                  ? ORDER_RUN_UNDOABLE_WORD
+                                  : ORDER_RUN_NOT_UNDOABLE_WORD
+                              }`}
+                            </Text>
+                          </HStack>
+
+                          <Text fontFamily="mono" fontSize="12px" lineHeight="1.6" color="fg.default">
+                            {step.actionId}
+                          </Text>
+
+                          {argText !== '' ? (
+                            <Text
+                              fontFamily="mono"
+                              fontSize="12px"
+                              lineHeight="1.6"
+                              color="fg.default"
+                              whiteSpace="pre-wrap"
+                              overflowWrap="anywhere"
+                            >
+                              {argText}
+                            </Text>
+                          ) : null}
+
+                          {payloadText !== null ? (
+                            <chakra.div
+                              fontFamily="mono"
+                              fontSize="12px"
+                              lineHeight="1.6"
+                              color="fg.default"
+                              whiteSpace="pre-wrap"
+                              overflowWrap="anywhere"
+                              data-order-payload={JSON.stringify(payloadText)}
+                              data-order-payload-bytes={UTF8_ENCODER.encode(payloadText).length}
+                              data-contrast-pair="canvas|default|fg-default"
+                            >
+                              {renderPayloadGlyphs(payloadText)}
+                            </chakra.div>
+                          ) : null}
+
+                          {payloadText !== null ? (
+                            <Text
+                              fontFamily="mono"
+                              fontSize="11px"
+                              lineHeight="1.4"
+                              color="fg.muted"
+                              data-contrast-pair="canvas|default|fg-muted"
+                            >
+                              {describePayloadBytes(payloadText)}
+                            </Text>
+                          ) : null}
+
+                          {payloadText !== null ? (
+                            <Text fontFamily="mono" fontSize="12px" color="fg.default">
+                              {`Then Enter - \\x${ORDER_SUBMIT_SEQUENCE_HEX}, 1 byte.`}
+                            </Text>
+                          ) : null}
+
+                          {consequenceLine !== null ? (
+                            <Text
+                              fontSize="12px"
+                              lineHeight="1.4"
+                              color={step.risk === 'destructive' ? 'status.error' : 'fg.muted'}
+                            >
+                              {consequenceLine}
+                            </Text>
+                          ) : null}
+                        </chakra.li>
+                      );
+                    })}
+                  </chakra.ol>
+                </Box>
+              ) : null}
 
               {payloadDeclared ? (
                 <Box
@@ -513,6 +794,21 @@ export function OrderConfirmation(props: OrderConfirmationProps): React.ReactEle
                   <Text color="fg.muted" fontSize="sm">
                     {ORDER_IRREVERSIBLE_NOTICE}
                   </Text>
+                </Box>
+              ) : run !== null && stepCount >= 2 ? (
+                <Box
+                  id={consequenceId}
+                  data-testid={ORDER_CONFIRMATION_CONSEQUENCE_TESTID}
+                  mt={payloadDeclared ? '4' : '2'}
+                >
+                  {/*
+                    A MIXED (all-undoable) run states NOTHING here. The shipped undoable
+                    notice would over-claim a mixed run, so it renders only for a one-step
+                    run — where the shipped body is byte-identical and this arm is never
+                    reached. The irreversible branch above is the group statement for a run
+                    carrying any irreversible step: its warning carries EVERY such step's
+                    declared consequence, which is what `aria-describedby` announces.
+                  */}
                 </Box>
               ) : (
                 <Box

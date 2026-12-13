@@ -386,6 +386,192 @@ export function terminalReadOutputReply(facts: TerminalReadOutputFacts): string 
   return `Read ${returned} bytes of session ${sessionId}.${tail}`;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-3 — the RUN's copy family                                     */
+/*                                                                            */
+/* A run is the turn's ORDERED list of orders carried out as ONE decision, so  */
+/* its sentences are the run's and not a selection's. Three rules hold:        */
+/*                                                                            */
+/*   1. **One sentence per outcome**, and no member borrows another's wording  */
+/*      (G-505). The cancellation is NOT authored here at all: a cancel reuses */
+/*      `orderCancelledReply` above with the RUN LABEL as its subject, which is */
+/*      what makes "cancelled means not started" legible on the shipped       */
+/*      surface without a second cancellation vocabulary.                     */
+/*   2. **No member borrows the unknown-refusal wording** (`can't carry out` / */
+/*      `couldn't`): the unknown arm speaks the SHIPPED                      */
+/*      `orderRefusedUnknownReply`, the unrenderable arm speaks this family's */
+/*      own noun map, and the two never share a sentence.                      */
+/*   3. **Every number is DERIVED** from the caller's constant, never typed    */
+/*      into the sentence (`ORDER_RUN_MAX_STEPS`), so the copy and the bound   */
+/*      cannot disagree.                                                       */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The run's SUBJECT for copy: `3 actions` for a multi-step run, or the single
+ * step's label for a one-step run.
+ *
+ * The one-step shape is deliberate rather than cosmetic: a one-step run is the
+ * shipped single action, so its sentence must read exactly as it did before the
+ * run existed (`Done - Fill element in Wireframe`), while a multi-step run is a
+ * count. `count === 0` still yields a readable subject (nothing is never
+ * dispatched as a `0 actions` sentence — this is the total formatter's
+ * degradation, kept so the family is total for a document/test caller).
+ */
+export function orderRunLabel(count: number, singleLabel?: string): string {
+  const steps = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  if (steps >= 2) return `${steps} actions`;
+  if (steps === 1) {
+    const named = typeof singleLabel === 'string' ? singleLabel.trim() : '';
+    return named === '' ? '1 action' : named;
+  }
+  return 'nothing';
+}
+
+/** `Done - 3 actions in Notes` — every step of the run completed. */
+export function orderRunPerformedReply(
+  appName: string,
+  count: number,
+  singleLabel?: string,
+): string {
+  return `Done - ${orderRunLabel(count, singleLabel)} in ${appName}`;
+}
+
+/**
+ * `Stopped - Purge note in Notes (consent_required). Nothing after it ran.`
+ *
+ * The parenthetical carries the SHIPPED `CapabilityRefusalCode` or one of the
+ * plan's RECORD detail tokens — never a new refusal code. A halt with no detail
+ * drops the clause rather than printing empty parentheses (the same degradation
+ * rule `orderAskWhichActionReply` uses), and "Nothing after it ran." is present
+ * in BOTH shapes because it is the fact the sentence exists to state.
+ */
+export function orderRunHaltedReply(appName: string, label: string, detail: string): string {
+  const named = typeof label === 'string' && label.trim() !== '' ? label.trim() : 'the action';
+  const why = typeof detail === 'string' ? detail.trim() : '';
+  const cause = why === '' ? '' : ` (${why})`;
+  return `Stopped - ${named} in ${appName}${cause}. Nothing after it ran.`;
+}
+
+/**
+ * `That is more than 8 actions at once - nothing was run. Ask me for fewer.`
+ *
+ * `max` is the caller's `ORDER_RUN_MAX_STEPS`, never a literal, so the sentence
+ * and the bound cannot disagree.
+ */
+export function orderRunTooLongReply(appName: string, max: number): string {
+  const bound = Number.isFinite(max) && max > 0 ? Math.floor(max) : 0;
+  return `That is more than ${bound} actions at once - nothing was run. Ask me for fewer.`;
+}
+
+/**
+ * The CLOSED cause set `canRenderOrderRun` can refuse a run's ARGUMENTS for
+ * (`OrderRunRenderability`'s `unrenderable-args` arm). `unresolved-step` is
+ * deliberately absent: an unresolved id classifies `unknown`, so it speaks the
+ * shipped `orderRefusedUnknownReply` and this family never words it (ruling 3).
+ */
+export type OrderRunUnrenderableCause = 'over-budget' | 'second-payload';
+
+/**
+ * The NOUN per cause, over the closed union — so a new cause is a COMPILE error
+ * until it is worded (the shipped `TERMINAL_REFUSAL_SENTENCES` discipline, above)
+ * and no cause can fall through to a generic sentence.
+ */
+const ORDER_RUN_UNRENDERABLE_NOUNS: Readonly<Record<OrderRunUnrenderableCause, string>> = Object.freeze({
+  'over-budget': 'an argument too long to show you in full',
+  'second-payload': 'more than one payload in one run',
+});
+
+/**
+ * The refusal for a run whose exact payload cannot be shown — REFUSED, never
+ * clipped and never narrowed to the renderable subset (R-2g).
+ *
+ * The sentence names the CAUSE (via the Record keyed noun) and the app, and it
+ * contains neither `can't carry out` nor `couldn't`: nothing about the request
+ * was misunderstood, the run simply cannot be SHOWN exactly, which is a
+ * different fault with a different user next action (ask for fewer).
+ */
+export function orderRunUnrenderableReply(
+  appName: string,
+  cause: OrderRunUnrenderableCause,
+): string {
+  const noun = ORDER_RUN_UNRENDERABLE_NOUNS[cause];
+  const name = typeof appName === 'string' ? appName.trim() : '';
+  const where = name === '' ? '' : ` in ${name}`;
+  return `I can't show you exactly ${noun} would do${where}, so I did not run it.`;
+}
+
+/**
+ * The RECORD tokens that mean **the app never answered** (Spec #3433 ST-3d).
+ *
+ * These are the run-level details a crossing can settle with when no report
+ * arrived at all: the host's own wait (`step-timeout`), a report over the ingress
+ * cap (`report-oversize`), and a report that could not be read
+ * (`report-unavailable`). A `Record` over the closed union, so a fourth token is
+ * a COMPILE error until it is worded — and none of them is a refusal code.
+ */
+export type OrderRunUnansweredDetail =
+  | 'step-timeout'
+  | 'report-oversize'
+  | 'report-unavailable';
+
+/**
+ * The membership rule for the three tokens above, as a `Record` at RUNTIME too —
+ * the same discipline as `ORDER_RUN_UNRENDERABLE_NOUNS`: an added member reaches
+ * the type and the table together, so `isOrderRunUnansweredDetail` cannot silently
+ * disagree with the union.
+ */
+const ORDER_RUN_UNANSWERED_DETAILS: Readonly<Record<OrderRunUnansweredDetail, true>> =
+  Object.freeze({
+    'step-timeout': true,
+    'report-oversize': true,
+    'report-unavailable': true,
+  });
+
+/** True iff `detail` is one of the no-report tokens (a type guard over the Record). */
+export function isOrderRunUnansweredDetail(
+  detail: string,
+): detail is OrderRunUnansweredDetail {
+  return (
+    typeof detail === 'string' &&
+    Object.prototype.hasOwnProperty.call(ORDER_RUN_UNANSWERED_DETAILS, detail)
+  );
+}
+
+/**
+ * The settle sentence for a run **the app never answered** (Spec #3433 ST-3d).
+ *
+ * `Notes did not answer - I stopped there. I cannot tell what it did (step-timeout).`
+ *
+ * ## Why this sentence exists at all
+ *
+ * `orderRunHaltedReply` ends *"Nothing after it ran."* — true of a step the host
+ * REPORTED as refused or failed, and unprovable for a report that never arrived:
+ * the app may well have applied the step before its answer was lost. A run whose
+ * report is missing therefore must not borrow the halt sentence (G-505: no fault
+ * borrows another fault's words), and it must not claim a change either. This one
+ * states exactly what is known — the app did not answer, the run stopped, and the
+ * outcome is unknown — and it names the record token so the reading is auditable.
+ *
+ * The token stays in the plan's RECORD vocabulary; this is copy only. It adds no
+ * refusal code and no risk class.
+ */
+export function orderRunUnansweredReply(
+  appName: string,
+  detail: OrderRunUnansweredDetail,
+): string {
+  const name = typeof appName === 'string' ? appName.trim() : '';
+  const where = name === '' ? 'The app' : name;
+  return (
+    `${where} did not answer - I stopped there. ` +
+    `I cannot tell what it did (${detail}).`
+  );
+}
+
+/** `There was nothing to carry out in Notes.` — the run had no step to execute. */
+export function orderRunNothingToDoReply(appName: string): string {
+  return `There was nothing to carry out in ${appName}.`;
+}
+
 /**
  * The confirmation's statement for an UNDOABLE change. It is bound to the
  * declared `undoable` datum (not a promise about what will be registered), and

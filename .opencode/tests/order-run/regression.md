@@ -4,6 +4,15 @@
 > invariants; a red row here means the run superseded something it was only supposed to supersede.
 >
 > **Verification policy: `live`** (declared once in the plan's `## QA Expert`; the `structural` arm).
+>
+> **Round-5 status — CARRIED, not re-driven.** Round 5's delta is a reordering inside ONE carrier
+> function (`runInstalledOrderSteps`, `shared/app-agent/index.ts`): no order-model, gate, dialog, theme
+> or consent surface moves. So this suite's rows are **byte-identical and carried**, and the round's own
+> regression claim is the **green-green control** — `F-RUN-10`, `F-RUN-1`, `F-25`, `F-24`, `F-RUN-4` and
+> `F-23` re-read for their **crossing receipt only** (`accepted:true`, non-zero `payloadBytes`), proving a
+> re-ordered carrier still consumes every healthy reply. `F-RUN-10`'s
+> confirmed-run clauses, `F-24`'s grant/revoke cycle with `consent_required`, and the three perceptual
+> a11y rows are carried from rounds 3–4 on that basis.
 
 ## The single-action dialog is BYTE-IDENTICAL
 
