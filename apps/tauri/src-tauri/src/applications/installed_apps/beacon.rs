@@ -1672,6 +1672,80 @@ mod tests {
         );
     }
 
+    /// The CHILD-SIDE halves of the RUN carrier that shipped broken once (Fix Plan
+    /// round 3, B-2): the step list is **double-encoded** and the run must hand the
+    /// reporter the **raw wire nonce**.
+    ///
+    /// Both defects were silent — no dispatch, no beacon, the host simply timed out —
+    /// so each is pinned in BOTH directions: the correct shape present exactly once,
+    /// and the defect shape absent.
+    ///
+    /// This is a guard against SILENT RE-REMOVAL — **not** the truth proof. cargo has
+    /// no JS runtime (`the_agent_seam_decodes_its_nonce_argument` says so too); the
+    /// truth proof is the executable harness `.opencode/tests/order-run/seam-run-harness.mjs`
+    /// (QA-R3-2), which drives this source in a VM and reddens on exactly these two
+    /// shapes.
+    #[test]
+    fn the_agent_seam_decodes_the_step_list_twice_and_reports_the_raw_nonce() {
+        let source = AGENT_SEAM_SOURCE;
+
+        // ── B-2(1): the step list is decoded at most TWO passes ────────────────
+        let steps_at = source
+            .find("function decodeSteps(")
+            .unwrap_or_else(|| panic!("agent_seam.js must define decodeSteps"));
+        let steps_end = source[steps_at..]
+            .find("\n  }\n")
+            .map(|offset| offset + steps_at)
+            .unwrap_or_else(|| panic!("decodeSteps must close its body"));
+        let steps_body = &source[steps_at..steps_end];
+        assert_eq!(
+            steps_body.matches("pass < 2").count(),
+            1,
+            "decodeSteps must decode at most TWO passes (the host encodes the step list \
+             twice: it is already JSON text when `js_string_literal` serializes it): {steps_body}"
+        );
+        assert_eq!(
+            steps_body.matches("JSON.parse(value)").count(),
+            1,
+            "the decode must feed its OWN result forward (a single parse yields the array's \
+             TEXT, so `steps.length === 0` returns silently): {steps_body}"
+        );
+        assert!(
+            steps_body.contains("\"[object Array]\" ? value : []"),
+            "the array test must apply to the DECODED value: {steps_body}"
+        );
+        // The defect shape: one parse written back over the parameter.
+        assert_eq!(
+            steps_body.matches("stepsJson = JSON.parse(stepsJson)").count(),
+            0,
+            "a ONE-pass decode is the shipped defect — it must not come back"
+        );
+
+        // ── B-2(2): the report carries the RAW wire nonce ──────────────────────
+        assert_eq!(
+            source.matches("var wireNonce = nonce;").count(),
+            1,
+            "the run must keep a distinct RAW-nonce binding"
+        );
+        assert_eq!(
+            source.matches("nonce = decodeNonce(wireNonce);").count(),
+            1,
+            "the run must VALIDATE a decoded copy, leaving the wire value intact"
+        );
+        assert_eq!(
+            source.matches("reporter(wireNonce,").count(),
+            1,
+            "the reporter must receive the RAW literal (it owns the ONE decode)"
+        );
+        // The defect shape: the decoded value handed back to the reporter, whose own
+        // decode then fails on a UUID and returns before any beacon is sent.
+        assert_eq!(
+            source.matches("reporter(nonce,").count(),
+            0,
+            "an already-decoded nonce is the shipped defect — no beacon can be sent"
+        );
+    }
+
     /// The installed-tier carrier and the main-webview projector are the SAME
     /// algorithm: a drift in the caps, the name precedence, or the tag sets
     /// reddens this pin. Both sources are read at compile time.

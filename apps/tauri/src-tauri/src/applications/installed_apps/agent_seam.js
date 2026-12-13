@@ -153,19 +153,28 @@
     return typeof nonce === "string" ? nonce : "";
   }
 
-  // The host `eval`s the step list the SAME way it evals the nonce: JSON text at
-  // a single-quoted JS string position, so the argument arrives as JSON and must
-  // be decoded here. An undecodable or non-array list dispatches nothing (the
-  // host surfaces its own typed timeout rather than running a partial plan).
+  // The host `eval`s the step list through the SAME `js_string_literal` rule it
+  // uses for the nonce — but the step list is ALREADY JSON text, so the literal
+  // encodes it a SECOND time (Fix Plan round 3, B-2(1)). The JS value this
+  // argument holds is therefore `JSON.stringify(stepsJson)`: one `JSON.parse`
+  // yields the array's TEXT, not the array. Decode at most TWO passes (the
+  // mirror of the host's encoding, `beacon.rs::js_string_literal`), then require
+  // an array. An undecodable value, a non-array and a three-level payload all
+  // still dispatch NOTHING (the host surfaces its own typed timeout rather than
+  // running a partial plan).
   function decodeSteps(stepsJson) {
-    if (typeof stepsJson === "string") {
+    var value = stepsJson;
+    for (var pass = 0; pass < 2; pass += 1) {
+      if (typeof value !== "string") {
+        break;
+      }
       try {
-        stepsJson = JSON.parse(stepsJson);
+        value = JSON.parse(value);
       } catch (error) {
         return [];
       }
     }
-    return Object.prototype.toString.call(stepsJson) === "[object Array]" ? stepsJson : [];
+    return Object.prototype.toString.call(value) === "[object Array]" ? value : [];
   }
 
   // One projected node -> one committed AgentComponent. `ordinalByTag` carries
@@ -234,7 +243,13 @@
   // (G-617).
   window.__FREDO_RUN_ORDER__ = function (nonce, stepsJson, maxNodes) {
     try {
-      nonce = decodeNonce(nonce);
+      // The host hands BOTH arguments as WIRE LITERALS (Fix Plan round 3,
+      // B-2(2)). The reporter owns the ONE decode of the nonce — a UUID is not
+      // valid JSON, so handing it an already-decoded value makes its own decode
+      // fail and returns before any beacon is sent. Keep the raw literal for the
+      // report and validate a decoded COPY here.
+      var wireNonce = nonce;
+      nonce = decodeNonce(wireNonce);
       if (nonce === "") {
         return;
       }
@@ -249,11 +264,12 @@
       function report() {
         // The SAME reporter the read leg calls — aliased here so the seam holds no
         // second uplink and the statement still carries exactly ONE reporter call.
+        // It receives the RAW wire nonce, exactly as the read leg hands it.
         var reporter = window.__FREDO_REPORT_AGENT__;
         if (typeof reporter !== "function") {
           return;
         }
-        reporter(nonce, typeof maxNodes === "number" ? maxNodes : 120, outcomes);
+        reporter(wireNonce, typeof maxNodes === "number" ? maxNodes : 120, outcomes);
       }
 
       function settle(instruction, raw) {

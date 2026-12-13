@@ -70,7 +70,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 var HERE = path.dirname(fileURLToPath(import.meta.url));
-var REPO_ROOT = path.resolve(HERE, '..', '..');
+var REPO_ROOT = path.resolve(HERE, '..', '..', '..');
 var SEAM_PATH = path.join(
   REPO_ROOT,
   'apps',
