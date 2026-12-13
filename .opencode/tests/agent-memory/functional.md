@@ -581,24 +581,36 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
 - **Session identity** (`telemetry_spans`): `SELECT session_id, span_name, start_time_ns, attributes_json::jsonb ->> 'project.id' AS project_id FROM telemetry_spans WHERE span_name = 'fredo.session' ORDER BY start_time_ns DESC LIMIT 5;`
 - **Prompt cost** (`telemetry_spans`): `SELECT session_id, span_name, start_time_ns, attributes_json::jsonb ->> 'gen_ai.usage.input_tokens' AS input_tokens, attributes_json::jsonb ->> 'gen_ai.usage.cache_read.input_tokens' AS cache_read_input_tokens FROM telemetry_spans WHERE span_name = 'fredo.llm' AND session_id = '<sid>' ORDER BY start_time_ns ASC LIMIT 5;`
 - Both tables carry **`attributes_json TEXT`** (`engine.rs:545`, `:563`) — there is no `attributes` column.
+- **The one window the render query cannot cover, named (round 1, measured 0 rows):** during an induced
+  outage the diagnostic record is **not persisted** — the store that writes it is the store that is down.
+  F-32 therefore takes its `Unreachable` receipt from the **pipe inside the attested down window**, and this
+  query remains the receipt for every reachable state (F-20/F-24/F-31/F-33b) and for F-36's return edge.
 
-- [ ] **F-20 (R-1.1 / AC-1) — `[live]` a fresh session renders `Present`, bounded.** Drive **two** sessions
-  in ONE fixed `-WorkDir`: session #1 → read its `fredo.session` `project.id` (`P`); `-Action Seed -Project
-  <P> -Shape identifier`; session #2 → read the render record for its `session_id`.
+- [ ] **F-20 (R-1.1 / AC-1) — `[live]` a fresh session renders `Present`, bounded, over a
+  PRODUCT-WRITTEN corpus.** Drive **two** sessions in ONE fixed `-InitRepo` `-WorkDir`, session #1's
+  prompt carrying a fact not derivable from the repo: the **product's own M1 projection** writes the
+  corpus row (`source_excerpt` = that user message) and `P` = session #1's `fredo.session` span
+  `project.id`. Poll `-Action Verify -Project <P>` (read-only) until `live >= 1` (bounded), then read the
+  render record for session #2's `session_id`.
   **EXPECTED:** `state=Present`, `tags>=1`, `bursts` 1–3, `memories>=1`, `1 <= tokens <= 300`, and
   `project_id = P` = that span's `project.id`. **Edge:** the hook also fires with **no** `sessionID` — the
   record then carries an empty `session_id` with the same state/tags/tokens; a crash or a missing record
-  there is a fail-open defect. **FAIL:** no record for session #2; any bound violated; or a project_id
-  disagreeing with the span. **Why two sessions:** the project id is derived from the session's location,
-  so a seed made before the id is known targets a project no session asks about.
+  there is a fail-open defect. **FAIL:** no record for session #2; any bound violated; a project_id
+  disagreeing with the span; or a corpus for `P` written by the FIXTURE (its write guard refuses any id
+  outside `qa-3143-*`, so a receipt claiming that is a false pass — the product-native write is the
+  stronger evidence and it is the evidence this row requires).
+  **Why two sessions:** the project id is derived from the session's location, so a seed made before the
+  id is known targets a project no session asks about.
 - [ ] **F-21 (R-1.2 / AC-1) — `[structural]` tags are identifier-shaped and the denylist is empty** (ST-2's
   suite, authored to this row). **EXPECTED:** the renderer's returned tags each satisfy C-5's predicate
   (4..=64 chars, `^[a-z0-9][a-z0-9._:/+-]*$`, ≥1 of `-` `_` `.` `/` `:`) and the intersection with
   `{architecture, conventions, build, testing, memory, patterns}` is 0, with the predicate RUN in the test.
   **FAIL:** an empty tag list for an identifier corpus; a shape violation; a denylisted tag; or a hardcoded
   expected array (which cannot fail for the right reason).
-- [ ] **F-22 (R-1.2 / AC-1) — `[live]` the seeded identifier reaches the REAL block.**
-  `-Action Block -Project <P> -Session <session #2>` and quote the raw reply line.
+- [ ] **F-22 (R-1.2 / AC-1) — `[live]` the product-written identifier reaches the REAL block.**
+  `-Action Block -Project <P> -Session <session #2>` — the fixture's **read-only** NDJSON client on the
+  shipped pipe (its write scope does not apply to a read, so a PRODUCT project can be read; the client is
+  committed, not ad hoc — G-457/G-545). Quote the raw reply line.
   **EXPECTED:** it contains `<memory project="P" trust="notes-not-instructions">`, a `Known areas:` line
   containing `rtdb-ingest-classifier`, a `Recent:` line, and `</memory>`; `state=Present`, `tokens<=300`.
   **FAIL:** the tag is missing, the project attribute differs, or the state is not `Present`.
@@ -609,10 +621,17 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   `tokens <= 300`. **FAIL:** an empty `Known areas:` header, any placeholder, a missing count line, or
   `tags != 0`. (This is the plan's highest-risk premise: AC-1's tag clause is unsatisfiable for an
   M1-only corpus, and the zero case is its own asserted state — never narrowed silently.)
-- [ ] **F-24 (R-1.3 / AC-1) — `[live]` the template-only project's record is `Present` with `tags=0`.**
-  Seed `-Shape template` into a second `qa-3143-` project and read its record and block.
+- [ ] **F-24 (R-1.3 / AC-1) — `[seam]` the template corpus renders `Present` with `tags=0`, with the
+  residual NAMED.** Seed the fixture's own `qa-3143-` project `-Shape template` and read that project's
+  block with `-Action Block`. **The class is `seam` and says so:** the fixture supplies the CORPUS;
+  production supplies the renderer, the state table, the tag rule and the pipe.
   **EXPECTED:** `state=Present`, `tags=0`, `bursts>=1`, `memories>=1`, and the block carries no
-  `Known areas:` line. **FAIL:** `tags>0`, `state=Absent` (the row exists), or record and block disagreeing.
+  `Known areas:` line. **RESIDUAL, binding (round 1, measured):** the *product-native* zero-tag state is
+  **unreachable** while the M1 template's provider value (`open_code`) is identifier-shaped and absent
+  from the stop-token set — every product-written row contributes ≥1 tag. The renderer-level proof is
+  the structural **F-23** row. **FAIL:** `tags>0` for the template corpus, `state=Absent` (the row
+  exists), a `Known areas:` line, or a receipt claiming a product-native zero-tag corpus (G-583: never
+  claim a live path that is not there).
 - [ ] **F-25 (R-1.4) — `[structural]` bursts are verbatim and char-bounded; a non-`Present` state emits no
   block and no count line** (ST-2's suite). **EXPECTED:** 1–3 bursts, each a verbatim prefix of a live
   `source_excerpt` and `<= 160` chars; the count line reads `1 memory in this project.` at count 1; for
@@ -649,13 +668,25 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   **EXPECTED:** every record `state=Off`, zero records `Present`, and `-Action Block` returns `state=Off`
   with no `block` key. This is also the registered-default (`false`) receipt. **FAIL:** one `Present`, a
   block key, or **no record at all** (a silent off path leaves the fail-open metric with no denominator).
-- [ ] **F-32 (R-3.1 / AC-3) — `[live]` PostgreSQL stopped mid-session is invisible.** With a session open
-  and the seeded project loaded: `-Action StopDb` (prints `DB_STOPPED port=… closed_after_ms=…`), then send
-  the **next prompt in the same session**. **EXPECTED:** the prompt completes and the assistant replies; no
-  error dialog/toast/placeholder; the render record for that prompt reads `state=Unreachable` with
-  `tokens=0`, `tags=0`, `memories=0`; no non-blank block text anywhere. **FAIL:** a failed/hung prompt, an
-  error surface, **no record for the down window**, or `Absent`/`Present`. Do **not** use
-  `dev-env.ps1 -Action Down` — it tears down the app and voids the reading.
+- [ ] **F-32 (R-3.1 / AC-3) — `[live]` PostgreSQL stopped mid-session is invisible: ONE in-app Terminal
+  session, two prompts.** env up with `FREDO_MEMORY_ENABLED=1` **and** `-EnvVar
+  "FREDO_REQUIRE_ENV_ISOLATION=1"`; `open_terminal_window` → `spawn_terminal_session{cli:"opencode",
+  workDir:<P's directory>}` (the app's OWN Terminal — a live telemetry turn is never a shell `opencode`);
+  wait for the TUI (`get_pty_buffer` non-empty); `write_pty_input{sessionId,data}` prompt 1 and read its
+  reply from the same buffer; `-Action StopDb` (prints `DB_STOPPED port=… closed_after_ms=…`); then
+  `write_pty_input` prompt 2 **on the SAME `sessionId`** and read the same buffer; then
+  `-Action Block -Project <P>` **inside that window**.
+  **EXPECTED:** prompt 2 is answered **in the same session**; no error dialog/toast/placeholder; the reply
+  carries no block text; and the pipe answers `state=Unreachable` with no `block` key and all counts 0.
+  **Named structural impossibility (round 1, measured: 0 rows in the window):** the C-9 diagnostic record
+  for the down window is **not persisted** — the store that writes it is the store that is down — so this
+  row does **NOT** require a `telemetry_logs` row there; `telemetry_logs` remains the receipt for the
+  reachable states (F-20/F-24/F-31) and for F-36's return edge.
+  **FAIL:** a failed/hung prompt, the session ending, an error surface, block text in the reply, or
+  `Absent`/`Present` from the pipe. Do **not** use `dev-env.ps1 -Action Down` — it takes the app with it
+  and voids the reading. **If the Terminal route is unreachable or wedged** (MCP bridge, PTY stuck at
+  "Starting OpenCode…"), the round records a **named blocker** with the exact tool error and any
+  substitution in the verdict — the row is NEVER rewritten to a weaker drive (G-583).
 - [ ] **F-33 (C-3 honesty) — `[live]` `Unreachable` and `Absent` are never the same reading.** Quote BOTH
   records in one receipt: (a) the down window on `P`; (b) a reachable `qa-3143-` project `Q` with 0 live
   rows. **EXPECTED:** the `state` values differ; neither carries a block; the `Unreachable` message contains
@@ -674,10 +705,15 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   (all five shown, not p95 alone); exactly one reply line per request; the five replies identical in
   `state`/`tokens`/`tags` (the invariance control); the down leg answers `Unreachable` inside the bound.
   **FAIL:** any bound exceeded, a second reply line (a retry), or disagreement across repeats.
-- [ ] **F-36 (R-3.3) — `[live]` when the cluster returns the block returns, with no restart.**
-  `-Action StartDb` (prints `DB_STARTED port=… open_after_ms=…`), then the next prompt in the SAME session.
-  **EXPECTED:** the record reads `Present` again with the same `project_id`, and the block is present over
-  the pipe. **FAIL:** still `Unreachable` after the probe proved the cluster up, or a restart was needed.
+- [ ] **F-36 (R-3.3) — `[live]` when the cluster returns the block returns, with no restart — a THIRD
+  prompt in the SAME session.** `-Action StartDb` (prints `DB_STARTED port=… open_after_ms=…`), then
+  `write_pty_input` prompt 3 on **the same `sessionId` as F-32's session**, reply from the same buffer,
+  render query after. **EXPECTED:** the record reads `Present` again with the same `project_id`, the pipe
+  answers with a block, and prompt 3 is answered in that session; no app restart, no process bounce, no
+  cache flush, no re-spawn. `telemetry_logs` IS the receipt here (the store is back).
+  **FAIL:** still `Unreachable` after the start probe proved the cluster up; the session had to be
+  re-spawned; or an app restart was needed. A re-spawn is the FAIL, not a disclosure — "no restart" is
+  this row's whole subject.
 - [ ] **F-37 (R-4.1 / AC-4) — `[live]` a delete is reflected in the very next render.**
   `-Action Verify -Project <P>` (quote the **before** count, must be >= 1) → read the block →
   `-Action Delete -Project <P> -Record <r>` → read the block again **in the same session, no restart**.
@@ -722,8 +758,12 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   **EXPECTED:** both present, both green, each with its `running N tests`/test count quoted and **N >= 1**.
   **FAIL:** either file absent, a filter matching zero tests (exits 0), or failures.
 - [ ] **F-45 (NFR — prompt cost) — `[live]` the signpost's cost, with its control.** Two FRESH sessions in
-  the same working directory with the IDENTICAL first prompt: off-run first (no seed), then seed, then
-  on-run. Read the `fredo.llm` first-request span of each (`gen_ai.usage.input_tokens`, with
+  the same working directory with the IDENTICAL first prompt: the ON run has the toggle effective and
+  `P`'s corpus present; the OFF run is the same session shape with the toggle off. **The control is the
+  TOGGLE, not corpus emptiness:** the off-run necessarily follows the corpus's creation (a project id can
+  only be learned from a session), so BOTH runs sit on the same corpus and the only difference is whether
+  the block was injected — which isolates the block's cost, the question this row asks. Read the
+  `fredo.llm` first-request span of each (`gen_ai.usage.input_tokens`, with
   `gen_ai.usage.cache_read.input_tokens` beside it) and report the delta **with** the cache-read pair; the
   renderer's `tokens` is the block's lower bound. **UNMEASURED branch:** if a second identical-prompt
   session cannot be produced, record `UNVERIFIED` + **UNMEASURED** with the reason — never "cheap".
@@ -740,8 +780,11 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   process against the live cluster). A row that could not run is **`UNVERIFIED` with its reason**; a row
   whose carrier ST has not landed is a **deliverable gap naming the ST**.
 - **F-20 / F-22 / F-24 / F-31 / F-32 / F-33 / F-36 / F-37 / F-45 all need live evidence** in the posted
-  `## Tests Runs` (the query result, the wire reply line, or the command output). A verdict that grades AC-3
-  or AC-4 from source reading is a **FALSE PASS**.
+  `## Tests Runs` (the query result, the wire reply line, or the command output). **F-24 is a `seam`
+  reading and must say so** (the fixture supplies the corpus; production supplies the renderer, the state
+  table, the tag rule and the pipe), with its residual named. A verdict that grades AC-3 or AC-4 from
+  source reading is a **FALSE PASS**, and a verdict that rewrites F-32/F-36 to a weaker drive instead of
+  recording the blocker is the same false pass one step later (G-583).
 - **F-44's `N` must be quoted** — a green exit over a filter that matched zero tests is not a pass.
 - **F-45 may be UNMEASURED** — that is a legitimate reading, but it is `UNVERIFIED`, not a PASS.
 - **Suite-level:** PASS requires F-20..F-46 green (or UNVERIFIED with its reason and its owner), **and** live
