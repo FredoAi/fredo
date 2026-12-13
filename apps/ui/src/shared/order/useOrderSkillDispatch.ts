@@ -76,6 +76,7 @@ import {
 } from './confirmGate';
 import { resolveOrderDecision } from './orderDecision';
 import {
+  isOrderRunUnansweredDetail,
   orderCancelledReply,
   orderNeedsConfirmationReply,
   orderNothingToUndoReply,
@@ -85,10 +86,12 @@ import {
   orderRunNothingToDoReply,
   orderRunPerformedReply,
   orderRunTooLongReply,
+  orderRunUnansweredReply,
   orderRunUnrenderableReply,
   orderUndoReply,
   terminalOrderRefusalReply,
   terminalReadRefusalReply,
+  type OrderRunUnansweredDetail,
   type TerminalReadRefusalCondition,
   type TerminalRefusalCondition,
 } from './orderReply';
@@ -135,6 +138,7 @@ import {
   clearOrderFlight,
   readOrderConfirmationRequest,
   readOrderFlight,
+  markOrderFlightRunning,
   recordOrderRunEntry,
   requestOrderConfirmation,
   settleOrderFlight,
@@ -888,6 +892,13 @@ interface RunProgress {
  * omitted), and the ONE settle sentence names the halt.
  */
 export function executeOrderRun(run: OrderRun, appName: string): OrderDispatchOutcome {
+  // ── The run is BEGINNING (the gate granted it) ────────────────────────────
+  // The flight must leave `needs-confirmation` HERE: that is the WAITING state, and
+  // a granted run that kept publishing it would report an unanswered prompt for
+  // work already in flight (the ticker's `data-order-state`, and every consumer
+  // that reads the state). `running` + an empty text is the ticker's own
+  // `Working in {app}…`, and the ONE settle (or the crossing's report) replaces it.
+  markOrderFlightRunning();
   // A granted verdict is the only way in — the gate ran once, upstream, and the
   // grant was minted by the user's confirm and consumed by that same gate read.
   beginOrderRunRecord(run, 'granted');
@@ -960,6 +971,12 @@ function crossInstalledOrderRun(run: OrderRun, appName: string): OrderDispatchOu
  * attempted step still gets an entry (`failed`, no per-entry code): the steps were
  * dispatched across the boundary and none of them resolved, and omitting them
  * would be the silent hole the per-attempt record exists to prevent.
+ *
+ * **The sentence is the UNANSWERED one, never the halt sentence** (Spec #3433
+ * ST-3d): a report that never arrived cannot support "Nothing after it ran.", so a
+ * lost report says the app did not answer and that the outcome is unknown
+ * (`orderRunUnansweredReply`). The halt sentence stays for a REPORTED failure —
+ * a step the host answered `refused`/`failed` — which is `haltOrderRun`'s arm.
  */
 function failInstalledRun(
   run: OrderRun,
@@ -970,8 +987,13 @@ function failInstalledRun(
     recordOrderRunEntry(entryFor(step, 'granted', 'failed', ''));
   }
   settleOrderRunRecord('settled', token);
-  const label = run.steps[0]?.label ?? '';
-  const text = orderRunHaltedReply(appName, label, token);
+  // The carrier emits exactly the three no-report tokens; a token outside that
+  // closed set can only mean the report answered unreadably, which is the same
+  // fact to the user — so it speaks the unanswered sentence under that name.
+  const detail: OrderRunUnansweredDetail = isOrderRunUnansweredDetail(token)
+    ? token
+    : 'report-unavailable';
+  const text = orderRunUnansweredReply(appName, detail);
   settleOrderFlight({ state: 'failed', text });
   settleReply(text);
   return { kind: 'failed', text };

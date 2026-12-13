@@ -66,6 +66,8 @@ const LOCAL = 'notes.focus';
 
 let disposeSurface: (() => void) | null = null;
 let disposePusher: (() => void) | null = null;
+/** Every sentence the dispatcher pushed (the ONE reply channel's own text). */
+let replies: string[] = [];
 
 /** One declaration in the host's camelCase wire projection, with its routing key. */
 function declaration(
@@ -201,7 +203,10 @@ beforeEach(() => {
   resetCompanionSpeechForTests();
   resetCompanionComposerBridgeForTests();
   resetInstalledAppsStoreForTests();
-  disposePusher = registerAppOpenReplyPusher(() => {});
+  replies = [];
+  disposePusher = registerAppOpenReplyPusher((reply) => {
+    replies.push(reply.text);
+  });
   // The INSTALLED registry is what makes `locateAppDescriptionSource` answer
   // `origin: 'installed'` — the same read the dispatcher's tier decision uses.
   recordInstalledApp(installedEntry(APP));
@@ -326,6 +331,10 @@ describe('a tier refusal lands on the entry and HALTS the run', () => {
     expect(entries[1]?.detail).toBe('consent_required');
     // A refusal belongs to the ENTRY, so the run-level token stays ABSENT.
     expect(hasRunDetail()).toBe(false);
+    // A REPORTED failure keeps the halt sentence — the one that IS provable here.
+    expect(replies[replies.length - 1]).toBe(
+      'Stopped - notes.purge in Notes (consent_required). Nothing after it ran.',
+    );
   });
 });
 
@@ -342,6 +351,20 @@ describe('a report that never arrives is a TYPED run-level failure', () => {
     expect(record()?.entries).toHaveLength(1);
     expect(record()?.entries[0]?.outcome).toBe('failed');
     expect(readOrderFlight()?.state).toBe('failed');
+  });
+
+  it('the lost-report sentence claims NO outcome — the halt sentence is never lent to it', async () => {
+    stubCarrier({ kind: 'failed', reason: 'timeout' });
+    await runConfirmed([WRITE]);
+
+    const sentence = replies[replies.length - 1] ?? '';
+    expect(sentence).toBe(
+      'Notes did not answer - I stopped there. I cannot tell what it did (step-timeout).',
+    );
+    // The claim the app could not support: what ran after the reported step.
+    expect(sentence).not.toContain('Nothing after it ran');
+    // The ticker carries the SAME sentence (one copy source, no surface re-typing).
+    expect(readOrderFlight()?.text).toBe(sentence);
   });
 
   it('an oversize report settles as `report-oversize`', async () => {

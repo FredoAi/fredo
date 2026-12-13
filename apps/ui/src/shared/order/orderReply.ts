@@ -501,18 +501,69 @@ export function orderRunUnrenderableReply(
 }
 
 /**
- * `Nothing was run - Notes is open in its own window and I can only act in the
- * window I am placed in.`
+ * The RECORD tokens that mean **the app never answered** (Spec #3433 ST-3d).
  *
- * The ONE state the shipped four-state resolver can answer that has its own user
- * next action: bring the app into the window Fredo is placed on. `absent` and
- * `unestablished` keep the shipped `orderRefusedUnknownReply` instead (three
- * facts, three sentences — ruling 5 keeps their record TOKENS distinct).
+ * These are the run-level details a crossing can settle with when no report
+ * arrived at all: the host's own wait (`step-timeout`), a report over the ingress
+ * cap (`report-oversize`), and a report that could not be read
+ * (`report-unavailable`). A `Record` over the closed union, so a fourth token is
+ * a COMPILE error until it is worded — and none of them is a refusal code.
  */
-export function orderRunUnaddressableReply(appName: string): string {
+export type OrderRunUnansweredDetail =
+  | 'step-timeout'
+  | 'report-oversize'
+  | 'report-unavailable';
+
+/**
+ * The membership rule for the three tokens above, as a `Record` at RUNTIME too —
+ * the same discipline as `ORDER_RUN_UNRENDERABLE_NOUNS`: an added member reaches
+ * the type and the table together, so `isOrderRunUnansweredDetail` cannot silently
+ * disagree with the union.
+ */
+const ORDER_RUN_UNANSWERED_DETAILS: Readonly<Record<OrderRunUnansweredDetail, true>> =
+  Object.freeze({
+    'step-timeout': true,
+    'report-oversize': true,
+    'report-unavailable': true,
+  });
+
+/** True iff `detail` is one of the no-report tokens (a type guard over the Record). */
+export function isOrderRunUnansweredDetail(
+  detail: string,
+): detail is OrderRunUnansweredDetail {
   return (
-    `Nothing was run - ${appName} is open in its own window and I can only act ` +
-    'in the window I am placed in.'
+    typeof detail === 'string' &&
+    Object.prototype.hasOwnProperty.call(ORDER_RUN_UNANSWERED_DETAILS, detail)
+  );
+}
+
+/**
+ * The settle sentence for a run **the app never answered** (Spec #3433 ST-3d).
+ *
+ * `Notes did not answer - I stopped there. I cannot tell what it did (step-timeout).`
+ *
+ * ## Why this sentence exists at all
+ *
+ * `orderRunHaltedReply` ends *"Nothing after it ran."* — true of a step the host
+ * REPORTED as refused or failed, and unprovable for a report that never arrived:
+ * the app may well have applied the step before its answer was lost. A run whose
+ * report is missing therefore must not borrow the halt sentence (G-505: no fault
+ * borrows another fault's words), and it must not claim a change either. This one
+ * states exactly what is known — the app did not answer, the run stopped, and the
+ * outcome is unknown — and it names the record token so the reading is auditable.
+ *
+ * The token stays in the plan's RECORD vocabulary; this is copy only. It adds no
+ * refusal code and no risk class.
+ */
+export function orderRunUnansweredReply(
+  appName: string,
+  detail: OrderRunUnansweredDetail,
+): string {
+  const name = typeof appName === 'string' ? appName.trim() : '';
+  const where = name === '' ? 'The app' : name;
+  return (
+    `${where} did not answer - I stopped there. ` +
+    `I cannot tell what it did (${detail}).`
   );
 }
 

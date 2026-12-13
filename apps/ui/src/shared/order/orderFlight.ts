@@ -247,6 +247,42 @@ export function awaitOrderConfirmation(): OrderFlight | null {
 }
 
 /**
+ * Move a GRANTED flight to `running`: **the run has begun.**
+ *
+ * `needs-confirmation` is the WAITING state — the user has not decided yet — so a
+ * granted run that stayed in it goes on publishing that state for work already in
+ * flight: the ticker's `data-order-state`, which `orderReply.ts` words as *"the
+ * `needs-confirmation` ticker text"*, plus every consumer that reads the state
+ * instead of the sentence. An in-flight run reading as an unanswered prompt is
+ * exactly the misleading-surface class this spec exists to prevent.
+ *
+ * (The PAINTED line is `Working in {app}…` in both worlds — `OrderTicker` renders
+ * `text !== '' ? text : orderTickerWorkingText(appName)`, and the confirmation arm
+ * leaves `text` empty — so what this transition repairs is the STATE, which is
+ * what a surface or a pin reads.)
+ *
+ * The run therefore enters `running` with an EMPTY text, and the ONE settle
+ * replaces it.
+ *
+ * A SEPARATE entry point from `settleOrderFlight` on purpose: that function's
+ * input type deliberately EXCLUDES `running` (`SettleOrderFlightInput`), because a
+ * settle closes the record. Keeping the in-flight reading out of reach of a settle
+ * means a late arm can never resurrect it.
+ */
+export function markOrderFlightRunning(): OrderFlight | null {
+  if (readOrderFlight() === null) return null;
+  seq += 1;
+  current = Object.freeze({
+    ...(current as OrderFlight),
+    state: 'running' as OrderFlightState,
+    text: '',
+    seq,
+  });
+  notify();
+  return current;
+}
+
+/**
  * Discard the record outright.
  *
  * The leave path calls this together with `clearPlacement()` so subscribers are
