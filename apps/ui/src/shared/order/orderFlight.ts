@@ -288,6 +288,20 @@ function publishFlightRun(next: OrderRunRecord): OrderFlight | null {
 }
 
 /**
+ * The run-level detail token as the record stores it: a NON-BLANK string, else
+ * `undefined` (the key is then absent).
+ *
+ * The shape is decided HERE rather than by every call site: `detail: ''` and
+ * `detail: null` are exactly the two spellings the absent-key rule forbids, and
+ * a caller passing a blank string means "no token", not "an empty token".
+ */
+function runRecordDetail(detail: string | undefined): string | undefined {
+  if (typeof detail !== 'string') return undefined;
+  const token = detail.trim();
+  return token === '' ? undefined : token;
+}
+
+/**
  * Begin the run's record and attach it to the live flight.
  *
  * `runId` is the run's OWN identity (`run.fingerprint` — the shipped digest over
@@ -306,8 +320,10 @@ function publishFlightRun(next: OrderRunRecord): OrderFlight | null {
 export function beginOrderRunRecord(
   run: OrderRun,
   gateDecision: OrderGateVerdict,
+  detail?: string,
 ): OrderRunRecord | null {
   if (run === null || typeof run !== 'object') return null;
+  const token = runRecordDetail(detail);
   const record: OrderRunRecord = Object.freeze({
     runId: run.fingerprint,
     fingerprint: run.fingerprint,
@@ -317,6 +333,8 @@ export function beginOrderRunRecord(
     gateDecision,
     state: 'running' as OrderRunRecordState,
     entries: Object.freeze([]) as readonly OrderRunEntry[],
+    // The key is ABSENT when there is no token — never `''`, never `null`.
+    ...(token === undefined ? {} : { detail: token }),
   });
   const published = publishFlightRun(record);
   return published === null ? null : record;
@@ -348,11 +366,23 @@ export function recordOrderRunEntry(entry: OrderRunEntry): OrderRunRecord | null
  * CANCEL is `not-started` with no entries (a cancellation is not an attempt),
  * while a REFUSED attempt is `settled` with one `refused` entry per step. A
  * caller cannot accidentally publish a cancel carrying entries.
+ *
+ * `detail` (Spec #3433 ST-2b, F-RUN-13) is the RUN-LEVEL token and is ADDITIVE:
+ * omitted it changes nothing — a settle never INVENTS a token and never drops
+ * one the record already carries (a run refused before any attempt keeps the
+ * token it was begun with through its settle). Supplied, it replaces the
+ * record's token, and a blank value is treated as no token at all.
  */
-export function settleOrderRunRecord(state: OrderRunRecordState): OrderRunRecord | null {
+export function settleOrderRunRecord(
+  state: OrderRunRecordState,
+  detail?: string,
+): OrderRunRecord | null {
   if (currentRun === null) return null;
+  const token = runRecordDetail(detail);
+  const carried: OrderRunRecord =
+    token === undefined ? currentRun : Object.freeze({ ...currentRun, detail: token });
   const record: OrderRunRecord = Object.freeze({
-    ...currentRun,
+    ...carried,
     state,
     entries: state === 'not-started' ? (Object.freeze([]) as readonly OrderRunEntry[]) : currentRun.entries,
   });
