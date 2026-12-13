@@ -53,7 +53,7 @@
 - [ ] 3. <at least one edge / negative case where relevant>
 
 Rules (Cohn/Pichler):
-- **The bullet ORDINAL is the criterion id** — the pipeline derives the declared id set from the numbers, so every bullet carries `N.`; a label in the bullet text is not an id (G-580).
+- **The bullet ORDINAL is the criterion id** — the pipeline derives the declared id set from the numbers, so every bullet carries `N.`; a label in the bullet text is not an id (G-580). **The ordinal is written BARE** — emphasis, backticks or bold around the number make the bullet declare nothing, and the refusal surfaces only at the audit gate (G-619).
 - **3–5 bullets by default** — observable outcomes, not implementation internals.
 - You would **reject the story** if any one of these is missing.
 - Each must be verifiable and demo-able.
