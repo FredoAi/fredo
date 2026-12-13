@@ -224,6 +224,22 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > A guardrail that overclaims is worse than an honest "this class requires execution", because the
 > coverage claim is what stops the next agent from looking.
 >
+> **Every sub-task in `### Sub-issue Decomposition` is named by at least one row here (G-409, both
+> directions).** The coverage graph is over acceptance criteria, and a sub-task is not a node in it —
+> so a sub-task whose deliverable set is checked only as a clause of somebody else's row ships
+> unverified. Read the check SET-EQUAL: a row demanding an artifact no sub-task's Work bullet names is
+> a plan defect (an artifact nobody was asked to make), and a sub-task no row names is the same defect
+> the other way round (an artifact nobody was asked to check). Return either at convergence, in the
+> same pass.
+>
+> **A measurement-first plan pre-registers its outcome rule (G-618).** When the deliverable is a
+> reading rather than a change, state BEFORE any reading exists: the floor at which a negative carries
+> meaning, the unit of counting, the exact form of every negative branch (including an impossibility
+> arm with its own predicate), and the control that separates the branches — a non-zero reading through
+> the real path plus a population identity that closes. Every zero is published with its count and
+> session total, never as "not used". "No change needed", with the measurement attached, is a
+> delivered outcome only when such a rule chose it.
+>
 > **Every receipt names its POPULATION (G-524).** Where a row's claim is a cross-cutting invariant
 > — a registered command is also granted, a set is complete, every consumer agrees — the receipt is
 > the assertion AT the invariant's scope, quoting its executed count, never a narrower run whose
