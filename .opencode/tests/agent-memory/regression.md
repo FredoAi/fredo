@@ -1,8 +1,13 @@
 # agent-memory — Regression
 
-> "Must NOT change" baseline for the **agent-memory store (M1)** slice (issue #3142). Any FAIL is a
-> regression. Run on every testing phase that touches the storage layer, the ingest classifier path,
-> or the plugin emitter.
+> "Must NOT change" baseline for the **agent-memory** feature domain, in two row sets: the **store
+> (M1, issue #3142)** — **R-1…R-18**; and the **signpost (M2a, slice A of issue #3143)** —
+> **R-19…R-24**, where the renderer, the one new IPC variant, the settings key and the context hook
+> must leave the store's read/write semantics, the IPC contract, the DDL, the ingest classifier and
+> the plugin's emitters untouched. Any FAIL is a regression. Run on every testing phase that touches
+> the storage layer, the ingest classifier path, the IPC surface, or the plugin emitter. This file is
+> extended per spec, never recreated: a later slice adds its own rows here and leaves every existing
+> row byte-identical.
 >
 > **Verification policy: static-leaning, with live corroboration where the invariant is a runtime
 > fact.** These rows assert that something is UNCHANGED, so most are provable from committed source
@@ -251,3 +256,67 @@ or any build warning = **FAIL**.
 > **(2) A green regression suite is not evidence of the feature.** R-16..R-18 can all pass while the
 > projection produces nothing; that is `functional.md` F-16/F-17's job. Never let this file's PASS
 > stand in for them.
+
+---
+
+# M2a — the memory signpost (slice A, issue #3143): R-19…R-24
+
+The push tier adds a renderer, one IPC command, a settings key and a plugin hook. It is **additive by
+construction**, so these rows assert what it must leave alone — and each names the artifact that produces
+the invariant and the artifact that would change it. The plan row **F-46** binds them.
+
+> **Tree condition:** the committed source at the spec tip, plus the spec-tip test process against the
+> env's live cluster (`FREDO_TEST_PG=1 cargo test --locked`). "Byte-unchanged" rows are read from the
+> merged diff, not from a memory of the file.
+>
+> **A green row here is not evidence for the feature** — that is `functional.md` F-20..F-46's job, and
+> never let this file's PASS stand in for them.
+
+- [ ] **R-19 — the M1 store's read/write semantics are unchanged.** **Construction site:**
+  `infrastructure/storage/memory_store.rs` — `MEMORY_COLUMNS` still **omits** `tsv`; `READABLE_SCOPE_SQL`
+  (`deleted_at IS NULL AND project_id <> 'unscoped'`) still governs every read; `read_records` ordering
+  (`created_at ASC, record_id ASC`) unchanged; the tombstone gate unchanged; `MemoryStore` still a sibling
+  over the shared `EngineHandle` with **no** `PgPoolOptions::new()` in the module. This slice **adds** two
+  SQL consts (`MEMORY_EPOCH_SQL`, `MEMORY_VIEW_ROWS_SQL`) and no write path. **Executable leg:**
+  `FREDO_TEST_PG=1 cargo test --locked --test memory_projection_e2e` (quote `running N tests` / `N passed`,
+  N >= 1). **FAIL:** a changed read filter, a changed ordering, a private pool/connection, a write verb
+  added to the module, or a red M1 suite.
+- [ ] **R-20 — the IPC surface grows by exactly one variant and the contract rules hold.** **Construction
+  site:** `infrastructure/ipc.rs` — the six shipped variants (`EmitEvent`, `OpenApp`, `OpenTerminal`,
+  `OpenMainWindow`, `Ping`, `DoomExportDataset`) plus **one** new `MemoryBlock`; the enum-level
+  `#[serde(tag="type", rename_all="snake_case")]` still renames VARIANTS only, so `project_id` stays
+  snake_case on the wire; `CliResponse`'s omitted-when-`None` rule is unchanged. **Executable leg:**
+  `cargo test --locked --lib ipc` — the pins at `ipc.rs:519-529` must stay green **unmodified**. **FAIL:** a
+  seventh shipped variant, a changed `CliResponse` rule, a camelCase field on the wire, or a modified
+  existing pin.
+- [ ] **R-21 — no DDL, no migration, no second schema source.** **Construction site:**
+  `infrastructure/storage/engine.rs` — `PG_MEMORY_DDL`, `PG_TELEMETRY_DDL`, `PG_RTDB_ROWS_DDL` are
+  **byte-unchanged**, and `register_slice3_pg_schema_inits` still registers the same count. This slice
+  issues `SELECT`s only (a read path, not a store change). **FAIL:** any byte change in the three DDL
+  consts, a new `CREATE TABLE`/`CREATE INDEX` anywhere in product source, a `CREATE EXTENSION`, or a schema
+  initializer added/reordered.
+- [ ] **R-22 — the ingest classifier is UNTOUCHED (unlike #3142's HD-2).** **Construction site:**
+  `crates/telemetry-domain/src/attrs.rs` and `crates/telemetry-domain/src/classifier/**` — this slice has
+  **no** classifier change, so the permitted-addition rule from #3142 does **not** apply: any diff is a
+  scope defect. **Executable leg:** the merged diff shows no hunk in those paths, and
+  `cargo test --locked -p telemetry-domain` is green. **FAIL:** any diff under `crates/telemetry-domain/`,
+  or a red crate suite. (Contrast, stated so a reader does not carry #3142's R-9 re-cut across: R-9 allowed
+  **one** helper because HD-2 changed a row-state derivation. Slice A changes nothing here.)
+- [ ] **R-23 — the plugin's existing emitters and their setup are unchanged.** **Construction site:**
+  `apps/opencode-plugin/src/index.ts` — the OTel providers remain the **only** emission seam; the
+  project-identity capture (`captureProjectIdentity(context.location)` → `project.id` /
+  `project.directory`) is unchanged; `FREDO_TELEMETRY=0` still suppresses emission; the V2 `setup`
+  registration is additive (the context hook is added, nothing is replaced). **Executable leg:** the
+  plugin's existing suites (`otel.test.ts`, `contract.test.ts`, `message.test.ts`) green with their counts
+  quoted. **FAIL:** a moved/re-ordered provider, a changed attribute key, a changed opt-out behaviour, or a
+  red existing suite.
+- [ ] **R-24 — build hygiene.** **Construction site:** the crate's own gates — `cargo check` (0 warnings),
+  `cargo clippy --locked -- -D warnings`, `cargo test --locked`, and the plugin's typecheck/tests.
+  `anyhow::Result` throughout; no `#[allow(...)]` added; spawned work (if any) uses
+  `tauri::async_runtime::spawn`, never `tokio::spawn`. **FAIL:** any warning, a clippy error, an added
+  `#[allow(...)]`, a `tokio::spawn`, or a red test.
+
+**Suite-level (M2a):** PASS = R-19..R-24 green. Any touched DDL const, any `crates/telemetry-domain/`
+diff, a seventh shipped `CliCommand` variant, a changed `CliResponse`/serde rule, a moved OTel provider, or
+any build warning = **FAIL**. The M1 suite (`R-1..R-18`) is re-run in the same pass and must stay green
+unchanged — a red M1 pin is a regression, not a discovery.
