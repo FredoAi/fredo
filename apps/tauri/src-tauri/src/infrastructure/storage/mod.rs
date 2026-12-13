@@ -20,13 +20,14 @@ pub use settings_cache::SettingsCache;
 
 // The storage engine seam (Spec #2975 ST-1) re-exported at the module root so
 // consumers read `storage::{EngineHandle, StoreEngine, ...}`. Spec #2976 ST-1
-// adds the read-only canonical seam + the slice-3 schema inits.
+// adds the read-only canonical seam + the slice-3 schema inits; Spec #3142 ST-1
+// adds the agent-memory DDL family (`memory_records` / `memory_tombstones`).
 pub use engine::{
-    begin_read_only, ensure_rtdb_rows_schema_on_pg, ensure_telemetry_schema_on_pg, quote_ident,
-    CanonicalReader, Dialect, EngineHandle, PgEngine, StoreEngine,
-    PG_PERSISTENT_STATEMENTS, PG_POOL_ACQUIRE_TIMEOUT, PG_POOL_IDLE_TIMEOUT,
-    PG_POOL_MAX_CONNECTIONS, PG_POOL_MAX_LIFETIME, PG_POOL_MIN_CONNECTIONS, PG_RTDB_ROWS_DDL,
-    PG_TELEMETRY_DDL,
+    begin_read_only, ensure_memory_schema_on_pg, ensure_rtdb_rows_schema_on_pg,
+    ensure_telemetry_schema_on_pg, quote_ident, CanonicalReader, Dialect, EngineHandle, PgEngine,
+    StoreEngine, PG_MEMORY_DDL, PG_PERSISTENT_STATEMENTS, PG_POOL_ACQUIRE_TIMEOUT,
+    PG_POOL_IDLE_TIMEOUT, PG_POOL_MAX_CONNECTIONS, PG_POOL_MAX_LIFETIME, PG_POOL_MIN_CONNECTIONS,
+    PG_RTDB_ROWS_DDL, PG_TELEMETRY_DDL,
 };
 
 use anyhow::Result;
