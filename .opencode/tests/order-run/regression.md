@@ -61,20 +61,22 @@
 ## Cross-suite: the rows this slice RE-CUTS, and the ones it must not touch
 
 - [ ] **R-RUN-5 `[structural]` — the re-cut set is exactly the plan's stale-set disposition; every other row is byte-identical.**
-  **Expected:** the re-cut rows are (a) `.opencode/tests/order-classification/functional.md` F-C12
-  (funnel halt), (b) `.opencode/tests/installed-order/functional.md` F-5a (the frozen census datum),
-  (c) the unit rows in `shared/order/__tests__/useOrderSkillDispatch.test.tsx` and
-  `shared/order/__tests__/orderScopeSeparation.test.ts` that name the retired symbols, (d)
-  `shared/app-agent/__tests__/installedOrder.test.ts` rows naming `INSTALLED_ORDER_UNSHIPPED`, and
-  (e) **`order-loop`'s displacement rows** — see the ruled disposition below. Every OTHER row in
-  `order-loop`, `order-classification`, `terminal-order`, `region-order` and `installed-order` is
-  byte-identical after the edits (G-444: re-run the enumeration and reconcile row by row on MEANING).
-  **FAILS IF:** a row is deleted instead of re-cut, or an untouched suite reddens (that is a
-  regression, not a re-cut).
+  **Expected:** the re-cut rows are (a) `.opencode/tests/order-classification/functional.md` **F-C12**
+  — REWRITTEN from `readOrderTurn()?.halted` to the run's record (`gateDecision: 'refused-unknown'`,
+  one `not-run` entry per step); (b) `.opencode/tests/installed-order/functional.md` **F-5a** (the frozen
+  census datum → the `InstalledOrderExecutorDescriptor`); (c) the unit rows in
+  `shared/order/__tests__/useOrderSkillDispatch.test.tsx` and
+  `shared/order/__tests__/orderScopeSeparation.test.ts` that name the retired symbols; (d)
+  `shared/app-agent/__tests__/installedOrder.test.ts` rows naming `INSTALLED_ORDER_UNSHIPPED`; and (e)
+  **`order-loop`'s AC-5 section** — **F-21 RETIRED** (its only claim was displacement), **F-22/F-23
+  re-cut** to the run's rule (a multi-step run is admitted whole; an unresolved first step makes the
+  whole run `unknown` and NOTHING runs). Every OTHER row in `order-loop`, `order-classification`,
+  `terminal-order`, `region-order` and `installed-order` is byte-identical after the edits (G-444:
+  re-run the enumeration and reconcile row by row on MEANING).
+  **FAILS IF:** a row is deleted instead of re-cut (or retired with a replacement that does not exist),
+  or an untouched suite reddens (that is a regression, not a re-cut).
   **Edge — RULED, not left to the round (SA-11):** the run **does NOT keep** a one-thing-at-a-time rule.
   The funnel is retired (ST-3) and displacement (`orderSupersededReply`, `orderReply.ts:170-176`)
   retires WITH it, because a run's ordered steps are ALL admitted and a second action is no longer a
-  superseded selection. So `order-loop`'s displacement rows are **re-cut to the run's rule** — bound to
-  R-2a/R-3c (every step in ONE confirmation; every ATTEMPTED step one entry) — and a row whose only
-  claim was "the second selection was refused" is **RETIRED, not re-worded**. A surviving row that
-  asserts displacement is a FAIL here: it would redden a CORRECT run.
+  superseded selection. A surviving row that asserts displacement is a FAIL here: it would redden a
+  CORRECT run.
