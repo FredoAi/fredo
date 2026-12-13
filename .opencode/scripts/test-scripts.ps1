@@ -7320,11 +7320,14 @@ Test-Script "pipeline-checks scripts reach their documented consumers and no oth
 #       the crate's `src/` stays denied (asserted below), so the author can land a
 #       test the compiler can see without touching a line of product code.
 #   NOT granted: `apps/**` wholesale (that hands the author product source), and NOT
-#   `apps/ui/src/**/__tests__/**` — no spec has yet required a code-hosted FRONTEND
-#   test, and every such case so far is expressible as a suite document. Granting the
-#   ~150 colocated `__tests__` dirs (a real React product tree) for a capability nobody
-#   has reported needing is the "to be safe" widening this pin exists to refuse. When a
-#   spec genuinely needs it, it is argued here — not pre-granted.
+#   the general `apps/ui/src/**/__tests__/**` tree. #3433 is the spec that genuinely
+#   needed a code-hosted FRONTEND test (F-RM-1..F-RM-5 name
+#   `apps/ui/src/shared/order/__tests__/orderRun.test.ts`), and it is granted as that
+#   ONE path — not the ~150 colocated `__tests__` dirs (a real React product tree).
+#   G-534 bounds a grant by the reported gap: the failing path is the ceiling, not a
+#   starting point for a tidier rule. The general tree stays the "to be safe" widening
+#   this file refuses; another frontend module's code-hosted test is a NEW argument,
+#   pinned by the #3433 pin below (`frontend test tree: ...`).
 #
 # THE ABSENCE HALF is the point: a later "grant everything" pass must argue with a test.
 # Note honestly: `developer` and `orchestrator` already hold `edit: *` allow (a
@@ -7440,6 +7443,116 @@ Test-Script "crate test tree: the sole test AUTHOR (qa-expert) can land it and t
   }
   if ($failures.Count -gt 0) { throw "crate-test-tree grant gaps: $($failures -join '; ')" }
   return "qa-expert (sole test author) reaches the crate tests tree only (src/ + Cargo.toml denied); tester DENIED (cannot green a row by editing the test); 1 explicit rule, qa-expert-owned; $($mustStayDenied.Count) other roles denied ($checked cells)"
+}
+
+# THE FRONTEND CODE-HOSTED TEST TREE (#3433). The plan's F-RM-1..F-RM-5 rows name
+# `apps/ui/src/shared/order/__tests__/orderRun.test.ts` as the CODE-HOSTED unit
+# instrument for `apps/ui/src/shared/order/orderRun.ts`, and G-586 refuses re-cutting
+# them to "the reviewer reads the source". The sole test author authored the file in
+# full under `.opencode/tmp/3433/` and could not land it: its `edit` allows were
+# `.opencode/tmp/**` + `.opencode/tests/**` + `references.md` + the crate tests tree,
+# so `apps/ui/src/**` fell to `edit: *` deny.
+#
+# THE GRANT IS THE ONE PATH THE ROW NAMES, not the ~150-dir frontend test tree.
+# G-534 bounds a grant by the REPORTED gap: the failing path is the ceiling, not a
+# starting point for a tidier rule. `permissions.md` recorded the general
+# `apps/ui/src/**/__tests__/**` as the "to be safe" widening this pin exists to
+# refuse; a future frontend module's code-hosted test is a NEW argument, not a
+# consequence of this one.
+#
+# THE TESTER STAYS DENIED, the load-bearing half (`tester.md:17`): a judge handed
+# write reach to a test greens a verdict by editing the assertion. The author may
+# write; the judge may not.
+Test-Script "frontend test tree: the sole test AUTHOR (qa-expert) can land the #3433 code-hosted test and the TESTER cannot" {
+  $config = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+  $agents = @($config.agents.PSObject.Properties.Name)
+  $failures = @()
+  $checked = 0
+
+  # The exact row deliverable, plus the product source it must NOT reach.
+  $authorPaths = @(
+    "apps/ui/src/shared/order/__tests__/orderRun.test.ts"
+  )
+  $productPaths = @(
+    "apps/ui/src/shared/order/orderRun.ts",
+    "apps/ui/src/shared/order/actionRisk.ts",
+    "apps/ui/src/index.ts"
+  )
+
+  # (A) the AUTHOR reaches the path the row names.
+  foreach ($p in $authorPaths) {
+    $checked++
+    $eff = Get-PermissionEffect "qa-expert" "edit" $p
+    if ($eff -ne "allow") {
+      $failures += "qa-expert cannot edit '$p' (edit=$eff, expected allow) - the sole test author cannot land the F-RM-1..F-RM-5 instrument"
+    }
+  }
+
+  # (B) THE TESTER IS DENIED the same path (`tester.md:17`).
+  foreach ($p in $authorPaths) {
+    $checked++
+    $eff = Get-PermissionEffect "tester" "edit" $p
+    if ($eff -ne "deny") {
+      $failures += "tester can edit '$p' (edit=$eff, expected deny) - a tester that can edit the test can green a row by editing the assertion"
+    }
+  }
+
+  # (C) the AUTHOR still cannot reach frontend PRODUCT SOURCE. Without this a
+  # broadened pattern could be read as authority over the module it tests.
+  foreach ($p in $productPaths) {
+    $checked++
+    $eff = Get-PermissionEffect "qa-expert" "edit" $p
+    if ($eff -ne "deny") {
+      $failures += "qa-expert can edit PRODUCT SOURCE '$p' (edit=$eff, expected deny) - the grant is the one test path only"
+    }
+  }
+
+  # (D) the EXPLICIT frontend-test rule is the QA EXPERT's alone, scanned over the
+  # raw rules so an allow hidden behind a wildcard cannot mask a new named grant.
+  $namedFrontendTestRules = @()
+  foreach ($agent in $agents) {
+    foreach ($rule in @($config.agents.$agent.permissions)) {
+      if ($rule.action -ne "edit") { continue }
+      if ($rule.effect -ne "allow") { continue }
+      if ([string]$rule.resource -match 'apps/ui/src/.*__tests__') {
+        $namedFrontendTestRules += "$agent -> $($rule.resource)"
+      }
+    }
+  }
+  if ($namedFrontendTestRules.Count -ne 1) {
+    $failures += "expected exactly ONE explicit edit allow naming a frontend test tree (the qa-expert's); found $($namedFrontendTestRules.Count): $($namedFrontendTestRules -join ' | ')"
+  } elseif ($namedFrontendTestRules[0] -notmatch '^qa-expert -> ') {
+    $failures += "the explicit frontend-test-tree grant belongs to '$($namedFrontendTestRules[0])', not the qa-expert (the sole test author)"
+  }
+
+  # (E) ABSENCE for every remaining sandboxed role. `developer`/`orchestrator` hold
+  # `edit: *` pre-existing, so their protection is (D), as in the crate pin.
+  $mustStayDenied = @(
+    "product-owner", "software-architect", "ui-ux-expert",
+    "auditor", "curator", "toolsmith"
+  )
+  foreach ($agent in $mustStayDenied) {
+    if ($agents -notcontains $agent) {
+      $failures += "expected role '$agent' is absent from opencode.json - the enumeration is stale"
+      continue
+    }
+    foreach ($p in $authorPaths) {
+      $checked++
+      $eff = Get-PermissionEffect $agent "edit" $p
+      if ($eff -ne "deny") {
+        $failures += "${agent} can edit '$p' (edit=$eff, expected deny) - granted to a role outside the minimal set"
+      }
+    }
+  }
+
+  # (F) a zero/partial population is a FAILED INSTRUMENT (G-524). Cells:
+  # author-allow + tester-deny + product-deny + the other roles' deny.
+  $expectedCells = $authorPaths.Count * (2 + $mustStayDenied.Count) + $productPaths.Count
+  if ($checked -ne $expectedCells) {
+    $failures += "scanned $checked cells, expected $expectedCells; the enumeration is not the population it claims"
+  }
+  if ($failures.Count -gt 0) { throw "frontend-test-tree grant gaps: $($failures -join '; ')" }
+  return "qa-expert (sole test author) reaches the #3433 frontend test path only (product source denied); tester DENIED; 1 explicit rule, qa-expert-owned; $($mustStayDenied.Count) other roles denied ($checked cells)"
 }
 
 # THE AUTHOR CAN WRITE THE ARTIFACT AND CANNOT LAND IT (#3201 AC2, second half).
