@@ -189,6 +189,7 @@
                 { "action": "skill", "resource": "references-query", "effect": "allow" },
                 { "action": "shell", "resource": "powershell -File .opencode/scripts/references-query.ps1*", "effect": "allow" },
                 { "action": "shell", "resource": "powershell -NoProfile -File .opencode/scripts/references-query.ps1*", "effect": "allow" },
+                { "action": "edit", "resource": "apps/ui/src/shared/order/__tests__/orderRun.test.ts", "effect": "allow" },
                 { "action": "shell", "resource": "* && *", "effect": "deny" },
                 { "action": "shell", "resource": "*&*", "effect": "deny" },
                 { "action": "shell", "resource": "*;*", "effect": "deny" },
