@@ -29,6 +29,14 @@
  * `sweepSession` invariant provable: exactly one open session span per session,
  * ended by exactly one close path, so an interruption can never orphan one.
  *
+ * PROJECT IDENTITY (Spec #3142 ST-6, AC-5). The flat `project.id` /
+ * `project.directory` pair is captured ONCE at `setup(context)` (see
+ * `project-identity.ts`; this file never reads the location) and stamped by
+ * `projectIdentityAttrs(ctx.projectIdentity)` on the session span's ATTRIBUTE
+ * set here and on the `session.idle` LOG record in `closeSession`. The idle
+ * event's payload carries no project id, which is why the value is reused, not
+ * recomputed.
+ *
  * Bounded maps (NFR-5): every map written here goes through `setBoundedMap`
  * (oldest-first eviction at `MAX_PENDING` / `MAX_CHILD_COMPLETIONS`).
  */
@@ -74,6 +82,7 @@ import {
   genAiPromptAttr,
 } from "../genai-conventions";
 import { MAX_CHILD_COMPLETIONS } from "../types";
+import { projectIdentityAttrs } from "../project-identity";
 import type {
   HandlerContext,
   PendingChildCompletion,
@@ -307,6 +316,9 @@ export function handleSessionCreated(
         ...genAiOpNameAttr(OP_NAME_SESSION),
         ...genAiConversationAttr(sessionID),
         ...genAiAgentNameAttr(totals.agent),
+        // Spec #3142 ST-6: the setup-captured project identity on the session
+        // span (flat keys, never `gen_ai.*`). Empty when it did not resolve.
+        ...projectIdentityAttrs(ctx.projectIdentity),
         [ATTR_SESSION_ID]: sessionID,
         // Seam-guarded self-carried routing (FREDO_SUPPRESS_PARENT_ROUTING).
         ...(ctx.suppressParentRouting ? {} : { [ATTR_PARENT_SESSION_ID]: parentID }),
@@ -356,6 +368,9 @@ export function handleSessionInboxEnqueued(
     ...genAiConversationAttr(sessionID),
     ...genAiAgentNameAttr(agentName),
     ...genAiPromptAttr(promptText),
+    // Spec #3142 ST-6: the setup-captured project identity rides EVERY session
+    // span sighting — the turn root opened here and the per-turn refresh below.
+    ...projectIdentityAttrs(ctx.projectIdentity),
     [ATTR_SESSION_ID]: sessionID,
     agent: agentName,
     ...(promptText ? { prompt: promptText } : {}),
@@ -685,6 +700,10 @@ function closeSessionEmission(
       attributes: {
         "event.name": LOG_SESSION_IDLE,
         [ATTR_SESSION_ID]: sessionID,
+        // Spec #3142 ST-6: the `session.idle` payload carries NO project id, so
+        // the log record reuses the value captured once at setup — never a
+        // recomputation from this event.
+        ...projectIdentityAttrs(ctx.projectIdentity),
         [ATTR_TOTAL_TOKENS]: totals?.tokens ?? 0,
         [ATTR_TOTAL_COST]: totals?.cost ?? 0,
         [ATTR_TOTAL_MESSAGES]: totals?.messages ?? 0,

@@ -24,6 +24,8 @@
  *   · registers every session from its FIRST observed event, because this host
  *     never delivers `session.created` on its `run` path (F-3),
  *   · runs ONE detached subscription loop with an `AbortController` cleanup,
+ *   · captures the PROJECT IDENTITY once from the setup context (Spec #3142
+ *     ST-6) and holds it on the handler context for both emission surfaces,
  *   · claims each session for this instance before dispatching, so a host that
  *     evaluates this module once per connected client still emits ONE copy of
  *     every span/log per logical event (ST-9, `util.ts` → `claimSession`),
@@ -47,6 +49,7 @@ import { buildModelConfigIndex, loadModelConfigFiles } from "./model-config";
 import { pluginLog } from "./log";
 import { claimSession } from "./util";
 import { probeEndpoint } from "./probe";
+import { captureProjectIdentity } from "./project-identity";
 import { setupOtel, createInstruments, forceFlushOtel, registerExitFlush } from "./otel";
 import { remoteParentContext } from "./trace-context";
 import {
@@ -403,6 +406,16 @@ export const fredoPluginDefinition = Plugin.define({
     // are never logged or emitted; only the 12-hex digest leaves this process.
     const modelConfig = buildModelConfigIndex(loadModelConfigFiles());
 
+    // ── Project identity (Spec #3142 ST-6, AC-5) ─────────────────────────
+    // Captured ONCE, here, off the setup context's `Location.Info` — the only
+    // place the project id is reachable (`session.created`, the one event that
+    // carries `data.projectID`, is never delivered on this host's run path, and
+    // `session.idle` carries `{ sessionID }` only). Both the `fredo.session`
+    // span sites and the `session.idle` log record read this captured pair
+    // (`handlers/session.ts`), so nothing recomputes it per event. An
+    // unresolvable project yields `undefined` and the emitters carry no key.
+    const projectIdentity = captureProjectIdentity(context.location);
+
     const ctx: HandlerContext = {
       log: pluginLog,
       emitLog: (record) => {
@@ -433,6 +446,7 @@ export const fredoPluginDefinition = Plugin.define({
       pendingChildCompletions,
       registeredSessions,
       modelConfig,
+      projectIdentity,
       suppressParentRouting: SUPPRESS_PARENT_ROUTING,
       // Deterministic exporter flush, bound to EVERY terminal session close
       // (execution.succeeded|failed|interrupted and session.idle) rather than to
