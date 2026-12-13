@@ -648,9 +648,10 @@ function validateCapabilities(capabilities, schema, declaredVersion) {
  * The ONE declarability rule, mirrored from
  * `applications/installed_apps/order_actions.rs::read_order_actions`.
  *
- * Key sets, the declarable risk vocabulary and the argument-type vocabulary are
- * read from the generated schema (`$defs.orderAction` /
- * `$defs.orderActionArgument`); only the cross-field half — which the schema
+ * Key sets, the declarable risk vocabulary, the argument-type vocabulary and the
+ * routing key's dispatchable-action vocabulary are read from the generated schema
+ * (`$defs.orderAction` / `$defs.orderActionArgument`, and the root
+ * `allOf` version-conditional rule); only the cross-field half — which the schema
  * publishes as `if/then` — is expressed here in code, in the parser's order, so
  * the two readers agree on the code AND the exact field path (G-494).
  */
@@ -669,7 +670,16 @@ function validateOrderActions(capabilities, definition, declaredVersion) {
 
   const actionSchema = resolveRef(definition.properties.orderActions.items);
   const argumentSchema = resolveRef(actionSchema.properties.args.items);
-  const actionKeys = keyList(actionSchema.properties);
+  const routing = hostActionRoutingRule();
+  // The row key set is VERSION-DEPENDENT (the parser's `order_action_keys_for`):
+  // a version that does not define the routing key refuses it as an unknown field
+  // at its exact path, the same way v1 refuses `capabilities.orderActions`.
+  const actionKeys = keyList(actionSchema.properties).filter(
+    (key) =>
+      routing === null ||
+      key !== routing.key ||
+      !routing.forbiddenVersions.includes(declaredVersion),
+  );
   const argumentKeys = keyList(argumentSchema.properties);
   const risks = actionSchema.properties.risk.enum;
   const argumentTypes = argumentSchema.properties.type.enum;
@@ -790,8 +800,58 @@ function validateOrderActions(capabilities, definition, declaredVersion) {
         );
       }
     }
+
+    // The ROUTING key, decided LAST — exactly where the parser decides it — so
+    // every #3291 refusal keeps its precedence.
+    if (routing !== null) {
+      const raw = row[routing.key];
+      const routingPath = `${path}.${routing.key}`;
+      if (raw !== undefined && raw !== null) {
+        if (typeof raw !== 'string' || raw.trim() === '') {
+          return invalid(
+            routingPath,
+            `${routingPath} must name a host action; an empty routing target is not a routing target`,
+          );
+        }
+        const dispatchable = actionSchema.properties[routing.key].enum;
+        if (!dispatchable.includes(raw)) {
+          return invalid(
+            routingPath,
+            `${routingPath} ${JSON.stringify(
+              raw,
+            )} is not an action this host can dispatch; the dispatchable actions are ${JSON.stringify(
+              dispatchable,
+            )}`,
+          );
+        }
+      }
+    }
   }
 
+  return null;
+}
+
+/**
+ * The VERSION-CONDITIONAL half of the routing key, read from the generated
+ * schema's root `allOf`: the key a declaration row may carry from one version on,
+ * and the accepted versions that forbid it.
+ *
+ * The schema is generated from the parser (`order_actions::order_action_keys_for`
+ * + `MANIFEST_ORDER_ACTION_HOST_ACTION_MIN_VERSION`), so this is the artifact's
+ * own rule rather than a second copy. `null` means the schema publishes no such
+ * rule; the kit then adds no row-key restriction of its own — and the pin that a
+ * version-2 row carrying the key is refused goes red, so the degradation cannot
+ * pass unnoticed.
+ */
+function hostActionRoutingRule() {
+  for (const candidate of schemaNode().allOf ?? []) {
+    const key =
+      candidate?.then?.properties?.capabilities?.properties?.orderActions?.items?.not
+        ?.required?.[0];
+    if (typeof key === 'string') {
+      return { key, forbiddenVersions: candidate.if.properties.manifestVersion.enum ?? [] };
+    }
+  }
   return null;
 }
 

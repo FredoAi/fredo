@@ -145,7 +145,7 @@ test('the schema publishes the accepted manifest versions and the declarable ris
   const schema = loadSchema();
   assert.deepEqual(
     schema.properties.manifestVersion.enum,
-    [1, 2],
+    [1, 2, 3],
     'manifestVersion is an ordered enum, generated from the parser',
   );
   const actionSchema = schema.$defs.orderAction;
@@ -195,7 +195,7 @@ test('a v1 manifest carrying orderActions is manifest_unknown_field, and the det
 
 test('a manifestVersion beyond the accepted set is unsupported', () => {
   const manifest = validV2Manifest();
-  manifest.manifestVersion = 3;
+  manifest.manifestVersion = 4;
   const { status, payload } = check(manifest);
   assert.notEqual(status, 0);
   assert.equal(payload.violations[0].code, 'unsupported_manifest_version');
@@ -253,4 +253,92 @@ test('an empty declared list is legal (zero declared actions, not an error)', ()
   const { status, payload } = check(manifest);
   assert.equal(status, 0, JSON.stringify(payload));
   assert.deepEqual(payload.violations, []);
+});
+
+/* ==========================================================================
+ * The ROUTING key — `capabilities.orderActions[i].hostAction` (Spec #3433).
+ *
+ * The kit is the SECOND reader of this rule too (G-494): for the same manifest
+ * text it must report the same refusal `code` and the same dotted `field` path
+ * as `order_actions.rs::read_host_action`, and its vocabulary must be the
+ * generated schema's `$defs.orderAction.properties.hostAction.enum` — which the
+ * schema generator derives from the host's own `DISPATCH_TABLE`.
+ * ========================================================================== */
+
+/** The declared v2 package, bumped to `manifestVersion: 3`. */
+function validV3Manifest() {
+  const manifest = validV2Manifest();
+  manifest.manifestVersion = 3;
+  return manifest;
+}
+
+test('the schema publishes the routing key and the host dispatch vocabulary', () => {
+  const schema = loadSchema();
+  const hostAction = schema.$defs.orderAction.properties.hostAction;
+  assert.ok(hostAction, 'the row publishes its routing key');
+  assert.deepEqual(
+    hostAction.enum,
+    [
+      'application_data_read',
+      'application_data_write',
+      'application_data_delete',
+      'application_data_declare',
+      'db_query_execute',
+      'db_result_page',
+      'pg_database_reset',
+      'spawn_terminal_session',
+    ],
+    'the routing vocabulary is DISPATCH_TABLE, in order — never a kit literal',
+  );
+  assert.ok(
+    !schema.$defs.orderAction.required.includes('hostAction'),
+    'the routing key is OPTIONAL: a row without it is the app-local step',
+  );
+});
+
+test('a v3 row carrying its routing key passes, with or without it', () => {
+  const routed = validV3Manifest();
+  routed.capabilities.orderActions = [row({ hostAction: 'application_data_write' })];
+  const withKey = check(routed);
+  assert.equal(withKey.status, 0, JSON.stringify(withKey.payload));
+  assert.deepEqual(withKey.payload.violations, []);
+
+  const appLocal = validV3Manifest();
+  appLocal.capabilities.orderActions = [row()];
+  const withoutKey = check(appLocal);
+  assert.equal(withoutKey.status, 0, JSON.stringify(withoutKey.payload));
+  assert.deepEqual(withoutKey.payload.violations, []);
+});
+
+test('a v2 row carrying the routing key is manifest_unknown_field at its exact path', () => {
+  // The named mutation for the whole rule: if v2's row key set gains
+  // `hostAction`, this pin goes green on a manifest the PARSER refuses.
+  const manifest = validV2Manifest();
+  manifest.capabilities.orderActions = [row({ hostAction: 'application_data_write' })];
+  const { status, payload } = check(manifest);
+  assert.notEqual(status, 0);
+  const [violation] = payload.violations;
+  assert.equal(violation.code, 'manifest_unknown_field');
+  assert.equal(violation.field, 'capabilities.orderActions[0].hostAction');
+  assert.match(violation.detail, /manifestVersion 2 /);
+});
+
+test('a routing key outside the dispatch table is manifest_invalid_field at its exact path', () => {
+  for (const hostAction of ['', '   ', 'installed_app_invoke', ' application_data_read']) {
+    const manifest = validV3Manifest();
+    manifest.capabilities.orderActions = [row({ hostAction })];
+    const { status, payload } = check(manifest);
+    assert.notEqual(status, 0, `${JSON.stringify(hostAction)} must be refused`);
+    const [violation] = payload.violations;
+    assert.equal(
+      violation.code,
+      'manifest_invalid_field',
+      `${JSON.stringify(hostAction)}: ${JSON.stringify(violation)}`,
+    );
+    assert.equal(
+      violation.field,
+      'capabilities.orderActions[0].hostAction',
+      `${JSON.stringify(hostAction)} must name the routing key's path`,
+    );
+  }
 });

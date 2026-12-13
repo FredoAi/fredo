@@ -34,7 +34,7 @@
           "uniqueItems": true
         },
         "orderActions": {
-          "description": "The order actions this package DECLARES — the reach an assistant may be offered, each with its risk attached. Legal only at manifestVersion 2: a version-1 manifest carrying this key is refused as an unknown field. An empty list and an absent key both mean the package declares no action; nothing acts on a declaration until the host's act leg exists.",
+          "description": "The order actions this package DECLARES — the reach an assistant may be offered, each with its risk attached. Legal at manifestVersion 2 and later: a version-1 manifest carrying this key is refused as an unknown field. An empty list and an absent key both mean the package declares no action; a declaration acts only through the host's act leg, never on its own.",
           "items": {
             "$ref": "#/$defs/orderAction"
           },
@@ -194,6 +194,20 @@
           "minLength": 1,
           "type": "string"
         },
+        "hostAction": {
+          "description": "The declared action's ROUTING key (manifestVersion 3 and later): the host action a capability-bearing step relays to. Must name one of this list — the host's own dispatch table, never a name the package invents. A version-2 row carrying it is refused as an unknown field. Omit the key for an app-local action (the host dispatches a DOM event and the package's own code applies it); an unset optional is an absent key, never null.",
+          "enum": [
+            "application_data_read",
+            "application_data_write",
+            "application_data_delete",
+            "application_data_declare",
+            "db_query_execute",
+            "db_result_page",
+            "pg_database_reset",
+            "spawn_terminal_session"
+          ],
+          "type": "string"
+        },
         "id": {
           "description": "Stable action id, unique within the package (e.g. notes.create).",
           "minLength": 1,
@@ -312,7 +326,42 @@
   "$id": "https://fredo.dev/schemas/fredo-app-1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs and order_actions.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. `manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` (the declared order surface); a version-1 manifest carrying it is refused as an unknown field, and every version-1 package keeps installing. NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself; (7) the uniqueness of an action id within the package and of an argument name within a row, and the blank/whitespace-only forms of those names. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "manifestVersion": {
+            "enum": [
+              1,
+              2
+            ]
+          }
+        },
+        "required": [
+          "manifestVersion"
+        ]
+      },
+      "then": {
+        "description": "Before manifestVersion 3 a declaration row carries no routing key: the key is refused as an unknown field at capabilities.orderActions[i].hostAction.",
+        "properties": {
+          "capabilities": {
+            "properties": {
+              "orderActions": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "hostAction"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "The manifest a Fredo compatibility package carries at its archive root as fredo-app.json. GENERATED from the Rust parser's own constants (applications/installed_apps/manifest.rs, order_actions.rs and dispatch.rs) — never edit it by hand. `additionalProperties` is false at every object level: an unknown key is refused, because a declaration this build does not read must never look accepted. `manifestVersion: 2` adds exactly one capability key, `capabilities.orderActions` (the declared order surface); a version-1 manifest carrying it is refused as an unknown field, and every version-1 package keeps installing. `manifestVersion: 3` adds exactly one ROW key inside that block, `capabilities.orderActions[i].hostAction` — the host action the declared action relays to; a version-2 row carrying it is refused as an unknown field, and a version-3 row may omit it (the action is then app-local). NOT EXPRESSIBLE in JSON Schema and performed by `fredo-app check` in code: (1) whether engines.fredo's semver RANGE admits the running Fredo (the two failure families are distinct: a malformed range is engines_range_invalid, a well-formed range that excludes the host is host_incompatible); (2) the entry.* path rules (relative POSIX, no '..', no absolute/drive/scheme form, the documented extensions); (3) the declared table model (unique table and column names, a primary key naming declared columns); (4) entry_missing, which depends on the files actually packed; (5) the declared-data row total — the sum of every table's declared row budget (its retention.maxRows, or the per-table default for a table that declares no retention object) — which JSON Schema cannot express; (6) the per-table default row budget itself; (7) the uniqueness of an action id within the package and of an argument name within a row, and the blank/whitespace-only forms of those names. `capabilities` is optional and its absence means ZERO declared reach — never 'everything except a deny list'.",
   "properties": {
     "capabilities": {
       "$ref": "#/$defs/capabilities"
@@ -353,10 +402,11 @@
       "type": "string"
     },
     "manifestVersion": {
-      "description": "The manifest schemas this build reads, newest last. Version 2 adds exactly one capability key — capabilities.orderActions — and keeps capabilities.version at 1 (the capability contract is additive within a major).",
+      "description": "The manifest schemas this build reads, newest last. Version 2 adds exactly one capability key — capabilities.orderActions — and version 3 adds exactly one ROW key inside it, capabilities.orderActions[i].hostAction (the declared action's routing target; a version-2 row carrying it is an unknown field). Both keep capabilities.version at 1 (the capability contract is additive within a major).",
       "enum": [
         1,
-        2
+        2,
+        3
       ],
       "type": "integer"
     },
@@ -374,7 +424,7 @@
     "engines",
     "entry"
   ],
-  "title": "Fredo application manifest (manifestVersion 1 or 2)",
+  "title": "Fredo application manifest (manifestVersion 1 or 2 or 3)",
   "type": "object",
   "x-fredo-data-caps": {
     "limitsAreInclusive": true,
@@ -394,6 +444,7 @@
   "x-fredo-generated-from": [
     "applications/installed_apps/manifest.rs (MANIFEST_* keys, MAX_* caps, entry extensions, SUPPORTED_MANIFEST_VERSIONS, capability_keys_for)",
     "applications/installed_apps/order_actions.rs (the order-action declaration keys, the declarable risk vocabulary and the argument-type vocabulary)",
+    "applications/installed_apps/dispatch.rs (DISPATCH_TABLE — the host actions a row's hostAction may name)",
     "applications/installed_apps/mod.rs (SUPPORTED_MANIFEST_VERSION, CAPABILITY_MANIFEST_VERSION, InstalledAppRefusalCode::ALL)",
     "applications/installed_apps/authority.rs (CapabilityId::ALL and its high-risk subset)",
     "infrastructure/application_data/declaration.rs (DeclaredColumnType, ColumnOwner)"
