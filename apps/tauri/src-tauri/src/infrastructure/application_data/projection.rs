@@ -51,10 +51,12 @@ use crate::infrastructure::rtdb::commands::IngestRow;
 use crate::infrastructure::rtdb::project::rfc3339_now;
 use crate::infrastructure::storage::engine::{CanonicalReader, EngineHandle};
 use crate::infrastructure::storage::application_store::DynamicTableStore;
+use crate::infrastructure::storage::memory_projection::{MemoryProjection, ProjectionRefusal};
+use telemetry_domain::rows::RowState;
 
 use super::declaration::{
     is_reserved_column, ActivitySource, ColumnOwner, DataSource, ApplicationDataTableDeclaration,
-    FieldMapping, RowProjection, WhereExpr,
+    FieldMapping, RowProjection, SessionRollupKind, SessionRollupProjection, WhereExpr,
 };
 use super::session_rollup::{
     self, ObservedGroup, ObservedRow, RollupAgentRow, RollupChatRow, RollupToolRow,
@@ -494,7 +496,11 @@ impl ProjectionEngine {
 
     /// Recompute source: bounded per-key canonical SQL + the in-flight overlay,
     /// read through the engine-selected read-only handle (REQ-9).
-    async fn load_group(&self, session_id: &str) -> Result<session_rollup::RollupGroup> {
+    ///
+    /// `pub(crate)` since Spec #3142 ST-5: the memory projection's off-path
+    /// trigger reads the SAME group (persisted ∬ overlay) this engine uses, so
+    /// the two can never disagree about what a session contains.
+    pub(crate) async fn load_group(&self, session_id: &str) -> Result<session_rollup::RollupGroup> {
         let mut group = match self.canonical_conn().await? {
             CanonicalReader::Postgres(pool) => {
                 session_rollup::load_persisted_group_pg(&pool, session_id).await?
@@ -505,6 +511,28 @@ impl ProjectionEngine {
             observed.merge_into(&mut group);
         }
         Ok(group)
+    }
+
+    /// The memory writer's rollup inputs for one session (Spec #3142 ST-5).
+    ///
+    /// Deliberately the SAME group load the `sessionRollup` projection uses
+    /// ([`Self::load_group`]) and the SAME `compute_facts`, so a memory episode's
+    /// facts are by construction the facts the application-data layer publishes.
+    ///
+    /// The fact CONFIG is [`memory_facts_config`] — the shipped rollup config,
+    /// held as a constant rather than read from the persisted declarations,
+    /// because the episode text must be a pure function of the session's own
+    /// rows: letting a UI-declared config vary it would break R-6's
+    /// byte-identical-text requirement for the same session on two machines.
+    ///
+    /// Called OFF the ingest hot path, from the spawned projection body.
+    pub(crate) async fn memory_projection_inputs(
+        &self,
+        session_id: &str,
+    ) -> Result<(session_rollup::RollupGroup, session_rollup::SessionRollupFacts)> {
+        let group = self.load_group(session_id).await?;
+        let facts = session_rollup::compute_facts(&group, &memory_facts_config());
+        Ok((group, facts))
     }
 
     fn observe(&self, row: &IngestRow) {
@@ -716,6 +744,152 @@ impl RowUpsertObserver for ProjectionEngine {
                 );
             }
         }
+    }
+}
+
+// ── Durable agent memory: the session-end trigger (Spec #3142 ST-5) ─────────
+
+/// The ROW states that mean "this session ended" — the memory trigger set.
+///
+/// A SUPERSET of the declared terminal set (`{Response, Timeout}`): `Error` is
+/// included because a terminal session that produced zero memories is a defect
+/// even when it failed. `Timeout` is defensive, not drivable — no in-repo lever
+/// can produce a `Timeout` agent row today (`CliEventState` has no such variant
+/// and the span path derives only `Init`/`Response`); it is kept because the
+/// predicate is monotone (a member can only make the projection fire MORE often,
+/// never less) and because the product's own declarations call that state
+/// terminal.
+pub const SESSION_ENDED_STATES: [RowState; 3] =
+    [RowState::Response, RowState::Timeout, RowState::Error];
+
+/// The terminal states of the FACT config (the shipped `sessionRollup` pair).
+///
+/// The same two values the product declares in
+/// `mission_monitor`/`declaration.rs`/`dataDeclaration.ts`; see
+/// [`memory_facts_config`] for why the memory writer holds its own copy rather
+/// than reading a persisted declaration.
+pub const MEMORY_FACT_TERMINAL_STATES: [RowState; 2] = [RowState::Response, RowState::Timeout];
+
+/// The internal tool-execution agent names the rollup excludes from user
+/// dispatch counting (the shipped declaration's pair).
+const MEMORY_FACT_EXCLUDE_DISPATCH_NAMES: [&str; 2] = ["build", "plan"];
+
+/// The rollup-fact config the memory writer renders its episode text from.
+///
+/// Held as a CONSTANT rather than read from the persisted `sessionRollup`
+/// declaration on purpose: the episode's `text` is a pure function of the
+/// session's own rows (AC-6/R-6 — byte-identical text on two machines), so it
+/// must not vary with whatever declaration a given install happens to have
+/// materialized.
+pub(crate) fn memory_facts_config() -> SessionRollupProjection {
+    SessionRollupProjection {
+        kind: SessionRollupKind::SessionRollup,
+        exclude_dispatch_names: MEMORY_FACT_EXCLUDE_DISPATCH_NAMES
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect(),
+        terminal_states: MEMORY_FACT_TERMINAL_STATES.to_vec(),
+    }
+}
+
+/// Whether `correlation_id` identifies the SESSION's OWN row.
+///
+/// The two accepted forms are the session-keyed one (`correlationId ==
+/// sessionId`, what a terminal IPC event and a Copilot-scoped reuse carry) and
+/// the per-turn one (`<sessionId>_<n>`, what the OpenCode session-keyed
+/// classifier mints). Everything else is a PARENT-keyed composite copy —
+/// `ingest_session_with_copy` re-keys a CHILD's row under the parent's
+/// `sessionId` while keeping the child's `correlationId` — and projecting the
+/// parent on a child's terminal row would be phantom work (the child's own row
+/// already fired, and its memory is keyed to the child session).
+pub fn is_session_own_row(session_id: &str, correlation_id: &str) -> bool {
+    if correlation_id == session_id {
+        return true;
+    }
+    correlation_id
+        .strip_prefix(session_id)
+        .is_some_and(|rest| rest.starts_with('_') && rest.len() > 1)
+}
+
+/// The memory member of the ONE canonical-upsert composite (Spec #3142 ST-5).
+///
+/// It observes EVERY canonical upsert (the same seam the declared-row engine
+/// sits on) and acts on exactly one shape: an `IngestRow::AgentSession` whose
+/// `state` is in [`SESSION_ENDED_STATES`] and whose row is the session's OWN
+/// ([`is_session_own_row`]). Everything else returns immediately.
+///
+/// ## Off the hot path, by construction
+///
+/// `dispatch_row_upsert` is AWAITED by `Rtdb::ingest_row_upsert`, so nothing here
+/// may do work inline: the group/facts load and the projection itself run inside
+/// a `tauri::async_runtime::spawn`ed task. A projection failure is logged and
+/// swallowed — it can never fail the ingest of the session that triggered it.
+pub struct MemoryUpsertObserver {
+    projection: Arc<MemoryProjection>,
+    engine: Arc<ProjectionEngine>,
+}
+
+impl MemoryUpsertObserver {
+    /// Compose the member over the shared projection engine and the memory
+    /// projection opened on the ONE shared `EngineHandle`.
+    pub fn new(projection: Arc<MemoryProjection>, engine: Arc<ProjectionEngine>) -> Self {
+        MemoryUpsertObserver { projection, engine }
+    }
+}
+
+#[async_trait]
+impl RowUpsertObserver for MemoryUpsertObserver {
+    async fn on_row_upsert(&self, row: &IngestRow, _changed_fields: &[String]) {
+        let IngestRow::AgentSession(session) = row else {
+            return;
+        };
+        if !SESSION_ENDED_STATES.contains(&session.state) {
+            return;
+        }
+        if !is_session_own_row(&session.session_id, &session.correlation_id) {
+            return;
+        }
+
+        let session_id = session.session_id.clone();
+        let raw_json = session.raw_json.clone();
+        let engine = Arc::clone(&self.engine);
+        let projection = Arc::clone(&self.projection);
+
+        // OFF-PATH: the group read, the facts render and the insert all happen in
+        // this task, so the awaited ingest returns before any of it completes.
+        tauri::async_runtime::spawn(async move {
+            let (group, facts) = match engine.memory_projection_inputs(&session_id).await {
+                Ok(inputs) => inputs,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "fredo::memory::projection",
+                        session_id = %session_id,
+                        error = %error,
+                        "memory projection skipped: could not load the session's rollup inputs"
+                    );
+                    return;
+                }
+            };
+            if let Err(error) = projection
+                .project_session(&session_id, &group, &facts, &raw_json)
+                .await
+            {
+                // A REFUSAL already logged its own rule line inside the
+                // projection (never the matched value). This line records that a
+                // spawned projection ended in failure, and the ingest path kept
+                // going: a memory failure can never fail a session.
+                let rule = error
+                    .downcast_ref::<ProjectionRefusal>()
+                    .map(|refusal| refusal.rule);
+                tracing::warn!(
+                    target: "fredo::memory::projection",
+                    session_id = %session_id,
+                    rule = rule.unwrap_or("none"),
+                    error = %error,
+                    "memory projection failed; the terminal row is unaffected (log-and-continue)"
+                );
+            }
+        });
     }
 }
 

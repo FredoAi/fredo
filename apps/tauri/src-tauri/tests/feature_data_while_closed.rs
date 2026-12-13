@@ -177,4 +177,23 @@ fn observer_is_registered_unconditionally_in_lib_rs() {
         composite.contains("self.engine.on_row_upsert("),
         "the observer must feed the declared-row projection engine"
     );
+    // Spec #3142 ST-5: the composite gained the memory member — the same ONE
+    // install, never a second `install_row_upsert_observer(` call (asserted
+    // above), and the memory trigger is fed from the composite body.
+    assert!(
+        composite.contains("self.memory.on_row_upsert("),
+        "the observer must feed the durable agent-memory session-end trigger"
+    );
+    assert!(
+        body.contains("MemoryUpsertObserver::new("),
+        "the memory member must be composed (projection + projection engine) in the setup body"
+    );
+    assert!(
+        body.contains("MemoryProjection::open(engine_handle.clone())"),
+        "the memory projection must be opened over the ONE shared EngineHandle"
+    );
+    assert!(
+        body.contains("app.manage(memory_projection.clone())"),
+        "the memory projection must be managed state (not a transient)"
+    );
 }

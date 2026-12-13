@@ -99,7 +99,7 @@ use applications::terminal::state::TerminalState;
 use infrastructure::comm::bus::EventBus;
 use infrastructure::application_data::commands::ApplicationDataState;
 use infrastructure::application_data::envelope::ApplicationRowNotification;
-use infrastructure::application_data::projection::{install_row_upsert_observer, ProjectionEngine, RowUpsertObserver};
+use infrastructure::application_data::projection::{install_row_upsert_observer, MemoryUpsertObserver, ProjectionEngine, RowUpsertObserver};
 use infrastructure::application_data::registry::DeclarationRegistry;
 use infrastructure::application_data::store::ApplicationDataStore;
 use infrastructure::application_data::watch::{run_watch_flush_task, NotificationSink, WatchRegistry};
@@ -122,6 +122,7 @@ use infrastructure::rtdb::store::{
 use infrastructure::rtdb::subscriptions::SubscriptionRegistry;
 use infrastructure::storage::engine::{EngineHandle, StorageEngineState};
 use infrastructure::storage::application_store::{self, DynamicTableStore};
+use infrastructure::storage::memory_projection::MemoryProjection;
 use infrastructure::storage::span_store::SpanStore;
 use infrastructure::storage::SettingsStore;
 use infrastructure::telemetry::metrics_collector::MetricCollector;
@@ -146,11 +147,13 @@ impl NotificationSink for EventBusSink {
     }
 }
 
-/// The ONE canonical-upsert observer: feeds canonical-table watches AND the
+/// The ONE canonical-upsert observer: feeds canonical-table watches, the
 /// declared-row projection engine (which then fans declared changes back into
-/// the same watch registry).
+/// the same watch registry), and — since Spec #3142 ST-5 — the durable
+/// agent-memory projection's session-end trigger.
 struct ApplicationDataUpsertObserver {
     engine: Arc<ProjectionEngine>,
+    memory: Arc<MemoryUpsertObserver>,
     watches: Arc<WatchRegistry>,
 }
 
@@ -159,6 +162,11 @@ impl RowUpsertObserver for ApplicationDataUpsertObserver {
     async fn on_row_upsert(&self, row: &IngestRow, changed_fields: &[String]) {
         self.watches.on_canonical_row(row, changed_fields);
         self.engine.on_row_upsert(row, changed_fields).await;
+        // LAST, so the engine's in-flight overlay already holds this row when the
+        // memory member's spawned group read runs (the overlay is what covers the
+        // ~30 ms write-behind lag). The member only SPAWNS work — the awaited
+        // ingest path returns long before the projection finishes.
+        self.memory.on_row_upsert(row, changed_fields).await;
     }
 }
 
@@ -811,11 +819,28 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 app: app.handle().clone(),
             })));
             application_engine.set_declared_row_observer(application_watches.clone());
-            // ONE observer slot: a composite feeding canonical watches AND the
-            // projection engine. Installing the ST-3 engine alone would leave
-            // canonical-table watches (contract (c) `applicationId: null`) un-fed.
+            // -- Durable agent memory (Spec #3142 ST-5) --------------------------
+            // The deterministic episode writer over the SAME shared engine handle,
+            // managed as state AND composed into the ONE observer below. Opening it
+            // touches no pool (the memory tables are materialized PRE-install by the
+            // third registered slice-3 initializer), so this is a pure composition.
+            let memory_projection = Arc::new(
+                MemoryProjection::open(engine_handle.clone())
+                    .expect("Failed to open the memory projection"),
+            );
+            app.manage(memory_projection.clone());
+            // ONE observer slot: a composite feeding canonical watches, the
+            // projection engine AND the memory member. Installing any single
+            // member alone would silently drop the others' work — canonical-table
+            // watches (contract (c) `applicationId: null`) would go un-fed, and the
+            // session-end memory trigger would never fire.
+            let memory_member = Arc::new(MemoryUpsertObserver::new(
+                memory_projection.clone(),
+                application_engine.clone(),
+            ));
             install_row_upsert_observer(Arc::new(ApplicationDataUpsertObserver {
                 engine: application_engine.clone(),
+                memory: memory_member,
                 watches: application_watches.clone(),
             }));
             app.manage(Arc::new(ApplicationDataState {
