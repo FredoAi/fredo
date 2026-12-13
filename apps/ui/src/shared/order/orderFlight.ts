@@ -44,6 +44,13 @@
  */
 
 import { readPlacement } from '../placement/placementStore';
+import type {
+  OrderRun,
+  OrderRunEntry,
+  OrderRunRecord,
+  OrderRunRecordState,
+} from './orderRun';
+import type { OrderGateVerdict } from './confirmGate';
 
 /**
  * The order states a surface may render (the plan's published
@@ -114,6 +121,19 @@ export interface OrderFlight {
   readonly state: OrderFlightState;
   /** The outcome sentence for a settled flight; `''` while running. */
   readonly text: string;
+  /**
+   * **Spec #3433 ST-3 — the RUN's per-attempt record.**
+   *
+   * A run is the turn's ordered list of orders carried out as one decision, and
+   * this is the only surface that can carry its per-step entries: the turn's
+   * receipt family is built at SUBMIT (`injection.ts:308-364`), before any step
+   * could have an outcome, so the record has to be the flight.
+   *
+   * `null` until a run is begun (a plain companion turn, or a card whose order
+   * never became a run). The record is placement-scoped exactly like the flight
+   * it lives on, so it does not outlive the placement (see the read filter below).
+   */
+  readonly run: OrderRunRecord | null;
   /** Monotonic per transition — makes "the record changed" observable. */
   readonly seq: number;
 }
@@ -121,6 +141,12 @@ export interface OrderFlight {
 type Listener = () => void;
 
 let current: OrderFlight | null = null;
+/**
+ * The run record belonging to the LIVE flight (Spec #3433 ST-3). Module-scoped
+ * beside the flight for the same reason: the dispatcher that writes entries and
+ * the surface that renders the outcome are two React trees.
+ */
+let currentRun: OrderRunRecord | null = null;
 let seq = 0;
 const listeners = new Set<Listener>();
 
@@ -159,6 +185,10 @@ export function readOrderFlight(): OrderFlight | null {
  */
 export function beginOrderFlight(input: BeginOrderFlightInput): OrderFlight {
   seq += 1;
+  // A new submit is a new order: the previous run's record is NOT carried into
+  // it (there is no history here, and a stale entry would describe an order the
+  // user is no longer looking at).
+  currentRun = null;
   current = Object.freeze({
     orderId: input.orderId,
     appId: input.appId,
@@ -167,6 +197,7 @@ export function beginOrderFlight(input: BeginOrderFlightInput): OrderFlight {
     placementId: livePlacementId(),
     state: 'running',
     text: '',
+    run: null,
     seq,
   });
   notify();
@@ -227,7 +258,106 @@ export function awaitOrderConfirmation(): OrderFlight | null {
 export function clearOrderFlight(): void {
   if (current === null) return;
   current = null;
+  currentRun = null;
   notify();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3433 ST-3 — the RUN's record, on the shipped flight                   */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Replace the flight with a copy carrying `next`, and announce it.
+ *
+ * Every writer below goes through this ONE funnel so the record can never move
+ * without the flight's `seq` advancing — a consumer subscribed to the flight
+ * (the ticker, `useSyncExternalStore`) is woken by EVERY entry, not only by the
+ * settle. That is what makes the record readable at settle without polling.
+ *
+ * Returns `null` when there is no READABLE flight (the placement moved on): a
+ * late step must never resurrect a discarded record, exactly as
+ * `settleOrderFlight` refuses to (the shipped rule, above).
+ */
+function publishFlightRun(next: OrderRunRecord): OrderFlight | null {
+  if (readOrderFlight() === null) return null;
+  currentRun = next;
+  seq += 1;
+  current = Object.freeze({ ...(current as OrderFlight), run: next, seq });
+  notify();
+  return current;
+}
+
+/**
+ * Begin the run's record and attach it to the live flight.
+ *
+ * `runId` is the run's OWN identity (`run.fingerprint` — the shipped digest over
+ * the ordered step list, `orderRun.ts`), never a second mint: one run is one
+ * identity, and a record that minted its own id would be a second one.
+ *
+ * `gateDecision` is the RUN's single verdict, as `resolveOrderConfirmation`
+ * returned it. It is stamped on the record and copied onto every entry, so no
+ * entry can describe a decision the gate did not make — `'not-consulted'` does
+ * not exist (ruling 7: the gate always HAS a verdict).
+ *
+ * `appId` / `hostingId` / `targetTier` are stamped from the RUN datum (GAP-4):
+ * the two-tier population is READ from the record rather than inferred from an
+ * app id's shape.
+ */
+export function beginOrderRunRecord(
+  run: OrderRun,
+  gateDecision: OrderGateVerdict,
+): OrderRunRecord | null {
+  if (run === null || typeof run !== 'object') return null;
+  const record: OrderRunRecord = Object.freeze({
+    runId: run.fingerprint,
+    fingerprint: run.fingerprint,
+    appId: run.appId,
+    hostingId: run.hostingId,
+    targetTier: run.targetTier,
+    gateDecision,
+    state: 'running' as OrderRunRecordState,
+    entries: Object.freeze([]) as readonly OrderRunEntry[],
+  });
+  const published = publishFlightRun(record);
+  return published === null ? null : record;
+}
+
+/**
+ * Append ONE entry — one ATTEMPTED action.
+ *
+ * Entries are appended in step order, one per attempted step, never keyed by
+ * action id: a run that performs the SAME action twice writes two entries
+ * (R-3c). A step a halt prevented gets a `not-run` entry from the halter rather
+ * than being omitted, so the record is per-attempt complete.
+ */
+export function recordOrderRunEntry(entry: OrderRunEntry): OrderRunRecord | null {
+  if (currentRun === null) return null;
+  const record: OrderRunRecord = Object.freeze({
+    ...currentRun,
+    entries: Object.freeze([...currentRun.entries, Object.freeze({ ...entry })]),
+  });
+  const published = publishFlightRun(record);
+  return published === null ? null : record;
+}
+
+/**
+ * Settle the run's record with its own `state`.
+ *
+ * **The invariant is enforced HERE, not at every call site:** a record settled
+ * `not-started` has ZERO entries. That is what keeps the two shapes apart — a
+ * CANCEL is `not-started` with no entries (a cancellation is not an attempt),
+ * while a REFUSED attempt is `settled` with one `refused` entry per step. A
+ * caller cannot accidentally publish a cancel carrying entries.
+ */
+export function settleOrderRunRecord(state: OrderRunRecordState): OrderRunRecord | null {
+  if (currentRun === null) return null;
+  const record: OrderRunRecord = Object.freeze({
+    ...currentRun,
+    state,
+    entries: state === 'not-started' ? (Object.freeze([]) as readonly OrderRunEntry[]) : currentRun.entries,
+  });
+  const published = publishFlightRun(record);
+  return published === null ? null : record;
 }
 
 /**
@@ -244,6 +374,7 @@ export function subscribeOrderFlight(listener: Listener): () => void {
 /** Drop the record and every subscriber. TEST ONLY — never call from product code. */
 export function resetOrderFlightForTests(): void {
   current = null;
+  currentRun = null;
   seq = 0;
   listeners.clear();
   confirmationListeners.clear();
@@ -277,6 +408,17 @@ export interface OrderConfirmationRequest {
   readonly label: string;
   /** The app resolved AT SUBMIT — the name the dialog and both controls carry. */
   readonly appName: string;
+  /**
+   * **Spec #3433 ST-3 — the RUN this decision is about**, or `null` for a
+   * single-action confirmation.
+   *
+   * The confirmation surface renders the run's step list from THIS datum (a run
+   * is what the user is approving, so it is what the dialog must show), and the
+   * confirm/cancel paths resolve the run from it too — one hand-off, one place
+   * the pending run can be read, so a second run store cannot drift from the
+   * dialog the user actually sees.
+   */
+  readonly run: OrderRun | null;
 }
 
 let pendingConfirmation: OrderConfirmationRequest | null = null;
