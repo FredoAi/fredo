@@ -1,13 +1,18 @@
 # agent-memory — Smoke
 
-Feature: the **agent-memory store (M1)** — two PostgreSQL tables, a `MemoryStore` sibling over the
-shared `EngineHandle`, an additive plugin emission of project identity, and ONE deterministic
-model-free session-end projection (issue #3142). This slice ships **no user-visible surface**, so
-smoke here is: does the app still boot clean, and did the memory schema initializer actually run?
-Full detail lives in `functional.md`; the "must not change" baseline is `regression.md`.
+Feature: **agent-memory**, in two row sets that share this folder — the **store (M1, issue #3142)**:
+two PostgreSQL tables, a `MemoryStore` sibling over the shared `EngineHandle`, an additive plugin
+emission of project identity, and ONE deterministic model-free session-end projection (S-1…S-6); and
+the **signpost (M2a, slice A of issue #3143)**: the bounded renderer, the `memory_block` command and the
+plugin context hook behind an off-by-default toggle (S-7…S-9). Neither slice ships a user-visible
+surface of its own, so smoke here is: does the app still boot clean, did the memory schema initializer
+actually run, and is the cheapest live proof of each row set green? Full detail lives in
+`functional.md`; the "must not change" baseline is `regression.md`. This folder is extended per spec,
+never recreated.
 
-> **Verification policy: live.** S-1..S-3 are the app-boot checks; S-4..S-6 are the slice's own
-> cheapest live proofs. A static-only verdict is a FALSE PASS for this suite.
+> **Verification policy: live.** S-1..S-3 are the app-boot checks (both row sets); S-4..S-6 are M1's
+> own cheapest live proofs and S-7..S-9 are M2a's. A verdict that never observes a running artifact is
+> a FALSE PASS for this suite.
 >
 > **HD-2 re-check (2026-11-26): NO BOOT-LEVEL CHANGE, and that is a deliberate finding rather than an
 > omission.** ST-7 changes the ingest classifier's **row-state derivation** — it runs when a span is
@@ -63,3 +68,48 @@ backend count above the pool cap, a second pool/process, or any unbounded wait =
 > belong to `functional.md`. Do not attempt them here, and do not record a smoke PASS as evidence for
 > them. In particular **F-18's still-running control can only be graded by driving the classifier**, so
 > a clean boot says nothing about it.
+
+---
+
+# M2a — the memory signpost (slice A, issue #3143): S-7…S-9
+
+The slice's cheapest live proofs: does the fixture's own instrument work, does the block appear for a
+seeded project, does nothing appear when the toggle is off, and is the new command actually wired end to
+end. Full assertions live in `functional.md` F-20..F-46; the plan row is the source of truth.
+
+> **Drives, ports and safety** as in the header: the env-up lever only
+> (`dev-env.ps1 -Action Up -Spec 3143 -EnvId spec3143 -EnvSlot <n> -RequireIsolation`), the toggle via
+> `-EnvVar "FREDO_MEMORY_ENABLED=1"` (unset = the control), ports from
+> `.opencode/tmp/envs/spec3143/manifest.json` (never guessed), and **never** a bare `postgres`/`pg_ctl` —
+> the stop/start legs are the fixture's `-Action StopDb`/`StartDb`.
+
+- [ ] **S-7: the QA fixture's own instrument passes its hermetic self-test** — run
+  `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest`.
+  **EXPECTED:** `SELFTEST: PASS (N controls: …)` with **no** `SELFTEST FAIL:` line; it needs no psql, no
+  cluster and no pipe. **FAIL:** any failure line, or a PASS that names fewer than the 8 declared control
+  groups (a self-test that silently skipped its own checks). Full assertions: the plan's F-41/F-42 are not
+  this row — this row grades the INSTRUMENT, not the product.
+- [ ] **S-8: the block appears for a seeded project and nothing appears when off — the fast probe.**
+  **Leg A (on):** bring the env up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`, seed one row
+  (`-Action Seed -Shape identifier`), open ONE fresh session in that project's directory, and read the
+  render query's newest row. **EXPECTED:** `state=Present`, `1 <= tokens <= 300`, `tags >= 1`, and the
+  record's `project_id` equals the session's span `project.id`. **Leg B (off):** bring the env up
+  **without** `-EnvVar`, open one fresh session, read the query. **EXPECTED:** every record in that window
+  reads `state=Off` and **zero** read `Present`.
+  **FAIL:** Leg A has no record or a violated bound; Leg B shows one `Present`; or either leg produces **no
+  record at all** (an absent window and a silent path read identically, and the fail-open metric would have
+  no denominator).
+- [ ] **S-9: the new IPC command is wired end to end over the shipped pipe** — with the app running,
+  `-Action Block -Project qa-3143-probe` (a project id that was never seeded).
+  **EXPECTED:** exactly ONE reply line, well-formed JSON with `"ok":true` and a `data.state` of
+  **`Absent`** (the read succeeded and the project has no live rows), and no `block` key.
+  **FAIL:** no reply (the pipe or the command is not wired), an unparseable line, `state` anything other
+  than `Absent`/`Present`, or a `block` key on an `Absent` payload. **This is the row that catches "the
+  plugin is fine, the command was never dispatched".**
+
+## Smoke-level pass/fail (M2a)
+
+PASS = S-7 green **and** S-8 both legs green **and** S-9 green, with the render query's rows quoted.
+A self-test failure, a missing render record, a `Present` in the off window, an unwired command, or any
+unbounded wait = **FAIL**. A smoke PASS is never evidence for AC-3/AC-4 (the cluster-stop and delete legs
+are `functional.md` F-32/F-37) and never for the two code-hosted suites (F-44).
