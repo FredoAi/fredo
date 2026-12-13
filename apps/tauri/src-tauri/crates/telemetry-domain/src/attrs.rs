@@ -718,8 +718,57 @@ pub(crate) fn otlp_attrs_to_payload(
 /// Determine EventState from OTLP span timing.
 ///
 /// REQ-11: Response if the span has endTimeUnixNano set, Init otherwise.
+///
+/// This is a **PRESENCE** test, and it is deliberately kept that way: it is the
+/// contract of the delivery/ECE path (REQ-609), where an `endTimeUnixNano` key
+/// accompanies a span whose end time is still `0`. A ROW must never be derived
+/// from this helper directly for a session span — see
+/// [`row_event_state_from_op`], which carries the value test.
 pub(crate) fn req_11_event_state_from_span(span: &Value) -> EventState {
     if span.get("endTimeUnixNano").is_some() {
+        EventState::Response
+    } else {
+        EventState::Init
+    }
+}
+
+/// Derive the **row's** `EventState` from the span, per the row's op family.
+///
+/// ## Why this exists (Spec #3142 HD-2 / ST-7)
+///
+/// REQ-11 governs a ROW: a session that has ended is a `Response` row, exactly
+/// like every other span-derived row. REQ-609's "session spans are delivered as
+/// `Init`" is an **exception carved for the delivery path**
+/// (`infrastructure/telemetry/mod.rs`'s `SpanCollector` bookkeeping), not for
+/// `agent_session_rows.state`. The classifier previously copied that delivery
+/// exception onto the row, so no OTLP-derived session row could ever leave
+/// `Init` and a real session never reached the memory projection's trigger.
+///
+/// ## The zero-read guard (the trap this helper exists to avoid)
+///
+/// A naive reuse of [`req_11_event_state_from_span`] as written would test
+/// `endTimeUnixNano` by PRESENCE. The classifier's input is protobuf→JSON via
+/// `opentelemetry-proto`'s `with-serde`, where a `uint64` is always serialized —
+/// so an **unended** span arrives carrying `endTimeUnixNano: "0"`, not an absent
+/// key. A presence test would mark every in-flight session complete on its FIRST
+/// export (the plugin's `BatchSpanProcessor` exports on a timer, mid-session).
+///
+/// This helper therefore reuses [`span_timing_ns`] — the SAME function that
+/// supplies `ended_at_ns` a few lines above it in `process_span_rows` — so
+/// `state` and `ended_at_ns` agree **by construction**: a missing, non-numeric
+/// or `0` end time is `None` there and `Init` here.
+///
+/// Every other op defers to [`req_11_event_state_from_span`] byte-identically, so
+/// non-session rows are unaffected. This never yields `Timeout` (no producer) and
+/// never yields `Error` from the span's OTLP status (a scope decision: REQ-11
+/// reads timing, so a failed span is still a `Response` row).
+///
+/// [`span_timing_ns`]: crate::classifier::agent::span_timing_ns
+pub(crate) fn row_event_state_from_op(span: &Value, op: &str) -> EventState {
+    if op != OP_SESSION {
+        return req_11_event_state_from_span(span);
+    }
+    if crate::classifier::agent::span_timing_ns(span).1.is_some() {
         EventState::Response
     } else {
         EventState::Init
@@ -1229,6 +1278,64 @@ mod tests {
         assert_eq!(req_11_event_state_from_span(&completed), EventState::Response);
         let streaming = json!({ "name": "llm" });
         assert_eq!(req_11_event_state_from_span(&streaming), EventState::Init);
+    }
+
+    /// Spec #3142 HD-2 / ST-7 — the ROW-state derivation's four leaf pins.
+    ///
+    /// The first two are the observable the whole spec exists for (a completed
+    /// session span is a `Response` ROW) and the zero-read guard that keeps an
+    /// in-flight session `Init`; the last two close the parse holes the naive
+    /// presence test would fall through (an ABSENT key and a NON-NUMERIC value
+    /// are both "not completed", never `Response`).
+    #[test]
+    fn row_event_state_from_op_pins_the_session_zero_read_guard() {
+        // (1) A completed session span ⟶ Response (REQ-11 on the ROW).
+        let completed = json!({
+            "name": "run_agent",
+            "startTimeUnixNano": "1000000000",
+            "endTimeUnixNano": "9000000000"
+        });
+        assert_eq!(
+            row_event_state_from_op(&completed, OP_SESSION),
+            EventState::Response
+        );
+
+        // (2) The zero-read guard: `"0"` is the shape an UNENDED span takes
+        // through `with-serde` (a uint64 is always serialized), so this MUST stay
+        // Init — a presence test would call every in-flight session complete.
+        let unended_zero = json!({
+            "name": "run_agent",
+            "startTimeUnixNano": "1000000000",
+            "endTimeUnixNano": "0"
+        });
+        assert_eq!(
+            row_event_state_from_op(&unended_zero, OP_SESSION),
+            EventState::Init
+        );
+
+        // (3) An absent end-time key is not completed either.
+        let unended_absent = json!({ "name": "run_agent", "startTimeUnixNano": "1000000000" });
+        assert_eq!(
+            row_event_state_from_op(&unended_absent, OP_SESSION),
+            EventState::Init
+        );
+
+        // (4) A non-numeric end time is not completed (never a parse panic, never
+        // a `Response`).
+        let unended_non_numeric = json!({ "name": "run_agent", "endTimeUnixNano": "not-a-number" });
+        assert_eq!(
+            row_event_state_from_op(&unended_non_numeric, OP_SESSION),
+            EventState::Init
+        );
+
+        // The non-session path defers BYTE-IDENTICALLY: whatever the REQ-11
+        // helper says is what a chat/tool row gets (including its presence rule).
+        for span in [&completed, &unended_absent] {
+            assert_eq!(
+                row_event_state_from_op(span, OP_CHAT_CANON),
+                req_11_event_state_from_span(span)
+            );
+        }
     }
 
     // ── Spec #2932 ST-1: canonical CLI-provider resolution (R3/R5/R7/R10) ─────

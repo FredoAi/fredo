@@ -18,7 +18,7 @@ use super::relationship::is_internal_tool_execution_agent;
 use super::{attr_f64, attr_i64, attr_str, rfc3339_now, row_state_of};
 use crate::attrs::{
     extract_messages_text, is_subagent_span, otlp_attrs_to_map, otlp_attrs_to_payload,
-    req_11_event_state_from_span, resolve_op_name, resolve_provider_token,
+    req_11_event_state_from_span, resolve_op_name, resolve_provider_token, row_event_state_from_op,
     ATTR_CONVERSATION_ID, ATTR_INPUT_MESSAGES, ATTR_TOOL_CALL_ARGUMENTS,
     ATTR_USAGE_INPUT_TOKENS, ATTR_USAGE_OUTPUT_TOKENS,
     CC_ATTR_PROMPT_FLAT, CC_ATTR_SESSION_ID, CC_ATTR_SESSION_PARENT_ID, CC_ATTR_TOOL_INPUT,
@@ -137,11 +137,26 @@ impl super::IngestClassifier {
         let provider = resolve_provider_token(&merged);
 
         // REQ-11 / REQ-609: session spans always Init; others from span timing.
+        //
+        // Spec #3142 HD-2 / ST-7: this variable's `OP_SESSION → Init` value is
+        // PINNED and it remains the correlation-minting argument below
+        // (`resolve_span_correlation_id` keys the per-turn `<sessionId>_<n>`
+        // mint on `Init`). Do NOT rewire it to `row_event_state` — a completed
+        // session span would then fall through to `session_id.to_string()` and
+        // mint a SECOND `agent_session_rows` primary key per session
+        // (`tests/copilot_capture_pg.rs`'s `opencode_shaped_replay_output_stays_unchanged`
+        // is the control that catches exactly that).
         let event_state = if op_name == OP_SESSION {
             EventState::Init
         } else {
             req_11_event_state_from_span(span)
         };
+
+        // Spec #3142 HD-2 / ST-7: the ROW's state, derived separately from the
+        // delivery/correlation input above. REQ-11 governs the row (a completed
+        // session span is a `Response` row), while REQ-609 keeps its subject on
+        // the delivery path. Consumed ONLY at `row_state_of(...)` below.
+        let row_event_state = row_event_state_from_op(span, &op_name);
 
         // REQ-3 / REQ-639 / ST9: correlationId bridging + per-turn counters
         // with the reuse guard (one correlation id per span).
@@ -332,7 +347,9 @@ impl super::IngestClassifier {
 
         let (start_ns, end_ns) = span_timing_ns(span);
         let updated_at = rfc3339_now();
-        let row_state = row_state_of(event_state);
+        // Spec #3142 HD-2 / ST-7: the ROW state comes from `row_event_state`
+        // (REQ-11 on the row), never from the pinned `event_state` above.
+        let row_state = row_state_of(row_event_state);
 
         match op_name.as_str() {
             OP_SESSION => {
@@ -472,7 +489,12 @@ fn bounded_map_insert<V>(map: &mut std::collections::HashMap<String, V>, key: &s
 /// Span timing as epoch-ns i64 pair (`startTimeUnixNano` / `endTimeUnixNano`;
 /// decimal strings per the OTLP JSON encoding, numerics accepted too; 0 →
 /// `None`). Rows keep the raw ns (telemetry_spans.start_time_ns parity).
-fn span_timing_ns(span: &Value) -> (Option<i64>, Option<i64>) {
+///
+/// `pub(crate)` since Spec #3142 HD-2 / ST-7: [`crate::attrs::row_event_state_from_op`]
+/// derives a session row's `state` from THIS function's end-time half, so
+/// `state` and `ended_at_ns` agree by construction (one implementation, never a
+/// second parse of the key).
+pub(crate) fn span_timing_ns(span: &Value) -> (Option<i64>, Option<i64>) {
     let parse_ns = |key: &str| -> Option<i64> {
         let ns = span
             .get(key)
