@@ -126,6 +126,83 @@ const TOMBSTONED_KEYS_SQL: &str = "SELECT t.project_id, t.content_key
 /// addressable (AC-4), even if the front-end guard were bypassed.
 const READABLE_SCOPE_SQL: &str = "deleted_at IS NULL AND project_id <> 'unscoped'";
 
+/// The freshness token + the live count, in ONE aggregate (Spec #3143 C-7, D-6).
+///
+/// This is the token the block cache is keyed on: it is read from the database on
+/// **every** render, so a delete through ANY path — the store's own
+/// [`MemoryStore::delete`], a fixture stamping `deleted_at`, or a future UI path —
+/// changes `newest_deleted` (or `live`) and invalidates the very next call with no
+/// restart, no flush and no process bounce. It is deliberately DB-derived rather
+/// than an in-process counter bumped by the writers, because a counter would be
+/// invisible to every delete path that does not go through this module.
+///
+/// `idx_memory_records_project` covers the `project_id` predicate, so the cost is
+/// one cheap aggregate per render.
+///
+/// A `'unscoped'` (or blank) project id never reaches this statement: the caller
+/// ([`MemoryStore::epoch`]) answers with the zero token without touching the
+/// engine, exactly like every other read on this store (AC-4).
+pub const MEMORY_EPOCH_SQL: &str = "SELECT count(*) AS total, \
+     count(*) FILTER (WHERE deleted_at IS NULL) AS live, \
+     coalesce(max(created_at), '') AS newest_created, \
+     coalesce(max(deleted_at), '') AS newest_deleted, \
+     coalesce(max(last_seen_at), '') AS newest_seen \
+     FROM memory_records WHERE project_id = $1";
+
+/// The bounded row window the renderer reads (Spec #3143 C-7): tags and bursts
+/// come from ONE fetch, newest first.
+///
+/// `LIMIT $2` is bound to `memory_read::MEMORY_VIEW_ROW_LIMIT`, and the window is
+/// scope-filtered exactly like every other read on this store — `deleted_at IS
+/// NULL` (AC-4's delete rule) and `project_id <> 'unscoped'` (the inherited
+/// refusal, never re-implemented in the renderer). The order is total, so the
+/// render is deterministic for identical rows.
+pub const MEMORY_VIEW_ROWS_SQL: &str = "SELECT record_id, source_excerpt, text, last_seen_at, created_at \
+     FROM memory_records \
+     WHERE project_id = $1 \
+       AND deleted_at IS NULL \
+       AND project_id <> 'unscoped' \
+     ORDER BY created_at DESC, record_id ASC \
+     LIMIT $2";
+
+/// The freshness token (Spec #3143 D-6) plus the project's live count.
+///
+/// Equality is the cache's validity test, so the type is `Eq` and every field is
+/// derived from the database — never from a clock, a counter or a caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryEpoch {
+    /// Every row the project has ever stored, deleted ones included.
+    pub total: i64,
+    /// The rows a reader may see (`deleted_at IS NULL`).
+    pub live: i64,
+    /// `max(created_at)` — `''` when the project has no rows.
+    pub newest_created: String,
+    /// `max(deleted_at)` — `''` until something is deleted.
+    pub newest_deleted: String,
+    /// `max(last_seen_at)` — `''` when no row carries one.
+    pub newest_seen: String,
+}
+
+/// One row of the renderer's bounded window (Spec #3143 C-7).
+///
+/// Deliberately narrower than [`MemoryRecord`]: the block needs a short verbatim
+/// excerpt and words to mine tags from, not the whole provenance surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryViewRow {
+    /// The occurrence key (the window's tie-breaker, ascending).
+    pub record_id: String,
+    /// The identifier-bearing field — bursts are verbatim prefixes of it.
+    pub source_excerpt: String,
+    /// The projected episode text (the M1 template's vocabulary is stop-tokened,
+    /// so this contributes no tags on its own).
+    pub text: String,
+    /// The recency key a tag's ranking uses, falling back to `created_at`.
+    pub last_seen_at: Option<String>,
+    /// When the occurrence was first projected.
+    pub created_at: String,
+}
+
+
 /// The memory kind domain — 1:1 with the `CHECK (kind IN (...))` on the column.
 ///
 /// This slice writes `Episode` only; `Fact` and `Procedure` exist so the domain is
@@ -481,7 +558,87 @@ impl MemoryStore {
 
         row.as_ref().map(memory_from_pg_row).transpose()
     }
+
+    /// The freshness token + the live count for one project (Spec #3143 D-6).
+    ///
+    /// Read inside `begin_read_only` like every other read on this store, and an
+    /// `'unscoped'` (or blank) project id is a dead end that answers with the
+    /// zero token **without touching the engine** — the same rule as
+    /// [`Self::read_records`], so the renderer never needs a second scope check.
+    pub async fn epoch(&self, project_id: &str) -> Result<MemoryEpoch> {
+        if is_unreadable_scope(project_id) {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.unreadable_scope",
+                "refusing a memory epoch read for an unreadable project scope"
+            );
+            return Ok(MemoryEpoch::default());
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        let row = sqlx::query(MEMORY_EPOCH_SQL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        use sqlx::Row as _;
+        Ok(MemoryEpoch {
+            total: row.try_get("total")?,
+            live: row.try_get("live")?,
+            newest_created: row.try_get("newest_created")?,
+            newest_deleted: row.try_get("newest_deleted")?,
+            newest_seen: row.try_get("newest_seen")?,
+        })
+    }
+
+    /// The bounded row window the renderer reads (Spec #3143 C-7), inside
+    /// `begin_read_only`.
+    ///
+    /// Same scope rule as every other read: an `'unscoped'` (or blank) project id
+    /// returns **zero rows** without touching the engine, and deleted records are
+    /// absent. `limit` is the caller's bound
+    /// (`memory_read::MEMORY_VIEW_ROW_LIMIT`); the statement's `$2`.
+    pub async fn view_rows(&self, project_id: &str, limit: i64) -> Result<Vec<MemoryViewRow>> {
+        if is_unreadable_scope(project_id) {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.unreadable_scope",
+                "refusing a memory view read for an unreadable project scope"
+            );
+            return Ok(Vec::new());
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        let rows = sqlx::query(MEMORY_VIEW_ROWS_SQL)
+            .bind(project_id)
+            .bind(limit)
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        rows.iter().map(memory_view_row_from_pg_row).collect()
+    }
 }
+
+/// Map one window row (the [`MEMORY_VIEW_ROWS_SQL`] projection order) — the
+/// renderer's narrow view of a memory.
+fn memory_view_row_from_pg_row(row: &sqlx::postgres::PgRow) -> Result<MemoryViewRow> {
+    use sqlx::Row as _;
+
+    Ok(MemoryViewRow {
+        record_id: row.try_get(0)?,
+        source_excerpt: row.try_get(1)?,
+        text: row.try_get(2)?,
+        last_seen_at: row.try_get(3)?,
+        created_at: row.try_get(4)?,
+    })
+}
+
 
 /// Map one `memory_records` row (the [`MEMORY_COLUMNS`] projection order).
 ///
@@ -654,6 +811,57 @@ mod tests {
             READABLE_SCOPE_SQL.contains("project_id <> 'unscoped'"),
             "an unscoped row must be unreachable even when queried literally (AC-4)"
         );
+    }
+
+    // -- Spec #3143 C-7: the renderer's two reads -------------------------------
+
+    #[test]
+    fn the_freshness_token_carries_both_deletes_and_the_newest_stamps() {
+        // The token MUST include `max(deleted_at)`, or a fixture's `deleted_at`
+        // stamp could not invalidate the cache (D-6 / R-4.1).
+        assert!(MEMORY_EPOCH_SQL.contains("count(*) AS total"));
+        assert!(MEMORY_EPOCH_SQL.contains("count(*) FILTER (WHERE deleted_at IS NULL) AS live"));
+        assert!(MEMORY_EPOCH_SQL.contains("max(created_at)"));
+        assert!(MEMORY_EPOCH_SQL.contains("max(deleted_at)"));
+        assert!(MEMORY_EPOCH_SQL.contains("max(last_seen_at)"));
+        assert!(MEMORY_EPOCH_SQL.contains("WHERE project_id = $1"));
+        assert!(
+            !MEMORY_EPOCH_SQL.contains("memory_tombstones"),
+            "the token is an aggregate over the records, not a join"
+        );
+    }
+
+    #[test]
+    fn the_view_window_is_bounded_scope_filtered_and_ordered() {
+        // Every filter is spelled verbatim so a driven window and this text
+        // cannot drift apart (F-27).
+        assert!(MEMORY_VIEW_ROWS_SQL.contains("project_id = $1"));
+        assert!(MEMORY_VIEW_ROWS_SQL.contains("deleted_at IS NULL"));
+        assert!(MEMORY_VIEW_ROWS_SQL.contains("project_id <> 'unscoped'"));
+        assert!(MEMORY_VIEW_ROWS_SQL.contains("ORDER BY created_at DESC, record_id ASC"));
+        assert!(
+            MEMORY_VIEW_ROWS_SQL.contains("LIMIT $2"),
+            "the row bound is the caller's, never a hardcoded number"
+        );
+        assert!(!MEMORY_VIEW_ROWS_SQL.contains("tsv"));
+    }
+
+    #[test]
+    fn both_renderer_reads_are_selects() {
+        for statement in [MEMORY_EPOCH_SQL, MEMORY_VIEW_ROWS_SQL] {
+            let upper = statement.to_uppercase();
+            assert!(
+                upper.starts_with("SELECT"),
+                "a renderer read is a SELECT: {statement}"
+            );
+            // Word-boundary verbs: the column `deleted_at` must not read as a write.
+            for verb in ["INSERT ", "UPDATE ", "DELETE FROM"] {
+                assert!(
+                    !upper.contains(verb),
+                    "a renderer read is a SELECT, never a write: found {verb}"
+                );
+            }
+        }
     }
 
     #[test]
