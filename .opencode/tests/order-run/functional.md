@@ -24,6 +24,17 @@
 > **Row ids are PROVISIONAL** (`F-RUN-1`..`F-RUN-16`), reserved at
 > `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`; re-read the tail before promotion (G-549).
 >
+> **Round-5 status — CARRIED, not re-cut (state it in the verdict, do not imply it).** The round-5 delta
+> is ONE product file and ONE hunk: `apps/ui/src/shared/app-agent/index.ts`, the listen-before-ask
+> ordering inside `runInstalledOrderSteps`. So **`F-RUN-10`'s confirmed-run clauses** (dialog → confirm →
+> the change in the app's own window → one entry per attempted action), **`F-24`'s grant/revoke cycle and
+> its `consent_required`** (both legs, `installed-order`), and the **three perceptual a11y rows**
+> (`A11Y-FOCUS` both presets, `A11Y-REDUCED-MOTION`, `A11Y-TARGET-SIZE`) are **CARRIED from rounds 3–4**:
+> their product subjects are untouched by a reordering, and no clause of theirs is re-asserted this
+> round. What round 5 re-reads of `F-RUN-10`/`F-24` is the **crossing receipt only** (`accepted:true`,
+> non-zero bytes) — the green-green control that a re-ordered carrier still consumes every healthy
+> reply.
+>
 > **Driving levers (never a fabricated payload).** The run is the turn's ORDERED `order` calls, and
 > the turn is the shipped generation boundary: the first `order` selection opens it, `llm-done` /
 > `llm-error` close it (`useOrderSkillDispatch.ts:1059-1141`) — so after this change the confirmation
@@ -350,6 +361,12 @@
   **ONE `failed` entry per step** in the run (`failInstalledRun`, `useOrderSkillDispatch.ts:981-999`).
   **Zero steps execute in the app**, its own window/mirror is unchanged, no grant is minted or consumed,
   and no session id is fabricated anywhere.
+  **PIN (round 5 — the ordering):** the ordering pin `.opencode/tests/order-run/carrier-ask-order.ps1`
+  prints `RESULT: PASS` with both arms and its planted-swap control; a late-armed listener reddens Arm A
+  with `failure:'step-timeout'`. The row proves the observation TODAY; the pin proves the ORDERING
+  tomorrow — the carrier must arm its reply listener BEFORE it asks (a fast host answers in the same
+  millisecond), so a refactor that moves the emit back out of the registration continuation reddens a
+  durable row instead of waiting for a slow host to hide the window again.
   **FAILS IF:** the record settles `not-started` (that is the CANCELLED shape, `F-RUN-3`), the detail is a
   `target-*` token (that vocabulary belongs to Leg A), the entries are zero or one-for-many-steps, the
   host's `not-open` reason is dropped or replaced by a run-specific one, a session id appears, or the
