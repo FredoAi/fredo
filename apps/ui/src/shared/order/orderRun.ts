@@ -204,6 +204,29 @@ export interface OrderRunRecord {
   readonly gateDecision: OrderGateVerdict;
   readonly state: OrderRunRecordState;
   readonly entries: readonly OrderRunEntry[];
+  /**
+   * **The RUN-LEVEL detail token** — present iff the run as a whole carries one.
+   *
+   * It exists because a run refused BEFORE any step could be attempted has no
+   * per-step entries (nothing was attempted), so a token that describes the RUN
+   * has nowhere else to live. It is optional and the key is **ABSENT** when
+   * there is no run-level token — never `''`, never `null` (G-413's absent-key
+   * rule, the same one the installed-agent reply carries).
+   *
+   * The vocabulary, unchanged from the plan (RULING 5 / GAP-5 — three facts,
+   * three tokens; `present` carries NONE because the run proceeds):
+   *
+   *   - `target-unreachable` / `target-unestablished` / `target-absent` — the
+   *     bound window/instance resolved to that non-`present` state, so nothing
+   *     ran and nothing was attempted;
+   *   - `declaration-changed`, `report-unavailable`, `report-oversize`,
+   *     `step-timeout` — the run-level record tokens the plan already lists.
+   *
+   * Record detail ONLY: the six shipped `CapabilityRefusalCode`s are untouched,
+   * and no gate verdict changes (`OrderRunEntry.detail` stays the per-ENTRY
+   * token, which is a different subject — one attempted action).
+   */
+  readonly detail?: string;
 }
 
 /**
