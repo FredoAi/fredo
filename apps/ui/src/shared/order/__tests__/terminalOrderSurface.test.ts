@@ -1056,8 +1056,16 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'aef1976fd0eaf88652a6b6850209da29f3f2fb6ff0e2ac9208c02cb9fb8cccb6',
   },
   {
+    // Re-cut 2026-12-13 (Spec #3142 ST-5, observer wiring; tester round 1):
+    // `02f3d3c8...dfb2e` -> `fda7c37b...0847`. ST-5 legitimately edited lib.rs (+31/-6:
+    // the `MemoryUpsertObserver` composite member + `MemoryProjection`/`app.manage`
+    // wiring) and this pin is a WHOLE-FILE freeze, so it reddened on an unchanged
+    // command surface (no `generate_handler!`/command, capability or permission
+    // delta; the other six pins and `command_manifest.rs` still match their
+    // baselines). Digest re-measured with this file's own normalisation
+    // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: '02f3d3c87687aa93d9fe94c8bec9fdf1d5883c4c1d28fc4cb8f6c529f70dfb2e',
+    sha256: 'fda7c37b46d6ea6f44c1392524038d7bc03e74a53d60bd751595c78cd06d0847',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what
