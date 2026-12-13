@@ -2,7 +2,7 @@
   "description": "Committed expected-output manifest for the Spec #3433 order fixtures. Read each fixture id, its declaration table and (for the v2 sibling) its refusal code and field from HERE. The sha256 pins are written by the FIRST --write-expected run on a checkout (QA authors this file but cannot execute node); --verify REFUSES (exit 2) while any pin is null and exits 1 on a mismatch.",
   "generator": ".opencode/tests/installable-apps/fixtures/build-order-fixtures.mjs",
   "schemaVersion": 1,
-  "pinned": false,
+  "pinned": true,
   "dispatchableHostActions": [
     "application_data_read",
     "application_data_write",
@@ -103,22 +103,22 @@
       "version": "1.0.0",
       "manifestVersion": 3,
       "file": "qa3433-notes-1.0.0.zip",
-      "bytes": null,
-      "sha256": null,
+      "bytes": 13830,
+      "sha256": "ac97906bfa201b708385656c774cb1e7c20c5ee98712b5a08a48b58b0a874926",
       "expects": null,
       "expectsStage": "none (installs and runs)",
       "entries": [
         {
           "name": "fredo-app.json",
-          "bytes": null
+          "bytes": 3532
         },
         {
           "name": "index.html",
-          "bytes": null
+          "bytes": 723
         },
         {
           "name": "main.js",
-          "bytes": null
+          "bytes": 9263
         }
       ]
     },
@@ -128,23 +128,23 @@
       "version": "1.0.0",
       "manifestVersion": 2,
       "file": "qa3433-notes-v2-routed-1.0.0.zip",
-      "bytes": null,
-      "sha256": null,
+      "bytes": 13880,
+      "sha256": "baaae172ff9f11adeae3043b4725966f5ecf62671473c5eee29d403d14d3ae0d",
       "expects": "manifest_unknown_field",
       "expectsStage": "install",
       "expectsField": "capabilities.orderActions[0].hostAction",
       "entries": [
         {
           "name": "fredo-app.json",
-          "bytes": null
+          "bytes": 3560
         },
         {
           "name": "index.html",
-          "bytes": null
+          "bytes": 735
         },
         {
           "name": "main.js",
-          "bytes": null
+          "bytes": 9273
         }
       ]
     }
