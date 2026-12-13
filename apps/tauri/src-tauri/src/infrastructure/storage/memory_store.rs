@@ -24,7 +24,13 @@
 //!   stamps `deleted_at` AND writes the `(project_id, content_key)` tombstone on
 //!   the same transaction, so no interleaving can leave a deleted record without
 //!   its tombstone (or the reverse). The tombstone is the key a re-projection
-//!   consults, which is what makes "deleted stays deleted" survive a re-run.
+//!   consults: [`MemoryStore::insert_records`] reads it through
+//!   [`MemoryStore::tombstoned_keys`] ([`TOMBSTONED_KEYS_SQL`]) and drops every
+//!   candidate whose `(project_id, content_key)` pair is tombstoned
+//!   ([`without_tombstoned`]). Because the CONTENT key — not the occurrence key —
+//!   is what the gate reads, a re-projection cannot resurrect deleted content even
+//!   under a DIFFERENT `record_id` (the shape a `PROJECTION_VERSION` bump
+//!   produces, since the version is in `record_id` and not in `content_key`).
 //! - **Deletion is invisible to reads.** Every read carries `deleted_at IS NULL`
 //!   (AC-3's "absent from every read helper").
 //! - **`'unscoped'` is a dead end** (AC-4). A read for the literal
@@ -96,6 +102,25 @@ const DELETE_STAMP_SQL: &str = "UPDATE memory_records
 const TOMBSTONE_SQL: &str = "INSERT INTO memory_tombstones (project_id, content_key, deleted_at)
      VALUES ($1, $2, $3)
      ON CONFLICT (project_id, content_key) DO NOTHING";
+
+/// The tombstone GATE the writer consults (AC-3, Spec #3142 round 2): the subset
+/// of the candidate `(project_id, content_key)` pairs that already carry a
+/// tombstone.
+///
+/// One statement for the whole batch — the candidates arrive as two PARALLEL
+/// arrays and are joined by `unnest`, so a projection that writes N records is
+/// still one round-trip. This is a READ: it never writes, and it never touches
+/// `telemetry_*`.
+///
+/// The gate is keyed on the CONTENT key deliberately. `record_id` carries
+/// [`super::memory_projection::PROJECTION_VERSION`] while `content_key` does not,
+/// so a version bump mints a new `record_id` for the same content — exactly the
+/// resurrection the occurrence-key conflict clause cannot stop.
+const TOMBSTONED_KEYS_SQL: &str = "SELECT t.project_id, t.content_key
+       FROM memory_tombstones t
+       JOIN unnest($1::text[], $2::text[]) AS c(project_id, content_key)
+         ON t.project_id = c.project_id
+        AND t.content_key = c.content_key";
 
 /// The scope guard every read carries: an `'unscoped'` row is stored but never
 /// addressable (AC-4), even if the front-end guard were bypassed.
@@ -207,6 +232,26 @@ pub fn is_unreadable_scope(project_id: &str) -> bool {
     trimmed.is_empty() || trimmed == UNSCOPED_PROJECT_ID
 }
 
+/// The tombstone skip rule, kept PURE so the AC-3 decision is unit-testable with
+/// no cluster (Spec #3142 round 2, F-1).
+///
+/// A record survives iff its `(project_id, content_key)` pair is NOT in
+/// `tombstoned`. The pair — never the `record_id` — is what the tombstone is
+/// keyed on, so a candidate with a DIFFERENT `record_id` and the same content key
+/// is dropped (the `PROJECTION_VERSION`-bump resurrection), while the same
+/// content key under a DIFFERENT project is kept (the key is the pair).
+fn without_tombstoned<'a>(
+    records: &'a [MemoryRecord],
+    tombstoned: &std::collections::HashSet<(String, String)>,
+) -> Vec<&'a MemoryRecord> {
+    records
+        .iter()
+        .filter(|record| {
+            !tombstoned.contains(&(record.project_id.clone(), record.content_key.clone()))
+        })
+        .collect()
+}
+
 /// The durable memory store, a sibling of `SpanStore` on the shared engine handle.
 pub struct MemoryStore {
     engine: Arc<EngineHandle>,
@@ -231,14 +276,43 @@ impl MemoryStore {
     /// Insert records, idempotent on `(project_id, record_id)`. Returns the number
     /// of rows actually inserted — a re-projection of the same occurrence
     /// contributes 0 and mutates nothing (AC-2).
+    ///
+    /// ## The tombstone gate (AC-3)
+    ///
+    /// Before the insert loop, the batch's `(project_id, content_key)` pairs are
+    /// read against `memory_tombstones` ([`Self::tombstoned_keys`]) and every
+    /// candidate whose pair is tombstoned is DROPPED ([`without_tombstoned`]). A
+    /// skipped batch therefore returns `Ok(0)` — the count keeps its meaning
+    /// ("rows actually inserted"), so a fully-skipped projection reads exactly
+    /// like a duplicate occurrence and no caller changes. A skip is never an
+    /// error: it is logged ONCE per batch at `debug` with the rule name and a
+    /// COUNT only (a `content_key` is a content fingerprint and is never logged).
     pub async fn insert_records(&self, records: &[MemoryRecord]) -> Result<usize> {
         if records.is_empty() {
             return Ok(0);
         }
         let active = self.engine.engine_or_err()?;
         let StoreEngine::Postgres(pg) = active.as_ref();
+
+        // AC-3: never re-insert tombstoned content, whatever its `record_id`.
+        let candidates: Vec<(String, String)> = records
+            .iter()
+            .map(|record| (record.project_id.clone(), record.content_key.clone()))
+            .collect();
+        let tombstoned = self.tombstoned_keys(&candidates).await?;
+        let survivors = without_tombstoned(records, &tombstoned);
+        let skipped = records.len() - survivors.len();
+        if skipped > 0 {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.tombstoned_content_key",
+                skipped,
+                "skipping memory records whose (project_id, content_key) is tombstoned"
+            );
+        }
+
         let mut inserted = 0usize;
-        for record in records {
+        for record in survivors {
             // `reinforcement_count` is INTEGER (the DDL's own type), so the i64
             // field is clamped before the narrowing cast — never a silent wrap.
             let reinforcement_count =
@@ -271,6 +345,42 @@ impl MemoryStore {
                 .rows_affected() as usize;
         }
         Ok(inserted)
+    }
+
+    /// Which of `candidates` already carry a `(project_id, content_key)`
+    /// tombstone — the AC-3 gate's ONE batched read.
+    ///
+    /// Empty input returns an empty set **without touching the engine** (the same
+    /// rule `insert_records(&[])` follows), and the read runs inside
+    /// [`begin_read_only`] like every other read on this store. One statement for
+    /// the whole batch: the pairs travel as two parallel arrays and are joined by
+    /// `unnest` ([`TOMBSTONED_KEYS_SQL`]).
+    pub async fn tombstoned_keys(
+        &self,
+        candidates: &[(String, String)],
+    ) -> Result<std::collections::HashSet<(String, String)>> {
+        if candidates.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+        let projects: Vec<String> = candidates
+            .iter()
+            .map(|(project_id, _)| project_id.clone())
+            .collect();
+        let content_keys: Vec<String> = candidates
+            .iter()
+            .map(|(_, content_key)| content_key.clone())
+            .collect();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(TOMBSTONED_KEYS_SQL)
+            .bind(&projects)
+            .bind(&content_keys)
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
     }
 
     /// Delete one record: stamp `deleted_at` AND write its
@@ -494,6 +604,13 @@ mod tests {
         let store = MemoryStore::open(EngineHandle::new_pending()).expect("open");
         assert!(store.ensure_schema().await.is_err());
         assert!(store.insert_records(&[record("proj-a")]).await.is_err());
+        assert!(
+            store
+                .tombstoned_keys(&[("proj-a".to_string(), "proj-a:s1".to_string())])
+                .await
+                .is_err(),
+            "the tombstone gate's read fails closed too"
+        );
         assert!(store.delete("proj-a", "rec").await.is_err());
         assert!(store.read_records("proj-a").await.is_err());
         assert!(store.read_record("proj-a", "rec").await.is_err());
@@ -555,6 +672,106 @@ mod tests {
         assert!(TOMBSTONE_SQL.contains("ON CONFLICT (project_id, content_key) DO NOTHING"));
     }
 
+    // -- AC-3 round 2: the tombstone GATE (F-1) ---------------------------------
+
+    /// The pure skip rule, red-then-green: a tombstoned CONTENT key drops a record
+    /// whatever its `record_id` (the version-bump resurrection shape), keeps the
+    /// same content key under a DIFFERENT project (the key is the pair), and keeps
+    /// an untombstoned record. (Failable control: key the rule on `record_id`
+    /// instead of the pair and the first assertion reddens.)
+    #[test]
+    fn a_tombstoned_content_key_is_skipped_under_any_record_id() {
+        let original = record("proj-a");
+        let mut version_bump = record("proj-a");
+        version_bump.record_id = format!("{}:v2", original.record_id);
+        // The resurrection shape: the SAME content key, a NEW occurrence key.
+        assert_eq!(version_bump.content_key, original.content_key);
+        assert_ne!(version_bump.record_id, original.record_id);
+
+        let mut other_project = record("proj-b");
+        other_project.content_key = original.content_key.clone();
+
+        let mut untombstoned = record("proj-a");
+        untombstoned.record_id = "proj-a:episode:s2".to_string();
+        untombstoned.content_key = "proj-a:s2".to_string();
+
+        let mut tombstoned = std::collections::HashSet::new();
+        tombstoned.insert((original.project_id.clone(), original.content_key.clone()));
+
+        let batch = [
+            original.clone(),
+            version_bump.clone(),
+            other_project.clone(),
+            untombstoned.clone(),
+        ];
+        let survivors = without_tombstoned(&batch, &tombstoned);
+        let ids: Vec<&str> = survivors
+            .iter()
+            .map(|record| record.record_id.as_str())
+            .collect();
+
+        assert!(
+            !ids.contains(&version_bump.record_id.as_str()),
+            "a tombstoned content key must drop a record with a DIFFERENT record id"
+        );
+        assert!(
+            ids.contains(&other_project.record_id.as_str()),
+            "the same content key under a DIFFERENT project is a different pair — it survives"
+        );
+        assert!(
+            ids.contains(&untombstoned.record_id.as_str()),
+            "an untombstoned record is never dropped"
+        );
+        assert_eq!(survivors.len(), 2, "exactly the two non-tombstoned pairs survive");
+
+        // Nothing tombstoned ⟹ nothing dropped (the control: the rule is not a
+        // blanket refusal of writes).
+        assert_eq!(
+            without_tombstoned(&batch, &std::collections::HashSet::new()).len(),
+            batch.len()
+        );
+    }
+
+    /// The gate's statement is a READ keyed on the PAIR — never a write, never a
+    /// `record_id` match, never a telemetry table.
+    #[test]
+    fn the_tombstone_read_is_a_select_keyed_on_the_pair() {
+        assert!(TOMBSTONED_KEYS_SQL.contains("SELECT t.project_id, t.content_key"));
+        assert!(TOMBSTONED_KEYS_SQL.contains("FROM memory_tombstones"));
+        assert!(TOMBSTONED_KEYS_SQL.contains("unnest($1::text[], $2::text[])"));
+        assert!(
+            TOMBSTONED_KEYS_SQL.contains("t.project_id = c.project_id"),
+            "the gate binds the project half of the pair"
+        );
+        assert!(
+            TOMBSTONED_KEYS_SQL.contains("t.content_key = c.content_key"),
+            "the gate binds the content half of the pair"
+        );
+        assert!(
+            !TOMBSTONED_KEYS_SQL.contains("record_id"),
+            "the gate must never key on the occurrence id — that is the resurrection path"
+        );
+        let upper = TOMBSTONED_KEYS_SQL.to_uppercase();
+        for verb in ["INSERT", "UPDATE", "DELETE"] {
+            assert!(
+                !upper.contains(verb),
+                "the gate is a READ, never a write: found {verb}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_tombstone_probe_touches_no_engine() {
+        // The empty batch short-circuits before the engine, exactly like
+        // `insert_records(&[])`; a non-empty probe fails closed while pending.
+        let store = MemoryStore::open(EngineHandle::new_pending()).expect("open");
+        assert!(store.tombstoned_keys(&[]).await.unwrap().is_empty());
+        assert!(store
+            .tombstoned_keys(&[("proj-a".to_string(), "proj-a:s1".to_string())])
+            .await
+            .is_err());
+    }
+
     #[test]
     fn the_store_never_touches_the_telemetry_tables() {
         // Non-goal, pinned: MemoryStore owns the memory family only.
@@ -562,6 +779,7 @@ mod tests {
             INSERT_SQL,
             DELETE_STAMP_SQL,
             TOMBSTONE_SQL,
+            TOMBSTONED_KEYS_SQL,
             MEMORY_COLUMNS,
             READABLE_SCOPE_SQL,
             PG_MEMORY_DDL,

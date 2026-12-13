@@ -618,7 +618,12 @@ impl MemoryProjection {
     /// 3. run [`secret_gate`] over BOTH fields — **before** anything is written,
     ///    so a matched value is never stored and never redacted-in-place;
     /// 4. resolve the provenance array (and refuse when nothing resolves);
-    /// 5. insert through the store, which ignores a duplicate occurrence.
+    /// 5. insert through the store, which ignores a duplicate occurrence AND
+    ///    skips any record whose `(project_id, content_key)` pair carries a
+    ///    tombstone (AC-3). The gate lives at the STORE seam
+    ///    ([`MemoryStore::insert_records`]), so it also covers a caller-supplied
+    ///    record with a different `record_id`; a fully skipped insert is `Ok(0)`,
+    ///    never an error, and this projection adds no code for it.
     ///
     /// A refusal returns a [`ProjectionRefusal`] (downcastable) and logs its rule
     /// once. It is never propagated into a session: the caller spawns this work
