@@ -61,8 +61,30 @@ import {
   RELATIONSHIP_TYPE_PARENT_CHILD,
 } from "../genai-conventions";
 import type { HandlerContext, Instruments, V2EventOf } from "../types";
+import {
+  PROJECT_DIRECTORY_ATTR,
+  PROJECT_ID_ATTR,
+  captureProjectIdentity,
+} from "../project-identity";
 
 // ── Recording harness: every emission seam is captured, not mocked away ──────
+
+/**
+ * The project identity `setup(context)` captures (Spec #3142 ST-6), built
+ * through the REAL capture off a `Location.Info`-shaped value (every brand is a
+ * plain string at runtime — ST-0 §1), so the double IS the setup-time value
+ * rather than a hand-made literal.
+ */
+const PROJECT_IDENTITY = captureProjectIdentity({
+  directory: "/repo/cwd",
+  workspaceID: "ws_3142",
+  project: { id: "prj_3142", directory: "/repo", canonical: "/repo" },
+} as unknown as Parameters<typeof captureProjectIdentity>[0]);
+
+/** The attribute map as it crosses the OTLP wire. */
+function serialized(attributes: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(attributes)) as Record<string, unknown>;
+}
 
 type RecordedSpan = {
   name: string;
@@ -175,6 +197,9 @@ function harness(): {
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
     registeredSessions: new Set(),
+    // Spec #3142 ST-6: the setup-captured project identity every session
+    // emission carries (the "present" world).
+    projectIdentity: PROJECT_IDENTITY,
     suppressParentRouting: false,
     onExporterFlush: () => {
       state.flushes += 1;
@@ -685,6 +710,104 @@ describe("F-3: a session whose session.created never arrives", () => {
     expect(bodies(h.logs)).not.toContain(LOG_SESSION_ERROR);
     // The tail is flushed at the terminal close, not by a `session.idle` event.
     expect(h.flushes()).toBe(1);
+  });
+});
+
+// ── Project identity (Spec #3142 ST-6 / AC-5) ───────────────────────────────
+//
+// The pair is captured ONCE at `setup(context)` and reused on BOTH emission
+// surfaces. These pins take the OBSERVED attribute maps of the recorded span and
+// log record (the producing side of the wire), round-tripped through JSON so a
+// non-string value could not pass as "carried".
+
+describe("project identity on the emitting surfaces", () => {
+  test("BOTH session-span sites carry the setup-captured pair (turn root + session.created)", () => {
+    const h = harness();
+    // Site 1: the turn root opened on the first prompt.
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "parent prompt"), h.ctx);
+    // Site 2: the child span opened at session.created.
+    handleSessionCreated(sessionCreated(CHILD, 110, { parentID: SESSION }), h.ctx);
+
+    expect(h.spans).toHaveLength(2);
+    for (const span of h.spans) {
+      expect(span.name).toBe("fredo.session");
+      const attrs = serialized(span.attributes);
+      expect(attrs[PROJECT_ID_ATTR]).toBe("prj_3142");
+      expect(attrs[PROJECT_DIRECTORY_ATTR]).toBe("/repo");
+      expect(typeof attrs[PROJECT_ID_ATTR]).toBe("string");
+      expect(typeof attrs[PROJECT_DIRECTORY_ATTR]).toBe("string");
+    }
+  });
+
+  test("a per-turn refresh keeps the pair on the SAME span", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "first"), h.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 102, "second"), h.ctx);
+
+    expect(h.spans).toHaveLength(1);
+    expect(h.spans[0]!.attributes[PROJECT_ID_ATTR]).toBe("prj_3142");
+    expect(h.spans[0]!.attributes[PROJECT_DIRECTORY_ATTR]).toBe("/repo");
+  });
+
+  test("the session.idle log record carries the SAME captured pair", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "hi"), h.ctx);
+    handleExecutionSucceeded(executionSucceeded(SESSION, 200), h.ctx);
+
+    const idleLog = logFor(h.logs, LOG_SESSION_IDLE)!;
+    const attrs = serialized(idleLog.attributes as Record<string, unknown>);
+    expect(attrs[PROJECT_ID_ATTR]).toBe("prj_3142");
+    expect(attrs[PROJECT_DIRECTORY_ATTR]).toBe("/repo");
+  });
+
+  test("the idle PAYLOAD carries no project id — the record's pair is the captured one", () => {
+    // ST-0 §3: `SessionIdle.data = { sessionID }`, and the envelope's
+    // `LocationRef` has no `project` member. So if the pair appears on the idle
+    // record it can only have come from setup — never from this event.
+    const h = harness();
+    const idleEvent = idle(SESSION, 200);
+    expect(Object.keys(idleEvent.data)).toEqual(["sessionID"]);
+
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "hi"), h.ctx);
+    // `session.execution.succeeded` is the terminal that emits the idle body.
+    handleExecutionSucceeded(executionSucceeded(SESSION, 201), h.ctx);
+
+    const idleLog = logFor(h.logs, LOG_SESSION_IDLE)!;
+    expect(idleLog.attributes?.[PROJECT_ID_ATTR]).toBe("prj_3142");
+    expect(idleLog.attributes?.[PROJECT_DIRECTORY_ATTR]).toBe("/repo");
+  });
+
+  test("an identity-less context carries NO project keys — never an empty placeholder", () => {
+    const absent = harness();
+    absent.ctx.projectIdentity = undefined;
+    handleSessionCreated(sessionCreated(SESSION, 100), absent.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "hi"), absent.ctx);
+    handleExecutionSucceeded(executionSucceeded(SESSION, 200), absent.ctx);
+
+    const present = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), present.ctx);
+    handleSessionInboxEnqueued(inboxEnqueued(SESSION, 101, "hi"), present.ctx);
+    handleExecutionSucceeded(executionSucceeded(SESSION, 200), present.ctx);
+
+    // Non-vacuity: the SAME reading finds both keys when the identity is set.
+    for (const surface of [absent, present]) {
+      const spanKeys = Object.keys(surface.spans[0]!.attributes);
+      const idleKeys = Object.keys(logFor(surface.logs, LOG_SESSION_IDLE)!.attributes ?? {});
+      if (surface === absent) {
+        expect(spanKeys).not.toContain(PROJECT_ID_ATTR);
+        expect(spanKeys).not.toContain(PROJECT_DIRECTORY_ATTR);
+        expect(idleKeys).not.toContain(PROJECT_ID_ATTR);
+        expect(idleKeys).not.toContain(PROJECT_DIRECTORY_ATTR);
+      } else {
+        expect(spanKeys).toContain(PROJECT_ID_ATTR);
+        expect(spanKeys).toContain(PROJECT_DIRECTORY_ATTR);
+        expect(idleKeys).toContain(PROJECT_ID_ATTR);
+        expect(idleKeys).toContain(PROJECT_DIRECTORY_ATTR);
+      }
+    }
   });
 });
 

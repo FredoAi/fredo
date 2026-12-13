@@ -581,6 +581,72 @@ CREATE TABLE IF NOT EXISTS telemetry_metrics (
 CREATE INDEX IF NOT EXISTS idx_metrics_name_time ON telemetry_metrics(metric_name, timestamp);
 "#;
 
+/// The PostgreSQL DDL for the durable agent-memory family (Spec #3142, ST-1):
+/// `memory_records` + `memory_tombstones` + their indexes.
+///
+/// The single PostgreSQL DDL source for these two tables (the [`PG_RTDB_ROWS_DDL`]
+/// / [`PG_TELEMETRY_DDL`] rule — no second DDL source, no runtime `CREATE TABLE`
+/// elsewhere). It is registered as the THIRD slice-3 initializer
+/// ([`StorageEngineState::register_slice3_pg_schema_inits`]), so the family exists
+/// on a fresh cluster before any application op.
+///
+/// Shape notes (all binding for the memory writer):
+/// - `PRIMARY KEY (project_id, record_id)` — one record identity per project, so
+///   an occurrence re-projection is an `ON CONFLICT DO NOTHING` no-op (AC-2).
+/// - `project_id` is `NOT NULL`: the caller resolves it (falling back to the
+///   literal `'unscoped'`), so a row can never be project-less (AC-4/AC-5).
+/// - `kind` and `trust` carry `CHECK` domains; `'unknown'` is not a trust tier.
+/// - `deleted_at` marks a deleted-but-retained record; `memory_tombstones` holds
+///   `(project_id, content_key)`, the aggregate-delete key that makes a delete
+///   survive a re-projection (AC-3).
+/// - `distilled_text` / `embedding` / `embedding_model` are declared NOW and left
+///   unpopulated by this slice, so the read-path slice (#3143) needs no migration.
+/// - `tsv` is a `STORED` generated column over `text` (the pinned PostgreSQL
+///   **18.6.0** accepts it: `to_tsvector(regconfig, text)` is IMMUTABLE, which a
+///   generated expression requires). No query executes it in this slice. Named
+///   fallback if a target ever rejects the generated form: declare a plain
+///   nullable `tsv tsvector` and leave it unpopulated (the slice never reads it).
+///
+/// `IF NOT EXISTS` on every statement is what makes the initializer idempotent:
+/// a second startup re-runs this text as a no-op (AC-9).
+pub const PG_MEMORY_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS memory_records (
+    record_id            TEXT        NOT NULL,
+    content_key          TEXT        NOT NULL,
+    project_id           TEXT        NOT NULL,
+    kind                 TEXT        NOT NULL CHECK (kind IN ('fact','episode','procedure')),
+    text                 TEXT        NOT NULL DEFAULT '',
+    source_excerpt       TEXT        NOT NULL DEFAULT '',
+    source_span_ids      TEXT[]      NOT NULL DEFAULT '{}',
+    scope_session_id     TEXT,
+    trust                TEXT        NOT NULL CHECK (trust IN ('authoritative','observation')),
+    confidence           DOUBLE PRECISION,
+    importance           DOUBLE PRECISION,
+    reinforcement_count  INTEGER     NOT NULL DEFAULT 0,
+    start_time_ns        BIGINT,
+    created_at           TEXT        NOT NULL,
+    last_seen_at         TEXT,
+    valid_from           TEXT,
+    valid_to             TEXT,
+    deleted_at           TEXT,
+    source_evicted_at    TEXT,
+    distilled_text       TEXT,
+    embedding            BYTEA,
+    embedding_model      TEXT,
+    tsv                  tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(text,''))) STORED,
+    PRIMARY KEY (project_id, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_records_project ON memory_records(project_id, kind);
+CREATE INDEX IF NOT EXISTS idx_memory_records_scope   ON memory_records(project_id, scope_session_id);
+CREATE INDEX IF NOT EXISTS idx_memory_records_content ON memory_records(project_id, content_key);
+CREATE TABLE IF NOT EXISTS memory_tombstones (
+    project_id   TEXT NOT NULL,
+    content_key  TEXT NOT NULL,
+    deleted_at   TEXT NOT NULL,
+    PRIMARY KEY (project_id, content_key)
+);
+"#;
+
 /// Create the three RTDB canonical `*_rows` tables on a PostgreSQL pool
 /// (idempotent). Runs the PostgreSQL arm of `RtdbStore::ensure_schema`.
 pub fn ensure_rtdb_rows_schema_on_pg(pool: &sqlx::PgPool) -> Result<()> {
@@ -600,20 +666,36 @@ pub fn ensure_telemetry_schema_on_pg(pool: &sqlx::PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Create the two agent-memory tables on a PostgreSQL pool (idempotent).
+///
+/// Runs [`PG_MEMORY_DDL`] — the single DDL source for `memory_records` /
+/// `memory_tombstones` (Spec #3142, ST-1). Registered as the third slice-3
+/// initializer so a fresh cluster has the memory family before any application
+/// op; every statement is `IF NOT EXISTS`, so a second boot is a no-op (AC-9).
+pub fn ensure_memory_schema_on_pg(pool: &sqlx::PgPool) -> Result<()> {
+    super::application_store::block_on_pg(async {
+        sqlx::raw_sql(PG_MEMORY_DDL).execute(pool).await.map(|_| ())
+    })?;
+    Ok(())
+}
+
 impl StorageEngineState {
-    /// Register the six canonical slice-3 tables' PostgreSQL schema initializers
-    /// (REQ-2) for the two stores, so `lib.rs` can wire them PRE-install (ST-7).
+    /// Register the eight canonical slice-3 tables' PostgreSQL schema initializers
+    /// (REQ-2) for the three stores, so `lib.rs` can wire them PRE-install (ST-7).
     ///
-    /// Appends two initializers — one per store — to the [`PgSchemaInit`]
+    /// Appends three initializers — one per store — to the [`PgSchemaInit`]
     /// registry: `chat_rows` / `tool_use_rows` / `agent_session_rows`
-    /// ([`ensure_rtdb_rows_schema_on_pg`]) and `telemetry_spans` /
-    /// `telemetry_logs` / `telemetry_metrics` ([`ensure_telemetry_schema_on_pg`]).
-    /// They run against the candidate pool BEFORE it is installed, so the six
+    /// ([`ensure_rtdb_rows_schema_on_pg`]), `telemetry_spans` /
+    /// `telemetry_logs` / `telemetry_metrics` ([`ensure_telemetry_schema_on_pg`]),
+    /// and `memory_records` / `memory_tombstones` ([`ensure_memory_schema_on_pg`],
+    /// Spec #3142 ST-1).
+    /// They run against the candidate pool BEFORE it is installed, so the eight
     /// tables exist before any application op. Like every registered initializer, a
     /// failure is fail-closed (the pool is never installed).
     pub fn register_slice3_pg_schema_inits(&self) {
         self.register_pg_schema_init(Arc::new(ensure_rtdb_rows_schema_on_pg));
         self.register_pg_schema_init(Arc::new(ensure_telemetry_schema_on_pg));
+        self.register_pg_schema_init(Arc::new(ensure_memory_schema_on_pg));
     }
 }
 
@@ -1085,7 +1167,9 @@ mod tests {
     #[tokio::test]
     async fn begin_read_only_fails_closed_on_an_unreachable_pool() {
         let pg = make_pg_engine("postgres://postgres:pw@127.0.0.1:1/none");
-        let error = begin_read_only(&pg.pool).await.err().expect("must fail");
+        let error = begin_read_only(&pg.pool)
+            .await
+            .expect_err("must fail");
         assert!(error.to_string().contains("[pg:read-only]"), "{error}");
     }
 
@@ -1125,8 +1209,89 @@ mod tests {
         state.register_slice3_pg_schema_inits();
         assert_eq!(
             state.schema_init_count(),
-            2,
-            "one initializer per store (RtdbStore + SpanStore)"
+            3,
+            "one initializer per store (RtdbStore + SpanStore + MemoryStore, Spec #3142 ST-1)"
+        );
+    }
+
+    // -- ST-1 (#3142): the agent-memory DDL family ----------------------------
+
+    /// Collapse runs of whitespace so a DDL assertion never encodes column
+    /// padding (the DDL is aligned for reading, not for byte-matching).
+    fn collapsed(ddl: &str) -> String {
+        ddl.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn pg_memory_ddl_declares_both_tables_and_the_tombstone_key() {
+        let ddl = collapsed(PG_MEMORY_DDL);
+        for table in ["memory_records", "memory_tombstones"] {
+            assert!(
+                ddl.contains(&format!("CREATE TABLE IF NOT EXISTS {table}")),
+                "missing {table}"
+            );
+        }
+        // The record identity is (project_id, record_id) — one identity per
+        // project, so a re-projection is an ON CONFLICT DO NOTHING no-op.
+        assert!(ddl.contains("PRIMARY KEY (project_id, record_id)"));
+        // The tombstone PK is the aggregate-delete key the writer consults.
+        assert!(ddl.contains("PRIMARY KEY (project_id, content_key)"));
+        // project_id is NOT NULL: a row can never be project-less.
+        assert!(ddl.contains("project_id TEXT NOT NULL"));
+    }
+
+    #[test]
+    fn pg_memory_ddl_pins_the_domains_and_the_declared_now_columns() {
+        let ddl = collapsed(PG_MEMORY_DDL);
+        // The kind + trust domains are CHECKed, so an unknown value can never land.
+        assert!(ddl.contains("CHECK (kind IN ('fact','episode','procedure'))"));
+        assert!(ddl.contains("CHECK (trust IN ('authoritative','observation'))"));
+        // The provenance array defaults to '{}' and the writer REFUSES an empty
+        // array (a '{}' row is the untraceable memory AC-1 forbids).
+        assert!(ddl.contains("source_span_ids TEXT[] NOT NULL DEFAULT '{}'"));
+        // Declared now, unpopulated in this slice, so #3143 needs no migration.
+        for column in [
+            "distilled_text TEXT",
+            "embedding BYTEA",
+            "embedding_model TEXT",
+        ] {
+            assert!(ddl.contains(column), "missing declared-now column {column}");
+        }
+        // The generated full-text column (STORED is accepted by the pinned PG
+        // 18.6.0: to_tsvector(regconfig, text) is IMMUTABLE). No query uses it.
+        assert!(
+            ddl.contains(
+                "tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(text,''))) STORED,"
+            ),
+            "the tsv column must be a STORED generated column"
+        );
+        for index in [
+            "idx_memory_records_project",
+            "idx_memory_records_scope",
+            "idx_memory_records_content",
+        ] {
+            assert!(
+                ddl.contains(&format!("CREATE INDEX IF NOT EXISTS {index}")),
+                "missing index {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn pg_memory_ddl_is_idempotent_by_construction() {
+        // Every statement is IF NOT EXISTS, so running the initializer twice (two
+        // startups on one cluster, AC-9) is a no-op. A bare CREATE would redden.
+        assert_eq!(PG_MEMORY_DDL.matches("CREATE TABLE IF NOT EXISTS").count(), 2);
+        assert_eq!(PG_MEMORY_DDL.matches("CREATE INDEX IF NOT EXISTS").count(), 3);
+        assert_eq!(
+            PG_MEMORY_DDL.matches("CREATE TABLE ").count(),
+            PG_MEMORY_DDL.matches("CREATE TABLE IF NOT EXISTS").count(),
+            "a CREATE TABLE without IF NOT EXISTS would make a second boot fail"
+        );
+        assert_eq!(
+            PG_MEMORY_DDL.matches("CREATE INDEX ").count(),
+            PG_MEMORY_DDL.matches("CREATE INDEX IF NOT EXISTS").count(),
+            "a CREATE INDEX without IF NOT EXISTS would make a second boot fail"
         );
     }
 

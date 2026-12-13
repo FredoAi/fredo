@@ -229,6 +229,24 @@ export type PendingChildCompletion = {
   outputTokens: number;
 };
 
+/**
+ * The project identity captured ONCE at `setup(context)` (Spec #3142 ST-6).
+ *
+ * Both values are plain strings at runtime (`Location.Info.project.{id,directory}`
+ * are branded `Schema.String`s), captured by
+ * `project-identity.ts` → `captureProjectIdentity` and emitted as the flat
+ * `project.id` / `project.directory` attributes on the `fredo.session` span and
+ * the `session.idle` log record. `directory` is optional because the fallback
+ * chain (`project.directory` → `location.directory`) can leave only the id
+ * resolvable; the pair is never emitted as a placeholder.
+ */
+export type ProjectIdentity = {
+  /** `String(location.project.id)` — the OpenCode `ProjectID`. */
+  id: string;
+  /** `String(location.project.directory)`, falling back to `location.directory`. */
+  directory?: string;
+};
+
 /** Shared context threaded through every event handler. */
 export type HandlerContext = {
   log: PluginLogger;
@@ -278,6 +296,20 @@ export type HandlerContext = {
    * placeholder.
    */
   modelConfig: Map<string, ModelConfigEntry>;
+  /**
+   * The project identity, captured ONCE at `setup(context)` from
+   * `context.location` (Spec #3142 ST-6, AC-5) and REUSED by every session
+   * emission: both `fredo.session` span sites and the `session.idle` log record.
+   *
+   * The idle EVENT payload carries no project id (`SessionIdle.data =
+   * { sessionID }`), which is precisely why this is captured at setup and held
+   * here rather than read per event.
+   *
+   * Absent (undefined) when no project id resolved — the emitters then carry NO
+   * `project.id` / `project.directory` key at all (absence is the value), so an
+   * identity-less context emits exactly what it emitted before this change.
+   */
+  projectIdentity?: ProjectIdentity;
   /**
    * Sessions already REGISTERED (Spec #3197 round 2, F-3) — the exactly-once guard
    * for `ensureSessionRegistered`.

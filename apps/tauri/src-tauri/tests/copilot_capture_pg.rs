@@ -341,7 +341,22 @@ async fn content_on_fixture_maps_the_full_copilot_field_set(pool: &sqlx::PgPool)
         "the live capture emits no `gen_ai.agent.name` for the builtin agent → agentName absent \
          (real-shape correction: the pre-capture fixture assumed `copilot`)"
     );
-    assert_eq!(session.state, telemetry_domain::rows::RowState::Init);
+    // Spec #3142 HD-2 / ST-7: RE-CUT deliberately. This assertion used to pin
+    // `RowState::Init`, which copied REQ-609's DELIVERY exception (a session span
+    // is delivered as `EventState::Init` so `SpanCollector` keeps it in
+    // `active_spans`) onto the ROW. REQ-11 governs the row: the fixture's
+    // `run_agent` root is a COMPLETED span (`endTimeUnixNano: "9000000000"`,
+    // fixture `:241`), so its agent-session row is now terminal. The delivery
+    // path is unchanged — see `row_event_state_from_op`'s doc and the
+    // `opencode_shaped_replay_output_stays_unchanged` correlation control, which
+    // stays green precisely because the ROW state is derived separately from the
+    // correlation-minting input.
+    assert_eq!(
+        session.state,
+        telemetry_domain::rows::RowState::Response,
+        "a completed session span derives a terminal (Response) ROW (REQ-11 on the \
+         row); REQ-609 keeps its subject on the delivery path"
+    );
     assert_eq!(session.started_at_ns, Some(1_000_000_000));
     assert_eq!(session.ended_at_ns, Some(9_000_000_000));
     assert_field_set(&session, AGENT_SESSION_FIELDS, "agent_session row");
@@ -1148,6 +1163,16 @@ async fn copilot_capture_suite() {
     runtime.setup().await.expect("embedded PostgreSQL setup (bounded)");
     runtime.apply_server_knobs().expect("server-memory knob overlay");
     runtime.start().await.expect("embedded PostgreSQL start (bounded)");
+    // Spec #3036 renamed the bootstrap database `postgres` → `fredo`. Every real
+    // owner path runs this migration between `start` and `probe_ready`, so the
+    // harness must too — without it a FRESH cluster probes a database that does
+    // not exist yet and the whole suite dies at readiness (the same fix
+    // `tests/storage_engine_pg.rs` carries). Idempotent on an already-migrated
+    // cluster: a pure read.
+    runtime
+        .migrate_database_identity()
+        .await
+        .expect("database-identity migration (bounded): bootstrap postgres → fredo");
     runtime.probe_ready().await.expect("embedded PostgreSQL readiness (bounded)");
     let url = runtime.connection_url();
     let port = runtime.port();

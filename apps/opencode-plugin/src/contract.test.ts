@@ -112,6 +112,22 @@ import {
   OP_NAME_TOOL,
 } from "./genai-conventions";
 import type { HandlerContext, Instruments, V2Event, V2EventOf } from "./types";
+import {
+  PROJECT_DIRECTORY_ATTR,
+  PROJECT_ID_ATTR,
+  captureProjectIdentity,
+} from "./project-identity";
+
+/**
+ * Spec #3142 ST-6: the project identity `setup(context)` captures, built through
+ * the REAL capture off the `Location.Info`-shaped value the host hands setup (all
+ * brands are plain strings at runtime). The frozen session-span key sets below
+ * therefore include the two flat project keys — the surface production emits.
+ */
+const PROJECT_IDENTITY = captureProjectIdentity({
+  directory: "/repo/cwd",
+  project: { id: "prj_contract", directory: "/repo", canonical: "/repo" },
+} as unknown as Parameters<typeof captureProjectIdentity>[0]);
 
 // ── Flat Fredo keys that telemetry-constants.ts does not export ─────────────
 //
@@ -260,6 +276,8 @@ function harness(): Harness {
     // Spec #3342: a populated index, so the frozen LLM key sets include the
     // three model-configuration attributes (the "present" world).
     modelConfig: new Map([["build", { version: "0123456789ab", reasoningLevel: "high" }]]),
+    // Spec #3142 ST-6: the setup-captured project identity (the "present" world).
+    projectIdentity: PROJECT_IDENTITY,
     suppressParentRouting: false,
     onExporterFlush: () => {},
   } as unknown as HandlerContext;
@@ -590,6 +608,9 @@ describe("contract A: full primary session", () => {
         ATTR_TOTAL_COST,
         ATTR_TOTAL_MESSAGES,
         ATTR_TOTAL_TOKENS,
+        // Spec #3142 ST-6: the flat project identity (never `gen_ai.*`).
+        PROJECT_ID_ATTR,
+        PROJECT_DIRECTORY_ATTR,
       ].sort(),
     );
   });
@@ -870,6 +891,9 @@ describe("contract B: interrupted run", () => {
         ATTR_TOTAL_MESSAGES,
         ATTR_TOTAL_TOKENS,
         FLAT.error,
+        // Spec #3142 ST-6: the flat project identity.
+        PROJECT_ID_ATTR,
+        PROJECT_DIRECTORY_ATTR,
       ].sort(),
     );
   });
@@ -1023,6 +1047,10 @@ describe("contract C: run-mode session (no session.created, no session.idle)", (
         ATTR_TOTAL_COST,
         ATTR_TOTAL_MESSAGES,
         ATTR_TOTAL_TOKENS,
+        // Spec #3142 ST-6: the flat project identity (run-mode sessions carry it
+        // too — it is captured at setup, not from any event).
+        PROJECT_ID_ATTR,
+        PROJECT_DIRECTORY_ATTR,
       ].sort(),
     );
     // The values the round-1 store could not produce for a run-mode session.

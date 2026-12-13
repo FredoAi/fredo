@@ -2,6 +2,9 @@ pub mod boot_config;
 pub mod engine;
 pub mod application_store;
 pub mod embedded_pg;
+pub mod memory_project;
+pub mod memory_projection;
+pub mod memory_store;
 pub mod settings_cache;
 pub mod span_store;
 
@@ -18,15 +21,35 @@ pub use boot_config::{
 };
 pub use settings_cache::SettingsCache;
 
+// The durable agent-memory store (Spec #3142 ST-2): `MemoryStore` + its record /
+// domain types, a sibling of `SpanStore` on the same shared engine handle. The
+// `'unscoped'` sentinel is exported so the resolver and the projection share ONE
+// spelling.
+pub use memory_store::{
+    is_unreadable_scope, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust, UNSCOPED_PROJECT_ID,
+};
+
+// The project-identity reader (Spec #3142 ST-3) and the deterministic episode
+// projection (Spec #3142 ST-4): the resolver that turns a session row's flat
+// attribute payload into the ONE project-scope spelling, and the pure core that
+// mints a memory record from a session's rollup inputs.
+pub use memory_project::{resolve_project_id, ATTR_PROJECT_DIRECTORY, ATTR_PROJECT_ID};
+pub use memory_projection::{
+    content_key_for, episode_text, finalize_span_ids, record_id_for, secret_gate,
+    source_excerpt_of, source_span_ids_for, MemoryProjection, ProjectionRefusal, SecretRefusal,
+    EXCERPT_MAX_CHARS, PROJECTION_VERSION, SOURCE_SPAN_IDS_CAP,
+};
+
 // The storage engine seam (Spec #2975 ST-1) re-exported at the module root so
 // consumers read `storage::{EngineHandle, StoreEngine, ...}`. Spec #2976 ST-1
-// adds the read-only canonical seam + the slice-3 schema inits.
+// adds the read-only canonical seam + the slice-3 schema inits; Spec #3142 ST-1
+// adds the agent-memory DDL family (`memory_records` / `memory_tombstones`).
 pub use engine::{
-    begin_read_only, ensure_rtdb_rows_schema_on_pg, ensure_telemetry_schema_on_pg, quote_ident,
-    CanonicalReader, Dialect, EngineHandle, PgEngine, StoreEngine,
-    PG_PERSISTENT_STATEMENTS, PG_POOL_ACQUIRE_TIMEOUT, PG_POOL_IDLE_TIMEOUT,
-    PG_POOL_MAX_CONNECTIONS, PG_POOL_MAX_LIFETIME, PG_POOL_MIN_CONNECTIONS, PG_RTDB_ROWS_DDL,
-    PG_TELEMETRY_DDL,
+    begin_read_only, ensure_memory_schema_on_pg, ensure_rtdb_rows_schema_on_pg,
+    ensure_telemetry_schema_on_pg, quote_ident, CanonicalReader, Dialect, EngineHandle, PgEngine,
+    StoreEngine, PG_MEMORY_DDL, PG_PERSISTENT_STATEMENTS, PG_POOL_ACQUIRE_TIMEOUT,
+    PG_POOL_IDLE_TIMEOUT, PG_POOL_MAX_CONNECTIONS, PG_POOL_MAX_LIFETIME, PG_POOL_MIN_CONNECTIONS,
+    PG_RTDB_ROWS_DDL, PG_TELEMETRY_DDL,
 };
 
 use anyhow::Result;
