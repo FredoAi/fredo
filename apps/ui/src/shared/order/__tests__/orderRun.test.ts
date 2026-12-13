@@ -57,7 +57,7 @@ import {
   registerWireframeOrderSurface,
   WIREFRAME_ORDER_SURFACE,
 } from '../wireframeOrderSurface';
-import { WIREFRAME_APP_ID } from '../../applications/wireframe/model/document';
+import { WIREFRAME_APP_ID } from '../../../applications/wireframe/model/document';
 import { locateAppDescriptionSource } from '../../app-intelligibility/description';
 import {
   getInstalledApps,
