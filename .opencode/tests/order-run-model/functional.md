@@ -22,9 +22,11 @@
 > `6c027efe2d6b2f0293c6aae434815a47b4d4aab4`; first re-read before promotion (G-549).
 >
 > **Instrument** (repo root, through the exit-code wrapper so the exit is a reading):
-> `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run shared/order/orderRun"`
+> `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run orderRun"`
 > — the suite file is `apps/ui/src/shared/order/__tests__/orderRun.test.ts` (ST-2 owns the module; QA
-> owns this test file). A `0` executed-test count is a FAILED DRIVE, never a pass (G-586).
+> owns this test file). The filter is `orderRun`, NOT `shared/order/orderRun`: the shipped suites live
+> under `__tests__/`, so the longer path is a substring the file name never contains and selects ZERO
+> files. A `0` executed-test count is a FAILED DRIVE, never a pass (G-586).
 
 ---
 
