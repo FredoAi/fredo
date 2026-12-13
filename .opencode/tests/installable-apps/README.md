@@ -608,3 +608,25 @@ Install validation (`build-package-fixtures.mjs`), crash/hang/retry behaviour
 their own families. This generator's subject is the **declared order surface** and the step contract:
 one `fredo-order-step` CustomEvent per step, `respond({status, detail})` for the outcome, and the
 capability relay through the one existing channel.
+
+### The self-checks that run on every build (and can redden)
+
+Catalog: the closed 8-key v3 row set, the 6 required keys, `hostAction` in the 8 dispatchable names,
+risk in the three declarable classes, `read` ⇒ `undoable:false` and no consequence, irreversible ⇒
+non-empty consequence, declared args unique/typed/required, **the two irreversible sentences DISTINCT**
+(`F-CF-2`'s discriminator), one routed and one app-local row, `notes.query` → `db_query_execute`,
+`capabilities.version`/`data.tables`/`highRisk`, and the ids `qa3433-notes` + `qa3433-notes-v2-routed`
+with the v2 row still carrying `hostAction`.
+
+Archive: entry order and CRCs, the archived manifest equals the object written, `mount` exported, every
+declared action named in the module, and the mirror/step/relay needles present.
+
+**The emitted module is PARSED, not just grepped.** `main.js` is compiled with `new Function(...)` over
+its body with the `export` keywords stripped — compile-only, nothing executes — so a broken brace, an
+unterminated string or a stray template delimiter in the generated app source fails the build instead of
+failing the first mount. This gate exists because a Markdown backtick inside the app source's own
+comments once turned ordinary prose into an interpolation and the file stopped parsing: an even backtick
+COUNT is not balance, and only a parser can prove it.
+
+**Determinism** is asserted in-process on every build: each archive is built twice and the sha256s
+compared, so a clock or a random value anywhere in the bodies reddens immediately.
