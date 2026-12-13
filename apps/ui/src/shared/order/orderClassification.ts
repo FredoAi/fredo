@@ -296,9 +296,10 @@ export function resetOrderExecutorsForTests(): void {
  * Test-only: READ one app's executor census (the pairing value, verbatim).
  *
  * The report speaks orphans rather than values, so a suite that must pin WHAT an
- * executor is (the frozen `INSTALLED_ORDER_UNSHIPPED` datum, Spec #3291 F-5a) has
- * no other lawful read: the census map is module-scoped and deliberately not
- * exported. Diagnostics only — no product consumer.
+ * executor is (the `InstalledOrderExecutorDescriptor` each installed declaration
+ * pairs with, Spec #3433 ST-6) has no other lawful read: the census map is
+ * module-scoped and deliberately not exported. Diagnostics only — no product
+ * consumer.
  */
 export function readOrderExecutorsForTests(
   appId: string,
@@ -333,28 +334,55 @@ export interface InstalledOrderActionRecord {
     readonly type: 'string' | 'number' | 'boolean';
     readonly required: boolean;
   }[];
+  /**
+   * The ROUTING KEY the declaration carries (`manifestVersion: 3`, Spec #3433
+   * ST-1/ST-6): the host action a capability-bearing step relays to.
+   *
+   * ABSENT for an **app-local** step — the package's own code applies it — and the
+   * wire never carries `null` (an unset optional is an absent key, G-413).
+   */
+  readonly hostAction?: string;
 }
 
 /**
- * The frozen, typed SCHEDULED GAP (Spec #3291 D-13 / G-525).
+ * One installed declaration's EXECUTOR descriptor (Spec #3433 ST-6) — the census
+ * value that REPLACES #3291's frozen scheduled gap.
  *
- * Every installed declaration is paired with this datum in the executor census
- * until #3433 ships the act leg, so `assertOrderCoverageTotal()`'s pairing
- * invariant holds and the missing mechanism is EXPLICIT and typed rather than a
- * silently absent executor. It is a datum, never a function body: no row may run
- * it, read it as behaviour, or credit it as an acted outcome. Its production
- * consumer is #3433's dispatcher.
+ * Until this spec the census paired every declaration with a datum that said, in
+ * so many words, that no mechanism existed. The act leg now ships one, so the
+ * pairing value names it: the host's run carrier (Spec #3433 ST-5), which resolves
+ * the route from the package's OWN declaration on every call. It stays DATA —
+ * never a function body — because the executor that consumes it (the frontend
+ * seam's `runInstalledOrderSteps`) owns IPC and cannot be reached from this
+ * synchronous, IPC-free census module.
  */
-export interface InstalledOrderUnshipped {
-  readonly kind: 'unshipped';
-  readonly detail: 'act-leg-not-shipped';
+export interface InstalledOrderExecutorDescriptor {
+  readonly kind: 'installed-host-instruction';
+  readonly actionId: string;
+  /** `invoke` = the capability-bearing relay; `local` = the app's own code applies it. */
+  readonly mode: 'invoke' | 'local';
 }
 
-/** The ONE instance — compared by REFERENCE, so no second copy can drift. */
-export const INSTALLED_ORDER_UNSHIPPED: InstalledOrderUnshipped = Object.freeze({
-  kind: 'unshipped',
-  detail: 'act-leg-not-shipped',
-});
+/**
+ * Derive one declaration's executor descriptor (Spec #3433 ST-6 / R-4a).
+ *
+ * `mode` is read from the RECORD's routing key and NOTHING else: `invoke` IFF the
+ * record declares a `hostAction`, `local` otherwise. The fallthrough is
+ * fail-closed rather than reachable: an absent key IS the app-local declaration,
+ * and an empty routing target routes nowhere (the manifest reader refuses one
+ * upstream, `order_actions.rs` → `read_host_action`).
+ */
+export function installedOrderExecutorFor(
+  record: InstalledOrderActionRecord,
+): InstalledOrderExecutorDescriptor {
+  const candidate = (record ?? {}) as Partial<InstalledOrderActionRecord>;
+  const hostAction = safeId(candidate.hostAction).trim();
+  return Object.freeze({
+    kind: 'installed-host-instruction',
+    actionId: safeId(candidate.id).trim(),
+    mode: hostAction === '' ? 'local' : 'invoke',
+  });
+}
 
 /**
  * The DECLARED exemption datum (Spec #3291 R-2b / SA-2, 2026-12-12).
@@ -449,7 +477,10 @@ export function registerInstalledOrderSurface(
   for (const record of list) {
     const candidate = record as Partial<InstalledOrderActionRecord> | null;
     const actionId = candidate === null ? '' : safeId(candidate.id).trim();
-    if (actionId !== '') executors[actionId] = INSTALLED_ORDER_UNSHIPPED;
+    // The pairing value is the declaration's OWN route (Spec #3433 ST-6): the
+    // descriptor is derived from the record, so the census cannot describe an
+    // executor the same record set did not declare (G-494 / G-525).
+    if (actionId !== '') executors[actionId] = installedOrderExecutorFor(record);
   }
 
   const disposeExecutors = registerOrderExecutors(key, executors);
