@@ -12,8 +12,8 @@
  * The rows, and the defect world each one rejects:
  *
  *  - **F-5a** a present record set registers through the SHIPPED registry (one
- *    surface, one executor census keyed by the declared ids, value the frozen
- *    `INSTALLED_ORDER_UNSHIPPED` datum). Defect: a consumer that registers nothing,
+ *    surface, one executor census keyed by the declared ids, value the REAL route
+ *    descriptor `installedOrderExecutorFor(record)`). Defect: a consumer that registers nothing,
  *    or a different executor value, or a PARALLEL registry the census cannot read.
  *  - **F-5b** the ABSENT key registers NOTHING — `listOrderSurfaceAppIds()` and the
  *    declared count are unchanged. Defect: an empty surface registered for an app
@@ -25,9 +25,9 @@
  *  - **F-8** a failed read is a FAILURE, never a zero: the marker is not
  *    `'observed'`, the failure names the app, and BOTH assertions throw.
  *
- * `INSTALLED_ORDER_UNSHIPPED` is asserted ONLY as the pairing value (D-13): no row
- * here invokes it, reads it as behaviour, or is credited as an acted outcome — its
- * production consumer is #3433's dispatcher.
+ * The DESCRIPTOR (`installedOrderExecutorFor(record)`) is asserted ONLY as the pairing
+ * value (D-13): no row here invokes it, reads it as behaviour, or is credited as an
+ * acted outcome — its production consumer is #3433's dispatcher.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,7 +42,6 @@ import {
 } from '../index';
 import type { InstalledSnapshotReply } from '../index';
 import {
-  INSTALLED_ORDER_UNSHIPPED,
   WIREFRAME_ORDER_SURFACE,
   assertInstalledPopulationObserved,
   assertOrderCoverageTotal,
@@ -54,7 +53,11 @@ import {
   resetInstalledOrderPopulationForTests,
   type InstalledOrderActionRecord,
 } from '../../order';
-import { readOrderExecutorsForTests, resetOrderExecutorsForTests } from '../../order/orderClassification';
+import {
+  installedOrderExecutorFor,
+  readOrderExecutorsForTests,
+  resetOrderExecutorsForTests,
+} from '../../order/orderClassification';
 import { resetOrderSurfacesForTests } from '../../order/actionRisk';
 import type { InstalledAppEntry } from '../../installed-apps/types';
 
@@ -167,7 +170,8 @@ afterEach(() => {
 
 describe('Spec #3291 F-5 — the reply registers through the SHIPPED registry', () => {
   it('(a) a present record set registers ONE surface and its executor census', async () => {
-    stubBridge({ 'notes-app': [record('notes.create')] }, []);
+    const notesCreate = record('notes.create');
+    stubBridge({ 'notes-app': [notesCreate] }, []);
 
     const read = await readInstalledOrderDeclarations('notes-app');
     expect(read.failure).toBe('');
@@ -178,10 +182,10 @@ describe('Spec #3291 F-5 — the reply registers through the SHIPPED registry', 
     expect(readOrderSurface('notes-app')?.actions.map((action) => action.id)).toEqual([
       'notes.create',
     ]);
-    // …and the census is the declared-id union, paired with the frozen datum.
+    // …and the census is the declared-id union, paired with the REAL route descriptor.
     const census = readOrderExecutorsForTests('notes-app');
     expect(Object.keys(census ?? {})).toEqual(['notes.create']);
-    expect(census?.['notes.create']).toBe(INSTALLED_ORDER_UNSHIPPED);
+    expect(census?.['notes.create']).toEqual(installedOrderExecutorFor(notesCreate));
     // The SAME report reads the population — there is no second registry.
     expect(readOrderCoverage().declared).toBe(1);
     console.info(

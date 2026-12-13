@@ -28,11 +28,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  INSTALLED_ORDER_UNSHIPPED,
   ORDER_CLASSIFICATION_MODEL,
   OrderCoverageError,
   assertInstalledPopulationObserved,
   assertOrderCoverageTotal,
+  installedOrderExecutorFor,
   orderClassificationTable,
   readOrderCoverage,
   readOrderExecutorsForTests,
@@ -504,8 +504,9 @@ describe('Spec #3291 F-7/F-8 — the installed population and the failure that i
   it('counts an installed app declaring 2 beside the shipped built-ins', () => {
     registerWireframeOrderSurface();
     const baseline = readOrderCoverage().declared;
+    const notesCreateRecord = installedRecord({ id: 'notes.create' });
     const dispose = registerInstalledOrderSurface('notes-app', [
-      installedRecord({ id: 'notes.create' }),
+      notesCreateRecord,
       installedRecord({
         id: 'notes.purge',
         risk: 'destructive',
@@ -530,10 +531,10 @@ describe('Spec #3291 F-7/F-8 — the installed population and the failure that i
     expect(report.apps).toContain('notes-app');
     expect(report.installedPopulation).toBe('observed');
     expect(report.installedFailures).toEqual([]);
-    // The pairing datum, BY REFERENCE — never invoked, never read as behaviour.
+    // The pairing VALUE is the REAL route descriptor — never invoked, never read as behaviour.
     const census = readOrderExecutorsForTests('notes-app');
     expect(Object.keys(census ?? {})).toEqual(['notes.create', 'notes.purge']);
-    expect(census?.['notes.create']).toBe(INSTALLED_ORDER_UNSHIPPED);
+    expect(census?.['notes.create']).toEqual(installedOrderExecutorFor(notesCreateRecord));
     expect(assertInstalledPopulationObserved(report)).toBe(report);
 
     dispose();
