@@ -2465,3 +2465,55 @@ reached; *(b)* the per-table fixture puts the offender
 at **index 3** so a hardcoded `[0]` reddens F-11.4; *(c)* the total fixture keeps every table
 ≤ 10 000 **and** the count ≤ 16 so only R-3.1 can fire; *(d)* the retry pair shares **one id** in two
 distinctly-named archives; *(e)* the numbers are read from the **schema**, never hardcoded.
+
+---
+
+## AC-12 — the package contract gains a ROUTING KEY, and the installed action vocabulary is NOT widened (#3433 ST-1)
+
+> **Spec #3433 EXTENDS this suite IN PLACE** (every earlier group keeps its ids and its subjects).
+> The declared order row (`capabilities.orderActions`) gains ONE optional key, `hostAction`, legal only
+> at `manifestVersion: 3`. This group owns the PACKAGE-FACING half of that change — the dispatch table
+> it must name, and the installer that must accept the new version through the SHIPPED vocabulary.
+> The declarability rule's four-reader detail (Rust rule, generated schema, authoring kit, frontend
+> registrar) stays in `.opencode/tests/installed-order/` **F-17**, which already owns that set
+> (G-512 — one suite owns a shared literal's consumers; this group does not restate it).
+>
+> **Policy:** these rows are `static`/`live` as tagged; #3433's plan declares `live` once, and the
+> plan's live receipts are `installed-order` F-23 / F-24.
+>
+> **Row ids are PROVISIONAL** (`F-12.1`, `F-12.2`), reserved after reading this file's tail (`F-11.20`)
+> at `6c027efe2d6b2f0293c6aae434815a47b4d4aab4` (G-549).
+
+- [ ] **F-12.1 (R-2h, ST-1) [static + unit] — `hostAction` names a member of the UNCHANGED dispatch table, in its shipped ORDER.**
+  - **DRIVE:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked installed_apps`
+    (the `dispatch` module's ordered-exact-set pin), then read `installed_apps/dispatch.rs:87-96`.
+  - **EXPECTED:** `DISPATCH_TABLE` is **8** rows **in order** — `application_data_read`,
+    `application_data_write`, `application_data_delete`, `application_data_declare`,
+    `db_query_execute`, `db_result_page`, `pg_database_reset`, `spawn_terminal_session` — and the v3
+    routing key accepts ONLY these names (an unknown name is `manifest_invalid_field` at
+    `capabilities.orderActions[i].hostAction`). `CapabilityId::ALL` stays **4** and
+    `CapabilityRefusalCode::ALL` stays **6** in order (`authority.rs:97`, `:188-197`).
+  - **REDDENS IF:** a 9th row ships to carry the run (the plan's no-widening constraint is violated —
+    report it as a plan defect, never accept it as "the natural place"); a row is REORDERED (the pin is
+    order-sensitive); or the routing key accepts a command the table does not carry.
+  - **Edge:** a `hostAction` naming a built-in-only command the tier already ships
+    (`spawn_terminal_session`) — legal to NAME, and refused per call by the tier's own declaration
+    check; the same `hostAction` on two rows (legal).
+
+- [ ] **F-12.2 (R-2h, ST-1) [live] — a v3 package INSTALLS through the shipped installer with NO new refusal code, and a v2 package carrying `hostAction` is refused at the exact field.**
+  - **DRIVE:** Settings → **Installed apps** (`[data-testid="settings-nav-installed-apps"]` →
+    `[data-testid="installed-apps-pane"]`) → `[data-testid="installed-apps-install-button"]`, choosing
+    (a) the QA fixture archive `qa3433-notes` (`manifestVersion: 3`, five declared actions, one of them
+    `hostAction`-routed); then (b) the same manifest with `manifestVersion` lowered to `2` and the
+    `hostAction` key left in place. Read the rendered refusal code + field.
+  - **EXPECTED:** (a) installs, appears in the list with its declared order-action count, and opens;
+    (b) is REFUSED with the **shipped** `manifest_unknown_field` (one of the frozen 22) at
+    `capabilities.orderActions[0].hostAction` — the rendered field string is the deep path, not the
+    bare `capabilities.orderActions`. The frozen vocabulary gains no code (`InstalledAppRefusalCode`
+    stays **22**; the copy map stays 22 rows).
+  - **REDDENS IF:** (b) installs (a v2 package silently gains a routing key it cannot use), the refusal
+    code is new, or its `field` is the bare array path (the doc/tool parity rule: the field names the
+    offending key).
+  - **Edge:** the fixture installed twice (the shipped `already_installed` refusal, unchanged); a v3
+    package with NO `orderActions` (installs — the key is optional); a v3 row with `hostAction` naming
+    `spawn_terminal_session` (installs — the tier decides per call, `installed-order` F-24).
