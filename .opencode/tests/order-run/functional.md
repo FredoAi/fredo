@@ -296,6 +296,12 @@
 ## SC-3 — naming an app in the turn does not open a shortcut
 
 - [ ] **F-RUN-12 `[live]` — a mentioned app is gated EXACTLY like a bound one, and the binding is unchanged for the next turn.**
+  **DISPOSITION: TRANSFERRED to #3293 (2026-12-13) — narrowed by scope transfer; not asserted by #3433.**
+  The mechanism this row tests is the mention-vs-binding precedence, which is **#3293's decided shape 10**;
+  #3433 references it and restates neither (operator decision, recorded on #3433's body and on #3293). The
+  round-3 FAIL stands as the row's measured status at that tip: the run's address is `readPlacement()`
+  only, so a mention never reaches it. The row's text and its SC-3 scenario are kept **verbatim** below so
+  the transfer is visible — it is marked, never dropped.
   Fredo is placed over app A (the chip reads `for <A>`); the turn names installed app B, which declares
   a `changing` action.
   **Expected:** the run is addressed to **B** (the dialog's target names B's id AND B's window/
@@ -316,11 +322,21 @@
   addressed to a terminal session in each of the resolver's non-`present` states (never opened →
   `absent`; a binding that cannot be established → `unestablished`; the session in another webview →
   `unreachable`).
-  **Expected (unchanged from the authored row):** `unreachable` → `orderRunUnaddressableReply`; `absent` /
-  `unestablished` → the shipped `orderRefusedUnknownReply`; zero steps execute; no step was attempted, so
+  **Expected (tokens/entries unchanged; the SENTENCE re-cut in round 4):** the sentence is the TERMINAL
+  write path's OWN family — `terminalOrderRefusalReply(condition)` (`shared/order/orderReply.ts:202-235`,
+  the closed set), rendered by `refuseUnboundTerminal` (`useOrderSkillDispatch.ts:1280-1303`) — **not**
+  `orderRunUnaddressableReply` and **not** `orderRefusedUnknownReply`:
+  - `webview-unreachable` → `Nothing was typed - that terminal is open in its own window.`
+  - `absent` → `Nothing was typed - that terminal has no session open.`
+  - `unestablished` → `Nothing was typed - Fredo has no terminal to type into.`
+  (Those three are the shipped literals; the `Nothing was typed - ` prefix is
+  `TERMINAL_NOTHING_TYPED_PREFIX`.) Zero steps execute; no step was attempted, so
   the record holds NO per-step entries; the record's `detail` carries the MATCHING token —
   `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (ruling 5,
   three facts three tokens); NO session id is fabricated for a non-`present` state.
+  *(Round-4 literal repair: the reply names were stale — the terminal write path deliberately speaks its
+  own family and never borrows the run family's sentences; the tokens, entries and no-session clauses are
+  unchanged and PASSED.)*
 
   **Leg B — an INSTALLED run whose `installed-<id>` window is NOT open (RE-CUT, round 3).** The installed
   tier has **no session**: its addressable state is its own window, and the host reports that truthfully
@@ -367,27 +383,53 @@
 
 ## NFR — bounded, settling, buildable
 
-- [ ] **F-RUN-15 `[live]` — the installed leg settles on the HOST's bound (2000 ms) and the turn still settles exactly once.**
-  **Expected:** with an installed app that never answers the run report, the run settles as a TYPED
-  failure whose record detail is the token `step-timeout` — never a silent success and never a hung turn
-  — **inside 4 s of submit**, and the turn emits exactly ONE `llm-done` and ONE settle sentence; a second
-  identical turn starts from a clean gate (no carried grant).
-  **THE DECIDING BOUND IS THE HOST'S, and the row says so per LAYER (round-3 re-cut):**
+- [ ] **F-RUN-15 `[live]` — a HEALTHY installed document that WITHHOLDS its report: the run settles on the HOST's bound (2000 ms), exactly once.**
+  **DRIVE (exact, and the only drill this row accepts):** install the regenerated `qa3433-notes` (the
+  archive carrying the withhold token — a stale install does NOT have the lever), open it, then drive ONE
+  confirmed run of the app-local step
+  **`notes.focus` with `arguments: { noteId: '__withhold-report__' }`** through the lever
+  (`FREDO_ORDER_SKILL_LEVER=1` + the script's one entry, emitted in-page through
+  `@tauri-apps/api/event` with an OBJECT payload — M-EMIT-STRINGIFY). The app **accepts** the instruction,
+  applies it, and **deliberately never calls `respond`**; the document stays healthy and keeps painting
+  (`build-order-fixtures.mjs`'s `WITHHOLD_TOKEN` branch). **Do not** close the window: a closed window is
+  `F-RUN-13` Leg B's drive and yields a different reading (`report-unavailable` / `not-open`).
+  **Expected — six readings, each receipted:**
+  1. **the step is APPLIED in the app's own window:** the app's mirror reads
+     **`QA3433-LOG steps=1 source=agent last=notes.focus outcome=held`** (read natively: the installed
+     window is unreachable by `tauri_webview_*`) — the instruction arrived, the app is not broken, it is
+     silent;
+  2. **the run settles on the host's bound:** `detail: 'step-timeout'`, **inside 4 s of submit**
+     (the host's `BEACON_TIMEOUT_MS = 2000`, `beacon.rs:148`, applied at `:1316`);
+  3. **ONE settle sentence** (the unanswered family's, keyed by the token `step-timeout` — never a second);
+  4. **ONE `llm-done`** for the turn;
+  5. **the ingress span is the TIP reading, not the historical one:** `telemetry_spans` for
+     `installed.beacon.ingress` on THIS drive reads **`reason: "timeout"`**, `accepted: false`,
+     **`payloadBytes: 0`**, and a **real nonce age `nonceAgeMs: 2000`** (a `-1` would be the `not-open`
+     branch, i.e. the wrong drive); the span's timestamp must be inside this drive's window;
+  6. **the next turn starts clean:** `readOrderGrants().length` is **0** after the settle and a second
+     identical turn paints a NEW confirmation (no carried grant).
+  **THE TWO LAYERS, so no verdict reads a false failure:**
   - **deciding timer: `BEACON_TIMEOUT_MS = 2000`** (`beacon.rs:148`, applied at `:1316`). The receipt that
-    proves it is the ingress span: `telemetry_spans` for `installed.beacon.ingress` carries
-    **`nonceAgeMs: 2000`** and `reason: "timeout"` with `payloadBytes: 0` when the child never reports.
+    proves it is the ingress span above.
   - **backstop, NOT the deciding timer: `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`**
     (`shared/app-agent/index.ts:288`, documented at `:285-288`: *"BOTH legs, so the host always settles
     first with a typed reason and this await is never the deciding timer"*). It is a real await for a
     reply that never arrives at all — **not dead code and not a defect**, and a verdict that finds it
     unexercised must NOT read that as a failure.
-  **FAILS IF:** the run is still unsettled 4 s after submit (the host's bound was missed), the record
-  detail is not `step-timeout`, the ingress span reads a `nonceAgeMs` other than the host bound, the
-  outcome reads `performed`, two settle sentences appear, or `INSTALLED_ORDER_RUN_TIMEOUT_MS` is reported
-  as the deciding timer (it is the backstop — asserting it as the trigger is the row's own old defect).
-  **Edge:** an app that answers `ok:false` with a `reason` (settles early, still one sentence); the
-  timeout landing between two steps (the halt shape, `F-RUN-4`); the ingress span absent because the
-  request never left the host (report `UNVERIFIED` with the span query, never a PASS).
+  **FAILS IF:** the app's mirror shows `outcome=held` **absent** (the lever did not reach the document — a
+  stale archive, or the token misspelled), the mirror shows `steps=0` (nothing was dispatched), the run is
+  still unsettled 4 s after submit, the detail is not `step-timeout`, the ingress span reads `not-open` /
+  `nonceAgeMs:-1` (that is the wrong drive) or is missing, two settle sentences or two `llm-done` appear,
+  the outcome reads `performed`, a grant survives the settle, or `INSTALLED_ORDER_RUN_TIMEOUT_MS` is
+  reported as the deciding timer.
+  **Edge:** a healthy app that answers `ok:false` with a `reason` (settles early, still one sentence —
+  the opposite control); the withhold step landing as step 2 of a two-step run (the host still waits for
+  the report, then settles; the row's assertions are leg-level, not position-level); the token used on a
+  ROUTED action (`notes.create`) — it is **not** a lever there (only the app-local `notes.focus` honours
+  it), which is the control that the mode is reachable only through its reserved arg.
+  **History note (round 4):** this row was UNVERIFIED for two rounds because nothing could make a
+  HEALTHY child withhold; the instrument gap was QA's (the fixture had no such mode). The mode is a
+  reserved ARGUMENT VALUE, so the declared action set is unchanged (six) and `F-12.2`/`declared:6` hold.
 
 - [ ] **F-RUN-16 `[structural]` — build hygiene and no new dependency.**
   **Expected:** `cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml` — zero warnings (no new

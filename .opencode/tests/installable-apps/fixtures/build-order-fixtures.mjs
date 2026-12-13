@@ -364,6 +364,14 @@ var APP_ID = ${JSON.stringify(id)};
 var TABLE = 'notes';
 var ACTION_IDS = ${JSON.stringify(actionIds)};
 
+// F-RUN-15's lever (Spec #3433 QA-R4-1): a RESERVED ARGUMENT VALUE, not a new
+// declaration. A notes.focus step carrying this noteId is ACCEPTED and applied by
+// a HEALTHY document that then deliberately never reports -- so the host's own
+// beacon bound becomes observable on a child that is not closed. Reached only
+// through that value: an ordinary noteId behaves exactly as before, and the
+// manifest's declared set is unchanged (six actions).
+var WITHHOLD_TOKEN = '__withhold-report__';
+
 /** The live state this document owns (never seeded from the host). */
 var state = { notes: [], lastAction: 'none', lastSource: 'none', lastOutcome: 'none', focus: '', archive: 'intact' };
 
@@ -438,6 +446,8 @@ function paint(root) {
   log.textContent =
     'QA3433-LOG steps=' + state.stepCount() +
     ' source=' + state.lastSource +
+    ' last=' + state.lastAction +
+    ' outcome=' + state.lastOutcome +
     ' noteIds=' + state.notes.map(function (row) { return row && row.id ? String(row.id) : ''; }).join('|');
 }
 
@@ -535,6 +545,16 @@ function handleStep(root, event) {
     } else if (actionId === 'notes.focus') {
       state.focus = args.noteId === undefined ? '' : String(args.noteId);
       state.lastOutcome = 'performed';
+      // F-RUN-15's lever: the reserved token makes this a HEALTHY document that
+      // ACCEPTS the instruction and withholds its report, so the HOST's bound is
+      // what settles the run. The step is recorded (state.count, lastAction,
+      // focus) and PAINTED before the return, so the app's own mirror proves it
+      // arrived -- the app is not broken, it is deliberately silent.
+      if (state.focus === WITHHOLD_TOKEN) {
+        state.lastOutcome = 'held';
+        paint(root);
+        return;                                  // respond() is NEVER called
+      }
     } else {
       state.lastOutcome = 'failed';
     }
@@ -1043,6 +1063,38 @@ function archiveProblems(item) {
     for (const needle of ['data-qa3433-notes', 'fredo-order-step', '__FREDO_INSTALLED__', 'respond']) {
       if (!moduleText.includes(needle)) {
         problems.push('main.js does not mention "' + needle + '" (a row reads it)');
+      }
+    }
+    // F-RUN-15's WITHHOLD mode (QA-R4-1): the lever is a reserved ARG VALUE on the
+    // app-local `notes.focus` step, so the manifest's declared set is unchanged and
+    // the app stays a HEALTHY document. Pinned as an ORDERED BLOCK -- the guard, the
+    // recorded outcome, the paint and the `return` that skips every `respond` -- so
+    // removing the return (or the paint) reddens this build instead of silently
+    // turning the lever into an ordinary step.
+    const withholdBlock =
+      "if (state.focus === WITHHOLD_TOKEN) {\n" +
+      "        state.lastOutcome = 'held';\n" +
+      "        paint(root);\n" +
+      "        return;";
+    if (!moduleText.includes('WITHHOLD_TOKEN = ' + "'" + '__withhold-report__' + "'")) {
+      problems.push('main.js does not declare the withhold token (F-RUN-15 has no lever)');
+    }
+    if (!moduleText.includes(withholdBlock)) {
+      problems.push(
+        'main.js does not carry the withhold block (guard -> outcome held -> paint -> return, in that order)',
+      );
+    }
+    // The lever is reachable ONLY through the reserved value: the ordinary focus
+    // arm must still fall through to the shared respond below.
+    const withholdAt = moduleText.indexOf('if (state.focus === WITHHOLD_TOKEN)');
+    const localRespondAt = moduleText.indexOf("respond({ status: state.lastOutcome });");
+    if (withholdAt < 0 || localRespondAt < 0 || withholdAt > localRespondAt) {
+      problems.push('the withhold guard must precede the shared app-local respond');
+    }
+    // The mirror must show the action and its outcome (the drive reads them).
+    for (const mirrorNeedle of ["' last='", "' outcome='"]) {
+      if (!moduleText.includes(mirrorNeedle)) {
+        problems.push('the mirror does not carry ' + mirrorNeedle + ' (F-RUN-15 reads it)');
       }
     }
     // Every declared action must have a handler path in the app's own code.

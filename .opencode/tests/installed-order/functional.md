@@ -455,10 +455,16 @@
   it in the lever script's step args; if no connection can be established, this leg is reported
   **BLOCKED (environment)** with that receipt — the re-read claim is still proven by the revoke half.
   **Expected:** the second call refuses with `consent_required`, the app is unchanged by it, the record
-  carries one `performed` and one `refused` entry, and NO restart or window reload was needed (record
-  the `mount=` before/after — unchanged).
+  carries one **`unchanged`** and one **`refused`** entry, and NO restart or window reload was needed
+  (record the `mount=` before/after — unchanged). **Why `unchanged` and not `performed`:** `notes.query`
+  is a `read`, and the run vocabulary records a successful read as `unchanged` — the member that means
+  "ran and changed nothing" (`attemptedEntry`, `useOrderSkillDispatch.ts:534-544`: the rule is
+  `status === 'performed' && step.risk === 'read' → 'unchanged'`; `order-run` F-25 pins the same member for
+  the installed read leg). `performed` would claim a change the read did not make. *(Round-4 literal
+  repair: the observation was right, the noun was stale; the two-shapes claim is unchanged.)*
   **FAILS IF:** the second call SUCCEEDS (consent cached — the authority the tier forbids), the code
-  is anything outside the shipped six, the app changes, or the refusal appears only in the host log
+  is anything outside the shipped six, the app changes, the granted leg's entry reads `performed`, or the
+  refusal appears only in the host log
   while the record shows a success.
   **Edge:** the revoke landing between two steps of ONE run (the halt path, `order-run` F-RUN-4);
   re-granting and calling again (succeeds — the re-read is real in BOTH directions, the positive
