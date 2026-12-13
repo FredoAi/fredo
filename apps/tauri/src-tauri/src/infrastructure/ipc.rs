@@ -7,7 +7,14 @@ use interprocess::local_socket::{
 };
 use serde::{Deserialize, Serialize};
 use std::io;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
+
+use crate::infrastructure::storage::memory_projection::MemoryProjection;
+use crate::infrastructure::storage::{
+    render_memory_block, MemoryBlockPayload, MemoryBlockState, SettingsStore, MEMORY_ENABLED_KEY,
+    MEMORY_RENDER_TARGET,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// The local socket path / named pipe name for THIS process's environment.
@@ -78,6 +85,25 @@ pub enum CliCommand {
     DoomExportDataset {
         format: Option<String>,
         out: Option<String>,
+    },
+    /// Render the agent-memory signpost for one project (Spec #3143 ST-3). The
+    /// plugin's context hook is the only caller: it fires per model request and
+    /// splices the answer's `block` after `system[0]`.
+    ///
+    /// **Internal-only, not user-reachable.** The `fredo` CLI parser exposes no
+    /// subcommand for this variant and `docs/CLI_GUIDE.md` therefore does not
+    /// list it — it exists for the plugin's pipe client, and its answer carries
+    /// the block state as a **contract-level value** (`Off`, `Absent`, `Present`,
+    /// `Unreachable`, `Unestablished`) rather than an error reply, so a memory
+    /// fault never surfaces in the prompt path (R-3.1).
+    ///
+    /// `session_id` is diagnostic only (never scope or cache keying — the block
+    /// is keyed by `project_id`), and it serializes as an **explicit `null`** when
+    /// absent (no `skip_serializing_if`), so a `None` session is never an omitted
+    /// key (G-413); it decodes from either form.
+    MemoryBlock {
+        project_id: String,
+        session_id: Option<String>,
     },
 }
 
@@ -193,6 +219,10 @@ async fn dispatch_command(cmd: CliCommand, app: &AppHandle) -> CliResponse {
         CliCommand::DoomExportDataset { format, out } => {
             dispatch_doom_export_dataset(format, out, app).await
         }
+        CliCommand::MemoryBlock {
+            project_id,
+            session_id,
+        } => dispatch_memory_block(project_id, session_id, app).await,
     }
 }
 
@@ -264,6 +294,71 @@ async fn dispatch_doom_export_dataset(
                 data: Some(serde_json::to_value(error).unwrap_or(serde_json::Value::Null)),
             }
         }
+    }
+}
+
+/// Handle one `CliCommand::MemoryBlock` from the IPC server (Spec #3143 ST-3).
+///
+/// This is the ONE wiring point between the shipped pipe and the ONE renderer
+/// ([`render_memory_block`] in `infrastructure/storage/memory_read.rs`): the
+/// handler passes the persisted `memory.enabled` value from the synchronous
+/// settings cache (the renderer resolves the `FREDO_MEMORY_ENABLED` override
+/// beside it, in its own single function) and answers the renderer's payload as
+/// `CliResponse::data`. It composes no line of the block itself — a second
+/// composer would be the defect the slice forbids.
+///
+/// The renderer never returns an error: every branch answers with a state, so a
+/// memory fault is a **contract-level value** (`Unreachable`) rather than an
+/// error reply (R-3.1). Both the store and the settings cache are installed by
+/// `setup` before this server starts, so their absence is a wiring defect; it
+/// still answers `Unreachable` and leaves a trace at the render diagnostic's
+/// target, because a silent skip would read identically to `Off` (C-9).
+async fn dispatch_memory_block(
+    project_id: String,
+    session_id: Option<String>,
+    app: &AppHandle,
+) -> CliResponse {
+    // A missing settings cache degrades to `None`, i.e. the registered default
+    // (`false`) — memory stays off, never silently on.
+    let setting = app
+        .try_state::<Arc<SettingsStore>>()
+        .and_then(|settings| settings.cached_get(MEMORY_ENABLED_KEY).ok().flatten());
+
+    let payload = match app.try_state::<Arc<MemoryProjection>>() {
+        Some(projection) => {
+            render_memory_block(
+                projection.store(),
+                setting.as_deref(),
+                &project_id,
+                session_id.as_deref(),
+            )
+            .await
+        }
+        None => {
+            tracing::warn!(
+                target: MEMORY_RENDER_TARGET,
+                project_id = %project_id,
+                session_id = session_id.as_deref().unwrap_or_default(),
+                "memory block render skipped: the memory store is not installed"
+            );
+            MemoryBlockPayload {
+                state: MemoryBlockState::Unreachable,
+                block: None,
+                tokens: 0,
+                tags: 0,
+                bursts: 0,
+                memories: 0,
+            }
+        }
+    };
+
+    match serde_json::to_value(&payload) {
+        Ok(data) => CliResponse::ok(data),
+        // A payload of scalars plus one string cannot fail on data, so this is a
+        // typed error rather than a panic on the prompt path.
+        Err(error) => CliResponse::err(format!(
+            "failed to serialize the memory block payload: {error}"
+        )),
     }
 }
 
@@ -548,6 +643,128 @@ mod tests {
             (key == crate::infrastructure::env::CLI_PIPE_ENV).then(|| pipe.to_string())
         });
         assert_eq!(resolved, pipe);
+    }
+
+    /// F-30 (C-0/C-1/C-2, G-413) — the `memory_block` contract is pinned on the
+    /// **WIRE**, never on the authoring type: the request in both optional-field
+    /// forms, the `Present` reply's payload, and the `Off` reply.
+    ///
+    /// Why the payload strings (not only the envelopes) are the primary pins: the
+    /// payload is the artifact BOTH runtimes assert against — the Rust unit pins
+    /// these bytes and the plugin parses the same shape into its type — so the
+    /// payload's declaration order is part of the contract. The emitted envelope
+    /// is pinned too, with one stated representation fact: `CliResponse::data` is
+    /// a `serde_json::Value`, whose object is a `BTreeMap` on this workspace
+    /// (`preserve_order` is not enabled), so `data`'s keys appear alphabetically
+    /// on the wire. That is the same JSON as C-0 (object key order carries no
+    /// meaning), and the value equality below asserts C-0's literal exactly.
+    #[test]
+    fn memory_block_request_and_replies_are_pinned_on_the_wire() {
+        // 1 — the request. The explicit `null` is the pin: `session_id` carries
+        // NO `skip_serializing_if`, so a `None` session is never an omitted key.
+        assert_eq!(
+            serde_json::to_string(&CliCommand::MemoryBlock {
+                project_id: "prj_abc123".into(),
+                session_id: None,
+            })
+            .expect("CliCommand serializes"),
+            r#"{"type":"memory_block","project_id":"prj_abc123","session_id":null}"#
+        );
+        // …and the field names stay snake_case with a session present, exactly
+        // as C-0's request line shows (the enum-level `rename_all` renames
+        // VARIANTS, not fields — the shipped `OpenTerminal` pins prove it).
+        assert_eq!(
+            serde_json::to_string(&CliCommand::MemoryBlock {
+                project_id: "prj_abc123".into(),
+                session_id: Some("ses_xyz".into()),
+            })
+            .expect("CliCommand serializes"),
+            r#"{"type":"memory_block","project_id":"prj_abc123","session_id":"ses_xyz"}"#
+        );
+
+        // 2 — it decodes from BOTH an explicit `null` and an absent key; a client
+        // that omits the diagnostic-only field is not a different contract.
+        let from_null: CliCommand = serde_json::from_str(
+            r#"{"type":"memory_block","project_id":"prj_abc123","session_id":null}"#,
+        )
+        .expect("decodes an explicit null");
+        let from_absent: CliCommand =
+            serde_json::from_str(r#"{"type":"memory_block","project_id":"prj_abc123"}"#)
+                .expect("decodes an absent key");
+        for decoded in [from_null, from_absent] {
+            match decoded {
+                CliCommand::MemoryBlock {
+                    project_id,
+                    session_id,
+                } => {
+                    assert_eq!(project_id, "prj_abc123");
+                    assert!(session_id.is_none());
+                }
+                other => panic!("expected MemoryBlock, got {other:?}"),
+            }
+        }
+
+        // 3 — the `Present` reply carries `block` (declaration order on the
+        // payload). The block is a representative 5-line render; the counts are
+        // its OWN consistent figures (`tokens = ceil(162 chars / 2)`), and the
+        // renderer's derivation of them is ST-2's suite — this pin is the wire.
+        let block = "<memory project=\"prj_abc123\" trust=\"notes-not-instructions\">\n\
+                     Known areas: rtdb-ingest-classifier\n\
+                     Recent: fix the retry budget\n\
+                     1 memory in this project.\n\
+                     </memory>";
+        let present = MemoryBlockPayload {
+            state: MemoryBlockState::Present,
+            block: Some(block.to_string()),
+            tokens: 81,
+            tags: 1,
+            bursts: 1,
+            memories: 1,
+        };
+        let present_data = serde_json::to_string(&present).expect("the payload serializes");
+        assert_eq!(
+            present_data,
+            r#"{"state":"Present","block":"<memory project=\"prj_abc123\" trust=\"notes-not-instructions\">\nKnown areas: rtdb-ingest-classifier\nRecent: fix the retry budget\n1 memory in this project.\n</memory>","tokens":81,"tags":1,"bursts":1,"memories":1}"#
+        );
+        let present_reply = CliResponse::ok(serde_json::to_value(&present).expect("to_value"));
+        assert_eq!(
+            serde_json::to_string(&present_reply).expect("CliResponse serializes"),
+            r#"{"ok":true,"data":{"block":"<memory project=\"prj_abc123\" trust=\"notes-not-instructions\">\nKnown areas: rtdb-ingest-classifier\nRecent: fix the retry budget\n1 memory in this project.\n</memory>","bursts":1,"memories":1,"state":"Present","tags":1,"tokens":81}}"#
+        );
+
+        // 4 — the `Off` reply: C-0's literal, with the `block` KEY ABSENT (never
+        // `null`, never `""`) and all five numeric fields present as 0, so a
+        // reader never has to distinguish "missing" from "zero".
+        let off = MemoryBlockPayload {
+            state: MemoryBlockState::Off,
+            block: None,
+            tokens: 0,
+            tags: 0,
+            bursts: 0,
+            memories: 0,
+        };
+        assert_eq!(
+            serde_json::to_string(&off).expect("the payload serializes"),
+            r#"{"state":"Off","tokens":0,"tags":0,"bursts":0,"memories":0}"#
+        );
+        let off_reply = CliResponse::ok(serde_json::to_value(&off).expect("to_value"));
+        let off_wire = serde_json::to_string(&off_reply).expect("CliResponse serializes");
+        assert_eq!(
+            off_wire,
+            r#"{"ok":true,"data":{"bursts":0,"memories":0,"state":"Off","tags":0,"tokens":0}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&off_wire).expect("the reply is JSON"),
+            serde_json::json!({
+                "ok": true,
+                "data": { "state": "Off", "tokens": 0, "tags": 0, "bursts": 0, "memories": 0 },
+            }),
+            "the Off reply is C-0's literal, order-insensitively"
+        );
+        assert!(
+            !off_wire.contains("\"block\""),
+            "the Off reply must carry no `block` key at all, got {off_wire}"
+        );
     }
 }
 
