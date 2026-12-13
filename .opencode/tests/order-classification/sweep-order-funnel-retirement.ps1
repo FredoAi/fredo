@@ -198,7 +198,7 @@ else {
 # ---- The control: the matcher must FIRE on the planted symbol, and the TEXT MODE
 # must keep a comment/string mention SILENT (otherwise "0 hits" is unproven).
 if (-not $PlantedToken -or $PlantedToken.Trim() -eq '') { $PlantedToken = $symbols[0] }
-$controlCode = ("function probe() { var x = {0}(); return x; }" -f $PlantedToken)
+$controlCode = 'function probe() { var x = ' + $PlantedToken + '(); return x; }'
 $controlHits = (Get-SymbolHits $controlCode).Count
 $commentControl = Get-CodeOnly ("// beginOrderTurn was retired`nvar kept = 1;")
 $commentHits = (Get-SymbolHits $commentControl).Count

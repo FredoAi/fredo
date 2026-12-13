@@ -309,23 +309,40 @@
 
 ## Edge — an unaddressable target runs nothing
 
-- [ ] **F-RUN-13 `[live]` — a run whose bound window/instance is not `present` runs nothing, and its sentence follows the shipped four-state resolver.**
-  Drive a run addressed to an installed app in each of the resolver's non-`present` states (an app
-  never opened → `absent`; a whole binding that cannot be established → `unestablished`; an app whose
-  window is in another webview → `unreachable`).
-  **Expected:** `unreachable` → `orderRunUnaddressableReply`; `absent` / `unestablished` → the shipped
-  `orderRefusedUnknownReply` (the plan's state table's binding: the three states keep their three user
-  next-actions); zero steps execute in every state; no step was attempted, so the record holds NO
-  per-step entries; the record's `detail` carries the MATCHING token per resolved state —
-  `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (RULING 5:
-  GAP-5 is CLOSED, three facts three tokens — the repaired sentence, which previously read one
-  collapsed token); NO session id is fabricated for a non-`present` state.
-  **FAILS IF:** the reply claims work, the app's window opens implicitly to "make it work", a
-  non-`present` state reads as success, a session id appears for an `absent`/`unestablished` target,
-  or ONE token is stamped for a different state (the collapse ruling 5 removed).
-  **Edge:** the target closing BETWEEN the dialog and the executor (the halt sentence per the re-read
-  state, carrying THAT state's token); a built-in app that is not mounted; an app id that is a reserved
-  built-in label; two different non-`present` states in one round, whose tokens must differ.
+- [ ] **F-RUN-13 `[live]` — a bound target that is not `present` runs nothing; the TERMINAL tier speaks the four-state resolver's tokens and the INSTALLED tier speaks the host's own reason.**
+  **TWO LEGS, ONE PER TIER, and they are different mechanisms by design (round-3 ruling).**
+
+  **Leg A — a TERMINAL run (`readRunBoundTarget`, `useOrderSkillDispatch.ts:811-824`).** Drive a run
+  addressed to a terminal session in each of the resolver's non-`present` states (never opened →
+  `absent`; a binding that cannot be established → `unestablished`; the session in another webview →
+  `unreachable`).
+  **Expected (unchanged from the authored row):** `unreachable` → `orderRunUnaddressableReply`; `absent` /
+  `unestablished` → the shipped `orderRefusedUnknownReply`; zero steps execute; no step was attempted, so
+  the record holds NO per-step entries; the record's `detail` carries the MATCHING token —
+  `target-unreachable` / `target-unestablished` / `target-absent` — and `present` carries none (ruling 5,
+  three facts three tokens); NO session id is fabricated for a non-`present` state.
+
+  **Leg B — an INSTALLED run whose `installed-<id>` window is NOT open (RE-CUT, round 3).** The installed
+  tier has **no session**: its addressable state is its own window, and the host reports that truthfully
+  as `not-open` (`beacon.rs:1055-1060`). `readRunBoundTarget` returns `null` for any non-terminal run
+  (`:816`, `isTerminalAction`) — **the terminal-session resolver is NOT this tier's mechanism**, and
+  widening it would invent a session state machine for a window and perturb the terminal rows that
+  already PASS.
+  **Expected (the product's own observable):** the run records **`state: 'settled'`** (NOT
+  `not-started`), run-level `detail: 'report-unavailable'` with the host's reason **`not-open`** carried
+  verbatim through the reply/record path (`shared/app-agent/index.ts:377-389` → `runFailureToken`), and
+  **ONE `failed` entry per step** in the run (`failInstalledRun`, `useOrderSkillDispatch.ts:981-999`).
+  **Zero steps execute in the app**, its own window/mirror is unchanged, no grant is minted or consumed,
+  and no session id is fabricated anywhere.
+  **FAILS IF:** the record settles `not-started` (that is the CANCELLED shape, `F-RUN-3`), the detail is a
+  `target-*` token (that vocabulary belongs to Leg A), the entries are zero or one-for-many-steps, the
+  host's `not-open` reason is dropped or replaced by a run-specific one, a session id appears, or the
+  app's own window shows any change.
+  **Edge:** the window closing BETWEEN the dialog and the executor (the same settled shape, the same
+  token); an installed app that IS open (Leg B is not this row — that is `F-RUN-10`); a built-in app that
+  is not mounted; an app id that is a reserved built-in label. **History note (round 3):** this row
+  previously demanded the `target-*` tokens for an installed target, which the product cannot produce —
+  `target-*` is a TERMINAL-tier vocabulary, and a verdict must not read its absence as a defect.
 
 ## ST-7 — the documented contracts
 
@@ -350,14 +367,27 @@
 
 ## NFR — bounded, settling, buildable
 
-- [ ] **F-RUN-15 `[live]` — the installed leg is bounded and the turn still settles exactly once.**
-  **Expected:** with an installed app that never answers the run report, the run settles on
-  `INSTALLED_ORDER_RUN_TIMEOUT_MS` (**8000** ms) as a TYPED failure whose detail is the record token
-  `step-timeout` — never a silent success and never a hung turn; the turn emits exactly ONE `llm-done`
-  and one settle sentence; a second identical turn starts from a clean gate (no carried grant).
-  **FAILS IF:** the run hangs past 10 s, the timeout reads as `performed`, or two settle sentences
-  appear.
-  **Edge:** an app that answers `ok:false` with a `reason`; the timeout landing between two steps.
+- [ ] **F-RUN-15 `[live]` — the installed leg settles on the HOST's bound (2000 ms) and the turn still settles exactly once.**
+  **Expected:** with an installed app that never answers the run report, the run settles as a TYPED
+  failure whose record detail is the token `step-timeout` — never a silent success and never a hung turn
+  — **inside 4 s of submit**, and the turn emits exactly ONE `llm-done` and ONE settle sentence; a second
+  identical turn starts from a clean gate (no carried grant).
+  **THE DECIDING BOUND IS THE HOST'S, and the row says so per LAYER (round-3 re-cut):**
+  - **deciding timer: `BEACON_TIMEOUT_MS = 2000`** (`beacon.rs:148`, applied at `:1316`). The receipt that
+    proves it is the ingress span: `telemetry_spans` for `installed.beacon.ingress` carries
+    **`nonceAgeMs: 2000`** and `reason: "timeout"` with `payloadBytes: 0` when the child never reports.
+  - **backstop, NOT the deciding timer: `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000`**
+    (`shared/app-agent/index.ts:288`, documented at `:285-288`: *"BOTH legs, so the host always settles
+    first with a typed reason and this await is never the deciding timer"*). It is a real await for a
+    reply that never arrives at all — **not dead code and not a defect**, and a verdict that finds it
+    unexercised must NOT read that as a failure.
+  **FAILS IF:** the run is still unsettled 4 s after submit (the host's bound was missed), the record
+  detail is not `step-timeout`, the ingress span reads a `nonceAgeMs` other than the host bound, the
+  outcome reads `performed`, two settle sentences appear, or `INSTALLED_ORDER_RUN_TIMEOUT_MS` is reported
+  as the deciding timer (it is the backstop — asserting it as the trigger is the row's own old defect).
+  **Edge:** an app that answers `ok:false` with a `reason` (settles early, still one sentence); the
+  timeout landing between two steps (the halt shape, `F-RUN-4`); the ingress span absent because the
+  request never left the host (report `UNVERIFIED` with the span query, never a PASS).
 
 - [ ] **F-RUN-16 `[structural]` — build hygiene and no new dependency.**
   **Expected:** `cargo check --manifest-path apps/tauri/src-tauri/Cargo.toml` — zero warnings (no new
