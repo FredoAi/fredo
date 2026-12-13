@@ -18,10 +18,14 @@
 > **Binding names are the Architect's `### Names Block (binding)`** (`/3291` triage). No case drives a
 > name that block does not own: `InstalledOrderAction`, `InstalledOrderRisk`,
 > `InstalledOrderActionArgument`, `read_installed_order_actions`, `orders`, `InstalledOrderActionRecord`,
-> `readInstalledOrderDeclarations`, `registerInstalledOrderSurface`, `INSTALLED_ORDER_UNSHIPPED`,
-> `ORDER_EXEMPT_SURFACES`, `OrderCoverageReport` (`exempt`, `installedPopulation`, `installedFailures`),
-> `readInstalledOrderPopulation`, `assertInstalledPopulationObserved`, `SUPPORTED_MANIFEST_VERSIONS`,
-> `capability_keys_for`.
+> `readInstalledOrderDeclarations`, `registerInstalledOrderSurface`, `InstalledOrderExecutorDescriptor`,
+> `installedOrderExecutorFor`, `ORDER_EXEMPT_SURFACES`, `OrderCoverageReport` (`exempt`,
+> `installedPopulation`, `installedFailures`), `readInstalledOrderPopulation`,
+> `assertInstalledPopulationObserved`, `SUPPORTED_MANIFEST_VERSIONS`, `capability_keys_for`.
+>
+> **One name left this list at Spec #3433 ST-6:** the frozen scheduled-gap datum it used to carry is
+> RETIRED, and every row below reads the REAL descriptor instead — `installedOrderExecutorFor(record)`
+> returning `{ kind: 'installed-host-instruction', actionId, mode }`. No case drives the retired name.
 >
 > **Row ids are PROVISIONAL** (`F-1`..`F-16`), reserved on the first reading at the served tip
 > `57fc911316e0947dbdae8c959da7a20396736620`; re-read the tail before promoting (G-549). The ids are
@@ -121,7 +125,13 @@
 - [x] **F-5 [static][seam] — the consumer leg: the real wire shape registers through the SHIPPED pair; the absent shape registers nothing.**
   Instrument: ST-3's tests — `shared/app-agent/__tests__/installedOrder.test.ts:168-220` `[re-derived]` (built on the shipped `installedSnapshot.test.ts` spy pattern, `:51-53` `[carried]`). Supplier (seam): production supplies the reply over `fredo:installed-agent:reply`; the suite supplies both payloads through the stubbed `adapterBridge`.
   Expected:
-  (a) fed a reply carrying ONE record: `readInstalledOrderDeclarations(appId)` resolves that record; `readOrderSurface(appId).actions` has length 1; the executor census' keys are EXACTLY the declared-id union and the value IS `INSTALLED_ORDER_UNSHIPPED` (`{ kind: 'unshipped', detail: 'act-leg-not-shipped' }`, frozen by reference);
+  (a) fed a reply carrying ONE record: `readInstalledOrderDeclarations(appId)` resolves that record;
+  `readOrderSurface(appId).actions` has length 1; the executor census' keys are EXACTLY the declared-id
+  union and each value is the REAL route descriptor produced by `installedOrderExecutorFor(record)` —
+  `{ kind: 'installed-host-instruction', actionId, mode }`, with `mode: 'invoke'` iff the record carries
+  `hostAction` and `'local'` otherwise (**re-cut by Spec #3433 ST-6**: this leg asserted the frozen
+  scheduled-gap datum, which is retired; a census value that is `undefined`, or a frozen datum under a
+  new name, reddens here);
   (b) fed the absent-key reply: resolves `null`, `listOrderSurfaceAppIds()` and `readOrderCoverage().declared` are UNCHANGED (no empty surface is registered);
   (c) no second registry: `registerInstalledOrderSurface` writes through `registerOrderSurface` + `registerOrderExecutors` only (assert the same report reads it, and that no parallel map is exported).
   **Fails if:** the present case registers nothing, or registers with a different executor value; the absent case registers an empty surface (the app list grows); the executor census carries a key with no declaration (the census would report an orphan and F-7 reddens).
@@ -228,8 +238,10 @@
 > The rows below are the act leg's: the declared row gains its **routing key** (`hostAction`,
 > `manifestVersion: 3`), the host carries an ORDERED step list into the installed document and brings
 > the per-step `outcomes` back on the EXISTING beacon, the frontend seam `runInstalledOrderSteps`
-> rides the EXISTING request/reply pair, and the frozen `INSTALLED_ORDER_UNSHIPPED` datum is REPLACED
-> by a real executor descriptor.
+> rides the EXISTING request/reply pair, and the frozen scheduled-gap datum is REPLACED by a REAL
+> executor descriptor (`{ kind: 'installed-host-instruction', mode }`) whose route the tier can actually
+> enter. The wire is unchanged in KIND: the request gains `steps`, the reply gains `outcomes` and
+> `snapshotBound` — no new event, no new command, no new capability.
 >
 > **Evidence class per row** (G-583): `seam` = the row drives the REAL production entry with a
 > fixture the production path also supplies, and names that supplier; `structural` = a census, an
@@ -291,46 +303,80 @@
   BEACON_TIMEOUT_MS = 2000`, `BEACON_NONCE_STORE_CAP = 64`, `BEACON_MAX_NODES = 120` unchanged; the run
   report projects ≤ `RUN_REPORT_MAX_NODES = 24` components beside ≤ `ORDER_RUN_MAX_STEPS = 8`
   outcomes.
-  **(d) an oversize report is a TYPED failure** — a report past the cap surfaces as the record detail
-  token `report-oversize`, never as an empty success; `scheme.rs` is **NOT edited** (the route, the
-  nonce store and the bounds are reused verbatim).
+  **(d) an oversize report is a TYPED failure, and the two LAYERS use DIFFERENT literals — this row
+  names both so a verdict grepping Rust never reads a false negative.** The **HOST** speaks its own
+  vocabulary: the beacon outcome's `reason()` is **`oversize`** (`beacon.rs:309`, the ingress span's
+  `reason` field) and the correlated reply's `reason` string **starts with `oversize: `**
+  (`beacon.rs:2701`, `reason.starts_with("oversize: ")`) — the typed `BeaconOutcome::Oversize` /
+  `BeaconFailure::Oversize { bytes }`, never a silent drop. The **FRONTEND RECORD** speaks its own: the
+  run entry's `detail` is the record token **`report-oversize`** (`OrderRunEntry.detail`, the same class
+  as `step-timeout`), never a `CapabilityRefusalCode`. **The row's assertion is the CHAIN, not one
+  spelling:** host `oversize` (outcome + reply prefix) ⇒ the frontend maps it to the record detail
+  `report-oversize` on the affected step ⇒ the settle is a named failure, **never an empty success**.
+  `scheme.rs` is **NOT edited** (the route, the nonce store and the bounds are reused verbatim).
   **FAILS IF:** a new payload KIND or a second `classify_payload` arm appears; the statement concatenates
   a step value into SOURCE (the hostile-literal leg reddens); an oversize report is silently dropped or
-  truncated into a success; `scheme.rs` differs from the base.
+  truncated into a success; `scheme.rs` differs from the base; **or the row is judged on ONE layer only**
+  — the host's vocabulary and the record's are DIFFERENT literals by design (`oversize` /
+  `timeout` / `invalid-report` on the wire, `report-oversize` / `step-timeout` in the record), so a grep
+  for one spelling on the other layer finds nothing and that is a READING ERROR, not a defect (the
+  cross-layer mapping is the subject).
   **Edge:** a nonce containing a quote; a report at EXACTLY the byte cap (accepted — the boundary
-  control); an app that reports an `outcomes` index the run never had (rejected, and the run names why);
-  a step whose label is 4 KB.
+  control); **an `outcomes` index the run never had** — the host refuses it as `invalid-report` with the
+  detail naming the index and the step count (`invalid-report: outcomes[0].index 7 was never dispatched
+  (3 step(s))`), the reply carries NO `outcomes` (a refused report is never a success), and the record
+  surfaces `report-unavailable`; **two outcomes for the SAME index** (the same typed refusal); an ABSENT
+  `outcomes` key (not a contradiction — it reads as zero outcomes); a step whose label is 4 KB (host
+  `oversize` ⇒ record `report-oversize`).
 
-- [ ] **F-19 [seam] (R-4c, ST-5) — a refusal crosses back as the SHIPPED code, and the absent case carries no key.**
+- [ ] **F-19 [seam] (R-4c, ST-5) — a refusal crosses back as the SHIPPED code, the absent case carries no key, and each literal is named on its own LAYER.**
   **Expected:** an installed step the tier refuses yields `InstalledOrderStepOutcome.status: 'refused'`
   with `detail` equal to the shipped wire spelling (`consent_required`, `action_not_declared`,
   `action_not_grantable`, `scope_denied`, `caller_unknown`, `app_not_installed`) — the SAME code the
   tier already emits, never a run-specific code; a PERFORMED step carries **no `detail` key** (absent,
-  never `null`, never `''`).
+  never `null`, never `''` — G-413, and the wire is asserted as a SERIALIZED string, not as an object
+  read back through the authoring type).
+  **The two layers, stated so a verdict greps the right one:** the ENTRY's `detail` is a
+  `CapabilityRefusalCode` **or** one of the plan's RECORD tokens (`declaration-changed`,
+  `report-unavailable`, `report-oversize`, `step-timeout`, `target-unreachable`,
+  `target-unestablished`, `target-absent`) — never a host failure token; the HOST's own refusal
+  vocabulary on the reply's `reason` is `oversize` / `timeout` / `invalid-report` (`invalid-report: …`
+  with the contradiction named). A host token can only reach the record through its record-token
+  translation, and the row asserts the translation, not a shared spelling.
   **FAILS IF:** a seventh code appears (`refusal_codes_are_the_six_wire_strings` reddens), a refusal is
-  reported as `failed` (the tier's decision is not a fault — R-4/authority point 4), or `detail: null`
-  is emitted.
+  reported as `failed` (the tier's decision is not a fault — R-4/authority point 4), `detail: null` is
+  emitted, or one layer's literal is asserted on the other (the cross-layer reading error).
   **Edge:** a performed step beside a refused one in the same report; a refusal on the LAST step (the
-  halt path, `order-run` F-RUN-4).
+  halt path, `order-run` F-RUN-4); a step whose `detail` is a RECORD token (a timeout) rather than a
+  code.
 
 - [ ] **F-20 [seam] (R-1b, R-2h, ST-6) — the frontend seam rides the EXISTING pair, and its absent-`steps` shape is byte-identical to the shipped read.**
   **Expected:**
   **(a)** with `steps` ABSENT, the request payload emitted by `readInstalledAppSnapshot` /
   `readInstalledOrderDeclarations` is byte-identical to the pre-change payload (`{requestId, appId}` —
-  no `steps` key at all), and the reply's `orders` behaviour is unchanged;
+  no `steps` key at all), and the REPLY is byte-identical too: a READ reply carries NEITHER `outcomes`
+  NOR `snapshotBound` (`beacon.rs:2602-2622`: the read leg populates `snapshot` alone), so the shipped
+  consumers see exactly the wire they saw before;
   **(b)** with `steps` PRESENT, `runInstalledOrderSteps(appId, steps)` resolves an
-  `InstalledOrderRunResult` carrying `outcomes` (≤ 8) and `snapshotBound` present **iff** the reply's
-  `snapshot` came from the run report (`24`), absent otherwise;
+  `InstalledOrderRunResult` carrying `outcomes` (≤ 8, one per dispatched step) and `snapshotBound`
+  present **iff** the reply's `snapshot` came from the run report (`24`), absent otherwise — both keys
+  asserted on the SYMMETRIC difference of the serialized reply (present case has them, absent case has
+  neither), never on a key read through the authoring type;
   **(c)** no new event pair, command or capability — the events are still
   `fredo:installed-agent:request` / `:reply` (`shared/app-agent/index.ts:167-170` ↔
-  `beacon.rs:146-148`);
+  `beacon.rs:146-148`), and the request's ONE added key is `steps` (there is no second request event to
+  disambiguate the reply shape from);
   **(d)** the await is bounded by `INSTALLED_ORDER_RUN_TIMEOUT_MS = 8000` and settles as a TYPED
-  failure (the record detail token `step-timeout`), never as a silent zero.
+  failure — the RECORD detail token `step-timeout` (a host `timeout` reaching the record is the
+  translation this row binds, per F-18(d)/F-19's layer split), never as a silent zero.
   **FAILS IF:** a `steps`-absent request gains a key (the read leg's wire contract changes for
-  everybody), `snapshotBound` is absent while the snapshot was bounded (the bound becomes unreadable —
-  an "exposes 24" claim), a timeout resolves as success, or a new event/command name appears.
+  everybody); a `steps`-absent REPLY gains `outcomes` or `snapshotBound`; `snapshotBound` is absent
+  while the snapshot was bounded (the bound becomes unreadable — an "exposes 24" claim); a timeout
+  resolves as success; or a new event/command name appears.
   **Edge:** a reply carrying `outcomes` with NO `snapshot`; an app that answers `ok:false` with a
-  `reason`; two runs in flight in the same turn (the requestId correlation separates them).
+  `reason`; two runs in flight in the same turn (the requestId correlation separates them); an
+  `outcomes` array longer than the node bound (every entry survives — the outcomes are never truncated
+  to `snapshotBound`).
 
 - [ ] **F-21 [structural] (R-4c, AC-4 clause (e) retained by #3291) — the installed ACL is NOT widened: a construction proof over the named files, with a control that bites.**
   **Expected:** an EMPTY diff over the five named paths — `installed_apps/scheme.rs`,
@@ -420,24 +466,40 @@
   `order-run` F-RUN-8); the app's table empty (a `0` population is a reading here, not a failed drive —
   say so, because the read's claim is "nothing changed", not "something was read").
 
-- [ ] **F-26 [structural] (R-4b, ST-6 — the retirement's durable rows, re-cut in the same pass) — `INSTALLED_ORDER_UNSHIPPED` is GONE and every durable row that asserted it is REWRITTEN.**
-  Instrument: the DURABLE sweep `.opencode/tests/installed-order/sweep-census-datum-retirement.ps1`
-  (ST-6's capsule ships it — the home is named so the receipt is re-runnable, G-457), run at the repo
-  root in text mode.
-  **Expected:** the token set `INSTALLED_ORDER_UNSHIPPED|InstalledOrderUnshipped|act-leg-not-shipped`
-  appears ZERO times in `apps/ui/src/shared/order/orderClassification.ts`,
-  `apps/ui/src/shared/order/index.ts` and `.opencode/tests/**` with the printed examined/excluded/hits,
-  and its `-PlantedToken` control reports the hit in a temp copy (non-vacuity); **this file's row F-5a
-  is REWRITTEN** — its expected census value is now the `InstalledOrderExecutorDescriptor`, and its
-  printed-receipt line `[installed-order F-5a] … executor={"kind":"unshipped",…}` in the #3291 run
-  record is annotated as a HISTORICAL receipt, not the current contract (a re-cut is a REWRITE, never
-  an annotation beside the sentence a reader follows, G-555); `apps/ui/src/shared/order/__tests__/
-  orderClassification.test.ts`'s and `shared/app-agent/__tests__/installedOrder.test.ts`'s rows naming
-  the retired datum are re-cut in the same pass.
-  **FAILS IF:** the token survives in product source or a durable suite, or a row asserts BOTH the
-  retired datum and the descriptor (two authorities for one census entry).
-  **Edge:** the barrel's export list (both names dropped); a doc sentence naming the retired datum
-  (`docs/ARCHITECTURE.md:1219` — ST-7's row, `order-run` F-RUN-14).
+- [ ] **F-26 [structural] (R-4b — the retirement's durable instrument) — the retired census datum is ABSENT from PRODUCT SOURCE, and survives in the durable suite ONLY inside an enumerated allowlist.**
+  Instrument: the DURABLE sweep `.opencode/tests/installed-order/sweep-census-datum-retirement.ps1`,
+  **authored by QA in the same pass as this row** (the row and its instrument ship together — G-457: a
+  durable lever is not a suite row, so the committed script is its home). **Ownership is stated once and
+  unambiguously: QA owns the instrument and this row; ST-6 owns the CODE retirement the row measures**
+  (the `installedOrderExecutorFor` descriptor and the dropped exports). It takes `-Root` and
+  `-PlantedToken`, prints a per-root examined / excluded / hits report, and exits 0 clean / 1 violation /
+  2 `NOT RUN` (a missing or EMPTY population is `NOT RUN`, never green).
+  **Expected — TWO populations, because one predicate over both contradicts its own instrument:**
+  **(a) PRODUCT SOURCE — zero.** The token set `INSTALLED_ORDER_UNSHIPPED`, `InstalledOrderUnshipped`,
+  `act-leg-not-shipped` appears in **0 hit lines** under `apps/ui/src/**` and `apps/tauri/**`, with the
+  examined and excluded counts printed (excluded set: `node_modules`, `target`, `dist`, `build`, `gen`,
+  `.git` — generated/vendored trees, named so the exclusion is not silent, G-441).
+  **(b) DURABLE SUITE — the NAMED allowlist only**, and the allowance is per PATH with a permitted HIT
+  LINE count, so a new occurrence in the same file cannot hide (G-430):
+  - `.opencode/tests/installed-order/functional.md` — **3** hit lines: this row's heading, its token-set
+    line, and the HISTORICAL #3291 receipt line below;
+  - `.opencode/tests/order-run/regression.md` — **1**: R-RUN-5's re-cut-subject list;
+  - `.opencode/tests/installed-order/sweep-census-datum-retirement.ps1` — **1**: the sweep's own `$tokens`
+    definition (the instrument must spell what it forbids — G-431).
+  The sweep prints each allowlisted path's permitted vs seen count, so the enumeration is re-read on every
+  run. **(c) the control:** the matcher FIRES on the planted token and stays SILENT on a clean line — a
+  control that does not fire, or one that fires on clean prose, is `NOT RUN` (exit 2), never a pass.
+  **(d)** this file's **F-5a** is REWRITTEN to the descriptor (done: it no longer names the retired datum),
+  and the two product suites that asserted it are re-cut by their owner — see the hand-off in this
+  passing's `## Status` comment (`installedOrder.test.ts` and `orderClassification.test.ts`; QA holds no
+  grant on product-tree tests).
+  **FAILS IF:** a product-source hit exists; a durable hit lands outside the enumeration or ONE more hit
+  line appears in an allowlisted file (the sweep fails on `lineCount > allowed`); the excluded population
+  is reported as `0` examined; or the control arms do not fire.
+  **Edge:** the barrel's export list (both retired exports dropped — a surviving export is a product-source
+  hit only if it NAMES the token, which a dropped export does not: read `order/index.ts` for the absence
+  of the two names, not for the token); a doc sentence naming the retired datum
+  (`docs/ARCHITECTURE.md:1219` — **ST-7 owns it**, `order-run` F-RUN-14's row; not measured here).
 
 ---
 
@@ -485,7 +547,7 @@ Every command ran from that root. **Verification policy: `static`** — no live 
 - `[installed-order F-7] apps=wireframe,notes-app declared=6 classified=6 unclassified=0 orphans=0 installedPopulation=observed installedFailures=0 requests=2`
 - `[installed-order F-7 zero] declared=4 installedPopulation=observed installedFailures=0`
 - `[installed-order F-8] installedPopulation=not-observed installedFailures=[{"appId":"gone-app","reason":"reply-unavailable"}]`
-- `[installed-order F-5a] declared=1 censusKeys=notes.create executor={"kind":"unshipped","detail":"act-leg-not-shipped"}`
+- `[installed-order F-5a] declared=1 censusKeys=notes.create executor={"kind":"unshipped","detail":"act-leg-not-shipped"}` — **HISTORICAL (#3291 round 1):** that datum is RETIRED by Spec #3433 ST-6; the current census value is `installedOrderExecutorFor(record)`. Kept verbatim as the executed receipt it is (F-26(b) allowlists this line); it is NOT the contract a reader should follow — read F-5a above.
 - `[order-dispatch F-10] root=/src scanned=382 excluded=326 dispatchEntries=1 at=[/src/shared/order/useOrderSkillDispatch.ts] additional=0 exemptViolations=0`
 - `[order-dispatch F-14] root=/src scanned=382 excluded=326 dispatchEntries=1 at=[/src/shared/order/useOrderSkillDispatch.ts] additional=0 exemptViolations=0`
 
