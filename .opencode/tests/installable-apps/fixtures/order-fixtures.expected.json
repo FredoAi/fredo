@@ -103,8 +103,8 @@
       "version": "1.0.0",
       "manifestVersion": 3,
       "file": "qa3433-notes-1.0.0.zip",
-      "bytes": 13830,
-      "sha256": "ac97906bfa201b708385656c774cb1e7c20c5ee98712b5a08a48b58b0a874926",
+      "bytes": 14979,
+      "sha256": "c76b43b88622d023e75e5624f4a2b5fb2dd340563ce05f08fca33f2340750d29",
       "expects": null,
       "expectsStage": "none (installs and runs)",
       "entries": [
@@ -118,7 +118,7 @@
         },
         {
           "name": "main.js",
-          "bytes": 9263
+          "bytes": 10412
         }
       ]
     },
@@ -128,8 +128,8 @@
       "version": "1.0.0",
       "manifestVersion": 2,
       "file": "qa3433-notes-v2-routed-1.0.0.zip",
-      "bytes": 13880,
-      "sha256": "baaae172ff9f11adeae3043b4725966f5ecf62671473c5eee29d403d14d3ae0d",
+      "bytes": 15029,
+      "sha256": "815cc60e0a25a22ef1b04cf48940e01cf1d2955a39252938d4379b9ed82fa400",
       "expects": "manifest_unknown_field",
       "expectsStage": "install",
       "expectsField": "capabilities.orderActions[0].hostAction",
@@ -144,7 +144,7 @@
         },
         {
           "name": "main.js",
-          "bytes": 9273
+          "bytes": 10422
         }
       ]
     }
