@@ -2,6 +2,8 @@ pub mod boot_config;
 pub mod engine;
 pub mod application_store;
 pub mod embedded_pg;
+pub mod memory_project;
+pub mod memory_projection;
 pub mod memory_store;
 pub mod settings_cache;
 pub mod span_store;
@@ -25,6 +27,17 @@ pub use settings_cache::SettingsCache;
 // spelling.
 pub use memory_store::{
     is_unreadable_scope, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust, UNSCOPED_PROJECT_ID,
+};
+
+// The project-identity reader (Spec #3142 ST-3) and the deterministic episode
+// projection (Spec #3142 ST-4): the resolver that turns a session row's flat
+// attribute payload into the ONE project-scope spelling, and the pure core that
+// mints a memory record from a session's rollup inputs.
+pub use memory_project::{resolve_project_id, ATTR_PROJECT_DIRECTORY, ATTR_PROJECT_ID};
+pub use memory_projection::{
+    content_key_for, episode_text, finalize_span_ids, record_id_for, secret_gate,
+    source_excerpt_of, source_span_ids_for, MemoryProjection, ProjectionRefusal, SecretRefusal,
+    EXCERPT_MAX_CHARS, PROJECTION_VERSION, SOURCE_SPAN_IDS_CAP,
 };
 
 // The storage engine seam (Spec #2975 ST-1) re-exported at the module root so
