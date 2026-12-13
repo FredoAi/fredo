@@ -1,8 +1,11 @@
 <#
-  Spec #3245 - F-C19: the two new order modules are PURE (no React, no DOM adapter, no IPC).
+  Spec #3245 - F-C19: the order modules are PURE (no React, no DOM adapter, no IPC).
+  Spec #3433 - F-RM-5 / NFR-1: the module list is the sweep's POPULATION, and a module the
+  list omits is never examined. `orderRun.ts` (ST-2's run datum) is a member, so a
+  zero-examination pass can never read as clean (G-524 / G-586).
 
   Exit codes:
-    0 = both modules exist, carry 0 forbidden imports, and the positive control fired
+    0 = every listed module exists, carries 0 forbidden imports, and the control fired
     1 = a violation (a forbidden import)
     2 = NOT RUN (a module is missing, or the control did not fire)
 
@@ -27,7 +30,8 @@ $root = Get-RepoRoot $Root
 
 $modules = @(
   'apps\ui\src\shared\order\orderClassification.ts',
-  'apps\ui\src\shared\order\orderDecision.ts'
+  'apps\ui\src\shared\order\orderDecision.ts',
+  'apps\ui\src\shared\order\orderRun.ts'
 )
 $patterns = @('react', 'react-dom', 'adapterBridge', '@tauri-apps')
 $controlRel = 'apps\ui\src\shared\components\companion\CompanionComposer.tsx'
