@@ -22,21 +22,38 @@
   BOUNDARY (binding):
     * Writes ONLY `memory_records`. Never DDL, never `telemetry_*` (the suite's F-42/R-19 invariants
       read those tables and a fixture that wrote them would count itself).
-    * Only project ids matching `^qa-3143-[a-z0-9-]+$`. Any other id - including `unscoped` and a
-      product project - is REFUSED by name, so the fixture can never delete or shadow a real row.
+    * WRITE actions (`Seed`, `SeedBulk`, `Delete`, `Cleanup`) are confined to project ids matching
+      `^qa-3143-[a-z0-9-]+$`. Any other id - including `unscoped` and a product project - is REFUSED by
+      name, so the fixture can never delete or shadow a real row.
+    * READ-ONLY actions (`Block`, `Verify`) accept ANY non-blank project id, because a read of a
+      product project's block is exactly what F-22 needs and refusing it forced an ad-hoc client that
+      nobody could re-run (G-457/G-545). `Block` is a CLIENT of the shipped `memory_block` command and
+      never composes a block line itself (one renderer, in Rust).
     * Every seeded row carries a RESOLVING span id read from `telemetry_spans` (#3142's F-19 asserts
       that no row anywhere holds an empty `source_span_ids`; a fixture writing `'{}'` would redden a
       retained invariant). No span present -> REFUSE, never a fabricated id.
     * Credentials come from the ONE committed resolver `.opencode/scripts/pg-credential.psm1`; the
       secret is never printed, logged or returned in an error message (only its CHANNEL label is).
-    * Read-only actions (`Verify`, `Block`) issue SELECTs and one NDJSON pipe request; `Block` is a
-      CLIENT of the shipped `memory_block` command and never composes a block line itself (one
-      renderer, in Rust - a second composition here would be the defect the backlog forbids).
+
+  SQL PARAMETERISATION (repaired after testing round 1). `psql -c` does NOT interpolate `:'var'` - the
+  statement is sent to the server verbatim, so every parameterised action used to die with
+  `syntax error at or near ":"`. The fixture now builds the final statement itself: templates carry
+  `{{name}}` tokens, which `Expand-SqlTemplate` substitutes as PROPERLY QUOTED SQL LITERALS (a single
+  quote in the value is doubled), and `{{=name}}` for the one integer token (`generate_series`). A
+  leftover placeholder, or a `:'` reference, is REFUSED before psql is invoked, and the self-test
+  grades both the escaping and the no-placeholder rule hermetically.
+
+  DATA-DIR PREDICATES. `StopDb` requires the RUNNING marker (`postmaster.pid`), which only a started
+  cluster has. `StartDb` requires the INITIALISED marker (`PG_VERSION`), which survives a stop - so
+  "the cluster returns" has a lever after "the cluster went down" removed the pid file. Neither
+  predicate is weakened to make the other pass.
 
   SELF-TEST: `-Action SelfTest` runs hermetic controls (no psql, no cluster, no pipe): the seeded
-  corpora carry the properties the plan's rows need (marker characters present / absent, denylist
-  absent), the scope guard refuses a foreign id AND accepts an own id, the action set is closed, and
-  every SQL text is free of DDL and of `telemetry_` writes. No registry line is owed for this script
+  corpora carry the properties the plan's rows need; the WRITE scope guard refuses a foreign id and
+  accepts an own id while the READ path accepts a product id; the SQL templates expand with no
+  leftover placeholder and neutralise a quote payload; every SQL text is free of DDL and of
+  `telemetry_` writes; the action set is closed; the pipe name is derived both ways; and both data-dir
+  predicates are driven on a scratch dir in both directions. No registry line is owed for this script
   (`.opencode/scripts/test-scripts.ps1` is the state machine's own harness and holds no per-fixture
   registry; it is the Machinist's grant, not QA's), which is why the self-test lives here.
 
@@ -44,8 +61,9 @@
   Seed | SeedBulk | Delete | Cleanup | StopDb | StartDb | Block | Verify | SelfTest.
 
 .PARAMETER Project
-  The fixture project id. Generated (`qa-3143-<guid8>`) when omitted for `Seed`/`SeedBulk`; required
-  for `Delete`, `Cleanup`, `Block` and `Verify`. Must match `^qa-3143-[a-z0-9-]+$`.
+  The project id. Generated (`qa-3143-<guid8>`) when omitted for `Seed`/`SeedBulk`; required for
+  `Delete`, `Cleanup`, `Block` and `Verify`. WRITE actions additionally require `^qa-3143-[a-z0-9-]+$`;
+  the read-only actions accept any non-blank id.
 
 .PARAMETER Shape
   `identifier` (an excerpt carrying an identifier-shaped tag AND a fact not derivable from the repo)
@@ -77,6 +95,8 @@
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SeedBulk -Project qa-3143-bulk -Count 10000
 .EXAMPLE
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Block -Project qa-3143-bulk -Repeat 5
+.EXAMPLE
+  powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Block -Project 4a767d7de4a1a236341da3711a0c42c5e8a72291 -Session ses_abc
 .EXAMPLE
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action StopDb -Manifest .opencode/tmp/envs/spec3143/manifest.json
 .EXAMPLE
@@ -135,6 +155,7 @@ $script:Denylist = @('architecture', 'conventions', 'build', 'testing', 'memory'
 # The structure markers of C-5 step 4.
 $script:MarkerChars = @('-', '_', '.', '/', ':')
 
+# WRITE scope: the fixture's own projects only.
 $script:OwnScopePattern = '^qa-3143-[a-z0-9-]+$'
 
 $script:RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
@@ -146,20 +167,78 @@ function Write-Info { param([string]$Message) Write-Host $Message }
 function Write-Fail { param([string]$Message) Write-Host "ERROR: $Message" -ForegroundColor Red }
 
 # ---------------------------------------------------------------------------
-# The scope guard: refuse everything that is not this fixture's own project.
+# Scope guards.
+#   Assert-OwnScope   - WRITE actions only: the id must be our own `qa-3143-*` project.
+#   Assert-ProjectId  - READ-ONLY actions: any non-blank id (a product project's block is a read).
+# The pattern match is CASE-SENSITIVE (`-cnotmatch`): an id outside `^qa-3143-[a-z0-9-]+$` is refused,
+# and `QA-3143-x` is outside it. A case-insensitive match accepted it while the self-test required it
+# to be refused (round 1 defect 1).
 # ---------------------------------------------------------------------------
 function Assert-OwnScope {
   param([string]$ProjectId)
   if ([string]::IsNullOrWhiteSpace($ProjectId)) {
     throw 'project id is required for this action (refused: an empty scope could match any row)'
   }
-  if ($ProjectId -notmatch $script:OwnScopePattern) {
-    throw "refused: '$ProjectId' is not this fixture's own scope (expected $($script:OwnScopePattern)). The fixture never touches a product project or the literal 'unscoped'."
+  if ($ProjectId -cnotmatch $script:OwnScopePattern) {
+    throw "refused: '$ProjectId' is not this fixture's own write scope (expected $($script:OwnScopePattern), case-sensitive). The fixture never writes a product project or the literal 'unscoped'; read one with -Action Block instead."
+  }
+}
+
+function Assert-ProjectId {
+  param([string]$ProjectId)
+  if ([string]::IsNullOrWhiteSpace($ProjectId)) {
+    throw 'refused: a non-blank project id is required (an empty id is not a probe, it is a typo)'
   }
 }
 
 function New-OwnProjectId {
   return ('qa-3143-' + ([Guid]::NewGuid().ToString('N').Substring(0, 8)))
+}
+
+# ---------------------------------------------------------------------------
+# SQL literal quoting + template expansion.
+# `psql -c` never interpolates `:'var'`; the fixture therefore renders the statement itself.
+# ---------------------------------------------------------------------------
+function ConvertTo-SqlLiteral {
+  # NOTE: the parameter is deliberately UNTYPED so a $null argument stays $null (a `[string]` cast would
+  # silently turn it into '' and render an empty literal instead of the SQL NULL keyword).
+  param([AllowNull()]$Value)
+  if ($null -eq $Value) { return 'NULL' }
+  $text = [string]$Value
+  return ("'" + $text.Replace("'", "''") + "'")
+}
+
+function Expand-SqlTemplate {
+  param(
+    [string]$Sql,
+    [hashtable]$Vars = @{}
+  )
+  $result = $Sql
+  foreach ($k in @($Vars.Keys)) {
+    $value = [string]$Vars[$k]
+
+    # `{{=name}}` - a validated integer, substituted RAW (the only raw token; used by generate_series).
+    $rawToken = '{{=' + $k + '}}'
+    if ($result.Contains($rawToken)) {
+      if ($value -cnotmatch '^[0-9]{1,9}$') {
+        throw "refused: the raw SQL token '$k' must be a small non-negative integer (got '$value')"
+      }
+      $result = $result.Replace($rawToken, $value)
+    }
+
+    # `{{name}}` - a quoted SQL literal (a single quote in the value is doubled).
+    $quotedToken = '{{' + $k + '}}'
+    if ($result.Contains($quotedToken)) {
+      $result = $result.Replace($quotedToken, (ConvertTo-SqlLiteral -Value $value))
+    }
+  }
+  if ($result.Contains('{{')) {
+    throw "refused: the SQL template still carries an unbound placeholder after expansion: $result"
+  }
+  if ($result -cmatch ":'") {
+    throw "refused: the SQL statement carries a psql ':' variable reference, which 'psql -c' never interpolates: $result"
+  }
+  return $result
 }
 
 # ---------------------------------------------------------------------------
@@ -305,10 +384,14 @@ function Invoke-Psql {
     [hashtable]$Vars = @{},
     [switch]$Csv
   )
+
+  # Render the final statement HERE: `psql -c` sends its argument verbatim and never interpolates
+  # `:'var'`, so the placeholders must be gone before psql sees the text.
+  $statement = Expand-SqlTemplate -Sql $Sql -Vars $Vars
+
   $psqlArgs = @('-X', '-q', '--no-psqlrc', '-w', '-h', $PgHost, '-p', "$script:PgPort", '-U', $PgUser, '-d', $PgDatabase, '-v', 'ON_ERROR_STOP=1')
-  foreach ($k in @($Vars.Keys)) { $psqlArgs += @('-v', ("{0}={1}" -f $k, $Vars[$k])) }
   if ($Csv) { $psqlArgs += '--csv' }
-  $psqlArgs += @('-c', $Sql)
+  $psqlArgs += @('-c', $statement)
 
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
@@ -334,18 +417,79 @@ function Get-SeedSpanId {
   return $span
 }
 
-function Get-EpochRow {
-  param([string]$ProjectId)
-  $sql = @'
+# ---------------------------------------------------------------------------
+# The SQL templates (one home each; the self-test scans exactly this list).
+# ---------------------------------------------------------------------------
+function Get-SqlTemplate {
+  param([ValidateSet('seed', 'seedBulk', 'delete', 'cleanup', 'epoch', 'verify', 'span')][string]$Name)
+
+  switch ($Name) {
+    'seed' {
+      return @'
+INSERT INTO memory_records
+    (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids,
+     scope_session_id, trust, confidence, importance, reinforcement_count,
+     created_at, last_seen_at)
+VALUES
+    ({{qa_record}}, {{qa_record}}, {{qa_project}}, 'episode', {{qa_text}}, {{qa_excerpt}},
+     ARRAY[{{qa_span}}]::text[], NULLIF({{qa_session}}, ''), 'authoritative', 1.0, 0.5, 0,
+     {{qa_now}}, {{qa_now}})
+ON CONFLICT (project_id, record_id) DO NOTHING;
+'@
+    }
+    'seedBulk' {
+      return @'
+INSERT INTO memory_records
+    (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids,
+     trust, reinforcement_count, created_at, last_seen_at)
+SELECT 'qa-bulk-' || g, 'qa-bulk-' || g, {{qa_project}}, 'episode', {{qa_text}},
+       {{qa_excerpt}} || ' ' || g, ARRAY[{{qa_span}}]::text[], 'observation', 0, {{qa_now}}, {{qa_now}}
+  FROM generate_series(1, {{=qa_count}}) AS g
+ON CONFLICT (project_id, record_id) DO NOTHING;
+'@
+    }
+    'delete' {
+      return @'
+UPDATE memory_records
+   SET deleted_at = {{qa_now}}
+ WHERE project_id = {{qa_project}}
+   AND record_id = {{qa_record}};
+'@
+    }
+    'cleanup' {
+      return @'
+DELETE FROM memory_records WHERE project_id = {{qa_project}};
+'@
+    }
+    'epoch' {
+      return @'
 SELECT count(*) AS total,
        count(*) FILTER (WHERE deleted_at IS NULL) AS live,
        coalesce(max(created_at), '') AS newest_created,
        coalesce(max(deleted_at), '') AS newest_deleted,
        coalesce(max(last_seen_at), '') AS newest_seen
   FROM memory_records
- WHERE project_id = :'qa_project';
+ WHERE project_id = {{qa_project}};
 '@
-  return (Invoke-Psql -Csv -Sql $sql -Vars @{ qa_project = $ProjectId })
+    }
+    'verify' {
+      return @'
+SELECT record_id, left(source_excerpt, 80) AS excerpt_head, coalesce(deleted_at, '') AS deleted_at
+  FROM memory_records
+ WHERE project_id = {{qa_project}}
+ ORDER BY created_at DESC, record_id ASC
+ LIMIT 5;
+'@
+    }
+    'span' {
+      return 'SELECT span_id FROM telemetry_spans ORDER BY start_time_ns DESC LIMIT 1;'
+    }
+  }
+}
+
+function Get-EpochRow {
+  param([string]$ProjectId)
+  return (Invoke-Psql -Csv -Sql (Get-SqlTemplate -Name 'epoch') -Vars @{ qa_project = $ProjectId })
 }
 
 # ---------------------------------------------------------------------------
@@ -360,18 +504,7 @@ function Invoke-Seed {
   $span = Get-SeedSpanId
   $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
 
-  $sql = @'
-INSERT INTO memory_records
-    (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids,
-     scope_session_id, trust, confidence, importance, reinforcement_count,
-     created_at, last_seen_at)
-VALUES
-    (:'qa_record', :'qa_record', :'qa_project', 'episode', :'qa_text', :'qa_excerpt',
-     ARRAY[:'qa_span']::text[], NULLIF(:'qa_session', ''), 'authoritative', 1.0, 0.5, 0,
-     :'qa_now', :'qa_now')
-ON CONFLICT (project_id, record_id) DO NOTHING;
-'@
-  $null = Invoke-Psql -Sql $sql -Vars @{
+  $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'seed') -Vars @{
     qa_record  = $recordId
     qa_project = $Project
     qa_text    = $script:TemplateText
@@ -395,16 +528,7 @@ function Invoke-SeedBulk {
   $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
   $excerpt = if ($Shape -eq 'identifier') { $script:IdentifierExcerpt } else { $script:TemplateExcerpt }
 
-  $sql = @'
-INSERT INTO memory_records
-    (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids,
-     trust, reinforcement_count, created_at, last_seen_at)
-SELECT 'qa-bulk-' || g, 'qa-bulk-' || g, :'qa_project', 'episode', :'qa_text',
-       :'qa_excerpt' || ' ' || g, ARRAY[:'qa_span']::text[], 'observation', 0, :'qa_now', :'qa_now'
-  FROM generate_series(1, :qa_count) AS g
-ON CONFLICT (project_id, record_id) DO NOTHING;
-'@
-  $null = Invoke-Psql -Sql $sql -Vars @{
+  $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'seedBulk') -Vars @{
     qa_project = $Project
     qa_text    = $script:TemplateText
     qa_excerpt = $excerpt
@@ -427,13 +551,7 @@ function Invoke-Delete {
   Write-Info 'BEFORE:'
   Get-EpochRow -ProjectId $Project | ForEach-Object { Write-Info $_ }
 
-  $sql = @'
-UPDATE memory_records
-   SET deleted_at = :'qa_now'
- WHERE project_id = :'qa_project'
-   AND record_id = :'qa_record';
-'@
-  $null = Invoke-Psql -Sql $sql -Vars @{ qa_now = $now; qa_project = $Project; qa_record = $Record }
+  $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'delete') -Vars @{ qa_now = $now; qa_project = $Project; qa_record = $Record }
 
   Write-Info ("DELETED project={0} record={1} deleted_at={2}" -f $Project, $Record, $now)
   Write-Info 'AFTER:'
@@ -443,10 +561,7 @@ UPDATE memory_records
 function Invoke-Cleanup {
   Assert-OwnScope -ProjectId $Project
   $before = Get-EpochRow -ProjectId $Project
-  $sql = @'
-DELETE FROM memory_records WHERE project_id = :'qa_project';
-'@
-  $null = Invoke-Psql -Sql $sql -Vars @{ qa_project = $Project }
+  $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'cleanup') -Vars @{ qa_project = $Project }
   Write-Info ("CLEANED project={0}" -f $Project)
   Write-Info 'BEFORE:'
   $before | ForEach-Object { Write-Info $_ }
@@ -455,16 +570,10 @@ DELETE FROM memory_records WHERE project_id = :'qa_project';
 }
 
 function Invoke-Verify {
-  Assert-OwnScope -ProjectId $Project
+  # READ-ONLY: accepts any non-blank project id (F-20's corpus poll reads a PRODUCT project's epoch).
+  Assert-ProjectId -ProjectId $Project
   Get-EpochRow -ProjectId $Project | ForEach-Object { Write-Info $_ }
-  $sql = @'
-SELECT record_id, left(source_excerpt, 80) AS excerpt_head, coalesce(deleted_at, '') AS deleted_at
-  FROM memory_records
- WHERE project_id = :'qa_project'
- ORDER BY created_at DESC, record_id ASC
- LIMIT 5;
-'@
-  Invoke-Psql -Csv -Sql $sql -Vars @{ qa_project = $Project } | ForEach-Object { Write-Info $_ }
+  Invoke-Psql -Csv -Sql (Get-SqlTemplate -Name 'verify') -Vars @{ qa_project = $Project } | ForEach-Object { Write-Info $_ }
 }
 
 # ---------------------------------------------------------------------------
@@ -495,20 +604,38 @@ function Wait-PortState {
   return -1
 }
 
-function Resolve-PgDataDir {
+# The RUNNING marker: `postmaster.pid` exists only while the cluster is up. Used by StopDb.
+function Resolve-PgDataDirForStop {
   param([string]$Root)
   if ([string]::IsNullOrWhiteSpace($Root)) { throw 'refused: no env root resolved, so no data dir can be named' }
   $dataDir = Join-Path $Root 'postgres'
   $pidFile = Join-Path $dataDir 'postmaster.pid'
   if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) {
-    throw "refused: $pidFile is absent - '$dataDir' is not this env's running cluster data dir (the env root is derived, never guessed)"
+    throw "refused: $pidFile is absent - '$dataDir' is not this env's RUNNING cluster data dir (nothing to stop; the env root is derived, never guessed)"
+  }
+  return $dataDir
+}
+
+# The INITIALISED marker: `PG_VERSION` is written by initdb and SURVIVES a stop, which is what makes
+# "start it again" reachable after StopDb removed the pid file (round 1 defect 3). The pid file is
+# deliberately NOT accepted as a substitute here, and this predicate is not a relaxation of the stop one.
+function Resolve-PgDataDirForStart {
+  param([string]$Root)
+  if ([string]::IsNullOrWhiteSpace($Root)) { throw 'refused: no env root resolved, so no data dir can be named' }
+  $dataDir = Join-Path $Root 'postgres'
+  $versionFile = Join-Path $dataDir 'PG_VERSION'
+  if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+    throw "refused: $versionFile is absent - '$dataDir' is not an initialised PostgreSQL data dir for this env (refused rather than started against a guessed path)"
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $dataDir 'base') -PathType Container)) {
+    throw "refused: $dataDir carries PG_VERSION but no 'base' directory - refused rather than started against a partial data dir"
   }
   return $dataDir
 }
 
 function Invoke-StopDb {
   Assert-PgTools
-  $dataDir = Resolve-PgDataDir -Root $Root
+  $dataDir = Resolve-PgDataDirForStop -Root $Root
   Write-Info ("STOPPING data_dir={0} port={1}" -f $dataDir, $script:PgPort)
 
   $previous = $ErrorActionPreference
@@ -527,7 +654,7 @@ function Invoke-StopDb {
 
 function Invoke-StartDb {
   Assert-PgTools
-  $dataDir = Resolve-PgDataDir -Root $Root
+  $dataDir = Resolve-PgDataDirForStart -Root $Root
   $logFile = Join-Path $dataDir 'qa-restart.log'
   Write-Info ("STARTING data_dir={0} port={1} log={2}" -f $dataDir, $script:PgPort, $logFile)
 
@@ -553,7 +680,8 @@ function Assert-PgTools {
 }
 
 # ---------------------------------------------------------------------------
-# The block read (F-22's content, F-35's latency): a CLIENT of the shipped command.
+# The block read (F-20/F-22's content, F-24's seam reading, F-32/F-35's down-window reply): a CLIENT
+# of the shipped `memory_block` command. Read-only, so ANY project id is accepted.
 # ---------------------------------------------------------------------------
 function Resolve-PipeNameArg {
   if (-not [string]::IsNullOrWhiteSpace($PipeName)) { return $PipeName }
@@ -568,7 +696,7 @@ function Resolve-PipeNameArg {
 }
 
 function Invoke-Block {
-  Assert-OwnScope -ProjectId $Project
+  Assert-ProjectId -ProjectId $Project
   $name = Resolve-PipeNameArg
   $timeoutMs = 2000
   if ($Repeat -lt 1 -or $Repeat -gt 50) { throw "refused: -Repeat $Repeat is outside 1..50" }
@@ -647,50 +775,88 @@ function Invoke-SelfTest {
     if ($hits.Count -gt 0) { $failures += ("a corpus carries a denylisted word ({0})" -f ($hits -join ',')) }
   }
 
-  # 4: the scope guard, BOTH directions (one that refuses everything proves nothing).
+  # 4: the WRITE scope guard, BOTH directions (one that refuses everything proves nothing).
+  #    `QA-3143-x` must be refused: the pattern is case-sensitive, so an uppercase id is outside it.
   $controls++
-  foreach ($bad in @('unscoped', 'prj_product', 'qa-3144-x', 'QA-3143-x', '')) {
+  foreach ($bad in @('unscoped', 'prj_product', 'qa-3144-x', 'QA-3143-x', 'qa-3143-ABC', '')) {
     $refused = $false
     try { Assert-OwnScope -ProjectId $bad } catch { $refused = $true }
-    if (-not $refused) { $failures += "the scope guard ACCEPTED '$bad'" }
+    if (-not $refused) { $failures += "the WRITE scope guard ACCEPTED '$bad'" }
   }
   $accepted = $true
   try { Assert-OwnScope -ProjectId 'qa-3143-abc123' } catch { $accepted = $false }
-  if (-not $accepted) { $failures += "the scope guard refused this fixture's own id 'qa-3143-abc123'" }
+  if (-not $accepted) { $failures += "the WRITE scope guard refused this fixture's own id 'qa-3143-abc123'" }
 
-  # 5: the generated id is inside the guard.
+  # 5: the READ path accepts a PRODUCT project id (F-20/F-22 read a real session's project) and refuses
+  #    only a blank one - the mirror control for the write guard.
+  $controls++
+  $readOk = $true
+  try { Assert-ProjectId -ProjectId '4a767d7de4a1a236341da3711a0c42c5e8a72291' } catch { $readOk = $false }
+  if (-not $readOk) { $failures += 'the READ path refused a product project id (a block read is not a write)' }
+  $readRefused = $false
+  try { Assert-ProjectId -ProjectId '' } catch { $readRefused = $true }
+  if (-not $readRefused) { $failures += 'the READ path accepted a blank project id' }
+
+  # 6: the generated id is inside the write guard (case-sensitively).
   $controls++
   $generated = New-OwnProjectId
-  if ($generated -notmatch $script:OwnScopePattern) { $failures += "the generated project id '$generated' fails the fixture's own guard" }
+  if ($generated -cnotmatch $script:OwnScopePattern) { $failures += "the generated project id '$generated' fails the fixture's own guard" }
 
-  # 6: every SQL text is write-scoped to memory_records and free of DDL / telemetry writes.
+  # 7: every SQL TEXT is write-scoped to memory_records and free of DDL / telemetry writes.
   $controls++
-  $sqlTexts = @(
-    "INSERT INTO memory_records (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids, scope_session_id, trust, confidence, importance, reinforcement_count, created_at, last_seen_at) VALUES (:qa_record, :qa_record, :qa_project, 'episode', :qa_text, :qa_excerpt, ARRAY[:qa_span]::text[], NULLIF(:qa_session, ''), 'authoritative', 1.0, 0.5, 0, :qa_now, :qa_now) ON CONFLICT (project_id, record_id) DO NOTHING",
-    "INSERT INTO memory_records (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids, trust, reinforcement_count, created_at, last_seen_at) SELECT 'qa-bulk-' || g, 'qa-bulk-' || g, :qa_project, 'episode', :qa_text, :qa_excerpt || ' ' || g, ARRAY[:qa_span]::text[], 'observation', 0, :qa_now, :qa_now FROM generate_series(1, :qa_count) AS g ON CONFLICT (project_id, record_id) DO NOTHING",
-    "UPDATE memory_records SET deleted_at = :qa_now WHERE project_id = :qa_project AND record_id = :qa_record",
-    "DELETE FROM memory_records WHERE project_id = :qa_project",
-    "SELECT count(*) AS total, count(*) FILTER (WHERE deleted_at IS NULL) AS live, coalesce(max(created_at), '') AS newest_created, coalesce(max(deleted_at), '') AS newest_deleted, coalesce(max(last_seen_at), '') AS newest_seen FROM memory_records WHERE project_id = :qa_project",
-    "SELECT span_id FROM telemetry_spans ORDER BY start_time_ns DESC LIMIT 1"
-  )
-  foreach ($sql in $sqlTexts) {
+  $names = @('seed', 'seedBulk', 'delete', 'cleanup', 'epoch', 'verify', 'span')
+  $sqlTexts = @{}
+  foreach ($n in $names) { $sqlTexts[$n] = (Get-SqlTemplate -Name $n) }
+  foreach ($n in $names) {
+    $sql = $sqlTexts[$n]
     if ($sql -match '(?i)\b(CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)\b') {
-      $failures += 'a SQL text carries DDL - the fixture writes only memory_records'
+      $failures += "the '$n' SQL text carries DDL - the fixture writes only memory_records"
     }
     if ($sql -match '(?i)(INSERT\s+INTO\s+telemetry_|UPDATE\s+telemetry_|DELETE\s+FROM\s+telemetry_)') {
-      $failures += 'a SQL text writes a telemetry table - forbidden'
+      $failures += "the '$n' SQL text writes a telemetry table - forbidden"
     }
   }
-  $memoryWrites = @($sqlTexts | Where-Object { $_ -match '(?i)^\s*(INSERT INTO memory_records|UPDATE memory_records|DELETE FROM memory_records)' })
-  if ($memoryWrites.Count -ne 4) { $failures += ("expected exactly 4 memory_records write statements, found {0}" -f $memoryWrites.Count) }
+  $memoryWrites = @($names | Where-Object { $sqlTexts[$_] -match '(?i)^\s*(INSERT INTO memory_records|UPDATE memory_records|DELETE FROM memory_records)' })
+  if ($memoryWrites.Count -ne 4) { $failures += ("expected exactly 4 memory_records write statements, found {0}: {1}" -f $memoryWrites.Count, ($memoryWrites -join ',')) }
 
-  # 7: the action set is closed (a new action must be added here as well as to the parameter).
+  # 8: every template EXPANDS with no leftover placeholder and no psql ':' reference, and the literal
+  #    quoting neutralises a quote payload (the round 1 defect: `psql -c` never interpolates `:'var'`).
+  $controls++
+  $sampleVars = @{
+    qa_record  = 'qa-seed-00000000'
+    qa_project = 'qa-3143-selftest'
+    qa_text    = $script:TemplateText
+    qa_excerpt = $script:IdentifierExcerpt
+    qa_span    = '0123456789abcdef'
+    qa_session = ''
+    qa_now     = '2026-12-13T00:00:00.000000Z'
+    qa_count   = '10000'
+  }
+  foreach ($n in $names) {
+    try {
+      $expanded = Expand-SqlTemplate -Sql $sqlTexts[$n] -Vars $sampleVars
+      if ($expanded.Contains('{{')) { $failures += "the '$n' expansion left a placeholder behind" }
+      if ($expanded -cmatch ":'") { $failures += "the '$n' expansion still carries a psql ':' reference, which 'psql -c' never interpolates" }
+    } catch {
+      $failures += "the '$n' expansion threw: $($_.Exception.Message)"
+    }
+  }
+  $escaped = ConvertTo-SqlLiteral -Value "a'b"
+  if ($escaped -ne "'a''b'") { $failures += "the SQL literal quoting did not double a quote (got $escaped)" }
+  $payload = "x'; DROP TABLE memory_records; --"
+  $quoted = ConvertTo-SqlLiteral -Value $payload
+  if ($quoted -ne "'x''; DROP TABLE memory_records; --'") { $failures += "the SQL literal quoting did not neutralise a quote payload (got $quoted)" }
+  if (($quoted.Trim("'") -replace "''", "'") -ne $payload) { $failures += 'the SQL literal quoting lost characters from the payload' }
+  $nullRendered = ConvertTo-SqlLiteral -Value $null
+  if ($nullRendered -ne 'NULL') { $failures += "a null value did not render as the SQL NULL keyword (got $nullRendered)" }
+
+  # 9: the action set is closed (a new action must be added here as well as to the parameter).
   $controls++
   $known = @('Seed', 'SeedBulk', 'Delete', 'Cleanup', 'StopDb', 'StartDb', 'Block', 'Verify', 'SelfTest')
   if ($known -notcontains $Action) { $failures += "the action '$Action' is not in the closed set" }
   if ($known.Count -ne 9) { $failures += ("the declared action count moved ({0})" -f $known.Count) }
 
-  # 8: the pipe name derivation, both directions.
+  # 10: the pipe name derivation, both directions.
   $controls++
   $previousPipe = $env:FREDO_CLI_PIPE
   try {
@@ -704,12 +870,47 @@ function Invoke-SelfTest {
     if ($null -eq $previousPipe) { Remove-Item Env:\FREDO_CLI_PIPE -ErrorAction SilentlyContinue } else { $env:FREDO_CLI_PIPE = $previousPipe }
   }
 
+  # 11: the two DATA-DIR predicates, driven in BOTH directions on a scratch env root: a dir with
+  #     PG_VERSION + base but NO postmaster.pid must be STARTABLE and NOT stoppable; adding the pid
+  #     file must make it stoppable too. This is the hermetic grade for round 1 defect 3.
+  $controls++
+  $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('fredo-memory-seed-' + [Guid]::NewGuid().ToString('N'))
+  try {
+    $scratchPg = Join-Path $scratch 'postgres'
+    New-Item -ItemType Directory -Path (Join-Path $scratchPg 'base') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $scratchPg 'PG_VERSION'), "18`n", (New-Object System.Text.UTF8Encoding($false)))
+
+    $startDir = ''
+    try { $startDir = Resolve-PgDataDirForStart -Root $scratch } catch { $failures += "the START predicate refused an initialised data dir with no pid file: $($_.Exception.Message)" }
+    if ($startDir -ne $scratchPg) { $failures += "the START predicate did not return the data dir (got '$startDir')" }
+    $stopRefused = $false
+    try { $null = Resolve-PgDataDirForStop -Root $scratch } catch { $stopRefused = $true }
+    if (-not $stopRefused) { $failures += 'the STOP predicate ACCEPTED a data dir with no postmaster.pid (the running marker must stay required)' }
+
+    [System.IO.File]::WriteAllText((Join-Path $scratchPg 'postmaster.pid'), "4242`nC:\data`n1700000000`n61555`nready`n", (New-Object System.Text.UTF8Encoding($false)))
+    $stopDir = ''
+    try { $stopDir = Resolve-PgDataDirForStop -Root $scratch } catch { $failures += "the STOP predicate refused a running data dir: $($_.Exception.Message)" }
+    if ($stopDir -ne $scratchPg) { $failures += "the STOP predicate did not return the data dir (got '$stopDir')" }
+
+    # CONTROL: a dir without PG_VERSION must be refused by BOTH (refuse-everything is not the goal,
+    # refuse-everything-else is).
+    $empty = Join-Path $scratch 'empty'
+    New-Item -ItemType Directory -Path (Join-Path $empty 'postgres') -Force | Out-Null
+    $startRefused = $false
+    try { $null = Resolve-PgDataDirForStart -Root $empty } catch { $startRefused = $true }
+    if (-not $startRefused) { $failures += 'the START predicate ACCEPTED a directory that is not a PostgreSQL data dir' }
+  } catch {
+    $failures += "the data-dir predicate control threw: $($_.Exception.Message)"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
   if ($failures.Count -gt 0) {
     foreach ($f in $failures) { Write-Output "SELFTEST FAIL: $f" }
     Write-Output 'SELFTEST: FAIL'
     exit 1
   }
-  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, scope guard both directions, generated id, SQL write scope + no DDL/telemetry writes, closed action set, pipe-name derivation)" -f $controls)
+  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions)" -f $controls)
 }
 
 # ---------------------------------------------------------------------------
