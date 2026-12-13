@@ -883,7 +883,13 @@ fn read_order_step_outcomes(
 #[serde(rename_all = "camelCase")]
 pub struct BeaconIngressSpan {
     /// The typed outcome reason (`accepted` / `oversize` / `unknown-nonce` /
-    /// `expired` / `timeout` / `missing-nonce` / `malformed` / `chunk-incomplete`).
+    /// `expired` / `timeout` / `missing-nonce` / `malformed` / `chunk-incomplete`
+    /// / `not-open`).
+    ///
+    /// `not-open` is the LIVENESS refusal (Fix Plan round 4, ST-R4-1): the window
+    /// label resolved but the window was not on screen (or its visibility could not
+    /// be read), so no nonce was minted and no wait was started. It is reachable
+    /// ONLY from the correlation seam, never from a raw beacon request.
     pub reason: String,
     /// Was the beacon accepted?
     pub accepted: bool,
@@ -1041,11 +1047,59 @@ pub fn request_agent_snapshot(
     request_via_seam(app, app_id, timeout, report_agent_statement)
 }
 
+/// The liveness rule for one resolved window handle (Fix Plan round 4, ST-R4-1).
+///
+/// Only a READABLE `true` is live. `Some(false)` is a hidden / closing /
+/// destroyed document, and `None` is an UNREADABLE state — the platform call
+/// failed, which is not evidence of presence, so it fails closed. Splitting the
+/// rule out of the call site makes all three states unit-pinnable; the call site
+/// itself is pinned by source order in `tests`.
+fn window_is_live(visible: Option<bool>) -> bool {
+    matches!(visible, Some(true))
+}
+
+/// The ingress facts a `not-open` refusal records.
+///
+/// `nonce_age_ms` is **-1 (UNKNOWN, not 0)** because no nonce was ever minted —
+/// this arm runs BEFORE [`open_nonce`]. `kind` is `None` because no body was
+/// accepted, so there is no payload kind to name.
+fn not_open_facts(id: &str) -> BeaconIngressSpan {
+    BeaconIngressSpan {
+        reason: BeaconFailure::NotOpen.reason().to_string(),
+        accepted: false,
+        payload_bytes: 0,
+        nonce_age_ms: -1,
+        app_id: Some(id.to_string()),
+        kind: None,
+    }
+}
+
+/// Record the `not-open` refusal as a typed ingress.
+///
+/// A suppression with no trace is unauditable (G-584): without this span the
+/// "closed window is not open" branch leaves exactly the same evidence as an
+/// application that never answered, which is the reading that hid this defect
+/// for three rounds. It is the SAME span (`installed.beacon.ingress`) and the
+/// same reason vocabulary — `not-open` is already [`BeaconFailure::reason`]'s
+/// value; **no new span, no new reason spelling**.
+fn record_not_open(app: &AppHandle, id: &str) {
+    record_ingress(app, not_open_facts(id));
+}
+
 /// The ONE host→child/child→host correlation: resolve the window, mint a
 /// single-use nonce, `eval` the caller's reporter statement, then wait for the
 /// same-origin sub-resource load to deliver the stored payload. A timeout
 /// abandons the wait, frees the nonce, and records a typed receipt naming the
 /// one payload kind this seam carries.
+///
+/// **Liveness is resolved BEFORE the nonce is minted** (Fix Plan round 4,
+/// ST-R4-1). A registry entry outlives its document: `close()` is a close
+/// REQUEST, so a closing / destroyed / hidden window can still answer
+/// `get_webview_window`. Waiting on one runs to `deadline` and settles
+/// `timeout` — an answer that claims a wait that never had a chance, which is
+/// the "claims more than it did" class this spec exists to prevent. The honest
+/// answer for a window that is not on screen is [`BeaconFailure::NotOpen`], and
+/// it is recorded as a typed ingress so the branch is PROVABLE.
 fn request_via_seam(
     app: &AppHandle,
     app_id: &str,
@@ -1056,8 +1110,18 @@ fn request_via_seam(
         .map_err(|error| BeaconFailure::InvalidApp(error.detail))?;
     let label = window::installed_app_window_label(&id);
     let Some(webview) = app.get_webview_window(&label) else {
+        record_not_open(app, &id);
         return Err(BeaconFailure::NotOpen);
     };
+    // A registry entry that is not on screen cannot be addressed by a governed
+    // act: a hidden / closing / destroyed document is "not open", never a wait.
+    // `is_visible()` is the platform's own visibility (a MINIMIZED window still
+    // reads visible, so a minimized-but-open app keeps working); an unreadable
+    // state is NOT "present" — it fails closed.
+    if !window_is_live(webview.is_visible().ok()) {
+        record_not_open(app, &id);
+        return Err(BeaconFailure::NotOpen);
+    }
 
     let nonce = open_nonce();
     let statement =
@@ -2815,5 +2879,143 @@ mod tests {
         assert!(!AGENT_SEAM_SOURCE.contains("XMLHttpRequest"));
         assert!(!AGENT_SEAM_SOURCE.contains("@tauri-apps/api"));
         assert!(!AGENT_SEAM_SOURCE.contains("import("));
+    }
+
+    // ── 9. Window liveness (Fix Plan round 4, ST-R4-1) ──────────────────────
+    //
+    // A registry entry outlives its document: `close()` is a close REQUEST, so a
+    // closing / destroyed / hidden window still answers `get_webview_window`. The
+    // seam must resolve LIVENESS before it mints a nonce, or it waits out the
+    // deadline and settles `timeout` — an answer that claims a wait that never had
+    // a chance.
+
+    /// The rule, on all THREE states of the platform read. `None` is an
+    /// unreadable visibility: not evidence of presence, so it fails closed.
+    #[test]
+    fn the_liveness_rule_is_fail_closed_on_all_three_states() {
+        assert!(
+            window_is_live(Some(true)),
+            "a visible window is live — a gate that refused a healthy app would break \
+             every installed read"
+        );
+        assert!(
+            !window_is_live(Some(false)),
+            "a hidden / closing / destroyed window is NOT open"
+        );
+        assert!(
+            !window_is_live(None),
+            "an UNREADABLE visibility fails closed — never read as present"
+        );
+    }
+
+    /// The refusal is a TYPED ingress, because a suppression with no trace is
+    /// unauditable (G-584) — and it is the SAME span, with no new name and no new
+    /// reason spelling.
+    ///
+    /// `nonceAgeMs` is **-1, not 0**: no nonce was ever minted on this branch, so
+    /// its age is UNKNOWN. `kind` is absent because no body was accepted.
+    #[test]
+    fn a_not_open_refusal_records_a_typed_ingress() {
+        let facts = not_open_facts("qa3433-notes");
+        assert_eq!(facts.reason, "not-open");
+        assert_eq!(facts.reason, BeaconFailure::NotOpen.reason());
+        assert!(!facts.accepted);
+        assert_eq!(facts.payload_bytes, 0);
+        assert_eq!(
+            facts.nonce_age_ms, -1,
+            "no nonce was minted — its age is UNKNOWN, never 0"
+        );
+        assert_eq!(facts.app_id.as_deref(), Some("qa3433-notes"));
+        assert_eq!(facts.kind, None, "no body accepted, so no kind to name");
+
+        // Through the ONE span builder: same NAME, ERROR status, reason carried.
+        let record = ingress_span_record(&facts);
+        assert_eq!(record.span_name, BEACON_INGRESS_SPAN_NAME);
+        assert_eq!(record.span_name, "installed.beacon.ingress");
+        assert_eq!(record.status_code, "ERROR");
+        assert_eq!(record.status_message.as_deref(), Some("not-open"));
+        assert_eq!(record.session_id, "qa3433-notes");
+        let stored: serde_json::Value =
+            serde_json::from_str(record.attributes_json.as_deref().expect("attrs")).expect("json");
+        assert_eq!(stored["reason"], serde_json::json!("not-open"));
+        assert_eq!(stored["accepted"], serde_json::json!(false));
+        assert_eq!(stored["payloadBytes"], serde_json::json!(0));
+        assert_eq!(stored["nonceAgeMs"], serde_json::json!(-1));
+        assert!(
+            stored.get("kind").is_none(),
+            "the kind key is ABSENT on a refusal (G-413), never null: {stored}"
+        );
+    }
+
+    /// The WIRING, by source order — a **silent-re-removal guard, not the truth
+    /// proof**. cargo has no Tauri runtime (the same limit
+    /// `the_agent_seam_decodes_its_nonce_argument` states), so the deciding
+    /// receipt is the live `not-open` span the tester reads back; this pin only
+    /// keeps the gate from being deleted or moved after the mint.
+    ///
+    /// It asserts the ORDER the fix exists for: registry lookup → `is_visible()` →
+    /// `open_nonce()`, with BOTH `NotOpen` arms recording the refusal.
+    #[test]
+    fn the_correlation_reads_liveness_before_minting_a_nonce() {
+        const SOURCE: &str = include_str!("beacon.rs");
+        let start = SOURCE
+            .find("fn request_via_seam(")
+            .unwrap_or_else(|| panic!("beacon.rs must define request_via_seam"));
+        let body_end = SOURCE[start..]
+            .find("\n}\n")
+            .map(|offset| offset + start)
+            .unwrap_or_else(|| panic!("request_via_seam must close its body"));
+        let body = &SOURCE[start..body_end];
+
+        let registry_at = body
+            .find("app.get_webview_window(&label)")
+            .unwrap_or_else(|| panic!("the registry lookup must stay: {body}"));
+        let visible_at = body
+            .find("webview.is_visible()")
+            .unwrap_or_else(|| {
+                panic!(
+                    "request_via_seam must READ window liveness — without it a closed \
+                     window waits out the deadline and settles `timeout`: {body}"
+                )
+            });
+        let liveness_at = body
+            .find("window_is_live(")
+            .unwrap_or_else(|| panic!("the visibility read must go through the pinned rule"));
+        let nonce_at = body
+            .find("open_nonce()")
+            .unwrap_or_else(|| panic!("the nonce mint must stay: {body}"));
+
+        assert!(
+            registry_at < liveness_at,
+            "liveness is resolved on the RESOLVED window (registry {registry_at}, rule \
+             {liveness_at})"
+        );
+        assert!(
+            liveness_at < visible_at && visible_at < nonce_at,
+            "the platform read is the ARGUMENT of the pinned rule, and both precede the \
+             mint (rule {liveness_at}, visible {visible_at}, nonce {nonce_at}) — minting \
+             first leaves a dead correlation behind every refused window"
+        );
+        assert!(
+            liveness_at < nonce_at,
+            "the gate must be resolved BEFORE the nonce is minted (rule {liveness_at}, \
+             nonce {nonce_at})"
+        );
+        assert_eq!(
+            body.matches("record_not_open(app, &id)").count(),
+            2,
+            "BOTH not-open arms record the typed refusal (registry miss AND dead \
+             window), so the branch that ran is provable: {body}"
+        );
+        assert_eq!(
+            body.matches("return Err(BeaconFailure::NotOpen)").count(),
+            2,
+            "both arms settle `not-open`, never a wait: {body}"
+        );
+        assert_eq!(
+            body.matches("record_not_open(app, &id)").count(),
+            body.matches("return Err(BeaconFailure::NotOpen)").count(),
+            "every NotOpen return is accompanied by its record — no untraced arm"
+        );
     }
 }

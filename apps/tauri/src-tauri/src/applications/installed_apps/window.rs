@@ -245,8 +245,10 @@ fn ensure_record_matches(record: &InstalledAppRecord, id: &str) -> InstalledAppR
 pub trait InstalledWindowHost {
     /// Is a window with this label live?
     fn window_exists(&self, label: &str) -> bool;
-    /// Destroy the window with this label.
+    /// Ask the window with this label to close (tauri's close **request**).
     fn close_window(&self, label: &str) -> InstalledAppResult<()>;
+    /// Force the window with this label gone (tauri's `destroy`, not a request).
+    fn destroy_window(&self, label: &str) -> InstalledAppResult<()>;
 }
 
 /// The real host: Tauri's own window registry.
@@ -279,6 +281,19 @@ impl InstalledWindowHost for TauriWindowHost<'_> {
             None => Ok(()),
         }
     }
+
+    fn destroy_window(&self, label: &str) -> InstalledAppResult<()> {
+        match self.app.get_webview_window(label) {
+            Some(window) => window.destroy().map_err(|error| {
+                InstalledAppError::new(
+                    InstalledAppRefusalCode::IoError,
+                    format!("the {label} window could not be destroyed: {error}"),
+                )
+            }),
+            // Gone between the existence check and the destroy: nothing to force.
+            None => Ok(()),
+        }
+    }
 }
 
 /// Close an installed application's window: `true` iff a window was closed.
@@ -287,6 +302,15 @@ impl InstalledWindowHost for TauriWindowHost<'_> {
 /// "stop it if it is running", and "it was not running" is a successful answer.
 /// Destroying the window destroys the document, which is what stops the
 /// application's code.
+///
+/// **`true` must not outlive the window** (Fix Plan round 4, ST-R4-1). `close()`
+/// is a close **request** (tauri 2.10.3 `webview_window.rs:1937-1940`), so a
+/// registry entry can survive it and answer `true` for a window that is still
+/// there — which is exactly how the read path ended up waiting on a dead
+/// document. After a successful close, a label that is STILL present is force
+/// closed with `destroy()` (`:1942-1945`). No re-check-and-error afterwards: a
+/// transient registry lag on a legitimate close must not turn "stop it" into an
+/// I/O failure.
 pub fn close_installed_window(
     host: &impl InstalledWindowHost,
     requested_id: &str,
@@ -297,6 +321,12 @@ pub fn close_installed_window(
         return Ok(false);
     }
     host.close_window(&label)?;
+    // `close()` is a close REQUEST (tauri 2.10.3 `webview_window.rs:1937-1940`): a
+    // registry entry that survives it must not survive our `true`. `destroy()` is
+    // the force-close (`:1942-1945`) that makes "closed" mean gone.
+    if host.window_exists(&label) {
+        host.destroy_window(&label)?; // force (webview_window.rs:1942-1945)
+    }
     Ok(true)
 }
 
@@ -528,25 +558,34 @@ mod tests {
 
     /// A host whose window registry is a plain list, so the close decision can
     /// be proven without a Tauri runtime.
+    ///
+    /// `stubborn` models the ONE fact the escalation exists for: tauri's
+    /// `close()` is a close REQUEST, so a successful close can leave the label
+    /// in the registry (tauri 2.10.3 `webview_window.rs:1937-1940`). A clean
+    /// close removes it; a stubborn one does not.
     struct FakeHost {
-        present: Vec<String>,
+        present: RefCell<Vec<String>>,
         closed: RefCell<Vec<String>>,
+        destroyed: RefCell<Vec<String>>,
         fail_close: bool,
+        stubborn: bool,
     }
 
     impl FakeHost {
         fn with(present: &[&str]) -> Self {
             Self {
-                present: present.iter().map(|label| label.to_string()).collect(),
+                present: RefCell::new(present.iter().map(|label| label.to_string()).collect()),
                 closed: RefCell::new(Vec::new()),
+                destroyed: RefCell::new(Vec::new()),
                 fail_close: false,
+                stubborn: false,
             }
         }
     }
 
     impl InstalledWindowHost for FakeHost {
         fn window_exists(&self, label: &str) -> bool {
-            self.present.iter().any(|known| known == label)
+            self.present.borrow().iter().any(|known| known == label)
         }
 
         fn close_window(&self, label: &str) -> InstalledAppResult<()> {
@@ -557,6 +596,17 @@ mod tests {
                 ));
             }
             self.closed.borrow_mut().push(label.to_string());
+            if !self.stubborn {
+                self.present.borrow_mut().retain(|known| known != label);
+            }
+            Ok(())
+        }
+
+        fn destroy_window(&self, label: &str) -> InstalledAppResult<()> {
+            self.destroyed.borrow_mut().push(label.to_string());
+            // A destroy really removes it — the escalation is what makes a
+            // stubborn close end with the label gone.
+            self.present.borrow_mut().retain(|known| known != label);
             Ok(())
         }
     }
@@ -982,6 +1032,78 @@ mod tests {
             host.closed.borrow().as_slice(),
             ["installed-qa3147-test"],
             "exactly the requested app's window is destroyed — the other app is untouched"
+        );
+    }
+
+    /// ST-R4-1 pin (a): a CLEAN close asks once and does not escalate. The
+    /// escalation must not become an unconditional second destroy — that would
+    /// make every close a force and hide a real close-request refusal.
+    #[test]
+    fn a_clean_close_returns_true_and_never_destroys() {
+        let host = FakeHost::with(&["installed-qa3147-test"]);
+        assert_eq!(
+            close_installed_window(&host, "qa3147-test").expect("closed"),
+            true
+        );
+        assert_eq!(host.closed.borrow().as_slice(), ["installed-qa3147-test"]);
+        assert!(
+            host.destroyed.borrow().is_empty(),
+            "a close that really removed the window is not force-destroyed"
+        );
+        assert!(!host.window_exists("installed-qa3147-test"));
+    }
+
+    /// ST-R4-1 pin (b): a STUBBORN close (the request was accepted but the label
+    /// survived — tauri's `close()` is a REQUEST) escalates to `destroy()`, and
+    /// the answer `true` is then TRUE of the world: the window is gone.
+    #[test]
+    fn a_stubborn_close_escalates_to_destroy_and_still_returns_true() {
+        let mut host = FakeHost::with(&["installed-qa3147-test"]);
+        host.stubborn = true;
+        assert_eq!(
+            close_installed_window(&host, "qa3147-test").expect("closed"),
+            true
+        );
+        assert_eq!(
+            host.closed.borrow().as_slice(),
+            ["installed-qa3147-test"],
+            "the close request is still made first"
+        );
+        assert_eq!(
+            host.destroyed.borrow().as_slice(),
+            ["installed-qa3147-test"],
+            "a surviving label is force-closed, so `true` cannot outlive the window"
+        );
+        assert!(
+            !host.window_exists("installed-qa3147-test"),
+            "after the escalation the registry really has no entry"
+        );
+    }
+
+    /// ST-R4-1 pin (c), stated rather than assumed: the not-open arm is
+    /// byte-identical — `false`, no close, no destroy.
+    #[test]
+    fn an_absent_window_never_reaches_close_or_destroy() {
+        let host = FakeHost::with(&["installed-qa3147-other"]);
+        assert_eq!(
+            close_installed_window(&host, "qa3147-test").expect("not an error"),
+            false
+        );
+        assert!(host.closed.borrow().is_empty());
+        assert!(host.destroyed.borrow().is_empty());
+    }
+
+    /// A FAILED close must not escalate: the error is the answer, and a destroy
+    /// would turn a reported refusal into a silent force.
+    #[test]
+    fn a_failed_close_does_not_escalate() {
+        let mut host = FakeHost::with(&["installed-qa3147-test"]);
+        host.fail_close = true;
+        let error = close_installed_window(&host, "qa3147-test").expect_err("close failed");
+        assert_eq!(error.code, InstalledAppRefusalCode::IoError);
+        assert!(
+            host.destroyed.borrow().is_empty(),
+            "a close that ERRORED is reported, never force-closed behind the caller's back"
         );
     }
 
