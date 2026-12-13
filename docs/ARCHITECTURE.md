@@ -1112,16 +1112,23 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   invocation executes only against an **unconsumed, fingerprint-matching user-minted
   grant** (`shared/order/confirmGate.ts`) consumed once by the confirmation control's own user event —
   structurally, the model has no channel to mint one — and an undoable change registers exactly one undo
-  record whose closure is the APP's own inverse (no second history). **A turn selects at most one ACT:**
-  the dispatcher accumulates a generation's `order` selections in arrival order (`useOrderSkillDispatch`
-  `beginOrderTurn`/`endOrderTurn`, opened on the turn's first selection and closed on the shipped
-  `llm-done`/`llm-error` terminal events — no second timer), admits `read` steps ahead of exactly one
-  `changing`/`destructive` act (the only lawful two-step shape), and REFUSES every later selection in typed
-  copy that names both the displaced action and the app (`orderSupersededReply` — never the
-  classification-failure wording, which describes a different condition). A step classifying `unknown`
-  HALTS its turn — the ask included, so the user's answer is the NEXT turn, classified from scratch — and
-  a failed lookup can therefore never become a blind act. The single-selection case is unchanged
-  and emits no refusal. The outcome is rendered from the one
+  record whose closure is the APP's own inverse (no second history). **The unit is the RUN, and it
+  REPLACES the turn funnel (Spec #3433).** The dispatcher accumulates a generation's `order` selections in
+  arrival order (`useOrderSkillDispatch`), materialises them as ONE ordered run when the turn closes on
+  the shipped `llm-done`/`llm-error` terminal events (no second timer), gates the run ONCE on its own
+  `OrderInvocation`-shaped datum (`run.gateInvocation` — the reserved blank action-id lane, so no
+  single-action grant can authorise a run) and never per step, then executes the steps IN ORDER. The
+  retired funnel's displacement arbitration is gone deliberately: a run's ordered steps are ALL admitted,
+  so "one thing at a time" would refuse a lawful second step; what replaces it is the one-gate-per-run
+  property — the gate is consulted exactly once per run, which is what the arbitration stood in for. The
+  first step that neither `performed` nor `unchanged` HALTS the run (`failed` or `refused`): every LATER
+  step is recorded `not-run` (never omitted) and the ONE settle sentence names the halt. A step
+  classifying `unknown` still dominates — a `refused-unknown` run opens no dialog, runs nothing, and
+  records every step `not-run` under the run's own verdict, so a failed lookup can never become a blind
+  act. A run carries at most `ORDER_RUN_MAX_STEPS` = 8 steps; an over-long, unrenderable or empty run is
+  refused by name rather than narrowed to a renderable subset. A one-selection `dispatchOrderSelection`
+  with no turn open is its own ONE-step run — the shipped single order (the same sentence, gate and
+  executor) — and emits no refusal. The outcome is rendered from the one
   copy source `shared/order/orderReply.ts` and spoken through `shared/companion/companionSpeech.ts` (one
   utterance at a time; a host with no voice records `claimed: false` and the sentence routes to the
   polite region instead). The order field's **hold-Space gesture** is FIELD-SCOPED: it delegates every
@@ -1194,7 +1201,7 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   key, the terminal executor adapter and the `performed` settle — handle the read in the same change that
   declares it.
 
-- **The installed order-action DECLARATION and the two-tier census (Spec #3291, slice 1 — declaration & reach; nothing acts).**
+- **The installed order-action DECLARATION and the two-tier census (Spec #3291, slice 1 — declaration & reach; the act leg lands in #3433).**
   A third-party installed application now declares its order actions in its **own package manifest**
   (`manifestVersion: 2`, `capabilities.orderActions`) rather than in the host's registry: the host
   validates every row at install against the ONE declarability rule
@@ -1215,9 +1222,16 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   (`assertOrderCoverageTotal()`), and the slice ships two committed instruments: a host **absence
   sweep** over the Vite root (exactly one order-dispatch entry, 0 additional, with
   zero-scan/planted-token/cardinality controls) and the existing installed one-command pin
-  re-executed. **Nothing acts in this slice:** the installed declarations' executor is the frozen
-  `INSTALLED_ORDER_UNSHIPPED` pairing datum until the act leg (#3433) wires the run dispatcher, and
-  no row is credited as an acted outcome.
+  re-executed. **The act leg's census value is now a REAL executor descriptor (Spec #3433).** Where
+  #3291 paired each declaration with a frozen pairing datum that said no mechanism existed,
+  `installedOrderExecutorFor(record)` derives an `InstalledOrderExecutorDescriptor` —
+  `kind: 'installed-host-instruction'`, the declaration's `actionId`, and `mode: 'invoke' | 'local'`
+  (`invoke` IFF the row declares a `hostAction`, `local` otherwise) — and that descriptor is the id's
+  census value. It names a real route rather than a schedule: the host's run carrier
+  (`runInstalledOrderSteps` → a `steps` request on the one installed-agent event pair, with `outcomes` +
+  `snapshotBound` in the reply). `assertOrderCoverageTotal()` stays FAILABLE — it throws for a declaration
+  with no descriptor and for a descriptor with no declaration — so the pairing is no longer a tautology,
+  and the built-in census is untouched.
 
 - **Setup gating (#2855; one prerequisite since #3141)**: **Settings → Companion** renders a setup wizard as its ONLY content until the machine is ready — i.e. the required model files are present AND the in-process engine is running. The wizard reports each prerequisite independently (`checking | missing | installed | error`). The runtime ships inside Fredo, so there is **no install step**: the model files are the only thing the user provisions, and the second row is the engine start (a lifecycle row). Once the files are present and the engine is running, the normal Companion controls (the engine group, toggle + behaviour settings, voice input, Teleport tip) replace the wizard. Since Spec #3180 the engine also starts at launch when the model files are present (spawned, bounded, once per process), so on a fresh install the wizard resolves itself without the user walking the lifecycle row; that row remains as the status/retry surface after a skipped or failed start. The engine group (backend mode + reported-backend readout) also renders below the wizard whenever the model files are installed, so a failed `gpu` start can be recovered on the same screen.
 - **Model-file acquisition (#2856)**: the wizard's **Model files** step lists the three required companion files individually — model `gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`, vision `mmproj-BF16.gguf`, and speculative draft `MTP/mtp-gemma-4-E2B-it-Q4_0.gguf` — each with its own state (`missing | downloading | present | error`); the filenames/sizes/SHA-256 are pinned to a fixed Hugging Face revision. The user starts acquisition in-app; the in-flight file shows determinate progress and files already present are skipped; a partial set never reads complete and the summary names exactly the missing/truncated file(s); an interrupted transfer resumes from its persisted offset via HTTP `Range` with a bounded retry, and each file is verified by streaming SHA-256. Files land under `<models_dir>/gemma-4-e2b-it-qat/`. The engine (`model_download.rs` + `model_download_state.rs`) is shared by the `download_model` command and the CLI mirror.

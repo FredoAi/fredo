@@ -186,7 +186,7 @@ declares one.
 
 | Key | Rule |
 |---|---|
-| `manifestVersion` | the number `1` |
+| `manifestVersion` | `1`, `2` or `3` — this build accepts all three; `2` adds the `capabilities.orderActions` declaration block and `3` adds its optional `hostAction` routing key (section 3.1) |
 | `id` | lowercase letters, digits and hyphens — **no dots**; at most 96 characters; the id becomes part of your window's label; not one of Fredo's built-in application ids |
 | `displayName` | 1–64 characters |
 | `version` | SemVer 2.0.0, with no `v` prefix |
@@ -338,6 +338,139 @@ set and verify that digest **before** the manifest is read. Without that pin the
 authored by the code it constrains, and every guarantee in this guide about what your package may
 reach would rest on your own word.
 <!-- claim:C-71 -->
+
+### 3.1 Order actions — what Fredo may carry out in your application
+
+An installed application may declare the **order actions** its own UI exposes, so the user can ask
+Fredo's companion to carry something out in the app the user is in. The declaration is
+`capabilities.orderActions`, legal from `manifestVersion: 2`; at `manifestVersion: 3` each row may also
+name the host action it relays to. Declaring an action grants nothing by itself — a capability-bearing
+step still passes the tier's one capability and the user's per-application consent on every call.
+
+```json
+{
+  "manifestVersion": 3,
+  "id": "com-example-notes",
+  "displayName": "Notes",
+  "version": "1.0.0",
+  "engines": { "fredo": ">=0.1.0" },
+  "entry": { "document": "index.html", "module": "main.js" },
+  "capabilities": {
+    "version": 1,
+    "orderActions": [
+      {
+        "id": "notes.create",
+        "label": "Create a note",
+        "risk": "changing",
+        "undoable": true,
+        "args": [ { "name": "title", "type": "string", "required": true } ],
+        "hostAction": "application_data_write"
+      },
+      {
+        "id": "notes.focus",
+        "label": "Focus the note list",
+        "risk": "changing",
+        "undoable": true
+      }
+    ]
+  }
+}
+```
+
+Each row is validated at install against the one declarability rule (`risk` is one of `read`,
+`changing` or `destructive` — `unknown` is never declarable; `undoable` is required; a row that is not a
+`read` and not `undoable` must state its `consequence`; ids are unique and arguments are typed), and a row
+that breaks it is refused as `manifest_invalid_field` at its exact dotted path — for the routing key,
+`capabilities.orderActions[i].hostAction` — with no new refusal code.
+
+**`hostAction` is the optional routing key.** It is read from your declaration, never from the turn, so a
+caller cannot route a step by naming a host action in a payload.
+
+- **Present** — it names one of the eight dispatchable actions in section 1.3 (`application_data_read`,
+  `application_data_write`, `application_data_delete`, `application_data_declare`, `db_query_execute`,
+  `db_result_page`, `pg_database_reset`, `spawn_terminal_session`). The step is **capability-bearing**:
+  Fredo hands it to your code, and your code relays it through your own call route. A name outside that
+  table is refused as `manifest_invalid_field` at `capabilities.orderActions[i].hostAction`, and an empty
+  value is refused there too.
+- **Absent** — the step is **app-local**: your own code applies it and no host action is involved.
+
+`hostAction` is legal only at `manifestVersion: 3`; a `manifestVersion: 2` package that carries it is
+refused as `manifest_unknown_field` at `capabilities.orderActions[i].hostAction`.
+
+#### 3.1.1 The instruction Fredo sends
+
+When the companion carries out a run — the ordered actions of one turn — the host dispatches **one
+`fredo-order-step` DOM event per step** onto your document's root element
+(`[data-testid="installed-app-root"]`, or the document body when that element is absent). The event
+bubbles. Its `detail` is the instruction, built by the host from your own declaration:
+
+| Field | Meaning |
+|---|---|
+| `runId` | the run's identity on this carrier — one request carries exactly one run |
+| `index` | the step's 0-based position in the ordered run |
+| `actionId` | the declared action this step applies |
+| `mode` | `invoke` when the declaration names a `hostAction`; `local` when it does not |
+| `hostAction` | the routing target your declaration named, or `null` for an app-local step |
+| `source` | always `'agent'` — the attribution that tells your code this instruction came from the companion, not from the user's own interaction |
+| `args` | the declared arguments, as applied (a `{ name: value }` object of string values) |
+| `respond` | the **one outcome callback** — call it once with the step's outcome (section 3.1.3) |
+
+Steps arrive **in order, one at a time**: the next `fredo-order-step` is not dispatched until your code
+has answered the current one. A step that neither performed nor left the run's state unchanged **halts**
+the run — no later step is dispatched, and an unattempted step produces no outcome at all. Calling
+`respond` a second time for the same step is ignored, so a handler cannot move the run's position twice.
+A handler that throws while answering is recorded as a `failed` step, never a silent skip.
+
+#### 3.1.2 Applying a step
+
+Listen for the event and branch on `mode`:
+
+```js
+window.addEventListener('fredo-order-step', (event) => {
+  const step = event.detail;
+  if (step.mode === 'invoke') {
+    // capability-bearing: relay the host action your declaration named
+    window.__FREDO_INSTALLED__
+      .invoke(step.hostAction, step.args)
+      .then(() => step.respond({ status: 'performed' }))
+      .catch((refusal) => step.respond({ status: 'refused', detail: refusal.code }));
+    return;
+  }
+  // app-local: apply the step in your own code
+  applyLocally(step.actionId, step.args);
+  step.respond({ status: 'performed' });
+});
+```
+
+A **capability-bearing step** (`mode: 'invoke'`) is carried out by relaying `hostAction` and `args`
+through the one call route `window.__FREDO_INSTALLED__.invoke(action, args)` from section 1.3 — the same
+route every other call uses, decided by the host against your declared capabilities and the user's
+consent on every call. Relay the `hostAction` your declaration named; do not substitute an action name.
+
+An **app-local step** (`mode: 'local'`) is yours to apply: Fredo has no host action to run for it, so your
+code does the work. It has still passed the same one-per-run gate and the confirmation the user saw, so
+keep it to what the declaration's `risk` promised.
+
+Nothing in this carrier reads or writes your document's state: Fredo dispatches the steps, it does not
+seed them, so a run cannot manufacture the premise it measures.
+
+#### 3.1.3 Answering a step — the outcome
+
+Answer each step by calling `respond({ status, detail })` exactly once:
+
+| `status` | When to report it |
+|---|---|
+| `performed` | the step carried out and something changed |
+| `unchanged` | the step carried out and nothing needed to change (a read that found the same state, an action already in the desired state) |
+| `failed` | the step was attempted and did not carry out (an exception, or a rejected call that is not a refusal) |
+| `refused` | the step was refused before it took effect — by the tier, or by your own code |
+
+`detail` is optional and, when present, is a short string. When the **tier** refuses a capability-bearing
+step, relay the refusal's own **code** in `detail` — one of the six codes in section 1.3:
+`action_not_declared`, `action_not_grantable`, `consent_required`, `scope_denied`, `caller_unknown`,
+`app_not_installed`. A status outside the four above is recorded as `failed`; an unset `detail` is an
+absent key, never `null`. The host writes one record entry per attempted action; an unattempted step (the
+run halted before it) has no entry.
 
 ---
 
@@ -569,7 +702,7 @@ and a `field` naming the exact dotted manifest path when one field is at fault. 
 | `manifest_malformed` | — | make `fredo-app.json` valid JSON whose top level is an object |
 | `manifest_unknown_field` | the unknown key's dotted path | remove it, or use one of the eight top-level keys |
 | `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
-| `unsupported_manifest_version` | `manifestVersion` | use `manifestVersion: 1` |
+| `unsupported_manifest_version` | `manifestVersion` | use a supported version — `1`, `2` or `3` |
 | `id_invalid` | `id` | use lowercase letters, digits and hyphens — no dots — at most 96 characters |
 | `id_reserved` | `id` | choose an id outside Fredo's eight built-in application ids (section 1.1) |
 | `version_invalid` | `version` | use SemVer 2.0.0 with no `v` prefix |
