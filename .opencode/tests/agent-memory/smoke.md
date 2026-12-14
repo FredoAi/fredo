@@ -86,18 +86,22 @@ end. Full assertions live in `functional.md` F-20..F-46; the plan row is the sou
 - [ ] **S-7: the QA fixture's own instrument passes its hermetic self-test** — run
   `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest` (no `-Manifest`
   needed: the self-test exits before any env or port resolution).
-  **EXPECTED:** `SELFTEST: PASS (12 controls: …)` with **no** `SELFTEST FAIL:` line; it needs no psql, no
-  cluster and no pipe. The twelve groups pin every fixture defect the testing rounds have produced, so the
+  **EXPECTED:** `SELFTEST: PASS (13 controls: …)` with **no** `SELFTEST FAIL:` line; it needs no psql, no
+  cluster and no pipe. **(RE-CUT — #3448 added control 13, the recall request line; the M2a literal was
+  `PASS (12 controls: …)` and the pre-change fixture prints 12.)** The thirteen groups pin every fixture
+  defect the testing rounds have produced, so the
   row is also the fixture's own regression pin: the **WRITE** scope guard refuses `QA-3143-x`
   (case-sensitive) while the **READ** path accepts a product project id; every SQL template **expands** with
   no leftover placeholder and a quote payload is neutralised (`psql -c` never interpolates `:'var'`); the two
   **data-dir predicates** are driven in both directions on a scratch root (`PG_VERSION` startable without
-  `postmaster.pid`, the pid file still required to stop); and the **start invocation carries the resolved
+  `postmaster.pid`, the pid file still required to stop); the **start invocation carries the resolved
   port** (`-o "-p <port>"`), with the pre-fix form (no `-o` pair) as the control that must NOT satisfy the
-  predicate and port `0` refused rather than defaulted.
-  **FAIL:** any failure line, a PASS naming fewer than 12 groups (a self-test that silently skipped its own
+  predicate and port `0` refused rather than defaulted; and the **recall request line** is asserted
+  byte-exactly in both directions (see S-10).
+  **FAIL:** any failure line, a PASS naming fewer than 13 groups (a self-test that silently skipped its own
   checks), or a self-test that needs a live cluster. This row grades the INSTRUMENT, not the product —
   F-41/F-42 grade the product's transport and surface.
+
 - [ ] **S-8: the block appears for a seeded project and nothing appears when off — the fast probe.**
   **Leg A (on):** bring the env up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`, seed one row
   (`-Action Seed -Shape identifier`), open ONE fresh session in that project's directory, and read the
@@ -122,3 +126,52 @@ PASS = S-7 green **and** S-8 both legs green **and** S-9 green, with the render 
 A self-test failure, a missing render record, a `Present` in the off window, an unwired command, or any
 unbounded wait = **FAIL**. A smoke PASS is never evidence for AC-3/AC-4 (the cluster-stop and delete legs
 are `functional.md` F-32/F-37) and never for the two code-hosted suites (F-44).
+
+---
+
+# M2b — the pull tier (issue #3448): S-10, S-11
+
+The slice's cheapest live proofs: does the recall INSTRUMENT work, and does a recall answer at all —
+`Present` for a corpus, `Absent` for a project with none. Full assertions live in
+`functional.md` F-47…F-75; the plan row is the source of truth.
+
+> **Drives, ports and safety** as in this file's header, with `-Spec 3448 -EnvId spec3448` and ports
+> from `.opencode/tmp/envs/spec3448/manifest.json` (never guessed). The cluster legs are the
+> fixture's `-Action StopDb`/`StartDb`; **never** `dev-env -Action Down` to simulate an outage.
+
+- [ ] **S-10: the fixture's own self-test passes, now including the recall request line** — run
+  `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest` (no
+  `-Manifest`, no cluster, no pipe, no app).
+  **EXPECTED:** `SELFTEST: PASS (13 controls: …)` with **no** `SELFTEST FAIL:` line, and the
+  control list naming `recall request line both directions`. That control asserts the request line
+  **byte-exactly** (`{"type":"memory_recall","project_id":…,"session_id":null,"query":…,"limit":5}`),
+  that a present session id reaches the line, that a quote/backslash/newline payload round-trips as
+  JSON and never emits a literal line break, and that the closed action set is **10** (it was 9
+  before `Recall` was added).
+  **FAIL if:** any failure line, a PASS naming fewer than 13 controls, a PASS whose list omits the
+  recall control, or a self-test that needs a live cluster. **This row grades the INSTRUMENT, not the
+  product** — an S-10 failure is reported as an instrument failure (G-315), and the QA Expert repairs
+  it; it is never recorded as a product FAIL. The recall action was authored in the planning round by
+  the QA Expert, who holds no `powershell` grant, so **this row is its first execution**.
+
+- [ ] **S-11: a recall answers, and the two empty worlds are distinguishable — the fast probe.**
+  **Leg A (`Present`):** with the app up and a corpus present (`-Action Seed -Project qa-3143-probe`
+  seeds a row whose excerpt carries `rtdb-ingest-classifier`), run
+  `-Action Recall -Project qa-3143-probe -Query "rtdb ingest classifier"`.
+  **EXPECTED:** exactly ONE reply line, `state:"Present"`, `count >= 1`, a `RECALL_READ … ids=` list
+  that is non-empty, and every id present with that `project_id` in `memory_records`.
+  **Leg B (`Absent`):** the same call against a project that exists but holds no matching row (a
+  second seed project with `-Shape template` and a query for a term only the first project carries).
+  **EXPECTED:** `state:"Absent"`, `count:0`, `ids=` empty, and **no** block/row content.
+  **FAIL if:** no reply (the pipe or the variant is not dispatched), an unparseable line, an
+  `Unreachable` while the cluster is up (that would be a real outage or a wiring defect), a `Present`
+  with zero rows, or Leg A/Leg B returning the same state.
+  **This is the row that catches "the tool was built and the command was never dispatched".**
+
+## Smoke-level pass/fail (M2b)
+
+PASS = S-10 green **and** S-11 both legs green, with both reply lines quoted. A self-test failure, an
+unwired variant, a `Present` with zero rows, an `Unreachable` with the cluster up, or any unbounded
+wait = **FAIL**. A smoke PASS is never evidence for AC-2 (that is `functional.md` F-52, a real
+session calling the tool), for the four-state honesty (F-55/F-57) or for the provenance claim (F-53).
+
