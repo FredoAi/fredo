@@ -617,6 +617,234 @@ impl HumanIntervention {
 }
 
 
+// ── #3452 — the operator's gate, the two throughputs and the named WIP set ───
+//
+// Pure, unit-tested derivations so `health.rs` has ONE binding per figure and the
+// human and JSON renderings of a measure are built from the same struct — they
+// cannot drift. The one-true literal block below is the ONLY spelling of every
+// meaning/source string used in BOTH renderings (`health.rs` imports these).
+
+/// The record files every new/changed figure is derived from (R-5.4).
+pub(crate) const RECORD_SOURCE: &str = ".opencode/state/issues/*.jsonl";
+
+/// The span the awaiting-operator measure names (R-1.1/R-1.2).
+pub(crate) const AWAITING_OPERATOR_SPAN: &str = "backlog -> planning";
+
+/// The unit the awaiting-operator measure names (R-1.1).
+pub(crate) const AWAITING_OPERATOR_UNIT: &str = "hours";
+
+/// What the awaiting-operator figure IS and IS NOT (R-6.1/R-6.2).
+pub(crate) const AWAITING_OPERATOR_MEANING: &str = "the operator's intentional dwell between backlog and planning while a planned item waits for the operator to start implementation; not a defect, not pipeline-active time; included in wall-clock throughput; excluded from pipeline-active throughput, cycle time and Little's Law";
+
+/// What the wall-clock throughput figure means — includes the gate (R-2.4/R-6.1).
+pub(crate) const THROUGHPUT_WALL_MEANING: &str = "wall-clock throughput: spec issues divided by the arrival-window hours (first event of the earliest spec -> first event of the last-arriving spec); INCLUDES awaiting-operator time";
+
+/// What the pipeline-active throughput figure means — excludes the gate (R-2.4/R-6.1).
+pub(crate) const THROUGHPUT_ACTIVE_MEANING: &str = "pipeline-active throughput: completed specs divided by the hours during which at least one completed spec was in a planning -> terminal span (union of the completed specs' planning -> terminal intervals); EXCLUDES awaiting-operator time";
+
+/// What the cycle-time figure means — excludes the gate (R-6.1).
+pub(crate) const CYCLE_MEANING: &str = "cycle time W: mean per-spec hours from phase.started planning to the terminal event (close-issue or a passing audit.verdict) over completed specs; EXCLUDES awaiting-operator time";
+
+/// The cycle window's literal name (R-4.2's `little_law.cycle_window`).
+pub(crate) const CYCLE_WINDOW: &str = "planning -> terminal";
+
+/// What the Little's Law rate input means — the pipeline-active rate (R-4.1/R-6.1).
+pub(crate) const RATE_MEANING: &str = "lambda rate: completed specs divided by the pipeline-active window hours; EXCLUDES awaiting-operator time; identical to throughput_pipeline_active_per_hr";
+
+/// What the WIP set means — and that the gate is excluded from it (R-3.4/R-6.1).
+pub(crate) const WIP_MEANING: &str = "in-flight specs: spec issues whose latest phase.started is planning, implementation, testing or audit and which carry no terminal event (close-issue or a passing audit.verdict); awaiting-operator specs (latest phase.started backlog) are excluded";
+
+
+/// R-1 — the operator's gate, read from the SAME dwell vector as the queue wait
+/// (`phase.started backlog -> phase.started planning`; one vector, two views).
+///
+/// An anchor-less spec is EXCLUDED by the vector and never folded in as a 0 h
+/// dwell: an empty vector is `hrs: None` + `state: "unestablished"`, never `0.0`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AwaitingOperator {
+    pub(crate) hrs: Option<f64>,
+    pub(crate) measured_specs: usize,
+}
+
+
+impl AwaitingOperator {
+    /// From the shared dwell vector: mean over the anchor-bearing specs, or `None`
+    /// over a zero population (the four-state rule: null + state, never a 0).
+    pub(crate) fn from_waits(waits: &[f64]) -> Self {
+        let n = waits.len();
+        let hrs = if n == 0 { None } else { Some(waits.iter().sum::<f64>() / n as f64) };
+        AwaitingOperator { hrs, measured_specs: n }
+    }
+
+    pub(crate) fn state(&self) -> &'static str {
+        if self.hrs.is_some() { "present" } else { "unestablished" }
+    }
+
+    pub(crate) fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "hrs": self.hrs,
+            "meaning": AWAITING_OPERATOR_MEANING,
+            "measured_specs": self.measured_specs,
+            "source": RECORD_SOURCE,
+            "span": AWAITING_OPERATOR_SPAN,
+            "state": self.state(),
+            "unit": AWAITING_OPERATOR_UNIT,
+        })
+    }
+
+    /// Two arms with pinned shapes: the measured line names unit, population, span
+    /// and meaning; the unmeasured line prints `n/a` with the 0 population and
+    /// `not 0h` — never a fabricated figure.
+    pub(crate) fn human_lines(&self) -> Vec<String> {
+        match self.hrs {
+            Some(hrs) => vec![format!(
+                "Awaiting operator: {:.1}h avg ({}, {} measured specs) — {} [record: {}]",
+                hrs, AWAITING_OPERATOR_SPAN, self.measured_specs, AWAITING_OPERATOR_MEANING, RECORD_SOURCE
+            )],
+            None => vec![format!(
+                "Awaiting operator: n/a ({}, 0 measured specs) — no spec carries both a backlog anchor and a planning start; the operator's intentional dwell is unmeasured, not 0h [record: {}]",
+                AWAITING_OPERATOR_SPAN, RECORD_SOURCE
+            )],
+        }
+    }
+}
+
+
+/// R-2.4 — pipeline-active throughput: completed specs over the UNION of each
+/// completed spec's `[phase.started planning, terminal]` interval.
+///
+/// Overlapping intervals are merged (an overlap is counted once); disjoint
+/// intervals keep their gap uncounted. The union is positive for any completed
+/// spec, so `completed_specs >= 1` always yields a measured rate — the Little's
+/// Law verdict floor (`>= 2`) is NOT part of this type.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PipelineActiveThroughput {
+    pub(crate) per_hr: Option<f64>,
+    pub(crate) window_hrs: Option<f64>,
+    pub(crate) specs: usize,
+}
+
+
+impl PipelineActiveThroughput {
+    /// Fold a slice of `(planning_start_secs, terminal_secs)` intervals: merge
+    /// overlaps, sum the merged lengths / 3600, divide the spec count by that
+    /// window. Zero intervals → all `None` + `unestablished`, never a 0.0.
+    pub(crate) fn from_intervals(intervals: &[(i64, i64)]) -> Self {
+        let specs = intervals.len();
+        if specs == 0 {
+            return PipelineActiveThroughput { per_hr: None, window_hrs: None, specs: 0 };
+        }
+        let mut sorted: Vec<(i64, i64)> = intervals.to_vec();
+        sorted.sort_by_key(|&(start, end)| (start, end));
+        let mut union_secs: i64 = 0;
+        let mut current: Option<(i64, i64)> = None;
+        for (start, end) in sorted {
+            if end <= start { continue; }
+            match current {
+                None => current = Some((start, end)),
+                Some((cur_start, cur_end)) => {
+                    if start <= cur_end {
+                        current = Some((cur_start, cur_end.max(end)));
+                    } else {
+                        union_secs += cur_end - cur_start;
+                        current = Some((start, end));
+                    }
+                }
+            }
+        }
+        if let Some((cur_start, cur_end)) = current { union_secs += cur_end - cur_start; }
+        if union_secs <= 0 {
+            return PipelineActiveThroughput { per_hr: None, window_hrs: None, specs };
+        }
+        let window_hrs = union_secs as f64 / 3600.0;
+        PipelineActiveThroughput {
+            per_hr: Some(specs as f64 / window_hrs),
+            window_hrs: Some(window_hrs),
+            specs,
+        }
+    }
+
+    pub(crate) fn state(&self) -> &'static str {
+        if self.per_hr.is_some() { "present" } else { "unestablished" }
+    }
+
+    /// The six flat health leaves (the `throughput_pipeline_active_*` family) in
+    /// the published contract — merged into the health report map directly.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "throughput_pipeline_active_meaning": THROUGHPUT_ACTIVE_MEANING,
+            "throughput_pipeline_active_per_hr": self.per_hr,
+            "throughput_pipeline_active_source": RECORD_SOURCE,
+            "throughput_pipeline_active_specs": self.specs,
+            "throughput_pipeline_active_state": self.state(),
+            "throughput_pipeline_active_window_hrs": self.window_hrs,
+        })
+    }
+
+    pub(crate) fn human_lines(&self) -> Vec<String> {
+        match (self.per_hr, self.window_hrs) {
+            (Some(per_hr), Some(window_hrs)) => vec![format!(
+                "Throughput (pipeline-active, excludes awaiting-operator): {:.3} issues/hr ({} completed specs over {:.1}h pipeline-active window — union of each completed spec's planning -> terminal interval) — {} [record: {}]",
+                per_hr, self.specs, window_hrs, THROUGHPUT_ACTIVE_MEANING, RECORD_SOURCE
+            )],
+            _ => vec![format!(
+                "Throughput (pipeline-active, excludes awaiting-operator): unmeasured (0 completed specs — no pipeline-active window) — {} [record: {}]",
+                THROUGHPUT_ACTIVE_MEANING, RECORD_SOURCE
+            )],
+        }
+    }
+}
+
+
+/// R-3 — the named WIP set: `(issue_id, latest_phase_started)` pairs already
+/// filtered to the active four phases with no terminal event, sorted ascending by
+/// NUMERIC issue id (never read_dir order; unequal-length ids must not sort
+/// lexicographically). An empty set is an established `0`, never `n/a`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WipSet {
+    entries: Vec<(String, String)>,
+}
+
+
+impl WipSet {
+    pub(crate) fn new(pairs: Vec<(String, String)>) -> Self {
+        let mut entries = pairs;
+        entries.sort_by(|a, b| match (a.0.parse::<u128>(), b.0.parse::<u128>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+            (Err(_), Err(_)) => a.0.cmp(&b.0),
+        });
+        WipSet { entries }
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// `[{"issue": "<id>", "phase": "<phase>"}]` in the same order as the human
+    /// member lines; `[]` when the set is empty.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        serde_json::Value::Array(
+            self.entries.iter().map(|(issue, phase)| serde_json::json!({
+                "issue": issue,
+                "phase": phase,
+            })).collect(),
+        )
+    }
+
+    /// The `WIP:` header (with the meaning literal) + one `  #<issue>  <phase>`
+    /// line per entry. Empty: the header alone, with the literal `0`.
+    pub(crate) fn human_lines(&self) -> Vec<String> {
+        let mut lines = vec![format!("WIP: {} in flight — {}", self.count(), WIP_MEANING)];
+        for (issue, phase) in &self.entries {
+            lines.push(format!("  #{}  {}", issue, phase));
+        }
+        lines
+    }
+}
+
+
 // ── Tests — the four KPIs' arithmetic, executable without a harness ──────────
 
 #[cfg(test)]
@@ -1023,5 +1251,182 @@ mod tests {
         let clean = HumanIntervention { denominator: 4, ..empty.clone() };
         assert_eq!(clean.rate(), Some(0.0));
         assert_eq!(clean.state(), "present");
+    }
+
+    // ── #3452 — awaiting-operator, pipeline-active throughput, WIP set ──
+
+    #[test]
+    fn new_measures_literal_block_matches_the_published_contract() {
+        assert_eq!(RECORD_SOURCE, ".opencode/state/issues/*.jsonl");
+        assert_eq!(AWAITING_OPERATOR_SPAN, "backlog -> planning");
+        assert_eq!(AWAITING_OPERATOR_UNIT, "hours");
+        assert_eq!(CYCLE_WINDOW, "planning -> terminal");
+        assert!(AWAITING_OPERATOR_MEANING.contains("intentional dwell"));
+        assert!(AWAITING_OPERATOR_MEANING.contains("not a defect"));
+        assert!(THROUGHPUT_WALL_MEANING.contains("INCLUDES awaiting-operator time"));
+        assert!(THROUGHPUT_ACTIVE_MEANING.contains("EXCLUDES awaiting-operator time"));
+        assert!(CYCLE_MEANING.contains("EXCLUDES awaiting-operator time"));
+        assert!(RATE_MEANING.contains("EXCLUDES awaiting-operator time"));
+        assert!(WIP_MEANING.contains("awaiting-operator specs (latest phase.started backlog) are excluded"));
+    }
+
+    #[test]
+    fn awaiting_operator_present_renders_unit_population_span_and_meaning() {
+        let ao = AwaitingOperator::from_waits(&[2.0, 4.0]);
+        assert_eq!((ao.measured_specs, ao.hrs, ao.state()), (2, Some(3.0), "present"));
+        let line = format!(
+            "Awaiting operator: 3.0h avg (backlog -> planning, 2 measured specs) — {} [record: .opencode/state/issues/*.jsonl]",
+            AWAITING_OPERATOR_MEANING
+        );
+        assert_eq!(ao.human_lines(), vec![line.clone()]);
+        // R-6.1: the human meaning clause and the JSON meaning are the SAME literal.
+        assert!(line.contains(AWAITING_OPERATOR_MEANING));
+        let j = ao.json();
+        let obj = j.as_object().expect("awaiting_operator json object");
+        assert_eq!(obj.len(), 7, "exactly the published 7 keys");
+        assert_eq!(j["hrs"].as_f64(), Some(3.0));
+        assert_eq!(j["meaning"], serde_json::Value::from(AWAITING_OPERATOR_MEANING));
+        assert_eq!(j["measured_specs"], serde_json::Value::from(2));
+        assert_eq!(j["source"], serde_json::Value::from(RECORD_SOURCE));
+        assert_eq!(j["span"], serde_json::Value::from(AWAITING_OPERATOR_SPAN));
+        assert_eq!(j["state"], serde_json::Value::from("present"));
+        assert_eq!(j["unit"], serde_json::Value::from(AWAITING_OPERATOR_UNIT));
+    }
+
+    #[test]
+    fn awaiting_operator_unmeasured_is_null_and_never_zero_hours() {
+        let ao = AwaitingOperator::from_waits(&[]);
+        assert_eq!((ao.measured_specs, ao.hrs, ao.state()), (0, None, "unestablished"));
+        assert_eq!(
+            ao.human_lines(),
+            vec![format!(
+                "Awaiting operator: n/a (backlog -> planning, 0 measured specs) — no spec carries both a backlog anchor and a planning start; the operator's intentional dwell is unmeasured, not 0h [record: {}]",
+                RECORD_SOURCE
+            )]
+        );
+        assert!(!ao.human_lines()[0].contains("0.0h"));
+        let j = ao.json();
+        assert!(j["hrs"].is_null(), "an unestablished figure is null, never 0.0");
+        assert_eq!(j["measured_specs"], serde_json::Value::from(0));
+        assert_eq!(j["state"], serde_json::Value::from("unestablished"));
+        assert_eq!(j["span"], serde_json::Value::from(AWAITING_OPERATOR_SPAN));
+        assert_eq!(j["unit"], serde_json::Value::from(AWAITING_OPERATOR_UNIT));
+    }
+
+    #[test]
+    fn pipeline_active_throughput_union_merges_overlaps_and_keeps_disjoint_gaps() {
+        // Overlapping pair: 1 h + 1 h sharing 0.5 h -> union 1.5 h, NOT raw sum 2.0 h.
+        let overlapping = PipelineActiveThroughput::from_intervals(&[(0, 3600), (1800, 5400)]);
+        assert_eq!(overlapping.specs, 2);
+        assert_eq!(overlapping.window_hrs, Some(1.5));
+        assert_eq!(overlapping.per_hr, Some(2.0 / 1.5));
+        assert_eq!(overlapping.state(), "present");
+        // Nested interval: the inner one adds nothing to the union.
+        let nested = PipelineActiveThroughput::from_intervals(&[(0, 7200), (1800, 3600)]);
+        assert_eq!(nested.window_hrs, Some(2.0));
+        assert_eq!(nested.per_hr, Some(1.0));
+        // Disjoint intervals: the union equals the sum; the gap between them is not counted.
+        let disjoint = PipelineActiveThroughput::from_intervals(&[(0, 3600), (7200, 10800)]);
+        assert_eq!(disjoint.window_hrs, Some(2.0));
+        assert_eq!(disjoint.per_hr, Some(1.0));
+        // All-disjoint control: 3 x 1 h end-to-end -> 3.0 h, rate 1.0/hr.
+        let three = PipelineActiveThroughput::from_intervals(&[(0, 3600), (3600, 7200), (7200, 10800)]);
+        assert_eq!(three.window_hrs, Some(3.0));
+        assert_eq!(three.per_hr, Some(1.0));
+        // Unordered input gives the same union as sorted input.
+        let unsorted = PipelineActiveThroughput::from_intervals(&[(7200, 10800), (0, 3600), (3600, 7200)]);
+        assert_eq!(unsorted, three);
+    }
+
+    #[test]
+    fn pipeline_active_throughput_single_completed_spec_is_still_measured() {
+        // The rate is defined at one completed spec; the Little's Law verdict floor
+        // (>= 2 completed specs) is NOT part of this type.
+        let one = PipelineActiveThroughput::from_intervals(&[(0, 7200)]);
+        assert_eq!((one.specs, one.window_hrs, one.per_hr), (1, Some(2.0), Some(0.5)));
+        assert_eq!(one.state(), "present");
+        assert_eq!(
+            one.human_lines(),
+            vec![format!(
+                "Throughput (pipeline-active, excludes awaiting-operator): 0.500 issues/hr (1 completed specs over 2.0h pipeline-active window — union of each completed spec's planning -> terminal interval) — {} [record: {}]",
+                THROUGHPUT_ACTIVE_MEANING, RECORD_SOURCE
+            )]
+        );
+    }
+
+    #[test]
+    fn pipeline_active_throughput_unmeasured_arm_is_null_and_never_zero() {
+        let none = PipelineActiveThroughput::from_intervals(&[]);
+        assert_eq!((none.specs, none.window_hrs, none.per_hr), (0, None, None));
+        assert_eq!(none.state(), "unestablished");
+        assert_eq!(
+            none.human_lines(),
+            vec![format!(
+                "Throughput (pipeline-active, excludes awaiting-operator): unmeasured (0 completed specs — no pipeline-active window) — {} [record: {}]",
+                THROUGHPUT_ACTIVE_MEANING, RECORD_SOURCE
+            )]
+        );
+        let j = none.json();
+        assert_eq!(j.as_object().map(|o| o.len()), Some(6), "exactly the published 6 leaves");
+        assert!(j["throughput_pipeline_active_per_hr"].is_null());
+        assert!(j["throughput_pipeline_active_window_hrs"].is_null());
+        assert_eq!(j["throughput_pipeline_active_specs"], serde_json::Value::from(0));
+        assert_eq!(j["throughput_pipeline_active_state"], serde_json::Value::from("unestablished"));
+        assert_eq!(j["throughput_pipeline_active_meaning"], serde_json::Value::from(THROUGHPUT_ACTIVE_MEANING));
+        assert_eq!(j["throughput_pipeline_active_source"], serde_json::Value::from(RECORD_SOURCE));
+    }
+
+    #[test]
+    fn pipeline_active_throughput_json_leaves_carry_the_measured_values() {
+        let three = PipelineActiveThroughput::from_intervals(&[(0, 3600), (3600, 7200), (7200, 10800)]);
+        let j = three.json();
+        assert_eq!(j["throughput_pipeline_active_per_hr"].as_f64(), Some(1.0));
+        assert_eq!(j["throughput_pipeline_active_window_hrs"].as_f64(), Some(3.0));
+        assert_eq!(j["throughput_pipeline_active_specs"], serde_json::Value::from(3));
+        assert_eq!(j["throughput_pipeline_active_state"], serde_json::Value::from("present"));
+        assert_eq!(j["throughput_pipeline_active_meaning"], serde_json::Value::from(THROUGHPUT_ACTIVE_MEANING));
+        assert_eq!(j["throughput_pipeline_active_source"], serde_json::Value::from(RECORD_SOURCE));
+    }
+
+    #[test]
+    fn wip_set_sorts_numerically_and_renders_member_lines() {
+        let wip = WipSet::new(vec![
+            ("10".to_string(), "planning".to_string()),
+            ("9".to_string(), "implementation".to_string()),
+            ("100".to_string(), "testing".to_string()),
+            ("2".to_string(), "audit".to_string()),
+        ]);
+        assert_eq!(wip.count(), 4);
+        let j = wip.json();
+        let arr = j.as_array().expect("in_flight json array");
+        assert_eq!(arr.len(), 4);
+        // Numeric ascending — the unequal-length pair ("9", "10") proves numeric over lexical.
+        assert_eq!(arr[0], serde_json::json!({"issue": "2", "phase": "audit"}));
+        assert_eq!(arr[1], serde_json::json!({"issue": "9", "phase": "implementation"}));
+        assert_eq!(arr[2], serde_json::json!({"issue": "10", "phase": "planning"}));
+        assert_eq!(arr[3], serde_json::json!({"issue": "100", "phase": "testing"}));
+        // Exactly the two published keys per element.
+        for el in arr {
+            assert_eq!(el.as_object().map(|o| o.len()), Some(2));
+        }
+        let lines = wip.human_lines();
+        assert_eq!(lines.len(), 5, "header + one member line per entry");
+        assert_eq!(lines[0], format!("WIP: 4 in flight — {}", WIP_MEANING));
+        assert_eq!(lines[1], "  #2  audit");
+        assert_eq!(lines[2], "  #9  implementation");
+        assert_eq!(lines[3], "  #10  planning");
+        assert_eq!(lines[4], "  #100  testing");
+    }
+
+    #[test]
+    fn wip_set_empty_renders_an_established_zero_with_no_members() {
+        let empty = WipSet::new(Vec::new());
+        assert_eq!(empty.count(), 0);
+        assert_eq!(empty.json(), serde_json::json!([]));
+        assert_eq!(
+            empty.human_lines(),
+            vec![format!("WIP: 0 in flight — {}", WIP_MEANING)],
+            "the literal 0 with no member lines — never blank or n/a"
+        );
     }
 }
