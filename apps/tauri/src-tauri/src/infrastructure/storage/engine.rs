@@ -600,12 +600,16 @@ CREATE INDEX IF NOT EXISTS idx_metrics_name_time ON telemetry_metrics(metric_nam
 ///   `(project_id, content_key)`, the aggregate-delete key that makes a delete
 ///   survive a re-projection (AC-3).
 /// - `distilled_text` / `embedding` / `embedding_model` are declared NOW and left
-///   unpopulated by this slice, so the read-path slice (#3143) needs no migration.
+///   unpopulated — nothing fills them yet, and #3448 adds no row migration (its
+///   only schema statement is the idempotent additive GIN index below).
 /// - `tsv` is a `STORED` generated column over `text` (the pinned PostgreSQL
 ///   **18.6.0** accepts it: `to_tsvector(regconfig, text)` is IMMUTABLE, which a
-///   generated expression requires). No query executes it in this slice. Named
-///   fallback if a target ever rejects the generated form: declare a plain
-///   nullable `tsv tsvector` and leave it unpopulated (the slice never reads it).
+///   generated expression requires). The recall query (`MEMORY_SEARCH_SQL` in
+///   `storage/memory_store.rs`) is its FIRST consumer, served by
+///   `idx_memory_records_tsv_gin`. Named fallback if a target ever rejects the
+///   generated form: declare a plain nullable `tsv tsvector` and leave it
+///   unpopulated — the recall path would then answer `Absent` for every query
+///   until a writer populated it.
 ///
 /// `IF NOT EXISTS` on every statement is what makes the initializer idempotent:
 /// a second startup re-runs this text as a no-op (AC-9).
@@ -639,6 +643,7 @@ CREATE TABLE IF NOT EXISTS memory_records (
 CREATE INDEX IF NOT EXISTS idx_memory_records_project ON memory_records(project_id, kind);
 CREATE INDEX IF NOT EXISTS idx_memory_records_scope   ON memory_records(project_id, scope_session_id);
 CREATE INDEX IF NOT EXISTS idx_memory_records_content ON memory_records(project_id, content_key);
+CREATE INDEX IF NOT EXISTS idx_memory_records_tsv_gin ON memory_records USING GIN (tsv);
 CREATE TABLE IF NOT EXISTS memory_tombstones (
     project_id   TEXT NOT NULL,
     content_key  TEXT NOT NULL,
@@ -1249,7 +1254,9 @@ mod tests {
         // The provenance array defaults to '{}' and the writer REFUSES an empty
         // array (a '{}' row is the untraceable memory AC-1 forbids).
         assert!(ddl.contains("source_span_ids TEXT[] NOT NULL DEFAULT '{}'"));
-        // Declared now, unpopulated in this slice, so #3143 needs no migration.
+        // Declared now and unpopulated — nothing fills them, and the recall slice
+        // (#3448) adds no row migration: its only schema statement is the
+        // idempotent additive GIN index over `tsv`.
         for column in [
             "distilled_text TEXT",
             "embedding BYTEA",
@@ -1258,23 +1265,35 @@ mod tests {
             assert!(ddl.contains(column), "missing declared-now column {column}");
         }
         // The generated full-text column (STORED is accepted by the pinned PG
-        // 18.6.0: to_tsvector(regconfig, text) is IMMUTABLE). No query uses it.
+        // 18.6.0: to_tsvector(regconfig, text) is IMMUTABLE). The recall query
+        // (`MEMORY_SEARCH_SQL`) is its FIRST consumer, served by
+        // `idx_memory_records_tsv_gin`.
         assert!(
             ddl.contains(
                 "tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(text,''))) STORED,"
             ),
             "the tsv column must be a STORED generated column"
         );
+        // The EXACT index set (G-590): the three btrees plus #3448's GIN index over
+        // the STORED tsv. A fifth index, or a dropped one, reddens here — this loop
+        // and the count below are the set's only consumers.
         for index in [
             "idx_memory_records_project",
             "idx_memory_records_scope",
             "idx_memory_records_content",
+            "idx_memory_records_tsv_gin",
         ] {
             assert!(
                 ddl.contains(&format!("CREATE INDEX IF NOT EXISTS {index}")),
                 "missing index {index}"
             );
         }
+        // The GIN index is GIN over `tsv` — no operator class needed for `@@`, and
+        // a btree spelling here would not serve the recall predicate at all.
+        assert!(
+            ddl.contains("idx_memory_records_tsv_gin ON memory_records USING GIN (tsv)"),
+            "the recall index must be GIN over the tsv column"
+        );
     }
 
     #[test]
@@ -1282,7 +1301,12 @@ mod tests {
         // Every statement is IF NOT EXISTS, so running the initializer twice (two
         // startups on one cluster, AC-9) is a no-op. A bare CREATE would redden.
         assert_eq!(PG_MEMORY_DDL.matches("CREATE TABLE IF NOT EXISTS").count(), 2);
-        assert_eq!(PG_MEMORY_DDL.matches("CREATE INDEX IF NOT EXISTS").count(), 3);
+        let index_count = PG_MEMORY_DDL.matches("CREATE INDEX IF NOT EXISTS").count();
+        println!("PG_MEMORY_DDL index statements: {index_count}");
+        assert_eq!(
+            index_count, 4,
+            "three btree indexes + #3448's GIN index (was 3 before it landed)"
+        );
         assert_eq!(
             PG_MEMORY_DDL.matches("CREATE TABLE ").count(),
             PG_MEMORY_DDL.matches("CREATE TABLE IF NOT EXISTS").count(),
