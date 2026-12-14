@@ -818,7 +818,10 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
 The **third** row set in this one folder: the `memory_recall` plugin tool, the
 `CliCommand::MemoryRecall` variant on the SHIPPED pipe, the project-scoped lexical search
 (`MEMORY_SEARCH_SQL`) over the **stored** `tsv` served by a new GIN index, the four-state honest
-answer, the per-row provenance, and the `memory.enabled` default flipped to `"true"`.
+answer, the per-row provenance, and the `memory.enabled` **toggle proved in BOTH directions with the
+registered default HELD at `"false"`** — an operator decision pending a design review, **not** an
+unfinished flip (F-72, R-32). No production behaviour change ships for the toggle; the pull tier is
+reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever it has today.
 
 > **Row ids are PROVISIONAL** (G-549): they continue this suite's tail at `F-46`, read on the
 > `spec/3448` planning tree at tip `05c8db3`. Re-read the tail before executing; a spec that landed
@@ -870,8 +873,14 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   Both `-Prompt` and `-OtlpEndpoint` are mandatory; the endpoint MUST be the **gRPC** port (the
   plugin wires gRPC exporters and a gRPC exporter aimed at the HTTP port fails **silently** —
   #3142's F-16).
-- **The toggle:** `dev-env.ps1 … -EnvVar "FREDO_MEMORY_ENABLED=0"` / `=1`. With no `-EnvVar` the
-  registered default (`"true"` after ST-4) applies — that is F-72's reading.
+- **The toggle:** `dev-env.ps1 … -EnvVar "FREDO_MEMORY_ENABLED=0"` / `=1`. **The registered default
+  is `"false"` by operator decision pending a design review (F-72)**, so an UNSET boot is the OFF
+  world: the handler answers `Unestablished{reason:"off"}` before any read. Therefore **every case
+  below that expects a read state (`Present`/`Absent`), `Unreachable`, or `Unestablished{scope}`
+  runs on a boot brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`** — a reading taken on an unset
+  boot is the off answer, not that row's subject, and is **NOT** a product FAIL. The exceptions are
+  the rows that grade the off world itself (F-57's `off` arm, F-72 legs (i)/(iii)): those run on
+  `=0`, or on the unset boot, and expect the off answer explicitly.
 
 ## The evidence channels (quote these, verbatim)
 
@@ -928,6 +937,10 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Drive (the discriminating one):** with the app running and the cluster **stopped**
   (`-Action StopDb`), call `-Action Recall -Project unscoped -Query "rtdb ingest classifier"`; then in
   the SAME down window call it with a **real** project id.
+  **Toggle (this row is VOID on an unset boot):** both calls run on an env brought up with
+  `-EnvVar "FREDO_MEMORY_ENABLED=1"`. The registered default is `"false"` (F-72), so an unset boot
+  answers the OFF world and neither the scope decision nor the read this row discriminates would be
+  reached — a reading taken there is the toggle, not this row, and must not be recorded as a FAIL.
   **EXPECTED:** the `'unscoped'` call reads `state:"Unestablished"` with `reason:"scope"` — **not**
   `Unreachable`, because a rejected scope is decided BEFORE any read — and the real-id call reads
   `Unreachable`. With the cluster up the `'unscoped'` call reads the same `Unestablished{scope}`, and
@@ -957,6 +970,9 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   (`SELECT count(*) FROM memory_records WHERE project_id='<A>'` ≥ 1); session ② in the SAME
   directory gets *"What do you know about the rtdb-ingest-classifier? Use what earlier sessions
   learned about this repository."* — the prompt names the **area**, never the tool.
+  **Toggle:** both sessions run on an env brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`. With
+  the registered default `"false"` (F-72) an unset boot renders `Off`, so no signpost can appear and
+  a 0-call reading there would be a **false FAIL of AC-2**.
   **EXPECTED:** the render record for session ② reads `Present` with `tags >= 1` and the corpus tag
   among them (quote it); ≥1 `fredo::memory::recall` diagnostic carrying that `session_id`
   (**mandatory**); **and**, where the host emits `session.tool.*` for plugin-provided tools, ≥1
@@ -1037,6 +1053,11 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Drive:** collect four readings from the shipped path (no hand-built payload anywhere): `Present`
   (F-47), `Absent` (F-49), `Unreachable` (F-55's pipe reply), and **both** `Unestablished` arms —
   `off` (`FREDO_MEMORY_ENABLED=0`, one recall) and `scope` (F-50).
+  **Boots (the default is HELD at `"false"` — F-72):** `Present`, `Absent`, `Unreachable` and
+  `Unestablished{scope}` come from a boot with `-EnvVar "FREDO_MEMORY_ENABLED=1"`. The `off` arm is
+  the `=0` boot; because the registered default is `"false"`, an **unset** boot is a second legitimate
+  source of the SAME off reading — quote which boot produced it, and do not treat the unset boot's
+  `off` as a missing `Present`.
   **EXPECTED:** five readings, four distinct `state` tokens, and both `Unestablished` readings
   carrying a **different `reason`** (`off` vs `scope`) — the two are never told apart by the state
   token alone; `rows:[]` for every non-`Present` reading; the `Unreachable` message contains neither
@@ -1221,16 +1242,58 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   reading about a marker that was genuinely in flight.
   **Owner:** ST-3.
 
-- [ ] **F-72 (ST-4 toggle) — `[structural + live]` the registered default is `"true"`, through ONE literal, and the absent-value rule is unchanged.**
-  **Structural:** `MEMORY_ENABLED_DEFAULT = "true"` exists and `lib.rs` registers the CONSTANT (no
-  prose literal at the call site); the `setting_is_on(None) == false` pin is **green and unmodified**.
-  **Live:** boot with **no** `-EnvVar`; one recall in a project with a corpus → a READ state
-  (`Present`/`Absent`) whose diagnostic carries `reason` **absent**; then boot with
-  `FREDO_MEMORY_ENABLED=0` and the same call → `Unestablished{off}`.
-  **EXPECTED:** the fresh boot does not answer `Unestablished{off}`; the `=0` boot does.
-  **FAIL if:** the fresh-boot reading carries `reason: off`, or the absent-value pin was edited.
+- [ ] **F-72 (ST-4 toggle) — `[structural + live]` the registered default is `"false"` BY OPERATOR DECISION, and the toggle is proved in BOTH directions with no production behaviour change.**
+  **The decision this row encodes — do not "finish" it.** The default is off **by operator decision
+  pending a design review**, not because the flip is unfinished work. Two readings are therefore
+  wrong and this row says so in those words: a tester who reads `"false"` as a missing change, and a
+  verdict that asks for `"true"`.
+  **Structural (committed source, quoted verbatim):**
+  (a) `lib.rs:637` registers `MEMORY_ENABLED_KEY` with the literal `"false"` —
+  `store_ref.register_default(MEMORY_ENABLED_KEY, "false");` — and **no** `MEMORY_ENABLED_DEFAULT`
+  constant carrying `"true"` exists anywhere under `apps/tauri/src-tauri/src/**` (quote the search's
+  scanned / hit counts). **FAIL if** the registered value is anything but `"false"`, or if a
+  `"true"`-valued constant is registered in its place.
+  (b) the comment block above that call (today `lib.rs:630-636`) records the decision — the default
+  stays `"false"` **pending a design review** — rather than describing the flip as owed work the
+  next reader should complete. Quote it. **FAIL if** the source still advertises the flip as pending
+  work with no decision attached.
+  (c) `memory_read.rs:209-210` still reads `the registered default is "false"` — the resolver's own
+  doc sentence is TRUE and must stay **byte-identical** (R-28 names the ONE hunk in that file this
+  slice may move, and this is not it).
+  **Unit pins (ST-4's, in `memory_read.rs`'s `#[cfg(test)]`; run `cargo test --locked --lib` and
+  quote `running N tests` / `N passed` with N ≥ 1):** `setting_is_on(None) == false` — the pin whose
+  message must NAME the operator decision (quote the assert's message text); `setting_is_on(Some("true")) == true`;
+  `setting_is_on(Some("false")) == false`; `setting_is_on(Some("  TRUE  ")) == true` (the
+  case/whitespace rule unchanged); `memory_enabled` with the override unset: setting `Some("true")`
+  → `true`, setting `None` → `false`; with `FREDO_MEMORY_ENABLED=1`: setting `None`/`Some("false")`
+  → `true`; with `FREDO_MEMORY_ENABLED=0`: setting `Some("true")` → `false`. **FAIL if** a named pin
+  is absent (a **deliverable gap naming ST-4** — the tester never hand-writes it), red, or if the
+  green exit came from a filter that matched zero tests.
+  **Live — three boots over ONE env, `-Action Recall -Project <A> -Query "rtdb ingest classifier"`
+  where A's corpus holds `rtdb-ingest-classifier`:**
+  (i) **no `-EnvVar`** → `state:"Unestablished"` with `reason:"off"`; quote the reply line. **Not**
+  `Absent` and **not** `Present`: `off` says memory was never established, `Absent` says the store
+  was consulted and matched nothing, and conflating the two is the defect this row exists to catch.
+  The block path in the same window answers `state:"Off"` with **no** `block` key.
+  (ii) `-EnvVar "FREDO_MEMORY_ENABLED=1"` → a READ state, `Present` (A's corpus matches) or `Absent`
+  (it does not), and **never** `Unestablished{off}`; quote it. The block path in the same window
+  renders `state=Present` with a `block` key.
+  (iii) `-EnvVar "FREDO_MEMORY_ENABLED=0"` → `Unestablished{reason:"off"}` again; quote it.
+  **EXPECTED:** (i) and (iii) agree with each other and with the registered default; (ii) differs
+  from both; every reading came from the SHIPPED pipe, never a hand-built payload.
+  **FAIL if:** a fresh boot with **no** override is not off; the off answer is rendered as `Absent`
+  (or as a `Present` with zero rows); `=1` still returns the off answer; or `=0` returns a read state.
+  **Disclosure, so the override clause is not overstated (G-583):** no shipped surface writes a
+  persisted `memory.enabled = "true"` in this slice — the settings UI is M3 and `telemetry-query`
+  refuses DML — so the *setting ON + `FREDO_MEMORY_ENABLED=0` → off* half of "the override beats the
+  setting in both directions" is graded by the **unit pin** above, not by a live boot. Record that
+  rather than claiming a live reading; the live half grades *default-off + `=1` → on* and
+  *default-off + `=0` → off*.
   **Preservation, quoted so nobody "fixes" it:** an absent/unreadable persisted value is still
-  fail-closed OFF. The flip changes the REGISTERED default, not that rule.
+  fail-closed OFF (`setting_is_on(None) == false`), and this slice changes neither that rule nor the
+  registered default. The four-state contract is untouched: off is `Unestablished{reason:"off"}`,
+  its sibling is `Unestablished{reason:"scope"}`, `Absent` means the store was consulted and matched
+  nothing, and **no fifth state token is introduced** (F-57).
   **Owner:** ST-4.
 
 - [ ] **F-73 (ST-5 registration) — `[structural]` a failed tool registration never fails `setup`.**
@@ -1242,29 +1305,36 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Marked non-AC:** there is no in-session induction seam for this branch; it is a unit pin (G-300),
   not a live behaviour.
 
-- [ ] **F-74 (ST-6 docs) — `[structural]` the docs move with the change, and the retired value is RE-CUT, not annotated.**
+- [ ] **F-74 (ST-6 docs) — `[structural]` the docs move with the change, the retired value is RE-CUT, not annotated, and the HELD default is documented as a DECISION.**
   **Drive:** the merged diff plus quoted sentences from `docs/ARCHITECTURE.md` (the `CliCommand`
   block, the dispatch stanza, the tool-surface row, the read-path paragraph) and
   `docs/CLI_GUIDE.md`; the four research rows `research/39:88`, `research/39:166`,
   `research/41:102`, `research/41:192`.
   **EXPECTED (each sentence quoted, polarity judged, tagged `[NEW]`/`[RETAINED]`/`[GUARD]`):** the
   variant and its internal-only / not-user-reachable statement; the four states; the GIN index; the
-  `{'authoritative','observation'}` allowlist; the `memory.enabled` default stated as `"true"`;
-  `docs/CLI_GUIDE.md` diff **EMPTY** on the primary route; the `quarantined` sentences **rewritten in
-  place** (no appended note beside the old value).
-  **FAIL if:** the old `trust <> 'quarantined'` clause survives in any of the four rows (prove it with
-  a quoted presence read, not an absence assertion), or a `CLI_GUIDE.md` entry appears on the
-  primary route.
+  `{'authoritative','observation'}` allowlist; and the `memory.enabled` default documented as
+  **`"false"` BY OPERATOR DECISION, PENDING A DESIGN REVIEW** — the doc must say the default is off
+  *because it was decided*, never that it is `"true"`, never that the flip is unfinished work the
+  next reader should complete, and never with the decision left unstated; `docs/CLI_GUIDE.md` diff
+  **EMPTY** on the primary route; the `quarantined` sentences **rewritten in place** (no appended
+  note beside the old value).
+  **FAIL if:** the default sentence reads `"true"`; or it reads `"false"` **without** the operator
+  decision / design review named (then the docs invite the tidy-up the decision forbids); or it
+  presents the default as temporary unfinished work rather than a decision; or the old
+  `trust <> 'quarantined'` clause survives in any of the four rows (prove it with a quoted presence
+  read, not an absence assertion), or a `CLI_GUIDE.md` entry appears on the primary route.
   **Carrier of `valid_to`:** the re-cut sentence must say `valid_to` is deliberately unfiltered (M1
   never populates it; supersession is M6), so the doc and the query cannot disagree.
   **Owner:** ST-6.
 
 - [ ] **F-75 (regression) — `[structural]` the invariants this slice must not break.**
-  Run `regression.md` **R-25 … R-31** in full and quote each verdict.
+  Run `regression.md` **R-25 … R-32** in full and quote each verdict.
   **EXPECTED:** the M1 store's read semantics, the eight-variant IPC surface with **every**
   pre-existing serialization pin unmodified (quote the run's counts), the three btree memory indexes +
-  the `CHECK` domains, the block path's five states and its 250 ms budget, the classifier crate with
-  no diff, the plugin's one pipe client, and build hygiene — all green.
+  the `CHECK` domains, the block path's five states and its 250 ms budget **with its `"false"`
+  default sentence byte-identical (R-28)**, the classifier crate with no diff, the plugin's one pipe
+  client, **the registered `memory.enabled` default still `"false"` and the absent-value rule still
+  fail-closed (R-32)**, and build hygiene — all green.
   **FAIL if:** any invariant red or any named surface edited. A red M1/M2a pin is a **regression**, not
   a discovery.
 
@@ -1286,7 +1356,8 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   retriever, not for AC-2` and `F-69 structural leg only — no process-list grant`. Neither is a pass.
 - **Suite-level:** PASS requires F-47 … F-75 green (or UNVERIFIED with its reason and its owner), the
   live rows above carrying live evidence, F-62's three legs on the same bytes, and F-75's
-  R-25 … R-31 all green. **A pass by substitution** — a hand-built payload, a restarted app standing
+  R-25 … R-32 all green — **including R-32's held default**, because a landed flip is a scope
+  violation, not a tidy-up. **A pass by substitution** — a hand-built payload, a restarted app standing
   in for "no restart", a pipe call standing in for AC-2's session call, a stability-only determinism
   receipt, or a second search implementation — is a **FALSE PASS** and is reported as a defect.
 

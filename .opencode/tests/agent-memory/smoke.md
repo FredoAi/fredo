@@ -138,6 +138,10 @@ The slice's cheapest live proofs: does the recall INSTRUMENT work, and does a re
 > **Drives, ports and safety** as in this file's header, with `-Spec 3448 -EnvId spec3448` and ports
 > from `.opencode/tmp/envs/spec3448/manifest.json` (never guessed). The cluster legs are the
 > fixture's `-Action StopDb`/`StartDb`; **never** `dev-env -Action Down` to simulate an outage.
+> **The toggle is `-EnvVar "FREDO_MEMORY_ENABLED=1"`, and it is REQUIRED here:** the registered default
+> is `"false"` (operator decision, pending a design review — `functional.md` F-72), so an unset boot
+> answers `Unestablished{reason:"off"}` and S-11's both legs would read the toggle instead of the
+> retriever. There is no `true` default to fall back on.
 
 - [ ] **S-10: the fixture's own self-test passes, now including the recall request line** — run
   `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest` (no
@@ -155,6 +159,9 @@ The slice's cheapest live proofs: does the recall INSTRUMENT work, and does a re
   the QA Expert, who holds no `powershell` grant, so **this row is its first execution**.
 
 - [ ] **S-11: a recall answers, and the two empty worlds are distinguishable — the fast probe.**
+  **Both legs run on one env brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`** (the registered
+  default is `"false"` by operator decision — F-72 — so an unset boot answers the OFF world and this
+  row would be void).
   **Leg A (`Present`):** with the app up and a corpus present (`-Action Seed -Project qa-3143-probe`
   seeds a row whose excerpt carries `rtdb-ingest-classifier`), run
   `-Action Recall -Project qa-3143-probe -Query "rtdb ingest classifier"`.

@@ -323,13 +323,16 @@ unchanged — a red M1 pin is a regression, not a discovery.
 
 ---
 
-# M2b — the pull tier (issue #3448): R-25…R-31
+# M2b — the pull tier (issue #3448): R-25…R-32
 
-The pull tier ADDS one IPC variant, one search statement, one index, one plugin tool and one default
-flip. Its regression risk is that adding a second reader quietly relaxes the store's rules or forks a
-shared constant. Each row names the **construction site**, the **owner**, and the **re-point line**
-where this change alters a neighbouring precondition (G-514) — an expected change is stated, so a
-tester does not report it as a finding and does not wave a real one through.
+The pull tier ADDS one IPC variant, one search statement, one index and one plugin tool, and
+**PROVES the existing `memory.enabled` toggle in both directions** — the registered default **stays
+`"false"` by operator decision pending a design review**, so no default change lands (R-32). Its
+regression risk is that adding a second reader quietly relaxes the store's rules or forks a shared
+constant, or that someone "finishes" the held default as a tidy-up. Each row names the
+**construction site**, the **owner**, and the **re-point line** where this change alters a
+neighbouring precondition (G-514) — an expected change is stated, so a tester does not report it as a
+finding and does not wave a real one through.
 
 - [ ] **R-25 — the M1 store's read semantics are unchanged; the recall arm is ADDITIVE.**
   **Construction site:** `infrastructure/storage/memory_store.rs`. `READABLE_SCOPE_SQL`
@@ -386,12 +389,16 @@ tester does not report it as a finding and does not wave a real one through.
   its epoch cache and its renderer are unchanged; the `:844-854` pin's ASSERTION is byte-identical
   (ST-4 re-cuts only its message — the rationale is what was falsified, never the assertion).
   **Owner:** ST-4.
-  **Re-point line:** `memory_read.rs:41-44` (the "no `memory_recall`" non-goal) and `:209-210` (the
-  default sentence) are re-cut because they are now FALSE; those two hunks are expected. A third hunk
-  anywhere else in the file is the finding.
+  **Re-point line (re-cut 2026-12-13 — the operator HELD the default flip):** `memory_read.rs:41-44`
+  (the "no `memory_recall`" non-goal, true until this slice) is the ONE permitted doc hunk here,
+  alongside the new recall constants and bound. **`:209-210` — the sentence `the registered default is
+  "false"` — is TRUE now and must stay BYTE-IDENTICAL**; re-cutting it to `"true"` is the defect this
+  row catches, because it would ship a claim the operator's decision does not support (F-72, R-32).
+  A hunk anywhere else in the file is the finding.
   **Executable leg:** the pin via `cargo test --locked --lib`; F-54's live block read.
   **FAIL:** the recall path reusing 250 ms, a changed block token budget or tag rule, an EDITED
-  assertion (vs a re-cut message), or the recall bound defined by a second literal.
+  assertion (vs a re-cut message), a changed `:209-210` default sentence, or the recall bound defined
+  by a second literal.
 
 - [ ] **R-29 — the ingest classifier and the telemetry-domain crate are UNTOUCHED, and no `gen_ai.*` key is added.**
   **Construction site:** `apps/tauri/src-tauri/crates/telemetry-domain/**` and
@@ -428,10 +435,36 @@ tester does not report it as a finding and does not wave a real one through.
   **Owner:** every capsule, verified per developer receipt.
   **FAIL:** any warning, a clippy error, an added `#[allow(...)]`, a `tokio::spawn`, or a red test.
 
-**Suite-level (M2b):** PASS = R-25..R-31 green. Any relaxed read filter, a ninth `CliCommand`
+- [ ] **R-32 — the `memory.enabled` default is UNCHANGED at `"false"` (operator decision, pending a design review) and the absent-value rule stays fail-closed.**
+  **Why this row exists:** the flip to `"true"` was **held by the operator** — turning the feature
+  on for every session injects text into every prompt on a design that is not settled. This slice
+  ships **no production behaviour change** for the toggle; it proves the toggle works in both
+  directions. A later "obvious tidy-up" that finishes the flip is the regression this row exists to
+  catch.
+  **Construction site:** `lib.rs:637` — `store_ref.register_default(MEMORY_ENABLED_KEY, "false")`;
+  `memory_read.rs:209-210` — the resolver's doc sentence `the registered default is "false"`;
+  `memory_read.rs:211-225` — `memory_enabled` (override `1|true|on` on, `0|false|off` off, anything
+  else falls through to `setting_is_on`) and `setting_is_on` (only `"true"`, `None` → `false`).
+  **Owner:** ST-4 (the only capsule permitted to touch the toggle's registration and pins).
+  **Re-point line (expected diff, not a finding):** ST-4 ADDS toggle pins in `memory_read.rs`'s
+  `#[cfg(test)]` for both directions (that file's test module is the one place the toggle may gain
+  assertions) and re-cuts the `lib.rs` comment above the registration to record the decision. **The
+  registered VALUE, the resolver and the doc sentence `:209-210` must not move.**
+  **Executable leg:** quote `lib.rs:637` verbatim; run `cargo test --locked --lib` and quote
+  `running N tests` / `N passed` with **N ≥ 1** for the toggle pins (including
+  `setting_is_on(None) == false` whose message names the operator decision); grep
+  `apps/tauri/src-tauri/src/**` for `MEMORY_ENABLED_DEFAULT` and for a `"true"` default registration,
+  quoting scanned / hit counts.
+  **FAIL:** the registered default anything but `"false"`; a `"true"`-valued default constant added;
+  a re-cut `memory_read.rs:209-210`; `setting_is_on(None)` returning `true`; the override no longer
+  winning in both directions; or a missing pin reported as anything other than a deliverable gap
+  naming ST-4.
+
+**Suite-level (M2b):** PASS = R-25..R-32 green. Any relaxed read filter, a ninth `CliCommand`
 variant, a modified existing IPC pin, a byte change in `PG_TELEMETRY_DDL`/`PG_RTDB_ROWS_DDL`, a
 changed `CHECK` domain, an unre-cut index count pin, a second pipe client or reply ceiling, a recall
-path reusing the block's 250 ms budget, any `crates/telemetry-domain/` diff, a new `gen_ai.*` key, or
+path reusing the block's 250 ms budget, **a landed `memory.enabled` default change or a re-cut
+`"false"` default sentence (R-32)**, any `crates/telemetry-domain/` diff, a new `gen_ai.*` key, or
 any build warning = **FAIL**.
 
 > **Two notes that keep this block honest.**
