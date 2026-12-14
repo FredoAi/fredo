@@ -275,6 +275,11 @@ observed" — a reading, not a null result), and promote a confirmed finding int
 new `F-` row with its origin noted. Every probe records: the project id(s), the exact
 `-Action Recall` line(s), the SQL or the reply line read, and the tree condition. The recall client
 is `memory-seed.ps1 -Action Recall` (see `functional.md`'s M2b drives); it is read-only.
+**Every probe that expects a state other than the off answer runs on an env brought up with
+`-EnvVar "FREDO_MEMORY_ENABLED=1"`:** the registered default is `"false"` by operator decision
+(`functional.md` F-72), so an unset boot answers `Unestablished{reason:"off"}` and a reading taken
+there observes the toggle, not the retriever. Probes about the off world say so and take the unset
+(or `=0`) boot.
 
 ## Query shapes — what `websearch_to_tsquery` does with what an agent actually types
 
@@ -298,9 +303,14 @@ is `memory-seed.ps1 -Action Recall` (see `functional.md`'s M2b drives); it is re
 - **Term frequency inside one row.** Seed a corpus where one row carries the query term three times
   and another once. Ask whether `ts_rank_cd` orders them as expected and whether the `record_id`
   tiebreak still stands behind it.
-- **Ties at the LIMIT boundary.** With 10 000 equal-rank rows, ask whether the FIRST FIVE are stable
-  under a row inserted and deleted between two calls (they should be — no write changes the order
-  unless the deleted row sat inside the five). Record `ids=` before and after.
+- **Ties at the LIMIT boundary.** With 10 000 equal-rank rows (`-Action SeedBulk`, whose `text` is now
+  searchable — round-1's corpus could not match, so this probe was unreachable), ask whether the FIRST
+  FIVE are stable under a row inserted and deleted between two calls (they should be — no write changes
+  the order unless the deleted row sat inside the five). Record `ids=` before and after.
+- **The pipe the lever actually used.** Read the `pipe=`/`pipe_source=` prefix of the FIRST
+  `RECALL_REQUEST` of the round. Ask whether it names the env's pipe (`manifest`) or the machine-global
+  default — a drive whose source is `shipped literal` on an isolated env is a lever defect, and its
+  `PIPE_UNREACHABLE` is not a product outage (round-1 testing lost a drive to exactly this).
 - **`limit` at 0, 1, 20, 21** and an absent `limit`. The schema clamps server-side; probe what the
   tool sends, what the server returns, and whether `limit:21` is clamped or refused. A refusal would
   break the tool's own "never throws" promise.
@@ -337,11 +347,18 @@ is `memory-seed.ps1 -Action Recall` (see `functional.md`'s M2b drives); it is re
 - **The app shuts down mid-recall.** Ask whether the tool resolves `Unreachable` inside its bound or
   hangs the turn. A hang is the worst reading in the whole slice.
 
-## The toggle and the scope, after the default flip
+## The toggle and the scope — the default is HELD OFF, by decision
 
-- **A persisted `"false"`.** With the registered default now `"true"`, ask what a persisted `false`
-  does (it should win — the resolver reads the persisted value before the default), and how an
-  operator would SEE that without the M3 UI. Record the diagnostic's `reason`.
+- **A persisted `"true"`.** With the registered default HELD at `"false"` (operator decision,
+  pending a design review — `functional.md` F-72, `regression.md` R-32), ask what a persisted `true`
+  does: it should win (the resolver reads the persisted value before the default, and the override
+  before both). **No shipped surface writes it in this slice** — the settings UI is M3 and
+  `telemetry-query` refuses DML — so record how an operator WOULD see it (the unit pin's reading, or
+  nothing observable yet) instead of fabricating the row; do not write a settings value through SQL.
+- **The unset boot.** Ask what a session sees with no `-EnvVar` at all: the expectation is the off
+  answer (`Unestablished{reason:"off"}` on recall, `state=Off` on the block), i.e. exactly what the
+  user gets today. A `Present`/`Absent` there is the finding — it would mean the held default had
+  been flipped.
 - **A session whose project id changes.** The id is captured ONCE at setup from
   `context.location`; probe what a mid-session directory change (a worktree swap) does to a recall —
   the same scope, or a new one. AC-1's guarantee depends on the answer.

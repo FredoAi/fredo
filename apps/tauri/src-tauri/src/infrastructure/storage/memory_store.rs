@@ -40,15 +40,28 @@
 //!   cannot read them. A row stored there is retained; it is simply never
 //!   addressable.
 //!
+//! ## Retrieval (Spec #3448, ST-2)
+//!
+//! [`MemoryStore::search`] is the store's ONE retrieval statement
+//! ([`MEMORY_SEARCH_SQL`]): a lexical `websearch_to_tsquery` match over the
+//! `STORED` generated `tsv`, ranked with the shipped cover-density normalisation
+//! (32) and served by `idx_memory_records_tsv_gin`. It is a READ
+//! (`begin_read_only`, no write path), it carries the same scope rule as every
+//! other read ([`READABLE_SCOPE_SQL`]), and its trust predicate is the allowlist
+//! [`READABLE_TRUST_SQL`] — both SPLICED from their owning consts so neither rule
+//! can drift into a second dialect.
+//!
 //! ## Non-goals (declared, not implied)
 //!
-//! No ranking, no search, no `tsvector` query (`tsv` is declared and left
-//! unpopulated for the read-path slice), no retention, and no model/network I/O.
-//! This slice ships the store and ONE writer; **nothing can read it through the
-//! product yet**.
+//! No retention and no model/network I/O. `tsv` is a `GENERATED … STORED` column
+//! (`engine.rs`), so it is populated on every row — the M1 store adds no ranking of
+//! its own, and #3448 adds the FIRST query over it ([`MEMORY_SEARCH_SQL`]) together
+//! with the GIN index that serves it. The store still ships ONE writer and ONE
+//! retrieval statement; the recall surface that consumes `search` is the sibling
+//! `storage/memory_recall.rs` module, and no other reader exists.
 
 use anyhow::Result;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::infrastructure::storage::engine::{
     begin_read_only, EngineHandle, StoreEngine, PG_MEMORY_DDL,
@@ -62,8 +75,9 @@ use crate::infrastructure::storage::engine::{
 pub const UNSCOPED_PROJECT_ID: &str = "unscoped";
 
 /// The physical column order every read projects (the ONE list, so a reader can
-/// never drift from the writer). `tsv` is deliberately absent — it is generated
-/// from `text` and no query reads it in this slice.
+/// never drift from the writer). `tsv` is deliberately absent from this
+/// projection — the retrieval statement ([`MEMORY_SEARCH_SQL`]) reads it directly
+/// in its predicate and its rank, never alongside the generic column list.
 const MEMORY_COLUMNS: &str = "record_id, content_key, project_id, kind, text, \
      source_excerpt, source_span_ids, scope_session_id, trust, confidence, \
      importance, reinforcement_count, start_time_ns, created_at, last_seen_at, \
@@ -125,6 +139,54 @@ const TOMBSTONED_KEYS_SQL: &str = "SELECT t.project_id, t.content_key
 /// The scope guard every read carries: an `'unscoped'` row is stored but never
 /// addressable (AC-4), even if the front-end guard were bypassed.
 const READABLE_SCOPE_SQL: &str = "deleted_at IS NULL AND project_id <> 'unscoped'";
+
+/// The trust predicate the retrieval statement carries: an **allowlist** over the
+/// two shipped tiers (Spec #3448, ST-2).
+///
+/// Both tiers are readable on purpose: the writer emits `observation` on three of
+/// its four branches (`memory_projection.rs`), so an `authoritative`-only filter
+/// would delete most of the corpus. It is an ALLOWLIST and not a denylist, so a
+/// future third tier is UNREADABLE until it is named here — fail-closed by
+/// construction. [`READABLE_TRUST_TIERS`] is the same set in code, and a unit pin
+/// keeps the two identical (they are one rule in two spellings, never two rules).
+pub const READABLE_TRUST_SQL: &str = "trust IN ('authoritative','observation')";
+
+/// The readable trust tiers — the SAME set [`READABLE_TRUST_SQL`] spells, so the
+/// predicate cannot be widened or narrowed without moving both. Both shipped
+/// tiers are readable (see the predicate's own note); the pair is `[_; 2]` so a
+/// third tier is a compile error here AND an unreadable value in SQL until named.
+pub const READABLE_TRUST_TIERS: [MemoryTrust; 2] =
+    [MemoryTrust::Authoritative, MemoryTrust::Observation];
+
+/// The retrieval statement — ONE lexical query over the STORED `tsv`, and the only
+/// statement on this store that ranks anything (Spec #3448, ST-2).
+///
+/// A `static` rather than a `const` because both predicates are SPLICED from their
+/// owning consts ([`READABLE_SCOPE_SQL`], [`READABLE_TRUST_SQL`]): the scope rule
+/// keeps ONE spelling, so a later change to it cannot leave the search query
+/// behind, and the trust predicate is byte-identical to the string its drift pin
+/// reads. Only module constants are spliced — every caller value is a bound
+/// parameter (`$1` project, `$2` query text, `$3` limit), never interpolated text.
+///
+/// The order is TOTAL (`rank DESC, created_at DESC, record_id ASC`), which is what
+/// makes "same query ⇒ same order" provable at all: `record_id` breaks the last
+/// tie. `valid_to` is deliberately NOT filtered — nothing populates it yet, and
+/// filtering it would be an inert second dialect of the read rule.
+pub static MEMORY_SEARCH_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "WITH q AS (SELECT websearch_to_tsquery('english', $2) AS tsq) \
+         SELECT m.record_id, m.kind, m.text, m.source_excerpt, m.source_span_ids, \
+                m.trust, m.created_at, \
+                ts_rank_cd(m.tsv, q.tsq, 32) AS rank \
+           FROM memory_records m, q \
+          WHERE m.project_id = $1 \
+            AND {READABLE_SCOPE_SQL} \
+            AND {READABLE_TRUST_SQL} \
+            AND m.tsv @@ q.tsq \
+          ORDER BY rank DESC, m.created_at DESC, m.record_id ASC \
+          LIMIT $3"
+    )
+});
 
 /// The freshness token + the live count, in ONE aggregate (Spec #3143 C-7, D-6).
 ///
@@ -203,6 +265,31 @@ pub struct MemoryViewRow {
 }
 
 
+/// One row of the retrieval statement (Spec #3448, ST-2) — the STORE-side type.
+///
+/// No serde: the wire type (`MemoryRecallRow`, camelCase) lives in the sibling
+/// `storage/memory_recall.rs` module, so the SQL projection and the IPC contract
+/// cannot drift into one another. `record_id` + `created_at` are carried because
+/// the statement's total order is built from them (the caller shows provenance,
+/// it does not re-sort).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemorySearchRow {
+    /// The occurrence key — the statement's last tie-breaker, ascending.
+    pub record_id: String,
+    /// The closed kind domain ([`MemoryKind::as_sql`] spelling, parsed back).
+    pub kind: MemoryKind,
+    /// The projected text the match was made on (`tsv` is generated from it).
+    pub text: String,
+    /// The identifier-bearing excerpt the writer refused to leave empty.
+    pub source_excerpt: String,
+    /// The provenance ids, in the stored order.
+    pub source_span_ids: Vec<String>,
+    /// The trust tier as stored — always inside [`READABLE_TRUST_TIERS`] here.
+    pub trust: MemoryTrust,
+    /// When the occurrence was first projected (the second tie-breaker).
+    pub created_at: String,
+}
+
 /// The memory kind domain — 1:1 with the `CHECK (kind IN (...))` on the column.
 ///
 /// This slice writes `Episode` only; `Fact` and `Procedure` exist so the domain is
@@ -274,7 +361,8 @@ impl MemoryTrust {
 /// `created_at` / `last_seen_at` / `valid_from` / `valid_to` / `deleted_at` /
 /// `source_evicted_at` are RFC 3339 TEXT stamps, matching the rest of the store.
 /// `distilled_text` / `embedding` / `embedding_model` are carried now and left
-/// unpopulated — the read-path slice (#3143) fills them without a migration.
+/// unpopulated; nothing fills them yet. #3448 adds no row migration — its only
+/// schema statement is the idempotent additive GIN index over `tsv`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryRecord {
     pub record_id: String,
@@ -623,6 +711,88 @@ impl MemoryStore {
 
         rows.iter().map(memory_view_row_from_pg_row).collect()
     }
+
+    /// The retrieval read (Spec #3448, ST-2): the project's rows that MATCH
+    /// `query`, best-ranked first, bounded by `limit`.
+    ///
+    /// Three rules, in this order, and none of them is negotiable:
+    ///
+    /// 1. **An unreadable scope is a dead end** — the literal `'unscoped'` (or a
+    ///    blank project id) answers **zero rows without touching the engine**, the
+    ///    same guard every other read on this store runs first (AC-4 / R-1.4).
+    /// 2. **A blank query cannot match anything** — it carries no lexeme, so it
+    ///    answers zero rows without a round trip. (A query of stop words only is
+    ///    NOT blank: it reaches the statement, whose `websearch_to_tsquery` yields
+    ///    an empty tsquery, and `@@` is then false for every row — an honest
+    ///    empty.)
+    /// 3. **The read runs inside [`begin_read_only`]**, like every other read
+    ///    here. There is no write path in this function and none in this module's
+    ///    retrieval surface: no `INSERT`, no `UPDATE`, no `DELETE`.
+    ///
+    /// `limit` is the caller's bound (the statement's `$3`) — the recall surface
+    /// clamps it before the call; this helper never silently substitutes one.
+    pub async fn search(
+        &self,
+        project_id: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<MemorySearchRow>> {
+        if is_unreadable_scope(project_id) {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.unreadable_scope",
+                "refusing a memory search for an unreadable project scope"
+            );
+            return Ok(Vec::new());
+        }
+        if query.trim().is_empty() {
+            tracing::debug!(
+                target: "fredo::storage",
+                rule = "memory.blank_query",
+                "a blank memory query carries no lexeme: answering with no rows"
+            );
+            return Ok(Vec::new());
+        }
+        let active = self.engine.engine_or_err()?;
+        let StoreEngine::Postgres(pg) = active.as_ref();
+
+        let mut tx = begin_read_only(&pg.pool).await?;
+        // `limit` is u32 and the column bound is signed; the widening is lossless,
+        // so it is a `From`, never an `as` cast.
+        let rows = sqlx::query(MEMORY_SEARCH_SQL.as_str())
+            .bind(project_id)
+            .bind(query)
+            .bind(i64::from(limit))
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        rows.iter().map(memory_search_row_from_pg_row).collect()
+    }
+}
+
+/// Map one retrieval row (the [`MEMORY_SEARCH_SQL`] projection order, `0..=6`).
+///
+/// A value outside the `kind` / `trust` domain is an ERROR, never a defaulted
+/// variant — the same rule [`memory_from_pg_row`] follows. The statement's
+/// `rank` column (index 7) is the ORDER key and is deliberately not carried: the
+/// reply exposes an order, never a score a reader could mistake for a threshold.
+fn memory_search_row_from_pg_row(row: &sqlx::postgres::PgRow) -> Result<MemorySearchRow> {
+    use sqlx::Row as _;
+
+    let kind: String = row.try_get(1)?;
+    let trust: String = row.try_get(5)?;
+    Ok(MemorySearchRow {
+        record_id: row.try_get(0)?,
+        kind: MemoryKind::from_sql(&kind)
+            .ok_or_else(|| anyhow::anyhow!("[memory] unknown kind {kind:?}"))?,
+        text: row.try_get(2)?,
+        source_excerpt: row.try_get(3)?,
+        source_span_ids: row.try_get(4)?,
+        trust: MemoryTrust::from_sql(&trust)
+            .ok_or_else(|| anyhow::anyhow!("[memory] unknown trust tier {trust:?}"))?,
+        created_at: row.try_get(6)?,
+    })
 }
 
 /// Map one window row (the [`MEMORY_VIEW_ROWS_SQL`] projection order) — the
@@ -996,5 +1166,177 @@ mod tests {
             assert!(!statement.contains("telemetry_logs"), "{statement}");
             assert!(!statement.contains("telemetry_metrics"), "{statement}");
         }
+    }
+
+    // -- Spec #3448 ST-2: the retrieval statement and its trust allowlist -------
+
+    #[test]
+    fn the_search_statement_is_one_lexical_ranked_select() {
+        // F-58's structural leg: the shape a driven query is judged against, read
+        // from the SAME constant the store executes.
+        //
+        // NOTE for the F-61 census: this file therefore carries TWO occurrences of
+        // the rank function's name — the statement's, and this assertion's (F-58
+        // requires this pin to name the exact form). The recall PATH holds exactly
+        // one rank rule; a count over the file reads 2 by construction.
+        let sql = MEMORY_SEARCH_SQL.as_str();
+
+        assert!(
+            sql.contains("websearch_to_tsquery('english', $2)"),
+            "the query text is a bound parameter parsed by websearch_to_tsquery: {sql}"
+        );
+        assert!(
+            sql.contains("ts_rank_cd(m.tsv, q.tsq, 32)"),
+            "the rank is ts_rank_cd over the STORED tsv with the pinned normalisation: {sql}"
+        );
+        assert!(
+            sql.contains("m.tsv @@ q.tsq"),
+            "the match is the tsvector operator, so the GIN index serves it: {sql}"
+        );
+        assert!(
+            sql.contains("ORDER BY rank DESC, m.created_at DESC, m.record_id ASC"),
+            "the order is TOTAL — record_id breaks the last tie (AC-3's determinism): {sql}"
+        );
+        assert!(
+            sql.contains("LIMIT $3"),
+            "the bound is the caller's parameter, never a hardcoded number: {sql}"
+        );
+        assert!(
+            sql.starts_with("WITH q AS (SELECT"),
+            "one statement, no second round trip: {sql}"
+        );
+        // The projection order IS the row mapper's index contract (0..=6), with the
+        // order key carried last. Drift here silently mislabels every returned row.
+        assert!(
+            sql.contains(
+                "m.record_id, m.kind, m.text, m.source_excerpt, m.source_span_ids, \
+                 m.trust, m.created_at"
+            ),
+            "the projection order must match memory_search_row_from_pg_row: {sql}"
+        );
+    }
+
+    #[test]
+    fn the_search_statement_splices_the_shipped_scope_rule_and_the_trust_allowlist() {
+        let sql = MEMORY_SEARCH_SQL.as_str();
+
+        // AC-1/AC-4: the scope rule is the SHIPPED const, spliced — one spelling,
+        // never a second dialect of "which rows are readable".
+        assert_eq!(
+            sql.matches(READABLE_SCOPE_SQL).count(),
+            1,
+            "the search query carries the shipped scope predicate exactly once: {sql}"
+        );
+        // AC-3: the trust predicate is the allowlist const, spliced for the same
+        // reason — the drift pin below keeps the const and the tier set identical,
+        // and this keeps the query and the const identical.
+        assert_eq!(
+            sql.matches(READABLE_TRUST_SQL).count(),
+            1,
+            "the search query carries READABLE_TRUST_SQL exactly once: {sql}"
+        );
+        // A blank or 'unscoped' caller value is a fast path, but the statement must
+        // ALSO stand on its own if a future caller bypasses the guard.
+        assert!(
+            sql.contains("m.project_id = $1"),
+            "the project is the bound scope key: {sql}"
+        );
+    }
+
+    #[test]
+    fn the_readable_trust_allowlist_equals_the_tier_set() {
+        // The drift pin (G-512): the SQL predicate and the tier array are ONE rule
+        // in two spellings. Widen or narrow either alone and this reddens.
+        let joined = READABLE_TRUST_TIERS
+            .iter()
+            .map(|tier| tier.as_sql())
+            .collect::<Vec<_>>()
+            .join("','");
+        assert_eq!(
+            READABLE_TRUST_SQL,
+            format!("trust IN ('{joined}')"),
+            "the allowlist must be exactly the readable tiers"
+        );
+        // Both SHIPPED tiers are readable: the writer emits `observation` on three
+        // of its four branches, so an authoritative-only filter would empty the
+        // corpus (and break AC-2's own ">= 1 returned row").
+        assert_eq!(READABLE_TRUST_TIERS.len(), 2);
+        assert!(READABLE_TRUST_TIERS.contains(&MemoryTrust::Authoritative));
+        assert!(READABLE_TRUST_TIERS.contains(&MemoryTrust::Observation));
+        // Where the two consts point in the opposite direction: a value the DDL's
+        // CHECK forbids must never parse, so it can never be admitted by the
+        // allowlist through a defaulted parse.
+        assert_eq!(MemoryTrust::from_sql("quarantined"), None);
+        assert!(
+            READABLE_TRUST_SQL.contains(" IN ("),
+            "the predicate is an ALLOWLIST over the readable tiers"
+        );
+        assert!(
+            !READABLE_TRUST_SQL.contains("NOT IN"),
+            "a denylist would admit every future tier by default — fail-closed only"
+        );
+    }
+
+    #[test]
+    fn the_search_statement_is_a_read_with_no_second_rule() {
+        let sql = MEMORY_SEARCH_SQL.as_str();
+        let upper = sql.to_uppercase();
+
+        // NFR read-only: the retrieval arm never writes.
+        for verb in ["INSERT ", "UPDATE ", "DELETE FROM", "CREATE ", "ALTER "] {
+            assert!(
+                !upper.contains(verb),
+                "the retrieval statement is a SELECT, never a write: found {verb}"
+            );
+        }
+        // Exactly ONE arc, no rescue second rank and no trigram operator (R-3.4).
+        assert_eq!(
+            sql.matches("ts_rank_cd(").count(),
+            1,
+            "one rank rule, no rescue arc: {sql}"
+        );
+        assert!(
+            !sql.contains('%'),
+            "no trigram operator: the primary path never string-similarity ranks: {sql}"
+        );
+        // `valid_to` is deliberately NOT filtered (nothing populates it yet): it
+        // would be an inert second dialect of the read rule.
+        assert!(
+            !sql.contains("valid_to"),
+            "supersession is not filtered on this path: {sql}"
+        );
+        // The known tables only: the memory family, never telemetry.
+        for table in ["telemetry_spans", "telemetry_logs", "telemetry_metrics"] {
+            assert!(!sql.contains(table), "the search reads memory_records only");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_scope_or_blank_query_never_touches_the_engine() {
+        // The two fast paths run BEFORE the engine, exactly like the other reads on
+        // this store: with the pool pending, a guarded call succeeds with no rows
+        // while an unguarded one fails closed. That asymmetry is the proof the
+        // short-circuit is real and not a read that happened to return nothing.
+        let store = MemoryStore::open(EngineHandle::new_pending()).expect("open");
+
+        assert!(store
+            .search(UNSCOPED_PROJECT_ID, "rtdb ingest classifier", 5)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .search("   ", "rtdb ingest classifier", 5)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store.search("proj-a", "", 5).await.unwrap().is_empty());
+        assert!(store.search("proj-a", "   ", 5).await.unwrap().is_empty());
+
+        // The control: a real query on a real scope DOES reach the engine, so the
+        // pending handle reports the fail-closed error (never an empty success).
+        assert!(store
+            .search("proj-a", "rtdb ingest classifier", 5)
+            .await
+            .is_err());
     }
 }

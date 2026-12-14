@@ -12,8 +12,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::infrastructure::storage::memory_projection::MemoryProjection;
 use crate::infrastructure::storage::{
-    render_memory_block, MemoryBlockPayload, MemoryBlockState, SettingsStore, MEMORY_ENABLED_KEY,
-    MEMORY_RENDER_TARGET,
+    clamp_query, recall_memory, render_memory_block, store_unavailable, MemoryBlockPayload,
+    MemoryBlockState, SettingsStore, MEMORY_ENABLED_KEY, MEMORY_RENDER_TARGET,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -104,6 +104,29 @@ pub enum CliCommand {
     MemoryBlock {
         project_id: String,
         session_id: Option<String>,
+    },
+    /// Recall this project's earlier memories that match a query (Spec #3448
+    /// ST-3). The plugin's `memory_recall` tool is the only caller: it fires when
+    /// the model asks the area a question the injected signpost pointed at, and it
+    /// answers a **state** (`Present`/`Absent`/`Unreachable`/`Unestablished`)
+    /// rather than an error, so a memory fault never surfaces as a tool failure.
+    ///
+    /// **Internal-only, not user-reachable.** The `fredo` CLI parser exposes no
+    /// subcommand for this variant and `docs/CLI_GUIDE.md` therefore does not list
+    /// it — the pipe client is the whole audience.
+    ///
+    /// `project_id` is the scope key, resolved ONCE by the plugin at setup and
+    /// never callable by the model (the tool's arg schema has no scope key).
+    /// `session_id` is diagnostic only and serializes as an **explicit `null`** when
+    /// absent (no `skip_serializing_if`), the same spelling `MemoryBlock` pins
+    /// (G-413); it decodes from either form. `query` is server-clamped to 512 chars
+    /// and `limit` to `1..=20` — `limit` is REQUIRED on the wire, so it has no
+    /// absent-key branch.
+    MemoryRecall {
+        project_id: String,
+        session_id: Option<String>,
+        query: String,
+        limit: u32,
     },
 }
 
@@ -223,6 +246,12 @@ async fn dispatch_command(cmd: CliCommand, app: &AppHandle) -> CliResponse {
             project_id,
             session_id,
         } => dispatch_memory_block(project_id, session_id, app).await,
+        CliCommand::MemoryRecall {
+            project_id,
+            session_id,
+            query,
+            limit,
+        } => dispatch_memory_recall(project_id, session_id, query, limit, app).await,
     }
 }
 
@@ -358,6 +387,63 @@ async fn dispatch_memory_block(
         // typed error rather than a panic on the prompt path.
         Err(error) => CliResponse::err(format!(
             "failed to serialize the memory block payload: {error}"
+        )),
+    }
+}
+
+/// Handle one `CliCommand::MemoryRecall` from the IPC server (Spec #3448 ST-3).
+///
+/// This is the ONE wiring point between the pipe and the recall service
+/// ([`recall_memory`] in `infrastructure/storage/memory_recall.rs`): the handler
+/// passes the persisted `memory.enabled` value from the synchronous settings cache
+/// (the service resolves the `FREDO_MEMORY_ENABLED` override beside it, in its own
+/// ONE toggle function) and answers the service's payload as `CliResponse::data`.
+/// It composes no part of the answer itself.
+///
+/// The service never returns an error: every branch answers a state, so a memory
+/// fault is a **contract-level value** (`Unreachable`) and never a tool failure.
+/// Both the store and the settings cache are installed by `setup` before this
+/// server starts, so their absence is a wiring defect; it still answers
+/// `Unreachable` and leaves a trace at the recall diagnostic's target, because a
+/// silent skip would read exactly like memory being off.
+async fn dispatch_memory_recall(
+    project_id: String,
+    session_id: Option<String>,
+    query: String,
+    limit: u32,
+    app: &AppHandle,
+) -> CliResponse {
+    // A missing settings cache degrades to `None`, i.e. the registered default
+    // (`false`) — memory stays off, never silently on.
+    let setting = app
+        .try_state::<Arc<SettingsStore>>()
+        .and_then(|settings| settings.cached_get(MEMORY_ENABLED_KEY).ok().flatten());
+
+    let payload = match app.try_state::<Arc<MemoryProjection>>() {
+        Some(projection) => {
+            recall_memory(
+                projection.store(),
+                setting.as_deref(),
+                &project_id,
+                &query,
+                limit,
+                session_id.as_deref(),
+            )
+            .await
+        }
+        None => store_unavailable(
+            &project_id,
+            session_id.as_deref(),
+            clamp_query(&query).chars().count(),
+        ),
+    };
+
+    match serde_json::to_value(&payload) {
+        Ok(data) => CliResponse::ok(data),
+        // A payload of scalars, strings and arrays cannot fail on data, so this is
+        // a typed error rather than a panic on the tool path.
+        Err(error) => CliResponse::err(format!(
+            "failed to serialize the memory recall payload: {error}"
         )),
     }
 }
@@ -621,6 +707,112 @@ mod tests {
             serde_json::to_value(CliResponse::err("failed to rebuild the main window"))
                 .expect("CliResponse serializes"),
             serde_json::json!({ "ok": false, "message": "failed to rebuild the main window" })
+        );
+    }
+
+    /// F-62 leg 3 (R-4.1 / AC-4) — the `memory_recall` contract is pinned on the
+    /// **WIRE**, byte-exactly, in both optional-field forms.
+    ///
+    /// The tag is the routing key: `{"type":"memory_recall",…}` is what
+    /// `dispatch_command`'s arm matches, and the plugin's request-line pin asserts
+    /// the SAME bytes on the producing side (G-413). Fields stay snake_case — the
+    /// enum-level `rename_all` renames VARIANTS, not fields — and `session_id`
+    /// carries NO `skip_serializing_if`, so a `None` session is an explicit `null`
+    /// rather than an omitted key.
+    #[test]
+    fn memory_recall_command_serializes_to_the_pinned_wire_shape() {
+        // 1 — the exact bytes with NO session (the plugin's absent-`sessionID` case).
+        assert_eq!(
+            serde_json::to_string(&CliCommand::MemoryRecall {
+                project_id: "prj_abc123".into(),
+                session_id: None,
+                query: "rtdb ingest classifier".into(),
+                limit: 5,
+            })
+            .expect("CliCommand serializes"),
+            r#"{"type":"memory_recall","project_id":"prj_abc123","session_id":null,"query":"rtdb ingest classifier","limit":5}"#
+        );
+
+        // 2 — …and with a session present: same field names, same order.
+        assert_eq!(
+            serde_json::to_string(&CliCommand::MemoryRecall {
+                project_id: "prj_abc123".into(),
+                session_id: Some("ses_xyz".into()),
+                query: "rtdb ingest classifier".into(),
+                limit: 20,
+            })
+            .expect("CliCommand serializes"),
+            r#"{"type":"memory_recall","project_id":"prj_abc123","session_id":"ses_xyz","query":"rtdb ingest classifier","limit":20}"#
+        );
+
+        // 3 — it decodes from BOTH forms (an explicit null and an absent key).
+        for raw in [
+            r#"{"type":"memory_recall","project_id":"prj_abc123","session_id":null,"query":"q","limit":1}"#,
+            r#"{"type":"memory_recall","project_id":"prj_abc123","query":"q","limit":1}"#,
+        ] {
+            match serde_json::from_str::<CliCommand>(raw).expect("decodes") {
+                CliCommand::MemoryRecall {
+                    project_id,
+                    session_id,
+                    query,
+                    limit,
+                } => {
+                    assert_eq!(project_id, "prj_abc123");
+                    assert!(session_id.is_none());
+                    assert_eq!(query, "q");
+                    assert_eq!(limit, 1);
+                }
+                other => panic!("expected MemoryRecall, got {other:?}"),
+            }
+        }
+
+        // 4 — `limit` is REQUIRED on the wire: its absence is a decode error, not a
+        // silent default (the plugin always sends the effective value).
+        assert!(
+            serde_json::from_str::<CliCommand>(
+                r#"{"type":"memory_recall","project_id":"prj_abc123","session_id":null,"query":"q"}"#
+            )
+            .is_err(),
+            "a `limit`-less request is not the contract"
+        );
+
+        // 5 — a DIFFERENT tag is a different command (the routing key is the tag,
+        // never the payload's shape): the block variant's hyphenated spelling is
+        // not accepted.
+        assert!(
+            serde_json::from_str::<CliCommand>(
+                r#"{"type":"memory-recall","project_id":"prj_abc123","session_id":null,"query":"q","limit":5}"#
+            )
+            .is_err(),
+            "only the exact snake_case tag routes to this variant"
+        );
+    }
+
+    /// F-62 leg 3 (continued) — the answer envelope: the recall payload rides in
+    /// `CliResponse::data` with `ok: true`, and every non-`Present` state is the
+    /// same frozen shape (`rows: []`, `count: 0`).
+    #[test]
+    fn memory_recall_reply_is_pinned_on_the_wire() {
+        let unreachable = CliResponse::ok(
+            serde_json::to_value(crate::infrastructure::storage::MemoryRecallPayload {
+                state: crate::infrastructure::storage::MemoryRecallState::Unreachable,
+                rows: Vec::new(),
+                count: 0,
+            })
+            .expect("the payload serializes"),
+        );
+        assert_eq!(
+            serde_json::to_string(&unreachable).expect("CliResponse serializes"),
+            // `CliResponse::data` is a `serde_json::Value` whose object is a
+            // `BTreeMap` on this workspace (no `preserve_order`), so its keys appear
+            // alphabetically — the same JSON, key order carrying no meaning.
+            r#"{"ok":true,"data":{"count":0,"rows":[],"state":"Unreachable"}}"#
+        );
+        assert!(
+            !serde_json::to_string(&unreachable)
+                .expect("CliResponse serializes")
+                .contains("nothing found"),
+            "an unreachable answer must never read as `nothing found`"
         );
     }
 

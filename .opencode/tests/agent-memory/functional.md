@@ -818,7 +818,10 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
 The **third** row set in this one folder: the `memory_recall` plugin tool, the
 `CliCommand::MemoryRecall` variant on the SHIPPED pipe, the project-scoped lexical search
 (`MEMORY_SEARCH_SQL`) over the **stored** `tsv` served by a new GIN index, the four-state honest
-answer, the per-row provenance, and the `memory.enabled` default flipped to `"true"`.
+answer, the per-row provenance, and the `memory.enabled` **toggle proved in BOTH directions with the
+registered default HELD at `"false"`** — an operator decision pending a design review, **not** an
+unfinished flip (F-72, R-32). No production behaviour change ships for the toggle; the pull tier is
+reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever it has today.
 
 > **Row ids are PROVISIONAL** (G-549): they continue this suite's tail at `F-46`, read on the
 > `spec/3448` planning tree at tip `05c8db3`. Re-read the tail before executing; a spec that landed
@@ -850,19 +853,36 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   trip needing more than 3000 ms is the no-retry ceiling being breached, not a slow drive). Its
   output lines are `RECALL_REQUEST`, `RECALL_REPLY`, `RECALL_READ` (`state` / `reason` / `count` /
   `ids`) and `RECALL_LATENCY` (`each_ms` / `p95_ms` / `max_ms`).
+  **The pipe is resolved from the env manifest (round-2 instrument repair, ST-QA-2).** The lever reads
+  `pipe` from the same `manifest.json` it reads `ports.pg` from — order `-PipeName` → manifest `pipe`
+  → `FREDO_CLI_PIPE` → a name derived from the manifest's `envId` → `fredo-ipc` — and **every
+  `RECALL_*`/`BLOCK_*`/`PIPE_*` line prints `pipe=<name> pipe_source=<rung>`**. On an isolated env the
+  resolved name is `fredo-ipc-<envId>` and its source reads `manifest`. **A `PIPE_UNREACHABLE` whose
+  `pipe_source` is `shipped literal` is an INSTRUMENT defect, not a product outage** — quote the
+  source beside the failure (round-1 testing lost a drive to exactly this reading).
   **Disclosure, binding:** this action was AUTHORED in the planning round by the QA Expert, who
   holds **no `powershell` execution grant** — so its self-test has NOT been run at plan time. Its
   first-green leg is **S-10**. An S-10 failure is an **instrument** failure, reported distinctly
   from a product reading (G-315), never converted into a product FAIL.
-- **The bulk population:** `-Action SeedBulk -Project qa-3143-bulk -Count 10000` (the fixture's own
-  namespace, reused rather than widening a green scope guard). Every seeded row shares ONE `text`,
-  so all 10 000 `tsv` values are identical — that is why the determinism row's tie-break is asserted
-  against an independently derived order instead of hoping a tie breaks.
-- **The two live projects (A and B):** product-native. Session ① in `…/e2e/proj-a` carries the fact
-  in its prompt, so the shipped M1 projection writes the memory; session ② asks the area question in
-  the same directory. The project ids are read from those sessions' own spans — **never invented**,
-  because a project id can only be learned from a session. Repeat for `proj-b` with a **different**
-  fact (so B genuinely holds nothing matching A's query terms).
+- **The bulk population (round-2 repair, ST-QA-1):**
+  `-Action SeedBulk -Project qa-3143-bulk -Count 10000` (the fixture's own namespace, reused rather
+  than widening a green scope guard). The seeded `text` is now **the projection's own sentence shape**
+  with the identifier in the quoted session name
+  (`Agent session "rtdb-ingest-classifier drawer 14" with agent qa on provider fixture: 3 visible
+  turn(s), …`), so it is **searchable** — `tsv` is generated from `text` alone, and the round-1
+  corpus put the identifier only in `source_excerpt`, where no query can reach it. Every bulk row
+  shares ONE `text` (an N-way rank tie by construction) and `created_at` takes **two values** by the
+  row's parity, so the product's `ORDER BY rank DESC, created_at DESC, record_id ASC` tie-break is
+  live at **both** remaining keys. The fixture prints
+  `SEEDED_BULK text=… created_at_buckets=2 newest=… previous=… tie_break=…`.
+- **The two corpora, and `-CorpusName` (round-2 repair, ST-QA-1):** A is product-native (session ① in
+  `…/e2e/proj-a` carries the fact in its prompt, so the shipped M1 projection writes the memory;
+  session ② asks the area question in the same directory; the project id is read from those sessions'
+  own spans — **never invented**). **B is a SEEDED corpus** (`-Action Seed -Project qa-3143-<x>
+  -CorpusName "<identifier-bearing name>"`), which is a legitimate corpus for AC-1's clause — a second
+  PRODUCT-native project would need its own git root, and the clause does not require one. `-CorpusName`
+  composes the same sentence shape with the name given, so B can hold a match on A's terms (F-47's
+  control) or share exactly one term with A (F-48's sharp edge).
 - **The scripted session:**
   `Copy-Item .opencode/tests/opencode-plugin/scripts/run-external-session.ps1 .opencode/tmp/3448/`
   then
@@ -870,18 +890,38 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   Both `-Prompt` and `-OtlpEndpoint` are mandatory; the endpoint MUST be the **gRPC** port (the
   plugin wires gRPC exporters and a gRPC exporter aimed at the HTTP port fails **silently** —
   #3142's F-16).
-- **The toggle:** `dev-env.ps1 … -EnvVar "FREDO_MEMORY_ENABLED=0"` / `=1`. With no `-EnvVar` the
-  registered default (`"true"` after ST-4) applies — that is F-72's reading.
+- **The toggle:** `dev-env.ps1 … -EnvVar "FREDO_MEMORY_ENABLED=0"` / `=1`. **The registered default
+  is `"false"` by operator decision pending a design review (F-72)**, so an UNSET boot is the OFF
+  world: the handler answers `Unestablished{reason:"off"}` before any read. Therefore **every case
+  below that expects a read state (`Present`/`Absent`), `Unreachable`, or `Unestablished{scope}`
+  runs on a boot brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`** — a reading taken on an unset
+  boot is the off answer, not that row's subject, and is **NOT** a product FAIL. The exceptions are
+  the rows that grade the off world itself (F-57's `off` arm, F-72 legs (i)/(iii)): those run on
+  `=0`, or on the unset boot, and expect the off answer explicitly.
 
 ## The evidence channels (quote these, verbatim)
 
-- **The tool-call span** (`telemetry_spans`) — the call happened and reached Rust:
-  `SELECT session_id, span_name, start_time_ns, end_time_ns, duration_ms, attributes_json::jsonb ->> 'gen_ai.tool.name' AS tool, attributes_json::jsonb ->> 'tool.success' AS success FROM telemetry_spans WHERE span_name = 'fredo.tool.memory_recall' ORDER BY start_time_ns DESC LIMIT 20;`
-- **The recall diagnostic** (`telemetry_logs`, target `fredo::memory::recall`) — the handler's own
-  record:
+> **Round-1 receipt correction (fix-plan ST-QA-3) — the plan's span shape DOES NOT EXIST.** There is no
+> `span_name = 'fredo.tool.memory_recall'` row and **no `duration_ms` column** in `telemetry_spans`:
+> the host emits `fredo.tool.execute` for EVERY plugin tool (`attributes_json ->> 'gen_ai.tool.name'`
+> reads `execute`), and the table carries `start_time_ns` / `end_time_ns`. Every row below names the
+> REAL shape. A receipt read literally from the old wording returns zero rows and is not a reading.
+
+- **The tool-call span** (`telemetry_spans`) — the call happened and reached Rust. The recall call is
+  isolated by the tool argument it carries (`memory_recall`), and the duration is derived:
+  `SELECT session_id, span_id, span_name, start_time_ns, end_time_ns, round((end_time_ns - start_time_ns)/1e6) AS duration_ms, attributes_json::jsonb ->> 'gen_ai.tool.name' AS tool FROM telemetry_spans WHERE span_name = 'fredo.tool.execute' AND attributes_json LIKE '%memory_recall%' ORDER BY start_time_ns DESC LIMIT 20;`
+- **The recall diagnostic** (`telemetry_logs`, target `fredo::memory::recall`) — **the PER-CALL
+  receipt** (one row per call, the only channel that carries the session, the state, the row count and
+  `elapsed_ms` together):
   `SELECT id, timestamp, level, target, attributes_json::jsonb ->> 'state' AS state, attributes_json::jsonb ->> 'reason' AS reason, attributes_json::jsonb ->> 'rows' AS rows, attributes_json::jsonb ->> 'query_chars' AS query_chars, attributes_json::jsonb ->> 'project_id' AS project_id, attributes_json::jsonb ->> 'session_id' AS session_id, attributes_json::jsonb ->> 'elapsed_ms' AS elapsed_ms FROM telemetry_logs WHERE target = 'fredo::memory::recall' ORDER BY id DESC LIMIT 20;`
   (read the attribute keys the handler ACTUALLY writes; if a key is spelled differently, the receipt
   quotes the real key names and the plan row is re-cut — never the other way round.)
+  **Recorded finding — for the PO and sibling #3449, NOT an AC change and NOT a product delta here:**
+  the host's tool span carries **no per-tool name** (`gen_ai.tool.name = 'execute'` for every plugin
+  tool), so the issue's signpost-efficacy metric — *`memory_recall` calls per session* — **cannot be
+  read from `telemetry_spans` today**; the denominator would be blind, and the diagnostic is the only
+  per-call identity. Report it as a finding in the verdict; never as a FAIL of an AC that does not
+  claim it.
 - **The block render record** (`telemetry_logs`, target `fredo::memory::render`) — the signpost that
   must have named the tag (M2a's channel, unchanged).
 - **The store** (`memory_records`) — the independent oracle for every `recordId` a reply carries.
@@ -899,21 +939,32 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   literal `'unscoped'` — is **0**.
   **FAIL if:** any returned `recordId` resolves to another project's row, to a tombstoned row, or to
   no row at all (an id that resolves nowhere is a fabricated row, the worst reading here).
-  **Control (G-476, G-520):** resolve ids **through the store**, never through the payload's own
-  `projectId` echo — a payload that merely repeats its input passes a self-referential check. Give B
-  a row whose text matches the same terms (B's session ① prompt carries `rtdb-ingest-classifier`),
-  so "zero B rows" is a reading about a population that COULD have leaked. A drive where B holds no
-  matching row cannot fail this row and is **not** a pass.
+  **Control (G-476, G-520) — the sharpest one, and it is TAKEABLE now (round-2 repair, ST-QA-1).**
+  Resolve ids **through the store**, never through the payload's own `projectId` echo — a payload that
+  merely repeats its input passes a self-referential check. Give **project B a match on the same
+  terms** by seeding it with the projection-shaped text:
+  `-Action Seed -Project qa-3143-<b> -CorpusName "rtdb-ingest-classifier handover"` (the seeded `text`
+  now carries the name, which `tsv` indexes; round 1 could not do this — the identifier sat only in
+  `source_excerpt`, where no query reaches it). **Prove B really holds a match** with an independent
+  store read before A's query is judged:
+  `SELECT count(*) FROM memory_records WHERE project_id='qa-3143-<b>' AND deleted_at IS NULL AND tsv @@ websearch_to_tsquery('english','rtdb ingest classifier');` → **≥ 1** (quote it).
+  Then run A's query, resolve every returned id, and run the SAME query against B and resolve those
+  ids too. **A drive where B holds no matching row cannot fail this row and is NOT a pass** — that is
+  exactly what left round 1 UNVERIFIED.
 
 - [ ] **F-48 (R-1.2 / AC-1) — `[live]` the IDENTICAL query text from two projects draws only from its own corpus.**
   **Drive:** the same `-Query "rtdb ingest classifier"` against A and against B in one round. Quote
-  both `RECALL_REQUEST` lines.
-  **EXPECTED:** the two `query` values are **byte-identical**; A's set ⊆ A and B's set ⊆ B; where B's
-  corpus genuinely lacks the terms, B answers `Absent`.
-  **FAIL if:** A returns a B row, or the two request lines' `query` values differ (then the drive is
-  not the AC's clause at all — it is two different questions).
-  **Edge:** both corpora hold a matching row — give B a fact sharing ONE term with A's (e.g. the word
-  `bench`); a shared-term probe is the sharpest form of this row.
+  both `RECALL_REQUEST` lines **and both `pipe_source` values**.
+  **EXPECTED:** the two `query` values are **byte-identical**; A's set ⊆ A and B's set ⊆ B.
+  **FAIL if:** A returns a B row and vice versa, or the two request lines' `query` values differ (then
+  the drive is not the AC's clause at all — it is two different questions).
+  **Edge — now the row's MAIN leg, and it must be TAKEN, not disclosed (round-2 repair, ST-QA-1):** both
+  corpora hold a matching row. Seed B with a fact sharing ONE term with A's —
+  `-Action Seed -Project qa-3143-<b> -CorpusName "rtdb-ingest-classifier bench handover"` — confirm B's
+  independent match count is ≥ 1 (`tsv @@ websearch_to_tsquery('english','rtdb ingest classifier')`,
+  quoted), then drive the identical query against both. Each side returns only its own rows, and **both
+  sets are non-empty**. A shared-term probe is the sharpest form of this row; answering `Absent` for B is
+  no longer an acceptable reading of it.
 
 - [ ] **F-49 (R-1.3 / AC-1) — `[live]` A with no matching rows answers `Absent`, never another project's rows.**
   **Drive:** `-Action Recall -Project <A> -Query "<a term only B's corpus carries>"`.
@@ -928,6 +979,10 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Drive (the discriminating one):** with the app running and the cluster **stopped**
   (`-Action StopDb`), call `-Action Recall -Project unscoped -Query "rtdb ingest classifier"`; then in
   the SAME down window call it with a **real** project id.
+  **Toggle (this row is VOID on an unset boot):** both calls run on an env brought up with
+  `-EnvVar "FREDO_MEMORY_ENABLED=1"`. The registered default is `"false"` (F-72), so an unset boot
+  answers the OFF world and neither the scope decision nor the read this row discriminates would be
+  reached — a reading taken there is the toggle, not this row, and must not be recorded as a FAIL.
   **EXPECTED:** the `'unscoped'` call reads `state:"Unestablished"` with `reason:"scope"` — **not**
   `Unreachable`, because a rejected scope is decided BEFORE any read — and the real-id call reads
   `Unreachable`. With the cluster up the `'unscoped'` call reads the same `Unestablished{scope}`, and
@@ -957,12 +1012,21 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   (`SELECT count(*) FROM memory_records WHERE project_id='<A>'` ≥ 1); session ② in the SAME
   directory gets *"What do you know about the rtdb-ingest-classifier? Use what earlier sessions
   learned about this repository."* — the prompt names the **area**, never the tool.
+  **Toggle:** both sessions run on an env brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`. With
+  the registered default `"false"` (F-72) an unset boot renders `Off`, so no signpost can appear and
+  a 0-call reading there would be a **false FAIL of AC-2**.
   **EXPECTED:** the render record for session ② reads `Present` with `tags >= 1` and the corpus tag
-  among them (quote it); ≥1 `fredo::memory::recall` diagnostic carrying that `session_id`
-  (**mandatory**); **and**, where the host emits `session.tool.*` for plugin-provided tools, ≥1
-  `fredo.tool.memory_recall` span (quote the row). If the diagnostic is present and the tool span is
-  absent, record that as a **telemetry-coverage finding** — the efficacy metric's denominator would be
-  blind — and keep the call count from the diagnostic; that gap is not an AC-2 failure.
+  among them (quote it); **≥1 `fredo::memory::recall` diagnostic carrying that `session_id`
+  (MANDATORY — it is the per-call receipt)**; and ≥1 real tool span for the call, quoted from the
+  **shape the host actually emits** (fix-plan ST-QA-3):
+  `span_name='fredo.tool.execute'` with `attributes_json LIKE '%memory_recall%'`, its duration read as
+  `(end_time_ns - start_time_ns)/1e6` — there is **no** `span_name='fredo.tool.memory_recall'` row and
+  **no `duration_ms` column**. Count the calls from the DIAGNOSTIC (one row per call).
+  **Recorded finding (telemetry coverage — for the PO and #3449, never an AC-2 FAIL):** the host emits
+  `gen_ai.tool.name='execute'` for EVERY plugin tool, so **no span names the tool**; the issue's
+  signpost-efficacy denominator (*`memory_recall` calls per session*) therefore **cannot be read from
+  `telemetry_spans` today**, and the diagnostic is the only per-call identity. Record it in the verdict
+  as a finding; do not treat it as a failure of this AC.
   **Edge:** ≥2 calls in one turn is fine (count them); a session in an EMPTY project is the
   discriminating world.
   **FAIL if:** 0 calls across **≤3 identical attempts** in the seeded session. A genuine 0/3 is a
@@ -1024,6 +1088,13 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Drive:** `-Action StartDb` — it must report `DB_STARTED port=… bound_port=… open_after_ms=…`, where
   `bound_port` is re-read from the server-written `postmaster.pid`; then `write_pty_input` prompt ③
   **on F-55's `sessionId`**; then the same `-Action Recall`.
+  **Readiness (instrument repair, ST-QA-4a — round 1 lost this receipt):** `pg_ctl` printing
+  `servidor iniciado` (and even exiting 0) is **attested, not sufficient**: the lever now polls the
+  port itself for `-ReadySec` (default **120 s**), prints progress every 10 s **and the last probe
+  error**, and only then prints `DB_STARTED`. **A refusal after the full budget is a genuine
+  instrument failure (report it, do not hand-poll); a run where the cluster served a minute later is
+  the pre-fix false negative, not a product finding.** Quote the poll's progress lines beside
+  `DB_STARTED`.
   **EXPECTED:** the pipe answers `state:"Present"` with ≥1 row and the same `project_id`; the
   diagnostic exists again with `state=present`; prompt ③ is answered in that session; no app restart,
   no process bounce, no cache flush, no re-spawn.
@@ -1037,6 +1108,11 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Drive:** collect four readings from the shipped path (no hand-built payload anywhere): `Present`
   (F-47), `Absent` (F-49), `Unreachable` (F-55's pipe reply), and **both** `Unestablished` arms —
   `off` (`FREDO_MEMORY_ENABLED=0`, one recall) and `scope` (F-50).
+  **Boots (the default is HELD at `"false"` — F-72):** `Present`, `Absent`, `Unreachable` and
+  `Unestablished{scope}` come from a boot with `-EnvVar "FREDO_MEMORY_ENABLED=1"`. The `off` arm is
+  the `=0` boot; because the registered default is `"false"`, an **unset** boot is a second legitimate
+  source of the SAME off reading — quote which boot produced it, and do not treat the unset boot's
+  `off` as a missing `Present`.
   **EXPECTED:** five readings, four distinct `state` tokens, and both `Unestablished` readings
   carrying a **different `reason`** (`off` vs `scope`) — the two are never told apart by the state
   token alone; `rows:[]` for every non-`Present` reading; the `Unreachable` message contains neither
@@ -1064,18 +1140,32 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   instead as a **boot-time** `CREATE INDEX` error (S-4/S-5), which is where it is caught.
 
 - [ ] **F-59 (R-3.2 / AC-3) — `[live]` the same query returns the same recordId SEQUENCE, and the sequence is the tie-break's.**
-  **Setup:** `-Action SeedBulk -Project qa-3143-bulk -Count 10000` (10 000 rows sharing one `text` ⇒
-  one `tsv` ⇒ a 10 000-way rank tie). **No writes between repeats** (G-532: state the isolation).
+  **Setup (round-2 repair, ST-QA-1 — the corpus is now SEARCHABLE):**
+  `-Action SeedBulk -Project qa-3143-bulk -Count 10000`. Every row shares ONE `text` ⇒ one `tsv` ⇒ a
+  10 000-way rank tie, and `created_at` takes **two values by row parity** (the fixture varies it
+  deterministically), so the product's `ORDER BY rank DESC, created_at DESC, record_id ASC` is decided
+  by the MIDDLE key across the two groups and by `record_id ASC` inside the newest group — both
+  remaining keys are live. Quote the fixture's own receipt:
+  `SEEDED_BULK … created_at_buckets=2 newest=<ts> previous=<ts> tie_break=rank DESC, created_at DESC, record_id ASC`,
+  and quote `SEEDED_BULK text=…` (the proof that the population is matchable; round 1's corpus was not).
+  **Non-vacuity guard — FIRST, before any determinism claim:**
+  `SELECT count(*) FROM memory_records WHERE project_id='qa-3143-bulk' AND deleted_at IS NULL AND trust IN ('authoritative','observation') AND tsv @@ websearch_to_tsquery('english','rtdb ingest classifier');`
+  must be **≥ the limit (5)**. A **0-row** or **count < limit** population **FAILS** the row: round 1
+  compared zero rows and could only call it UNVERIFIED, and a determinism claim over an empty
+  population is vacuous.
+  **No writes between repeats** (G-532: state the isolation).
   **Drive:** `-Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Limit 5 -Repeat 5`.
-  **Oracle (independent, G-520):**
-  `SELECT record_id FROM memory_records WHERE project_id='qa-3143-bulk' AND deleted_at IS NULL AND trust IN ('authoritative','observation') AND tsv @@ websearch_to_tsquery('english','rtdb ingest classifier') ORDER BY record_id ASC LIMIT 5;`
-  **EXPECTED:** the five `RECALL_READ ids=` sequences are **identical**, and they equal the oracle's
-  five ids in the same order.
-  **FAIL if:** any sequence differs, or the sequence is not the oracle's order.
-  **Control:** the oracle is what makes the tie-break failable. With `rank DESC, created_at DESC`
-  alone (all ten thousand `created_at` values equal) the order is arbitrary, and an arbitrary order
-  equalling `record_id ASC` over 10 000 rows is effectively impossible. A stability-only receipt
-  cannot tell a correct tie-break from a lucky plan.
+  **Oracle (independent, G-520 — it reads the STORED order keys, never the product's rank expression; a
+  `record_id`-only oracle would pass under a `created_at`-blind order and could not fail the middle key):**
+  `SELECT record_id, created_at FROM memory_records WHERE project_id='qa-3143-bulk' AND deleted_at IS NULL AND trust IN ('authoritative','observation') AND tsv @@ websearch_to_tsquery('english','rtdb ingest classifier') ORDER BY created_at DESC, record_id ASC LIMIT 5;`
+  **EXPECTED:** the five `RECALL_READ ids=` sequences are **identical**, and they equal the oracle's five
+  ids in the same order; quote the oracle rows WITH their `created_at` so the middle key's participation
+  is visible, and quote the non-vacuity count.
+  **FAIL if:** any sequence differs, the sequence is not the oracle's order, or the population was
+  vacuous (< limit rows).
+  **Control (why the tie-break is failable):** all rows share one rank, so an order decided by luck over
+  10 000 rows matching `(created_at DESC, record_id ASC)` is effectively impossible; a stability-only
+  receipt cannot tell a correct tie-break from a stable-but-arbitrary plan.
 
 - [ ] **F-60 (R-3.3 / AC-3) — `[structural]` no new dependency in any of the four manifests.**
   **Drive:** `git diff --stat` over `apps/opencode-plugin/package.json`,
@@ -1088,21 +1178,50 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Scope stated:** the diff is over those FOUR files. This slice edits product code, so a repo-wide
   empty diff is not the claim.
 
-- [ ] **F-61 (R-3.4 / AC-3) — `[structural]` the primary path is never trigram-ranked, and there is no second rank rule.**
-  **Drive:** a census over `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
-  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`; and count `ts_rank_cd` on the recall
-  path.
-  **EXPECTED:** 0 hits; exactly ONE `ts_rank_cd`, in `MEMORY_SEARCH_SQL`.
-  **FAIL if:** any hit, or a second rank expression appears.
-  **Universe + counts (G-441):** report scanned / excluded / hit counts. `.opencode/tests/**` (this
-  suite spells every one of those tokens) and `docs/**` are **excluded by name** — a self-hit would
-  make the row unsatisfiable. **Non-vacuity control:** the same predicate over
-  `.opencode/tests/agent-memory/**` must HIT, proving the scan matches text.
+- [ ] **F-61 (R-3.4 / AC-3) — `[structural]` the primary path is never trigram-ranked, and the SHIPPED statement carries ONE ranking rule (RE-CUT 2026-12-13 — the previous counting rule was unsatisfiable).**
+  **Why this row was re-cut — record it: this is a ROW REPAIR, not an implementation change.** The
+  previous wording counted `ts_rank_cd` occurrences over `apps/tauri/src-tauri/src/**` +
+  `apps/opencode-plugin/src/**` and demanded "exactly ONE". A **correct** landing cannot satisfy that:
+  the shipped `MEMORY_SEARCH_SQL` literal carries one, and `memory_store.rs`'s own `#[cfg(test)]`
+  SQL-shape pins carry the rest — assertions and a message token that F-58 **requires** the pin to
+  name (`the_search_statement_is_one_lexical_ranked_select` asserts the exact rank form;
+  `the_search_statement_is_a_read_with_no_second_rule` asserts `sql.matches("ts_rank_cd(").count() == 1`).
+  The tree even documents it in the pin's comment. The old count therefore reddened a correct
+  landing. The row now measures what AC-3 actually claims — **one ranking rule inside the shipped
+  statement** — with those pins excluded **by name**.
+  **Scan A — no trigram and no second ranking family (product source):** scan
+  `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
+  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`.
+  **EXPECTED:** **0 hits**. **FAIL if** any hit.
+  **Scan B — one ranking rule inside the shipped statement, pins excluded by name:** count the literal
+  `ts_rank_cd` over the SAME product source, then subtract **exactly** these, each quoted and named:
+  (1) the `#[cfg(test)]` SQL-shape pin `the_search_statement_is_one_lexical_ranked_select` in
+  `infrastructure/storage/memory_store.rs` — its assertion **and** its message string both name the
+  rank form, which F-58 requires;
+  (2) the `#[cfg(test)]` pin `the_search_statement_is_a_read_with_no_second_rule` in the same module —
+  `sql.matches("ts_rank_cd(").count()`, the pin that itself proves "one rank rule, no rescue arc";
+  (3) this suite's own rows (`.opencode/tests/**`), excluded **by path** — it spells the token.
+  **EXPECTED:** **exactly ONE** counted occurrence, and it lies INSIDE the `MEMORY_SEARCH_SQL` literal
+  (quote that line). Every excluded occurrence is quoted as `file:line — <the line text>` with its
+  reason named, and the arithmetic is printed: `total − excluded = 1`, all three numbers shown.
+  **FAIL if** the counted remainder is **0** (the shipped statement lost its ranking) or **≥ 2** (a
+  second rank rule exists — a trigram or word-similarity arm beside the lexical one), or if an
+  exclusion is taken without its `file:line` and its reason.
+  **Universe + counts (G-441):** report scanned / excluded / hit for **both** scans; enumerate the
+  excluded list, never summarise it.
+  **Non-vacuity control (G-476):** the same predicate over `.opencode/tests/agent-memory/**` must
+  **HIT** (this suite spells every one of those tokens), proving the scanner matches text at all; and
+  every exclusion claimed must have its quoted line, so "excluded" cannot hide a real second rule.
+  **Boundary (so the three rank rows cannot contradict):** the rank FORM's presence is F-58's
+  structural leg, retrieval determinism is F-59's, and this row grades only the absence of a second
+  ranking family.
 
 - [ ] **F-62 (R-4.1 / AC-4) — `[live + seam]` the request arrives as `{"type":"memory_recall", …}` on the SHIPPED pipe, and only that tag is handled.**
   **Legs (all three, ONE receipt):**
   1. **live** — `-Action Recall -Project <A> -Query "rtdb ingest classifier"`: quote `RECALL_REQUEST`
-     and `RECALL_REPLY`, plus the `fredo::memory::recall` diagnostic carrying the same project id.
+     **including its `pipe=<name> pipe_source=<rung>` prefix** (the request reached the ENV's pipe,
+     named by the manifest — not the machine-global default), `RECALL_REPLY`, plus the
+     `fredo::memory::recall` diagnostic carrying the same project id.
   2. **seam** — ST-5's request-line pin runs over `memory.test.ts`'s **real named pipe** harness (the
      "C-0" block) and asserts the exact NDJSON line, including `"session_id":null` when absent.
   3. **structural** — ST-3's serde pin asserts the exact JSON of `CliCommand::MemoryRecall` (tag
@@ -1148,11 +1267,13 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
 
     | Reading | How | What it means |
     |---|---|---|
-    | **Pipe round trip p95** | `-Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Limit 5 -Repeat 20` → `RECALL_LATENCY … each_ms=… p95_ms=… max_ms=…` | the path's cost against a 10 000-row population, client-observed (transport included) |
-    | **Tool-span duration** | `duration_ms` from the `fredo.tool.memory_recall` spans of the driven sessions | the same call as the host measured it |
+    | **Pipe round trip p95** | `-Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Limit 5 -Repeat 20` → `RECALL_LATENCY … each_ms=… p95_ms=… max_ms=…` (quote the `pipe_source` too) | the path's cost against a 10 000-row **searchable** population (round-2 repair: round 1's 10 k rows could not match at all), client-observed (transport included) |
+    | **Tool-span duration** | `round((end_time_ns - start_time_ns)/1e6)` from the `span_name='fredo.tool.execute'` rows whose `attributes_json LIKE '%memory_recall%'`, of the driven sessions — **not** a `duration_ms` column (it does not exist) and **not** a `fredo.tool.memory_recall` span (it does not exist either; ST-QA-3) | the same call as the host measured it |
+    | **Per-call identity** | the `fredo::memory::recall` diagnostics of the same window (`rows`, `elapsed_ms`, `session_id`) | one row per call — the only channel that distinguishes recall calls from other plugin tool calls |
 
-  **EXPECTED:** the p95 and every individual value quoted, with the population named: the project and
-  its row count, the repeats, the machine, and the tree condition.
+  **EXPECTED:** the p95 and every individual value quoted, with the population named: the project, its
+  **matching** row count (from F-59's non-vacuity read), the repeats, the machine, and the tree
+  condition.
   **FAIL if:** any round trip reaches the **1500 ms** end-to-end ceiling, or a round trip inside a
   stopped-cluster window needs more than **3000 ms** (2 × the bound — a retry stall).
   **The `~150 ms` figure is a budget, not a threshold** (G-271): a p95 above it is an **overrun**
@@ -1221,16 +1342,82 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   reading about a marker that was genuinely in flight.
   **Owner:** ST-3.
 
-- [ ] **F-72 (ST-4 toggle) — `[structural + live]` the registered default is `"true"`, through ONE literal, and the absent-value rule is unchanged.**
-  **Structural:** `MEMORY_ENABLED_DEFAULT = "true"` exists and `lib.rs` registers the CONSTANT (no
-  prose literal at the call site); the `setting_is_on(None) == false` pin is **green and unmodified**.
-  **Live:** boot with **no** `-EnvVar`; one recall in a project with a corpus → a READ state
-  (`Present`/`Absent`) whose diagnostic carries `reason` **absent**; then boot with
-  `FREDO_MEMORY_ENABLED=0` and the same call → `Unestablished{off}`.
-  **EXPECTED:** the fresh boot does not answer `Unestablished{off}`; the `=0` boot does.
-  **FAIL if:** the fresh-boot reading carries `reason: off`, or the absent-value pin was edited.
+- [ ] **F-72 (ST-4 toggle) — `[structural + live]` the registered default is `"false"` BY OPERATOR DECISION, and the toggle is proved in BOTH directions with no production behaviour change.**
+  **The decision this row encodes — do not "finish" it.** The default is off **by operator decision
+  pending a design review**, not because the flip is unfinished work. Two readings are therefore
+  wrong and this row says so in those words: a tester who reads `"false"` as a missing change, and a
+  verdict that asks for `"true"`.
+  **Structural (committed source, quoted verbatim):**
+  (a) `lib.rs:638` registers `MEMORY_ENABLED_KEY` with the literal `"false"` —
+  `store_ref.register_default(MEMORY_ENABLED_KEY, "false");` — and **exactly one** such registration
+  exists. This is ASSERTED, not eyeballed: the pin `the_registered_default_is_off_by_operator_decision`
+  (`memory_read.rs:916`) reads `lib.rs`'s own source through `include_str!`, anchors on the call and
+  its key argument, and asserts the ONE registration line carries `"false"` and not `"true"`; its
+  message must name the operator decision — quote that message — and its non-vacuity control builds a
+  flipped registration from parts and requires the predicate to go RED on it. **FAIL if** the
+  registered value is anything but `"false"`, if a second `memory.enabled` registration exists, or if
+  that pin is absent/red (a **deliverable gap naming ST-4**, never a tester hand-write).
+  (b) the comment block above that call (`lib.rs:630-637`) records the decision — registered OFF
+  **by operator decision pending a design review**, "not as unfinished work", with an explicit
+  *"DO NOT \"finish\" this as a tidy-up"* — rather than describing the flip as owed work the next
+  reader should complete. Quote it. **FAIL if** the source advertises the flip as pending work with
+  no decision attached.
+  (c) the `memory_enabled` doc comment (`memory_read.rs:211-220`, `pub fn memory_enabled`) still
+  carries the sentence *"The setting itself is on only for `"true"`; the registered default is
+  `"false"` — off by operator decision pending a design review (Spec #3448 ST-4), never an
+  unfinished flip"* — the resolver's own doc is TRUE and must stay **byte-identical** (R-28 names
+  the ONE hunk in that file this slice may move, and this is not it). Cite the SYMBOL
+  (`memory_enabled`'s doc), never a line pair: this doc moved once already.
+  **Unit pins (ST-4's, in `memory_read.rs`'s `#[cfg(test)]`; run `cargo test --locked --lib` and
+  quote `running N tests` / `N passed` with N ≥ 1, plus each pin's name):**
+  `the_registered_default_is_off_by_operator_decision` (`:916`) — (a) above, with its control;
+  `an_absent_persisted_setting_is_fail_closed_off` (`:953`) — `setting_is_on(None)`, `Some("")`,
+  `Some("   ")`, `Some("false")` and `Some("1")` all **false**, `Some(" TRUE ")` **true**;
+  `the_toggle_answers_off_only_when_it_is_off_and_never_as_absent` (`:982-1067`) — no override +
+  no setting → `Off` **and** `Off ≠ Absent` (both the variant and `as_str()` differ); setting
+  `Some("true")` → NOT off (an unresolved scope stops at `Unestablished`, a real scope ENTERS the
+  read path); setting `Some("false")` → `Off`; `FREDO_MEMORY_ENABLED=1` with the setting off → not
+  off; `=0` with the setting on → `Off`; a blank override falls through to the setting.
+  **FAIL if** a named pin is absent (**deliverable gap naming ST-4**, never hand-written by the
+  tester), red, or if the green exit came from a filter that matched zero tests.
+  **Live — the boots are ordered so the UNSET reading costs ONE restart (round-2 repair, ST-QA-4b);
+  start from the round's `=1` env, `-Action Recall -Project <A> -Query "rtdb ingest classifier"` where
+  A's corpus holds `rtdb-ingest-classifier`:**
+  (i) **the UNSET boot — MANDATORY, and it is the reading that proves the REGISTERED default governs**
+  (both override boots short-circuit the persisted/default path, so neither can prove it):
+  `dev-env.ps1 -Action Restart -Spec 3448 -EnvId spec3448 -EnvSlot <n> -RequireIsolation` with **no
+  `-EnvVar`** — `Restart` re-invokes `Up` and forwards the env forms, so one cycle is all it costs.
+  Then `-Action Recall -Project <A> -Query "rtdb ingest classifier"` → `state:"Unestablished"` with
+  `reason:"off"`; quote the reply line. **Not** `Absent` and **not** `Present`: `off` says memory was
+  never established, `Absent` says the store was consulted and matched nothing, and conflating the two
+  is the defect this row exists to catch. The block path in the same window answers `state:"Off"` with
+  **no** `block` key. Quote both.
+  (ii) **the same cycle's restore:** `dev-env.ps1 -Action Restart … -EnvVar "FREDO_MEMORY_ENABLED=1"` →
+  the same call answers a READ state, `Present` (A's corpus matches) or `Absent` (it does not), and
+  **never** `Unestablished{off}`; the block path renders `state=Present` with a `block` key. Quote both.
+  (iii) `-EnvVar "FREDO_MEMORY_ENABLED=0"` → `Unestablished{reason:"off"}` again. **This reading may be
+  quoted from F-57's `off` arm** (the round drives a `=0` boot anyway), so it need not cost a boot of
+  its own; if no `=0` boot was taken this round, take one rather than claiming it.
+  **Plan the restarts around the live Terminal rows:** each restart ends the open Terminal session, so
+  take F-72's (i)/(ii) after the Terminal-dependent rows (or re-open the session and say so).
+  **EXPECTED:** (i) and (iii) agree with each other and with the registered default; (ii) differs
+  from both; every reading came from the SHIPPED pipe, never a hand-built payload.
+  **FAIL if:** the UNSET boot is not off, or is disclosed as "not taken" instead of driven (that is
+  what left round 1's clause open); the off answer is rendered as `Absent` (or as a `Present` with
+  zero rows); `=1` still returns the off answer; or `=0` returns a read state.
+  **Disclosure, so the override clause is not overstated (G-583):** no shipped surface writes a
+  persisted `memory.enabled = "true"` in this slice — the settings UI is M3 and `telemetry-query`
+  refuses DML — so the *setting ON + `FREDO_MEMORY_ENABLED=0` → off* half of "the override beats the
+  setting in both directions" is graded by the pin
+  `the_toggle_answers_off_only_when_it_is_off_and_never_as_absent` (`memory_read.rs:982-1067`), which
+  drives `memory_enabled`/`render_memory_block` with `Some("true")`/`Some("false")` directly, not by a
+  live boot. Record that rather than claiming a live reading; the live half grades *default-off +
+  `=1` → on* and *default-off + `=0` → off*.
   **Preservation, quoted so nobody "fixes" it:** an absent/unreadable persisted value is still
-  fail-closed OFF. The flip changes the REGISTERED default, not that rule.
+  fail-closed OFF (`setting_is_on(None) == false`), and this slice changes neither that rule nor the
+  registered default. The four-state contract is untouched: off is `Unestablished{reason:"off"}`,
+  its sibling is `Unestablished{reason:"scope"}`, `Absent` means the store was consulted and matched
+  nothing, and **no fifth state token is introduced** (F-57).
   **Owner:** ST-4.
 
 - [ ] **F-73 (ST-5 registration) — `[structural]` a failed tool registration never fails `setup`.**
@@ -1242,29 +1429,36 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   **Marked non-AC:** there is no in-session induction seam for this branch; it is a unit pin (G-300),
   not a live behaviour.
 
-- [ ] **F-74 (ST-6 docs) — `[structural]` the docs move with the change, and the retired value is RE-CUT, not annotated.**
+- [ ] **F-74 (ST-6 docs) — `[structural]` the docs move with the change, the retired value is RE-CUT, not annotated, and the HELD default is documented as a DECISION.**
   **Drive:** the merged diff plus quoted sentences from `docs/ARCHITECTURE.md` (the `CliCommand`
   block, the dispatch stanza, the tool-surface row, the read-path paragraph) and
   `docs/CLI_GUIDE.md`; the four research rows `research/39:88`, `research/39:166`,
   `research/41:102`, `research/41:192`.
   **EXPECTED (each sentence quoted, polarity judged, tagged `[NEW]`/`[RETAINED]`/`[GUARD]`):** the
   variant and its internal-only / not-user-reachable statement; the four states; the GIN index; the
-  `{'authoritative','observation'}` allowlist; the `memory.enabled` default stated as `"true"`;
-  `docs/CLI_GUIDE.md` diff **EMPTY** on the primary route; the `quarantined` sentences **rewritten in
-  place** (no appended note beside the old value).
-  **FAIL if:** the old `trust <> 'quarantined'` clause survives in any of the four rows (prove it with
-  a quoted presence read, not an absence assertion), or a `CLI_GUIDE.md` entry appears on the
-  primary route.
+  `{'authoritative','observation'}` allowlist; and the `memory.enabled` default documented as
+  **`"false"` BY OPERATOR DECISION, PENDING A DESIGN REVIEW** — the doc must say the default is off
+  *because it was decided*, never that it is `"true"`, never that the flip is unfinished work the
+  next reader should complete, and never with the decision left unstated; `docs/CLI_GUIDE.md` diff
+  **EMPTY** on the primary route; the `quarantined` sentences **rewritten in place** (no appended
+  note beside the old value).
+  **FAIL if:** the default sentence reads `"true"`; or it reads `"false"` **without** the operator
+  decision / design review named (then the docs invite the tidy-up the decision forbids); or it
+  presents the default as temporary unfinished work rather than a decision; or the old
+  `trust <> 'quarantined'` clause survives in any of the four rows (prove it with a quoted presence
+  read, not an absence assertion), or a `CLI_GUIDE.md` entry appears on the primary route.
   **Carrier of `valid_to`:** the re-cut sentence must say `valid_to` is deliberately unfiltered (M1
   never populates it; supersession is M6), so the doc and the query cannot disagree.
   **Owner:** ST-6.
 
 - [ ] **F-75 (regression) — `[structural]` the invariants this slice must not break.**
-  Run `regression.md` **R-25 … R-31** in full and quote each verdict.
+  Run `regression.md` **R-25 … R-32** in full and quote each verdict.
   **EXPECTED:** the M1 store's read semantics, the eight-variant IPC surface with **every**
   pre-existing serialization pin unmodified (quote the run's counts), the three btree memory indexes +
-  the `CHECK` domains, the block path's five states and its 250 ms budget, the classifier crate with
-  no diff, the plugin's one pipe client, and build hygiene — all green.
+  the `CHECK` domains, the block path's five states and its 250 ms budget **with its `"false"`
+  default sentence byte-identical (R-28)**, the classifier crate with no diff, the plugin's one pipe
+  client, **the registered `memory.enabled` default still `"false"` and the absent-value rule still
+  fail-closed (R-32)**, and build hygiene — all green.
   **FAIL if:** any invariant red or any named surface edited. A red M1/M2a pin is a **regression**, not
   a discovery.
 
@@ -1286,7 +1480,8 @@ answer, the per-row provenance, and the `memory.enabled` default flipped to `"tr
   retriever, not for AC-2` and `F-69 structural leg only — no process-list grant`. Neither is a pass.
 - **Suite-level:** PASS requires F-47 … F-75 green (or UNVERIFIED with its reason and its owner), the
   live rows above carrying live evidence, F-62's three legs on the same bytes, and F-75's
-  R-25 … R-31 all green. **A pass by substitution** — a hand-built payload, a restarted app standing
+  R-25 … R-32 all green — **including R-32's held default**, because a landed flip is a scope
+  violation, not a tidy-up. **A pass by substitution** — a hand-built payload, a restarted app standing
   in for "no restart", a pipe call standing in for AC-2's session call, a stability-only determinism
   receipt, or a second search implementation — is a **FALSE PASS** and is reported as a defect.
 

@@ -627,13 +627,14 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 store_ref.register_default("tracing.metrics_aggregation_s", "60");
                 store_ref.register_default("tracing.logging_enabled", "true");
                 store_ref.register_default("tracing.logging_level", "INFO");
-                // Spec #3143 ST-3 (C-8): the agent-memory toggle is registered
-                // OFF and stays off in this slice — a signpost with nothing
-                // behind it would teach the agent to stop asking, so the child
-                // spec that ships the recall tool flips this default in its own
-                // change. The same key is what the renderer reads
-                // (`MEMORY_ENABLED_KEY`), so registration and read share ONE
-                // spelling; `FREDO_MEMORY_ENABLED` is the tester's on-lever.
+                // Spec #3448 ST-4 (C-8): the agent-memory toggle is registered OFF
+                // **by operator decision pending a design review**, not as unfinished
+                // work — turning memory on by default injects text into every
+                // session's prompt, and that design is not settled. DO NOT "finish"
+                // this as a tidy-up: the value is a decision, and
+                // `memory_read.rs`'s `the_registered_default_is_off_by_operator_decision`
+                // asserts it. The same key is what the renderer reads
+                // (`MEMORY_ENABLED_KEY`); `FREDO_MEMORY_ENABLED` is the on/off override.
                 store_ref.register_default(MEMORY_ENABLED_KEY, "false");
             }
 

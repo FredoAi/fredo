@@ -49,6 +49,7 @@ import { buildModelConfigIndex, loadModelConfigFiles } from "./model-config";
 import { pluginLog } from "./log";
 import { applyMemoryBlock, requestMemoryBlock } from "./memory";
 import type { MemoryBlockPayload, MemoryBlockRequest, MemorySystemPart } from "./memory";
+import { createMemoryRecallToolInfo } from "./memory-recall-tool";
 import { claimSession } from "./util";
 import { probeEndpoint } from "./probe";
 import { PROJECT_ID_ATTR, captureProjectIdentity, projectIdentityAttrs } from "./project-identity";
@@ -389,6 +390,36 @@ export function createMemoryContextHook(
 }
 
 /**
+ * Registers the `memory_recall` tool on the host's tool surface (Spec #3448, ST-5).
+ *
+ * The registration is its own function for ONE reason: the degrade must be
+ * provable without standing up the whole telemetry stack. `setup` calls it
+ * exactly once (G-525); a host whose `tool` member is ABSENT or throws gets
+ * `undefined` back and exactly ONE `warn` — never a failed setup, and never a
+ * broken emitter, because the emitters and the signpost are already wired by the
+ * time this runs (F-73).
+ *
+ * The surface is the INSTALLED SDK's, recorded by ST-1's pre-flight:
+ * `tool.transform((tool) => tool.add(info))` — `dist/promise/tool.d.ts:63-71`,
+ * `:22-34`; no local re-implementation of the SDK's registration semantics.
+ */
+export async function registerMemoryRecallTool(
+  context: Pick<PluginContext, "tool">,
+  projectId: string | undefined,
+): Promise<{ readonly dispose: () => Promise<void> } | undefined> {
+  try {
+    return await context.tool.transform((tool) => {
+      tool.add(createMemoryRecallToolInfo({ projectId }));
+    });
+  } catch (err) {
+    pluginLog("warn", "memory recall tool registration failed; tool disabled", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
+  }
+}
+
+/**
  * The V2 plugin definition. `setup` runs once per plugin host process; the
  * returned cleanup aborts the event loop and shuts the OTel providers down.
  */
@@ -555,6 +586,20 @@ export const fredoPluginDefinition = Plugin.define({
       });
     }
 
+    // ── Memory read path: the `memory_recall` tool (Spec #3448, ST-5) ──────
+    // Registered beside the signpost hook, through the INSTALLED SDK surface that
+    // ST-1's pre-flight recorded — `context.tool.transform(cb)` whose editor
+    // takes the tool `Info` (`dist/promise/tool.d.ts:63-71`, `:22-34`). The scope
+    // is the SAME project id the block is scoped by, resolved ONCE above, so the
+    // block and the tool can never disagree about the project and the model never
+    // sees or supplies one (R-1.5).
+    //
+    // A host that cannot register it (or a registration that throws) degrades to
+    // "no recall tool": the emitters and the signpost are already wired, so this
+    // must never fail setup. Exactly ONE warn — never a second, never a throw
+    // (`registerMemoryRecallTool` owns that degrade, and its pin drives it).
+    const memoryRecallToolRegistration = await registerMemoryRecallTool(context, memoryProjectId);
+
     // ── Detached event loop ──────────────────────────────────────────────
     // The loop must never block setup (prompt admission): it is started and
     // intentionally NOT awaited, and every event/frame error is contained
@@ -595,12 +640,18 @@ export const fredoPluginDefinition = Plugin.define({
       cleanedUp = true;
       unregisterExitFlush();
       controller.abort();
-      // Release the memory context hook with the rest of the plugin. A hook that
-      // cannot be unregistered must not block the provider shutdown below.
+      // Release the memory context hook and the recall tool with the rest of the
+      // plugin. A registration that cannot be unregistered must not block the
+      // provider shutdown below.
       try {
         await memoryHookRegistration?.dispose();
       } catch {
         // Diagnostic-free by design: cleanup failures are not emission events.
+      }
+      try {
+        await memoryRecallToolRegistration?.dispose();
+      } catch {
+        // As above — disposal is not an emission event.
       }
       await forceFlushOtel(providers);
       await Promise.allSettled([

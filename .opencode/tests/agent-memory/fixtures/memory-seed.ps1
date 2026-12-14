@@ -58,16 +58,19 @@
   refuses by name rather than defaulting.
 
   SELF-TEST: `-Action SelfTest` runs hermetic controls (no psql, no cluster, no pipe): the seeded
-  corpora carry the properties the plan's rows need; the WRITE scope guard refuses a foreign id and
-  accepts an own id while the READ path accepts a product id; the SQL templates expand with no
-  leftover placeholder and neutralise a quote payload; every SQL text is free of DDL and of
-  `telemetry_` writes; the action set is closed; the pipe name is derived both ways; both data-dir
-  predicates are driven on a scratch dir in both directions; the START INVOCATION is asserted to
-  carry the resolved port, with the pre-fix form (no `-o` pair) as the control that must NOT satisfy the
-  predicate; and the recall request line is asserted BYTE-EXACTLY in both directions (explicit null
-  session, query survived as JSON, exactly one line). No registry line is owed for this script
-  (`.opencode/scripts/test-scripts.ps1` is the state machine's own harness and holds no per-fixture
-  registry; it is the Machinist's grant, not QA's), which is why the self-test lives here.
+  corpora carry the properties the plan's rows need - including that the identifier lives in the
+  SEARCHABLE `text` (the only column `tsv` is generated from) in the projection's own sentence
+  shape, and that the bulk population's `created_at` varies so the tie-break is live; the WRITE
+  scope guard refuses a foreign id and accepts an own id while the READ path accepts a product id;
+  the SQL templates expand with no leftover placeholder and neutralise a quote payload; every SQL
+  text is free of DDL and of `telemetry_` writes; the action set is closed; the pipe name is derived
+  from the environment AND from the env manifest with `-PipeName` precedence and a printed SOURCE;
+  both data-dir predicates are driven on a scratch dir in both directions; the START INVOCATION is
+  asserted to carry the resolved port, with the pre-fix form (no `-o` pair) as the control that must
+  NOT satisfy the predicate; and the recall request line is asserted BYTE-EXACTLY in both directions
+  (explicit null session, query survived as JSON, exactly one line). No registry line is owed for
+  this script (`.opencode/scripts/test-scripts.ps1` is the state machine's own harness and holds no
+  per-fixture registry; it is the Machinist's grant, not QA's), which is why the self-test lives here.
 
 .PARAMETER Action
   Seed | SeedBulk | Delete | Cleanup | StopDb | StartDb | Block | Recall | Verify | SelfTest.
@@ -87,9 +90,20 @@
   the read-only actions accept any non-blank id.
 
 .PARAMETER Shape
-  `identifier` (an excerpt carrying an identifier-shaped tag AND a fact not derivable from the repo)
-  or `template` (the M1 episode template vocabulary plus a zero-identifier user message - AC-1's
-  zero-tag corpus).
+  `identifier` (an excerpt carrying an identifier-shaped tag AND a fact not derivable from the repo,
+  plus a `text` composed in the projection's own sentence shape so it is SEARCHABLE) or `template`
+  (the M1 episode template vocabulary plus a zero-identifier user message - AC-1's zero-tag corpus).
+
+.PARAMETER CorpusName
+  The identifier-bearing session NAME the seeded `text` carries (default `rtdb-ingest-classifier
+  drawer 14`). Use it to give two projects corpora that share ONE term (F-48's sharpest edge) or a
+  term only one project carries (F-49). Refused with `-Shape template`: the zero-identifier corpus
+  must stay identifier-free.
+
+.PARAMETER ReadySec
+  The readiness budget for `-Action StartDb`'s OWN acceptance poll (default 120 s). `pg_ctl -w`
+  reports `start` while the port may serve a minute later (round-1 testing defect 5), so `pg_ctl`'s
+  exit is attested but never treated as the readiness reading.
 
 .PARAMETER Count
   Row count for `SeedBulk` (the latency row measures a 10k-row project).
@@ -153,9 +167,12 @@ param(
   [string]$PgUser = 'postgres',
   [string]$PgDatabase = 'fredo',
   [string]$PipeName = '',
+  [string]$CorpusName = '',
 
   [ValidateRange(5, 300)]
-  [int]$WaitSec = 60
+  [int]$WaitSec = 60,
+  [ValidateRange(30, 600)]
+  [int]$ReadySec = 120
 )
 
 $ErrorActionPreference = 'Stop'
@@ -177,6 +194,50 @@ $script:TemplateExcerpt = 'please fix the bug'
 # Authored control (executed before this file existed): a repo-wide search for `drawer 14` and
 # `second Tuesday` returned ZERO hits.
 $script:IdentifierExcerpt = 'For the rtdb-ingest-classifier work the lab bench server is maintained on the second Tuesday of each month and the spare key lives in drawer 14 of the annex'
+
+# ---------------------------------------------------------------------------
+# THE SEEDED `text` - MIRRORS what the product's own projection writes.
+#
+# Round-1 testing defect: both writers put this file's M1 template vocabulary into `text` (the ONLY
+# column `tsv` is generated from) and the identifier only into `source_excerpt`, so a seeded corpus
+# could NEVER be returned by `MEMORY_SEARCH_SQL` - S-11 leg A read `Absent`, and F-59 had no tie
+# population. The product is faithful to its own contract: `episode_text`
+# (`memory_projection.rs:196-232`) renders
+#   Agent session "<derived_name>" with agent <a> on provider <p>: N visible turn(s), M user dispatch(es), started_at_ns <ns>.
+# and the identifier reaches `tsv` through the quoted session NAME. The fixture therefore composes
+# the SAME sentence shape, never an invented one, and the identifier lives in `text`.
+# ---------------------------------------------------------------------------
+$script:IdentifierName = 'rtdb-ingest-classifier drawer 14'
+
+# The zero-identifier corpus keeps the plain template vocabulary: `Get-EpisodeText` is used only when
+# a name is supplied, so AC-1's zero-tag world stays marker-free (SelfTest control 2 asserts it).
+function Get-EpisodeText {
+  param([string]$Name)
+  if ([string]::IsNullOrWhiteSpace($Name)) {
+    throw 'refused: Get-EpisodeText needs a corpus name (a blank name would render an empty quoted session)'
+  }
+  if ($Name.Contains('"')) {
+    throw "refused: the corpus name carries a double quote ('$Name') - the projection's sentence quotes it"
+  }
+  return ('Agent session "{0}" with agent qa on provider fixture: 3 visible turn(s), 1 user dispatch(es), started_at_ns 0.' -f $Name.Trim())
+}
+
+# The default identifier-bearing `text`: the projection's shape, carrying the identifier in the name.
+$script:IdentifierText = Get-EpisodeText -Name $script:IdentifierName
+
+# What a seeded row's `text` carries. `-CorpusName` supplies the identifier-bearing name (F-48's
+# shared-term corpora); otherwise the Shape decides. The two worlds are never mixed: a name on the
+# zero-identifier shape is refused rather than silently seeding an identifier-bearing "template".
+function Get-CorpusText {
+  if (-not [string]::IsNullOrWhiteSpace($CorpusName)) {
+    if ($Shape -eq 'template') {
+      throw "refused: -Shape template is AC-1's ZERO-identifier corpus; -CorpusName '$CorpusName' would make it identifier-bearing"
+    }
+    return (Get-EpisodeText -Name $CorpusName)
+  }
+  if ($Shape -eq 'identifier') { return $script:IdentifierText }
+  return $script:TemplateText
+}
 
 # AC-1's declared denylist, verbatim (C-5 / R-1.2).
 $script:Denylist = @('architecture', 'conventions', 'build', 'testing', 'memory', 'patterns')
@@ -331,6 +392,55 @@ function Read-ManifestPgPort {
   return 0
 }
 
+# The env's OWN pipe name, from the same manifest the port is read from (fix-plan ST-QA-2). Round-1
+# testing defect 2: the lever ignored `pipe` and silently probed the machine-global `\\.\pipe\fredo-ipc`,
+# which on an isolated env reads as a product outage and is not.
+function ConvertTo-PipeName {
+  param([string]$Value)
+  $trimmed = "$Value".Trim()
+  if ($trimmed -cmatch '^\\\\\.\\pipe\\(?<n>.+)$') { return $Matches['n'] }
+  $parts = $trimmed.Split('\')
+  return $parts[$parts.Length - 1]
+}
+
+function Read-ManifestPipe {
+  param([string]$Root)
+  if ([string]::IsNullOrWhiteSpace($Root)) { return '' }
+  $path = Join-Path $Root 'manifest.json'
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+  try {
+    $obj = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  } catch { return '' }
+  if ($null -eq $obj) { return '' }
+  $prop = $obj.PSObject.Properties['pipe']
+  if (-not $prop) { return '' }
+  $value = [string]$prop.Value
+  if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+  return (ConvertTo-PipeName -Value $value)
+}
+
+function Read-ManifestEnvId {
+  param([string]$Root)
+  if ([string]::IsNullOrWhiteSpace($Root)) { return '' }
+  $path = Join-Path $Root 'manifest.json'
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+  try {
+    $obj = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  } catch { return '' }
+  if ($null -eq $obj) { return '' }
+  $prop = $obj.PSObject.Properties['envId']
+  if (-not $prop) { return '' }
+  $value = [string]$prop.Value
+  if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+  return $value.Trim()
+}
+
+# The env root, when one is derivable: Block/Recall must not fail merely because no manifest is
+# resolvable (they may be aimed at the machine-global pipe on purpose).
+function Get-EnvRootBestEffort {
+  try { return (Resolve-EnvRoot) } catch { return '' }
+}
+
 # ---------------------------------------------------------------------------
 # The psql binary: probed, never a hardcoded out-of-repo path (G-322).
 # ---------------------------------------------------------------------------
@@ -472,7 +582,8 @@ INSERT INTO memory_records
     (record_id, content_key, project_id, kind, text, source_excerpt, source_span_ids,
      trust, reinforcement_count, created_at, last_seen_at)
 SELECT 'qa-bulk-' || g, 'qa-bulk-' || g, {{qa_project}}, 'episode', {{qa_text}},
-       {{qa_excerpt}} || ' ' || g, ARRAY[{{qa_span}}]::text[], 'observation', 0, {{qa_now}}, {{qa_now}}
+       {{qa_excerpt}} || ' ' || g, ARRAY[{{qa_span}}]::text[], 'observation', 0,
+       CASE WHEN g % 2 = 0 THEN {{qa_now}} ELSE {{qa_now_prev}} END, {{qa_now}}
   FROM generate_series(1, {{=qa_count}}) AS g
 ON CONFLICT (project_id, record_id) DO NOTHING;
 '@
@@ -529,6 +640,10 @@ function Invoke-Seed {
   if ([string]::IsNullOrWhiteSpace($Project)) { $Project = New-OwnProjectId }
   Assert-OwnScope -ProjectId $Project
 
+  # The SEARCHABLE column: the identifier lives in `text` (what `tsv` is generated from), not only in
+  # the excerpt (round-1 lever defect 1). Printed, so the tester can quote what became searchable.
+  $corpusText = Get-CorpusText
+
   $recordId = ('qa-seed-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   $span = Get-SeedSpanId
   $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
@@ -536,7 +651,7 @@ function Invoke-Seed {
   $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'seed') -Vars @{
     qa_record  = $recordId
     qa_project = $Project
-    qa_text    = $script:TemplateText
+    qa_text    = $corpusText
     qa_excerpt = $excerpt
     qa_span    = $span
     qa_session = $SessionId
@@ -544,6 +659,7 @@ function Invoke-Seed {
   }
 
   Write-Info ("SEEDED project={0} record={1} span={2} shape={3}" -f $Project, $recordId, $span, $Shape)
+  Write-Info ("SEEDED text={0}" -f $corpusText)
   Write-Info ("SEEDED excerpt={0}" -f $excerpt)
   Get-EpochRow -ProjectId $Project | ForEach-Object { Write-Info $_ }
 }
@@ -555,18 +671,26 @@ function Invoke-SeedBulk {
 
   $span = Get-SeedSpanId
   $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
+  # ONE second earlier: `created_at` therefore takes TWO distinct values across the population, so the
+  # product's `ORDER BY rank DESC, created_at DESC, record_id ASC` tie-break is LIVE at BOTH remaining
+  # keys (a constant created_at would leave the middle key unexercised - round-1 fix plan ST-QA-1).
+  $nowPrev = ([DateTime]::UtcNow.AddSeconds(-1)).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
   $excerpt = if ($Shape -eq 'identifier') { $script:IdentifierExcerpt } else { $script:TemplateExcerpt }
+  $corpusText = Get-CorpusText
 
   $null = Invoke-Psql -Sql (Get-SqlTemplate -Name 'seedBulk') -Vars @{
-    qa_project = $Project
-    qa_text    = $script:TemplateText
-    qa_excerpt = $excerpt
-    qa_span    = $span
-    qa_count   = "$Count"
-    qa_now     = $now
+    qa_project  = $Project
+    qa_text     = $corpusText
+    qa_excerpt  = $excerpt
+    qa_span     = $span
+    qa_count    = "$Count"
+    qa_now      = $now
+    qa_now_prev = $nowPrev
   }
 
   Write-Info ("SEEDED_BULK project={0} requested={1} span={2} shape={3}" -f $Project, $Count, $span, $Shape)
+  Write-Info ("SEEDED_BULK text={0}" -f $corpusText)
+  Write-Info ("SEEDED_BULK created_at_buckets=2 newest={0} previous={1} tie_break=rank DESC, created_at DESC, record_id ASC" -f $now, $nowPrev)
   Get-EpochRow -ProjectId $Project | ForEach-Object { Write-Info $_ }
 }
 
@@ -610,13 +734,20 @@ function Invoke-Verify {
 # ---------------------------------------------------------------------------
 function Test-PortOpen {
   param([int]$Port, [int]$TimeoutMs = 500)
+  # The LAST probe error is recorded so a genuine failure is distinguishable from a slow start: an
+  # unexplained "-1" reads as a product outage and is not (round-1 defect 5).
+  $script:LastProbeError = ''
   $client = New-Object System.Net.Sockets.TcpClient
   try {
     $async = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
-    if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs)) { return $false }
+    if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs)) {
+      $script:LastProbeError = 'connect timed out'
+      return $false
+    }
     $client.EndConnect($async)
     return $true
   } catch {
+    $script:LastProbeError = $_.Exception.Message
     return $false
   } finally {
     try { $client.Close() } catch { }
@@ -624,10 +755,23 @@ function Test-PortOpen {
 }
 
 function Wait-PortState {
-  param([int]$Port, [bool]$Open, [int]$Seconds)
+  param(
+    [int]$Port,
+    [bool]$Open,
+    [int]$Seconds,
+    [int]$ProgressEverySec = 0,
+    [string]$Label = 'port'
+  )
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
+  $nextReport = $ProgressEverySec
   while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
     if ((Test-PortOpen -Port $Port) -eq $Open) { return [int]$watch.ElapsedMilliseconds }
+    if ($ProgressEverySec -gt 0 -and $watch.Elapsed.TotalSeconds -ge $nextReport) {
+      $errorText = $(if ($script:LastProbeError) { $script:LastProbeError } else { 'none' })
+      $want = $(if ($Open) { 'ACCEPTING' } else { 'CLOSED' })
+      Write-Info ("  {0} probe {1}s/{2}s: port {3} is not yet {4} (last probe error: {5})" -f $Label, [int]$watch.Elapsed.TotalSeconds, $Seconds, $Port, $want, $errorText)
+      $nextReport += $ProgressEverySec
+    }
     Start-Sleep -Milliseconds 500
   }
   return -1
@@ -713,10 +857,20 @@ function Invoke-StartDb {
   try { $out = & $script:PgCtlBin @startArgs 2>&1 } finally { $ErrorActionPreference = $previous }
   $code = $LASTEXITCODE
   foreach ($line in @($out)) { Write-Info ("  pg_ctl: {0}" -f $line) }
+  if ($code -eq 0) {
+    Write-Info '  pg_ctl: exit 0 (attested, NOT sufficient - the acceptance poll below is the readiness reading)'
+  } else {
+    Write-Info ("  pg_ctl: exit {0} (still polling - pg_ctl's -w false-negatives on this env; round-1 defect 5)" -f $code)
+  }
 
-  $openMs = Wait-PortState -Port $script:PgPort -Open $true -Seconds $WaitSec
+  # The acceptance poll is the READINESS reading, and it gets its own budget (`-ReadySec`, 120 s by
+  # default): pg_ctl reports `servidor iniciado` while the port serves a minute later, and the old
+  # 60 s poll refused a cluster that was about to be healthy (round-1 defect 5). Progress and the
+  # last probe error are printed so a genuine failure stays distinguishable from a slow start.
+  $openMs = Wait-PortState -Port $script:PgPort -Open $true -Seconds $ReadySec -ProgressEverySec 10 -Label 'START'
   if ($openMs -lt 0) {
-    Write-Fail ("the port {0} does not ACCEPT connections {1}s after pg_ctl start (exit {2}) - 'when PostgreSQL returns' cannot be graded. The invocation was: {3}. Read {4}" -f $script:PgPort, $WaitSec, $code, ($startArgs -join ' '), $logFile)
+    $lastError = $(if ($script:LastProbeError) { $script:LastProbeError } else { 'none' })
+    Write-Fail ("the port {0} does not ACCEPT connections {1}s after pg_ctl start (pg_ctl exit {2}) - 'when PostgreSQL returns' cannot be graded. The FULL -ReadySec budget was spent and the last probe error is '{3}'. Invocation: {4}. Read {5}" -f $script:PgPort, $ReadySec, $code, $lastError, ($startArgs -join ' '), $logFile)
     exit 3
   }
 
@@ -748,20 +902,33 @@ function Assert-PgTools {
 # of the shipped `memory_block` command. Read-only, so ANY project id is accepted.
 # ---------------------------------------------------------------------------
 function Resolve-PipeNameArg {
-  if (-not [string]::IsNullOrWhiteSpace($PipeName)) { return $PipeName }
-  $raw = $env:FREDO_CLI_PIPE
-  if (-not [string]::IsNullOrWhiteSpace($raw)) {
-    $trimmed = $raw.Trim()
-    if ($trimmed -match '^\\\\\.\\pipe\\(?<n>.+)$') { return $Matches['n'] }
-    $parts = $trimmed.Split('\')
-    return $parts[$parts.Length - 1]
+  # Precedence (fix-plan ST-QA-2): `-PipeName` -> manifest `pipe` -> `FREDO_CLI_PIPE` -> a name
+  # derived from the manifest's `envId` -> the shipped literal `fredo-ipc`.
+  # The result carries its SOURCE and every caller PRINTS both, so a wrong read is visible instead of
+  # looking like a product outage.
+  param([string]$Root = '')
+  if (-not [string]::IsNullOrWhiteSpace($PipeName)) {
+    return @{ Name = (ConvertTo-PipeName -Value $PipeName); Source = 'argument -PipeName' }
   }
-  return 'fredo-ipc'
+  $manifestPipe = Read-ManifestPipe -Root $Root
+  if ($manifestPipe) {
+    return @{ Name = $manifestPipe; Source = ("manifest pipe ({0})" -f (Join-Path $Root 'manifest.json')) }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:FREDO_CLI_PIPE)) {
+    return @{ Name = (ConvertTo-PipeName -Value $env:FREDO_CLI_PIPE); Source = 'environment FREDO_CLI_PIPE' }
+  }
+  $envId = Read-ManifestEnvId -Root $Root
+  if ($envId) {
+    return @{ Name = ("fredo-ipc-{0}" -f $envId); Source = 'derived from the manifest envId (the manifest carries no pipe field)' }
+  }
+  return @{ Name = 'fredo-ipc'; Source = 'shipped literal (no -PipeName, no manifest pipe, no FREDO_CLI_PIPE)' }
 }
 
 function Invoke-Block {
   Assert-ProjectId -ProjectId $Project
-  $name = Resolve-PipeNameArg
+  $pipe = Resolve-PipeNameArg -Root (Get-EnvRootBestEffort)
+  $name = $pipe.Name
+  $pipeSource = $pipe.Source
   $timeoutMs = 2000
   if ($Repeat -lt 1 -or $Repeat -gt 50) { throw "refused: -Repeat $Repeat is outside 1..50" }
 
@@ -771,7 +938,7 @@ function Invoke-Block {
     session_id = $(if ([string]::IsNullOrWhiteSpace($SessionId)) { $null } else { $SessionId })
   }
   $json = $request | ConvertTo-Json -Compress
-  Write-Info ("BLOCK_REQUEST pipe={0} request={1}" -f $name, $json)
+  Write-Info ("BLOCK_REQUEST pipe={0} pipe_source={1} request={2}" -f $name, $pipeSource, $json)
 
   $elapsed = @()
   for ($i = 1; $i -le $Repeat; $i++) {
@@ -781,7 +948,7 @@ function Invoke-Block {
       try {
         $client.Connect($timeoutMs)
       } catch {
-        Write-Fail ("PIPE_UNREACHABLE name={0} attempt={1} - is the app running on this env? The block path is only readable while the app serves the pipe." -f $name, $i)
+        Write-Fail ("PIPE_UNREACHABLE name={0} pipe_source={1} attempt={2} - is the app running on this env? The block path is only readable while the app serves the pipe. A name resolved from the wrong SOURCE is a lever defect, not a product outage." -f $name, $pipeSource, $i)
         exit 3
       }
       $writer = New-Object System.IO.StreamWriter($client)
@@ -852,13 +1019,15 @@ function Invoke-Recall {
   }
   if ($Repeat -lt 1 -or $Repeat -gt 50) { throw "refused: -Repeat $Repeat is outside 1..50" }
 
-  $name = Resolve-PipeNameArg
+  $pipe = Resolve-PipeNameArg -Root (Get-EnvRootBestEffort)
+  $name = $pipe.Name
+  $pipeSource = $pipe.Source
   # The recall path's own end-to-end ceiling is 1500 ms; a 3000 ms pipe wait therefore covers one
   # full bound with margin, and a round trip that needs more than 3000 ms is the no-retry ceiling
   # being breached rather than a slow drive.
   $timeoutMs = 3000
   $json = Get-RecallRequestLine -ProjectId $Project -SessionId $SessionId -Query $Query -Limit $Limit
-  Write-Info ("RECALL_REQUEST pipe={0} request={1}" -f $name, $json)
+  Write-Info ("RECALL_REQUEST pipe={0} pipe_source={1} request={2}" -f $name, $pipeSource, $json)
 
   $elapsed = @()
   for ($i = 1; $i -le $Repeat; $i++) {
@@ -868,7 +1037,7 @@ function Invoke-Recall {
       try {
         $client.Connect($timeoutMs)
       } catch {
-        Write-Fail ("PIPE_UNREACHABLE name={0} attempt={1} - the app must be running on this env. A recall against a LIVE app with a STOPPED cluster answers state=Unreachable over a working pipe; an unreachable pipe is a drive failure, not a product reading." -f $name, $i)
+        Write-Fail ("PIPE_UNREACHABLE name={0} pipe_source={1} attempt={2} - the app must be running on this env. A recall against a LIVE app with a STOPPED cluster answers state=Unreachable over a working pipe; an unreachable pipe is a drive failure, not a product reading, and a name from the wrong SOURCE is a lever defect." -f $name, $pipeSource, $i)
         exit 3
       }
       $writer = New-Object System.IO.StreamWriter($client)
@@ -930,10 +1099,16 @@ function Invoke-SelfTest {
   $failures = @()
   $controls = 0
 
-  # 1: the identifier corpus carries a marker character AND the literal tag.
+  # 1: the identifier corpus carries a marker character AND the literal tag - in BOTH the excerpt and
+  #    the SEARCHABLE `text` (round-1 lever defect 1: the identifier used to live only in the excerpt,
+  #    so `tsv` - generated from `text` alone - could never match it).
   $controls++
   if (-not (Test-HasMarker -Text $script:IdentifierExcerpt)) { $failures += 'the identifier corpus carries no structure-marker character, so AC-1 has nothing to tag' }
   if ($script:IdentifierExcerpt.IndexOf('rtdb-ingest-classifier', [System.StringComparison]::Ordinal) -lt 0) { $failures += 'the identifier corpus does not carry the literal tag rtdb-ingest-classifier' }
+  if ($script:IdentifierText.IndexOf('rtdb-ingest-classifier', [System.StringComparison]::Ordinal) -lt 0) { $failures += 'the identifier TEXT (the column tsv is generated from) does not carry the literal tag' }
+  if ($script:IdentifierText -cnotmatch '^Agent session "rtdb-ingest-classifier drawer 14" with agent qa on provider fixture: 3 visible turn\(s\), 1 user dispatch\(es\), started_at_ns 0\.$') {
+    $failures += "the identifier TEXT does not mirror the projection's sentence shape (episode_text): $($script:IdentifierText)"
+  }
 
   # 2: the zero-identifier corpus carries NONE (the tag line must be absent, with no placeholder).
   $controls++
@@ -995,14 +1170,15 @@ function Invoke-SelfTest {
   #    quoting neutralises a quote payload (the round 1 defect: `psql -c` never interpolates `:'var'`).
   $controls++
   $sampleVars = @{
-    qa_record  = 'qa-seed-00000000'
-    qa_project = 'qa-3143-selftest'
-    qa_text    = $script:TemplateText
-    qa_excerpt = $script:IdentifierExcerpt
-    qa_span    = '0123456789abcdef'
-    qa_session = ''
-    qa_now     = '2026-12-13T00:00:00.000000Z'
-    qa_count   = '10000'
+    qa_record   = 'qa-seed-00000000'
+    qa_project  = 'qa-3143-selftest'
+    qa_text     = $script:TemplateText
+    qa_excerpt  = $script:IdentifierExcerpt
+    qa_span     = '0123456789abcdef'
+    qa_session  = ''
+    qa_now      = '2026-12-13T00:00:00.000000Z'
+    qa_now_prev = '2026-12-12T23:59:59.000000Z'
+    qa_count    = '10000'
   }
   foreach ($n in $names) {
     try {
@@ -1028,16 +1204,19 @@ function Invoke-SelfTest {
   if ($known -notcontains $Action) { $failures += "the action '$Action' is not in the closed set" }
   if ($known.Count -ne 10) { $failures += ("the declared action count moved ({0})" -f $known.Count) }
 
-  # 10: the pipe name derivation, both directions.
+  # 10: the pipe name derivation from the ENVIRONMENT, both directions (`-Root ''` disables the
+  #     manifest rung, so this grades the rung it names and nothing else).
   $controls++
   $previousPipe = $env:FREDO_CLI_PIPE
   try {
     $env:FREDO_CLI_PIPE = '\\.\pipe\fredo-ipc-test'
-    $derived = Resolve-PipeNameArg
-    if ($derived -ne 'fredo-ipc-test') { $failures += "the pipe name was not derived from FREDO_CLI_PIPE (got '$derived')" }
+    $derived = Resolve-PipeNameArg -Root ''
+    if ($derived.Name -ne 'fredo-ipc-test') { $failures += "the pipe name was not derived from FREDO_CLI_PIPE (got '$($derived.Name)')" }
+    if ($derived.Source -cnotmatch 'FREDO_CLI_PIPE') { $failures += "the env-derived pipe did not name its source (got '$($derived.Source)')" }
     $env:FREDO_CLI_PIPE = ''
-    $defaulted = Resolve-PipeNameArg
-    if ($defaulted -ne 'fredo-ipc') { $failures += "the pipe name did not default to 'fredo-ipc' (got '$defaulted')" }
+    $defaulted = Resolve-PipeNameArg -Root ''
+    if ($defaulted.Name -ne 'fredo-ipc') { $failures += "the pipe name did not default to 'fredo-ipc' (got '$($defaulted.Name)')" }
+    if ($defaulted.Source -cnotmatch 'shipped literal') { $failures += "the defaulted pipe did not name its source (got '$($defaulted.Source)')" }
   } finally {
     if ($null -eq $previousPipe) { Remove-Item Env:\FREDO_CLI_PIPE -ErrorAction SilentlyContinue } else { $env:FREDO_CLI_PIPE = $previousPipe }
   }
@@ -1137,12 +1316,101 @@ function Invoke-SelfTest {
     $failures += "the recall request-line control threw: $($_.Exception.Message)"
   }
 
+  # 14: the MANIFEST pipe leg and the precedence (fix-plan ST-QA-2). A scratch manifest carrying
+  #     `pipe` must beat `FREDO_CLI_PIPE` and the default; `-PipeName` must beat the manifest; a
+  #     manifest WITHOUT `pipe` must fall through to the env var; with neither, the manifest's
+  #     `envId` names the env; and every rung must PRINT its source (a silently defaulted name reads
+  #     as a product outage when it is a lever defect).
+  $controls++
+  $scratchEnv = Join-Path ([System.IO.Path]::GetTempPath()) ('fredo-memory-pipe-' + [Guid]::NewGuid().ToString('N'))
+  $previousPipeEnv = $env:FREDO_CLI_PIPE
+  $previousPipeArg = $script:PipeName
+  try {
+    New-Item -ItemType Directory -Path $scratchEnv -Force | Out-Null
+    [System.IO.File]::WriteAllText(
+      (Join-Path $scratchEnv 'manifest.json'),
+      '{"envId":"specselftest","pipe":"\\\\.\\pipe\\fredo-ipc-manifest"}',
+      (New-Object System.Text.UTF8Encoding($false)))
+    $env:FREDO_CLI_PIPE = '\\.\pipe\fredo-ipc-envvar'
+    $script:PipeName = ''
+
+    $fromManifest = Resolve-PipeNameArg -Root $scratchEnv
+    if ($fromManifest.Name -ne 'fredo-ipc-manifest') { $failures += "the manifest pipe was not used (got '$($fromManifest.Name)')" }
+    if ($fromManifest.Source -cnotmatch 'manifest') { $failures += "the manifest-derived pipe did not name its source (got '$($fromManifest.Source)')" }
+
+    $script:PipeName = 'fredo-ipc-argument'
+    $fromArgument = Resolve-PipeNameArg -Root $scratchEnv
+    if ($fromArgument.Name -ne 'fredo-ipc-argument') { $failures += "-PipeName did not beat the manifest pipe (got '$($fromArgument.Name)')" }
+    if ($fromArgument.Source -cnotmatch 'argument') { $failures += "-PipeName did not name its source (got '$($fromArgument.Source)')" }
+    $script:PipeName = ''
+
+    # Direction 2: a manifest with NO pipe field must fall through to the environment, never invent one.
+    [System.IO.File]::WriteAllText(
+      (Join-Path $scratchEnv 'manifest.json'),
+      '{"envId":"specselftest"}',
+      (New-Object System.Text.UTF8Encoding($false)))
+    $fromEnv = Resolve-PipeNameArg -Root $scratchEnv
+    if ($fromEnv.Name -ne 'fredo-ipc-envvar') { $failures += "a manifest WITHOUT a pipe field did not fall through to FREDO_CLI_PIPE (got '$($fromEnv.Name)')" }
+
+    # ... and with no env var either, the manifest's envId names the env rather than defaulting.
+    $env:FREDO_CLI_PIPE = ''
+    $fromEnvId = Resolve-PipeNameArg -Root $scratchEnv
+    if ($fromEnvId.Name -ne 'fredo-ipc-specselftest') { $failures += "the envId rung did not derive the env's pipe (got '$($fromEnvId.Name)')" }
+    if ($fromEnvId.Source -cnotmatch 'envId') { $failures += "the envId-derived pipe did not name its source (got '$($fromEnvId.Source)')" }
+  } catch {
+    $failures += "the manifest pipe control threw: $($_.Exception.Message)"
+  } finally {
+    $script:PipeName = $previousPipeArg
+    if ($null -eq $previousPipeEnv) { Remove-Item Env:\FREDO_CLI_PIPE -ErrorAction SilentlyContinue } else { $env:FREDO_CLI_PIPE = $previousPipeEnv }
+    Remove-Item -LiteralPath $scratchEnv -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  # 15: the SEEDED CORPUS IS SEARCHABLE-SHAPED (fix-plan ST-QA-1). Round-1 testing: the identifier
+  #     lived only in `source_excerpt` while `tsv` is generated from `text` alone, so a seeded corpus
+  #     could never match and S-11/F-47/F-59 lost their populations. This control grades the corpus
+  #     SHAPE hermetically, and the bulk template's created_at variation that keeps the tie-break
+  #     live at both remaining keys.
+  $controls++
+  $savedShape = $script:Shape
+  $savedCorpusName = $script:CorpusName
+  try {
+    $identifierText = Get-EpisodeText -Name $script:IdentifierName
+    if ($identifierText -cne $script:IdentifierText) { $failures += 'Get-EpisodeText does not reproduce the seeded identifier text' }
+    if (-not (Test-HasMarker -Text $identifierText)) { $failures += 'the seeded identifier TEXT carries no structure marker, so it could never be tagged or matched' }
+    if ($identifierText.IndexOf('rtdb-ingest-classifier', [System.StringComparison]::Ordinal) -lt 0) { $failures += 'the seeded identifier TEXT does not carry the query term the rows use' }
+
+    $bulkSql = Get-SqlTemplate -Name 'seedBulk'
+    if ($bulkSql.IndexOf('{{qa_text}}', [System.StringComparison]::Ordinal) -lt 0) { $failures += 'the bulk template does not write `text` from the corpus variable' }
+    if ($bulkSql -cnotmatch 'CASE WHEN g % 2 = 0 THEN \{\{qa_now\}\} ELSE \{\{qa_now_prev\}\} END') {
+      $failures += 'the bulk template does not vary created_at, so the (rank, created_at, record_id) tie-break is only exercised at its last key'
+    }
+
+    # The two worlds never mix: a corpus NAME on the zero-identifier shape is refused.
+    $script:Shape = 'template'
+    $script:CorpusName = 'rtdb-ingest-classifier'
+    $mixed = ''
+    try { $mixed = Get-CorpusText } catch { }
+    if ($mixed) { $failures += 'a corpus name on the zero-identifier shape was ACCEPTED (the two corpora must not mix)' }
+
+    # A name carrying a double quote is refused rather than rendering a broken quoted session.
+    $script:Shape = 'identifier'
+    $script:CorpusName = ''
+    $quotedName = ''
+    try { $quotedName = Get-EpisodeText -Name 'bad"name' } catch { }
+    if ($quotedName) { $failures += 'Get-EpisodeText accepted a name carrying a double quote' }
+  } catch {
+    $failures += "the searchable-corpus control threw: $($_.Exception.Message)"
+  } finally {
+    $script:Shape = $savedShape
+    $script:CorpusName = $savedCorpusName
+  }
+
   if ($failures.Count -gt 0) {
     foreach ($f in $failures) { Write-Output "SELFTEST FAIL: $f" }
     Write-Output 'SELFTEST: FAIL'
     exit 1
   }
-  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions, start invocation carries the port, recall request line both directions)" -f $controls)
+  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers + searchable text both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation from the environment, pipe precedence incl. the manifest leg + its source, data-dir predicates both directions, start invocation carries the port, recall request line both directions, seeded corpus searchable + tie-break live)" -f $controls)
 }
 
 # ---------------------------------------------------------------------------

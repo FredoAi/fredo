@@ -5,6 +5,7 @@ pub mod embedded_pg;
 pub mod memory_project;
 pub mod memory_projection;
 pub mod memory_read;
+pub mod memory_recall;
 pub mod memory_store;
 pub mod settings_cache;
 pub mod span_store;
@@ -28,8 +29,8 @@ pub use settings_cache::SettingsCache;
 // spelling. Spec #3143 ST-2 adds the renderer's two reads (`MEMORY_EPOCH_SQL`,
 // `MEMORY_VIEW_ROWS_SQL`) and the narrow window types they return.
 pub use memory_store::{
-    is_unreadable_scope, MemoryEpoch, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust,
-    MemoryViewRow, UNSCOPED_PROJECT_ID, MEMORY_EPOCH_SQL, MEMORY_VIEW_ROWS_SQL,
+    is_unreadable_scope, MemoryEpoch, MemoryKind, MemoryRecord, MemorySearchRow, MemoryStore,
+    MemoryTrust, MemoryViewRow, UNSCOPED_PROJECT_ID, MEMORY_EPOCH_SQL, MEMORY_VIEW_ROWS_SQL,
 };
 
 // The agent-memory block renderer (Spec #3143 ST-2): the ONE composer of the
@@ -55,6 +56,20 @@ pub use memory_projection::{
     content_key_for, episode_text, finalize_span_ids, record_id_for, secret_gate,
     source_excerpt_of, source_span_ids_for, MemoryProjection, ProjectionRefusal, SecretRefusal,
     EXCERPT_MAX_CHARS, PROJECTION_VERSION, SOURCE_SPAN_IDS_CAP,
+};
+
+// The pull tier's read surface (Spec #3448 ST-3): the four honest recall answers,
+// the wire payload/row that cross the pipe, the retrieval constants, the ONE
+// decision table and the service that resolves the toggle + the bound. Re-exported
+// here so the IPC layer consumes the recall module's OWN types instead of
+// re-declaring them (the same rule the block renderer follows).
+pub use memory_recall::{
+    clamp_limit, clamp_query, clamp_text, decide_recall, recall_memory, store_unavailable,
+    unestablished_reason, MemoryRecallPayload, MemoryRecallRow, MemoryRecallState, RecallOutcome,
+    MEMORY_RECALL_LIMIT_DEFAULT, MEMORY_RECALL_LIMIT_MAX, MEMORY_RECALL_LIMIT_MIN,
+    MEMORY_RECALL_QUERY_MAX_CHARS, MEMORY_RECALL_REASON_OFF, MEMORY_RECALL_REASON_SCOPE,
+    MEMORY_RECALL_REPLY_MAX_CHARS, MEMORY_RECALL_TARGET, MEMORY_RECALL_TEXT_MAX_CHARS,
+    MEMORY_RECALL_TIMEOUT_MS,
 };
 
 // The storage engine seam (Spec #2975 ST-1) re-exported at the module root so

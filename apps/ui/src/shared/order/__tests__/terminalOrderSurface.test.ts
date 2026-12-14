@@ -1056,7 +1056,20 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'aef1976fd0eaf88652a6b6850209da29f3f2fb6ff0e2ac9208c02cb9fb8cccb6',
   },
   {
-    // Re-cut 2026-12-13 (Spec #3143 ST-3, the `memory.enabled` toggle registration;
+    // Re-cut 2026-12-13 (Spec #3448 ST-4, the `memory.enabled` default kept OFF by
+    // operator decision): `a87c5afb...a8aec` -> `db0ba25a...4875`. ST-4 edited
+    // lib.rs **comment-only** — the startup-default registration's comment now
+    // records that the toggle stays `"false"` BY OPERATOR DECISION pending a design
+    // review, so a later reader cannot "finish" the flip as an obvious tidy-up (the
+    // registered VALUE is the shipped literal, unchanged: no production behaviour
+    // change) — and this pin is a WHOLE-FILE freeze, so it reddened on an UNCHANGED
+    // command surface: the diff holds no `generate_handler!` entry and no
+    // `#[tauri::command]`, so no command, capability or permission moved, and the
+    // other six pins plus `command_manifest.rs` still match their baselines. Digest
+    // re-measured in this tree with this file's OWN normalisation (CRLF->LF, SHA-256
+    // over UTF-8, BOM preserved).
+    //
+    // Prior re-cut — 2026-12-13 (Spec #3143 ST-3, the `memory.enabled` toggle registration;
     // CI-fix in the testing phase): `fda7c37b...0847` -> `a87c5afb...a8aec`. ST-3
     // legitimately edited lib.rs (+9/-1: ONE `use` line widened to bring in
     // `MEMORY_ENABLED_KEY`, plus the startup-default registration
@@ -1077,7 +1090,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: 'a87c5afbd437fabcac8b93a2ceb6c31089b6cfb4988dfc964b40c5a12e4a8aec',
+    sha256: 'db0ba25a82b9ea7c8e131415057b2f9523a51da53998e5930395b1bb5a8d4875',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what

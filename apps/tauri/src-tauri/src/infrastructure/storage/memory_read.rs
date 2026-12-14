@@ -38,8 +38,13 @@
 //!
 //! ## Non-goals (declared, not implied)
 //!
-//! No search, no ranking of memories, no `memory_recall` (child #3448), no
-//! write path (the reads run inside `begin_read_only`), no DDL, no new
+//! This module owns the **signpost**, not the **retrieval**: no search, no
+//! ranking of memories, no query over `tsv`. The recall surface — the
+//! `memory_recall` tool, its IPC variant and the four-state retrieval answer — is
+//! the SIBLING `memory_recall` module (Spec #3448), so nothing here composes,
+//! formats or ranks a result, and the signpost stays a signpost.
+//!
+//! Also no write path (the reads run inside `begin_read_only`), no DDL, no new
 //! dependency, no listener. Nothing here reads `agent_session_rows`: a session
 //! that left no memory row simply contributes no memory — a state, not an error.
 
@@ -75,7 +80,10 @@ pub const MEMORY_READ_TIMEOUT_MS: u64 = 250;
 pub const MEMORY_CACHE_CAPACITY: usize = 32;
 
 /// The settings key the toggle lives under (C-8). Registered `"false"` by the
-/// app's startup defaults; the settings UI that writes it is M3.
+/// app's startup defaults — **off by operator decision pending a design review**,
+/// not an unfinished flip (the registration in `lib.rs` carries the decision, and
+/// `the_registered_default_is_off_by_operator_decision` asserts it); the settings
+/// UI that persists a user-changed value is M3.
 pub const MEMORY_ENABLED_KEY: &str = "memory.enabled";
 
 /// The sanctioned on-lever resolved beside the setting (C-8).
@@ -207,7 +215,9 @@ pub fn estimate_tokens(value: &str) -> u32 {
 /// surrounding whitespace ignored); **any other** value — a blank one included
 /// — is treated as absent and falls through to `setting` (a blank override is
 /// absent, not off). The setting itself is on only for `"true"`; the registered
-/// default is `"false"`.
+/// default is `"false"` — **off by operator decision pending a design review**
+/// (Spec #3448 ST-4), never an unfinished flip — and an absent or unreadable
+/// *persisted* value is likewise fail-closed OFF.
 pub fn memory_enabled(setting: Option<&str>) -> bool {
     let override_value = std::env::var(MEMORY_ENABLED_ENV).unwrap_or_default();
     match override_value.trim().to_ascii_lowercase().as_str() {
@@ -850,7 +860,8 @@ mod tests {
         }
         assert!(
             !lowered.contains("memory_recall"),
-            "the block never names a capability this slice does not ship"
+            "the block names a TAG, never the tool: `memory_recall` is discovered from the host's \
+             advertised tool list, so naming it here would turn a signpost into an instruction"
         );
     }
 
@@ -865,5 +876,193 @@ mod tests {
             count_line(2).as_deref(),
             Some("2 memories in this project.")
         );
+    }
+
+    // -- C-8: the shipped default, its ONE spelling, and the off answer --------
+
+    /// Every line of `source` that registers the memory toggle.
+    fn memory_registrations(source: &str) -> Vec<&str> {
+        source
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.contains("register_default(MEMORY_ENABLED_KEY"))
+            .collect()
+    }
+
+    /// Whether ONE registration line registers the OFF literal and nothing else.
+    ///
+    /// The judgement lives here so the pin and its control run the SAME predicate
+    /// (a comparator pin's receipt is the control's colour, G-447).
+    fn is_off_registration(registration: &str) -> bool {
+        registration.contains("\"false\"") && !registration.contains("\"true\"")
+    }
+
+    /// F-72 (§6, operator-corrected — Spec #3448 ST-4): the registered default is
+    /// `"false"`, and it is an **ASSERTED DECISION, not an omission**.
+    ///
+    /// **Off by operator decision pending a design review.** Turning memory on by
+    /// default injects text into every session's prompt and that design is not
+    /// settled, so the recall slice ships the capability with the default
+    /// unchanged. Flipping it is a design decision, never a tidy-up: a reader who
+    /// "finishes" the flip reddens this pin, and its message says why.
+    ///
+    /// The registration runs at startup against a live `SettingsStore`, so the
+    /// value `lib.rs` passes is read as source text (the `include_str!`
+    /// source-scan idiom `companion_overlay.rs` established) rather than out of a
+    /// store this unit target has no cluster for. The scan is anchored on the CALL
+    /// and its key argument and judged over the ONE registration line, so the
+    /// literal cannot be satisfied by unrelated text elsewhere in the file.
+    #[test]
+    fn the_registered_default_is_off_by_operator_decision() {
+        const LIB_SOURCE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"));
+
+        let registrations = memory_registrations(LIB_SOURCE);
+        assert_eq!(
+            registrations.len(),
+            1,
+            "lib.rs must register the memory toggle exactly once: {registrations:?}"
+        );
+        let registration = registrations[0];
+        assert!(
+            is_off_registration(registration),
+            "the registered `memory.enabled` default is `\"false\"` — OFF BY OPERATOR DECISION \
+             PENDING A DESIGN REVIEW (memory on by default injects text into every session's \
+             prompt and that design is not settled). Flipping it is a design decision, never a \
+             tidy-up: {registration}"
+        );
+
+        // Non-vacuity control: the SAME predicate reddens on a flipped registration,
+        // built from parts so this file cannot satisfy the scanner it is testing.
+        let flipped = format!(
+            "store_ref.register_default({key}, {value});",
+            key = "MEMORY_ENABLED_KEY",
+            value = "\"true\""
+        );
+        let control = memory_registrations(&flipped);
+        assert_eq!(control.len(), 1, "the control line is one registration");
+        assert!(
+            !is_off_registration(control[0]),
+            "the predicate must redden on a flipped default: {control:?}"
+        );
+    }
+
+    /// F-72's preservation half, **unmodified** by this slice: an absent (or
+    /// unreadable) persisted value is fail-closed OFF. The default is a
+    /// registration value; this rule is what an absent value resolves to.
+    #[test]
+    fn an_absent_persisted_setting_is_fail_closed_off() {
+        assert!(!setting_is_on(None), "an absent persisted value is OFF");
+        assert!(!setting_is_on(Some("")), "an empty persisted value is OFF");
+        assert!(!setting_is_on(Some("   ")), "a blank persisted value is OFF");
+        assert!(!setting_is_on(Some("false")), "`false` is OFF");
+        assert!(
+            !setting_is_on(Some("1")),
+            "the persisted half reads only `true`; the numeric lever is the env override"
+        );
+        assert!(
+            setting_is_on(Some(" TRUE ")),
+            "`true` is trimmed and case-insensitive"
+        );
+    }
+
+    /// F-72's behavioural half (operator-corrected, Spec #3448 ST-4) — the toggle
+    /// resolves in **both** directions, `FREDO_MEMORY_ENABLED` beats the setting in
+    /// **both** directions, and the OFF answer is never `Absent`.
+    ///
+    /// `FREDO_MEMORY_ENABLED` is process-global, so every env-dependent assertion
+    /// lives in THIS one test — the only reader of the variable in this binary (no
+    /// other unit test calls `memory_enabled` or `render_memory_block`), which is
+    /// what keeps the pin order-independent (G-222) — and it restores the variable
+    /// at the end. The store is a **pending** engine handle, so no cluster is
+    /// needed and every reading is deterministic: an ON read of a real scope
+    /// answers `Unreachable` (the read was attempted and the store is unavailable),
+    /// an unresolved scope answers `Unestablished` (never a read), and only the OFF
+    /// answer is `Off`.
+    #[tokio::test]
+    async fn the_toggle_answers_off_only_when_it_is_off_and_never_as_absent() {
+        let store = MemoryStore::open(super::super::engine::EngineHandle::new_pending())
+            .expect("a pending engine handle wraps into a store");
+
+        std::env::remove_var(MEMORY_ENABLED_ENV);
+
+        // (3) No override + no persisted value: the OFF answer, and OFF is a state
+        // of its own — being told not to look is not there being nothing.
+        assert!(!memory_enabled(None), "the shipped default resolves OFF");
+        assert_eq!(
+            render_memory_block(&store, None, "prj-a", None).await.state,
+            MemoryBlockState::Off,
+            "memory off answers `Off`"
+        );
+        assert_ne!(
+            MemoryBlockState::Off,
+            MemoryBlockState::Absent,
+            "the off answer must be distinguishable from nothing-found"
+        );
+        assert_ne!(MemoryBlockState::Off.as_str(), MemoryBlockState::Absent.as_str());
+
+        // (2) Setting ON: the read path is NOT off.
+        assert!(
+            memory_enabled(Some("true")),
+            "a setting of `true` resolves ON"
+        );
+        assert_eq!(
+            render_memory_block(&store, Some("true"), "unscoped", None)
+                .await
+                .state,
+            MemoryBlockState::Unestablished,
+            "an ON read passes the off gate and stops at the scope rule"
+        );
+        assert_eq!(
+            render_memory_block(&store, Some("true"), "prj-a", None)
+                .await
+                .state,
+            MemoryBlockState::Unreachable,
+            "an ON read of a real scope ENTERS the read path (the pending store is \
+             unavailable, which is `Unreachable` — never `Off`)"
+        );
+
+        // (3) Setting OFF: the off answer again, distinct from `Absent`.
+        assert_eq!(
+            render_memory_block(&store, Some("false"), "prj-a", None)
+                .await
+                .state,
+            MemoryBlockState::Off,
+            "a setting of `false` answers `Off`, not a read"
+        );
+
+        // (4) The override beats the setting in BOTH directions.
+        std::env::set_var(MEMORY_ENABLED_ENV, "1");
+        assert!(
+            memory_enabled(Some("false")),
+            "`=1` overrides an off setting"
+        );
+        assert_eq!(
+            render_memory_block(&store, Some("false"), "unscoped", None)
+                .await
+                .state,
+            MemoryBlockState::Unestablished,
+            "`=1` with the setting off renders the read path, not `Off`"
+        );
+        std::env::set_var(MEMORY_ENABLED_ENV, "0");
+        assert!(
+            !memory_enabled(Some("true")),
+            "`=0` overrides an on setting"
+        );
+        assert_eq!(
+            render_memory_block(&store, Some("true"), "unscoped", None)
+                .await
+                .state,
+            MemoryBlockState::Off,
+            "`=0` with the setting on answers `Off`, not a read"
+        );
+
+        // A blank override is ABSENT, not off (precedence unchanged).
+        std::env::set_var(MEMORY_ENABLED_ENV, "   ");
+        assert!(
+            memory_enabled(Some("true")),
+            "a blank override falls through to the setting"
+        );
+
+        std::env::remove_var(MEMORY_ENABLED_ENV);
     }
 }

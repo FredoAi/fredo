@@ -474,12 +474,17 @@ describe("module shape (R-2.1)", () => {
   });
 
   test("exactly the V2 surface is exported — no V1 hooks object", () => {
+    // Spec #3448 ST-5 adds ONE seam — `registerMemoryRecallTool`, the tool
+    // registration's degrade (`F-73`) — so the module surface is recorded here
+    // rather than left to drift. The guard's subject is unchanged: no V1 hooks
+    // object and no `hooks`/`event`/`server` keys on the definition below.
     expect(Object.keys(pluginModule).sort()).toEqual([
       "PLUGIN_ID",
       "createMemoryContextHook",
       "default",
       "fredoPluginDefinition",
       "handleV2Event",
+      "registerMemoryRecallTool",
     ]);
     const definition = pluginModule.default as unknown as Record<string, unknown>;
     expect(definition["hooks"]).toBeUndefined();
