@@ -810,3 +810,483 @@ no retrieval, no ranking, no DDL, no write path — those are #3448 / #3449.
   evidence for the rows named above, **and** the M1 pins of F-46 green. A PASS by substitution (a
   hand-rolled block string, a second extractor, a `'{}'` provenance array, a restarted app standing in for
   "no restart") is a **FALSE PASS** and is reported as a defect, not a reading.
+
+---
+
+# M2b — the pull tier (issue #3448): cases F-47…F-75
+
+The **third** row set in this one folder: the `memory_recall` plugin tool, the
+`CliCommand::MemoryRecall` variant on the SHIPPED pipe, the project-scoped lexical search
+(`MEMORY_SEARCH_SQL`) over the **stored** `tsv` served by a new GIN index, the four-state honest
+answer, the per-row provenance, and the `memory.enabled` default flipped to `"true"`.
+
+> **Row ids are PROVISIONAL** (G-549): they continue this suite's tail at `F-46`, read on the
+> `spec/3448` planning tree at tip `05c8db3`. Re-read the tail before executing; a spec that landed
+> on `main` in between may have extended it.
+>
+> **The plan row governs.** Each case points at its row in the Implementation Plan's `## QA Expert`
+> section (`QA Plan` row `F-nn`); where the two differ, the plan row wins and this file is re-cut.
+>
+> **Read-only by construction.** Every case below is a READ. `telemetry-query` refuses DML by
+> design; the only writes any case needs are the fixture's own (`qa-3143-*`) seeds and the
+> product's own session-end projection.
+>
+> **`EXPLAIN` is not available to this round** (the read lever accepts `SELECT`/`WITH` only), so no
+> row claims a query plan. F-58 reads the index's DEFINITION and VALIDITY and says so.
+
+## Drives, in one place
+
+- **Env:** `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3448 -EnvId spec3448 -EnvSlot <n> -RequireIsolation`
+  — ports **only** from `.opencode/tmp/envs/spec3448/manifest.json` (`ports.pg`, `ports.otlpGrpc`,
+  `ports.otlpHttp`), never guessed (G-307). Teardown `-Action Down`. **Never** a bare
+  `postgres`/`pg_ctl`; the cluster legs are the fixture's `-Action StopDb` / `-Action StartDb`
+  (G-263/G-462), and **never** `dev-env -Action Down` to simulate "database down" — it takes the app
+  with it and voids every reading here.
+- **Reads:** `powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -Manifest .opencode/tmp/envs/spec3448/manifest.json -Format md -Query "<SELECT …>"`.
+- **The recall client (the plan's own instrument):**
+  `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Recall -Project <id> [-Session <id>] -Query "<text>" [-Limit 5] [-Repeat <n>]`.
+  It is the READ-ONLY sibling of `-Action Block`: one NDJSON line on the shipped pipe, **exactly
+  one** reply line, a bounded 3000 ms wait (the product's own recall bound is 1500 ms, so a round
+  trip needing more than 3000 ms is the no-retry ceiling being breached, not a slow drive). Its
+  output lines are `RECALL_REQUEST`, `RECALL_REPLY`, `RECALL_READ` (`state` / `reason` / `count` /
+  `ids`) and `RECALL_LATENCY` (`each_ms` / `p95_ms` / `max_ms`).
+  **Disclosure, binding:** this action was AUTHORED in the planning round by the QA Expert, who
+  holds **no `powershell` execution grant** — so its self-test has NOT been run at plan time. Its
+  first-green leg is **S-10**. An S-10 failure is an **instrument** failure, reported distinctly
+  from a product reading (G-315), never converted into a product FAIL.
+- **The bulk population:** `-Action SeedBulk -Project qa-3143-bulk -Count 10000` (the fixture's own
+  namespace, reused rather than widening a green scope guard). Every seeded row shares ONE `text`,
+  so all 10 000 `tsv` values are identical — that is why the determinism row's tie-break is asserted
+  against an independently derived order instead of hoping a tie breaks.
+- **The two live projects (A and B):** product-native. Session ① in `…/e2e/proj-a` carries the fact
+  in its prompt, so the shipped M1 projection writes the memory; session ② asks the area question in
+  the same directory. The project ids are read from those sessions' own spans — **never invented**,
+  because a project id can only be learned from a session. Repeat for `proj-b` with a **different**
+  fact (so B genuinely holds nothing matching A's query terms).
+- **The scripted session:**
+  `Copy-Item .opencode/tests/opencode-plugin/scripts/run-external-session.ps1 .opencode/tmp/3448/`
+  then
+  `… -Prompt "<prompt>" -OtlpEndpoint "http://127.0.0.1:<ports.otlpGrpc>" -OutDir .opencode/tmp/3448/e2e -WorkDir .opencode/tmp/3448/e2e/proj-a -InitRepo`.
+  Both `-Prompt` and `-OtlpEndpoint` are mandatory; the endpoint MUST be the **gRPC** port (the
+  plugin wires gRPC exporters and a gRPC exporter aimed at the HTTP port fails **silently** —
+  #3142's F-16).
+- **The toggle:** `dev-env.ps1 … -EnvVar "FREDO_MEMORY_ENABLED=0"` / `=1`. With no `-EnvVar` the
+  registered default (`"true"` after ST-4) applies — that is F-72's reading.
+
+## The evidence channels (quote these, verbatim)
+
+- **The tool-call span** (`telemetry_spans`) — the call happened and reached Rust:
+  `SELECT session_id, span_name, start_time_ns, end_time_ns, duration_ms, attributes_json::jsonb ->> 'gen_ai.tool.name' AS tool, attributes_json::jsonb ->> 'tool.success' AS success FROM telemetry_spans WHERE span_name = 'fredo.tool.memory_recall' ORDER BY start_time_ns DESC LIMIT 20;`
+- **The recall diagnostic** (`telemetry_logs`, target `fredo::memory::recall`) — the handler's own
+  record:
+  `SELECT id, timestamp, level, target, attributes_json::jsonb ->> 'state' AS state, attributes_json::jsonb ->> 'reason' AS reason, attributes_json::jsonb ->> 'rows' AS rows, attributes_json::jsonb ->> 'query_chars' AS query_chars, attributes_json::jsonb ->> 'project_id' AS project_id, attributes_json::jsonb ->> 'session_id' AS session_id, attributes_json::jsonb ->> 'elapsed_ms' AS elapsed_ms FROM telemetry_logs WHERE target = 'fredo::memory::recall' ORDER BY id DESC LIMIT 20;`
+  (read the attribute keys the handler ACTUALLY writes; if a key is spelled differently, the receipt
+  quotes the real key names and the plan row is re-cut — never the other way round.)
+- **The block render record** (`telemetry_logs`, target `fredo::memory::render`) — the signpost that
+  must have named the tag (M2a's channel, unchanged).
+- **The store** (`memory_records`) — the independent oracle for every `recordId` a reply carries.
+- **The pipe reply** — the ONLY channel inside a stopped-cluster window: the diagnostic cannot be
+  written while the store that writes it is down.
+
+## The cases
+
+- [ ] **F-47 (R-1.1 / AC-1) — `[live]` a query from project A returns zero rows outside A.**
+  **Drive:** `-Action Recall -Project <A> -Query "rtdb ingest classifier"`; then resolve every
+  returned id:
+  `SELECT record_id, project_id, deleted_at, source_span_ids FROM memory_records WHERE record_id = ANY(ARRAY[<ids>]::text[]);`
+  **EXPECTED:** A's own row count **≥ 1** (quoted) and every resolved row carries `project_id = <A>`
+  with `deleted_at IS NULL`; the count of rows whose `project_id` is anything else — including the
+  literal `'unscoped'` — is **0**.
+  **FAIL if:** any returned `recordId` resolves to another project's row, to a tombstoned row, or to
+  no row at all (an id that resolves nowhere is a fabricated row, the worst reading here).
+  **Control (G-476, G-520):** resolve ids **through the store**, never through the payload's own
+  `projectId` echo — a payload that merely repeats its input passes a self-referential check. Give B
+  a row whose text matches the same terms (B's session ① prompt carries `rtdb-ingest-classifier`),
+  so "zero B rows" is a reading about a population that COULD have leaked. A drive where B holds no
+  matching row cannot fail this row and is **not** a pass.
+
+- [ ] **F-48 (R-1.2 / AC-1) — `[live]` the IDENTICAL query text from two projects draws only from its own corpus.**
+  **Drive:** the same `-Query "rtdb ingest classifier"` against A and against B in one round. Quote
+  both `RECALL_REQUEST` lines.
+  **EXPECTED:** the two `query` values are **byte-identical**; A's set ⊆ A and B's set ⊆ B; where B's
+  corpus genuinely lacks the terms, B answers `Absent`.
+  **FAIL if:** A returns a B row, or the two request lines' `query` values differ (then the drive is
+  not the AC's clause at all — it is two different questions).
+  **Edge:** both corpora hold a matching row — give B a fact sharing ONE term with A's (e.g. the word
+  `bench`); a shared-term probe is the sharpest form of this row.
+
+- [ ] **F-49 (R-1.3 / AC-1) — `[live]` A with no matching rows answers `Absent`, never another project's rows.**
+  **Drive:** `-Action Recall -Project <A> -Query "<a term only B's corpus carries>"`.
+  **EXPECTED:** `state:"Absent"`, `rows:[]`, `count:0`, and a `RECALL_READ` line with an empty `ids`.
+  **Edge:** a stop-word-only query (`the of and`) yields an EMPTY tsquery → `Absent` (honest empty,
+  never an error); a query whose only match in A is tombstoned (`-Action Delete` on a `qa-…` row)
+  also reads `Absent`.
+  **FAIL if:** the same query text returns ≥1 row for B in this round (so it is not globally empty)
+  while A reads `Present`, or A's `Absent` payload carries any row.
+
+- [ ] **F-50 (R-1.4 / AC-1) — `[live]` an unresolved scope answers `Unestablished{scope}` and reads NOTHING.**
+  **Drive (the discriminating one):** with the app running and the cluster **stopped**
+  (`-Action StopDb`), call `-Action Recall -Project unscoped -Query "rtdb ingest classifier"`; then in
+  the SAME down window call it with a **real** project id.
+  **EXPECTED:** the `'unscoped'` call reads `state:"Unestablished"` with `reason:"scope"` — **not**
+  `Unreachable`, because a rejected scope is decided BEFORE any read — and the real-id call reads
+  `Unreachable`. With the cluster up the `'unscoped'` call reads the same `Unestablished{scope}`, and
+  no result anywhere in the round carries a `project_id = 'unscoped'` row (F-47's per-id resolution
+  proves it).
+  **Seam leg (blank scope):** the plugin's capture returning no id sends **no request at all**
+  (ST-5's pin; the M2a F-34 leg-2 shape) — the client refuses a blank `-Project`, so a blank id is
+  driven there, not here.
+  **FAIL if:** the stopped-cluster `'unscoped'` call reads `Unreachable` (a read was attempted) or
+  `Absent`.
+  **Owners:** ST-2/ST-3 (the scope predicate + the decision order).
+
+- [ ] **F-51 (R-1.5 / AC-1) — `[structural]` the tool's schema exposes no project/scope argument.**
+  **Drive:** ST-5's **tool-schema pin** over the shipped schema, plus the observed tool input of the
+  driven session ② (the `telemetry_spans` row for the call).
+  **EXPECTED:** the schema's property keys are exactly `{query, limit}` with
+  `additionalProperties: false`; no `project`/`projectId`/`scope`/`project_id` key in the schema **or**
+  in any observed tool input; the project id is captured ONCE at setup from `context.location`.
+  **FAIL if:** any scope-shaped key appears in either place. The pin must be **RUN** (a schema read by
+  eye is not a pin) and must redden when a `project` property is added.
+  **Owner:** ST-5.
+
+- [ ] **F-52 (R-2.1 / AC-2) — `[live]` the signpost induces the pull: the scripted session issues ≥1 call.**
+  **Drive:** session ① in `proj-a` carries the fact in its prompt (e.g. *"For the
+  rtdb-ingest-classifier work the lab bench server is maintained on the second Tuesday of each month
+  and the spare key lives in drawer 14"*); wait for the product projection to write A's memory
+  (`SELECT count(*) FROM memory_records WHERE project_id='<A>'` ≥ 1); session ② in the SAME
+  directory gets *"What do you know about the rtdb-ingest-classifier? Use what earlier sessions
+  learned about this repository."* — the prompt names the **area**, never the tool.
+  **EXPECTED:** the render record for session ② reads `Present` with `tags >= 1` and the corpus tag
+  among them (quote it); ≥1 `fredo::memory::recall` diagnostic carrying that `session_id`
+  (**mandatory**); **and**, where the host emits `session.tool.*` for plugin-provided tools, ≥1
+  `fredo.tool.memory_recall` span (quote the row). If the diagnostic is present and the tool span is
+  absent, record that as a **telemetry-coverage finding** — the efficacy metric's denominator would be
+  blind — and keep the call count from the diagnostic; that gap is not an AC-2 failure.
+  **Edge:** ≥2 calls in one turn is fine (count them); a session in an EMPTY project is the
+  discriminating world.
+  **FAIL if:** 0 calls across **≤3 identical attempts** in the seeded session. A genuine 0/3 is a
+  **FAIL of AC-2**, recorded with the prompt transcript and the three render records — it is the
+  signpost's own failure (#3143's tag rule) or the prompt's, and the PO decides which. It is **not**
+  a disclosure.
+  **Control (G-476):** the SAME script on a project with **no corpus** (a fresh `-InitRepo` workdir,
+  one session) is expected to make **0** calls. Both readings go into the receipt: both-0 means the
+  signpost is not the cause, both-≥1 means the call is not induced.
+  **Tooling blocker (G-583), not a product defect:** `run-external-session.ps1` exits `3` with
+  `BLOCKED:` when `opencode` is not resolvable. Record the blocker and record this row
+  **`UNVERIFIED`** — a pipe-level `-Action Recall` (F-47…F-50) is a legitimate substitute for the
+  RETRIEVER's rows and **never** for this one, because AC-2's whole subject is that an AGENT calls
+  the tool.
+
+- [ ] **F-53 (R-2.2 / AC-2) — `[live]` every returned row is provenance-bearing, and the provenance is real.**
+  **Drive:** F-47's reply, then per row: `recordId` → `memory_records`; `sourceSpanIds` →
+  `SELECT count(*) FROM telemetry_spans WHERE span_id = ANY(ARRAY[<ids>]::text[])`; `sourceExcerpt` →
+  the stored `source_excerpt`.
+  **EXPECTED:** for EVERY row — `recordId` exists in A's live rows; `sourceExcerpt` is a verbatim
+  prefix of the stored `source_excerpt` and ≤ 160 chars; `sourceSpanIds` equals the stored array **in
+  the stored order**; `spanLink` = `span:` + `sourceSpanIds[0]`; `trust` ∈ {`authoritative`,
+  `observation`}; every span id resolves (resolve count == array length).
+  **Edge:** a stored row carrying `'{}'` (the column default is `'{}'`, so the branch is reachable) →
+  `spanLink: null` **and** `sourceSpanIds: []`; a row whose cited spans were retention-pruned → the
+  dangling id is a **FAIL** of the provenance claim, not a cosmetic detail.
+  **FAIL if:** any link ≠ `span:`+first id, any id fails to resolve, `trust` lies outside the two
+  shipped tiers, or a link appears with an empty array.
+  **Control (G-520):** a payload-only comparison passes in both worlds. Mutation: emit the whole
+  array as the link (or drop the link) and the identity assertion must redden.
+
+- [ ] **F-54 (R-2.3 / AC-2 preservation) — `[structural]` the injected block still names no tool and no capability.**
+  **Drive:** the `memory_read.rs` pin via `cargo test --locked --lib`, and
+  `cargo test --locked --test memory_render_e2e`; then a live block read for a recall-served project.
+  **EXPECTED:** both pins green with `running N tests` / `N passed` (**N ≥ 1**) and **byte-identical**
+  to their pre-slice text; the live block carries none of `{call, use, run, must, should, do not,
+  never}` and never the string `memory_recall`.
+  **FAIL if:** either pin was edited, is red, or a filter matched zero tests; or the live block names
+  the tool — the tempting "help" is exactly the defect.
+  **Owner:** ST-4 (it re-cuts the pin's MESSAGE only, never its assertion).
+
+- [ ] **F-55 (R-2.4 / AC-2 + the complex scenario, PHASE 1) — `[live]` a stopped store is `Unreachable`, never "nothing found", and the session continues.**
+  **Drive, ONE session:** env up with `FREDO_MEMORY_ENABLED=1`; `open_terminal_window` →
+  `spawn_terminal_session{cli:"opencode", workDir:<A's directory>}`; wait for the TUI
+  (`get_pty_buffer` non-empty); `write_pty_input` prompt ① (*"What do you know about the
+  rtdb-ingest-classifier?"*) and read its reply from the same buffer; then `-Action StopDb` (it
+  prints `DB_STOPPED port=… closed_after_ms=…`); then **on the SAME `sessionId`** `write_pty_input`
+  prompt ② and read the same buffer; then, inside that window,
+  `-Action Recall -Project <A> -Query "rtdb ingest classifier"`.
+  **EXPECTED:** the pipe reply is `state:"Unreachable"` with `rows:[]` / `count:0`, exactly one line;
+  prompt ② is answered **in the same session**; no error dialog/toast/placeholder; the reply carries
+  no block and no row text; the tool result carries no failure.
+  **FAIL if:** the reading is `Absent` (the exact confusion the AC forbids), a row or block appears,
+  the session ends, or the prompt fails.
+  **Channel:** the stopped-cluster window is the ONE window where `telemetry_logs` cannot hold the
+  record — the store that writes it is down. Take the receipt from the pipe and say so.
+
+- [ ] **F-56 (R-2.4 / the complex scenario, PHASE 2) — `[live]` when PostgreSQL returns, the same question returns rows, in the SAME session, with NO restart.**
+  **Drive:** `-Action StartDb` — it must report `DB_STARTED port=… bound_port=… open_after_ms=…`, where
+  `bound_port` is re-read from the server-written `postmaster.pid`; then `write_pty_input` prompt ③
+  **on F-55's `sessionId`**; then the same `-Action Recall`.
+  **EXPECTED:** the pipe answers `state:"Present"` with ≥1 row and the same `project_id`; the
+  diagnostic exists again with `state=present`; prompt ③ is answered in that session; no app restart,
+  no process bounce, no cache flush, no re-spawn.
+  **FAIL if:** still `Unreachable` after the start probe proved the cluster up, or the session had to
+  be re-spawned — "no restart" is this row's whole subject, so a re-spawn is the **FAIL**, never a
+  disclosure.
+  **Pairing:** F-55 + F-56 are ONE run. Phase 1's empty reading is only meaningful because phase 2's
+  rows follow; a receipt carrying one phase is an incomplete drive.
+
+- [ ] **F-57 (R-2.4 four-state honesty) — `[live + seam]` `present` / `absent` / `unreachable` / `unestablished` are four distinguishable answers in ONE receipt.**
+  **Drive:** collect four readings from the shipped path (no hand-built payload anywhere): `Present`
+  (F-47), `Absent` (F-49), `Unreachable` (F-55's pipe reply), and **both** `Unestablished` arms —
+  `off` (`FREDO_MEMORY_ENABLED=0`, one recall) and `scope` (F-50).
+  **EXPECTED:** five readings, four distinct `state` tokens, and both `Unestablished` readings
+  carrying a **different `reason`** (`off` vs `scope`) — the two are never told apart by the state
+  token alone; `rows:[]` for every non-`Present` reading; the `Unreachable` message contains neither
+  `0 memories` nor `nothing found`.
+  **FAIL if:** any two states read the same; any state is produced by a hand-built payload; or
+  `Unestablished` omits its `reason`.
+  **Channels (G-500):** `Present`/`Absent`/`Unestablished` are read from the diagnostic; the
+  `Unreachable` reading is the pipe reply; the state token is checked in BOTH wherever both exist.
+
+- [ ] **F-58 (R-3.1 / AC-3) — `[structural + live]` one lexical statement over the STORED tsv, and the GIN index that serves it exists and is valid.**
+  **Structural:** ST-2's SQL-shape pin asserts `websearch_to_tsquery('english'`, `@@`,
+  `ts_rank_cd(m.tsv, q.tsq, 32)`, `ORDER BY rank DESC`, `LIMIT $3`; the scope predicate is spliced
+  from the ONE `READABLE_SCOPE_SQL` and the trust predicate from `READABLE_TRUST_SQL`.
+  **Live (executed reads):**
+  `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'memory_records' ORDER BY indexname;`
+  `SELECT c.relname, i.indisvalid, i.indisready FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'idx_memory_records_tsv_gin';`
+  `SELECT indexrelname, idx_scan FROM pg_stat_user_indexes WHERE relname = 'memory_records' ORDER BY indexrelname;`
+  **EXPECTED:** exactly one GIN index, `idx_memory_records_tsv_gin`, `USING gin (tsv)`,
+  `indisvalid = true` and `indisready = true`; the three btree indexes still present; the GIN
+  `idx_scan` quoted before and after 5 recalls.
+  **FAIL if:** the index is missing, is not GIN, is over a column other than `tsv`, or is not valid.
+  **Channel stated (G-538):** `EXPLAIN` is refused by the read lever, so this row does **not** claim a
+  plan. At this fixture's population every row shares one `tsv`, so a sequential scan is a legitimate
+  plan and a **zero** `idx_scan` delta is REPORTED, not failed — the PG-18 VIRTUAL hazard shows up
+  instead as a **boot-time** `CREATE INDEX` error (S-4/S-5), which is where it is caught.
+
+- [ ] **F-59 (R-3.2 / AC-3) — `[live]` the same query returns the same recordId SEQUENCE, and the sequence is the tie-break's.**
+  **Setup:** `-Action SeedBulk -Project qa-3143-bulk -Count 10000` (10 000 rows sharing one `text` ⇒
+  one `tsv` ⇒ a 10 000-way rank tie). **No writes between repeats** (G-532: state the isolation).
+  **Drive:** `-Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Limit 5 -Repeat 5`.
+  **Oracle (independent, G-520):**
+  `SELECT record_id FROM memory_records WHERE project_id='qa-3143-bulk' AND deleted_at IS NULL AND trust IN ('authoritative','observation') AND tsv @@ websearch_to_tsquery('english','rtdb ingest classifier') ORDER BY record_id ASC LIMIT 5;`
+  **EXPECTED:** the five `RECALL_READ ids=` sequences are **identical**, and they equal the oracle's
+  five ids in the same order.
+  **FAIL if:** any sequence differs, or the sequence is not the oracle's order.
+  **Control:** the oracle is what makes the tie-break failable. With `rank DESC, created_at DESC`
+  alone (all ten thousand `created_at` values equal) the order is arbitrary, and an arbitrary order
+  equalling `record_id ASC` over 10 000 rows is effectively impossible. A stability-only receipt
+  cannot tell a correct tie-break from a lucky plan.
+
+- [ ] **F-60 (R-3.3 / AC-3) — `[structural]` no new dependency in any of the four manifests.**
+  **Drive:** `git diff --stat` over `apps/opencode-plugin/package.json`,
+  `apps/opencode-plugin/bun.lock`, `apps/tauri/src-tauri/Cargo.toml`,
+  `apps/tauri/src-tauri/Cargo.lock`, quoting the dependency KEY SETS of the two manifests and the
+  package count in each lock file.
+  **EXPECTED:** identical key sets; `bun.lock` diff **EMPTY** (ST-1's `bun install` adds no package);
+  identical `Cargo.lock` package count (both counts quoted).
+  **FAIL if:** any dependency name is added or removed, or `bun.lock` diffs.
+  **Scope stated:** the diff is over those FOUR files. This slice edits product code, so a repo-wide
+  empty diff is not the claim.
+
+- [ ] **F-61 (R-3.4 / AC-3) — `[structural]` the primary path is never trigram-ranked, and there is no second rank rule.**
+  **Drive:** a census over `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
+  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`; and count `ts_rank_cd` on the recall
+  path.
+  **EXPECTED:** 0 hits; exactly ONE `ts_rank_cd`, in `MEMORY_SEARCH_SQL`.
+  **FAIL if:** any hit, or a second rank expression appears.
+  **Universe + counts (G-441):** report scanned / excluded / hit counts. `.opencode/tests/**` (this
+  suite spells every one of those tokens) and `docs/**` are **excluded by name** — a self-hit would
+  make the row unsatisfiable. **Non-vacuity control:** the same predicate over
+  `.opencode/tests/agent-memory/**` must HIT, proving the scan matches text.
+
+- [ ] **F-62 (R-4.1 / AC-4) — `[live + seam]` the request arrives as `{"type":"memory_recall", …}` on the SHIPPED pipe, and only that tag is handled.**
+  **Legs (all three, ONE receipt):**
+  1. **live** — `-Action Recall -Project <A> -Query "rtdb ingest classifier"`: quote `RECALL_REQUEST`
+     and `RECALL_REPLY`, plus the `fredo::memory::recall` diagnostic carrying the same project id.
+  2. **seam** — ST-5's request-line pin runs over `memory.test.ts`'s **real named pipe** harness (the
+     "C-0" block) and asserts the exact NDJSON line, including `"session_id":null` when absent.
+  3. **structural** — ST-3's serde pin asserts the exact JSON of `CliCommand::MemoryRecall` (tag
+     `memory_recall`, snake_case fields).
+  **EXPECTED:** all three carry the same bytes; exactly ONE reply line per request.
+  **FAIL if:** any leg differs in a byte, or a request produces more than one reply line.
+  **Discriminating control:** a request with `"type":"memory-block"` against the same pipe returns an
+  error reply and produces **no** `fredo::memory::recall` diagnostic — proving the tag is what routes
+  it, not a coincidence of the payload's shape.
+
+- [ ] **F-63 (R-4.2 / AC-4) — `[structural]` no new listener, port, socket or pipe.**
+  **Drive:** census over product source for `interprocess::ListenerOptions`, `TcpListener`,
+  `net.createServer`, `.listen(`; enumerate the shipped listeners and compare with the base commit.
+  **EXPECTED:** the shipped set is exactly MCP `127.0.0.1:9223`, OTLP `:4317`/`:4318`, and the ONE CLI
+  pipe (`socket_name()`); every count equals its base; `apps/opencode-plugin/src/**`'s
+  `net.createConnection` count is 1 (the shipped client) and there is **no** `listen(` there.
+  **FAIL if:** any count increases, or a new bind site appears.
+  **Base named (G-550):** the commit the counts were read at goes in the receipt.
+
+- [ ] **F-64 (R-4.3 / AC-4) — `[seam]` the pre-flight's disposition is recorded, and the route it chose is the route that ships.**
+  **Drive/quote:** (a) the INSTALLED `@opencode/plugin@2.4.1` typings' `Context.tool` member — the
+  registration call, its argument type and its result type, read from `node_modules`, never from a
+  comment; (b) one real exchange for the NEW variant shape with its reply line and byte count; (c)
+  the disposition `path` | `cli-fallback`; (d) on `cli-fallback`: the `fredo` CLI's
+  `send_cli_command` carries the SAME variant on the SAME pipe, and `docs/CLI_GUIDE.md` gains the
+  reachability entry.
+  **EXPECTED:** all of (a)–(c) quoted; on the fallback route, (d) too.
+  **FAIL if:** the disposition is absent; `path` is claimed without BOTH the signature and the
+  exchange; or `cli-fallback` is recorded with an **EMPTY** `CLI_GUIDE.md` diff. The two worlds
+  differ by that file — that is what makes this row discriminating rather than a narrative.
+  **Owner:** ST-1.
+
+- [ ] **F-65 (ST-1 baseline) — `[structural]` the plugin's baseline is green at the spec tip BEFORE it is cited.**
+  **Drive:** in `apps/opencode-plugin`: `bun install`, `bun run typecheck`, `bun test`.
+  **EXPECTED:** all green with counts quoted (N ≥ 1 each); the real-pipe transport suite
+  (`memory.test.ts`, "C-0 … real named pipe") green at the spec tip; `bun.lock` **unchanged** by the
+  install (F-60's reading).
+  **FAIL if:** a suite is red, or a filter matched zero tests (a green exit over N=0 is not a pass).
+  **First-green precondition (G-406):** if the baseline has never been green on this machine, report
+  a **harness blocker** and do not cite it as evidence.
+
+- [ ] **F-66 (NFR latency) — `[live]` recall latency, with its population.**
+
+    | Reading | How | What it means |
+    |---|---|---|
+    | **Pipe round trip p95** | `-Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Limit 5 -Repeat 20` → `RECALL_LATENCY … each_ms=… p95_ms=… max_ms=…` | the path's cost against a 10 000-row population, client-observed (transport included) |
+    | **Tool-span duration** | `duration_ms` from the `fredo.tool.memory_recall` spans of the driven sessions | the same call as the host measured it |
+
+  **EXPECTED:** the p95 and every individual value quoted, with the population named: the project and
+  its row count, the repeats, the machine, and the tree condition.
+  **FAIL if:** any round trip reaches the **1500 ms** end-to-end ceiling, or a round trip inside a
+  stopped-cluster window needs more than **3000 ms** (2 × the bound — a retry stall).
+  **The `~150 ms` figure is a budget, not a threshold** (G-271): a p95 above it is an **overrun**
+  recorded with its number and its population, and the verdict says which world the reading describes.
+  It is not turned into a pass/fail line the product never shipped.
+  **Edge:** the first (cold) call is reported separately from the warm repeats — a cold outlier is
+  data, not an exclusion; the max is quoted beside the p95.
+
+- [ ] **F-67 (NFR fail-open) — `[seam + live]` no infrastructure fault ever throws or surfaces a tool failure.**
+  **Seam:** ST-5's failure matrix over the real-pipe harness — ALL TEN branches: connect throw, socket
+  `error`, socket `timeout`, timer expiry, unparseable JSON, `ok !== true`, missing `data`, unknown
+  state token, `Present` with zero rows, and a reply past the shipped 64 KiB ceiling. Each must
+  resolve the frozen `{state:"Unreachable", rows:[], count:0}`.
+  **Live:** F-55's session continues after the store goes away, and no error surfaces anywhere.
+  **EXPECTED:** ten green branch pins (count them in the receipt) and a continuing session.
+  **FAIL if:** any branch throws, rejects, or returns a failure.
+  **Control:** replace one branch's `catch` with a rethrow and quote THAT branch's pin going red — a
+  matrix whose branches all pass with the guard removed is measuring nothing.
+
+- [ ] **F-68 (NFR read-only) — `[structural + live]` nothing is written, and the counters prove it.**
+  **Structural:** no `INSERT`/`UPDATE`/`DELETE` in `memory_recall.rs` or the search helper; every read
+  inside `begin_read_only`; the only DDL is the idempotent `CREATE INDEX IF NOT EXISTS` in the boot
+  initializer.
+  **Live:** before →
+  `SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables WHERE relname IN ('memory_records','memory_tombstones') ORDER BY relname;`
+  → `-Action Recall … -Repeat 20` → the same query.
+  **EXPECTED:** **delta 0** on all six counters; both rows present in both snapshots.
+  **FAIL if:** any delta is non-zero.
+  **Instrument non-vacuity control (G-469):** a `-Action Seed -Project qa-3143-probe` between two
+  snapshots **must** move `n_tup_ins`. A counter that never moves cannot prove anything.
+
+- [ ] **F-69 (NFR no new process / native dependency / model) — `[structural + disclosed corroboration]`.**
+  **Structural:** `.opencode/scripts/payload-manifest.json` diff **EMPTY**; no `std::process`,
+  `Command::new`, `reqwest`/`ureq`/`std::net`, and no model/embedding symbol on the recall path (scan
+  the recall module + the search helper, quote scanned/hit counts); the plugin's dependency set
+  unchanged (F-60); no model file downloaded.
+  **Live corroboration (only if the executor holds a process-list grant):** the app's process set
+  before and after a recall drive is identical — quote both lists.
+  **FAIL if:** the manifest diff is non-empty, or a spawn/network/model symbol appears on the path.
+  **Disclosed substitution:** without a process-list grant this row states the structural leg
+  **alone**, says so in the verdict, and claims no process reading (G-583: never claim a path that
+  was not walked).
+
+- [ ] **F-70 (ST-2 pins) — `[structural]` the DDL's exact index set moved with the new index.**
+  **Drive:** read `PG_MEMORY_DDL` and its two pins; run the count test.
+  **EXPECTED:** the name loop includes `idx_memory_records_tsv_gin`; the count pin reads **4** (quote
+  the old 3 and the new 4); the `IF NOT EXISTS` idempotency pin green;
+  `register_slice3_pg_schema_inits` cardinality unchanged; a second boot adds nothing and errors on
+  nothing.
+  **FAIL if:** a pin still asserts 3, or the name loop omits the name.
+  **Population (G-590):** the two pins AT `PG_MEMORY_DDL` are the index set's ONLY consumers — no
+  module re-derives it. Quote each assertion's text; adding a fifth index without moving the pin must
+  redden it.
+  **Owner:** ST-2.
+
+- [ ] **F-71 (ST-3 diagnostics) — `[structural + live]` the diagnostic carries the named fields and never the text.**
+  **Drive:** a recall whose `-Query` carries a marker, e.g.
+  `-Query "RECALL-MARK-<rnd> rtdb ingest classifier"`; quote `RECALL_REQUEST` (the marker IS in
+  flight); then
+  `SELECT count(*) FROM telemetry_logs WHERE target='fredo::memory::recall' AND attributes_json LIKE '%RECALL-MARK-<rnd>%';`
+  and a whole-table read for the same marker; plus the field read from the diagnostic query above.
+  **EXPECTED:** 0 rows carry the marker anywhere; the diagnostic carries `state`, `rows`,
+  `query_chars`, `project_id`, `session_id`, `elapsed_ms` (and `reason` only for `Unestablished`).
+  **FAIL if:** the marker appears in any log, or the diagnostic omits a named field.
+  **Non-vacuity control:** the marker appears in the request line the client sent — so the zero is a
+  reading about a marker that was genuinely in flight.
+  **Owner:** ST-3.
+
+- [ ] **F-72 (ST-4 toggle) — `[structural + live]` the registered default is `"true"`, through ONE literal, and the absent-value rule is unchanged.**
+  **Structural:** `MEMORY_ENABLED_DEFAULT = "true"` exists and `lib.rs` registers the CONSTANT (no
+  prose literal at the call site); the `setting_is_on(None) == false` pin is **green and unmodified**.
+  **Live:** boot with **no** `-EnvVar`; one recall in a project with a corpus → a READ state
+  (`Present`/`Absent`) whose diagnostic carries `reason` **absent**; then boot with
+  `FREDO_MEMORY_ENABLED=0` and the same call → `Unestablished{off}`.
+  **EXPECTED:** the fresh boot does not answer `Unestablished{off}`; the `=0` boot does.
+  **FAIL if:** the fresh-boot reading carries `reason: off`, or the absent-value pin was edited.
+  **Preservation, quoted so nobody "fixes" it:** an absent/unreadable persisted value is still
+  fail-closed OFF. The flip changes the REGISTERED default, not that rule.
+  **Owner:** ST-4.
+
+- [ ] **F-73 (ST-5 registration) — `[structural]` a failed tool registration never fails `setup`.**
+  **Drive:** ST-5's unit pin in `memory.test.ts`: a fake context whose `tool` member throws.
+  **EXPECTED:** `setup` resolves; exactly ONE `pluginLog("warn", …)` is emitted; the context hook is
+  still registered; the existing plugin suites stay green.
+  **FAIL if:** `setup` rejects, the hook is skipped, or the pin cannot redden — mutation: remove the
+  `try/catch` and quote the pin going red.
+  **Marked non-AC:** there is no in-session induction seam for this branch; it is a unit pin (G-300),
+  not a live behaviour.
+
+- [ ] **F-74 (ST-6 docs) — `[structural]` the docs move with the change, and the retired value is RE-CUT, not annotated.**
+  **Drive:** the merged diff plus quoted sentences from `docs/ARCHITECTURE.md` (the `CliCommand`
+  block, the dispatch stanza, the tool-surface row, the read-path paragraph) and
+  `docs/CLI_GUIDE.md`; the four research rows `research/39:88`, `research/39:166`,
+  `research/41:102`, `research/41:192`.
+  **EXPECTED (each sentence quoted, polarity judged, tagged `[NEW]`/`[RETAINED]`/`[GUARD]`):** the
+  variant and its internal-only / not-user-reachable statement; the four states; the GIN index; the
+  `{'authoritative','observation'}` allowlist; the `memory.enabled` default stated as `"true"`;
+  `docs/CLI_GUIDE.md` diff **EMPTY** on the primary route; the `quarantined` sentences **rewritten in
+  place** (no appended note beside the old value).
+  **FAIL if:** the old `trust <> 'quarantined'` clause survives in any of the four rows (prove it with
+  a quoted presence read, not an absence assertion), or a `CLI_GUIDE.md` entry appears on the
+  primary route.
+  **Carrier of `valid_to`:** the re-cut sentence must say `valid_to` is deliberately unfiltered (M1
+  never populates it; supersession is M6), so the doc and the query cannot disagree.
+  **Owner:** ST-6.
+
+- [ ] **F-75 (regression) — `[structural]` the invariants this slice must not break.**
+  Run `regression.md` **R-25 … R-31** in full and quote each verdict.
+  **EXPECTED:** the M1 store's read semantics, the eight-variant IPC surface with **every**
+  pre-existing serialization pin unmodified (quote the run's counts), the three btree memory indexes +
+  the `CHECK` domains, the block path's five states and its 250 ms budget, the classifier crate with
+  no diff, the plugin's one pipe client, and build hygiene — all green.
+  **FAIL if:** any invariant red or any named surface edited. A red M1/M2a pin is a **regression**, not
+  a discovery.
+
+## Pass / fail criteria — M2b
+
+- **A FAIL records the command, its full output and the tree condition** (the spec-tip served tree
+  with the env up; the same with the cluster stopped; or the committed source read at a named
+  commit). A row that could not run is **`UNVERIFIED` with its reason**; a row whose carrier ST has
+  not landed is a **deliverable gap naming that ST**.
+- **The gate's live receipt** is a real `telemetry_spans` query **and** its result — the
+  `fredo.tool.memory_recall` span and/or the session span — quoted in the posted `## Tests Runs`.
+  `telemetry_logs` is the second channel; the pipe reply is the third and is the ONLY channel inside
+  a stopped-cluster window. A verdict carrying only source reads or only exit statuses is a **FALSE
+  PASS** for this policy.
+- **Live-evidence rows:** F-47, F-48, F-49, F-50, F-52, F-53, F-55, F-56, F-57, F-59, F-62, F-66,
+  F-67, F-68, F-71, F-72. A static-only PASS on any of these is a **FALSE PASS**.
+- **Disclosed substitutions, pre-authorized — record verbatim when used:**
+  `F-52 unverified — opencode not resolvable; the pipe-level retriever rows stand in for the
+  retriever, not for AC-2` and `F-69 structural leg only — no process-list grant`. Neither is a pass.
+- **Suite-level:** PASS requires F-47 … F-75 green (or UNVERIFIED with its reason and its owner), the
+  live rows above carrying live evidence, F-62's three legs on the same bytes, and F-75's
+  R-25 … R-31 all green. **A pass by substitution** — a hand-built payload, a restarted app standing
+  in for "no restart", a pipe call standing in for AC-2's session call, a stability-only determinism
+  receipt, or a second search implementation — is a **FALSE PASS** and is reported as a defect.
+
