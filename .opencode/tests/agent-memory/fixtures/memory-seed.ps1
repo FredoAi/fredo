@@ -62,14 +62,24 @@
   accepts an own id while the READ path accepts a product id; the SQL templates expand with no
   leftover placeholder and neutralise a quote payload; every SQL text is free of DDL and of
   `telemetry_` writes; the action set is closed; the pipe name is derived both ways; both data-dir
-  predicates are driven on a scratch dir in both directions; and the START INVOCATION is asserted to
+  predicates are driven on a scratch dir in both directions; the START INVOCATION is asserted to
   carry the resolved port, with the pre-fix form (no `-o` pair) as the control that must NOT satisfy the
-  predicate. No registry line is owed for this script
+  predicate; and the recall request line is asserted BYTE-EXACTLY in both directions (explicit null
+  session, query survived as JSON, exactly one line). No registry line is owed for this script
   (`.opencode/scripts/test-scripts.ps1` is the state machine's own harness and holds no per-fixture
   registry; it is the Machinist's grant, not QA's), which is why the self-test lives here.
 
 .PARAMETER Action
-  Seed | SeedBulk | Delete | Cleanup | StopDb | StartDb | Block | Verify | SelfTest.
+  Seed | SeedBulk | Delete | Cleanup | StopDb | StartDb | Block | Recall | Verify | SelfTest.
+
+.PARAMETER Query
+  The `memory_recall` query text for `-Action Recall` (1..=512 chars). Required for `Recall` and
+  refused outside the schema's bound — the server clamps too, but a client that sends an
+  out-of-schema value is measuring its own defect.
+
+.PARAMETER Limit
+  The `memory_recall` result bound for `-Action Recall` (1..=20; the schema default is 5). Always
+  carried on the wire, exactly as the tool's own schema produces it.
 
 .PARAMETER Project
   The project id. Generated (`qa-3143-<guid8>`) when omitted for `Seed`/`SeedBulk`; required for
@@ -89,7 +99,9 @@
   not be attributed to "the tag that row uniquely contributed").
 
 .PARAMETER Repeat
-  Round-trip count for `Block` (the latency row prints every one, then p95).
+  Round-trip count for `Block` and `Recall` (the latency row prints every one, then p95; a repeat
+  count above one also prints the per-attempt `recordId` sequence, which is the determinism row's
+  reading).
 
 .PARAMETER Manifest
   The env process manifest (`<env-root>/manifest.json`, e.g.
@@ -109,6 +121,10 @@
 .EXAMPLE
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Block -Project 4a767d7de4a1a236341da3711a0c42c5e8a72291 -Session ses_abc
 .EXAMPLE
+  powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Recall -Project qa-3143-bulk -Query "rtdb ingest classifier" -Repeat 5
+.EXAMPLE
+  powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Recall -Project 4a767d7de4a1a236341da3711a0c42c5e8a72291 -Session ses_abc -Query "drawer 14" -Limit 3
+.EXAMPLE
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action StopDb -Manifest .opencode/tmp/envs/spec3143/manifest.json
 .EXAMPLE
   powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest
@@ -117,7 +133,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('Seed', 'SeedBulk', 'Delete', 'Cleanup', 'StopDb', 'StartDb', 'Block', 'Verify', 'SelfTest')]
+  [ValidateSet('Seed', 'SeedBulk', 'Delete', 'Cleanup', 'StopDb', 'StartDb', 'Block', 'Recall', 'Verify', 'SelfTest')]
   [string]$Action,
 
   [string]$Project = '',
@@ -127,6 +143,8 @@ param(
   [string]$Record = '',
   [int]$Repeat = 1,
   [string]$SessionId = '',
+  [string]$Query = '',
+  [int]$Limit = 5,
 
   [string]$Manifest = '',
   [string]$EnvRoot = '',
@@ -798,6 +816,114 @@ function Invoke-Block {
 }
 
 # ---------------------------------------------------------------------------
+# The recall read (F-47..F-50, F-55..F-59, F-66): a CLIENT of the shipped `memory_recall` command.
+# Read-only, so ANY project id is accepted - the same rule as the block read. It is the SIBLING of
+# `-Action Block`: one NDJSON line on the existing pipe, exactly ONE reply line, a bounded wait.
+# ---------------------------------------------------------------------------
+function Get-RecallRequestLine {
+  param(
+    [string]$ProjectId,
+    [string]$SessionId,
+    [string]$Query,
+    [int]$Limit
+  )
+  # The ONE request-line builder: Invoke-Recall sends exactly this string and the self-test asserts
+  # it, so the fixture's control reaches its subject instead of re-deriving the shape (G-577).
+  $request = [ordered]@{
+    type       = 'memory_recall'
+    project_id = $ProjectId
+    session_id = $(if ([string]::IsNullOrWhiteSpace($SessionId)) { $null } else { $SessionId })
+    query      = $Query
+    limit      = $Limit
+  }
+  return ($request | ConvertTo-Json -Compress)
+}
+
+function Invoke-Recall {
+  Assert-ProjectId -ProjectId $Project
+  if ([string]::IsNullOrWhiteSpace($Query)) {
+    throw 'refused: -Action Recall requires -Query (the tool schema requires 1..512 chars)'
+  }
+  if ($Query.Length -gt 512) {
+    throw ("refused: -Query is {0} chars; the tool schema's own bound is 512" -f $Query.Length)
+  }
+  if ($Limit -lt 1 -or $Limit -gt 20) {
+    throw ("refused: -Limit {0} is outside the tool schema's 1..20" -f $Limit)
+  }
+  if ($Repeat -lt 1 -or $Repeat -gt 50) { throw "refused: -Repeat $Repeat is outside 1..50" }
+
+  $name = Resolve-PipeNameArg
+  # The recall path's own end-to-end ceiling is 1500 ms; a 3000 ms pipe wait therefore covers one
+  # full bound with margin, and a round trip that needs more than 3000 ms is the no-retry ceiling
+  # being breached rather than a slow drive.
+  $timeoutMs = 3000
+  $json = Get-RecallRequestLine -ProjectId $Project -SessionId $SessionId -Query $Query -Limit $Limit
+  Write-Info ("RECALL_REQUEST pipe={0} request={1}" -f $name, $json)
+
+  $elapsed = @()
+  for ($i = 1; $i -le $Repeat; $i++) {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $client = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+    try {
+      try {
+        $client.Connect($timeoutMs)
+      } catch {
+        Write-Fail ("PIPE_UNREACHABLE name={0} attempt={1} - the app must be running on this env. A recall against a LIVE app with a STOPPED cluster answers state=Unreachable over a working pipe; an unreachable pipe is a drive failure, not a product reading." -f $name, $i)
+        exit 3
+      }
+      $writer = New-Object System.IO.StreamWriter($client)
+      $writer.AutoFlush = $true
+      $writer.NewLine = "`n"
+      $reader = New-Object System.IO.StreamReader($client)
+
+      $writer.WriteLine($json)
+      $readTask = $reader.ReadLineAsync()
+      if (-not $readTask.Wait($timeoutMs)) {
+        Write-Fail ("PIPE_NO_REPLY name={0} attempt={1} after {2}ms - a bounded wait, never an unbounded one" -f $name, $i, $timeoutMs)
+        exit 3
+      }
+      $line = $readTask.Result
+      $watch.Stop()
+      $elapsed += [int]$watch.ElapsedMilliseconds
+      if ([string]::IsNullOrWhiteSpace($line)) {
+        Write-Fail ("PIPE_EMPTY_REPLY name={0} attempt={1}" -f $name, $i)
+        exit 3
+      }
+      Write-Info ("RECALL_REPLY attempt={0} elapsed_ms={1} line={2}" -f $i, [int]$watch.ElapsedMilliseconds, $line)
+
+      # The reading the rows quote: the state token, the diagnostic reason (Unestablished only), the
+      # count and the recordId SEQUENCE (the determinism row compares sequences, not sets).
+      $state = 'unparsed'
+      $reason = ''
+      $count = ''
+      $ids = ''
+      try {
+        $obj = $line | ConvertFrom-Json
+        if ($null -eq $obj.data) {
+          $state = 'no-data'
+        } else {
+          if ($null -ne $obj.data.state) { $state = [string]$obj.data.state }
+          if ($null -ne $obj.data.reason) { $reason = [string]$obj.data.reason }
+          if ($null -ne $obj.data.count) { $count = [string]$obj.data.count }
+          if ($null -ne $obj.data.rows) { $ids = (@($obj.data.rows | ForEach-Object { $_.recordId }) -join ',') }
+        }
+      } catch {
+        $state = 'unparsable'
+      }
+      Write-Info ("RECALL_READ attempt={0} state={1} reason={2} count={3} ids={4}" -f $i, $state, $reason, $count, $ids)
+    } finally {
+      try { $client.Dispose() } catch { }
+    }
+  }
+
+  if ($elapsed.Count -gt 1) {
+    $sorted = @($elapsed | Sort-Object)
+    $p95Index = [Math]::Min($sorted.Count - 1, [Math]::Ceiling(0.95 * $sorted.Count) - 1)
+    Write-Info ("RECALL_LATENCY repeats={0} each_ms={1} p95_ms={2} max_ms={3}" -f $elapsed.Count, ($elapsed -join ','), $sorted[$p95Index], $sorted[$sorted.Count - 1])
+  }
+}
+
+# ---------------------------------------------------------------------------
 # SelfTest: hermetic controls (no psql, no cluster, no pipe).
 # ---------------------------------------------------------------------------
 function Invoke-SelfTest {
@@ -898,9 +1024,9 @@ function Invoke-SelfTest {
 
   # 9: the action set is closed (a new action must be added here as well as to the parameter).
   $controls++
-  $known = @('Seed', 'SeedBulk', 'Delete', 'Cleanup', 'StopDb', 'StartDb', 'Block', 'Verify', 'SelfTest')
+  $known = @('Seed', 'SeedBulk', 'Delete', 'Cleanup', 'StopDb', 'StartDb', 'Block', 'Recall', 'Verify', 'SelfTest')
   if ($known -notcontains $Action) { $failures += "the action '$Action' is not in the closed set" }
-  if ($known.Count -ne 9) { $failures += ("the declared action count moved ({0})" -f $known.Count) }
+  if ($known.Count -ne 10) { $failures += ("the declared action count moved ({0})" -f $known.Count) }
 
   # 10: the pipe name derivation, both directions.
   $controls++
@@ -982,12 +1108,41 @@ function Invoke-SelfTest {
     $failures += "the START invocation control threw: $($_.Exception.Message)"
   }
 
+  # 13: the RECALL REQUEST LINE (`-Action Recall`, added for #3448's pull tier). The builder asserted
+  #     here is the one Invoke-Recall actually sends, so the control reaches its subject (G-577).
+  #     Both directions: an absent session must serialize as an EXPLICIT null (never an omitted key),
+  #     a present one must carry it, the query must survive quoting as JSON, and the framing must stay
+  #     exactly one line (the NDJSON contract the Rust serde pin mirrors).
+  $controls++
+  try {
+    $expectedLine = '{"type":"memory_recall","project_id":"prj_abc123","session_id":null,"query":"rtdb ingest classifier","limit":5}'
+    $actualLine = Get-RecallRequestLine -ProjectId 'prj_abc123' -SessionId '' -Query 'rtdb ingest classifier' -Limit 5
+    if ($actualLine -cne $expectedLine) {
+      $failures += ('the recall request line does not match the wire contract (got: ' + $actualLine + ')')
+    }
+    $withSession = Get-RecallRequestLine -ProjectId 'prj_abc123' -SessionId 'ses_abc' -Query 'q' -Limit 20
+    if ($withSession -cnotmatch '"session_id":"ses_abc"') { $failures += 'a present session id never reached the recall request line' }
+    if ($withSession -cmatch '"session_id":null') { $failures += 'the recall request line reported a null session even though one was given' }
+    if ($withSession -cnotmatch '"limit":20') { $failures += 'the recall request line did not carry the requested limit' }
+    foreach ($probe in @('a"b', 'back\slash', ('line' + [char]10 + 'break'))) {
+      $probeLine = Get-RecallRequestLine -ProjectId 'prj_abc123' -SessionId '' -Query $probe -Limit 5
+      if ($probeLine -match "[`r`n]") { $failures += 'the recall request line carries a literal line break - NDJSON is exactly one line' }
+      $round = $null
+      try { $round = ($probeLine | ConvertFrom-Json).query } catch { $failures += ('the recall request line did not parse as JSON: ' + $_.Exception.Message) }
+      if ($null -ne $round -and $round -cne $probe) {
+        $failures += ("the recall request line lost characters from a query (got '{0}')" -f $round)
+      }
+    }
+  } catch {
+    $failures += "the recall request-line control threw: $($_.Exception.Message)"
+  }
+
   if ($failures.Count -gt 0) {
     foreach ($f in $failures) { Write-Output "SELFTEST FAIL: $f" }
     Write-Output 'SELFTEST: FAIL'
     exit 1
   }
-  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions, start invocation carries the port)" -f $controls)
+  Write-Output ("SELFTEST: PASS ({0} controls: corpus markers both directions, denylist, WRITE scope guard both directions, READ path accepts a product id, generated id, SQL write scope + no DDL/telemetry writes, SQL expansion + literal escaping, closed action set, pipe-name derivation, data-dir predicates both directions, start invocation carries the port, recall request line both directions)" -f $controls)
 }
 
 # ---------------------------------------------------------------------------
@@ -1032,6 +1187,7 @@ try {
     'Cleanup' { Initialize-PgConnection -Root (Resolve-EnvRoot); Invoke-Cleanup }
     'Verify'  { Initialize-PgConnection -Root (Resolve-EnvRoot); Invoke-Verify }
     'Block'   { Invoke-Block }
+    'Recall'  { Invoke-Recall }
     'StopDb'  { Invoke-StopDb }
     'StartDb' { Invoke-StartDb }
     default   { Write-Fail "unknown action '$Action'"; exit 2 }
