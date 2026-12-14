@@ -7588,6 +7588,27 @@ Test-Script "frontend test tree: the sole test AUTHOR (qa-expert) can land the #
 # a sibling role's uncommitted work into this author's commit, and `--amend` rewrites
 # history on a branch the developer also pushes to.
 #
+# THE RECOVERY PAIR IS THE COMPOSER'S COUNTERPART (#3448). The landing cycle above
+# is write-side only, and a write-side cycle is only half a cycle: when a developer
+# pushes AFTER the QA reads the tip, `git push origin HEAD:spec/<N>` is rejected
+# non-fast-forward and the sole test author holds no verb that can repair it. That
+# is not a one-off — it is the NORMAL ORDERING whenever a rework round has a
+# developer commit before the suite re-cut lands — and measured on #3448 it cost a
+# whole round: the committed re-cut `75d7689` could not be delivered. The remedy is
+# the one the developer playbook already prescribes (fetch, then rebase onto the
+# CURRENT `origin/spec/<N>` tip — never a pre-trunk-merge tip, G-464), made
+# EXECUTABLE for the role that must run it: `git fetch origin*`,
+# `git rebase origin/spec/*`, and `git rebase --abort` so a conflicted replay of a
+# TEAMMATE's content can be abandoned instead of hand-resolved by a test author.
+# The bound is the reported gap (G-534), exactly as for the landing set: no trunk
+# base (`origin/main`, `main`, `master`), no interactive/`--continue`/`--skip`
+# rewrite, no `--all`/`upstream` fetch, no tree verb — a "recovery" that discards
+# the commit it was written to deliver is not a recovery. Note one residual of the
+# prefix form, stated rather than papered over: `git rebase origin/spec/<N> --onto
+# <ref>` MATCHES the allow; re-rooting the branch makes the next push non-fast-forward
+# and the force push that would publish it is denied, so the failure is loud and the
+# remedy is the plain rebase again.
+#
 # THE TESTER HALF IS RE-ASSERTED HERE on purpose. This change lands directly beside
 # the crate-test-tree grant, and the whole point of that grant's absence half is
 # that a future "grant QA everything" pass must not sweep the tester in with it.
@@ -7717,13 +7738,122 @@ function Get-QaGitGrantFailures {
     }
   }
 
+  # (E) the NON-FAST-FORWARD RECOVERY pair (#3448). The landing cycle above is
+  # write-side ONLY, so it can COMPOSE a commit and can never RE-BASE one: when a
+  # developer pushed after the QA read the tip, `git push origin HEAD:spec/<N>` is
+  # rejected non-fast-forward and the sole test author has no executable move —
+  # the prescribed remedy (fetch, then rebase onto the CURRENT `origin/spec/<N>` tip,
+  # the one the developer playbook names) was unexecutable for it. Measured on #3448:
+  # a committed suite re-cut (`75d7689`) could not be landed at all. The pair is the
+  # minimal answer: fetch the moved tip, replay the one local commit onto it, and
+  # abandon a conflicted replay rather than hand-resolving a teammate's content.
+  $recoveryAllow = @(
+    "git fetch origin",
+    "git fetch origin spec/3448",
+    "git rebase origin/spec/3448",
+    "git rebase --abort"
+  )
+  foreach ($c in $recoveryAllow) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "allow") {
+      $failures += "qa-expert cannot RECOVER a non-fast-forward landing: '$c' resolves to '$eff' (expected allow) - a landing cycle with no fetch/rebase dead-ends on the FIRST rejected push, permanently"
+    }
+  }
+
+  # (F) and the recovery grant is bounded by the reported gap (G-534): it replays ONE
+  # local commit onto `origin/spec/<N>` and nothing else. No trunk base (`origin/main`
+  # or a local `main`), no interactive/`--continue`/`--skip` rewrite of a conflicted
+  # replay, no whole-tree/`--all` fetch, and no tree verb — the branch reset that would
+  # "recover" by discarding the commit is exactly what the role must not have.
+  #
+  # ONE MEASURED RESIDUAL, stated rather than asserted away: the fetch grant is the
+  # brief's literal `git fetch origin*` PREFIX, so `git fetch origin <refspec>` —
+  # `+refspec` included — resolves to allow, and a colon refspec can move a LOCAL ref.
+  # That is not a trunk reach (fetch writes no remote, and the only push this role
+  # holds is `HEAD:spec/*`), and the alternative — a per-refspec deny family — would
+  # be a widening of the SURFACE this change is scoped to. It is documented in
+  # permissions.md beside the grant; an earlier draft of this pin asserted
+  # `git fetch origin spec/3448 main` as DENY and was corrected by the harness: the
+  # assertion was false, and a pin that asserts a denial the config does not make is
+  # a failed instrument, not a stricter one (G-524).
+  $recoveryDeny = @(
+    "git rebase origin/main",
+    "git rebase main",
+    "git rebase master",
+    "git rebase HEAD~3",
+    "git rebase --continue",
+    "git rebase --skip",
+    "git rebase --root",
+    "git rebase -i origin/spec/3448",
+    "git rebase -i HEAD~2",
+    "git fetch --all",
+    "git fetch upstream",
+    "git checkout -B spec/3448 origin/spec/3448"
+  )
+  foreach ($c in $recoveryDeny) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "deny") {
+      $failures += "qa-expert resolved '$c' to '$eff' (expected deny) - the recovery grant is the origin/spec/<N> rebase and nothing wider (no trunk base, no interactive/continue rewrite, no tree verb)"
+    }
+  }
+
+  # (G) THE MATRIX, over the LIVE agent population (G-534): the holders are
+  # `qa-expert` (this grant — it must land what it authors) and `developer`
+  # (pre-existing `git rebase*`, untouched by #3448), and EVERY other block must
+  # deny. Read from the config rather than a hand-kept list, so a role added later
+  # falls into the deny set by default and deny-by-default stays testable.
+  $cfgPop = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+  $allAgents = @($cfgPop.agents.PSObject.Properties.Name)
+  $rebaseHolders = @("qa-expert", "developer")
+  $matrixCells = 0
+  foreach ($a in $allAgents) {
+    foreach ($c in @("git rebase origin/spec/3448", "git rebase --abort")) {
+      $checked++
+      $matrixCells++
+      $eff = Get-ShellEffect $a $c $ConfigPath
+      if ($rebaseHolders -contains $a) {
+        if ($eff -ne "allow") {
+          $failures += "$a should HOLD the spec-branch recovery ('$c' is '$eff', expected allow) - the holder set is qa-expert (its own landing, #3448) + developer (pre-existing); a holder that lost it dead-ends again"
+        }
+      } elseif ($eff -ne "deny") {
+        $failures += "$a must NOT hold the spec-branch recovery ('$c' is '$eff', expected deny) - #3448 grants it to the SOLE TEST AUTHOR; a grant swept across the roster is a widening nobody argued for"
+      }
+    }
+  }
+  # Fetch is a pre-existing read-only baseline for eight blocks, so this change must
+  # neither WITHDRAW it from a holder nor spread it to the two planner roles that hold
+  # no git verb at all. Both directions are cells: "allow" alone proves nothing about
+  # the scope of what was added.
+  $baselineCells = 0
+  foreach ($a in @("developer", "tester", "orchestrator", "machinist", "curator", "toolsmith", "auditor", "product-owner")) {
+    $checked++
+    $baselineCells++
+    if ((Get-ShellEffect $a "git fetch origin") -ne "allow") {
+      $failures += "$a lost 'git fetch origin' - #3448 ADDS a grant and must not withdraw a pre-existing one"
+    }
+  }
+  foreach ($a in @("software-architect", "ui-ux-expert")) {
+    $checked++
+    $baselineCells++
+    if ((Get-ShellEffect $a "git fetch origin") -ne "deny") {
+      $failures += "$a resolved 'git fetch origin' to allow - the #3448 grant is role-scoped to qa-expert, never a new baseline"
+    }
+  }
+
   return @{
-    Failures      = $failures
-    Checked       = $checked
-    AllowCount    = $mustAllow.Count
-    DenyCount     = $mustDeny.Count
-    CompoundCount = 3
-    TesterCount   = $testerPaths.Count
+    Failures            = $failures
+    Checked             = $checked
+    AllowCount          = $mustAllow.Count
+    DenyCount           = $mustDeny.Count
+    CompoundCount       = 3
+    TesterCount         = $testerPaths.Count
+    RecoveryAllowCount  = $recoveryAllow.Count
+    RecoveryDenyCount   = $recoveryDeny.Count
+    MatrixCount         = $matrixCells
+    AgentCount          = $allAgents.Count
+    BaselineCount       = $baselineCells
   }
 }
 
@@ -7743,18 +7873,40 @@ Test-Script "qa-expert can LAND the test it authors (add/commit/push HEAD:spec) 
       throw "the '$leg' enumeration has $n cell(s), below its floor of $floor - a permission pin that scans fewer cells than it claims is a failed instrument, not a clean bill"
     }
   }
-  $expectedCells = $r.AllowCount + $r.DenyCount + $r.CompoundCount + 1 + $r.TesterCount
+  # The #3448 recovery half carries its own floors, and the matrix leg is checked
+  # against the LIVE population it was derived from rather than a constant: a role
+  # added to the roster must WIDEN the deny scan, so the expected count is computed
+  # from the config, never hand-tallied.
+  if ($r.RecoveryAllowCount -lt 4) {
+    throw "the recovery ALLOW enumeration has $($r.RecoveryAllowCount) cell(s), below its floor of 4 - the non-fast-forward remedy must be measured on every spelling it names"
+  }
+  if ($r.RecoveryDenyCount -lt 8) {
+    throw "the recovery DENY enumeration has $($r.RecoveryDenyCount) cell(s), below its floor of 8 - the load-bearing half of a bounded grant is what it refuses"
+  }
+  $expectedMatrix = $r.AgentCount * 2
+  if ($r.MatrixCount -ne $expectedMatrix) {
+    throw "the holder/deny matrix visited $($r.MatrixCount) cells, expected $expectedMatrix from $($r.AgentCount) live agent blocks (EVERY block x 2 commands - holders included, so a holder that lost the grant reddens on its own cell); the scan is not the population it claims"
+  }
+  if ($r.BaselineCount -lt 10) {
+    throw "the fetch baseline leg visited $($r.BaselineCount) cell(s), below its floor of 10 (8 pre-existing holders + the 2 planner roles that must stay denied)"
+  }
+  $expectedCells = $r.AllowCount + $r.DenyCount + $r.CompoundCount + 1 + $r.TesterCount + $r.RecoveryAllowCount + $r.RecoveryDenyCount + $r.MatrixCount + $r.BaselineCount
   if ($r.Checked -ne $expectedCells) {
-    throw "scanned $($r.Checked) cells, expected $expectedCells (allows + denials + compounds + the order scan + tester paths); the enumeration is not the population it claims"
+    throw "scanned $($r.Checked) cells, expected $expectedCells (landing allows + denials + compounds + the order scan + tester paths + recovery allows + recovery denials + the holder matrix + the fetch baseline); the enumeration is not the population it claims"
   }
   if ($r.Failures.Count -gt 0) { throw "qa-expert landing-grant gaps: $($r.Failures -join '; ')" }
-  return "qa-expert lands what it authors (git add/commit/push HEAD:spec); no checkout/reset/merge/restore/worktree, no trunk push by any spelling, chain-deny family last in ITS block; tester still DENIED on the crate test tree ($($r.Checked) cells)"
+  return "qa-expert lands what it authors (git add/commit/push HEAD:spec) AND recovers a rejected landing (fetch origin + rebase origin/spec/<N> + rebase --abort); no checkout/reset/merge/restore/worktree, no trunk base or trunk push by any spelling, chain-deny family last in ITS block; recovery held by QA + developer and DENIED to $($r.AgentCount - 2) other blocks; tester still DENIED on the crate test tree ($($r.Checked) cells)"
 }
 
 # Proved FAILABLE, both directions (G-522): the same checker, run against a
 # scratch config with the grants removed, must redden and NAME them; and with a
 # tree verb added on top it must redden for that too. A pin that cannot fail is
 # the vacuous-instrument defect wearing a green.
+#
+# #3448 adds a THIRD world to the same pin: the recovery pair granted too WIDE
+# (`git rebase*`) must redden on the deny cells it swallows. That is the property
+# the grant's second half exists for — without it, "the role can now recover" and
+# "the role can now rewrite anything" read identically.
 Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red; a tree verb added -> red)" {
   $scratch = Join-Path $env:TEMP ("oc-qagit-" + [Guid]::NewGuid().ToString("N") + ".json")
   try {
@@ -7762,7 +7914,7 @@ Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red;
     $keep = @()
     foreach ($rule in @($cfg.agents.'qa-expert'.permissions)) {
       $res = [string]$rule.resource
-      $isLandingAllow = ($rule.effect -eq "allow") -and ($res -in @("git add*", "git commit*", "git push origin HEAD:spec/*"))
+      $isLandingAllow = ($rule.effect -eq "allow") -and ($res -in @("git add*", "git commit*", "git push origin HEAD:spec/*", "git fetch origin*", "git rebase origin/spec/*", "git rebase --abort"))
       if ($isLandingAllow) { continue }
       $keep += $rule
     }
@@ -7770,7 +7922,7 @@ Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red;
     [System.IO.File]::WriteAllText($scratch, ($cfg | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
     $r = Get-QaGitGrantFailures -ConfigPath $scratch
     $text = $r.Failures -join ' | '
-    foreach ($needle in @("git add", "git commit", "git push origin HEAD:spec/3201")) {
+    foreach ($needle in @("git add", "git commit", "git push origin HEAD:spec/3201", "git fetch origin", "git rebase origin/spec/3448", "git rebase --abort")) {
       if ($text -notmatch [regex]::Escape($needle)) {
         throw "removing the grants did not redden on '$needle' - the pin is vacuous: $text"
       }
@@ -7802,11 +7954,41 @@ Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red;
     if (($r2.Failures -join ' | ') -match 'sits AFTER its chain-deny family') {
       throw "the tree-verb leg reddened on ORDER instead of the verb - the control does not isolate the property"
     }
+
+    # WORLD C (#3448): the recovery granted TOO WIDE. A blanket `git rebase*` allow
+    # in place of the two bounded rules must redden on the deny cells it swallows
+    # (`git rebase --continue`, `git rebase origin/main`), and the red must name the
+    # command rather than the order scan — again inserted before the family.
+    $cfg3 = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $rules3 = @($cfg3.agents.'qa-expert'.permissions | Where-Object { -not ($_.action -eq "shell" -and ([string]$_.resource) -in @("git rebase origin/spec/*", "git rebase --abort")) })
+    $chainStart3 = $rules3.Count
+    for ($i = 0; $i -lt $rules3.Count; $i++) {
+      $res = [string]$rules3[$i].resource
+      if ($rules3[$i].action -eq "shell" -and $rules3[$i].effect -eq "deny" -and $res.IndexOfAny([char[]]@('&', ';', '|')) -ge 0) { $chainStart3 = $i; break }
+    }
+    $widened = @()
+    for ($i = 0; $i -lt $rules3.Count; $i++) {
+      if ($i -eq $chainStart3) { $widened += [pscustomobject]@{ action = "shell"; resource = "git rebase*"; effect = "allow" } }
+      $widened += $rules3[$i]
+    }
+    $cfg3.agents.'qa-expert'.permissions = $widened
+    [System.IO.File]::WriteAllText($scratch, ($cfg3 | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    $r3 = Get-QaGitGrantFailures -ConfigPath $scratch
+    $text3 = $r3.Failures -join ' | '
+    foreach ($needle in @("git rebase --continue", "git rebase origin/main")) {
+      if ($text3 -notmatch [regex]::Escape($needle)) {
+        throw "widening the recovery to 'git rebase*' did not redden on '$needle' - the deny half of the grant is vacuous: $text3"
+      }
+    }
+    if ($text3 -match 'sits AFTER its chain-deny family') {
+      throw "the too-wide leg reddened on ORDER instead of the swallowed command - the control does not isolate the property"
+    }
+
     # CONTROL (G-522): the unmodified config is CLEAN - the pin is not red on principle.
     if ((Get-QaGitGrantFailures).Failures.Count -ne 0) {
       throw "the pin is red against the live config: $((Get-QaGitGrantFailures).Failures -join ' | ')"
     }
-    return "grants removed -> red naming add/commit/push; a checkout allow added -> red; live config clean"
+    return "grants removed -> red naming add/commit/push + fetch/rebase/--abort; a checkout allow added -> red; a blanket 'git rebase*' -> red naming the swallowed --continue/origin-main cells; live config clean"
   } finally {
     Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
   }
