@@ -3449,13 +3449,22 @@ function Invoke-MockHealthStore {
   # throws from the ONE site -- a caller-side `$LASTEXITCODE` read is one scope away
   # from the command that set it, which is how a failed child reads as a green pin.
   $prev = $env:FREDO_MOCK_STORE
+  # #3452 fix 1: decode the native child's stdout as UTF-8. Windows PowerShell 5.1
+  # decodes a native command's output through [Console]::OutputEncoding (the OEM code
+  # page on this host), so the contract's U+2014 em dash arrived as the three-char
+  # mojibake U+00D4 U+00C7 U+00F6 and a pin comparing against [char]0x2014 reddened on
+  # the ENCODING, not on the text (the binary writes UTF-8). The encoding is set for
+  # the capture only and restored in `finally` so no other pin's decoding changes.
+  $prevEncoding = [Console]::OutputEncoding
   try {
     $env:FREDO_MOCK_STORE = $Store
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $out = & rust-script $ps @MachineArgs 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0) { throw "the machine exited $code for '$($MachineArgs -join ' ')' against the fixture store: $($out -join ' ')" }
     return $out
   } finally {
+    [Console]::OutputEncoding = $prevEncoding
     $env:FREDO_MOCK_STORE = $prev
   }
 }
@@ -5073,9 +5082,20 @@ Test-Script "K5-5: manual close is not a component of the intervention rate" {
     if ($b.raw_action_count -ne 0) { throw "raw_action_count must be 0, got $($b.raw_action_count)" }
     $humanRaw = Invoke-MockHealthStore $closed @("--action", "health")
     $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
-    if ($human -notmatch [regex]::Escape("(0/4 specs; unblock absent, human.review absent)")) { throw "the human line must name exactly the two components: $human" }
-    if ($human -match "manual close") { throw "the human line names a 'manual close' component: $human" }
-    if ($human -match "close-issue") { throw "the human line names a close-issue component: $human" }
+    # #3452 fix 1: the assertions below are about the `Human intervention:` line
+    # ONLY. The whole-report scan tripped on the new CYCLE_MEANING / WIP_MEANING
+    # literals, which legitimately name `close-issue` as the terminal-event predicate
+    # (`(close-issue or a passing audit.verdict)`). Narrowing keeps the bite: a
+    # `manual close` or `close-issue` component printed ON the intervention line
+    # still reddens.
+    $hiLine = ""
+    foreach ($line in ($human -split "`n")) {
+      if ($line.TrimStart().StartsWith("Human intervention:")) { $hiLine = $line; break }
+    }
+    if ($hiLine -eq "") { throw "the human rendering prints no 'Human intervention:' line: $human" }
+    if ($hiLine -notmatch [regex]::Escape("(0/4 specs; unblock absent, human.review absent)")) { throw "the human line must name exactly the two components: $hiLine" }
+    if ($hiLine -match "manual close") { throw "the human line names a 'manual close' component: $hiLine" }
+    if ($hiLine -match "close-issue") { throw "the human line names a close-issue component: $hiLine" }
     return "close-issue pair: identical rate/raw count (0.0 over 4 specs); exactly two components named"
   } finally {
     Remove-MockHealthStore $plain
