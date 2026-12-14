@@ -175,39 +175,67 @@ and the capsule that ships its fixture.
   one; the two expected values DIFFER (G-597 branch pair).
   **Data / capsule:** the no-spec-population fixture (ST-1, C-7).
 
-- [ ] **F-12: `Throughput` takes its span over the spec ARRIVAL window (≥2 specs).**
-  **Steps:** on 3 staggered-arrival specs, read `throughput_per_hr`, `avg_cycle_hrs` and
-  `computed_wip`; then add a 4th spec arriving 100 h later and re-read.
-  **Expected:** `throughput_per_hr == n / max((last_arrival − first_arrival)/3600, 1.0)` and
-  `computed_wip == throughput_per_hr × avg_cycle_hrs`; harness `PASS` for
+- [ ] **F-12: `Throughput` wall-clock takes its span over the spec ARRIVAL window (≥2 specs);
+  Little's Law's `computed_wip` is recomputed from the pipeline-active rate.**
+  **Steps:** on the 3 staggered-arrival C-8 fixture (re-derived by #3452 ST-3 to carry ≥2 completed
+  specs — the verdict floor), read `throughput_per_hr`, `throughput_specs`,
+  `throughput_window_hrs`, `throughput_state`, `throughput_pipeline_active_per_hr`,
+  `little_law.rate_per_hr`, `little_law.avg_cycle_hrs` and `little_law.computed_wip`; then add a
+  4th spec arriving 100 h later and re-read.
+  **Expected:** `throughput_per_hr == n / max((last_arrival − first_arrival)/3600, 1.0)`
+  (`throughput_window_hrs` is the divisor actually used; `throughput_state = "present"` at ≥2
+  arrivals) and `little_law.computed_wip == little_law.rate_per_hr × little_law.avg_cycle_hrs`
+  with `little_law.rate_per_hr == throughput_pipeline_active_per_hr` (the pipeline-active rate over
+  the union of completed specs' planning → terminal intervals) and
+  `little_law.measured == (completed_specs >= 2)`; harness `PASS` for the re-cut
   `C-8/AC3b: Throughput's span is the spec arrival window; a non-spec log cannot move it
-  (throughput-window)`; adding the 4th spec MOVES `throughput_per_hr`.
-  **Fails if:** the figure is unchanged by the 4th spec (a vacuous row), or it equals the
-  all-events-span reading.
-  **World it differs from:** the defect computes over `all` events, including fixture logs, so its
-  figure is a function of the whole store; the corrected figure is a function of spec arrivals only.
-  **Data / capsule:** throughput fixture A (ST-2, C-8) plus the `+100 h` control leg.
+  (throughput-window)`, whose wall legs keep `throughput_per_hr`; adding the 4th spec MOVES
+  `throughput_per_hr`.
+  **Fails if:** the wall figure is unchanged by the 4th spec (a vacuous row) or equals the
+  all-events-span reading, or `computed_wip` equals `throughput_per_hr × avg_cycle_hrs` instead of
+  `rate_per_hr × avg_cycle_hrs` on a fixture where the wall and active rates differ.
+  **World it differs from:** the pre-#3400 defect computes over `all` events, including fixture
+  logs; the pre-#3452 Little's Law multiplied the wall-clock throughput (INCLUDES awaiting-operator)
+  by the planning→terminal cycle (EXCLUDES it) — a mixed-gate product that moved `computed_wip`,
+  `deviation` and `verdict`. The corrected figures are pure folds of spec-event intervals.
+  **Data / capsule:** the re-cut C-8 fixture A (+ the `+100 h` control leg) with ≥2 completed specs
+  — #3452 ST-3 builds the fixture and rewrites the pin assertions.
 
-- [ ] **F-13: A non-spec fixture log cannot move `Throughput`.**
-  **Steps:** fixture B = fixture A + a `633.jsonl` log carrying events at ±1000 h; read both.
-  **Expected:** `throughput_per_hr` and `little_law.computed_wip` are byte-identical between A and B.
-  **Fails if:** either value moves (the defect world takes min/max over `all` events, `633`
+- [ ] **F-13: A non-spec fixture log cannot move `Throughput` or the pipeline-active figures.**
+  **Steps:** fixture B = the re-cut C-8 fixture A + a `633.jsonl` log carrying events at ±1000 h;
+  read both.
+  **Expected:** `throughput_per_hr` (wall-clock, spec arrival window) AND
+  `throughput_pipeline_active_per_hr` / `throughput_pipeline_active_window_hrs` /
+  `little_law.rate_per_hr` / `little_law.computed_wip` are byte-identical between A and B — all
+  are folds of spec events only.
+  **Fails if:** any of those values moves (the defect world takes min/max over `all` events, `633`
   included).
   **World it differs from:** the defect's span is widened by the 633 events and its throughput falls;
-  the corrected figure is unchanged.
-  **Data / capsule:** fixture A + fixture B (ST-2, C-8); the 633 events must sit outside A's window
-  so an all-events span would measurably move.
+  the corrected figures are unchanged.
+  **Data / capsule:** re-cut fixture A + fixture B (#3452 ST-3, C-8); the 633 events must sit
+  outside A's window so an all-events span would measurably move.
 
-- [ ] **F-14: Fewer than 2 specs is UNMEASURED, never 0.**
-  **Steps:** run `--action health` and `--action health --json` on a 1-spec (or empty-spec) store.
-  **Expected:** `throughput_per_hr` is `null`, `little_law.computed_wip` is `null`, the human line
-  reads `Throughput: unmeasured (fewer than 2 specs — no arrival window)`; harness `PASS` for C-9's
-  `<2`-spec leg.
-  **Fails if:** the figure reads `0`/`0.0`, or the human line prints `0.000 issues/hr`.
-  **World it differs from:** F-12's ≥2-spec fixture prints `Throughput: {:.3} issues/hr`; the frozen
+- [ ] **F-14: Fewer than 2 specs is UNMEASURED, never 0 — and the Little's Law verdict floor is 2
+  completed specs.**
+  **Steps:** run `--action health` and `--action health --json` on a 1-spec (or empty-spec) store
+  (the `tp-one` fixture 9810: one completed spec).
+  **Expected:** `throughput_per_hr` is `null`, `throughput_window_hrs` is `null`,
+  `throughput_state` is `"unestablished"`, `throughput_specs` is the arrival count (1 on tp-one);
+  the human line reads
+  `Throughput (wall-clock, includes awaiting-operator): unmeasured (fewer than 2 specs — no arrival window) — {THROUGHPUT_WALL_MEANING} [record: .opencode/state/issues/*.jsonl]`;
+  `little_law.measured` is `false` and `little_law.computed_wip` is `null` on 1 completed spec
+  (the verdict floor) while `rate_per_hr` / `rate_window_hrs` / `avg_cycle_hrs` remain measured
+  and the human Little's Law line is the one-completed literal
+  `Little's Law: WIP={wip} computed=n/a (insufficient completed data — 1 completed spec; a verdict needs at least 2 completed specs) [record: .opencode/state/issues/*.jsonl]`;
+  harness `PASS` for the re-cut C-9 `<2`-spec leg.
+  **Fails if:** the figure reads `0`/`0.0`, or the human line prints `0.000 issues/hr`, or
+  `measured` is true / `computed_wip` is non-null at one completed spec.
+  **World it differs from:** F-12's ≥2-spec fixture prints
+  `Throughput (wall-clock, includes awaiting-operator): {:.3} issues/hr ({specs} specs over
+  {window_hrs:.1}h arrival window — ...)` and a measured Little's Law verdict; the frozen
   `improvement` copy keeps `0.0` at `improvement.rs:128`, so the two arms are deliberately
   distinguishable and the census records the divergence.
-  **Data / capsule:** the `<2`-spec fixture (ST-2, C-9).
+  **Data / capsule:** the `<2`-spec fixture (`tp-one` 9810; #3452 ST-3 re-cuts the C-9 legs).
 
 - [ ] **F-15: `Events by agent:` / `Events by phase:` state EVENT counts over the spec population.**
   **Steps:** on a fixture with 2 actors / 2 phases plus a `633.jsonl` non-spec log, read both human

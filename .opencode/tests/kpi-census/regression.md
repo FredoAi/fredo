@@ -24,7 +24,7 @@ ids here are **regression** ids (`R-<n>`) and are independent of the plan's requ
       correct tree, shows up as a drop or a failure here.
 
 - [ ] **R-2: The eight pre-existing health / Little's Law pins stay green; the two band fixtures are
-      RE-DERIVED, never relaxed.**
+      RE-DERIVED by #3452 ST-3 (≥2 completed specs + the pipeline-active rate), never relaxed.**
       The eight titles print `PASS`:
       `health report exposes first-pass rate and guard fires`,
       `health separates block actions from guard refusals (spec hygiene)`,
@@ -34,16 +34,23 @@ ids here are **regression** ids (`R-<n>`) and are independent of the plan's requ
       `Little's Law reports INCONSISTENT outside the band`,
       `Little's Law reports CONSISTENT inside the band`,
       `health retires the story-point-normalised rework intensity`.
-      On the band fixtures: `computed_wip` 6.0 (neg) / 4.0 (pos), `deviation` 5.0 / 0.0, `tolerance`
-      1.0, verdicts `INCONSISTENT` / `CONSISTENT`; `BAND=0.25` and `FLOOR_ITEMS=1.0` unchanged.
-      **Fails if:** a title disappears, a verdict flips, or a band constant is relaxed to keep a
-      reading green.
-      **World it differs from:** the pre-change fixture created every spec at hour 0, so under the
-      arrival window its span would collapse to the 1 h floor (throughput 8/hr, computed 48.0) and
-      the neg store would read CONSISTENT. ST-2 staggers the `create-issue` timestamps (neg: 8 specs
-      over 8 h; pos: 5 specs over 5 h) so the intended window is restored and the fixtures still
-      discriminate.
-      **Data / capsule:** the two pin bodies at `test-scripts.ps1:3953-4075`, re-derived by ST-2.
+      On the re-derived band fixtures the pin bodies assert the corrected identities with ≥2
+      completed specs: `computed_wip == little_law.rate_per_hr * little_law.avg_cycle_hrs` where
+      `rate_per_hr == throughput_pipeline_active_per_hr` (the union of completed specs' planning ->
+      terminal intervals; awaiting-operator excluded), `deviation == |computed_wip - wip|`,
+      `tolerance == max(0.25 * wip, 1.0)` (`BAND = 0.25`, `FLOOR_ITEMS = 1.0` unchanged),
+      `measured == (completed_specs >= 2)`, consequence verdict CONSISTENT iff
+      `deviation <= tolerance` — the old wall-rate values (computed 6.0/4.0, deviation 5.0/0.0) are
+      replaced, never kept beside the re-derived ones.
+      **Fails if:** a title disappears, a verdict flips, a band constant is relaxed to keep a
+      reading green, or a fixture keeps the old wall-rate expectation.
+      **World it differs from:** the pre-#3400 fixture created every spec at hour 0 (span collapses
+      to the 1 h floor) and the pre-#3452 fixture carried one completed spec and fed `computed_wip`
+      from the wall-clock `throughput_per_hr` (a mixed-gate product); #3452 re-derives both
+      fixtures to ≥2 completed specs with spec-interval-derived active rate and hand-derived
+      expectation values inside the pin bodies.
+      **Data / capsule:** the two pin bodies in `test-scripts.ps1` (pin titles above), re-derived by
+      #3452 ST-3.
 
 - [ ] **R-3: `by_agent` / `by_phase` keys, member order and values are unchanged.**
       On the F-15 fixture, both JSON maps carry the same member names and per-actor / per-phase event
@@ -63,15 +70,27 @@ ids here are **regression** ids (`R-<n>`) and are independent of the plan's requ
       existing pin at `test-scripts.ps1:4684`.
       **Data / capsule:** F-10's JSON + the `:4684` pin.
 
-- [ ] **R-5: The non-throughput Little's Law fields are unchanged.**
-      `little_law.band` (0.25), `floor_items` (1.0), `cycle_definition`, `cycle_note`,
-      `queue_wait_hrs`, `queue_wait_specs`, `avg_cycle_hrs`, `completed_specs`, `wip`, and
-      `tolerance = max(0.25 × WIP, 1.0)` keep their names and semantics; only `computed_wip` becomes
-      nullable.
-      **Fails if:** a constant moves, a field is dropped, or `tolerance` is computed another way.
-      **World it differs from:** the correction changes the throughput INPUT; relaxing `BAND` or the
-      tolerance formula would be the tempting shortcut and reddens here.
-      **Data / capsule:** the two band fixtures' JSON (ST-2).
+- [ ] **R-5: The non-rate Little's Law fields are unchanged; the rate input, verdict floor and
+      additive keys are the defined changes (#3452).**
+      `little_law.band` (0.25), `floor_items` (1.0), `cycle_definition` (`planning_to_done`),
+      `cycle_note`, `queue_wait_hrs`, `queue_wait_specs`, `avg_cycle_hrs`, `completed_specs`,
+      `wip`, and `tolerance = max(0.25 × WIP, 1.0)` keep their names and semantics; the corrected
+      surface is: `computed_wip == rate_per_hr * avg_cycle_hrs` (null when `measured` is false),
+      `deviation == |computed_wip - wip|` (null when unmeasured), `verdict` recomputed from the
+      same inputs, `measured == (completed_specs >= 2)` (the verdict floor), and additive keys
+      `in_flight` (array of `{issue, phase}`, `wip == in_flight.length`, sorted ascending numeric
+      issue id), `rate_per_hr` (`== throughput_pipeline_active_per_hr`), `rate_window_hrs`
+      (`== throughput_pipeline_active_window_hrs`), `rate_population` (`== completed_specs`),
+      `cycle_window` (`"planning -> terminal"`), `source` and the `cycle_meaning` / `rate_meaning` /
+      `wip_meaning` literals. The awaiting-operator measure is the same vector as queue wait:
+      `awaiting_operator.hrs == little_law.queue_wait_hrs` and
+      `awaiting_operator.measured_specs == little_law.queue_wait_specs`.
+      **Fails if:** a constant moves (band/floor/tolerance formula), a listed unchanged field moves
+      or is dropped, or an identity above fails on any record.
+      **World it differs from:** #3452 corrects the rate INPUT (pipeline-active instead of
+      wall-clock) and the `measured` floor; relaxing `BAND` or the tolerance formula would be the
+      tempting shortcut and reddens here.
+      **Data / capsule:** the re-derived band fixtures' JSON and the #3452 ST-3 identity pin.
 
 - [ ] **R-6: `spec_rework_total` is still the alias of `rework_total`.**
       Both keys are emitted and read equal (247 = 247 on the live record today).
