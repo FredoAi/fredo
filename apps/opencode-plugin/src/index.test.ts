@@ -476,6 +476,7 @@ describe("module shape (R-2.1)", () => {
   test("exactly the V2 surface is exported — no V1 hooks object", () => {
     expect(Object.keys(pluginModule).sort()).toEqual([
       "PLUGIN_ID",
+      "createMemoryContextHook",
       "default",
       "fredoPluginDefinition",
       "handleV2Event",

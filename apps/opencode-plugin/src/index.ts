@@ -47,9 +47,11 @@ import pkg from "../package.json" with { type: "json" };
 import { loadConfig } from "./config";
 import { buildModelConfigIndex, loadModelConfigFiles } from "./model-config";
 import { pluginLog } from "./log";
+import { applyMemoryBlock, requestMemoryBlock } from "./memory";
+import type { MemoryBlockPayload, MemoryBlockRequest, MemorySystemPart } from "./memory";
 import { claimSession } from "./util";
 import { probeEndpoint } from "./probe";
-import { captureProjectIdentity } from "./project-identity";
+import { PROJECT_ID_ATTR, captureProjectIdentity, projectIdentityAttrs } from "./project-identity";
 import { setupOtel, createInstruments, forceFlushOtel, registerExitFlush } from "./otel";
 import { remoteParentContext } from "./trace-context";
 import {
@@ -315,6 +317,78 @@ export function handleV2Event(
 }
 
 /**
+ * The block request the hook performs. Production is ST-1's
+ * `requestMemoryBlock` (the ONE pipe client, `memory.ts`); the seam exists so a
+ * test can drive the hook boundary without a live app — the request is the only
+ * thing this file does not own.
+ */
+export type MemoryBlockRequester = (request: MemoryBlockRequest) => Promise<MemoryBlockPayload>;
+
+/**
+ * The slice of the host's `SessionContext` this hook reads and mutates — the
+ * installed SDK's `SessionContext` (`@opencode/plugin@2.4.1`,
+ * `dist/promise/session.d.ts:26-43`) is assignable to it.
+ *
+ * `system` is `Array<SystemPart>` on the wire: each element is a text PART
+ * (`{ type: "text", text }`), never a bare string (pre-flight §(a)). `sessionID`
+ * is typed REQUIRED by the SDK but is absent at runtime for some requests, so it
+ * is treated as optional here and never defaulted.
+ */
+export type MemoryHookInput = {
+  system: MemorySystemPart[];
+  sessionID?: string;
+};
+
+/**
+ * Builds the `"context"` hook callback that appends this project's memory block
+ * to the assembled system-prompt array (Spec #3143 slice A, AC-2/AC-3/AC-5).
+ *
+ * Three properties, and nothing else:
+ *
+ *   · **Project-scoped, never session-scoped.** The block is asked for by the
+ *     project id captured once at setup (D-6), so a request that arrives with no
+ *     `sessionID` asks the identical question. `sessionID` is forwarded for the
+ *     `fredo::memory::render` diagnostic only.
+ *   · **Unresolved identity attempts nothing.** A blank/absent project id sends
+ *     NO request and appends nothing — no invented literal, never `'unscoped'`
+ *     (that default belongs to Rust, C-3). This is what makes the Rust
+ *     `Unestablished` state reachable instead of a cross-project read.
+ *   · **Fail open, absolutely.** Any throw from the request or the splice is
+ *     caught HERE and the array is left exactly as the host built it: the
+ *     assignment happens after the splice returns, so a failure can never leave
+ *     a partially-mutated prompt. A memory fault is never a prompt fault.
+ *
+ * The hook may run more than once per user prompt: `SessionContext` carries no
+ * request `kind`, so compaction / title / generate requests invoke it too
+ * (pre-flight §(a)). That is harmless — the splice is a pure function of the
+ * payload — but nothing may assume one call per prompt.
+ */
+export function createMemoryContextHook(
+  projectId: string | undefined,
+  request: MemoryBlockRequester = requestMemoryBlock,
+): (input: MemoryHookInput) => Promise<void> {
+  return async (input: MemoryHookInput): Promise<void> => {
+    try {
+      const scopedProjectId = typeof projectId === "string" ? projectId.trim() : "";
+      // An unresolved project identity: no request, no literal, nothing appended.
+      if (scopedProjectId.length === 0) return;
+
+      const sessionID =
+        typeof input.sessionID === "string" && input.sessionID.length > 0 ? input.sessionID : undefined;
+      const payload = await request({ projectId: scopedProjectId, sessionId: sessionID });
+      input.system = applyMemoryBlock(input.system, payload);
+    } catch (err) {
+      // FAIL OPEN: `input.system` was not touched (the assignment above runs only
+      // after the splice has returned), so the prompt is exactly what the host
+      // assembled minus the signpost. Diagnostic only, never emission.
+      pluginLog("warn", "memory block hook failed; system prompt left untouched", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+}
+
+/**
  * The V2 plugin definition. `setup` runs once per plugin host process; the
  * returned cleanup aborts the event loop and shuts the OTel providers down.
  */
@@ -416,6 +490,15 @@ export const fredoPluginDefinition = Plugin.define({
     // unresolvable project yields `undefined` and the emitters carry no key.
     const projectIdentity = captureProjectIdentity(context.location);
 
+    // The project id the memory block is scoped by (Spec #3143 slice A, D-6),
+    // taken from the SAME captured identity the session emitters use — the
+    // plan's `projectIdentityAttrs(...)["project.id"]` chain applied to the one
+    // capture above, so the block and the `fredo.session` span can never
+    // disagree about which project is in play. An unresolved identity yields
+    // `undefined` here, and the hook then sends NO request (never a literal,
+    // never `'unscoped'` — Rust owns that default, C-3).
+    const memoryProjectId = projectIdentityAttrs(projectIdentity)[PROJECT_ID_ATTR];
+
     const ctx: HandlerContext = {
       log: pluginLog,
       emitLog: (record) => {
@@ -453,6 +536,24 @@ export const fredoPluginDefinition = Plugin.define({
       // the `session.idle` EVENT, which this host never delivers (F-2).
       onExporterFlush: () => forceFlushOtel(providers),
     };
+
+    // ── Memory signpost: the context hook (Spec #3143 slice A, ST-4) ──────
+    // The plugin's ONLY call site for the block (G-525): registered once here,
+    // before the event loop below can serve a model request. ADDITIVE by
+    // construction — it neither reads nor writes anything the emitters own, and
+    // the payload it appends is composed exclusively in Rust (C-2).
+    //
+    // A host that cannot register it (or a registration that throws) degrades to
+    // "no signpost": the emitters are already wired, so this must never fail
+    // setup. The `Registration` handle is disposed with the rest of the plugin.
+    let memoryHookRegistration: { readonly dispose: () => Promise<void> } | undefined;
+    try {
+      memoryHookRegistration = await context.session.hook("context", createMemoryContextHook(memoryProjectId));
+    } catch (err) {
+      pluginLog("warn", "memory context hook registration failed; block disabled", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
 
     // ── Detached event loop ──────────────────────────────────────────────
     // The loop must never block setup (prompt admission): it is started and
@@ -494,6 +595,13 @@ export const fredoPluginDefinition = Plugin.define({
       cleanedUp = true;
       unregisterExitFlush();
       controller.abort();
+      // Release the memory context hook with the rest of the plugin. A hook that
+      // cannot be unregistered must not block the provider shutdown below.
+      try {
+        await memoryHookRegistration?.dispose();
+      } catch {
+        // Diagnostic-free by design: cleanup failures are not emission events.
+      }
       await forceFlushOtel(providers);
       await Promise.allSettled([
         meterProvider.shutdown(),

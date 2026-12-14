@@ -124,7 +124,7 @@ use infrastructure::storage::engine::{EngineHandle, StorageEngineState};
 use infrastructure::storage::application_store::{self, DynamicTableStore};
 use infrastructure::storage::memory_projection::MemoryProjection;
 use infrastructure::storage::span_store::SpanStore;
-use infrastructure::storage::SettingsStore;
+use infrastructure::storage::{SettingsStore, MEMORY_ENABLED_KEY};
 use infrastructure::telemetry::metrics_collector::MetricCollector;
 use infrastructure::telemetry::log::{LogBridgeLayer, LogCollector, LOG_COLLECTOR_CELL};
 use infrastructure::telemetry::SpanCollector;
@@ -627,6 +627,14 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
                 store_ref.register_default("tracing.metrics_aggregation_s", "60");
                 store_ref.register_default("tracing.logging_enabled", "true");
                 store_ref.register_default("tracing.logging_level", "INFO");
+                // Spec #3143 ST-3 (C-8): the agent-memory toggle is registered
+                // OFF and stays off in this slice — a signpost with nothing
+                // behind it would teach the agent to stop asking, so the child
+                // spec that ships the recall tool flips this default in its own
+                // change. The same key is what the renderer reads
+                // (`MEMORY_ENABLED_KEY`), so registration and read share ONE
+                // spelling; `FREDO_MEMORY_ENABLED` is the tester's on-lever.
+                store_ref.register_default(MEMORY_ENABLED_KEY, "false");
             }
 
             // REQ-9: Run retention cleanup on startup (pre-hydration reads default).

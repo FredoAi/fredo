@@ -4,6 +4,7 @@ pub mod application_store;
 pub mod embedded_pg;
 pub mod memory_project;
 pub mod memory_projection;
+pub mod memory_read;
 pub mod memory_store;
 pub mod settings_cache;
 pub mod span_store;
@@ -24,9 +25,25 @@ pub use settings_cache::SettingsCache;
 // The durable agent-memory store (Spec #3142 ST-2): `MemoryStore` + its record /
 // domain types, a sibling of `SpanStore` on the same shared engine handle. The
 // `'unscoped'` sentinel is exported so the resolver and the projection share ONE
-// spelling.
+// spelling. Spec #3143 ST-2 adds the renderer's two reads (`MEMORY_EPOCH_SQL`,
+// `MEMORY_VIEW_ROWS_SQL`) and the narrow window types they return.
 pub use memory_store::{
-    is_unreadable_scope, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust, UNSCOPED_PROJECT_ID,
+    is_unreadable_scope, MemoryEpoch, MemoryKind, MemoryRecord, MemoryStore, MemoryTrust,
+    MemoryViewRow, UNSCOPED_PROJECT_ID, MEMORY_EPOCH_SQL, MEMORY_VIEW_ROWS_SQL,
+};
+
+// The agent-memory block renderer (Spec #3143 ST-2): the ONE composer of the
+// signpost a new session's prompt carries — the state table, the payload that
+// crosses the pipe, the token counter, the tag rule, the block template, the
+// toggle and the freshness-keyed cache. The payload + state are re-exported here
+// so the IPC layer consumes the renderer's OWN wire types instead of re-declaring
+// them.
+pub use memory_read::{
+    cached_project_count, clear_render_cache, estimate_tokens, extract_tags, memory_enabled,
+    render_memory_block, MemoryBlockPayload, MemoryBlockState, MEMORY_BLOCK_TOKEN_BUDGET,
+    MEMORY_BURST_LIMIT, MEMORY_BURST_MAX_CHARS, MEMORY_CACHE_CAPACITY, MEMORY_ENABLED_ENV,
+    MEMORY_ENABLED_KEY, MEMORY_READ_TIMEOUT_MS, MEMORY_RENDER_TARGET, MEMORY_TAG_DENYLIST,
+    MEMORY_TAG_LIMIT, MEMORY_VIEW_ROW_LIMIT,
 };
 
 // The project-identity reader (Spec #3142 ST-3) and the deterministic episode
