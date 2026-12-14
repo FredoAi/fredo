@@ -286,7 +286,16 @@ the invariant and the artifact that would change it. The plan row **F-46** binds
   `OpenMainWindow`, `Ping`, `DoomExportDataset`) plus **one** new `MemoryBlock`; the enum-level
   `#[serde(tag="type", rename_all="snake_case")]` still renames VARIANTS only, so `project_id` stays
   snake_case on the wire; `CliResponse`'s omitted-when-`None` rule is unchanged. **Executable leg:**
-  `cargo test --locked --lib ipc` — the pins at `ipc.rs:519-529` must stay green **unmodified**. **FAIL:** a
+  `cargo test --locked --lib ipc` — every pre-existing serialization pin must stay green
+  **unmodified**. Cite them **by name**, never by the old `:519-529` line pair (the pin module now
+  starts at `ipc.rs:529` and #3448 added two variants to the enum, so the offsets moved):
+  `open_app_command_serializes_with_snake_case_tag`,
+  `open_terminal_command_serializes_with_snake_case_tag_and_fields`,
+  `doom_export_dataset_command_serializes_with_snake_case_tag_and_fields`,
+  `ping_command_serializes_to_the_pinned_wire_shape`,
+  `open_main_window_command_serializes_to_the_pinned_wire_shape` — plus #3448's own
+  `memory_recall_command_serializes_to_the_pinned_wire_shape`, which is NOT a preservation target.
+  **FAIL:** a
   seventh shipped variant, a changed `CliResponse` rule, a camelCase field on the wire, or a modified
   existing pin.
 - [ ] **R-21 — no DDL, no migration, no second schema source.** **Construction site:**
@@ -336,17 +345,20 @@ finding and does not wave a real one through.
 
 - [ ] **R-25 — the M1 store's read semantics are unchanged; the recall arm is ADDITIVE.**
   **Construction site:** `infrastructure/storage/memory_store.rs`. `READABLE_SCOPE_SQL`
-  (`deleted_at IS NULL AND project_id <> 'unscoped'`, `:127`) is still the ONE scope spelling;
-  `MEMORY_COLUMNS` (`:67-71`) still **omits** `tsv`; `read_records`' ordering, the tombstone gate and
-  the `'unscoped'` fast path are byte-identical; `MemoryStore` is still a sibling over the shared
+  (`deleted_at IS NULL AND project_id <> 'unscoped'`, **`:141`**) is still the ONE scope spelling;
+  `MEMORY_COLUMNS` (**`:81-82`**) still **omits** `tsv`; `read_records`' ordering, the tombstone gate
+  and the `'unscoped'` fast path are byte-identical; `MemoryStore` is still a sibling over the shared
   `EngineHandle` with **no** `PgPoolOptions::new()` in the module; `search` runs inside
   `begin_read_only` like every other read.
   **Owner:** ST-2 (it is the module's only editor).
-  **Re-point line (expected diff, not a finding):** the module GAINS `MEMORY_SEARCH_SQL`,
-  `READABLE_TRUST_SQL`, `READABLE_TRUST_TIERS`, `MemorySearchRow` and `MemoryStore::search`, plus the
-  two header-comment re-cuts (`:45-46`, `:65-66`) and the `#3143`→#3448 id re-cuts (`:276-277`). Any
-  OTHER change here — a relaxed read filter, a changed ordering, a write verb, a private pool — is the
-  defect.
+  **Re-point line (expected diff, not a finding):** the module GAINS `MEMORY_SEARCH_SQL` (**`:175`**),
+  `READABLE_TRUST_SQL` (**`:152`**), `READABLE_TRUST_TIERS` (**`:158`**), `MemorySearchRow`
+  (**`:276`**) and `MemoryStore::search` (**`:734`**), plus the header/spec-id comment block — the retrieval
+  section header `//! ## Retrieval (Spec #3448, ST-2)` is **`:43`**, with `#3448` id comments at
+  `:58`, `:144`, `:162`, `:268`, `:364`, `:715`, `:1171` and `#3143` retained on the renderer's own
+  reads (`:191`, `:214`, `:230`, `:248`, `:650`, `:685`). **The old `:127` / `:67-71` / `:45-46` /
+  `:65-66` / `:276-277` anchors are re-pointed above — do not shift by arithmetic.** Any OTHER change
+  here — a relaxed read filter, a changed ordering, a write verb, a private pool — is the defect.
   **Executable leg:** `FREDO_TEST_PG=1 cargo test --locked --test memory_projection_e2e`, quoting
   `running N tests` / `N passed` with **N ≥ 1**.
   **FAIL:** a changed read filter or ordering, a write verb in the module, a private
@@ -355,15 +367,24 @@ finding and does not wave a real one through.
 - [ ] **R-26 — the IPC surface grows by exactly ONE variant, and every pre-existing serialization pin is UNMODIFIED.**
   **Construction site:** `infrastructure/ipc.rs`. The enum has **eight** variants after this slice:
   `EmitEvent`, `OpenApp`, `OpenTerminal`, `OpenMainWindow`, `Ping`, `DoomExportDataset`,
-  `MemoryBlock`, and `MemoryRecall`. The enum-level `#[serde(tag="type", rename_all="snake_case")]`
-  still renames VARIANTS only, so `project_id`/`session_id` stay snake_case on the wire;
-  `CliResponse`'s omitted-when-`None` rule is unchanged.
+  `MemoryBlock`, and `MemoryRecall` (**`:125`**). The enum-level `#[serde(tag="type",
+  rename_all="snake_case")]` still renames VARIANTS only, so `project_id`/`session_id` stay snake_case
+  on the wire; `CliResponse`'s omitted-when-`None` rule is unchanged.
   **Owner:** ST-3.
-  **Re-point line:** `dispatch_command`'s `match` gains exactly one arm; a non-exhaustive match would
-  not compile, so the compiler is the cardinality check and the pins are the contract check.
+  **Re-point line:** `dispatch_command` (`:229`) gains exactly one arm — `CliCommand::MemoryRecall`
+  at **`:249`**, dispatched to `dispatch_memory_recall` (**`:409`**, doc comment `:394`); a non-exhaustive
+  match would not compile, so the compiler is the cardinality check and the pins are the contract
+  check.
   **Executable leg:** `cargo test --locked --lib ipc` — every pre-existing serialization pin must be
   green **unmodified** (quote the run's `running N tests` / `N passed`, and quote the pin text to
-  show it was not re-cut to fit).
+  show it was not re-cut to fit). The pin population, by name, is
+  `open_app_command_serializes_with_snake_case_tag` (`:530`),
+  `open_terminal_command_serializes_with_snake_case_tag_and_fields` (`:555`),
+  `doom_export_dataset_command_serializes_with_snake_case_tag_and_fields` (`:591`),
+  `ping_command_serializes_to_the_pinned_wire_shape` (`:630`),
+  `open_main_window_command_serializes_to_the_pinned_wire_shape` (`:673`) — plus, ADDED by this
+  slice and therefore not a preservation target, `memory_recall_command_serializes_to_the_pinned_wire_shape`
+  (`:723`). **The old `:519-529` anchor is dead: the pin module now starts at `:529`.**
   **FAIL:** a ninth variant, a modified existing pin, a camelCase field on the wire, or a changed
   `CliResponse` rule.
 
@@ -371,34 +392,45 @@ finding and does not wave a real one through.
   **Construction site:** `infrastructure/storage/engine.rs`. `PG_TELEMETRY_DDL` and
   `PG_RTDB_ROWS_DDL` are byte-unchanged; `idx_memory_records_project` / `_scope` / `_content` keep
   their names and definitions; `CHECK (kind IN (…))` and `CHECK (trust IN
-  ('authoritative','observation'))` (`:622`) are untouched; `register_slice3_pg_schema_inits`
+  ('authoritative','observation'))` (**`:626`** — was `:622`) are untouched; `register_slice3_pg_schema_inits`
   registers the same number of initializers.
   **Owner:** ST-2.
   **Re-point line:** `PG_MEMORY_DDL` DOES change — one idempotent `CREATE INDEX IF NOT EXISTS
-  idx_memory_records_tsv_gin ON memory_records USING GIN (tsv)` — and the two exact-set pins move with
-  it (the name loop gains the name, the count assertion reads **4**). A count pin left at 3 is a RED
-  suite, not a discovery.
+  idx_memory_records_tsv_gin ON memory_records USING GIN (tsv)` (**`:646`**) — and the two exact-set
+  pins move with it, both in
+  `pg_memory_ddl_pins_the_domains_and_the_declared_now_columns` (**`:1249`** — the exact name loop at
+  **`:1280-1290`** plus the GIN-over-`tsv` assertion at `:1294`) and
+  `pg_memory_ddl_is_idempotent_by_construction` (**`:1300`** — the count assertion reads **4** at
+  **`:1306-1309`**, message *"three btree indexes + #3448's GIN index (was 3 before it landed)"*). A
+  count pin left at 3 is a RED suite, not a discovery.
   **Executable leg:** `cargo test --locked --lib engine` plus F-70's live reads.
   **FAIL:** any byte change in the two unrelated DDL consts, a fifth `CREATE INDEX` in
   `PG_MEMORY_DDL`, a fifth memory index, a changed `CHECK` domain, or an unre-cut count pin.
 
 - [ ] **R-28 — the block path is untouched: five states, its OWN 250 ms budget, its renderer, cache and tag rule.**
   **Construction site:** `infrastructure/storage/memory_read.rs`. `MEMORY_READ_TIMEOUT_MS = 250`
-  (`:72`) remains the BLOCK path's budget and is **not** reused for recall (the recall bound is its
-  own `MEMORY_RECALL_TIMEOUT_MS = 1500`); the block's five states, its token budget, its tag rule,
-  its epoch cache and its renderer are unchanged; the `:844-854` pin's ASSERTION is byte-identical
-  (ST-4 re-cuts only its message — the rationale is what was falsified, never the assertion).
+  (**`:77`** — was `:72`) remains the BLOCK path's budget and is **not** reused for recall (the
+  recall bound is its own `MEMORY_RECALL_TIMEOUT_MS = 1500`, which lives in
+  `infrastructure/storage/memory_recall.rs` **`:51`**); the block's five states, its token budget,
+  its tag rule, its epoch cache and its renderer are unchanged; the pin
+  `the_block_carries_the_label_and_no_imperative_phrasing` (**`:846-855`** — was `:844-854`) keeps a
+  byte-identical ASSERTION (ST-4 re-cuts only its message — the rationale is what was falsified,
+  never the assertion).
   **Owner:** ST-4.
-  **Re-point line (re-cut 2026-12-13 — the operator HELD the default flip):** `memory_read.rs:41-44`
-  (the "no `memory_recall`" non-goal, true until this slice) is the ONE permitted doc hunk here,
-  alongside the new recall constants and bound. **`:209-210` — the sentence `the registered default is
-  "false"` — is TRUE now and must stay BYTE-IDENTICAL**; re-cutting it to `"true"` is the defect this
-  row catches, because it would ship a claim the operator's decision does not support (F-72, R-32).
-  A hunk anywhere else in the file is the finding.
+  **Re-point line (re-cut 2026-12-13 — the operator HELD the default flip):** the non-goal block is
+  now **`memory_read.rs:39-48`** (was `:41-44`): it no longer says "no `memory_recall`" — `:43-44`
+  names the SIBLING `memory_recall` module — and that rewrite is the ONE permitted doc hunk here,
+  alongside the new recall constants and bound. **The default sentence is the `memory_enabled` doc
+  comment (`:211-220`) — cite the SYMBOL, not the old `:209-210` line pair** (that pair is now the
+  `── C-8: the toggle ──` header at `:209`): *"The setting itself is on only for `"true"`; the
+  registered default is `"false"` — off by operator decision pending a design review (Spec #3448
+  ST-4), never an unfinished flip"* is TRUE and must stay; re-cutting it to `"true"` is the defect
+  this row catches, because it would ship a claim the operator's decision does not support (F-72,
+  R-32). A hunk anywhere else in the file is the finding.
   **Executable leg:** the pin via `cargo test --locked --lib`; F-54's live block read.
   **FAIL:** the recall path reusing 250 ms, a changed block token budget or tag rule, an EDITED
-  assertion (vs a re-cut message), a changed `:209-210` default sentence, or the recall bound defined
-  by a second literal.
+  assertion (vs a re-cut message), a changed `memory_enabled` doc default sentence, or the recall
+  bound defined by a second literal.
 
 - [ ] **R-29 — the ingest classifier and the telemetry-domain crate are UNTOUCHED, and no `gen_ai.*` key is added.**
   **Construction site:** `apps/tauri/src-tauri/crates/telemetry-domain/**` and
@@ -414,12 +446,16 @@ finding and does not wave a real one through.
 
 - [ ] **R-30 — the plugin keeps ONE pipe client, re-uses the shipped ceiling, and leaves the hook and the event loop alone.**
   **Construction site:** `apps/opencode-plugin/src/memory.ts` + `index.ts`. `requestMemoryRecall`
-  rides the SAME module and the SAME `resolveMemoryPipePath` / `MAX_REPLY_BYTES` (`:74`) — it defines
-  **no second** reply ceiling and opens **no second** transport (`net.createConnection` count in
-  `memory.ts` is 1); `MEMORY_PIPE_TIMEOUT_MS = 250` stays the block path's and the recall path's
-  bound is its own `MEMORY_RECALL_TIMEOUT_MS = 1500`; the context hook (`index.ts:366-389`) and its
-  splice are untouched; the detached event loop is untouched; the tool registration is ADDITIVE,
-  inside a `try/catch` that can only degrade to "no tool".
+  (**`memory.ts:520`**) rides the SAME module and the SAME `resolveMemoryPipePath` (**`:187`**) /
+  `MAX_REPLY_BYTES` (**`:74`**, verified unchanged) — it defines **no second** reply ceiling and opens
+  **no second** transport (`net.createConnection` count in `memory.ts` is 1);
+  `MEMORY_PIPE_TIMEOUT_MS = 250` (**`:57`**) stays the block path's and the recall path's bound is its
+  own `MEMORY_RECALL_TIMEOUT_MS = 1500` (**`:332`**); the context hook factory
+  `createMemoryContextHook` (**`index.ts:367-390`** — was `:366-389`) and its splice
+  (`applyMemoryBlock`, `:380`) are untouched, and its ONE registration is still
+  `context.session.hook("context", …)` (**`:582`**); the detached event loop is untouched; the tool
+  registration is ADDITIVE — `registerMemoryRecallTool` (**`:406`**) called exactly once in `setup`
+  (**`:601`**), released at `:652` — inside a `try/catch` that can only degrade to "no tool".
   **Owner:** ST-5.
   **Executable leg:** `bun run typecheck` and `bun test` in `apps/opencode-plugin`, quoting each
   suite's counts; plus the `net.createConnection`/`MAX_REPLY_BYTES` census.
@@ -441,24 +477,29 @@ finding and does not wave a real one through.
   ships **no production behaviour change** for the toggle; it proves the toggle works in both
   directions. A later "obvious tidy-up" that finishes the flip is the regression this row exists to
   catch.
-  **Construction site:** `lib.rs:637` — `store_ref.register_default(MEMORY_ENABLED_KEY, "false")`;
-  `memory_read.rs:209-210` — the resolver's doc sentence `the registered default is "false"`;
-  `memory_read.rs:211-225` — `memory_enabled` (override `1|true|on` on, `0|false|off` off, anything
-  else falls through to `setting_is_on`) and `setting_is_on` (only `"true"`, `None` → `false`).
+  **Construction site:** `lib.rs:638` — `store_ref.register_default(MEMORY_ENABLED_KEY, "false")`
+  (was `:637`; the decision comment is `:630-637`);
+  the `memory_enabled` doc comment (`memory_read.rs:211-220`) — the sentence *"the registered default
+  is `"false"` — off by operator decision pending a design review"*;
+  `memory_read.rs:221-228` — `memory_enabled` (override `1|true|on` on, `0|false|off` off, anything
+  else falls through to `setting_is_on`) and `:231-235` — `setting_is_on` (only `"true"`, `None` →
+  `false`).
   **Owner:** ST-4 (the only capsule permitted to touch the toggle's registration and pins).
   **Re-point line (expected diff, not a finding):** ST-4 ADDS toggle pins in `memory_read.rs`'s
   `#[cfg(test)]` for both directions (that file's test module is the one place the toggle may gain
   assertions) and re-cuts the `lib.rs` comment above the registration to record the decision. **The
-  registered VALUE, the resolver and the doc sentence `:209-210` must not move.**
-  **Executable leg:** quote `lib.rs:637` verbatim; run `cargo test --locked --lib` and quote
-  `running N tests` / `N passed` with **N ≥ 1** for the toggle pins (including
-  `setting_is_on(None) == false` whose message names the operator decision); grep
-  `apps/tauri/src-tauri/src/**` for `MEMORY_ENABLED_DEFAULT` and for a `"true"` default registration,
-  quoting scanned / hit counts.
-  **FAIL:** the registered default anything but `"false"`; a `"true"`-valued default constant added;
-  a re-cut `memory_read.rs:209-210`; `setting_is_on(None)` returning `true`; the override no longer
-  winning in both directions; or a missing pin reported as anything other than a deliverable gap
-  naming ST-4.
+  registered VALUE, the resolver and the `memory_enabled` doc default sentence must not move.**
+  **Executable leg:** quote `lib.rs:638` verbatim; run `cargo test --locked --lib` and quote
+  `running N tests` / `N passed` with **N ≥ 1** for the three toggle pins, by name —
+  `the_registered_default_is_off_by_operator_decision` (`:916`), which reads `lib.rs` through
+  `include_str!` and carries a flipped-registration control;
+  `an_absent_persisted_setting_is_fail_closed_off` (`:953`); and
+  `the_toggle_answers_off_only_when_it_is_off_and_never_as_absent` (`:982-1067`), which proves both
+  directions and the override in both directions. `setting_is_on(None) == false` must be among them.
+  **FAIL:** the registered default anything but `"false"`; a `"true"`-valued default registration
+  added; a re-cut `memory_enabled` doc default sentence; `setting_is_on(None)` returning `true`; the
+  override no longer winning in both directions; or a missing pin reported as anything other than a
+  deliverable gap naming ST-4.
 
 **Suite-level (M2b):** PASS = R-25..R-32 green. Any relaxed read filter, a ninth `CliCommand`
 variant, a modified existing IPC pin, a byte change in `PG_TELEMETRY_DDL`/`PG_RTDB_ROWS_DDL`, a

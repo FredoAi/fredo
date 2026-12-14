@@ -1109,16 +1109,43 @@ reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever
   **Scope stated:** the diff is over those FOUR files. This slice edits product code, so a repo-wide
   empty diff is not the claim.
 
-- [ ] **F-61 (R-3.4 / AC-3) — `[structural]` the primary path is never trigram-ranked, and there is no second rank rule.**
-  **Drive:** a census over `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
-  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`; and count `ts_rank_cd` on the recall
-  path.
-  **EXPECTED:** 0 hits; exactly ONE `ts_rank_cd`, in `MEMORY_SEARCH_SQL`.
-  **FAIL if:** any hit, or a second rank expression appears.
-  **Universe + counts (G-441):** report scanned / excluded / hit counts. `.opencode/tests/**` (this
-  suite spells every one of those tokens) and `docs/**` are **excluded by name** — a self-hit would
-  make the row unsatisfiable. **Non-vacuity control:** the same predicate over
-  `.opencode/tests/agent-memory/**` must HIT, proving the scan matches text.
+- [ ] **F-61 (R-3.4 / AC-3) — `[structural]` the primary path is never trigram-ranked, and the SHIPPED statement carries ONE ranking rule (RE-CUT 2026-12-13 — the previous counting rule was unsatisfiable).**
+  **Why this row was re-cut — record it: this is a ROW REPAIR, not an implementation change.** The
+  previous wording counted `ts_rank_cd` occurrences over `apps/tauri/src-tauri/src/**` +
+  `apps/opencode-plugin/src/**` and demanded "exactly ONE". A **correct** landing cannot satisfy that:
+  the shipped `MEMORY_SEARCH_SQL` literal carries one, and `memory_store.rs`'s own `#[cfg(test)]`
+  SQL-shape pins carry the rest — assertions and a message token that F-58 **requires** the pin to
+  name (`the_search_statement_is_one_lexical_ranked_select` asserts the exact rank form;
+  `the_search_statement_is_a_read_with_no_second_rule` asserts `sql.matches("ts_rank_cd(").count() == 1`).
+  The tree even documents it in the pin's comment. The old count therefore reddened a correct
+  landing. The row now measures what AC-3 actually claims — **one ranking rule inside the shipped
+  statement** — with those pins excluded **by name**.
+  **Scan A — no trigram and no second ranking family (product source):** scan
+  `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
+  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`.
+  **EXPECTED:** **0 hits**. **FAIL if** any hit.
+  **Scan B — one ranking rule inside the shipped statement, pins excluded by name:** count the literal
+  `ts_rank_cd` over the SAME product source, then subtract **exactly** these, each quoted and named:
+  (1) the `#[cfg(test)]` SQL-shape pin `the_search_statement_is_one_lexical_ranked_select` in
+  `infrastructure/storage/memory_store.rs` — its assertion **and** its message string both name the
+  rank form, which F-58 requires;
+  (2) the `#[cfg(test)]` pin `the_search_statement_is_a_read_with_no_second_rule` in the same module —
+  `sql.matches("ts_rank_cd(").count()`, the pin that itself proves "one rank rule, no rescue arc";
+  (3) this suite's own rows (`.opencode/tests/**`), excluded **by path** — it spells the token.
+  **EXPECTED:** **exactly ONE** counted occurrence, and it lies INSIDE the `MEMORY_SEARCH_SQL` literal
+  (quote that line). Every excluded occurrence is quoted as `file:line — <the line text>` with its
+  reason named, and the arithmetic is printed: `total − excluded = 1`, all three numbers shown.
+  **FAIL if** the counted remainder is **0** (the shipped statement lost its ranking) or **≥ 2** (a
+  second rank rule exists — a trigram or word-similarity arm beside the lexical one), or if an
+  exclusion is taken without its `file:line` and its reason.
+  **Universe + counts (G-441):** report scanned / excluded / hit for **both** scans; enumerate the
+  excluded list, never summarise it.
+  **Non-vacuity control (G-476):** the same predicate over `.opencode/tests/agent-memory/**` must
+  **HIT** (this suite spells every one of those tokens), proving the scanner matches text at all; and
+  every exclusion claimed must have its quoted line, so "excluded" cannot hide a real second rule.
+  **Boundary (so the three rank rows cannot contradict):** the rank FORM's presence is F-58's
+  structural leg, retrieval determinism is F-59's, and this row grades only the absence of a second
+  ranking family.
 
 - [ ] **F-62 (R-4.1 / AC-4) — `[live + seam]` the request arrives as `{"type":"memory_recall", …}` on the SHIPPED pipe, and only that tag is handled.**
   **Legs (all three, ONE receipt):**
@@ -1248,27 +1275,38 @@ reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever
   wrong and this row says so in those words: a tester who reads `"false"` as a missing change, and a
   verdict that asks for `"true"`.
   **Structural (committed source, quoted verbatim):**
-  (a) `lib.rs:637` registers `MEMORY_ENABLED_KEY` with the literal `"false"` —
-  `store_ref.register_default(MEMORY_ENABLED_KEY, "false");` — and **no** `MEMORY_ENABLED_DEFAULT`
-  constant carrying `"true"` exists anywhere under `apps/tauri/src-tauri/src/**` (quote the search's
-  scanned / hit counts). **FAIL if** the registered value is anything but `"false"`, or if a
-  `"true"`-valued constant is registered in its place.
-  (b) the comment block above that call (today `lib.rs:630-636`) records the decision — the default
-  stays `"false"` **pending a design review** — rather than describing the flip as owed work the
-  next reader should complete. Quote it. **FAIL if** the source still advertises the flip as pending
-  work with no decision attached.
-  (c) `memory_read.rs:209-210` still reads `the registered default is "false"` — the resolver's own
-  doc sentence is TRUE and must stay **byte-identical** (R-28 names the ONE hunk in that file this
-  slice may move, and this is not it).
+  (a) `lib.rs:638` registers `MEMORY_ENABLED_KEY` with the literal `"false"` —
+  `store_ref.register_default(MEMORY_ENABLED_KEY, "false");` — and **exactly one** such registration
+  exists. This is ASSERTED, not eyeballed: the pin `the_registered_default_is_off_by_operator_decision`
+  (`memory_read.rs:916`) reads `lib.rs`'s own source through `include_str!`, anchors on the call and
+  its key argument, and asserts the ONE registration line carries `"false"` and not `"true"`; its
+  message must name the operator decision — quote that message — and its non-vacuity control builds a
+  flipped registration from parts and requires the predicate to go RED on it. **FAIL if** the
+  registered value is anything but `"false"`, if a second `memory.enabled` registration exists, or if
+  that pin is absent/red (a **deliverable gap naming ST-4**, never a tester hand-write).
+  (b) the comment block above that call (`lib.rs:630-637`) records the decision — registered OFF
+  **by operator decision pending a design review**, "not as unfinished work", with an explicit
+  *"DO NOT \"finish\" this as a tidy-up"* — rather than describing the flip as owed work the next
+  reader should complete. Quote it. **FAIL if** the source advertises the flip as pending work with
+  no decision attached.
+  (c) the `memory_enabled` doc comment (`memory_read.rs:211-220`, `pub fn memory_enabled`) still
+  carries the sentence *"The setting itself is on only for `"true"`; the registered default is
+  `"false"` — off by operator decision pending a design review (Spec #3448 ST-4), never an
+  unfinished flip"* — the resolver's own doc is TRUE and must stay **byte-identical** (R-28 names
+  the ONE hunk in that file this slice may move, and this is not it). Cite the SYMBOL
+  (`memory_enabled`'s doc), never a line pair: this doc moved once already.
   **Unit pins (ST-4's, in `memory_read.rs`'s `#[cfg(test)]`; run `cargo test --locked --lib` and
-  quote `running N tests` / `N passed` with N ≥ 1):** `setting_is_on(None) == false` — the pin whose
-  message must NAME the operator decision (quote the assert's message text); `setting_is_on(Some("true")) == true`;
-  `setting_is_on(Some("false")) == false`; `setting_is_on(Some("  TRUE  ")) == true` (the
-  case/whitespace rule unchanged); `memory_enabled` with the override unset: setting `Some("true")`
-  → `true`, setting `None` → `false`; with `FREDO_MEMORY_ENABLED=1`: setting `None`/`Some("false")`
-  → `true`; with `FREDO_MEMORY_ENABLED=0`: setting `Some("true")` → `false`. **FAIL if** a named pin
-  is absent (a **deliverable gap naming ST-4** — the tester never hand-writes it), red, or if the
-  green exit came from a filter that matched zero tests.
+  quote `running N tests` / `N passed` with N ≥ 1, plus each pin's name):**
+  `the_registered_default_is_off_by_operator_decision` (`:916`) — (a) above, with its control;
+  `an_absent_persisted_setting_is_fail_closed_off` (`:953`) — `setting_is_on(None)`, `Some("")`,
+  `Some("   ")`, `Some("false")` and `Some("1")` all **false**, `Some(" TRUE ")` **true**;
+  `the_toggle_answers_off_only_when_it_is_off_and_never_as_absent` (`:982-1067`) — no override +
+  no setting → `Off` **and** `Off ≠ Absent` (both the variant and `as_str()` differ); setting
+  `Some("true")` → NOT off (an unresolved scope stops at `Unestablished`, a real scope ENTERS the
+  read path); setting `Some("false")` → `Off`; `FREDO_MEMORY_ENABLED=1` with the setting off → not
+  off; `=0` with the setting on → `Off`; a blank override falls through to the setting.
+  **FAIL if** a named pin is absent (**deliverable gap naming ST-4**, never hand-written by the
+  tester), red, or if the green exit came from a filter that matched zero tests.
   **Live — three boots over ONE env, `-Action Recall -Project <A> -Query "rtdb ingest classifier"`
   where A's corpus holds `rtdb-ingest-classifier`:**
   (i) **no `-EnvVar`** → `state:"Unestablished"` with `reason:"off"`; quote the reply line. **Not**
@@ -1286,9 +1324,11 @@ reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever
   **Disclosure, so the override clause is not overstated (G-583):** no shipped surface writes a
   persisted `memory.enabled = "true"` in this slice — the settings UI is M3 and `telemetry-query`
   refuses DML — so the *setting ON + `FREDO_MEMORY_ENABLED=0` → off* half of "the override beats the
-  setting in both directions" is graded by the **unit pin** above, not by a live boot. Record that
-  rather than claiming a live reading; the live half grades *default-off + `=1` → on* and
-  *default-off + `=0` → off*.
+  setting in both directions" is graded by the pin
+  `the_toggle_answers_off_only_when_it_is_off_and_never_as_absent` (`memory_read.rs:982-1067`), which
+  drives `memory_enabled`/`render_memory_block` with `Some("true")`/`Some("false")` directly, not by a
+  live boot. Record that rather than claiming a live reading; the live half grades *default-off +
+  `=1` → on* and *default-off + `=0` → off*.
   **Preservation, quoted so nobody "fixes" it:** an absent/unreadable persisted value is still
   fail-closed OFF (`setting_is_on(None) == false`), and this slice changes neither that rule nor the
   registered default. The four-state contract is untouched: off is `Unestablished{reason:"off"}`,
