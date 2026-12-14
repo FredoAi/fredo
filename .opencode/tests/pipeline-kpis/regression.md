@@ -17,7 +17,8 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
 
 ## The pre-existing read surface that must stay byte-identical (owner: ST-1..ST-6)
 
-- [ ] **R-1: The eight health / Little's-Law pins stay green, unmodified.**
+- [ ] **R-1: The eight health / Little's-Law pins stay green (titles preserved; the two band
+      fixture bodies are re-derived by #3452).**
       `powershell -File .opencode/scripts/test-scripts.ps1` prints `PASS` for
       `health report exposes first-pass rate and guard fires`,
       `health separates block actions from guard refusals (spec hygiene)`,
@@ -27,9 +28,10 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
       `Little's Law reports INCONSISTENT outside the band`,
       `Little's Law reports CONSISTENT inside the band` and
       `health retires the story-point-normalised rework intensity`.
-      This slice corrects no existing figure and moves no shared computation, so these pins need no
-      re-derivation — a red one means a new KPI leaked into a shared helper (e.g. a percentile
-      helper reused by `little_law`).
+      The #3365 slice corrected no existing figure; #3452 re-derives the two band fixtures (≥2
+      completed specs, `computed_wip` from the pipeline-active rate, band/floor unchanged) and keeps
+      all eight titles. A red one means a shared computation broke (e.g. a percentile helper reused
+      by `little_law` or a changed fixture expectation).
 
 - [ ] **R-2: `by_agent` / `by_phase` keep their NAMES; the labels state the EVENT population.**
       `--action health --json` and `--action metrics --all --json` carry the keys `by_agent` and
@@ -44,12 +46,22 @@ asserts a surface this slice does **not** build but can break. Row ids here are 
       #3400). **Reddens when:** the fraction's denominator is `passed_issues` again (the pre-#3400
       `134/257`-shaped line), or the percentage stops deriving from `first_pass_rate`.
 
-- [ ] **R-4: `Throughput` takes its span over the spec population's arrival events.** The JSON
+- [ ] **R-4: `Throughput` wall-clock takes its span over the spec population's arrival events;
+      Little's Law is recomputed from the pipeline-active rate (#3452).** The JSON
       `throughput_per_hr` is `Option<f64>` derived from the first event of the earliest spec to the
-      first event of the last-arriving spec (`commands/health.rs:138-141` under #3400), so a
-      non-spec fixture log cannot move it, and `little_law.computed_wip` / `deviation` / `verdict`
-      are re-derived from it (band `0.25`, floor `1.0` UNCHANGED). **Reddens when:** the span is
-      taken over `all` events again (the pre-#3400 defect), or a band constant is relaxed.
+      first event of the last-arriving spec (`commands/health.rs` under #3400), so a non-spec
+      fixture log cannot move it; it is printed as
+      `Throughput (wall-clock, includes awaiting-operator): ...` beside
+      `Throughput (pipeline-active, excludes awaiting-operator): ...` (completed specs / union of
+      the completed specs' planning -> terminal intervals), with `throughput_specs`,
+      `throughput_window_hrs`, `throughput_state`, `throughput_meaning`, `throughput_source`.
+      `little_law.rate_per_hr == throughput_pipeline_active_per_hr`, and `computed_wip` /
+      `deviation` / `verdict` are re-derived from that pipeline-active rate and `avg_cycle_hrs`
+      (`computed_wip = rate_per_hr * avg_cycle_hrs`; `measured = (completed_specs >= 2)`; band
+      `0.25`, floor `1.0` UNCHANGED).
+      **Reddens when:** the wall span is taken over `all` events again (the pre-#3400 defect), a
+      band constant is relaxed, `computed_wip` is fed from the wall-clock `throughput_per_hr`
+      (the pre-#3452 defect), or the unlabelled `Throughput:` line returns.
 
 - [ ] **R-5: `rework_per_10_points` stays absent.** `--action health --json` carries no such key
       (retired by #3360; pinned absent at `test-scripts.ps1:3330`, `:4138`). No new pin may

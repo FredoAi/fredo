@@ -1,6 +1,13 @@
 //! The `health` read verb.
 
 use crate::prelude::*;
+// #3452: the pure renders/constants live in `commands/kpi.rs` (ST-1); the health
+// verb wires them into both renderings. Imported explicitly so a name added to
+// `kpi` cannot silently collide with the prelude.
+use crate::commands::kpi::{
+    AwaitingOperator, PipelineActiveThroughput, WipSet, CYCLE_MEANING, CYCLE_WINDOW,
+    RATE_MEANING, RECORD_SOURCE, THROUGHPUT_WALL_MEANING, WIP_MEANING,
+};
 
 
 /// `health` — thin command module (ST-6 / AC2). UNGATED (`ACTION_SPECS` = any).
@@ -150,12 +157,17 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
             .min())
         .collect();
     arrivals.sort();
-    let throughput: Option<f64> = if arrivals.len() >= 2 {
-        let span = ((arrivals[arrivals.len() - 1] - arrivals[0]) as f64 / 3600.0).max(1.0);
-        Some(arrivals.len() as f64 / span)
+    let throughput_window_hrs: Option<f64> = if arrivals.len() >= 2 {
+        Some(((arrivals[arrivals.len() - 1] - arrivals[0]) as f64 / 3600.0).max(1.0))
     } else { None };
+    let throughput: Option<f64> = throughput_window_hrs.map(|span| arrivals.len() as f64 / span);
+    let throughput_state = if throughput.is_some() { "present" } else { "unestablished" };
     let mut cycle_hrs: Vec<f64> = Vec::new();
     let mut queue_wait_vec: Vec<f64> = Vec::new();
+    // #3452: the per-spec `[phase.started planning, terminal]` intervals — the SAME
+    // completed-spec vector that feeds `cycle_hrs` (so the active-window population
+    // equals `completed_specs` and `latency.n` by construction).
+    let mut active_intervals: Vec<(i64, i64)> = Vec::new();
     for issue_id in &spec_issues {
         let evs: Vec<&ReadEvent> = all.iter().filter(|e| {
             e.entity.as_ref().and_then(|ent| ent.issue_id.as_ref()).map(|id| id == issue_id).unwrap_or(false)
@@ -169,7 +181,10 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
             .filter_map(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok().map(|t| t.timestamp()))
             .min();
         if let (Some(s), Some(d)) = (planning_start, terminal) {
-            if d > s { cycle_hrs.push((d - s) as f64 / 3600.0); }
+            if d > s {
+                cycle_hrs.push((d - s) as f64 / 3600.0);
+                active_intervals.push((s, d));
+            }
         }
         // Queue wait: backlog -> planning. A spec with NO backlog anchor (created
         // directly into planning) is EXCLUDED from the mean and never treated as 0h.
@@ -183,43 +198,68 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     }
     let completed_specs = cycle_hrs.len();
     let avg_cycle_hrs = if cycle_hrs.is_empty() { None } else { Some(cycle_hrs.iter().sum::<f64>() / cycle_hrs.len() as f64) };
-    let queue_wait_specs = queue_wait_vec.len();
-    let queue_wait_hrs = if queue_wait_vec.is_empty() { None } else { Some(queue_wait_vec.iter().sum::<f64>() / queue_wait_vec.len() as f64) };
-    // In-flight WIP (AC-1): a spec whose LATEST `phase.started` names an active
+    // Awaiting operator (R-1): the SAME dwell vector as the queue wait — ONE binding
+    // feeds `awaiting_operator` and `little_law.queue_wait_hrs`/`queue_wait_specs`,
+    // so the two views are equal by construction (`awaiting_operator.hrs ==
+    // queue_wait_hrs`, `measured_specs == queue_wait_specs`).
+    let awaiting_operator = AwaitingOperator::from_waits(&queue_wait_vec);
+    let queue_wait_specs = awaiting_operator.measured_specs;
+    let queue_wait_hrs = awaiting_operator.hrs;
+    // Pipeline-active throughput (R-2.4): completed specs over the UNION of their
+    // `[phase.started planning, terminal]` intervals — EXCLUDES awaiting-operator time.
+    // ONE binding, shared with Little's Law's rate input (`rate_per_hr`).
+    let active_throughput = PipelineActiveThroughput::from_intervals(&active_intervals);
+    let rate_per_hr = active_throughput.per_hr;
+    let rate_window_hrs = active_throughput.window_hrs;
+    // In-flight WIP (AC-1 / R-3): a spec whose LATEST `phase.started` names an active
     // pipeline phase (planning/implementation/testing/audit) AND which carries no
-    // terminal event. ONE binding feeds the human `WIP=`, the JSON `little_law.wip`,
-    // the cycle_note and the verdict — so AC-5's agreement holds by construction.
-    // NOT the tracked total (`issues.len()`) and NOT "started implementation".
-    let in_flight = spec_issues.iter().filter(|id| {
-        if terminal_ids.contains(*id) { return false; }
+    // terminal event — the predicate is unchanged; the NAMES are now collected too
+    // (sorted by numeric issue id). ONE binding feeds the human `WIP=`/WIP block, the
+    // JSON `little_law.wip`/`in_flight`, the cycle_note and the verdict — so AC-5's
+    // agreement holds by construction. NOT the tracked total (`issues.len()`), NOT
+    // "started implementation", and awaiting-operator specs (latest phase.started
+    // `backlog`) stay excluded.
+    let mut in_flight_pairs: Vec<(String, String)> = Vec::new();
+    for id in &spec_issues {
+        if terminal_ids.contains(id) { continue; }
         let latest_started = all.iter()
             .rfind(|e| e.entity.as_ref().and_then(|x| x.issue_id.as_ref()).map(|i| i.as_str() == id.as_str()).unwrap_or(false)
                 && e.event_name == "phase.started")
             .map(|e| e.phase.as_str());
-        matches!(latest_started, Some("planning") | Some("implementation") | Some("testing") | Some("audit"))
-    }).count();
+        if let Some(phase @ ("planning" | "implementation" | "testing" | "audit")) = latest_started {
+            in_flight_pairs.push((id.clone(), phase.to_string()));
+        }
+    }
+    let wip = WipSet::new(in_flight_pairs);
+    let in_flight = wip.count();
     // The Little's Law band (AC-6 / ST-5): tolerance = max(0.25 * WIP, 1 item). The
     // old check used a 100% relative tolerance with a max(1) denominator, so it
     // reported CONSISTENT for any disagreement below the WIP count — the audit
     // recorded it as "cannot fire by construction". The verdict enum is exactly two
-    // values; `measured:false` marks the no-cycle-mean arm so a reader can tell
+    // values; `measured:false` marks the unmeasured arms so a reader can tell
     // "inside the band" from "nothing measured" (never a confident claim).
+    // #3452 (R-4): the rate input is the PIPELINE-ACTIVE rate (`rate_per_hr`, the
+    // same binding as `throughput_pipeline_active_per_hr`) — both inputs now EXCLUDE
+    // awaiting-operator time. The verdict floor is `completed_specs >= 2`: at exactly
+    // one completed spec `computed_wip = sum/union` is identically 1.0, a figure that
+    // can only ever print a number. Below the floor -> `measured: false`,
+    // `computed_wip: null`, `deviation: null` (rate/window/cycle stay measured at 1).
     const BAND: f64 = 0.25;
     const FLOOR_ITEMS: f64 = 1.0;
     let cycle_definition = "planning_to_done";
     let cycle_display = cycle_definition.replace("_to_", "->");
     let tolerance = (BAND * in_flight as f64).max(FLOOR_ITEMS);
-    let measured = avg_cycle_hrs.is_some();
-    let (computed_wip, deviation) = match (throughput, avg_cycle_hrs) {
-        (Some(t), Some(avg)) => {
-            let w = t * avg;
+    let measured = completed_specs >= 2;
+    let (computed_wip, deviation) = match (measured, rate_per_hr, avg_cycle_hrs) {
+        (true, Some(rate), Some(avg)) => {
+            let w = rate * avg;
             (Some(w), Some((w - in_flight as f64).abs()))
         }
         _ => (None, None),
     };
     let verdict_consistent = match deviation {
         Some(d) => d <= tolerance,
-        None => true, // no cycle mean -> no alarm (the insufficient-data arm)
+        None => true, // no verdict -> no alarm (the unmeasured arms)
     };
     let verdict = if verdict_consistent { "CONSISTENT" } else { "INCONSISTENT" };
     let queue_wait_note = match queue_wait_hrs {
@@ -343,7 +383,24 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     // and text arms can never disagree about what landed on the trunk.
     let bypass = trunk_bypass_commits(TRUNK_BYPASS_WINDOW_HOURS);
     if json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+        // #3452: the little_law object and the new measure leaves are built in their
+        // own `json!` values and merged into the report map — keeping each literal
+        // small enough to stay inside the macro's recursion limit (the emitted order
+        // is the map's alphabetical order, not literal order).
+        let little_law_json = serde_json::json!({
+            "wip": in_flight, "computed_wip": computed_wip, "consistent": verdict_consistent,
+            "verdict": verdict, "measured": measured, "band": BAND, "floor_items": FLOOR_ITEMS,
+            "deviation": deviation, "tolerance": tolerance,
+            "cycle_definition": cycle_definition, "cycle_meaning": CYCLE_MEANING,
+            "cycle_window": CYCLE_WINDOW, "avg_cycle_hrs": avg_cycle_hrs,
+            "completed_specs": completed_specs, "queue_wait_hrs": queue_wait_hrs,
+            "queue_wait_specs": queue_wait_specs, "cycle_note": cycle_note,
+            "in_flight": wip.json(),
+            "rate_meaning": RATE_MEANING, "rate_per_hr": rate_per_hr,
+            "rate_population": completed_specs, "rate_window_hrs": rate_window_hrs,
+            "source": RECORD_SOURCE, "wip_meaning": WIP_MEANING,
+        });
+        let mut report = serde_json::json!({
             "issues": issues.len(), "spec_issues": spec_issues.len(), "events": all.len(), "blocked": blocked,
             "blocked_denominator": blocked_denominator, "blocked_rate": blocked_rate,
             "block_actions": block_actions, "guard_refusals": guard_refusals,
@@ -355,14 +412,7 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
             "guard_fired_events": guard_fired_total,
             "story_points_total": size_total_pts, "sized_issues": sized_issues.len(),
             "story_points_provenance": "self-reported, unvalidated, not used for normalisation",
-            "throughput_per_hr": throughput, "little_law": {
-                "wip": in_flight, "computed_wip": computed_wip, "consistent": verdict_consistent,
-                "verdict": verdict, "measured": measured, "band": BAND, "floor_items": FLOOR_ITEMS,
-                "deviation": deviation, "tolerance": tolerance,
-                "cycle_definition": cycle_definition, "avg_cycle_hrs": avg_cycle_hrs,
-                "completed_specs": completed_specs, "queue_wait_hrs": queue_wait_hrs,
-                "queue_wait_specs": queue_wait_specs, "cycle_note": cycle_note,
-            },
+            "throughput_per_hr": throughput, "little_law": little_law_json,
             "by_agent": by_agent, "by_phase": by_phase,
             "overdue_blockers": overdue,
             "tool_call_accuracy": tool_call_accuracy.json(),
@@ -378,7 +428,25 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
             },
             "integrity": if integrity.is_empty() { "OK" } else { "TAMPER DETECTED" },
             "integrity_problems": integrity,
-        }))?);
+        });
+        let extra = serde_json::json!({
+            "awaiting_operator": awaiting_operator.json(),
+            "throughput_meaning": THROUGHPUT_WALL_MEANING,
+            "throughput_source": RECORD_SOURCE,
+            "throughput_specs": arrivals.len(),
+            "throughput_state": throughput_state,
+            "throughput_window_hrs": throughput_window_hrs,
+        });
+        // The `throughput_pipeline_active_*` leaves come from the ST-1 type's own
+        // `json()` — the human line and these six leaves share one binding.
+        let active_json = active_throughput.json();
+        if let (Some(report_obj), Some(extra_obj), Some(active_obj)) =
+            (report.as_object_mut(), extra.as_object(), active_json.as_object())
+        {
+            for (key, value) in extra_obj { report_obj.insert(key.clone(), value.clone()); }
+            for (key, value) in active_obj { report_obj.insert(key.clone(), value.clone()); }
+        }
+        println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
     println!("=== Pipeline Health ===");
@@ -411,30 +479,57 @@ pub(crate) fn health_report(json: bool, k: u32) -> anyhow::Result<()> {
     if size_total_pts > 0 {
         println!("Spec size: {} pts across {} sized issues (self-reported, unvalidated, not used for normalisation)", size_total_pts, sized_issues.len());
     }
-    match throughput {
-        Some(t) => println!("Throughput: {:.3} issues/hr", t),
-        None => println!("Throughput: unmeasured (fewer than 2 specs — no arrival window)"),
+    // ── #3452: the measure block in the published order ──────────────────────
+    // Awaiting operator -> Throughput wall -> Throughput active -> Cycle time ->
+    // Queue wait -> Little's Law -> WIP block -> the four KPI lines (unchanged).
+    for line in awaiting_operator.human_lines() { println!("{}", line); }
+    match (throughput, throughput_window_hrs) {
+        (Some(t), Some(window_hrs)) => println!(
+            "Throughput (wall-clock, includes awaiting-operator): {:.3} issues/hr ({} specs over {:.1}h arrival window — earliest spec first event -> last-arriving spec first event) — {} [record: {}]",
+            t, arrivals.len(), window_hrs, THROUGHPUT_WALL_MEANING, RECORD_SOURCE
+        ),
+        _ => println!(
+            "Throughput (wall-clock, includes awaiting-operator): unmeasured (fewer than 2 specs — no arrival window) — {} [record: {}]",
+            THROUGHPUT_WALL_MEANING, RECORD_SOURCE
+        ),
     }
+    for line in active_throughput.human_lines() { println!("{}", line); }
     match avg_cycle_hrs {
-        Some(avg) => println!("Cycle time: {:.1}h avg (planning -> done, {} completed specs)", avg, completed_specs),
-        None => println!("Cycle time: n/a (planning -> done, {} completed specs)", completed_specs),
+        Some(avg) => println!("Cycle time: {:.1}h avg (planning -> done, {} completed specs) — {} [record: {}]", avg, completed_specs, CYCLE_MEANING, RECORD_SOURCE),
+        None => println!("Cycle time: n/a (planning -> done, {} completed specs) — {} [record: {}]", completed_specs, CYCLE_MEANING, RECORD_SOURCE),
     }
     match queue_wait_hrs {
-        Some(qw) => println!("Queue wait: {:.1}h avg (backlog -> planning, {} measured specs)", qw, queue_wait_specs),
-        None => println!("Queue wait:  n/a (backlog -> planning, {} measured specs)", queue_wait_specs),
+        Some(qw) => println!("Queue wait: {:.1}h avg (backlog -> planning, {} measured specs) — this IS the awaiting-operator dwell (same vector; see Awaiting operator)", qw, queue_wait_specs),
+        None => println!("Queue wait:  n/a (backlog -> planning, {} measured specs) — this IS the awaiting-operator dwell (same vector; see Awaiting operator)", queue_wait_specs),
     }
     // AC-6: `CONSISTENT`/`INCONSISTENT` mean "the three figures agree", NOT "the check
-    // could not run". On the no-completed-cycle arm the human line must make an explicit
-    // NON-CLAIM (n/a), never a confident CONSISTENT — the JSON keeps the two-value
-    // `verdict` enum + the `measured:false` qualifier (AC-6's binding contract).
-    match (measured, computed_wip) {
-        (true, Some(cw)) => println!("Little's Law: WIP={} computed={:.1} {} (cycle={}, band +-{:.0}% floor {:.1})", in_flight, cw, verdict, cycle_display, BAND * 100.0, FLOOR_ITEMS),
-        // A completed cycle exists but fewer than two specs arrived, so there is no
-        // arrival window to divide by: the four-state rule prints a NON-CLAIM for the
-        // missing window, never a fabricated figure.
-        (true, None) => println!("Little's Law: WIP={} computed=n/a n/a (fewer than 2 specs — no arrival window)", in_flight),
-        (false, _) => println!("Little's Law: WIP={} computed=n/a n/a (insufficient completed data — no completed cycle)", in_flight),
+    // could not run". The three arms follow the pre-registered precedence: zero
+    // completed specs -> below the verdict floor (exactly one) -> the verdict arm.
+    // Both unmeasured arms make an explicit NON-CLAIM (n/a), never a confident
+    // CONSISTENT — the JSON keeps the two-value `verdict` enum + `measured:false`.
+    match (completed_specs, computed_wip, rate_per_hr, rate_window_hrs, avg_cycle_hrs) {
+        (0, ..) => println!(
+            "Little's Law: WIP={} computed=n/a (insufficient completed data — 0 completed specs; no planning -> terminal cycle) [record: {}]",
+            in_flight, RECORD_SOURCE
+        ),
+        (1, ..) => println!(
+            "Little's Law: WIP={} computed=n/a (insufficient completed data — 1 completed spec; a verdict needs at least 2 completed specs) [record: {}]",
+            in_flight, RECORD_SOURCE
+        ),
+        (n, Some(cw), Some(rate), Some(window_hrs), Some(avg)) => println!(
+            "Little's Law: WIP={} computed={:.1} {} (rate={:.3}/hr over {:.1}h pipeline-active [{} completed specs] — {}; cycle={:.1}h planning->done [{} completed specs] — {}; band +-{:.0}% floor {:.1}) [record: {}]",
+            in_flight, cw, verdict, rate, window_hrs, n, RATE_MEANING, avg, n, CYCLE_MEANING, BAND * 100.0, FLOOR_ITEMS, RECORD_SOURCE
+        ),
+        // Unreachable by construction: every shipped completed spec is a positive-length
+        // interval, so `n >= 2` implies the rate, the window, the cycle mean and
+        // `computed_wip` are all measured on the same completed-spec vector. Prints an
+        // explicit NON-CLAIM, never a fabricated figure.
+        (n, ..) => println!(
+            "Little's Law: WIP={} computed=n/a (insufficient completed data — {} completed specs; inputs unmeasured) [record: {}]",
+            in_flight, n, RECORD_SOURCE
+        ),
     }
+    for line in wip.human_lines() { println!("{}", line); }
     // ── The four KPIs (#3365, AC1-AC4) — ONE render site, `health` only ─────
     // `metrics` gains no copy: it reads the same store through a different spec
     // filter, so a second copy of one aggregation would be a duplicate-population
