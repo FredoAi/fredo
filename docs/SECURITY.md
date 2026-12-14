@@ -291,8 +291,17 @@ Settings are persisted as plain key-value pairs in the PostgreSQL `settings` tab
 ## Input Handling
 
 ### IPC Commands
-The IPC socket accepts newline-delimited JSON `CliCommand` messages with one variant:
+The IPC socket accepts newline-delimited JSON `CliCommand` messages; the variant set is defined in
+`apps/tauri/src-tauri/src/infrastructure/ipc.rs` (eight today). The security-relevant ones are:
 - **`EmitEvent`** — accepts a raw `FredoEvent` via the `fredo emit` CLI command.
+- **`MemoryBlock`** and **`MemoryRecall`** — the agent-memory reads (Spec #3143, Spec #3448). Both are
+  **internal-only and read-only**: `MemoryRecall` has no CLI verb and no `CLI_GUIDE.md` entry, so it is
+  not user-reachable. Its **project scope is resolved once by the plugin at setup and is not a
+  caller-controllable argument** — the tool's schema exposes only `query` and `limit`, so a caller
+  cannot widen its own scope or read another project's rows. The read applies the shipped tombstone +
+  `project_id <> 'unscoped'` predicate and a two-tier trust allowlist, opens the transaction
+  read-only, and writes nothing. A store or pipe fault answers a **typed state** rather than an error,
+  and the query text and any row's text are never logged.
 
 All payloads are deserialized via `serde_json`. Unrecognized fields are ignored, and missing required fields cause a deserialization error. The Rust type system prevents injection at the IPC boundary.
 
