@@ -265,3 +265,97 @@ wire reply read, and the tree condition.
   AC-3's reading. Use `-Action StopDb`.
 - Do not grade a probe. A probe produces an observation; a confirmed finding is promoted into
   `functional.md` as a new `F-` row with its origin noted.
+
+---
+
+# M2b — the pull tier (issue #3448): probes
+
+**What a probe is here:** no invented expected value. Observe, record the reading (including "nothing
+observed" — a reading, not a null result), and promote a confirmed finding into `functional.md` as a
+new `F-` row with its origin noted. Every probe records: the project id(s), the exact
+`-Action Recall` line(s), the SQL or the reply line read, and the tree condition. The recall client
+is `memory-seed.ps1 -Action Recall` (see `functional.md`'s M2b drives); it is read-only.
+
+## Query shapes — what `websearch_to_tsquery` does with what an agent actually types
+
+- **Operator-shaped input.** Send `foo & bar`, `foo | bar`, `!(foo)`, `a <-> b`, `"quoted phrase"`,
+  `-excluded`, `foo:*`. Ask which raise (none should — `websearch_to_tsquery` never raises on raw
+  input), what the state reads, and whether a syntax-looking query silently means something other
+  than the words a user typed. Record each reply line.
+- **Stop-word and punctuation only.** `the of and`, `???`, `...`. Expect an EMPTY tsquery → `Absent`.
+  Probe whether that is what happens, or whether it errors (an error here would break the fail-open
+  claim for a query shape a model will genuinely emit).
+- **The length bounds.** Exactly 512 chars, then 513. The schema refuses the longer one and the
+  server clamps — probe what actually arrives at the server (`queryChars` in the diagnostic) and
+  whether a 513-char client ever reaches the pipe.
+- **Non-ASCII.** An emoji-only query, a CJK query, a combining sequence. Probe whether the state is
+  an honest `Absent`, whether the request line survives the encoding, and whether any reply splits a
+  scalar.
+- **A one-character query** (`a`) — a term the parser may discard as too short. Record the state.
+
+## Ranking and bounds — what the order does when ties are everywhere
+
+- **Term frequency inside one row.** Seed a corpus where one row carries the query term three times
+  and another once. Ask whether `ts_rank_cd` orders them as expected and whether the `record_id`
+  tiebreak still stands behind it.
+- **Ties at the LIMIT boundary.** With 10 000 equal-rank rows, ask whether the FIRST FIVE are stable
+  under a row inserted and deleted between two calls (they should be — no write changes the order
+  unless the deleted row sat inside the five). Record `ids=` before and after.
+- **`limit` at 0, 1, 20, 21** and an absent `limit`. The schema clamps server-side; probe what the
+  tool sends, what the server returns, and whether `limit:21` is clamped or refused. A refusal would
+  break the tool's own "never throws" promise.
+- **A result whose payload would exceed 6000 chars** (a `limit:20` call over rows with long text and
+  excerpts). Probe whether the reply is bounded, which field gives way, and whether a truncated
+  payload can be mistaken for a complete one. This is the bound the plan does not otherwise drive.
+
+## Provenance edges — where a real corpus is messier than a fixture
+
+- **A stored row with `'{}'` span ids** (the column default allows it; the writer refuses it). Seed
+  one by hand? — no: `telemetry-query` refuses DML, so ask the fixture's own `-Action Seed` path.
+  If it cannot produce one, record that the branch is reachable only in theory and say so; do not
+  fabricate the row with SQL.
+- **A row whose cited spans were pruned** by retention. Ask what the link does: a dangling
+  `span:…` id, a repaired one, or a null. Whatever it is, it is an operator-visible lie or an
+  operator-visible gap — record which.
+- **A row with several spans.** Ask which one the `spanLink` names and whether that choice matches
+  `finalize_span_ids`' ordering (`MIN(start_time_ns)`), i.e. whether the "first" is the earliest or
+  the array's arbitrary head.
+- **A row whose `source_excerpt` is exactly 160 chars and one whose 160th character falls inside a
+  multibyte scalar.** Ask whether the excerpt stays a verbatim prefix and whether the reply is valid
+  UTF-8.
+
+## The transport — the failure surface F-67's matrix cannot see
+
+- **A slow store rather than a dead one.** Put the cluster under load (a large burst ingest) and send
+  a recall. Ask whether the 1500 ms bound fires, what the state reads, and whether the session that
+  is waiting on the tool stalls with it (the fail-open claim is about the TURN, not just the tool).
+- **Two recalls in flight at once** from one session. Ask whether the pipe answers one line each, in
+  order, and whether either reply is mismatched to its request.
+- **A reply past 64 KiB.** Ask what the client does — the shipped ceiling is re-used, so the
+  expectation is the frozen `Unreachable`; probe that the oversized reply cannot be mis-parsed into
+  a `Present`.
+- **The app shuts down mid-recall.** Ask whether the tool resolves `Unreachable` inside its bound or
+  hangs the turn. A hang is the worst reading in the whole slice.
+
+## The toggle and the scope, after the default flip
+
+- **A persisted `"false"`.** With the registered default now `"true"`, ask what a persisted `false`
+  does (it should win — the resolver reads the persisted value before the default), and how an
+  operator would SEE that without the M3 UI. Record the diagnostic's `reason`.
+- **A session whose project id changes.** The id is captured ONCE at setup from
+  `context.location`; probe what a mid-session directory change (a worktree swap) does to a recall —
+  the same scope, or a new one. AC-1's guarantee depends on the answer.
+- **A subagent session.** Ask whether a child/subagent session's recall carries the parent project
+  id or `'unscoped'`, and whether a `'unscoped'` reading there is a design limit or a defect.
+  Record it; do not grade it.
+
+## What NOT to do (M2b)
+
+- Do not hand-compose a `memory_recall` payload to stand in for the handler. If the pipe cannot be
+  driven, that is a **deliverable gap** or an **instrument** failure, not a probe result.
+- Do not write to `memory_records`/`memory_tombstones` through SQL: `telemetry-query` refuses DML by
+  design, and the fixture's write scope is `^qa-3143-[a-z0-9-]+$`.
+- Do not simulate "database down" with `dev-env.ps1 -Action Down` — it takes the app with it and voids
+  every reading. Use the fixture's `-Action StopDb`.
+- Do not grade a probe, and do not convert an instrument failure into a product finding.
+
