@@ -298,12 +298,33 @@ the invariant and the artifact that would change it. The plan row **F-46** binds
   **FAIL:** a
   seventh shipped variant, a changed `CliResponse` rule, a camelCase field on the wire, or a modified
   existing pin.
-- [ ] **R-21 — no DDL, no migration, no second schema source.** **Construction site:**
-  `infrastructure/storage/engine.rs` — `PG_MEMORY_DDL`, `PG_TELEMETRY_DDL`, `PG_RTDB_ROWS_DDL` are
-  **byte-unchanged**, and `register_slice3_pg_schema_inits` still registers the same count. This slice
-  issues `SELECT`s only (a read path, not a store change). **FAIL:** any byte change in the three DDL
-  consts, a new `CREATE TABLE`/`CREATE INDEX` anywhere in product source, a `CREATE EXTENSION`, or a schema
-  initializer added/reordered.
+- [ ] **R-21 — no DDL, no migration, no second schema source — BRANCH-CONDITIONAL on AC-1's reading (RE-CUT 2026-12-13: the flat "a `CREATE EXTENSION`" prohibition is falsified by Spec #3449's present branch, and `PG_MEMORY_DDL`'s "byte-unchanged" clause was already superseded by #3448's GIN index — R-27 owns that const's index set).**
+  **Construction site:** `infrastructure/storage/engine.rs` — `PG_TELEMETRY_DDL` and `PG_RTDB_ROWS_DDL` are
+  **byte-unchanged in BOTH branches**; `PG_MEMORY_DDL` (`:616`) remains the ONE memory DDL source, and
+  `register_slice3_pg_schema_inits` (`:700`) still registers the same number of initializers. This slice
+  issues `SELECT`s on every product read path; its only DDL surface is the ONE extension statement AC-1's
+  pre-flight licenses, if it licenses one.
+  **Read the branch FIRST from `.opencode/tests/agent-memory/measurements/3449-report.md` §8 (quote it), then
+  judge the matching arm:**
+  - **ABSENT branch (§8 = `INERT`):** `PG_MEMORY_DDL` carries **zero** `CREATE EXTENSION` statements. The
+    prohibition stands byte-for-byte in meaning, and the FAIL list below applies unchanged.
+  - **PRESENT branch (§8 = `PRESENT` + floor met):** `PG_MEMORY_DDL` carries **exactly ONE**
+    `CREATE EXTENSION IF NOT EXISTS pg_trgm`, as its **first statement**; `git diff origin/main --
+    apps/tauri/src-tauri/src/infrastructure/storage/engine.rs` shows that statement plus #3448's GIN index and
+    nothing else in the const. A second `CREATE EXTENSION` (quoted spelling included), an extension statement in
+    `PG_TELEMETRY_DDL` / `PG_RTDB_ROWS_DDL` / any other product file, one without `IF NOT EXISTS`, or one not
+    placed first — each is a FAIL.
+  **Executed scan, quoted with scanned / excluded / hit (G-441):** `CREATE EXTENSION` over
+  `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` reads **0** at the pre-slice base
+  (`3cd6651`), and the post-change reading is `0` (absent) or `1` (present, in `engine.rs`). **Non-vacuity
+  control (G-476):** the same predicate is **non-zero** outside product source — repo-wide it reads 5
+  (`research/36-postgres-vector-retrieval.md:41`, this suite's own R-21 line, and
+  `apps/tools-mcp_DEPRECATED/database/init-complete.sql:5-7`) — so a scanner that reports 0 cannot be a scanner
+  that sees nothing.
+  **FAIL:** any byte change in `PG_TELEMETRY_DDL`/`PG_RTDB_ROWS_DDL`; a `CREATE TABLE`/`CREATE INDEX` anywhere
+  in product source (a fifth `PG_MEMORY_DDL` index reddens R-27); a second DDL source; a schema initializer
+  added/reordered; **or a landing that mismatches its own §8 branch** — an extension statement in the absent
+  branch, or none in the present one.
 - [ ] **R-22 — the ingest classifier is UNTOUCHED (unlike #3142's HD-2).** **Construction site:**
   `crates/telemetry-domain/src/attrs.rs` and `crates/telemetry-domain/src/classifier/**` — this slice has
   **no** classifier change, so the permitted-addition rule from #3142 does **not** apply: any diff is a
@@ -325,7 +346,9 @@ the invariant and the artifact that would change it. The plan row **F-46** binds
   `tauri::async_runtime::spawn`, never `tokio::spawn`. **FAIL:** any warning, a clippy error, an added
   `#[allow(...)]`, a `tokio::spawn`, or a red test.
 
-**Suite-level (M2a):** PASS = R-19..R-24 green. Any touched DDL const, any `crates/telemetry-domain/`
+**Suite-level (M2a):** PASS = R-19..R-24 green. Any touched DDL const (**R-21's branch rule governs
+`PG_MEMORY_DDL` from Spec #3449 on: the absent branch forbids every `CREATE EXTENSION`, the present branch
+permits exactly the ONE at the const's top**), any `crates/telemetry-domain/`
 diff, a seventh shipped `CliCommand` variant, a changed `CliResponse`/serde rule, a moved OTel provider, or
 any build warning = **FAIL**. The M1 suite (`R-1..R-18`) is re-run in the same pass and must stay green
 unchanged — a red M1 pin is a regression, not a discovery.
