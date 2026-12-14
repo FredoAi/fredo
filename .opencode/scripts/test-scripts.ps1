@@ -3966,21 +3966,26 @@ Test-Script "health blocked count carries its denominator and rate" {
   return "blocked=2 over 4 (0.50/spec) in health + metrics; zero denominator yields a null rate"
 }
 
-# AC-6 (ST-5), the NEGATIVE arm. The retired band was `|w - open_wip| / max(open_wip,1)
-# < 1.0` -- a 100%-relative tolerance that read CONSISTENT for any disagreement below
-# the WIP count. This fixture is built so the OLD code reads CONSISTENT and the
-# corrected code reads INCONSISTENT, which is the only shape that proves the band
-# MOVED (a single started-implementation spec would let the pin pass on a lazy rename
-# of the old tolerance -- a false PASS, G-520):
-#   * six specs 8501-8506 are non-terminal with an `implementation` start whose LATEST
-#     `phase.started` is post-audit/cleanup. Old open_wip counts them = 6; the corrected
+# AC-6 (ST-5), the NEGATIVE arm -- RE-DERIVED for #3452 (R-4.1/R-4.3/R-6.1): the
+# Little's Law rate input is now the PIPELINE-ACTIVE rate and the verdict floor is
+# completed_specs >= 2, so the fixture carries THREE completed specs and the band is
+# still the shipped max(0.25 x wip, 1.0) (never relaxed). The retired band was
+# `|w - open_wip| / max(open_wip,1) < 1.0` -- a 100%-relative tolerance that read
+# CONSISTENT for any disagreement below the WIP count. This fixture still separates
+# the corrected band from the retired one (a lazy rename of the old tolerance reads
+# CONSISTENT -- a false PASS, G-520):
+#   * six specs 8501-8506 are non-terminal with the LATEST `phase.started` = post-audit
+#     (8501-8503) or cleanup (8504-8506). Old open_wip counted them = 6; the corrected
 #     in-flight WIP EXCLUDES them (they are past audit, not in flight).
 #   * spec 8510 is non-terminal with latest `phase.started` = planning -> corrected WIP 1.
-#   * spec 8520 is the one COMPLETED spec: planning t0+10h -> done t0+16h = 6.0h.
-#   * the 8 specs ARRIVE across 8.0h (create-issue hours 0..6 and 8), so the ARRIVAL
-#     window (#3400 ST-2) makes the throughput 8/8.0 = 1.0/hr and computed = 1.0 x 6.0.
-# Corrected: tolerance = max(0.25 x 1, 1) = 1.0, |6.0 - 1| = 5.0 > 1.0 -> INCONSISTENT.
-# Old:       |5.0 - 6| / 6 = 0.17 < 1.0 -> CONSISTENT (its human line read WIP=8).
+#   * specs 8520, 8521, 8522 are the THREE completed specs: each planning t0+10h ->
+#     terminal (passing audit.verdict) t0+16h = a 6.0h cycle. The 3 intervals are
+#     identical, so the active UNION is [10,16] = 6.0h (not the 18.0h raw sum):
+#     active rate = 3 / 6.0 = 0.500/hr, avg cycle = 6.0h -> computed = 0.5 x 6.0 = 3.0.
+#   * the 10 specs ARRIVE across 8.0h (create-issue hours 0..6 and 8), so the WALL
+#     window (#3400 ST-2) makes the wall throughput 10/8 = 1.25/hr -- deliberately NOT
+#     the 0.500/hr active rate, so a wall-clock rate input cannot pass this fixture.
+# Corrected: tolerance = max(0.25 x 1, 1) = 1.0, |3.0 - 1| = 2.0 > 1.0 -> INCONSISTENT.
 Test-Script "Little's Law reports INCONSISTENT outside the band" {
   $store = New-MockHealthStore "bandneg"
   try {
@@ -4018,7 +4023,7 @@ Test-Script "Little's Law reports INCONSISTENT outside the band" {
       (New-MockHealthEvent -Ts (Get-MockHealthTs 7) -EventId "8510-e3" -EventName "phase.started" -IssueId "8510" -Phase "planning")
     )
     # 8520 arrives at hour 8 (the window's upper endpoint) and completes
-    # planning(t0+10h) -> terminal(t0+16h) = 6.0h, so the mean cycle is 6.0.
+    # planning(t0+10h) -> terminal(t0+16h) = 6.0h.
     Add-MockHealthLog $store "8520" @(
       (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e1" -EventName "create-issue" -IssueId "8520" -Actor "product-owner"),
       (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "8520-e2" -EventName "phase.started" -IssueId "8520" -Phase "backlog"),
@@ -4030,39 +4035,60 @@ Test-Script "Little's Law reports INCONSISTENT outside the band" {
       (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "8520-e8" -EventName "phase.completed" -IssueId "8520" -Phase "audit"),
       (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "8520-e9" -EventName "close-issue" -IssueId "8520" -Phase "cleanup")
     )
+    # 8521/8522: two more completed specs with the SAME 6.0h planning(t0+10h) ->
+    # terminal(t0+16h) interval, so the active UNION stays 6.0h (three identical
+    # intervals merged once) while the raw sum is 18.0h -> rate 3/6.0 = 0.500/hr.
+    foreach ($id in @("8521", "8522")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 8) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 11) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 16) -EventId "$id-e4" -EventName "audit.verdict" -IssueId $id -Phase "audit" -Outcome "passed" -Actor "auditor")
+      )
+    }
 
     $jsonRaw = Invoke-MockHealthStore $store @("--action", "health", "--json")
     $j = ConvertFrom-MockHealthJson $jsonRaw
     $humanRaw = Invoke-MockHealthStore $store @("--action", "health")
     $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
 
-    if ($j.issues -ne 8) { throw "the fixture tracks 8 issues (the population the retired human line printed as WIP), got $($j.issues)" }
+    if ($j.issues -ne 10) { throw "the fixture tracks 10 issues (the population the retired human line printed as WIP), got $($j.issues)" }
     if ($j.little_law.wip -ne 1) { throw "in-flight WIP must be 1 (8510, latest phase.started = planning); the six post-audit/cleanup specs are NOT in flight, got $($j.little_law.wip)" }
-    if (-not $j.little_law.measured) { throw "the fixture carries a completed cycle, so measured must be true" }
-    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 6.0) -gt 0.001) { throw "throughput(1.0/hr) x avg cycle(6.0h) = computed 6.0, got $($j.little_law.computed_wip)" }
+    if (-not $j.little_law.measured) { throw "the fixture carries 3 completed specs (>= the verdict floor of 2), so measured must be true" }
+    if ($j.little_law.completed_specs -ne 3) { throw "completed_specs must be 3 (8520/8521/8522), got $($j.little_law.completed_specs)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_per_hr) - 0.5) -gt 0.001) { throw "active rate = 3 completed specs / 6.0h active union = 0.500/hr, got $($j.little_law.rate_per_hr)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_window_hrs) - 6.0) -gt 0.001) { throw "the active UNION of three identical 6.0h intervals is 6.0h (not the 18.0h sum), got $($j.little_law.rate_window_hrs)" }
+    if ([double]$j.little_law.rate_per_hr -ne [double]$j.throughput_pipeline_active_per_hr) { throw "little_law.rate_per_hr ($($j.little_law.rate_per_hr)) must equal throughput_pipeline_active_per_hr ($($j.throughput_pipeline_active_per_hr))" }
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 3.0) -gt 0.001) { throw "active rate(0.500/hr) x avg cycle(6.0h) = computed 3.0 (the wall rate 1.25/hr would read 7.5), got $($j.little_law.computed_wip)" }
+    $wallComputed = [double]$j.throughput_per_hr * [double]$j.little_law.avg_cycle_hrs
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - $wallComputed) -le 0.001) { throw "computed_wip ($($j.little_law.computed_wip)) equals the WALL rate x avg_cycle ($wallComputed) - the active-rate input is lost" }
     if ([Math]::Abs(([double]$j.little_law.tolerance) - 1.0) -gt 0.001) { throw "tolerance must be max(0.25 x 1, 1) = 1.0, got $($j.little_law.tolerance)" }
-    if ([Math]::Abs(([double]$j.little_law.deviation) - 5.0) -gt 0.001) { throw "deviation must be |6.0 - 1| = 5.0, got $($j.little_law.deviation)" }
-    if ($j.little_law.verdict -ne "INCONSISTENT") { throw "computed 6.0 against WIP 1 with a 1.0 tolerance must read INCONSISTENT (the retired 100%-relative band read CONSISTENT on this store), got '$($j.little_law.verdict)'" }
+    if ([Math]::Abs(([double]$j.little_law.deviation) - 2.0) -gt 0.001) { throw "deviation must be |3.0 - 1| = 2.0, got $($j.little_law.deviation)" }
+    if ($j.little_law.verdict -ne "INCONSISTENT") { throw "computed 3.0 against WIP 1 with a 1.0 tolerance must read INCONSISTENT (the retired 100%-relative band read CONSISTENT on this store), got '$($j.little_law.verdict)'" }
     if ($j.little_law.consistent -ne $false) { throw "consistent must be false, got $($j.little_law.consistent)" }
-    if ($human -notmatch [regex]::Escape("Little's Law: WIP=1 computed=6.0 INCONSISTENT")) { throw "human Little's Law line wrong: $human" }
-    if ($human -match [regex]::Escape("WIP=8")) { throw "the human line still prints the tracked total as WIP: $human" }
-    return "wip=1, computed=6.0, tolerance=1.0, deviation=5.0 -> INCONSISTENT (old band read CONSISTENT)"
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=1 computed=3.0 INCONSISTENT")) { throw "human Little's Law line wrong: $human" }
+    if ($human -match [regex]::Escape("WIP=10")) { throw "the human line still prints the tracked total as WIP: $human" }
+    return "wip=1, rate=0.5/hr over 6.0h union, computed=3.0, tolerance=1.0, deviation=2.0 -> INCONSISTENT"
   } finally {
     Remove-MockHealthStore $store
   }
 }
 
-# AC-6 (ST-5), the POSITIVE arm plus the NO-DATA arm. Inside the band the verdict is
-# CONSISTENT, and with NOTHING measured the human line makes an explicit NON-CLAIM
-# instead of a confident CONSISTENT (the ST-5 correction: "the three figures agree" is
-# not "the check could not run").
+# AC-6 (ST-5), the POSITIVE arm plus the NO-DATA arm -- RE-DERIVED for #3452
+# (R-4.1/R-4.3/R-6.1): the rate input is the PIPELINE-ACTIVE rate and the verdict
+# floor is completed_specs >= 2, so the fixture carries FOUR completed specs.
+# Inside the band the verdict is CONSISTENT, and with NOTHING measured the human line
+# makes an explicit NON-CLAIM instead of a confident CONSISTENT (the ST-5 correction:
+# "the three figures agree" is not "the check could not run").
 Test-Script "Little's Law reports CONSISTENT inside the band" {
   $store = New-MockHealthStore "bandpos"
   try {
-    # 8401 completes in 4.0h (planning t0 -> done t0+4h); 8402-8405 are in flight.
-    # The 5 specs ARRIVE across 5.0h (create-issue hours 0,1,2,3,5), so the ARRIVAL
-    # window (#3400 ST-2) makes the throughput 5/5.0 = 1.0/hr -> computed = 1.0 x 4.0
-    # = 4.0 against WIP 4: deviation 0.0, tolerance max(0.25 x 4, 1) = 1.0 -> CONSISTENT.
+    # 8401 completes in 4.0h (planning t0 -> terminal t0+4h); 8402-8405 are in flight
+    # (latest phase.started = planning). 8406/8407/8408 are three MORE completed specs
+    # with the SAME [t0, t0+4h] interval, so the active UNION is 4.0h (not the 16.0h
+    # raw sum): active rate = 4 completed / 4.0h = 1.0/hr, avg cycle = 4.0h ->
+    # computed = 1.0 x 4.0 = 4.0 against WIP 4: deviation 0.0, tolerance
+    # max(0.25 x 4, 1) = 1.0 -> CONSISTENT.
     Add-MockHealthLog $store "8401" @(
       (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e1" -EventName "create-issue" -IssueId "8401" -Actor "product-owner"),
       (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "8401-e2" -EventName "phase.started" -IssueId "8401" -Phase "backlog"),
@@ -4074,6 +4100,14 @@ Test-Script "Little's Law reports CONSISTENT inside the band" {
       (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8401-e8" -EventName "phase.completed" -IssueId "8401" -Phase "audit"),
       (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "8401-e9" -EventName "close-issue" -IssueId "8401" -Phase "cleanup")
     )
+    foreach ($id in @("8406", "8407", "8408")) {
+      Add-MockHealthLog $store $id @(
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e1" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "$id-e2" -EventName "phase.started" -IssueId $id -Phase "planning"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "$id-e3" -EventName "phase.started" -IssueId $id -Phase "implementation"),
+        (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "$id-e4" -EventName "audit.verdict" -IssueId $id -Phase "audit" -Outcome "passed" -Actor "auditor")
+      )
+    }
     $planning = @(
       @{ Id = "8402"; Hour = 1 },
       @{ Id = "8403"; Hour = 2 },
@@ -4093,8 +4127,14 @@ Test-Script "Little's Law reports CONSISTENT inside the band" {
     $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
 
     if ($j.little_law.wip -ne 4) { throw "in-flight WIP must be 4 (8402-8405), got $($j.little_law.wip)" }
-    if (-not $j.little_law.measured) { throw "the fixture carries a completed cycle, so measured must be true" }
-    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 4.0) -gt 0.001) { throw "throughput(1.0/hr) x avg cycle(4.0h) = computed 4.0, got $($j.little_law.computed_wip)" }
+    if (-not $j.little_law.measured) { throw "the fixture carries 4 completed specs (>= the verdict floor of 2), so measured must be true" }
+    if ($j.little_law.completed_specs -ne 4) { throw "completed_specs must be 4 (8401/8406/8407/8408), got $($j.little_law.completed_specs)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_window_hrs) - 4.0) -gt 0.001) { throw "the active UNION of four identical [t0,t0+4h] intervals is 4.0h (not the 16.0h sum), got $($j.little_law.rate_window_hrs)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_per_hr) - 1.0) -gt 0.001) { throw "active rate = 4 completed / 4.0h union = 1.0/hr, got $($j.little_law.rate_per_hr)" }
+    if ([double]$j.little_law.rate_per_hr -ne [double]$j.throughput_pipeline_active_per_hr) { throw "little_law.rate_per_hr ($($j.little_law.rate_per_hr)) must equal throughput_pipeline_active_per_hr ($($j.throughput_pipeline_active_per_hr))" }
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - 4.0) -gt 0.001) { throw "active rate(1.0/hr) x avg cycle(4.0h) = computed 4.0, got $($j.little_law.computed_wip)" }
+    $wallComputed = [double]$j.throughput_per_hr * [double]$j.little_law.avg_cycle_hrs
+    if ([Math]::Abs(([double]$j.little_law.computed_wip) - $wallComputed) -le 0.001) { throw "computed_wip ($($j.little_law.computed_wip)) equals the WALL rate x avg_cycle ($wallComputed) - the active-rate input is lost" }
     if ([Math]::Abs(([double]$j.little_law.tolerance) - 1.0) -gt 0.001) { throw "tolerance must be max(0.25 x 4, 1) = 1.0, got $($j.little_law.tolerance)" }
     if ([Math]::Abs(([double]$j.little_law.deviation) - 0.0) -gt 0.001) { throw "computed 4.0 against WIP 4 is a zero deviation, got $($j.little_law.deviation)" }
     if ($j.little_law.verdict -ne "CONSISTENT") { throw "inside the band (0.0 <= 1.0) must read CONSISTENT, got '$($j.little_law.verdict)'" }
@@ -5082,7 +5122,7 @@ $script:CensusFile = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'pip
 # leaf. The unknown directions fail closed: an unlisted object recurses (its members
 # have no rows -> red) and an unlisted array collapses without `[]` (no row -> red).
 $script:CensusMapContainers = @('by_agent', 'by_phase', 'root_cause_mix_on_restarts', 'rework_cause_mix_on_rounds', 'phase_durations_min', 'rework_root_causes')
-$script:CensusArrayContainers = @('integrity_problems', 'overdue_blockers', 'transitions', 'excluded', 'kpis', 'commits', 'segments')
+$script:CensusArrayContainers = @('integrity_problems', 'overdue_blockers', 'transitions', 'excluded', 'kpis', 'commits', 'segments', 'in_flight')
 
 function Get-EmittedKeySequence {
   param($Node, [string]$Path, [System.Collections.Generic.List[string]]$Out)
@@ -5178,8 +5218,11 @@ function New-CensusRichStore {
   return $store
 }
 
-# Throughput fixture A (#3400 ST-2, C-8/C-9): 3 specs arriving at hours 0/1/2 (span
-# 2h -> throughput 3/2 = 1.5) with 9801 completing a 4.0h cycle (computed = 1.5 x 4.0).
+# Throughput fixture A (#3400 ST-2, C-8/C-9) -- RE-DERIVED for #3452 (R-2.4/R-4.1):
+# 3 specs arriving at hours 0/1/2 (span 2h -> WALL throughput 3/2 = 1.5). Two of them
+# are COMPLETED: 9801 [0,4] (4.0h) and 9802 [1,4] (3.0h), whose active UNION is
+# [0,4] = 4.0h -> active rate 2/4 = 0.5/hr, avg cycle 3.5h, computed_wip = 0.5 x 3.5
+# = 1.75 (measured: true; the wall rate x cycle would read 5.25). 9803 is in flight.
 function Add-ThroughputBase {
   param([string]$Store)
   Add-MockHealthLog $Store "9801" @(
@@ -5189,7 +5232,9 @@ function Add-ThroughputBase {
   )
   Add-MockHealthLog $Store "9802" @(
     (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "tp-9802-c" -EventName "create-issue" -IssueId "9802" -Actor "product-owner"),
-    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "tp-9802-p" -EventName "phase.started" -IssueId "9802" -Phase "planning")
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "tp-9802-p" -EventName "phase.started" -IssueId "9802" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "tp-9802-i" -EventName "phase.started" -IssueId "9802" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "tp-9802-a" -EventName "audit.verdict" -IssueId "9802" -Phase "audit" -Outcome "passed" -Actor "auditor")
   )
   Add-MockHealthLog $Store "9803" @(
     (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "tp-9803-c" -EventName "create-issue" -IssueId "9803" -Actor "product-owner"),
@@ -5207,8 +5252,8 @@ Test-Script "C-1/AC1: every emitted health key has a census row (census-health)"
     $census = Get-CensusColumn $script:CensusFile 'health'
     $cmp = Compare-CensusSequences -Emitted $out.ToArray() -Census $census
     if (-not $cmp.Ok) { throw ("health census mismatch:" + $cmp.Detail) }
-    if ($out.Count -ne 75) { throw "health must flatten to 75 leaf paths, got $($out.Count): " + ($out -join ", ") }
-    return "health: 75 leaf paths ordered set-equal to the census health column"
+    if ($out.Count -ne 102) { throw "health must flatten to 102 leaf paths, got $($out.Count): " + ($out -join ", ") }
+    return "health: 102 leaf paths ordered set-equal to the census health column"
   } finally {
     Remove-MockHealthStore $store
   }
@@ -5322,21 +5367,21 @@ Test-Script "C-6/AC1: the census table parses and its per-verb counts match the 
   foreach ($v in $verbs) { $counts[$v] = 0 }
   foreach ($r in $rows) { $counts[$r.verb]++ }
   $human = $counts['health (human)'] + $counts['metrics-all (human)'] + $counts['metrics-issue (human)'] + $counts['metrics-by-build (human)']
-  if ($counts['health'] -ne 75) { throw "census health rows must be 75, got $($counts['health'])" }
+  if ($counts['health'] -ne 102) { throw "census health rows must be 102, got $($counts['health'])" }
   if ($counts['metrics-all'] -ne 9) { throw "census metrics-all rows must be 9, got $($counts['metrics-all'])" }
   if ($counts['metrics-issue'] -ne 10) { throw "census metrics-issue rows must be 10, got $($counts['metrics-issue'])" }
   if ($counts['metrics-by-build'] -ne 16) { throw "census metrics-by-build rows must be 16, got $($counts['metrics-by-build'])" }
   if ($human -ne 8) { throw "census human-only rows must be 8, got $human" }
-  if ($rows.Count -ne 118) { throw "census total rows must be 118, got $($rows.Count)" }
+  if ($rows.Count -ne 145) { throw "census total rows must be 145, got $($rows.Count)" }
   $retired = @($rows | Where-Object { $_.disposition -eq 'RETIRED' })
   if ($retired.Count -ne 1) { throw "the census must carry EXACTLY ONE RETIRED row, got $($retired.Count)" }
   if ($retired[0].key -notmatch 'agent_calls') { throw "the RETIRED row must be agent_calls, got '$($retired[0].key)'" }
   if (@($rows | Where-Object { $_.key -match 'rework_per_10_points' }).Count -ne 0) { throw "the census must NOT carry a rework_per_10_points row" }
   $header = (Get-Content -LiteralPath $script:CensusFile | Where-Object { $_ -match 'Census counts:' } | Select-Object -First 1)
-  foreach ($needle in @('health=75','metrics-all=9','metrics-issue=10','metrics-by-build=16','human=8','total=118')) {
+  foreach ($needle in @('health=102','metrics-all=9','metrics-issue=10','metrics-by-build=16','human=8','total=145')) {
     if ($header -notmatch [regex]::Escape($needle)) { throw "the census count line is missing '$needle': $header" }
   }
-  return "census: 118 rows (75/9/10/16 + 8 human), exactly one RETIRED (agent_calls); counts match the header"
+  return "census: 145 rows (102/9/10/16 + 8 human), exactly one RETIRED (agent_calls); counts match the header"
 }
 
 # C-7 (AC3a/R-3a). The First-pass rate human line states ONE population: the
@@ -5398,13 +5443,16 @@ Test-Script "C-7/AC3a: First-pass rate states ONE population (firstpass-one-popu
   return "present: pct from first_pass_rate, fraction over spec_issues (1/3); empty arm: (no specs yet), first_pass_rate null, pass_k.p null"
 }
 
-# C-8 (AC3b/R-3b). Throughput's span is the SPEC ARRIVAL window: the first event of
-# the earliest spec to the first event of the last-arriving spec. Fixture A is 3 specs
-# arriving at hours 0/1/2 (span 2h -> throughput 3/2 = 1.5) with 9801 completing a 4.0h
-# cycle (computed = 1.5 x 4.0 = 6.0). Fixture B = A + a `633.jsonl` log at -1000h and
-# +1000h: under the arrival window throughput is UNCHANGED (633 is not a spec), while
-# the retired all-events span would move it. The 4th-spec leg (C = A + 9804 at +100h)
-# proves the row is NOT vacuous: a spec arriving later DOES move the figure.
+# C-8 (AC3b/R-3b; re-cut for #3452 R-2.4). The WALL-CLOCK throughput span is the SPEC
+# ARRIVAL window: the first event of the earliest spec to the first event of the
+# last-arriving spec. Fixture A is 3 specs arriving at hours 0/1/2 (span 2h -> wall
+# throughput 3/2 = 1.5) with TWO completed specs (9801 [0,4] and 9802 [1,4]): the
+# active UNION is 4.0h -> active rate 0.5/hr, avg cycle 3.5h, and computed_wip is
+# bound to the ACTIVE rate (0.5 x 3.5 = 1.75), NOT the wall rate (1.5 x 3.5 = 5.25).
+# Fixture B = A + a `633.jsonl` log at -1000h and +1000h: under the arrival window
+# throughput is UNCHANGED (633 is not a spec), while the retired all-events span would
+# move it. The 4th-spec leg (C = A + 9804 at +102h) proves the row is NOT vacuous: a
+# spec arriving later DOES move the figure (to 4/102).
 Test-Script "C-8/AC3b: Throughput's span is the spec arrival window; a non-spec log cannot move it (throughput-window)" {
   $a = New-MockHealthStore "tp-a"
   $b = New-MockHealthStore "tp-b"
@@ -5424,17 +5472,30 @@ Test-Script "C-8/AC3b: Throughput's span is the spec arrival window; a non-spec 
     $ja = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $a @("--action", "health", "--json"))
     $jb = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $b @("--action", "health", "--json"))
     $jc = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $c @("--action", "health", "--json"))
-    if ([Math]::Abs(([double]$ja.throughput_per_hr) - 1.5) -gt 1e-9) { throw "fixture A throughput must be 3/2 = 1.5, got $($ja.throughput_per_hr)" }
-    if ([Math]::Abs(([double]$ja.little_law.avg_cycle_hrs) - 4.0) -gt 1e-9) { throw "fixture A avg cycle must be 4.0, got $($ja.little_law.avg_cycle_hrs)" }
-    $expComputed = [double]$ja.throughput_per_hr * [double]$ja.little_law.avg_cycle_hrs
-    if ([Math]::Abs(([double]$ja.little_law.computed_wip) - $expComputed) -gt 1e-9) { throw "computed_wip must be throughput x avg_cycle ($expComputed), got $($ja.little_law.computed_wip)" }
+    if ([Math]::Abs(([double]$ja.throughput_per_hr) - 1.5) -gt 1e-9) { throw "fixture A wall throughput must be 3/2 = 1.5, got $($ja.throughput_per_hr)" }
+    if ($ja.throughput_specs -ne 3) { throw "fixture A throughput_specs must be the 3 arrivals, got $($ja.throughput_specs)" }
+    if ([Math]::Abs(([double]$ja.throughput_window_hrs) - 2.0) -gt 1e-9) { throw "fixture A throughput_window_hrs must be the arrival span 2.0h, got $($ja.throughput_window_hrs)" }
+    if ($ja.throughput_state -ne "present") { throw "fixture A throughput_state must be present, got '$($ja.throughput_state)'" }
+    $wallMeaning = "wall-clock throughput: spec issues divided by the arrival-window hours (first event of the earliest spec -> first event of the last-arriving spec); INCLUDES awaiting-operator time"
+    if ($ja.throughput_meaning -ne $wallMeaning) { throw "throughput_meaning must be the published literal, got '$($ja.throughput_meaning)'" }
+    if ($ja.throughput_source -ne ".opencode/state/issues/*.jsonl") { throw "throughput_source must name the record files, got '$($ja.throughput_source)'" }
+    if ([Math]::Abs(([double]$ja.little_law.avg_cycle_hrs) - 3.5) -gt 1e-9) { throw "fixture A avg cycle must be (4.0 + 3.0)/2 = 3.5, got $($ja.little_law.avg_cycle_hrs)" }
+    if ($ja.little_law.completed_specs -ne 2) { throw "fixture A must carry 2 completed specs (9801/9802), got $($ja.little_law.completed_specs)" }
+    if ([Math]::Abs(([double]$ja.little_law.rate_window_hrs) - 4.0) -gt 1e-9) { throw "fixture A active UNION of [0,4] and [1,4] must be 4.0h, got $($ja.little_law.rate_window_hrs)" }
+    if ([Math]::Abs(([double]$ja.throughput_pipeline_active_per_hr) - 0.5) -gt 1e-9) { throw "fixture A active rate must be 2/4 = 0.5/hr, got $($ja.throughput_pipeline_active_per_hr)" }
+    if ([double]$ja.little_law.rate_per_hr -ne [double]$ja.throughput_pipeline_active_per_hr) { throw "little_law.rate_per_hr ($($ja.little_law.rate_per_hr)) must equal throughput_pipeline_active_per_hr ($($ja.throughput_pipeline_active_per_hr))" }
+    $expComputed = [double]$ja.little_law.rate_per_hr * [double]$ja.little_law.avg_cycle_hrs
+    if ([Math]::Abs(([double]$ja.little_law.computed_wip) - $expComputed) -gt 1e-9) { throw "computed_wip must be the ACTIVE rate x avg_cycle ($expComputed), got $($ja.little_law.computed_wip)" }
+    $wallComputed = [double]$ja.throughput_per_hr * [double]$ja.little_law.avg_cycle_hrs
+    if ([Math]::Abs(([double]$ja.little_law.computed_wip) - $wallComputed) -le 1e-9) { throw "computed_wip ($($ja.little_law.computed_wip)) equals the WALL rate x avg_cycle ($wallComputed) - the wall/active discrimination is lost on this fixture" }
     if ([double]$jb.throughput_per_hr -ne [double]$ja.throughput_per_hr) { throw "the 633 fixture log MOVED throughput ($($ja.throughput_per_hr) -> $($jb.throughput_per_hr)) - the span is not the spec arrival window" }
     if ([double]$jb.little_law.computed_wip -ne [double]$ja.little_law.computed_wip) { throw "the 633 fixture log MOVED computed_wip ($($ja.little_law.computed_wip) -> $($jb.little_law.computed_wip))" }
+    if ([double]$jb.little_law.rate_per_hr -ne [double]$ja.little_law.rate_per_hr) { throw "the 633 fixture log MOVED the active rate ($($ja.little_law.rate_per_hr) -> $($jb.little_law.rate_per_hr))" }
     if ($jb.events -le $ja.events) { throw "the 633 log must ADD events: A=$($ja.events) B=$($jb.events) (a control that adds nothing is vacuous)" }
-    if ([double]$jc.throughput_per_hr -eq [double]$ja.throughput_per_hr) { throw "the 4th spec at +100h did NOT move throughput ($($ja.throughput_per_hr)) - the row is vacuous" }
+    if ([double]$jc.throughput_per_hr -eq [double]$ja.throughput_per_hr) { throw "the 4th spec at +102h did NOT move throughput ($($ja.throughput_per_hr)) - the row is vacuous" }
     $expC = 4.0 / 102.0
     if ([Math]::Abs(([double]$jc.throughput_per_hr) - $expC) -gt 1e-9) { throw "the 4th-spec throughput must be 4/102, got $($jc.throughput_per_hr)" }
-    return "A: throughput 1.5, computed 6.0; B (+633 at +/-1000h): unchanged; C (+4th spec at +100h): throughput moved to 4/102"
+    return "A: wall throughput 1.5, active rate 0.5/hr over 4.0h union, computed 1.75 = active x 3.5; B (+633 at +/-1000h): unchanged; C (+4th spec at +102h): wall throughput moved to 4/102"
   } finally {
     Remove-MockHealthStore $a
     Remove-MockHealthStore $b
@@ -5442,12 +5503,17 @@ Test-Script "C-8/AC3b: Throughput's span is the spec arrival window; a non-spec 
   }
 }
 
-# C-9 (AC3b/AC5/R-5.4). The health Throughput and the frozen improvement copy are
-# BIT-EQUAL on a 2+ spec record - they disagreed before #3400 (0.09397179569134434 vs
-# 0.09402890167327851) because health spanned ALL events while improvement used the
-# spec arrival window. They now share the window by construction. The `<2`-spec arm
-# reads null + unmeasured (never 0.0): the frozen copy keeps its 0.0 sentinel, and the
-# census records that degenerate-arm divergence.
+# C-9 (AC3b/AC5/R-5.4; re-cut for #3452 R-2.2/R-4.3/R-5.2). The health WALL Throughput
+# and the frozen improvement copy are BIT-EQUAL on a 2+ spec record - they disagreed
+# before #3400 (0.09397179569134434 vs 0.09402890167327851) because health spanned ALL
+# events while improvement used the spec arrival window. They now share the window by
+# construction. The `<2`-spec arm reads null + unmeasured (never 0.0): the frozen copy
+# keeps its 0.0 sentinel, and the census records that degenerate-arm divergence.
+# #3452 re-cuts the `<2`-spec leg to the ONE-COMPLETED arm: one completed spec (9810,
+# [0,2] = 2.0h) leaves the WALL window unmeasured (1 arrival) and the verdict floor
+# unmet (measured:false, computed_wip/deviation null), while the PIPELINE-ACTIVE rate,
+# window and cycle stay measured (0.5/hr over 2.0h; avg cycle 2.0h) - the floor is
+# applied to the VERDICT, not to the rate.
 Test-Script "C-9/AC3b/AC5: the health and improvement Throughput copies are bit-equal on a 2+ spec record (throughput-copies-agree)" {
   $store = New-MockHealthStore "tp-copies"
   try {
@@ -5455,13 +5521,16 @@ Test-Script "C-9/AC3b/AC5: the health and improvement Throughput copies are bit-
     $hj = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
     $ij = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "improvement", "--json"))
     if ($null -eq $hj.throughput_per_hr) { throw "the 3-spec fixture must yield a measured throughput, got null" }
+    if ($null -eq $ij.raw.throughput_per_hr) { throw "improvement.raw.throughput_per_hr must be non-null on a 2+ spec store, got null" }
     if ([double]$hj.throughput_per_hr -ne [double]$ij.raw.throughput_per_hr) {
       throw "health.throughput_per_hr ($($hj.throughput_per_hr)) must be BIT-EQUAL to improvement.raw.throughput_per_hr ($($ij.raw.throughput_per_hr))"
     }
   } finally {
     Remove-MockHealthStore $store
   }
-  # The <2-spec arm: one completed spec -> no arrival window -> throughput null.
+  # The <2-spec / ONE-COMPLETED arm: one spec (9810) completed in 2.0h -> no arrival
+  # window (wall throughput null) and below the Little's Law verdict floor (measured
+  # false, computed/deviation null), while the active rate/window/cycle stay measured.
   $one = New-MockHealthStore "tp-one"
   try {
     Add-MockHealthLog $one "9810" @(
@@ -5473,14 +5542,29 @@ Test-Script "C-9/AC3b/AC5: the health and improvement Throughput copies are bit-
     $humanRaw = Invoke-MockHealthStore $one @("--action", "health")
     $human = if ($humanRaw -is [array]) { $humanRaw -join "`n" } else { "$humanRaw" }
     if ($null -ne $j.throughput_per_hr) { throw "a <2-spec store must read throughput null, got $($j.throughput_per_hr)" }
-    if ($null -ne $j.little_law.computed_wip) { throw "a <2-spec store must read computed_wip null, got $($j.little_law.computed_wip)" }
-    if ($human -notmatch [regex]::Escape("Throughput: unmeasured (fewer than 2 specs")) { throw "the <2 arm's Throughput line must read unmeasured, got: $human" }
-    if ($human -notmatch [regex]::Escape("no arrival window)")) { throw "the <2 arm's Throughput line must name the missing arrival window, got: $human" }
+    if ($null -ne $j.throughput_window_hrs) { throw "a <2-spec store must read throughput_window_hrs null, got $($j.throughput_window_hrs)" }
+    if ($j.throughput_state -ne "unestablished") { throw "a <2-spec store must read throughput_state unestablished, got '$($j.throughput_state)'" }
+    if ($j.throughput_specs -ne 1) { throw "a 1-spec store must read throughput_specs 1, got $($j.throughput_specs)" }
+    if ($j.little_law.measured -ne $false) { throw "1 completed spec is below the verdict floor (>= 2), so measured must be false, got $($j.little_law.measured)" }
+    if ($j.little_law.completed_specs -ne 1) { throw "completed_specs must be 1, got $($j.little_law.completed_specs)" }
+    if ($null -ne $j.little_law.computed_wip) { throw "1 completed spec must read computed_wip null (verdict floor), got $($j.little_law.computed_wip)" }
+    if ($null -ne $j.little_law.deviation) { throw "1 completed spec must read deviation null, got $($j.little_law.deviation)" }
+    if ([Math]::Abs(([double]$j.little_law.avg_cycle_hrs) - 2.0) -gt 0.001) { throw "the single completed cycle must stay measured at 2.0h, got $($j.little_law.avg_cycle_hrs)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_per_hr) - 0.5) -gt 0.001) { throw "the pipeline-active rate must stay measured at 1/2.0 = 0.5/hr on 1 completed spec, got $($j.little_law.rate_per_hr)" }
+    if ([Math]::Abs(([double]$j.little_law.rate_window_hrs) - 2.0) -gt 0.001) { throw "the pipeline-active window must stay measured at 2.0h on 1 completed spec, got $($j.little_law.rate_window_hrs)" }
+    if ([double]$j.little_law.rate_per_hr -ne [double]$j.throughput_pipeline_active_per_hr) { throw "little_law.rate_per_hr ($($j.little_law.rate_per_hr)) must equal throughput_pipeline_active_per_hr ($($j.throughput_pipeline_active_per_hr))" }
+    if ($j.throughput_pipeline_active_state -ne "present") { throw "the active throughput stays present at 1 completed spec, got '$($j.throughput_pipeline_active_state)'" }
+    if ($human -notmatch [regex]::Escape("Throughput (wall-clock, includes awaiting-operator): unmeasured (fewer than 2 specs")) { throw "the <2 arm's wall-clock Throughput line must read unmeasured with its label, got: $human" }
+    if ($human -notmatch [regex]::Escape("no arrival window)")) { throw "the <2 arm's wall-clock Throughput line must name the missing arrival window, got: $human" }
+    if ($human -notmatch [regex]::Escape("Throughput (pipeline-active, excludes awaiting-operator): 0.500 issues/hr (1 completed specs over 2.0h pipeline-active window")) { throw "the active line must print the measured rate over 1 completed spec, got: $human" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=0 computed=n/a (insufficient completed data")) { throw "the 1-completed arm must make the non-claim, got: $human" }
+    if ($human -notmatch [regex]::Escape("1 completed spec; a verdict needs at least 2 completed specs)")) { throw "the 1-completed arm must print its own wording (not the 0-completed wording), got: $human" }
+    if ($human -match [regex]::Escape("0 completed specs; no planning -> terminal cycle")) { throw "the 1-completed fixture printed the 0-completed wording: $human" }
     if ($human -match [regex]::Escape("0.000 issues/hr")) { throw "the <2 arm must NOT print a fabricated 0.000 issues/hr: $human" }
   } finally {
     Remove-MockHealthStore $one
   }
-  return "health == improvement throughput on 3 specs; <2 specs -> null + unmeasured (no arrival window)"
+  return "health == improvement wall throughput on 3 specs; <2 specs -> wall null + unmeasured, 1 completed -> measured:false computed/deviation null, active rate 0.5/hr over 2.0h"
 }
 
 # C-10 (AC3c/R-3c). The agent/phase mix is EVENT counts, not calls - the OLD label
@@ -5532,6 +5616,760 @@ Test-Script "C-10/AC3c: Events by agent/phase state event counts and sum to the 
   } finally {
     Remove-MockHealthStore $store
   }
+}
+
+# -- Spec #3452: the health measures (awaiting-operator, the two throughputs, the
+# named WIP set and the corrected Little's Law) -- ST-3 pins for QA rows F-1..F-28.
+#
+# Every pin runs on its OWN fixture root through the `New-MockHealthStore` seam (the
+# committed helpers at `:3367-3458`): the reading is a KNOWN population, nothing is
+# hand-authored JSONL, no external data. Quoted strings stay ASCII-only (the PS 5.1
+# guard at `:1212`); the record's em dash is assembled from `[char]0x2014`.
+$script:HealthDash = [char]0x2014
+$script:HRecordSource = ".opencode/state/issues/*.jsonl"
+$script:HAwaitingMeaning = "the operator's intentional dwell between backlog and planning while a planned item waits for the operator to start implementation; not a defect, not pipeline-active time; included in wall-clock throughput; excluded from pipeline-active throughput, cycle time and Little's Law"
+$script:HWallMeaning = "wall-clock throughput: spec issues divided by the arrival-window hours (first event of the earliest spec -> first event of the last-arriving spec); INCLUDES awaiting-operator time"
+$script:HActiveMeaning = "pipeline-active throughput: completed specs divided by the hours during which at least one completed spec was in a planning -> terminal span (union of the completed specs' planning -> terminal intervals); EXCLUDES awaiting-operator time"
+$script:HCycleMeaning = "cycle time W: mean per-spec hours from phase.started planning to the terminal event (close-issue or a passing audit.verdict) over completed specs; EXCLUDES awaiting-operator time"
+$script:HRateMeaning = "lambda rate: completed specs divided by the pipeline-active window hours; EXCLUDES awaiting-operator time; identical to throughput_pipeline_active_per_hr"
+$script:HWipMeaning = "in-flight specs: spec issues whose latest phase.started is planning, implementation, testing or audit and which carry no terminal event (close-issue or a passing audit.verdict); awaiting-operator specs (latest phase.started backlog) are excluded"
+
+function Get-HealthOutputText {
+  param([object]$Raw)
+  if ($Raw -is [array]) { return ($Raw -join "`n") }
+  return "$Raw"
+}
+function Get-HealthLines {
+  param([object]$Raw)
+  $text = Get-HealthOutputText $Raw
+  return @($text -split "`n" | ForEach-Object { $_.TrimEnd("`r") })
+}
+function Find-HealthLine {
+  param([string[]]$Lines, [string]$Prefix)
+  foreach ($line in $Lines) { if ($line.StartsWith($Prefix)) { return $line } }
+  return ""
+}
+function Get-HealthStateManifest {
+  param([string]$Store)
+  $root = Join-Path $Store "state"
+  $parts = @()
+  if (Test-Path -LiteralPath $root) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+      $rel = $f.FullName.Substring($root.Length)
+      $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+      $parts += ($rel + "=" + $h)
+    }
+  }
+  return ($parts -join ";")
+}
+
+# Measures fixture (F-4/F-5/F-15/F-20/F-24/F-26/F-27): 4 spec issues, 2 completed.
+#   10201 completed: backlog h0 -> planning h1 (dwell 1.0h) -> terminal h4 (3.0h)
+#   10204 completed: backlog h1 -> planning h2 (dwell 1.0h) -> terminal h5 (3.0h)
+#   10202 in flight: latest phase.started planning h3, non-terminal
+#   10203 awaiting-operator: latest phase.started backlog h3, no planning anchor
+# Arrivals: 0, 1, 2, 3 -> 4 arrivals over a 3.0h arrival window (wall 1.333/hr).
+# Active UNION of [1,4] and [2,5] = [1,5] = 4.0h -> active rate 2/4 = 0.5/hr,
+# avg cycle 3.0h, computed_wip = 0.5 x 3.0 = 1.5, wip = 1, tolerance 1.0,
+# deviation 0.5 -> CONSISTENT.
+function Add-MeasuresFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "10201" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ms-10201-c" -EventName "create-issue" -IssueId "10201" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ms-10201-b" -EventName "phase.started" -IssueId "10201" -Phase "backlog"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ms-10201-p" -EventName "phase.started" -IssueId "10201" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ms-10201-i" -EventName "phase.started" -IssueId "10201" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ms-10201-t" -EventName "phase.started" -IssueId "10201" -Phase "testing"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ms-10201-a" -EventName "phase.started" -IssueId "10201" -Phase "audit"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "ms-10201-v" -EventName "audit.verdict" -IssueId "10201" -Phase "audit" -Outcome "passed" -Actor "auditor"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "ms-10201-x" -EventName "close-issue" -IssueId "10201" -Phase "cleanup")
+  )
+  Add-MockHealthLog $Store "10204" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ms-10204-c" -EventName "create-issue" -IssueId "10204" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "ms-10204-b" -EventName "phase.started" -IssueId "10204" -Phase "backlog"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ms-10204-p" -EventName "phase.started" -IssueId "10204" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ms-10204-i" -EventName "phase.started" -IssueId "10204" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "ms-10204-v" -EventName "audit.verdict" -IssueId "10204" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "10202" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "ms-10202-c" -EventName "create-issue" -IssueId "10202" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ms-10202-p" -EventName "phase.started" -IssueId "10202" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "10203" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ms-10203-c" -EventName "create-issue" -IssueId "10203" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "ms-10203-b" -EventName "phase.started" -IssueId "10203" -Phase "backlog")
+  )
+}
+
+# Awaiting-operator PRESENT fixture (F-1/F-3): two anchored specs (dwell 2.0h and
+# 5.0h -> mean 3.5h over 2 measured specs) plus one ANCHOR-LESS spec (created
+# straight into planning at h1): the anchor-less spec must NOT be folded in as 0h
+# (that would read (2+5+0)/3 = 2.3h over 3 measured specs).
+function Add-AwaitingPresentFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "21101" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "aw-21101-c" -EventName "create-issue" -IssueId "21101" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "aw-21101-b" -EventName "phase.started" -IssueId "21101" -Phase "backlog"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "aw-21101-p" -EventName "phase.started" -IssueId "21101" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "21102" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "aw-21102-c" -EventName "create-issue" -IssueId "21102" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "aw-21102-b" -EventName "phase.started" -IssueId "21102" -Phase "backlog"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "aw-21102-p" -EventName "phase.started" -IssueId "21102" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "21103" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "aw-21103-c" -EventName "create-issue" -IssueId "21103" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "aw-21103-p" -EventName "phase.started" -IssueId "21103" -Phase "planning")
+  )
+}
+
+# Awaiting-operator UNMEASURED fixture (F-2/F-3): a non-zero spec population (2)
+# where NO spec carries both a backlog anchor and a later planning start -- 21201 is
+# created straight into planning and 21202 is backlog-canceled with no planning
+# start.
+function Add-AwaitingUnmeasuredFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "21201" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "au-21201-c" -EventName "create-issue" -IssueId "21201" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "au-21201-p" -EventName "phase.started" -IssueId "21201" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "21202" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "au-21202-c" -EventName "create-issue" -IssueId "21202" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "au-21202-b" -EventName "phase.started" -IssueId "21202" -Phase "backlog"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "au-21202-x" -EventName "close-issue" -IssueId "21202" -Phase "backlog" -Attributes @{ closed_as = "canceled" })
+  )
+}
+
+# Named-WIP fixture (F-10/F-12/F-13): in-flight members in all four active phases
+# plus a restarted-not-terminal spec, two terminal-carrying specs (close-issue and a
+# passing audit.verdict), a backlog (awaiting-operator) spec and an unequal-length id
+# pair (900 vs 1000 -> numeric order 900 first, lexical order 1000 first):
+#   900  planning           -> included {900, planning}
+#   1000 implementation     -> included
+#   1001 testing            -> included
+#   1002 audit              -> included
+#   1005 restarted          -> audit.verdict failed (NOT terminal), latest phase.started
+#                              implementation h4 -> included {1005, implementation}
+#   1003 close-issue        -> terminal, excluded
+#   1004 passed audit.verdict -> terminal, excluded
+#   1006 backlog only       -> awaiting-operator, excluded
+# Completed: 1003 and 1004, both [1,3] = 2.0h -> union 2.0h, rate 1.0/hr, avg 2.0h.
+function Add-NamedWipFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "900" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-900-c" -EventName "create-issue" -IssueId "900" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-900-p" -EventName "phase.started" -IssueId "900" -Phase "planning")
+  )
+  Add-MockHealthLog $Store "1000" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1000-c" -EventName "create-issue" -IssueId "1000" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1000-p" -EventName "phase.started" -IssueId "1000" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1000-i" -EventName "phase.started" -IssueId "1000" -Phase "implementation")
+  )
+  Add-MockHealthLog $Store "1001" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1001-c" -EventName "create-issue" -IssueId "1001" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1001-p" -EventName "phase.started" -IssueId "1001" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1001-i" -EventName "phase.started" -IssueId "1001" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "nw-1001-t" -EventName "phase.started" -IssueId "1001" -Phase "testing")
+  )
+  Add-MockHealthLog $Store "1002" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1002-c" -EventName "create-issue" -IssueId "1002" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1002-p" -EventName "phase.started" -IssueId "1002" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1002-i" -EventName "phase.started" -IssueId "1002" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "nw-1002-t" -EventName "phase.started" -IssueId "1002" -Phase "testing"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "nw-1002-a" -EventName "phase.started" -IssueId "1002" -Phase "audit")
+  )
+  Add-MockHealthLog $Store "1005" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1005-c" -EventName "create-issue" -IssueId "1005" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1005-p" -EventName "phase.started" -IssueId "1005" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1005-i" -EventName "phase.started" -IssueId "1005" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1005-t" -EventName "phase.started" -IssueId "1005" -Phase "testing"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1005-a" -EventName "phase.started" -IssueId "1005" -Phase "audit"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "nw-1005-v" -EventName "audit.verdict" -IssueId "1005" -Phase "audit" -Outcome "failed" -Actor "auditor" -Attributes @{ rootCause = "defect" }),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "nw-1005-i2" -EventName "phase.started" -IssueId "1005" -Phase "implementation")
+  )
+  Add-MockHealthLog $Store "1003" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1003-c" -EventName "create-issue" -IssueId "1003" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1003-p" -EventName "phase.started" -IssueId "1003" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1003-i" -EventName "phase.started" -IssueId "1003" -Phase "implementation"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "nw-1003-x" -EventName "close-issue" -IssueId "1003" -Phase "cleanup")
+  )
+  Add-MockHealthLog $Store "1004" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1004-c" -EventName "create-issue" -IssueId "1004" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nw-1004-p" -EventName "phase.started" -IssueId "1004" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "nw-1004-a" -EventName "phase.started" -IssueId "1004" -Phase "audit"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 3) -EventId "nw-1004-v" -EventName "audit.verdict" -IssueId "1004" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "1006" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1006-c" -EventName "create-issue" -IssueId "1006" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nw-1006-b" -EventName "phase.started" -IssueId "1006" -Phase "backlog")
+  )
+}
+
+# Active-union fixtures (F-8). OVERLAP: intervals [0,4], [2,6] (overlap -> merged
+# [0,6] = 6.0h) and [10,13] (disjoint, the 4h gap 6..10 uncounted) -> union 9.0h
+# while the raw sum is 4+4+3 = 11.0h. DISJOINT control: [0,4], [5,9], [10,13] ->
+# union 11.0h == the raw sum (the union drops no gaps).
+function Add-UnionOverlapFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "10301" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "un-10301-c" -EventName "create-issue" -IssueId "10301" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "un-10301-p" -EventName "phase.started" -IssueId "10301" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "un-10301-v" -EventName "audit.verdict" -IssueId "10301" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "10302" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "un-10302-c" -EventName "create-issue" -IssueId "10302" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "un-10302-p" -EventName "phase.started" -IssueId "10302" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 6) -EventId "un-10302-v" -EventName "audit.verdict" -IssueId "10302" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "10303" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "un-10303-c" -EventName "create-issue" -IssueId "10303" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "un-10303-p" -EventName "phase.started" -IssueId "10303" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 13) -EventId "un-10303-v" -EventName "audit.verdict" -IssueId "10303" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+}
+function Add-UnionDisjointFixture {
+  param([string]$Store)
+  Add-MockHealthLog $Store "10311" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ud-10311-c" -EventName "create-issue" -IssueId "10311" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "ud-10311-p" -EventName "phase.started" -IssueId "10311" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 4) -EventId "ud-10311-v" -EventName "audit.verdict" -IssueId "10311" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "10312" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "ud-10312-c" -EventName "create-issue" -IssueId "10312" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 5) -EventId "ud-10312-p" -EventName "phase.started" -IssueId "10312" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 9) -EventId "ud-10312-v" -EventName "audit.verdict" -IssueId "10312" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+  Add-MockHealthLog $Store "10313" @(
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "ud-10313-c" -EventName "create-issue" -IssueId "10313" -Actor "product-owner"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 10) -EventId "ud-10313-p" -EventName "phase.started" -IssueId "10313" -Phase "planning"),
+    (New-MockHealthEvent -Ts (Get-MockHealthTs 13) -EventId "ud-10313-v" -EventName "audit.verdict" -IssueId "10313" -Phase "audit" -Outcome "passed" -Actor "auditor")
+  )
+}
+
+# NODATA fixture (F-7/F-16): 8601/8602 are in planning with NO terminal event ->
+# 0 completed specs (active throughput unmeasured, Little's Law 0-completed arm).
+function Add-NoDataFixture {
+  param([string]$Store)
+  foreach ($id in @("8601", "8602")) {
+    Add-MockHealthLog $Store $id @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "nd-$id-c" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 1) -EventId "nd-$id-p" -EventName "phase.started" -IssueId $id -Phase "planning")
+    )
+  }
+}
+
+# Today's-population-size control fixture (F-18/R-4.4), built by a committed helper
+# from the existing seams (no hand-authored JSONL, no external data):
+#   * 286 spec logs: 277 COMPLETED specs (800001..800277), each with a 1.0h
+#     planning -> terminal interval laid END-TO-END: spec i has planning at hour i
+#     and a passing audit.verdict at hour i+1, so the active union is [0,277] =
+#     277.0h, rate = 277/277 = 1.0/hr, avg cycle = 1.0h, computed_wip = 1.0.
+#   * 9 NON-COMPLETED specs (900001..900009) arriving at hours 277..285: the first
+#     `$InFlight` are planning (in flight), the rest are backlog-only (excluded from
+#     WIP and from the awaiting-operator vector -- no planning anchor).
+#   * Arrivals span hours 0..285 (286 specs over a 285.0h arrival window -> wall
+#     throughput 286/285 != active rate 1.0/hr: the wall/active discrimination is
+#     live at today's population size).
+# neg variant: -InFlight 4 -> wip 4, tolerance max(0.25*4,1)=1.0, deviation 3.0 ->
+#   INCONSISTENT. pos variant: -InFlight 1 -> wip 1, tolerance 1.0, deviation 0.0 ->
+#   CONSISTENT. Both keep population 286 specs / 277 completed.
+function New-TodayControlStore {
+  param([string]$Tag, [int]$InFlight)
+  $store = New-MockHealthStore $Tag
+  for ($i = 0; $i -lt 277; $i++) {
+    $id = [string](800001 + $i)
+    Add-MockHealthLog $store $id @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs $i) -EventId "ctl-$id-c" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs $i) -EventId "ctl-$id-p" -EventName "phase.started" -IssueId $id -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs ($i + 1)) -EventId "ctl-$id-v" -EventName "audit.verdict" -IssueId $id -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+  }
+  for ($j = 0; $j -lt 9; $j++) {
+    $id = [string](900001 + $j)
+    $hour = 277 + $j
+    $phase = if ($j -lt $InFlight) { "planning" } else { "backlog" }
+    Add-MockHealthLog $store $id @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs $hour) -EventId "ctl-$id-c" -EventName "create-issue" -IssueId $id -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs $hour) -EventId "ctl-$id-p" -EventName "phase.started" -IssueId $id -Phase $phase)
+    )
+  }
+  return $store
+}
+
+Test-Script "F-1: awaiting-operator present arm states unit, population, span, state and meaning (awaiting-present)" {
+  $store = New-MockHealthStore "awaiting-present"
+  try {
+    Add-AwaitingPresentFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    $ao = $j.awaiting_operator
+    if ($null -eq $ao) { throw "health --json carries no awaiting_operator object" }
+    $keys = @($ao.PSObject.Properties.Name | Sort-Object)
+    $want = @("hrs", "meaning", "measured_specs", "source", "span", "state", "unit")
+    if (($keys -join ",") -ne ($want -join ",")) { throw "awaiting_operator must carry exactly the seven contract keys ($($want -join ',')), got: $($keys -join ',')" }
+    if ($ao.span -ne "backlog -> planning") { throw "awaiting_operator.span must be 'backlog -> planning', got '$($ao.span)'" }
+    if ($ao.unit -ne "hours") { throw "awaiting_operator.unit must be 'hours', got '$($ao.unit)'" }
+    if ($ao.state -ne "present") { throw "awaiting_operator.state must be present, got '$($ao.state)'" }
+    if ($ao.source -ne $script:HRecordSource) { throw "awaiting_operator.source must be '$($script:HRecordSource)', got '$($ao.source)'" }
+    if ($ao.meaning -ne $script:HAwaitingMeaning) { throw "awaiting_operator.meaning must be the published literal, got '$($ao.meaning)'" }
+    if ($ao.measured_specs -ne 2) { throw "measured_specs must be the 2 anchor-bearing specs (the anchor-less 21103 is excluded, not folded in as 0h), got $($ao.measured_specs)" }
+    if ([Math]::Abs(([double]$ao.hrs) - 3.5) -gt 0.001) { throw "hrs must be the hand-derived mean (2.0+5.0)/2 = 3.5, got $($ao.hrs)" }
+    $expected = "Awaiting operator: 3.5h avg (backlog -> planning, 2 measured specs) " + $script:HealthDash + " " + $script:HAwaitingMeaning + " [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($expected)) { throw "the human awaiting-operator line must be '$expected', got: $human" }
+    if ($human -match [regex]::Escape("2.3h avg")) { throw "the anchor-less spec was folded in as a 0h dwell (mean 2.3h): $human" }
+    return "awaiting_operator present: hrs=3.5, measured_specs=2, span=backlog -> planning, unit=hours, meaning literal in both renderings"
+  } finally {
+    Remove-MockHealthStore $store
+  }
+}
+
+Test-Script "F-2: awaiting-operator unmeasured arm prints n/a and never 0h over a non-zero spec population (awaiting-unmeasured)" {
+  $store = New-MockHealthStore "awaiting-unmeasured"
+  try {
+    Add-AwaitingUnmeasuredFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    if ($j.spec_issues -ne 2) { throw "the fixture must carry a non-zero spec population (2), got $($j.spec_issues)" }
+    $ao = $j.awaiting_operator
+    if ($null -ne $ao.hrs) { throw "an unmeasured awaiting-operator arm must read hrs null, got '$($ao.hrs)'" }
+    if ($ao.measured_specs -ne 0) { throw "measured_specs must be 0, got $($ao.measured_specs)" }
+    if ($ao.state -ne "unestablished") { throw "state must be unestablished, got '$($ao.state)'" }
+    if ($ao.span -ne "backlog -> planning") { throw "span must be backlog -> planning, got '$($ao.span)'" }
+    if ($ao.unit -ne "hours") { throw "unit must be hours, got '$($ao.unit)'" }
+    $expected = "Awaiting operator: n/a (backlog -> planning, 0 measured specs) " + $script:HealthDash + " no spec carries both a backlog anchor and a planning start; the operator's intentional dwell is unmeasured, not 0h [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($expected)) { throw "the human unmeasured awaiting-operator line must be '$expected', got: $human" }
+    if ($human -match [regex]::Escape("Awaiting operator: 0.0h")) { throw "the unmeasured arm printed a fabricated 0.0h figure: $human" }
+    return "awaiting_operator unmeasured: hrs=null, measured_specs=0, state=unestablished, spec_issues=2 non-zero"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-3: awaiting_operator and little_law queue wait are ONE vector on both arms (awaiting-identities)" {
+  $present = New-MockHealthStore "await-ident-present"
+  $unmeasured = New-MockHealthStore "await-ident-unmeasured"
+  try {
+    Add-AwaitingPresentFixture $present
+    Add-AwaitingUnmeasuredFixture $unmeasured
+    foreach ($entry in @(@{ Store = $present; Label = "present" }, @{ Store = $unmeasured; Label = "unmeasured" })) {
+      $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $entry.Store @("--action", "health", "--json"))
+      $ao = $j.awaiting_operator
+      if ($ao.measured_specs -ne $j.little_law.queue_wait_specs) { throw "$($entry.Label): awaiting_operator.measured_specs ($($ao.measured_specs)) must equal little_law.queue_wait_specs ($($j.little_law.queue_wait_specs))" }
+      if ($null -eq $ao.hrs -and $null -eq $j.little_law.queue_wait_hrs) {
+        # both null: the identity holds on the unmeasured arm
+      } elseif ($null -eq $ao.hrs -or $null -eq $j.little_law.queue_wait_hrs) {
+        throw "$($entry.Label): awaiting_operator.hrs ($($ao.hrs)) and little_law.queue_wait_hrs ($($j.little_law.queue_wait_hrs)) must be both null or both numeric"
+      } elseif ([Math]::Abs(([double]$ao.hrs) - [double]$j.little_law.queue_wait_hrs) -gt 1e-9) {
+        throw "$($entry.Label): awaiting_operator.hrs ($($ao.hrs)) must equal little_law.queue_wait_hrs ($($j.little_law.queue_wait_hrs))"
+      }
+      if ($ao.source -ne $script:HRecordSource) { throw "$($entry.Label): awaiting_operator.source must be the record source, got '$($ao.source)'" }
+    }
+    return "awaiting_operator == queue wait on both arms (present: 3.5h over 2; unmeasured: null over 0)"
+  } finally {
+    Remove-MockHealthStore $present
+    Remove-MockHealthStore $unmeasured
+  }
+}
+
+Test-Script "F-4: every pipeline figure states whether it includes or excludes awaiting-operator, in the published order (include-exclude-order)" {
+  $store = New-MockHealthStore "include-exclude"
+  try {
+    Add-MeasuresFixture $store
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $order = @("Awaiting operator:", "Throughput (wall-clock, includes awaiting-operator):", "Throughput (pipeline-active, excludes awaiting-operator):", "Cycle time:", "Queue wait:", "Little's Law:", "WIP:", "Tool-call accuracy:", "Pass^", "Latency:", "Human intervention:", "Trunk bypasses:", "Record integrity:")
+    $last = -1
+    foreach ($prefix in $order) {
+      $idx = -1
+      for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].StartsWith($prefix)) { $idx = $i; break } }
+      if ($idx -lt 0) { throw "missing output line with prefix '$prefix'" }
+      if ($idx -le $last) { throw "line '$prefix' must appear after the previous block line (published order) - found at $idx after $last" }
+      $last = $idx
+    }
+    $wallLine = Find-HealthLine $lines "Throughput (wall-clock"
+    $activeLine = Find-HealthLine $lines "Throughput (pipeline-active"
+    $cycleLine = Find-HealthLine $lines "Cycle time:"
+    $queueLine = Find-HealthLine $lines "Queue wait:"
+    $littleLine = Find-HealthLine $lines "Little's Law:"
+    $wipLine = Find-HealthLine $lines "WIP:"
+    if ($wallLine -notmatch [regex]::Escape("includes awaiting-operator")) { throw "wall-clock throughput must state it includes awaiting-operator: $wallLine" }
+    if ($wallLine -match [regex]::Escape("EXCLUDES awaiting-operator")) { throw "wall-clock throughput carries the wrong polarity: $wallLine" }
+    if ($activeLine -notmatch [regex]::Escape("excludes awaiting-operator")) { throw "pipeline-active throughput must state it excludes awaiting-operator: $activeLine" }
+    if ($cycleLine -notmatch [regex]::Escape("EXCLUDES awaiting-operator")) { throw "cycle time must state it EXCLUDES awaiting-operator: $cycleLine" }
+    if ($cycleLine -match [regex]::Escape("INCLUDES awaiting-operator")) { throw "cycle time carries the wrong polarity: $cycleLine" }
+    if ($littleLine -notmatch [regex]::Escape("EXCLUDES awaiting-operator")) { throw "Little's Law measured line must state its inputs EXCLUDE awaiting-operator: $littleLine" }
+    if (([regex]::Matches($littleLine, "EXCLUDES awaiting-operator")).Count -lt 2) { throw "Little's Law must exclude awaiting-operator on BOTH the rate and the cycle input: $littleLine" }
+    if ($queueLine -notmatch [regex]::Escape("this IS the awaiting-operator dwell")) { throw "queue wait must state it IS the awaiting-operator dwell: $queueLine" }
+    if ($wipLine -notmatch [regex]::Escape("awaiting-operator specs (latest phase.started backlog) are excluded")) { throw "WIP header must state awaiting-operator specs are excluded: $wipLine" }
+    return "order Awaiting operator -> wall -> active -> Cycle -> Queue -> Little's Law -> WIP -> KPIs -> Trunk -> integrity; includes/excludes polarity on every figure"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-5: two labelled throughput lines with populations and windows; no unlabelled Throughput: (throughput-two-labels)" {
+  $store = New-MockHealthStore "two-labels"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    $tpLines = @($lines | Where-Object { $_.StartsWith("Throughput") })
+    if ($tpLines.Count -ne 2) { throw "exactly two throughput lines must print, got $($tpLines.Count): $($tpLines -join ' | ')" }
+    if (@($lines | Where-Object { $_ -match '^Throughput:' }).Count -gt 0) { throw "an unlabelled Throughput: line must NOT print: $human" }
+    $wallExpected = "Throughput (wall-clock, includes awaiting-operator): 1.333 issues/hr (4 specs over 3.0h arrival window " + $script:HealthDash + " earliest spec first event -> last-arriving spec first event) " + $script:HealthDash + " " + $script:HWallMeaning + " [record: " + $script:HRecordSource + "]"
+    $activeExpected = "Throughput (pipeline-active, excludes awaiting-operator): 0.500 issues/hr (2 completed specs over 4.0h pipeline-active window " + $script:HealthDash + " union of each completed spec's planning -> terminal interval) " + $script:HealthDash + " " + $script:HActiveMeaning + " [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($wallExpected)) { throw "the wall-clock line must be '$wallExpected', got: $human" }
+    if ($human -notmatch [regex]::Escape($activeExpected)) { throw "the pipeline-active line must be '$activeExpected', got: $human" }
+    if ($j.throughput_specs -ne 4) { throw "throughput_specs must be 4, got $($j.throughput_specs)" }
+    if ([Math]::Abs(([double]$j.throughput_window_hrs) - 3.0) -gt 0.001) { throw "throughput_window_hrs must be 3.0, got $($j.throughput_window_hrs)" }
+    if ([Math]::Abs(([double]$j.throughput_per_hr) - (4.0 / 3.0)) -gt 0.001) { throw "throughput_per_hr must be 4/3 = 1.333, got $($j.throughput_per_hr)" }
+    if ($j.throughput_state -ne "present") { throw "throughput_state must be present, got '$($j.throughput_state)'" }
+    if ($j.throughput_pipeline_active_specs -ne 2) { throw "throughput_pipeline_active_specs must be 2, got $($j.throughput_pipeline_active_specs)" }
+    if ([Math]::Abs(([double]$j.throughput_pipeline_active_window_hrs) - 4.0) -gt 0.001) { throw "throughput_pipeline_active_window_hrs must be 4.0, got $($j.throughput_pipeline_active_window_hrs)" }
+    if ([Math]::Abs(([double]$j.throughput_pipeline_active_per_hr) - 0.5) -gt 0.001) { throw "throughput_pipeline_active_per_hr must be 0.500, got $($j.throughput_pipeline_active_per_hr)" }
+    if ($j.throughput_pipeline_active_state -ne "present") { throw "throughput_pipeline_active_state must be present, got '$($j.throughput_pipeline_active_state)'" }
+    return "two labelled throughput lines: wall 1.333/hr (4 specs over 3.0h) and active 0.500/hr (2 completed over 4.0h); no unlabelled Throughput:"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-6: wall-clock throughput unmeasured below 2 specs, never 0.000 (wall-unmeasured)" {
+  $one = New-MockHealthStore "wall-one"
+  $none = New-MockHealthStore "wall-zero"
+  try {
+    Add-MockHealthLog $one "9810" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "wm-9810-c" -EventName "create-issue" -IssueId "9810" -Actor "product-owner"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "wm-9810-p" -EventName "phase.started" -IssueId "9810" -Phase "planning"),
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 2) -EventId "wm-9810-v" -EventName "audit.verdict" -IssueId "9810" -Phase "audit" -Outcome "passed" -Actor "auditor")
+    )
+    Add-MockHealthLog $none "633" @(
+      (New-MockHealthEvent -Ts (Get-MockHealthTs 0) -EventId "wm-nospec-0" -EventName "state_machine.call" -IssueId "")
+    )
+    foreach ($entry in @(@{ Store = $one; Specs = 1 }, @{ Store = $none; Specs = 0 })) {
+      $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $entry.Store @("--action", "health", "--json"))
+      $lines = @(Get-HealthLines (Invoke-MockHealthStore $entry.Store @("--action", "health")))
+      $human = ($lines -join "`n")
+      if ($null -ne $j.throughput_per_hr) { throw "a <2-spec store must read throughput_per_hr null, got $($j.throughput_per_hr)" }
+      if ($null -ne $j.throughput_window_hrs) { throw "a <2-spec store must read throughput_window_hrs null (not the 1.0 floor), got $($j.throughput_window_hrs)" }
+      if ($j.throughput_state -ne "unestablished") { throw "a <2-spec store must read throughput_state unestablished, got '$($j.throughput_state)'" }
+      if ($j.throughput_specs -ne $entry.Specs) { throw "throughput_specs must be $($entry.Specs), got $($j.throughput_specs)" }
+      $expected = "Throughput (wall-clock, includes awaiting-operator): unmeasured (fewer than 2 specs " + $script:HealthDash + " no arrival window) " + $script:HealthDash + " " + $script:HWallMeaning + " [record: " + $script:HRecordSource + "]"
+      if ($human -notmatch [regex]::Escape($expected)) { throw "the unmeasured wall-clock line must be '$expected', got: $human" }
+      if ($human -match [regex]::Escape("0.000 issues/hr")) { throw "the unmeasured arm must not print a fabricated 0.000 issues/hr: $human" }
+    }
+    return "wall-clock unmeasured on 1 arrival and on 0 arrivals: throughput_per_hr null, window null, state unestablished"
+  } finally {
+    Remove-MockHealthStore $one
+    Remove-MockHealthStore $none
+  }
+}
+
+Test-Script "F-7/F-16: pipeline-active throughput unmeasured at 0 completed specs and Little's Law 0-completed arm (nodata-arms)" {
+  $store = New-MockHealthStore "nodata-arms"
+  try {
+    Add-NoDataFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    if ($j.throughput_pipeline_active_specs -ne 0) { throw "active specs must be 0, got $($j.throughput_pipeline_active_specs)" }
+    if ($null -ne $j.throughput_pipeline_active_per_hr) { throw "active per_hr must be null at 0 completed, got $($j.throughput_pipeline_active_per_hr)" }
+    if ($null -ne $j.throughput_pipeline_active_window_hrs) { throw "active window must be null at 0 completed, got $($j.throughput_pipeline_active_window_hrs)" }
+    if ($j.throughput_pipeline_active_state -ne "unestablished") { throw "active state must be unestablished, got '$($j.throughput_pipeline_active_state)'" }
+    $expActive = "Throughput (pipeline-active, excludes awaiting-operator): unmeasured (0 completed specs " + $script:HealthDash + " no pipeline-active window) " + $script:HealthDash + " " + $script:HActiveMeaning + " [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($expActive)) { throw "the 0-completed active line must be '$expActive', got: $human" }
+    if ($human -match [regex]::Escape("0.000 issues/hr")) { throw "the 0-completed arm must not print a fabricated 0.000 issues/hr: $human" }
+    $ll = $j.little_law
+    if ($ll.measured -ne $false) { throw "0 completed specs must read measured:false, got $($ll.measured)" }
+    if ($ll.completed_specs -ne 0) { throw "completed_specs must be 0, got $($ll.completed_specs)" }
+    if ($null -ne $ll.computed_wip) { throw "computed_wip must be null at 0 completed, got $($ll.computed_wip)" }
+    if ($null -ne $ll.deviation) { throw "deviation must be null at 0 completed, got $($ll.deviation)" }
+    if ($null -ne $ll.rate_per_hr) { throw "rate_per_hr must be null at 0 completed, got $($ll.rate_per_hr)" }
+    if ($null -ne $ll.rate_window_hrs) { throw "rate_window_hrs must be null at 0 completed, got $($ll.rate_window_hrs)" }
+    if ($null -ne $ll.avg_cycle_hrs) { throw "avg_cycle_hrs must be null at 0 completed, got $($ll.avg_cycle_hrs)" }
+    if ($ll.wip -ne 2) { throw "the two planning specs are in flight, wip must be 2, got $($ll.wip)" }
+    $expLl = "Little's Law: WIP=2 computed=n/a (insufficient completed data " + $script:HealthDash + " 0 completed specs; no planning -> terminal cycle) [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($expLl)) { throw "the 0-completed Little's Law line must be '$expLl', got: $human" }
+    if ($human -match "CONSISTENT") { throw "the 0-completed arm must not claim CONSISTENT/INCONSISTENT: $human" }
+    return "nodata: active unmeasured (0 completed), Little's Law computed=n/a with the 0-completed wording, no verdict"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-8: the pipeline-active window is the UNION of completed-spec planning->terminal intervals (active-union)" {
+  $overlap = New-MockHealthStore "union-overlap"
+  $disjoint = New-MockHealthStore "union-disjoint"
+  try {
+    Add-UnionOverlapFixture $overlap
+    Add-UnionDisjointFixture $disjoint
+    $jo = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $overlap @("--action", "health", "--json"))
+    $jd = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $disjoint @("--action", "health", "--json"))
+    # Hand derivation (overlap): [0,4] + [2,6] merge to [0,6] = 6.0h; [10,13] = 3.0h
+    # disjoint -> union 9.0h (raw interval sum 4+4+3 = 11.0h).
+    if ([Math]::Abs(([double]$jo.throughput_pipeline_active_window_hrs) - 9.0) -gt 0.001) { throw "the overlapping fixture's active window must be the merged union 9.0h (hand: 6.0h [0,6] + 3.0h [10,13]); a raw unmerged sum would read 11.0h, got $($jo.throughput_pipeline_active_window_hrs)" }
+    if ([Math]::Abs(([double]$jo.throughput_pipeline_active_window_hrs) - 11.0) -le 0.001) { throw "the active window equals the raw interval SUM (11.0h) - the union dropped the overlap rule" }
+    if ($jo.little_law.completed_specs -ne 3) { throw "completed_specs must be 3, got $($jo.little_law.completed_specs)" }
+    if ($jo.throughput_pipeline_active_specs -ne $jo.little_law.completed_specs) { throw "throughput_pipeline_active_specs ($($jo.throughput_pipeline_active_specs)) must equal completed_specs ($($jo.little_law.completed_specs))" }
+    if ([Math]::Abs(([double]$jo.throughput_pipeline_active_per_hr) - (3.0 / 9.0)) -gt 0.0001) { throw "per_hr must be completed / union = 3/9 = 0.3333/hr, got $($jo.throughput_pipeline_active_per_hr)" }
+    if ($jo.throughput_pipeline_active_state -ne "present") { throw "state must be present, got '$($jo.throughput_pipeline_active_state)'" }
+    if ($jo.throughput_pipeline_active_meaning -ne $script:HActiveMeaning) { throw "active meaning must be the published literal, got '$($jo.throughput_pipeline_active_meaning)'" }
+    if ($jo.throughput_pipeline_active_source -ne $script:HRecordSource) { throw "active source must be the record source, got '$($jo.throughput_pipeline_active_source)'" }
+    if ([Math]::Abs(([double]$jd.throughput_pipeline_active_window_hrs) - 11.0) -gt 0.001) { throw "the all-disjoint control's union must equal the sum 11.0h, got $($jd.throughput_pipeline_active_window_hrs)" }
+    if ([Math]::Abs(([double]$jd.throughput_pipeline_active_per_hr) - (3.0 / 11.0)) -gt 0.0001) { throw "the disjoint control's per_hr must be 3/11 = 0.2727/hr, got $($jd.throughput_pipeline_active_per_hr)" }
+    return "overlap fixture: union 9.0h (merged [0,6]+[10,13], raw sum 11.0h), rate 3/9; disjoint control: union 11.0h = sum"
+  } finally {
+    Remove-MockHealthStore $overlap
+    Remove-MockHealthStore $disjoint
+  }
+}
+
+Test-Script "F-10/F-12/F-13: WIP names its in-flight issues in all four phases, sorted numeric, terminal excluded (named-wip)" {
+  $store = New-MockHealthStore "named-wip"
+  try {
+    Add-NamedWipFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    $ll = $j.little_law
+    if ($ll.PSObject.Properties.Name -notcontains "in_flight") { throw "little_law must carry the in_flight array key" }
+    $inFlight = @($ll.in_flight)
+    if ($inFlight.Count -ne 5) { throw "in_flight must list 5 members (900, 1000, 1001, 1002, 1005), got $($inFlight.Count): $($inFlight | ConvertTo-Json -Compress)" }
+    if ($ll.wip -ne $inFlight.Count) { throw "little_law.wip ($($ll.wip)) must equal in_flight length ($($inFlight.Count))" }
+    if ($ll.wip -ne 5) { throw "wip must be 5, got $($ll.wip)" }
+    $seen = @()
+    foreach ($e in $inFlight) {
+      $ek = @($e.PSObject.Properties.Name | Sort-Object)
+      if (($ek -join ",") -ne "issue,phase") { throw "each in_flight element must carry exactly {issue, phase}, got: $($ek -join ',')" }
+      $seen += ($e.issue + ":" + $e.phase)
+    }
+    $want = "900:planning,1000:implementation,1001:testing,1002:audit,1005:implementation"
+    if (($seen -join ",") -ne $want) { throw "in_flight must be sorted ascending NUMERIC issue id with each spec's latest phase.started; want '$want', got '$($seen -join ',')'" }
+    foreach ($banned in @("1003", "1004", "1006")) {
+      if (@($inFlight | Where-Object { $_.issue -eq $banned }).Count -gt 0) { throw "spec $banned must NOT be in_flight (1003/1004 terminal; 1006 backlog/awaiting-operator)" }
+    }
+    if ($human -notmatch [regex]::Escape("WIP: 5 in flight " + $script:HealthDash + " " + $script:HWipMeaning)) { throw "the human WIP header must carry wip=5 and the WIP_MEANING literal: $human" }
+    if ($ll.wip_meaning -ne $script:HWipMeaning) { throw "JSON little_law.wip_meaning must equal the published literal, got '$($ll.wip_meaning)'" }
+    $memberLines = @($lines | Where-Object { $_ -match '^  #[0-9]+  (planning|implementation|testing|audit)$' })
+    $wantLines = @("  #900  planning", "  #1000  implementation", "  #1001  testing", "  #1002  audit", "  #1005  implementation")
+    if (($memberLines -join "|") -ne ($wantLines -join "|")) { throw "human member lines must mirror the JSON set and order; want '$($wantLines -join '|')', got '$($memberLines -join '|')'" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=5 ")) { throw "the human Little's Law line must print WIP=5: $human" }
+    return "named WIP: 5 in flight (900 planning, 1000 implementation, 1001 testing, 1002 audit, 1005 restarted/implementation); 1003/1004 terminal and 1006 backlog excluded"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-11: WIP empty set prints an established 0 with an empty in_flight array (wip-empty)" {
+  $store = New-CensusRichStore "wip-empty"
+  try {
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    if ($j.little_law.wip -ne 0) { throw "the rich census fixture carries no in-flight spec (9701/9702 terminal, 9703 no active phase.started), got wip=$($j.little_law.wip)" }
+    if ($j.little_law.PSObject.Properties.Name -notcontains "in_flight") { throw "little_law must keep the in_flight key at the empty set (not drop it)" }
+    if (@($j.little_law.in_flight).Count -ne 0) { throw "in_flight must be an empty array at wip=0, got $($j.little_law.in_flight | ConvertTo-Json -Compress)" }
+    $expected = "WIP: 0 in flight " + $script:HealthDash + " " + $script:HWipMeaning
+    if ($human -notmatch [regex]::Escape($expected)) { throw "the empty WIP header must read '$expected', got: $human" }
+    $memberLines = @($lines | Where-Object { $_ -match '^  #[0-9]+  (planning|implementation|testing|audit)$' })
+    if ($memberLines.Count -ne 0) { throw "an empty WIP set must print NO member lines, got: $($memberLines -join '|')" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=0 ")) { throw "the human Little's Law line must print WIP=0: $human" }
+    return "empty WIP: little_law.wip=0, in_flight=[], human 'WIP: 0 in flight' with no member lines"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-15: the measured Little's Law line prints its inputs beside the verdict, JSON carries the input keys (ll-inputs)" {
+  $store = New-MockHealthStore "ll-inputs"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    $ll = $j.little_law
+    foreach ($k in @("rate_per_hr", "rate_window_hrs", "rate_population", "avg_cycle_hrs", "completed_specs", "tolerance", "computed_wip", "deviation", "verdict", "measured", "cycle_window", "cycle_meaning", "rate_meaning", "source", "wip_meaning", "in_flight")) {
+      if ($ll.PSObject.Properties.Name -notcontains $k) { throw "little_law must carry the input key '$k'" }
+    }
+    if ($ll.cycle_window -ne "planning -> terminal") { throw "cycle_window must be 'planning -> terminal', got '$($ll.cycle_window)'" }
+    $expected = "Little's Law: WIP=1 computed=1.5 CONSISTENT (rate=0.500/hr over 4.0h pipeline-active [2 completed specs] " + $script:HealthDash + " " + $script:HRateMeaning + "; cycle=3.0h planning->done [2 completed specs] " + $script:HealthDash + " " + $script:HCycleMeaning + "; band +-25% floor 1.0) [record: " + $script:HRecordSource + "]"
+    if ($human -notmatch [regex]::Escape($expected)) { throw "the measured Little's Law line must be '$expected', got: $human" }
+    return "measured line prints rate=0.500/hr over 4.0h [2 completed specs], cycle=3.0h [2], band +-25% floor 1.0; JSON carries the 16 input keys"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-18: today's-population control: 286 specs / 277 completed, wip 4 INCONSISTENT and wip 1 CONSISTENT (control-286-277)" {
+  $neg = New-TodayControlStore -Tag "control-neg" -InFlight 4
+  $pos = New-TodayControlStore -Tag "control-pos" -InFlight 1
+  try {
+    $jn = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $neg @("--action", "health", "--json"))
+    $ln = @(Get-HealthLines (Invoke-MockHealthStore $neg @("--action", "health")))
+    $hn = ($ln -join "`n")
+    $jp = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $pos @("--action", "health", "--json"))
+    $lp = @(Get-HealthLines (Invoke-MockHealthStore $pos @("--action", "health")))
+    $hp = ($lp -join "`n")
+    foreach ($pair in @(@{ J = $jn; Label = "neg"; Wip = 4; Deviation = 3.0; Verdict = "INCONSISTENT" }, @{ J = $jp; Label = "pos"; Wip = 1; Deviation = 0.0; Verdict = "CONSISTENT" })) {
+      $j = $pair.J
+      $ll = $j.little_law
+      if ($j.spec_issues -ne 286) { throw "$($pair.Label): spec_issues must be 286 (today's population size), got $($j.spec_issues)" }
+      if ($ll.completed_specs -ne 277) { throw "$($pair.Label): completed_specs must be 277, got $($ll.completed_specs)" }
+      if (-not $ll.measured) { throw "$($pair.Label): 277 completed specs is above the verdict floor, measured must be true" }
+      if ([Math]::Abs(([double]$ll.rate_per_hr) - 1.0) -gt 0.000001) { throw "$($pair.Label): rate_per_hr must be 277/277.0 = 1.0, got $($ll.rate_per_hr)" }
+      if ([Math]::Abs(([double]$ll.rate_window_hrs) - 277.0) -gt 0.000001) { throw "$($pair.Label): the end-to-end active union must be 277.0h, got $($ll.rate_window_hrs)" }
+      if ([Math]::Abs(([double]$ll.avg_cycle_hrs) - 1.0) -gt 0.000001) { throw "$($pair.Label): avg_cycle_hrs must be 1.0, got $($ll.avg_cycle_hrs)" }
+      if ([Math]::Abs(([double]$ll.computed_wip) - 1.0) -gt 0.000001) { throw "$($pair.Label): computed_wip must be rate x cycle = 1.0, got $($ll.computed_wip)" }
+      if ([Math]::Abs(([double]$ll.tolerance) - 1.0) -gt 0.000001) { throw "$($pair.Label): tolerance must be max(0.25 x wip, 1.0) = 1.0, got $($ll.tolerance)" }
+      if ($ll.wip -ne $pair.Wip) { throw "$($pair.Label): wip must be $($pair.Wip), got $($ll.wip)" }
+      if ([Math]::Abs(([double]$ll.deviation) - $pair.Deviation) -gt 0.000001) { throw "$($pair.Label): deviation must be $($pair.Deviation), got $($ll.deviation)" }
+      if ($ll.verdict -ne $pair.Verdict) { throw "$($pair.Label): verdict must be $($pair.Verdict), got '$($ll.verdict)'" }
+      if ($ll.consistent -ne ($pair.Verdict -eq "CONSISTENT")) { throw "$($pair.Label): consistent must mirror the verdict, got $($ll.consistent)" }
+      if ($j.throughput_pipeline_active_specs -ne 277) { throw "$($pair.Label): throughput_pipeline_active_specs must be 277, got $($j.throughput_pipeline_active_specs)" }
+      if ([Math]::Abs(([double]$j.throughput_pipeline_active_window_hrs) - 277.0) -gt 0.000001) { throw "$($pair.Label): throughput_pipeline_active_window_hrs must be 277.0, got $($j.throughput_pipeline_active_window_hrs)" }
+      if ($j.throughput_specs -ne 286) { throw "$($pair.Label): throughput_specs must be 286 arrivals, got $($j.throughput_specs)" }
+      if ([Math]::Abs(([double]$j.throughput_window_hrs) - 285.0) -gt 0.000001) { throw "$($pair.Label): arrival window must be 285.0h, got $($j.throughput_window_hrs)" }
+      if ([Math]::Abs(([double]$j.throughput_per_hr) - (286.0 / 285.0)) -gt 0.000001) { throw "$($pair.Label): wall throughput must be 286/285, got $($j.throughput_per_hr)" }
+      if ([Math]::Abs(([double]$j.throughput_per_hr) - [double]$ll.rate_per_hr) -le 0.000001) { throw "$($pair.Label): wall throughput and active rate must DIFFER on this fixture (arrivals spread to hour 285), both read $($j.throughput_per_hr)" }
+    }
+    if ($hn -notmatch [regex]::Escape("Little's Law: WIP=4 computed=1.0 INCONSISTENT")) { throw "neg human line must read WIP=4 computed=1.0 INCONSISTENT: $hn" }
+    if ($hn -notmatch [regex]::Escape("WIP: 4 in flight ")) { throw "neg human WIP block must read 4 in flight: $hn" }
+    if ($hp -notmatch [regex]::Escape("Little's Law: WIP=1 computed=1.0 CONSISTENT")) { throw "pos human line must read WIP=1 computed=1.0 CONSISTENT: $hp" }
+    if ($hp -notmatch [regex]::Escape("WIP: 1 in flight ")) { throw "pos human WIP block must read 1 in flight: $hp" }
+    return "control at 286 specs / 277 completed: rate 1.0/hr over 277.0h, cycle 1.0h, computed 1.0, tolerance 1.0; wip 4 -> deviation 3.0 INCONSISTENT; wip 1 -> deviation 0.0 CONSISTENT; wall 286/285 != rate"
+  } finally {
+    Remove-MockHealthStore $neg
+    Remove-MockHealthStore $pos
+  }
+}
+
+Test-Script "F-19/F-24: health reads are deterministic and read-only (determinism-readonly)" {
+  $store = New-MockHealthStore "determinism"
+  try {
+    Add-MeasuresFixture $store
+    $before = Get-HealthStateManifest $store
+    $h1 = Get-HealthOutputText (Invoke-MockHealthStore $store @("--action", "health"))
+    $h2 = Get-HealthOutputText (Invoke-MockHealthStore $store @("--action", "health"))
+    $j1 = Get-HealthOutputText (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $j2 = Get-HealthOutputText (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $after = Get-HealthStateManifest $store
+    if ($h1 -ne $h2) { throw "two consecutive human health reads differ (not deterministic)" }
+    if ($j1 -ne $j2) { throw "two consecutive health --json reads differ (not deterministic)" }
+    if ($before -ne $after) { throw "health mutated the fixture record: before '$before' after '$after'" }
+    if ([string]::IsNullOrEmpty($after)) { throw "the manifest visited no state file - the read-only check would pass over nothing" }
+    return "two reads byte-identical (human + json); state manifest unchanged across $([regex]::Matches($after, '=').Count) file hash(es)"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-20: existing measures keep values, populations and denominators; only computed/deviation/verdict move (measures-preserved)" {
+  $store = New-MockHealthStore "measures-preserved"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    if ([Math]::Abs(([double]$j.throughput_per_hr) - (4.0 / 3.0)) -gt 0.001) { throw "throughput_per_hr must keep the wall-clock arrival-window formula 4/3, got $($j.throughput_per_hr)" }
+    if ([Math]::Abs(([double]$j.little_law.queue_wait_hrs) - 1.0) -gt 0.001) { throw "queue_wait_hrs must stay 1.0h, got $($j.little_law.queue_wait_hrs)" }
+    if ($j.little_law.queue_wait_specs -ne 2) { throw "queue_wait_specs must be 2, got $($j.little_law.queue_wait_specs)" }
+    if ([Math]::Abs(([double]$j.little_law.avg_cycle_hrs) - 3.0) -gt 0.001) { throw "avg_cycle_hrs must stay 3.0h, got $($j.little_law.avg_cycle_hrs)" }
+    if ($j.little_law.completed_specs -ne 2) { throw "completed_specs must be 2, got $($j.little_law.completed_specs)" }
+    if ($j.latency.n -ne $j.little_law.completed_specs) { throw "latency.n ($($j.latency.n)) must equal completed_specs ($($j.little_law.completed_specs))" }
+    if ($j.little_law.cycle_definition -ne "planning_to_done") { throw "cycle_definition must stay planning_to_done, got '$($j.little_law.cycle_definition)'" }
+    if ([Math]::Abs(([double]$j.little_law.band) - 0.25) -gt 1e-9) { throw "band must stay 0.25, got $($j.little_law.band)" }
+    if ([Math]::Abs(([double]$j.little_law.floor_items) - 1.0) -gt 1e-9) { throw "floor_items must stay 1.0, got $($j.little_law.floor_items)" }
+    $expTol = [Math]::Max(0.25 * [double]$j.little_law.wip, 1.0)
+    if ([Math]::Abs(([double]$j.little_law.tolerance) - $expTol) -gt 1e-9) { throw "tolerance must be max(0.25*wip, 1.0) = $expTol, got $($j.little_law.tolerance)" }
+    $expNote = "3.0h avg cycle planning->done (2 completed), queue wait 1.0h (2 measured), WIP 1, band +-25% floor 1.0"
+    if ($j.little_law.cycle_note -ne $expNote) { throw "cycle_note must stay '$expNote', got '$($j.little_law.cycle_note)'" }
+    if ($human -notmatch [regex]::Escape("Cycle time: 3.0h avg (planning -> done, 2 completed specs)")) { throw "the surviving Cycle time prefix changed: $human" }
+    if ($human -notmatch [regex]::Escape("Queue wait: 1.0h avg (backlog -> planning, 2 measured specs)")) { throw "the surviving Queue wait prefix changed: $human" }
+    if ($human -notmatch [regex]::Escape("Little's Law: WIP=1 ")) { throw "the surviving Little's Law: WIP= prefix changed: $human" }
+    return "preserved: wall throughput 4/3, queue wait 1.0h/2, cycle 3.0h, completed 2 = latency.n, band 0.25, floor 1.0, tolerance 1.0, cycle_note and the three surviving human prefixes"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-23: an empty store prints No metrics recorded yet. and no figures (empty-store)" {
+  $empty = New-MockHealthStore "empty-store"
+  $missing = Join-Path $env:TEMP ("fredo-health-empty-missing-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path $missing -Force | Out-Null
+  try {
+    $invocations = @(@{ Args = @("--action", "health") }, @{ Args = @("--action", "health", "--json") })
+    foreach ($store in @($empty, $missing)) {
+      foreach ($inv in $invocations) {
+        $text = Get-HealthOutputText (Invoke-MockHealthStore $store $inv.Args)
+        if ($text -notmatch [regex]::Escape("No metrics recorded yet.")) { throw "an empty store must print 'No metrics recorded yet.', got: $text" }
+        if ($text -match "Awaiting operator|Throughput|Cycle time|Queue wait|Little's Law|WIP:") { throw "an empty store must emit NO figures, got: $text" }
+        if ($text -match '"audit_pass"') { throw "an empty store --json must emit no figure keys, got: $text" }
+      }
+    }
+    return "empty store (empty issues dir and missing state/issues): both renderings print only 'No metrics recorded yet.' and emit no figure keys"
+  } finally {
+    Remove-MockHealthStore $empty
+    Remove-MockHealthStore $missing
+  }
+}
+
+Test-Script "F-3/F-24: the population identities close on the measures fixture (population-identities)" {
+  $store = New-MockHealthStore "identities"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $ll = $j.little_law
+    if ($ll.wip -ne @($ll.in_flight).Count) { throw "little_law.wip ($($ll.wip)) must equal in_flight.length ($(@($ll.in_flight).Count))" }
+    if (-not ($ll.completed_specs -eq $j.latency.n -and $ll.completed_specs -eq $j.throughput_pipeline_active_specs -and $ll.completed_specs -eq $ll.rate_population)) { throw "completed_specs ($($ll.completed_specs)) == latency.n ($($j.latency.n)) == throughput_pipeline_active_specs ($($j.throughput_pipeline_active_specs)) == rate_population ($($ll.rate_population)) must hold" }
+    if ([double]$j.awaiting_operator.hrs -ne [double]$ll.queue_wait_hrs) { throw "awaiting_operator.hrs ($($j.awaiting_operator.hrs)) must equal little_law.queue_wait_hrs ($($ll.queue_wait_hrs))" }
+    if ($j.awaiting_operator.measured_specs -ne $ll.queue_wait_specs) { throw "awaiting_operator.measured_specs ($($j.awaiting_operator.measured_specs)) must equal little_law.queue_wait_specs ($($ll.queue_wait_specs))" }
+    if ([double]$ll.rate_per_hr -ne [double]$j.throughput_pipeline_active_per_hr) { throw "rate_per_hr ($($ll.rate_per_hr)) must equal throughput_pipeline_active_per_hr ($($j.throughput_pipeline_active_per_hr))" }
+    if ([double]$ll.rate_window_hrs -ne [double]$j.throughput_pipeline_active_window_hrs) { throw "rate_window_hrs ($($ll.rate_window_hrs)) must equal throughput_pipeline_active_window_hrs ($($j.throughput_pipeline_active_window_hrs))" }
+    if ($ll.measured -ne ($ll.completed_specs -ge 2)) { throw "measured ($($ll.measured)) must equal (completed_specs >= 2)" }
+    if ([Math]::Abs(([double]$ll.computed_wip) - ([double]$ll.rate_per_hr * [double]$ll.avg_cycle_hrs)) -gt 1e-9) { throw "computed_wip ($($ll.computed_wip)) must equal rate_per_hr x avg_cycle_hrs" }
+    if ([Math]::Abs(([double]$ll.tolerance) - [Math]::Max(0.25 * [double]$ll.wip, 1.0)) -gt 1e-9) { throw "tolerance must equal max(0.25 * wip, 1.0)" }
+    if ($ll.consistent -ne ($ll.verdict -eq "CONSISTENT")) { throw "consistent must equal (verdict == CONSISTENT)" }
+    if ([Math]::Abs(([double]$j.throughput_per_hr) - ([double]$j.throughput_specs / [double]$j.throughput_window_hrs)) -gt 1e-9) { throw "throughput_per_hr must equal throughput_specs / throughput_window_hrs" }
+    $excluded = $j.spec_issues - $j.awaiting_operator.measured_specs
+    if ($excluded -ne 2) { throw "excluded = spec_issues - queue_wait_specs must be 4 - 2 = 2 on this fixture, got $excluded" }
+    return "identities close: wip==in_flight, completed==latency.n==active_specs==rate_population, awaiting==queue wait, rate==active rate, measured==(completed>=2), computed==rate*cycle, tolerance==max(0.25*wip,1), excluded=2"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-26: every changed figure names the record files it is derived from (record-source)" {
+  $store = New-MockHealthStore "record-source"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $suffix = " [record: " + $script:HRecordSource + "]"
+    foreach ($prefix in @("Awaiting operator:", "Throughput (wall-clock", "Throughput (pipeline-active", "Cycle time:", "Little's Law:")) {
+      $line = Find-HealthLine $lines $prefix
+      if ($line -eq "") { throw "missing the '$prefix' human line" }
+      if (-not $line.EndsWith($suffix)) { throw "the '$prefix' line must end with '$suffix', got: $line" }
+    }
+    $queueLine = Find-HealthLine $lines "Queue wait:"
+    if ($queueLine -notmatch [regex]::Escape("this IS the awaiting-operator dwell (same vector; see Awaiting operator)")) { throw "queue wait must carry its published clause: $queueLine" }
+    $wipLine = Find-HealthLine $lines "WIP:"
+    if ($wipLine -notmatch [regex]::Escape($script:HWipMeaning)) { throw "the WIP header must carry the WIP_MEANING clause: $wipLine" }
+    if ($j.awaiting_operator.source -ne $script:HRecordSource) { throw "awaiting_operator.source must equal '$($script:HRecordSource)'" }
+    if ($j.throughput_source -ne $script:HRecordSource) { throw "throughput_source must equal '$($script:HRecordSource)'" }
+    if ($j.throughput_pipeline_active_source -ne $script:HRecordSource) { throw "throughput_pipeline_active_source must equal '$($script:HRecordSource)'" }
+    if ($j.little_law.source -ne $script:HRecordSource) { throw "little_law.source must equal '$($script:HRecordSource)'" }
+    return "every changed human line ends ' [record: .opencode/state/issues/*.jsonl]'; the four JSON source fields name the record"
+  } finally { Remove-MockHealthStore $store }
+}
+
+Test-Script "F-27: meaning statements are byte-equal human <-> JSON and come from one literal (meaning-equality)" {
+  $store = New-MockHealthStore "meaning-equality"
+  try {
+    Add-MeasuresFixture $store
+    $j = ConvertFrom-MockHealthJson (Invoke-MockHealthStore $store @("--action", "health", "--json"))
+    $lines = @(Get-HealthLines (Invoke-MockHealthStore $store @("--action", "health")))
+    $human = ($lines -join "`n")
+    $pairs = @(
+      @{ Field = "awaiting_operator.meaning"; Json = $j.awaiting_operator.meaning; Literal = $script:HAwaitingMeaning },
+      @{ Field = "throughput_meaning"; Json = $j.throughput_meaning; Literal = $script:HWallMeaning },
+      @{ Field = "throughput_pipeline_active_meaning"; Json = $j.throughput_pipeline_active_meaning; Literal = $script:HActiveMeaning },
+      @{ Field = "little_law.cycle_meaning"; Json = $j.little_law.cycle_meaning; Literal = $script:HCycleMeaning },
+      @{ Field = "little_law.rate_meaning"; Json = $j.little_law.rate_meaning; Literal = $script:HRateMeaning },
+      @{ Field = "little_law.wip_meaning"; Json = $j.little_law.wip_meaning; Literal = $script:HWipMeaning }
+    )
+    foreach ($p in $pairs) {
+      if ($p.Json -ne $p.Literal) { throw "$($p.Field) must equal the published literal; got '$($p.Json)'" }
+      if (-not $human.Contains($p.Literal)) { throw "$($p.Field): the human rendering must embed the SAME literal byte-for-byte; the literal is absent from the human output" }
+    }
+    if ($j.awaiting_operator.meaning -notmatch [regex]::Escape("intentional dwell") -or $j.awaiting_operator.meaning -notmatch [regex]::Escape("not a defect")) { throw "awaiting meaning must state 'intentional dwell' and 'not a defect'" }
+    if ($j.throughput_meaning -notmatch [regex]::Escape("INCLUDES awaiting-operator time")) { throw "wall meaning must state INCLUDES awaiting-operator time" }
+    if ($j.throughput_pipeline_active_meaning -notmatch [regex]::Escape("EXCLUDES awaiting-operator time")) { throw "active meaning must state EXCLUDES awaiting-operator time" }
+    if ($j.little_law.cycle_meaning -notmatch [regex]::Escape("EXCLUDES awaiting-operator time")) { throw "cycle meaning must state EXCLUDES awaiting-operator time" }
+    if ($j.little_law.rate_meaning -notmatch [regex]::Escape("EXCLUDES awaiting-operator time")) { throw "rate meaning must state EXCLUDES awaiting-operator time" }
+    return "six meaning constants: JSON byte-equal to the published literal and the identical text embedded in the human rendering; include/exclude polarity present"
+  } finally { Remove-MockHealthStore $store }
 }
 
 # Revision linkage (self-improvement): create-issue --revises records BOTH the

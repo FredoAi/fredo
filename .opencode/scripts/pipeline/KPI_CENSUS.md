@@ -1,6 +1,6 @@
 # KPI Census — every emitted leaf key, its population, and its pin
 
-**Census counts:** health=75 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8 total=118
+**Census counts:** health=102 metrics-all=9 metrics-issue=10 metrics-by-build=16 human=8 total=145
 
 This is the registry the `C-1`..`C-6` harness pins compare against (`test-scripts.ps1`). It covers
 every leaf key emitted by `health --json`, `metrics --all --json`, `metrics --issue <N> --json` and
@@ -22,7 +22,7 @@ that document order, so this column's order is the executed emitted order and a 
 reddens the comparator (ordered, not set, equality).
 
 **`$CONTAINER` map:** `by_agent`, `by_phase`, `root_cause_mix_on_restarts`, `rework_cause_mix_on_rounds`, `phase_durations_min`, `rework_root_causes`.
-**`$CONTAINER` array:** `integrity_problems`, `overdue_blockers`, `transitions`, `excluded`, `kpis`, `commits`, `segments`.
+**`$CONTAINER` array:** `integrity_problems`, `overdue_blockers`, `transitions`, `excluded`, `kpis`, `commits`, `segments`, `in_flight`.
 
 **Dispositions:** `PINNED` (a key whose value/population this spec did not change; proven by the
 named pin), `CORRECTED` (a figure or label this spec changed; the pin proves the corrected form),
@@ -37,6 +37,13 @@ it stays retired and is not re-added.
 |---|---|---|---|---|
 | health | audit_fail | one restarted spec = one FAILED audit.verdict over spec_events | C-1 | PINNED |
 | health | audit_pass | one PASSING audit.verdict over spec_events | C-1 | PINNED |
+| health | awaiting_operator.hrs | mean of phase.started backlog -> phase.started planning in hours over measured_specs specs; null at 0 measured (never 0h) | C-1 | CORRECTED |
+| health | awaiting_operator.meaning | the AWAITING_OPERATOR_MEANING literal; byte-equal to the human line | C-1 | CORRECTED |
+| health | awaiting_operator.measured_specs | specs carrying both anchors with planning > backlog; == little_law.queue_wait_specs | C-1 | CORRECTED |
+| health | awaiting_operator.source | the literal RECORD_SOURCE (.opencode/state/issues/*.jsonl) | C-1 | CORRECTED |
+| health | awaiting_operator.span | the literal backlog -> planning | C-1 | CORRECTED |
+| health | awaiting_operator.state | present / unestablished (null + state, never a fabricated 0h) | C-1 | CORRECTED |
+| health | awaiting_operator.unit | the literal hours | C-1 | CORRECTED |
 | health | block_actions | one block event over spec_events | C-1 | PINNED |
 | health | blocked | one blocked OUTCOME or block event over spec_events | C-1 | PINNED |
 | health | blocked_denominator | the spec population, or all tracked issues on the empty-spec fallback | C-1 | PINNED |
@@ -70,18 +77,27 @@ it stays retired and is not re-added.
 | health | little_law.avg_cycle_hrs | mean planning->terminal cycle; null when no completed cycle | C-1 | PINNED |
 | health | little_law.band | the band constant 0.25 (never relaxed) | C-1 | PINNED |
 | health | little_law.completed_specs | specs with a planning->terminal cycle | C-1 | PINNED |
-| health | little_law.computed_wip | throughput_per_hr x avg_cycle_hrs; null when either is null | C-8 | CORRECTED |
+| health | little_law.computed_wip | pipeline-active rate_per_hr x avg_cycle_hrs when measured (completed_specs >= 2), else null | C-8 | CORRECTED |
 | health | little_law.consistent | deviation <= tolerance (the verdict's boolean) | C-1 | PINNED |
 | health | little_law.cycle_definition | the literal planning_to_done | C-1 | PINNED |
+| health | little_law.cycle_meaning | the CYCLE_MEANING literal; byte-equal to the human line | C-1 | CORRECTED |
 | health | little_law.cycle_note | the human-readable cycle/WIP/band note | C-1 | PINNED |
-| health | little_law.deviation | the absolute difference of computed_wip and wip; null when not measurable | C-1 | PINNED |
+| health | little_law.cycle_window | the literal planning -> terminal | C-1 | CORRECTED |
+| health | little_law.deviation | abs(computed_wip - wip) when measured (completed_specs >= 2), else null | C-1 | CORRECTED |
 | health | little_law.floor_items | the floor constant 1.0 (never relaxed) | C-1 | PINNED |
-| health | little_law.measured | true iff a completed-cycle mean exists | C-1 | PINNED |
+| health | little_law.in_flight[] | one {issue, phase} per in-flight spec (latest active phase.started, no terminal), sorted ascending numeric issue id; [] when wip == 0 | C-1 | CORRECTED |
+| health | little_law.measured | true iff completed_specs >= 2 (the verdict floor) | C-1 | CORRECTED |
 | health | little_law.queue_wait_hrs | mean backlog->planning wait; null when none measured | C-1 | PINNED |
 | health | little_law.queue_wait_specs | specs carrying a backlog anchor | C-1 | PINNED |
+| health | little_law.rate_meaning | the RATE_MEANING literal; byte-equal to the human line | C-1 | CORRECTED |
+| health | little_law.rate_per_hr | completed specs / pipeline-active union window hours; == throughput_pipeline_active_per_hr; null at 0 completed | C-8 | CORRECTED |
+| health | little_law.rate_population | == little_law.completed_specs | C-1 | CORRECTED |
+| health | little_law.rate_window_hrs | == throughput_pipeline_active_window_hrs; null at 0 completed | C-1 | CORRECTED |
+| health | little_law.source | the literal RECORD_SOURCE (.opencode/state/issues/*.jsonl) | C-1 | CORRECTED |
 | health | little_law.tolerance | max(0.25 x wip, 1.0) (never relaxed) | C-1 | PINNED |
 | health | little_law.verdict | CONSISTENT / INCONSISTENT derived from consistent | C-1 | PINNED |
-| health | little_law.wip | the in-flight spec population (latest phase.started active, no terminal) | C-1 | PINNED |
+| health | little_law.wip | the in-flight spec population == little_law.in_flight length (latest active phase.started, no terminal; awaiting-operator excluded) | C-1 | CORRECTED |
+| health | little_law.wip_meaning | the WIP_MEANING literal; byte-equal to the human WIP header | C-1 | CORRECTED |
 | health | overdue_blockers[] | one (issue id, minutes overdue) pair per active block past the 240m SLA | C-1 | PINNED |
 | health | pass_k.k | the requested run count k (default 3) | C-1 | PINNED |
 | health | pass_k.p | the JSON first_pass_rate; null = no population, 0.0 = measured zero | K2-5/K2-6 | PINNED |
@@ -97,7 +113,18 @@ it stays retired and is not re-added.
 | health | spec_rework_total | rework transitions over spec_events (the alias of rework_total) | C-1 | PINNED |
 | health | story_points_provenance | the literal provenance label (self-reported, not used for normalisation) | C-1 | PINNED |
 | health | story_points_total | summed storyPoints over sized issues | C-1 | PINNED |
+| health | throughput_meaning | the THROUGHPUT_WALL_MEANING literal; byte-equal to the human wall line | C-1 | CORRECTED |
 | health | throughput_per_hr | spec count / max((last-first spec arrival)/3600, 1.0); null below 2 specs | C-8 | CORRECTED |
+| health | throughput_pipeline_active_meaning | the THROUGHPUT_ACTIVE_MEANING literal; byte-equal to the human active line | C-1 | CORRECTED |
+| health | throughput_pipeline_active_per_hr | completed specs / union of completed specs' planning -> terminal intervals (hours); null at 0 completed | C-1 | CORRECTED |
+| health | throughput_pipeline_active_source | the literal RECORD_SOURCE (.opencode/state/issues/*.jsonl) | C-1 | CORRECTED |
+| health | throughput_pipeline_active_specs | completed_specs; == latency.n | C-1 | CORRECTED |
+| health | throughput_pipeline_active_state | present / unestablished | C-1 | CORRECTED |
+| health | throughput_pipeline_active_window_hrs | union of completed specs' planning -> terminal intervals in hours; null at 0 completed | C-1 | CORRECTED |
+| health | throughput_source | the literal RECORD_SOURCE (.opencode/state/issues/*.jsonl) | C-1 | CORRECTED |
+| health | throughput_specs | arrival population: spec issues with a parseable timestamp | C-1 | CORRECTED |
+| health | throughput_state | present / unestablished (<2 arrivals) | C-1 | CORRECTED |
+| health | throughput_window_hrs | max(arrival span hours, 1.0) - the divisor actually used; null below 2 arrivals | C-1 | CORRECTED |
 | health | tool_call_accuracy.denominator | mapped action-outcome records in both sinks (fixtures 0/633 excluded) | C-1 | PINNED |
 | health | tool_call_accuracy.double_recorded | action records that recorded their own failure then bailed | C-1 | PINNED |
 | health | tool_call_accuracy.numerator | mapped action successes | C-1 | PINNED |
@@ -167,7 +194,7 @@ it stays retired and is not re-added.
 |---|---|---|---|---|
 | metrics-issue (human) | agent_calls / Agent calls: | state_machine.call, ONE append per CONTEXT READ (not an agent call); relabel to context_reads REJECTED (a third name for one event; the honest count is state_machine_calls in --by-build) | C-11 | RETIRED |
 | health (human) | First-pass rate: | one line, ONE population: spec_issues (percentage and parenthetical share it) | C-7 | CORRECTED |
-| health (human) | Throughput: | spec count / max(arrival span hours, 1); the no-window arm prints unmeasured | C-9 | CORRECTED |
+| health (human) | Throughput (wall-clock, includes awaiting-operator): + Throughput (pipeline-active, excludes awaiting-operator): | two labelled lines: wall = spec count / max(arrival span hours, 1) over {specs} arrivals, active = completed specs / union(planning -> terminal) hours; each prints its population, window, meaning and record; no unlabelled Throughput: line; both unmeasured arms print n/a | C-9 | CORRECTED |
 | health (human) | Events by agent: | the by_agent event counts, over spec_events | C-10 | CORRECTED |
 | health (human) | Events by phase: | the by_phase event counts, over spec_events | C-10 | CORRECTED |
 | health (human) | coverage: disclosure line | the K1 silent-no-op / outcome-RECORD / errs-LOW disclosure sentence | C-12 | PINNED |
@@ -181,11 +208,15 @@ it stays retired and is not re-added.
 (`--all`, `--issue <N>`, `--by-build`) and the eight human-only figures, while `improvement` has no
 arm among them (the verb set the pins compare against is frozen at `test-scripts.ps1:5106` and
 `:5311`). They are recorded here as an **out-of-boundary residual** — named with a disposition, not
-dropped and not given a row, because a row would break the parser contract and the 118-row count.
+dropped and not given a row, because a row would break the parser contract and the 145-row count.
 
 - `improvement --json`'s `raw.spec_rework_total` and `raw.throughput_per_hr` (`improvement.rs:190-194`)
   are **NOT edited** — `improvement.rs` is byte-identical to `main`. The copies are frozen evidence,
-  not a second source of truth: this census records them, it never re-derives them.
+  not a second source of truth: this census records them, it never re-derives them. `raw.throughput_per_hr`
+  is the wall-clock throughput copy (the same arrival-window formula as `health`'s `throughput_per_hr`,
+  the one labelled `Throughput (wall-clock, includes awaiting-operator):` in the human rendering); it is
+  NOT the pipeline-active rate (`throughput_pipeline_active_per_hr` / `little_law.rate_per_hr`), which
+  this spec adds read-side in `health` only.
 - On the **≥2-spec** domain the equality between the two renderings is pinned by **C-9**, which
   asserts `health.throughput_per_hr` and `improvement --json`'s `raw.throughput_per_hr` are bit-equal
   on a 3-spec fixture; `raw.spec_rework_total` aliases `health`'s `spec_rework_total` because both
