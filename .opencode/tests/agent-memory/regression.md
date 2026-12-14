@@ -320,3 +320,126 @@ the invariant and the artifact that would change it. The plan row **F-46** binds
 diff, a seventh shipped `CliCommand` variant, a changed `CliResponse`/serde rule, a moved OTel provider, or
 any build warning = **FAIL**. The M1 suite (`R-1..R-18`) is re-run in the same pass and must stay green
 unchanged — a red M1 pin is a regression, not a discovery.
+
+---
+
+# M2b — the pull tier (issue #3448): R-25…R-31
+
+The pull tier ADDS one IPC variant, one search statement, one index, one plugin tool and one default
+flip. Its regression risk is that adding a second reader quietly relaxes the store's rules or forks a
+shared constant. Each row names the **construction site**, the **owner**, and the **re-point line**
+where this change alters a neighbouring precondition (G-514) — an expected change is stated, so a
+tester does not report it as a finding and does not wave a real one through.
+
+- [ ] **R-25 — the M1 store's read semantics are unchanged; the recall arm is ADDITIVE.**
+  **Construction site:** `infrastructure/storage/memory_store.rs`. `READABLE_SCOPE_SQL`
+  (`deleted_at IS NULL AND project_id <> 'unscoped'`, `:127`) is still the ONE scope spelling;
+  `MEMORY_COLUMNS` (`:67-71`) still **omits** `tsv`; `read_records`' ordering, the tombstone gate and
+  the `'unscoped'` fast path are byte-identical; `MemoryStore` is still a sibling over the shared
+  `EngineHandle` with **no** `PgPoolOptions::new()` in the module; `search` runs inside
+  `begin_read_only` like every other read.
+  **Owner:** ST-2 (it is the module's only editor).
+  **Re-point line (expected diff, not a finding):** the module GAINS `MEMORY_SEARCH_SQL`,
+  `READABLE_TRUST_SQL`, `READABLE_TRUST_TIERS`, `MemorySearchRow` and `MemoryStore::search`, plus the
+  two header-comment re-cuts (`:45-46`, `:65-66`) and the `#3143`→#3448 id re-cuts (`:276-277`). Any
+  OTHER change here — a relaxed read filter, a changed ordering, a write verb, a private pool — is the
+  defect.
+  **Executable leg:** `FREDO_TEST_PG=1 cargo test --locked --test memory_projection_e2e`, quoting
+  `running N tests` / `N passed` with **N ≥ 1**.
+  **FAIL:** a changed read filter or ordering, a write verb in the module, a private
+  connection/pool, or a red M1 suite.
+
+- [ ] **R-26 — the IPC surface grows by exactly ONE variant, and every pre-existing serialization pin is UNMODIFIED.**
+  **Construction site:** `infrastructure/ipc.rs`. The enum has **eight** variants after this slice:
+  `EmitEvent`, `OpenApp`, `OpenTerminal`, `OpenMainWindow`, `Ping`, `DoomExportDataset`,
+  `MemoryBlock`, and `MemoryRecall`. The enum-level `#[serde(tag="type", rename_all="snake_case")]`
+  still renames VARIANTS only, so `project_id`/`session_id` stay snake_case on the wire;
+  `CliResponse`'s omitted-when-`None` rule is unchanged.
+  **Owner:** ST-3.
+  **Re-point line:** `dispatch_command`'s `match` gains exactly one arm; a non-exhaustive match would
+  not compile, so the compiler is the cardinality check and the pins are the contract check.
+  **Executable leg:** `cargo test --locked --lib ipc` — every pre-existing serialization pin must be
+  green **unmodified** (quote the run's `running N tests` / `N passed`, and quote the pin text to
+  show it was not re-cut to fit).
+  **FAIL:** a ninth variant, a modified existing pin, a camelCase field on the wire, or a changed
+  `CliResponse` rule.
+
+- [ ] **R-27 — the DDL: two consts byte-unchanged, the three btree indexes and both `CHECK` domains intact, and the count pin moved 3 → 4 deliberately.**
+  **Construction site:** `infrastructure/storage/engine.rs`. `PG_TELEMETRY_DDL` and
+  `PG_RTDB_ROWS_DDL` are byte-unchanged; `idx_memory_records_project` / `_scope` / `_content` keep
+  their names and definitions; `CHECK (kind IN (…))` and `CHECK (trust IN
+  ('authoritative','observation'))` (`:622`) are untouched; `register_slice3_pg_schema_inits`
+  registers the same number of initializers.
+  **Owner:** ST-2.
+  **Re-point line:** `PG_MEMORY_DDL` DOES change — one idempotent `CREATE INDEX IF NOT EXISTS
+  idx_memory_records_tsv_gin ON memory_records USING GIN (tsv)` — and the two exact-set pins move with
+  it (the name loop gains the name, the count assertion reads **4**). A count pin left at 3 is a RED
+  suite, not a discovery.
+  **Executable leg:** `cargo test --locked --lib engine` plus F-70's live reads.
+  **FAIL:** any byte change in the two unrelated DDL consts, a fifth `CREATE INDEX` in
+  `PG_MEMORY_DDL`, a fifth memory index, a changed `CHECK` domain, or an unre-cut count pin.
+
+- [ ] **R-28 — the block path is untouched: five states, its OWN 250 ms budget, its renderer, cache and tag rule.**
+  **Construction site:** `infrastructure/storage/memory_read.rs`. `MEMORY_READ_TIMEOUT_MS = 250`
+  (`:72`) remains the BLOCK path's budget and is **not** reused for recall (the recall bound is its
+  own `MEMORY_RECALL_TIMEOUT_MS = 1500`); the block's five states, its token budget, its tag rule,
+  its epoch cache and its renderer are unchanged; the `:844-854` pin's ASSERTION is byte-identical
+  (ST-4 re-cuts only its message — the rationale is what was falsified, never the assertion).
+  **Owner:** ST-4.
+  **Re-point line:** `memory_read.rs:41-44` (the "no `memory_recall`" non-goal) and `:209-210` (the
+  default sentence) are re-cut because they are now FALSE; those two hunks are expected. A third hunk
+  anywhere else in the file is the finding.
+  **Executable leg:** the pin via `cargo test --locked --lib`; F-54's live block read.
+  **FAIL:** the recall path reusing 250 ms, a changed block token budget or tag rule, an EDITED
+  assertion (vs a re-cut message), or the recall bound defined by a second literal.
+
+- [ ] **R-29 — the ingest classifier and the telemetry-domain crate are UNTOUCHED, and no `gen_ai.*` key is added.**
+  **Construction site:** `apps/tauri/src-tauri/crates/telemetry-domain/**` and
+  `infrastructure/telemetry/**`. This slice has **no** classifier change, so #3142's
+  permitted-addition rule does **not** apply here: any diff under the crate is a scope defect (in
+  contrast with R-9's re-cut, which allowed exactly one helper for HD-2).
+  **Owner:** nobody in this slice — and that is the point.
+  **Executable leg:** the merged diff shows no hunk in those paths, and
+  `cargo test --locked -p telemetry-domain` is green with its counts quoted.
+  **FAIL:** any diff under `crates/telemetry-domain/`, a new `gen_ai.*` key anywhere, or a red crate
+  suite. The tool call's spans are the host's OWN `session.tool.*` events through the shipped
+  handlers, so the registry constraint is satisfied by construction — not by a new attribute.
+
+- [ ] **R-30 — the plugin keeps ONE pipe client, re-uses the shipped ceiling, and leaves the hook and the event loop alone.**
+  **Construction site:** `apps/opencode-plugin/src/memory.ts` + `index.ts`. `requestMemoryRecall`
+  rides the SAME module and the SAME `resolveMemoryPipePath` / `MAX_REPLY_BYTES` (`:74`) — it defines
+  **no second** reply ceiling and opens **no second** transport (`net.createConnection` count in
+  `memory.ts` is 1); `MEMORY_PIPE_TIMEOUT_MS = 250` stays the block path's and the recall path's
+  bound is its own `MEMORY_RECALL_TIMEOUT_MS = 1500`; the context hook (`index.ts:366-389`) and its
+  splice are untouched; the detached event loop is untouched; the tool registration is ADDITIVE,
+  inside a `try/catch` that can only degrade to "no tool".
+  **Owner:** ST-5.
+  **Executable leg:** `bun run typecheck` and `bun test` in `apps/opencode-plugin`, quoting each
+  suite's counts; plus the `net.createConnection`/`MAX_REPLY_BYTES` census.
+  **FAIL:** a second socket client, a second reply-size literal, a redefined 250 ms budget, a moved or
+  gated hook, a registration that can fail `setup`, or a new dependency.
+
+- [ ] **R-31 — build hygiene.**
+  **Construction site:** the crate's own gates — `cargo check` (0 warnings),
+  `cargo clippy --locked -- -D warnings`, `cargo test --locked` from `apps/tauri/src-tauri/`; plus
+  `bun run typecheck` and `bun test` in `apps/opencode-plugin`. `anyhow::Result` throughout; no
+  `#[allow(...)]` added; no `tokio::spawn` (the recall path spawns no work at all, so there is no
+  call site to discipline).
+  **Owner:** every capsule, verified per developer receipt.
+  **FAIL:** any warning, a clippy error, an added `#[allow(...)]`, a `tokio::spawn`, or a red test.
+
+**Suite-level (M2b):** PASS = R-25..R-31 green. Any relaxed read filter, a ninth `CliCommand`
+variant, a modified existing IPC pin, a byte change in `PG_TELEMETRY_DDL`/`PG_RTDB_ROWS_DDL`, a
+changed `CHECK` domain, an unre-cut index count pin, a second pipe client or reply ceiling, a recall
+path reusing the block's 250 ms budget, any `crates/telemetry-domain/` diff, a new `gen_ai.*` key, or
+any build warning = **FAIL**.
+
+> **Two notes that keep this block honest.**
+> **(1) A green M2b block is not evidence for the feature.** Every row here can pass while the
+> retriever returns nothing usable; that is `functional.md` F-47 … F-75's job, and never let a PASS
+> here stand in for it.
+> **(2) The inherited winners are re-run too:** R-13 (`.opencode/tests/postgres-stores/regression.md`),
+> R-14 (`.opencode/tests/application-data/regression.md`) and R-15
+> (`.opencode/tests/opencode-plugin/functional.md` F-23..F-45) cover the store seam, the shared pool
+> and the emitted key vocabulary this slice must not disturb.
+
