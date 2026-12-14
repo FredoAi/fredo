@@ -199,38 +199,39 @@ function requestLine(projectId: string, sessionId: string | undefined): string {
 }
 
 /**
- * Asks the running Fredo app for the project's rendered memory block.
+ * The plugin's ONE socket exchange: one NDJSON line out, one line back.
  *
- * Never rejects and never throws: every failure resolves to `Unreachable`, and
- * no branch retries. The timer starts before the connect, so the WHOLE exchange
- * is inside the 250 ms budget.
+ * BOTH memory clients (`memory_block` and `memory_recall`) go through THIS
+ * function, which is why the module carries exactly one `net.createConnection`
+ * call site — a second client cannot appear by accident and cannot drift from
+ * the shipped protocol (`MAX_REPLY_BYTES` ceiling, one line in / one line out,
+ * one budget, no retry). Resolves the reply line, or the empty string when the
+ * exchange failed; each caller's reader turns `""` into ITS OWN frozen payload,
+ * so a fault never becomes a guessed answer.
  */
-export function requestMemoryBlock(request: MemoryBlockRequest): Promise<MemoryBlockPayload> {
-  return new Promise<MemoryBlockPayload>((resolve) => {
-    const pipePath = request.pipePath ?? resolveMemoryPipePath();
-    const line = requestLine(request.projectId, request.sessionId);
-
+function exchangeOnPipe(requestLine: string, pipePath: string, timeoutMs: number): Promise<string> {
+  return new Promise<string>((resolve) => {
     let settled = false;
     let buffered = "";
     let socket: net.Socket | undefined;
 
-    const settle = (payload: MemoryBlockPayload): void => {
+    const settle = (line: string): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       socket?.destroy();
-      resolve(payload);
+      resolve(line);
     };
 
-    const timer = setTimeout(() => settle(unreachable()), MEMORY_PIPE_TIMEOUT_MS);
+    const timer = setTimeout(() => settle(""), timeoutMs);
 
     try {
       socket = net.createConnection({ path: pipePath }, () => {
-        socket?.write(line);
+        socket?.write(requestLine);
       });
     } catch {
       // A synchronous connect refusal is still just "the app is not there".
-      settle(unreachable());
+      settle("");
       return;
     }
 
@@ -238,24 +239,38 @@ export function requestMemoryBlock(request: MemoryBlockRequest): Promise<MemoryB
     // The same single budget at the socket layer, so a stalled connect or a
     // half-open pipe is bounded even if the timer above is delayed by a busy
     // event loop. One budget, no retry.
-    socket.setTimeout(MEMORY_PIPE_TIMEOUT_MS);
+    socket.setTimeout(timeoutMs);
     socket.on("data", (chunk: string) => {
       buffered += chunk;
       const newline = buffered.indexOf("\n");
       if (newline >= 0) {
-        settle(readReply(buffered.slice(0, newline)));
+        settle(buffered.slice(0, newline));
       } else if (buffered.length > MAX_REPLY_BYTES) {
-        settle(unreachable());
+        settle("");
       }
     });
     // The server always terminates its line with '\n', but a close that carries
     // a complete line is a reply all the same — parse it, never drop it.
     socket.on("close", () => {
-      if (buffered.length > 0) settle(readReply(buffered.trimEnd()));
+      if (buffered.length > 0) settle(buffered.trimEnd());
     });
-    socket.on("error", () => settle(unreachable()));
-    socket.on("timeout", () => settle(unreachable()));
+    socket.on("error", () => settle(""));
+    socket.on("timeout", () => settle(""));
   });
+}
+
+/**
+ * Asks the running Fredo app for the project's rendered memory block.
+ *
+ * Never rejects and never throws: every failure resolves to `Unreachable`, and
+ * no branch retries. The timer starts before the connect, so the WHOLE exchange
+ * is inside the 250 ms budget. The socket work is `exchangeOnPipe`'s, not this
+ * function's — the block and the recall clients share it.
+ */
+export function requestMemoryBlock(request: MemoryBlockRequest): Promise<MemoryBlockPayload> {
+  const pipePath = request.pipePath ?? resolveMemoryPipePath();
+  const line = requestLine(request.projectId, request.sessionId);
+  return exchangeOnPipe(line, pipePath, MEMORY_PIPE_TIMEOUT_MS).then(readReply);
 }
 
 /**
@@ -299,4 +314,216 @@ export function applyMemoryBlock(
   if (payload.state !== "Present" || typeof block !== "string" || block.length === 0) return next;
   next.push({ type: "text", text: block });
   return next;
+}
+
+// ── memory_recall — the READ path (Spec #3448 ST-5) ─────────────────────────
+//
+// Same pipe, same client, same one-line protocol as the block above. The plan's
+// §5 binds every name here; the four states are the answer's own honesty
+// contract (a stopped database can never render as "nothing found"), and no
+// branch of this client may throw or surface a failure to the model.
+
+/**
+ * Total wait for ONE recall exchange (plan §5). One budget for connect + write +
+ * read; no retry, no backoff. Mirrored by `MEMORY_RECALL_TIMEOUT_MS` in
+ * `infrastructure/storage/memory_recall.rs` — and because BOTH timeout paths
+ * resolve the identical `Unreachable`, the two numbers are safe to race.
+ */
+export const MEMORY_RECALL_TIMEOUT_MS = 1500;
+
+/**
+ * The four states a `memory_recall` payload may carry (§5). There is NO `Off`:
+ * memory-off is `Unestablished` with the Rust diagnostic `reason = "off"`, and
+ * an unresolved scope is `Unestablished` with `reason = "scope"`. The token set
+ * is the whole discriminator — a reader never has to know the reason.
+ */
+export const MEMORY_RECALL_STATES = ["Present", "Absent", "Unreachable", "Unestablished"] as const;
+
+/** One `memory_recall` payload state token. */
+export type MemoryRecallState = (typeof MEMORY_RECALL_STATES)[number];
+
+/** `query` is 1..512 chars on the wire (§5) — the server clamps, this is the bound. */
+export const MEMORY_RECALL_QUERY_MAX_CHARS = 512;
+/** `limit` is 1..20 on the wire (§5); the server clamps, the client sends the effective value. */
+export const MEMORY_RECALL_LIMIT_MIN = 1;
+export const MEMORY_RECALL_LIMIT_MAX = 20;
+export const MEMORY_RECALL_LIMIT_DEFAULT = 5;
+
+/**
+ * One returned memory: the stored text (bounded), its provenance and its trust
+ * tier. `spanLink` is derived from the FIRST stored span id and is `null` when
+ * the row carries none (the column defaults to `'{}'`, so the branch is
+ * reachable even though the writer refuses an empty array).
+ */
+export type MemoryRecallRow = {
+  recordId: string;
+  kind: string;
+  text: string;
+  sourceExcerpt: string;
+  sourceSpanIds: string[];
+  spanLink: string | null;
+  trust: "authoritative" | "observation";
+};
+
+/**
+ * The `memory_recall` reply payload (§5). `rows` and `count` are ALWAYS present —
+ * a reader never has to distinguish "missing" from "zero" — and `count` is the
+ * row count, never a separate wire value that could disagree with the array.
+ */
+export type MemoryRecallPayload = {
+  state: MemoryRecallState;
+  rows: MemoryRecallRow[];
+  count: number;
+};
+
+/**
+ * A recall request. `projectId` is the scope resolved ONCE at plugin setup and
+ * is never a tool argument (R-1.5); `sessionId` is diagnostic only and is sent
+ * as an explicit `null` when absent; `limit` is optional here and always leaves
+ * as the effective value.
+ */
+export type MemoryRecallRequest = {
+  projectId: string;
+  sessionId?: string;
+  query: string;
+  limit?: number;
+  pipePath?: string;
+};
+
+/** The two shipped trust tiers — every returned row carries one of them. */
+const RECALL_TRUST_TIERS = ["authoritative", "observation"] as const;
+
+/**
+ * The frozen empty payload for a state: `rows: []`, `count: 0`, ALWAYS. ONE
+ * spelling of "nothing came back", shared by this client's failure branches and
+ * by the tool's two locally-resolved arms, so neither can invent a second shape.
+ */
+export function emptyRecallPayload(state: Exclude<MemoryRecallState, "Present">): MemoryRecallPayload {
+  return { state, rows: [], count: 0 };
+}
+
+/**
+ * The effective `limit` for one request: the requested value clamped to
+ * 1..20, or the schema default when absent. The wire always carries the value
+ * that is actually in force, never an omitted key (§5).
+ */
+export function effectiveRecallLimit(limit: number | undefined): number {
+  const requested = typeof limit === "number" && Number.isFinite(limit) ? Math.trunc(limit) : MEMORY_RECALL_LIMIT_DEFAULT;
+  return Math.min(MEMORY_RECALL_LIMIT_MAX, Math.max(MEMORY_RECALL_LIMIT_MIN, requested));
+}
+
+/**
+ * Parses ONE returned row, REJECTING a shape the contract does not allow. A
+ * rejected row rejects the whole payload (the caller answers `Unreachable`):
+ * a partially-understood answer is not an answer, and a row whose provenance
+ * cannot be read must never be presented as provenance-bearing.
+ */
+function parseRecallRow(value: unknown): MemoryRecallRow | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const recordId = raw["recordId"];
+  const kind = raw["kind"];
+  const text = raw["text"];
+  const sourceExcerpt = raw["sourceExcerpt"];
+  const spanIds = raw["sourceSpanIds"];
+  const trust = raw["trust"];
+  const spanLink = raw["spanLink"];
+
+  if (typeof recordId !== "string" || recordId.length === 0) return null;
+  if (typeof kind !== "string" || typeof text !== "string" || typeof sourceExcerpt !== "string") return null;
+  if (!Array.isArray(spanIds) || spanIds.some((id) => typeof id !== "string")) return null;
+  if (!RECALL_TRUST_TIERS.some((tier) => tier === trust)) return null;
+  if (spanLink !== null && spanLink !== undefined && typeof spanLink !== "string") return null;
+
+  return {
+    recordId,
+    kind,
+    text,
+    sourceExcerpt,
+    sourceSpanIds: spanIds as string[],
+    spanLink: typeof spanLink === "string" && spanLink.length > 0 ? spanLink : null,
+    trust: trust === "authoritative" ? "authoritative" : "observation",
+  };
+}
+
+/**
+ * Parses one `MemoryRecallPayload` value, REJECTING an unknown state token and a
+ * `Present` with nothing in it (a `Present` carrying zero rows breaks the
+ * state's own promise, so it is a contract violation rather than a silent
+ * no-op — the same rule the block payload applies).
+ *
+ * The three non-`Present` states carry no rows by construction: the empty shape
+ * is emitted here, so a misbehaving server cannot smuggle rows into `Absent`.
+ */
+export function parseMemoryRecallPayload(value: unknown): MemoryRecallPayload | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const state = MEMORY_RECALL_STATES.find((token) => token === raw["state"]);
+  if (state === undefined) return null;
+  if (state !== "Present") return emptyRecallPayload(state);
+
+  const rawRows = raw["rows"];
+  if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
+  const rows: MemoryRecallRow[] = [];
+  for (const candidate of rawRows) {
+    const row = parseRecallRow(candidate);
+    if (row === null) return null;
+    rows.push(row);
+  }
+  return { state, rows, count: rows.length };
+}
+
+/** The one recall request line (§5), newline-terminated, snake_case, explicit null. */
+function recallRequestLine(projectId: string, sessionId: string | undefined, query: string, limit: number): string {
+  return `${JSON.stringify({
+    type: "memory_recall",
+    project_id: projectId,
+    session_id: sessionId ?? null,
+    query,
+    limit,
+  })}\n`;
+}
+
+/**
+ * Reads one `CliResponse` line into a recall payload. Anything that is not a
+ * complete, well-formed reply — invalid JSON, `ok` not `true`, no `data`, an
+ * unknown state token, a `Present` with zero rows, a row that fails the row
+ * contract — is a failed read, and a failed read is `Unreachable`, never a
+ * guess.
+ */
+function readRecallReply(line: string): MemoryRecallPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return emptyRecallPayload("Unreachable");
+  }
+  if (typeof parsed !== "object" || parsed === null) return emptyRecallPayload("Unreachable");
+  const response = parsed as Record<string, unknown>;
+  if (response["ok"] !== true) return emptyRecallPayload("Unreachable");
+  const payload = parseMemoryRecallPayload(response["data"]);
+  return payload ?? emptyRecallPayload("Unreachable");
+}
+
+/**
+ * Asks the running Fredo app to recall what earlier sessions learned about this
+ * project.
+ *
+ * Never rejects and never throws: every failure resolves the frozen
+ * `{ state: "Unreachable", rows: [], count: 0 }`, and no branch retries. Every
+ * branch is fed by `exchangeOnPipe` (the module's ONE socket call site), so the
+ * ten failure modes named in the plan — connect throw, socket `error`, socket
+ * `timeout`, timer expiry, unparseable JSON, `ok !== true`, missing `data`,
+ * unknown state token, `Present` with zero rows, and a reply past the 64 KiB
+ * ceiling — all converge on that ONE payload.
+ */
+export function requestMemoryRecall(request: MemoryRecallRequest): Promise<MemoryRecallPayload> {
+  const pipePath = request.pipePath ?? resolveMemoryPipePath();
+  const line = recallRequestLine(
+    request.projectId,
+    request.sessionId,
+    request.query,
+    effectiveRecallLimit(request.limit),
+  );
+  return exchangeOnPipe(line, pipePath, MEMORY_RECALL_TIMEOUT_MS).then(readRecallReply);
 }
