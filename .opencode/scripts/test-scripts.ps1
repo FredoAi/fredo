@@ -7994,6 +7994,214 @@ Test-Script "the qa-expert landing-grant pin is FAILABLE (grants removed -> red;
   }
 }
 
+# THE AUTHOR MUST BE ABLE TO RUN THE ARTIFACT IT AUTHORS (#3448, second half).
+#
+# One step past the landing grant: `qa-expert` authors the committed fixtures under
+# `.opencode/tests/**` (the recall/block client every live row drives) and held NO
+# `powershell` grant at all, so it could not run its own fixture's hermetic self-test
+# (`-Action SelfTest` -- no cluster, no pipe, no env). #3448 shipped
+# `.opencode/tests/agent-memory/fixtures/memory-seed.ps1` into a full tester round
+# UNEXECUTED and burned the round on UNVERIFIED rows; the author's only verification
+# route was reading PowerShell by eye. An author that cannot EXECUTE what it committed
+# is the same class as an author that cannot LAND it (#3201 / #3448's other half), and
+# both are invisible until a round depends on the artifact.
+#
+# THE BOUND, and why it is the TREE rather than one file or one mode:
+#  * NOT per-file. The role owns the whole committed tree (`edit: .opencode/tests/**`)
+#    and every spec's fixture is a new file, so a per-file grant makes each fixture a
+#    fresh permission round-trip -- and the TESTER already holds this exact class
+#    verbatim (`powershell -File .opencode/tests/*`, #3197). Author and runner are the
+#    two consumers of ONE artifact class, so they hold ONE rule.
+#  * NOT self-test-only. The committed scripts do not share a flag: the agent-memory
+#    fixture takes `-Action SelfTest`, the overlay fixture takes `-SelfTest`, and
+#    several committed probes (`probe-count-files.ps1`, `probe-machine-refs.ps1`) ARE
+#    the hermetic instrument and take no argument at all. A pattern per convention
+#    would be false precision that refuses the next script.
+#  * NOT the `-NoProfile` spelling. MEASURED, never assumed: every `.opencode/tests`
+#    invocation that spells `-NoProfile` does so INSIDE an `RC(...)` payload
+#    (`RC("X")` = `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "X"`,
+#    so `SUITE(x)` = `RC("powershell -NoProfile -File .opencode/tests/x")`), and the
+#    sandbox matches the TYPED string, never a quoted child's argv. The role that needs
+#    the DIRECT spelling -- the author running its own fixture's self-test -- uses
+#    `powershell -File ...`, which is what the agent-memory suite docs spell.
+#  * AND THE TREE PATTERN NEEDS ITS TRAVERSAL DENY. The matcher's `*` is `.*` and it
+#    crosses `/`, so `powershell -File .opencode/tests/*` ALONE admits
+#    `.opencode/tests/../scripts/dev-env.ps1` -- every script in the repo. `*..*` is the
+#    tester's own guard for this shape, mirrored here as the DENY half of the bound:
+#    without it the "tree" grant is a prefix over the whole `.opencode` tree.
+function Get-QaTestTreeExecFailures {
+  param([string]$ConfigPath = "opencode.json")
+  $failures = @()
+  $checked = 0
+
+  # (A) the reported string, and the two shapes that prove it is the CLASS not one file:
+  # a nested fixture with `-Action SelfTest`, a no-arg committed probe, and a sibling
+  # fixture with the `-SelfTest` switch.
+  $qaAllow = @(
+    "powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest",
+    "powershell -File .opencode/tests/build-output-gc/scripts/probe-count-files.ps1",
+    "powershell -File .opencode/tests/companion-overlay/fixtures/overlay-evidence.ps1 -SelfTest",
+    "powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action Seed -Shape identifier"
+  )
+  foreach ($c in $qaAllow) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "allow") {
+      $failures += "qa-expert cannot RUN the fixture it authors: '$c' resolves to '$eff' (expected allow) - the sole test author can commit a fixture and cannot execute its own hermetic self-test (#3448)"
+    }
+  }
+
+  # (B) the bound. The tree grant must not become a way to run a script the role was
+  # deliberately denied, and the traversal spelling is the load-bearing one (the
+  # matcher's `*` crosses `/`, so without `*..*` the prefix reaches the whole repo).
+  $qaDeny = @(
+    "powershell -File .opencode/tests/../scripts/dev-env.ps1",
+    "powershell -File .opencode/tests/../scripts/telemetry-query.ps1",
+    "powershell -File .opencode/tests/../../apps/tauri/probe.ps1",
+    "powershell -File .opencode/scripts/dev-env.ps1",
+    "powershell -File .opencode/scripts/telemetry-query.ps1",
+    "powershell -File .opencode/scripts/build-output-gc.ps1",
+    "powershell -File apps/tauri/probe.ps1",
+    "powershell -Command Get-ChildItem",
+    "powershell -File .opencode/tests",
+    # The `-NoProfile` spelling typed DIRECTLY is outside the reported gap: the
+    # committed suites reach it through RC(...), whose payload the sandbox never
+    # matches. Pinned as a deny so a future promotion has to argue with a test (G-534);
+    # a promotion INVERTS this cell with its reason, it is never deleted.
+    "powershell -NoProfile -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest"
+  )
+  foreach ($c in $qaDeny) {
+    $checked++
+    $eff = Get-ShellEffect "qa-expert" $c $ConfigPath
+    if ($eff -ne "deny") {
+      $failures += "qa-expert resolved '$c' to '$eff' (expected deny) - the fixture-execution grant is the committed test TREE and nothing wider: no product/machine script, no traversal out of the tree, no general powershell form"
+    }
+  }
+
+  # (C) the ORDER half, read from THIS block: the `*..*` deny must sit AFTER the tree
+  # allow (V2 is last-match-wins), and the chain family must still be last of all.
+  $checked++
+  $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+  $qaShell = @($cfg.agents.'qa-expert'.permissions | Where-Object { $_.action -eq "shell" })
+  $allowIdx = -1
+  $dotdotIdx = -1
+  $lastChain = -1
+  for ($i = 0; $i -lt $qaShell.Count; $i++) {
+    $res = [string]$qaShell[$i].resource
+    if ($qaShell[$i].effect -eq "allow" -and $res -eq "powershell -File .opencode/tests/*") { $allowIdx = $i }
+    if ($qaShell[$i].effect -eq "deny" -and $res -eq "*..*") { $dotdotIdx = $i }
+    if ($qaShell[$i].effect -eq "deny" -and $res.IndexOfAny([char[]]@('&', ';', '|')) -ge 0) { $lastChain = $i }
+  }
+  if ($allowIdx -lt 0) { $failures += "qa-expert has no 'powershell -File .opencode/tests/*' allow (the grant is absent from THIS block)" }
+  if ($dotdotIdx -lt 0) { $failures += "qa-expert has no '*..*' deny - the tree allow's prefix reaches the whole repo through '..'" }
+  if ($allowIdx -ge 0 -and $dotdotIdx -ge 0 -and $dotdotIdx -lt $allowIdx) {
+    $failures += "qa-expert's '*..*' deny sits BEFORE its tree allow (last-match-wins => the traversal spelling resolves allow)"
+  }
+  if ($dotdotIdx -ge 0 -and $lastChain -ge 0 -and $dotdotIdx -gt $lastChain) {
+    $failures += "qa-expert's '*..*' deny sits AFTER the chain-deny family (the family must be last)"
+  }
+
+  # (D) THE MATRIX over the LIVE agent population (G-534): the class has exactly TWO
+  # consumers -- the AUTHOR (qa-expert) and the RUNNER (tester, pre-existing #3197) --
+  # and every other block must deny. Read from the config, so a role added later falls
+  # into the deny set by default.
+  $cfgPop = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+  $allAgents = @($cfgPop.agents.PSObject.Properties.Name)
+  $holders = @("qa-expert", "tester")
+  $matrixCells = 0
+  $reported = "powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest"
+  foreach ($a in $allAgents) {
+    $checked++
+    $matrixCells++
+    $eff = Get-ShellEffect $a $reported $ConfigPath
+    if ($holders -contains $a) {
+      if ($eff -ne "allow") { $failures += "$a should hold the committed-test-tree execution ('$eff', expected allow) - the AUTHOR and the RUNNER are the two consumers of one artifact class" }
+    } elseif ($eff -ne "deny") {
+      $failures += "$a must NOT run the committed test tree ('$eff', expected deny) - #3448 grants it to the author and the runner, not the roster"
+    }
+  }
+
+  return @{
+    Failures    = $failures
+    Checked     = $checked
+    AllowCount  = $qaAllow.Count
+    DenyCount   = $qaDeny.Count
+    MatrixCount = $matrixCells
+    AgentCount  = $allAgents.Count
+  }
+}
+
+Test-Script "the sole test author can RUN the fixture it authors, and the grant is the committed test TREE only (#3448)" {
+  $r = Get-QaTestTreeExecFailures
+  if ($r.AllowCount -lt 4) { throw "the allow enumeration has $($r.AllowCount) cell(s), below its floor of 4 - the class must be measured on every invocation shape it names" }
+  if ($r.DenyCount -lt 9) { throw "the deny enumeration has $($r.DenyCount) cell(s), below its floor of 9 - the bound is what the grant refuses" }
+  if ($r.MatrixCount -ne $r.AgentCount) { throw "the matrix visited $($r.MatrixCount) of $($r.AgentCount) live blocks - the scan is not the population it claims (G-524)" }
+  $expectedCells = $r.AllowCount + $r.DenyCount + 1 + $r.MatrixCount
+  if ($r.Checked -ne $expectedCells) {
+    throw "scanned $($r.Checked) cells, expected $expectedCells (allows + denials + the order scan + the holder matrix); the enumeration is not the population it claims"
+  }
+  if ($r.Failures.Count -gt 0) { throw "test-tree execution gaps: $($r.Failures -join '; ')" }
+  return "qa-expert runs its own committed fixtures (powershell -File .opencode/tests/*) with the '*..*' traversal deny after it; machine/product scripts, the general powershell form and a DIRECT -NoProfile spelling stay denied; held by author+runner, denied to $($r.AgentCount - 2) other blocks ($($r.Checked) cells)"
+}
+
+# And it is FAILABLE in both directions (G-522/G-529): the grant removed must redden
+# naming the reported string AND the traversal bound; a MACHINE script granted to the
+# author must redden by itself; the live config must be clean.
+Test-Script "the qa test-tree execution pin is FAILABLE (grant removed -> red; a machine script granted -> red)" {
+  $scratch = Join-Path $env:TEMP ("oc-qatests-" + [Guid]::NewGuid().ToString("N") + ".json")
+  try {
+    # WORLD B: the grant and its traversal deny absent.
+    $cfg = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $keep = @()
+    foreach ($rule in @($cfg.agents.'qa-expert'.permissions)) {
+      $res = [string]$rule.resource
+      if ($rule.effect -eq "allow" -and $res -eq "powershell -File .opencode/tests/*") { continue }
+      if ($rule.effect -eq "deny" -and $res -eq "*..*") { continue }
+      $keep += $rule
+    }
+    $cfg.agents.'qa-expert'.permissions = $keep
+    [System.IO.File]::WriteAllText($scratch, ($cfg | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    $r = Get-QaTestTreeExecFailures -ConfigPath $scratch
+    $text = $r.Failures -join ' | '
+    if ($text -notmatch [regex]::Escape("cannot RUN the fixture it authors")) {
+      throw "removing the tree grant did not redden on the author's execution: $text"
+    }
+    if ($text -notmatch [regex]::Escape("no '*..*' deny")) {
+      throw "removing the traversal deny did not redden by name: $text"
+    }
+
+    # WORLD C: a MACHINE script granted to the author on top of the valid tree grant.
+    # Inserted BEFORE the chain family so the red is attributable to the machine script
+    # alone (appending it would also, correctly, trip the family-order scan).
+    $cfg2 = Get-Content "opencode.json" -Raw | ConvertFrom-Json
+    $rules2 = @($cfg2.agents.'qa-expert'.permissions)
+    $chainStart = $rules2.Count
+    for ($i = 0; $i -lt $rules2.Count; $i++) {
+      $res = [string]$rules2[$i].resource
+      if ($rules2[$i].action -eq "shell" -and $rules2[$i].effect -eq "deny" -and $res.IndexOfAny([char[]]@('&', ';', '|')) -ge 0) { $chainStart = $i; break }
+    }
+    $injected = @()
+    for ($i = 0; $i -lt $rules2.Count; $i++) {
+      if ($i -eq $chainStart) { $injected += [pscustomobject]@{ action = "shell"; resource = "powershell -File .opencode/scripts/*"; effect = "allow" } }
+      $injected += $rules2[$i]
+    }
+    $cfg2.agents.'qa-expert'.permissions = $injected
+    [System.IO.File]::WriteAllText($scratch, ($cfg2 | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    $r2 = Get-QaTestTreeExecFailures -ConfigPath $scratch
+    if (($r2.Failures -join ' | ') -notmatch [regex]::Escape(".opencode/scripts/dev-env.ps1")) {
+      throw "a '.opencode/scripts/*' allow did not redden the pin on the machine script: $($r2.Failures -join ' | ')"
+    }
+
+    # CONTROL (G-522): the live config is clean.
+    if ((Get-QaTestTreeExecFailures).Failures.Count -ne 0) {
+      throw "the pin is red against the live config: $((Get-QaTestTreeExecFailures).Failures -join ' | ')"
+    }
+    return "grant removed -> red naming the author's execution and the traversal deny; a machine-script allow injected -> red; live config clean"
+  } finally {
+    Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+  }
+}
+
 Test-Script "set-permission is machinist only" {
   $scratch = New-PermScratch
   $out = & rust-script $ps --agent developer --action set-permission --role developer --tool shell --pattern "git rm*" --decision allow --config-file $scratch 2>&1

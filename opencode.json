@@ -193,6 +193,8 @@
                 { "action": "shell", "resource": "git fetch origin*", "effect": "allow" },
                 { "action": "shell", "resource": "git rebase origin/spec/*", "effect": "allow" },
                 { "action": "shell", "resource": "git rebase --abort", "effect": "allow" },
+                { "action": "shell", "resource": "powershell -File .opencode/tests/*", "effect": "allow" },
+                { "action": "shell", "resource": "*..*", "effect": "deny" },
                 { "action": "shell", "resource": "* && *", "effect": "deny" },
                 { "action": "shell", "resource": "*&*", "effect": "deny" },
                 { "action": "shell", "resource": "*;*", "effect": "deny" },
