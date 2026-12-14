@@ -1189,10 +1189,30 @@ reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever
   The tree even documents it in the pin's comment. The old count therefore reddened a correct
   landing. The row now measures what AC-3 actually claims — **one ranking rule inside the shipped
   statement** — with those pins excluded **by name**.
-  **Scan A — no trigram and no second ranking family (product source):** scan
+  **Scan A — the trigram vocabulary in product source, BRANCH-CONDITIONAL on AC-1's reading (RE-CUT
+  2026-12-13: a legal present-branch landing adds exactly the tokens this scan banned, so a flat "0 hits"
+  reddened a correct implementation — that is the reported defect this re-cut repairs; the row's SUBJECT is
+  unchanged: the primary path is never trigram-ranked).** Scan
   `apps/tauri/src-tauri/src/**` + `apps/opencode-plugin/src/**` for
-  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`.
-  **EXPECTED:** **0 hits**. **FAIL if** any hit.
+  `pg_trgm`, `similarity(`, `word_similarity(`, `<->`, `%>`. **Read the branch FIRST from report §8 (quote
+  it), then judge:**
+  - **`<->` and `%>`: 0 hits in BOTH branches** — a trigram distance operator or a similarity operator is a
+    RANKING on the primary path in either world, and is never licensed.
+  - **bare `similarity(`: 0 hits in BOTH branches** — the licensed form is `word_similarity`, not the
+    whole-string similarity function.
+  - **ABSENT branch (§8 = `INERT`):** `pg_trgm` and `word_similarity(` **0 hits** — byte-for-byte the old
+    expectation, unchanged in meaning.
+  - **PRESENT branch (§8 = `PRESENT` + floor met):** `pg_trgm` and `word_similarity(` hits are **confined to
+    the two files the contract licenses** — `infrastructure/storage/engine.rs` (the ONE
+    `CREATE EXTENSION IF NOT EXISTS pg_trgm`) and `infrastructure/storage/memory_store.rs` (`MEMORY_RESCUE_SQL`'s
+    `word_similarity(` call, its `MEMORY_RESCUE_SIMILARITY_MIN` constant, and its `#[cfg(test)]` pins/comments).
+    **EVERY hit must be quoted as `file:line — <the line text>` and classified `statement` / `constant` /
+    `pin` / `comment`**; a hit in `apps/opencode-plugin/src/**`, in the recall/render modules, in the classifier
+    crate, or in any other file is a FAIL; so is an unclassified hit.
+  **FAIL if** the hit set exceeds its branch's allowance, or a quoted hit's classification does not match the
+  line. **Boundary:** in BOTH branches the primary path's refusal is graded **behaviourally** by **F-80**
+  (equal result set and sequence against the shipped statement for a query with ≥1 lexical row) — this scan
+  is the vocabulary census, never the behavioural proof.
   **Scan B — one ranking rule inside the shipped statement, pins excluded by name:** count the literal
   `ts_rank_cd` over the SAME product source, then subtract **exactly** these, each quoted and named:
   (1) the `#[cfg(test)]` SQL-shape pin `the_search_statement_is_one_lexical_ranked_select` in
@@ -1484,4 +1504,369 @@ reached in these tests through `FREDO_MEMORY_ENABLED=1`, which is the same lever
   violation, not a tidy-up. **A pass by substitution** — a hand-built payload, a restarted app standing
   in for "no restart", a pipe call standing in for AC-2's session call, a stability-only determinism
   receipt, or a second search implementation — is a **FALSE PASS** and is reported as a defect.
+
+---
+
+# M3 — the evaluation slice (issue #3449): cases F-76…F-94
+
+The evaluation slice ships **one frozen query set, one committed harness and one report**, plus one bounded
+rescue behind a zero-result lexical query **if and only if** its pre-flight reading licenses it. Its
+deliverable is a READING, so every row below is written against the pre-registered arm set of the plan's
+contract §5: the tester never chooses an arm, it DERIVES one from the round's own counts and compares it with
+the arm the report records.
+
+> **Row ids are PROVISIONAL (G-549).** They continue this suite's tail at `F-75`, read on the served tree
+> `maint/3448` `3cd6651`. Re-read the tail before executing — a spec landing on `main` in between can extend
+> it, and the ids are then re-stamped, not re-used.
+>
+> **Tree conditions used below:** *harness* = `apps/tauri/src-tauri/tests/memory_eval.rs` running its own
+> embedded cluster (`cargo test --locked --test memory_eval -- --ignored --nocapture`, workdir
+> `apps/tauri/src-tauri`, or the same run from the repo root with `--manifest-path
+> apps/tauri/src-tauri/Cargo.toml` — both are `cargo test*`; **never** a `;`/`&&` chain, which the compound
+> family denies); *env* = the controlled window opened with
+> `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3449 -EnvId spec3449 -EnvSlot <n>
+> -RequireIsolation -EnvVar "FREDO_MEMORY_ENABLED=1"`, ports read from
+> `.opencode/tmp/envs/spec3449/manifest.json` and never guessed; *source* = the committed tree at the verdict's
+> stated commit.
+>
+> **`W`** is the measured window `[t0, t1)` and **`CAL`** the calibration window, which must be disjoint from
+> it (F-87). **Two retained rows are RE-CUT branch-conditional by this slice and must be read that way:**
+> `regression.md` **R-21** (the `CREATE EXTENSION` prohibition) and this file's **F-61 Scan A** — in the
+> present branch each permits exactly what AC-1 licenses and nothing more; in the absent branch each keeps its
+> original prohibition, unchanged in meaning.
+
+- [ ] **F-76 (R-1.1 / AC-1, ST-2) — `[live]` the two pre-flight readings exist, carry their sample counts,
+  and the shipped branch is the one they selected.**
+  **Drive:** read the POSTED `## Developer ST-2 — verification` and the report's §7; re-run the availability
+  query yourself against the env's cluster —
+  `powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -Query "SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name = 'pg_trgm'" -Manifest .opencode/tmp/envs/spec3449/manifest.json -Format json`
+  — and quote the harness's own in-process reading of the same query from the `MEMORY-EVAL` block.
+  **EXPECTED:** both readings quoted (the developer's record AND §7), each with the runtime pin `=18.6.0`, the
+  store identity the reading came from (`db@port` for the wrapper leg, `own embedded server` for the harness
+  leg), R1's returned row count, and the p95 with its `R` (and `R < 30` printing `insufficient samples (n=<R>)`
+  rather than a number); the code shipped matches the reading — a statement present on a present-and-under-floor
+  reading, or no statement on a zero-row/over-floor reading.
+  **FAIL if** either reading is absent, any number carries no `n`, the two legs are collapsed into one quote, or
+  the shipped branch contradicts the reading. **Control (G-476):** the defect world records the reading *after*
+  the code and reports it as the decision — the discriminator is that the reading and the DDL agree AND the
+  verification record names the pre-implementation tree it read.
+  **Owner:** ST-2.
+
+- [ ] **F-77 (R-1.2 / AC-1, ST-2 — PRESENT BRANCH) — `[structural + live]` exactly ONE extension statement,
+  first in `PG_MEMORY_DDL`, nowhere else, and no trigram index.**
+  **Drive:** read `infrastructure/storage/engine.rs:616` (`PG_MEMORY_DDL`); run
+  `git diff origin/main -- apps/tauri/src-tauri/src/infrastructure/storage/engine.rs`; run
+  `cargo test --locked --lib engine` and quote the DDL pins by name; then boot the env a SECOND time on the same
+  cluster (`dev-env.ps1 -Action Down` then `-Action Up` with the same `-EnvId`) and read the app's startup state.
+  **EXPECTED:** one `CREATE EXTENSION IF NOT EXISTS pg_trgm` as the const's FIRST statement; the index name loop
+  still lists exactly `idx_memory_records_project` / `_scope` / `_content` / `_tsv_gin`; a drift pin asserts the
+  extension statement's count is 1 **and** its position is first; `pg_memory_ddl_is_idempotent_by_construction`
+  still reads 2 tables / 4 index statements; the second boot is a clean no-op (no new table/index, memory schema
+  init green); §8 states `PRESENT` with the p95 and its `n`.
+  **FAIL if** there are 0 or ≥2 extension statements, one outside `PG_MEMORY_DDL`, a fifth index, a missing pin,
+  or a pin that cannot redden — mutation: delete `IF NOT EXISTS` (or append a second statement) and quote the
+  red. Edge cases: quoted spelling `"pg_trgm"`; the statement placed after the tables, so a failing extension
+  leaves a partial schema; a bootstrap role that is not a superuser.
+  **Owner:** ST-2.
+
+- [ ] **F-78 (R-1.3 / AC-1, ST-2 — PRESENT BRANCH) — `[live]` the rescue fires ONLY after a zero-result
+  lexical query, and is bounded.**
+  **Drive:** quote the harness's per-query precondition assertion for its 100 zero-result queries (each asserted
+  to return 0 rows from `MEMORY_SEARCH_SQL` before the rescue runs); then for a query the corpus DOES match, read
+  `recall_memory`'s payload; census the rescue's call sites.
+  **EXPECTED:** rescue rows appear only for the zero-result set, at most the caller's `limit`, in the statement's
+  total order (`score DESC, created_at DESC, record_id ASC`); `MEMORY_RESCUE_SIMILARITY_MIN = 0.35` is ONE named
+  constant; the rescue is reachable from exactly ONE product call site (`memory_recall.rs:348`); the printed
+  precondition line reads `100/100`.
+  **FAIL if** the rescue contributes to a non-empty lexical result, more than `limit` rows return, a second call
+  site exists, or the zero-row precondition is ASSERTED rather than executed (quote the assertion line — an
+  unexecuted precondition is the row's own defect). Edge cases: an empty `tsquery` (stop-word query) is still a
+  zero-result lexical query; `limit` at 1 and at 20; a corpus where many rows clear 0.35 (the limit still binds).
+  **Owner:** ST-2.
+
+- [ ] **F-79 (R-1.4 / AC-1, ST-2 — ABSENT BRANCH) — `[structural + live]` INERT is recorded, names the missing
+  capability and the lever, and the rescue is absent from the code.**
+  **Drive:** read report §8; scan product source for `pg_trgm`, `word_similarity(`, `MEMORY_RESCUE` with
+  scanned/excluded/hit counts; read `docs/ARCHITECTURE.md:164`.
+  **EXPECTED:** §8 states **INERT** and names the missing capability with the reading that selected it —
+  `pg_available_extensions returned 0 rows for pg_trgm on the pinned 18.6.0 distribution`, **or** `the rescue
+  p95 exceeded the 150 ms floor at n=<R>, measured <x> ms` — plus what would make it live (a future availability
+  reading licensing `CREATE EXTENSION`; over-floor ⇒ `research/36` §3.2's separate `words` table with
+  `GIN (word gin_trgm_ops)`); product source carries 0 rescue statements and 0 call sites; `ARCHITECTURE.md:164`
+  byte-unchanged.
+  **FAIL if** §8 says "not used" / "skipped" / "not available" without naming the capability AND the lever, a
+  rescue statement exists, or INERT is recorded while the extension is present and under the floor (both halves
+  must match the reading). Edge cases: present-but-over-floor (both disjuncts named, only the measured one
+  stated); the availability query ERRORING rather than returning zero rows — that is an instrument reading, not
+  an absence, and it is recorded as such (F-86's UNMEASURABLE-INSTRUMENT), never as INERT.
+  **Owner:** ST-2.
+
+- [ ] **F-80 (R-1.5 / AC-1, both branches) — `[live]` THE REFUSAL OF TRIGRAM RANKING: a query with ≥1 lexical
+  row returns the shipped statement's own set and order.**
+  **Drive:** for a query with ≥1 lexical row, compare `recall_memory`'s returned `recordId` sequence against
+  executing `MEMORY_SEARCH_SQL` itself with the same bound params over the same corpus; then the census leg
+  = **F-61 Scan A** under this slice's branch-conditional re-cut.
+  **EXPECTED:** the two sequences identical element-for-element, and no `word_similarity` score reaching a
+  caller on a lexical hit; the census reports its hits per branch with scanned/excluded/hit counts and each
+  excluded path enumerated by `file:line` with a reason.
+  **FAIL if** any positive query's sequence differs, the comparison runs against a re-typed copy of the SQL
+  instead of the shipped statement object (`MEMORY_SEARCH_SQL` is `pub` — a copy measures the text you wrote),
+  or a similarity score surfaces on a non-empty result. **Mutation that must redden:** rank the primary path by
+  `word_similarity` (or run the rescue before the lexical query) and quote F-80 and F-61 going red together —
+  the two rows grade the same clause from the behavioural side and the vocabulary side, and a mutation that
+  reddens only one means the other is not measuring it. Edge cases: a rank-tied corpus (the 10,000-row project
+  shares one `tsv`, so every match ties and the tie-break is what the order asserts); a hit count exactly equal
+  to the limit.
+  **Owner:** ST-2 (the code) + QA (the row).
+
+- [ ] **F-81 (R-1.6 / AC-1 — THE CARRIED COMPLEX SCENARIO) — `[live]` no rescue, no silent no-op, no startup
+  failure, in the world the reading selected.**
+  **Drive:** in the selected branch, run a query the corpus does NOT match through `recall_memory` and read §8;
+  in the present branch, instead record `NOT-APPLICABLE-BY-BRANCH` and quote the availability reading that
+  removed the scenario's Given.
+  **EXPECTED (absent branch):** `Absent` with `rows: []`; no rescue query executes; the lexical result stands
+  unchanged; §8 records INERT naming the missing capability; the memory schema initializer is green with **no
+  startup failure, no retry stall** (one call, one attempt, inside its bound) and **no error surface** (no tool
+  failure, no dialog, no placeholder).
+  **FAIL if** the absent branch is not graded when the reading selected it; a startup failure, a second attempt
+  for one call, or an error surface appears in it; **or the present branch's reading is scored as a PASS** —
+  the scenario's `Then` clauses are false by design where the rescue ships, so scoring them green would be a
+  fabricated result. In the present branch the surviving clause is F-77's second-boot no-op.
+  **Owner:** ST-2.
+
+- [ ] **F-82 (R-2.1 / AC-2, ST-3) — `[structural]` the frozen query set exists, is exactly 100, is
+  hand-labelled, and its hash recomputes.**
+  **Drive:** read `.opencode/tests/agent-memory/fixtures/memory-eval-queries.json`; recompute `content_sha256`
+  by the procedure `meta` names (canonical JSON with that field removed) and compare with the recorded value;
+  `Get-FileHash` the file at the run and again at the verdict; count `queries[]` and `corpus[]`.
+  **EXPECTED:** `schema` = `fredo.memory-eval.queries/1`; **exactly 100** queries, each with `label_note` and
+  `relevant_record_ids`; `corpus[]` ≤ 200 rows each carrying `text_sha256`; `meta.label_method` = `hand`;
+  `meta.frame_source` ∈ {`F1`,`F2`} with `meta.frame_qualifying_rows ≥ 100`; `meta.derived_from_commit` a
+  40-hex sha; the recomputed hash equals the recorded one; the file hash is identical at the run and at the
+  verdict (never regenerated).
+  **FAIL if** the count is 99 or 101, a query lacks `label_note`, `label_method` is anything but `hand`, the hash
+  does not recompute, or the hash differs between the run and the verdict. Edge cases: the frame yields < 100
+  qualifying rows ⇒ **the file SHALL NOT exist** and the arm
+  `unmeasurable at n=<n> qualifying prompts (frame F1/F2: <the predicate that excluded the other frame>)` is
+  published and the round BLOCKS to the Product Owner — never a padded or synthetic set; `relevant_record_ids`
+  equal to the lexical top-10 for ≥95 of 100 queries is a mechanical derivative (quote the overlap count and
+  fail the hand-label clause).
+  **Owner:** ST-3.
+
+- [ ] **F-83 (R-2.2 / AC-2, ST-1 + ST-3) — `[live]` five baselines, one block, each with Recall@10, MRR and
+  its `n`.**
+  **Drive:** quote the `MEMORY-EVAL-BEGIN … MEMORY-EVAL-END` table from the harness run and report §3.
+  **EXPECTED:** for each of `none`, `full`, `recency`, `lexical`, `random_write`: Recall@10 **and** MRR, each
+  with the `n` it was averaged over; `lexical` produced by executing `MEMORY_SEARCH_SQL` itself; `none` (0 rows /
+  0 tokens) and `full` (Recall@10 = 1.0 by construction) declared **CONTROLS**, `full`'s only result being its
+  token cost; `random_write`'s seed printed; tokens/turn from the shipped `estimate_tokens` (`ceil(chars/2)`).
+  **FAIL if** any baseline lacks a number or its `n`, `lexical` is a re-typed copy of the SQL, a control is
+  reported as a result, or a merged "overall" figure replaces the per-baseline column. Edge cases: a baseline
+  with `n = 0` (no query has a labelled positive ⇒ `insufficient samples (n=0)`, never `0.000`); a query with no
+  relevant record excluded from the average **and counted**; a `full` corpus under the token budget.
+  **Owner:** ST-1 (the numbers) / ST-3 (the transcription).
+
+- [ ] **F-84 (R-2.3 / AC-2, ST-3 + the testing round) — `[live + structural]` §1 is the FIRST section of the
+  report and it is FILLED.**
+  **Drive:** read `.opencode/tests/agent-memory/measurements/3449-report.md` top to bottom and quote §1's seven
+  lines.
+  **EXPECTED:** §1 is the first numbered section and every field is filled in the testing round — population
+  (sessions with spans / with agent rows / with both), window (two RFC3339), the toggle line
+  (`FREDO_MEMORY_ENABLED=1`, default false), `calls`, `calls per session`, `k/<n>` with its fraction, the arm,
+  and the control line; no retrieval score appears anywhere before §1.
+  **FAIL if** **any placeholder (`<…>`) survives in §1 — a report left as headings is a FAIL of R-2.3** — §1 is
+  not first, a §1 number appears with no population and window, or the developer pre-filled §1 with a number
+  (contract §2 assigns §1 to the testing round).
+  **Owner:** ST-3 (the scaffold) / the testing round (the fill).
+
+- [ ] **F-85 (R-2.4 / AC-2, the testing round) — `[live]` the population identity CLOSES, and the spans-only
+  session is counted, not dropped.**
+  **Drive:** run Q-S1 from the plan's contract §5 verbatim through the read lever against the env's
+  cluster (`-Manifest .opencode/tmp/envs/spec3449/manifest.json -Format json`), and quote both the query text
+  and the result, with the store identity the same section requires.
+  **EXPECTED:** the three counts, with `sessions_with_spans = spans_only + sessions_with_both` printed as
+  arithmetic from those numbers; every session counted from the spans it has, a spans-only session named by id
+  and present in the denominator; the `agent_session_rows` coverage printed beside; the store identity and the
+  `[t0, t1)` nanosecond bounds quoted.
+  **FAIL if** a session with spans is missing from the denominator, the identity does not close on the printed
+  numbers, the denominator is a count over diagnostic rows instead of sessions, or the population is asserted
+  without its query. Edge cases: every session also has an agent row (`spans_only = 0` — the identity still
+  prints); a session whose `agent_session_rows.started_at_ns` differs from its spans' start; a window whose
+  absence is really an empty query range. **This row's `telemetry_spans` result is the round's mandatory live
+  receipt** — a verdict without it is a false PASS for this plan's policy.
+  **Owner:** the testing round.
+
+- [ ] **F-86 (R-2.5 / AC-2, the testing round) — `[live]` the ARM is the reading's: P1–P3 and the four arms
+  derived, then compared with the arm §1 records.**
+  **Drive:** evaluate P1 (Q-S3: `render_records ≥ 1` **and** `render_with_session ≥ 1`), P2 (`CAL` yields ≥1
+  recall row), P3 (the env manifest records the app up across `W`), then the four arms' predicates from Q-S1 /
+  Q-S2; quote each result; then read §1's arm line.
+  **EXPECTED:** the arm DERIVED equals the arm RECORDED, and the printed string is that arm's own —
+  `unmeasurable at n=0: the window contains no session`, `unmeasurable at n=<n> sessions` (+ the raw counts),
+  `0 calls over <n> sessions (0.000 calls/session; 0/<n> sessions with ≥1 call)`, or the measured line with
+  `unattributed_calls`.
+  **FAIL if** a failed precondition still yields a measured rate (a blind instrument and an unused tool print the
+  same number — the arm is `UNMEASURABLE-INSTRUMENT` regardless of the numerator), the recorded arm is one the
+  reading does not support, two arms are satisfied at once, or a headline reads "0%"/"not used" outside the
+  `NULL-RESULT`-with-control shape. Edge cases: a large numerator with a failed precondition; `calls = 0` at 4
+  sessions (UNMEASURABLE-SAMPLE, not a zero result); `calls = 0` with P2 unproven (a zero that is not a usage
+  zero).
+  **Owner:** the testing round.
+
+- [ ] **F-87 (§5 control — P2, the testing round) — `[live]` the calibration ENV proves the chain, and it is
+  a separate cluster the measured queries cannot reach.**
+  **Drive:** open the calibration env with the same lever and its own id/slot —
+  `powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec 3449 -EnvId spec3449-cal -EnvSlot <n>
+  -RequireIsolation -EnvVar "FREDO_MEMORY_ENABLED=1"` (ports from
+  `.opencode/tmp/envs/spec3449-cal/manifest.json`) — then drive ONE scripted session whose prompt names the AREA
+  and never the tool (the #3448 shape, F-52/`:1008-1020`):
+  `Copy-Item .opencode/tests/opencode-plugin/scripts/run-external-session.ps1 .opencode/tmp/3449/` then
+  `… -Prompt "<an area question>" -OtlpEndpoint "http://127.0.0.1:<ports.otlpGrpc>" -OutDir .opencode/tmp/3449/e2e
+  -WorkDir .opencode/tmp/3449/e2e/cal -InitRepo`; run Q-S2 **read from the calibration env's own store** (its
+  own `-Manifest`), then Q-S1 and Q-S2 in the measured env; quote each env's session-id list with its `-EnvId`
+  and port.
+  **EXPECTED:** ≥1 `fredo::memory::recall` row attributed to the calibration session, read from the calibration
+  env's store; the two envs' session-id sets DISJOINT, each quoted from its own cluster — a physical separation
+  (two data dirs, two postmasters, two stores), so no flush-ordering or by-id exclusion proof is owed; `CAL`'s
+  `-EnvId` and port recorded and never folded into `sessions`, `calls` or `k`; the pipe-level latency series
+  (`memory-seed.ps1 -Action Recall -Project qa-3143-bulk -Query "<q>" -Repeat 20`), if taken, also in `CAL`.
+  **FAIL if** `CAL`'s rows are read from the MEASURED env's store (then the control is not disjoint and no zero
+  may be published), the two session sets are not quoted per env, `CAL`'s numbers appear in `sessions`/`calls`/`k`,
+  or `CAL` yields 0 recall rows and a zero is still published as `NULL-RESULT` (then P2 failed ⇒
+  `UNMEASURABLE-INSTRUMENT`). **Construction now FIXED by contract §5:** the calibration runs in its own env
+  (`-EnvId spec3449-cal`, own slot, own cluster, own store) and P2 names that same construction — the earlier
+  same-env reading, where `[t0, t1)` started at the env's boot and the calibration session landed inside `W`,
+  is the defect this row's construction removes. Nothing in this row restricts the arm table, the floors or any
+  measured number.
+  **Owner:** the testing round.
+
+- [ ] **F-88 (§5 floor, the testing round) — `[live]` a rate only at ≥10 sessions; below it the count is
+  published and the rate is not.**
+  **Drive:** apply the floor to the counts Q-S1/Q-S2 returned.
+  **EXPECTED:** at `sessions ≥ 10` a rate is published with its `n`; at `1 ≤ sessions ≤ 9` the string is
+  `unmeasurable at n=<n> sessions` **plus** `calls=<c>` and `sessions_with_a_call=<k>`, and NEVER a rate; at
+  `sessions = 0` the `UNMEASURABLE-POPULATION` string.
+  **FAIL if** a rate is derived below 10 sessions (e.g. `1/4 = 25%`), the raw counts are omitted, or "not used"
+  appears below the floor. Edge cases: exactly 10 sessions (the floor is inclusive); 9 sessions carrying 30 calls
+  (still unmeasurable — the raw counts carry the information); a rate whose `n` is the session count and whose
+  numerator is a call count.
+  **Owner:** the testing round.
+
+- [ ] **F-89 (§5 substitution + §10, ST-3 + the testing round) — `[live + structural]` the substitution is
+  VISIBLE and no rate is span-derived.**
+  **Drive:** read §1, §2 and §10 of the report; run the blind-channel reading on `telemetry_spans` for the driven
+  plugin tool —
+  `SELECT count(*) AS spans, count(DISTINCT attributes_json::jsonb ->> 'session.id') AS sessions FROM telemetry_spans WHERE attributes_json LIKE '%gen_ai.tool.name%execute%'`
+  — and quote the result with the session id it covers.
+  **EXPECTED:** §1 states the numerator's source (`telemetry_logs`, `target = 'fredo::memory::recall'`, one row
+  per call) and prints the substitution sentence plus the four blind spots beside the number; §10 lists
+  `no share-of-tool-calls denominator built from gen_ai.tool.name` and `no tool_use_rows.tool_name rate` as
+  REFUSED; the blind-channel reading is quoted, proving the span channel cannot supply the denominator.
+  **FAIL if** any figure reads as span-derived (a "share of tool calls", an `execute`-counted rate), the
+  blind-channel reading is absent, or a `gen_ai.tool.name`/`tool_use_rows.tool_name` denominator appears anywhere
+  in the report. Edge cases: a diagnostic row whose `session_id` attribute is empty (counted in `calls`, excluded
+  from `k` — `unattributed_calls` printed); a report that describes the numerator as spans in one sentence and as
+  the diagnostic in another (both sentences are quoted and the contradiction is a FAIL).
+  **Owner:** ST-3 (§10, the §1 scaffold) / the testing round (§1's numbers, the reading).
+
+- [ ] **F-90 (ST-1) — `[live + structural]` the harness runs BY ARGV GATE, produces the block, and touches no
+  product source.**
+  **Drive:** read `apps/tauri/src-tauri/tests/memory_eval.rs`; run
+  `cargo test --locked --test memory_eval -- --ignored --nocapture` (workdir `apps/tauri/src-tauri`); run
+  `git diff --stat origin/main -- apps/tauri/src-tauri/src`.
+  **EXPECTED:** the gated test shown **EXECUTED** (`1 passed`, no skip notice, exit 0 with a complete block);
+  exactly one embedded server per binary, bounded teardown with the postmaster-gone probe; `qa-3449-corpus`
+  seeded from `corpus[]` through `MemoryStore::insert_records` in batches of 500 and `qa-3449-p95` from the
+  deterministic 10k generator; the `MEMORY-EVAL-BEGIN … MEMORY-EVAL-END` block present and complete; no process
+  environment variable required; no hunk under `apps/tauri/src-tauri/src`.
+  **FAIL if** the run prints a skip notice and exits 0 (the measured false-negative PASS shape — a green exit
+  over a skipped test is not a pass), the block is partial, the harness needs a port/DSN/env var, teardown leaves
+  a postmaster, or the capsule edits product source. Edge cases: a filter matching zero tests; a second server
+  started per test; a leftover postmaster from an earlier crashed run.
+  **Owner:** ST-1.
+
+- [ ] **F-91 (ST-3) — `[structural]` the report's sections, provenance and recompute line.**
+  **Drive:** read the committed report.
+  **EXPECTED:** §1 … §10 present, numbered and in order; the provenance header carries the commit (40-hex), the
+  query-set `content_sha256`, the store (`db@port`) and the env id; `> How to recompute:` names the verbatim
+  harness command AND the signpost queries' invocation.
+  **FAIL if** a section is missing or out of order, the header lacks one of the four provenance items, or the
+  recompute line names no runnable command. Edge cases: a correct report that is only in `.opencode/tmp/3449/**`
+  (a consumed draft is not evidence, G-415); a recompute line naming only the harness, leaving §1 unreproducible.
+  **Owner:** ST-3.
+
+- [ ] **F-92 (NFR — offline and reproducible) — `[live]` two runs, one with the dev env DOWN, agree on every
+  deterministic quantity and the p95 decision is pre-declared.**
+  **Drive:** run the harness twice; for the second run have the env down (`dev-env.ps1 -Action Down` first);
+  compare the two blocks line by line.
+  **EXPECTED:** identical across the two runs — query-set hash, corpus row count, Recall@10, MRR, tokens/turn at
+  the printed precision, and every baseline's `n`; `p95` quoted per run with its `R`, and the DECISION taken on
+  the **worse** of the two (the disposition stated in §7); the env-down run succeeds because the harness starts
+  its own cluster.
+  **FAIL if** the run needs the dev env, a port or a DSN; the deterministic numbers differ without a stated cause;
+  the p95 decision uses the better sample only; or a failed reading is re-rolled until it looks plausible instead
+  of being reported (G-180). Edge cases: inserting the corpus in a different order changing a row's `tsv`; a p95
+  spread larger than the machine's own noise on the rescue set.
+  **Owner:** ST-1.
+
+- [ ] **F-93 (NFR / constraints — the slice's non-goals) — `[structural]` no new dependency, no dense arm, one
+  DDL source, the default still `"false"`, and build hygiene.**
+  **Drive:** the four dependency manifests and both lock files; a product-source scan for `pgvector`, embedding,
+  model and inference symbols; `lib.rs`'s registration line; `cargo check` (run from
+  `apps/tauri/src-tauri`); the rescue/extension diff for a second DDL source.
+  **EXPECTED:** dependency key sets unchanged, `bun.lock` and `Cargo.lock` diffs empty; no dense/embedding/model
+  symbol on any touched path; exactly ONE DDL source (`PG_MEMORY_DDL`) with no second `CREATE TABLE` anywhere in
+  product source; `store_ref.register_default(MEMORY_ENABLED_KEY, "false")` quoted verbatim (`memory.enabled`
+  stays off by operator decision, R-32); `cargo check` zero warnings; no `#[allow(...)]` added; `anyhow::Result`
+  on new paths; no `tokio::spawn`.
+  **FAIL if** any of the above moves, a dense/embedding symbol appears, the registered default flips to `"true"`,
+  or the harness's `dev-dependencies` gains a crate (a dependency change by the back door). Edge cases: an
+  env-var-driven DSN added for convenience; the extension statement duplicated into a startup path.
+  **Owner:** every capsule, verified per receipt; the census by the tester.
+
+- [ ] **F-94 (regression) — `[structural]` the durable regression block, with R-21 read under the RIGHT branch.**
+  **Drive:** run `regression.md` R-1 … R-21 and R-25 … R-32 in full, quoting each verdict; quote R-21's verdict
+  and the branch it judged (F-76's reading names it).
+  **EXPECTED:** every invariant green; R-21 judged under the branch the DDL implements — the present branch
+  permits exactly the ONE `CREATE EXTENSION IF NOT EXISTS pg_trgm` at the top of `PG_MEMORY_DDL` and nothing
+  else, the absent branch forbids every extension; R-27's index-count pin reads 4; the M1 (`R-1 … R-18`) and
+  M2a (`R-19 … R-24`) pins stay green **unmodified**.
+  **FAIL if** any invariant is red, a named surface was edited, R-21 is judged under the wrong branch (a false
+  FAIL — the re-cut row's whole purpose), or a red M1/M2a pin is reported as a discovery rather than a
+  regression.
+  **Owner:** the tester (the run); QA (the row).
+
+## Pass / fail criteria — M3
+
+- **A FAIL records the command, its full output and the tree condition** (harness / env in `CAL` or `W` / source
+  at a named commit). A row that could not run is **`UNVERIFIED` with its reason** — never a PASS by plausible
+  reading — and a row whose carrier ST has not landed is a **deliverable gap naming that ST**.
+- **Receipts are NON-DRAFT (G-415):** the POSTED `## Tests Runs`, a committed path (the fixture, the report, the
+  harness), a committed SHA, or a live query result quoted in the verdict. `.opencode/tmp/3449/**` is working
+  scratch and is QUOTED, never cited as the artifact.
+- **The mandatory live receipt is a real `telemetry_spans` result** — F-85's Q-S1 counts and F-89's blind-channel
+  reading, each with its query text. A verdict carrying only report prose, only `telemetry_logs` rows, only
+  source reads or only exit statuses is a **FALSE PASS** for this plan's policy.
+- **No PASS by substitution.** Each is a reported defect, not a reading: a §1 pre-filled with a number; a rate at
+  n < 10; a `NULL-RESULT` published without `CAL`'s non-zero control; a query set shrunk below 100; a re-typed
+  copy of the search SQL standing in for `MEMORY_SEARCH_SQL`; an in-process p95 reported AS the pipe p95; a
+  harness run whose gated test printed a skip and exited 0; an absent-branch scenario scored as a PASS in the
+  present branch.
+- **Population discipline (G-524):** every figure names its rows/spans and the query that counted them — F-85 the
+  identity arithmetic, F-88 both counts beside the floor, F-83 each baseline's `n`, F-82 `100` / corpus size /
+  `frame_qualifying_rows`, F-89 the blind-channel count.
+- **Absence-census discipline (G-441/G-431):** every scan reports scanned / excluded / hit at a named base and
+  carries a non-vacuity control — the same predicate over `.opencode/tests/agent-memory/**` must HIT, and excluded
+  paths are enumerated, never summarised.
+- **Channel honesty (G-538).** Two classes cannot be settled by reading a row and no plan artifact carries them:
+  the p95's plausibility (read against its own predicate and sample count during the drive) and a re-drive after
+  a blocker (the step is searching the record for a prior reading on this same environment). Named, not claimed.
+- **`smoke.md` and `exploratory.md` are not extended by this slice** — it adds no fixture action and no new
+  lever — so the tester's M3 checklist is this block plus the two branch-conditional re-cuts (F-61 Scan A,
+  `regression.md` R-21). Where the plan's QA table and this file differ, the plan's table governs.
+- **Suite-level:** PASS requires F-76 … F-94 green (or `UNVERIFIED` with its reason and its owner), the live
+  receipts above present, the arm recorded in §1 equal to the arm F-86 derives, R-21 judged under the branch
+  F-76's reading names, and F-94's R-1 … R-32 green. **A green M3 block is not evidence for the feature's
+  usefulness** — it is the measurement; the number it produces is the deliverable, and a null result published
+  with its control and its population is a PASS.
 
