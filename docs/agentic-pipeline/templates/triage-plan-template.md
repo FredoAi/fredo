@@ -240,6 +240,21 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > session total, never as "not used". "No change needed", with the measurement attached, is a
 > delivered outcome only when such a rule chose it.
 >
+> **A measurement-first plan also pre-registers its DATA SOURCE's own precondition (G-625).** Before
+> the harness or instrument is built, name the store the reading comes from and its schema state,
+> run the plan's exact filter arithmetic against it, and publish the count at every stage from the
+> total down to the distinct qualifying rows beside the floor the outcome rule needs. State which
+> arm a source below the floor selects and whether the frozen instrument is still worth building at
+> that count. Verify the schema by a read against the named store, never from its version or the
+> app's documentation.
+>
+> **Check every arm of a decision table for REACHABILITY on the plan's own data path (G-626).** Walk
+> the condition tree over the outcome space — including the empty-window, unreachable-store and
+> zero-session worlds — and confirm each arm's precondition can hold in the world it is meant to
+> select, and that the table's own precedence routes each world to its intended arm. A precondition
+> that needs rows only a non-empty population produces cannot gate the population arm; give that arm
+> its own read, or reorder the arms so the population check precedes the instrument check.
+>
 > **Every receipt names its POPULATION (G-524).** Where a row's claim is a cross-cutting invariant
 > — a registered command is also granted, a set is complete, every consumer agrees — the receipt is
 > the assertion AT the invariant's scope, quoting its executed count, never a narrower run whose
@@ -276,6 +291,12 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 ## Deployment Notes
 
 <branch strategy, CI checks, infrastructure needs>
+
+> **One isolated environment per issue (G-544).** An issue holds ONE live env lease: a plan that
+> needs a second store names the SEQUENTIAL construction (Down the first, Up the second under its
+> own slot, data dir, cluster and store) or gives the second env its own issue id — never two
+> concurrent env ids under one spec. `dev-env.ps1 -Action Up` also refuses while the repo root is
+> not on the spec branch, so `align-root` precedes opening the measured env.
 
 ## Risks & Mitigations
 
