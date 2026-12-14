@@ -58,3 +58,16 @@ The worked cases behind the rules the playbook states compactly. Each names the 
 - **G-524 (the population of a reading).** A module-scoped filter cannot prove a crate-wide
   invariant, and a scan that matched nothing reports every item correct over an empty domain. Quote
   the executed count and the population it was taken over.
+- **G-627 (capturing a native command's non-ASCII output).** Windows PowerShell 5.1 decodes a native
+  child's redirected stdout through the console OEM code page, so a pin that compares a non-ASCII
+  character in a rendered report against the expected literal receives mojibake and reddens on a
+  correct product. Set the console output encoding to UTF-8 around the capture and restore the
+  previous encoding afterwards, or assert an ASCII-safe form; prove the codepoints on the run and
+  never relax the literal to the mojibake. Read a non-ASCII mismatch against a correct-looking
+  literal as a capture-encoding defect first.
+- **G-628 (the scan scope of a report pin).** Scope a pin's assertion to the line or section that is
+  its subject — select it by its label and fail with a named error when the selection is absent —
+  never the whole report. Another figure's meaning text can legitimately name a token that matters
+  only where the subject line renders it, and a whole-report scan then reddens on correct output as
+  soon as an unrelated section adds the word. Keep the narrowed assertion failable: a defect
+  printed in the subject region must still redden it.
