@@ -143,30 +143,38 @@ The slice's cheapest live proofs: does the recall INSTRUMENT work, and does a re
 > answers `Unestablished{reason:"off"}` and S-11's both legs would read the toggle instead of the
 > retriever. There is no `true` default to fall back on.
 
-- [ ] **S-10: the fixture's own self-test passes, now including the recall request line** — run
+- [ ] **S-10: the fixture's own self-test passes, now including the recall request line, the manifest pipe rung and the searchable corpus** — run
   `powershell -File .opencode/tests/agent-memory/fixtures/memory-seed.ps1 -Action SelfTest` (no
   `-Manifest`, no cluster, no pipe, no app).
-  **EXPECTED:** `SELFTEST: PASS (13 controls: …)` with **no** `SELFTEST FAIL:` line, and the
-  control list naming `recall request line both directions`. That control asserts the request line
+  **EXPECTED:** `SELFTEST: PASS (15 controls: …)` with **no** `SELFTEST FAIL:` line, and the control
+  list naming `recall request line both directions`, `pipe precedence incl. the manifest leg + its
+  source` and `seeded corpus searchable + tie-break live`. The recall control asserts the request line
   **byte-exactly** (`{"type":"memory_recall","project_id":…,"session_id":null,"query":…,"limit":5}`),
   that a present session id reaches the line, that a quote/backslash/newline payload round-trips as
-  JSON and never emits a literal line break, and that the closed action set is **10** (it was 9
-  before `Recall` was added).
-  **FAIL if:** any failure line, a PASS naming fewer than 13 controls, a PASS whose list omits the
-  recall control, or a self-test that needs a live cluster. **This row grades the INSTRUMENT, not the
-  product** — an S-10 failure is reported as an instrument failure (G-315), and the QA Expert repairs
-  it; it is never recorded as a product FAIL. The recall action was authored in the planning round by
-  the QA Expert, who holds no `powershell` grant, so **this row is its first execution**.
+  JSON and never emits a literal line break, and that the closed action set is **10**. **Round-2
+  additions (fix-plan ST-QA-1/ST-QA-2) — they exist because the self-test was GREEN while the lever was
+  broken:** the identifier must live in the SEARCHABLE `text` (in the projection's sentence shape), the
+  bulk template must vary `created_at` (two buckets), a corpus name on the zero-identifier shape must
+  be refused, and the pipe must resolve from a scratch env manifest with `-PipeName` precedence and a
+  printed source (both directions).
+  **FAIL if:** any failure line, a PASS naming fewer than **15** controls, a PASS whose list omits the
+  recall / manifest-pipe / searchable-corpus controls, or a self-test that needs a live cluster. **This
+  row grades the INSTRUMENT, not the product** — an S-10 failure is reported as an instrument failure
+  (G-315), and the QA Expert repairs it; it is never recorded as a product FAIL.
 
 - [ ] **S-11: a recall answers, and the two empty worlds are distinguishable — the fast probe.**
   **Both legs run on one env brought up with `-EnvVar "FREDO_MEMORY_ENABLED=1"`** (the registered
   default is `"false"` by operator decision — F-72 — so an unset boot answers the OFF world and this
   row would be void).
-  **Leg A (`Present`):** with the app up and a corpus present (`-Action Seed -Project qa-3143-probe`
-  seeds a row whose excerpt carries `rtdb-ingest-classifier`), run
+  **Leg A (`Present`):** with the app up and a corpus present — `-Action Seed -Project qa-3143-probe`
+  (the seeded `text` is now **searchable**: round 1's corpus carried the identifier only in
+  `source_excerpt` and could never match) — run
   `-Action Recall -Project qa-3143-probe -Query "rtdb ingest classifier"`.
-  **EXPECTED:** exactly ONE reply line, `state:"Present"`, `count >= 1`, a `RECALL_READ … ids=` list
-  that is non-empty, and every id present with that `project_id` in `memory_records`.
+  **EXPECTED:** exactly ONE reply line **whose `RECALL_REQUEST` prefix names its `pipe` and
+  `pipe_source`** (on an isolated env the source reads `manifest`; a `shipped literal` source is the
+  instrument defect this repair removed), `state:"Present"`, `count >= 1`, a `RECALL_READ … ids=` list
+  that is non-empty, and every id present with that `project_id` in `memory_records`. Also quote the
+  fixture's `SEEDED text=…` line — it is the proof the corpus is matchable.
   **Leg B (`Absent`):** the same call against a project that exists but holds no matching row (a
   second seed project with `-Shape template` and a query for a term only the first project carries).
   **EXPECTED:** `state:"Absent"`, `count:0`, `ids=` empty, and **no** block/row content.

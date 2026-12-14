@@ -303,9 +303,14 @@ there observes the toggle, not the retriever. Probes about the off world say so 
 - **Term frequency inside one row.** Seed a corpus where one row carries the query term three times
   and another once. Ask whether `ts_rank_cd` orders them as expected and whether the `record_id`
   tiebreak still stands behind it.
-- **Ties at the LIMIT boundary.** With 10 000 equal-rank rows, ask whether the FIRST FIVE are stable
-  under a row inserted and deleted between two calls (they should be — no write changes the order
-  unless the deleted row sat inside the five). Record `ids=` before and after.
+- **Ties at the LIMIT boundary.** With 10 000 equal-rank rows (`-Action SeedBulk`, whose `text` is now
+  searchable — round-1's corpus could not match, so this probe was unreachable), ask whether the FIRST
+  FIVE are stable under a row inserted and deleted between two calls (they should be — no write changes
+  the order unless the deleted row sat inside the five). Record `ids=` before and after.
+- **The pipe the lever actually used.** Read the `pipe=`/`pipe_source=` prefix of the FIRST
+  `RECALL_REQUEST` of the round. Ask whether it names the env's pipe (`manifest`) or the machine-global
+  default — a drive whose source is `shipped literal` on an isolated env is a lever defect, and its
+  `PIPE_UNREACHABLE` is not a product outage (round-1 testing lost a drive to exactly this).
 - **`limit` at 0, 1, 20, 21** and an absent `limit`. The schema clamps server-side; probe what the
   tool sends, what the server returns, and whether `limit:21` is clamped or refused. A refusal would
   break the tool's own "never throws" promise.
