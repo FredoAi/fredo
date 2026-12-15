@@ -546,6 +546,14 @@ counts, geometry and contract literals from the shipped tree before the round, a
 with the history preserved, and quote the old contract in the supersession note. You own the suite's
 contract text; a tester records execution outcomes.
 
+**Focus-visibility rows (G-629).** Plan a focus-visibility row's METHOD as the focus lever it will
+be driven with: the driver's explicit focus action on the named control, followed by a read of the
+focus-visible state and the computed focus indicator in every scored theme preset. "Keyboard focus"
+alone is a plan defect here — the webview driver's injected Tab did not move document focus off the
+document body (#3462), while the focus action established it live. State in the row that focus is
+set programmatically, keep an unresolved Tab-traversal leg a named driver blocker, and never let the
+row fall back to static or unit receipts while the focus action can produce the live reading.
+
 ## Absence and guards
 
 **Literal predicates (G-430, G-431).** A bound absence guard implements the criterion's exact token,

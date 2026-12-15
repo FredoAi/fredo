@@ -718,6 +718,14 @@ The long form of the receipt rules the playbook states in one line each.
   because the second window's activation takes focus and nothing in the pipeline gives it back. When a
   surface that worked minutes ago reads inert, suspect stolen focus before the product; the remedy is
   ONE fresh boot, not a loop (#3246).
+- **A focus-visibility row is scored with the driver's focus ACTION, not a Tab traversal (G-629).**
+  The webview driver's injected Tab did not move document focus off the body (#3462), so a
+  traversal-shaped drive cannot reach the focused state; the driver's explicit focus action on the
+  named control does establish it. Focus the control, read the focus-visible state and the computed
+  indicator (outline or box-shadow, and its offset) in every scored theme preset, and disclose that
+  focus was established programmatically. Keep an unresolved Tab-traversal leg a named driver
+  blocker, never a product failure, and do not collapse the focus-ring row to static or unit receipts
+  while the focus action can establish the state.
 - **Drive the app with the built-in `tauri_driver_session` (G-110).** Never hand-roll an MCP client or
   driver under `.opencode/tmp/<issue>/`: it re-implements a sanctioned tool, leaves unmanaged scratch,
   and a call that omits the env's MCP port fails with `no Tauri app found at localhost or
