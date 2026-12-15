@@ -64,7 +64,8 @@ export const ATTR_TOTAL_COST = "total_cost_usd" as const;
 export const ATTR_TOTAL_MESSAGES = "total_messages" as const;
 
 /**
- * Child-completion attributes attached to the parent's `fredo.tool.task` span
+ * Child-completion attributes attached to the parent's dispatch-tool span
+ * (`fredo.tool.subagent` / `fredo.tool.task`)
  * (Spec #2745 R-2). Fredo-native FLAT keys — deliberately NOT `gen_ai.*` (the
  * OTel GenAI registry is the source of truth and defines no child-completion
  * aggregate keys); the adapter projects them onto canonical payload keys and the

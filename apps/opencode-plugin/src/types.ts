@@ -61,7 +61,7 @@ export const MAX_PENDING = 500;
  * (Spec #2745 R-2). Capped with oldest-first eviction like every other plugin
  * map; a dedicated (larger) bound because one parent session can dispatch many
  * subagents across a long run and the snapshot must survive until the parent's
- * `fredo.tool.task` span exports.
+ * dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`) exports.
  */
 export const MAX_CHILD_COMPLETIONS = 10_000;
 
@@ -205,8 +205,8 @@ export type PendingRun = {
 
 /**
  * Child-session completion snapshot (Spec #2745 R-2) recorded at the child's
- * `session.idle`/`session.error` and attached to the PARENT's `fredo.tool.task`
- * span before it exports. Keyed by the PARENT session id in
+ * `session.idle`/`session.error` and attached to the PARENT's dispatch-tool
+ * span (`fredo.tool.subagent` / `fredo.tool.task`) before it exports. Keyed by the PARENT session id in
  * `HandlerContext.pendingChildCompletions`.
  */
 export type PendingChildCompletion = {

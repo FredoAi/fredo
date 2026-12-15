@@ -132,7 +132,8 @@ export function claimSession(
 
 /**
  * Builds the fredo-native flat attributes carrying a child-completion snapshot
- * onto the parent's `fredo.tool.task` span (Spec #2745 R-2). Deliberately NOT
+ * onto the parent's dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`)
+ * (Spec #2745 R-2). Deliberately NOT
  * `gen_ai.*` keys — the OTel GenAI registry defines no child-completion aggregate
  * and new `gen_ai.*` keys are a spec violation.
  */

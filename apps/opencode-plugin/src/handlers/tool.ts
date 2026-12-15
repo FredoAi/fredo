@@ -28,7 +28,8 @@
  *     before the span ends is an orphan the BatchSpanProcessor never exports).
  *   · `session.tool.progress` emits NOTHING (diagnostic only — preserved V1
  *     contract).
- *   · The `task`-tool child-completion attributes are preserved (Spec #2745 R-2).
+ *   · The dispatch-tool child-completion attributes are preserved (Spec #2745 R-2)
+ *     for every dispatch tool (`subagent` live, `task` legacy).
  *   · `session.tool.called` is where the ST-5 git-commit signal is derived (V2
  *     has no `command.executed`): `handleToolCommandForCommit` gets the tool name
  *     and the flattened input bag, and emits the `commit` LOG record only.
@@ -55,6 +56,7 @@ import {
   resolveSessionTraceContext,
   setBoundedMap,
 } from "../util";
+import { isSubagentDispatchTool } from "../dispatch-tools";
 import { routingParentSessionId } from "./session";
 import { extractCommandText, handleToolCommandForCommit } from "./activity";
 import {
@@ -279,8 +281,9 @@ export function handleToolSuccess(
     });
     toolSpan.setStatus({ code: SpanStatusCode.OK });
     // Spec #2745 R-2: the child-completion snapshot recorded at the child's
-    // close is attached to the parent's `fredo.tool.task` span before it exports.
-    if (tool === "task") {
+    // close is attached to the parent's dispatch-tool span (`fredo.tool.subagent`
+    // / `fredo.tool.task`) before it exports.
+    if (isSubagentDispatchTool(tool)) {
       const childCompletion = ctx.pendingChildCompletions.get(sessionID);
       if (childCompletion) toolSpan.setAttributes(childCompletionAttrs(childCompletion));
     }

@@ -44,6 +44,7 @@
 import { SeverityNumber } from "@opentelemetry/api-logs";
 import { SpanStatusCode } from "@opentelemetry/api";
 import type { Span, SpanContext } from "@opentelemetry/api";
+import { isSubagentDispatchTool } from "../dispatch-tools";
 import {
   ATTR_SESSION_ID,
   ATTR_AGENT_TYPE,
@@ -785,7 +786,8 @@ function sweepSession(sessionID: string, ctx: HandlerContext, message?: string):
  *
  * V2 carries `data.parentID` on `session.created` (types.d.ts:3351) and that is
  * written into `sessionTotals.parentId` at creation, so the in-process value is
- * the primary source here. The V1 pending-`task` scan is retained as the
+ * the primary source here. The V1 pending-dispatch-tool scan (`subagent` /
+ * `task`) is retained as the
  * fallback for a payload that omitted the parent (and for a session whose
  * creation event arrived before this process subscribed) with both V1 guards:
  *   1. no totals ⇒ no known creation time ⇒ never guess;
@@ -803,7 +805,7 @@ export function resolveParentSessionId(
   if (!totals) return undefined;
   for (const [, pending] of [...ctx.pendingToolSpans].reverse()) {
     if (
-      pending.tool === "task" &&
+      isSubagentDispatchTool(pending.tool) &&
       pending.sessionID !== sessionID &&
       pending.startMs <= totals.startMs
     ) {
@@ -847,7 +849,8 @@ export function resolveParentSessionId(
 
 /**
  * Records a child session's completion snapshot keyed by the PARENT session id
- * (Spec #2745 R-2) so the parent's `fredo.tool.task` span can carry the child's
+ * (Spec #2745 R-2) so the parent's dispatch-tool span (`fredo.tool.subagent`
+ * / `fredo.tool.task`) can carry the child's
  * identity + completion totals before it exports. Returns undefined for a
  * primary session or when no parent resolves — the parent's task span then
  * exports unchanged (degrades silently, never crashes).
@@ -860,11 +863,12 @@ export function recordChildCompletion(
   if (!totals) return undefined;
   const parentId = resolveParentSessionId(sessionID, ctx);
   if (!parentId) {
-    if ([...ctx.pendingToolSpans.values()].some((p) => p.tool === "task")) {
+    if ([...ctx.pendingToolSpans.values()].some((p) => isSubagentDispatchTool(p.tool))) {
       ctx.log("debug", "otel: child completion not recorded — no parent resolved", {
         sessionID,
-        pendingTaskSpans: [...ctx.pendingToolSpans.values()].filter((p) => p.tool === "task")
-          .length,
+        pendingDispatchSpans: [...ctx.pendingToolSpans.values()].filter((p) =>
+          isSubagentDispatchTool(p.tool),
+        ).length,
       });
     }
     return undefined;
@@ -888,7 +892,8 @@ export function recordChildCompletion(
 
 /**
  * Attach-at-close point: when a child completes while the parent's
- * `fredo.tool.task` span is still pending, attach the child-completion attributes
+ * dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`) is still
+ * pending, attach the child-completion attributes
  * onto it right away (idempotent with the tool handler's own attach).
  */
 function attachChildCompletionToPendingTaskSpan(
@@ -897,7 +902,11 @@ function attachChildCompletionToPendingTaskSpan(
   ctx: HandlerContext,
 ): void {
   for (const [, pending] of ctx.pendingToolSpans) {
-    if (pending.tool === "task" && pending.sessionID === parentSessionId && pending.span) {
+    if (
+      isSubagentDispatchTool(pending.tool) &&
+      pending.sessionID === parentSessionId &&
+      pending.span
+    ) {
       pending.span.setAttributes(childCompletionAttrs(snapshot));
     }
   }
