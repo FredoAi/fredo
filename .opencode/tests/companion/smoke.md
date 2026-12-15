@@ -758,3 +758,11 @@
   **Expected:** the new deterministic suite's rows (occupied / out-of-range / malformed / capture-fail
   / model-fail / outcomes / `Play again`) execute and pass (non-zero executed count — a filter that
   selects nothing is a FAIL, G-435); the devMode TicTacToe pins pass; zero TS errors.
+
+### #3462 testing round 1 (spec/3462 @ 1eafcc03) — results (gates, recorded before the live capture)
+
+- **S-86 PASS.** TD-1 suite `TicTacToe.gameplay.test.tsx` → 33 passed (33), non-zero executed
+  count; `FredoCompanion.devMode.test.tsx` → 5 passed (5) (its two TicTacToe cases green);
+  `pnpm --filter @fredo/ui build` exit 0, zero TS errors.
+- **S-83 / S-84 / S-85 (live)** are captured after this suite commit and recorded in the round's
+  `## Tests Runs` comment.
