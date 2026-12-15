@@ -2097,3 +2097,19 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   - **Cross-link:** `.opencode/tests/companion/functional.md` F-340..F-364 (this spec's rows);
     F-8/F-33/F-34 (existing TicTacToe claims); `exploratory.md` E-26 (the pre-existing finding this
     spec closes), E-124..E-127 (this spec's probes).
+
+### #3462 testing round 1 (spec/3462 @ 1eafcc03) — static/gate results (recorded before the live capture)
+
+- **R-124 PARTIAL (static/gates) — PASS.** `pnpm --filter @fredo/ui exec vitest run` on the three
+  named pins (`FredoCompanion.devMode.test.tsx`, `CompanionEntity.dispatch.test.tsx`,
+  `replyProtection.test.ts`) → `3 passed (3)` files / `56 passed (56)` tests (the TicTacToe devMode
+  cases green; the double-click/composer dispatch pin green; the replyProtection TicTacToe pin
+  green); `pnpm --filter @fredo/ui test:run` → 330 files / 4745 tests green; `pnpm --filter
+  @fredo/ui build` exit 0 zero TS errors; no Rust touched (diff touches only
+  `TicTacToe.tsx`, `useGameState.ts`, the TD-1 suite and the two docs — no `#[allow]`); no static
+  `@tauri-apps/api` import added (`git diff 84a7c1e HEAD` — 5 files).
+- **R-121 static half — PASS.** Changed `tictactoe/**` files (`TicTacToe.tsx`, `useGameState.ts`)
+  carry no new hardcoded colour literal; grid constants untouched (`TicTacToeBoard.tsx` 174 px,
+  56×56 cells). Live geometry/theme half is recorded in the round's `## Tests Runs`.
+- **R-122 / R-123 live halves** are captured live after this suite commit and recorded in the
+  round's `## Tests Runs` comment.
