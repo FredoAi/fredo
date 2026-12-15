@@ -728,3 +728,33 @@
   + `…-dismiss` only (no chip).
 - [ ] S-82: **The order row + capture hook survive.** With an order active the ticker renders in its own
   row; `data-order-capture` is present on the root at rest; screenshot succeeds; console clean.
+
+## #3462 extension — Tic-Tac-Toe quick paths
+
+> Quick paths for spec #3462 (Tic-Tac-Toe gameplay reliability). Full matrix:
+> `functional.md` F-340..F-364 / `regression.md` R-121..R-124 / `exploratory.md` E-124..E-127.
+> **Verification policy: live.** Row-id range reserved at tip `07e4aa72` (PROVISIONAL per G-549).
+
+- [ ] S-83: **The game opens cleanly.** Companion ON; double-click `.fredo-companion-avatar`; read
+  `[data-testid="fredo-game-bubble"]`, the status text and the 9 cells. **Expected:** status
+  `Your turn (X)`; 9 cells 56×56 in a 174 px grid; the bubble 208×268; `tauri_webview_screenshot`
+  succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+
+- [ ] S-84: **One turn completes with a legal O.** Click cell 0 as X; sample the status/cells until
+  the companion turn settles. **Expected:** X at cell 0; exactly one O on an empty cell; status
+  returns to `Your turn (X)`; an empty-cell click places a second X; console clean. Any no-O /
+  `Companion's turn (O)` dead-end is a finding.
+
+- [ ] S-85: **A full game reaches an outcome and `Play again` resets it.** Play one game to a
+  terminal outcome (or drive the deterministic seam in the unit suite); read the status + `Play again`;
+  activate it. **Expected:** the outcome text matches the tree literals (`You win! 🎉` /
+  `Companion wins!` / `It's a draw!`); `Play again` offered; activating it clears all 9 cells, sets
+  `Your turn (X)`, and removes the button.
+
+- [ ] S-86: **Targeted + full gates.** `pnpm --filter @fredo/ui exec vitest run
+  src/shared/components/companion/features/tictactoe/__tests__/TicTacToe.gameplay.test.tsx`;
+  `pnpm --filter @fredo/ui exec vitest run
+  src/shared/components/companion/__tests__/FredoCompanion.devMode.test.tsx`; `pnpm --filter @fredo/ui build`.
+  **Expected:** the new deterministic suite's rows (occupied / out-of-range / malformed / capture-fail
+  / model-fail / outcomes / `Play again`) execute and pass (non-zero executed count — a filter that
+  selects nothing is a FAIL, G-435); the devMode TicTacToe pins pass; zero TS errors.
