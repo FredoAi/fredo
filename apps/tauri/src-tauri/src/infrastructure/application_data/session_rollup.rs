@@ -13,7 +13,8 @@
 //! - `visibleTurnCount` = non-subagent chat rows that are NOT transitional
 //!   (`state ∈ terminalStates` AND `trim(coalesce(agentReply,'')) = ''` — the
 //!   `isTransitionalTurn` rule, `rowDerivation.ts:224-239`).
-//! - `userDispatchCount` = non-subagent tool rows with `toolName='task'` whose
+//! - `userDispatchCount` = non-subagent tool rows with an accepted dispatch
+//!   tool name (`subagent` / `task`, `SUBAGENT_DISPATCH_TOOL_NAMES`) whose
 //!   `toolInputJson.subagent_type ?? .agent` ∉ `excludeDispatchNames`
 //!   (`rowDerivation.ts:212`, `sessionMeta.ts:120-138`).
 //! - `startedAtNs` = min NON-NULL chat `startedAtNs`.
@@ -72,7 +73,8 @@ pub const CHAT_ROW_COUNT: &str = "chatRowCount";
 pub const NON_SUBAGENT_CHAT_ROW_COUNT: &str = "nonSubagentChatRowCount";
 /// Non-subagent, non-transitional chat rows.
 pub const VISIBLE_TURN_COUNT: &str = "visibleTurnCount";
-/// Non-subagent `task` rows whose dispatch name is not excluded.
+/// Non-subagent dispatch-tool rows (`subagent` / `task`) whose dispatch name
+/// is not excluded.
 pub const USER_DISPATCH_COUNT: &str = "userDispatchCount";
 /// Raw `userMessage` of the earliest non-blank chat row.
 pub const DERIVED_NAME: &str = "derivedName";
@@ -323,7 +325,11 @@ pub fn compute_facts(group: &RollupGroup, config: &SessionRollupProjection) -> S
         if tool.is_subagent == Some(true) {
             continue;
         }
-        if tool.tool_name.as_deref() != Some("task") {
+        if !tool
+            .tool_name
+            .as_deref()
+            .is_some_and(telemetry_domain::attrs::is_subagent_dispatch_tool)
+        {
             continue;
         }
         let excluded = dispatch_name(tool.tool_input_json.as_deref()).is_some_and(|name| {

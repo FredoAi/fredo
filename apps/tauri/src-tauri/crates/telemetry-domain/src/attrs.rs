@@ -21,12 +21,15 @@ use crate::event::EventState;
 // `pub(crate)`: the RTDB IngestClassifier reuses the SAME verified extract
 // paths — one source of truth for the attribute keys.
 //
-// Spec #3201 ST-3 — the crate's public surface is DELIBERATELY seven items, and
+// Spec #3201 ST-3 — the crate's public surface is DELIBERATELY kept minimal, and
 // the rule is set equality, not a count: the `pub` set must equal, by name, the
 // set that the files REMAINING in the platform import (`rtdb/store.rs`,
-// `application_data/session_rollup.rs`, `rtdb/backfill.rs`). Those seven are
-// `PROVIDER_UNKNOWN`, `resolve_op_name`, `ATTR_CONVERSATION_ID`,
+// `application_data/session_rollup.rs`, `rtdb/backfill.rs`). Spec #3201's seven
+// are `PROVIDER_UNKNOWN`, `resolve_op_name`, `ATTR_CONVERSATION_ID`,
 // `CC_ATTR_SESSION_ID`, `OP_CHAT_CANON`, `OP_SESSION`, `OP_TOOL_PREFIX`.
+// Spec #3464 adds the dispatch-tool vocabulary (`SUBAGENT_DISPATCH_TOOL_NAMES`,
+// `is_subagent_dispatch_tool`) — one shared Rust definition consumed by both
+// the ingest classifier and the session rollup.
 // Everything else stays `pub(crate)`. `resolve_provider_token` is NOT among them:
 // its only call site is inside this file, and it appears outside it only in doc
 // comments, so widening it would be over-widening — the one failure mode AC1's
@@ -78,8 +81,9 @@ pub(crate) const CC_ATTR_PROMPT_FLAT: &str = "prompt";
 pub(crate) const CC_ATTR_RESPONSE_TEXT: &str = "response_text";
 
 // ── Fredo-native child-completion flat keys (Spec #2745 R-2) ─────────────────
-// Emitted by the plugin onto the parent's `fredo.tool.task` span at child-
-// session completion (apps/opencode-plugin/src/telemetry-constants.ts,
+// Emitted by the plugin onto the parent's dispatch-tool span (`fredo.tool.subagent`
+// / `fredo.tool.task`) at child-session completion
+// (apps/opencode-plugin/src/telemetry-constants.ts,
 // `childCompletionAttrs`). Deliberately NOT `gen_ai.*` — the OTel GenAI
 // registry is the source of truth for gen_ai.* keys and defines no
 // child-completion aggregate keys. `otlp_attrs_to_payload` preserves them
@@ -272,6 +276,22 @@ pub(crate) fn is_subagent_span(attrs: &Map<String, Value>) -> bool {
             .and_then(|v| v.as_str())
             .map(|s| s == "subagent")
             .unwrap_or(false)
+}
+
+/// The closed set of tool names that represent a subagent dispatch
+/// (Spec #3464 R-3.1). Ordered: the live OpenCode tool first, the legacy
+/// `task` tool second.
+///
+/// ONE Rust definition shared by the ingest classifier
+/// (`classifier/agent.rs`) and the session rollup
+/// (`application_data/session_rollup.rs`) so the two layers cannot diverge
+/// (NFR-6). The cross-layer drift test also reads this declaration as text.
+pub const SUBAGENT_DISPATCH_TOOL_NAMES: [&str; 2] = ["subagent", "task"];
+
+/// Exact membership in [`SUBAGENT_DISPATCH_TOOL_NAMES`] — case-sensitive, no
+/// prefix/substring matching, no trimming. `"subagent"` and `"task"` only.
+pub fn is_subagent_dispatch_tool(tool: &str) -> bool {
+    SUBAGENT_DISPATCH_TOOL_NAMES.contains(&tool)
 }
 
 /// Convert an OTLP attribute key-value array to a serde_json map.
@@ -619,7 +639,8 @@ pub(crate) fn otlp_attrs_to_payload(
     // Spec #2745 R-2 (ST-3): project the fredo-native child-completion flat
     // keys (child_session_id / child_agent / child_total_tokens /
     // child_total_cost_usd / child_total_messages — emitted by the plugin
-    // onto the parent's `fredo.tool.task` span at child-session completion)
+    // onto the parent's dispatch-tool span (`fredo.tool.subagent` /
+    // `fredo.tool.task`) at child-session completion)
     // onto canonical camelCase payload keys consumed by the Mission Monitor
     // SubagentNode builder. Present ONLY when the span carried the flat
     // attr — absent keys stay absent (the frontend degrades to
@@ -975,7 +996,8 @@ mod tests {
 
     #[test]
     fn child_completion_flat_keys_projected_to_canonical_payload() {
-        // A parent `fredo.tool.task` span carrying the full ST-2 child-completion
+        // A parent dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`)
+        // carrying the full ST-2 child-completion
         // snapshot as flat fredo-native attributes must project them onto the
         // canonical camelCase payload keys read by the Mission Monitor
         // SubagentNode builder (childSessionId/childAgent/childTokens/childCost/

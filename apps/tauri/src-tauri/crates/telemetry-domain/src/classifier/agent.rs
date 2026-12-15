@@ -17,9 +17,9 @@ use serde_json::Value;
 use super::relationship::is_internal_tool_execution_agent;
 use super::{attr_f64, attr_i64, attr_str, rfc3339_now, row_state_of};
 use crate::attrs::{
-    extract_messages_text, is_subagent_span, otlp_attrs_to_map, otlp_attrs_to_payload,
-    req_11_event_state_from_span, resolve_op_name, resolve_provider_token, row_event_state_from_op,
-    ATTR_CONVERSATION_ID, ATTR_INPUT_MESSAGES, ATTR_TOOL_CALL_ARGUMENTS,
+    extract_messages_text, is_subagent_dispatch_tool, is_subagent_span, otlp_attrs_to_map,
+    otlp_attrs_to_payload, req_11_event_state_from_span, resolve_op_name, resolve_provider_token,
+    row_event_state_from_op, ATTR_CONVERSATION_ID, ATTR_INPUT_MESSAGES, ATTR_TOOL_CALL_ARGUMENTS,
     ATTR_USAGE_INPUT_TOKENS, ATTR_USAGE_OUTPUT_TOKENS,
     CC_ATTR_PROMPT_FLAT, CC_ATTR_SESSION_ID, CC_ATTR_SESSION_PARENT_ID, CC_ATTR_TOOL_INPUT,
     MAP_CAPACITY, OP_CHAT_CANON, OP_SESSION, OP_TOOL_PREFIX, PROVIDER_COPILOT_CLI,
@@ -243,20 +243,31 @@ impl super::IngestClassifier {
             }
         }
 
-        // Bug 1 (Spec #633): capture the task instruction for task tool spans
-        // (keyed by the dispatching parent session).
-        if op_name == "tool.task" {
+        // Bug 1 (Spec #633): capture the dispatch instruction for
+        // subagent-dispatch tool spans (keyed by the dispatching parent
+        // session). Spec #3464 R-3.1: the tool gate is the ONE shared Rust
+        // predicate (live `subagent` / legacy `task`).
+        if op_name
+            .strip_prefix(OP_TOOL_PREFIX)
+            .is_some_and(is_subagent_dispatch_tool)
+        {
             let tool_input_str = merged
                 .get(ATTR_TOOL_CALL_ARGUMENTS)
                 .and_then(|v| v.as_str())
                 .or_else(|| merged.get(CC_ATTR_TOOL_INPUT).and_then(|v| v.as_str()));
             if let Some(input_json) = tool_input_str {
                 if let Ok(parsed) = serde_json::from_str::<Value>(input_json) {
-                    if let Some(instr) = parsed
-                        .get("task")
-                        .or_else(|| parsed.get("instruction"))
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
+                    // Spec #3464 R-1.3: ordered non-empty-string chain —
+                    // live args key `prompt` first, then `description`, then
+                    // the legacy `task` / `instruction` keys.
+                    if let Some(instr) = ["prompt", "description", "task", "instruction"]
+                        .iter()
+                        .find_map(|key| {
+                            parsed
+                                .get(*key)
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                        })
                         .map(|s| s.to_string())
                     {
                         if let Ok(mut map) = self.pending_task_instructions.lock() {
