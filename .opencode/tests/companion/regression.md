@@ -2032,3 +2032,68 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   **Mutation that MUST redden it:** move `REPLY_AVATAR_CLEARANCE` below 14 → F-326/R-120 redden.
   - **Edge:** the `hasSubjectRow:false` branch retained for pure-function generality; `composerMaxHeight()`
     (160/184) unchanged in shape.
+
+---
+
+## #3462 extension — the Tic-Tac-Toe fix must not disturb the companion (G-136)
+
+> Spec **#3462** repairs the Tic-Tac-Toe move loop and the never-wedge guarantee. The existing
+> Tic-Tac-Toe layout/theme, the #2854 terminal-outcome behavior, the companion gestures/presence
+> and the persisted keys are NON-GOALS. R-1..R-120 remain in force. Row-id range reserved at tip
+> `07e4aa72` (PROVISIONAL per G-549). **Verification policy: live.**
+
+- [ ] **R-121 — Tic-Tac-Toe layout/theme preserved (non-goal: redesign).**
+  Open TicTacToe (double-click); measure `[data-testid="fredo-game-bubble"]` exactly **208×268**
+  (R-42/R-49), the `SimpleGrid` width **174 px** and the **9 cells 56×56** (R-49/R-42); inspect
+  computed colours in light and dark; static-grep the changed `tictactoe/**` files for
+  `#[0-9a-fA-F]{3,8}` / `rgba(` / `rgb(` / `hsla(` / `var(--x)NN`.
+  **Expected:** the bubble 208×268; grid 174 px; 9 × 56×56 cells; no NEW hardcoded colour literal in
+  the changed files (pre-existing `tictactoe.css` literals and the shipped `blue.300`/`red.400` cell
+  marks are the baseline; any new control uses theme tokens/`tint()`); the status text stays inside
+  the bubble (no overflow).
+  **FAIL if:** a dimension moves, a new colour literal lands, or the game card overflows.
+  **Mutation that MUST redden it:** change a cell to 60 px or add `#ffffff` → reddens.
+  - **Edge:** light + dark; the S1–S3 resting states (the UI/UX matrix has no S4 error state under the binding mechanism).
+
+- [ ] **R-122 — #2854 terminal-outcome behavior preserved (`onOutcome` exactly once per game).**
+  Read `TicTacToe.tsx:42-52` + `CompanionEntity.tsx:2745-2763`; drive a terminal outcome (scripted
+  decision) and, with the avatar sampler, confirm `data-state="happy"` renders for the
+  `HAPPY_HOLD_MS` hold (`CompanionEntity.tsx:167`) then idle; press `Play again` and drive a second
+  terminal outcome.
+  **Expected:** `onOutcome` fires exactly once per game (no duplicate `happy`); the `happy`
+  expression still renders on X win / O win / draw (F-34's claim); the ref guard re-arms on reset so
+  game 2 fires once too; the `onDoneStreaming` hold (`TALK_HOLD_MS`, `:168`, armed at `:2738-2743`)
+  is cleared (no fighting timers); both symbols byte-unchanged.
+  **FAIL if:** a duplicate fire, a missing `happy`, a stuck `happy`, or game 2's outcome not firing.
+  **Mutation that MUST redden it:** remove the `outcomeFiredRef` reset → game 2's outcome never fires.
+  - **Edge:** the outcome fired while a teleport is in flight (the existing `isTeleportingRef` guard
+    must be unchanged); a draw outcome.
+
+- [ ] **R-123 — companion gestures/presence/persisted keys untouched.**
+  Exercise single-click joke, double-click TicTacToe (250 ms discriminator, no stray joke),
+  Ctrl+right-click teleport (same/cross window), a short-timeout auto-return with the game open
+  (`isInUse` suppression), and read the persisted `Fredo_companion_*` keys.
+  **Expected:** parity with R-21/R-33/R-43/R-60/R-68/R-117 — the double-click still opens the game
+  and fires no joke; the open game still suppresses auto-return (F-24); a teleport closes the game
+  bubble cleanly (E-9); no new persisted key is written.
+  **FAIL if:** a gesture stops working, a stray joke fires, auto-return hides the companion while the
+  game is open, or a new `Fredo_companion_*` key appears.
+  - **Cross-ref:** `.opencode/tests/companion/regression.md` R-21/R-42/R-49/R-68/R-117;
+    `.opencode/tests/window-manager/exploratory.md` E-14.
+
+- [ ] **R-124 — existing pins green + build gates; no new static `@tauri-apps/api` import.**
+  Run `pnpm --filter @fredo/ui exec vitest run src/shared/components/companion/__tests__/FredoCompanion.devMode.test.tsx`
+  (the TicTacToe cases), `…/CompanionEntity.dispatch.test.tsx`
+  (`a DOUBLE click still only toggles the TicTacToe bubble and opens no composer`),
+  `…/replyProtection.test.ts`
+  (`leaves the TicTacToe card handling unchanged (no reply region, board reachable)`),
+  `pnpm --filter @fredo/ui test:run` (full), `pnpm --filter @fredo/ui build`.
+  **Expected:** all green, zero TS errors, no new `#[allow]` (no Rust touched); the existing
+  assertions' MEANING preserved (a dev no-op fallback still yields a legal empty-cell O; if the
+  fallback CHOICE changes, the pin is RE-POINTED, not deleted — G-513/G-555); no static
+  `@tauri-apps/api` import added (`TauriAdapter.ts` only).
+  **FAIL if:** a pin deleted/weakened, a build error, a static Tauri import.
+  **Mutation that MUST redden it:** delete the `FredoCompanion.devMode` TicTacToe case → reddens.
+  - **Cross-link:** `.opencode/tests/companion/functional.md` F-340..F-364 (this spec's rows);
+    F-8/F-33/F-34 (existing TicTacToe claims); `exploratory.md` E-26 (the pre-existing finding this
+    spec closes), E-124..E-127 (this spec's probes).
