@@ -6376,3 +6376,352 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **FAIL if:** no live rendered receipt, or a blank/stale `telemetry_spans` result.
   **A static-only PASS with no live receipt is a FALSE PASS** under the live policy.
   - **Edge:** re-run the receipt on the tested tip; keep output verbatim in `## Tests Runs`.
+
+---
+
+## #3462 extension — Tic-Tac-Toe gameplay reliability (the companion turn must never wedge)
+
+> **Issue #3462** (revises #2854): after the player places X, the companion must reliably place a
+> legal O and never leave the board disabled on `Companion's turn (O)`. Rows **F-340..F-364** mirror
+> the plan's QA Plan table 1:1 (`R1-A`..`R5-C`, `R6`, `LIVE`, `A11Y-*`, `UIUX-PIN`, `NFR-1`).
+> **Row-id range reserved at tip `07e4aa72` (PROVISIONAL per G-549)** — re-read the live tails before
+> promotion; a collision is re-cut old→new with the shift recorded.
+> **Verification policy: live** — the user-observable gameplay is driven on the served desktop app;
+> the deterministic decision/failure fixtures are driven at the **seam** tier through the SHIPPED
+> seams `adapterBridge.setInvoke` (`apps/ui/src/main.tsx:39`) and `adapterBridge.setLlmChatWithImage`
+> (`apps/ui/src/main.tsx:41`), and each seam row states what production supplies (`TauriAdapter.invoke`
+> → `capture_screen_region`; `TauriAdapter.llmChatWithImage` → `llm_chat_with_image`). A seam row is
+> NOT a live row; the live receipt is **F-359**.
+> **Observables (from the tree at the plan tip):** the status text is the `<Text>` in
+> `.tictactoe-container` (`TicTacToe.tsx:151-154`) — exact strings `Your turn (X)`,
+> `Companion is thinking…`, `Companion's turn (O)`, `You win! 🎉`, `Companion wins!`,
+> `It's a draw!` (`TicTacToe.tsx:138-148`); the board is the `SimpleGrid` of 9 `Box` cells 56×56 in a
+> 174 px grid (`TicTacToeBoard.tsx:13-41`), clickable only when `!cell && !disabled`
+> (`TicTacToeBoard.tsx:27`); the game bubble is `[data-testid="fredo-game-bubble"]`
+> (`SpeechBubble.tsx:104`); the avatar state is `.fredo-companion-avatar[data-state]`
+> (`CompanionEntity.tsx:2978`) — the TicTacToe LLM wait renders `thinking`
+> (`CompanionEntity.tsx:2714-2722`); the `Play again` control is the Chakra `<Button>` rendered only
+> when `winner` (`TicTacToe.tsx:161-165`). **UI/UX state matrix (`## UI/UX Expert`, direction
+> Glass Card Turn Loop; S4 removed at convergence):** resting states S1 (`Your turn (X)`, board
+> enabled) / S2 (`Companion is thinking…`, board disabled — the WHOLE in-flight window) / S3 (the
+> three terminal sentences + `Play again`); the label `Companion's turn (O)` is retired as a visible
+> resting label (defensive branch only, unreachable in any settled state); the recoverable-error
+> state (S4) is NOT built — under the binding hybrid mechanism (`makeCompanionMove(preferredIndex,
+> token)` always resolves a legal O on an empty cell) AC3 takes its **legal-move arm** for every
+> failure class; `Play again` is the only action control and resets to S1.
+> **Deterministic harness (TD-1):** the new unit suite
+> `apps/ui/src/shared/components/companion/features/tictactoe/__tests__/TicTacToe.gameplay.test.tsx`
+> (shipped by **ST-2** — the `TicTacToe.tsx` sub-task per the plan's TD-1 — and exercising ST-1's
+> `useGameState` live-state contract) renders the REAL component under
+> jsdom (the `renderWithChakra` + `adapterBridge` harness pattern of `FredoCompanion.devMode.test.tsx`)
+> and scripts decisions through `adapterBridge.setLlmChatWithImage` (emit token(s) then `onDone`;
+> reject; or hold `onDone` to sample the thinking state) and `adapterBridge.setInvoke`
+> (resolve/reject `capture_screen_region`). Run:
+> `pnpm --filter @fredo/ui exec vitest run src/shared/components/companion/features/tictactoe/__tests__/TicTacToe.gameplay.test.tsx`.
+> **Defect-world control (G-476/G-520):** the pre-fix tree closes over the pre-move `board` in
+> `triggerCompanionMove` (`TicTacToe.tsx:54-124`), so a decision naming the just-played cell 0 passes
+> the stale `board[idx] === null` guard (`TicTacToe.tsx:101`) and `makeCompanionMove` rejects it
+> silently (`useGameState.ts:55`), leaving `currentTurn='O'` and the board disabled
+> (`TicTacToe.tsx:159`) — status stays `Companion's turn (O)` with no O. Every row below states the
+> reading that only the defect produces; a run that cannot distinguish that world is a FAILED row,
+> never a PASS.
+
+- [ ] **F-340 (R1-A / AC1) — after the player places X, the companion places a legal O on an empty cell (live).**
+  **Steps:** Companion ON, managed engine ready; double-click `.fredo-companion-avatar` to open
+  TicTacToe; confirm status `Your turn (X)` and 9 empty cells; click an empty cell (e.g. cell 4);
+  sample the 9 cell text nodes every 100 ms until the companion turn settles (the status leaves
+  `Companion is thinking…`).
+  **Expected:** the clicked cell reads `X`; exactly ONE other cell reads `O`, at an index that was
+  empty before the X; no cell ever carries two marks; the board has exactly 1 `X` + 1 `O`.
+  **Evidence class:** `live` (user action → `handleCellClick` → `makePlayerMove` →
+  `triggerCompanionMove` → `capture_screen_region` (`TicTacToe.tsx:69`) → `llmChatWithImage` (`:89`)
+  → `makeCompanionMove`). Tree condition: served app on the spec tip.
+  **FAIL if:** after settle the board shows only the X (no O) — the pre-fix wedge reading — or the O
+  sits on the X cell, or more than one O appears. Record the settled DOM + screenshot.
+  - **Edge:** any empty cell (corners, edges, centre); first move and later moves; first-ever game.
+
+- [ ] **F-341 (R1-B / AC1) — the turn returns, status is `Your turn (X)`, and the board is interactive again (live).**
+  **Steps:** after F-340's settle read the status text, then click a second empty cell.
+  **Expected:** status text is exactly `Your turn (X)`; the second click places X in the clicked cell
+  (input accepted again); the status then enters the thinking/decision state — never stays
+  `Companion's turn (O)`.
+  **FAIL if:** the status remains `Companion's turn (O)`, or the second click places nothing (board
+  disabled). **Evidence class:** `live`.
+  - **Edge:** non-terminal move; the move after a recovered/rejected decision (R3).
+
+- [ ] **F-342 (R2-A / AC2) — the thinking state is shown across the whole in-flight window (seam hold + live sampling).**
+  **Steps:** from the X click, sample `.fredo-companion-avatar[data-state]` + the status text every
+  ≤ 50 ms until the decision settles; **seam tier** holds `onDone` (never/delayed) so the wait is
+  observable. Production supplies `adapterBridge.setLlmChatWithImage` registered at
+  `apps/ui/src/main.tsx:41` (TauriAdapter → `llm_chat_with_image`).
+  **Expected:** across the whole S2 window (from the X click through settle, including the 200 ms
+  pre-capture beat) the status reads exactly `Companion is thinking…` AND the avatar carries
+  `data-state="thinking"` at the same sampled instant (F-33 owns the avatar-side claim; read at the
+  same instant); the retired label `Companion's turn (O)` is never a visible state in that window.
+  **FAIL if:** no sample shows `Companion is thinking…` or `data-state="thinking"` during the wait,
+  or the status reads `Companion's turn (O)` before thinking starts (a disabled non-thinking
+  non-terminal frame is a FAIL per the UI/UX state matrix).
+  **Evidence class:** `seam` (+ live sample); record the (t, status, data-state) table in the POSTED
+  `## Tests Runs`.
+  - **Edge:** a fast live decision (the seam hold is the deterministic control); a thinking state
+    that outlives the settle is a finding (F-344).
+
+- [ ] **F-343 (R2-B / AC2) — the board is temporarily disabled while the companion decides (seam hold + live).**
+  **Steps:** while the decision is held, click an empty cell; read the 9 cells + the status.
+  **Expected:** the click places NO X (board content unchanged); status stays `Companion is thinking…`;
+  after the decision settles the board is interactive again (F-341).
+  **FAIL if:** a click during the decision places a second X or starts a second companion decision
+  (two O-moves). **Evidence class:** `seam` (+ live sample).
+  - **Edge:** click the same cell / a different cell; rapid clicks; a click inside the 200 ms
+    pre-capture delay (`TicTacToe.tsx:132`).
+
+- [ ] **F-344 (R2-C / AC2) — once the decision completes, no permanently disabled `Companion's turn (O)` state remains (live + seam).**
+  **Steps:** after the decision settles (any outcome), read the status and try one empty-cell click;
+  repeat across ≥ 5 companion turns.
+  **Expected:** after settle the status is a settled resting state of the UI/UX matrix — `Your turn (X)`
+  (S1) or a terminal outcome text (S3) — and NEVER the retired `Companion's turn (O)` (the Architect
+  keeps that branch reachable only defensively and unreachable in any settled state); if S1 an
+  empty-cell click places X; no disabled state remains.
+  **FAIL if:** the status stays `Companion's turn (O)` with the thinking flag false, or the board
+  ignores clicks (disabled) — the pre-fix reading. **Evidence class:** `live`; record the per-turn
+  status sample table.
+  - **Edge:** settle after a legal decision; after a rejected/occupied decision (F-345); after a
+    capture/model failure (F-348/F-349) — still a legal O then S1 or S3; back-to-back turns.
+
+- [ ] **F-345 (R3-A / AC3) — an occupied-cell decision never wedges (seam).**
+  **Steps:** script the decision to name an OCCUPIED cell — X already at 0 and, separately, an O
+  already at 0 — e.g. X at cell 0 → decision `0`.
+  **Expected:** **legal-move arm (binding mechanism):** the companion places O on an EMPTY cell; the
+  turn returns to the player (`Your turn (X)`, board interactive) unless that O ends the game (then
+  S3); no cell holds two marks; never a disabled `Companion's turn (O)` board.
+  **FAIL if:** no O appears and the status stays `Companion's turn (O)` / the board stays disabled
+  (the pre-fix reading: stale `board[0] === null` passes `TicTacToe.tsx:101`, then
+  `useGameState.ts:55` drops the move silently). **Evidence class:** `seam`.
+  - **Edge:** just-played cell vs O-occupied cell; decision names the last O cell; repeated occupied
+    decisions.
+
+- [ ] **F-346 (R3-B / AC3) — an out-of-range decision never wedges (seam).**
+  **Steps:** script decisions `9`, `42`, `-1`, `x3` (out-of-range / multi-digit / negative / embedded).
+  **Expected:** **legal-move arm (binding mechanism):** each resolves a legal O on an empty cell
+  against the live board (the preferred cell if legal, else the first empty); the turn returns
+  (`Your turn (X)`) unless the O ends the game (S3); never a disabled `Companion's turn (O)` board.
+  Note `42` parses its first digit `4` under the current `.match(/\d/)` (`TicTacToe.tsx:98`) —
+  record the cell chosen.
+  **FAIL if:** the game wedges with no O, an O lands on an occupied cell, or the board is left
+  disabled on `Companion's turn (O)`. **Evidence class:** `seam`.
+  - **Edge:** digits > 8; multi-digit; leading non-digit text containing a digit.
+
+- [ ] **F-347 (R3-C / AC3) — a malformed response never wedges (seam).**
+  **Steps:** script decisions `""` (empty), `"center"` (no digit), `"   "` (whitespace), a pure
+  punctuation line.
+  **Expected:** **legal-move arm (binding mechanism):** same as F-346 — a legal O on an empty cell,
+  the turn returns unless the O ends the game, never a disabled `Companion's turn (O)` board.
+  **FAIL if:** a wedge with no O, or an O on an occupied cell. **Evidence class:** `seam`.
+  - **Edge:** empty accumulated (invoke rejected → `onDone`); whitespace-only; an error line with no
+    digit.
+
+- [ ] **F-348 (R3-D / AC3) — a screen-capture failure never wedges (seam).**
+  **Steps:** stub `adapterBridge.setInvoke` so `capture_screen_region` rejects, and separately
+  resolves `undefined` / `''`. Production supplies `adapterBridge.setInvoke` at
+  `apps/ui/src/main.tsx:39` (TauriAdapter.invoke → command `capture_screen_region`).
+  **Expected:** **legal-move arm (binding mechanism):** a failed capture still settles with a legal
+  O on an empty cell; the turn returns unless the O ends the game; never a disabled
+  `Companion's turn (O)` board; a failed capture is not mistaken for a settled decision that leaves
+  the turn with O.
+  **FAIL if:** no O appears and the board stays disabled with status `Companion's turn (O)`.
+  **Evidence class:** `seam`.
+  - **Edge:** rejected promise; `undefined` return (`TicTacToe.tsx:76` throw); empty string; a slow
+    rejection.
+
+- [ ] **F-349 (R3-E / AC3) — a model-call failure never wedges (seam).**
+  **Steps:** script `llmChatWithImage` to reject; and separately the shipped error channel: the
+  invoke `llm_chat_with_image` rejects (TauriAdapter catches → `finish()` → `onDone` with no tokens,
+  `TauriAdapter.ts:260-265`), and an `llm-error` line delivered as a token then `onDone`
+  (`TauriAdapter.ts:251-254`).
+  **Expected:** **legal-move arm (binding mechanism):** same as F-348 — a legal O on an empty cell,
+  the turn returns unless the O ends the game, never a disabled `Companion's turn (O)` board; the
+  rejection is handled (no uncaught/unhandled error).
+  **FAIL if:** a wedge with no O, an O on an occupied cell, or an uncaught/unhandled rejection.
+  **Evidence class:** `seam`.
+  - **Edge:** reject before any token; reject after a partial digit token; an error line with a digit
+    in it; `onDone` with empty accumulated.
+
+- [ ] **F-350 (R3-F / AC3 legal-move arm, single-arm end-to-end check for every failure class — recoverable-error arm INERT) (seam + live).**
+  **Steps:** for each F-345..F-349 failure class confirm the legal-move arm end to end (one
+  consistency table, same result as the per-class rows). Live failure lever: with the companion
+  ready, stop the managed engine (`window.__TAURI__.core.invoke('stop_llama_server')`, the E-27
+  lever; restore with `launch_llama_server`) and play a move.
+  **Expected:** **every F-345..F-349 class settles with a legal O on an empty cell** — the card goes
+  to S1 (`Your turn (X)`) or S3 (terminal outcome) — never a disabled `Companion's turn (O)` board,
+  never an error state. **Recoverable-error arm: INERT / UNREACHABLE — record, do not test as a
+  branch.** Under the binding mechanism (`makeCompanionMove(preferredIndex, token)` always resolves a
+  legal O for every failure class) and under its own predicate (a non-terminal board always has an
+  empty cell), no non-terminal board can be left with no legal O; S4 (`⚠ Companion couldn't move.` +
+  `Try again` + `Play again`) is not built, and no error copy / `Try again` control exists to assert.
+  **FAIL if:** any failure class leaves no O (pre-fix wedge; a catch that sets
+  `(error — picking random move)` at `TicTacToe.tsx:118` and makes no move), an O lands on an
+  occupied cell, or an S4/`Try again` control appears (the contract does not build it).
+  **Evidence class:** `seam` (+ live where the lever runs).
+  - **Edge:** every F-345..F-349 class; the stopped-engine live leg (legal O fallback); the
+    per-class table names the resolved cell.
+
+- [ ] **F-351 (R4-A / AC4) — the player-win outcome is displayed with `Play again` (seam).**
+  **Steps:** script decisions so X completes a winning line (e.g. X at 0,1,2 with O elsewhere —
+  decisions `4`, `8`).
+  **Expected:** status reads exactly `You win! 🎉`; the `Play again` control is offered (present and
+  named).
+  **FAIL if:** the outcome text is wrong/absent or `Play again` is missing. **Evidence class:** `seam`.
+  - **Edge:** a win on the player's move (no companion decision needed); row / column / diagonal.
+
+- [ ] **F-352 (R4-B / AC4) — the companion-win outcome is displayed with `Play again` (seam).**
+  **Steps:** script decisions so O completes a winning line.
+  **Expected:** status reads exactly `Companion wins!`; `Play again` is offered; no extra O lands
+  after the win.
+  **FAIL if:** the text is wrong/absent, or the board accepts further moves after a terminal
+  outcome. **Evidence class:** `seam`.
+  - **Edge:** a win on the companion's move; the last empty cell.
+
+- [ ] **F-353 (R4-C / AC4) — the draw outcome is displayed with `Play again` (seam).**
+  **Steps:** script decisions to fill all 9 cells with no winner.
+  **Expected:** status reads exactly `It's a draw!` (apostrophe as shipped); `Play again` is offered.
+  **FAIL if:** the text is wrong/absent or `Play again` is missing. **Evidence class:** `seam`.
+  - **Edge:** a full board with no line; a draw completed on the last move.
+
+- [ ] **F-354 (R4-D / AC4) — activating `Play again` starts a fresh game (seam + live).**
+  **Steps:** from a terminal outcome activate `Play again`; read the 9 cells, the status and the
+  button; make a new X move.
+  **Expected:** all 9 cells are empty; status reads `Your turn (X)`; the `Play again` control is
+  gone; an empty-cell click places X and triggers a companion O on an empty cell of the FRESH board;
+  the board is interactive.
+  **FAIL if:** a mark from the finished game survives, the status is not `Your turn (X)`, the board
+  is disabled, or `Play again` is still offered. **Evidence class:** `seam` (+ live when a terminal
+  outcome is reached).
+  - **Edge:** reset after each outcome; reset twice; reset then a full second game.
+
+- [ ] **F-355 (R5-A / AC5) — repeated games never double-mark or wedge (seam).**
+  **Steps:** play ≥ 3 consecutive games through `Play again` with scripted decisions including
+  occupied-cell attempts, a win, a loss and a draw.
+  **Expected:** every game — no cell ever holds two marks; every companion O lands on an empty cell;
+  each game reaches a terminal outcome or stays playable; no game is left disabled on
+  `Companion's turn (O)`.
+  **FAIL if:** an O overwrites a mark, a game wedges, or state from game N appears in game N+1.
+  **Evidence class:** `seam`.
+  - **Edge:** rapid reset cycle; an occupied decision in game 2; the same cells across games.
+
+- [ ] **F-356 (R5-B / AC5) — rapid consecutive player moves never wedge (live + seam).**
+  **Steps:** click an empty cell; immediately (inside the 200 ms pre-capture delay and while
+  thinking) click one or more other empty cells; also double-click two cells rapidly.
+  **Expected:** exactly one X is placed (the first click's cell); the extra clicks place nothing and
+  start no second decision; after the companion's O the turn returns (`Your turn (X)`); no stale
+  state.
+  **FAIL if:** two X appear, two companion decisions run, or the board wedges. **Evidence class:**
+  `live` (+ seam with fake timers).
+  - **Edge:** a click inside the 200 ms `setTimeout` (`TicTacToe.tsx:132`); a click on an occupied
+    cell; a click after settle.
+
+- [ ] **F-357 (R5-C / AC5) — reset / stale state never wedges the fresh game (seam).**
+  **Steps:** from a terminal outcome press `Play again`; and separately hold a decision in flight
+  when `Play again`/reset happens, then let the late decision complete.
+  **Expected:** the fresh game starts empty on `Your turn (X)`; a decision resolving after the reset
+  does NOT place an O in the fresh game nor disable it; no stale state (board, winner, thinking flag)
+  from the previous game survives.
+  **FAIL if:** the late decision places an O in the new game, re-disables the board, or leaves the
+  status `Companion's turn (O)`. **Evidence class:** `seam`.
+  - **Edge:** a late `onDone` after reset; a late rejection after reset; reset while the capture
+    invoke is pending.
+
+- [ ] **F-358 (R6 — Scenario: Companion decision names the just-played cell) (seam + live).**
+  **Given** the player has just placed X in cell 0 and the companion is deciding its move;
+  **When** the companion's decision names cell 0 (now occupied): **seam** script `0` after clicking
+  cell 0; **live** repeat the reported repro (click cell 0; record the model's decision digit from
+  the stream when it names 0);
+  **Then** the companion places O on an empty cell and the turn returns to the player;
+  **And** the board is never left disabled on `Companion's turn (O)`.
+  **FAIL if:** the status stays `Companion's turn (O)` with no O placed (the exact pre-fix
+  E-26/#3462 wedged screenshot) — the seam script is the deterministic driver; the live leg records
+  the observed decision digit. **Evidence class:** `seam` (discriminating) + `live` confirmation.
+  - **Edge:** cell 0 first move; the same decision in a later turn; decision `0` when O is already
+    elsewhere.
+
+- [ ] **F-359 (LIVE receipt) — mandatory rendered-webview + `telemetry_spans` receipt (same run as the live rows).**
+  On the same run as F-340/F-341/F-342/F-344/F-356/F-358: capture a live rendered-webview receipt
+  (`tauri_webview_execute_js` DOM read of the game bubble/status/cells and/or
+  `tauri_webview_screenshot`), run `fredo emit --event-type chat --session-id e2e-3462-chat`, and
+  query `telemetry_spans` through the telemetry-query skill; keep the output verbatim in
+  `## Tests Runs`.
+  **Expected:** a genuine live rendered-webview receipt exists AND `telemetry_spans` returns a
+  NON-ZERO count with a recent `max(ingested_at)`.
+  **FAIL if:** no live rendered receipt, or a blank/stale `telemetry_spans` result. **A static-only
+  PASS with no live receipt is a FALSE PASS** under the live policy.
+  - **Edge:** re-run on the tested tip; disclose the DB port/manifest; if `psql` is refused, use the
+    named telemetry fallback and DISCLOSE.
+
+- [ ] **F-360 (A11Y-FOCUS) — focus visibility on the `Play again` Button (both presets).**
+  Keyboard-focus the interactive control the slice names (`Play again` in S3; the 9 board cells are
+  the shipped click-only `Box`es and are not changed — no keyboard-board-grid row) in BOTH shipped
+  theme presets and read the computed outline/box-shadow.
+  **Expected:** a visible focus indicator in light AND dark (judged per the single-sourced
+  `A11Y-FOCUS` definition in `docs/agentic-pipeline/playbooks/qa-expert.md`).
+  **FAIL if:** keyboard focus shows no visible ring in either preset. **Evidence class:** `live`;
+  record computed styles per preset.
+  - **Edge:** both presets; `Play again` in S3.
+
+- [ ] **F-361 (A11Y-REDUCED-MOTION) — the Tic-Tac-Toe game card under `prefers-reduced-motion: reduce`.**
+  Read the loaded CSSOM + `matchMedia('(prefers-reduced-motion: reduce)').matches`; inspect the game
+  card (`.tictactoe-container`), the `Play again` Button and the pre-existing colour-only cell hover
+  transition (`TicTacToeBoard.tsx:29`).
+  **Expected:** the slice adds NO animation or transition of its own (UI/UX state matrix: state
+  changes are instant text/markup swaps; the bubble entry stays `useReducedMotion`-gated and the
+  avatar `thinking` clip reduced) and the single-sourced `A11Y-REDUCED-MOTION` definition is met —
+  either an in-CSSOM reduce suppression for any scored transition, or the owning sub-task's
+  static/unit pin (green).
+  **FAIL if:** a NEW transition/animation still runs under reduce with no suppression in the loaded
+  CSSOM AND no owning static/unit pin. **Evidence class:** `live` + static read.
+  - **Edge:** both presets; the pre-existing cell hover transition (baseline, unchanged); the
+    `Play again` Button.
+
+- [ ] **F-362 (A11Y-TARGET-SIZE) — the named interactive Button clears the 24×24 CSS px floor.**
+  Measure the rendered rect of the `Play again` Button (do NOT score the pre-existing click-only
+  board cells or a decorative same-size element).
+  **Expected:** `Play again` ≥ 24×24 CSS px (the UI/UX section derives `Button size="xs"` at
+  32 px tall / ≥ 32 px wide); record the measured rect — judged per the single-sourced
+  `A11Y-TARGET-SIZE` definition in `docs/agentic-pipeline/playbooks/qa-expert.md`.
+  **FAIL if:** `Play again` measures < 24×24 CSS px. **Evidence class:** `live`.
+  - **Edge:** theme-independent; measure the rendered rect, not CSS declarations.
+
+- [ ] **F-363 (UIUX-PIN) — `[pin]` Glass Card Turn Loop: the rendered game card matches the pinned direction.**
+  Read the `## UI/UX Expert` `**Design direction:**` line (**Glass Card Turn Loop**) and its named
+  traits; observe the RENDERED game bubble in S1 (`Your turn (X)`), S2 (`Companion is thinking…`) and
+  S3 (each terminal sentence + `Play again`) — DOM + computed styles + screenshot, light and dark.
+  **Expected:** **Glass Card Turn Loop** observed on the rendered surface: one dark glass card inside
+  the fixed 208×268 bubble with the shipped geometry (8 px gap/padding, 174 px board, 56 px cells,
+  2 px gaps), one 32 px action-slot row, instant text/markup state swaps (zero new animation), the
+  status sentence carrying the state (text first, never colour alone), and one shipped Button
+  identity for `Play again` (no error-state control — S4 is not built); every resting state is in
+  S1–S3.
+  **fails if:** a stock Chakra card/button/board default with no direction-specific trait, or a state
+  not in the S1–S3 matrix (e.g. the wedge's face `Companion's turn (O)` with a disabled board, a
+  colour-only state, a resizing card, or an S4/`Try again` control the contract does not build),
+  satisfies the reading — the mutation that must redden it is any state that produces that reading.
+  **Note:** this row carries the exact direction name (`check-ui-surface-declared.ps1`; the cell
+  above must keep the literal **Glass Card Turn Loop** if the UI/UX pinned name is re-cut).
+  **Evidence class:** `live`.
+  - **Edge:** light + dark; S1–S3; the pin's `fails if:` observation must be observable.
+
+- [ ] **F-364 (NFR-1) — build/suite gates, console hygiene, token-native theming, geometry and #2854 outcome preserved.**
+  **Steps:** `pnpm --filter @fredo/ui build` (zero TS errors); `pnpm --filter @fredo/ui test:run` (full
+  green); read `tauri_read_logs(source="console")` after every live leg; static-grep the changed
+  `tictactoe/**` files for `#[0-9a-fA-F]{3,8}` / `rgba(` / `rgb(` / `hsla(` / `var(--x)NN`; read the
+  game-bubble/grid geometry; read `TicTacToe.tsx:42-52` + `CompanionEntity.tsx:2745-2763`.
+  **Expected:** zero TS errors; full UI suite green; no `Error:`/`Uncaught`/`Maximum update depth
+  exceeded` (no re-render loop — no effect/memo dep on array `.length` / fresh objects, #523); no NEW
+  hardcoded colour literal in the changed files (pre-existing `tictactoe.css` literals and the
+  shipped `blue.300`/`red.400` cell marks are the baseline; new controls use theme tokens/`tint()`);
+  the game bubble stays `fredo-game-bubble` **208×268**, the grid **174 px of 9 × 56×56 cells**; the
+  terminal-outcome callback still fires exactly once per game and renders `happy` for the
+  `HAPPY_HOLD_MS` hold (`CompanionEntity.tsx:167`, `:2757-2762`), the `onDoneStreaming` hold is
+  `TALK_HOLD_MS` (`:168`, `:2738-2743`) — both symbols byte-unchanged.
+  **FAIL if:** a TS error, a new colour literal, a console error, a re-render loop, a geometry move,
+  or a duplicate/missing outcome fire. **Evidence class:** static + build + live console read.
+  - **Edge:** light + dark; build after the unit run; the existing `FredoCompanion.devMode.test.tsx`
+    TicTacToe pins green.
