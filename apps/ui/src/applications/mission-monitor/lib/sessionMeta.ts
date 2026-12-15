@@ -12,7 +12,7 @@
  * hook derives names from the Chat rows' `userMessage` via `formatDerivedName`.
  */
 import type { ToolUseRow } from '../../../shared/classes/EventSubscription';
-import { rawPayload } from './rowDerivation';
+import { rawPayload, isSubagentDispatchTool } from './rowDerivation';
 import { normalizeTokenCount, normalizeCost } from './graph';
 
 /**
@@ -112,16 +112,18 @@ function parseTaskArgs(input: string): Record<string, unknown> {
   }
 }
 
-/** The session's own `task`-dispatch rows: keyed under the selected session,
- *  `task` tool only, NOT child-session activity (the `isSubagent` flag
- *  column replaces the v1 engine-level excludePayload — a parent's own task
- *  span is `false`, a child session's tools are `true`). One row per key —
- *  the row store's PK replaces the v1 last-wins dedupe. */
+/** The session's own subagent-dispatch rows: keyed under the selected session,
+ *  dispatch tools only (`subagent`, legacy `task` — via the one shared
+ *  `isSubagentDispatchTool` predicate), NOT child-session activity (the
+ *  `isSubagent` flag column replaces the v1 engine-level excludePayload — a
+ *  parent's own dispatch span is `false`, a child session's tools are `true`).
+ *  One row per key — the row store's PK replaces the v1 last-wins dedupe. */
 function sessionTaskRows(toolRows: ToolUseRow[], sessionId: string): ToolUseRow[] {
   return toolRows.filter(
     (row) =>
       row.sessionId === sessionId &&
-      row.toolName === 'task' &&
+      row.toolName !== null &&
+      isSubagentDispatchTool(row.toolName) &&
       row.isSubagent !== true,
   );
 }

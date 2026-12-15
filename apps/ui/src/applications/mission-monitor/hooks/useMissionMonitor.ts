@@ -17,6 +17,7 @@ import {
   resolveChildAnchor,
   resolveCompanionEmission,
   INTERNAL_TOOL_EXECUTION_AGENTS,
+  isSubagentDispatchTool,
   type AgentNodeEntry,
   type GraphBuilderState,
   type SubagentNodeEntry,
@@ -486,12 +487,12 @@ function associateToolCalls(
         (a, b) => (Date.parse(a.startTime ?? '') || 0) - (Date.parse(b.startTime ?? '') || 0),
       );
 
-      // #2745 ST-4 (R-3 / A-4): split `task` dispatches out of the tool list.
-      // A `task` call represents a whole delegated session — it is
-      // represented SOLELY by its SubagentNode (AC-3), never as a tool
-      // accordion item, and never double-rendered.
-      const taskCalls = callsOfParent.filter((c) => c.toolName === 'task');
-      const nonTaskCalls = callsOfParent.filter((c) => c.toolName !== 'task');
+      // #2745 ST-4 (R-3 / A-4): split subagent dispatches (`subagent`, legacy
+      // `task`) out of the tool list. A dispatch call represents a whole
+      // delegated session — it is represented SOLELY by its SubagentNode
+      // (AC-3), never as a tool accordion item, and never double-rendered.
+      const taskCalls = callsOfParent.filter((c) => isSubagentDispatchTool(c.toolName));
+      const nonTaskCalls = callsOfParent.filter((c) => !isSubagentDispatchTool(c.toolName));
 
       // ── SubagentNode path (R-1 / AC-1, gated by R-4 / AC-4) ──
       for (const taskCall of taskCalls) {
