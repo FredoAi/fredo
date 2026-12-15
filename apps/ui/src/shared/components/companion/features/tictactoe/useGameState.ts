@@ -90,13 +90,6 @@ export function useGameState(): {
   getState: () => GameState;
   makePlayerMove: (index: number) => PlayerMoveResult;
   makeCompanionMove(preferredIndex: number | null, token: CompanionTurnToken): CompanionMoveResult;
-  /**
-   * Transitional one-argument form kept while TicTacToe.tsx (ST-2) still calls
-   * makeCompanionMove(index). It performs the same live-state legality check and
-   * legal-cell resolution; only the token-staleness check is skipped because no
-   * token was supplied.
-   */
-  makeCompanionMove(preferredIndex: number | null): CompanionMoveResult;
   reset: () => void;
 } {
   const [state, setState] = useState<GameState>(() => createInitialState(0));
@@ -145,13 +138,11 @@ export function useGameState(): {
   );
 
   const makeCompanionMove = useCallback(
-    (preferredIndex: number | null, token?: CompanionTurnToken): CompanionMoveResult => {
+    (preferredIndex: number | null, token: CompanionTurnToken): CompanionMoveResult => {
       const current = stateRef.current;
 
-      if (token !== undefined) {
-        if (token.gameId !== current.gameId || token.moveSeq !== current.moveSeq) {
-          return { applied: false, cell: null, winner: current.winner, reason: 'stale' };
-        }
+      if (token.gameId !== current.gameId || token.moveSeq !== current.moveSeq) {
+        return { applied: false, cell: null, winner: current.winner, reason: 'stale' };
       }
       if (current.winner !== null) {
         return { applied: false, cell: null, winner: current.winner, reason: 'game-over' };
