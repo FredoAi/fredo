@@ -43,6 +43,14 @@
   user-select: none;
 }
 
+/* ── SubagentNode card transition (moved out of containerStyle so the
+   prefers-reduced-motion block below can suppress it — an inline style
+   outranks a normal stylesheet rule). ─────────────────────────────────── */
+
+.subagentNode {
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
 /* ── ChatNode three-section layout ──────────────────────────────────────── */
 
 .sectionDivider {
@@ -235,5 +243,14 @@
 
 .sectionUser {
   padding-left: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subagentNode {
+    transition: none;
+  }
+  .loadingDot {
+    animation: none;
+  }
 }
 
