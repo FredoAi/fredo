@@ -262,3 +262,36 @@
   regression legs.
 - `.opencode/tests/realtime-data/` — the feature-owned realtime data layer over the row store.
 - This spec's functional suite: `functional.md` F-54 + N-27.
+
+---
+
+# Mission Monitor — Regression Baseline (Spec #3464 — live `subagent` dispatch tool + full regression pass)
+
+> The dispatch-tool predicate change must restore the SubagentNode surface for the live `subagent` tool while leaving every existing Mission Monitor behaviour (especially legacy `task`) byte-identical. Run on every testing phase that touches mission-monitor, the row pipeline, or the telemetry-domain classifier/rollup.
+
+## Must NOT change (regression invariants) — Spec #3464
+
+- [ ] **R-66 (legacy `task` compatibility is binding):** every legacy `task`-shaped fixture and test stays byte-identical and green — UI `useMissionMonitor.test.ts`/`buildGraph.test.ts`/`rowDerivation.test.ts`/`sessionMeta.test.ts`, plugin `handlers/tool.test.ts:420-480` + `handlers/session.test.ts:822-870`, rollup inline tests (`session_rollup.rs:733-764`), classifier instruction capture for `tool.task`; a legacy `task` dispatch still produces the same SubagentNode payload, embedded tool list and totals.
+  - **FAIL edge:** the accepted set drops `"task"`, or a legacy fixture is edited to make a test pass, or a legacy `task` dispatch stops rendering a SubagentNode.
+- [ ] **R-67 (no Mission Monitor redesign):** no node-shape/layout/color/edge/interaction change beyond the restored SubagentNodes for `subagent` dispatches; `SubagentNodePayload` (`graph.ts:234-292`) and `ToolCallSummary` (`graph.ts:299-336`) unchanged; `INTERNAL_TOOL_EXECUTION_AGENTS = ['build','plan']` unchanged.
+  - **FAIL edge:** a styling/layout/new-node-type change slipped into the predicate edit; a payload key renamed.
+- [ ] **R-68 (emission contract unchanged):** span names (`fredo.tool.<tool>`), event names, metric names, every `gen_ai.*` key and the `child_*` flat attribute keys (`telemetry-constants.ts:73-82`) are unchanged; NO new `gen_ai.*` key introduced; `gen_ai.*` attributes match the OTel GenAI semantic conventions registry under their current names.
+  - **FAIL edge:** a renamed/added span attribute or event key; a legacy `fredo.tool.task`-only statement in docs left uncut (the plan re-cuts `docs/telemetry-reference.md:80-81` and `docs/ARCHITECTURE.md:1269-1273`).
+- [ ] **R-69 (relationship/compositing/internal-agent exclusion unchanged, #523/#509):** relationship registration + child→parent compositing (first-wins `compositedChildSessionId` stamp; a re-key never removes rows; child rows copied under the parent) and the `build`/`plan` internal tool-execution agent exclusion in `relationship.rs` are unchanged; instruction INJECTION order in `relationship.rs:220-268` unchanged.
+  - **FAIL edge:** a change to the relationship registry or the internal-agent filter under cover of the predicate fix; a `subagent` internal dispatch creating a spurious SubagentNode.
+- [ ] **R-70 (contract-trust preserved):** the UI consumes the projected single-path row/payload fields; no `??` fallback-chain cleanup and no NEW multi-path extraction introduced beyond the existing `subagent_type ?? agent` name chain and the existing `prompt ?? description ?? task ?? instruction` UI instruction chain (mirrored in the classifier capture); no v1 hydration.
+  - **FAIL edge:** a defensive fallback chain added while chasing the `subagent` rename.
+- [ ] **R-71 (no re-render-loop regression, #523):** the payload-signature pattern (`useMissionMonitor.ts:363-365,512-527`) and the reference-stable embed reconciliation (`:554-576`) are untouched; the partition uses the predicate on both sides so `callsOfParent` is fully partitioned; no `.length`/newly-created object-ref `useEffect`/`useMemo` deps; console clean (`Maximum update depth exceeded` absent) after select/switch/live patch.
+  - **FAIL edge:** a re-render loop introduced by the new dispatch partition; console loop symptom.
+- [ ] **R-72 (rollup semantics unchanged):** `qualifies()` formula (`visible_turn_count > 0 || (non_subagent_chat_row_count > 0 && user_dispatch_count > 0)`), `excludeDispatchNames` semantics, the `subagent_type ?? agent` name chain and every other rollup fact are unchanged; existing rollup inline tests stay byte-identical and green (only the tool-name filter moves to the shared predicate).
+  - **FAIL edge:** an over-broad predicate counts non-dispatch rows; a change to `qualifies()` or the internal-agent exclusion list.
+- [ ] **R-73 (session-list / renderability consistency unchanged, #2795):** session-list qualification and graph-node emission still consume the same rule; no listed session renders zero nodes once its rows have landed; no ghost session appears; `subagent` and `task` dispatch sessions qualify identically (a `subagent`-only dispatch session now qualifies — the fix, not a regression).
+  - **FAIL edge:** list qualification and `deriveRenderableSessions` disagree for `subagent` rows; a ghost regresses.
+- [ ] **R-74 (every `task`-literal consumer moved to the shared predicate — no layer left behind):** the drive test is the drift test `apps/ui/src/applications/mission-monitor/lib/__tests__/dispatchToolDrift.test.ts` (functional F-63); the regression invariant is that no consumer file retains a literal dispatch comparison and all three layer definitions declare the ordered set `["subagent", "task"]`.
+  - **FAIL edge:** a fourth consumer site or a layer definition diverges — the drift test must go red (its mutation control proves non-vacuity).
+
+## Overlapping prior-feature suites (Spec #3464)
+
+- `mission-monitor` functional F-1..F-55 / N-1..N-28 / regression R-1..R-65 / smoke S-1..S-23 / exploratory E-1..E-50 — run every unaffected leg as part of the AC4 full regression pass; the predicate change must not alter ghost/list/tool-detail/latency behaviour.
+- This spec's functional suite: `functional.md` F-56..F-68 + N-29..N-31.
+- This spec's smoke quick path: `smoke.md` S-24..S-27; exploratory probes `exploratory.md` E-51..E-56.
