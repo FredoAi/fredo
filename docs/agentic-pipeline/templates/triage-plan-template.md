@@ -176,6 +176,12 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > fail-closed unless the tester's Evidence references `telemetry_spans` (a live-query result)
 > for live-policy plans. A static PASS for a live-policy plan is a false PASS.
 >
+> **The LIVE row names the receipt's real producer.** A rendered-webview live receipt (a DOM or
+> geometry read, a screenshot) is live evidence on its own for a feature that ships no telemetry
+> producer of its own; the CLI emit path writes RTDB rows, never spans, so it is never a
+> `telemetry_spans` leg (G-256). Do not bind a non-zero spans count to an emit command — a feature
+> with no OTLP producer rides the rendered-webview receipt and says so.
+>
 > **This is the plan's ONLY verification-policy declaration** — another section describes the
 > policy by reference and never restates a class, because the machine reads every line and the
 > weaker class wins (G-007).
@@ -195,7 +201,8 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > **Perceptual a11y rows (conditional — AC1/AC4).** When the `## UI/UX Expert` section declares
 > `**Motion/chrome:** present` (or the plan's file list names any `apps/ui/` path), this table MUST
 > carry one data row per id — `A11Y-FOCUS`, `A11Y-REDUCED-MOTION`, `A11Y-TARGET-SIZE` — with the id
-> as the LEADING token of the Test-case cell. A `**Motion/chrome:** none | reason: <why>` line
+> as the LEADING token of the Test-case cell, written bare — no backticks or emphasis around it
+> (the gate reads the raw cell and refuses a wrapped id; G-619). A `**Motion/chrome:** none | reason: <why>` line
 > records the omission, so the rows are not required. The row DEFINITIONS are single-sourced in
 > `docs/agentic-pipeline/playbooks/qa-expert.md` ("### Perceptual a11y rows (single-sourced)") and
 > are NOT restated here (AC4).
