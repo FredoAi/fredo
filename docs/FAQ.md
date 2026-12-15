@@ -355,7 +355,7 @@ Since Spec #3281 the companion ships the configuration its own committed benchma
 
 ### How does the Tic-Tac-Toe AI work?
 
-The companion takes a screenshot of the board via `capture_screen_region`, sends it to the LLM with a vision prompt ("reply with single digit 0-8"), and parses the first digit from the response. Falls back to the first empty cell on error.
+The companion takes a screenshot of the board via `capture_screen_region`, sends it to the LLM with a vision prompt ("reply with single digit 0-8"), and parses the first digit from the response as a **preferred** cell. Every companion O move is validated against the authoritative live board (`useGameState` owns occupancy, turn and winner): an occupied, out-of-range or malformed cell, or a capture/model failure, falls back to a legal empty cell (the first empty cell in index order), so the companion always makes a legal O and the turn returns to you.
 
 ---
 

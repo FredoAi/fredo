@@ -639,7 +639,7 @@ apps/ui/src/
             +-- FredoCompanion.tsx  — LLM companion rendering the shared FredoAvatar (sm)
             +-- SpeechBubble.tsx    — Positionable bubble with game slot
             +-- features/
-                +-- tictactoe/      — Tic-Tac-Toe game (vision-based AI)
+                +-- tictactoe/      — Tic-Tac-Toe game (vision-assisted preferred O, validated against the live board)
 ```
 
 ### Keyboard & window system (`shared/window-system/`)
@@ -1255,8 +1255,9 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
 
 ### Tic-Tac-Toe
 - Player = X, Companion = O
-- **Vision-based AI**: screenshot of board → `capture_screen_region` → LLM vision prompt → parse digit 0-8
-- **Fallback**: first empty cell on error/invalid response
+- **Authoritative live board**: `useGameState` owns occupancy, turn and winner; companion O moves are validated against the authoritative live board — an occupied, out-of-range or malformed decision falls back to a legal empty cell (the first empty cell in index order), never an occupied cell and never a wedged board
+- **Vision-assisted preferred cell**: screenshot of board → `capture_screen_region` → LLM vision prompt → parse digit 0-8 as the preferred cell (the model's digit is not trusted unvalidated)
+- **Fallback**: a capture or model failure still settles with a legal O on an empty cell (first empty cell), clears thinking and returns the turn (or the terminal outcome)
 - Embedded in the `SpeechBubble` component's **game card** (`208×268px` fixed dimensions — a surface distinct from the two-tier text reply, which grows with its content and scrolls, #2883)
 
 ---
