@@ -33,6 +33,10 @@
 //! - The ECE relationship registry (`contract/engine.rs:53-55`):
 //!   `child_to_parent` / `parent_to_children`, cap 10 000 oldest-first
 //!   eviction, internal `build`/`plan` agent exclusion (AGENTS.md #509 rule).
+//! - Spec #3464 round-2 Fix 2 adds ONE bounded map,
+//!   `dispatch_tool_call_to_correlation` — `(parent session, tool call id)` →
+//!   the parent's dispatch tool-use correlationId, so the child's closing
+//!   `fredo.session` span can late-patch the ended dispatch row.
 //!
 //! ## Row derivation (R-4a)
 //!
@@ -152,6 +156,13 @@ pub struct IngestClassifier {
     child_to_parent: Mutex<HashMap<String, String>>,
     /// Reverse lookup — Key: parent_session_id, Value: child session IDs.
     parent_to_children: Mutex<HashMap<String, Vec<String>>>,
+
+    // ── Dispatch link (Spec #3464 round-2 Fix 2) ────────────────────────────
+    /// Key: (dispatching parent session_id, tool call id), Value: correlationId
+    /// of the parent's dispatch tool-use row. Recorded when a subagent-dispatch
+    /// tool span is classified so the child's closing `fredo.session` span can
+    /// late-patch the ended dispatch row (`child_*` completion fields).
+    dispatch_tool_call_to_correlation: Mutex<HashMap<(String, String), String>>,
 }
 
 impl IngestClassifier {
@@ -172,6 +183,7 @@ impl IngestClassifier {
             last_request_cache_read: Mutex::new(HashMap::new()),
             child_to_parent: Mutex::new(HashMap::new()),
             parent_to_children: Mutex::new(HashMap::new()),
+            dispatch_tool_call_to_correlation: Mutex::new(HashMap::new()),
         }
     }
 

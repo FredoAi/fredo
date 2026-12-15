@@ -10,6 +10,9 @@ use serde_json::Value;
 use super::{
     changed_fields, content_no_op, i64_field, nested_str, rfc3339_now, str_field,
 };
+use crate::attrs::{
+    ATTR_TOOL_CALL_ID, ATTR_TOOL_CALL_ID_FLAT, CHILD_COMPLETION_PAYLOAD_KEYS,
+};
 use crate::event::FredoEvent;
 use crate::merge::{apply_tool_use_patch, ToolUsePatch};
 use crate::rows::{RowKind, RowState, RowUpsert, ToolUseRow, TOOL_USE_FIELDS};
@@ -62,6 +65,147 @@ impl super::IngestClassifier {
             copied += 1;
         }
         copied
+    }
+
+    /// Late child-completion patch of an EXISTING parent dispatch tool-use row
+    /// (Spec #3464 round-2 Fix 2).
+    ///
+    /// The live `subagent` tool is asynchronous: its dispatch span ends before
+    /// the child session closes, so the child's own closing `fredo.session`
+    /// span is the carrier for the completion (`child_*`) attrs plus the
+    /// dispatch link. Resolve the parent's dispatch `correlation_id` — from the
+    /// classifier's `(parent session, tool call id)` map, else by scanning the
+    /// parent's persisted ToolUse rows for the matching call id — then merge
+    /// the projected camelCase child keys present in the child session span's
+    /// payload into the existing row's `raw_json` (every other key preserved).
+    ///
+    /// NEVER creates a row: a miss logs debug and returns `false`.
+    /// `apply_tool_use`'s content-no-op gate makes a re-exported child session
+    /// span a no-op.
+    pub(crate) async fn apply_child_completion_to_dispatch(
+        &self,
+        parent_session: &str,
+        tool_call_id: &str,
+        payload: &serde_json::Map<String, Value>,
+    ) -> bool {
+        if parent_session.is_empty() || tool_call_id.is_empty() {
+            return false;
+        }
+        let mut correlation = self
+            .dispatch_tool_call_to_correlation
+            .lock()
+            .ok()
+            .and_then(|m| {
+                m.get(&(parent_session.to_string(), tool_call_id.to_string()))
+                    .cloned()
+            });
+        if correlation.is_none() {
+            correlation = self
+                .find_dispatch_correlation_by_call_id(parent_session, tool_call_id)
+                .await;
+        }
+        let Some(correlation) = correlation else {
+            tracing::debug!(
+                target: "fredo::rtdb::ingest",
+                parent_session_id = %parent_session,
+                tool_call_id = %tool_call_id,
+                "child-completion late patch skipped — no dispatch row matches the call id"
+            );
+            return false;
+        };
+        let existing = match self
+            .sink
+            .get_row(RowKind::ToolUse, parent_session, &correlation)
+            .await
+        {
+            Ok(Some(RowUpsert::ToolUse(row))) => row,
+            Ok(_) => {
+                tracing::debug!(
+                    target: "fredo::rtdb::ingest",
+                    parent_session_id = %parent_session,
+                    correlation_id = %correlation,
+                    "child-completion late patch skipped — dispatch row absent"
+                );
+                return false;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    target: "fredo::rtdb::ingest",
+                    parent_session_id = %parent_session,
+                    correlation_id = %correlation,
+                    error = %e,
+                    "child-completion late patch skipped — dispatch row read failed"
+                );
+                return false;
+            }
+        };
+        let Some(mut raw) = serde_json::from_str::<Value>(&existing.raw_json)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+        else {
+            tracing::debug!(
+                target: "fredo::rtdb::ingest",
+                parent_session_id = %parent_session,
+                correlation_id = %correlation,
+                "child-completion late patch skipped — dispatch row raw_json is not a JSON object"
+            );
+            return false;
+        };
+        let mut copied = 0usize;
+        for key in CHILD_COMPLETION_PAYLOAD_KEYS {
+            if let Some(value) = payload.get(key) {
+                raw.insert(key.to_string(), value.clone());
+                copied += 1;
+            }
+        }
+        if copied == 0 {
+            return false;
+        }
+        self.apply_tool_use(ToolUsePatch {
+            session_id: Some(parent_session.to_string()),
+            correlation_id: Some(correlation),
+            updated_at: Some(rfc3339_now()),
+            raw_json: Some(Value::Object(raw).to_string()),
+            ..ToolUsePatch::default()
+        })
+        .await
+    }
+
+    /// Fallback dispatch-row lookup for [`Self::apply_child_completion_to_dispatch`]:
+    /// enumerate the parent's ToolUse rows and match each row's `raw_json` call
+    /// id (flat `tool_call_id` or the `gen_ai.tool.call.id` registry key)
+    /// against `tool_call_id`.
+    async fn find_dispatch_correlation_by_call_id(
+        &self,
+        parent_session: &str,
+        tool_call_id: &str,
+    ) -> Option<String> {
+        let keys = self
+            .sink
+            .keys_for_session(RowKind::ToolUse, parent_session)
+            .await
+            .ok()?;
+        for key in keys {
+            let Ok(Some(RowUpsert::ToolUse(row))) = self
+                .sink
+                .get_row(RowKind::ToolUse, parent_session, &key.correlation_id)
+                .await
+            else {
+                continue;
+            };
+            let Ok(raw) = serde_json::from_str::<Value>(&row.raw_json) else {
+                continue;
+            };
+            let matches = raw
+                .get(ATTR_TOOL_CALL_ID)
+                .and_then(|v| v.as_str())
+                .or_else(|| raw.get(ATTR_TOOL_CALL_ID_FLAT).and_then(|v| v.as_str()))
+                .is_some_and(|id| id == tool_call_id);
+            if matches {
+                return Some(key.correlation_id);
+            }
+        }
+        None
     }
 }
 

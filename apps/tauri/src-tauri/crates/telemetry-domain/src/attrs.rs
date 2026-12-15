@@ -30,6 +30,9 @@ use crate::event::EventState;
 // Spec #3464 adds the dispatch-tool vocabulary (`SUBAGENT_DISPATCH_TOOL_NAMES`,
 // `is_subagent_dispatch_tool`) — one shared Rust definition consumed by both
 // the ingest classifier and the session rollup.
+// Spec #3464 round-2 Fix 2 adds the two flat dispatch-link keys
+// (`ATTR_DISPATCH_TOOL_CALL_ID`, `ATTR_DISPATCH_PARENT_SESSION_ID`) — the
+// cross-layer spelling shared with the plugin's constants and the docs.
 // Everything else stays `pub(crate)`. `resolve_provider_token` is NOT among them:
 // its only call site is inside this file, and it appears outside it only in doc
 // comments, so widening it would be over-widening — the one failure mode AC1's
@@ -47,8 +50,12 @@ pub(crate) const ATTR_USAGE_CACHE_CREATION_INPUT_TOKENS: &str =
 pub(crate) const ATTR_RESPONSE_MODEL: &str = "gen_ai.response.model";
 pub const ATTR_CONVERSATION_ID: &str = "gen_ai.conversation.id";
 pub(crate) const ATTR_TOOL_NAME: &str = "gen_ai.tool.name";
+pub(crate) const ATTR_TOOL_CALL_ID: &str = "gen_ai.tool.call.id";
 pub(crate) const ATTR_TOOL_CALL_ARGUMENTS: &str = "gen_ai.tool.call.arguments";
 pub(crate) const ATTR_TOOL_CALL_RESULT: &str = "gen_ai.tool.call.result";
+/// Flat plugin-native alias for the tool-call id (`tool_call_id`, emitted
+/// beside `gen_ai.tool.call.id` on the tool span). Fallback only.
+pub(crate) const ATTR_TOOL_CALL_ID_FLAT: &str = "tool_call_id";
 pub(crate) const ATTR_AGENT_NAME: &str = "gen_ai.agent.name";
 
 // ── Spec #2932 ST-1: canonical CLI-provider attribution vocabulary ────────────
@@ -100,6 +107,31 @@ const ATTR_CHILD_INPUT_TOKENS: &str = "child_input_tokens";
 const ATTR_CHILD_CACHE_READ_TOKENS: &str = "child_cache_read_tokens";
 const ATTR_CHILD_REASONING_TOKENS: &str = "child_reasoning_tokens";
 const ATTR_CHILD_OUTPUT_TOKENS: &str = "child_output_tokens";
+
+/// The camelCase payload keys [`otlp_attrs_to_payload`] projects from the
+/// fredo-native `child_*` flat attrs (Spec #2745 R-2). ONE list shared by
+/// the projection's consumers: the classifier's late child-completion patch
+/// of the parent dispatch row copies exactly these keys (Spec #3464 round-2
+/// Fix 2), so the projection and the patch cannot diverge.
+pub(crate) const CHILD_COMPLETION_PAYLOAD_KEYS: [&str; 9] = [
+    "childSessionId",
+    "childAgent",
+    "childTokens",
+    "childCost",
+    "childMessages",
+    "childInputTokens",
+    "childCacheReadTokens",
+    "childReasoningTokens",
+    "childOutputTokens",
+];
+
+// ── Spec #3464 round-2 Fix 2: dispatch-link flat keys (child session span) ────
+// Emitted by the plugin onto the COMPLETED child's `fredo.session` span
+// together with the `child_*` completion attrs, because the live `subagent`
+// dispatch tool span has already ended when the child closes. The classifier
+// late-patches the parent's existing dispatch tool-use row from them.
+pub const ATTR_DISPATCH_TOOL_CALL_ID: &str = "dispatch_tool_call_id";
+pub const ATTR_DISPATCH_PARENT_SESSION_ID: &str = "dispatch_parent_session_id";
 
 // ── gen_ai.operation.name registry values (genai-conventions.ts:15-21) ─────────────
 const OP_NAME_SESSION: &str = "run_agent";
