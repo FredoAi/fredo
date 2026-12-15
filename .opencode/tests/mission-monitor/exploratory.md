@@ -123,3 +123,18 @@
   and interaction latency stay bounded (no full-history scan introduced by the store swap)?
 - [ ] **E-50 (console):** `tauri_read_logs(source="console")` after every probe — any `Error:` /
   `Uncaught` / `Maximum update depth exceeded` invalidates that leg's evidence (#523).
+
+---
+
+# Mission Monitor — Exploratory Probes (Spec #3464 — live `subagent` dispatch tool + full regression pass)
+
+> Unscripted edge/failure probes for the `subagent` dispatch-tool rename + regression pass. A CONFIRMED finding **promotes** to `functional.md` as a new `F-` row (keep the origin note). Real-path classes (G-088): live child-session completion, nested dispatch, mid-stream landing — fixture-only evidence is invalid where the probe is about live behaviour. **G-263 SAFETY:** every live probe is time-bounded and torn down via `dev-env.ps1`; never an unbounded run.
+
+## Probes to run beyond the script (Spec #3464)
+
+- [ ] **E-51 (future rename / similar-name drift):** feed a synthetic tool named `subagent_v2`, `Subagent`, `subagents` or `my_subagent` into the UI jsdom pin (and a `tool.subagent_v2` span into the classifier pin) — does every layer keep it as an ordinary embedded tool / reject it from dispatch counting? Then mutate ONE layer's `SUBAGENT_DISPATCH_TOOL_NAMES` to add `"spawn"` on paper and run the drift test — does it go red? (A future rename must be caught by the drift test, not silently degrade the UI.)
+- [ ] **E-52 (nested dispatch mid-stream):** in a live session, let a subagent itself dispatch a subagent (`subagent` → `subagent`) while Mission Monitor is open on the root — does the nested SubagentNode appear exactly once when the nested tool row lands, without a duplicate node or a flicker to an embedded item? Cross-check `tool_use_rows` (`is_subagent=1` child rows) at the same instant.
+- [ ] **E-53 (late child completion):** watch a `subagent` dispatch whose child session closes AFTER the SubagentNode already rendered — does the same node update in place with `childSessionId`/child totals (no duplicate node, no re-render loop, no phantom zero before the fields arrive)? Cross-check `tool_use_rows.raw_json` before/after; console clean.
+- [ ] **E-54 (rapid select/switch between dispatch-heavy and legacy/empty sessions):** toggle selection rapidly between a session with `subagent` dispatches, a session with legacy `task` dispatches, and an empty/transient session — any stale/wrong-session graph, a dispatch item appearing in the previous session's canvas, or a re-render loop? Confirm the selected session via DOM before each capture (G-035).
+- [ ] **E-55 (dispatch whose child never closes):** a `subagent` dispatch whose child session stays open / never emits a completion — does the SubagentNode still render from the dispatch-only data with its documented absent state (absent child totals, never a phantom `0`), and does the session still qualify/count? Cross-check `tool_use_rows.raw_json` for absent `child*` fields.
+- [ ] **E-56 (console check on every probe):** `tauri_read_logs(source="console")` after every probe — any `Error:` / `Uncaught` / `Maximum update depth exceeded` invalidates that leg's evidence (#523).
