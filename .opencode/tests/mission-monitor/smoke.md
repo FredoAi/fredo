@@ -56,3 +56,10 @@
 - [ ] **S-23:** `pnpm --filter @fredo/ui build` clean (zero TS errors); `cargo check --locked` +
   `cargo clippy --locked -- -D warnings` + `cargo test --locked` all green from
   `apps/tauri/src-tauri/` (a full dev-env Down first if the running `fredo.exe` locks the test binary).
+
+## Mission Monitor dispatch-tool quick path (Spec #3464)
+
+- [ ] **S-24 (app boot + feature reachable + console clean):** open Mission Monitor from the launcher on the served spec-branch tree; the session list + graph canvas render; `tauri_read_logs(source="console")` shows no `Error:` / `Uncaught` / `Maximum update depth exceeded`.
+- [ ] **S-25 (live `subagent` dispatch shows a SubagentNode):** select the live probe session `ses_d857eb02dffeXwjWLDO17tReAy` (or a freshly driven live session with a `subagent` tool call) — ≥1 SubagentNode renders for the `subagent` dispatch (with companion column, child tools and child token/cost totals when the child closed), NOT only an embedded `── TOOLS (N) ──` item. Capture a screenshot; cross-check the same-instant `tool_use_rows` `subagent` row count via the telemetry-query skill.
+- [ ] **S-26 (legacy `task` control):** a legacy `task` fixture/session still renders its SubagentNode identically (no legacy regression from the predicate change).
+- [ ] **S-27 (build/test parity):** `pnpm --filter @fredo/ui build` clean; `pnpm --filter @fredo/ui test:run` green (incl. the new `dispatchToolDrift.test.ts`); `bun test` in `apps/opencode-plugin` green (incl. `dispatch-tools.test.ts`); `cargo test --locked` in `apps/tauri/src-tauri` green (incl. `dispatch_tool_predicate.rs` + `session_rollup_dispatch.rs`); `cargo check --locked` zero warnings.
