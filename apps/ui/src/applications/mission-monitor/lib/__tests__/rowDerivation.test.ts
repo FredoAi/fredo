@@ -27,6 +27,8 @@ import {
   nsToIso,
   deriveRenderableSessions,
   sessionEmitsNodes,
+  isSubagentDispatchTool,
+  SUBAGENT_DISPATCH_TOOL_NAMES,
 } from '../rowDerivation';
 
 let seq = 0;
@@ -392,6 +394,148 @@ describe('deriveRenderableSessions / sessionEmitsNodes (Spec #2795 — shared re
     const state2 = deriveRowGraphState([a, b, ghost], []);
     expect(deriveRenderableSessions(state2).has('ghost')).toBe(false);
     expect(deriveRenderableSessions(state2).has('s1')).toBe(true);
+  });
+});
+
+describe('Spec #3464 — shared dispatch-tool predicate, renderability + negative cases (F-64, F-62, F-67, F-68)', () => {
+  it('F-64: UI predicate truth table — exact membership in ["subagent", "task"]', () => {
+    expect([...SUBAGENT_DISPATCH_TOOL_NAMES]).toEqual(['subagent', 'task']);
+    expect(isSubagentDispatchTool('subagent')).toBe(true);
+    expect(isSubagentDispatchTool('task')).toBe(true);
+    for (const name of ['bash', 'subagents', 'my_subagent', 'Task', 'task.foo', '', ' subagent ']) {
+      expect(isSubagentDispatchTool(name), JSON.stringify(name)).toBe(false);
+    }
+  });
+
+  it('F-62: deriveRenderableSessions qualifies a `subagent`-only dispatch session (and the legacy `task` control)', () => {
+    const dispatchTurn = chatRow({
+      correlationId: 'dispatch-1',
+      state: 'Response',
+      agentReply: null,
+      userMessage: 'call developer',
+    });
+    const subagentCall = toolRow({
+      sessionId: 's1',
+      correlationId: 'subagent-1',
+      toolName: 'subagent',
+      toolInputJson: JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' }),
+      toolOutputJson: 'ok',
+    });
+    const state = deriveRowGraphState([dispatchTurn], [subagentCall]);
+    expect(state.toolCallsBySession.get('s1')?.get('subagent-1')?.toolName).toBe('subagent');
+    expect(sessionEmitsNodes(state, 's1')).toBe(true);
+    expect(deriveRenderableSessions(state).has('s1')).toBe(true);
+
+    // Legacy `task` control — same renderable qualification.
+    const legacyCall = toolRow({
+      sessionId: 's1',
+      correlationId: 'task-1',
+      toolName: 'task',
+      toolInputJson: JSON.stringify({ subagent_type: 'developer', prompt: 'p' }),
+      toolOutputJson: 'ok',
+    });
+    const legacyState = deriveRowGraphState(
+      [
+        chatRow({
+          correlationId: 'dispatch-1',
+          state: 'Response',
+          agentReply: null,
+          userMessage: 'call developer',
+        }),
+      ],
+      [legacyCall],
+    );
+    expect(sessionEmitsNodes(legacyState, 's1')).toBe(true);
+  });
+
+  it('F-68: internal build/plan dispatch names parsed via `agent` (subagent) or `subagent_type` (task) are NOT renderable on their own', () => {
+    const cases: Array<[string, Record<string, string>]> = [
+      ['subagent', { agent: 'build', prompt: 'internal' }],
+      ['subagent', { agent: 'plan', prompt: 'internal' }],
+      ['subagent', { subagent_type: 'build', prompt: 'internal' }],
+      ['task', { subagent_type: 'build', prompt: 'internal' }],
+      ['task', { subagent_type: 'plan', prompt: 'internal' }],
+      ['task', { agent: 'build', prompt: 'internal' }],
+    ];
+    for (const [toolName, args] of cases) {
+      const state = deriveRowGraphState(
+        [
+          chatRow({
+            correlationId: 'dispatch-1',
+            state: 'Response',
+            agentReply: null,
+            userMessage: 'internal dispatch',
+          }),
+        ],
+        [
+          toolRow({
+            sessionId: 's1',
+            correlationId: 'internal-1',
+            toolName,
+            toolInputJson: JSON.stringify(args),
+            toolOutputJson: 'ok',
+          }),
+        ],
+      );
+      expect(
+        sessionEmitsNodes(state, 's1'),
+        `${toolName} ${JSON.stringify(args)} must be excluded from renderability`,
+      ).toBe(false);
+    }
+  });
+
+  it('F-67: similar-sounding non-dispatch names stay ordinary tool calls (never dispatch buckets, never renderable)', () => {
+    for (const name of ['bash', 'subagents', 'my_subagent', 'Task', 'task.foo']) {
+      const state = deriveRowGraphState(
+        [
+          chatRow({
+            correlationId: 'dispatch-1',
+            state: 'Response',
+            agentReply: null,
+            userMessage: 'ordinary tool',
+          }),
+        ],
+        [
+          toolRow({
+            sessionId: 's1',
+            correlationId: 'tool-1',
+            toolName: name,
+            toolInputJson: JSON.stringify({ agent: 'developer', prompt: 'P' }),
+            toolOutputJson: 'ok',
+          }),
+        ],
+      );
+      expect(state.toolCallsBySession.get('s1')?.get('tool-1')?.toolName).toBe(name);
+      expect(state.subagentDispatches.has('s1')).toBe(false);
+      expect(state.subagentToolCalls.has('s1')).toBe(false);
+      expect(sessionEmitsNodes(state, 's1'), JSON.stringify(name)).toBe(false);
+    }
+
+    // Child-session rows: similar names stay child tool activity; only the
+    // exact `subagent` name enters the child-dispatch bucket.
+    const childState = deriveRowGraphState(
+      [],
+      [
+        toolRow({
+          sessionId: 'ses_child_1',
+          correlationId: 'ses_child_1_1',
+          isSubagent: true,
+          toolName: 'subagents',
+          toolInputJson: JSON.stringify({ agent: 'developer' }),
+        }),
+        toolRow({
+          sessionId: 'ses_child_1',
+          correlationId: 'ses_child_1_2',
+          isSubagent: true,
+          toolName: 'subagent',
+          toolInputJson: JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' }),
+        }),
+      ],
+    );
+    expect(childState.subagentToolCalls.get('ses_child_1')?.get('ses_child_1_1')?.toolName).toBe('subagents');
+    expect(childState.subagentDispatches.has('ses_child_1')).toBe(true);
+    expect(childState.subagentDispatches.get('ses_child_1')?.get('ses_child_1_2')?.toolName).toBe('subagent');
+    expect(childState.subagentDispatches.get('ses_child_1')?.has('ses_child_1_1')).toBe(false);
   });
 });
 

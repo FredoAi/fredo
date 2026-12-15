@@ -39,6 +39,8 @@ import {
   ATTR_AGENT_TYPE,
   ATTR_IS_SUBAGENT,
   ATTR_PARENT_SESSION_ID,
+  ATTR_CHILD_SESSION_ID,
+  ATTR_CHILD_TOTAL_TOKENS,
   ATTR_TOTAL_TOKENS,
   ATTR_TOTAL_COST,
   ATTR_TOTAL_MESSAGES,
@@ -866,5 +868,105 @@ describe("resolveParentSessionId", () => {
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
     expect(h.ctx.sessionTotals.get(CHILD)!.parentId).toBeUndefined();
     expect(routingParentSessionId(CHILD, h.ctx)).toBeUndefined();
+  });
+
+  // Spec #3464 (QA F-60 / F-64): the pending-dispatch scan accepts the live
+  // `subagent` tool name exactly like legacy `task`.
+  test("falls back to the pending `subagent` dispatch scan with the temporal-origin guard", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    h.ctx.pendingToolSpans.set(`${SESSION}:call-subagent`, {
+      tool: "subagent",
+      sessionID: SESSION,
+      startMs: 105,
+    });
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+
+    expect(resolveParentSessionId(CHILD, h.ctx)).toBe(SESSION);
+    expect(h.ctx.sessionTotals.get(CHILD)!.agentType).toBe("subagent");
+  });
+
+  test("a similar-sounding pending tool (`subagents`) is NOT a parent candidate", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    h.ctx.pendingToolSpans.set(`${SESSION}:call-subagents`, {
+      tool: "subagents",
+      sessionID: SESSION,
+      startMs: 105,
+    });
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+
+    expect(resolveParentSessionId(CHILD, h.ctx)).toBeUndefined();
+  });
+});
+
+// ── Spec #3464: attach-at-close on a pending `subagent` dispatch span ────────
+
+describe("attach-at-close (Spec #3464 — subagent dispatch span)", () => {
+  test("the child's completion attaches child-completion attributes to the parent's still-pending `subagent` tool span", () => {
+    const h = harness();
+    // Parent session + a pending `subagent` tool call opened before the child.
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+    handleToolInputStarted(
+      {
+        id: "evt-tool-input-subagent",
+        created: 105,
+        type: "session.tool.input.started",
+        durable,
+        data: {
+          sessionID: SESSION,
+          assistantMessageID: "msg_a",
+          id: "call-1",
+          name: "subagent",
+        },
+      },
+      h.ctx,
+    );
+    handleToolCalled(toolCalled(SESSION, 106), h.ctx);
+
+    // Child session created with NO parentID — it resolves the parent from
+    // the pending `subagent` dispatch span, then closes while that span is
+    // still pending.
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+    expect(h.ctx.sessionTotals.get(CHILD)!.parentId).toBe(SESSION);
+
+    const toolSpan = h.spans.find((s) => s.name === "fredo.tool.subagent")!;
+    expect(toolSpan).toBeDefined();
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBeUndefined();
+
+    handleExecutionSucceeded(executionSucceeded(CHILD, 200), h.ctx);
+
+    // Attach-at-close wrote the child-completion attributes onto the parent's
+    // pending dispatch-tool span BEFORE it ended.
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
+    expect(typeof toolSpan.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe("number");
+  });
+
+  test("legacy `task` control: attach-at-close still works byte-identically", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+    handleToolInputStarted(
+      {
+        id: "evt-tool-input-task",
+        created: 105,
+        type: "session.tool.input.started",
+        durable,
+        data: {
+          sessionID: SESSION,
+          assistantMessageID: "msg_a",
+          id: "call-1",
+          name: "task",
+        },
+      },
+      h.ctx,
+    );
+    handleToolCalled(toolCalled(SESSION, 106), h.ctx);
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+    const toolSpan = h.spans.find((s) => s.name === "fredo.tool.task")!;
+    expect(toolSpan).toBeDefined();
+
+    handleExecutionSucceeded(executionSucceeded(CHILD, 200), h.ctx);
+
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
   });
 });

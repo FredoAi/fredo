@@ -38,7 +38,12 @@ import {
   ATTR_TOOL_ERROR,
   ATTR_TOOL_RESULT_SIZE,
   ATTR_CHILD_SESSION_ID,
+  ATTR_CHILD_AGENT,
   ATTR_CHILD_TOTAL_TOKENS,
+  ATTR_CHILD_TOTAL_COST,
+  ATTR_CHILD_TOTAL_MESSAGES,
+  ATTR_CHILD_INPUT_TOKENS,
+  ATTR_CHILD_OUTPUT_TOKENS,
   LOG_TOOL_RESULT,
 } from "../telemetry-constants";
 import {
@@ -441,6 +446,43 @@ describe("session.tool.success", () => {
     const span = toolSpan(h.spans);
     expect(span.attributes[ATTR_CHILD_SESSION_ID]).toBe("ses_child");
     expect(span.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe(42);
+  });
+
+  // Spec #3464 (QA F-60 / F-58(b) seam): the live `subagent` tool name takes
+  // the SAME success-path child-completion attach as the legacy `task` tool.
+  test("the subagent tool carries the child-completion attributes", () => {
+    const h = harness();
+    withSession(h);
+    const snapshot: PendingChildCompletion = {
+      childSessionId: "ses_child",
+      agent: "developer",
+      tokens: 42,
+      cost: 0.01,
+      messages: 3,
+      output: "done",
+      inputTokens: 20,
+      cacheReadTokens: 5,
+      reasoningTokens: 2,
+      outputTokens: 15,
+    };
+    h.ctx.pendingChildCompletions.set(SESSION, snapshot);
+
+    handleToolInputStarted(
+      { ...inputStarted, data: { ...inputStarted.data, name: "subagent" } },
+      h.ctx,
+    );
+    handleToolCalled(called, h.ctx);
+    handleToolSuccess(success, h.ctx);
+
+    const span = toolSpan(h.spans);
+    expect(span.name).toBe("fredo.tool.subagent");
+    expect(span.attributes[ATTR_CHILD_SESSION_ID]).toBe("ses_child");
+    expect(span.attributes[ATTR_CHILD_AGENT]).toBe("developer");
+    expect(span.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe(42);
+    expect(span.attributes[ATTR_CHILD_TOTAL_COST]).toBe(0.01);
+    expect(span.attributes[ATTR_CHILD_TOTAL_MESSAGES]).toBe(3);
+    expect(span.attributes[ATTR_CHILD_INPUT_TOKENS]).toBe(20);
+    expect(span.attributes[ATTR_CHILD_OUTPUT_TOKENS]).toBe(15);
   });
 });
 
