@@ -6725,3 +6725,37 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   or a duplicate/missing outcome fire. **Evidence class:** static + build + live console read.
   - **Edge:** light + dark; build after the unit run; the existing `FredoCompanion.devMode.test.tsx`
     TicTacToe pins green.
+
+### #3462 testing round 1 (spec/3462 @ 1eafcc03) — results (seam + gate tier, recorded before the live capture)
+
+> Served checkout: repo root on `spec/3462` at `1eafcc03d584eb4c511f699e8bf01c67f5df0f0b`
+> (`dev-env.ps1 -Action Status -EnvId spec3462` → manifest currency current). The seam tier is the
+> QA-authored TD-1 suite run by the Tester on this tip (G-537 reproduce); the live tier is captured
+> after this suite commit and is recorded in the round's posted `## Tests Runs` comment.
+
+- **TD-1 seam suite — PASS (executed 33/33).** `pnpm --filter @fredo/ui exec vitest run
+  src/shared/components/companion/features/tictactoe/__tests__/TicTacToe.gameplay.test.tsx` →
+  `1 passed (1)` / `33 passed (33)`. Covers the seam rows 1:1: R6 scenario (`X at 0 → decision '0'`
+  → legal O at cell 1, status `Your turn (X)`), R1 legal O + turn return, R2-A immediate
+  `Companion is thinking…` before the 200 ms delay + disabled board + settle-once, R3-A occupied
+  (X- and O-occupied), R3-B (`9`→1, `42`→4, `-1`→1, `x3`→3, `7`→7), R3-C (`''`, `'center'`, `'   '`,
+  `'...'`, `'no idea'` → first empty), R3-D capture reject/undefined/empty, R3-E model reject/
+  reject-after-token/llm-error line (with and without digit)/empty `onDone`, R4-A/B/C outcomes +
+  `onOutcome` once + `Play again`, R4-D reset, R5-A three games, R5-B rapid clicks inside the
+  200 ms window, R5-C unmount/late-onDone/late-rejection/post-reset duplicate.
+- **Seam rows PASS via TD-1:** F-342 (seam hold: immediate thinking before 200 ms, status never
+  `Companion's turn (O)`), F-343 (click while held places no X / no second decision), F-345 (R3-A),
+  F-346 (R3-B), F-347 (R3-C), F-348 (R3-D), F-349 (R3-E), F-350 (seam consistency table: every
+  failure class settles with a legal O — recoverable-error arm INERT/not built, recorded), F-351,
+  F-352, F-353, F-354 (seam half), F-355, F-356 (seam half: rapid clicks), F-357, F-358 (seam half:
+  decision `0` after X at cell 0 → O at 1).
+- **F-364 (static/build half) — PASS.** `pnpm --filter @fredo/ui build` exit 0 (zero TS errors);
+  `pnpm --filter @fredo/ui test:run` → `330 passed (330)` files / `4745 passed (4745)` tests;
+  changed `tictactoe/**` files (`TicTacToe.tsx`, `useGameState.ts`) carry no hardcoded colour
+  literal and no `var(--x)NN` alpha-append (only Chakra tokens `whiteAlpha.*`/`blue.300`/`red.400`,
+  pre-existing); grid geometry untouched (`TicTacToeBoard.tsx` 174 px grid, 56×56 cells);
+  `onOutcome` effect deps are the primitive `winner` only (no array-`.length`/fresh-object dep).
+  Console is read live after every live leg (recorded in the round's `## Tests Runs`).
+- **Live tier rows** (F-340, F-341, F-342 live sample, F-344, F-350 live lever, F-354 live,
+  F-356 live, F-358 live, F-359, F-360, F-361, F-362, F-363): captured in the SAME round after this
+  suite commit; verdict + screenshots live in the posted `## Tests Runs` comment on issue #3462.
