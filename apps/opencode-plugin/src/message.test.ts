@@ -175,6 +175,7 @@ function harness(): {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     // Spec #3342: EMPTY by default — the unresolved-configuration world (AC5).
     // A test that needs a resolved configuration populates it explicitly.

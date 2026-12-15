@@ -50,6 +50,8 @@ import {
   ATTR_AGENT_TYPE,
   ATTR_IS_SUBAGENT,
   ATTR_PARENT_SESSION_ID,
+  ATTR_DISPATCH_TOOL_CALL_ID,
+  ATTR_DISPATCH_PARENT_SESSION_ID,
   ATTR_TOTAL_TOKENS,
   ATTR_TOTAL_COST,
   ATTR_TOTAL_MESSAGES,
@@ -592,9 +594,18 @@ function closeSessionEmission(
   // parent late and PROMOTE this session to `subagent`, so every value read below
   // comes from the totals AFTER this call.
   const childCompletion = recordChildCompletion(sessionID, ctx);
+  const dispatchLink = ctx.dispatchByChildSession.get(sessionID);
+  let childCompletionAttachedToPendingSpan = false;
   if (childCompletion) {
     const parentId = resolveParentSessionId(sessionID, ctx);
-    if (parentId) attachChildCompletionToPendingTaskSpan(parentId, childCompletion, ctx);
+    if (parentId) {
+      childCompletionAttachedToPendingSpan = attachChildCompletionToPendingTaskSpan(
+        parentId,
+        childCompletion,
+        ctx,
+        dispatchLink?.toolCallId,
+      );
+    }
   }
 
   const latest = ctx.sessionTotals.get(sessionID) ?? totals;
@@ -659,6 +670,17 @@ function closeSessionEmission(
         [ATTR_TOTAL_COST]: totals.cost,
         [ATTR_TOTAL_MESSAGES]: totals.messages,
         ...(stampedParentId ? { [ATTR_PARENT_SESSION_ID]: stampedParentId } : {}),
+        // Spec #3464 R-2: an async dispatch's tool span has already ended when
+        // the child closes, so the completed child's own `fredo.session` span is
+        // the carrier — the full child-completion set plus the dispatch link so
+        // the classifier can patch the parent's dispatch `tool_use_rows` row.
+        ...(childCompletion && dispatchLink && !childCompletionAttachedToPendingSpan
+          ? {
+              ...childCompletionAttrs(childCompletion),
+              [ATTR_DISPATCH_TOOL_CALL_ID]: dispatchLink.toolCallId,
+              [ATTR_DISPATCH_PARENT_SESSION_ID]: dispatchLink.parentSessionId,
+            }
+          : {}),
       });
     }
     if (sessionOutput) {
@@ -689,6 +711,19 @@ function closeSessionEmission(
     sessionSpan.end(options.timestamp);
     ctx.sessionSpans.delete(sessionID);
     ctx.sessionSpanContexts.delete(sessionID);
+  }
+
+  // The child session span carried the completion + dispatch link: the child's
+  // child-keyed snapshot is consumed. When no pending dispatch span matched and
+  // no link resolved, the snapshot stays bounded for a late tool success.
+  if (
+    childCompletion &&
+    dispatchLink &&
+    !childCompletionAttachedToPendingSpan &&
+    totals &&
+    sessionSpan
+  ) {
+    ctx.pendingChildCompletions.delete(sessionID);
   }
 
   if (options.emitIdleLog) {
@@ -803,6 +838,42 @@ export function resolveParentSessionId(
   const totals = ctx.sessionTotals.get(sessionID);
   if (totals?.parentId) return totals.parentId;
   if (!totals) return undefined;
+  // Spec #3464 R-2: the dispatch tool's result names the child; the link
+  // recorded at that success resolves the parent even though the dispatch span
+  // itself has already ended. Consulted before the pending-span scan.
+  const linkParentId = ctx.dispatchByChildSession.get(sessionID)?.parentSessionId;
+  if (linkParentId) {
+    setBoundedMap(ctx.sessionTotals, sessionID, {
+      startMs: totals.startMs,
+      tokens: totals.tokens,
+      cost: totals.cost,
+      messages: totals.messages,
+      agent: totals.agent,
+      agentType: "subagent",
+      parentId: linkParentId,
+      inferenceCalls: totals.inferenceCalls,
+      toolCalls: totals.toolCalls,
+      inputTokens: totals.inputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
+      cacheWriteTokens: totals.cacheWriteTokens,
+      reasoningTokens: totals.reasoningTokens,
+      outputTokens: totals.outputTokens,
+      ...(totals.instruction ? { instruction: totals.instruction } : {}),
+    });
+    const liveSpan = ctx.sessionSpans.get(sessionID);
+    if (liveSpan) {
+      liveSpan.setAttributes({
+        [ATTR_AGENT_TYPE]: "subagent",
+        [ATTR_IS_SUBAGENT]: true,
+        ...(ctx.suppressParentRouting ? {} : { [ATTR_PARENT_SESSION_ID]: linkParentId }),
+      });
+    }
+    ctx.log("debug", "otel: child parent resolved from dispatch link", {
+      sessionID,
+      parentID: linkParentId,
+    });
+    return linkParentId;
+  }
   for (const [, pending] of [...ctx.pendingToolSpans].reverse()) {
     if (
       isSubagentDispatchTool(pending.tool) &&
@@ -848,12 +919,13 @@ export function resolveParentSessionId(
 }
 
 /**
- * Records a child session's completion snapshot keyed by the PARENT session id
- * (Spec #2745 R-2) so the parent's dispatch-tool span (`fredo.tool.subagent`
- * / `fredo.tool.task`) can carry the child's
- * identity + completion totals before it exports. Returns undefined for a
- * primary session or when no parent resolves — the parent's task span then
- * exports unchanged (degrades silently, never crashes).
+ * Records a child session's completion snapshot keyed by the CHILD session id
+ * (Spec #2745 R-2, re-keyed #3464 R-2) so the completion can be carried by the
+ * child's own closing `fredo.session` span (async `subagent`) or attached to
+ * the parent's still-pending dispatch-tool span (`fredo.tool.subagent` /
+ * `fredo.tool.task`, sync legacy `task` / race). Returns undefined for a primary
+ * session or when no parent resolves — the parent's task span then exports
+ * unchanged (degrades silently, never crashes).
  */
 export function recordChildCompletion(
   sessionID: string,
@@ -861,7 +933,8 @@ export function recordChildCompletion(
 ): PendingChildCompletion | undefined {
   const totals = ctx.sessionTotals.get(sessionID);
   if (!totals) return undefined;
-  const parentId = resolveParentSessionId(sessionID, ctx);
+  const link = ctx.dispatchByChildSession.get(sessionID);
+  const parentId = totals.parentId ?? link?.parentSessionId;
   if (!parentId) {
     if ([...ctx.pendingToolSpans.values()].some((p) => isSubagentDispatchTool(p.tool))) {
       ctx.log("debug", "otel: child completion not recorded — no parent resolved", {
@@ -872,6 +945,40 @@ export function recordChildCompletion(
       });
     }
     return undefined;
+  }
+  // The dispatch link resolved a parent the session's totals lacked: promote the
+  // role and stamp the self-carried routing attribute like the pending-scan
+  // branch (seam-guarded — only `session.parent_id` routing is suppressed).
+  if (!totals.parentId && link) {
+    setBoundedMap(ctx.sessionTotals, sessionID, {
+      startMs: totals.startMs,
+      tokens: totals.tokens,
+      cost: totals.cost,
+      messages: totals.messages,
+      agent: totals.agent,
+      agentType: "subagent",
+      parentId: link.parentSessionId,
+      inferenceCalls: totals.inferenceCalls,
+      toolCalls: totals.toolCalls,
+      inputTokens: totals.inputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
+      cacheWriteTokens: totals.cacheWriteTokens,
+      reasoningTokens: totals.reasoningTokens,
+      outputTokens: totals.outputTokens,
+      ...(totals.instruction ? { instruction: totals.instruction } : {}),
+    });
+    const liveSpan = ctx.sessionSpans.get(sessionID);
+    if (liveSpan) {
+      liveSpan.setAttributes({
+        [ATTR_AGENT_TYPE]: "subagent",
+        [ATTR_IS_SUBAGENT]: true,
+        ...(ctx.suppressParentRouting ? {} : { [ATTR_PARENT_SESSION_ID]: link.parentSessionId }),
+      });
+    }
+    ctx.log("debug", "otel: child parent resolved from dispatch link", {
+      sessionID,
+      parentID: link.parentSessionId,
+    });
   }
   const { agentName } = getSessionAgentMeta(sessionID, ctx);
   const snapshot: PendingChildCompletion = {
@@ -886,28 +993,38 @@ export function recordChildCompletion(
     reasoningTokens: totals.reasoningTokens,
     outputTokens: totals.outputTokens,
   };
-  setBoundedMap(ctx.pendingChildCompletions, parentId, snapshot, MAX_CHILD_COMPLETIONS);
+  setBoundedMap(ctx.pendingChildCompletions, sessionID, snapshot, MAX_CHILD_COMPLETIONS);
   return snapshot;
 }
 
 /**
- * Attach-at-close point: when a child completes while the parent's
- * dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`) is still
- * pending, attach the child-completion attributes
- * onto it right away (idempotent with the tool handler's own attach).
+ * Attach-at-close point: when a child completes while its dispatch-tool span
+ * (`fredo.tool.subagent` / `fredo.tool.task`) is still pending in the parent,
+ * attach the child-completion attributes onto that SPECIFIC span right away
+ * (idempotent with the tool handler's own attach). Matching is by the recorded
+ * dispatch link's `toolCallId`; without a link (sync legacy `task` / race) only
+ * a SINGLE pending dispatch span in the parent is accepted — never all of them.
+ * Returns true iff a span was found and stamped.
  */
 function attachChildCompletionToPendingTaskSpan(
   parentSessionId: string,
   snapshot: PendingChildCompletion,
   ctx: HandlerContext,
-): void {
-  for (const [, pending] of ctx.pendingToolSpans) {
-    if (
+  toolCallId?: string,
+): boolean {
+  const dispatchSpans = [...ctx.pendingToolSpans.values()].filter(
+    (pending) =>
       isSubagentDispatchTool(pending.tool) &&
       pending.sessionID === parentSessionId &&
-      pending.span
-    ) {
-      pending.span.setAttributes(childCompletionAttrs(snapshot));
-    }
+      pending.span,
+  );
+  let matched: (typeof dispatchSpans)[number] | undefined;
+  if (toolCallId !== undefined) {
+    matched = dispatchSpans.find((pending) => pending.toolCallId === toolCallId);
+  } else if (dispatchSpans.length === 1) {
+    matched = dispatchSpans[0];
   }
+  if (!matched?.span) return false;
+  matched.span.setAttributes(childCompletionAttrs(snapshot));
+  return true;
 }

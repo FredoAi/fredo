@@ -82,6 +82,15 @@ export const ATTR_CHILD_CACHE_READ_TOKENS = "child_cache_read_tokens" as const;
 export const ATTR_CHILD_REASONING_TOKENS = "child_reasoning_tokens" as const;
 export const ATTR_CHILD_OUTPUT_TOKENS = "child_output_tokens" as const;
 
+/**
+ * Dispatch link carried on the completed child's `fredo.session` span (Spec
+ * #3464 R-2). Fredo-native FLAT keys — deliberately NOT `gen_ai.*` — that let
+ * the ingest classifier merge the child's projected completion fields onto the
+ * parent's dispatch `tool_use_rows.raw_json` after the child closes.
+ */
+export const ATTR_DISPATCH_TOOL_CALL_ID = "dispatch_tool_call_id" as const;
+export const ATTR_DISPATCH_PARENT_SESSION_ID = "dispatch_parent_session_id" as const;
+
 // ── Plugin Config Interface ────────────────────────────────────────────────────
 
 /** Configuration accepted via plugin options tuple in opencode.json. */

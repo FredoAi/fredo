@@ -169,6 +169,7 @@ function harness(): {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     suppressParentRouting: false,
     onExporterFlush: () => {},
@@ -437,11 +438,20 @@ describe("session.tool.success", () => {
       reasoningTokens: 2,
       outputTokens: 15,
     };
-    h.ctx.pendingChildCompletions.set(SESSION, snapshot);
+    h.ctx.pendingChildCompletions.set(snapshot.childSessionId, snapshot);
 
     handleToolInputStarted({ ...inputStarted, data: { ...inputStarted.data, name: "task" } }, h.ctx);
     handleToolCalled(called, h.ctx);
-    handleToolSuccess(success, h.ctx);
+    handleToolSuccess(
+      {
+        ...success,
+        data: {
+          ...success.data,
+          content: [{ type: "text", text: '<task id="ses_child">done</task>' }],
+        },
+      },
+      h.ctx,
+    );
 
     const span = toolSpan(h.spans);
     expect(span.attributes[ATTR_CHILD_SESSION_ID]).toBe("ses_child");
@@ -465,14 +475,28 @@ describe("session.tool.success", () => {
       reasoningTokens: 2,
       outputTokens: 15,
     };
-    h.ctx.pendingChildCompletions.set(SESSION, snapshot);
+    h.ctx.pendingChildCompletions.set(snapshot.childSessionId, snapshot);
 
     handleToolInputStarted(
       { ...inputStarted, data: { ...inputStarted.data, name: "subagent" } },
       h.ctx,
     );
     handleToolCalled(called, h.ctx);
-    handleToolSuccess(success, h.ctx);
+    handleToolSuccess(
+      {
+        ...success,
+        data: {
+          ...success.data,
+          content: [
+            {
+              type: "text",
+              text: "The subagent is working in the background (sessionID: ses_child)",
+            },
+          ],
+        },
+      },
+      h.ctx,
+    );
 
     const span = toolSpan(h.spans);
     expect(span.name).toBe("fredo.tool.subagent");

@@ -85,6 +85,7 @@ function harness(): { ctx: HandlerContext; logs: LogRecord[]; spans: RecordedSpa
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     suppressParentRouting: false,
     onExporterFlush: () => {},

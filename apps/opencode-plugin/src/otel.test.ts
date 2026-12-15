@@ -169,6 +169,7 @@ function contextFor(providers: InMemoryProviders): HandlerContext {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     modelConfig: new Map(),
     suppressParentRouting: false,

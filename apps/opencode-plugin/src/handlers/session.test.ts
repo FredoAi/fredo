@@ -198,6 +198,7 @@ function harness(): {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     // Spec #3142 ST-6: the setup-captured project identity every session
     // emission carries (the "present" world).
@@ -828,6 +829,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 105,
     });
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
@@ -844,6 +846,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 120,
     });
     expect(resolveParentSessionId(CHILD, h.ctx)).toBeUndefined();
@@ -861,6 +864,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 105,
     });
     // No `parentID` on the payload: the only parent source would be the scan,
@@ -878,6 +882,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-subagent`, {
       tool: "subagent",
       sessionID: SESSION,
+      toolCallId: "call-subagent",
       startMs: 105,
     });
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
@@ -892,6 +897,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-subagents`, {
       tool: "subagents",
       sessionID: SESSION,
+      toolCallId: "call-subagents",
       startMs: 105,
     });
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
