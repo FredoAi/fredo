@@ -91,6 +91,18 @@ function parseTaskArgs(input: string): Record<string, any> {
   }
 }
 
+/** R-1.3: the first non-empty STRING value of the ordered keys, else `''`.
+ *  Mirrors the ingest classifier's ordered non-empty chain
+ *  (`["prompt","description","task","instruction"]` in agent.rs) — a present
+ *  empty string falls through to the next key, a non-string value is skipped. */
+function firstNonEmptyString(parsed: Record<string, any>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = parsed[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+  return '';
+}
+
 /**
  * Order a session's chat-node correlationIds CHRONOLOGICALLY by span
  * `startTime` (missing → +Infinity, so unresolved nodes sort last). The chat
@@ -368,7 +380,9 @@ function toolsPayloadSignature(payload: SubagentNodePayload): string {
 /**
  * #2745 ST-4 (R-1): build the rich SubagentNode payload from a resolved `task`
  * tool call. Name/instruction come from the task-args JSON (ST-1-pinned keys
- * `subagent_type` / `prompt`, with fallback chains per A-2); output is the
+ * `subagent_type` / `prompt`, with fallback chains per A-2; #3464 R-1.3 makes
+ * the instruction the first NON-EMPTY string of `prompt`, `description`,
+ * `task`, `instruction`, mirroring the classifier); output is the
  * child's final output (toolOutputJson = gen_ai.tool.call.result); the
  * AC-2 child-completion fields are copied through when present (absent stays
  * absent — the node renders its documented working state until they land).
@@ -381,7 +395,7 @@ function makeSubagentNodePayload(
   const parsed = parseTaskArgs(taskCall.input);
   const payload: SubagentNodePayload = {
     name: parsed.subagent_type ?? parsed.agent ?? 'Subagent',
-    instruction: parsed.prompt ?? parsed.description ?? parsed.task ?? parsed.instruction ?? '',
+    instruction: firstNonEmptyString(parsed, ['prompt', 'description', 'task', 'instruction']),
     output: taskCall.output,
     parentCorrelationId: parentCorrId,
     correlationId: taskCall.correlationId,

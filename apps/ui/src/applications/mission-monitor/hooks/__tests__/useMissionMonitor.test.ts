@@ -4874,6 +4874,176 @@ describe('Spec #3464 — live `subagent` dispatch tool', () => {
     expect(payload.instruction).toBe('d');
   });
 
+  it('F-58(a): an empty-string `prompt` falls through to `description` (first non-empty string chain)', async () => {
+    const args = JSON.stringify({ agent: 'developer', description: 'd', prompt: '' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:40:00.000Z',
+      }),
+      makeDelivery('e-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:40:00.000Z',
+        endTime: '2026-09-02T10:41:00.000Z',
+      }),
+      makeToolDelivery('e-t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:40:05.000Z',
+        endTime: '2026-09-02T10:40:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('developer');
+    expect(payload.instruction).toBe('d');
+  });
+
+  it('F-58(a): empty `prompt` + `description` fall through to legacy `task`', async () => {
+    const args = JSON.stringify({ prompt: '', description: '', task: 'T' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i2', 'init', 's1', 'chat-2', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:50:00.000Z',
+      }),
+      makeDelivery('e-e2', 'end', 's1', 'chat-2', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:50:00.000Z',
+        endTime: '2026-09-02T10:51:00.000Z',
+      }),
+      makeToolDelivery('e-t2', 'end', 's1', 'dispatch-2', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:50:05.000Z',
+        endTime: '2026-09-02T10:50:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-2')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-2')!.data.payload as any;
+    expect(payload.instruction).toBe('T');
+  });
+
+  it('F-58(a): non-string values are skipped and all-empty/missing instruction keys yield ""', async () => {
+    // Non-string `prompt` is skipped; the next non-empty string wins.
+    const nonStringArgs = JSON.stringify({ agent: 'developer', prompt: 123, description: 'd' });
+    const allEmptyArgs = JSON.stringify({
+      agent: 'developer',
+      prompt: '',
+      description: '',
+      task: '',
+      instruction: '',
+    });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i3', 'init', 's1', 'chat-3', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T11:00:00.000Z',
+      }),
+      makeDelivery('e-e3', 'end', 's1', 'chat-3', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:00:00.000Z',
+        endTime: '2026-09-02T11:01:00.000Z',
+      }),
+      makeDelivery('e-i4', 'init', 's1', 'chat-4', {
+        userMessage: 'delegate again',
+        startTime: '2026-09-02T11:02:00.000Z',
+      }),
+      makeDelivery('e-e4', 'end', 's1', 'chat-4', {
+        userMessage: 'delegate again',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:02:00.000Z',
+        endTime: '2026-09-02T11:03:00.000Z',
+      }),
+      makeToolDelivery('e-t3', 'end', 's1', 'dispatch-3', 'subagent', {
+        input: nonStringArgs,
+        output: 'done',
+        startTime: '2026-09-02T11:00:05.000Z',
+        endTime: '2026-09-02T11:00:15.000Z',
+      }),
+      makeToolDelivery('e-t4', 'end', 's1', 'dispatch-4', 'subagent', {
+        input: allEmptyArgs,
+        output: 'done',
+        startTime: '2026-09-02T11:02:05.000Z',
+        endTime: '2026-09-02T11:02:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-3')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-4')).toBeDefined();
+    });
+
+    const p3 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-3')!.data.payload as any;
+    const p4 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-4')!.data.payload as any;
+    expect(p3.instruction).toBe('d');
+    expect(p4.instruction).toBe('');
+  });
+
+  it('F-58(a): malformed or empty args JSON does not crash and yields instruction ""', async () => {
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i5', 'init', 's1', 'chat-5', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T11:10:00.000Z',
+      }),
+      makeDelivery('e-e5', 'end', 's1', 'chat-5', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:10:00.000Z',
+        endTime: '2026-09-02T11:11:00.000Z',
+      }),
+      makeToolDelivery('e-t5', 'end', 's1', 'dispatch-5', 'subagent', {
+        input: '{not-valid-json',
+        output: 'done',
+        startTime: '2026-09-02T11:10:05.000Z',
+        endTime: '2026-09-02T11:10:15.000Z',
+      }),
+      makeToolDelivery('e-t6', 'end', 's1', 'dispatch-6', 'subagent', {
+        input: '',
+        output: 'done',
+        startTime: '2026-09-02T11:10:25.000Z',
+        endTime: '2026-09-02T11:10:35.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-5')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-6')).toBeDefined();
+    });
+
+    const p5 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-5')!.data.payload as any;
+    const p6 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-6')!.data.payload as any;
+    expect(p5.instruction).toBe('');
+    expect(p5.name).toBe('Subagent');
+    expect(p6.instruction).toBe('');
+    expect(p6.name).toBe('Subagent');
+  });
+
   it('F-58(a): legacy `{subagent_type, task}` args are unchanged (task key still honoured)', async () => {
     const args = JSON.stringify({ subagent_type: 'explore', task: 'T' });
     const deliveries: ContractDelivery[] = [
