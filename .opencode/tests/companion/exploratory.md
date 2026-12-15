@@ -929,3 +929,32 @@
   → default with the order row present. Does the placement re-derive on each commit with no overlap, no
   console churn, and no card exceeding its derived `composerBoxHeight`? Any overlap, stale placement, or
   re-render loop is a finding (promotes to F-326/F-327).
+
+---
+
+## #3462 extension — Tic-Tac-Toe wedge edge probes
+
+> Unscripted probes for spec #3462 (Tic-Tac-Toe gameplay reliability). A confirmed finding
+> **PROMOTES** to `functional.md` as a new `F-` row (keep the origin note); a regression-free probe is
+> recorded here. Row-id range reserved at tip `07e4aa72` (PROVISIONAL per G-549).
+> **Verification policy: live.** Deterministic decision scripts go through the shipped seams
+> (`adapterBridge.setLlmChatWithImage` at `apps/ui/src/main.tsx:41`; `adapterBridge.setInvoke` at
+> `apps/ui/src/main.tsx:39`).
+
+- [ ] E-124: **Decision text carrying several digits / a newline / a full-width digit.** Script the
+  model response `"0\n4"`, `"pick 9 or 4"`, `"４"` (full-width) and `"4. center"`. Which digit is
+  used (the current parse takes the first `\d`, `TicTacToe.tsx:98`)? Does the game stay legal and
+  never wedge, and is a malformed-looking response handled? Any wedge or illegal mark is a finding
+  (promotes to F-346/F-347).
+- [ ] E-125: **Clicks during the 200 ms pre-capture window.** Click an empty cell and, inside the
+  `setTimeout(..., 200)` (`TicTacToe.tsx:132`), click another empty cell (and an occupied cell). Does
+  only the first click count (single X, single decision), or does a second X/decision slip in? Any
+  double mark, double companion move, or wedge is a finding (promotes to F-356/F-343).
+- [ ] E-126: **`Play again` spam / reset race.** Activate `Play again` repeatedly and fast
+  (double-activate; activate while the `happy` hold is still running). Does the fresh game stay empty
+  on `Your turn (X)`, with no duplicate decision and no stale `happy` timer? Any stale mark, disabled
+  board, or double outcome fire is a finding (promotes to F-354/F-357/R-122).
+- [ ] E-127: **Close/teleport the game bubble mid-decision.** Ctrl+right-click (or a second
+  double-click) while the companion is still deciding; then reopen the game. Does the in-flight
+  decision land on a mounted game, or leave a disabled/`Companion's turn (O)` state after reopen? Any
+  stale closure applying to the next game, or a stuck state, is a finding (promotes to F-357).
