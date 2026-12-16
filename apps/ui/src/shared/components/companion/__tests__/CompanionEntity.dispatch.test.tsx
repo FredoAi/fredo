@@ -24,7 +24,7 @@
  *            newer generation (generation guard + `clearTimer()`).
  */
 
-import React, { createRef } from 'react';
+import React, { createRef, useEffect } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 
@@ -40,16 +40,36 @@ import {
   CompanionEntity,
   FREDO_CHAT_PERSONA,
   FREDO_PERSONA,
+  getActiveCompanionEntity,
 } from '@/shared/components/companion/CompanionEntity';
 import type { CompanionEntityHandle } from '@/shared/components/companion/CompanionEntity';
 import type { CompanionSendResult } from '@/shared/components/companion/companionDispatch';
 import { COMPANION_CAPABILITY_LIMITS } from '@/shared/companion/grounding';
 import type { CompanionGrounding } from '@/shared/companion/grounding';
 import { pushAppOpenReply } from '@/shared/components/companion/skillBridge';
-import { COMPANION_COMPOSER_TESTID } from '@/shared/components/companion/CompanionComposer';
+import {
+  COMPANION_COMPOSER_INPUT_TESTID,
+  COMPANION_COMPOSER_TESTID,
+} from '@/shared/components/companion/CompanionComposer';
 import { resetCompanionComposerBridgeForTests } from '@/shared/companion/composerBridge';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import type { LlmMessage, LlmSkillCall } from '@/app/adapters/HostAdapter';
+import * as companionDispatchModule from '@/shared/components/companion/companionDispatch';
+import * as agentBridgeModule from '@/shared/app-agent/agentBridge';
+import { registerAppAgent } from '@/shared/app-agent';
+import { buildOrderCatalogue, buildOrderCatalogueContext } from '@/shared/order/orderCatalogue';
+import { registerOrderSurface, resetOrderSurfacesForTests } from '@/shared/order/actionRisk';
+import { WIREFRAME_ORDER_SURFACE } from '@/shared/order/wireframeOrderSurface';
+import { resetOrderFlightForTests } from '@/shared/order/orderFlight';
+import { resetPlacementForTests } from '@/shared/placement/placementStore';
+import { resetCompanionBindingForTests } from '@/shared/companion/companionBindingStore';
+import { resetCompanionGroundingForTests } from '@/shared/companion/grounding';
+import {
+  registerApplication,
+  resetApplicationRegistryForTests,
+} from '@/applications/applicationRegistry';
+import type { FredoApplicationClass } from '@/shared/classes/FredoApplicationClass';
+import { openWindow, resetWindowStoreForTests } from '@/shared/window-system/windowStore';
 
 // ── Module mocks (same shape as skillSettle.test.tsx) ─────────────────────────
 const motionMock = vi.hoisted(() => {
@@ -966,5 +986,260 @@ describe('#3151 ST-2 (AC5) — the avatar pointer opener', () => {
     // …no composer and no joke were triggered by the double click.
     expect(composerCount()).toBe(0);
     expect(jokeGenerations()).toHaveLength(0);
+  });
+});
+
+// ── #3466 ST-3 — production wiring: bridge catalogue query + queued drain ─────
+//
+// QA rows Q-13 / Q-17 (R-1a / R-2a / R-2d): the bound composer turn calls
+// `agentBridgeFor(appId).query({ kind: 'catalogue' })` and passes the returned
+// catalogue into `ask`; a queued bound send stores it and the drained turn
+// carries it; an ungrounded turn (`appId === null`) stays the legacy pair with
+// no catalogue option; a queued send that carried none drains the legacy pair
+// (absent key).
+
+const CATALOGUE_APP_ID = 'wireframe';
+const CATALOGUE_APP_NAME = 'Wireframe';
+
+function fakeComposerApp(id: string, name: string): FredoApplicationClass {
+  return {
+    id,
+    name,
+    description: `${name} is a test application.`,
+    showable: true,
+    icon: () => null,
+    render: () => null,
+  } as unknown as FredoApplicationClass;
+}
+
+let overlayComposerOpener: (() => void) | null = null;
+
+function ComposerOpenerProbe() {
+  const { openComposer } = useCompanion();
+  useEffect(() => {
+    overlayComposerOpener = openComposer;
+  }, [openComposer]);
+  return null;
+}
+
+/** The overlay seat that hosts the one composer (no teleport choreography). */
+function OverlayComposerHarness() {
+  const { state, setHosting, teleport, visibleLoaded } = useCompanion();
+  useEffect(() => {
+    if (!visibleLoaded || !state.isVisible || state.isAway) return;
+    setHosting(true);
+    teleport(500, 400);
+  }, [visibleLoaded, state.isVisible, state.isAway, setHosting, teleport]);
+  if (!state.isVisible || !state.isAway || !state.isHosting || state.isAutoHidden) return null;
+  return React.createElement(CompanionEntity, { surface: 'overlay' });
+}
+
+function installBoundCatalogueApp(): void {
+  registerApplication(fakeComposerApp(CATALOGUE_APP_ID, CATALOGUE_APP_NAME));
+  openWindow({ id: CATALOGUE_APP_ID, title: CATALOGUE_APP_NAME, icon: null, component: null });
+  registerAppAgent(CATALOGUE_APP_ID, {
+    components: () => [
+      { ref: 'wf-root', component: 'application', label: 'Root', value: '', actions: [] },
+    ],
+  });
+  registerOrderSurface(CATALOGUE_APP_ID, { actions: WIREFRAME_ORDER_SURFACE.actions });
+}
+
+async function mountOverlayComposer(options: { boundApp?: boolean } = {}) {
+  const boundApp = options.boundApp !== false;
+  const view = renderWithChakra(
+    React.createElement(
+      CompanionProvider,
+      null,
+      React.createElement(ComposerOpenerProbe),
+      React.createElement(ApiProbe),
+      boundApp
+        ? React.createElement('div', {
+            'data-testid': 'app-root',
+            'data-fredo-app-id': CATALOGUE_APP_ID,
+            tabIndex: -1,
+          })
+        : null,
+      React.createElement(OverlayComposerHarness),
+    ),
+  );
+  await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
+  act(() => { overlayComposerOpener?.(); });
+  await waitFor(() =>
+    expect(screen.queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1),
+  );
+  return view;
+}
+
+function submitOverlayComposer(text: string): void {
+  const input = document.querySelector<HTMLTextAreaElement>(
+    `[data-testid="${COMPANION_COMPOSER_INPUT_TESTID}"]`,
+  );
+  if (input === null) throw new Error('composer input not mounted');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+/**
+ * Spy on the bridge factory, recording every `query(request)` made through the
+ * returned bridge while the real implementation still runs (call-through).
+ */
+function spyOnBridgeQueries(): {
+  readonly bridgeSpy: ReturnType<typeof vi.spyOn>;
+  readonly queryRequests: Array<{ readonly kind: string }>;
+} {
+  const queryRequests: Array<{ readonly kind: string }> = [];
+  const realAgentBridgeFor = agentBridgeModule.agentBridgeFor;
+  const bridgeSpy = vi
+    .spyOn(agentBridgeModule, 'agentBridgeFor')
+    .mockImplementation((appId, options) => {
+      const bridge = realAgentBridgeFor(appId, options);
+      const realQuery = bridge.query;
+      return {
+        ...bridge,
+        query: (request) => {
+          queryRequests.push(request as { readonly kind: string });
+          return realQuery(request);
+        },
+      };
+    });
+  return { bridgeSpy, queryRequests };
+}
+
+describe('#3466 ST-3 — the bridge catalogue on the composer turn and its queued drain', () => {
+  beforeEach(() => {
+    localStorage.setItem('Fredo_companion_visible', 'true');
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+    resetApplicationRegistryForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    overlayComposerOpener = null;
+    // The capture seam answers so the bound turn reaches `ask`.
+    adapterBridge.setInvoke(async (command) =>
+      command === 'capture_target_region' ? 'iVBORw0KGgo=' : undefined,
+    );
+  });
+
+  afterEach(() => {
+    resetApplicationRegistryForTests();
+    resetCompanionComposerBridgeForTests();
+    resetCompanionGroundingForTests();
+    resetCompanionBindingForTests();
+    resetPlacementForTests();
+    resetOrderSurfacesForTests();
+    resetOrderFlightForTests();
+    resetWindowStoreForTests();
+    overlayComposerOpener = null;
+  });
+
+  it('a bound turn queries agentBridgeFor(appId).query({kind:"catalogue"}) and hands the catalogue to ask', async () => {
+    installBoundCatalogueApp();
+    const { bridgeSpy, queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+
+    await mountOverlayComposer();
+    submitOverlayComposer('change the card label');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    const expectedCatalogue = buildOrderCatalogue(CATALOGUE_APP_ID, CATALOGUE_APP_NAME);
+    const expectedMessage = buildOrderCatalogueContext(expectedCatalogue);
+
+    // The production call site is the bridge facade's typed catalogue query.
+    expect(bridgeSpy).toHaveBeenCalledWith(CATALOGUE_APP_ID);
+    expect(queryRequests.filter((request) => request.kind === 'catalogue')).toEqual([
+      { kind: 'catalogue' },
+    ]);
+
+    // The ask options carried the queried catalogue object into the turn builder.
+    const optionsArg = dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2];
+    expect(optionsArg).toBeDefined();
+    expect(optionsArg?.catalogue).toEqual(expectedCatalogue);
+    expect(optionsArg?.catalogue?.actions.map((action) => action.id)).toEqual([
+      'wireframe.selection.describe',
+      'wireframe.element.fill',
+      'wireframe.element.delete',
+      'wireframe.document.new',
+    ]);
+
+    // The built turn carries the ONE catalogue system message after screen
+    // context and before the persona + user pair.
+    const messages = lastGen().messages;
+    expect(messages).toHaveLength(4);
+    expect(messages[0]?.role).toBe('system');
+    expect(messages[0]?.content).toContain('APP: Wireframe (wireframe)');
+    expect(messages[1]).toStrictEqual({ role: 'system', content: expectedMessage });
+    expect(messages[2]).toStrictEqual({ role: 'system', content: FREDO_CHAT_PERSONA });
+    expect(messages[3]).toStrictEqual({ role: 'user', content: 'change the card label' });
+  });
+
+  it('a queued bound send stores the catalogue and the drained turn carries it', async () => {
+    installBoundCatalogueApp();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    await mountOverlayComposer();
+
+    submitOverlayComposer('first bound turn');
+    await waitFor(() => expect(generations).toHaveLength(1));
+    const first = lastGen();
+    const firstOptions = dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2];
+
+    // A second bound submit while the first generation is in flight is queued.
+    submitOverlayComposer('second bound turn');
+    await waitFor(() => expect(api.queuedSendCount).toBe(1));
+
+    act(() => { first.driver.onDone(); });
+    await waitFor(() => expect(generations).toHaveLength(2));
+
+    const expectedCatalogue = buildOrderCatalogue(CATALOGUE_APP_ID, CATALOGUE_APP_NAME);
+    const expectedMessage = buildOrderCatalogueContext(expectedCatalogue);
+    const drained = generations[1];
+    const drainedOptions = dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2];
+
+    expect(firstOptions?.catalogue).toEqual(expectedCatalogue);
+    // The queued send stored the catalogue and the drain's options spread carried it.
+    expect(drainedOptions?.catalogue).toEqual(expectedCatalogue);
+    expect(drained.messages).toHaveLength(4);
+    expect(drained.messages[1]).toStrictEqual({ role: 'system', content: expectedMessage });
+    expect(drained.messages[3]).toStrictEqual({ role: 'user', content: 'second bound turn' });
+  });
+
+  it('an ungrounded turn (appId null) stays the legacy turn with no catalogue option', async () => {
+    const { bridgeSpy, queryRequests } = spyOnBridgeQueries();
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    await mountOverlayComposer({ boundApp: false });
+
+    submitOverlayComposer('hello');
+    await waitFor(() => expect(generations).toHaveLength(1));
+
+    expect(lastGen().messages).toStrictEqual([
+      { role: 'system', content: FREDO_CHAT_PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+    expect(dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2]).toBeUndefined();
+    expect(queryRequests).toHaveLength(0);
+    expect(bridgeSpy).not.toHaveBeenCalled();
+  });
+
+  it('a queued send that carried no catalogue drains without one (absent key, legacy turn)', async () => {
+    const { ref } = await mountEntity();
+    vi.useFakeTimers();
+
+    expect(askNow(ref, 'alpha')).toEqual({ outcome: 'dispatched' });
+    expect(askNow(ref, 'beta').outcome).toBe('queued');
+
+    const dispatchSpy = vi.spyOn(companionDispatchModule, 'buildCompanionTurnMessages');
+    act(() => { lastGen().driver.onDone(); });
+
+    expect(generations.map((generation) => generation.text)).toEqual(['alpha', 'beta']);
+    expect(lastGen().messages).toStrictEqual([
+      { role: 'system', content: FREDO_CHAT_PERSONA },
+      { role: 'user', content: 'beta' },
+    ]);
+    // No options object at all: the absent-key drain never adds a `catalogue: undefined`.
+    expect(dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1]?.[2]).toBeUndefined();
   });
 });

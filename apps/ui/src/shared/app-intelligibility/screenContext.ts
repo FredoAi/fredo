@@ -96,7 +96,8 @@
  * zero components instead of flipping to a refusal.
  */
 
-import { readAppSnapshot, readInstalledAppSnapshot } from '../app-agent';
+import { readInstalledAppSnapshot } from '../app-agent';
+import { agentBridgeFor } from '../app-agent/agentBridge';
 import { captureTargetRegion } from './captureTarget';
 import { resolveAppDescription } from './description';
 import type { AppDescription } from './description';
@@ -250,8 +251,18 @@ async function buildStructuredLeg(
       : { leg: { leg: 'outline-projection', outline: projected } };
   }
 
-  const snapshot = readAppSnapshot(appId);
-  if (snapshot !== null) {
+  // Spec #3466 ST-3 — the whole-app leg reads the bound app's observation through
+  // the ONE agent-bridge facade (`agentBridgeFor(appId).snapshot()`) and projects
+  // ONLY `{ appId, components }` into the snapshot leg: the bridge's `catalogue` /
+  // `observeOnly` protocol members are never screen-context bytes, and the
+  // projection keeps an unflagged app's serialized snapshot byte-identical to the
+  // pre-change read. `null` stays the shipped typed gap (no app source).
+  const bridgeSnapshot = agentBridgeFor(appId).snapshot();
+  if (bridgeSnapshot !== null) {
+    const snapshot = {
+      appId: bridgeSnapshot.appId,
+      components: bridgeSnapshot.components,
+    };
     // `truncated: false` here — the FITTER owns the declaration, and it sets it
     // when a cap bites (the pair always carries the fitted leg).
     return { leg: { leg: 'snapshot', snapshot, truncated: false } };
