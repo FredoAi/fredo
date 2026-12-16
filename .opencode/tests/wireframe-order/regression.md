@@ -72,3 +72,29 @@
 - `.opencode/tests/wireframe/` — document store/history, canvas, pointer strip.
 - `.opencode/tests/companion/` + `.opencode/tests/companion-teleport-binding/` — teleport/binding and the
   `companion.injection` span.
+
+## Execution — round 1 (2026-12-16, served tip f6c3c2c5, env spec3467)
+
+- **R-1 PASS.** `git diff --name-only origin/main...HEAD` lists no no-edit file (`orderRun.ts`,
+  `orderDispatch.ts`, `confirmGate.ts`, `actionRisk.ts`, `orderClassification.ts`,
+  `orderActions.ts`, `useOrderSkillDispatch.ts`, `orderCatalogue.ts`, `agentBridge.ts`,
+  `OrderConfirmation.tsx`); the pins over them are green in the full UI run.
+- **R-2 PASS.** `wireframeOrderSurface.test.ts`/`orderCatalogue.test.ts` green; the four existing
+  declarations' fields and the fill/delete `unchanged` outcomes are unchanged.
+- **R-3 PASS.** `orderCatalogue.test.ts` printed `[catalogue bytes #3467] wireframe=4936 max=8192`
+  with 14 ids and no truncation marker.
+- **R-4 PASS.** `terminalOrderSurface.test.ts` 16 declared/16 classified (both mounts) with the
+  terminal's two actions; the installed census tests green; the `WIREFRAME_ACTIONS` 35-row pin and
+  the ONE-importer/ONE-call-site scan are green/verified (`WireframeEditor.tsx:30,73`).
+- **R-5 PASS.** Live F-9/F-13/F-17: every action committed exactly one history entry (duplicate,
+  lock, reorder, group create/ungroup, page preset, compose — history +1 each), and the stale-safe
+  undo refused after a later user edit while the user's state stood.
+- **R-6 PASS.** Live F-24: undeclared ids never executed, no dialog, no document change; the shipped
+  ask (one step in a declaring app) / `refused-unknown` (multi-step + no-surface target) arms held.
+- **R-7 PASS.** No component, reply source, Rust, dependency, capability, chord or settings key is in
+  the diff; the reply text remains the shipped `orderReply.ts` sentence (F-12 read reply).
+- **R-8 PASS.** The durable 4-action rows were re-cut in place (`agent-bridge/functional.md:45`
+  now names the 14-action surface; `order-classification/functional.md:82` and
+  `terminal-order/regression.md:17`/`installed-order/regression.md:45` carry the old→new re-cut
+  notes). Historical PASS records that quote a prior round's `orderActionCount=4` are preserved as
+  history (G-136), not current pins; no current expected row pins 4/6/8/4-of-4.
