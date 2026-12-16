@@ -172,9 +172,10 @@
       states stay legible and no work affordance become motion-only (no `opacity:0` spinner)? The
       driver may not flip the media query — record a named blocker if so (promotes to F-52).
 
-- [ ] **E-36 — Sibling-section drift.** Compare the wizard's typography/spacing/radii against
-      Fredo Setup side-by-side at the same zoom. Any unintended divergence (heading scale, card
-      padding, control height) is a finding (promotes to F-53; H4/H5).
+- [ ] **E-36 — Sibling-section drift.** Compare the wizard's typography/spacing/radii against a
+      surviving sibling static section (Appearance / Telemetry — the former `Fredo Setup` sibling
+      is retired by #3468) side-by-side at the same zoom. Any unintended divergence (heading scale,
+      card padding, control height) is a finding (promotes to F-53; H4/H5).
 
 - [ ] **E-37 — Error recovery visual continuity.** After a failure and a successful Retry, does the
       card transition error→running→installed with no stale error tint/copy and no flash of a

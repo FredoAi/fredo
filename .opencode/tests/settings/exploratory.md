@@ -15,8 +15,9 @@
       and does the nav group label render? Any invisible thumb / clipped nav / layout collapse is
       a finding (promotes to F-6/F-9).
 - [ ] E-3: **Rapid section churn.** Click through every nav section rapidly (Companion →
-      Appearance → Fredo Setup → Telemetry → feature). Any flash of stale chrome, crash, orphan
-      content, or `Maximum update depth exceeded` is a finding (promotes to R-3/R-6).
+      Appearance → Telemetry → feature; the `Fredo Setup` section was retired by #3468). Any flash
+      of stale chrome, crash, orphan content, or `Maximum update depth exceeded` is a finding
+      (promotes to R-3/R-6).
 - [ ] E-4: **Narrow window / small viewport.** Shrink the window while the dialog is open (fixed
       960px width). Does the dialog clip or overflow, and does the sidebar/content stay usable in
       both themes? Any clipped control or unreadable chrome is a finding (promotes to F-9).
@@ -28,7 +29,7 @@
 
 - **E-1 FINDING — regression-free.** Theme/accent switch with Settings open re-tints the chrome with no stale color; an out-of-range draft (`9999`, `aria-invalid=true`, red border/help) preserved its text across a theme change and healed to `3600` on commit (live region `Auto-return set to 3600 s`).
 - **E-2 FINDING — regression-free.** Sidebar nav + `FEATURES` group render; the `--scrollbar-thumb` derived thumb is visible in both themes (after set + `scrollbar-{dark,light}.png`).
-- **E-3 FINDING — regression-free.** Rapid section churn (Companion → Appearance → Fredo Setup → Telemetry → Run CLI) rendered each section with no stale chrome, crash, or `Maximum update depth exceeded`. NOTE: the Telemetry section wedges the MCP bridge for `html2canvas` full-viewport screenshots (tooling; a `maxWidth 900` capture succeeds) — environment, not product.
+- **E-3 FINDING — regression-free (historical #2864 record — `Fredo Setup` section retired by #3468).** Rapid section churn (Companion → Appearance → Fredo Setup → Telemetry → Run CLI) rendered each section with no stale chrome, crash, or `Maximum update depth exceeded`. NOTE: the Telemetry section wedges the MCP bridge for `html2canvas` full-viewport screenshots (tooling; a `maxWidth 900` capture succeeds) — environment, not product.
 - **E-4 NOT DRIVEN.** Narrow-window clipping sub-case not exercised (dialog geometry is fixed 960×620; no window resize driven).
 - **E-5 FINDING — regression-free.** Dock position + theme/accent interplay leaves the Appearance content token-native and unshifted.
 
@@ -42,9 +43,10 @@
       clipping / Retry pushed off-card) at 960×620 and narrower? Any overflow is a finding
       (promotes to F-16).
 
-- [ ] **E-7 — Wizard-vs-sibling drift.** Flip between the Companion wizard and Fredo Setup several
-      times; do heading scale, card padding/radii, control heights, and body text match (no
-      visible jump/drift)? Any divergence is a finding (promotes to F-16; H4/H5).
+- [ ] **E-7 — Wizard-vs-sibling drift.** Flip between the Companion wizard and a surviving sibling
+      static section (Appearance / Telemetry — the former `Fredo Setup` sibling is retired by
+      #3468) several times; do heading scale, card padding/radii, control heights, and body text
+      match (no visible jump/drift)? Any divergence is a finding (promotes to F-16; H4/H5).
 
 - [ ] **E-8 — Semantic-token resolution inside the dialog.** Read `getComputedStyle` for
       `--chakra-colors-fg-muted`/`-fg-subtle`/`-fg-default`/`-bg-hover`/`-fg-onAccent`/

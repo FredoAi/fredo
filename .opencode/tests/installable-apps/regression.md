@@ -150,12 +150,14 @@ code. "No change" without a quoted artifact is not evidence._
 ## R-3 — The pinned built-in registry is untouched
 
 - [ ] **R-3.1** — `pnpm --filter @fredo/ui test:run src/applications/__tests__/retainedApplicationSet.test.ts`
-  ⇒ exit `0`; all three cases green.
-  - EXPECT: the pinned map is exactly `wireframe, terminal, mission-monitor, database-client,
-    theming (hidden), setup, settings, dev-mode (hidden)`; the test file is **unmodified**
-    (`git diff --stat origin/main...HEAD -- apps/ui/src/applications/__tests__/` empty).
-  - EDGE: editing this test to accommodate installed apps is a **plan defect** (ST-6 non-goal) —
-    FAIL the row and report it, never accept "test updated".
+  ⇒ exit `0`; all cases green.
+  - EXPECT: the pinned map is exactly the **seven** built-in ids `wireframe, terminal,
+    mission-monitor, database-client, theming (hidden), settings, dev-mode (hidden)` — the retired
+    `setup` id is dropped by #3468; the test file **IS modified** by #3468 ST-3's seven-id re-cut
+    (the prior "unmodified" claim is falsified).
+  - EDGE: editing this test to accommodate installed apps (or for any reason other than the #3468
+    seven-id re-cut) is a **plan defect** (ST-6 non-goal) — FAIL the row and report it, never
+    accept "test updated".
 
 - [ ] **R-3.2** — installed apps never enter the built-in registry.
   - EXPECT: grep `apps/ui/src/shared/installed-apps/` for `registerApplication(` ⇒ **0** matches;
@@ -176,8 +178,9 @@ code. "No change" without a quoted artifact is not evidence._
 ## R-4 — Settings surface behaviour unchanged
 
 - [ ] **R-4.1** — the Settings sidebar still renders its static sections and the feature sections
-  built from the registry: Companion, Appearance, Fredo Setup, Telemetry, Apps, Ingest, Database,
-  Layout (+ the `Applications` group for `hasSettings` apps).
+  built from the registry: the **9** surviving static sections — Companion, Appearance, Telemetry,
+  Apps, Background capture, Database, Layout, Installed applications, Credits — with **no**
+  `Fredo Setup` item (retired by #3468), plus the `Applications` group for `hasSettings` apps.
   - EXPECT: every pre-spec nav item still present with its existing `data-testid`
     (`settings-nav-apps`, `settings-nav-ingest`, `settings-nav-postgres`, `settings-nav-layout`)
     and each section still renders its content on click.

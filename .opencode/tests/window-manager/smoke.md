@@ -21,7 +21,7 @@
 - **S-1 PASS** — `dom_snapshot(structure)` returned non-empty `<body>`.
 - **S-2 PASS** — console read: no `Error:`/`Uncaught`/`Maximum update depth`; only a `motion() is deprecated` warn.
 - **S-3 PARTIAL** — the desktop work area renders (toolbar + theme background), but NO window frame surface ever exists because no window can be opened (S-6 fails). Mark UNVERIFIED for "window frame controls once a window is open."
-- **S-4 PASS** — settings dialog opens (gear) with sections (Companion/Appearance/Fredo Setup/Telemetry/Features) and exposes NO window-style variant selector.
+- **S-4 PASS (historical #2807 round-1 record — the nav set is now the 9 static sections with no `Fredo Setup`, retired by #3468).** settings dialog opens (gear) with sections (Companion/Appearance/Fredo Setup/Telemetry/Features) and exposes NO window-style variant selector.
 - **S-5 PASS** — screenshots saved under `.opencode/tmp/2807/e2e/` (00..05).
 - **S-6 FAIL** — clicking the toolbar Mission Monitor / Query Viewer entries opens NO window (0 `.fredo-window__surface`, 0 `.window-container`); toolbar open path routes to `@maomaolabs/core`'s own store (dist `index.es.js:44`), whose window host is unmounted. Root cause: `DesktopToolbar.tsx:2` uses `@maomaolabs/core` `Toolbar`; ST-5 re-pointed `useWindows` only.
 - **S-7 UNVERIFIED (blocked by S-6)** — no window chrome controls to reach/close.
@@ -32,7 +32,7 @@
 - **S-1 PASS** — `dom_snapshot(structure)` non-empty `<body>`.
 - **S-2 PASS** — console read: no `Error:`/`Uncaught`/`Maximum update depth`; only a `motion() is deprecated` warn + a transient React Flow layout warn.
 - **S-3 PASS** — desktop work area renders; with a window open the window surface `role="group"` + chrome header + controls are reachable.
-- **S-4 PASS** — settings dialog (gear) opens with sections (Companion/Appearance/Fredo Setup/Telemetry/Features); Appearance exposes NO window-style variant selector.
+- **S-4 PASS (historical #2807 round-2 record — the nav set is now the 9 static sections with no `Fredo Setup`, retired by #3468).** settings dialog (gear) opens with sections (Companion/Appearance/Fredo Setup/Telemetry/Features); Appearance exposes NO window-style variant selector.
 - **S-5 PASS** — screenshots saved under `.opencode/tmp/2807/e2e/` (00..07).
 - **S-6 PASS (round-2 fix)** — clicking the toolbar `button[aria-label="Mission Monitor"]` opens the window framed in the Fredo brand chrome (own engine); DOM shows `.fredo-window__surface` + header + controls; screenshot `01-mm-open.png`. The `onClickCapture` wrapper routes the launcher click to the own kernel's `openFeatureWindow`.
 - **S-7 PASS** — the window chrome controls (Minimize / Restore / Close) are rendered and reachable; clicking Close removes the window and the open-window list (idempotent, no crash); console clean.

@@ -48,9 +48,10 @@
       alpha-append enters the new files; `allowlist.ts` gains no entry; Konva colours resolve
       from theme CSS vars at paint time and re-resolve on preset/accent change.
       Cross-ref `.opencode/tests/theming/` R-7 and `.opencode/tests/theme-contract/`.
-- [ ] **R-7 (settings shell).** `SettingsSurface.tsx` is not edited; `hasSettings=false` for
-      Wireframe so no settings nav item/section appears; the sibling sections (Companion,
-      Appearance, Fredo Setup, Telemetry) are functionally unchanged.
+- [ ] **R-7 (settings shell).** `SettingsSurface.tsx` carries no Wireframe edit; `hasSettings=false`
+      for Wireframe so no settings nav item/section appears; the surviving sibling static sections
+      (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed
+      applications, Credits — `Fredo Setup` retired by #3468) are functionally unchanged.
       Cross-ref `.opencode/tests/settings/` R-11/R-12 and `.opencode/tests/companion/` R-31/R-32.
 - [ ] **R-8 (persistence medium).** The document is a FILE — no `application_store_*` row, no
       settings KV, no RTDB row is written for canvas/document state. A DB-row assertion for

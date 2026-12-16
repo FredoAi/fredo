@@ -34,9 +34,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 vi.mock('@/applications/theming', () => ({
   ThemingSettings: () => <div data-testid="theming-settings" />,
 }));
-vi.mock('@/applications/setup', () => ({
-  SetupWizard: () => <div data-testid="setup-wizard" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -89,10 +86,10 @@ describe('#3193 ST-2 — Background capture static section wiring', () => {
       telemetry!.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // Existing static sections are untouched.
+    // Existing static sections are untouched; the retired Fredo Setup section is gone.
     expect(screen.getByText('Companion')).toBeInTheDocument();
     expect(screen.getByText('Appearance')).toBeInTheDocument();
-    expect(screen.getByText('Fredo Setup')).toBeInTheDocument();
+    expect(screen.queryByText('Fredo Setup')).toBeNull();
 
     fireEvent.click(nav);
 

@@ -375,7 +375,7 @@ worked by improvisation and never a PASS by substitution.
 - [ ] **F-16 (Q-16, R-1 / AC-1 reachability — HD-2's own observable) — `[live]` a REAL OTLP session reaches a TERMINAL `agent_session_rows.state`.**
   **Two legs, in fidelity order; the verdict states which ran and quotes its receipt.**
   **Leg A (primary — a genuine plugin session).** Install the spec-tip plugin via the app's native path
-  (SetupWizard / `install_plugin`; never copy files) and prove it is CURRENT by SHA256 equality of
+  (`install_plugin` — the retired `SetupWizard` UI is gone by #3468; never copy files) and prove it is CURRENT by SHA256 equality of
   `~\.config\opencode\plugins\fredo.js` vs `apps\opencode-plugin\dist\index.js` (G-047 — a stale install
   makes this row a false FAIL). Then:
   `Copy-Item .opencode/tests/opencode-plugin/scripts/run-external-session.ps1 .opencode/tmp/3142/` and run

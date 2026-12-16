@@ -70,7 +70,7 @@ export interface ModelFileStatus {
 
 /**
  * Extended `check_model_files` result. The legacy snake_case fields are
- * preserved for the standalone `SetupWizard` model step (#2855 contract).
+ * preserved for the legacy standalone setup contract (#2855).
  */
 export interface ModelFilesStatus {
   complete: boolean;
@@ -95,7 +95,7 @@ export interface ModelDownloadResult {
 export interface ModelDownloadProgress {
   /** Join key for the per-file row; absent on legacy (pre-#2856) emissions. */
   fileId: ModelFileId;
-  /** Legacy field retained for the standalone `SetupWizard` listener. */
+  /** Legacy field retained for the legacy standalone setup contract (#2855). */
   file: string;
   relativePath: string;
   total: number;

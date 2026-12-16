@@ -18,8 +18,10 @@
       activating it renders `[data-testid="wireframe-root"]` with `data-wireframe-page="1280x800"`,
       `-element-count="0"`, `-dirty="true"`, plus `wireframe-canvas`, `wireframe-details-column`,
       `wireframe-control-strip`, `wireframe-page-controls`, `wireframe-insert` and `wireframe-status`.
-- [ ] **S-4: Telemetry Settings accessible** — the Settings window renders its sections (Companion,
-      Appearance, Fredo Setup, Telemetry) and shows NO Wireframe section (`hasSettings=false`).
+- [ ] **S-4: Telemetry Settings accessible** — the Settings window renders its 9 surviving static
+      sections (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout,
+      Installed applications, Credits — no `Fredo Setup`, retired by #3468) and shows NO Wireframe
+      section (`hasSettings=false`).
 - [ ] **S-5: Screenshot captured** — `tauri_webview_screenshot(format="jpeg", quality=80,
       filePath=".opencode/tmp/3467/e2e/smoke.jpeg")` succeeds.
 - [ ] **S-6: Order-surface quick path — add an element through the confirmed run** — bound over
@@ -49,9 +51,10 @@
   `data-wireframe-page="1280x800"`, `-element-count="0"`, `-dirty="true"`, plus
   `wireframe-canvas`, `wireframe-details-column`, `wireframe-control-strip`,
   `wireframe-page-controls`, `wireframe-insert`, `wireframe-status`.
-- **S-4 PASS.** Settings window rendered its sections (Companion, Appearance, Fredo Setup,
-  Telemetry, Apps, Background capture, Database, Layout, Installed applications, Credits) and no
-  Wireframe-specific section.
+- **S-4 PASS (historical #3467 record — the nav set is the 9 surviving static sections with no
+  `Fredo Setup`, retired by #3468).** Settings window rendered its sections (Companion,
+  Appearance, Fredo Setup, Telemetry, Apps, Background capture, Database, Layout, Installed
+  applications, Credits) and no Wireframe-specific section.
 - **S-5 PASS.** Screenshots saved under `.opencode/tmp/3467/e2e/` and attached to the verdict.
 - **S-6 PASS.** Fresh document: confirmed one `wireframe.element.add` → `-element-count` 0→1,
   `fredo-order-undo` present; one click → count 0 and the control removed.

@@ -5,8 +5,9 @@ config-only hardening: the app must behave exactly as before apart from the remo
 
 > **Cross-suite link:** overlaps `desktop-shell` (window shell / window management),
 > `window-manager` and `application-data` (application windows and their stores), and
-> `setup` (Setup Wizard link surface). Any change to `capabilities/`, `tauri.conf.json`, or
-> `tauri.dev.conf.json` must run those suites' regression files too.
+> `setup` (the retained CLI/backend setup rows — the former Setup Wizard link surface is retired
+> by #3468, leaving the four surviving `window.open` sites). Any change to `capabilities/`,
+> `tauri.conf.json`, or `tauri.dev.conf.json` must run those suites' regression files too.
 
 ## R-1 — Window labels and core permissions unchanged
 

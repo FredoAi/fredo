@@ -26,7 +26,8 @@
 - [ ] **E-3 — an installed package whose id collides with an exemption id.**
   **READING (round 1, `a74b50b`) — open observation, not an AC failure.** `doom` is **not** in
   `RESERVED_APP_IDS` (`manifest.rs:95-104`: `wireframe`, `terminal`, `mission-monitor`,
-  `database-client`, `theming`, `setup`, `settings`, `dev-mode`), and the id pattern accepts it
+  `database-client`, `theming`, `setup`, `settings`, `dev-mode` — historical eight-id reading;
+  #3468 drops `setup`, leaving the seven built-ins), and the id pattern accepts it
   (`^[a-z0-9][a-z0-9-]*$`), so a package with `id: "doom"` is **not refused at install**. Its
   declarations then reach `registerInstalledOrderSurface('doom', …)` → `registerOrderSurface('doom', …)`,
   and `readOrderCoverage()` reports `exempt[0].declared >= 1`, so `assertOrderCoverageTotal()` throws

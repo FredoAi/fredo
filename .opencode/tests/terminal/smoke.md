@@ -220,7 +220,7 @@ Cold-restarted the dev instance so the round-2 Rust fix `b303ba9` was built+serv
   renderer warnings).
 - **S-3/S-6 PASS.** The `Terminal` desktop item launches exactly ONE `terminal` window (label
   `terminal`, title `Terminal`, `?view=terminal`); re-invoking focuses (window count stayed 2).
-- **S-4/S-24 PASS.** Settings → Terminal renders alongside Companion/Appearance/Fredo Setup/Telemetry.
+- **S-4/S-24 PASS (historical #2942 record — the nav set is now the 9 surviving static sections with no `Fredo Setup`, retired by #3468).** Settings → Terminal renders alongside Companion/Appearance/Fredo Setup/Telemetry.
 - **S-13 PASS.** Add a session → close the window → reopen lists it in the sidebar's `Previous` group.
 - **S-21 PASS (with a defect).** The vertical sidebar root `terminal-session-sidebar` + `-add` +
   `-live-section` + `-previous-section` and full-width 32 px live rows render; NO `terminal-session-bar`
@@ -243,8 +243,9 @@ Cold-restarted the dev instance so the round-2 Rust fix `b303ba9` was built+serv
   `motion() is deprecated` WARN + `[ghostty-vt]` renderer warnings).
 - **S-3/S-6 PASS.** The `Terminal` desktop item launches exactly ONE `terminal` window (label `terminal`,
   title `Terminal`, `?view=terminal`); re-invoking focuses (count stayed 2).
-- **S-4/S-24 PASS.** Settings → Terminal renders the 3 type choices + work-dir input alongside
-  Companion/Appearance/Fredo Setup/Telemetry.
+- **S-4/S-24 PASS (historical #2942 record — the nav set is now the 9 surviving static sections
+  with no `Fredo Setup`, retired by #3468).** Settings → Terminal renders the 3 type choices +
+  work-dir input alongside Companion/Appearance/Fredo Setup/Telemetry.
 - **S-13 PASS.** Add a session → close the window → reopen lists it in the sidebar's `Previous` group.
 - **S-21 PASS.** Vertical sidebar root `terminal-session-sidebar` + `-add` + `-live-section` +
   `-previous-section` and full-width 32 px rows render; NO `terminal-session-bar` and NO `[role=tablist]`.

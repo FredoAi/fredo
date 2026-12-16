@@ -1699,7 +1699,8 @@ shell (F-67). F-81 FAIL: `--cli` help/usage says `<opencode|copilot>` (no `shell
 
 **AC4 — PASS.** F-69: Settings → Terminal renders "Default session type" with THREE choices
 (Terminal/OpenCode/GitHub Copilot) via the `terminal-default-type-<value>` hooks + the working-directory
-input prefilled from `terminal_work_dir`; the other sections (Companion/Appearance/Fredo Setup/Telemetry)
+input prefilled from `terminal_work_dir`; the other sections (Companion/Appearance/Fredo Setup/Telemetry —
+historical #2942 record; `Fredo Setup` retired by #3468, the surviving static set is the 9 sections)
 unchanged. F-70: OpenCode + `workdir-b` saved, Save → dialog preselects OpenCode + prefills workdir-b
 both WARM and after a full restart (record fingerprint unchanged). F-71: pre-existing
 `terminal_default_cli='copilot'` resolved to Copilot; the legacy `run_cli_work_dir` migrated onto

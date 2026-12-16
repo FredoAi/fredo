@@ -1,7 +1,9 @@
 # Settings — Functional
 
 > Durable functional suite for the shared Settings dialog shell (`ProfileSettingsModal`) — the
-> chrome that hosts Companion / Appearance / Fredo Setup / Telemetry / feature settings sections.
+> chrome that hosts the surviving static sections (Companion / Appearance / Telemetry / Apps /
+> Background capture / Database / Layout / Installed applications / Credits) and feature settings
+> sections. (The `Fredo Setup` section was retired by #3468.)
 > Seeded at Issue #2864 (Settings → Companion chrome + theming conformance). Rows map 1:1 to the
 > QA Plan `Q-1..Q-13` in `.opencode/tmp/2864/triage.md` `## QA Expert`.
 > **Verification policy: live** — screenshots (raw URLs via `upload-evidence`) + DOM/computed-style/
@@ -114,16 +116,18 @@
 
 ## F-10 (Q-10 / AC-5) — Non-Companion sections regression, light + dark
 
-- [ ] F-10: Open and capture each section: Appearance (ThemingSettings + DockPositionSettings),
-      Fredo Setup (SetupWizard), Telemetry (TelemetrySettings), and ≥1 discovered feature
-      settings section. Additionally exercise the four feature panels that register a SaveFooter
-      save fn (`RunCliSettings.tsx:25`, `WorkItemsSettings.tsx:107`, `DiagramSettings.tsx:54`,
-      `ModelStorageSettings.tsx:28`) with T5 `--accent-contrast` applied.
+- [ ] F-10: Open and capture each surviving section: Appearance (ThemingSettings +
+      BackgroundSettings), Telemetry (TelemetrySettings), the other static sections (Apps /
+      Background capture / Database / Layout / Installed applications / Credits), and ≥1 discovered
+      feature settings section. Additionally exercise the four feature panels that register a
+      SaveFooter save fn (`RunCliSettings.tsx:25`, `WorkItemsSettings.tsx:107`,
+      `DiagramSettings.tsx:54`, `ModelStorageSettings.tsx:28`) with T5 `--accent-contrast` applied.
+      (The `Fredo Setup` section and its `SetupWizard` are retired by #3468.)
   **Expected:** each renders correctly light AND dark; no orphan nav item, no crash, no blank
       content; shared-shell changes do not regress their content; each SaveFooter button shows/
       hides correctly and its label is legible on the accent bg (T5 must not break them); the
-      non-Companion `--hover-bg` consumers (`SetupWizard.tsx:382`, `FloatingSettingsButton.tsx:61`,
-      step cards) render a real surface, not transparent. Cross-ref `.opencode/tests/app-dock/`
+      non-Companion `--hover-bg` consumers (the Companion step cards; `SetupWizard.tsx` retired,
+      `FloatingSettingsButton.tsx` retired by #2868) render a real surface, not transparent. Cross-ref `.opencode/tests/app-dock/`
       F-1/S-6 and `.opencode/tests/theming/` F-1..F-10.
   - **Edge:** open each after switching theme; feature section present; close/reopen modal.
     `TelemetrySettings.tsx:380` keeps its own backdrop literal `rgba(0,0,0,0.55)` (outside the
@@ -174,7 +178,7 @@
 - **F-7 PASS with named residuals (live).** Measured (dark / light / accent): active-nav label 8.26 / 15.11 / 7.0:1; help `fg.subtle` 4.57 / 7.31 / —:1; input text 8.58 / 17.83 / —:1; heading 8.58 / 17.83 / —:1; Switch checked thumb-vs-track 5.38 / 9.96 / 9.88:1; light Save label 9.96:1. **Named residuals** (pre-existing, untouched by the diff): inactive-nav label (`--text-secondary` on the dark header) = **4.05:1**; not-ready-gate dark card body/path text = **1.53:1** (R3). See the verdict's Residuals section for the call.
 - **F-8 PASS (live).** Switch DOM change 1.2 ms + 0.15 s transition; nav `aria-current` change 22.8 ms; input focus ring transition 0 s (instant) → each well under 400 ms.
 - **F-9 PASS (live).** Dialog accessible name via `Dialog.Title` (`aria-labelledby` → `<h2 id="dialog::r1::title">Settings`); Companion `<h2 id="companion-settings-heading">` + section `aria-labelledby`; ONE wizard in the gate; switch `aria-label="Show Fredo Companion"`; input `aria-describedby=#companion-idle-timeout-help`; commit `role=status aria-live=polite aria-atomic`; tab order matches visual order. (Observation: no `nav` landmark `aria-label="Settings sections"` — not a Q-7 requirement.)
-- **F-10 PASS (live).** Appearance / Fredo Setup / Telemetry / Run CLI rendered light+dark (`tester-appearance-*.png`, `tester-setup-*.png`, `tester-telemetry-*.png`, `tester-runcli-*.png`). Run CLI Save button uses `--accent-contrast`: white on purple 5.38:1 (dark); `#0c1117` on cyan 9.96:1 (light). No orphan nav item, crash, or blank content.
+- **F-10 PASS (live, historical #2864 record — the `Fredo Setup` section is retired by #3468; the surviving static set is the 9 sections).** Appearance / Fredo Setup / Telemetry / Run CLI rendered light+dark (`tester-appearance-*.png`, `tester-setup-*.png`, `tester-telemetry-*.png`, `tester-runcli-*.png`). Run CLI Save button uses `--accent-contrast`: white on purple 5.38:1 (dark); `#0c1117` on cyan 9.96:1 (light). No orphan nav item, crash, or blank content.
 - **F-11 PASS (static/build).** `pnpm --filter @fredo/ui build` exit 0, zero TS errors (only the pre-existing chunk-size warning); `pnpm --filter @fredo/ui test:run` = 59 files / **832 passed / 0 failed**; ST-5 files 33/33.
 - **F-12 PASS (live).** Preset select/reset + accent override set/clear work; `--card-hover-bg`/`--node-bg`/`--accent-subagent` unchanged; new derived tokens resolve per theme (`--hover-bg` = color-mix(#cccccc 6%,transparent) dark → `color(srgb .8 .8 .8/.06)`; color-mix(#0c1117 6%,transparent) light). No `var(--x)NN`.
 - **F-13 PASS (live).** `fredo emit --event-type chat --session-id q13-2864-chat` + `--event-type tool_use --session-id q13-2864-tool --tool-name read_file` both `{"queued":true}`; `telemetry_spans` = 17,236, `max(ingested_at)` = 2026-09-13T00:28:33.795Z; `chat_rows` q13-2864-chat = 1; `tool_use_rows` q13-2864-tool/read_file = 1.
@@ -185,7 +189,8 @@
 
 > Issue #2865 audits the Companion not-ready wizard, which renders inside the shared dialog shell.
 > These rows own the dialog-context capture + the SIBLING-SECTION conformance check (the wizard vs
-> Fredo Setup); the full wizard state matrix lives in `.opencode/tests/llama-setup/` `#2865`
+> the surviving static sections — the former `Fredo Setup` sibling is retired by #3468); the full
+> wizard state matrix lives in `.opencode/tests/llama-setup/` `#2865`
 > F-47..F-63. Rows map to the QA Plan `R-1..R-5` in `.opencode/tmp/2865/triage.md`.
 > **G-136 reconciliation:** F-7's round-1 named residual "not-ready-gate dark card body/path text
 > **1.53:1** (R3)" is now an explicit requirement (see F-16/F-18 + llama-setup F-57) — the
@@ -202,7 +207,8 @@
     unreachable; a testid/geometry-only evaluation = FAIL.
 
 - [ ] **F-16 (R-3.2/R-3.4 / AC3 — H4/H5):** With the wizard open, compare its typography/
-      spacing/radii/heading treatment against the sibling Fredo Setup section (same dialog, same
+      spacing/radii/heading treatment against a surviving sibling static section (Appearance /
+      Telemetry — the former `Fredo Setup` sibling is retired by #3468; same dialog, same
       theme); read computed values + screenshot side-by-side, dark and light. Specifically measure
       the wizard summary bar (`bg="bg.subtle"`, `CompanionSetupWizard.tsx:145`) and the not-ready
       card text contrast (the former 1.53:1 residual).
@@ -228,8 +234,8 @@
   - **Edge:** re-run on the tested tip; BEFORE frames untouched; the Tester carries the verdict
     verbatim-in-substance with attribution into `## Tests Runs`.
 
-- [ ] **F-19 (R-5.1 / AC5):** Open the dialog, switch sections (Companion → Fredo Setup →
-      Appearance → Telemetry), and confirm the not-ready gate still renders the wizard ONLY and
+- [ ] **F-19 (R-5.1 / AC5):** Open the dialog, switch sections (Companion → Appearance →
+      Telemetry → Apps), and confirm the not-ready gate still renders the wizard ONLY and
       swaps to the controls in place.
   **Expected:** dialog opens from the gear; nav order/labels unchanged; no orphan section/crash; the
       gate swap needs no reload. Reference regression R-1/R-2/R-7.
@@ -270,8 +276,9 @@
   **Expected:** a tile with accessible name AND visible label "Settings" exists in
       `#fredo-launcher-grid[role="grid"][aria-label="Apps"]` with NO install step; clicking it opens
       a feature-window surface `div[role="group"][aria-label="Settings"]` whose
-      `header.fredo-window__header` title reads "Settings"; the section nav
-      (Companion/Appearance/Fredo Setup/Telemetry) renders inside. Screenshot + DOM receipt.
+      `header.fredo-window__header` title reads "Settings"; the section nav — the 9 surviving
+      static sections (Companion/Appearance/Telemetry/Apps/Background capture/Database/Layout/
+      Installed applications/Credits) — renders inside. Screenshot + DOM receipt.
   - **Edge:** present after app reload; present with an empty/fresh settings store; no duplicate
     tile (the grid is `dedupeByFeatureId`); the launcher sinks below the opened window and is
     re-revealed on close.
@@ -363,20 +370,23 @@
 - [ ] F-29: With Settings open, DOM-snapshot the section nav; click each nav item and describe its
       rendered content. Compare against the pre-change `ProfileSettingsModal` section set on the
       tested tip.
-  **Expected:** the nav contains the static Companion, Appearance, Fredo Setup and Telemetry
-      sections, plus every retained feature whose `hasSettings === true && typeof renderSettings ===
-      'function'` (after P8 that is `database-client`) under the "Features" group; each renders its
-      real content — `CompanionSettingsPanel`; `ThemingSettings`; `SetupWizard`; `TelemetrySettings`;
-      each feature's `renderSettings()`. No missing section, no orphan nav item, no blank content.
-      (The removed-app sections are gone; the exact boot set is asserted by
+  **Expected:** the nav contains exactly the **9** surviving static sections in order — Companion,
+      Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed applications,
+      Credits — and **no** `plugin-setup` item / `Fredo Setup` label (retired by #3468); plus every
+      retained feature whose `hasSettings === true && typeof renderSettings === 'function'` (after
+      P8 that is `database-client`) under the "Applications" group; each renders its real content —
+      `CompanionSettingsPanel`; `ThemingSettings`; `TelemetrySettings`; `InstalledAppsSettings`;
+      `CreditsSettings`; each feature's `renderSettings()`. No missing section, no orphan nav item,
+      no blank content. (The removed-app sections are gone; the exact boot set is asserted by
       `retainedApplicationSet.test.ts`.)
   - **Edge:** open each after a theme switch; long feature labels wrap; nav order matches the
-    original (Companion, Appearance, Fredo Setup, Telemetry, then Features).
+    9-section order (Companion, Appearance, Telemetry, Apps, Background capture, Database,
+    Layout, Installed applications, Credits), then the discovered application sections.
 
 ## F-30 (REQ-5 / AC-3) — Section switching + feature icon rendering
 
-- [ ] F-30: Rapidly switch Companion → Appearance → Fredo Setup → Telemetry → a feature section
-      and back; capture each.
+- [ ] F-30: Rapidly switch Companion → Appearance → Telemetry → a feature section and back;
+      capture each.
   **Expected:** each section mounts cleanly with its header/content, the feature nav item shows the
       feature's own icon, the active nav item gets the accent highlight, and no section flashes
       stale/blank content. No crash / orphan.
@@ -390,7 +400,8 @@
       observe the unified Save button (`LuSave`); press it on a registering panel and verify the
       panel's save executes.
   **Expected:** the single Save footer renders ONLY where a panel calls `useSettingsSave(fn)` and
-      is absent on Companion/Appearance/Fredo Setup/Telemetry (no `saveFn`); pressing Save invokes
+      is absent on the static sections (Companion/Appearance/Telemetry/Apps/Background capture/
+      Database/Layout/Installed applications/Credits — no `saveFn`); pressing Save invokes
       the registered fn (observable persistence — e.g. reload/read-back); the button label uses
       `var(--accent-contrast)` on the accent bg and is legible in light + dark. Identical behavior
       to the retired modal.
@@ -512,8 +523,8 @@
 - **F-26 PASS (live).** A second feature window (Stepper Probe) opened independently while Settings was open — two coexisting frames.
 - **F-27 PASS (live).** Re-invoke from the grid kept `settingsWindows === 1`; minimized → re-invoke restored + focused; grid collapsed.
 - **F-28 PASS (live).** Exactly one Settings window entry/frame across repeated re-invokes.
-- **F-29 PASS (live, historical #2868).** Companion, Appearance, Fredo Setup and Telemetry plus the then-discovered feature sections under "Features"; each rendered real content. (After P8 the discovered set is the retained `database-client` settings; the removed-app sections no longer exist.)
-- **F-30 PASS (live).** Section switching (Companion → Appearance → Fredo Setup → Telemetry → Run CLI) rendered each with no stale/blank content.
+- **F-29 PASS (live, historical #2868 record — the `Fredo Setup` section is retired by #3468; the surviving static set is the 9 sections).** Companion, Appearance, Fredo Setup and Telemetry plus the then-discovered feature sections under "Features"; each rendered real content. (After P8 the discovered set is the retained `database-client` settings; the removed-app sections no longer exist.)
+- **F-30 PASS (live, historical record — `Fredo Setup` section retired by #3468).** Section switching (Companion → Appearance → Fredo Setup → Telemetry → Run CLI) rendered each with no stale/blank content.
 - **F-31 PASS (live).** Save footer only where a panel registers (`Run CLI saveButtons:1`, `--accent-contrast` white on `--accent-primary`); absent on the 4 static sections (`saveButtons:0`).
 - **F-32 PASS (static/live).** The four registering panels delegate to the unified footer; no standalone inline Save replaced it.
 - **F-33 PASS (component test + live ≥1).** `SettingsSurface.zeroSections.test.tsx` 2/2 asserts the "Features" label absent with zero discovered sections; live leg renders group + items. Live zero-section state structurally unreachable (G-138).

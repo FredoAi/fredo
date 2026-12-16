@@ -50,9 +50,9 @@ EARS ids `R-1.1` … `R-5.5` and NFR-1 … NFR-7. Names bind verbatim to the Arc
 
 ## AC1 / R-1 — the keyboard model is gone
 
-- [ ] **Q-1 (R-1.1, live).** With all **8 retained applications** open — `wireframe`, `terminal`,
-  `mission-monitor`, `database-client`, `settings`, `setup`, `theming`, `dev-mode` (the set
-  pinned by `applications/__tests__/retainedApplicationSet.test.ts:22-31`; Dev Mode via the
+- [ ] **Q-1 (R-1.1, live).** With all **7 retained applications** open — `wireframe`, `terminal`,
+  `mission-monitor`, `database-client`, `settings`, `theming`, `dev-mode` (`setup` is retired by
+  #3468; the set pinned by `applications/__tests__/retainedApplicationSet.test.ts:22-31`; Dev Mode via the
   ten-stroke Konami sequence, `shared/hooks/useKonamiCode.ts:3-14`) — run ONE
   `tauri_webview_execute_js` returning the counts for the selector set, plus
   `tauri_webview_dom_snapshot` scoped to `[data-testid="wireframe-root"]`.

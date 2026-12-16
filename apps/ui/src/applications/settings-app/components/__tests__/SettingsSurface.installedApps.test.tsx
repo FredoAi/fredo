@@ -22,7 +22,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 }));
 
 vi.mock('@/applications/theming', () => ({ ThemingSettings: () => <div data-testid="theming-settings" /> }));
-vi.mock('@/applications/setup', () => ({ SetupWizard: () => <div data-testid="setup-wizard" /> }));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,

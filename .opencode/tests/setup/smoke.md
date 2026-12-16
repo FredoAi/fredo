@@ -1,12 +1,15 @@
 # setup — Smoke
 
-> Standardized boilerplate (from `.opencode/tests/README.md`) adapted to the Fredo Setup surface.
-> Runs on a running Fredo desktop app on `spec/3010`. **Verification policy: live.**
+> Standardized boilerplate (from `.opencode/tests/README.md`) adapted to the setup domain. The
+> standalone Fredo Setup app / launcher tile / Settings → Fredo Setup section / in-app
+> `SetupWizard` are RETIRED (Spec #3468); S-3/S-4 are re-cut as absence assertions. The kept
+> CLI/backend setup rows are the `#3198` quick paths below (S-7..S-10).
+> **Verification policy: live.**
 
 - [ ] S-1: App window renders — `tauri_webview_dom_snapshot(type="structure")` returns a non-empty `<body>`.
 - [ ] S-2: No console errors — `tauri_read_logs(source="console", lines=50)` shows no `Error:`/`Uncaught`/`Maximum update depth exceeded`.
-- [ ] S-3: Setup surface reachable — on boot NO Setup window auto-opens; the launcher tile `#fredo-launcher-grid [role="button"][aria-label="Fredo Setup"]` exists exactly once, and activating it opens `div[role="group"][aria-label="Fredo Setup"]` rendering `SetupWizard`.
-- [ ] S-4: Settings→Fredo Setup reachable — open Settings; the `plugin-setup` nav item (label `Fredo Setup`) renders `<SetupWizard/>`.
+- [ ] S-3: The Fredo Setup app is GONE — on boot NO Setup window auto-opens; the retired launcher tile `#fredo-launcher-grid [role="button"][aria-label="Fredo Setup"]` has count **0** (the grid renders the 5 surviving showable tiles); no `div[role="group"][aria-label="Fredo Setup"]` or `SetupWizard` ever renders.
+- [ ] S-4: Settings → Fredo Setup is GONE — open Settings; NO `plugin-setup` nav item and NO `Fredo Setup` label render, and no section mounts `SetupWizard`; the 9 surviving static sections render instead.
 - [ ] S-5: Screenshot captured — `tauri_webview_screenshot(format="jpeg", quality=80, filePath=".opencode/tmp/3010/e2e/smoke.jpeg")` succeeds.
 - [ ] S-6: Live receipt — `telemetry_spans` non-zero with a recent timestamp from the env's `ports.pg` (the live-policy gate; a static-only PASS is a FALSE PASS).
 

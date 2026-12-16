@@ -5,8 +5,11 @@
  * registered feature exposes a settings section (`hasSettings` + `renderSettings`).
  * The shipped app always has ≥1 discovered section live (G-138), so this
  * unreachable empty state is exercised here by stubbing the registry: no feature
- * exposes settings → the four static sections still render and NO "Features"
+ * exposes settings → the static sections still render and NO "Features"
  * label appears.
+ *
+ * Spec #3468 ST-2 — the retired `Fredo Setup` static section is absent; the
+ * reduced static set is Companion, Appearance, Telemetry.
  *
  * The section children are stubbed so the assertion targets the shell's grouping
  * logic (not section internals). This does NOT weaken any section contract —
@@ -41,9 +44,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 vi.mock('@/applications/theming', () => ({
   ThemingSettings: () => <div data-testid="theming-settings" />,
 }));
-vi.mock('@/applications/setup', () => ({
-  SetupWizard: () => <div data-testid="setup-wizard" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
 }));
@@ -60,7 +60,7 @@ beforeEach(() => {
 });
 
 describe('#2868 ST-1 — SettingsSurface zero-section affordance (AC-3 / R-3c)', () => {
-  it('renders the four static sections and NO "Features" grouping when no feature exposes settings', () => {
+  it('renders the static sections and NO "Features" grouping when no feature exposes settings', () => {
     registryState.features = [
       // showable feature WITHOUT settings — must never create a nav item.
       { id: 'mission-monitor', name: 'Mission Monitor' },
@@ -73,11 +73,11 @@ describe('#2868 ST-1 — SettingsSurface zero-section affordance (AC-3 / R-3c)',
     // The grouping header is ABSENT (no empty "Features" group).
     expect(screen.queryByText('Applications')).toBeNull();
 
-    // The four static sections render regardless.
+    // The static sections render regardless; the retired Fredo Setup section is gone.
     expect(screen.getByText('Companion')).toBeInTheDocument();
     expect(screen.getByText('Appearance')).toBeInTheDocument();
-    expect(screen.getByText('Fredo Setup')).toBeInTheDocument();
     expect(screen.getByText('Telemetry')).toBeInTheDocument();
+    expect(screen.queryByText('Fredo Setup')).toBeNull();
 
     // Default section is Companion.
     expect(screen.getByTestId('companion-settings')).toBeInTheDocument();

@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Button, HStack, Icon, Text, VStack } from '@chakra-ui/react';
-import { LuPalette, LuBot, LuSave, LuSettings2, LuActivity, LuMonitorDot, LuAppWindow, LuLayoutGrid, LuPackageOpen, LuServer, LuFileText } from 'react-icons/lu';
+import { LuPalette, LuBot, LuSave, LuActivity, LuMonitorDot, LuAppWindow, LuLayoutGrid, LuPackageOpen, LuServer, LuFileText } from 'react-icons/lu';
 import { CompanionSettingsPanel } from '../../../shared/components/companion/CompanionSettingsPanel';
 import { SettingsSaveProvider, useSettingsSaveContext } from '../../settings/SettingsSaveContext';
 import { ThemingSettings } from '../../theming';
-import { SetupWizard } from '../../setup';
 import { TelemetrySettings, BackgroundSettings } from '../../home';
 import { IngestAutostartSettings } from '../../ingest/IngestAutostartSettings';
 import { getApplications, dedupeByApplicationId } from '../../applicationRegistry';
@@ -169,9 +168,6 @@ export const SettingsSurface: React.FC = () => {
         {/* Static: Appearance */}
         <NavItem id="appearance" label="Appearance" icon={LuPalette} activeSection={activeSection} onClick={setActiveSection} />
 
-        {/* Static: Fredo Setup */}
-        <NavItem id="plugin-setup" label="Fredo Setup" icon={LuSettings2} activeSection={activeSection} onClick={setActiveSection} />
-
         {/* Static: Telemetry */}
         <NavItem id="telemetry" label="Telemetry" icon={LuActivity} activeSection={activeSection} onClick={setActiveSection} />
 
@@ -243,9 +239,6 @@ export const SettingsSurface: React.FC = () => {
                 <BackgroundSettings />
                 <ThemingSettings />
               </Box>
-            )}
-            {activeSection === 'plugin-setup' && (
-              <Box minH="100%"><SetupWizard /></Box>
             )}
             {activeSection === 'telemetry' && (
               <Box p={5} minH="100%"><TelemetrySettings /></Box>

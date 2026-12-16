@@ -6,7 +6,7 @@
  *
  * Fredo's built-in applications live in a snapshot registry
  * (`applications/applicationRegistry.ts`) whose membership is pinned by
- * `retainedApplicationSet.test.ts` to exactly eight ids, and whose list
+ * `retainedApplicationSet.test.ts` to exactly seven ids, and whose list
  * `Home.tsx` snapshots at module evaluation. An installed application is a
  * **second trust tier**: it must never join that set merely because it
  * installed successfully.

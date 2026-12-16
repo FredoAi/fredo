@@ -36,7 +36,8 @@ fixture — see the note below — do not hand-roll a bespoke one for a single p
 - [ ] **E-2 — an id that collides with a built-in app id.** Manifest `id: "terminal"` (or
   `"wireframe"`), otherwise valid.
   - EXPECT: `id_reserved` (not `already_installed`, and never an install that then shadows the
-    built-in). Verify `getApplications()` still returns the eight built-in ids afterwards.
+    built-in). Verify `getApplications()` still returns the seven built-in ids afterwards (the
+    retired `setup` id is dropped by #3468).
   - WHY: `RESERVED_APP_IDS` is the mechanism; a miss here would let an installed app claim a built-in
     identity and would break AC-2's "built-ins behave exactly as they do today".
 

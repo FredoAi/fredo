@@ -31,7 +31,6 @@ import { LuSettings } from 'react-icons/lu';
 // contract and never renders a section — the section contracts are owned by
 // their own suites (the ST-1 zero-section suite mocks the same barrels).
 vi.mock('@/applications/theming', () => ({ ThemingSettings: () => null }));
-vi.mock('@/applications/setup', () => ({ SetupWizard: () => null }));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => null,
 }));

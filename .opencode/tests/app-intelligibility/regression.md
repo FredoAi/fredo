@@ -22,9 +22,10 @@
 
 - [ ] **R-4.** `registerApplication()` stays a plain push with the #2826 double-registration contract;
       `dedupeByApplicationId` is unchanged (first-wins, keyed by `id`).
-- [ ] **R-5.** The retained application set is still exactly the eight ids with their current `showable`
-      flags (`retainedApplicationSet.test.ts`) — adding `description` must NOT add/remove/rename an app
-      or flip a `showable` flag.
+- [ ] **R-5.** The retained application set is exactly the **seven** ids with their current `showable`
+      flags (`retainedApplicationSet.test.ts`; the `setup` id is retired by #3468) — adding
+      `description` must NOT add/remove/rename an app or flip a `showable` flag beyond that
+      retirement.
 
 ## Installed-app install matrix
 
@@ -52,9 +53,10 @@
       double-registration contract, and `dedupeByApplicationId` stays **first-wins, keyed by `id`**
       (`apps/ui/src/applications/applicationRegistry.ts:22`, `:81-90`). The new snapshot surface must NOT
       change the enumeration's identity.
-- [ ] **R-11.** The retained application set is still exactly the **eight** ids with their current
-      `showable` flags (`retainedApplicationSet.test.ts:22-31`, `:48-52`; `theming`/`dev-mode` hidden) — the
-      conformance check and the seam must NOT add, remove, rename or re-flag a registered app.
+- [ ] **R-11.** The retained application set is exactly the **seven** ids with their current
+      `showable` flags (`retainedApplicationSet.test.ts:22-31`, `:48-52`; `theming`/`dev-mode` hidden;
+      the retired `setup` id is dropped by #3468) — the conformance check and the seam must NOT add,
+      remove, rename or re-flag a registered app beyond that retirement.
 - [ ] **R-12.** The installed tier's ACL surface is **unchanged**: no new command, no new capability, no
       `core:*` for `installed-*` (`installed-app-commands.json:6-7`). The reading path must not widen it.
 - [ ] **R-13.** The seam re-implements **no** SDK behaviour and **no** styling — a second framework behind

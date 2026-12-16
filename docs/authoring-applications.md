@@ -196,8 +196,8 @@ declares one.
 | `description` | optional in the schema, at most 280 characters — Fredo reads it to understand what your application is for; one that declares none cannot be worked in by Fredo's companion |
 | `capabilities` | optional; see section 3 |
 
-These eight ids belong to Fredo and are refused as `id_reserved`: `wireframe`, `terminal`,
-`mission-monitor`, `database-client`, `theming`, `setup`, `settings`, `dev-mode`. <!-- claim:C-67 -->
+These seven ids belong to Fredo and are refused as `id_reserved`: `wireframe`, `terminal`,
+`mission-monitor`, `database-client`, `theming`, `settings`, `dev-mode`. <!-- claim:C-67 -->
 
 ### 1.2 The child document and the mount contract
 
@@ -704,7 +704,7 @@ and a `field` naming the exact dotted manifest path when one field is at fault. 
 | `manifest_invalid_field` | the failing field's dotted path | follow the rule for that field (type, length, table declaration shape, or an absent optional instead of `null`, or a declared-data limit: at most 16 tables, 10,000 rows in any table's `retention.maxRows`, 100,000 rows in total across the package, and every `retention` object must carry `maxRows`) |
 | `unsupported_manifest_version` | `manifestVersion` | use a supported version — `1`, `2` or `3` |
 | `id_invalid` | `id` | use lowercase letters, digits and hyphens — no dots — at most 96 characters |
-| `id_reserved` | `id` | choose an id outside Fredo's eight built-in application ids (section 1.1) |
+| `id_reserved` | `id` | choose an id outside Fredo's seven built-in application ids (section 1.1) |
 | `version_invalid` | `version` | use SemVer 2.0.0 with no `v` prefix |
 | `engines_range_invalid` | `engines.fredo` | write a SemVer range such as `">=0.1.0"`; `"*"` and an empty string are refused |
 | `host_incompatible` | `engines.fredo` | widen the range so it includes the running Fredo version (the detail names both the declared range and the running version) |
