@@ -356,6 +356,16 @@ against the draft at convergence and split any column whose header can carry two
 at dispatch versus the value after it. A contradiction a reader would find is a plan defect returned
 in that pass; found after implementation it costs a dispatch per fix.
 
+**Counts restated over a binding table (G-530, G-416).** A QA row that restates a count from the
+plan's own binding table (or its expected-outcome prose) is a derived trace of that table: derive
+it from the table's rows or name the predicate per class, and never write an arithmetic prose
+summary, because the prose drifts while the binding table and the committed assertion stay correct
+(#3467: a seam row said "the other 13 are `undoable: true`" while the table — and the test —
+stated three non-undoable declarations including the two reads, eleven undoable, and one
+consequence declaration). At convergence, diff prose counts against the table they restate; a
+tester who finds the divergence grades the invariant and records the wording discrepancy rather
+than scoring the loose prose or returning a false FAIL.
+
 **Render ownership (G-273).** For every edge or design rule naming a rendering behaviour — scroll,
 no-clip, wrap, overflow affordance, ordering — state which sub-task's acceptance carries it. A
 behaviour no sub-task owns is silently omitted and surfaces only as a live failure.
