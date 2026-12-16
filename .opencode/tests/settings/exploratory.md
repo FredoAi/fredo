@@ -138,3 +138,57 @@
 ### #2892 testing round 1 — result
 
 - [ ] _(pending — the Tester appends probe findings here; do not pre-fill)_
+
+---
+
+## #3470 extension — grouped Settings shell edge probes
+
+> Unscripted probes for the grouped-sidebar master–detail shell and its Settings-local search. A
+> confirmed finding PROMOTES to `functional.md` as a new `F-` row (keep the origin note). Live
+> policy; rendered-webview receipts; a probe that cannot be driven is a named blocker, never a
+> fabricated reading.
+
+- [ ] E-21: **Search while a section is mid-render / rapid keystrokes.** Type a query at speed
+      (`p`, `po`, `por`, `port`), then clear and retype while the active pane switches. Does the
+      filtered list settle on the last query, with the active section matching it and focus still in
+      the field? Any stale result list, wrong active section, lost focus, or console error is a
+      finding (promotes to F-59..F-63).
+- [ ] E-22: **Search then theme/accent change.** With a query active (and with the no-results state
+      showing), switch dark/light and change the accent. Do the result rows, sub-lines, active
+      accent border/tint and focus ring re-tint token-native with no stale colour and no lost query?
+      Any stale colour or reset query is a finding (promotes to F-86 / R-25).
+- [ ] E-23: **Key collisions in the search field.** With `settings-search-input` focused, press the
+      platform chords (Ctrl+Space, Ctrl+Tab, Ctrl+Shift+Tab), bare printable keys, ArrowUp/ArrowDown,
+      Home/End, Enter with no result focused, and Escape with a query / with an empty query. Does the
+      sidebar stay put (no roving selection, no chord leak), Escape clear only the query and keep
+      focus, and the three chords remain suppressed? Any leaked chord, moved selection, or blurred
+      field is a finding (promotes to F-66 / F-68).
+- [ ] E-24: **Rapid section churn + focus requests.** Click/Enter through all nine sections plus
+      both discovered pages quickly, then immediately type a query and activate a result. Does every
+      section mount its own content (no stale pane), with focus landing on the right heading/anchor?
+      Any stale content, orphan focus, or `Maximum update depth exceeded` is a finding (promotes to
+      F-53 / F-64 / F-65).
+- [ ] E-25: **Narrow / minimum window.** Restore the Settings window to its floating size and then
+      to the minimum (320x200) while a query is active and again in the no-results state. Do the
+      sidebar (own vertical scroll) and `settings-section-shell` keep non-zero size, long labels
+      wrap without clipping, and no horizontal document overflow appear? Any collapsed pane, clipped
+      control, or unreadable chrome is a finding (promotes to the non-functional narrow-width check
+      and F-55/F-56).
+- [ ] E-26: **Anchor targets that are disabled or re-rendered.** Activate a setting result whose
+      anchor may be disabled (e.g. a Layout label whose control is gated by layout management off),
+      and a Companion result while the not-ready wizard renders. Does the shell fall back without an
+      error (heading focus, wizard content intact), with no console error? Any thrown `focus()` error
+      or focus on `body` is a finding (promotes to F-65).
+- [ ] E-27: **Discovered-page edge: save footer and switching.** On Terminal / SQL Studio edit a
+      field without saving, switch to Companion and back, then press Save. Does the provider reset on
+      section change (no stale saveFn fires), the footer show only on registering sections, and the
+      unsaved edit behave exactly as the shipped panel does? Any phantom save or wrong footer
+      visibility is a finding (promotes to F-58 / R-21).
+- [ ] E-28: **Companion gate inside the new shell.** With the backend not ready, open Settings ->
+      Companion; then let readiness flip to ready. Does the wizard render alone inside the shell with
+      the grouped sidebar intact and swap to the controls in place (no reload)? Any orphan shell
+      state, duplicated heading, or stuck wizard is a finding (promotes to F-55 / F-56 / F-69).
+
+### #3470 testing round 1 — result
+
+- [ ] _(pending — the Tester appends probe findings here; do not pre-fill)_
