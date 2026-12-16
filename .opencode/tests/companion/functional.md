@@ -6848,11 +6848,19 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > **Named constants for F-375 (the rendered-over-time metric), shipped by the committed instrument
 > `companion/fixtures/motion-evidence.ps1`:** `FRAME_INTERVAL_MS = 100`, `PAIR_GAP_MS = 100`,
 > per-channel pixel threshold `T = 8`, perceptual floor DERIVED as `ceil(1% of the measured box area)`
-> (= 64 px away 80×80, 256 px home 160×160), `PRE_ROLL_MS = 200`, `CYCLE_COVER_MS = 2200`
+> (= 64 px away 80×80, 256 px home 160×160 — never raised), `PRE_ROLL_MS = 200`, `CYCLE_COVER_MS = 2200`
 > (out + settle + in + settle + 500 ms margin, derived from the product's `TELEPORT_OUT_MS`/
-> `TELEPORT_IN_MS` and the `+50` settle gap — never copied literals). **First-green precondition
+> `TELEPORT_IN_MS` and the `+50` settle gap — never copied literals), **`CycleEndMs = InLegEndMs +
+> SettleGapMs = 1700` (`CYCLE_END_MS`/`SETTLED_FROM_MS`; out 0..800, settle 50, in 850..1650, settle 50)**,
+> and the declared composer-closed capture state: one post-settle OS Escape at `ESCAPE_AFTER_MS =
+> CycleEndMs + 100` (1800 ms) through the shipped field-scoped close handler (`CompanionComposer.tsx`
+> Escape -> `dismiss()`), `ESCAPE_SETTLE_MS = 80`, receipt `CAPTURE_STATE=composer-closed` +
+> `BOX_OPEN_AT_MS` + measured `BOX_CLOSE_AT_MS`. **Band rule (round-3 re-cut):** `pre` only when BOTH
+> endpoints are wholly before the gesture; `settled` only when BOTH endpoints are at/after `CycleEndMs`
+> and in the declared composer-closed state; pairs spanning the box-open or box-close transitions are
+> `other`. **First-green precondition
 > (G-406/G-531):** `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -SelfTest`
-> reads `SELFTEST: PASS (13 controls passed)` (exit 0) before the live run.
+> reads `SELFTEST: PASS (15 controls passed)` (exit 0) before the live run.
 > **Tree condition for every live row:** the served `spec/3465` desktop app built at the tested tip;
 > every structural row states the tested commit.
 
@@ -6982,26 +6990,50 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   there plays the full out→in cycle in that ONE window — invoke the committed instrument
   `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -Action Capture -WindowLabel app-wireframe -TitleMatch "Wireframe" -Box away -OutDir .opencode/tmp/3465/e2e`
   (resolve the app-wireframe window title via `window-control.ps1 -Action List` if it differs from
-  `Wireframe`; optional `-X`/`-Y` override the gesture point, default the target window centre). The
+  `Wireframe`; optional `-X`/`-Y` override the gesture point, default the target window centre). First-green
+  precondition: `-SelfTest` reads `SELFTEST: PASS (15 controls passed)` (exit 0). The
   instrument drives ONE Ctrl+right-click inside the hosted window and captures full-viewport NATIVE frames
   at ~100 ms from `t = −200` to `t = +2200 ms`, writes the PNGs + a timestamped receipt under
   `.opencode/tmp/3465/e2e/`, and computes the pairwise full-frame diff count between consecutive frames; its
   constants are DERIVED from the product source (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS` from `avatarClips.ts`,
   the `+50` settle gap from `CompanionEntity.tsx`, the away 80×80 box from `fredoAvatarSizes.ts`, floor
-  `ceil(1% of 80×80) = 64 px` named as the measured box) — never copied literals. SEPARATELY measure the
+  `ceil(1% of 80×80) = 64 px` named as the measured box) — never copied literals. **Band rule (round-3
+  re-cut, Q-11):** a pair is `pre` only when BOTH endpoints are wholly before the gesture (`to_t_ms < 0`; a
+  pair straddling the gesture is `other`), and `settled` only when BOTH endpoints are at/after
+  `CycleEndMs = InLegEndMs + SettleGapMs` (= 1700 ms: out 0..800, settle 50, in 850..1650, settle 50) —
+  never the retired `midpoint > InLegEndMs` (1650) midpoint rule. **Declared capture state (round-3
+  re-cut):** the same-window teleport auto-opens and focuses the composer at `ANIM_DURATION['teleport-in']
+  + 50` (~`CycleEndMs`), so after the frame at `ESCAPE_AFTER_MS = CycleEndMs + 100` (1800 ms) the instrument
+  sends exactly ONE post-settle OS Escape (SendInput, no typing, no eval) to the focused field — the
+  shipped field-scoped `CompanionComposer.tsx` Escape `dismiss()` closes the box — waits `ESCAPE_SETTLE_MS`
+  (80 ms), and records `CAPTURE_STATE=composer-closed`, `ESCAPE_SENT=true`, `BOX_OPEN_AT_MS` and the
+  measured `BOX_CLOSE_AT_MS` in the receipt; pairs spanning the box-open (`CYCLE_END_MS`) or box-close
+  (`BOX_CLOSE_AT_MS`) transitions are `other` (never `settled`), and `CONTROL_SETTLED` is evaluated on the
+  wholly-settled composer-closed pairs after `CycleEndMs`/`BOX_CLOSE_AT_MS`. SEPARATELY measure the
   state sequence with the `data-state` sampler (pre-installed observer, every 15–50 ms) across the same
   allowed teleport: the state sequence stays a separate measured leg, never inferred from the frame diff.
-  **Expected:** the instrument receipt reads `RESULT=OK` with achieved cadence + every frame timestamp
-  printed, pairwise diff ≥ 64 px at pairs whose midpoints fall in 500–700 ms of BOTH the out and in legs
-  (still animating after the retired 400 ms boundary), and the live negative controls green — pre-gesture
-  pair(s) < 64 px (`CONTROL_PRE=ok`) and settled post-cycle pair(s) < 64 px (`CONTROL_SETTLED=ok`); the
-  separate state leg reads `idle → teleport-out → (gap) → teleport-in → idle` with measured out span ≥ 800 ms
+  **Expected:** the instrument receipt reads `VERDICT=PASS RESULT=OK` with `CYCLE_END_MS=1700`,
+  `SETTLED_FROM_MS=1700`, `CAPTURE_STATE=composer-closed`, `ESCAPE_SENT=true`, a measured `BOX_CLOSE_AT_MS`,
+  achieved cadence + every frame timestamp printed, pairwise diff ≥ 64 px at pairs whose midpoints fall in
+  500–700 ms of BOTH the out and in legs (still animating after the retired 400 ms boundary), and the live
+  negative controls green — wholly-pre pair(s) < 64 px (`CONTROL_PRE=ok`) and wholly-settled
+  composer-closed pair(s) < 64 px (`CONTROL_SETTLED=ok`); the separate state leg reads
+  `idle → teleport-out → (gap) → teleport-in → idle` with measured out span ≥ 800 ms
   and in span ≥ 800 ms (±150 ms timer tolerance); attach the in-flight frames at ~200/400/600 ms of each leg.
   **FAIL if:** the active span is ≈400–450 ms (the pre-change 400 ms world's 500–700 ms band pairs read < floor
   and its state span is short — the instrument's own selftest controls 8/9 redden exactly this timing), the
   state sequence/settle changes, a negative control is violated, the instrument REFUSES (e.g. capture cadence
-  too coarse → `*-band-uncovered`; record the refusal verbatim, never a PASS), or a computed-style read
-  replaces the rendered metric; a pre/post-only diff with no mid-flight sampling is not evidence.
+  too coarse → `*-band-uncovered`; record the refusal verbatim, never a PASS), the post-settle Escape could
+  not be sent (`FAILED_DRIVE` exit 3, never a PASS on an undeclared state), or a computed-style read replaces
+  the rendered metric; a pre/post-only diff with no mid-flight sampling is not evidence. The 64 px floor is
+  never raised: a rest beat ≥ 64 px inside the declared composer-closed state is a new instrument finding,
+  not a floor change.
+  **Round-3 re-cut (old text, quoted):** *"pairwise diff ≥ 64 px at pairs whose midpoints fall in 500–700 ms
+  of BOTH the out and in legs ... the live negative controls green — pre-gesture pair(s) < 64 px
+  (`CONTROL_PRE=ok`) and settled post-cycle pair(s) < 64 px (`CONTROL_SETTLED=ok`)"* — the midpoint-only
+  `pre` band (a pair straddling the gesture read 1100 px as `pre`) and the `InLegEndMs` (1650) settled start
+  (catching the shipped composer auto-open at ~1700 ms) are retired by the both-endpoint band rule and the
+  declared composer-closed capture state above.
 - [ ] **F-376 (Q-12) [seam] AC3 — seams mirror the 800 ms contract (timers, clip scale, auto-return timer).**
   Tree condition: tested commit (seam re-run). The Tester re-runs the re-cut pins naming the 800 ms / 0.8 s
   values (`avatarRenderer.test.ts`, `avatarAssetContract.test.ts`,
