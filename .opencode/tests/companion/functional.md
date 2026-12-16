@@ -99,15 +99,24 @@
     the next teleport/bubble re-derives from the measured size. DPI/zoom: the clamp in CSS px
     matches the rendered avatar.
 
-## F-6 (Q-8 / AC-3) — Teleport timing preserved (out ~400 ms, hidden in transit, in ~400 ms + settle)
+## F-6 (#3465 re-cut) — Teleport timing: out ~800 ms, hidden in transit, in ~800 ms + settle (was ~400 ms)
 
-- [x] F-6: Drive a same-window teleport; sample the avatar wrapper's state string
-      (`aria-label` suffix / `data-state`) every ~50 ms with wall-clock timestamps
-      (`tauri_webview_execute_js`). **Expected:** sequence `idle → teleport-out → (hidden in
-      transit) → teleport-in → idle`; out ≈ 400 ms, in ≈ 400 ms + ~50 ms settle, then idle
-      (tolerance ±150 ms for timers/paint). Source constants unchanged: `ANIM_DURATION` =
-      idle:800 / talk:500 / teleport-out:400 / teleport-in:400.
-  - **PASS (live, spec/2850).** rAF-sampled `data-state` sequence after a same-window Ctrl+right-click: `teleport-out` spans dt≈12→461 ms, `teleport-in` dt≈477→911 ms, then `idle` from dt≈927 ms. Sequence `idle → teleport-out → teleport-in → idle` is correct; out ≈ 450 ms (`ANIM_DURATION['teleport-out']=400` + 50 ms gap), in ≈ 450 ms (`ANIM_DURATION['teleport-in']=400` + 50 ms settle) — both within the ±150 ms tolerance. `ANIM_DURATION` source constants unchanged (`FredoCompanion.tsx:12-17` idle:800/talk:500/out:400/in:400). The `+50` settle gap in `startTeleportIn` (`:127`) is preserved. `isTeleportingRef` guard prevents talk/idle mid-teleport (`:110`). No timing drift observed. The avatar teleported to the clamped point on each call.
+- [ ] F-6: Drive a teleport in an ALLOWED destination window (Ctrl+right-click inside
+      `app-wireframe`; a Ctrl+right-click in `main` is now INERT — home is not a teleport destination,
+      F-365) and sample the avatar wrapper's state string (`aria-label` suffix / `data-state`) every
+      ~50 ms with wall-clock timestamps (`tauri_webview_execute_js`). **Expected:** sequence
+      `idle → teleport-out → (hidden in transit) → teleport-in → idle`; out ≈ 800 ms, in ≈ 800 ms +
+      ~50 ms settle, then idle (tolerance ±150 ms for timers/paint). Source constants:
+      `ANIM_DURATION` = idle:800 / talk:500 / teleport-out:`TELEPORT_OUT_MS` (800) /
+      teleport-in:`TELEPORT_IN_MS` (800); `companion.css` teleport rules and reduced-motion fades
+      800ms; one-shot clip normalisation `ONE_SHOT_WINDOW_SECONDS = 0.8`, `AVATAR_CLIP_TIME_SCALE =
+      1.333/0.8`. **FAIL if:** out/in measure ≈400–450 ms (the pre-change window) or a constant
+      still reads 400/0.4.
+  - **#3465 re-cut (old text, quoted):** *"out ≈ 400 ms, in ≈ 400 ms + ~50 ms settle ... `ANIM_DURATION`
+    = idle:800 / talk:500 / teleport-out:400 / teleport-in:400"* — the 400 ms values are retired
+    (pre-change measured baseline at planning tip `4eaabe55`: `CompanionEntity.tsx:161-162`,
+    `companion.css:49,62,150,154`, `avatarClips.ts:53`).
+  - **PASS (live, spec/2850) — historical record of the pre-#3465 400 ms world.** rAF-sampled `data-state` sequence after a same-window Ctrl+right-click: `teleport-out` spans dt≈12→461 ms, `teleport-in` dt≈477→911 ms, then `idle` from dt≈927 ms. Sequence `idle → teleport-out → teleport-in → idle` is correct; out ≈ 450 ms (`ANIM_DURATION['teleport-out']=400` + 50 ms gap), in ≈ 450 ms (`ANIM_DURATION['teleport-in']=400` + 50 ms settle) — both within the ±150 ms tolerance. `ANIM_DURATION` source constants unchanged (`FredoCompanion.tsx:12-17` idle:800/talk:500/out:400/in:400). The `+50` settle gap in `startTeleportIn` (`:127`) is preserved. `isTeleportingRef` guard prevents talk/idle mid-teleport (`:110`). No timing drift observed. The avatar teleported to the clamped point on each call.
   - **Edge:** a hidden-in-transit gap exists between out and in (avatar not rendered in either
     state during the ~50 ms gap); no talk/idle fires mid-teleport (`isTeleportingRef` guard);
     no timing drift across 3 consecutive teleports.
@@ -138,30 +147,40 @@
     churn does not leak a stray joke. A model/image-capture error falls back to a legal random
     move (no crash; status text reflects the error path).
 
-## F-9 (Q-11 / AC-4, M5) — Ctrl+right-click same-window teleport (telemetry-backed)
+## F-9 (#3465 re-cut) — Ctrl+right-click teleport in an ALLOWED application window clamps; the `main` gesture is inert
 
-- [x] F-9: Start `tauri_ipc_monitor`; Ctrl+right-click a point in the main window. **Expected:**
-      `companion-teleport` emitted (Tauri) with `{ toWindow: 'main', x, y }` (IPC capture), or a
-      local `startTeleportOut` in dev; observable sequence per F-6 (out → hidden → in → idle);
-      the avatar lands clamped (F-5) at the clicked point; timing "as today".
-  - **PASS (live, spec/2850).** Dispatched Ctrl+right-click (`mousedown` button=2 ctrlKey=1) at (400,400) → the companion teleported to clamped (360, 348): `x=clamp(400-40,0,1920-80)=360`, `y=clamp(400-50,0,1017-100)=350` in a 1920×1017 viewport (real 80×100 dims). A second dispatch to (600,500) landed at (560,449); extreme bottom-right (1915,1012) landed at (840→clamped right) — all correct. State sequence per F-6 (out→hidden→in→idle). NOTE: `tauri_ipc_monitor` captured only the MCP bridge `script_result` invokes, not the `companion-teleport` Tauri `emit` (the emit path is a native event, not an `invoke` — G-058); the avatar's teleported clamped position is the observable evidence. The `handleMouseDown` (`FredoCompanion.tsx:192-215`) emits `companion-teleport` (Tauri) with `{toWindow: <this window's own identity, readHostingWebviewId()>, x, y}` or runs local `startTeleportOut` (dev). *Superseded by #3293:* when this PASS was recorded the destination token was the retired two-value derivation; the observable (the clamped landing) is unchanged, and the destination is now the window's host label.
-  - **Edge:** with the terminal window ALSO open, a same-window (`toWindow === readHostingWebviewId()`)
-    teleport animates ONLY the active window (the terminal companion stays hidden); a click near
-    each screen edge clamps on all four sides; a right-click WITHOUT Ctrl does nothing (the
-    context menu is suppressed only under Ctrl).
+- [ ] F-9: Ctrl+right-click (`mousedown` button=2 ctrlKey=1) a point inside an open allowed destination
+      window (`app-wireframe`; `terminal` — #3465) and read the arrival point; then Ctrl+right-click
+      in `main` while Fredo is at home and read the same channels. **Expected:** in the allowed
+      window the companion teleports clamped on all four edges at the clicked point with the F-6
+      sequence (out → hidden → in → idle) and the binding records that window's own label; in `main`
+      the gesture is INERT — no `companion-teleport` emitted, Fredo stays at the home seat, no
+      binding change (Q-1 / F-365). **FAIL if:** the `main` gesture emits a `toWindow:'main'` event or
+      moves Fredo (pre-change), or an allowed-window teleport fails to clamp/arrive.
+  - **#3465 re-cut (old text, quoted):** *"Ctrl+right-click a point in the main window. **Expected:**
+    `companion-teleport` emitted (Tauri) with `{ toWindow: 'main', x, y }`"* — `main` is not a
+    teleport destination post-#3465; the clamp is exercised on an allowed window instead.
+  - **PASS (live, spec/2850) — historical record of the pre-#3465 main-teleport world.** Dispatched Ctrl+right-click (`mousedown` button=2 ctrlKey=1) at (400,400) → the companion teleported to clamped (360, 348): `x=clamp(400-40,0,1920-80)=360`, `y=clamp(400-50,0,1017-100)=350` in a 1920×1017 viewport (real 80×100 dims). A second dispatch to (600,500) landed at (560,449); extreme bottom-right (1915,1012) landed at (840→clamped right) — all correct. State sequence per F-6 (out→hidden→in→idle). NOTE: `tauri_ipc_monitor` captured only the MCP bridge `script_result` invokes, not the `companion-teleport` Tauri `emit` (the emit path is a native event, not an `invoke` — G-058); the avatar's teleported clamped position is the observable evidence. The `handleMouseDown` (`FredoCompanion.tsx:192-215`) emits `companion-teleport` (Tauri) with `{toWindow: <this window's own identity, readHostingWebviewId()>, x, y}` or runs local `startTeleportOut` (dev). *Superseded by #3293:* when this PASS was recorded the destination token was the retired two-value derivation; the observable (the clamped landing) is unchanged, and the destination is now the window's host label.
+  - **Edge:** with the terminal window ALSO open, an allowed-window teleport animates ONLY the active
+    window (the other companion stays hidden); a click near each screen edge clamps on all four
+    sides; a right-click WITHOUT Ctrl does nothing (the context menu is suppressed only under Ctrl).
 
-## F-10 (Q-12 / AC-4, M6) — Cross-window teleport main ↔ terminal (telemetry-backed)
+## F-10 (#3465 re-cut) — Cross-window teleport between ALLOWED application windows (terminal ↔ app-wireframe); home return is the idle auto-return
 
-- [x] F-10: Launch Run CLI once so the `run-cli-terminal` (`index.html?view=terminal`) window
-      exists (`tauri_manage_window(action="list")` = main + run-cli-terminal). The companion is
-      MOUNTED-BUT-HIDDEN in the terminal window until arrival (present-but-not-visible / not
-      rendered) while visible in main. Ctrl+right-click in the TERMINAL window. **Expected:**
-      main plays teleport-out (~400 ms) then the companion disappears from main; the terminal
-      companion becomes visible and plays teleport-in (~400 ms + settle) then idle at the clamped
-      point; after arrival the companion is visible ONLY in terminal (hidden in main). Mirror
-      back (Ctrl+right-click in main): terminal plays out+hide, main plays in. Console clean in
-      BOTH windows.
-  - **PASS (live, spec/2850, run-cli-terminal launched).** `open_run_cli` created the `run-cli-terminal` window (`tauri_manage_window(action="list")` = main + run-cli-terminal, URL `index.html?view=terminal`, size 900×600). Initially the companion was NOT rendered in the terminal window (`!isInThisWindow` → null — the mounted-but-hidden invariant). Ctrl+right-click in the TERMINAL window → main's companion disappeared (`present:false` = teleport-out + hide), the terminal companion appeared at clamped (460, 348) in the terminal's 900×600 viewport, state idle (arrival animation completed). Mirror back (Ctrl+right-click in main) → terminal companion disappeared, main companion reappeared at (660, 349). After arrival the companion was visible ONLY in the destination window, hidden in the source. Console clean in BOTH windows (`tauri_read_logs` error-level → none in main AND run-cli-terminal). Screenshot `.opencode/tmp/2850/e2e/q12-terminal-window.png` + `q12-terminal-companion.png`.
+- [ ] F-10: With Fredo at home, launch the Run CLI terminal (`tauri_manage_window(action="list")` =
+      main + `terminal`) — the companion is MOUNTED-BUT-HIDDEN in the terminal until arrival while
+      visible in main. Ctrl+right-click in the TERMINAL window (an allowed destination). Then, with
+      a second allowed window open (`app-wireframe`) and Fredo hosted in the terminal, Ctrl+right-click
+      inside `app-wireframe`. **Expected:** each allowed destination arrives with the F-6 sequence
+      (out 800 ms → hidden → in 800 ms + settle → idle), visible ONLY in the addressed window (hidden
+      in the source); `main` is never a destination — a `toWindow:'main'` emit stays inert (F-366)
+      and the home return is the idle auto-return / presence path (F-368), not a mirror teleport.
+      Console clean in BOTH windows. **FAIL if:** the companion arrives in `main` via a teleport, two
+      avatars appear, or a cross-window arrival/timing breaks.
+  - **#3465 re-cut (old text, quoted):** *"Ctrl+right-click in the TERMINAL window ... Mirror back
+    (Ctrl+right-click in main): terminal plays out+hide, main plays in"* — the "mirror back" to
+    `main` is retired (home is not a teleport destination).
+  - **PASS (live, spec/2850) — historical record of the pre-#3465 main↔terminal world.** `open_run_cli` created the `run-cli-terminal` window (`tauri_manage_window(action="list")` = main + run-cli-terminal, URL `index.html?view=terminal`, size 900×600). Initially the companion was NOT rendered in the terminal window (`!isInThisWindow` → null — the mounted-but-hidden invariant). Ctrl+right-click in the TERMINAL window → main's companion disappeared (`present:false` = teleport-out + hide), the terminal companion appeared at clamped (460, 348) in the terminal's 900×600 viewport, state idle (arrival animation completed). Mirror back (Ctrl+right-click in main) → terminal companion disappeared, main companion reappeared at (660, 349). After arrival the companion was visible ONLY in the destination window, hidden in the source. Console clean in BOTH windows (`tauri_read_logs` error-level → none in main AND run-cli-terminal). Screenshot `.opencode/tmp/2850/e2e/q12-terminal-window.png` + `q12-terminal-companion.png`.
   - **Edge:** teleport while a bubble/TicTacToe/joke is open in the source window (state cleaned
     on out); two rapid cross-window teleports (no double-mount/ghost in either window); closing
     the terminal window mid-transit → no crash, main companion recovers.
@@ -3088,9 +3107,11 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > **Binding names (consume verbatim).** Root `fredo-companion-composer` (`role="group"`,
 > `aria-label="Tell Fredo what to change"`); input `fredo-companion-composer-input`
 > (`aria-label="Instruction for Fredo"`, placeholder `Tell Fredo what to change…`); submit
-> `fredo-companion-composer-submit` (accessible name `Send instruction`); target
+> `fredo-companion-composer-submit` (accessible name `Send instruction`); dismiss
+> `fredo-companion-composer-dismiss` (`Close instruction box`). **#3465 re-cut:** the target chip
 > `fredo-companion-composer-target` (text `for <App>` via `COMPANION_COMPOSER_TARGET_PREFIX`, or
-> `No app in front of Fredo`); dismiss `fredo-companion-composer-dismiss` (`Close instruction box`).
+> `No app in front of Fredo`), the bound badge and the region controls are RETIRED — the teleported
+> composer renders only the textarea, Send, Close and the conditional order ticker (Q-6…Q-9).
 > New modules `shared/companion/composerBridge.ts`, `shared/companion/composerTarget.ts`,
 > `shared/components/companion/CompanionComposer.tsx`; placement `computeComposerPlacement` with
 > `COMPOSER_W=320`/`COMPOSER_H=40`/`COMPOSER_GAP=8` and `REPLY_AVATAR_CLEARANCE=14`.
@@ -3142,47 +3163,60 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `intersectionArea` and `dx`/`dy`.
   **Expected:** `intersectionArea(composer, avatar) === 0` at EVERY sample and
   `dx ≥ 14 || dy ≥ 14` (`REPLY_AVATAR_CLEARANCE`); the composer ROOT carries
-  `data-composer-placement` whose value is exactly one of `above|right|left` and matches the measured
-  side, plus `data-composer-clearance` whose value is an integer `>= 14` matching the measured facing
-  separation; `below` is NOT a valid value (its absence is asserted — a `below` value at the seat is a
-  FAIL); rect measurement is the fallback ONLY if a hook is absent, and an absent hook is itself a
+  `data-composer-placement` whose value is exactly one of `below|above|right|left` and matches the
+  measured side — in the away overlay the composer rank is `below > above > right > left` and
+  `below` IS the expected value whenever below room exists (#3465 re-cut: the pre-change
+  "never `below`" rule is retired, `COMPOSER_SIDES = ['below','above','right','left']`), plus
+  `data-composer-clearance` whose value is an integer `>= 14` matching the measured facing
+  separation; rect measurement is the fallback ONLY if a hook is absent, and an absent hook is itself a
   FAIL of UIUX-D1 (it should not be absent); when the `SpeechBubble` is visible the composer rect does
   not intersect the bubble rect either; at 900×600 (shipped minimum) the composer stays fully
   on-screen and still clears the avatar; the facing edge is stable across the open lifetime (no
   motion-collapsed gap — measure the transform envelope, G-169).
+  - **#3465 re-cut (old text, quoted):** *"the composer ROOT carries `data-composer-placement` whose
+    value is exactly one of `above|right|left` ... `below` is NOT a valid value (its absence is
+    asserted — a `below` value at the seat is a FAIL)"*. `below` is now the preferred composer
+    placement; a side placement while below room exists is the red reading.
   - **Edge:** all four screen edges; the bubble visible; the game bubble open (out of scope — record);
     a window resize while open; reduced motion; a near-zero-gap candidate must fall through to the
-    next side; a `below` value or a clearance < 14 on the root is a FAIL.
+    next side; a clearance < 14 on the root is a FAIL.
   - **Receipt:** the per-sample rect/area/gap table + E-SHOT.
 
-- [ ] **F-167 (R-3.4) — the default target is the app Fredo is in front of.**
+- [ ] **F-167 (#3465 re-cut) — the default target is the app Fredo is in front of (no chip — receipt + grounding payload).**
   **Steps:** teleport Fredo over the Wireframe window frame (`[data-fredo-app-id="wireframe"]`) with no
-  other app focused; read the target chip; submit a grounded instruction; repeat with Fredo on empty
-  desktop while the focused window is Wireframe; repeat in a standalone app window whose root carries
+  other app focused; submit a grounded instruction and read the settled receipt
+  (`data-companion-grounded-app`) + the turn's grounding; repeat with Fredo on empty desktop while the
+  focused window is Wireframe; repeat in a standalone app window whose root carries
   `data-fredo-app-id`.
   **Expected:** resolution order `requestedAppId → topmost frame containing the landing point →
-  windowAppId → focusedAppId → null`; the chip reads `for Wireframe`; the submitted turn's grounding
-  equals `readCompanionGrounding('wireframe')` (`version`/`appId`/`appName`/`selection`/`dirty` —
-  the live grounding plus the unit pin `composerTarget.test.ts`); `explicit === false`; with NO
-  resolvable app the chip reads `No app in front of Fredo` and submit sends the shipped UNGROUNDED
-  turn (the `context` key absent).
+  windowAppId → focusedAppId → null`; the settled receipt reads `wireframe` and the submitted turn's
+  grounding equals `readCompanionGrounding('wireframe')` (`version`/`appId`/`appName`/`selection`/`dirty`
+  — the live grounding plus the unit pin `composerTarget.test.ts`); `explicit === false`; with NO
+  resolvable app the turn is the shipped UNGROUNDED turn (the `context` key absent, receipt absent);
+  the composer renders NO target chip and no `for <App>`/`No app in front of Fredo` text (the context
+  row is removed — Q-6/Q-9). The former chip-text reading is re-cut to the receipt + grounding
+  because the chip element is retired by #3465.
   - **Edge:** overlapping frames (the TOPMOST by z at the landing point wins); a minimized window
     (not focused → fall through); a frame of a non-showable app (the default rule does NOT filter
     showable — record); a landing point exactly on a frame edge.
   - **Receipt:** E-DOM (chip + the envelope/path) + the unit pin summary.
 
-- [ ] **F-168 (R-3.5) — an explicitly named showable app overrides the default target.**
+- [ ] **F-168 (#3465 re-cut) — an explicitly named showable app overrides the default target (no chip — receipt + grounding payload).**
   **Steps:** Fredo over Wireframe; type an instruction naming `Mission Monitor` (e.g. `open Mission
   Monitor`); then one naming `Wireframe`; then an ambiguous mention; then `mission monitor` in lower
   case.
   **Expected:** `resolveNamedAppMention` is whole-word, case-insensitive, longest match over `name` AND
-  `id`; when the named app is showable and DIFFERENT from the default, the chip reads
-  `for Mission Monitor` and `explicit === true`; the turn grounds on
+  `id`; when the named app is showable and DIFFERENT from the default, the submitted turn's settled
+  receipt reads `mission-monitor` and `explicit === true`; the turn grounds on
   `readCompanionGrounding('mission-monitor')` (`null` if the app registered no source) and executes
   through the SAME composer submit path (F-169); naming the SAME app as the default does not set
   `explicit`; an AMBIGUOUS mention (2+
   distinct matches) resolves `null` and the default target is used; a mention of a NON-showable app
-  does not match; a partial word (`mission`) does not match (`Mission Monitor` is whole-word).
+  does not match; a partial word (`mission`) does not match (`Mission Monitor` is whole-word); the
+  composer renders NO target chip text in any leg.
+  - **#3465 re-cut (old text, quoted):** *"the chip reads `for Mission Monitor` and `explicit === true`"*
+    — the chip element is retired; the observable is the settled receipt + grounding payload + the
+    `resolveComposerAddressee` unit pin.
   - **Edge:** case variants; the app `id` instead of its name; two apps whose names share a prefix; an
     instruction naming two different apps (ambiguous → default).
   - **Receipt:** E-DOM (chip + explicit flag) per leg + the unit `composerTarget.test.ts` summary.
@@ -3267,16 +3301,22 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
     the composer is open; two turns back-to-back (latest only).
   - **Receipt:** E-DOM (absence + bubble text per state) + the state samples + the console read.
 
-- [ ] **F-175 (R-3.12) — the composer opens only in a window that is hosting Fredo.**
-  **Steps:** open `run-cli-terminal`; keep Fredo in the main window (not away); open a standalone app
-  window (`index.html?view=app&id=<appId>`); emit `companion-teleport {toWindow:'main', x, y}` with
-  `tauri_ipc_emit_event`; count composer nodes per window; then teleport into the terminal and back.
+- [ ] **F-175 (#3465 re-cut) — the composer opens only in a window that is hosting Fredo.**
+  **Steps:** open `run-cli-terminal`; keep Fredo at home in the main window (not away); open a
+  standalone app window (`index.html?view=app&id=<appId>`) and an `app-wireframe` window; count
+  composer nodes per window; then teleport (Ctrl+right-click) into `app-wireframe` and into
+  `terminal`; count again. To return home use the idle auto-return (F-368); the former
+  `companion-teleport {toWindow:'main', x, y}` event lever is RETIRED — `main` is not a teleport
+  destination, so the event is INERT (F-366).
   **Expected:** the composer opens ONLY in the window that hosts Fredo, gated by the existing
   served-overlay gate (`isAway && isInThisWindow && !isAutoHidden`); the standalone app window (whose
   identity is its OWN host label — `app-<appId>`, never `main`) NEVER opens a composer while it is not
   hosting; exactly ONE composer exists globally at any settle; an auto-hidden away state opens none.
   This row no longer needs an out-of-scope wrinkle: #3293 retired the two-value derivation and the
   membership now reads `readHostingWebviewId()`, so the gate is proven on the identity itself.
+  - **#3465 re-cut (old text, quoted):** *"emit `companion-teleport {toWindow:'main', x, y}` with
+    `tauri_ipc_emit_event`; ... then teleport into the terminal and back"* — the home lever is inert
+    post-#3465.
   - **Edge:** teleport source vs destination windows; a window (re)loaded mid-transit; auto-hidden
     away; closing the terminal mid-transit.
   - **Receipt:** per-window composer counts + the `data-state` of each window.
@@ -3286,15 +3326,17 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   preset and a non-default accent; re-theme with the composer open; check the live-region count.
   **Expected:** root `role="group"` named `Tell Fredo what to change`; input `aria-label="Instruction
   for Fredo"`; icon-only submit named `Send instruction`; dismiss named `Close instruction box`;
-  target chip text `for <App>` or `No app in front of Fredo`; every control Tab-reachable with a
-  non-empty accessible name (G-423); colors are theme tokens / `tint()` only (zero `#rrggbb`,
-  `rgba(`, `var(--x)NN` alpha-append) and re-tint live with no stale color; the composer adds ZERO
-  `aria-live` regions (the reply still announces once on the shipped polite region); a focus-visible
-  ring is present; under reduced motion the composer's own entrance (if any) is opacity/transform-only
-  or absent.
-  - **Edge:** a long target app name (record wrap/ellipsis); 900×600; light + dark + Matrix; the
-    composer over a light window; a long instruction: the composer auto-grows to ≤ 96 px (4 lines) then
-    scrolls (UIUX-D3) — `COMPOSER_H=40` is the resting minimum — never growing the launcher.
+  the composer renders NO target chip and no `for <App>`/`No app in front of Fredo` text (the
+  context row is removed — #3465 re-cut; old text quoted: *"target chip text `for <App>` or `No app
+  in front of Fredo`"*); every control Tab-reachable with a non-empty accessible name (G-423);
+  colors are theme tokens / `tint()` only (zero `#ff0000`-style hex literals, `rgba(`, `var(--x)NN`
+  alpha-append) and re-tint live with no stale color; the composer adds ZERO `aria-live` regions
+  (the reply still announces once on the shipped polite region); a focus-visible ring is present;
+  under reduced motion the composer's own entrance (if any) is opacity/transform-only or absent.
+  - **Edge:** a long bound display name never appears in composer text; 900×600; light + dark +
+    Matrix; the composer over a light window; a long instruction: the composer auto-grows to ≤ 152 px
+    (`COMPOSER_MAX_H − 2×COMPOSER_PAD`) then scrolls (UIUX-D3) — `COMPOSER_H=64` is the resting
+    minimum — never growing the launcher.
   - **Receipt:** E-DOM (roles/names) + the computed-color table + E-SHOT per theme.
 
 - [ ] **F-177 (NFR) — the composer opens in the settle task, never polls, and keeps the console clean.**
@@ -6207,9 +6249,12 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   = **326** — the card is `box-sizing: border-box` and carries the accent border F-338/AC-5 mandates, so
   the border is an OPERAND of the width budget, never omitted; the round-1 plan row derived 328 by
   dropping it and false-REDded the correct product); the input row's children are
-  exactly the textarea + `…-submit` + `…-dismiss` (the target chip `…-target` is NOT among them);
-  Send/Close measure 28×28.
-  **FAIL if:** either dimension is below the floor, or the chip is still a child of the input row.
+  exactly the textarea + `…-submit` + `…-dismiss`; **#3465 re-cut:** the context row is REMOVED —
+  the card renders no target chip (`…-target`), no bound badge (`…-bound`) and no region control
+  (`…-region`) anywhere, and the resting card height is 64 px
+  (`composerBoxHeight({textHeight:56, hasTicker:false})`, not 92); Send/Close measure 28×28.
+  **FAIL if:** either dimension is below the floor, a retired context-row control exists anywhere in
+  the card, or the resting card height is 92 px (the retired subject-row term).
   **Mutation that MUST redden it:** revert `COMPOSER_W` 400→320 → the textarea reads ≈140×32 AND the
   chip is back in the row (both clauses redden).
   - **Edge:** fractional DPI/zoom; narrow + wide window.
@@ -6224,22 +6269,31 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Mutation that MUST redden it:** cap at the pre-change 96 → 152 is never reached.
   - **Edge:** a 40-line paste; word-wrap changing the line count.
 
-- [ ] **F-325 (REQ-2.1 / AC-2) — placement rank `above > right > left`, never `below`.**
-  Place the companion at the bottom, the right and the left edges; read the root's
-  `data-composer-placement` on each.
-  **Expected:** the attribute is one of {`above`,`right`,`left`} and follows the rank order for the
-  available space; `below` NEVER appears.
-  **FAIL if:** `below` is emitted, or the rank order is violated.
-  **Mutation that MUST redden it:** admit `below` as a candidate → the bottom-edge read changes.
-  - **Edge:** the too-small window (⇒ F-327); the pinned geometry suite green.
+- [ ] **F-325 (#3465 re-cut) — composer placement rank `below > above > right > left`; `below` is allowed and preferred when room exists.**
+  Place the companion in the away view at the bottom, the right and the left edges (and with the
+  default overlay seat); read the root's `data-composer-placement` on each.
+  **Expected:** the away composer's placement is `below` whenever below room exists (`below > above >
+  right > left`) and degrades to `above`/`right`/`left` only when below cannot fit without covering the
+  avatar; the attribute is one of {`below`,`above`,`right`,`left`}; a `below` value at the away overlay
+  seat is the EXPECTED reading post-#3465 (the pre-change "never below" rule is retired).
+  **FAIL if:** `below` is never emitted while below room exists (the old never-below rank), or the
+  rank order is violated.
+  **Mutation that MUST redden it:** remove `below` from the composer candidate list → the default
+  away read changes from `below` to a side.
+  - **#3465 re-cut (old text, quoted):** *"the attribute is one of {`above`,`right`,`left`} ... `below`
+    NEVER appears"*.
+  - **Edge:** the too-small window (⇒ F-327); the pinned geometry suite re-cut
+    (`replySurfaceLayout.composer.test.ts` "returns below when room exists"); the away REPLY rank
+    `above > right > left > below` unchanged.
 
 - [ ] **F-326 (REQ-2.2 / AC-2) — the card never intersects the companion and clears ≥ 14 px (calibrated on the TRUE derived height).**
   At the default window AND the shipped 900×600 minimum, measure the composer card's rect vs the
   companion avatar's rect and read `data-composer-clearance`.
   **Expected:** the two rects do NOT intersect; `data-composer-clearance` is an integer ≥
   `REPLY_AVATAR_CLEARANCE` (14) at EVERY sampled size; the reading is calibrated against the card's
-  TRUE derived height `composerBoxHeight` (**92/120 empty, 188/216 maxed**) — NEVER
-  `composerMaxHeight()` (160/184, which excludes the context row) (`[uiux-4]`).
+  TRUE derived height `composerBoxHeight({textHeight, hasTicker})` (**64 resting / 160 maxed empty;
+  92 resting / 188 maxed with ticker** — #3465 re-cut: the context-row term is removed) — NEVER
+  `composerMaxHeight()` (160/184, which excludes the order row).
   **FAIL if:** any intersection, or a clearance assertion calibrated against 184.
   **Mutation that MUST redden it:** paint the context row without charging it (G-253) → the card
   overhangs and intersects.
@@ -6253,28 +6307,29 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Mutation that MUST redden it:** accept an overlapping candidate → the intersection clause reddens.
   - **Edge:** the borderline window; a 5-line draft at the minimum.
 
-- [ ] **F-328 (REQ-3.1 / AC-3) — the target chip is legible, no fixed maxWidth.**
-  Resolve a target app (chip reads `for <AppName>`); measure the chip
-  `[data-testid="fredo-companion-composer-target"]` `offsetWidth`, its computed `max-width`, and read
-  its `title`.
-  **Expected:** the chip spans the row's available width (`flex:1`, `minWidth:0`); computed `max-width`
-  is NOT `104px`; the full `for <AppName>` copy is present in the DOM text node + `title` (no 104 px
-  paint clip); the chip lives in the CONTEXT row.
-  **FAIL if:** a 104 px clip, a clipped DOM text node, or the chip back in the input row.
-  **Mutation that MUST redden it:** restore `maxWidth="104px"` (`CompanionComposer.tsx:800`) → the chip
-  reads ≈104.
-  - **Edge:** a long app name; light + dark.
+- [ ] **F-328 (#3465 re-cut — RETIRED) — the target chip no longer exists in the teleported composer.**
+  Resolve a bound app and a target app; read the composer subtree and its text.
+  **Expected:** `[data-testid="fredo-companion-composer-target"]` is ABSENT and the composer's text
+  contains no `for <App>` / `No app in front of Fredo` claim; the context row is gone; the non-vacuity
+  control is the retained input/submit/dismiss positively present in the same render (Q-6/Q-7).
+  **FAIL if:** the chip or a `for <App>` claim renders anywhere in the composer (a 104 px clip
+  assertion is moot — the element is retired).
+  **Mutation that MUST redden it:** re-add the context-row chip → the absence clause reddens.
+  - **Edge:** a long app name; light + dark; bound/unbound.
 
-- [ ] **F-329 (REQ-3.2 / AC-3) — region scope/rect hooks preserved in the context row.**
-  Scope a region (activate the region control, drag a rectangle) and, separately, leave it unscoped;
-  read the composer root's `data-region-scope` / `data-region-rect`.
-  **Expected:** scoped ⇒ `data-region-scope="region"` + `data-region-rect="x,y,w,h"` present and the
-  toggle replaced by the badge + Clear; unscoped ⇒ `data-region-scope="app"` and `data-region-rect`
-  ABSENT (never `null`/`0`).
-  **FAIL if:** `data-region-rect` reads `null`/`0` when unscoped, or is dropped when scoped.
-  **Mutation that MUST redden it:** always emit `data-region-rect` (null when unscoped) → the
-  absent-key clause reddens.
-  - **Edge:** the installed tier (typed refusal); a too-small drag. (Cross-ref `region-order` F-24.)
+- [ ] **F-329 (#3465 re-cut — RETIRED) — the region controls and `data-region-scope`/`data-region-rect` hooks are absent from the teleported composer.**
+  Read the away composer root's attributes and subtree; separately confirm the region STORE/component
+  unit tests (which are NOT retired by this slice) stay green controls.
+  **Expected:** the composer root carries NO `data-region-scope` and NO `data-region-rect`; NONE of
+  `fredo-companion-composer-region`, `…-region-badge`, `…-region-clear` renders; the composer text
+  contains no `Point at an area`; the retained controls are positively present in the same render
+  (non-vacuity); the overlay report's `regionControl` reads `false`.
+  **FAIL if:** any region hook/testid/copy appears in the teleported composer; the absence probe also
+  reports on an empty composer (failed instrument).
+  **Mutation that MUST redden it:** restore the region toggle → the absence clause reddens.
+  - **Edge:** the installed tier; the region store/component rows stay controls (their unit tests are
+    not deleted); PO open question on the region modality outside the composer is not adjudicated
+    here. (Cross-ref `region-order` F-24, re-cut to absence.)
 
 - [ ] **F-330 (REQ-4.1 / AC-4 — PRESERVE) — the order ticker still renders on its OWN row.**
   With an active order, read the ticker `[data-testid="fredo-order-ticker"]` (`data-order-state`,
@@ -6295,22 +6350,26 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Mutation that MUST redden it:** drop the attribute → the always-present clause reddens.
   - **Edge:** a hold that never crosses the threshold; Escape mid-hold.
 
-- [ ] **F-332 (REQ-5.1 / AC-5) — the `COMPANION_COMPOSER_*` test ids stay on the SAME controls.**
-  Read each id off the live DOM: `…-input` (textarea), `…-submit` (send), `…-dismiss` (close),
-  `…-target` (chip), `…-region` (toggle), `…-region-badge` (badge), `…-region-clear` (Clear).
-  **Expected:** every id marks the SAME control it named before the redesign; no id moved to a
-  different control and none was dropped.
-  **FAIL if:** an id is missing, or attached to a different control (e.g. `…-submit` on close).
+- [ ] **F-332 (#3465 re-cut) — the RETAINED `COMPANION_COMPOSER_*` test ids stay on the SAME controls; the retired ids are absent.**
+  Read each id off the live DOM in the away composer: `…-input` (textarea), `…-submit` (send),
+  `…-dismiss` (close) + the ticker/undo ids (`ORDER_TICKER_*`, `ORDER_UNDO_TESTID`).
+  **Expected:** every retained id marks the SAME control it named before the redesign; none moved to a
+  different control and none was dropped; the retired ids (`…-target`, `…-region`, `…-region-badge`,
+  `…-region-clear`, `fredo-companion-composer-bound`) are ABSENT (#3465).
+  **FAIL if:** a retained id is missing/moved, or a retired id renders.
   **Mutation that MUST redden it:** move `…-submit` onto the close control → reddens.
-  - **Edge:** the scoped region (badge + Clear present, toggle absent).
+  - **Edge:** ticker in flight / done (Undo present only on done).
 
-- [ ] **F-333 (REQ-5.2 / AC-5) — the layout-independent hooks keep their meaning.**
-  Read `data-composer-placement`, `data-composer-clearance`, `data-region-scope`, `data-region-rect`,
-  `data-order-capture` off the live root and compare each against its pre-change contract.
-  **Expected:** each hook carries the same MEANING as before; the redesign adds no new meaning and
-  drops none.
-  **FAIL if:** a hook is re-pointed at a different datum (e.g. `data-composer-clearance` reading the
-  raw float, `data-composer-placement` emitting a numeric code).
+- [ ] **F-333 (#3465 re-cut) — the RETAINED layout hooks keep their meaning; the retired region hooks are absent.**
+  Read `data-composer-placement`, `data-composer-clearance`, `data-composer-box`,
+  `data-composer-surface`, `data-order-capture` off the live root and compare each against its
+  pre-change contract; read the root for `data-region-scope` / `data-region-rect`.
+  **Expected:** each retained hook carries the same MEANING as before (placement ∈ {below,above,right,left};
+  clearance = rounded separation ≥ 14; box = WxH; surface; capture state); the redesign adds no new
+  meaning and drops none; `data-region-scope`/`data-region-rect` are ABSENT (the context row and its
+  region hooks are retired — #3465).
+  **FAIL if:** a retained hook is re-pointed at a different datum (e.g. `data-composer-clearance`
+  reading the raw float, `data-composer-placement` emitting a numeric code), or a region hook renders.
   **Mutation that MUST redden it:** change a hook's datum → reddens.
   - **Edge:** each placement; the away overlay.
 
@@ -6325,25 +6384,27 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `CompanionComposer.tsx:413-423,608-624`.
   - **Edge:** an IME composition (`isComposing`) mid-Enter; a trailing newline.
 
-- [ ] **F-335 (A11Y-FOCUS) — focus visibility + the confirmed focus order.**
+- [ ] **F-335 (#3465 re-cut) — A11Y-FOCUS: focus visibility + the confirmed focus order.**
   (a) Keyboard-focus each interactive control in BOTH presets and read computed `outline`/`box-shadow`.
-  (b) Tab through the composer and record the focus sequence, in the default, scoped-region and
+  (b) Tab through the composer and record the focus sequence, in the default and (if reachable)
   capture-live states.
   **Expected:** (a) every focused control shows a VISIBLE focus indicator (2 px `accent.focusRing` +
-  offset) in light AND dark. (b) order **region-toggle → textarea → Send → Close → Undo**; scoped
-  region ⇒ first stop is **Clear**; capture live ⇒ **Send** is `disabled` and SKIPPED; no focus trap.
-  **FAIL if:** a ring is unpainted in either preset, or the order differs.
-  **Mutation that MUST redden it:** remove the focus ring → (a) reddens; re-inline the chip into the
-  input row → (b) reads `textarea → … → region-toggle`.
-  - **Edge:** light + dark; the scoped and capture-live sub-cases. (Definition single-sourced in the QA playbook.)
+  offset) in light AND dark. (b) order **textarea → Send → Close → [Undo]** (the removed context row
+  leaves the tab order entirely; `Undo` only when an order is `done`); capture live ⇒ **Send** is
+  `disabled` and SKIPPED; no focus trap.
+  **FAIL if:** a ring is unpainted in either preset, a retired control is a tab stop, or the order differs.
+  **Mutation that MUST redden it:** remove the focus ring → (a) reddens; re-insert a context-row control
+  → (b) includes it.
+  - **Edge:** light + dark; the capture-live sub-case. (Definition single-sourced in the QA playbook.)
 
-- [ ] **F-336 (A11Y-TARGET-SIZE) — the interactive controls clear the 24×24 floor.**
-  Measure the rendered interactive controls: region toggle, region badge, Clear, Undo, Send, Close.
-  **Expected:** region toggle/badge/clear and Undo are **24×24** (bumped from the shipped 20 px, AC-5);
-  Send/Close are **28×28** — every interactive control ≥ 24×24.
-  **FAIL if:** a region/Undo control reads < 24×24.
-  **Mutation that MUST redden it:** leave a region/Undo control at 20 px → reddens. A decorative
-  non-interactive element of the same size must NOT be scored (AC5).
+- [ ] **F-336 (#3465 re-cut) — A11Y-TARGET-SIZE: the remaining interactive controls clear the 24×24 floor.**
+  Measure the rendered interactive controls in the away composer: textarea, Undo, Send, Close. The
+  retired region controls do not exist (#3465).
+  **Expected:** Undo is ≥ **24×24**; Send/Close are **28×28**; the textarea ≥ 326×56 at rest — every
+  interactive control ≥ 24×24.
+  **FAIL if:** an interactive control reads < 24×24.
+  **Mutation that MUST redden it:** leave Undo at 20 px → reddens. A decorative non-interactive element
+  of the same size must NOT be scored (AC5).
   - **Edge:** theme-independent; both presets. (Definition single-sourced in the QA playbook.)
 
 - [ ] **F-337 (A11Y-REDUCED-MOTION) — the redesign adds no new motion.**
@@ -6357,22 +6418,23 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **Mutation that MUST redden it:** add a card transition not suppressed under reduce → reddens.
   - **Edge:** both presets. (Definition single-sourced in the QA playbook.)
 
-- [ ] **F-338 (`[pin]` Command Deck / AC-5) — the rendered card is the pinned command-deck shape.**
-  Read the rendered card's structure + tokens: one opaque `bg.surface` panel (`borderRadius="md"`,
-  `boxShadow="dialog"`, accent border) laid out as THREE stacked bands top→bottom — **context** (target
-  chip + region control) / **input** (textarea + Send + Close) / **order** (ticker) — on a ~400 px width.
-  **Expected:** the three bands are present in that DOM/topological order; the card reads as one raised
-  `bg.surface` panel; a screenshot corroborates the shape. The pinned direction name is **Command Deck**.
-  **`fails if:`** a stock single-row Chakra card (default radius/shadow; chip + textarea + Send + Close
-  on ONE row) satisfies the reading — i.e. a default would pass.
-  - **Edge:** light + dark; the order row absent/present.
+- [ ] **F-338 (#3465 re-cut — RETIRED) — the `Command Deck` 3-band pin is superseded by the pinned direction `Calm Column`.**
+  Spec #3465 revises #3285 (`fix`): the 3-band context/input/order card with a target chip + region
+  control is the rejected design. The rendered teleported companion is judged by the `#3465 extension`
+  pin row **F-384 (`Calm Column`)** below (one vertical stack: reply above / avatar 80×80 / clean
+  composer below; no context row).
+  **Expected:** no row or verdict credits the retired `Command Deck` shape; the composer renders no
+  context band.
+  **FAIL if:** the 3-band card or its context row satisfies a pin reading.
 
-- [ ] **F-339 (LIVE receipt) — mandatory live webview + telemetry receipt (same run as F-323..F-338).**
+- [ ] **F-339 (LIVE receipt) — mandatory live webview + telemetry receipt (same run as F-323..F-338 and the #3465 extension live rows).**
   On the same run: capture a live webview receipt (a `tauri_webview_execute_js` DOM/geometry read of
-  the composer root + its hooks, or a `tauri_webview_screenshot` of the rendered card) AND a
+  the composer root + its hooks, or a `tauri_webview_screenshot` of the rendered surface) AND a
   `telemetry_spans` query result with a recent `max(ingested_at)`.
   **Expected:** a genuine live rendered-DOM/screenshot receipt exists AND `telemetry_spans` returns a
-  NON-ZERO count with a recent `max(ingested_at)`.
+  NON-ZERO count with a recent `max(ingested_at)`; the #3465 verdict's attached screenshots include
+  the in-flight teleport frames (out and in), the stacked layout, the measured avatar ratios and the
+  clean composer (no removed controls).
   **FAIL if:** no live rendered receipt, or a blank/stale `telemetry_spans` result.
   **A static-only PASS with no live receipt is a FALSE PASS** under the live policy.
   - **Edge:** re-run the receipt on the tested tip; keep output verbatim in `## Tests Runs`.
@@ -6759,3 +6821,318 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 - **Live tier rows** (F-340, F-341, F-342 live sample, F-344, F-350 live lever, F-354 live,
   F-356 live, F-358 live, F-359, F-360, F-361, F-362, F-363): captured in the SAME round after this
   suite commit; verdict + screenshots live in the posted `## Tests Runs` comment on issue #3462.
+
+---
+
+## #3465 extension — apps-only teleport + the redesigned teleported companion (Calm Column)
+
+> **Spec #3465** (revises #3285): teleport targets only application windows (`main`/home is refused or
+> inert; return-home paths unchanged); the teleported composer is the CLEAN input surface (textarea,
+> Send, Close + conditional order ticker — no target chip, bound badge, region toggle or context row);
+> the teleport-out/in motion is 800 ms each and motion-safe; the away layout is a vertical column
+> (bubble ABOVE the avatar, composer BELOW, never covering the avatar) and the avatar is 80×80 at 1:1
+> (same ratio as the 160×160 home seat); the redesign follows the pinned UI/UX direction
+> **Calm Column** and is verified live.
+>
+> Rows **F-365…F-396** mirror the plan's QA Plan rows **Q-1…Q-28** 1:1 (label prefix = the QA row id).
+> Row-id range is **PROVISIONAL** — read at planning tip `4eaabe55`; re-read the tail at the tested
+> tip before promotion (G-549). The `#3285 extension` rows F-323…F-339 were re-cut above in place
+> (G-555); historical PASS records are kept as the record of their round.
+>
+> **Named constants for F-375 (the rendered-over-time metric):** `FRAME_INTERVAL_MS = 100`,
+> `PAIR_GAP_MS = 100`, per-channel pixel threshold `T = 8`, derived perceptual floor
+> `ceil(1% of the rendered avatar footprint)` = 64 px for the 80×80 away box (256 px for the 160×160
+> home box); `T_CYCLE_COVER_MS = 2200` (a full out 800 + gap 50 + in 800 + gap 50 cycle plus margin).
+> **Tree condition for every live row:** the served `spec/3465` desktop app built at the tested tip;
+> every structural row states the tested commit.
+
+- [ ] **F-365 (Q-1) [live] AC1 — the home gesture is inert (nothing teleports, Fredo stays home).**
+  With Fredo at home in `main`, pre-install `companion-teleport` listeners in `main` + `app-wireframe`;
+  read `companion_binding_get`, the home avatar's rect/`data-state` and the window list; Ctrl+right-click
+  in `main` over an in-document app frame AND over empty desktop space; wait ≥ 1200 ms; re-read.
+  **Expected:** event arrays EMPTY; home avatar rect/state unchanged (no teleport-out, no away mount,
+  no overlay); binding unchanged (`{binding:null}`); console clean. **FAIL if:** a `toWindow:'main'`
+  event is emitted/claimed, Fredo moves, or a `{hostingId:'main'}` binding is recorded. A listener
+  installed after the drive is a FAILED INSTRUMENT. Non-vacuity close: F-368's allowed teleport works.
+- [ ] **F-366 (Q-2) [live] AC1 — a `toWindow:'main'` event is inert from any window; an allowed event still lands.**
+  Emit `tauri_ipc_emit_event` → `companion-teleport {toWindow:'main', x:120, y:80}` while Fredo is
+  hosted in `app-wireframe`; read every window's avatar/seat, listener arrays, binding, presence. Then
+  emit `{toWindow:'app-wireframe', x, y}` while Fredo is home and read the arrival.
+  **Expected:** the `main` event is ignored by every window (no arrival in `main`, the source keeps
+  Fredo — no leave/markAway, no presence change, no overlay, binding untouched); the `app-wireframe`
+  event arrives (the channel is live — the inertness is destination-specific). **FAIL if:** `main`
+  claims it or Fredo moves; the allowed event does not land.
+- [ ] **F-367 (Q-3) [seam] AC1 — the host refuses `main` as `homeDestination`; prior binding untouched; mirrors pinned.**
+  Invoke from `main`: `companion_binding_teleport {targetLabel:'main', appId:'wireframe', anchorX:120,
+  anchorY:80}` with no binding and again with a prior `{wireframe, app-wireframe}`; read the outcome and
+  `companion_binding_get` before/after. Run ST-1's pins:
+  `cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_binding'` and the three vitest files
+  (`windowIdentity.test.ts`, `companionBindingStore.test.ts`, `companionBinding.test.ts`).
+  **Expected:** `{kind:'refused', reason:'homeDestination'}` both times; binding byte-identical; pins
+  green with non-zero executed counts: predicate false for `main`/`companion-overlay`/`''`, true for
+  `terminal`/`doom`/`app-<id>`/`installed-<id>` on BOTH sides; `homeDestination` in both refusal
+  vocabularies; `teleportRefusalReply('homeDestination')` a distinct closed-switch sentence naming no
+  raw label and saying the previous binding is unchanged. **FAIL if:** `main` binds, returns another
+  reason, changes the binding, or the sides disagree.
+- [ ] **F-368 (Q-4) [live] AC1 — allowed destinations still teleport + bind; return-home paths unchanged (never teleport).**
+  (a) Ctrl+right-click inside `app-wireframe` → arrival + host record
+  `{appId:'wireframe', hostingId:'app-wireframe'}` + no overlay; (b) idle auto-return: set Settings →
+  Companion idle timeout `5`, READ IT BACK (`get_setting {key:'Fredo_companion_idle_timeout'}`), touch
+  nothing, wait `configured + 15` s → Fredo home at the `main` seat, no away surface, binding
+  unchanged; (c) host close: re-bind, close the hosting window → Fredo home at the `main` seat, no
+  leftover overlay, `{binding:null}` + one shipped loss notice.
+  **Expected/FAIL:** as (a)-(c); **FAIL if** an allowed destination is inert, either return path fails
+  to restore Fredo home, a ghost remains, the auto-return clears the binding, or a home-addressed
+  `companion-teleport` is required to return him.
+- [ ] **F-369 (Q-5) [structural] AC1 — one predicate, two mirrors; decision precedence; `TargetNotAddressable` reachable without `main`.**
+  Read `state.rs` (`is_teleport_destination_label`, `is_known_window_label`, `app_id_for_label`,
+  `decide_teleport`) and `windowIdentity.ts` (`isTeleportDestinationLabel`) at the tested commit; run
+  the pins in F-367. **Expected:** predicate = `terminal | doom | app-<non-empty> | installed-<non-empty>`;
+  precedence blank → `UnknownWindow`, `main` → `HomeDestination` (independent of window facts),
+  `!exists` → `WindowClosed`/`UnknownWindow`, minimized → `WindowMinimized`, empty resolved app id →
+  `TargetNotAddressable`, else `Bound`; `TargetNotAddressable` still reachable/pinned via a live
+  non-destination label (e.g. `companion-overlay` while the overlay exists) — never via `main`;
+  `is_known_window_label`/`app_id_for_label` keep `companion-overlay` out (byte-unchanged pins); a
+  mutation accepting `main` reddens its pin by name. **FAIL if:** one side accepts `main`, precedence
+  lets `main` fall through, or `TargetNotAddressable` is pinned only through `main`.
+- [ ] **F-370 (Q-6) [live] AC2 — the three removed controls are ABSENT from the teleported composer (positive non-vacuity control).**
+  In `app-wireframe` after an allowed teleport (away surface, DOM readable), open the composer; read
+  the composer root `[data-testid="fredo-companion-composer"]` testid set, attributes and text; repeat
+  for the overlay path via the report (`regionControl=`) + a native Capture. **Expected:** none of
+  `…-target`, `…-bound`, `…-region`, `…-region-badge`, `…-region-clear`; no `data-region-scope`/
+  `data-region-rect`; no `for <App>`/`bound to <App>`/`No app in front of Fredo`/`Point at an area`
+  text; retained `…-input`, `…-submit`, `…-dismiss` PARTY positively present (non-vacuity); overlay
+  `regionControl=false`. **FAIL if:** any removed control/copy/hook renders, or the absence probe also
+  reports on an empty composer (FAILED INSTRUMENT).
+- [ ] **F-371 (Q-7) [live] AC2 — the clean composer's exact control set, ticker presence and derived height.**
+  Enumerate the composer's interactive children + `data-testid` set in resting, order-in-flight (drive
+  `tauri_ipc_emit_event` → `llm-skill-call {skill:'order', arguments:{action:'wireframe.element.fill',
+  arguments:{}}}` as `order-loop/smoke.md:10-12`) and done states; read `data-composer-box`.
+  **Expected:** interactive controls exactly textarea (`Instruction for Fredo`) + Send (`Send
+  instruction`) + Close (`Close instruction box`) + the ticker row only in flight (Undo only on
+  done); the testid set is a subset of the retained set derived from the paint sites; `data-composer-box`
+  equals `400x64` resting / `400x92` with ticker (the retired context term is gone). **FAIL if:** a
+  non-allowlisted testid/context row renders, the ticker stops rendering in flight, the resting height
+  is 92 px, or an icon-only control has no accessible name.
+- [ ] **F-372 (Q-8) [structural] AC2 — retired exports/hooks/constants are absent (scan universe + control named).**
+  Grep `apps/ui/src` at the tested commit for the 13 retired export names + `addresseeChip`
+  (`COMPANION_COMPOSER_TARGET_TESTID`, `_TARGET_PREFIX`, `_NO_TARGET_COPY`, `_BOUND_TESTID`,
+  `_BOUND_PREFIX`, `COMPANION_BOUND_HOSTING_ATTR`, `_REGION_TESTID`, `_REGION_LABEL`,
+  `_REGION_BADGE_TESTID`, `_REGION_CLEAR_TESTID`, `REGION_SCOPE_ATTR`, `REGION_RECT_ATTR`,
+  `regionRectHookValue`) and for the raw retired testid strings; record files examined, exclusions,
+  count, completion, and a planted-occurrence control. **Expected:** zero export hits in product AND
+  code tests; raw retired testid strings only in `overlaySurfaceReport.ts`'s three absence-probe
+  selectors (allowlist = those + the durable QA suites + the plan); planted occurrence = 1. **FAIL
+  if:** any retired export/raw testid survives outside the allowlist, or the scan did not complete.
+- [ ] **F-373 (Q-9) [live] AC2 — the composer's copy is clean in every sub-state (unbound, bound, partial).**
+  Read the composer's visible text, accessible names and bound/unbound/partial binding states in dark
+  and light; submit a plain turn and read the reply surface. **Expected:** only the placeholder/hint
+  promise (where shipped) + Send/Close names; no target/bound/claim text in any sub-state; no second
+  text row; the submit path still settles a reply. **FAIL if:** a target/binding name appears in the
+  teleported composer or the composer's sub-state depends on the binding.
+- [ ] **F-374 (Q-10) [structural] AC3 — durations from ONE TS source: 800 ms out/in, CSS mirrored, settle gap kept.**
+  Read `avatarClips.ts` (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS`, `ONE_SHOT_WINDOW_SECONDS`,
+  `AVATAR_CLIP_TIME_SCALE`), `CompanionEntity.tsx` (`ANIM_DURATION`, timers), `companion.css`
+  (teleport keyframes + reduce fades), `FredoCompanion.tsx` auto-return timer; run the re-cut pins
+  (`avatarRenderer.test.ts`, `avatarAssetContract.test.ts`, `CompanionEntity.motionContinuity.test.tsx`,
+  `FredoCompanion.newStates.test.tsx`). **Expected:** `TELEPORT_OUT_MS = TELEPORT_IN_MS = 800`;
+  `ANIM_DURATION` derives from them; CSS rules + reduce fades read `800ms`; `ONE_SHOT_WINDOW_SECONDS
+  = 0.8` and scale `= 1.333/0.8`; the `+50` ms settle stays in every timer; idle 800 / talk 500
+  unchanged; pins green with non-zero executed counts. **FAIL if:** any duration is still 400/0.4,
+  CSS and TS disagree, the settle gap is gone, or pins were deleted instead of re-cut.
+- [ ] **F-375 (Q-11) [live] AC3 — the rendered-over-time metric proves the slower motion (pairwise full-frame diff over a full cycle).**
+  Record full-viewport frames at `FRAME_INTERVAL_MS = 100 ms` from `t = −200` to `t = +2200 ms` around
+  an allowed teleport; compute the pairwise full-frame diff count between frames 100 ms apart (`T = 8`,
+  floor = 64 px away / 256 px home — name the measured box); read `data-state` with the same timestamps.
+  **Expected:** state sequence `idle → teleport-out → (gap) → teleport-in → idle`; measured out span
+  ≥ 800 ms and in span ≥ 800 ms (±150 ms timer tolerance); pairwise diff ≥ floor at pairs with
+  midpoints in 500–700 ms of BOTH the out and in legs (the animation is still changing after the
+  retired 400 ms boundary); the pre-gesture pair < floor (control); attached in-flight screenshots at
+  ~200/400/600 ms of out and in. **FAIL if:** the active span is ≈400–450 ms, the sequence/settle
+  changes, or a computed-style read replaces the rendered metric.
+- [ ] **F-376 (Q-12) [seam] AC3 — seams mirror the 800 ms contract (timers, clip scale, auto-return timer).**
+  Run the re-cut pins naming the 800 ms / 0.8 s values; mutation-read: setting one constant to 400
+  reddens the matching pin; read the auto-return timer = `ANIM_DURATION['teleport-out'] + 50` (850).
+  **Expected:** every pin green and naming its 800 ms/0.8 value; both one-shots normalise into the
+  0.8 s window; a constant move to 400 reddens the pin. **FAIL if:** a suite still asserts 0.4/400/450
+  boundaries, the constants are duplicated literals, or executed count is zero.
+- [ ] **F-377 (Q-13) [live] AC4 — the away layout: bubble ABOVE the avatar, composer BELOW it.**
+  Teleport to `app-wireframe`; submit a plain prompt (reply surfaces); open the composer; in ONE
+  `execute_js` task read `getBoundingClientRect()` of `.fredo-companion-avatar`,
+  `[data-testid="fredo-reply-surface"]`, `[data-testid="fredo-companion-composer"]` + the root's
+  `data-composer-placement`/`data-composer-clearance`/`data-composer-box` at the default window, the
+  shipped 900×600 minimum (window-control harness resize), and the overlay floor box via the report +
+  Capture; read the avatar wrapper's computed transform envelope (G-169: at least one sample non-identity).
+  **Expected:** reply above (`reply.bottom <= avatar.top`, facing gap ≥ 14) and composer below
+  (`composer.top >= avatar.bottom + 14` = `COMPOSER_FACING_OFFSET`); `data-composer-placement="below"`;
+  clearance ≥ 14; zero intersection with the avatar at every sampled size (degrade by shrink/scroll at
+  tiny sizes, never cover); both parts on screen. **FAIL if:** the reply is not above, the composer is
+  not below (the pre-change rank), `below` is not emitted, or any intersection/clearance < 14 appears.
+- [ ] **F-378 (Q-14) [live] AC4 — the keep-out row against the avatar's RESTING rect at supported sizes.**
+  At default + 900×600, with reply displayed + composer open (and again with a 152 px-maxed draft +
+  order ticker), read the avatar wrapper's resting layout rect and the reply/composer rects; sample
+  ≥ 12 times at 100 ms and compute `intersectionArea` + facing gaps; on the overlay floor box read the
+  report `avatar=` + `width=`/`height=` + Capture. **Expected:** zero intersection and facing gaps
+  ≥ 14 at EVERY sample; the avatar is present and its measured box unchanged by the parts (80×80) —
+  hiding it is not a pass. **FAIL if:** any sample intersects/drops below 14 px, or the avatar element
+  is hidden/collapsed to pass (G-170 inverse control).
+- [ ] **F-379 (Q-15) [live] AC4 — the teleported avatar's rendered ratio equals the home avatar's.**
+  Measure home (`main`, companion ON at the seat: `.fredo-companion-avatar`/render box rect +
+  `offsetWidth`/`offsetHeight`) and away (`app-wireframe` after arrival) in the same shape; repeat for
+  the installed-overlay target from the report `avatar=`. **Expected:** home 160×160 (ratio 1.0), away
+  80×80 (ratio 1.0); `away.width/away.height === home.width/home.height` (±0.01); overlay report rect
+  80×80; ST-2's `fredoAvatarSizes` pins green (`AVATAR_SEAT.overlay.aspect === FREDO_AVATAR_ASPECT_SQUARE`,
+  `AVATAR_SM = {80,80}`). **FAIL if:** the away ratio is 0.8 (pre-change 80×100) or differs from home;
+  a vision read alone without the DOM/report measurement is not the receipt; the home seat moved.
+- [ ] **F-380 (Q-16) [structural] AC4 — the stacked overlay box/seat contract and the 80×80 avatar holds across TS + Rust.**
+  Read `replySurfaceLayout.ts` (`COMPOSER_SIDES` includes `below` first, `COMPOSER_FACING_OFFSET`,
+  `overlayContentBox` stacked formula, `overlayAvatarSeat` reply-aware), `overlaySurfaceReport.ts`
+  (stacked box + required `avatarSeatX`/`avatarSeatY`), `companion_overlay.rs` (`SurfaceReport`,
+  `companion_overlay_ready` required seat fields, `window_origin` uses the reported seat in
+  `apply_surface_report` + `retrack_once`, `OVERLAY_FLOOR_SIZE (96,96)`, `OVERLAY_CEILING_SIZE
+  (576,440)`, `OVERLAY_AVATAR_HEIGHT 80`); run the ST-2 pins (`replySurfaceLayout.composer.test.ts`,
+  `replySurfaceLayout.overlayBox.test.ts`, `fredoAvatarSizes.test.ts`, `CompanionComposer.overlayBox.test.tsx`,
+  `FredoCompanion.overlayReport.test.tsx`, and `cargo-isolated.ps1 … '--lib,companion_overlay'`).
+  **Expected:** the composer rank allows/prefers `below` (the old "NEVER returns below" row is rewritten);
+  `overlayContentBox` follows the declared stacked formula (resting 96×96; composer-only 416×174 at
+  resting 64; reply-only 256×238; ceiling 576×440 — record the measured box and any declared ±8
+  padding variance per companion-overlay F-3); `overlayAvatarSeat` is reply-aware (no reply → `(8,8)`;
+  reply 240×120 → y = 150); the host receives REQUIRED seat fields and derives the origin from the
+  REPORTED seat on both the resize and retrack paths; floor/ceiling/avatar constants equal the
+  re-derived values; all pins green with non-zero counts. **FAIL if:** the placement still cannot
+  return `below`, the host derives a bottom-left seat, the seat field is optional/absent, a constant is
+  the old 96×116 / 576×314 / 100, or a pin asserts the old side-union box.
+- [ ] **F-381 (Q-17) [live] AC4 — the overlay's avatar stays put when its box grows (stacked seat live).**
+  On the installed-target path: teleport to `installed-<id>` at an anchor; open the composer; display a
+  reply if reachable; read the `fredo::companion_overlay` READY/RESIZED lines (`width=`/`height=`,
+  `avatar=`), the overlay origin (`hosting_screen_rect{hostingId:'companion-overlay'}`), the target rect
+  and a native Capture; repeat after a target move. **Expected:** avatar's screen top-left (origin +
+  `avatar=` × scale) equals target origin + anchor × scale (±2 px) at arrival and is unchanged on its
+  screen point when the box grows; the reported box equals the stacked formula within the declared
+  variance (record numbers); the Capture shows the bubble ABOVE and the composer BELOW the avatar.
+  **FAIL if:** the avatar jumps when the composer/reply opens, the box is the old side-union shape, or
+  the Capture shows the composer above/beside the avatar.
+- [ ] **F-382 (Q-18) [live] AC4 — `below` is emitted across the supported sizes; no idle thrash.**
+  With the away composer open, resize the hosting window default → 900×600 → default (and move the
+  landing point to the window edges); sample `data-composer-placement`/rects/console at each; then wait
+  1 s with no input and record whether the placement/hooks change. **Expected:** placement `below` at
+  every supported size where it fits (degrade by shrink/scroll never covering), stable while viewport
+  and content are static, console clean. **FAIL if:** a side is chosen while below room exists, an
+  overlap appears, the attribute flaps during idle (re-render loop), or a console error appears.
+- [ ] **F-383 (Q-19) [structural] AC5 — the design-pass plan structure and census hold.**
+  Run the planning-exit checks (`check-ui-surface-declared.ps1`, `check-a11y-rows-declared.ps1`) over
+  the assembled plan; read `## UI/UX Expert`: one `**Design direction:** Calm Column | derived from:
+  …`, one `**Design choices:**` line, `**Motion/chrome:** present | …`; the QA section's `[pin]` row
+  names `Calm Column` and carries `fails if:`; the three `A11Y-*` rows exist. **Expected:** census
+  zero problems; the design record is applied by ST-3 (composer spacing/radius/typography on tokens).
+  **FAIL if:** the plan is N/A for an `apps/ui/` surface, the direction is absent/placeholder, the
+  census reports a problem, or the `[pin]` row is generic. Runner: the Orchestrator's `planning →
+  implementation` transition (planning-exit census).
+- [ ] **F-384 (Q-20) [pin] AC5 — Calm Column: the rendered teleported companion matches the pinned direction.**
+  Read `## UI/UX Expert` `**Design direction:** Calm Column` + `**Design choices:**`; observe the
+  RENDERED teleported companion in `app-wireframe` (DOM + computed styles + screenshots, light AND
+  dark): the away composer card with a reply above and the composer below the avatar, and in-flight
+  teleport frames. **Expected:** **Calm Column** on the rendered surface — one vertical stack (reply
+  above; avatar 80×80 1:1; clean composer below: `data-composer-placement="below"`,
+  `data-composer-clearance >= 14`, `data-composer-box="400x64"` resting / `"400x92"` with ticker);
+  the card renders `bg.surface`, `borderRadius` `md` (6 px), `boxShadow` resolving to the `dialog`
+  shadow token (`var(--shadow-dialog)`), 4 px inner pad + 4 px row gap, 13 px/18 px body textarea on
+  `fonts.body`, 11 px/16 px muted ticker, 28×28 Send/Close with `sm` radius, NO heading band/context row
+  in the card or its height; both themes resolve the same tokens; in-flight frames show the 800 ms
+  out/in motion. **`fails if:`** a stock Chakra card/control default (default radius/shadow/font
+  stack) satisfies the reading — the mutation that must redden it is a default radius/shadow/font on
+  the card or a context-row band in the card height; also fails if the retired Command Deck 3-band
+  card, a side/above composer placement, or an 80×100 avatar passes.
+- [ ] **F-385 (Q-21) [live] AC5 — mandatory live verification receipt (attached screenshots + live DOM + `telemetry_spans`).**
+  Same run as the live rows: attach to the posted `## Tests Runs` verdict the in-flight teleport frames
+  (out and in at the named sample instants with timestamps), the layout rect table/screenshot (bubble
+  above / avatar / composer below), the measured avatar ratios (home vs away), and the away composer
+  with the removed controls absent (DOM + overlay report + Capture); run the live `telemetry_spans`
+  query through the `telemetry-query` skill and keep its output verbatim (count + recent
+  `max(ingested_at)`). **Expected:** every artifact is a live rendered-webview receipt from the tested
+  tip; the verdict shows the four admissions; `telemetry_spans` NON-ZERO with a recent timestamp.
+  **FAIL if:** any of the four visual admissions is missing (a static-only PASS is a FALSE PASS), a
+  computed-style statement replaces a frame, or the query is blank/stale/fabricated.
+- [ ] **F-386 (Q-22) [live] A11Y-FOCUS — focus visibility and the clean composer's tab order.**
+  Keyboard-focus each interactive control in BOTH presets and read computed outline/box-shadow; Tab
+  through the composer (resting, ticker present) recording the sequence. **Expected:** every focused
+  control shows a visible indicator in light AND dark; order `textarea → Send → Close → [Undo]`, no
+  removed control a tab stop, no focus trap, Escape/close restore focus. **FAIL if:** no ring in
+  either preset, the order includes a retired control or differs, or focus lands on `body`.
+  (Definition single-sourced in `docs/agentic-pipeline/playbooks/qa-expert.md`.)
+- [ ] **F-387 (Q-23) [live] A11Y-REDUCED-MOTION — the slower teleport honours reduce.**
+  Read the loaded CSSOM + `matchMedia('(prefers-reduced-motion: reduce)').matches` (the live flip is
+  undrivable — G-053) and `companion.css`'s reduce block; run the owning unit pin (`resolveAvatarMotion`
+  still frame) + re-cut avatar/timer pins. **Expected:** `@media (prefers-reduced-motion: reduce)`
+  suppresses status/state animations (`animation: none`) and degrades teleport-out/in to the opacity
+  fades at `800ms` (matching the new normal duration); the renderer resolves `still` under reduce
+  (pin green); no new keyframe/animation is introduced; read in both presets. **FAIL if:** the reduce
+  rule still reads 400 ms, a teleport keyframe still runs under reduce with no CSSOM suppression AND
+  no owning pin, or the renderer pin is absent. (Definition single-sourced in the QA playbook.)
+- [ ] **F-388 (Q-24) [live] A11Y-TARGET-SIZE — the remaining interactive controls clear 24×24 CSS px.**
+  Measure the rendered rect of the remaining INTERACTIVE controls in the away composer (textarea,
+  Send, Close, Undo when done); the overlay Capture is the scale-referenced channel where the DOM is
+  not readable. **Expected:** every interactive control ≥ 24×24 CSS px (Send/Close 28×28, Undo ≥ 24×24,
+  textarea ≥ 326×56 resting); the decorative avatar/icon elements are not scored; no removed control
+  exists to measure. **FAIL if:** any interactive control measures < 24×24, or a decorative element is
+  scored instead. (Definition single-sourced in the QA playbook.)
+- [ ] **F-389 (Q-25) [live] NFR — theme tokens only, live re-tint, no hardcoded palette.**
+  With the away composer open and a reply displayed in `app-wireframe` (and the overlay Capture), read
+  computed colors in dark + a light preset + after an accent change; scan the touched component lines
+  for `#hex`/`rgba(`/`rgb(`/`hsla(`/`var(--x)NN`. **Expected:** all colors resolve from theming
+  tokens/CSS vars and re-tint live (no stale color, no reload); zero NEW hardcoded colour literal or
+  invalid `var()NN` alpha-append in touched lines; any new token is added to the theming application,
+  never inlined. **FAIL if:** a hardcoded colour/alpha-append appears in the touched code, or a
+  theme/accent switch leaves a stale colour.
+- [ ] **F-390 (Q-26) [live] NFR — build/suite gates, console hygiene, no layout thrash, retained guards.**
+  Run `pnpm --filter @fredo/ui build` + `pnpm --filter @fredo/ui test:run`; read the console after
+  every live leg in every opened window; sample the away view 10 s idle (no pointer/key) and read
+  whether placement/nodes change; read the touched components' effect/memo deps. **Expected:** zero TS
+  errors; full UI suite green with non-zero counts; console clean of `Error:`/`Uncaught`/`Maximum
+  update depth exceeded`; no placement/composer churn while idle; the existing rAF-coalesced guarded
+  measurement loops retained (no new interval/poll/#523 dep); no new `#[allow]` (cargo clean if Rust
+  touched); no static `@tauri-apps/api` import outside `TauriAdapter.ts`; no new `aria-live` region;
+  no fourth platform chord. **FAIL if:** a TS/console error, idle churn/re-render loop, a new polling
+  or array-length dep, a warning/`#[allow]`, a static Tauri import, or a new live region/chord appears.
+- [ ] **F-391 (Q-27) [structural] RETIREMENT — the durable suite re-cuts landed and no surviving LIVE claim of a retired subject.**
+  Re-run the stale-set searches over `.opencode/tests` (retired composer controls/hooks/constants, the
+  never-below composer rank, the 400 ms teleport values, the 80×100 overlay box, `main` as a teleport
+  destination) at the tested tip and reconcile each hit's disposition with a planted-occurrence
+  control and completed count. **Expected:** every surviving hit is a historical PASS record quoting
+  old text inside a re-cut row, a control/defect sentence naming the pre-change world, or an unrelated
+  meaning; NO hit asserts a retired subject as LIVE; the re-cuts in this suite (F-6/F-9/F-10/F-164…F-176
+  key clauses/F-323…F-339 + new F-365…F-396), companion-teleport-binding (F-1/F-3/F-4/F-5/F-6/F-8/F-9/
+  F-12/F-14/F-16/F-17/F-18…F-21/F-24 + F-28…F-36 + R/S/E re-cuts) and companion-overlay (box/seat/80×80,
+  F-7, F-33, R-5/R-6 + extension) are rewritten in place (G-555), re-executed at the tested tip (G-550).
+  **FAIL if:** a suite still asserts a retired subject as live, a re-cut is an appended note beside the
+  falsified sentence, or the search did not complete.
+- [ ] **F-392 (Q-28a / `COPY-TELEPORT-APPS-ONLY`) [structural] Docs copy: apps-only teleport + home refusal + return paths.**
+  Read `docs/ARCHITECTURE.md` and `docs/FAQ.md` at the tested commit and quote EVERY sentence stating
+  the teleport destination rule / return-home behaviour; cross-read against the shipped predicate +
+  return paths. **Expected:** both docs state that teleport targets only another application window,
+  a request naming the home window/seat is refused so Fredo stays home, and the idle auto-return and
+  bound-window-close paths still return Fredo home; polarity matches the shipped fact. **FAIL if:** a
+  sentence claims teleport can target home, or the return paths are described as teleports, or a
+  paraphrase is given instead of the quoted sentence.
+- [ ] **F-393 (Q-28b / `COPY-CLEAN-COMPOSER`) [structural] Docs copy: the away composer is only input, Send, Close, ticker.**
+  Same read/quote discipline for every sentence describing the away composer. **Expected:** both docs
+  describe the away composer as only the text input, Send, Close and the order ticker (when an order
+  is in flight), with no `for <app>` target chip, no `bound to <app>` badge, no `Point at an area`
+  region toggle and no context/claim text. **FAIL if:** a doc still lists any removed control or claim
+  text in the away composer.
+- [ ] **F-394 (Q-28c / `COPY-STACK-RATIO-MOTION`) [structural] Docs copy: stacked layout, 80×80 1:1 ratio, 800 ms clips + reduced motion.**
+  Same read/quote discipline for every sentence describing away layout, avatar footprint and teleport
+  timing. **Expected:** both docs state the away response bubble sits above the avatar and the composer
+  below it (never over the avatar), the overlay avatar is an 80×80 1:1 box matching the 160×160 home
+  seat's ratio, and the teleport-out/in clips each play for 800 ms with reduced motion honoured.
+  **FAIL if:** a doc states the old side/above placement, 80×100, or 400 ms normalisation.
+- [ ] **F-395 (Q-28d / `COPY-NO-REMOVED-CLAIMS`) [structural] Docs copy: NO removed claim survives.**
+  Enumerate every doc sentence asserting teleport-to-home or a removed composer control.
+  **Expected:** zero sentences claim teleport can target the home window/seat, or that the away
+  teleport composer renders a `for <app>` chip, a `bound to <app>` badge or a `Point at an area`
+  region toggle. **FAIL if:** any such sentence remains (one is a FAIL by itself).
+- [ ] **F-396 (Q-28e / `COPY-NO-STALE-FACTS`) [structural] Docs copy: NO stale fact survives (80×100, 400 ms, never-below).**
+  Enumerate every doc sentence about the overlay avatar footprint, teleport clip window and away
+  message placement. **Expected:** zero sentences describe the away overlay avatar as an 80×100
+  portrait box, the teleport clips as normalised into a 400 ms window, or the away message surface as
+  placed only above or beside Fredo (never below). **FAIL if:** any such sentence remains.
