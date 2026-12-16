@@ -658,3 +658,347 @@
 ### #2899 testing round 1 (spec/2899 @ c846e2e7) — result
 
 - **F-48 PASS (live).** Settings → Appearance renders the `Desktop Background` radiogroup FIRST alongside the intact theming controls (Theme Presets selector with 21 options incl. 2 user presets; Accent Colors / Backgrounds / Text / Status groups). Fresh profile → None selected; selecting Aurora then switching Companion → Appearance preserves Aurora (`data-selected="true"`) with the backdrop still active; the value persists under `Fredo_desktop_background` (`localStorage` + AppStore `settings` table); a stale `banana` heals to None on boot; console clean. Screenshot: AC1 row of `## Tests Runs (round 1)`.
+
+---
+
+## #3470 extension — grouped, searchable Settings shell (retained slice, ACs 1–4)
+
+> Issue #3470 replaces the flat Settings sidebar with a grouped-sidebar master–detail shell
+> (`settingsCatalog.ts`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`, wired in
+> `SettingsSurface.tsx`) — five task groups, nine static sections with preserved ids/testids, a
+> Settings-local search, the Settings UI Hierarchy / Architecture / FAQ docs updated. Rows map
+> 1:1 to the QA Plan `Q-1..Q-41` in `.opencode/tmp/3470/triage.md` `## QA Expert`.
+> **Verification policy: live** — rendered-webview receipts only (DOM snapshots, computed-style /
+> geometry reads, keyboard/pointer drives, screenshots attached to the posted `## Tests Runs`).
+> There is NO OTLP producer for this slice: no `telemetry_spans` leg is required and none may be
+> fabricated (G-256). Binding testids: `settings-sidebar`, `settings-search-input`,
+> `settings-group-<groupId>`, `settings-group-label-<groupId>`, `settings-app-settings-sublist`,
+> `settings-nav-<id>`, `settings-search-result-<sectionId>`,
+> `settings-search-setting-<sectionId>-<index>`, `settings-search-no-results`,
+> `settings-search-clear`, `settings-section-shell`, `settings-section-region`,
+> `settings-section-heading`.
+
+- [ ] **F-49 (Q-1 / R-1.1):** On the running spec/3470 head, open the Settings window from the
+      launcher tile and DOM-snapshot the shell skeleton.
+  **Expected:** `nav aria-label="Settings sections"` with `data-testid="settings-sidebar"`; five
+      group containers `settings-group-general`, `settings-group-companion`,
+      `settings-group-agent-data`, `settings-group-applications`, `settings-group-about` in that
+      DOM order; labels via `settings-group-label-<groupId>` read General, Companion, Agent and
+      data, Applications, About and are not H1-H6; exactly one `settings-section-region` inside
+      `settings-section-shell`, computed padding 20px on all four sides; region left edge at or
+      right of the sidebar right edge.
+  - **Edge:** narrow restored window 480x320; fresh open after reload.
+
+- [ ] **F-50 (Q-2 / R-1.1 — [pin] Grouped-sidebar master-detail):** Read the rendered shell traits
+      of the pinned direction `Grouped-sidebar master-detail` and sample the active row's computed
+      border/tint before and after switching the accent.
+  **Expected:** sidebar left of the content pane (sidebar right edge = region left edge, ~220px
+      wide, narrower than the pane); sidebar paints `--header-bg` (differs from the pane surface)
+      with a 1px `--border-color` right border; five plain-text group labels above their rows;
+      `settings-search-input` is the first control inside the sidebar above the first group label;
+      the active row carries `aria-current="page"`, a 3px `--accent-strong` left border and a
+      `tint('var(--accent-primary)', 12)` fill that both CHANGE when the accent changes.
+  - **Edge:** `fails if:` the shell is a flat unstyled list, shares one default surface with no
+      separator, puts the search field outside the sidebar/below the groups, marks the active row
+      only with `aria-current` (no accent border/tint, or a default Chakra gray), fails to re-tint
+      on a live accent change, or the sidebar is not left of the pane. Screenshots in dark classic,
+      light default and a custom accent attached to `## Tests Runs`.
+
+- [ ] **F-51 (Q-3 / R-1.2):** Enumerate every static nav row inside `settings-sidebar`.
+  **Expected:** exactly nine static row buttons: `settings-nav-appearance`, `settings-nav-layout`
+      (under `settings-group-general`), `settings-nav-companion` (companion),
+      `settings-nav-telemetry`, `settings-nav-ingest`, `settings-nav-postgres` (agent-data),
+      `settings-nav-apps`, `settings-nav-installed-apps` (applications), `settings-nav-credits`
+      (about); each appears once; labels read Appearance, Layout, Companion, Telemetry,
+      Background capture, Database, Apps, Installed applications, Credits.
+  - **Edge:** discovered rows are not part of the nine and never appear outside applications.
+
+- [ ] **F-52 (Q-4 / R-1.2):** Run `pnpm --filter @fredo/ui test:run` and read
+      `settingsCatalog.test.ts`.
+  **Expected:** pins `SETTINGS_GROUPS` ids/order, the nine `SETTINGS_SECTIONS` entries
+      `(id, group, order, heading, testId)`, `DEFAULT_SETTINGS_SECTION_ID === 'companion'`; count
+      quoted (9); agrees with the live DOM of F-51.
+  - **Edge:** structural only — never credited as behavioural alone.
+
+- [ ] **F-53 (Q-5 / R-1.3):** Focus `settings-nav-layout` (assert `document.activeElement`), press
+      Enter; repeat with Space from `settings-nav-credits`; repeat with a pointer click on
+      `settings-nav-ingest`.
+  **Expected:** the section becomes active; exactly one element in `settings-sidebar` carries
+      `aria-current="page"` (the activated row); the section content renders and the previous
+      section's content is unmounted; `document.activeElement` is the section heading
+      (`settings-section-heading` in shell mode, the shipped H2 in content mode).
+  - **Edge:** focus step asserted before activation (G-482); quick second activation; Space must
+      not scroll instead of activating.
+
+- [ ] **F-54 (Q-6 / R-1.4):** Fresh open of the Settings window.
+  **Expected:** `settings-nav-companion` carries `aria-current="page"` (count 1); Companion content
+      renders (`#companion-settings-heading` or `#companion-setup-heading`); initial mount does not
+      steal focus (`document.activeElement` is not the heading).
+  - **Edge:** close/reopen the window; reload; return to Companion after another section.
+
+- [ ] **F-55 (Q-7 / R-1.5):** Read the heading for every `shell`-mode section (`appearance`,
+      `telemetry`, `ingest`, `postgres`, `layout`, discovered Terminal and SQL Studio).
+  **Expected:** exactly one `settings-section-heading`, an H2 with id
+      `<sectionId>-section-heading`, `tabIndex` -1, text = the section label; the region carries
+      `aria-labelledby` resolving to it.
+  - **Edge:** discovered heading uses the feature name; re-read after a theme switch.
+
+- [ ] **F-56 (Q-8 / R-1.5):** Read the heading for every `content`-mode section (`companion` ready
+      and not-ready, `apps`, `installed-apps`, `credits`).
+  **Expected:** ZERO `settings-section-heading` nodes; the shipped H2 renders
+      (`#companion-settings-heading` / `#companion-setup-heading`, Apps, Installed applications,
+      Credits); the region carries `aria-label` or `aria-labelledby` equal to the section label.
+  - **Edge:** no generic "exactly one h2 by count" assertion in content-mode panes.
+
+- [ ] **F-57 (Q-9 / R-1.6):** Scan the rendered sidebar for retired and conditional labels.
+  **Expected:** no Fredo Setup text, no `settings-nav-plugin-setup`; NO H1-H6 element anywhere
+      inside `settings-sidebar`; `settings-app-settings-sublist` renders and reads Application
+      settings (discovered rows present); no label-only empty group.
+  - **Edge:** zero-discovered half is the seam row F-72.
+
+- [ ] **F-58 (Q-10 / R-1.7):** Visit the discovered sections and the nine static sections; press
+      Save on Terminal; read the postgres controls.
+  **Expected:** Save footer button renders on Terminal and SQL Studio and is ABSENT on the nine
+      static sections; Save on Terminal invokes the registered save (observable read-back);
+      switching sections resets the provider; postgres has exactly one `settings-postgres-apply`;
+      no section component file is in the slice diff.
+  - **Edge:** switch from a registering section and press Save; rapid section churn.
+
+- [ ] **F-59 (Q-11 / R-2.1):** Type into `settings-search-input`: `port`, `PORT`, `  port  `,
+      `background capture`, then clear to empty and to spaces only.
+  **Expected:** field has `aria-label="Search settings"` and sits inside the sidebar above the
+      first group label; `port` filters to the Database (postgres) result; `PORT` and `  port  `
+      give identical results; `background capture` matches Background capture; clearing restores
+      all five groups and nine rows.
+  - **Edge:** query matching only via a setting label (`font`); whitespace-only query is idle.
+
+- [ ] **F-60 (Q-12 / R-2.1):** Read `settingsCatalog.test.ts` matcher assertions.
+  **Expected:** blank query -> `{ query: '', active: false, matches: [], empty: false }`; tokens
+      whitespace-split and lowercased; every token substring-matches label, keywords or setting
+      labels; discovered entries match label only; candidate order group/section then discovered.
+  - **Edge:** structural; quoted passing count at the suite total.
+
+- [ ] **F-61 (Q-13 / R-2.2):** Type `font`, then `theme`, then `terminal`.
+  **Expected:** `font` -> General group label, `settings-search-result-appearance`, sub-line
+      `settings-search-setting-appearance-0` Fonts; `theme` -> result appearance plus sub-lines
+      `...-appearance-0` Theme Presets and `...-appearance-1` Reset to theme defaults (declared
+      order); `terminal` -> `settings-search-result-terminal` under applications with no sub-lines;
+      empty groups absent (no `settings-group-*`), NO `settings-nav-*` rows in filtered mode;
+      sub-lines are sibling buttons (no nested button); result order = catalogue order.
+  - **Edge:** multi-token query; two groups matching; discovered page with empty settingLabels.
+
+- [ ] **F-62 (Q-14 / R-2.3):** Type `zzzz-nothing`; then activate Clear search (pointer, then
+      Enter).
+  **Expected:** `settings-search-no-results` with `role="status"` + `aria-live="polite"` shows
+      `No settings match "zzzz-nothing"` (ASCII quotes) and Clear search `settings-search-clear`;
+      content pane unchanged; `document.activeElement` stays `settings-search-input`; Clear
+      search clears the query, restores the full sidebar and returns focus to the field.
+  - **Edge:** Clear search by keyboard; Escape path in F-66.
+
+- [ ] **F-63 (Q-15 / R-2.4):** With Companion active, type `port`; extend to match nothing; clear.
+  **Expected:** Database becomes active and renders while `document.activeElement` REMAINS
+      `settings-search-input`; a zero-match query keeps the active section rendered (never blank);
+      clearing keeps the active section rendered and restores the full list.
+  - **Edge:** gated pane; rapid keystrokes; query matching the already-active section.
+
+- [ ] **F-64 (Q-16 / R-2.5):** Type `appearance` and activate `settings-search-result-appearance`
+      (click, then Enter from a fresh filter).
+  **Expected:** Appearance opens (`desktop-background-chooser` + theming controls);
+      `document.activeElement` is its `settings-section-heading`; the query is NOT cleared and the
+      filtered list persists with the active result row carrying `aria-current="page"`.
+  - **Edge:** content-mode result (`credits`) focuses the shipped Credits H2.
+
+- [ ] **F-65 (Q-17 / R-2.5):** Type `install` and activate `settings-search-setting-installed-apps-0`;
+      type `tracing` and activate `settings-search-setting-telemetry-0`.
+  **Expected:** first opens Installed applications with focus on `installed-apps-install-button`
+      and its rect inside the `settings-section-shell` viewport; second opens Telemetry with focus
+      on its `settings-section-heading` (deterministic fallback for an unanchored label).
+  - **Edge:** do NOT use `layout-gap-input` (disabled while layout management is off) as a focus
+      leg; repeated activation re-scrolls.
+
+- [ ] **F-66 (Q-18 / R-2.6):** Drive the shell keyboard-only.
+  **Expected:** Tab order = `settings-search-input` -> nav rows in visual group/section order ->
+      content controls; Shift+Tab reverses; result rows and sub-lines activate by Enter and Space;
+      Escape in the search field clears the query and keeps focus; ArrowDown does not change the
+      active row; no new chord and no bare-key activation.
+  - **Edge:** Escape with an empty query; Shift+Tab across the boundary; result activation after
+      filtering.
+
+- [ ] **F-67 (Q-19 / R-2.7):** Run the chord-file diff and the listener/import scan.
+  **Expected:** `git diff --name-only origin/main...HEAD -- apps/ui/src/shared/window-system/platformChords.ts apps/ui/src/shared/window-system/chordSuppression.ts`
+      is empty (control: the same command lists `SettingsSurface.tsx` as changed); the four shell
+      files add no `document.`/`window.` `addEventListener` and no shortcut; `settingsCatalog.ts`
+      imports no Tauri/invoke/row-query module.
+  - **Edge:** structural — empty diff plus a command control (G-544).
+
+- [ ] **F-68 (Q-20 / R-2.7):** Focus `settings-search-input`; press Ctrl+Space and Ctrl+Tab; blur the
+      field; press Ctrl+Space again.
+  **Expected:** while focused the launcher does NOT toggle (text-entry suppression) and focus does
+      not move between windows; after blurring, Ctrl+Space toggles the launcher (control).
+  - **Edge:** focused terminal still receives every key; modal still outranks text-entry.
+
+- [ ] **F-69 (Q-21 / R-3.1):** Walk all nine static sections plus both discovered pages, operating
+      one harmless control each.
+  **Expected:** each mounts its retained component (`#companion-settings-heading` or
+      `companion-setup-wizard`; `desktop-background-chooser` + theme preset select;
+      Tracing/Metrics/Logging switches; Apps H2 + presentation rows;
+      `settings-ingest-autostart-toggle`; `settings-postgres-password`; `layout-enabled-toggle`;
+      `installed-apps-install-button`; Credits H2; TerminalSettings controls;
+      DatabaseClientSettings controls); state changes read back; Fredo Setup absent; sidebar shows
+      9 static + 2 discovered rows.
+  - **Edge:** Companion not-ready wizard; Installed apps loading/empty states.
+
+- [ ] **F-70 (Q-22 / R-3.2):** Read the applications group and select the discovered rows.
+  **Expected:** after `settings-nav-apps` and `settings-nav-installed-apps`,
+      `settings-app-settings-sublist` renders; `settings-nav-database-client` (SQL Studio) and
+      `settings-nav-terminal` (Terminal) in the live filter-list order; selecting each renders its
+      `renderSettings()` with a shell-owned `settings-section-heading` (Terminal / SQL Studio);
+      `settings-nav-theming` absent and ThemingSettings still renders inside Appearance.
+  - **Edge:** order asserted against `dedupeByApplicationId(getApplications()).filter(...)`, not a
+      literal.
+
+- [ ] **F-71 (Q-23 / R-3.2):** Read `SettingsSurface.groups.test.tsx` (stubbed registry) results.
+  **Expected:** one row per distinct id in registry order; duplicate id dropped; only
+      `hasSettings === true` AND a `renderSettings` function contribute; theming-shaped feature
+      yields no row.
+  - **Edge:** seam — production supplies the live registry (F-70).
+
+- [ ] **F-72 (Q-24 / R-3.3):** Read the zero-discovered seam in `SettingsSurface.groups.test.tsx`.
+  **Expected:** with an empty/non-contributing registry no `settings-app-settings-sublist`, no
+      discovered rows, five group labels and nine static rows; live zero state structurally
+      unreachable (G-138) — never reported as live.
+  - **Edge:** `hasSettings` true with `renderSettings` undefined.
+
+- [ ] **F-73 (Q-25 / R-3.4):** Read the nine live labels and the catalogue-test labels.
+  **Expected:** exactly Companion, Appearance, Telemetry, Apps, Background capture, Database,
+      Layout, Installed applications, Credits in both places (case-sensitive).
+  - **Edge:** long label wraps without changing its accessible name.
+
+- [ ] **F-74 (Q-26 / R-3.5):** Read `docs/ENGINEERING_RULES.md` Settings UI Hierarchy and quote the
+      sentence(s).
+  **Expected:** states the five task groups (General, Companion, Agent and data, Applications,
+      About), nine static sections, the Settings-local search and legacy
+      `hasSettings` + `renderSettings()` discovery under Applications ([NEW]); the retired
+      `ProfileSettingsModal.tsx`/`SettingsPanel.tsx` warning and wiring instruction remain
+      ([GUARD]); polarity positive; proper nouns case-sensitive; no `SettingsContribution` claim.
+  - **Edge:** the old "static sections (Companion, Appearance, Telemetry)" sentence must not
+      remain as the description.
+
+- [ ] **F-75 (Q-27 / R-3.5):** Read `docs/ARCHITECTURE.md` settings entries (dir map, Active UI
+      Applications row, Installed applications row) and quote them.
+  **Expected:** grouped sidebar + search + legacy discovery named; `settings` row states five
+      groups and nine sections plus search and unified Save; Installed applications row states its
+      Applications-group placement and no longer claims a NavItem after `settings-nav-layout`
+      ([NEW]); Layout and Credits entries still accurate ([RETAINED]).
+  - **Edge:** no declarative-contract claim.
+
+- [ ] **F-76 (Q-28 / R-3.5):** Read `docs/FAQ.md` grouped Settings entry and the keyboard answer.
+  **Expected:** a General entry describes the grouped navigation and Settings-local search
+      ([NEW]); the keyboard answer still states the three global chords and notes the Settings
+      search field is ordinary in-surface text entry with no new chord ([RETAINED]/[GUARD]);
+      polarity positive; case-sensitive naming.
+  - **Edge:** the Settings -> Installed applications answer stays accurate.
+
+- [ ] **F-77 (Q-29 / R-3.5):** `git diff --name-only origin/main...HEAD -- docs` plus the root-file
+      absence check.
+  **Expected:** exactly `docs/ENGINEERING_RULES.md`, `docs/ARCHITECTURE.md`, `docs/FAQ.md`;
+      `AGENTS.md` and `opencode.json` absent; `docs/agentic-pipeline/**` and `research/spikes/**`
+      absent.
+  - **Edge:** structural diff with the three-path control.
+
+- [ ] **F-78 (Q-30 / R-4.1):** Tab through the shell interactive elements in both shipped presets
+      (dark classic, light default); read the focus styles.
+  **Expected:** Tab order reaches search field, nav rows, result rows/sub-lines (filtered mode) and
+      Clear search (no-results); each shows a visible focus indicator (computed outline/box-shadow
+      differs from unfocused) resolving from a theme token (accent-derived, not a fixed literal);
+      Tab past the last content control leaves the window content (no trap).
+  - **Edge:** Clear search only in no-results; shipped dialogs own their focus containment.
+
+- [ ] **F-79 (Q-31 / R-4.1 — A11Y-FOCUS):** Judge the single-sourced `A11Y-FOCUS` row
+      (`docs/agentic-pipeline/playbooks/qa-expert.md`, Perceptual a11y rows) on the rendered shell
+      interactive elements in both presets.
+  **Expected:** the row's property holds on search field, nav rows, result rows, sub-lines and
+      Clear search (bound to ST-2).
+  - **Edge:** fails per the id's defect reading; receipt = DOM snapshot + computed focus style in
+      both presets in `## Tests Runs`.
+
+- [ ] **F-80 (Q-32 / R-4.2):** Read `matchMedia('(prefers-reduced-motion: reduce)').matches`, scan
+      the loaded CSSOM for a reduce rule, and inspect state channels.
+  **Expected:** preference + CSSOM finding quoted; switching/filtering/clearing immediately
+      operable (no transition-gated control); active row distinguished by `aria-current` +
+      fontWeight 600 + 3px left border + tinted background; no-results is text + Clear search;
+      the old `transition="all 0.15s"` is gone.
+  - **Edge:** live OS-preference flip undrivable through the driver — preference read + CSSOM +
+      unit pin are the receipts.
+
+- [ ] **F-81 (Q-33 / R-4.2 — A11Y-REDUCED-MOTION):** Judge the single-sourced
+      `A11Y-REDUCED-MOTION` row on the shell surface; read `SettingsSurface.a11y.test.tsx` (ST-2).
+  **Expected:** per the id's definition the CSSOM/matchMedia reading is taken and the owning unit
+      pin is green (no transition dependency; active and no-results states not colour-only).
+  - **Edge:** fails per the id's defect reading; bound to ST-2 and ST-3.
+
+- [ ] **F-82 (Q-34 / R-4.3):** `getBoundingClientRect` every interactive shell control (search
+      field, nine nav rows, result rows/sub-lines in filtered mode, Clear search in no-results).
+  **Expected:** each width and height >= 24 CSS px; record each measured pair; the 14px decorative
+      nav glyph is not an interactive element and is not failed.
+  - **Edge:** theme-independent, measured once.
+
+- [ ] **F-83 (Q-35 / R-4.3 — A11Y-TARGET-SIZE):** Judge the single-sourced `A11Y-TARGET-SIZE` row
+      on the rendered interactive shell controls.
+  **Expected:** every interactive control >= 24x24 CSS px; a decorative element of the same size
+      (14px nav icon) MUST NOT fail (control).
+  - **Edge:** fails per the id's defect reading; bound to ST-2.
+
+- [ ] **F-84 (Q-36 / R-4.4):** Read the accessibility tree / DOM names of the shell.
+  **Expected:** `nav` landmark `aria-label="Settings sections"`; one `aria-current="page"` row;
+      group labels plain text; one section-naming H2 per Q-7/Q-8 with the region named; every
+      nav/result/sub-line is a `<button>` whose accessible name equals its label;
+      `settings-search-input` named Search settings; no-results is a `role="status"`
+      `aria-live="polite"` region with Clear search named Clear search.
+  - **Edge:** icon glyphs do not replace label names.
+
+- [ ] **F-85 (Q-37 / R-4.5):** Run `pnpm --filter @fredo/ui contrast:gate` and
+      `pnpm --filter @fredo/ui composition:gate`; literal-grep the four shell files.
+  **Expected:** both gates exit 0 (quote output); zero true hex/rgb/rgba/hsl/hsla or `var(--x)NN`
+      hits; no `NativeSelect`; only `h2` headings with no skipped level in the shell files.
+  - **Edge:** comment issue-refs exempt; `tint()` is not a literal.
+
+- [ ] **F-86 (Q-38 / R-4.5):** In dark classic, light default and a custom accent, compute contrast
+      ratios from live computed colours for sidebar text (active/inactive), group labels, search
+      field text, sidebar border, active-row left border and focus ring.
+  **Expected:** text pairs >= 4.5:1 (BODY_FLOOR), UI pairs >= 3:1 (UI_FLOOR), every ratio quoted;
+      live accent change re-tints the active row with no stale colour; screenshots for the three
+      looks attached to `## Tests Runs`.
+  - **Edge:** accent changed while a query is active; pale accent on light preset.
+
+- [ ] **F-87 (Q-39 / R-4.6):** Run `pnpm --filter @fredo/ui test:run` and inspect the updated and new
+      suites.
+  **Expected:** exit 0 (quote totals); updated `SettingsSurface.zeroSections.test.tsx`,
+      `SettingsSurface.installedApps.test.tsx`, `SettingsSurface.ingest.test.tsx`,
+      `SettingsSurface.credits.test.tsx`, `SettingsSurface.companionGate.test.tsx`,
+      `SettingsSurface.theming.test.tsx`, `LayoutSettings.test.tsx` assert the grouped IA and keep
+      the zero-literal guard; new `settingsCatalog.test.ts`, `SettingsSurface.groups.test.tsx`,
+      `SettingsSurface.search.test.tsx`, `SettingsSectionShell.test.tsx`,
+      `SettingsSurface.navigation.test.tsx`, `SettingsSurface.retention.test.tsx`,
+      `SettingsSurface.a11y.test.tsx` present and green.
+  - **Edge:** any refreshed assertion owned per G-125 in the posted `## Developer ST-n — verification`
+      comment; no weakened/deleted assertion.
+
+- [ ] **F-88 (Q-40 / R-4.6):** Capture screenshots in dark classic, light default and a custom accent
+      (grouped sidebar + content pane, one search-active frame, one no-results frame).
+  **Expected:** every frame attached to the posted `## Tests Runs` (user-attachments URLs) and
+      described in text; each shows the five group labels, active-row accent border, search field
+      at the top of the sidebar, legible content pane.
+  - **Edge:** re-capture on the tested tip if the branch moved.
+
+- [ ] **F-89 (Q-41 / R-4.7):** Read the slice diff and the live chord/window behaviour.
+  **Expected:** no change to `apps/tauri/src-tauri/**`, `platformChords.ts` or
+      `chordSuppression.ts` (control: `SettingsSurface.tsx` appears changed); `SettingsFeature.tsx`
+      still declares `isMultiWindow = false`; `AGENTS.md` and `opencode.json` absent from the diff;
+      `ProfileSettingsModal.tsx` and `SettingsPanel.tsx` absent; launcher re-invoke keeps one
+      Settings window; chords behave per F-68.
+  - **Edge:** structural diff + live leg.
+
+### #3470 testing round 1 — result
+
+- [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
