@@ -8,10 +8,17 @@
 
 ## Must-not-change baseline
 
-- [ ] **R-C1 - the shipped population is byte-unchanged: four declarations, same ids, same classes, same undoability.**
-  `wireframe.selection.describe`/`read`/false, `wireframe.element.fill`/`changing`/true,
-  `wireframe.element.delete`/`destructive`/true, `wireframe.document.new`/`destructive`/false - in that
-  order. This slice adds and reclassifies NOTHING (F-C1, F-C21). **A digest move is a defect**, not an
+- [ ] **R-C1 - the shipped population is byte-unchanged: the 14 declarations, same ids, same classes, same undoability (re-cut by #3467).**
+  **Re-cut #3467 (old → new):** #3245's four declarations → the expanded Wireframe surface's 14, in
+  binding order: `wireframe.selection.describe`/`read`/false, `wireframe.document.describe`/`read`/false,
+  `wireframe.document.compose`/`changing`/true, `wireframe.element.add`/`changing`/true,
+  `wireframe.element.update`/`changing`/true, `wireframe.element.fill`/`changing`/true,
+  `wireframe.element.duplicate`/`changing`/true, `wireframe.element.delete`/`destructive`/true,
+  `wireframe.element.toggleLock`/`changing`/true, `wireframe.element.reorder`/`changing`/true,
+  `wireframe.group.create`/`changing`/true, `wireframe.group.ungroup`/`changing`/true,
+  `wireframe.page.setPreset`/`changing`/true, `wireframe.document.new`/`destructive`/false. The original
+  four keep their ids/classes/undoability; #3467 adds ten and reclassifies none (F-C1, F-C21). The
+  per-action risk/undoable must stay pinned to the declaration — **a digest move is a defect**, not an
   accepted delta.
 
 - [ ] **R-C2 - the gate is untouched.** `shared/order/confirmGate.ts` (verdicts, grant store, mint
