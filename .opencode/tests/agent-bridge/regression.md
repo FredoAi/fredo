@@ -94,8 +94,9 @@
 - `.opencode/tests/companion/` and `.opencode/tests/companion-teleport-binding/` — the companion turn
   path, binding/placement identity, and the `companion.injection` span consumption.
 - `.opencode/tests/app-intelligibility/` — the snapshot leg, description contract and per-turn injection span.
-- `.opencode/tests/wireframe/` — the Wireframe document store/history, its four declared actions and the
-  pointer controls used by the undo stale-safety probe.
+- `.opencode/tests/wireframe/` — the Wireframe document store/history and the pointer controls used by
+  the undo stale-safety probe (its declared order surface — 14 actions after #3467, was four — lives
+  in `.opencode/tests/wireframe-order/`).
 
 > **Verification-policy note:** these rows sit inside the `live` plan; static/structural pins are controls,
 > never the verdict's live receipt.
