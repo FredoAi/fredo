@@ -42,7 +42,7 @@
 > - RULE line: `RULE: Select ONLY an action id listed above in the order skill. If no listed action can carry out the request, say plainly that <appName> cannot do that and call the order skill for nothing.`
 > - `orderObserveOnlyRefusedReply(appName)`: blank appName ⇒ `Observe-only mode is on - there is no app in front of me yet.`; named ⇒ `Observe-only mode is on - I can't carry out that order in <appName>.`
 > - `query({ kind: 'act-allowed' })`: observe-only ⇒ `{ ok: true, allowed: false, reason: 'observe-only' }`; normal ⇒ `{ ok: true, allowed: true }` with `reason` ABSENT; blank appId ⇒ `{ ok: false, reason: 'not-bound' }`.
-> - Bounds/counts: `ORDER_RUN_MAX_STEPS = 8`, `ORDER_UNDO_DEPTH = 20`, `ORDER_GRANT_LIMIT = 20`; Wireframe 4 actions (`wireframe.selection.describe` read, `wireframe.element.fill` changing/undoable, `wireframe.element.delete` destructive/undoable, `wireframe.document.new` destructive/irreversible); terminal 2 actions (`terminal.run_command` destructive/irreversible, `terminal.read_output` read).
+> - Bounds/counts: `ORDER_RUN_MAX_STEPS = 8`, `ORDER_UNDO_DEPTH = 20`, `ORDER_GRANT_LIMIT = 20`; **re-cut by #3467** — Wireframe declares **14** actions in declaration order (2 `read`: `wireframe.selection.describe`, `wireframe.document.describe`; 10 `changing`/undoable: `wireframe.document.compose`, `wireframe.element.add`, `wireframe.element.update`, `wireframe.element.fill`, `wireframe.element.duplicate`, `wireframe.element.toggleLock`, `wireframe.element.reorder`, `wireframe.group.create`, `wireframe.group.ungroup`, `wireframe.page.setPreset`; 2 `destructive`: `wireframe.element.delete` undoable and `wireframe.document.new` irreversible; the pre-#3467 reading was 4 actions — `wireframe.selection.describe` read, `wireframe.element.fill` changing/undoable, `wireframe.element.delete` destructive/undoable, `wireframe.document.new` destructive/irreversible); terminal 2 actions (`terminal.run_command` destructive/irreversible, `terminal.read_output` read). The full Wireframe declaration table (label, risk, undoable, consequence, args) is in `.opencode/tests/wireframe-order/functional.md`.
 >
 > **Driving levers (never a fabricated payload).**
 > - **Unit pins:** `pnpm --filter @fredo/ui test:run <path>` (one command per line; command chaining is denied).
@@ -178,8 +178,13 @@
   Pins `src/shared/order/__tests__/orderCatalogue.test.ts` + `companionDispatch.test.ts`.
   **Expected:** EXACTLY ONE additional system message sits between an optional screen-context message and
   the persona/user pair: `[grounding?, screen-context?, catalogue?, persona, user]`; header line for
-  Wireframe; one line per declared action in DECLARATION order (`wireframe.selection.describe`,
-  `wireframe.element.fill`, `wireframe.element.delete`, `wireframe.document.new`) with contract fields id,
+  Wireframe; one line per declared action in DECLARATION order — **re-cut by #3467**: the 14 ids
+  `wireframe.selection.describe`, `wireframe.document.describe`, `wireframe.document.compose`,
+  `wireframe.element.add`, `wireframe.element.update`, `wireframe.element.fill`,
+  `wireframe.element.duplicate`, `wireframe.element.delete`, `wireframe.element.toggleLock`,
+  `wireframe.element.reorder`, `wireframe.group.create`, `wireframe.group.ungroup`,
+  `wireframe.page.setPreset`, `wireframe.document.new` (pre-#3467: the first, sixth, eighth and
+  last only) — with contract fields id,
   label, risk, undoable, consequence (or `none`), args schema `name:type(required|optional)` (or `none`
   when empty), description; terminal renders the same shape for its TWO actions (`terminal.run_command`,
   `terminal.read_output`); `orderCatalogueToolDefinitions` returns one definition per action with
@@ -187,21 +192,22 @@
   **fails if:** the message is absent/duplicated, a field is missing, the action order differs from
   declaration order, an empty args list renders anything but `none`, or a Wireframe/terminal count is
   wrong. **Mutation:** sort actions by id or cap at a hardcoded list → the order/count clauses redden.
-  **Edge:** Wireframe 4; terminal 2; empty args; consequence present vs null; grounding + screen + catalogue together.
+  **Edge:** Wireframe 14; terminal 2; empty args; consequence present vs null; grounding + screen + catalogue together.
 
 - [x] **F-11 (Q-11 · R-2a, ST-1) `[seam]` — `buildOrderCatalogue` model, tool definitions and scope derivation.**
   Pin `orderCatalogue.test.ts`.
   **Expected:** `OrderCatalogue` = `{ appId, appName, scope, actions }`; every entry carries the complete
   field set `id,label,description,risk,undoable,consequence,args,parameters` (risk from
   `classifyOrderAction`, `args` verbatim in declaration order, `parameters` = `{ type:'object', properties, required }`
-  derived one property per arg with the arg's type and `required` naming only required args); Wireframe 4
-  entries in declaration order; terminal 2; installed origin ⇒ `scope: 'otherWebview'`, `actions: []`;
+  derived one property per arg with the arg's type and `required` naming only required args); Wireframe
+  **14** entries in declaration order (**re-cut #3467**; pre-#3467 reading: 4); terminal 2; installed origin ⇒ `scope: 'otherWebview'`, `actions: []`;
   an app with no declared surface (`mission-monitor`) ⇒ `scope: 'host'`, `actions: []`;
   `orderCatalogueToolDefinitions` one definition per action with `name === id` and equal parameters; names
   re-exported from `shared/order/index.ts`.
   **fails if:** an entry field is missing, the schema property/required set disagrees with the declared
   args, a declared action is dropped/reordered, or scope is wrong for an installed/unknown app.
-  **Mutation:** derive `required` as all args → the schema equality reddens. **Edge:** Wireframe 4;
+  **Mutation:** derive `required` as all args → the schema equality reddens. **Edge:** Wireframe 14
+  (**re-cut #3467**; pre-#3467: 4);
   terminal 2; `mission-monitor`; installed-origin; arg types string/number/boolean; required + optional mix.
 
 - [x] **F-12 (Q-12 · R-2a, ST-3) `[live]` — a bound turn's catalogue reaches the model turn and writes its injection receipt.**
@@ -211,7 +217,8 @@
   the shipped composer; query `telemetry_spans` via the telemetry-query skill:
   `SELECT span_id, attributes_json FROM telemetry_spans WHERE span_name = 'companion.injection' ORDER BY start_time_ns DESC`.
   **Expected:** the bound turn completes with a live `companion.injection` span for `appId='wireframe'`
-  with non-empty `placementId`, `orderActionCount` = 4, non-empty `orderSurfaceDigest`,
+  with non-empty `placementId`, `orderActionCount` = **14** (**re-cut #3467** — equal to
+  `WIREFRAME_ORDER_SURFACE.actions.length`; the pre-#3467 reading was 4), non-empty `orderSurfaceDigest`,
   `orderSurfaceScope='host'`; the chip receipt is `for Wireframe`; the reply surface shows a shipped order
   outcome (settle or confirmation dialog) for a declared action with no which-action clarification; the
   model's selected action is recorded verbatim (disclose `model-turn not exercised` if no `order` call).
@@ -603,15 +610,21 @@
   **Mutation:** import `readOrderSurface` as a value in `companionDispatch.ts` → the purity assertion
   reddens. **Edge:** sweep run at the spec tip; zero actions.
 
-- [x] **F-44 (Q-44 · NFR) `[structural]` — no new declared order action; `assertOrderCoverageTotal()` stays green.**
+- [x] **F-44 (Q-44 · NFR) `[structural]` — the declared/executor census stays green; population re-cut by #3467 (14 Wireframe + 2 terminal = 16).**
+  > **Re-cut #3467 (old → new):** "no new declared order action; Wireframe 4 + terminal 2 = 6" → the
+  > expanded Wireframe surface declares 14 actions beside the terminal's 2 (16 total). The #3466 claim
+  > (that slice adds no action) is history; the durable expectation is the shipped census at the tested
+  > tip.
   `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderClassification.test.ts`; read
-  `wireframeOrderSurface.ts` (4 declared actions) and `terminalOrderSurface.ts` (2 declared actions).
-  **Expected:** the declared/executor census assertion is green unchanged; the population is the shipped
-  declared surfaces (Wireframe 4 + terminal 2 = 6 action ids, same set at the base and the spec tip); no
-  new action id or classification is added in this slice.
-  **fails if:** a new action is declared without its executor or the census assertion fails. **Mutation:**
-  add a declared action without its executor → `OrderCoverageError`. **Edge:** population Wireframe 4 +
-  terminal 2; `sdk-pin-guard.mjs` pin `0.1.0-beta.24` unchanged.
+  `wireframeOrderSurface.ts` (14 declared actions) and `terminalOrderSurface.ts` (2 declared actions).
+  **Expected:** the declared/executor census assertion is green; the population is the shipped
+  declared surfaces (Wireframe 14 + terminal 2 = 16 action ids), every declared id has an executor and
+  every executor key has a declaration; the four pre-#3467 declarations keep their
+  id/label/risk/undoable/consequence.
+  **fails if:** a new action is declared without its executor, a declaration is reclassified/reordered,
+  or the census assertion fails. **Mutation:** add a declared action without its executor →
+  `OrderCoverageError`. **Edge:** population Wireframe 14 + terminal 2; `sdk-pin-guard.mjs` pin
+  `0.1.0-beta.24` unchanged.
 
 ---
 
