@@ -156,8 +156,18 @@ describe('snapshot() — the null gap and the exact field set (R-1a / Q-01)', ()
     expect(snapshot.catalogue.appName).toBe(APP_NAME);
     expect(snapshot.catalogue.actions.map((entry) => entry.id)).toEqual([
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ]);
   });
@@ -187,7 +197,7 @@ describe('query(request) — the four typed answers and the not-bound gap (R-1a 
     if (!result.ok) throw new Error('expected ok');
     expect(result.kind).toBe('catalogue');
     expect(result.catalogue).toEqual(buildOrderCatalogue(APP_ID, APP_NAME));
-    expect(result.catalogue.actions).toHaveLength(4);
+    expect(result.catalogue.actions).toHaveLength(14);
   });
 
   it('components returns the filtered components (and [] for an app with no source)', () => {

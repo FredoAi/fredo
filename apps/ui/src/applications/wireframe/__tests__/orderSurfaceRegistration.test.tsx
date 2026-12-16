@@ -90,7 +90,7 @@ describe('#3243 D1 — the PRODUCT registers Wireframe’s order surface', () =>
     await waitFor(() => expect(listOrderSurfaceAppIds()).toContain('wireframe'));
     // One entry, and it is the declared surface — not a placeholder.
     expect(wireframeRegistrations()).toHaveLength(1);
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
   });
 
   it('unmounting clears the registration (property 3 — the disposer is the cleanup)', async () => {
@@ -118,7 +118,7 @@ describe('#3243 D1 — the PRODUCT registers Wireframe’s order surface', () =>
     expect(wireframeRegistrations()).toHaveLength(1);
     // And it is a LIVE surface, not just a key: a zero-action entry would satisfy
     // a bare presence check while every order classified `unknown`.
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
   });
 
   it('unmounting an EARLIER mount never clears the live surface a later mount owns', async () => {
@@ -135,7 +135,7 @@ describe('#3243 D1 — the PRODUCT registers Wireframe’s order surface', () =>
     earlier.unmount();
 
     expect(listOrderSurfaceAppIds()).toContain('wireframe');
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
 
     later.unmount();
 
@@ -155,6 +155,6 @@ describe('#3243 D1 — the PRODUCT registers Wireframe’s order surface', () =>
     );
 
     await waitFor(() => expect(wireframeRegistrations()).toHaveLength(1));
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
   });
 });
