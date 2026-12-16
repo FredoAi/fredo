@@ -370,13 +370,23 @@ than scoring the loose prose or returning a false FAIL.
 no-clip, wrap, overflow affordance, ordering — state which sub-task's acceptance carries it. A
 behaviour no sub-task owns is silently omitted and surfaces only as a live failure.
 
-**Live-receipt levers (G-256).** Name the lever precisely. The span-producing lever for a live
-receipt is an OTLP-ingested app action or an active companion generation; the CLI emit path writes no
-spans, so it cannot satisfy a spans-based gate. Put the expected evidence table and qualifier in the
-required-test-data line, so the tester does not improvise the lever live. Where the observable depends
-on an entity being listed by a consumer, verify the lever lands a canonical row that satisfies the
-qualifier: a span or a non-qualifying row is not enough, and a predicate-level negative with a named
-blocker is the honest alternative.
+**Live-receipt levers (G-256, G-596).** Name the lever precisely. The CLI emit path writes RTDB
+rows, never spans, and the app emits no spans at its own boot; a live span count comes only from a
+producer SESSION that actually emits OTLP spans, with the receiving env live before that session
+runs (G-596) — an in-process companion generation emits no OTLP spans either. Where the feature
+ships no OTLP producer of its own, the live receipt is the rendered-webview DOM/geometry/screenshot
+receipt and the row says so. Put the expected evidence table and qualifier in the required-test-data
+line, so the tester does not improvise the lever live. Where the observable depends on an entity
+being listed by a consumer, verify the lever lands a canonical row that satisfies the qualifier: a
+span or a non-qualifying row is not enough, and a predicate-level negative with a named blocker is
+the honest alternative.
+
+**Sub-task ids are a cross-section join key (G-493).** Your QA rows annotate the Software
+Architect's sub-task ids; when the decomposition is renumbered mid-planning, re-bind your own
+section's annotations, and expect the architect to announce the renumber in `## Discussion`. A row
+annotated to a stale id points at a different deliverable (#3468: the rows still annotated the old
+four after the decomposition moved to five; a bounded per-author correction at convergence fixed
+them before staffing).
 
 **Trigger and state recipes (G-265, G-299, G-220, G-223).** For a trigger that must be reachable
 before the feature operates — fresh, empty, zero panes — start the row from that state and assert the

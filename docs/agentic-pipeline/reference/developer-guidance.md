@@ -80,6 +80,25 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   when the child closes. Pin the live order (completion after the dispatch record closes) and a
   two-dispatch negative proving no stale snapshot carries over; a pin that pre-seeds the production
   map with the assumed key cannot catch a wrong key.
+- **G-405/G-339 (the `dev-verify` draft and its flush title).** The transition flush derives the
+  posted title from the DRAFT FILENAME (`dev-verify-ST-1-ST-3.md` → `## Developer ST-1-ST-3 —
+  verification`), while your body heading may spell it `ST-1/ST-2/ST-3` — so posting the draft through
+  `comment` and leaving the file in place produces a SECOND, duplicate verification comment under a
+  nested heading. Keep the filename stem's ST spelling and the body heading's identical, or move the
+  draft out of `.opencode/tmp/<N>/` after your `comment` call, so the `implementation → testing`
+  flush cannot repost it (#3468; the machine-side consume-on-post / file-keyed dedupe is
+  M-DEVVERIFY-IDEMPOTENCE / M-DEVVERIFY-TITLE in the `#3468` machine batch note).
+- **G-578 (the build wrapper's default target dir is caller-relative).** From a worktree,
+  `cargo-isolated.ps1`'s default target dir resolves inside the worktree
+  (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm
+  target dir OUTSIDE the worktree explicitly and check the wrapper's printed `TARGET_DIR` before the
+  build proceeds (#3468; the wrapper-default lever is M-CARGO-TARGET-WORKTREE-DEFAULT in the `#3468`
+  machine batch note).
+- **G-282 (local runner differs from the CI test runner).** Local `cargo-nextest` may be absent;
+  `cargo test --locked` runs all tests in ONE process, so the `applications::llm_server::engine`
+  integration tests fail with `BackendAlreadyInitialized` on an unchanged tree while CI's
+  `cargo nextest` (one process per test) is green. Disclose the runner substitution against the CI
+  command, and never attribute those engine failures to the slice (#3468).
 - **G-621 (a whole-file byte guard lives in another package's suite).** A one-line edit to a file
   that a committed digest contract freezes (for example a UI contract test pinning the SHA-256 of a
   Rust source file) reddens that suite, and a run of only your touched pins does NOT see it. Before

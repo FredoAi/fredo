@@ -186,8 +186,10 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > **The LIVE row names the receipt's real producer.** A rendered-webview live receipt (a DOM or
 > geometry read, a screenshot) is live evidence on its own for a feature that ships no telemetry
 > producer of its own; the CLI emit path writes RTDB rows, never spans, so it is never a
-> `telemetry_spans` leg (G-256). Do not bind a non-zero spans count to an emit command — a feature
-> with no OTLP producer rides the rendered-webview receipt and says so.
+> `telemetry_spans` leg (G-256). Do not bind a non-zero spans count to an emit command, and do not
+> bind it to the app's own **boot** — the app emits no spans itself. A non-zero spans leg names the
+> PRODUCER SESSION that emits them, with the receiving env live before that session runs (G-596); a
+> feature with no OTLP producer rides the rendered-webview receipt and says so.
 >
 > **This is the plan's ONLY verification-policy declaration** — another section describes the
 > policy by reference and never restates a class, because the machine reads every line and the
