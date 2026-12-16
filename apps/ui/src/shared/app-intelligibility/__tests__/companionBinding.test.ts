@@ -47,6 +47,7 @@ import {
   appLabel,
   boundInstanceGoneReply,
   boundTargetPartialReply,
+  screenReadFaultReply,
   teleportRefusalReply,
 } from '../boundTargetCopy';
 import type { TeleportRefusalReason } from '@/shared/companion/companionBindingStore';
@@ -270,12 +271,14 @@ describe('the bound-target refusal copy — ONE sentence per fault (G-505)', () 
 //
 // A refused teleport is a THIRD fault family: it is NOT an invalidation (the
 // previous binding still stands), and it is not a partial address. One sentence
-// per non-loss reason, all five reasons covered by a CLOSED switch (a missing arm
-// is a compile error), each character-pinned and asserted DISTINCT from every
-// shipped neighbour and from the loss/partial sentences (G-505).
+// per non-loss reason, all six reasons (Spec #3465 adds `homeDestination`)
+// covered by a CLOSED switch (a missing arm is a compile error), each
+// character-pinned and asserted DISTINCT from every shipped neighbour and from
+// the loss/partial sentences (G-505).
 const REFUSAL_REASONS: readonly TeleportRefusalReason[] = [
   'targetNotAddressable',
   'unknownWindow',
+  'homeDestination',
   'windowClosed',
   'windowMinimized',
   'teleportInFlight',
@@ -289,6 +292,9 @@ describe('the teleport refusal copy — ONE sentence per NON-LOSS reason (Spec #
     expect(teleportRefusalReply('unknownWindow')).toBe(
       "I don't know that window, so I haven't changed what I'm looking at.",
     );
+    expect(teleportRefusalReply('homeDestination')).toBe(
+      "I only teleport to other apps — I can't teleport home. Nothing about what I'm working on changes.",
+    );
     expect(teleportRefusalReply('windowClosed')).toBe(
       "That window isn't open any more, so I haven't changed what I'm looking at.",
     );
@@ -300,18 +306,33 @@ describe('the teleport refusal copy — ONE sentence per NON-LOSS reason (Spec #
     );
   });
 
-  it('every reason has its OWN sentence (five distinct sentences, none reused)', () => {
+  it('every reason has its OWN sentence (six distinct sentences, none reused)', () => {
     const sentences = REFUSAL_REASONS.map((reason) => teleportRefusalReply(reason));
     expect(new Set(sentences).size).toBe(REFUSAL_REASONS.length);
+    expect(REFUSAL_REASONS).toHaveLength(6);
     for (const sentence of sentences) {
       expect(sentence.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it('the homeDestination sentence says only: other apps / cannot teleport home / binding unchanged', () => {
+    const home = teleportRefusalReply('homeDestination');
+    // Fredo teleports only to other apps and cannot teleport home.
+    expect(home).toContain('only teleport to other apps');
+    expect(home).toContain("can't teleport home");
+    // ...and it says the previous binding is UNCHANGED (a refusal never clears).
+    expect(home).toContain("Nothing about what I'm working on changes");
+    // It never names the raw home window label (`main`), nor any raw app label.
+    expect(home).not.toMatch(/\bmain\b/);
+    expect(home).not.toContain('app-');
+    expect(home).not.toContain('installed-');
   });
 
   it('a refusal NEVER borrows the loss or partial sentence (one fault, one sentence)', () => {
     const neighbours = [
       boundInstanceGoneReply('Wireframe'),
       boundTargetPartialReply('Wireframe'),
+      screenReadFaultReply('Wireframe'),
       appNoDescriptionReply('Wireframe'),
       appOpenUnknownReply('Wireframe'),
       "I can't read Wireframe's screen right now, so I won't guess. Open it and ask me again.",
@@ -326,6 +347,7 @@ describe('the teleport refusal copy — ONE sentence per NON-LOSS reason (Spec #
       // ...and never names a raw window label (not user-facing vocabulary).
       expect(sentence).not.toContain('app-');
       expect(sentence).not.toContain('installed-');
+      expect(sentence).not.toMatch(/\bmain\b/);
     }
   });
 

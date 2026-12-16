@@ -117,6 +117,29 @@ export function isCompanionOverlayWindow(): boolean {
 }
 
 /**
+ * Is `label` a window Fredo may TELEPORT to (Spec #3465 ST-1)?
+ *
+ * The exact frontend mirror of the host predicate
+ * `is_teleport_destination_label` in
+ * `apps/tauri/src-tauri/src/applications/companion_binding/state.rs` — ONE rule,
+ * two mirrors, so the emitters/listener and the host authority agree.
+ *
+ * True iff `label` is a built-in single-application window (`terminal`, `doom`)
+ * or a non-empty `app-<appId>` / `installed-<id>` label. HOME (`main`) is NOT a
+ * destination (the host refuses it as `homeDestination`), and neither is the
+ * companion overlay's own label (`companion-overlay`), the empty string, or any
+ * other label.
+ */
+export function isTeleportDestinationLabel(label: string): boolean {
+  return (
+    label === 'terminal' ||
+    label === 'doom' ||
+    (label.startsWith('app-') && label.length > 'app-'.length) ||
+    (label.startsWith('installed-') && label.length > 'installed-'.length)
+  );
+}
+
+/**
  * The module-scoped cache. The identity is stable for the life of the webview (a
  * window's label never changes), so it is resolved once and reused — the same
  * identity is reported on every read (a `gatherHostingSnapshots` request reads it

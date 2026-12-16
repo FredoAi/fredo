@@ -24,6 +24,11 @@
  *     planted-occurrence non-vacuity control. The token is built from parts so the
  *     pin cannot match itself (G-431).
  *
+ * Spec #3465 ST-1 extends the suite with the teleport-destination predicate pin:
+ * `isTeleportDestinationLabel` is the exact frontend mirror of the host's
+ * `is_teleport_destination_label` — application windows are destinations, home
+ * (`main`), the overlay label, an empty/prefix-only id and any other label are not.
+ *
  * The `?view=` LABEL fallback (`labelFromSearch`) is this round's CONTROL: it is a
  * dev-server/vitest label derivation (never a companion membership) and it stays
  * byte-identical (G-514).
@@ -37,6 +42,7 @@ import { adapterBridge } from '../../utils/adapterBridge';
 import {
   hostingIdFromLabel,
   isCompanionOverlayWindow,
+  isTeleportDestinationLabel,
   readHostingWebviewId,
   resetHostingWebviewIdForTests,
 } from '../windowIdentity';
@@ -294,6 +300,63 @@ describe('#3345 ST-6 — window identity (AC6 addressability)', () => {
       expect(readFileSync(TAURI_ADAPTER, 'utf8')).not.toMatch(STATIC_IMPORT);
       // Non-vacuity: the detector matches a planted static import.
       expect("import { getCurrentWindow } from '@tauri-apps/api/window';").toMatch(STATIC_IMPORT);
+    });
+  });
+
+  // ── Spec #3465 ST-1 — the apps-only teleport destination predicate ──────────
+  //
+  // ONE rule, two mirrors: this is the exact frontend twin of the host's
+  // `is_teleport_destination_label` (`companion_binding/state.rs`). Application
+  // windows are destinations; home (`main`) is NOT (the host refuses it as
+  // `homeDestination`), and neither are the overlay surface, the empty string,
+  // a prefix-only id or any other label.
+  describe('isTeleportDestinationLabel — the apps-only destination vocabulary (ST-1)', () => {
+    it('accepts every application-window label (terminal, doom, app-<id>, installed-<id>)', () => {
+      for (const label of [
+        'terminal',
+        'doom',
+        'app-wireframe',
+        'app-mission-monitor',
+        'installed-qa3244-untaught',
+      ]) {
+        expect(isTeleportDestinationLabel(label), label).toBe(true);
+      }
+    });
+
+    it('refuses home (`main`), the overlay, blank/prefix-only ids and unknown labels', () => {
+      for (const label of [
+        'main',
+        'companion-overlay',
+        '',
+        'app-',
+        'installed-',
+        'no-such-window',
+        'terminal-2',
+        'application-wireframe',
+      ]) {
+        expect(isTeleportDestinationLabel(label), label).toBe(false);
+      }
+    });
+
+    it('home is a KNOWN window but still NOT a teleport destination', () => {
+      // The distinction that makes the rule "apps-only": identity resolution is
+      // untouched (home keeps its own identity), the destination predicate
+      // refuses it.
+      expect(hostingIdFromLabel('main')).toBe('main');
+      expect(isTeleportDestinationLabel('main')).toBe(false);
+      // Non-vacuity close: a real application window is a destination.
+      expect(isTeleportDestinationLabel(hostingIdFromLabel('app-wireframe'))).toBe(true);
+      expect(isTeleportDestinationLabel(hostingIdFromLabel('terminal'))).toBe(true);
+    });
+
+    it('is a pure predicate (reads no window label / cache)', () => {
+      vi.spyOn(adapterBridge, 'getWindowLabel').mockReturnValue('main');
+      resetHostingWebviewIdForTests();
+      // Even while THIS window is home, the predicate answers about the label
+      // it is given — application windows are destinations, home never is.
+      expect(isTeleportDestinationLabel('main')).toBe(false);
+      expect(isTeleportDestinationLabel('app-wireframe')).toBe(true);
+      expect(adapterBridge.getWindowLabel).toHaveBeenCalledTimes(0);
     });
   });
 

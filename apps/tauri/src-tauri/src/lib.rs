@@ -93,6 +93,17 @@ pub use runtime::command_manifest::COMMAND_MANIFEST;
 #[doc(hidden)]
 pub use applications::installed_apps;
 
+// Spec #3465 ST-1 — the apps-only TELEPORT DESTINATION predicate
+// (`applications::companion_binding::state::is_teleport_destination_label`):
+// ONE rule with TWO mirrors (this host predicate and
+// `apps/ui/src/shared/window-system/windowIdentity.ts::isTeleportDestinationLabel`).
+// `mod applications` is private, so the shared contract is re-exported to keep it
+// reachable as the crate's public surface (and live — no dead-code warning) while
+// the host decision itself refuses home (`main`) as `HomeDestination`.
+// `#[doc(hidden)]`: not part of the app surface.
+#[doc(hidden)]
+pub use applications::companion_binding::state::is_teleport_destination_label;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use applications::terminal::state::TerminalState;

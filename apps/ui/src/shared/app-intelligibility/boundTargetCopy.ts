@@ -24,7 +24,10 @@
  *     the address is incomplete (that is the partial fault), and never render a raw
  *     window label. Each non-loss reason gets its OWN sentence, so the user can tell
  *     "that window is minimized" from "that window is closed" from "there was no app
- *     where you dropped me".
+ *     where you dropped me" from "I can't teleport home" (`homeDestination`, Spec
+ *     #3465 ST-1 — home is not a teleport destination: the sentence says Fredo
+ *     teleports only to other apps, cannot teleport home, and that the previous
+ *     binding is unchanged; it never names the raw `main` label).
  *
  * # Why they cannot borrow each other's words (or the shipped sentences')
  *
@@ -100,6 +103,8 @@ export function teleportRefusalReply(reason: TeleportRefusalReason): string {
       return "There's no app where you dropped me, so I can't tell what to look at. Drop me on an app and ask again.";
     case 'unknownWindow':
       return "I don't know that window, so I haven't changed what I'm looking at.";
+    case 'homeDestination':
+      return "I only teleport to other apps — I can't teleport home. Nothing about what I'm working on changes.";
     case 'windowClosed':
       return "That window isn't open any more, so I haven't changed what I'm looking at.";
     case 'windowMinimized':

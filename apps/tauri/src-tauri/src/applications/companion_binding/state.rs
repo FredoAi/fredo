@@ -20,7 +20,7 @@
 //!
 //! # The vocabulary is CLOSED
 //!
-//! [`TeleportRefusalReason`] has exactly five members and [`BindingLossReason`]
+//! [`TeleportRefusalReason`] has exactly six members and [`BindingLossReason`]
 //! exactly three; each wire value is a camelCase string and each member is
 //! user-distinguishable (the refusal copy source,
 //! `apps/ui/src/shared/app-intelligibility/boundTargetCopy.ts`, carries ONE sentence
@@ -48,8 +48,10 @@ pub const COMPANION_BINDING_LOST_EVENT: &str = "companion-binding:lost";
 pub struct CompanionBinding {
     /// The application the turn is about.
     pub app_id: String,
-    /// The Tauri window label (`main` | `terminal` | `doom` | `app-<id>` |
-    /// `installed-<id>`).
+    /// The Tauri window label (`terminal` | `doom` | `app-<id>` |
+    /// `installed-<id>`). `main` (home) is NOT a teleport destination — a
+    /// teleport naming it is refused as
+    /// [`TeleportRefusalReason::HomeDestination`], so it can never be recorded.
     ///
     /// `companion-overlay` is deliberately NOT in this vocabulary: it is the
     /// companion overlay's THIRD window class (Spec #3383), a rendering surface
@@ -79,6 +81,9 @@ pub struct CompanionBindingSnapshot {
 pub enum TeleportRefusalReason {
     /// The label names no window this host knows — not a window kind at all.
     UnknownWindow,
+    /// The label names HOME (`main`): Fredo teleports only to other
+    /// applications' windows, never home. Independent of window facts.
+    HomeDestination,
     /// The label is a real window kind, but no such window is alive.
     WindowClosed,
     /// The window exists but is minimized, so it cannot host the companion.
@@ -86,7 +91,8 @@ pub enum TeleportRefusalReason {
     /// Another teleport is being recorded right now (re-entrant attempt).
     TeleportInFlight,
     /// The window exists but no application can be named at the landing point
-    /// (e.g. empty space in `main`). Never a silent no-op.
+    /// (a live non-destination window with no named application). Never a
+    /// silent no-op.
     TargetNotAddressable,
 }
 
@@ -272,13 +278,31 @@ pub fn is_known_window_label(label: &str) -> bool {
         || label.starts_with("installed-")
 }
 
+/// Is `label` a window Fredo may TELEPORT to (Spec #3465 ST-1)?
+///
+/// One rule, two mirrors: `isTeleportDestinationLabel` in
+/// `apps/ui/src/shared/window-system/windowIdentity.ts` is the exact frontend
+/// twin, so the emitters/listener and the host authority agree on the vocabulary.
+///
+/// True iff `label` is a built-in single-application window (`terminal`, `doom`)
+/// or a non-empty `app-<appId>` / `installed-<id>` label. HOME (`main`) is NOT a
+/// destination — it is refused as [`TeleportRefusalReason::HomeDestination`] — and
+/// neither is the companion overlay's own rendering surface
+/// (`companion-overlay`), the empty string, or any other label.
+pub fn is_teleport_destination_label(label: &str) -> bool {
+    matches!(label, "terminal" | "doom")
+        || (label.starts_with("app-") && label.len() > "app-".len())
+        || (label.starts_with("installed-") && label.len() > "installed-".len())
+}
+
 /// The application a SINGLE-APP destination hosts, derived from its own label.
 ///
 /// `app-<appId>` and `installed-<id>` strip their shipped prefixes
 /// (`infrastructure/app_window.rs`, `applications/installed_apps/authority.rs`);
-/// `terminal` and `doom` are the window AND the application id. `main` hosts MANY
-/// applications, so it yields `None` — its `appId` comes from the caller's
-/// landing-point resolution, and an empty one is `targetNotAddressable`.
+/// `terminal` and `doom` are the window AND the application id. `main` (home) is
+/// NOT a teleport destination (refused as [`TeleportRefusalReason::HomeDestination`]
+/// before this is reached), so it still yields `None` here — the vocabulary answer
+/// is kept byte-identical as the control pin.
 pub fn app_id_for_label(label: &str) -> Option<String> {
     if let Some(rest) = label.strip_prefix("app-") {
         if !rest.is_empty() {
@@ -313,15 +337,19 @@ pub struct TeleportWindowFacts {
 /// host can actually observe:
 ///
 ///   1. a blank label names no window (`unknownWindow`);
-///   2. a label outside the shipped vocabulary names no window (`unknownWindow`),
+///   2. HOME (`main`) is not a teleport destination (`homeDestination`),
+///      INDEPENDENT of window facts — checked before `exists`/`minimized` so a
+///      closed or minimized home (or any caller app id) can never win over it;
+///   3. a label outside the shipped vocabulary names no window (`unknownWindow`),
 ///      while a REAL window kind with no live window is CLOSED (`windowClosed`) —
 ///      two distinct faults, never one catch-all;
-///   3. a minimized window cannot host the companion (`windowMinimized`);
-///   4. a live, restored window whose application cannot be named — `main` with an
-///      empty landing resolution — is `targetNotAddressable`, never a silent guess.
+///   4. a minimized window cannot host the companion (`windowMinimized`);
+///   5. a live, restored window whose application cannot be named — a live
+///      non-destination window (e.g. the overlay) with an empty resolution — is
+///      `targetNotAddressable`, never a silent guess.
 ///
 /// A single-app destination derives its application from its OWN label (the label is
-/// the authority there); `main` uses the caller's landing-point resolution.
+/// the authority there).
 pub fn decide_teleport(
     target_label: &str,
     app_id: &str,
@@ -330,6 +358,9 @@ pub fn decide_teleport(
     let label = target_label.trim();
     if label.is_empty() {
         return Err(TeleportRefusalReason::UnknownWindow);
+    }
+    if label == "main" {
+        return Err(TeleportRefusalReason::HomeDestination);
     }
     if !facts.exists {
         return Err(if is_known_window_label(label) {
@@ -460,24 +491,93 @@ mod tests {
     }
 
     #[test]
-    fn a_main_destination_uses_the_callers_landing_resolution() {
+    fn the_teleport_destination_vocabulary_is_the_set_of_application_windows() {
+        // R-1: an application window is a teleport destination...
+        for label in [
+            "terminal",
+            "doom",
+            "app-wireframe",
+            "installed-qa3244-untaught",
+        ] {
+            assert!(
+                is_teleport_destination_label(label),
+                "{label} is an application window and must be teleportable"
+            );
+        }
+        // ...and HOME, the overlay surface, an empty/prefix-only id and any
+        // other label are NOT destinations (the exact mirror predicate).
+        for label in [
+            "main",
+            "companion-overlay",
+            "",
+            "app-",
+            "installed-",
+            "no-such-window",
+            "terminal-2",
+            "application-wireframe",
+        ] {
+            assert!(
+                !is_teleport_destination_label(label),
+                "{label:?} must NOT be a teleport destination"
+            );
+        }
+    }
+
+    #[test]
+    fn a_main_destination_is_refused_as_home_destination() {
+        let gone = TeleportWindowFacts {
+            exists: false,
+            minimized: false,
+        };
+        let minimized = TeleportWindowFacts {
+            exists: true,
+            minimized: true,
+        };
+        // Home is refused as its OWN typed reason, whatever the caller's app id.
         assert_eq!(
             decide_teleport("main", "mission-monitor", LIVE),
-            Ok(binding("mission-monitor", "main"))
+            Err(TeleportRefusalReason::HomeDestination)
+        );
+        // ...and INDEPENDENT of window facts: a closed or minimized home can
+        // never win over the home refusal.
+        assert_eq!(
+            decide_teleport("main", "mission-monitor", gone),
+            Err(TeleportRefusalReason::HomeDestination)
+        );
+        assert_eq!(
+            decide_teleport("main", "mission-monitor", minimized),
+            Err(TeleportRefusalReason::HomeDestination)
+        );
+        // The label is trimmed before the check (the same as the blank arm).
+        assert_eq!(
+            decide_teleport("  main  ", "mission-monitor", LIVE),
+            Err(TeleportRefusalReason::HomeDestination)
         );
     }
 
     #[test]
-    fn empty_space_in_main_is_target_not_addressable_never_a_guess() {
-        // The control for "silently re-binds to the focused window": a live, restored
-        // window with NO named application is a TYPED refusal, not a guess.
+    fn a_live_non_destination_window_with_no_named_app_is_target_not_addressable_never_a_guess() {
+        // The control for "silently re-binds to the focused window": a live,
+        // restored window whose application cannot be named is a TYPED refusal,
+        // never a guess. Reached via a label the host knows but that is NOT a
+        // destination (`companion-overlay`), so the `!exists` arm does not
+        // pre-empt the empty-appId arm.
         assert_eq!(
-            decide_teleport("main", "", LIVE),
+            decide_teleport("companion-overlay", "", LIVE),
             Err(TeleportRefusalReason::TargetNotAddressable)
         );
         assert_eq!(
-            decide_teleport("main", "   ", LIVE),
+            decide_teleport("companion-overlay", "   ", LIVE),
             Err(TeleportRefusalReason::TargetNotAddressable)
+        );
+        // Home with an empty app id is STILL the home refusal (its own reason).
+        assert_eq!(
+            decide_teleport("main", "", LIVE),
+            Err(TeleportRefusalReason::HomeDestination)
+        );
+        assert_eq!(
+            decide_teleport("main", "   ", LIVE),
+            Err(TeleportRefusalReason::HomeDestination)
         );
     }
 
@@ -494,7 +594,7 @@ mod tests {
         );
         assert_eq!(
             decide_teleport("main", "wireframe", gone),
-            Err(TeleportRefusalReason::WindowClosed)
+            Err(TeleportRefusalReason::HomeDestination)
         );
         // ...while a label outside the vocabulary is UNKNOWN.
         assert_eq!(
@@ -613,6 +713,7 @@ mod tests {
 
         for (reason, wire) in [
             (TeleportRefusalReason::UnknownWindow, "unknownWindow"),
+            (TeleportRefusalReason::HomeDestination, "homeDestination"),
             (TeleportRefusalReason::WindowClosed, "windowClosed"),
             (TeleportRefusalReason::WindowMinimized, "windowMinimized"),
             (TeleportRefusalReason::TeleportInFlight, "teleportInFlight"),
