@@ -35,11 +35,14 @@
 #   gap from `apps/ui/src/shared/components/companion/CompanionEntity.tsx`; the
 #   away 80x80 / home 160x160 avatar boxes from
 #   `apps/ui/src/shared/components/fredo-avatar/fredoAvatarSizes.ts` (AVATAR_SEAT
-#   through the declared 1:1 FREDO_AVATAR_ASPECT_SQUARE). The perceptual floor is
-#   DERIVED: ceil(1% of the measured box area) -> 64 px away (80x80) / 256 px home
-#   (160x160). T_CYCLE_COVER_MS = out + settle + in + settle + 500 ms sampling
-#   margin. A missing/unparseable product constant is REFUSED (exit 2), never
-#   silently defaulted.
+#   through the declared 1:1 FREDO_AVATAR_ASPECT_SQUARE) and
+#   `apps/ui/src/shared/components/fredo-avatar/fredoAvatarIdle.css` (the wrapper
+#   idle envelope: largest translateY magnitude in `fredo-idle-bob` + largest
+#   drop-shadow blur in `fredo-idle-glow` = 2 + 6 = 8 px today). The perceptual
+#   floor is DERIVED: ceil(1% of the measured box area) -> 64 px away (80x80) /
+#   256 px home (160x160), NEVER raised. T_CYCLE_COVER_MS = out + settle + in +
+#   settle + 500 ms sampling margin. A missing/unparseable product constant is
+#   REFUSED (exit 2), never silently defaulted.
 #   BAND ARITHMETIC (rework round 3, ST-5-R2): the product cycle ends at
 #   `CycleEndMs = InLegEndMs + SettleGapMs` (1700 ms for the shipped 800 ms
 #   teleport: out 0..800, settle 50, in 850..1650, settle 50 -> 1700). A pair is
@@ -50,6 +53,33 @@
 #   `BOX_CLOSE_AT_MS`). Pairs spanning the box-open (`CycleEndMs`) or box-close
 #   transitions are `other`, never `settled`. Mid-band pairs stay midpoint-based
 #   offsets 500..700 ms of the out and in legs.
+#   REST-CONTROL RULE (rework round 4, ST-5-R3, G-509 - mirrored from the product):
+#   the `pre` and `settled` negative-control bands gate on the DECLARED AVATAR
+#   FOOTPRINT. A rest pair is OK iff its full-frame diff_px < FLOOR_PX OR its
+#   changed-pixel bounding box (bbox_w x bbox_h) is confined to ONE declared
+#   avatar footprint window: bbox_w <= BoxW + 2*IDLE_ENVELOPE_PX AND bbox_h <=
+#   BoxH + 2*IDLE_ENVELOPE_PX (away today 80 + 2*8 = 96 x 96; home 176 x 176).
+#   IDLE_ENVELOPE_PX is parsed fail-closed from `fredoAvatarIdle.css` (`fredo-idle-bob`
+#   translateY 2 px + `fredo-idle-glow` drop-shadow blur 6 px today); a missing or
+#   unparseable keyframe REFUSES the run (`idle-envelope-not-found`, exit 2) and
+#   is never defaulted. AUTHORITY: the shipped settled presentation loops the
+#   authored idle clip inside the avatar box (`AVATAR_CLIPS.idle = {loop:true,
+#   durationSeconds:1.333}`, avatarClips.ts:73; the mixer plays it continuously,
+#   avatarRenderer.ts:567-591; the wrapper CSS keyframes are gated off on the
+#   renderer path, companion.css:10-12 `[data-avatar-anim='css']`; the non-renderer
+#   poster path's wrapper bob/glow is the same declared 8 px envelope,
+#   fredoAvatarIdle.css:19-21), so whole-frame pixel stillness inside the avatar
+#   box is not a property the product has. WHAT THIS CONTROL PROVES / DOES NOT
+#   PROVE: it proves that in the declared rest bands no motion >= the floor occurs
+#   OUTSIDE one declared avatar footprint window - a composer rest beat (400x64),
+#   a reply bubble, a window artifact or capture noise >= 64 px still reddens; it
+#   does NOT assert pixel stillness inside the avatar box, because the shipped
+#   settled state is an authored looping idle clip. The state settle
+#   (`teleport-in` -> `idle` at ANIM_DURATION['teleport-in'] + 50) stays owned by
+#   the separate `data-state` sampler leg (F-375), never inferred from the frame
+#   diff. The floor (64 px away / 256 px home) and the mid-band gates (full-frame
+#   diff >= FLOOR_PX) are UNCHANGED - the footprint allowance applies to the `pre`
+#   and `settled` rest-control bands ONLY.
 #   KNOWN CAPTURE STATE: the same-window teleport auto-opens and focuses the
 #   composer at `ANIM_DURATION['teleport-in'] + 50` after arrival (CompanionEntity
 #   settle-open -> openComposer, CompanionComposer focuses the field). After the
@@ -76,9 +106,17 @@
 #   reddens pre-gesture-control-violated; a synthetic pair straddling `CycleEndMs`
 #   with motion is classed `other` and leaves `CONTROL_SETTLED=ok` while
 #   `settled-motion` (motion after `CycleEndMs`) still reddens
-#   settled-control-violated. The live run carries its own negative controls: the
-#   wholly-pre pair(s) must read < floor and the wholly-settled composer-closed
-#   pair(s) after `CycleEndMs` must read < floor. The 64 px floor is never raised.
+#   settled-control-violated. Control 16 pins the idle-envelope derivation and its
+#   fail-closed refusal. Controls 17/18 pin the round-4 declared-footprint
+#   rest-control rule: a synthetic rest beat CONFINED inside the declared
+#   footprint window (diff >= floor, bbox inside the window) reads
+#   `CONTROL_PRE=ok` / `CONTROL_SETTLED=ok` (positive), and the SAME beat with a
+#   footprint smaller than its changed-pixel bbox reddens
+#   `pre-gesture-control-violated` / `settled-control-violated` (negative
+#   falsifiability). The live run carries its own negative controls: every
+#   wholly-pre pair and every wholly-settled composer-closed pair after
+#   `CycleEndMs` must read diff < floor OR be confined to one declared avatar
+#   footprint window (`confined=yes`). The 64 px floor is never raised.
 #
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: frames captured, receipt written, metric PASS.
@@ -173,6 +211,37 @@ public static int DiffCount(byte[] a, byte[] b, int width, int height, int thres
         if (m > threshold) { count++; }
     }
     return count;
+}
+
+// Changed-pixel bounding box for the same delta rule (strictly greater than
+// threshold). Returns { count, minX, minY, bboxW, bboxH }; all zeros when no
+// pixel changed. The count equals DiffCount for the same pair.
+public static int[] DiffBBox(byte[] a, byte[] b, int width, int height, int threshold) {
+    int count = 0;
+    int minX = width;
+    int minY = height;
+    int maxX = -1;
+    int maxY = -1;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int idx = (y * width + x) * 4;
+            int db = System.Math.Abs((int)a[idx] - (int)b[idx]);
+            int dg = System.Math.Abs((int)a[idx + 1] - (int)b[idx + 1]);
+            int dr = System.Math.Abs((int)a[idx + 2] - (int)b[idx + 2]);
+            int m = db;
+            if (dg > m) { m = dg; }
+            if (dr > m) { m = dr; }
+            if (m > threshold) {
+                count++;
+                if (x < minX) { minX = x; }
+                if (y < minY) { minY = y; }
+                if (x > maxX) { maxX = x; }
+                if (y > maxY) { maxY = y; }
+            }
+        }
+    }
+    if (count == 0) { return new int[] { 0, 0, 0, 0, 0 }; }
+    return new int[] { count, minX, minY, (maxX - minX + 1), (maxY - minY + 1) };
 }
 
 // Pack a LockBits stride buffer into width*height*4 packed BGRA rows. The absolute
@@ -384,6 +453,71 @@ function Get-AvatarBoxesFromText {
     return $result
 }
 
+# Balanced `{ ... }` block starting at the given open-brace index ('' when the
+# braces do not balance).
+function Get-CssBraceBlock {
+    param([string]$Text, [int]$OpenIndex)
+    if (($OpenIndex -lt 0) -or ($OpenIndex -ge $Text.Length)) { return '' }
+    $depth = 0
+    for ($i = $OpenIndex; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($ch -eq '{') { $depth++ }
+        elseif ($ch -eq '}') {
+            $depth--
+            if ($depth -eq 0) { return $Text.Substring($OpenIndex, ($i - $OpenIndex + 1)) }
+        }
+    }
+    return ''
+}
+
+# Parse the wrapper idle envelope from `fredoAvatarIdle.css`: largest translateY
+# magnitude in the `fredo-idle-bob` keyframes + largest drop-shadow blur in the
+# `fredo-idle-glow` keyframes. FAIL-CLOSED: a missing file text, missing keyframe
+# or unparseable number is refused by name (never defaulted).
+function Get-IdleEnvelopeFromText {
+    param([string]$Text)
+    $result = @{ Ok = $false; EnvelopePx = 0; BobPx = 0; GlowPx = 0; Error = '' }
+    if ([string]::IsNullOrWhiteSpace($Text)) { $result.Error = 'idle-css-text-unreadable'; return $result }
+    $mBob = [regex]::Match($Text, '@keyframes\s+fredo-idle-bob\b')
+    $mGlow = [regex]::Match($Text, '@keyframes\s+fredo-idle-glow\b')
+    if ((-not $mBob.Success) -or (-not $mGlow.Success)) { $result.Error = 'idle-envelope-not-found'; return $result }
+    $bobOpen = $Text.IndexOf('{', $mBob.Index + $mBob.Length)
+    $glowOpen = $Text.IndexOf('{', $mGlow.Index + $mGlow.Length)
+    if (($bobOpen -lt 0) -or ($glowOpen -lt 0)) { $result.Error = 'idle-envelope-not-found'; return $result }
+    $bobBlock = Get-CssBraceBlock -Text $Text -OpenIndex $bobOpen
+    $glowBlock = Get-CssBraceBlock -Text $Text -OpenIndex $glowOpen
+    if (([string]::IsNullOrEmpty($bobBlock)) -or ([string]::IsNullOrEmpty($glowBlock))) { $result.Error = 'idle-envelope-not-found'; return $result }
+    $bobMatches = [regex]::Matches($bobBlock, 'translateY\(\s*(-?\d+(?:\.\d+)?)\s*(?:px)?\s*\)')
+    $glowMatches = [regex]::Matches($glowBlock, 'drop-shadow\(\s*-?\d+(?:\.\d+)?\s*(?:px)?\s+-?\d+(?:\.\d+)?\s*(?:px)?\s+(-?\d+(?:\.\d+)?)\s*(?:px)?')
+    if (($bobMatches.Count -eq 0) -or ($glowMatches.Count -eq 0)) { $result.Error = 'idle-envelope-not-found'; return $result }
+    $bobPx = 0.0
+    foreach ($m in $bobMatches) {
+        $v = 0.0
+        if (-not [double]::TryParse($m.Groups[1].Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) {
+            $result.Error = 'idle-envelope-unparseable'
+            return $result
+        }
+        if ([Math]::Abs($v) -gt $bobPx) { $bobPx = [Math]::Abs($v) }
+    }
+    $glowPx = 0.0
+    foreach ($m in $glowMatches) {
+        $v = 0.0
+        if (-not [double]::TryParse($m.Groups[1].Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) {
+            $result.Error = 'idle-envelope-unparseable'
+            return $result
+        }
+        if ([Math]::Abs($v) -gt $glowPx) { $glowPx = [Math]::Abs($v) }
+    }
+    $bobInt = [int][Math]::Round($bobPx)
+    $glowInt = [int][Math]::Round($glowPx)
+    if (($bobInt -lt 0) -or ($glowInt -lt 0)) { $result.Error = 'idle-envelope-not-positive'; return $result }
+    $result.Ok = $true
+    $result.BobPx = $bobInt
+    $result.GlowPx = $glowInt
+    $result.EnvelopePx = $bobInt + $glowInt
+    return $result
+}
+
 function Get-SettleGapFromText {
     param([string]$Text)
     $result = @{ Ok = $false; SettleGapMs = 0; Error = '' }
@@ -418,26 +552,33 @@ function Get-ProductMotionContract {
         OutMs = 0; InMs = 0; SettleGapMs = 0
         AwayWidth = 0; AwayHeight = 0; HomeWidth = 0; HomeHeight = 0
         FloorAwayPx = 0; FloorHomePx = 0
-        ClipsPath = ''; SizesPath = ''; CompanionEntityPath = ''
+        IdleEnvelopePx = 0
+        RestAwayWidth = 0; RestAwayHeight = 0; RestHomeWidth = 0; RestHomeHeight = 0
+        ClipsPath = ''; SizesPath = ''; CompanionEntityPath = ''; IdleCssPath = ''
     }
     $clipsPath = Join-Path $Root 'apps\ui\src\shared\components\fredo-avatar\avatarClips.ts'
     $sizesPath = Join-Path $Root 'apps\ui\src\shared\components\fredo-avatar\fredoAvatarSizes.ts'
     $entityPath = Join-Path $Root 'apps\ui\src\shared\components\companion\CompanionEntity.tsx'
+    $idleCssPath = Join-Path $Root 'apps\ui\src\shared\components\fredo-avatar\fredoAvatarIdle.css'
     $result.ClipsPath = $clipsPath
     $result.SizesPath = $sizesPath
     $result.CompanionEntityPath = $entityPath
-    foreach ($p in @($clipsPath, $sizesPath, $entityPath)) {
+    $result.IdleCssPath = $idleCssPath
+    foreach ($p in @($clipsPath, $sizesPath, $entityPath, $idleCssPath)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { $result.Error = ('product-constants-source-missing: ' + $p); return $result }
     }
     $clipsText = [System.IO.File]::ReadAllText($clipsPath)
     $sizesText = [System.IO.File]::ReadAllText($sizesPath)
     $entityText = [System.IO.File]::ReadAllText($entityPath)
+    $idleCssText = [System.IO.File]::ReadAllText($idleCssPath)
     $timing = Get-TeleportTimingFromText -Text $clipsText
     if (-not $timing.Ok) { $result.Error = $timing.Error; return $result }
     $boxes = Get-AvatarBoxesFromText -Text $sizesText
     if (-not $boxes.Ok) { $result.Error = $boxes.Error; return $result }
     $settle = Get-SettleGapFromText -Text $entityText
     if (-not $settle.Ok) { $result.Error = $settle.Error; return $result }
+    $envelope = Get-IdleEnvelopeFromText -Text $idleCssText
+    if (-not $envelope.Ok) { $result.Error = $envelope.Error; return $result }
     $result.OutMs = $timing.OutMs
     $result.InMs = $timing.InMs
     $result.SettleGapMs = $settle.SettleGapMs
@@ -445,9 +586,15 @@ function Get-ProductMotionContract {
     $result.AwayHeight = $boxes.AwayHeight
     $result.HomeWidth = $boxes.HomeWidth
     $result.HomeHeight = $boxes.HomeHeight
+    $result.IdleEnvelopePx = [int]$envelope.EnvelopePx
     # Floor DERIVED: ceil(1% of the measured box area), integer-safe division by 100.
     $result.FloorAwayPx = [int][Math]::Ceiling(([double]($result.AwayWidth * $result.AwayHeight)) / 100.0)
     $result.FloorHomePx = [int][Math]::Ceiling(([double]($result.HomeWidth * $result.HomeHeight)) / 100.0)
+    # Rest-control footprint window DERIVED from the declared box + 2x envelope.
+    $result.RestAwayWidth = [int]$result.AwayWidth + (2 * [int]$result.IdleEnvelopePx)
+    $result.RestAwayHeight = [int]$result.AwayHeight + (2 * [int]$result.IdleEnvelopePx)
+    $result.RestHomeWidth = [int]$result.HomeWidth + (2 * [int]$result.IdleEnvelopePx)
+    $result.RestHomeHeight = [int]$result.HomeHeight + (2 * [int]$result.IdleEnvelopePx)
     $result.Ok = $true
     return $result
 }
@@ -571,7 +718,12 @@ function Invoke-MotionEvaluate {
         # Measured post-settle composer-close instant (ms relative to the gesture).
         # < 0 means no composer-closed state was declared (synthetic controls): the
         # settled band then requires only both endpoints at/after CycleEndMs.
-        [double]$BoxCloseAtMs = -1.0
+        [double]$BoxCloseAtMs = -1.0,
+        # Declared avatar footprint window (box + 2*IDLE_ENVELOPE_PX) used by the
+        # rest-control rule (pre/settled bands only). 0 = not declared -> no pair
+        # with changed pixels is confined (fail-closed).
+        [int]$RestFootprintW = 0,
+        [int]$RestFootprintH = 0
     )
     $reasons = New-Object System.Collections.ArrayList
     $pairs = New-Object System.Collections.ArrayList
@@ -613,10 +765,19 @@ function Invoke-MotionEvaluate {
             $band = 'settled'
         }
         $diffPx = -1
+        $bboxW = 0
+        $bboxH = 0
+        $confined = $false
         if (([int]$a.Width -ne [int]$b.Width) -or ([int]$a.Height -ne [int]$b.Height)) {
             $dimChanged = $true
         } else {
-            $diffPx = [QaMotion.Diff]::DiffCount([byte[]]$a.Data, [byte[]]$b.Data, [int]$a.Width, [int]$a.Height, [int]$Plan.PixelThreshold)
+            $extent = [QaMotion.Diff]::DiffBBox([byte[]]$a.Data, [byte[]]$b.Data, [int]$a.Width, [int]$a.Height, [int]$Plan.PixelThreshold)
+            $diffPx = [int]$extent[0]
+            $bboxW = [int]$extent[3]
+            $bboxH = [int]$extent[4]
+            # Confined = the changed-pixel bounding box fits inside ONE declared
+            # avatar footprint window (diff < floor is always OK independently).
+            $confined = ($bboxW -le $RestFootprintW) -and ($bboxH -le $RestFootprintH)
         }
         [void]$pairs.Add(@{
             Index = $pairs.Count + 1
@@ -628,6 +789,9 @@ function Invoke-MotionEvaluate {
             GapMs = $gap
             Band = $band
             DiffPx = $diffPx
+            BBoxW = $bboxW
+            BBoxH = $bboxH
+            Confined = $confined
         })
     }
     if ($dimChanged) { [void]$reasons.Add('frame-dimensions-changed') }
@@ -639,6 +803,8 @@ function Invoke-MotionEvaluate {
 
     $preControl = 'missing'
     $preMax = 0
+    $preMaxBBoxW = 0
+    $preMaxBBoxH = 0
     if ($pre.Count -eq 0) {
         [void]$reasons.Add('pre-gesture-control-missing')
     } else {
@@ -646,7 +812,11 @@ function Invoke-MotionEvaluate {
         $violated = $false
         foreach ($p in $pre) {
             if ([int]$p.DiffPx -gt $preMax) { $preMax = [int]$p.DiffPx }
-            if ([int]$p.DiffPx -ge $FloorPx) { $violated = $true }
+            if ([int]$p.BBoxW -gt $preMaxBBoxW) { $preMaxBBoxW = [int]$p.BBoxW }
+            if ([int]$p.BBoxH -gt $preMaxBBoxH) { $preMaxBBoxH = [int]$p.BBoxH }
+            # Rest-control rule: OK iff diff < floor OR confined to the declared
+            # avatar footprint window (bbox within the window).
+            if (([int]$p.DiffPx -ge $FloorPx) -and (-not [bool]$p.Confined)) { $violated = $true }
         }
         if ($violated) { $preControl = 'violated'; [void]$reasons.Add('pre-gesture-control-violated') } else { $preControl = 'ok' }
     }
@@ -679,6 +849,8 @@ function Invoke-MotionEvaluate {
 
     $settledControl = 'missing'
     $settledMax = 0
+    $settledMaxBBoxW = 0
+    $settledMaxBBoxH = 0
     if ($settled.Count -eq 0) {
         [void]$reasons.Add('settled-control-missing')
     } else {
@@ -686,7 +858,11 @@ function Invoke-MotionEvaluate {
         $violated = $false
         foreach ($p in $settled) {
             if ([int]$p.DiffPx -gt $settledMax) { $settledMax = [int]$p.DiffPx }
-            if ([int]$p.DiffPx -ge $FloorPx) { $violated = $true }
+            if ([int]$p.BBoxW -gt $settledMaxBBoxW) { $settledMaxBBoxW = [int]$p.BBoxW }
+            if ([int]$p.BBoxH -gt $settledMaxBBoxH) { $settledMaxBBoxH = [int]$p.BBoxH }
+            # Rest-control rule: OK iff diff < floor OR confined to the declared
+            # avatar footprint window (bbox within the window).
+            if (([int]$p.DiffPx -ge $FloorPx) -and (-not [bool]$p.Confined)) { $violated = $true }
         }
         if ($violated) { $settledControl = 'violated'; [void]$reasons.Add('settled-control-violated') } else { $settledControl = 'ok' }
     }
@@ -722,6 +898,8 @@ function Invoke-MotionEvaluate {
         Cadence = $cadence
         PreCount = $pre.Count
         PreMaxDiffPx = $preMax
+        PreMaxBBoxW = $preMaxBBoxW
+        PreMaxBBoxH = $preMaxBBoxH
         PreControl = $preControl
         OutMidCount = $outMid.Count
         OutMidMinDiffPx = $outMidMin
@@ -729,7 +907,11 @@ function Invoke-MotionEvaluate {
         InMidMinDiffPx = $inMidMin
         SettledCount = $settled.Count
         SettledMaxDiffPx = $settledMax
+        SettledMaxBBoxW = $settledMaxBBoxW
+        SettledMaxBBoxH = $settledMaxBBoxH
         SettledControl = $settledControl
+        RestFootprintW = $RestFootprintW
+        RestFootprintH = $RestFootprintH
         DimsChanged = $dimChanged
     }
 }
@@ -771,6 +953,9 @@ function Format-MotionReceiptLines {
     Add-ReceiptField -Lines $lines -Name 'BOX_H' -Value $Run.BoxH
     Add-ReceiptField -Lines $lines -Name 'FLOOR_PX' -Value $Run.FloorPx
     Add-ReceiptField -Lines $lines -Name 'FLOOR_RULE' -Value 'ceil(1% of the measured box area)'
+    Add-ReceiptField -Lines $lines -Name 'IDLE_ENVELOPE_PX' -Value $c.IdleEnvelopePx
+    Add-ReceiptField -Lines $lines -Name 'REST_FOOTPRINT_PX' -Value (([string]$Run.RestFootprintW) + 'x' + ([string]$Run.RestFootprintH))
+    Add-ReceiptField -Lines $lines -Name 'REST_CONTROL_RULE' -Value 'confined-to-declared-avatar-footprint'
     Add-ReceiptField -Lines $lines -Name 'FRAME_INTERVAL_MS' -Value $p.FrameIntervalMs
     Add-ReceiptField -Lines $lines -Name 'PAIR_GAP_MS' -Value $p.PairGapMs
     Add-ReceiptField -Lines $lines -Name 'PIXEL_THRESHOLD_T' -Value $p.PixelThreshold
@@ -817,12 +1002,15 @@ function Format-MotionReceiptLines {
         $idx = [string]([int]$pr.Index).ToString('00')
         $from = [string]([int]$pr.FromIndex).ToString('00')
         $to = [string]([int]$pr.ToIndex).ToString('00')
-        [void]$lines.Add('PAIR idx=' + $idx + ' from=' + $from + ' to=' + $to + ' from_t_ms=' + (Format-Number1 -Value ([double]$pr.FromT)) + ' to_t_ms=' + (Format-Number1 -Value ([double]$pr.ToT)) + ' midpoint_ms=' + (Format-Number1 -Value ([double]$pr.MidpointMs)) + ' gap_ms=' + (Format-Number1 -Value ([double]$pr.GapMs)) + ' band=' + ([string]$pr.Band) + ' diff_px=' + ([string]([int]$pr.DiffPx)))
+        $confinedText = 'no'
+        if ([bool]$pr.Confined) { $confinedText = 'yes' }
+        [void]$lines.Add('PAIR idx=' + $idx + ' from=' + $from + ' to=' + $to + ' from_t_ms=' + (Format-Number1 -Value ([double]$pr.FromT)) + ' to_t_ms=' + (Format-Number1 -Value ([double]$pr.ToT)) + ' midpoint_ms=' + (Format-Number1 -Value ([double]$pr.MidpointMs)) + ' gap_ms=' + (Format-Number1 -Value ([double]$pr.GapMs)) + ' band=' + ([string]$pr.Band) + ' diff_px=' + ([string]([int]$pr.DiffPx)) + ' bbox_w=' + ([string]([int]$pr.BBoxW)) + ' bbox_h=' + ([string]([int]$pr.BBoxH)) + ' confined=' + $confinedText)
     }
 
     Add-ReceiptField -Lines $lines -Name 'ACHIEVED_CADENCE_MS' -Value ('min=' + (Format-Number1 -Value ([double]$cad.MinMs)) + ' median=' + (Format-Number1 -Value ([double]$cad.MedianMs)) + ' max=' + (Format-Number1 -Value ([double]$cad.MaxMs)) + ' mean=' + (Format-Number1 -Value ([double]$cad.MeanMs)) + ' samples=' + ([string]([int]$cad.Samples)))
     Add-ReceiptField -Lines $lines -Name 'PRE_PAIR_COUNT' -Value ([int]$e.PreCount)
     Add-ReceiptField -Lines $lines -Name 'PRE_MAX_DIFF_PX' -Value ([int]$e.PreMaxDiffPx)
+    Add-ReceiptField -Lines $lines -Name 'PRE_MAX_BBOX_PX' -Value (([string]([int]$e.PreMaxBBoxW)) + 'x' + ([string]([int]$e.PreMaxBBoxH)))
     Add-ReceiptField -Lines $lines -Name 'CONTROL_PRE' -Value $e.PreControl
     Add-ReceiptField -Lines $lines -Name 'OUT_MID_PAIR_COUNT' -Value ([int]$e.OutMidCount)
     Add-ReceiptField -Lines $lines -Name 'OUT_MID_MIN_DIFF_PX' -Value ([int]$e.OutMidMinDiffPx)
@@ -830,6 +1018,7 @@ function Format-MotionReceiptLines {
     Add-ReceiptField -Lines $lines -Name 'IN_MID_MIN_DIFF_PX' -Value ([int]$e.InMidMinDiffPx)
     Add-ReceiptField -Lines $lines -Name 'SETTLED_PAIR_COUNT' -Value ([int]$e.SettledCount)
     Add-ReceiptField -Lines $lines -Name 'SETTLED_MAX_DIFF_PX' -Value ([int]$e.SettledMaxDiffPx)
+    Add-ReceiptField -Lines $lines -Name 'SETTLED_MAX_BBOX_PX' -Value (([string]([int]$e.SettledMaxBBoxW)) + 'x' + ([string]([int]$e.SettledMaxBBoxH)))
     Add-ReceiptField -Lines $lines -Name 'CONTROL_SETTLED' -Value $e.SettledControl
     foreach ($reason in @($e.Reasons)) {
         [void]$lines.Add('REASON=' + ([string]$reason))
@@ -1267,7 +1456,13 @@ function Invoke-SelfTest {
         ($contract.AwayWidth -gt 0) -and ($contract.AwayHeight -gt 0) -and ($contract.HomeWidth -gt 0) -and ($contract.HomeHeight -gt 0) -and
         ($contract.FloorAwayPx -eq [int][Math]::Ceiling(([double]($contract.AwayWidth * $contract.AwayHeight)) / 100.0)) -and
         ($contract.FloorHomePx -eq [int][Math]::Ceiling(([double]($contract.HomeWidth * $contract.HomeHeight)) / 100.0)) -and
-        ($contract.AwayWidth -eq $contract.AwayHeight)
+        ($contract.AwayWidth -eq $contract.AwayHeight) -and
+        ($contract.IdleEnvelopePx -ge 0) -and
+        ($contract.RestAwayWidth -eq ($contract.AwayWidth + (2 * $contract.IdleEnvelopePx))) -and
+        ($contract.RestAwayHeight -eq ($contract.AwayHeight + (2 * $contract.IdleEnvelopePx))) -and
+        ($contract.RestHomeWidth -eq ($contract.HomeWidth + (2 * $contract.IdleEnvelopePx))) -and
+        ($contract.RestHomeHeight -eq ($contract.HomeHeight + (2 * $contract.IdleEnvelopePx))) -and
+        ($contract.IdleCssPath.EndsWith('fredoAvatarIdle.css'))
     if ($contractOk) {
         $planReal = Get-MotionPlan -Contract $contract
         $planRealOk = ($planReal.CycleCoverMs -eq ($contract.OutMs + $contract.SettleGapMs + $contract.InMs + $contract.SettleGapMs + $planReal.CycleMarginMs)) -and
@@ -1278,12 +1473,12 @@ function Invoke-SelfTest {
             ($planReal.EscapeAfterMs -eq ($planReal.CycleEndMs + $planReal.ComposerEscapeDelayMs)) -and
             ($planReal.EscapeAfterMs -lt $planReal.CycleCoverMs)
         if ($planRealOk) {
-            Add-ControlResult -Number 1 -Ok $true -PassText ('derived from the product tree: out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floor_away=' + $contract.FloorAwayPx + ' floor_home=' + $contract.FloorHomePx + ' cycle_cover=' + $planReal.CycleCoverMs + ' cycle_end=' + $planReal.CycleEndMs + ' settled_from=' + $planReal.SettledFromMs + ' escape_after=' + $planReal.EscapeAfterMs) -FailText 'real contract parsed but the plan arithmetic did not derive'
+            Add-ControlResult -Number 1 -Ok $true -PassText ('derived from the product tree: out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floor_away=' + $contract.FloorAwayPx + ' floor_home=' + $contract.FloorHomePx + ' idle_envelope=' + $contract.IdleEnvelopePx + ' rest_away=' + $contract.RestAwayWidth + 'x' + $contract.RestAwayHeight + ' rest_home=' + $contract.RestHomeWidth + 'x' + $contract.RestHomeHeight + ' cycle_cover=' + $planReal.CycleCoverMs + ' cycle_end=' + $planReal.CycleEndMs + ' settled_from=' + $planReal.SettledFromMs + ' escape_after=' + $planReal.EscapeAfterMs) -FailText 'real contract parsed but the plan arithmetic did not derive'
         } else {
             Add-ControlResult -Number 1 -Ok $false -FailText ('the plan arithmetic did not derive from the parsed contract: cycle=' + $planReal.CycleCoverMs + ' inStart=' + $planReal.InLegStartMs + ' inEnd=' + $planReal.InLegEndMs + ' cycleEnd=' + $planReal.CycleEndMs + ' settledFrom=' + $planReal.SettledFromMs + ' escapeAfter=' + $planReal.EscapeAfterMs + ' cover=' + $planReal.CycleCoverMs) -PassText ''
         }
     } else {
-        Add-ControlResult -Number 1 -Ok $false -FailText ('the real product motion contract did not resolve: ok=' + $contract.Ok + ' error=' + $contract.Error + ' out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floorAway=' + $contract.FloorAwayPx + ' floorHome=' + $contract.FloorHomePx) -PassText ''
+        Add-ControlResult -Number 1 -Ok $false -FailText ('the real product motion contract did not resolve: ok=' + $contract.Ok + ' error=' + $contract.Error + ' out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floorAway=' + $contract.FloorAwayPx + ' floorHome=' + $contract.FloorHomePx + ' idleEnvelope=' + $contract.IdleEnvelopePx + ' restAway=' + $contract.RestAwayWidth + 'x' + $contract.RestAwayHeight + ' restHome=' + $contract.RestHomeWidth + 'x' + $contract.RestHomeHeight) -PassText ''
     }
 
     # 2. DERIVATION IS NOT HARDCODED + FAIL-CLOSED: synthetic text with other values
@@ -1294,19 +1489,23 @@ function Invoke-SelfTest {
     $badBoxes = Get-AvatarBoxesFromText -Text 'no seat here'
     $synSettle = Get-SettleGapFromText -Text "const x = ANIM_DURATION['teleport-in'] + 40; const y = ANIM_DURATION['teleport-out'] + 40;"
     $badSettle = Get-SettleGapFromText -Text "const x = ANIM_DURATION['teleport-in'] + 50; const y = ANIM_DURATION['teleport-out'] + 60;"
+    $synIdle = Get-IdleEnvelopeFromText -Text "@keyframes fredo-idle-bob { 0% { transform: translateY(-3px); } } @keyframes fredo-idle-glow { 0% { filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent-primary) 22%, transparent)); } }"
+    $badIdle = Get-IdleEnvelopeFromText -Text "@keyframes unrelated { 0% { transform: translateY(-4px); } }"
     $deriveOk = ($synTiming.Ok -and $synTiming.OutMs -eq 1010 -and $synTiming.InMs -eq 990) -and
         ($badTiming.Ok -eq $false) -and
         ($synBoxes.Ok -and $synBoxes.HomeWidth -eq 200 -and $synBoxes.AwayWidth -eq 96 -and $synBoxes.AwayHeight -eq 96) -and
         ($badBoxes.Ok -eq $false) -and
         ($synSettle.Ok -and $synSettle.SettleGapMs -eq 40) -and
-        ($badSettle.Ok -eq $false)
-    Add-ControlResult -Number 2 -Ok $deriveOk -PassText 'synthetic text derives 1010/990, 200/96 boxes, settle 40; missing or inconsistent text is refused - non-vacuous (not hardcoded)' -FailText ('synthetic-derivation control red: timing=[' + $synTiming.Ok + ' ' + $synTiming.OutMs + '/' + $synTiming.InMs + '] badTiming=[' + $badTiming.Ok + '] boxes=[' + $synBoxes.Ok + ' ' + $synBoxes.HomeWidth + '/' + $synBoxes.AwayWidth + 'x' + $synBoxes.AwayHeight + '] badBoxes=[' + $badBoxes.Ok + '] settle=[' + $synSettle.Ok + ' ' + $synSettle.SettleGapMs + '] badSettle=[' + $badSettle.Ok + ']')
+        ($badSettle.Ok -eq $false) -and
+        ($synIdle.Ok -and $synIdle.BobPx -eq 3 -and $synIdle.GlowPx -eq 7 -and $synIdle.EnvelopePx -eq 10) -and
+        ($badIdle.Ok -eq $false)
+    Add-ControlResult -Number 2 -Ok $deriveOk -PassText 'synthetic text derives 1010/990, 200/96 boxes, settle 40, idle envelope 3+7=10; missing or inconsistent text is refused - non-vacuous (not hardcoded)' -FailText ('synthetic-derivation control red: timing=[' + $synTiming.Ok + ' ' + $synTiming.OutMs + '/' + $synTiming.InMs + '] badTiming=[' + $badTiming.Ok + '] boxes=[' + $synBoxes.Ok + ' ' + $synBoxes.HomeWidth + '/' + $synBoxes.AwayWidth + 'x' + $synBoxes.AwayHeight + '] badBoxes=[' + $badBoxes.Ok + '] settle=[' + $synSettle.Ok + ' ' + $synSettle.SettleGapMs + '] badSettle=[' + $badSettle.Ok + '] idle=[' + $synIdle.Ok + ' ' + $synIdle.BobPx + '+' + $synIdle.GlowPx + '=' + $synIdle.EnvelopePx + '] badIdle=[' + $badIdle.Ok + ']')
 
     # 3. PLAN ARITHMETIC on a synthetic contract (not the 800 literals): cycle cover
     #    1000+40+600+40+500=2180, in-leg 1040..1640, cycle end 1680 (1640 + 40
     #    settle), Escape scheduled at 1680 + 100 = 1780, settle 80 ms, floors 25
     #    (50x50) / 16 (40x40).
-    $synContract = @{ OutMs = 1000; InMs = 600; SettleGapMs = 40; AwayWidth = 50; AwayHeight = 50; HomeWidth = 40; HomeHeight = 40; FloorAwayPx = 25; FloorHomePx = 16 }
+    $synContract = @{ OutMs = 1000; InMs = 600; SettleGapMs = 40; AwayWidth = 50; AwayHeight = 50; HomeWidth = 40; HomeHeight = 40; FloorAwayPx = 25; FloorHomePx = 16; IdleEnvelopePx = 8 }
     $synPlan = Get-MotionPlan -Contract $synContract
     $planChecks = ($synPlan.CycleCoverMs -eq 2180) -and ($synPlan.InLegStartMs -eq 1040) -and ($synPlan.InLegEndMs -eq 1640) -and
         ($synPlan.CycleEndMs -eq 1680) -and ($synPlan.SettledFromMs -eq 1680) -and
@@ -1327,8 +1526,14 @@ function Invoke-SelfTest {
     $dBig = [QaMotion.Diff]::DiffCount($baseFrame, $bigFrame, 16, 16, 8)
     $dEq = [QaMotion.Diff]::DiffCount($baseFrame, $eqTFrame, 16, 16, 8)
     $dGt = [QaMotion.Diff]::DiffCount($baseFrame, $gtTFrame, 16, 16, 8)
-    $diffOk = ($dSame -eq 0) -and ($dBig -eq 16) -and ($dEq -eq 0) -and ($dGt -eq 16)
-    Add-ControlResult -Number 4 -Ok $diffOk -PassText 'diff: identical=0; 4x4 block delta 17 -> 16; delta == T (8) -> 0; delta 9 -> 16 - non-vacuous' -FailText ('diff known answers: same=' + $dSame + ' big=' + $dBig + ' eqT=' + $dEq + ' gtT=' + $dGt)
+    $extSame = [QaMotion.Diff]::DiffBBox($baseFrame, $sameFrame, 16, 16, 8)
+    $extBig = [QaMotion.Diff]::DiffBBox($baseFrame, $bigFrame, 16, 16, 8)
+    $extGt = [QaMotion.Diff]::DiffBBox($baseFrame, $gtTFrame, 16, 16, 8)
+    $diffOk = ($dSame -eq 0) -and ($dBig -eq 16) -and ($dEq -eq 0) -and ($dGt -eq 16) -and
+        ([int]$extSame[0] -eq 0) -and ([int]$extSame[3] -eq 0) -and ([int]$extSame[4] -eq 0) -and
+        ([int]$extBig[0] -eq $dBig) -and ([int]$extBig[3] -eq 4) -and ([int]$extBig[4] -eq 4) -and
+        ([int]$extGt[0] -eq $dGt) -and ([int]$extGt[3] -eq 4) -and ([int]$extGt[4] -eq 4)
+    Add-ControlResult -Number 4 -Ok $diffOk -PassText 'diff: identical=0 (bbox 0x0); 4x4 block delta 17 -> 16 (bbox 4x4); delta == T (8) -> 0; delta 9 -> 16; bbox count equals DiffCount - non-vacuous' -FailText ('diff known answers: same=' + $dSame + ' big=' + $dBig + ' eqT=' + $dEq + ' gtT=' + $dGt + ' extSame=' + ([int]$extSame[0]) + '/' + ([int]$extSame[3]) + 'x' + ([int]$extSame[4]) + ' extBig=' + ([int]$extBig[0]) + '/' + ([int]$extBig[3]) + 'x' + ([int]$extBig[4]) + ' extGt=' + ([int]$extGt[0]) + '/' + ([int]$extGt[3]) + 'x' + ([int]$extGt[4]))
 
     # 5. PNG ROUND TRIP through the instrument's own encode/decode path: the decoded
     #    frame pair yields the SAME known diff; corrupt bytes are refused.
@@ -1357,10 +1562,14 @@ function Invoke-SelfTest {
     Add-ControlResult -Number 5 -Ok $pngOk -PassText ('PNG round trip: encode/decode 16x16, decoded diff=16, corrupt bytes refused (' + $pngWhy + ') - non-vacuous') -FailText ('PNG round trip red: ' + $pngWhy)
 
     # 6. EVALUATOR PASS on the correctly-timed 800 ms synthetic set (same evaluator as
-    #    the live frames), with the synthetic floor 16 (a moved 10x10 block changes 32 px).
+    #    the live frames), with the synthetic floor 16 (a moved 10x10 block changes 32 px)
+    #    and the synthetic rest footprint 10x10 (a moving block shift has bbox 12x11,
+    #    so rest-band motion is never falsely confined; static rest pairs read 0 px).
     $synFloor = 16
+    $synFootW = 10
+    $synFootH = 10
     $correctFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'correct800'
-    $evalCorrect = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $correctFrames
+    $evalCorrect = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $correctFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $passOk = $evalCorrect.Ok -and ($evalCorrect.PreControl -eq 'ok') -and ($evalCorrect.SettledControl -eq 'ok') -and
         ($evalCorrect.OutMidCount -gt 0) -and ($evalCorrect.InMidCount -gt 0) -and ($evalCorrect.OutMidMinDiffPx -ge $synFloor) -and ($evalCorrect.InMidMinDiffPx -ge $synFloor) -and
         ($evalCorrect.PreCount -gt 0) -and ($evalCorrect.SettledCount -gt 0)
@@ -1368,7 +1577,7 @@ function Invoke-SelfTest {
 
     # 7. EVALUATOR FAIL on a MOTIONLESS set (identical frames) - both legs below floor.
     $motionlessFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'motionless'
-    $evalMotionless = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $motionlessFrames
+    $evalMotionless = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $motionlessFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $motionlessOk = (-not $evalMotionless.Ok) -and (Test-HasReason -Reasons $evalMotionless.Reasons -Code 'out-mid-band-below-floor') -and (Test-HasReason -Reasons $evalMotionless.Reasons -Code 'in-mid-band-below-floor')
     Add-ControlResult -Number 7 -Ok $motionlessOk -PassText 'motionless set FAILS naming out-mid-band-below-floor + in-mid-band-below-floor - non-vacuous' -FailText ('motionless set did not redden as expected: ok=' + $evalMotionless.Ok + ' reasons=' + (@($evalMotionless.Reasons) -join ','))
 
@@ -1376,16 +1585,16 @@ function Invoke-SelfTest {
     #    in-leg 500..700 band is settled -> in-mid-band-below-floor. The same frames
     #    except timing PASS in control 6, so the timing is the discriminator.
     $wrong400Frames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'wrong400'
-    $evalWrong400 = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $wrong400Frames
+    $evalWrong400 = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $wrong400Frames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $wrong400Ok = (-not $evalWrong400.Ok) -and (Test-HasReason -Reasons $evalWrong400.Reasons -Code 'in-mid-band-below-floor')
     Add-ControlResult -Number 8 -Ok $wrong400Ok -PassText ('400 ms world FAILS (reasons: ' + (@($evalWrong400.Reasons) -join ',') + ') - the timing discriminates against control 6') -FailText ('400 ms world did not redden: ok=' + $evalWrong400.Ok + ' reasons=' + (@($evalWrong400.Reasons) -join ','))
 
     # 9. PER-LEG INDEPENDENCE: stalled-out (out ends 450, in correct) reddens the OUT
     #    band only; out800-in400 reddens the IN band only.
     $stalledFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'stalled-out'
-    $evalStalled = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $stalledFrames
+    $evalStalled = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $stalledFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $in400Frames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'out800-in400'
-    $evalIn400 = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $in400Frames
+    $evalIn400 = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $in400Frames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $perLegOk = (-not $evalStalled.Ok) -and (Test-HasReason -Reasons $evalStalled.Reasons -Code 'out-mid-band-below-floor') -and (-not (Test-HasReason -Reasons $evalStalled.Reasons -Code 'in-mid-band-below-floor')) -and
         (-not $evalIn400.Ok) -and (Test-HasReason -Reasons $evalIn400.Reasons -Code 'in-mid-band-below-floor') -and (-not (Test-HasReason -Reasons $evalIn400.Reasons -Code 'out-mid-band-below-floor'))
     Add-ControlResult -Number 9 -Ok $perLegOk -PassText 'per-leg gates independent: stalled-out reddens out band only; out800-in400 reddens in band only' -FailText ('per-leg independence red: stalled=[' + (@($evalStalled.Reasons) -join ',') + '] in400=[' + (@($evalIn400.Reasons) -join ',') + ']')
@@ -1396,14 +1605,14 @@ function Invoke-SelfTest {
     #     sparse (uncovered) cadence names the uncovered bands; a dimension-changed
     #     frame names frame-dimensions-changed.
     $preMotionFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'pre-motion'
-    $evalPreMotion = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $preMotionFrames
+    $evalPreMotion = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $preMotionFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $settledMotionFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'settled-motion'
-    $evalSettledMotion = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $settledMotionFrames
+    $evalSettledMotion = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $settledMotionFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $sparseFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'sparse'
-    $evalSparse = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $sparseFrames
+    $evalSparse = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $sparseFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $dimFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'correct800'
     $dimFrames[5].Width = [int]$dimFrames[5].Width + 1
-    $evalDim = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $dimFrames
+    $evalDim = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $dimFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $controlsOk = (-not $evalPreMotion.Ok) -and (Test-HasReason -Reasons $evalPreMotion.Reasons -Code 'pre-gesture-control-violated') -and (-not (Test-HasReason -Reasons $evalPreMotion.Reasons -Code 'out-mid-band-below-floor')) -and
         (-not $evalSettledMotion.Ok) -and (Test-HasReason -Reasons $evalSettledMotion.Reasons -Code 'settled-control-violated') -and (-not (Test-HasReason -Reasons $evalSettledMotion.Reasons -Code 'in-mid-band-below-floor')) -and
         (-not $evalSparse.Ok) -and (Test-HasReason -Reasons $evalSparse.Reasons -Code 'out-mid-band-uncovered') -and (Test-HasReason -Reasons $evalSparse.Reasons -Code 'in-mid-band-uncovered') -and
@@ -1424,13 +1633,14 @@ function Invoke-SelfTest {
             ConsoleHidden = 'hidden'
             CaptureState = 'composer-closed'; EscapeSent = $true; EscapeSentEvents = 2; EscapeForegroundIsTarget = $true
             BoxOpenAtMs = [double]$synPlan.CycleEndMs; BoxCloseAtMs = ([double]$synPlan.EscapeAfterMs + 80.0)
-            ConstantsSource = ($contract.ClipsPath + '; ' + $contract.SizesPath + '; ' + $contract.CompanionEntityPath)
+            ConstantsSource = ($contract.ClipsPath + '; ' + $contract.SizesPath + '; ' + $contract.CompanionEntityPath + '; ' + $contract.IdleCssPath)
             Contract = $synContract; Plan = $synPlan; Box = 'away'; BoxW = 50; BoxH = 50; FloorPx = $synFloor
+            RestFootprintW = 12; RestFootprintH = 11
             WsUrl = 'ws://127.0.0.1:9223'; OutDir = 'synthetic-out'; ReceiptPath = 'synthetic-out/receipt.txt'
             Frames = $correctFrames; Evaluation = $evalCorrect; Verdict = 'PASS'; Result = 'OK'
         }
         $receiptLines = @(Format-MotionReceiptLines -Run $synRun)
-        $requiredKeys = @('ACTION', 'WINDOW_LABEL', 'WINDOW_SELECTOR', 'TARGET_RECT', 'GESTURE_POINT', 'GESTURE_SENT', 'PRODUCT_CONSTANTS_SOURCE', 'TELEPORT_OUT_MS', 'TELEPORT_IN_MS', 'SETTLE_GAP_MS', 'AVATAR_AWAY_BOX', 'BOX', 'BOX_W', 'BOX_H', 'FLOOR_PX', 'FRAME_INTERVAL_MS', 'PAIR_GAP_MS', 'PIXEL_THRESHOLD_T', 'PRE_ROLL_MS', 'CYCLE_COVER_MS', 'CYCLE_END_MS', 'SETTLED_FROM_MS', 'ESCAPE_AFTER_MS', 'ESCAPE_SETTLE_MS', 'CAPTURE_STATE', 'ESCAPE_SENT', 'ESCAPE_SENT_EVENTS', 'ESCAPE_FOREGROUND_IS_TARGET', 'BOX_OPEN_AT_MS', 'BOX_CLOSE_AT_MS', 'OUT_LEG_WINDOW_MS', 'IN_LEG_WINDOW_MS', 'MID_BAND_OFFSET_MS', 'TIMER_TOLERANCE_MS', 'FRAME_COUNT', 'ACHIEVED_CADENCE_MS', 'PRE_PAIR_COUNT', 'PRE_MAX_DIFF_PX', 'CONTROL_PRE', 'OUT_MID_PAIR_COUNT', 'OUT_MID_MIN_DIFF_PX', 'IN_MID_PAIR_COUNT', 'IN_MID_MIN_DIFF_PX', 'SETTLED_PAIR_COUNT', 'SETTLED_MAX_DIFF_PX', 'CONTROL_SETTLED', 'VERDICT', 'RESULT')
+        $requiredKeys = @('ACTION', 'WINDOW_LABEL', 'WINDOW_SELECTOR', 'TARGET_RECT', 'GESTURE_POINT', 'GESTURE_SENT', 'PRODUCT_CONSTANTS_SOURCE', 'TELEPORT_OUT_MS', 'TELEPORT_IN_MS', 'SETTLE_GAP_MS', 'AVATAR_AWAY_BOX', 'BOX', 'BOX_W', 'BOX_H', 'FLOOR_PX', 'IDLE_ENVELOPE_PX', 'REST_FOOTPRINT_PX', 'REST_CONTROL_RULE', 'FRAME_INTERVAL_MS', 'PAIR_GAP_MS', 'PIXEL_THRESHOLD_T', 'PRE_ROLL_MS', 'CYCLE_COVER_MS', 'CYCLE_END_MS', 'SETTLED_FROM_MS', 'ESCAPE_AFTER_MS', 'ESCAPE_SETTLE_MS', 'CAPTURE_STATE', 'ESCAPE_SENT', 'ESCAPE_SENT_EVENTS', 'ESCAPE_FOREGROUND_IS_TARGET', 'BOX_OPEN_AT_MS', 'BOX_CLOSE_AT_MS', 'OUT_LEG_WINDOW_MS', 'IN_LEG_WINDOW_MS', 'MID_BAND_OFFSET_MS', 'TIMER_TOLERANCE_MS', 'FRAME_COUNT', 'ACHIEVED_CADENCE_MS', 'PRE_PAIR_COUNT', 'PRE_MAX_DIFF_PX', 'PRE_MAX_BBOX_PX', 'CONTROL_PRE', 'OUT_MID_PAIR_COUNT', 'OUT_MID_MIN_DIFF_PX', 'IN_MID_PAIR_COUNT', 'IN_MID_MIN_DIFF_PX', 'SETTLED_PAIR_COUNT', 'SETTLED_MAX_DIFF_PX', 'SETTLED_MAX_BBOX_PX', 'CONTROL_SETTLED', 'VERDICT', 'RESULT')
         $missingKeys = New-Object System.Collections.ArrayList
         foreach ($key in $requiredKeys) {
             $found = $false
@@ -1444,6 +1654,10 @@ function Invoke-SelfTest {
         }
         $frameLines = @($receiptLines | Where-Object { $_.StartsWith('FRAME ') })
         $pairLines = @($receiptLines | Where-Object { $_.StartsWith('PAIR ') })
+        $pairShapeOk = ($pairLines.Count -gt 0)
+        foreach ($pl in $pairLines) {
+            if ($pl -notmatch ' bbox_w=\d+ bbox_h=\d+ confined=(yes|no)$') { $pairShapeOk = $false }
+        }
         $nullRun = @{}
         foreach ($k in $synRun.Keys) { $nullRun[$k] = $synRun[$k] }
         $nullContract = @{}
@@ -1452,12 +1666,12 @@ function Invoke-SelfTest {
         $nullRun['Contract'] = $nullContract
         $threwName = ''
         try { [void](Format-MotionReceiptLines -Run $nullRun) } catch { $threwName = $_.Exception.Message }
-        $receiptOk = ($missingKeys.Count -eq 0) -and ($frameLines.Count -eq @($correctFrames).Count) -and ($pairLines.Count -eq @($evalCorrect.Pairs).Count) -and ($threwName -match 'unresolved-field') -and ($threwName -match 'TELEPORT_OUT_MS')
-        $receiptWhy = 'missing=[' + ($missingKeys -join ',') + '] frames=' + $frameLines.Count + '/' + @($correctFrames).Count + ' pairs=' + $pairLines.Count + '/' + @($evalCorrect.Pairs).Count + ' nullFold=[' + $threwName + ']'
+        $receiptOk = ($missingKeys.Count -eq 0) -and ($frameLines.Count -eq @($correctFrames).Count) -and ($pairLines.Count -eq @($evalCorrect.Pairs).Count) -and $pairShapeOk -and ($threwName -match 'unresolved-field') -and ($threwName -match 'TELEPORT_OUT_MS')
+        $receiptWhy = 'missing=[' + ($missingKeys -join ',') + '] frames=' + $frameLines.Count + '/' + @($correctFrames).Count + ' pairs=' + $pairLines.Count + '/' + @($evalCorrect.Pairs).Count + ' pairShape=' + $pairShapeOk + ' nullFold=[' + $threwName + ']'
     } catch {
         $receiptWhy = 'formatter threw: ' + $_.Exception.Message
     }
-    Add-ControlResult -Number 11 -Ok $receiptOk -PassText ('receipt completeness: all required keys non-empty, one FRAME line per frame, one PAIR line per pair, a null field refused by name (' + $receiptWhy + ')') -FailText ('receipt formatter red: ' + $receiptWhy)
+    Add-ControlResult -Number 11 -Ok $receiptOk -PassText ('receipt completeness: all required keys non-empty (incl. IDLE_ENVELOPE_PX/REST_FOOTPRINT_PX/REST_CONTROL_RULE/PRE_MAX_BBOX_PX/SETTLED_MAX_BBOX_PX), one FRAME line per frame, one PAIR line per pair carrying bbox_w/bbox_h/confined, a null field refused by name (' + $receiptWhy + ')') -FailText ('receipt formatter red: ' + $receiptWhy)
 
     # 12. ARGUMENT / PORT REFUSAL (pure): missing selector, bad box, partial coords,
     #     missing manifest path, an action outside the closed set semantics checked in
@@ -1505,7 +1719,7 @@ function Invoke-SelfTest {
     [void]$straddleGestureTimes.Add(-140.0)
     for ($t = 100; $t -le 2200; $t += 100) { [void]$straddleGestureTimes.Add([double]$t) }
     $straddleGestureFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'correct800' -FrameTimes ($straddleGestureTimes.ToArray([double]))
-    $evalStraddleGesture = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $straddleGestureFrames
+    $evalStraddleGesture = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $straddleGestureFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $straddleGesturePair = $null
     foreach ($p in @($evalStraddleGesture.Pairs)) {
         if (([double]$p.FromT -eq -140.0) -and ([double]$p.ToT -eq 100.0)) { $straddleGesturePair = $p }
@@ -1544,7 +1758,7 @@ function Invoke-SelfTest {
     [void]$cycleEndTimes.Add(2090.0)
     [void]$cycleEndTimes.Add(2180.0)
     $cycleEndFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'cycle-end-jump' -FrameTimes ($cycleEndTimes.ToArray([double]))
-    $evalCycleEnd = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $cycleEndFrames
+    $evalCycleEnd = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $cycleEndFrames -RestFootprintW $synFootW -RestFootprintH $synFootH
     $cycleEndPair = $null
     foreach ($p in @($evalCycleEnd.Pairs)) {
         if (([double]$p.FromT -eq 1670.0) -and ([double]$p.ToT -eq 1790.0)) { $cycleEndPair = $p }
@@ -1565,6 +1779,90 @@ function Invoke-SelfTest {
         $cycleEndWhy = 'straddling pair 1670..1790 not found; ok=' + $evalCycleEnd.Ok + ' settledCount=' + $evalCycleEnd.SettledCount + ' reasons=[' + (@($evalCycleEnd.Reasons) -join ',') + ']'
     }
     Add-ControlResult -Number 15 -Ok $cycleEndOk -PassText ('cycle-end-straddle pair (midpoint > InLegEndMs, motion >= floor) is other; CONTROL_SETTLED=ok; settled-motion still violated (' + $cycleEndWhy + ')') -FailText ('cycle-end-straddle control red: ' + $cycleEndWhy + ' settled-motion=[' + (@($evalSettledMotion.Reasons) -join ',') + ']')
+
+    # 16. ROUND-4 IDLE-ENVELOPE DERIVATION + FAIL-CLOSED REFUSAL (G-509): synthetic
+    #     css text carrying OTHER values (bob 3 + glow 7 = 10, not the real 2+6=8)
+    #     derives those values; the real-tree contract derives its envelope and rest
+    #     footprint from the product (never hardcoded); a css missing the glow
+    #     keyframe, or with no parseable drop-shadow blur, or empty text, is
+    #     REFUSED by name (idle-envelope-not-found) - never defaulted.
+    $realEnvelope = @{ Ok = $false; EnvelopePx = 0; BobPx = 0; GlowPx = 0; Error = 'contract-missing' }
+    if ($contract.Ok -and (Test-Path -LiteralPath $contract.IdleCssPath -PathType Leaf)) {
+        $realEnvelope = Get-IdleEnvelopeFromText -Text ([System.IO.File]::ReadAllText($contract.IdleCssPath))
+    }
+    $synEnvelopeCss = "@keyframes fredo-idle-bob  { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }`n@keyframes fredo-idle-glow { 0%,100% { filter: drop-shadow(0 0 0 color-mix(in srgb, var(--accent-primary) 0%, transparent)); } 50% { filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent-primary) 22%, transparent)); } }"
+    $synEnvelope = Get-IdleEnvelopeFromText -Text $synEnvelopeCss
+    $noGlowCss = "@keyframes fredo-idle-bob { 50% { transform: translateY(-2px); } }"
+    $noGlow = Get-IdleEnvelopeFromText -Text $noGlowCss
+    $noShadowCss = "@keyframes fredo-idle-bob { 50% { transform: translateY(-2px); } } @keyframes fredo-idle-glow { 50% { filter: opacity(0.5); } }"
+    $noShadow = Get-IdleEnvelopeFromText -Text $noShadowCss
+    $emptyEnvelope = Get-IdleEnvelopeFromText -Text ''
+    $envelopeOk = $synEnvelope.Ok -and ($synEnvelope.BobPx -eq 3) -and ($synEnvelope.GlowPx -eq 7) -and ($synEnvelope.EnvelopePx -eq 10) -and
+        ($noGlow.Ok -eq $false) -and ($noGlow.Error -eq 'idle-envelope-not-found') -and
+        ($noShadow.Ok -eq $false) -and ($noShadow.Error -eq 'idle-envelope-not-found') -and
+        ($emptyEnvelope.Ok -eq $false) -and
+        $realEnvelope.Ok -and ($realEnvelope.EnvelopePx -eq $contract.IdleEnvelopePx) -and
+        ($contract.RestAwayWidth -eq ($contract.AwayWidth + (2 * $realEnvelope.EnvelopePx))) -and
+        ($contract.RestAwayHeight -eq ($contract.AwayHeight + (2 * $realEnvelope.EnvelopePx))) -and
+        ($contract.RestHomeWidth -eq ($contract.HomeWidth + (2 * $realEnvelope.EnvelopePx))) -and
+        ($contract.RestHomeHeight -eq ($contract.HomeHeight + (2 * $realEnvelope.EnvelopePx)))
+    Add-ControlResult -Number 16 -Ok $envelopeOk -PassText ('idle-envelope derivation: synthetic 3+7=10; real tree envelope=' + $realEnvelope.BobPx + '+' + $realEnvelope.GlowPx + '=' + $realEnvelope.EnvelopePx + ' -> rest away ' + $contract.RestAwayWidth + 'x' + $contract.RestAwayHeight + ' home ' + $contract.RestHomeWidth + 'x' + $contract.RestHomeHeight + '; missing keyframe / unparseable blur / empty text refused by name - non-vacuous (not hardcoded)') -FailText ('idle-envelope control red: syn=[' + $synEnvelope.Ok + ' ' + $synEnvelope.BobPx + '+' + $synEnvelope.GlowPx + '=' + $synEnvelope.EnvelopePx + '] noGlow=[' + $noGlow.Ok + ' ' + $noGlow.Error + '] noShadow=[' + $noShadow.Ok + ' ' + $noShadow.Error + '] empty=[' + $emptyEnvelope.Ok + '] real=[' + $realEnvelope.Ok + ' ' + $realEnvelope.EnvelopePx + ' err=' + $realEnvelope.Error + '] contract=[' + $contract.IdleEnvelopePx + ' restAway=' + $contract.RestAwayWidth + 'x' + $contract.RestAwayHeight + ']')
+
+    # 17. ROUND-4 DECLARED-FOOTPRINT REST-CONTROL POSITIVE (G-522 / G-509): the
+    #     correctly-timed cycle PLUS a rest beat confined inside ONE declared
+    #     avatar footprint window - the 10x10 marker shifted 1 px in the pre band
+    #     (t=-100) and in the settled band (t=1800) -> diff 20 px >= floor 16,
+    #     changed-pixel bbox 11x10 - reads CONTROL_PRE=ok / CONTROL_SETTLED=ok
+    #     when the footprint window accepts 11x10, and every other clause stays
+    #     green. Proves the relaxation is deliberate and bounded (not < floor).
+    $restBeatFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'correct800'
+    $solid64 = [QaMotion.Diff]::NewSolidFrame(64, 64, [byte]16, [byte]16, [byte]16)
+    for ($i = 0; $i -lt $restBeatFrames.Count; $i++) {
+        $tt = [double]$restBeatFrames[$i].T
+        if (([Math]::Abs($tt - (-100.0)) -lt 0.0001) -or ([Math]::Abs($tt - 1800.0) -lt 0.0001)) {
+            $ph = Get-SyntheticPhase -T $tt -Mode 'correct800' -Plan $synPlan
+            $bx = 4 + (($ph % 20) * 2) + 1
+            $by = 4 + (($ph % 20) * 1)
+            $restBeatFrames[$i].Data = [QaMotion.Diff]::WithBlock($solid64, 64, 64, $bx, $by, 10, 10, [byte]220, [byte]140, [byte]40)
+        }
+    }
+    $evalConfinedBeat = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $restBeatFrames -RestFootprintW 11 -RestFootprintH 10
+    $restBeatConfinedOk = $true
+    foreach ($p in @($evalConfinedBeat.Pairs)) {
+        if ((([string]$p.Band -eq 'pre') -or ([string]$p.Band -eq 'settled')) -and ([int]$p.DiffPx -ge $synFloor)) {
+            if (-not [bool]$p.Confined) { $restBeatConfinedOk = $false }
+        }
+    }
+    $confinedBeatOk = $evalConfinedBeat.Ok -and
+        ($evalConfinedBeat.PreControl -eq 'ok') -and ($evalConfinedBeat.SettledControl -eq 'ok') -and
+        ($evalConfinedBeat.PreMaxDiffPx -ge $synFloor) -and ($evalConfinedBeat.SettledMaxDiffPx -ge $synFloor) -and
+        ($evalConfinedBeat.PreMaxBBoxW -eq 11) -and ($evalConfinedBeat.PreMaxBBoxH -eq 10) -and
+        ($evalConfinedBeat.SettledMaxBBoxW -eq 11) -and ($evalConfinedBeat.SettledMaxBBoxH -eq 10) -and
+        ($evalConfinedBeat.OutMidMinDiffPx -ge $synFloor) -and ($evalConfinedBeat.InMidMinDiffPx -ge $synFloor) -and
+        $restBeatConfinedOk
+    Add-ControlResult -Number 17 -Ok $confinedBeatOk -PassText ('declared-footprint rest control: confined rest beats (pre diff=' + $evalConfinedBeat.PreMaxDiffPx + ' bbox=' + $evalConfinedBeat.PreMaxBBoxW + 'x' + $evalConfinedBeat.PreMaxBBoxH + ', settled diff=' + $evalConfinedBeat.SettledMaxDiffPx + ' bbox=' + $evalConfinedBeat.SettledMaxBBoxW + 'x' + $evalConfinedBeat.SettledMaxBBoxH + ') inside the 11x10 footprint read CONTROL_PRE=' + $evalConfinedBeat.PreControl + ' CONTROL_SETTLED=' + $evalConfinedBeat.SettledControl + ' and PASS (mid bands stay >= floor ' + $synFloor + ') - positive boundary') -FailText ('confined-rest-beat positive control red: ok=' + $evalConfinedBeat.Ok + ' pre=' + $evalConfinedBeat.PreControl + '(diff ' + $evalConfinedBeat.PreMaxDiffPx + ' bbox ' + $evalConfinedBeat.PreMaxBBoxW + 'x' + $evalConfinedBeat.PreMaxBBoxH + ') settled=' + $evalConfinedBeat.SettledControl + '(diff ' + $evalConfinedBeat.SettledMaxDiffPx + ' bbox ' + $evalConfinedBeat.SettledMaxBBoxW + 'x' + $evalConfinedBeat.SettledMaxBBoxH + ') outMid=' + $evalConfinedBeat.OutMidMinDiffPx + ' inMid=' + $evalConfinedBeat.InMidMinDiffPx + ' confined=' + $restBeatConfinedOk + ' reasons=[' + (@($evalConfinedBeat.Reasons) -join ',') + ']')
+
+    # 18. ROUND-4 DECLARED-FOOTPRINT REST-CONTROL NEGATIVE / FALSIFIABILITY
+    #     (G-509): the SAME frames with a footprint window SMALLER than the
+    #     changed-pixel bbox (10x10 < 11x10) redden pre-gesture-control-violated
+    #     AND settled-control-violated while the mid-band gates stay green - the
+    #     rest bands only relax motion CONFINED to one declared avatar footprint
+    #     window, never an unconfined >= floor beat.
+    $evalUnconfinedBeat = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $restBeatFrames -RestFootprintW 10 -RestFootprintH 10
+    $unconfinedViolatedPairs = 0
+    foreach ($p in @($evalUnconfinedBeat.Pairs)) {
+        if ((([string]$p.Band -eq 'pre') -or ([string]$p.Band -eq 'settled')) -and ([int]$p.DiffPx -ge $synFloor) -and (-not [bool]$p.Confined)) {
+            $unconfinedViolatedPairs++
+        }
+    }
+    $unconfinedBeatOk = (-not $evalUnconfinedBeat.Ok) -and
+        ($evalUnconfinedBeat.PreControl -eq 'violated') -and (Test-HasReason -Reasons $evalUnconfinedBeat.Reasons -Code 'pre-gesture-control-violated') -and
+        ($evalUnconfinedBeat.SettledControl -eq 'violated') -and (Test-HasReason -Reasons $evalUnconfinedBeat.Reasons -Code 'settled-control-violated') -and
+        (-not (Test-HasReason -Reasons $evalUnconfinedBeat.Reasons -Code 'out-mid-band-below-floor')) -and
+        (-not (Test-HasReason -Reasons $evalUnconfinedBeat.Reasons -Code 'in-mid-band-below-floor')) -and
+        ($unconfinedViolatedPairs -ge 2) -and
+        $evalConfinedBeat.Ok
+    Add-ControlResult -Number 18 -Ok $unconfinedBeatOk -PassText ('declared-footprint rest control NEGATIVE: the same ' + $unconfinedViolatedPairs + ' rest-band pairs (diff >= ' + $synFloor + ', bbox 11x10) under a 10x10 footprint redden pre-gesture-control-violated + settled-control-violated with mid bands still green - the relaxation is bounded to one declared footprint window') -FailText ('unconfined-rest-beat negative control red: ok=' + $evalUnconfinedBeat.Ok + ' pre=' + $evalUnconfinedBeat.PreControl + ' settled=' + $evalUnconfinedBeat.SettledControl + ' violatedPairs=' + $unconfinedViolatedPairs + ' confinedBeatOk=' + $evalConfinedBeat.Ok + ' reasons=[' + (@($evalUnconfinedBeat.Reasons) -join ',') + ']')
 
     if ($script:stFailed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $script:stPassed + ' controls passed)')
@@ -1601,14 +1899,19 @@ if (-not $contract.Ok) {
     Write-Refusal $contract.Error ('the product motion contract could not be read from the served tree at ' + $repoRootResolved)
 }
 $plan = Get-MotionPlan -Contract $contract
+$idleEnvelopePx = [int]$contract.IdleEnvelopePx
 if ($boxLabel -eq 'home') {
     $boxW = [int]$contract.HomeWidth
     $boxH = [int]$contract.HomeHeight
     $floorPx = [int]$contract.FloorHomePx
+    $restFootprintW = [int]$contract.RestHomeWidth
+    $restFootprintH = [int]$contract.RestHomeHeight
 } else {
     $boxW = [int]$contract.AwayWidth
     $boxH = [int]$contract.AwayHeight
     $floorPx = [int]$contract.FloorAwayPx
+    $restFootprintW = [int]$contract.RestAwayWidth
+    $restFootprintH = [int]$contract.RestAwayHeight
 }
 
 $portInfo = Resolve-BridgePort -ManifestPath $Manifest -ExplicitPort $Port
@@ -1763,13 +2066,13 @@ for ($i = 0; $i -lt $frames.Count; $i++) {
 }
 
 $frameArray = $frames.ToArray()
-$eval = Invoke-MotionEvaluate -Plan $plan -FloorPx $floorPx -Frames $frameArray -BoxCloseAtMs $escapeAtMs
+$eval = Invoke-MotionEvaluate -Plan $plan -FloorPx $floorPx -Frames $frameArray -BoxCloseAtMs $escapeAtMs -RestFootprintW $restFootprintW -RestFootprintH $restFootprintH
 $verdict = 'FAIL'
 $resultToken = 'METRIC_FAIL'
 if ($eval.Ok) { $verdict = 'PASS'; $resultToken = 'OK' }
 
 $selectorText = 'title=[' + $TitleMatch + '] class=[' + $ClassMatch + ']'
-$constantsSource = $contract.ClipsPath + '; ' + $contract.SizesPath + '; ' + $contract.CompanionEntityPath
+$constantsSource = $contract.ClipsPath + '; ' + $contract.SizesPath + '; ' + $contract.CompanionEntityPath + '; ' + $contract.IdleCssPath
 $run = @{
     Action = 'Capture'
     WindowLabel = $WindowLabel
@@ -1797,6 +2100,8 @@ $run = @{
     BoxW = $boxW
     BoxH = $boxH
     FloorPx = $floorPx
+    RestFootprintW = $restFootprintW
+    RestFootprintH = $restFootprintH
     WsUrl = $wsUrl
     OutDir = $outDirResolved
     ReceiptPath = $receiptPath
