@@ -12,11 +12,12 @@
 
 ## 1. The shipped order loop (read as it is — never re-cut to pass)
 
-- [ ] **R-1 — the wireframe surface is untouched.** `apps/ui/src/shared/order/__tests__/
-  orderClassification.test.ts`'s `4 of 4 declared / 4 of 4 executors / 1 app` row is green and
-  BYTE-UNCHANGED. The terminal mount is NOT registered in that file, so `declared` stays 4 there.
-  A rewrite of that row into 5-of-5 is itself a defect: the registry population is
-  registration-scoped and the count must say which mount produced it.
+- [ ] **R-1 — the wireframe surface population is 14 (re-cut by #3467).** `apps/ui/src/shared/order/__tests__/
+  orderClassification.test.ts`'s `14 of 14 declared / 14 of 14 executors / 1 app` row is green
+  (**re-cut #3467** old → new: `4 of 4 declared / 4 of 4 executors / 1 app`, `declared` 4 → 14 after the
+  expanded Wireframe surface). The terminal mount is NOT registered in that file, so `declared` stays
+  **14** there. A rewrite of that row into 15-of-15 or 16-of-16 is still a defect: the registry
+  population is registration-scoped and the count must say which mount produced it.
 - [ ] **R-2 — the grant's only writer is still the user's confirmation.** `confirmGate.test.ts`'s
   `mintOrderGrant is CALLED only from confirmGate.ts` row keeps its two-invocation reading inside
   the gate module (`function` signature + the call inside `confirmOrder`), and the crate-wide
