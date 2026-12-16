@@ -309,8 +309,12 @@ export function clearOrderFlightState(): void {
 }
 
 /**
- * The hook. Mounted ONCE beside `useAppOpenRequests` / `useDoomModeSkill` in the
- * Home tree — the fourth filter on the ONE channel.
+ * The hook. Spec #3465 ST-4 — mounted ONCE per webview from `FredoCompanion`,
+ * behind its single active-host gate (`isActiveCompanionHost`): `main` while
+ * Fredo is home, the hosting application window while he is away (the window
+ * that owns the placement, the app's order surface and the `orderFlight` store
+ * its away composer reads). It is no longer mounted in the Home tree — so
+ * exactly one webview holds the fourth filter on the ONE channel at a time.
  *
  * **The turn's open/close is the SHIPPED generation boundary, not a new timer.**
  * The first `order` selection of a turn opens the accumulation; `llm-done` and

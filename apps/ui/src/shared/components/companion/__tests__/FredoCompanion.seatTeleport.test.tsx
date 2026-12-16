@@ -12,9 +12,11 @@
  * harness (mirrors LauncherShell's seat predicate: interactive seat while ON and
  * home, nothing while away) under jsdom, with `__TAURI_INTERNALS__` absent so the
  * dev branch runs (`IS_TAURI === false`). They prove:
- *   1. Ctrl+right-click at the home seat reaches the SEAT entity, plays the
- *      preserved out(400+50) → in(400+50) sequence, and leaves the seat as the
- *      away OVERLAY at the clamped teleport coordinates — never two avatars;
+ *   1. Spec #3465 ST-3 — Ctrl+right-click at the home seat in `main` is INERT
+ *      (no record, no emit, no motion; Fredo stays home); an ALLOWED app window
+ *      with no entity dispatches locally (dev branch) and mounts the overlay at
+ *      the clamped point (AVATAR_SM 80×80); under Tauri the event path reaches the
+ *      destination entity for the preserved out(800+50) → in(800+50) sequence;
  *   2. after the swap, a further gesture reaches the OVERLAY (the registry
  *      switched to the active surface);
  *   3. when NO entity is mounted in the window (Fredo home in main, gesture fired
@@ -34,6 +36,7 @@ import { getActiveCompanionEntity } from '@/shared/components/companion/Companio
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { AVATAR_HOME_SEAT, AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
 
 // The framer-motion mock needs React.createElement at render time; it is obtained
 // from the test file's React import (evaluated before any test renders).
@@ -81,7 +84,7 @@ vi.mock('framer-motion', () => ({
 // ── Environment pins (jsdom has no layout / is 1024×768 by default) ─────────────
 // The entity measures the avatar wrapper's `offsetWidth/offsetHeight`, so the pin is
 // the SEAT's declared box (spec #3284: the launcher seat is 160×160). The away
-// overlay's own 80×100 box comes from `AVATAR_SEAT.overlay`, and the host's no-entity
+// overlay's own 80×80 (1:1) box comes from `AVATAR_SEAT.overlay` (Spec #3465), and the host's no-entity
 // fallback clamp keeps `AVATAR_SM` (the overlay box, asserted below).
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
@@ -115,6 +118,12 @@ const avatar = (c: HTMLElement): HTMLElement => {
   return el as HTMLElement;
 };
 
+/** Point the window identity at a label (the shipped build reads the Tauri label). */
+function setIdentity(label: string | undefined): void {
+  adapterBridge.setWindowLabel(label === undefined ? undefined : () => label);
+  resetHostingWebviewIdForTests();
+}
+
 let consoleError: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
@@ -133,17 +142,19 @@ beforeEach(() => {
   // #2918 ST-5 — the structured-status transport is now the entity's ONE route.
   adapterBridge.setLlmChatWithStatus(devAdapter.llmChatWithStatus.bind(devAdapter));
   adapterBridge.setListen(() => Promise.resolve(() => {}));
+  setIdentity(undefined);
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  setIdentity(undefined);
   localStorage.clear();
 });
 
 describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
-  it('Ctrl+right-click at the home seat reaches the SEAT and leaves the away overlay at the clamped point', async () => {
+  it('Ctrl+right-click at the home seat in main is INERT — no teleport-out, no overlay, nothing emitted (Spec #3465)', async () => {
     localStorage.setItem('Fredo_companion_visible', 'true');
     // #3287 — suppress the first-run welcome (a returning user); these rows
     // assert seat→away teleport dispatch, not the welcome moment.
@@ -157,94 +168,43 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
     // At home the single rendered avatar is the SEAT (in-flow, position:relative);
     // the away overlay is NOT mounted while Fredo is home.
     await waitFor(() => expect(avatars(container)).toHaveLength(1));
-
-    // #2878 — the gesture dispatches through the module-scoped active-entity
-    // registry (CompanionEntity.tsx:89-101), populated by a PASSIVE effect (:579)
-    // that can flush AFTER the commit the DOM-only waitFor above observes. Arm the
-    // actual dispatch target explicitly — the same discipline crossWindow.test.tsx:125-131
-    // uses for the companion-teleport listener — before the gesture.
     await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('seat'));
 
     const seat = avatar(container);
     expect(seat.style.position).toBe('relative');
     expect(seat.getAttribute('data-state')).toBe('idle');
 
+    const invokeSpy = vi.spyOn(adapterBridge, 'invoke');
     vi.useFakeTimers();
     act(() => {
-      // Ctrl+right-click at (500,400) — window-level handler (FredoCompanion),
-      // dispatched to the ACTIVE entity registered by the seat.
+      // Ctrl+right-click at (500,400) — the home window (`main`) is NOT a teleport
+      // destination: the gesture is inert (no request, no record, no emit, no motion).
       window.dispatchEvent(
         new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 500, clientY: 400 }),
       );
     });
-    // The request reached the SEAT: its leave motion is playing (previously a
-    // silent no-op — the seat was unreachable).
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
-
-    // out (400+50) → the seat hands off on the context teleport: Fredo is away,
-    // the seat is replaced by the away OVERLAY at the clamped point.
-    act(() => {
-      vi.advanceTimersByTime(450);
-    });
-    expect(avatars(container)).toHaveLength(1);
-    const overlay = avatar(container);
-    expect(overlay.style.position).toBe('fixed');
-    // x = clamp(500 − 80, 0, 1024 − 80) = 420; y = clamp(400 − 80, 0, 768 − 100) = 320.
-    // The clamp uses the SEAT's declared 160×160 box (spec #3284 — the source avatar
-    // is the seat; the destination overlay keeps its own 80×100 box).
-    expect(overlay.style.left).toBe('420px');
-    expect(overlay.style.top).toBe('320px');
-
-    // The registry switched to the OVERLAY: a further gesture moves it.
-    //
-    // Spec #3283 — AC-4's committed half: the teleport PAIR must not replace the
-    // motion wrapper or the avatar root. This suite does not stub WebGL2, so the
-    // surface stays on the poster presentation and legitimately reports
-    // `data-avatar-anim="css"` for the whole pair (the `"renderer"` half is pinned
-    // in `CompanionEntity.motionContinuity.test.tsx` with the WebGL2 rig).
-    const wrapperBefore = avatar(container);
-    const rootBefore = container.querySelector<HTMLElement>('[data-avatar-render]');
-    expect(rootBefore).not.toBeNull();
-    expect(wrapperBefore.getAttribute('data-avatar-anim')).toBe('css');
-
-    act(() => {
-      window.dispatchEvent(
-        new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 200, clientY: 200 }),
-      );
-    });
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
-    expect(avatar(container)).toBe(wrapperBefore);
-    expect(container.querySelector('[data-avatar-render]')).toBe(rootBefore);
-    expect(avatar(container).getAttribute('data-avatar-anim')).toBe('css');
-    act(() => {
-      vi.advanceTimersByTime(450);
-    });
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
-    expect(avatar(container)).toBe(wrapperBefore);
-    expect(container.querySelector('[data-avatar-render]')).toBe(rootBefore);
-    expect(avatar(container).getAttribute('data-avatar-anim')).toBe('css');
-    // x = clamp(200 − 80, 0, 1024 − 80) = 120; y = clamp(200 − 80, 0, 768 − 100) = 120.
-    expect(avatar(container).style.left).toBe('120px');
-    expect(avatar(container).style.top).toBe('120px');
-    act(() => {
-      vi.advanceTimersByTime(450);
-    });
     expect(avatar(container).getAttribute('data-state')).toBe('idle');
-    expect(avatars(container)).toHaveLength(1);
+    expect(avatar(container).style.position).toBe('relative');
 
-    // Dev branch: no Tauri broadcast was attempted, console clean.
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(avatars(container)).toHaveLength(1);
+    expect(avatar(container)).toBe(seat);
+    expect(avatar(container).style.position).toBe('relative');
     expect(tauriEvent.emit).not.toHaveBeenCalled();
+    expect(invokeSpy.mock.calls.some(([command]) => command === 'companion_binding_teleport')).toBe(false);
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('dispatches the request itself when NO entity is mounted in this window (cross-window start)', async () => {
+  it('in an ALLOWED app window with NO entity mounted, Ctrl+right-click dispatches locally (dev) — overlay at the clamped point', async () => {
+    setIdentity('app-wireframe');
     localStorage.setItem('Fredo_companion_visible', 'true');
     // #3287 — suppress the first-run welcome (a returning user); these rows
-    // assert seat→away teleport dispatch, not the welcome moment.
+    // assert the allowed-window teleport dispatch, not the welcome moment.
     localStorage.setItem('Fredo_companion_welcome_seen', 'true');
-    // No SeatSlot here: this models a window that is not displaying Fredo (Fredo
-    // sits at the main-window seat) — the host must still dispatch the request so
-    // the cross-window hand-off starts instead of no-op'ing.
+    // No SeatSlot here: this window is not displaying Fredo yet — the host
+    // dispatches the teleport itself so the local (dev) move still lands.
     const { container, getByTestId } = renderWithChakra(
       <CompanionProvider>
         <VisibilityProbe />
@@ -260,14 +220,16 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
       );
     });
     // Dev branch fallback settles the context directly at the clamped point — the
-    // host uses the declared away-overlay box (`AVATAR_SM` 80×100), NOT the seat's
-    // 160×160 (there is no seat mounted in this window to measure).
+    // host uses the declared away-overlay box (`AVATAR_SM` 80×80, #3465 ST-2), NOT
+    // the seat's 160×160 (there is no seat mounted in this window to measure):
+    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 40, 0, 768 − 80) = 360.
     expect(avatars(container)).toHaveLength(1);
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
     expect(overlay.style.left).toBe('460px');
-    expect(overlay.style.top).toBe('350px');
-    expect(AVATAR_SM).toEqual({ width: 80, height: 100 });
+    expect(overlay.style.top).toBe('360px');
+    expect(AVATAR_SM).toEqual({ width: 80, height: 80 });
+    expect(tauriEvent.emit).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
 

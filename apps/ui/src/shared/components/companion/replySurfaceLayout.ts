@@ -56,7 +56,7 @@
  *     NEVER the separation — when no candidate is viable (E5).
  *
  * #3284 — the offset is PER SEAT (`AVATAR_CLEARANCE`): the Home seat's 160 px box
- * has a 7.8 px crown lift, so its placement offset is 24; the away overlay's 80 × 100
+ * has a 7.8 px crown lift, so its placement offset is 24; the away overlay's 80 × 80
  * box keeps the shipped 22. The BOUND is box-independent (14) and does not move.
  *
  * Round-2 supersede: round 1 justified the bound against a "≤ ~5 px per side"
@@ -74,7 +74,6 @@
 
 import {
   AVATAR_HOME_SEAT,
-  AVATAR_SM,
   type FredoAvatarSeat,
 } from '../fredo-avatar/fredoAvatarSizes';
 
@@ -724,7 +723,7 @@ export function computeReplyPlacement(input: ReplyPlacementInput): ReplyPlacemen
   const tier = chooseReplyTier(contentHeightPx);
   const sides = allowBelow ? AWAY_SIDES : SEAT_SIDES;
   // The SEAT owns the facing offset (bound + that seat's motion reserve): 24 at the
-  // 160 px Home seat, the shipped 22 at the 80 × 100 away overlay.
+  // 160 px Home seat, the shipped 22 at the 80 × 80 away overlay.
   const { placementOffset } = avatarClearanceFor(seat);
 
   for (const placement of sides) {
@@ -802,6 +801,14 @@ export function composerMaxHeight(options?: { readonly withOrderTicker?: boolean
 export const COMPOSER_GAP = 8;
 
 /**
+ * The composer's facing offset — the distance between the avatar footprint and
+ * the composer card on the facing axis. The bound clearance wins over the smaller
+ * base gap (`max(8, 14) = 14`), exported as the ONE source for the placement and
+ * the stacked overlay box.
+ */
+export const COMPOSER_FACING_OFFSET = Math.max(COMPOSER_GAP, REPLY_AVATAR_CLEARANCE); // 14
+
+/**
  * Placement input. The region is the SAME four-number contract the reply
  * surface uses (viewport px, already inset by `REPLY_MARGIN`), so the composer
  * and the bubble can never disagree about the safe band.
@@ -817,7 +824,7 @@ export interface ComposerPlacementInput {
 }
 
 export interface ComposerPlacement extends ReplyRect {
-  /** `above` > `right` > `left`; `below` is NEVER returned. */
+  /** `below` > `above` > `right` > `left` — the composer prefers below the avatar. */
   readonly placement: ReplySide;
   /** The facing separation actually applied (≥ `REPLY_AVATAR_CLEARANCE`). */
   readonly clearance: number;
@@ -825,12 +832,12 @@ export interface ComposerPlacement extends ReplyRect {
   readonly scrollable: boolean;
 }
 
-const COMPOSER_SIDES: readonly ReplyPlacement[] = ['above', 'right', 'left'];
-
-/** The facing offset: the bound clearance wins over the smaller base gap. */
-function composerFacingOffset(): number {
-  return Math.max(COMPOSER_GAP, REPLY_AVATAR_CLEARANCE);
-}
+/**
+ * The composer's ranked placements — `below` first (the stacked teleported column:
+ * response above, avatar, composer below). Every side still obeys the never-cover,
+ * clearance, region and `avoid` acceptance rules.
+ */
+const COMPOSER_SIDES: readonly ReplySide[] = ['below', 'above', 'right', 'left'];
 
 function composerBarrier(
   region: ReplyRegion,
@@ -840,29 +847,33 @@ function composerBarrier(
 }
 
 function buildComposerCandidate(
-  placement: ReplyPlacement,
+  placement: ReplySide,
   avatar: ReplyAvatarRect,
   region: ReplyRegion,
   viewport: { readonly width: number; readonly height: number },
   size: { readonly width: number; readonly height: number },
 ): ComposerPlacement {
-  const facing = composerFacingOffset();
+  const facing = COMPOSER_FACING_OFFSET;
   const barrier = composerBarrier(region, viewport);
   const regionWidth = Math.max(0, region.boundsRight - region.boundsLeft);
 
   let widthBudget: number;
-  if (placement === 'above') widthBudget = regionWidth;
+  if (placement === 'above' || placement === 'below') widthBudget = regionWidth;
   else if (placement === 'right') widthBudget = region.boundsRight - (avatar.right + facing);
   else widthBudget = avatar.left - facing - region.boundsLeft;
 
   const heightBudget =
-    placement === 'above' ? avatar.top - facing - region.safeTop : barrier - region.safeTop;
+    placement === 'above'
+      ? avatar.top - facing - region.safeTop
+      : placement === 'below'
+        ? barrier - (avatar.bottom + facing)
+        : barrier - region.safeTop;
 
   const width = Math.max(0, Math.min(size.width, widthBudget));
   const height = Math.max(0, Math.min(size.height, heightBudget));
 
   let left: number;
-  if (placement === 'above') {
+  if (placement === 'above' || placement === 'below') {
     const centred = avatar.left + avatar.width / 2 - width / 2;
     left = clamp(centred, region.boundsLeft, Math.max(region.boundsLeft, region.boundsRight - width));
   } else if (placement === 'right') {
@@ -874,6 +885,8 @@ function buildComposerCandidate(
   let top: number;
   if (placement === 'above') {
     top = avatar.top - facing - height;
+  } else if (placement === 'below') {
+    top = avatar.bottom + facing;
   } else {
     const centred = avatar.top + avatar.height / 2 - height / 2;
     top = clamp(centred, region.safeTop, Math.max(region.safeTop, barrier - height));
@@ -912,17 +925,19 @@ function acceptsComposerCandidate(
 /**
  * The ONE pure composer placement decision (#3120 ST-2 / R-3.3).
  *
- * Ranked `above > right > left` and NEVER `below` (UIUX-D2). Every candidate
- * keeps the facing separation at/above `REPLY_AVATAR_CLEARANCE` (14 px), stays
- * inside the measured region and the viewport, and rejects both the avatar
- * footprint and the visible SpeechBubble rect (`avoid`).
+ * Ranked `below > above > right > left` — the teleported column places the
+ * composer below the avatar (reply above, avatar, composer below). Every
+ * candidate keeps the facing separation at/above `COMPOSER_FACING_OFFSET`
+ * (`max(COMPOSER_GAP, REPLY_AVATAR_CLEARANCE)` = 14 px), stays inside the
+ * measured region and the viewport, and rejects both the avatar footprint and
+ * the visible SpeechBubble rect (`avoid`).
  *
  * Degradation (E5 analogue): when no full-size candidate is viable the module
  * retries with the extent the region can actually afford (height first, then
  * width) — it shrinks the CARD, never the separation — so the composer may
- * scroll but never covers Fredo. The final fallback is still an `above`
- * candidate pinned to the facing edge with whatever extents remain; it never
- * intersects the avatar.
+ * scroll but never covers Fredo. The final fallback is still the top-ranked
+ * (`below`) candidate pinned to the facing edge with whatever extents remain; it
+ * never intersects the avatar.
  */
 export function computeComposerPlacement(input: ComposerPlacementInput): ComposerPlacement {
   const { avatar, region, viewport, size, avoid } = input;
@@ -950,8 +965,8 @@ export function computeComposerPlacement(input: ComposerPlacementInput): Compose
   }
 
   // Enclosed region (never reachable at the shipped 900×600 minimum): keep the
-  // top-ranked placement at the extent the region can afford. Never `below`.
-  const fallback = buildComposerCandidate(COMPOSER_SIDES[0] as ReplyPlacement, avatar, region, viewport, size);
+  // top-ranked placement (`below`) at the extent the region can afford.
+  const fallback = buildComposerCandidate(COMPOSER_SIDES[0] as ReplySide, avatar, region, viewport, size);
   return { ...fallback, scrollable: true };
 }
 
@@ -987,65 +1002,61 @@ export interface OverlayContentParts {
 }
 
 /**
- * The overlay window's CLIENT-AREA box, derived from the parts' INTRINSIC sizes.
+ * The overlay window's CLIENT-AREA box, derived from the parts' INTRINSIC sizes —
+ * the STACKED column: response above, avatar, composer below.
  *
  * The window is `decorationless`, so its client area is the whole window; the
- * painted content (the avatar seat + the open part) fills that area inside the
- * 8 px gutter. This function is the box MODEL: the host passes the result to
- * `inner_size`, then clamps it to `[96 × 116, 576 × 314]` + the target's work
- * area — `clamp_box` stays the ONE clamp, so nothing here clamps.
+ * painted content fills that area inside the 8 px gutter. This function is the
+ * box MODEL: the host passes the result to `inner_size`, then clamps it to
+ * `[96 × 96, 576 × 440]` + the target's work area — `clamp_box` stays the ONE
+ * clamp, so nothing here clamps.
  *
- * Four cases (UI/UX §1; the plan's ST-3R-7 arithmetic):
- *   - no part:            `(avatar.w + 2g, avatar.h + 2g)` → 96 × 116;
- *   - composer open:      `(max(avatar.w, composer.w) + 2g, avatar.h + clearance + composer.h + 2g)`;
- *   - reply card up:      `(max(avatar.w, reply.w) + 2g, avatar.h + clearance + reply.h + 2g)`;
- *   - both up:            `(max(avatar.w + clearance + composer.w, reply.w) + 2g, avatar.h + clearance + max(composer.h, reply.h) + 2g)`
- *                         — the conservative union for a side-placed part.
+ * Declared formula (derived from the actually rendered parts, never a nominal sum):
+ *   - width  = `max(avatar.width, composer?.width ?? 0, reply?.width ?? 0) + 2 * REPLY_MARGIN`
+ *   - height = `REPLY_MARGIN`
+ *            + `(reply ? avatarClearanceFor('overlay').placementOffset + reply.height : 0)`   // 22 + h
+ *            + `avatar.height`                                                                // 80
+ *            + `(composer ? COMPOSER_FACING_OFFSET + composer.height : 0)`                    // 14 + h
+ *            + `REPLY_MARGIN`
+ *
+ * Worked examples (avatar 80 × 80): no part 96 × 96; composer-only at resting
+ * 64 416 × 174; reply-only 256 × 238; reply + composer resting 416 × 316; reply +
+ * max composer (188 with ticker) 416 × 440.
  */
 export function overlayContentBox(parts: OverlayContentParts): OverlayPartSize {
   const gutter = REPLY_MARGIN;
-  const clearance = REPLY_AVATAR_CLEARANCE;
+  const replyOffset = avatarClearanceFor('overlay').placementOffset;
   const { avatar, composer, reply } = parts;
-  if (composer && reply) {
-    return {
-      width: Math.max(avatar.width + clearance + composer.width, reply.width) + gutter * 2,
-      height:
-        avatar.height + clearance + Math.max(composer.height, reply.height) + gutter * 2,
-    };
-  }
-  if (composer) {
-    return {
-      width: Math.max(avatar.width, composer.width) + gutter * 2,
-      height: avatar.height + clearance + composer.height + gutter * 2,
-    };
-  }
-  if (reply) {
-    return {
-      width: Math.max(avatar.width, reply.width) + gutter * 2,
-      height: avatar.height + clearance + reply.height + gutter * 2,
-    };
-  }
-  return {
-    width: avatar.width + gutter * 2,
-    height: avatar.height + gutter * 2,
-  };
+  const width =
+    Math.max(avatar.width, composer?.width ?? 0, reply?.width ?? 0) + gutter * 2;
+  const height =
+    gutter +
+    (reply ? replyOffset + reply.height : 0) +
+    avatar.height +
+    (composer ? COMPOSER_FACING_OFFSET + composer.height : 0) +
+    gutter;
+  return { width, height };
 }
 
 /**
- * The avatar's seat inside the overlay's own client box — the shipped
- * bottom-left gutter cell `(REPLY_MARGIN, boxHeight − AVATAR_SM.height −
- * REPLY_MARGIN)`.
+ * The avatar's seat inside the overlay's own client box — the reply-aware
+ * top-left cell of the stacked column.
  *
- * The SAME formula as the host's `avatar_seat`
- * (`infrastructure/companion_overlay.rs`), so the host's
- * `avatarScreenTopLeft − seat` origin keeps the avatar's SCREEN point fixed as
- * the box grows upward around it. The arrival payload is the FLOOR instance of
- * this cell `(8, 8)`; a grown box re-seats the avatar `boxH − 116` px lower in
- * the window.
+ * `x = REPLY_MARGIN`; `y = REPLY_MARGIN + (reply ? avatarClearanceFor('overlay').placementOffset
+ * + reply.height : 0)` — the avatar sits above the composer and, when a reply is
+ * present, below the reply's 22 px placement offset + height. No reply ⇒ `(8, 8)`;
+ * a 240 × 120 reply ⇒ `(8, 150)`.
+ *
+ * The surface REPORTS this seat (`avatarSeatX`/`avatarSeatY`); the host derives
+ * the window origin from the REPORTED seat (`avatarScreenTopLeft − seat`) so the
+ * avatar's SCREEN point stays fixed as the box grows around it.
  */
-export function overlayAvatarSeat(boxHeight: number): { readonly x: number; readonly y: number } {
+export function overlayAvatarSeat(
+  parts: Pick<OverlayContentParts, 'reply'>,
+): { readonly x: number; readonly y: number } {
+  const replyOffset = avatarClearanceFor('overlay').placementOffset;
   return {
     x: REPLY_MARGIN,
-    y: boxHeight - AVATAR_SM.height - REPLY_MARGIN,
+    y: REPLY_MARGIN + (parts.reply ? replyOffset + parts.reply.height : 0),
   };
 }

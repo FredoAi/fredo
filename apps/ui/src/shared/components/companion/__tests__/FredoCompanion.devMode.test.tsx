@@ -34,7 +34,7 @@
  *
  * Regression invariants (carry-over): the 58 base rects stay byte-identical to the
  * frozen 58-rect expansion — see the shell assertions in the first test); the 250 ms single/double discriminator
- * is exercised; teleport timing (400+50 out / 400+50 in) and the 5 s talk hold are
+ * is exercised; teleport timing (800+50 out / 800+50 in, Spec #3465) and the 5 s talk hold are
  * asserted observably; the Tauri branch (IS_TAURI === true) is NOT exercised here
  * (proven live by Q-9..Q-12). No static `@tauri-apps/api` import is introduced.
  *
@@ -51,6 +51,7 @@ import { FredoCompanion } from '@/shared/components/companion';
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { AVATAR_SM } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
 
 // The framer-motion mock needs React.createElement at render time; it is obtained from
 // the test file's React import (evaluated before any test renders).
@@ -123,9 +124,9 @@ vi.mock('framer-motion', () => ({
 //
 // jsdom reports offsetWidth/offsetHeight = 0 for every element, but the companion's
 // teleport clamp + bubble anchor read the avatar's REAL rendered box via the wrapper
-// (FredoCompanion.tsx:79-85). Pin the sm box (80×100 — AVATAR_SM) so getAvatarSize()
-// reports the same dimensions the live DOM reports. The viewport is pinned to the
-// jsdom default so the clamp math is deterministic and explicit.
+// (FredoCompanion.tsx:79-85). Pin the sm box (80×80 — AVATAR_SM, #3465 ST-2) so
+// getAvatarSize() reports the same dimensions the live DOM reports. The viewport is
+// pinned to the jsdom default so the clamp math is deterministic and explicit.
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
   get: () => AVATAR_SM.width,
@@ -185,6 +186,20 @@ async function renderAwayCompanion() {
   return view;
 }
 
+/** Point the window identity at a label (the shipped build reads the Tauri label). */
+function setIdentity(label: string | undefined): void {
+  adapterBridge.setWindowLabel(label === undefined ? undefined : () => label);
+  resetHostingWebviewIdForTests();
+}
+
+type CompanionApi = ReturnType<typeof useCompanion>;
+let api: CompanionApi;
+
+function ApiProbe() {
+  api = useCompanion();
+  return null;
+}
+
 function avatar(container: HTMLElement): HTMLElement {
   const el = container.querySelector<HTMLElement>('.fredo-companion-avatar');
   expect(el).not.toBeNull();
@@ -222,12 +237,14 @@ beforeEach(() => {
   // (the DevAdapter twin streams the same mock reply and emits the fixed default).
   adapterBridge.setLlmChatWithStatus(devAdapter.llmChatWithStatus.bind(devAdapter));
   adapterBridge.setListen(() => Promise.resolve(() => {}));
+  setIdentity(undefined);
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  setIdentity(undefined);
   localStorage.clear();
 });
 
@@ -332,7 +349,7 @@ describe('FredoCompanion dev branch (Q-18/M10 jsdom evidence)', () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('teleports locally on Ctrl+right-click with zero companion-teleport emit (guarded import never fires)', async () => {
+  it('at home (main) Ctrl+right-click is INERT — no teleport, no emit attempt (Fredo stays put)', async () => {
     const { container } = await renderAwayCompanion();
 
     const start = avatar(container);
@@ -342,39 +359,87 @@ describe('FredoCompanion dev branch (Q-18/M10 jsdom evidence)', () => {
     expect(start.style.left).toBe('300px');
     expect(start.style.top).toBe('200px');
 
-    // Ctrl+right-click at (500,400) — handleMouseDown (FredoCompanion.tsx:200-208)
-    // takes the ELSE (dev) branch: local startTeleportOut, no emit.
+    // Spec #3465 ST-3 — home (`main`) is not a teleport destination: the gesture
+    // is inert in its entirety (no local teleport, no binding record, no emit).
     vi.useFakeTimers();
     act(() => {
       window.dispatchEvent(
         new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 500, clientY: 400 }),
       );
     });
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
-    // Position is unchanged during teleport-out.
-    expect(avatar(container).style.left).toBe('300px');
-    expect(avatar(container).style.top).toBe('200px');
-
-    // Out (400 + 50) → teleport-in at the clamped point (sm 80×100 box):
-    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 50, 0, 768 − 100) = 350.
     act(() => {
-      vi.advanceTimersByTime(450);
-    });
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
-    expect(avatar(container).style.left).toBe('460px');
-    expect(avatar(container).style.top).toBe('350px');
-
-    // In (400 + 50) → idle.
-    act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(1200);
     });
     expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(avatar(container).style.left).toBe('300px');
+    expect(avatar(container).style.top).toBe('200px');
 
     // No Tauri broadcast: the guarded import('@tauri-apps/api/event') was never
     // attempted (module factory never ran) and emit was never called.
     expect(tauriEvent.imported).toBe(false);
     expect(tauriEvent.emit).not.toHaveBeenCalled();
-    // Console-clean across the teleport sequence.
+    // Console-clean across the inert gesture.
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('in an ALLOWED application window Ctrl+right-click teleports locally (host fallback, then the entity out → in) — zero emit', async () => {
+    setIdentity('app-wireframe');
+    localStorage.setItem('Fredo_companion_visible', 'true');
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+    const { container } = renderWithChakra(
+      <CompanionProvider>
+        <ApiProbe />
+        <FredoCompanion />
+      </CompanionProvider>,
+    );
+    await waitFor(() => expect(api.visibleLoaded).toBe(true));
+    expect(container.querySelector('.fredo-companion-avatar')).toBeNull();
+
+    vi.useFakeTimers();
+    // No entity mounted in this allowed app window → the host's own fallback
+    // teleports locally at the clamped point (sm 80×80 box):
+    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 40, 0, 768 − 80) = 360.
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 500, clientY: 400 }),
+      );
+    });
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    expect(overlay.style.left).toBe('460px');
+    expect(overlay.style.top).toBe('360px');
+    expect(overlay.getAttribute('data-state')).toBe('idle');
+
+    // Now the overlay entity is the active surface: a second gesture dispatches
+    // to `requestTeleport`, the allowed label passes, and dev mode plays out → in.
+    // x = clamp(600 − 40, 0, 944) = 560; y = clamp(500 − 40, 0, 688) = 460.
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 600, clientY: 500 }),
+      );
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
+    // Position is unchanged during teleport-out.
+    expect(avatar(container).style.left).toBe('460px');
+    expect(avatar(container).style.top).toBe('360px');
+
+    // Out (800 + 50) → teleport-in at the clamped point.
+    act(() => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
+    expect(avatar(container).style.left).toBe('560px');
+    expect(avatar(container).style.top).toBe('460px');
+
+    // In (800 + 50) → idle.
+    act(() => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+
+    // No Tauri broadcast: the guarded import was never attempted and emit never called.
+    expect(tauriEvent.imported).toBe(false);
+    expect(tauriEvent.emit).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
   });
 

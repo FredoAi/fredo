@@ -15,7 +15,8 @@
  *
  * #3284 — the SEAT is an INPUT (`ReplyPlacementInput.seat`): the Home seat is
  * 160 × 160 and its placement offset is re-derived (14 + 10 = 24); the away overlay
- * keeps the shipped 80 × 100 / 22. The bound itself (14 px) is box-independent.
+ * (1:1 80 × 80 since #3465 ST-2) keeps the shipped 22 offset. The bound itself
+ * (14 px) is box-independent.
  *
  * The legacy anchor-relative `computeReplyGeometry` path (the #2883 contract) is
  * pinned by the untouched `replySurfaceLayout.test.ts`; this suite pins the
@@ -100,7 +101,7 @@ function seatScene(windowW: number, windowH: number, offsetX = 0) {
   };
 }
 
-/** The away overlay: the shipped 80×100 box at the same band top. */
+/** The away overlay: the 1:1 80×80 box at the same band top. */
 function overlayScene(windowW: number, windowH: number) {
   const avatarTop = Math.round(windowH * SEAT_TOP_FRACTION);
   return {
@@ -214,7 +215,7 @@ describe('#2886 — completeAvatarRect (a degenerate box can never collapse the 
         { top: 600, left: 460, right: 460, bottom: 600, width: 0, height: 0 },
         AVATAR_SM,
       ),
-    ).toEqual({ top: 600, left: 460, right: 540, bottom: 700, width: 80, height: 100 });
+    ).toEqual({ top: 600, left: 460, right: 540, bottom: 680, width: 80, height: 80 });
   });
 
   it('returns null for a missing or non-finite rect', () => {
@@ -387,11 +388,11 @@ describe('#3284 — the two shipped viewports at the 160 × 160 Home seat', () =
   });
 });
 
-describe('#3284 AC5 — the away overlay keeps its shipped 80 × 100 / 22 maths', () => {
+describe('#3284 AC5 / #3465 ST-2 — the away overlay keeps its 22 offset at 80 × 80', () => {
   it('places a side reply exactly 22 px from the overlay footprint', () => {
     const { avatar, region, viewport } = overlayScene(900, 600);
     expect(avatar.width).toBe(80);
-    expect(avatar.height).toBe(100);
+    expect(avatar.height).toBe(80);
     const placement = computeReplyPlacement({
       avatar,
       region,
@@ -545,7 +546,7 @@ describe('#2886 — the never-cover invariant holds for every scene (E1/E4/E6)',
   });
 
   it('uses `below` only when the caller allows it (the away overlay)', () => {
-    // The shipped away scene: an 80 × 100 overlay footprint, no room above, and
+    // The shipped away scene: an 80 × 80 overlay footprint, no room above, and
     // both side budgets narrower than the base card (240) — so the legacy `below`
     // rank is the only viable candidate, exactly as before #3284.
     const avatar = avatarAt(660, 100, AVATAR_SM);

@@ -90,7 +90,7 @@ function renderComposer(options: RenderOptions = {}) {
     <CompanionComposer
       surface="overlay"
       focusNonce={0}
-      avatarRect={{ left: 400, top: 400, right: 480, bottom: 500, width: 80, height: 100 }}
+      avatarRect={{ left: 400, top: 400, right: 480, bottom: 480, width: 80, height: 80 }}
       avoidRect={null}
       viewport={{ width: 1024, height: 768 }}
       target={TARGET}
@@ -215,7 +215,7 @@ describe('data-order-capture — the structural reading of the gesture', () => {
       <CompanionComposer
         surface="overlay"
         focusNonce={0}
-        avatarRect={{ left: 400, top: 400, right: 480, bottom: 500, width: 80, height: 100 }}
+        avatarRect={{ left: 400, top: 400, right: 480, bottom: 480, width: 80, height: 80 }}
         avoidRect={null}
         viewport={{ width: 1024, height: 768 }}
         target={TARGET}
@@ -251,7 +251,7 @@ describe('data-order-capture — the structural reading of the gesture', () => {
       <CompanionComposer
         surface="overlay"
         focusNonce={0}
-        avatarRect={{ left: 400, top: 400, right: 480, bottom: 500, width: 80, height: 100 }}
+        avatarRect={{ left: 400, top: 400, right: 480, bottom: 480, width: 80, height: 80 }}
         avoidRect={null}
         viewport={{ width: 1024, height: 768 }}
         target={TARGET}

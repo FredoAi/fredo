@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe('#3210 avatar shell — the production poster path (jsdom has no GPU)', () => {
-  it('renders the poster shell at 80x100 with the state hooks and no SVG', () => {
+  it('renders the poster shell at 80x80 (1:1 overlay, #3465 ST-2) with the state hooks and no SVG', () => {
     const { container } = render(<FredoAvatar size="sm" state="idle" />);
     const shell = root(container);
 
@@ -73,7 +73,7 @@ describe('#3210 avatar shell — the production poster path (jsdom has no GPU)',
     expect(shell.getAttribute('data-avatar-motion')).toBe('play');
     expect(shell.getAttribute('aria-hidden')).toBe('true');
     expect(shell.style.width).toBe('80px');
-    expect(shell.style.height).toBe('100px');
+    expect(shell.style.height).toBe('80px');
 
     // The poster is mounted as a layer; the live-only hooks are absent.
     expect(shell.querySelector('[data-avatar-poster-layer]')).not.toBeNull();

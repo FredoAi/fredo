@@ -74,8 +74,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::Notify;
 
 use crate::applications::screenshot::target::hosting_screen_rect;
@@ -105,28 +106,40 @@ pub const TRACE_TARGET: &str = "fredo::companion_overlay";
 /// never a new event.
 const COMPANION_TELEPORT_EVENT: &str = "companion-teleport";
 
-/// The resting (floor) box the window is created at: the shipped `AVATAR_SM`
-/// 80 × 100 plus 2 × the 8 px `REPLY_MARGIN` gutter (UI/UX §1).
-const OVERLAY_FLOOR_SIZE: (f64, f64) = (96.0, 116.0);
-
-/// The declared worst-case ceiling: `REPLY_MAX_W` 560 + 2 × 8 wide, the composer
-/// box 314 high (UI/UX §1). A box FIXED at this ceiling is refused: a 576 × 314
-/// transparent window resting over a third-party app blocks every click in that
-/// rectangle.
-const OVERLAY_CEILING_SIZE: (f64, f64) = (576.0, 314.0);
-
 /// The shipped 8 px gutter (`REPLY_MARGIN`).
 const OVERLAY_GUTTER: f64 = 8.0;
 
-/// The shipped resting avatar height (`AVATAR_SM.height`).
-const OVERLAY_AVATAR_HEIGHT: f64 = 100.0;
+/// The shipped overlay avatar's height — the 1:1 80 × 80 box (`AVATAR_SM`).
+const OVERLAY_AVATAR_HEIGHT: f64 = 80.0;
 
-/// The avatar's seat inside the overlay's own FLOOR box — the shipped
-/// bottom-left gutter cell `(REPLY_MARGIN, boxHeight − AVATAR_SM.height −
-/// REPLY_MARGIN)` = `(8, 8)` at 96 × 116. The re-addressed arrival payload
-/// carries THIS point (window-local), so the window origin is derived backwards
-/// from where the avatar must land.
-pub const ARRIVAL_SEAT: (f64, f64) = (8.0, 8.0);
+/// The resting (floor) box the window is created at: the stacked column's
+/// avatar + 2 × the 8 px `REPLY_MARGIN` gutter = 96 × 96 (no reply, no composer).
+const OVERLAY_FLOOR_SIZE: (f64, f64) = (
+    OVERLAY_AVATAR_HEIGHT + 2.0 * OVERLAY_GUTTER,
+    OVERLAY_AVATAR_HEIGHT + 2.0 * OVERLAY_GUTTER,
+);
+
+/// The declared worst-case ceiling, derived from the stacked union:
+/// `REPLY_MAX_W` 560 + 2 × 8 wide; height `8 + 22 + 120 + 80 + 14 + 188 + 8` = 440
+/// (gutter + reply offset + reply + avatar + composer facing offset + max composer
+/// with ticker + gutter). A box FIXED at this ceiling is refused: a 576 × 440
+/// transparent window resting over a third-party app blocks every click in that
+/// rectangle.
+const OVERLAY_CEILING_SIZE: (f64, f64) = (576.0, 440.0);
+
+/// The avatar's seat inside the overlay's client box at the FLOOR (no reply part):
+/// the stacked column's top-left gutter cell `(REPLY_MARGIN, REPLY_MARGIN)`. The
+/// surface REPORTS its actual seat (`avatarSeatX`/`avatarSeatY`); this floor cell is
+/// the fallback before the first report and the re-addressed arrival payload's
+/// window-local seat.
+const fn avatar_seat() -> (f64, f64) {
+    (OVERLAY_GUTTER, OVERLAY_GUTTER)
+}
+
+/// The arrival seat = the floor cell `(8, 8)` at the 96 × 96 floor box. The
+/// re-addressed arrival payload carries THIS point (window-local), so the window
+/// origin is derived backwards from where the avatar must land.
+pub const ARRIVAL_SEAT: (f64, f64) = avatar_seat();
 
 /// The trailing-edge coalescing window for the follow tick (≤16 ms, plan §E.5).
 const RETRACK_COALESCE_MS: u64 = 16;
@@ -277,6 +290,10 @@ struct SurfaceReport {
     present: bool,
     /// The composer card is mounted (Spec #3383 ST-3R-9 — the focus edge).
     composer_open: bool,
+    /// The avatar's seat inside the reported box (CSS px), REQUIRED on the wire
+    /// (`avatarSeatX`/`avatarSeatY`). The origin is derived from THIS seat so the
+    /// avatar's screen point stays fixed as the stacked box grows.
+    avatar_seat: (f64, f64),
 }
 
 /// What the show gate decided for one report.
@@ -337,15 +354,6 @@ impl ShowGate {
 struct WorkArea {
     origin: (f64, f64),
     size: (f64, f64),
-}
-
-/// The avatar's seat inside a box of `box_height` — the shipped bottom-left
-/// gutter cell `(REPLY_MARGIN, boxHeight − AVATAR_SM.height − REPLY_MARGIN)`.
-fn avatar_seat(box_height: f64) -> (f64, f64) {
-    (
-        OVERLAY_GUTTER,
-        box_height - OVERLAY_AVATAR_HEIGHT - OVERLAY_GUTTER,
-    )
 }
 
 /// The window origin (LOGICAL px) that puts the avatar's seat on
@@ -447,6 +455,10 @@ struct OverlayRuntime {
     avatar_screen: (f64, f64),
     /// The window's current inner box (logical px).
     box_size: (f64, f64),
+    /// The avatar's seat inside the reported box (CSS px) — stored from the
+    /// accepted surface report (`require`d wire fields) so the follow tick derives
+    /// the origin from the REPORTED seat; the floor cell before the first report.
+    reported_seat: (f64, f64),
     /// The show gate for `generation`.
     gate: ShowGate,
     /// The re-addressed arrival is still OWED for this instance (Spec #3383 ST-3R-3).
@@ -486,6 +498,7 @@ impl OverlayRuntime {
             anchor: (0.0, 0.0),
             avatar_screen: (0.0, 0.0),
             box_size: OVERLAY_FLOOR_SIZE,
+            reported_seat: avatar_seat(),
             gate: ShowGate::new(),
             arrival: ArrivalState::None,
             composer_open: None,
@@ -514,6 +527,7 @@ impl OverlayRuntime {
         self.anchor = anchor;
         self.avatar_screen = avatar_screen;
         self.box_size = box_size;
+        self.reported_seat = avatar_seat();
         self.gate = ShowGate {
             generation,
             painted: false,
@@ -548,6 +562,7 @@ impl OverlayRuntime {
         self.anchor = anchor;
         self.avatar_screen = avatar_screen;
         self.box_size = box_size;
+        self.reported_seat = avatar_seat();
         self.arrival = if self.gate.painted {
             ArrivalState::Immediate
         } else {
@@ -583,6 +598,7 @@ impl OverlayRuntime {
         self.anchor = anchor;
         self.avatar_screen = avatar_screen;
         self.box_size = box_size;
+        self.reported_seat = avatar_seat();
         self.target_focused = target_focused;
     }
 
@@ -618,6 +634,7 @@ impl OverlayRuntime {
                 focus_surface: false,
             };
         }
+        self.reported_seat = report.avatar_seat;
         let announce = self.take_arrival();
         let first_paint = !was_painted;
         // The focus edge is the USER's composer-open transition on an
@@ -940,7 +957,7 @@ fn provisional_geometry(
             let origin = window_origin(
                 avatar_screen,
                 OVERLAY_FLOOR_SIZE,
-                avatar_seat(OVERLAY_FLOOR_SIZE.1),
+                avatar_seat(),
                 scale,
                 work_area(&target),
             );
@@ -1044,7 +1061,7 @@ pub fn show_over_target(app: &AppHandle, hosting_id: &str, seat: (f64, f64)) -> 
     let origin = window_origin(
         avatar_screen,
         box_size,
-        avatar_seat(box_size.1),
+        avatar_seat(),
         scale,
         work_area(&target),
     );
@@ -1290,12 +1307,13 @@ fn schedule_retrack(app: AppHandle) {
 /// Size is NOT re-derived from the target — the box is the surface's reported
 /// painted content ([`apply_surface_report`]).
 fn retrack_once(app: &AppHandle) -> Result<()> {
-    let (hosting, anchor, box_size, generation) = {
+    let (hosting, anchor, box_size, seat, generation) = {
         let runtime = runtime();
         (
             runtime.hosting_id.clone(),
             runtime.anchor,
             runtime.box_size,
+            runtime.reported_seat,
             runtime.generation,
         )
     };
@@ -1316,13 +1334,9 @@ fn retrack_once(app: &AppHandle) -> Result<()> {
         .ok_or_else(|| anyhow!("the target window {label} has no live client rect"))?;
     let scale = target.scale_factor().unwrap_or(1.0);
     let avatar_screen = (rect.x + anchor.0 * scale, rect.y + anchor.1 * scale);
-    let origin = window_origin(
-        avatar_screen,
-        box_size,
-        avatar_seat(box_size.1),
-        scale,
-        work_area(&target),
-    );
+    // The origin is derived from the REPORTED seat (stored at the last accepted
+    // surface report), never recomputed from the box height.
+    let origin = window_origin(avatar_screen, box_size, seat, scale, work_area(&target));
 
     {
         let mut runtime = runtime();
@@ -1440,13 +1454,9 @@ fn apply_surface_report(
         .unwrap_or(1.0);
     let work = target.as_ref().and_then(work_area);
     let box_size = clamp_box(report.width, report.height, work, scale);
-    let origin = window_origin(
-        avatar_screen,
-        box_size,
-        avatar_seat(box_size.1),
-        scale,
-        work,
-    );
+    // The origin follows the REPORTED seat (stored by `apply_report`), so the
+    // avatar's screen point is fixed as the stacked box grows around it.
+    let origin = window_origin(avatar_screen, box_size, report.avatar_seat, scale, work);
     let overlay_focused = overlay.window().is_focused().unwrap_or(false);
 
     let (visible, changed_visibility) = {
@@ -1912,29 +1922,87 @@ fn arm_focus_watchdog(app: AppHandle, generation: u64) {
 /// focuses the overlay only on the closed→open transition of an already-painted
 /// surface and never on the show path.
 ///
+/// `avatar_seat_x`/`avatar_seat_y` are REQUIRED numbers (always sent by the
+/// surface; an absent key is a command-arg decode failure): the avatar's seat
+/// inside the reported stacked box, from which the host derives the window origin
+/// (`avatarScreenTopLeft − seat`) on a resize and on every follow tick.
+///
+/// The arguments are bundled into [`OverlayReportArgs`] (one custom `CommandArg`
+/// reading the FLAT invoke body) so the command keeps a focused argument list
+/// (`clippy::too_many_arguments`) WITHOUT nesting the wire shape.
+///
 /// Granted ONLY to the `companion-overlay` class
 /// (`capabilities/overlay-commands.json`), never to a built-in window.
 #[tauri::command]
-pub fn companion_overlay_ready(
-    app: AppHandle,
+pub fn companion_overlay_ready(app: AppHandle, args: OverlayReportArgs) {
+    apply_surface_report(
+        &app,
+        args.generation,
+        SurfaceReport {
+            width: args.width,
+            height: args.height,
+            present: args.present,
+            composer_open: args.composer_open.unwrap_or(false),
+            avatar_seat: args.avatar_seat,
+        },
+        args.rendered,
+    );
+}
+
+/// The companion overlay report's decoded wire payload — the FLAT invoke body
+/// `{ generation, width, height, present, composerOpen?, rendered?, avatarSeatX,
+/// avatarSeatY }`. Both seat fields are REQUIRED numbers.
+pub struct OverlayReportArgs {
     generation: u64,
     width: f64,
     height: f64,
     present: bool,
     composer_open: Option<bool>,
     rendered: Option<OverlayRenderedFacts>,
-) {
-    apply_surface_report(
-        &app,
-        generation,
-        SurfaceReport {
-            width,
-            height,
-            present,
-            composer_open: composer_open.unwrap_or(false),
-        },
-        rendered,
-    );
+    avatar_seat: (f64, f64),
+}
+
+/// The camelCase JSON shape [`OverlayReportArgs`] is decoded from: `avatar_seat_x`
+/// and `avatar_seat_y` have no default and are not `Option`, so a report that
+/// omits either fails decoding (schema fail, never a box-derived fallback).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayReportWire {
+    generation: u64,
+    width: f64,
+    height: f64,
+    present: bool,
+    composer_open: Option<bool>,
+    rendered: Option<OverlayRenderedFacts>,
+    avatar_seat_x: f64,
+    avatar_seat_y: f64,
+}
+
+/// Decode the flat report body. Shared by the `CommandArg` impl and the unit pins
+/// so the required-seat rule is exercised on the exact production path.
+fn parse_overlay_report(payload: &serde_json::Value) -> Result<OverlayReportArgs, serde_json::Error> {
+    let wire: OverlayReportWire = serde_json::from_value(payload.clone())?;
+    Ok(OverlayReportArgs {
+        generation: wire.generation,
+        width: wire.width,
+        height: wire.height,
+        present: wire.present,
+        composer_open: wire.composer_open,
+        rendered: wire.rendered,
+        avatar_seat: (wire.avatar_seat_x, wire.avatar_seat_y),
+    })
+}
+
+impl<'de, R: Runtime> CommandArg<'de, R> for OverlayReportArgs {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        match command.message.payload() {
+            InvokeBody::Json(payload) => parse_overlay_report(payload).map_err(InvokeError::from_error),
+            InvokeBody::Raw(_) => Err(InvokeError::from_error(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the companion overlay report must be a JSON object",
+            ))),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1947,16 +2015,30 @@ mod tests {
             height,
             present,
             composer_open: false,
+            avatar_seat: avatar_seat(),
         }
     }
 
-    /// A report from a surface whose composer is OPEN.
+    /// A report from a surface whose composer is OPEN (reply absent ⇒ floor seat).
     fn composer_report(width: f64, height: f64) -> SurfaceReport {
         SurfaceReport {
             width,
             height,
             present: true,
             composer_open: true,
+            avatar_seat: avatar_seat(),
+        }
+    }
+
+    /// A report from a surface with a reply present: the avatar's seat is the
+    /// reply-aware cell (`REPLY_MARGIN, REPLY_MARGIN + 22 + replyHeight`).
+    fn reply_report(width: f64, height: f64, present: bool, reply_height: f64) -> SurfaceReport {
+        SurfaceReport {
+            width,
+            height,
+            present,
+            composer_open: false,
+            avatar_seat: (OVERLAY_GUTTER, OVERLAY_GUTTER + 22.0 + reply_height),
         }
     }
 
@@ -1975,7 +2057,7 @@ mod tests {
 
         // A superseded instance's report is refused, and changes nothing.
         assert_eq!(
-            gate.apply_report(6, report(416.0, 314.0, true)),
+            gate.apply_report(6, report(416.0, 316.0, true)),
             ReportDecision::StaleGeneration
         );
         assert!(!gate.open(), "a stale report must not open the gate");
@@ -1986,7 +2068,7 @@ mod tests {
 
         // A FUTURE generation is not the current one either.
         assert_eq!(
-            gate.apply_report(8, report(416.0, 314.0, true)),
+            gate.apply_report(8, report(416.0, 316.0, true)),
             ReportDecision::StaleGeneration
         );
         assert!(!gate.open());
@@ -1994,7 +2076,7 @@ mod tests {
 
         // No overlay (generation 0) accepts no report.
         assert_eq!(
-            gate.apply_report(0, report(416.0, 314.0, true)),
+            gate.apply_report(0, report(416.0, 316.0, true)),
             ReportDecision::StaleGeneration
         );
         assert!(!gate.open());
@@ -2002,7 +2084,7 @@ mod tests {
 
         // Non-vacuity: the CURRENT generation IS accepted and opens the gate.
         assert_eq!(
-            gate.apply_report(7, report(416.0, 314.0, true)),
+            gate.apply_report(7, report(416.0, 316.0, true)),
             ReportDecision::Accepted
         );
         assert!(
@@ -2011,16 +2093,40 @@ mod tests {
         );
         assert_eq!(
             gate.report.map(|adopted| (adopted.width, adopted.height)),
-            Some((416.0, 314.0)),
+            Some((416.0, 316.0)),
             "the current report's box is adopted"
+        );
+        assert_eq!(
+            gate.report.map(|adopted| adopted.avatar_seat),
+            Some(ARRIVAL_SEAT),
+            "the current report's avatar seat is adopted"
         );
 
         // present:false keeps the gate painted but the window must hide.
         assert_eq!(
-            gate.apply_report(7, report(416.0, 314.0, false)),
+            gate.apply_report(7, report(416.0, 316.0, false)),
             ReportDecision::Accepted
         );
         assert!(!gate.open(), "present:false (auto-hidden) hides the window");
+    }
+
+    /// ST-2 (#3465) — the constants are the re-derived stacked column: floor
+    /// 96 × 96, ceiling 576 × 440, avatar height 80, floor seat (8, 8).
+    #[test]
+    fn the_floor_ceiling_and_avatar_height_are_the_stacked_constants() {
+        assert_eq!(OVERLAY_FLOOR_SIZE, (96.0, 96.0));
+        assert_eq!(OVERLAY_CEILING_SIZE, (576.0, 440.0));
+        assert_eq!(OVERLAY_AVATAR_HEIGHT, 80.0);
+        assert_eq!(avatar_seat(), ARRIVAL_SEAT);
+        assert_eq!(ARRIVAL_SEAT, (8.0, 8.0));
+        // The floor box IS the avatar + 2 × gutter, derived rather than nominal.
+        assert_eq!(
+            OVERLAY_FLOOR_SIZE,
+            (
+                OVERLAY_AVATAR_HEIGHT + 2.0 * OVERLAY_GUTTER,
+                OVERLAY_AVATAR_HEIGHT + 2.0 * OVERLAY_GUTTER
+            )
+        );
     }
 
     /// The ST-1 probe leg (f) discriminator: the window origin is
@@ -2032,7 +2138,7 @@ mod tests {
         let rect = (80.0, 80.0);
         let anchor = (120.0, 80.0);
         let avatar_screen = (rect.0 + anchor.0, rect.1 + anchor.1);
-        let seat = avatar_seat(OVERLAY_FLOOR_SIZE.1);
+        let seat = avatar_seat();
         assert_eq!(seat, ARRIVAL_SEAT);
 
         let origin = window_origin(avatar_screen, OVERLAY_FLOOR_SIZE, seat, 1.0, None);
@@ -2064,11 +2170,16 @@ mod tests {
 
     /// The box follows the surface's PAINTED content: never below the resting
     /// box, never at (or beyond) the declared ceiling, and bounded by the
-    /// target's work area.
+    /// target's work area. The stacked examples are the contract operands.
     #[test]
     fn the_box_follows_the_reported_content_between_the_floor_and_the_ceiling() {
-        assert_eq!(clamp_box(96.0, 116.0, None, 1.0), (96.0, 116.0));
-        assert_eq!(clamp_box(416.0, 314.0, None, 1.0), (416.0, 314.0));
+        // Stacked arithmetic: floor 96 × 96; composer-only resting 416 × 174;
+        // reply-only 256 × 238; reply + composer 416 × 316; worst case 416 × 440.
+        assert_eq!(clamp_box(96.0, 96.0, None, 1.0), (96.0, 96.0));
+        assert_eq!(clamp_box(416.0, 174.0, None, 1.0), (416.0, 174.0));
+        assert_eq!(clamp_box(256.0, 238.0, None, 1.0), (256.0, 238.0));
+        assert_eq!(clamp_box(416.0, 316.0, None, 1.0), (416.0, 316.0));
+        assert_eq!(clamp_box(416.0, 440.0, None, 1.0), (416.0, 440.0));
         // Never smaller than the resting box, never larger than the ceiling.
         assert_eq!(clamp_box(10.0, 10.0, None, 1.0), OVERLAY_FLOOR_SIZE);
         assert_eq!(clamp_box(900.0, 900.0, None, 1.0), OVERLAY_CEILING_SIZE);
@@ -2078,13 +2189,13 @@ mod tests {
             origin: (0.0, 0.0),
             size: (300.0, 200.0),
         };
-        assert_eq!(clamp_box(416.0, 314.0, Some(work), 1.0), (300.0, 200.0));
+        assert_eq!(clamp_box(416.0, 440.0, Some(work), 1.0), (300.0, 200.0));
         // ... but never below the floor.
         let tiny = WorkArea {
             origin: (0.0, 0.0),
             size: (40.0, 40.0),
         };
-        assert_eq!(clamp_box(416.0, 314.0, Some(tiny), 1.0), OVERLAY_FLOOR_SIZE);
+        assert_eq!(clamp_box(416.0, 440.0, Some(tiny), 1.0), OVERLAY_FLOOR_SIZE);
     }
 
     /// The origin is clamped so the whole box stays inside the work area.
@@ -2094,11 +2205,11 @@ mod tests {
             origin: (0.0, 0.0),
             size: (1920.0, 1080.0),
         };
-        let seat = avatar_seat(OVERLAY_FLOOR_SIZE.1);
+        let seat = avatar_seat();
 
         // Past the right/bottom edge: the box stays fully on screen.
         let origin = window_origin((5000.0, 5000.0), OVERLAY_FLOOR_SIZE, seat, 1.0, Some(work));
-        assert_eq!(origin, (1920.0 - 96.0, 1080.0 - 116.0));
+        assert_eq!(origin, (1920.0 - 96.0, 1080.0 - 96.0));
 
         // Past the top/left edge.
         let origin = window_origin((-500.0, -500.0), OVERLAY_FLOOR_SIZE, seat, 1.0, Some(work));
@@ -2113,6 +2224,130 @@ mod tests {
         assert_eq!(origin.0, -1920.0);
     }
 
+    /// ST-2 (#3465) — the reported seat is stored on the runtime and drives the
+    /// origin: a reply pushes the avatar down inside the box (8, 150), and the
+    /// window origin moves up by the same amount so the avatar's screen point
+    /// stays fixed. The stale-generation path must not overwrite the stored seat.
+    #[test]
+    fn a_reported_seat_is_stored_and_used_for_the_origin() {
+        let mut runtime = OverlayRuntime::new();
+        runtime.begin(
+            3,
+            "installed-fixture",
+            (120.0, 80.0),
+            (200.0, 160.0),
+            OVERLAY_FLOOR_SIZE,
+            true,
+        );
+        assert_eq!(runtime.reported_seat, ARRIVAL_SEAT);
+
+        let received = runtime.apply_report(3, reply_report(416.0, 316.0, true, 120.0));
+        assert!(received.accepted);
+        assert_eq!(runtime.reported_seat, (8.0, 150.0));
+
+        // A stale report must not overwrite the reported seat.
+        let stale = runtime.apply_report(9, report(96.0, 96.0, true));
+        assert!(!stale.accepted);
+        assert_eq!(runtime.reported_seat, (8.0, 150.0));
+
+        // The origin derives from the REPORTED seat: the avatar's screen point is
+        // fixed, and it differs from the floor-seat origin.
+        let avatar_screen = (480.0, 300.0);
+        let origin = window_origin(avatar_screen, (416.0, 316.0), runtime.reported_seat, 1.0, None);
+        assert_eq!(origin, (472.0, 150.0));
+        assert_eq!(
+            (
+                origin.0 + runtime.reported_seat.0,
+                origin.1 + runtime.reported_seat.1
+            ),
+            avatar_screen
+        );
+        assert_ne!(
+            origin.1,
+            window_origin(avatar_screen, (416.0, 316.0), ARRIVAL_SEAT, 1.0, None).1
+        );
+    }
+
+    /// Is `name` a REQUIRED `f64` parameter in a command signature (never `Option`)?
+    fn required_f64_param(signature: &str, name: &str) -> bool {
+        signature.contains(&format!("{name}: f64"))
+            && !signature.contains(&format!("{name}: Option"))
+    }
+
+    /// ST-2 (#3465) — the `companion_overlay_ready` command requires the seat
+    /// fields: an absent key fails the flat report decode (schema fail), so the
+    /// host can never fall back to a bottom-left cell derived from the box height.
+    #[test]
+    fn the_ready_command_requires_the_avatar_seat_fields() {
+        const SOURCE: &str =
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/infrastructure/companion_overlay.rs"));
+        // The command carries the bundled flat args (never a long parameter list).
+        assert!(SOURCE.contains("pub fn companion_overlay_ready(app: AppHandle, args: OverlayReportArgs)"));
+        let start = SOURCE
+            .find("struct OverlayReportWire {")
+            .expect("the report wire shape is present");
+        let end = SOURCE[start..]
+            .find('}')
+            .map(|index| start + index)
+            .expect("the wire struct closes");
+        let wire = &SOURCE[start..end];
+        assert!(required_f64_param(wire, "avatar_seat_x"));
+        assert!(required_f64_param(wire, "avatar_seat_y"));
+        // Non-vacuity: an optional seat field reddens the predicate.
+        let planted = "struct OverlayReportWire { avatar_seat_x: Option<f64>, avatar_seat_y: Option<f64> }";
+        assert!(!required_f64_param(planted, "avatar_seat_x"));
+        assert!(!required_f64_param(planted, "avatar_seat_y"));
+    }
+
+    /// ST-2 (#3465) — the flat report decode: the seat keys are present on the wire
+    /// and read into the report; omitting either seat key FAILS the decode.
+    #[test]
+    fn the_report_decode_requires_the_avatar_seat_keys() {
+        let full = serde_json::json!({
+            "generation": 3,
+            "width": 416.0,
+            "height": 316.0,
+            "present": true,
+            "composerOpen": true,
+            "rendered": null,
+            "avatarSeatX": 8.0,
+            "avatarSeatY": 150.0,
+        });
+        let decoded = parse_overlay_report(&full).expect("a complete report decodes");
+        assert_eq!(decoded.generation, 3);
+        assert_eq!((decoded.width, decoded.height), (416.0, 316.0));
+        assert!(decoded.present);
+        assert_eq!(decoded.composer_open, Some(true));
+        assert_eq!(decoded.avatar_seat, (8.0, 150.0));
+
+        let mut missing_x = full.clone();
+        missing_x.as_object_mut().expect("object").remove("avatarSeatX");
+        assert!(
+            parse_overlay_report(&missing_x).is_err(),
+            "an absent avatarSeatX must fail the decode"
+        );
+        let mut missing_y = full.clone();
+        missing_y.as_object_mut().expect("object").remove("avatarSeatY");
+        assert!(
+            parse_overlay_report(&missing_y).is_err(),
+            "an absent avatarSeatY must fail the decode"
+        );
+
+        // The optional composerOpen / rendered keys stay optional (absent = None).
+        let minimal = serde_json::json!({
+            "generation": 4,
+            "width": 96.0,
+            "height": 96.0,
+            "present": false,
+            "avatarSeatX": 8.0,
+            "avatarSeatY": 8.0,
+        });
+        let minimal = parse_overlay_report(&minimal).expect("the optional keys may be absent");
+        assert_eq!(minimal.composer_open, None);
+        assert!(minimal.rendered.is_none());
+        assert_eq!(minimal.avatar_seat, (8.0, 8.0));
+    }
+
     /// The overlay's own focus is EXCLUDED from the covering test, and a
     /// never-painted / auto-hidden / absent surface is never visible.
     #[test]
@@ -2122,7 +2357,7 @@ mod tests {
         runtime.gate = ShowGate {
             generation: 3,
             painted: true,
-            report: Some(report(96.0, 116.0, true)),
+            report: Some(report(96.0, 96.0, true)),
         };
         runtime.target_focused = false;
         runtime.overlay_focused = false;
@@ -2148,13 +2383,13 @@ mod tests {
         assert!(!runtime.visible(), "an unpainted surface is never shown");
 
         runtime.gate.painted = true;
-        runtime.gate.report = Some(report(96.0, 116.0, false));
+        runtime.gate.report = Some(report(96.0, 96.0, false));
         assert!(
             !runtime.visible(),
             "auto-hidden (present:false) hides the window"
         );
 
-        runtime.gate.report = Some(report(96.0, 116.0, true));
+        runtime.gate.report = Some(report(96.0, 96.0, true));
         runtime.generation = 0;
         assert!(!runtime.visible(), "no overlay is never visible");
     }
@@ -2182,7 +2417,7 @@ mod tests {
         );
 
         // A stale report is refused AND must not consume the owed arrival.
-        let stale = fresh.apply_report(2, report(96.0, 116.0, true));
+        let stale = fresh.apply_report(2, report(96.0, 96.0, true));
         assert!(!stale.accepted);
         assert!(!stale.announce);
         assert_eq!(
@@ -2192,13 +2427,13 @@ mod tests {
         );
 
         // The FIRST accepted report consumes it and opens the gate.
-        let first = fresh.apply_report(3, report(96.0, 116.0, true));
+        let first = fresh.apply_report(3, report(96.0, 96.0, true));
         assert!(first.accepted && first.first_paint && first.announce);
         assert!(fresh.gate.open(), "the first accepted report opens the gate");
         assert_eq!(fresh.arrival, ArrivalState::None);
 
         // A second report does not re-announce.
-        let second = fresh.apply_report(3, report(416.0, 314.0, true));
+        let second = fresh.apply_report(3, report(416.0, 316.0, true));
         assert!(second.accepted);
         assert!(!second.first_paint);
         assert!(!second.announce, "a second report must not re-announce");
@@ -2229,7 +2464,7 @@ mod tests {
             true,
         );
         assert!(reused.take_arrival(), "instance 4's own arrival");
-        let _ = reused.apply_report(4, report(96.0, 116.0, true));
+        let _ = reused.apply_report(4, report(96.0, 96.0, true));
         assert!(reused.gate.open(), "the reused window is painted");
         reused.retarget(
             "installed-fixture",
@@ -2239,7 +2474,7 @@ mod tests {
             true,
         );
         assert_eq!(reused.arrival, ArrivalState::Immediate);
-        let while_immediate = reused.apply_report(4, report(96.0, 116.0, true));
+        let while_immediate = reused.apply_report(4, report(96.0, 96.0, true));
         assert!(
             !while_immediate.announce,
             "an Immediate arrival is announced by the placement, not by a report"
@@ -2380,7 +2615,7 @@ mod tests {
         let full: OverlayRenderedFacts = serde_json::from_value(serde_json::json!({
             "bodyBackground": "rgba(0, 0, 0, 0)",
             "bodyBgToken": "#101010",
-            "avatarRect": { "x": 8, "y": 8, "width": 80, "height": 100 },
+            "avatarRect": { "x": 8, "y": 8, "width": 80, "height": 80 },
             "regionControl": false,
             "micControl": false,
             "orderConfirm": false,
@@ -2392,7 +2627,7 @@ mod tests {
         for expected in [
             "bodyBackground=rgba(0, 0, 0, 0)",
             "bodyBgToken=#101010",
-            "avatar=8.0,8.0,80.0,100.0",
+            "avatar=8.0,8.0,80.0,80.0",
             "regionControl=false",
             "micControl=false",
             "orderConfirm=false",
@@ -2428,23 +2663,23 @@ mod tests {
             OVERLAY_FLOOR_SIZE,
             true,
         );
-        let first = runtime.apply_report(3, report(96.0, 116.0, true));
+        let first = runtime.apply_report(3, report(96.0, 96.0, true));
         assert!(first.accepted && first.first_paint);
         assert!(!first.focus_surface, "the paint gate never focuses");
 
         // The user's open edge: closed → open on the painted surface.
-        let opened = runtime.apply_report(3, composer_report(416.0, 222.0));
+        let opened = runtime.apply_report(3, composer_report(416.0, 174.0));
         assert!(opened.accepted && !opened.first_paint);
         assert!(opened.focus_surface, "the closed→open edge focuses");
 
         // A repeated open never re-fires.
-        let repeated = runtime.apply_report(3, composer_report(416.0, 222.0));
+        let repeated = runtime.apply_report(3, composer_report(416.0, 174.0));
         assert!(!repeated.focus_surface, "a repeated open must not re-focus");
 
         // A close re-arms the edge for the NEXT open.
-        let closed = runtime.apply_report(3, report(96.0, 116.0, true));
+        let closed = runtime.apply_report(3, report(96.0, 96.0, true));
         assert!(!closed.focus_surface);
-        let reopened = runtime.apply_report(3, composer_report(416.0, 222.0));
+        let reopened = runtime.apply_report(3, composer_report(416.0, 174.0));
         assert!(
             reopened.focus_surface,
             "a later closed→open edge focuses again"
@@ -2460,7 +2695,7 @@ mod tests {
             OVERLAY_FLOOR_SIZE,
             true,
         );
-        let fresh_open = fresh.apply_report(4, composer_report(416.0, 222.0));
+        let fresh_open = fresh.apply_report(4, composer_report(416.0, 174.0));
         assert!(fresh_open.first_paint);
         assert!(
             !fresh_open.focus_surface,
@@ -2477,8 +2712,8 @@ mod tests {
             OVERLAY_FLOOR_SIZE,
             true,
         );
-        let _ = stale_runtime.apply_report(5, report(96.0, 116.0, true));
-        let stale = stale_runtime.apply_report(9, composer_report(416.0, 222.0));
+        let _ = stale_runtime.apply_report(5, report(96.0, 96.0, true));
+        let stale = stale_runtime.apply_report(9, composer_report(416.0, 174.0));
         assert!(!stale.accepted && !stale.focus_surface);
         assert_eq!(
             stale_runtime.composer_open,
@@ -2497,7 +2732,7 @@ mod tests {
             OVERLAY_FLOOR_SIZE,
             true,
         );
-        let _ = reused.apply_report(6, report(96.0, 116.0, true));
+        let _ = reused.apply_report(6, report(96.0, 96.0, true));
         reused.retarget(
             "installed-fixture",
             (300.0, 220.0),
@@ -2505,13 +2740,13 @@ mod tests {
             OVERLAY_FLOOR_SIZE,
             true,
         );
-        let after_placement = reused.apply_report(6, composer_report(416.0, 222.0));
+        let after_placement = reused.apply_report(6, composer_report(416.0, 174.0));
         assert!(
             !after_placement.focus_surface,
             "a placement's first report never focuses"
         );
-        let _ = reused.apply_report(6, report(96.0, 116.0, true));
-        let after_placement_edge = reused.apply_report(6, composer_report(416.0, 222.0));
+        let _ = reused.apply_report(6, report(96.0, 96.0, true));
+        let after_placement_edge = reused.apply_report(6, composer_report(416.0, 174.0));
         assert!(
             after_placement_edge.focus_surface,
             "the next closed→open edge focuses"

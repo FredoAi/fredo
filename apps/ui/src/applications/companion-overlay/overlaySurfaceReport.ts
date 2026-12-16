@@ -36,7 +36,10 @@ import {
   GAME_BUBBLE_TESTID,
   REPLY_SURFACE_TESTID,
 } from '../../shared/components/companion/SpeechBubble';
-import { overlayContentBox } from '../../shared/components/companion/replySurfaceLayout';
+import {
+  overlayAvatarSeat,
+  overlayContentBox,
+} from '../../shared/components/companion/replySurfaceLayout';
 
 /** The mounted companion surface's test id — the node whose box is the painted box. */
 const COMPANION_SURFACE_TESTID = 'fredo-companion-surface';
@@ -154,25 +157,37 @@ function readRequestedSize(
 }
 
 /**
- * The overlay window's CLIENT-AREA box: the painted content union + the 8 px
- * gutter.
+ * The overlay window's CLIENT-AREA box + the avatar's seat inside it.
  *
  * # The box model, stated once
  *
  * The overlay window is `decorationless`, so it has NO frame: its OUTER
  * rectangle and its CLIENT AREA (the webview viewport) are the same rectangle.
- * This function returns that CLIENT-AREA size — the value the host passes to
- * `inner_size` — computed as the parts' INTRINSIC union plus the gutter. It is
- * NOT a content-box measurement of a rendered node: a part's rendered rect is
- * clamped to the CURRENT viewport by the placement maths, so at a small window
+ * The box is the STACKED column — response above, avatar, composer below —
+ * computed by `overlayContentBox` from the parts' INTRINSIC sizes plus the
+ * 8 px gutter; the avatar's seat is the reply-aware `overlayAvatarSeat` cell.
+ * Both are computed from ONE read of the parts so the reported box and seat can
+ * never disagree.
+ *
+ * It is NOT a content-box measurement of a rendered node: a part's rendered rect
+ * is clamped to the CURRENT viewport by the placement maths, so at a small window
  * it would echo the window (the defect F-3 records). The parts stamp their
  * REQUESTED sizes (`data-composer-box`, `data-reply-box`), and the avatar
  * contributes its measured footprint (or the declared `AVATAR_SM` box).
  *
  * Fallback: when NO part is measurable (the jsdom fixture / before the surface
- * mounts) the window's own client box is reported, which is the honest floor.
+ * mounts) the window's own client box is reported with the floor seat
+ * `(REPLY_MARGIN, REPLY_MARGIN)`.
  */
-export function readOverlaySurfaceBox(): { width: number; height: number } {
+export interface OverlaySurfaceBox {
+  readonly width: number;
+  readonly height: number;
+  /** CSS px inside the reported box — the avatar's seat (required wire fields). */
+  readonly avatarSeatX: number;
+  readonly avatarSeatY: number;
+}
+
+export function readOverlaySurfaceBox(): OverlaySurfaceBox {
   const avatarElement =
     typeof document === 'undefined'
       ? null
@@ -195,9 +210,22 @@ export function readOverlaySurfaceBox(): { width: number; height: number } {
     composer !== null ||
     reply !== null;
   if (!measurable) {
-    return { width: window.innerWidth, height: window.innerHeight };
+    const floorSeat = overlayAvatarSeat({ reply: null });
+    return {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      avatarSeatX: floorSeat.x,
+      avatarSeatY: floorSeat.y,
+    };
   }
-  return overlayContentBox({ avatar, composer, reply });
+  const box = overlayContentBox({ avatar, composer, reply });
+  const seat = overlayAvatarSeat({ reply });
+  return {
+    width: box.width,
+    height: box.height,
+    avatarSeatX: seat.x,
+    avatarSeatY: seat.y,
+  };
 }
 
 /**
@@ -276,8 +304,13 @@ export function readOverlayRenderedFacts(): OverlayRenderedFacts {
  *
  * `width`/`height` are the window's CLIENT AREA (the webview viewport): for a
  * decorationless window there is no frame, so outer = client area, and the
- * painted content union + the 8 px gutter IS that area (see
+ * stacked painted content + the 8 px gutter IS that area (see
  * `readOverlaySurfaceBox`). The host sizes `inner_size` from it.
+ *
+ * `avatarSeatX`/`avatarSeatY` are REQUIRED (always sent, never optional): the
+ * avatar's seat inside the reported box, computed from the same parts read as
+ * the box. The host derives the window origin from the REPORTED seat so the
+ * avatar's screen point stays fixed as the box grows around it.
  *
  * `composerOpen` is the host's focus edge (ST-3R-9): the composer mounts only on
  * a user click, so the host focuses the overlay on the closed→open transition of
@@ -287,7 +320,7 @@ export function reportOverlaySurface(present: boolean): Promise<void> | null {
   if (!isCompanionOverlayWindow()) return null;
   const generation = overlayGenerationFromSearch(window.location.search);
   if (generation === null) return null;
-  const { width, height } = readOverlaySurfaceBox();
+  const { width, height, avatarSeatX, avatarSeatY } = readOverlaySurfaceBox();
   const rendered = readOverlayRenderedFacts();
   const composerOpen = readOverlayComposerOpen();
   return adapterBridge
@@ -298,6 +331,8 @@ export function reportOverlaySurface(present: boolean): Promise<void> | null {
       present,
       composerOpen,
       rendered,
+      avatarSeatX,
+      avatarSeatY,
     })
     .then(() => undefined)
     .catch((error: unknown) => {

@@ -8,33 +8,31 @@
  * chat panel: no transcript, no history, no persistence, and it adds NO
  * `aria-live` region and NO document-level key listener.
  *
- * Placement is the pure `computeComposerPlacement` decision (ranked
- * `above > right > left`, never `below`), so the card can never cover Fredo or
- * the visible SpeechBubble. The two bound QA hooks on the root
- * (`data-composer-placement`, `data-composer-clearance`) expose the measured
- * decision (F-166).
+ * Placement is the pure `computeComposerPlacement` decision (Spec #3465 ST-2:
+ * ranked `below > above > right > left` — the stacked column puts the input
+ * below the avatar; every candidate still keeps the ≥14 px facing clearance and
+ * never covers Fredo or the visible SpeechBubble). The QA hooks on the root
+ * (`data-composer-box`, `data-composer-placement`, `data-composer-clearance`,
+ * `data-composer-surface`) expose the measured decision (F-166).
+ *
+ * Spec #3465 ST-3 — the CLEAN teleported composer: only the text input, Send,
+ * Close and the conditional order ticker. The retired context row (target chip,
+ * bound badge, region toggle/badge/clear), its constants and its hooks are gone.
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Box, Icon, Text, chakra } from '@chakra-ui/react';
-import { LuArrowUp, LuScan, LuX } from 'react-icons/lu';
+import { Box, Icon, chakra } from '@chakra-ui/react';
+import { LuArrowUp, LuX } from 'react-icons/lu';
 
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { resolveNamedAppMention } from '../../companion/composerTarget';
 import type { CompanionTurnTarget } from '../../companion/composerTarget';
 import { isWholeBinding } from '../../app-intelligibility/companionBinding';
 import type { CompanionBinding } from '../../app-intelligibility/companionBinding';
-import { appLabel } from '../../app-intelligibility/boundTargetCopy';
 import {
   readCompanionBinding,
   subscribeCompanionBinding,
 } from '../../companion/companionBindingStore';
-import {
-  REGION_CLEAR_LABEL,
-  REGION_TOGGLE_COPY,
-  regionSizeLabel,
-} from '../../app-intelligibility/regionCopy';
-import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
 import type { ReplyAvatarRect, ReplyRect } from './replySurfaceLayout';
 import {
   COMPOSER_H,
@@ -70,7 +68,6 @@ import type { CompanionSendResult } from './companionDispatch';
 export const COMPANION_COMPOSER_TESTID = 'fredo-companion-composer';
 export const COMPANION_COMPOSER_INPUT_TESTID = 'fredo-companion-composer-input';
 export const COMPANION_COMPOSER_SUBMIT_TESTID = 'fredo-companion-composer-submit';
-export const COMPANION_COMPOSER_TARGET_TESTID = 'fredo-companion-composer-target';
 export const COMPANION_COMPOSER_DISMISS_TESTID = 'fredo-companion-composer-dismiss';
 
 export const COMPANION_COMPOSER_ARIA_LABEL = 'Tell Fredo what to change';
@@ -78,54 +75,14 @@ export const COMPANION_COMPOSER_INPUT_LABEL = 'Instruction for Fredo';
 export const COMPANION_COMPOSER_PLACEHOLDER = 'Tell Fredo what to change…';
 export const COMPANION_COMPOSER_SUBMIT_LABEL = 'Send instruction';
 export const COMPANION_COMPOSER_DISMISS_LABEL = 'Close instruction box';
-export const COMPANION_COMPOSER_TARGET_PREFIX = 'for ';
-export const COMPANION_COMPOSER_NO_TARGET_COPY = 'No app in front of Fredo';
 
-// ── Spec #3293 ST-3 — the bound-scope badge's bound hooks ────────────────────
+// ── Spec #3465 ST-3 — retired with the context row ──────────────────────────
 //
-// The badge is the SECOND app claim on the context row (the target chip is the
-// first): the chip names THIS turn's addressee, the badge names the STICKY binding
-// the last successful teleport wrote. The discriminator is the PREFIX WORD, never
-// the app name, so `for X` and `bound to X` can never be mistaken for one claim.
-export const COMPANION_COMPOSER_BOUND_PREFIX = 'bound to ';
-/** The badge's testid (the file's established testid convention — not a claim hook). */
-export const COMPANION_COMPOSER_BOUND_TESTID = 'fredo-companion-composer-bound';
-/**
- * The badge's DOM hook: the bound `hostingId`, present ONLY while a WHOLE binding
- * exists (`isWholeBinding`). An ABSENT key is the truthful "no whole binding" —
- * exactly the shipped `COMPANION_SPOKEN_ATTR` conditional-attribute pattern.
- */
-export const COMPANION_BOUND_HOSTING_ATTR = 'data-companion-bound-hosting';
-
-// ── Spec #3246 C3 — the region affordance's bound hooks ──────────────────────
-
-/** The `Point at an area` toggle (the composer's region control). */
-export const COMPANION_COMPOSER_REGION_TESTID = 'fredo-companion-composer-region';
-/** The toggle's accessible name (the bound constant, not a private string). */
-export const COMPANION_COMPOSER_REGION_LABEL = REGION_TOGGLE_COPY;
-/** The attached area's badge (`240 × 180`, CSS px). */
-export const COMPANION_COMPOSER_REGION_BADGE_TESTID = 'fredo-companion-composer-region-badge';
-/** The icon-only Clear control (`Clear the selected area`, G-423). */
-export const COMPANION_COMPOSER_REGION_CLEAR_TESTID = 'fredo-companion-composer-region-clear';
-/**
- * The turn's screen-read scope on the composer root — ALWAYS present, so a
- * refused press leaves a readable `'app'` (the "no silent no-op" proof, §11).
- */
-export const REGION_SCOPE_ATTR = 'data-region-scope';
-/** The attached area's rect (`x,y,w,h` CSS px) — ABSENT when scope is `'app'`. */
-export const REGION_RECT_ATTR = 'data-region-rect';
-
-/**
- * The DOM hook's rect value: `x,y,w,h` in CSS px, ROUNDED for paint. The stored
- * region keeps its sub-pixel precision (the physical conversion starts from it);
- * no assertion may read equality between this and the receipt's physical rect
- * (UI/UX §11 — they are different units at dpr ≠ 1).
- */
-export function regionRectHookValue(region: ScreenRegion): string {
-  return [region.x, region.y, region.width, region.height]
-    .map((value) => Math.round(value))
-    .join(',');
-}
+// The away composer is the CLEAN surface: the target chip, the bound-scope
+// badge and the region toggle/badge/clear controls — with their hooks and
+// exported constants — are ALL removed from the DOM and from this module.
+// `resolveComposerAddressee` stays: the entity's submit path consumes the SAME
+// precedence for the turn's grounding.
 
 // ── Spec #3243 ST-8 — the hold-Space gesture's own copy ──────────────────────
 //
@@ -185,27 +142,24 @@ const COMPOSER_PAD = 4;
 const COMPOSER_ROW_GAP = 4;
 
 /**
- * Spec #3246 C3 — the card's height, DERIVED from the rows it actually paints
+ * Spec #3465 ST-3 — the card's height, DERIVED from the rows it actually paints
  * (G-253: never a nominal sum).
  *
  * The field's own text height plus one `ORDER_TICKER_ROW_H` row and one
- * `COMPOSER_ROW_GAP` per PRESENT extra row (the subject row and the order
- * ticker). A row painted but not charged here is the exact geometry that lays the
- * card out shorter than its content — the card then overlaps Fredo, which is what
- * Q23 exists to reject. Exported so the derivation is pinned directly rather than
- * through a computed-style read (jsdom has no layout).
+ * `COMPOSER_ROW_GAP` when the order ticker is present. The retired context row
+ * is no longer painted or charged: the resting card is `COMPOSER_H` (64 px) and
+ * `COMPOSER_H + ORDER_TICKER_ROW_H + COMPOSER_ROW_GAP` (92 px) with a ticker.
+ * Exported so the derivation is pinned directly rather than through a
+ * computed-style read (jsdom has no layout).
  */
 export function composerBoxHeight(input: {
   readonly textHeight: number;
-  readonly hasSubjectRow: boolean;
   readonly hasTicker: boolean;
 }): number {
-  const extraRows = (input.hasSubjectRow ? 1 : 0) + (input.hasTicker ? 1 : 0);
   return (
     input.textHeight +
     COMPOSER_PAD * 2 +
-    extraRows * ORDER_TICKER_ROW_H +
-    extraRows * COMPOSER_ROW_GAP
+    (input.hasTicker ? ORDER_TICKER_ROW_H + COMPOSER_ROW_GAP : 0)
   );
 }
 
@@ -284,36 +238,6 @@ export interface CompanionComposerProps {
   readonly onUndoOrder?: () => void;
   /** The newest undo record's label, for the control's accessible name. */
   readonly undoLabel?: string | null;
-  /**
-   * Spec #3246 C3 — the attached region for the CURRENT target, or `null`.
-   *
-   * Read from the module store by the entity (the ONE lifetime owner) and passed
-   * down, so this component renders the subject without owning it. The badge, the
-   * Clear control and the `data-region-*` hooks all derive from this one value.
-   */
-  readonly region?: ScreenRegion | null;
-  /** Point mode is armed — the toggle reads `aria-pressed`. */
-  readonly pointing?: boolean;
-  /** Enter/leave point mode. The entity owns the entry checks and the copy. */
-  readonly onTogglePointing?: () => void;
-  /** Clear the attached area (the entity clears the store and announces C-5). */
-  readonly onClearRegion?: () => void;
-  /**
-   * Spec #3383 ST-4 — is the region / screen-scope control offered in THIS window?
-   *
-   * Defaults to `true` (today's behaviour byte-identically). The companion
-   * OVERLAY passes `false`: it holds no `capture_screen_region` grant, so the
-   * toggle (and the attached-area badge/clear pair) is ABSENT rather than a
-   * control that can only refuse. It is an ADDITIVE prop — no other caller
-   * changes.
-   */
-  readonly regionControlAvailable?: boolean;
-  /**
-   * Bumped when the region surface commits: focus returns to the instruction
-   * field (the next act is the order). A counter, not a boolean, so a second
-   * commit re-focuses.
-   */
-  readonly inputFocusNonce?: number;
 }
 
 /**
@@ -413,34 +337,13 @@ export function resolveComposerAddressee(
 }
 
 /**
- * The target chip's rendering of the resolved addressee.
- *
- * A concrete app id (mention / binding / partial binding) resolves its display name
- * through the SAME registry projection the badge uses, with the ONE `that app` belt
- * (`boundTargetCopy.ts` — never a raw id, never a second fallback). The geometry
- * branch keeps the shipped `for X` / `No app in front of Fredo` rendering
- * byte-identical.
+ * Spec #3465 ST-3 — the target chip (and its own rendering helper) is retired
+ * with the context row. `resolveComposerAddressee` above stays: it is the ONE
+ * precedence the entity's submit path consumes for grounding, and the composer
+ * uses its `appId` ONLY to restore focus to the landing app on dismiss.
  */
-function addresseeChip(
-  addressee: ComposerAddressee,
-  apps: readonly { readonly id: string; readonly name: string }[],
-): { appId: string | null; appName: string | null; copy: string } {
-  if (addressee.source === 'geometry') {
-    const { appId, appName } = addressee;
-    if (appId === null || appName === null || appName.trim() === '') {
-      return { appId, appName, copy: COMPANION_COMPOSER_NO_TARGET_COPY };
-    }
-    return { appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
-  }
-  const appName =
-    (addressee.source === 'mention' ? addressee.appName : null) ??
-    apps.find((application) => application.id === addressee.appId)?.name ??
-    appLabel(addressee.appId);
-  return { appId: addressee.appId, appName, copy: `${COMPANION_COMPOSER_TARGET_PREFIX}${appName}` };
-}
 
-/**
- * Return focus to the landing application when the element focused before the
+/** Return focus to the landing application when the element focused before the
  * composer opened is gone. NEVER `body`: the target app frame, then any app
  * root, then the document root (a focusable, non-body fallback).
  */
@@ -461,8 +364,6 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
     surface, focusNonce, avatarRect, avoidRect, viewport, target, onSubmit, onDismiss,
     onAnnounce, voiceUsable = false, busy = false, capture,
     orderFlight, onUndoOrder, undoLabel,
-    region = null, pointing = false, onTogglePointing, onClearRegion, inputFocusNonce = 0,
-    regionControlAvailable = true,
   } = props;
 
   const [value, setValue] = useState('');
@@ -481,33 +382,15 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
   // conditional description exists to prevent.
   const promiseAvailable = voiceUsable && !busy && capture !== undefined;
 
-  // The chip's resolved target (read by `dismiss` for focus restoration, and by
-  // the render below). Declared here so every handler can reference it.
-  //
-  // Spec #3293 ST-3 (UI/UX D-1) — the chip consumes the ONE resolver the submit
-  // path consumes, fed the SAME inputs: the field's text, the geometry default the
-  // entity resolved, and the host-owned binding (SUBSCRIBED, never sampled — a
-  // sampled read would keep claiming a binding a loss event already cleared).
+  // Spec #3465 ST-3 — the dismissed box restores focus to the landing app the
+  // ONE resolver names (the chip that used to render it is retired; the same
+  // precedence the submit path consumes is read here for `appId` only).
   const binding = useSyncExternalStore(
     subscribeCompanionBinding,
     readCompanionBinding,
     readCompanionBinding,
   );
-  const resolvedTarget = addresseeChip(
-    resolveComposerAddressee(value, target, binding),
-    readCompanionAppRefs(),
-  );
-
-  // ── Spec #3246 C3 — the region row's focus hand-off ─────────────────────────
-  //
-  // After a region commits the next act is the ORDER, so focus returns to the
-  // field; a cancel returns it to the toggle. `inputFocusNonce` is the entity's
-  // commit signal (a counter, so every commit re-focuses).
-  const regionToggleRef = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => {
-    if (inputFocusNonce <= 0) return;
-    inputRef.current?.focus();
-  }, [inputFocusNonce]);
+  const resolvedAddressee = resolveComposerAddressee(value, target, binding);
 
   /** Dismiss the box, returning focus to where the user was (never `body`). */
   const dismiss = (): void => {
@@ -521,7 +404,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       previous.focus();
     } else {
       // The landing app frame / an app root / the document root — NEVER `body`.
-      focusLandingApp(resolvedTarget.appId);
+      focusLandingApp(resolvedAddressee.appId);
     }
     onDismiss();
   };
@@ -883,40 +766,15 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
     return () => window.removeEventListener('resize', measureField);
   }, [measureField]);
 
-  const targetCopy = resolvedTarget.copy;
-
   // The ticker consumes one bounded row; the card's measured height includes it,
   // so the placement arithmetic can never put the card on top of Fredo (G-253:
   // derive from the rendered stack, never a nominal sum).
   const hasTicker = orderFlight !== undefined && orderFlight !== null;
 
-  // Spec #3285 — the CONTEXT row (target chip + region control) is the card's
-  // first band and is ALWAYS present: it always names the subject (the resolved
-  // app, or the honest `No app in front of Fredo`). It is therefore charged into
-  // the card height unconditionally (`hasSubjectRow: true`), so a row painted but
-  // not charged can never lay the card out shorter than its content and cover
-  // Fredo (Q23 / G-253, spec #3246 C3).
-  //
-  // The REGION control inside it stays conditional on a resolved target (there is
-  // nothing to scope without one): `hasTarget` gates it, and it is ABSENT (never a
-  // disabled dead control) with no target.
-  const hasTarget = resolvedTarget.appId !== null;
-
-  // Spec #3293 ST-3 / UI/UX D-3 — the bound-scope badge. Its PRESENCE and its DOM
-  // hook share ONE predicate (`isWholeBinding`): "the attribute is absent" has
-  // exactly one meaning — no whole binding (unbound, partial, or pre-hydration).
-  // The text is the app's display name through the SAME projection the chip uses,
-  // with the ONE `that app` belt; the raw `hostingId` is NEVER rendered (a window
-  // label is not user-facing vocabulary) — it travels only in the DOM hook.
-  const wholeBinding = binding !== null && isWholeBinding(binding) ? binding : null;
-  const boundCopy =
-    wholeBinding === null
-      ? null
-      : `${COMPANION_COMPOSER_BOUND_PREFIX}${
-          readCompanionAppRefs().find((application) => application.id === wholeBinding.appId)?.name ??
-          appLabel(wholeBinding.appId)
-        }`;
-  const boxHeight = composerBoxHeight({ textHeight, hasSubjectRow: true, hasTicker });
+  // Spec #3465 ST-3 — the clean card: no context/subject row is painted or
+  // charged, so the height derives from the field and the conditional ticker
+  // only (resting 64 px, 92 px with a ticker).
+  const boxHeight = composerBoxHeight({ textHeight, hasTicker });
   const avatar = avatarRect ?? fallbackAvatar(viewport);
   const placement = computeComposerPlacement({
     avatar,
@@ -953,11 +811,6 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       data-composer-clearance={Math.round(placement.clearance)}
       data-composer-surface={surface}
       data-order-capture={captureState}
-      // Spec #3246 C3 — the region's attachment, ALWAYS present: `'app'` in every
-      // non-selected state is the "no silent no-op" proof (§11). The rect key is
-      // ABSENT for a whole-app turn (G-413), never `null`/`0`.
-      {...{ [REGION_SCOPE_ATTR]: region !== null ? 'region' : 'app' }}
-      {...(region !== null ? { [REGION_RECT_ATTR]: regionRectHookValue(region) } : {})}
       position="fixed"
       left={`${placement.left}px`}
       top={`${placement.top}px`}
@@ -975,145 +828,13 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       // (`var(--accent-primary)22` is invalid CSS — #2770 round 5).
       borderColor={listening ? 'accent.strong' : 'accent.border'}
       borderRadius="md"
-      boxShadow="dialog"
+      boxShadow="shadow.dialog"
     >
-      {/* ── The CONTEXT row (spec #3285) — what the turn acts on ─────────────
-          ALWAYS present: the target chip names the resolved app (or the honest
-          `No app in front of Fredo`), and the region control shares the band. The
-          row is charged into the card height unconditionally (see `boxHeight`),
-          so a painted-but-uncharged row can never cover Fredo (G-253). DOM order
-          is context → input → order, so focus order is region-toggle → textarea →
-          Send → Close → Undo. */}
-      <Box display="flex" alignItems="center" gap="1" height={`${ORDER_TICKER_ROW_H}px`} minWidth={0}>
-        <Text
-          data-testid={COMPANION_COMPOSER_TARGET_TESTID}
-          flex="1"
-          minWidth={0}
-          alignSelf="center"
-          px="2"
-          py="2px"
-          bg="bg.subtle"
-          borderRadius="sm"
-          color="fg.muted"
-          fontSize="11px"
-          lineHeight="16px"
-          lineClamp={1}
-          title={targetCopy}
-        >
-          {targetCopy}
-        </Text>
-
-        {/* Spec #3293 ST-3 — the BOUND-SCOPE badge. A non-flexible sibling INSIDE
-            the shipped 24 px context row (no new row, no new `composerBoxHeight`
-            term): it names the STICKY binding, never this turn's addressee, so the
-            two claims are adjacent and distinguishable by their prefix word. The
-            target chip keeps `flex="1"` and ellipsises first; `maxWidth` is what
-            stops two non-flexible chips starving it to zero. Tokens are the shipped
-            region badge's own pair (`accent.tint` / `accent.border` / `fg.default`) —
-            no new token, no `tint()` alpha-append, and no motion of any kind. */}
-        {wholeBinding !== null && boundCopy !== null ? (
-          <Text
-            data-testid={COMPANION_COMPOSER_BOUND_TESTID}
-            {...{ [COMPANION_BOUND_HOSTING_ATTR]: wholeBinding.hostingId }}
-            flexShrink={0}
-            minWidth={0}
-            maxWidth="45%"
-            alignSelf="center"
-            px="2"
-            py="2px"
-            height="24px"
-            bg="accent.tint"
-            border="1px solid"
-            borderColor="accent.border"
-            borderRadius="sm"
-            color="fg.default"
-            fontSize="11px"
-            lineHeight="24px"
-            lineClamp={1}
-            title={boundCopy}
-          >
-            {boundCopy}
-          </Text>
-        ) : null}
-
-        {hasTarget && regionControlAvailable && (region === null ? (
-          <chakra.button
-            ref={regionToggleRef}
-            type="button"
-            data-testid={COMPANION_COMPOSER_REGION_TESTID}
-            aria-label={COMPANION_COMPOSER_REGION_LABEL}
-            aria-pressed={pointing}
-            onClick={() => onTogglePointing?.()}
-            flexShrink={0}
-            display="flex"
-            alignItems="center"
-            gap="1"
-            px="1"
-            height="24px"
-            borderRadius="sm"
-            border="none"
-            bg="transparent"
-            color="fg.muted"
-            fontSize="11px"
-            lineHeight="24px"
-            cursor="pointer"
-            _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-            _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
-          >
-            <Icon as={LuScan} boxSize="13px" aria-hidden="true" />
-            <Text as="span" lineClamp={1}>{COMPANION_COMPOSER_REGION_LABEL}</Text>
-          </chakra.button>
-        ) : (
-          <>
-            <Box
-              data-testid={COMPANION_COMPOSER_REGION_BADGE_TESTID}
-              flexShrink={0}
-              display="flex"
-              alignItems="center"
-              px="2"
-              height="24px"
-              bg="accent.tint"
-              border="1px solid"
-              borderColor="accent.border"
-              borderRadius="sm"
-              color="fg.default"
-              fontSize="11px"
-              lineHeight="24px"
-              // The APP is in the accessible name because the chip naming it is
-              // a different node (the split-attention guard, UI/UX §2).
-              aria-label={`Area in ${resolvedTarget.appName ?? resolvedTarget.appId}, ${Math.round(region.width)} by ${Math.round(region.height)} pixels`}
-            >
-              {regionSizeLabel(region.width, region.height)}
-            </Box>
-            <chakra.button
-              type="button"
-              data-testid={COMPANION_COMPOSER_REGION_CLEAR_TESTID}
-              aria-label={REGION_CLEAR_LABEL}
-              onClick={() => onClearRegion?.()}
-              flexShrink={0}
-              display="flex"
-              alignItems="center"
-              justifyContent="center"
-              width="24px"
-              height="24px"
-              borderRadius="sm"
-              border="none"
-              bg="transparent"
-              color="fg.muted"
-              cursor="pointer"
-              _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-              _focusVisible={{ outline: '2px solid', outlineColor: 'accent.focusRing', outlineOffset: '2px' }}
-            >
-              <Icon as={LuX} boxSize="12px" aria-hidden="true" />
-            </chakra.button>
-          </>
-        ))}
-      </Box>
-
-      {/* ── The INPUT row (spec #3285) — what I say ──────────────────────────
-          The textarea owns the row; Send (28×28) and Close (28×28) sit beside it.
-          The target chip is NOT a child of this row (it lives in the context row
-          above), so the input no longer competes with the chip for width. */}
+      {/* ── The INPUT row (Spec #3465 ST-3 — the clean composer) ──────────────
+          DOM / focus order: textarea → Send → Close → order ticker. No context
+          row exists: the retired target chip, bound badge and region controls
+          are absent from the DOM (never disabled). The textarea owns the row;
+          Send (28×28) and Close (28×28) sit beside it. */}
       <Box display="flex" alignItems="flex-end" gap="1">
       <chakra.textarea
         ref={inputRef}

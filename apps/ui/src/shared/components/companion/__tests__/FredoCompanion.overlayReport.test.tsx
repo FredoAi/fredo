@@ -103,9 +103,12 @@ function ApiProbe() {
   return null;
 }
 
-/** The floor box the overlay window is created at (96 × 116 logical px). */
+/** The floor box the overlay window is created at (96 × 96 logical px, #3465 ST-2). */
 const FLOOR_WIDTH = 96;
-const FLOOR_HEIGHT = 116;
+const FLOOR_HEIGHT = 96;
+
+/** The floor seat inside the reported stacked box — `(REPLY_MARGIN, REPLY_MARGIN)`. */
+const FLOOR_SEAT = { avatarSeatX: 8, avatarSeatY: 8 };
 
 /** The reply text the mounted surface fixture carries (its length is reported). */
 const FIXTURE_REPLY = 'a reply';
@@ -123,7 +126,6 @@ function OverlayDomFixture() {
     <div>
       <div data-testid="fredo-companion-surface">{FIXTURE_REPLY}</div>
       <div className="fredo-companion-avatar" />
-      <button type="button" data-testid="fredo-companion-composer-region" />
       <span data-testid="fredo-companion-composer-hint-sr">Hold Space to speak</span>
       <div data-testid="fredo-order-confirmation" />
     </div>
@@ -206,13 +208,19 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
         replyTextLength: number;
         activeElement: string | null;
       };
+      avatarSeatX: number;
+      avatarSeatY: number;
     };
     expect(payload).toMatchObject({
       generation: 3,
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       present: true,
+      ...FLOOR_SEAT,
     });
+    // The seat fields are REQUIRED numbers on every report (#3465 ST-2).
+    expect(payload.avatarSeatX).toBe(8);
+    expect(payload.avatarSeatY).toBe(8);
 
     // The RENDERED facts the Tester reads from the host's log — the values the
     // MCP bridge cannot reach in a runtime-created webview.
@@ -221,7 +229,9 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     // jsdom lays out no pixels: the avatar IS mounted, so the field is a measured
     // rect (jsdom's zero rect), never `null`.
     expect(payload.rendered.avatarRect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
-    expect(payload.rendered.regionControl).toBe(true);
+    // Spec #3465 ST-3 — the clean away composer renders NO region control: the
+    // probe still reports the absence fact truthfully.
+    expect(payload.rendered.regionControl).toBe(false);
     expect(payload.rendered.micControl).toBe(true);
     expect(payload.rendered.orderConfirm).toBe(true);
     expect(payload.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
@@ -267,7 +277,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     expect(last.present).toBe(false);
     // The auto-hidden report still carries the rendered facts (the Tester reads
     // them from the host's log line, which this report produces).
-    expect(last.rendered.regionControl).toBe(true);
+    expect(last.rendered.regionControl).toBe(false);
     expect(last.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
   });
 
@@ -282,8 +292,9 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     expect(overlayReports()).toHaveLength(0);
   });
 
-  // Spec #3383 ST-3R-7 / ST-3R-9 — opening the composer re-reports the INTRINSIC
-  // client-area box (not the window echo) and the `composerOpen` focus edge.
+  // Spec #3383 ST-3R-7 / ST-3R-9, re-cut by Spec #3465 ST-2 — opening the composer
+  // re-reports the INTRINSIC stacked client-area box (not the window echo), the
+  // REQUIRED avatar seat fields and the `composerOpen` focus edge.
   it('(e) opening the composer re-reports the intrinsic box and composerOpen:true; closing returns to the floor', async () => {
     setRoute('overlay', '&generation=9');
     renderCompanion();
@@ -293,23 +304,26 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       composerOpen: false,
+      ...FLOOR_SEAT,
     });
 
-    // The user opens the composer: the card mounts with its REQUESTED box.
+    // The user opens the clean composer: the card mounts with its REQUESTED box.
+    // Spec #3465 ST-3 — the resting clean card is 400 × 64 (no context row), so
+    // the stacked box = 8 + 80 + (14 + 64) + 8 = 174 high, max(80, 400) + 16 = 416 wide.
     const card = document.createElement('div');
     card.setAttribute('data-testid', 'fredo-companion-composer');
-    card.setAttribute('data-composer-box', '400x92');
+    card.setAttribute('data-composer-box', '400x64');
     await act(async () => {
       document.body.appendChild(card);
     });
 
     await waitFor(() => expect(overlayReports()).toHaveLength(2));
-    // max(avatar 80, composer 400) + 2 × 8 = 416; 100 + clearance 14 + 92 + 16 = 222.
     expect(overlayReports()[1][1]).toMatchObject({
       width: 416,
-      height: 222,
+      height: 174,
       present: true,
       composerOpen: true,
+      ...FLOOR_SEAT,
     });
 
     // Closing it returns to the resting floor box.
@@ -321,6 +335,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       composerOpen: false,
+      ...FLOOR_SEAT,
     });
   });
 

@@ -3,13 +3,15 @@ import { Portal } from '@chakra-ui/react';
 import { useCompanion } from '../../contexts/CompanionContext';
 import type { CompanionPosition, CompanionState } from '../../contexts/CompanionContext';
 import { SpeechBubble } from './SpeechBubble';
-import { completeAvatarRect, overlayAvatarSeat } from './replySurfaceLayout';
+import { completeAvatarRect, overlayAvatarSeat, REPLY_BASE_H, REPLY_BASE_W } from './replySurfaceLayout';
 import type { ReplyAvatarRect, ReplySurfaceBounds } from './replySurfaceLayout';
 import { TicTacToe } from './features/tictactoe';
 import {
   AVATAR_SEAT,
   AVATAR_SM,
   FredoAvatar,
+  TELEPORT_IN_MS,
+  TELEPORT_OUT_MS,
   avatarSeatForSurface,
   resolveCompanionAvatarState,
   useAvatarParallax,
@@ -58,7 +60,11 @@ import type {
 } from '../../companion/composerTarget';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
 import { getWindowSnapshot } from '../../window-system/windowStore';
-import { isCompanionOverlayWindow, readHostingWebviewId } from '../../window-system/windowIdentity';
+import {
+  isCompanionOverlayWindow,
+  isTeleportDestinationLabel,
+  readHostingWebviewId,
+} from '../../window-system/windowIdentity';
 import { readCompanionGrounding } from '../../companion/grounding';
 import { buildTurnScreenContext, findInWindowAppRoot } from '../../app-intelligibility/screenContext';
 import { buildBoundTurnScreenContext } from '../../app-intelligibility/screenContext';
@@ -155,12 +161,23 @@ type ScreenTurnExtras = {
 };
 
 // ── Animation timing (preserved from the sprite era — do NOT change) ────────
+// Spec #3465 ST-2/ST-3 — the teleport clips own their 800 ms window from the
+// ONE TS source (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS`, re-exported by the shared
+// avatar barrel); idle 800 / talk 500 and the +50 ms settle gap are unchanged.
 export const ANIM_DURATION: Record<CompanionState, number> = {
   'idle':         800,
   'talk':          500,
-  'teleport-out':  400,
-  'teleport-in':   400,
+  'teleport-out':  TELEPORT_OUT_MS,
+  'teleport-in':   TELEPORT_IN_MS,
 };
+
+/**
+ * Spec #3465 ST-3 — the Tic-Tac-Toe game card's declared box (the `SpeechBubble`
+ * game-card tier, 208 × 268). The normal response reply part is the layout
+ * module's base card (`REPLY_BASE_W` × `REPLY_BASE_H`, 240 × 120).
+ */
+const OVERLAY_GAME_CARD_W = 208;
+const OVERLAY_GAME_CARD_H = 268;
 
 // #2854 — status-flow hold durations. These are the EXISTING windows (the joke's
 // 5 s hold and the TicTacToe onDone/outcome 4 s hold) — only the rendered
@@ -822,6 +839,14 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // clears the previous teleport timer first (ownership), and the unmount cleanup
     // clears it beside `clearTimer`.
     const teleportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Spec #3465 ST-3-R1 — the teleport-in settle is EFFECT-OWNED (see the
+    // `[teleportInSeq]` effect below). `startTeleportIn` bumps this monotonic
+    // token; the effect arms `ANIM_DURATION['teleport-in'] + 50` on every new
+    // commit and its cleanup cancels on unmount. StrictMode's mount replay runs
+    // cleanup then the setup again, so the settle is RE-ARMED instead of lost;
+    // the timer still lives in `teleportTimerRef` so the `teleportInFlight()`
+    // flag⟺timer belt reads identically.
+    const [teleportInSeq, setTeleportInSeq] = useState(0);
     // #2917 r2 (FIX-1) — the `working` minimum-visible beat. `workingSinceRef`
     // stamps when the entity OBSERVED the skill selection (`null` ⇒ never observed
     // in this generation); `workingBeatTimerRef` owns the ONE pending
@@ -1270,17 +1295,40 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       setDisplayPos({ x: x ?? 0, y: y ?? 0 });
     }, [x, y]);
 
-    // Spec #3383 ST-3R-8 — the COMPANION-OVERLAY window keeps its avatar in the
-    // bottom-left gutter cell of the window's CURRENT client box. The host
-    // grows/shrinks the window around the fixed avatar SCREEN anchor
-    // (`avatarScreenTopLeft − avatar_seat(boxHeight)`), so when the box height
-    // changes the seat must move with it — otherwise growing the window for the
-    // composer would lift the avatar on screen by `boxH − 116` px. The seat
-    // surface and the built-in windows' away overlay are untouched.
+    // Prefer the live streaming message; fall back to context message.
+    // Strip any model control tokens that may leak through (e.g. <end_of_turn>).
+    // Computed HERE (above the reply-part/seat effects) so the card-presence
+    // predicate below is the SAME one `SpeechBubble` mounts its card under
+    // (`message || children`), and still above every hook and the surface gate.
+    const displayMessage = (streamingMessage ?? message)
+      ?.replace(/<end_of_turn>|<start_of_turn>/g, '').trimEnd() || null;
+
+    // Spec #3465 ST-3 — the reply part the stacked overlay box is built from: the
+    // response SpeechBubble card (240 × 120 base) or the 208 × 268 Tic-Tac-Toe
+    // card, `null` when neither card is on screen. Keyed on presence (never a
+    // fresh object per render), so the seat recomputes when a card appears or
+    // leaves and on resize — never in a loop (AGENTS.md #523).
+    const hasReplyCard = displayMessage != null;
+    const overlayReplyPart = useMemo(
+      () =>
+        showTicTacToe
+          ? { width: OVERLAY_GAME_CARD_W, height: OVERLAY_GAME_CARD_H }
+          : hasReplyCard
+            ? { width: REPLY_BASE_W, height: REPLY_BASE_H }
+            : null,
+      [showTicTacToe, hasReplyCard],
+    );
+
+    // Spec #3383 ST-3R-8 / #3465 ST-2/ST-3 — the COMPANION-OVERLAY window keeps
+    // its avatar at the reply-aware top-left seat of the stacked column. The host
+    // derives the window origin from the REPORTED seat (`avatarSeatX`/`avatarSeatY`)
+    // so the avatar's screen anchor stays fixed as the box grows around it. The
+    // reply part (normal reply 240 × 120, game card 208 × 268, or `null`) moves
+    // the seat down by its 22 px offset + height; presence/resize recompute it.
     useEffect(() => {
       if (surface !== 'overlay' || !isCompanionOverlayWindow()) return;
       const applySeat = () => {
-        const seat = overlayAvatarSeat(window.innerHeight);
+        const seat = overlayAvatarSeat({ reply: overlayReplyPart });
         setDisplayPos((previous) =>
           previous.x === seat.x && previous.y === seat.y ? previous : seat,
         );
@@ -1288,7 +1336,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       applySeat();
       window.addEventListener('resize', applySeat);
       return () => window.removeEventListener('resize', applySeat);
-    }, [surface]);
+    }, [surface, overlayReplyPart]);
 
     // Respond to context animState (message show -> 'talk', hide -> 'idle').
     // Ignore during an active teleport sequence.
@@ -1345,27 +1393,45 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // Spec #3293 ST-3 round 3 (P-1) — this entry owns the teleport timer: clear
       // any previous teleport release before arming this one.
       clearTeleportTimer();
-      // Spec #3383 ST-3R-8 — in the COMPANION-OVERLAY window the avatar is
-      // anchored to the bottom-left gutter cell of the window's CURRENT client
-      // box: the host grows the window UPWARD around the fixed screen anchor, so
-      // the seat must move with the box height (the arrival payload is the FLOOR
-      // instance of the same cell — `(8, 8)` at 96 × 116). The seat surface and
-      // the away overlay inside a BUILT-IN window keep the payload verbatim.
+      // Spec #3383 ST-3R-8 / #3465 ST-2/ST-3 — in the COMPANION-OVERLAY window the
+      // avatar is anchored to the stacked column's reply-aware seat (8 + 80 + 22
+      // + reply height + 14 at the floor; no reply ⇒ `(8, 8)`). The away overlay
+      // inside a BUILT-IN window keeps the payload verbatim.
       const seat =
         surface === 'overlay' && isCompanionOverlayWindow()
-          ? overlayAvatarSeat(typeof window === 'undefined' ? 116 : window.innerHeight)
+          ? overlayAvatarSeat({ reply: overlayReplyPart })
           : dest;
       teleport(seat.x, seat.y);
       setDisplayPos(seat);
       playAnim('teleport-in');
+      // Spec #3465 ST-3-R1 — the settle timer is armed by the `[teleportInSeq]`
+      // effect below, NOT here: an imperative arm inside this callback was
+      // cancelled by React.StrictMode's mount replay (the newly mounted
+      // overlay's simulated unmount runs `clearTeleportTimer`) and never
+      // re-armed, leaving the arrival stuck in `teleport-in` forever. Bumping
+      // the token makes the effect re-run (and re-arm) after the replay.
+      setTeleportInSeq((n) => n + 1);
+    }, [clearTimer, clearTeleportTimer, teleport, playAnim, surface, overlayReplyPart]);
 
+    // Spec #3465 ST-3-R1 — the ONE owner of the teleport-in settle timer.
+    // Effect-owned so a React.StrictMode setup→cleanup→setup replay cancels and
+    // RE-ARMS it (the pattern the composer settle-open below already uses).
+    // Exactly one timer can be live: the setup clears any previous one first and
+    // React runs the cleanup before every re-run; the settle still sets
+    // `isTeleportingRef=false`, `pendingDestRef=null`, plays `idle` and settles
+    // the context state, and the +50 ms gap and ANIM_DURATION are unchanged.
+    useEffect(() => {
+      if (teleportInSeq === 0) return;
+      clearTeleportTimer();
       teleportTimerRef.current = setTimeout(() => {
+        teleportTimerRef.current = null;
         isTeleportingRef.current = false;
         pendingDestRef.current = null;
         playAnim('idle');
         setState('idle');
       }, ANIM_DURATION['teleport-in'] + 50);
-    }, [clearTimer, clearTeleportTimer, teleport, playAnim, setState, surface]);
+      return clearTeleportTimer;
+    }, [teleportInSeq, clearTeleportTimer, playAnim, setState]);
 
     const startTeleportOut = useCallback((dest: { x: number; y: number }) => {
       clearTimer();
@@ -1418,7 +1484,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // Ctrl+right-click — dispatch a teleport REQUEST for THIS window at the
     // clicked position. The host owns the window-level gesture listener; this is
     // the dispatch it invokes (the entity owns the avatar box used for clamping).
-    const requestTeleport = useCallback((clientX: number, clientY: number) => {      // #2853 ST-3: a teleport request is a companion interaction — reset the idle timer.
+    const requestTeleport = useCallback((clientX: number, clientY: number) => {
+      // Spec #3465 ST-3 — apps-only teleport: this window's own label must be an
+      // application window. At home (`main`) or the overlay the request is inert:
+      // no binding record, no emit and no local animation — Fredo stays home.
+      const label = readHostingWebviewId();
+      if (!isTeleportDestinationLabel(label)) return;
+      // #2853 ST-3: a teleport request is a companion interaction — reset the idle timer.
       notifyInteraction();
       // Clamp using the avatar's REAL rendered width AND height (never the old
       // 80x80 frame) so the full sm figure stays on-screen at every edge.
@@ -1434,7 +1506,6 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // surface + the single polite region; it never clears the previous binding
       // (the host leaves it byte-identical).
       if (IS_TAURI) {
-        const label = readHostingWebviewId();
         const size = getAvatarSize();
         void recordTeleportBinding(label, {
           x: target.x + size.width / 2,
@@ -1457,7 +1528,7 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         // Broadcast to all webview windows (including this one)
         import('@tauri-apps/api/event')
           .then(({ emit }) => {
-            emit('companion-teleport', { toWindow: readHostingWebviewId(), x: target.x, y: target.y });
+            emit('companion-teleport', { toWindow: label, x: target.x, y: target.y });
           })
           .catch((error) => {
             // A transport refusal is LOGGED, never an unhandled rejection; the
@@ -2597,14 +2668,6 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       }, 250);
     }, [askForJoke, openComposer, showTicTacToe, notifyInteraction]);
 
-    // Prefer the live streaming message; fall back to context message.
-    // Strip any model control tokens that may leak through (e.g. <end_of_turn>).
-    // #2886 round 2 (F3): computed ABOVE the surface gate so the visibility
-    // reporter below is an UNCONDITIONAL hook (hooks may not sit after an early
-    // return). The gate's own behaviour is unchanged.
-    const displayMessage = (streamingMessage ?? message)
-      ?.replace(/<end_of_turn>|<start_of_turn>/g, '').trimEnd() || null;
-
     // #2886 round 2 (F3) — ONE reporter for "a message surface is on screen".
     // The launcher consumes it to keep the app tiles mounted (and measurable) for
     // the whole reply display. Keyed on `displayMessage != null` — the exact
@@ -2922,17 +2985,6 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
             }}
             // The ticker: the in-flight record, naming the app resolved at submit.
             orderFlight={orderFlight}
-            // Spec #3246 C3 — the attached region (the subject the card names) and
-            // the gesture's control state. The entity owns the store, the copy and
-            // the refusals; the composer paints them.
-            region={attachedRegion}
-            pointing={regionPointing}
-            onTogglePointing={toggleRegionPointing}
-            onClearRegion={clearRegionSelection}
-            // Spec #3383 ST-4 — the overlay holds no `capture_screen_region`
-            // grant, so its composer omits the region/screen-scope control.
-            regionControlAvailable={!isCompanionOverlayWindow()}
-            inputFocusNonce={regionFocusNonce}
             // The Undo control's datum + handler. `undoLabel` is `null` when no
             // record remains, so the control leaves the tree with its record.
             undoLabel={undoLabel}

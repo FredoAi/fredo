@@ -18,7 +18,6 @@ import { useKonamiCode } from '../../../shared/hooks/useKonamiCode';
 import { useSecretCode } from '../../../shared/hooks/useSecretCode';
 import { DOOM_SECRET_CODE, useDoomMode, useDoomModeSkill } from '../../../shared/doom-mode';
 import { useAppOpenRequests } from '../hooks/useAppOpenRequests';
-import { useOrderSkillDispatch } from '../../../shared/order/useOrderSkillDispatch';
 import { useInstalledOrderPopulation } from '../../../shared/app-agent/useInstalledOrderPopulation';
 import { PgRecoveryBanner } from '../../postgres/components/PgRecoveryBanner';
 import type { FredoApplicationClass } from '../../../shared/classes/FredoApplicationClass';
@@ -222,9 +221,11 @@ const HomeDesktop: React.FC<HomeDesktopProps> = ({ registerOpenFeature }) => {
   useDoomModeSkill();
 
   // Spec #3243 ST-8 — the FOURTH filter on the same `llm-skill-call` channel.
-  // It owns only the `order` skill name, so the three shipped filters are
-  // untouched and no second dispatch route exists.
-  useOrderSkillDispatch();
+  // Spec #3465 ST-4 — it is NOT mounted here any more: the order skill listener
+  // lives in the ACTIVE companion host window (`FredoCompanion`'s single
+  // active-host gate), so the hosting application window dispatches orders in
+  // its own placement/flight store and `main` never registers two listeners.
+  // The three filters above and `useInstalledOrderPopulation` stay unchanged.
 
   // Spec #3433 ST-R3-2 — the installed-order population's ONLY production caller:
   // it refreshes the installed store (the run's targetTier/hostingId) and registers

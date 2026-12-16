@@ -7,6 +7,7 @@ export {
   resolveCompanionAvatarState,
 } from './fredoAvatarResolver';
 export type { AvatarSignals } from './fredoAvatarResolver';
+export { TELEPORT_OUT_MS, TELEPORT_IN_MS } from './avatarClips';
 export {
   FREDO_AVATAR_ASPECT_PORTRAIT,
   FREDO_AVATAR_ASPECT_SQUARE,

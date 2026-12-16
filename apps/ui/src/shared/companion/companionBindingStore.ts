@@ -36,7 +36,8 @@
  * The types below MIRROR the Rust contract in
  * `apps/tauri/src-tauri/src/applications/companion_binding/state.rs` — they are a
  * mirror, never a second declaration of the concept. The refusal vocabulary is
- * CLOSED (five members); the copy source
+ * CLOSED (six members, including `homeDestination` — home is not a teleport
+ * destination); the copy source
  * (`app-intelligibility/boundTargetCopy.ts`) carries ONE sentence per non-loss
  * reason.
  */
@@ -53,6 +54,7 @@ export const COMPANION_BINDING_LOST_EVENT = 'companion-binding:lost';
  */
 export type TeleportRefusalReason =
   | 'unknownWindow'
+  | 'homeDestination'
   | 'windowClosed'
   | 'windowMinimized'
   | 'teleportInFlight'

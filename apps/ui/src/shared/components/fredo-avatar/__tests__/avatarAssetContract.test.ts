@@ -17,6 +17,8 @@ import {
   AVATAR_CLIP_TIME_SCALE,
   AVATAR_FRAMING_CLIPS,
   AVATAR_ONE_SHOT_CLIPS,
+  TELEPORT_IN_MS,
+  TELEPORT_OUT_MS,
   isAvatarFramingClip,
   resolveAvatarMotion,
 } from '../avatarClips';
@@ -49,8 +51,8 @@ import {
  *    BIN chunk) — a copied/aliased performance cannot hide behind a distinct name;
  *  - #3224: the camera-fit baseline (`AVATAR_FRAMING_CLIPS`) is exactly the 12
  *    status states, so the 11 emotion poses can never re-frame the shipped figure;
- *  - the two poster passes are 420x525 RGBA rasters (0.800, the aspect of every
- *    shipped avatar box) so `mask-size: 100% 100%` cannot distort them;
+ *  - the two poster passes are 420x525 RGBA rasters (0.800 — the committed art's
+ *    own raster) rendered `contain` inside the seat boxes;
  *  - the model is delivered as a REAL FILE, never inlined: the asset module
  *    derives its URLs from `import.meta.env.BASE_URL` and never mentions a data
  *    URI, a base64 payload or an asset import;
@@ -434,12 +436,16 @@ describe('avatar asset contract — the 23 clips this base plays (#3224)', () =>
     expect(AVATAR_CLIPS.idle.loop).toBe(true);
   });
 
-  it('normalises each one-shot into the shipped 400 ms teleport window', () => {
+  it('normalises each one-shot into the shipped 800 ms teleport window', () => {
+    expect(TELEPORT_OUT_MS).toBe(800);
+    expect(TELEPORT_IN_MS).toBe(800);
     for (const clip of AVATAR_ONE_SHOT_CLIPS) {
       const scale = AVATAR_CLIP_TIME_SCALE[clip];
-      expect(scale).toBeCloseTo(AVATAR_CLIPS[clip].durationSeconds / 0.4, 6);
-      expect(scale).toBeGreaterThan(3);
-      expect(AVATAR_CLIPS[clip].durationSeconds / scale).toBeCloseTo(0.4, 6);
+      const windowSeconds = (clip === 'teleport-out' ? TELEPORT_OUT_MS : TELEPORT_IN_MS) / 1000;
+      expect(windowSeconds).toBe(0.8);
+      expect(scale).toBeCloseTo(AVATAR_CLIPS[clip].durationSeconds / windowSeconds, 6);
+      expect(scale).toBeGreaterThan(1);
+      expect(AVATAR_CLIPS[clip].durationSeconds / scale).toBeCloseTo(windowSeconds, 6);
     }
   });
 });

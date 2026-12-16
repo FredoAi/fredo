@@ -17,7 +17,8 @@
  *    which always wins (the overlay is suspended and handed back).
  *  - One-shots (`AVATAR_ONE_SHOT_CLIPS`) run `LoopOnce` + `clampWhenFinished`, with
  *    `timeScale` from `AVATAR_CLIP_TIME_SCALE` so the authored 1.333 s action
- *    completes inside the shipped 400 ms state window.
+ *    completes inside the shipped teleport window (`TELEPORT_OUT_MS` /
+ *    `TELEPORT_IN_MS` = 800 ms in `avatarClips.ts`).
  *  - On the mixer's `finished` event the renderer resumes the clip of the LATEST
  *    `setState` (`resolveFinishedClip`). If the finished one-shot is itself still
  *    the latest state it stays on its final authored frame — for `teleport-out`
@@ -419,7 +420,8 @@ export async function createAvatarRenderer(
     if (isOneShotClip(clip.name)) {
       action.setLoop(LoopOnce, 1);
       action.clampWhenFinished = true;
-      // Normalise the authored 1.333 s action into the shipped 400 ms window.
+      // Normalise the authored 1.333 s action into the shipped teleport window
+      // (TELEPORT_OUT_MS / TELEPORT_IN_MS = 800 ms, via AVATAR_CLIP_TIME_SCALE).
       action.setEffectiveTimeScale(AVATAR_CLIP_TIME_SCALE[clip.name]);
     }
     actions.set(clip.name, action);
