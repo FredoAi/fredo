@@ -3,11 +3,11 @@
  *
  * The box the overlay reports is `data-composer-box`, stamped from the composer's
  * CURRENT `textHeight`. A pin that feeds `overlayContentBox` constants cannot see
- * the defect this row exists for: at the overlay's 96 × 116 floor the card is
+ * the defect this row exists for: at the overlay's 96 × 96 floor the card is
  * width-clamped to ~80 px, which starves the field to a near-zero content box;
  * its `overflow-wrap: break-word` then stacks the placeholder one character per
  * line and `scrollHeight` latches to the cap — so the stamp reported the LATCHED
- * `400x188` (box 318 → the host's 314 ceiling) with an EMPTY field.
+ * `400x188` (box beyond the host's ceiling) with an EMPTY field.
  *
  * This pin mounts the REAL `CompanionComposer` and reads the stamp, with an
  * `HTMLTextAreaElement.prototype.scrollHeight` oracle that models the browser in
@@ -17,8 +17,9 @@
  * `max(clientHeight, intrinsic)` floor while a height clamp is applied.
  *
  * Rows:
- *   (a) at 96 × 116 the stamp is `400x92` — RED on the pre-fix tree (`400x188`);
- *   (b) at 416 × 314 it stays `400x92`;
+ *   (a) at the 96 × 96 stacked floor the stamp is `400x92` — RED on the pre-fix
+ *       tree (`400x188`);
+ *   (b) at the 416 × 174 composer-only box it stays `400x92`;
  *   (c) a long value stamps `400x188` — the non-vacuity control (growth works);
  *   (d) with an order flight present the resting stamp is `400x120` — the ticker
  *       row is still charged.
@@ -109,7 +110,7 @@ function renderComposer(over: { orderFlight?: OrderFlight | null } = {}) {
     <CompanionComposer
       surface="overlay"
       focusNonce={0}
-      avatarRect={{ left: 8, top: 8, right: 88, bottom: 108, width: 80, height: 100 }}
+      avatarRect={{ left: 8, top: 8, right: 88, bottom: 88, width: 80, height: 80 }}
       avoidRect={null}
       viewport={{ width: window.innerWidth, height: window.innerHeight }}
       target={TARGET}
@@ -124,7 +125,7 @@ const stamp = (card: HTMLElement): string | null => card.getAttribute('data-comp
 
 beforeEach(() => {
   installScrollHeightOracle();
-  setViewport(96, 116);
+  setViewport(96, 96);
 });
 
 afterEach(() => {
@@ -135,8 +136,8 @@ afterEach(() => {
 });
 
 describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12)', () => {
-  it('(a) at a 96 × 116 viewport the stamp is the RESTING box, never the latched cap', async () => {
-    setViewport(96, 116);
+  it('(a) at a 96 × 96 viewport the stamp is the RESTING box, never the latched cap', async () => {
+    setViewport(96, 96);
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 
@@ -145,8 +146,8 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
     expect(stamp(card)).not.toBe('400x188');
   });
 
-  it('(b) at a 416 × 314 viewport it stays the resting box', async () => {
-    setViewport(416, 314);
+  it('(b) at a 416 × 174 viewport (composer-only stacked box) it stays the resting box', async () => {
+    setViewport(416, 174);
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 
@@ -154,7 +155,7 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
   });
 
   it('(c) a long value still GROWS the field (the non-vacuity control)', async () => {
-    setViewport(96, 116);
+    setViewport(96, 96);
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
     await waitFor(() => expect(stamp(card)).toBe('400x92'));
@@ -167,7 +168,7 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
   });
 
   it('(d) an order flight still charges the ticker row', async () => {
-    setViewport(96, 116);
+    setViewport(96, 96);
     const { getByTestId } = renderComposer({ orderFlight: TICKER });
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 

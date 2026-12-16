@@ -39,18 +39,20 @@
   animation: fredo-talk-pulse 0.9s ease-in-out infinite;
 }
 
-/* ── teleport-out: shrink + lift + fade (one-shot 400 ms) ──────────────────── */
+/* ── teleport-out: shrink + lift + fade (one-shot 800 ms — mirrors
+      TELEPORT_OUT_MS in avatarClips.ts) ───────────────────────────────────── */
 @keyframes fredo-teleport-out-motion {
   0%   { transform: scale(1)    translateY(0);    opacity: 1; }
   100% { transform: scale(0.2)  translateY(-6px); opacity: 0; }
 }
 
 .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-out'] {
-  animation: fredo-teleport-out-motion 400ms cubic-bezier(0.55, 0, 1, 0.45) 1 forwards;
+  animation: fredo-teleport-out-motion 800ms cubic-bezier(0.55, 0, 1, 0.45) 1 forwards;
 }
 
-/* ── teleport-in: grow in + settle wobble (one-shot 400 ms, +50 ms settle is
-      the preserved timer gap before idle) ─────────────────────────────────── */
+/* ── teleport-in: grow in + settle wobble (one-shot 800 ms — mirrors
+      TELEPORT_IN_MS in avatarClips.ts; +50 ms settle is the preserved timer gap
+      before idle) ──────────────────────────────────────────────────────────── */
 @keyframes fredo-teleport-in-motion {
   0%   { transform: scale(0.15); opacity: 0; }
   75%  { transform: scale(1);     opacity: 1; }
@@ -59,7 +61,7 @@
 }
 
 .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-in'] {
-  animation: fredo-teleport-in-motion 400ms cubic-bezier(0, 0, 0.2, 1) 1 forwards;
+  animation: fredo-teleport-in-motion 800ms cubic-bezier(0, 0, 0.2, 1) 1 forwards;
 }
 
 /* ── #2854 status flows: whole-element motion on the wrapper only. The overlay
@@ -128,7 +130,7 @@
 }
 
 /* ── Reduced motion: idle bob/glow + talk pulse off; teleport degrades to a
-      pure opacity crossfade (still ~400 ms — timing preserved); the resolved
+      pure opacity crossfade (still 800 ms — timing preserved); the resolved
       state clip is drawn as a single still frame by the renderer. The #2854
       status wrapper motion is suppressed too. Every selector carries the
       `[data-avatar-anim='css']` qualifier for CONSISTENCY only: under reduce the
@@ -147,11 +149,11 @@
   }
 
   .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-out'] {
-    animation: fredo-teleport-out-fade 400ms ease-out 1 forwards;
+    animation: fredo-teleport-out-fade 800ms ease-out 1 forwards;
   }
 
   .fredo-companion-avatar[data-avatar-anim='css'][data-state='teleport-in'] {
-    animation: fredo-teleport-in-fade 400ms ease-out 1 forwards;
+    animation: fredo-teleport-in-fade 800ms ease-out 1 forwards;
   }
 
   /* #2871 ST-3r (UI/UX §4 DR-7 gap): the streaming cursor degrades to a STATIC

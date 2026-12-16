@@ -6,8 +6,8 @@
  * pins (a) the capability probe's ORDER — false on jsdom without a single
  * `getContext` call, so every existing avatar suite keeps a clean console (U-1);
  * (b) the module-level factory override the hook swaps in tests; (c) the 23-state
- * clip contract and the 400 ms one-shot window the renderer normalises into; and
- * (d) the one-shot completion rule.
+ * clip contract and the shipped 800 ms one-shot window (`TELEPORT_OUT_MS` /
+ * `TELEPORT_IN_MS`) the renderer normalises into; and (d) the one-shot completion rule.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,8 @@ import {
   AVATAR_CLIPS,
   AVATAR_CLIP_TIME_SCALE,
   AVATAR_ONE_SHOT_CLIPS,
+  TELEPORT_IN_MS,
+  TELEPORT_OUT_MS,
   resolveAvatarMotion,
   type AvatarClipName,
 } from '../avatarClips';
@@ -37,8 +39,14 @@ import {
   shouldApplyRequestedClip,
 } from '../three/avatarRenderer';
 
-/** `ANIM_DURATION['teleport-out' | 'teleport-in']` — the shipped state window. */
-const SHIPPED_TELEPORT_WINDOW_SECONDS = 0.4;
+/** `ANIM_DURATION['teleport-out' | 'teleport-in']` — the shipped 800 ms state window. */
+const SHIPPED_TELEPORT_WINDOW_SECONDS = 0.8;
+
+/** Each one-shot's declared window, in seconds, derived from the shipped ms constants. */
+const ONE_SHOT_WINDOW_SECONDS: Readonly<Record<'teleport-out' | 'teleport-in', number>> = {
+  'teleport-out': TELEPORT_OUT_MS / 1000,
+  'teleport-in': TELEPORT_IN_MS / 1000,
+};
 
 const ALL_STATES: readonly FredoAvatarState[] = FREDO_AVATAR_STATES;
 const ALL_CLIPS = Object.keys(AVATAR_CLIPS) as AvatarClipName[];
@@ -97,14 +105,22 @@ describe('the 23-state clip contract as the renderer consumes it', () => {
     }
   });
 
-  it('normalises each one-shot into the shipped 400 ms window', () => {
+  it('declares the teleport window as 800 ms from ONE source (TELEPORT_OUT_MS / TELEPORT_IN_MS)', () => {
+    expect(TELEPORT_OUT_MS).toBe(800);
+    expect(TELEPORT_IN_MS).toBe(800);
+    expect(ONE_SHOT_WINDOW_SECONDS).toEqual({ 'teleport-out': 0.8, 'teleport-in': 0.8 });
+  });
+
+  it('normalises each one-shot into the shipped 800 ms window', () => {
     for (const clip of AVATAR_ONE_SHOT_CLIPS) {
-      expect(AVATAR_CLIP_TIME_SCALE[clip] * SHIPPED_TELEPORT_WINDOW_SECONDS).toBeCloseTo(
+      const windowSeconds = ONE_SHOT_WINDOW_SECONDS[clip];
+      expect(windowSeconds).toBe(SHIPPED_TELEPORT_WINDOW_SECONDS);
+      expect(AVATAR_CLIP_TIME_SCALE[clip] * windowSeconds).toBeCloseTo(
         AVATAR_CLIPS[clip].durationSeconds,
         3,
       );
       expect(AVATAR_CLIP_TIME_SCALE[clip]).toBeCloseTo(
-        AVATAR_CLIPS[clip].durationSeconds / SHIPPED_TELEPORT_WINDOW_SECONDS,
+        AVATAR_CLIPS[clip].durationSeconds / windowSeconds,
         3,
       );
     }

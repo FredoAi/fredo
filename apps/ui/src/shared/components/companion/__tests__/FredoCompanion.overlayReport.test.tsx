@@ -103,9 +103,12 @@ function ApiProbe() {
   return null;
 }
 
-/** The floor box the overlay window is created at (96 × 116 logical px). */
+/** The floor box the overlay window is created at (96 × 96 logical px, #3465 ST-2). */
 const FLOOR_WIDTH = 96;
-const FLOOR_HEIGHT = 116;
+const FLOOR_HEIGHT = 96;
+
+/** The floor seat inside the reported stacked box — `(REPLY_MARGIN, REPLY_MARGIN)`. */
+const FLOOR_SEAT = { avatarSeatX: 8, avatarSeatY: 8 };
 
 /** The reply text the mounted surface fixture carries (its length is reported). */
 const FIXTURE_REPLY = 'a reply';
@@ -206,13 +209,19 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
         replyTextLength: number;
         activeElement: string | null;
       };
+      avatarSeatX: number;
+      avatarSeatY: number;
     };
     expect(payload).toMatchObject({
       generation: 3,
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       present: true,
+      ...FLOOR_SEAT,
     });
+    // The seat fields are REQUIRED numbers on every report (#3465 ST-2).
+    expect(payload.avatarSeatX).toBe(8);
+    expect(payload.avatarSeatY).toBe(8);
 
     // The RENDERED facts the Tester reads from the host's log — the values the
     // MCP bridge cannot reach in a runtime-created webview.
@@ -282,8 +291,9 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     expect(overlayReports()).toHaveLength(0);
   });
 
-  // Spec #3383 ST-3R-7 / ST-3R-9 — opening the composer re-reports the INTRINSIC
-  // client-area box (not the window echo) and the `composerOpen` focus edge.
+  // Spec #3383 ST-3R-7 / ST-3R-9, re-cut by Spec #3465 ST-2 — opening the composer
+  // re-reports the INTRINSIC stacked client-area box (not the window echo), the
+  // REQUIRED avatar seat fields and the `composerOpen` focus edge.
   it('(e) opening the composer re-reports the intrinsic box and composerOpen:true; closing returns to the floor', async () => {
     setRoute('overlay', '&generation=9');
     renderCompanion();
@@ -293,9 +303,11 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       composerOpen: false,
+      ...FLOOR_SEAT,
     });
 
-    // The user opens the composer: the card mounts with its REQUESTED box.
+    // The user opens the composer: the card mounts with its REQUESTED box. The
+    // stacked box = 8 + 80 + (14 + 92) + 8 = 202 high, max(80, 400) + 16 = 416 wide.
     const card = document.createElement('div');
     card.setAttribute('data-testid', 'fredo-companion-composer');
     card.setAttribute('data-composer-box', '400x92');
@@ -304,12 +316,12 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     });
 
     await waitFor(() => expect(overlayReports()).toHaveLength(2));
-    // max(avatar 80, composer 400) + 2 × 8 = 416; 100 + clearance 14 + 92 + 16 = 222.
     expect(overlayReports()[1][1]).toMatchObject({
       width: 416,
-      height: 222,
+      height: 202,
       present: true,
       composerOpen: true,
+      ...FLOOR_SEAT,
     });
 
     // Closing it returns to the resting floor box.
@@ -321,6 +333,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       width: FLOOR_WIDTH,
       height: FLOOR_HEIGHT,
       composerOpen: false,
+      ...FLOOR_SEAT,
     });
   });
 

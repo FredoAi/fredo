@@ -8,9 +8,9 @@
  * `AVATAR_SEAT`:
  *
  *   - `home`    — the launcher seat: 1:1, 160 × 160 (`FREDO_AVATAR_ASPECT_SQUARE`).
- *   - `overlay` — the away/floating overlay: 1014:1264, 80 × 100
- *                 (`FREDO_AVATAR_ASPECT_PORTRAIT`, byte-identical to the pre-#3284
- *                 box).
+ *   - `overlay` — the away/floating overlay: 1:1, 80 × 80
+ *                 (`FREDO_AVATAR_ASPECT_SQUARE`, height derived — the same
+ *                 aspect ratio as the Home seat).
  *
  * #3284 retired the single frozen aspect that made a square Home seat
  * inexpressible: the aspect is a per-seat CONTRACT now, and the union-keyed
@@ -42,12 +42,12 @@ export interface FredoAvatarBox {
 }
 
 /**
- * The away/floating overlay ratio — the committed poster/character art's own
- * aspect (1014:1264, the frozen literal #3210 carries).
+ * The committed poster/character art's own aspect (1014:1264, the frozen literal
+ * #3210 carries) — the component-only `AVATAR_MD` and the art framing still use it.
  */
 export const FREDO_AVATAR_ASPECT_PORTRAIT: FredoAvatarAspect = { width: 1014, height: 1264 };
 
-/** The Home seat ratio — 1:1 (spec #3284 AC1/AC5). */
+/** The 1:1 seat ratio — both seats (`home` and `overlay`) paint it. */
 export const FREDO_AVATAR_ASPECT_SQUARE: FredoAvatarAspect = { width: 1, height: 1 };
 
 /** Height from width through the DECLARED aspect (never a free height literal). */
@@ -80,9 +80,9 @@ export const AVATAR_SEAT: Record<FredoAvatarSeat, FredoAvatarSeatConfig> = {
     size: 'home',
   },
   overlay: {
-    aspect: FREDO_AVATAR_ASPECT_PORTRAIT,
+    aspect: FREDO_AVATAR_ASPECT_SQUARE,
     width: 80,
-    height: aspectHeight(80, FREDO_AVATAR_ASPECT_PORTRAIT),
+    height: aspectHeight(80, FREDO_AVATAR_ASPECT_SQUARE),
     size: 'sm',
   },
 };
@@ -100,10 +100,10 @@ export const AVATAR_OVERLAY: FredoAvatarBox = {
 };
 
 /**
- * Small — RETIRED MEANING: this is the OVERLAY box (80 × 100), not "the seat".
- * Retained as an alias of `AVATAR_OVERLAY` because the away paths (the overlay
- * entity, the away composer, the teleport clamp and the bubble defaults) must stay
- * byte-identical (AC5).
+ * Small — this is the OVERLAY box (80 × 80, 1:1 square, the same ratio as the
+ * Home seat), not "the seat". Retained as an alias of `AVATAR_OVERLAY` for the
+ * away paths (the overlay entity, the away composer, the teleport clamp and the
+ * bubble defaults).
  */
 export const AVATAR_SM = AVATAR_OVERLAY;
 
@@ -136,7 +136,7 @@ export const AVATAR_SEAT_CSS: Record<FredoAvatarSeat, { readonly width: string; 
   },
 };
 
-/** The overlay pair — retained alias of `AVATAR_SEAT_CSS.overlay` (80px × 100px). */
+/** The overlay pair — retained alias of `AVATAR_SEAT_CSS.overlay` (80px × 80px). */
 export const AVATAR_SM_CSS = AVATAR_SEAT_CSS.overlay;
 
 /** The Home seat pair (160px × 160px) — the launcher slot + `EmptySeat`. */
@@ -149,8 +149,8 @@ export const avatarSeatCss = (
 
 /**
  * `CompanionEntity`'s surface (`'seat' | 'overlay'`) → the seat key. ONE mapping,
- * no second vocabulary: an overlay read must never inherit the Home entry (that
- * would square the floating companion — the exact AC5 regression).
+ * no second vocabulary: an overlay read must never inherit the Home entry's BOX
+ * (80 vs 160).
  */
 export const avatarSeatForSurface = (surface: 'seat' | 'overlay'): FredoAvatarSeat =>
   surface === 'seat' ? 'home' : 'overlay';

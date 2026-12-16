@@ -4,12 +4,14 @@
  * The numbers asserted here are the ones the deleted SVG produced: the 58-rect body
  * union spanned 0.8284 of the canvas width and 0.9233 of its height, with the feet
  * 0.0237 above the bottom edge. The reference canvas is 1014x1264, so the PORTRAIT
- * fraction set reproduces the shipped 0.8-aspect frames (80x100 / 132x165).
+ * fraction set reproduces the committed art's 0.8-aspect frame (the component-only
+ * 132×165 `AVATAR_MD`; the 80×100 fixture below is the art ratio, not a seat box).
  *
- * #3284 — the fractions are per-ASPECT. A SQUARE frame (the 160 × 160 Home seat) is
- * HEIGHT-fitted, so its width fraction states what the body actually spans
- * (`0.9233 × 840/1167 = 0.6646`, i.e. 106.3 px of the 160 px seat) instead of
- * carrying the portrait 0.8284. `framingContainsBody` is AC3's assertion seam.
+ * #3284 — the fractions are per-ASPECT. A SQUARE frame (the 160 × 160 Home seat and,
+ * since #3465, the 80 × 80 overlay seat) is HEIGHT-fitted, so its width fraction
+ * states what the body actually spans (`0.9233 × 840/1167 = 0.6646`, i.e. 106.3 px
+ * of the 160 px seat) instead of carrying the portrait 0.8284. `framingContainsBody`
+ * is AC3's assertion seam.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -25,10 +27,11 @@ import {
   framingFractionsFor,
 } from '../three/avatarFraming';
 import { AVATAR_FRAMING_CLIPS } from '../avatarClips';
+import { AVATAR_SEAT } from '../fredoAvatarSizes';
 
-/** The portrait ratio of the away overlay's box (80 / 100). */
+/** The committed art's portrait ratio (80 / 100 — the 132×165 `AVATAR_MD` box). */
 const BOX_ASPECT = 80 / 100;
-/** The Home seat's ratio (160 / 160). */
+/** The Home (and, since #3465, the overlay) seat ratio (1:1). */
 const SQUARE_ASPECT = 1;
 
 /** The flat-SVG body union: 840 wide × 1167 tall (the source of both fraction sets). */
@@ -109,16 +112,25 @@ describe('framingFractionsFor — the ONE selector (#3284 R4/R8)', () => {
     expect(framingFractionsFor(1.6)).toBe(AVATAR_FRAMING_SQUARE);
   });
 
-  it('selects the PORTRAIT set below the threshold (the away overlay at 0.8)', () => {
+  it('selects the PORTRAIT set below the threshold (the art ratio / AVATAR_MD at 0.8)', () => {
     expect(framingFractionsFor(BOX_ASPECT)).toBe(AVATAR_FRAMING_PORTRAIT);
     expect(framingFractionsFor(0.89)).toBe(AVATAR_FRAMING_PORTRAIT);
     expect(framingFractionsFor(0.5)).toBe(AVATAR_FRAMING_PORTRAIT);
+  });
+
+  it('selects the SQUARE set for the overlay seat — both seats are 1:1 (#3465 ST-2)', () => {
+    const overlayAspect = AVATAR_SEAT.overlay.width / AVATAR_SEAT.overlay.height;
+    const homeAspect = AVATAR_SEAT.home.width / AVATAR_SEAT.home.height;
+    expect(overlayAspect).toBe(1);
+    expect(overlayAspect).toBe(homeAspect);
+    expect(framingFractionsFor(overlayAspect)).toBe(AVATAR_FRAMING_SQUARE);
+    expect(framingFractionsFor(homeAspect)).toBe(AVATAR_FRAMING_SQUARE);
   });
 });
 
 describe('computeOrthoFraming — the portrait result is numerically unchanged', () => {
   it('reproduces the reference proportions at the shipped overlay size', () => {
-    // The body occupies exactly the frozen fractions of an 80x100 frame.
+    // The body occupies exactly the frozen fractions of an 80x100 portrait frame.
     const box = bodyBox(-33.136, 5, 66.272, 92.33);
     const framing = computeOrthoFraming(box, BOX_ASPECT, BOX_ASPECT);
 
@@ -214,7 +226,7 @@ describe('framingContainsBody — AC3\'s assertion seam (#3284 R4)', () => {
     expect(framingContainsBody(box, framing)).toBe(true);
   });
 
-  it('contains the reference body at aspect 0.8 (the away overlay, unchanged)', () => {
+  it('contains the reference body at the portrait art aspect 0.8 (AVATAR_MD)', () => {
     const box = referenceBody();
     const framing = computeOrthoFraming(box, BOX_ASPECT, BOX_ASPECT);
     expect(framingContainsBody(box, framing)).toBe(true);

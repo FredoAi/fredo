@@ -44,13 +44,24 @@ export type AvatarClipName = FredoAvatarState;
 const CLIP_SECONDS = 1.333;
 
 /**
- * The one-shots' shipped state window, in seconds — `ANIM_DURATION['teleport-out']`
- * and `ANIM_DURATION['teleport-in']` are 400 ms in the companion's own timing table
- * (`shared/components/companion/CompanionEntity.tsx`). This module does NOT import
- * that table: the companion imports the avatar, so importing back would create a
- * cycle. The two values are pinned together by the companion's teleport-timing row.
+ * The teleport one-shots' shipped state window, in MILLISECONDS — the ONE TS
+ * source the companion's `ANIM_DURATION['teleport-out' | 'teleport-in']` and the
+ * CSS `companion.css` literals mirror (800 ms each). This module does NOT import
+ * the companion's timing table: the companion imports the avatar, so importing
+ * back would create a cycle. The two values are pinned together by the companion's
+ * teleport-timing row.
  */
-const ONE_SHOT_WINDOW_SECONDS = 0.4;
+export const TELEPORT_OUT_MS = 800;
+export const TELEPORT_IN_MS = 800;
+
+/**
+ * The one-shots' shipped state window, in seconds — DERIVED from the millisecond
+ * constants above so the clip normalisation and the state timers cannot drift.
+ */
+const ONE_SHOT_WINDOW_SECONDS: Readonly<Record<AvatarOneShotClip, number>> = {
+  'teleport-out': TELEPORT_OUT_MS / 1000,
+  'teleport-in': TELEPORT_IN_MS / 1000,
+};
 
 /**
  * The 23 state clips, each looping except the two teleport one-shots, sharing its
@@ -127,12 +138,13 @@ export type AvatarOneShotClip = (typeof AVATAR_ONE_SHOT_CLIPS)[number];
 
 /**
  * Playback-rate normalisation for the one-shots: the authored clip is 1.333 s but
- * the shipped teleport window is 400 ms, so the clip must be played ~3.33x faster
- * to complete inside the window the state machine already waits for.
+ * the shipped teleport window is 800 ms (`TELEPORT_OUT_MS` / `TELEPORT_IN_MS`), so
+ * the clip is played ~1.67x faster to complete inside the window the state machine
+ * already waits for.
  */
 export const AVATAR_CLIP_TIME_SCALE: Readonly<Record<AvatarOneShotClip, number>> = Object.freeze({
-  'teleport-out': AVATAR_CLIPS['teleport-out'].durationSeconds / ONE_SHOT_WINDOW_SECONDS,
-  'teleport-in': AVATAR_CLIPS['teleport-in'].durationSeconds / ONE_SHOT_WINDOW_SECONDS,
+  'teleport-out': AVATAR_CLIPS['teleport-out'].durationSeconds / ONE_SHOT_WINDOW_SECONDS['teleport-out'],
+  'teleport-in': AVATAR_CLIPS['teleport-in'].durationSeconds / ONE_SHOT_WINDOW_SECONDS['teleport-in'],
 });
 
 /** Whether the resolved clip animates (`play`) or holds its first frame (`still`). */

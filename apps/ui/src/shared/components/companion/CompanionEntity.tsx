@@ -1270,17 +1270,15 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       setDisplayPos({ x: x ?? 0, y: y ?? 0 });
     }, [x, y]);
 
-    // Spec #3383 ST-3R-8 — the COMPANION-OVERLAY window keeps its avatar in the
-    // bottom-left gutter cell of the window's CURRENT client box. The host
-    // grows/shrinks the window around the fixed avatar SCREEN anchor
-    // (`avatarScreenTopLeft − avatar_seat(boxHeight)`), so when the box height
-    // changes the seat must move with it — otherwise growing the window for the
-    // composer would lift the avatar on screen by `boxH − 116` px. The seat
-    // surface and the built-in windows' away overlay are untouched.
+    // Spec #3383 ST-3R-8 / #3465 ST-2 — the COMPANION-OVERLAY window keeps its
+    // avatar at the reply-aware top-left seat of the stacked column. The host
+    // derives the window origin from the REPORTED seat (`avatarSeatX`/`avatarSeatY`)
+    // so the avatar's screen anchor stays fixed as the box grows around it. The
+    // reply part wiring is ST-3's; with no reply part the seat is the floor cell.
     useEffect(() => {
       if (surface !== 'overlay' || !isCompanionOverlayWindow()) return;
       const applySeat = () => {
-        const seat = overlayAvatarSeat(window.innerHeight);
+        const seat = overlayAvatarSeat({ reply: null });
         setDisplayPos((previous) =>
           previous.x === seat.x && previous.y === seat.y ? previous : seat,
         );
@@ -1345,15 +1343,13 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       // Spec #3293 ST-3 round 3 (P-1) — this entry owns the teleport timer: clear
       // any previous teleport release before arming this one.
       clearTeleportTimer();
-      // Spec #3383 ST-3R-8 — in the COMPANION-OVERLAY window the avatar is
-      // anchored to the bottom-left gutter cell of the window's CURRENT client
-      // box: the host grows the window UPWARD around the fixed screen anchor, so
-      // the seat must move with the box height (the arrival payload is the FLOOR
-      // instance of the same cell — `(8, 8)` at 96 × 116). The seat surface and
-      // the away overlay inside a BUILT-IN window keep the payload verbatim.
+      // Spec #3383 ST-3R-8 / #3465 ST-2 — in the COMPANION-OVERLAY window the
+      // avatar is anchored to the stacked column's reply-aware seat (the floor
+      // instance is `(8, 8)` at 96 × 96). The reply part wiring is ST-3's; the
+      // away overlay inside a BUILT-IN window keeps the payload verbatim.
       const seat =
         surface === 'overlay' && isCompanionOverlayWindow()
-          ? overlayAvatarSeat(typeof window === 'undefined' ? 116 : window.innerHeight)
+          ? overlayAvatarSeat({ reply: null })
           : dest;
       teleport(seat.x, seat.y);
       setDisplayPos(seat);

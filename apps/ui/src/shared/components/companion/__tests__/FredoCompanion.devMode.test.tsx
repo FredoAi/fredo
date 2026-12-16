@@ -123,9 +123,9 @@ vi.mock('framer-motion', () => ({
 //
 // jsdom reports offsetWidth/offsetHeight = 0 for every element, but the companion's
 // teleport clamp + bubble anchor read the avatar's REAL rendered box via the wrapper
-// (FredoCompanion.tsx:79-85). Pin the sm box (80×100 — AVATAR_SM) so getAvatarSize()
-// reports the same dimensions the live DOM reports. The viewport is pinned to the
-// jsdom default so the clamp math is deterministic and explicit.
+// (FredoCompanion.tsx:79-85). Pin the sm box (80×80 — AVATAR_SM, #3465 ST-2) so
+// getAvatarSize() reports the same dimensions the live DOM reports. The viewport is
+// pinned to the jsdom default so the clamp math is deterministic and explicit.
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
   get: () => AVATAR_SM.width,
@@ -355,14 +355,14 @@ describe('FredoCompanion dev branch (Q-18/M10 jsdom evidence)', () => {
     expect(avatar(container).style.left).toBe('300px');
     expect(avatar(container).style.top).toBe('200px');
 
-    // Out (400 + 50) → teleport-in at the clamped point (sm 80×100 box):
-    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 50, 0, 768 − 100) = 350.
+    // Out (400 + 50) → teleport-in at the clamped point (sm 80×80 box, #3465 ST-2):
+    // x = clamp(500 − 40, 0, 1024 − 80) = 460; y = clamp(400 − 40, 0, 768 − 80) = 360.
     act(() => {
       vi.advanceTimersByTime(450);
     });
     expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
     expect(avatar(container).style.left).toBe('460px');
-    expect(avatar(container).style.top).toBe('350px');
+    expect(avatar(container).style.top).toBe('360px');
 
     // In (400 + 50) → idle.
     act(() => {

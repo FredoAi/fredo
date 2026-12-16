@@ -260,14 +260,14 @@ describe('FredoCompanion seat→away teleport dispatch (#2870 ST-2c)', () => {
       );
     });
     // Dev branch fallback settles the context directly at the clamped point — the
-    // host uses the declared away-overlay box (`AVATAR_SM` 80×100), NOT the seat's
-    // 160×160 (there is no seat mounted in this window to measure).
+    // host uses the declared away-overlay box (`AVATAR_SM` 80×80, #3465 ST-2), NOT
+    // the seat's 160×160 (there is no seat mounted in this window to measure).
     expect(avatars(container)).toHaveLength(1);
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
     expect(overlay.style.left).toBe('460px');
-    expect(overlay.style.top).toBe('350px');
-    expect(AVATAR_SM).toEqual({ width: 80, height: 100 });
+    expect(overlay.style.top).toBe('360px');
+    expect(AVATAR_SM).toEqual({ width: 80, height: 80 });
     expect(consoleError).not.toHaveBeenCalled();
   });
 

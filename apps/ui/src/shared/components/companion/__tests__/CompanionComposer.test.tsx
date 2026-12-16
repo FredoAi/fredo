@@ -290,7 +290,10 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe');
 
     const root = getByTestId(COMPANION_COMPOSER_TESTID);
-    expect(['above', 'right', 'left']).toContain(root.getAttribute('data-composer-placement'));
+    // #3465 ST-2 — the composer rank allows and prefers `below` (stacked column).
+    expect(['below', 'above', 'right', 'left']).toContain(
+      root.getAttribute('data-composer-placement'),
+    );
     const clearance = Number(root.getAttribute('data-composer-clearance'));
     expect(Number.isInteger(clearance)).toBe(true);
     expect(clearance).toBeGreaterThanOrEqual(14);
@@ -885,7 +888,7 @@ function renderComposerDirect(
     <CompanionComposer
       surface="overlay"
       focusNonce={0}
-      avatarRect={{ left: 400, top: 400, right: 480, bottom: 500, width: 80, height: 100 }}
+      avatarRect={{ left: 400, top: 400, right: 480, bottom: 480, width: 80, height: 80 }}
       avoidRect={null}
       viewport={{ width: 1024, height: 768 }}
       target={over.target ?? GEOMETRY_TARGET}
