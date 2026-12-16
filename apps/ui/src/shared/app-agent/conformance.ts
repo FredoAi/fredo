@@ -97,8 +97,8 @@ export interface ExemptSurface {
   readonly reason: string;
 }
 
-/** The count of built-ins this slice was scoped against (8 built-ins, 7 in scope). */
-export const SCOPED_AGAINST = 8;
+/** The count of built-ins this slice was scoped against (7 built-ins, 6 in scope). */
+export const SCOPED_AGAINST = 7;
 
 /**
  * The declared exemption set literal `{ Doom, terminal, launcher }` (R-3).

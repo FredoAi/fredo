@@ -384,7 +384,7 @@
       "$ref": "#/$defs/entry"
     },
     "id": {
-      "description": "Lowercase letters, digits and hyphens, starting with a letter or digit; no dots; at most 96 characters. The id becomes part of your window's label, so its charset is Tauri's label charset. The eight built-in application ids are refused (id_reserved).",
+      "description": "Lowercase letters, digits and hyphens, starting with a letter or digit; no dots; at most 96 characters. The id becomes part of your window's label, so its charset is Tauri's label charset. The seven built-in application ids are refused (id_reserved).",
       "maxLength": 96,
       "not": {
         "enum": [
@@ -393,7 +393,6 @@
           "mission-monitor",
           "database-client",
           "theming",
-          "setup",
           "settings",
           "dev-mode"
         ]

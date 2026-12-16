@@ -1,5 +1,5 @@
 /**
- * Spec #3122 ST-4 — the boot registration set is exactly the retained eight.
+ * Spec #3122 ST-4 — the boot registration set is exactly the retained seven.
  *
  * The `allApplications` barrel eagerly imports every `applications/<id>/index.ts`
  * side effect (there are no manual entries to delete), so deleting the eight
@@ -25,7 +25,6 @@ const RETAINED_SHOWABLE: Readonly<Record<string, boolean>> = {
   'mission-monitor': true,
   'database-client': true,
   theming: false,
-  setup: true,
   settings: true,
   'dev-mode': false,
 };
@@ -37,7 +36,7 @@ beforeAll(async () => {
 });
 
 describe('#3122 ST-4 — the retained application set', () => {
-  it('registers exactly the eight retained features (no more, no fewer)', () => {
+  it('registers exactly the seven retained features (no more, no fewer)', () => {
     const ids = getApplications().map((feature) => feature.id);
 
     // Set equality (registration order independent) and no duplicate registration.

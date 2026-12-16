@@ -105,7 +105,7 @@ describe('#3289 Landing A — the app-agent conformance check', () => {
     expect(report.scopedAgainst).toBe(SCOPED_AGAINST);
     // The denominator is MEASURED (the deduped registry size), not a constant.
     expect(report.denominator).toBe(dedupeByApplicationId(getApplications()).length);
-    expect(report.denominator).toBe(SCOPED_AGAINST); // 8 built-ins today
+    expect(report.denominator).toBe(SCOPED_AGAINST); // 7 built-ins today
 
     for (const row of report.apps) {
       expect(['in-scope', 'out-of-scope', 'exempt'], row.appId).toContain(row.status);
@@ -115,7 +115,7 @@ describe('#3289 Landing A — the app-agent conformance check', () => {
 
   it('R-1/R-6: every in-scope application exposes a snapshot with >=1 named component', () => {
     const inScope = report.apps.filter((row) => row.status === 'in-scope');
-    expect(inScope).toHaveLength(7);
+    expect(inScope).toHaveLength(6);
     for (const row of inScope) {
       expect(row.snapshotObtained, row.appId).toBe(true);
       expect(row.componentCount, row.appId).toBeGreaterThanOrEqual(1);
@@ -208,9 +208,9 @@ describe('#3289 Landing A — the app-agent conformance check', () => {
       components: [namedComponent(appId)],
     }));
     expect(built.denominator).toBe(9);
-    expect(built.scopedAgainst).toBe(8);
-    // the shipped tree measures 8 — the two figures are DISTINCT variables, not echoes
-    expect(report.denominator).toBe(8);
+    expect(built.scopedAgainst).toBe(7);
+    // the shipped tree measures 7 — the two figures are DISTINCT variables, not echoes
+    expect(report.denominator).toBe(7);
   });
 
   it('R-12: the ONLY dependency importer is the seam (no application imports it directly)', () => {

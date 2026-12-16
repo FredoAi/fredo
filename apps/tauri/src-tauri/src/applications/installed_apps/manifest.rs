@@ -97,16 +97,15 @@ pub fn capability_keys_for(manifest_version: u32) -> Vec<&'static str> {
 
 /// The built-in applications a package may never claim (R-3.2 / `id_reserved`).
 ///
-/// These are exactly the eight ids `retainedApplicationSet.test.ts` pins as the
+/// These are exactly the seven ids `retainedApplicationSet.test.ts` pins as the
 /// built-in set; a package that could install under one of them would shadow a
 /// shipped application.
-pub const RESERVED_APP_IDS: [&str; 8] = [
+pub const RESERVED_APP_IDS: [&str; 7] = [
     "wireframe",
     "terminal",
     "mission-monitor",
     "database-client",
     "theming",
-    "setup",
     "settings",
     "dev-mode",
 ];
@@ -2129,7 +2128,7 @@ mod tests {
         for id in RESERVED_APP_IDS {
             assert!(is_reserved_app_id(id), "{id} must be reserved");
         }
-        assert_eq!(RESERVED_APP_IDS.len(), 8);
+        assert_eq!(RESERVED_APP_IDS.len(), 7);
         // The exact set the frontend pin asserts.
         assert_eq!(
             RESERVED_APP_IDS,
@@ -2139,7 +2138,6 @@ mod tests {
                 "mission-monitor",
                 "database-client",
                 "theming",
-                "setup",
                 "settings",
                 "dev-mode"
             ]
@@ -2753,7 +2751,7 @@ mod schema_artifact {
                     "description": concat!(
                         "Lowercase letters, digits and hyphens, starting with a letter or digit; ",
                         "no dots; at most 96 characters. The id becomes part of your window's ",
-                        "label, so its charset is Tauri's label charset. The eight built-in ",
+                        "label, so its charset is Tauri's label charset. The seven built-in ",
                         "application ids are refused (id_reserved)."
                     )
                 },
