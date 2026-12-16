@@ -92,3 +92,42 @@
 
 - Read `docs/ARCHITECTURE.md`'s turn-context and order-loop paragraphs. Quote the sentences and check that
   no surviving sentence describes the pre-change message list or the retired out-of-process sidecar.
+
+---
+
+## Round 1 observations — 2026-12-16 (tip `2c068cc`)
+
+- **Unarmed control (G-469).** Unarmed boot: `order_skill_lever_take` → `{success:true, result:{armed:false,
+  selection:null}}`. Armed boot (`FREDO_ORDER_SKILL_LEVER=1` + `FREDO_ORDER_SKILL_SCRIPT`) with an empty
+  script → `{armed:true, selection:null}`; a taken entry is removed from the script file (one per call).
+- **Observation — lever-driven settle sentence surface.** On the generation-less LEVER path the shipped
+  settle/refusal sentence renders on the order record (`fredo-order-ticker`), not on `fredo-reply-surface`
+  (`applyAppOpenReply` is generation-gated: `generationUsesSkillsRef.current && isGeneratingRef.current`);
+  the model-turn PATH-A reply bubble renders model prose. The same one copy source produced
+  `Done - Describe selection in Wireframe`, `I'm not sure which action you mean in Wireframe. Did you mean:
+  Describe selection, Fill element, or Delete element (and 1 more)?`, `I can't carry out that order in
+  Mission Monitor yet.`, `Undone - Fill element in Wireframe`, `Nothing left to undo for Fill element in
+  Wireframe.` (rows F-22/F-36 name `fredo-reply-surface` in their expected text — a plan-wording
+  discrepancy, recorded, not a silent substitution).
+- **Observation — mention precedence (design, not a finding).** A composer message whose text names an app
+  (`…wireframe…`) routes that turn to the named app (turn-only mention, UI/UX D-1): while bound over
+  Mission Monitor, `Create a wireframe for an e-shop website.` grounded in `wireframe`
+  (`companion.injection` span `b73948e1-…`: `appId=wireframe, orderActionCount=4, boundHostingId=""`);
+  re-driven with `Create an e-shop site for my bakery.` (no app name) grounded in `mission-monitor`
+  (`appId=mission-monitor, orderActionCount=0, boundHostingId=main`).
+- **Observation — placement lifetime.** The composer (and the placement it mints) closes on the companion
+  idle auto-return (~60 s default) and on app switches; a lever selection emitted after the composer closed
+  refuses ungrounded: `I can't carry out that order - there is no app in front of me yet.` (ticker
+  `refused`). Every lever-driven live row must re-place first.
+- **Observation — event payload shape.** `tauri_ipc_emit_event` delivered the payload as a JSON STRING in
+  this round (probe listener on `plugin:event|listen`: `payload` was
+  `"{\"a\": 1, \"nested\": {\"b\": \"x\"}}"`), so object-shaped app channels (`llm-skill-call`) were
+  ignored; the same Tauri event channel emitted from the page's own `plugin:event|emit` delivered an
+  object payload (`{a:2, nested:{b:'y'}}`). The lever rows used the page-emit on the SAME shipped
+  `llm-skill-call`/`llm-done` channel with object payloads; disclosed in the verdict.
+- **Observation — wireframe insert menu.** The Menu items (`wireframe-insert-item`) need a keyboard
+  highlight (ArrowDown / hover-highlight) + Enter or Ark's `onSelect`; a raw DOM `click()`/pointer click
+  closed the menu without inserting. Text/Button/etc. insert immediately; Rectangle/Shape inserts a
+  `shape` (fill `muted`) — the fill executor requires `type === 'shape'` (`runFill`: non-shape → `unchanged`).
+- **Observation — boot console.** The first cold boot logged one application-data `ERROR` (PostgreSQL pool
+  not installed yet) while PG finished starting ~12 s after the webview; the next launch was clean.
