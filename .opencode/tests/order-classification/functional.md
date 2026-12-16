@@ -21,15 +21,30 @@
 > `OrderDispatchOutcome` `{kind:'ask'}`, `OrderFlightState` `'needs-clarification'` +
 > `ORDER_FLIGHT_STATES`, `WireframeOrderActionId`, `WIREFRAME_ORDER_EXECUTORS`.
 >
-> **The shipped population (derived from the tree at the dispatch tip `a6046732`, not inherited):**
-> one registered app (`wireframe`), four declared actions, in declaration order:
+> **The shipped population (derived from the tree at the dispatch tip `a6046732`, not inherited; RE-CUT
+> by #3467 — old → new: 4 Wireframe declarations → the expanded 14-action surface):**
+> one registered app (`wireframe`), **14** declared actions, in declaration order:
 >
 > | action id | label | risk | undoable |
 > |---|---|---|---|
 > | `wireframe.selection.describe` | `Describe selection` | `read` | false |
+> | `wireframe.document.describe` | `Read document` | `read` | false |
+> | `wireframe.document.compose` | `Compose layout` | `changing` | true |
+> | `wireframe.element.add` | `Add element` | `changing` | true |
+> | `wireframe.element.update` | `Update element` | `changing` | true |
 > | `wireframe.element.fill` | `Fill element` | `changing` | true |
+> | `wireframe.element.duplicate` | `Duplicate element` | `changing` | true |
 > | `wireframe.element.delete` | `Delete element` | `destructive` | true |
+> | `wireframe.element.toggleLock` | `Toggle element lock` | `changing` | true |
+> | `wireframe.element.reorder` | `Reorder elements` | `changing` | true |
+> | `wireframe.group.create` | `Group elements` | `changing` | true |
+> | `wireframe.group.ungroup` | `Ungroup elements` | `changing` | true |
+> | `wireframe.page.setPreset` | `Set page preset` | `changing` | true |
 > | `wireframe.document.new` | `Create a new document` | `destructive` | false |
+>
+> The original four (`wireframe.selection.describe`, `wireframe.element.fill`,
+> `wireframe.element.delete`, `wireframe.document.new`) keep their ids, classes and undoability; #3467
+> adds the ten between them in this order.
 >
 > **Command forms (run from the repo root, through the committed gate wrapper so the exit code is a
 > reading):**
@@ -63,11 +78,15 @@
 
 ## AC1 - the classification is stated in one place, total, and testable as data
 
-- [ ] **F-C1 (AC1 / R-1a) - `[static]` the totality assertion reports 4 of 4 declared, 4 of 4 executors, 1 app.**
+- [ ] **F-C1 (AC1 / R-1a) - `[static]` the totality assertion reports 14 of 14 declared, 14 of 14 executors, 1 app.**
+  > **Re-cut by #3467 (old → new):** "4 of 4 declared, 4 of 4 executors" and the 4-row table → the
+  > expanded Wireframe surface declares 14 actions; `declared: 14`, `classified: 14`, and
+  > `orderClassificationTable` returns 14 rows. The terminal mount is NOT registered in that suite, so the
+  > population stays wireframe-only (`14`); a rewrite to `16` is a defect (see terminal-order R-1).
   Run `pnpm --filter @fredo/ui test:run shared/order` (`orderClassification.test.ts`, ST-1).
-  **Expected:** `assertOrderCoverageTotal()` returns `{ apps: ['wireframe'], declared: 4,
-  classified: 4, unclassified: [], orphans: [] }`; `orderClassificationTable('wireframe',
-  WIREFRAME_ORDER_SURFACE)` returns 4 rows whose `[actionId, risk, undoable]` equal the table above
+  **Expected:** `assertOrderCoverageTotal()` returns `{ apps: ['wireframe'], declared: 14,
+  classified: 14, unclassified: [], orphans: [] }`; `orderClassificationTable('wireframe',
+  WIREFRAME_ORDER_SURFACE)` returns 14 rows whose `[actionId, risk, undoable]` equal the table above
   IN DECLARATION ORDER; and each row equals the declaration it came from (a row is DERIVED: flip
   `WIREFRAME_FILL_ACTION.risk` in a supplied-surface fixture and the row's `risk` must follow).
   **Population honesty (G-525):** the suite calls `registerWireframeOrderSurface()` - it SUPPLIES what
@@ -85,7 +104,7 @@
   empty-table digest path).
 
 - [ ] **F-C2 (AC1 / R-1a) - `[static]` every action has exactly ONE effect, and `unknown` is not how "none" is achieved.**
-  Same suite. **Expected:** 4 unique action ids; every row's `risk` is a member of
+  Same suite. **Expected:** **14** unique action ids (**re-cut #3467**; pre-#3467: 4); every row's `risk` is a member of
   `ORDER_RISK_CLASSES`; no row reads `unknown`; AND the negative leg - an id no app declares
   (`classifyOrder('wireframe', 'wireframe.no.such.action')`) reads the frozen unknown, so "no row is
   unknown" cannot be satisfied by a classifier that never produces unknown.
@@ -326,7 +345,8 @@
   `pnpm --filter @fredo/ui test:run shared/order` for the committed set-equality assertion, and (3)
   RE-READS ST-1's posted `## Developer ST-1 — verification`.
   **Expected:** the record is declared `Readonly<Record<WireframeOrderActionId, WireframeOrderExecutor>>`;
-  the assertion is green reporting 4 declared ids = 4 executor keys IN BOTH DIRECTIONS; the developer's
+  the assertion is green reporting **14** declared ids = **14** executor keys IN BOTH DIRECTIONS (re-cut
+  #3467; pre-#3467: 4 = 4); the developer's
   receipt carries the executed mutation - delete `[WIREFRAME_DELETE_ACTION.id]: runDelete` in
   `apps/ui/src/shared/order/wireframeOrderSurface.ts` -> `pnpm --filter @fredo/ui typecheck` exits
   non-zero naming the missing property -> `git checkout -- apps/ui/src/shared/order/wireframeOrderSurface.ts`
@@ -344,14 +364,16 @@
   `orderClassification.test.ts`. **Expected:** `assertOrderCoverageTotal()` throws `OrderCoverageError`
   for (a) an executor record carrying an id with no declaration and (b) a declaration with no executor;
   on the shipped tree it returns the report with `unclassified: []` and `orphans: []` and the count
-  quoted (4 of 4 declared, 4 of 4 executors, 1 app); `readOrderCoverage()` returns the same report
+  quoted (**14** of **14** declared, **14** of **14** executors, 1 app — re-cut #3467; pre-#3467: 4/4);
+  `readOrderCoverage()` returns the same report
   WITHOUT throwing (so a caller can diagnose).
   **Non-vacuity for the `unclassified` column (the `risk: 'unknown'` leg):**
   `orderClassificationTable('bogus', surface)` - a PURE call that takes a supplied surface - reports
   the unreadable declaration as `unknown`. The registry-scope `unclassified` list can only be asserted
   EMPTY on the shipped tree (registration refuses a declarable `unknown`), so the column's reddening is
   proven at the supplied-surface seam.
-  **FAIL if:** the assertion returns instead of throwing, the count is not 4, or the reddening legs
+  **FAIL if:** the assertion returns instead of throwing, the count is not **14** (re-cut #3467;
+  pre-#3467: 4), or the reddening legs
   need a real registration to construct (a seam gap, see the plan's Discussion).
 
 - [ ] **F-C18 (AC4 / R-4d) - `[static]` the duty is documented where the next change reads it, and the stale sentence is gone.**
@@ -420,9 +442,13 @@
   (`screenOutline.ts:158`) are byte-identical to `a6046732`, so the function that turns the input into
   the digest cannot have changed. Quoted, never summarised.
   **The digest INPUT is proven as DATA, not by eye-reading a diff (FIX-1's landed pin):**
-  `wireframeOrderSurface.test.ts:84-116` - `the ORDERED [id, risk, undoable] triples are the digest
-  input - a risk swap between ids reddens` - asserts the four `[id, risk, undoable]` triples IN ORDER
-  (describe/read/false, fill/changing/true, delete/destructive/true, new/destructive/false).
+  `wireframeOrderSurface.test.ts` — `the ORDERED [id, risk, undoable] triples are the digest input - a
+  risk swap between ids reddens` — asserts the **14** `[id, risk, undoable]` triples IN ORDER
+  (**re-cut #3467**; pre-#3467: four): selection.describe/read/false, document.describe/read/false,
+  document.compose/changing/true, element.add/changing/true, element.update/changing/true,
+  element.fill/changing/true, element.duplicate/changing/true, element.delete/destructive/true,
+  element.toggleLock/changing/true, element.reorder/changing/true, group.create/changing/true,
+  group.ungroup/changing/true, page.setPreset/changing/true, document.new/destructive/false.
   **The `wireframeOrderSurface.ts` diff leg is WITHDRAWN** (Fix Plan round 2, FIX-3): that file IS ST-1's
   planned change (its expected diff is the four planned hunks - the import, the register body, the
   executor-record retyping, the narrowing guard), so an EMPTY diff there would be the FAIL (G-500).
@@ -433,13 +459,14 @@
   `:136-139`). What no row read before this pin is the ORDERED `[id, risk, undoable]` projection of the
   declared surface - the literal digest input. (A fill/delete `risk` swap is **not** wholly silent in that
   file: `classifies each declared action` reddens through `classifyOrder(delete).risk` at `:147`. The pin
-  is what covers all twelve cells, in order.)
+  is what covers all **42** cells, in order — 14 declarations × 3, re-cut #3467; pre-#3467: 12.)
   **Leg (b) - live, the population and the field's discrimination (a placed-Wireframe turn, live webview):**
-  (i) `readOrderSurface('wireframe')` is NON-NULL with **4 actions** - the PRODUCT's own mount populated
+  (i) `readOrderSurface('wireframe')` is NON-NULL with **14 actions** (**re-cut #3467**; pre-#3467: 4)
+  — the PRODUCT's own mount populated
   it, not a test fixture
   (`apps/ui/src/applications/wireframe/components/WireframeEditor.tsx:73` ->
   `registerWireframeOrderSurface`);
-  (ii) the shipped builder fed that LIVE surface returns `orderActionCount === 4`, a **NON-EMPTY**
+  (ii) the shipped builder fed that LIVE surface returns `orderActionCount === 14`, a **NON-EMPTY**
   `orderSurfaceDigest` that EQUALS the ordered triples' digest recomputed in the SAME reading -
   `contentDigest(JSON.stringify(actions.map((a) => [a.id, a.risk, a.undoable])))` through the shipped
   `contentDigest` (`screenOutline.ts:158`) - and `!== EMPTY_ORDER_SURFACE_DIGEST` (`injection.ts:81-83`);
@@ -454,7 +481,7 @@
   (`CompanionEntity.tsx:319-324`) builds the facts with no `orderSurface`. If the psql credential wedge
   (G-375) recurs, the named app-pool fallback (`db_connect {connectionId:"builtin-fredo"}` +
   `db_query_execute` over `telemetry_spans`) is accepted, disclosed the same way.
-  **FAIL if:** (i) is `null` or not 4 actions; (ii) is not `4`, is the empty digest, or is not the digest
+  **FAIL if:** (i) is `null` or not **14** actions; (ii) is not **14**, is the empty digest, or is not the digest
   recomputed from the same live surface in the same reading; (iii) is not `0` + `EMPTY_ORDER_SURFACE_DIGEST`
   (a control that did not fire leaves the reading unproven); or leg (a) prints a hunk. **The (b)(iv)
   telemetry VALUE is never a pass/fail input** - the row fails only if that read is absent, and it must be
@@ -484,8 +511,8 @@
    `find_element` receipt, or a live in-webview execution reading (a module read taken in the running
    webview) - PLUS the one `telemetry_spans` reading **where the row names one**. A row that names no
    `telemetry_spans` reading owes none; a live row resting on prose is a FAIL.
-4. A count row passes only at the invariant's scope (registry-wide: 1 app, 4 declared, 4 executors), never
-   at a narrower run.
+4. A count row passes only at the invariant's scope (registry-wide: 1 app, **14** declared, **14**
+   executors — re-cut #3467; pre-#3467: 4/4), never at a narrower run.
 5. A finish sentence is judged byte-for-byte; case, punctuation and quoting are part of the reading.
 6. Any row whose control did not run is recorded as FAILED DRIVE with the missing control named - never
    as PASS.
@@ -522,8 +549,8 @@
 - **Fail closed:** no ask and no refusal executes, mints a grant or consumes one (F-C8, F-C11).
 - **Typed failures:** a refused registration throws `OrderSurfaceRegistrationError`; a coverage failure
   throws `OrderCoverageError` - never a silent skip (F-C3, F-C17).
-- **Never a silent destructive action:** the four declared triples are asserted unchanged, so no action
-  is reclassified into a confirm-free path (F-C1, F-C21).
+- **Never a silent destructive action:** the **14** declared triples are asserted unchanged (re-cut
+  #3467; pre-#3467: four), so no action is reclassified into a confirm-free path (F-C1, F-C21).
 - **No new rendered control:** the ask rides the shipped reply bubble + ticker attribute; no modal, no
   focus move, no new testid (F-C9 asserts `fredo-order-confirmation` is absent; F-C19/F-C20 pin the copy
   source). Styling rows are N/A - this slice adds no styled surface.
