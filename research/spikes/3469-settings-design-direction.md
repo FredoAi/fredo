@@ -243,7 +243,7 @@ The former `plugin-setup` / "Fredo Setup" section was removed by #3468 and is **
 | `hasSettings = true` in `apps/ui/src` | **2** matches — `database-client/DatabaseClientFeature.tsx:670`, `terminal/TerminalFeature.tsx:15` |
 | `renderSettings\(\)` in `apps/ui/src` | **3** feature declarations — `DatabaseClientFeature.tsx:676`, `TerminalFeature.tsx:43`, `ThemingFeature.tsx:23` (the last with `hasSettings = false` at `:17`, a non-discovered override); remaining hits are test-helper `renderSettings()` calls |
 | `plugin-setup` and `PluginSetup` in `apps/ui/src` | **0** matches — #3468 has landed; the static census is 9 sections |
-| `VoiceInputSettings` in `CompanionSettingsPanel.tsx` | **2** matches — import `:26`, render `:898` (one nested group inside Companion) |
+| `VoiceInputSettings` in `CompanionSettingsPanel.tsx` | **3** matches — import `:26`, a prose comment naming the component `:895`, and render `:898` (one nested group inside Companion) |
 | `ProfileSettingsComponent` in `apps/ui/src` | **2** matches — definition `applications/home/components/ProfileSettingsComponent.tsx:39` and export `applications/home/index.ts:2`; **0** mounts in `SettingsSurface` (outside the retention population, Section 5.2) |
 | Read of `SettingsSurface.tsx` imports `:4-15` and render sites `:230-270`, plus each mounted component's source | **12** mounted settings components + **1** nested `VoiceInputSettings`; **3** nested/sub-components (`CompanionSetupWizard`, `ZoneLayoutEditor`, `RemoveInstalledAppDialog`) |
 
