@@ -40,6 +40,29 @@
 > the row records that the instrument COMPLETED (its count/exit). A scratch PowerShell
 > `Get-ChildItem -Recurse` scan is never a receipt: it walks `target/` (tens of GB) and can be
 > abandoned silently, which reads as a false "no hits".
+>
+> **#3465 re-cut (authored at planning tip `4eaabe55`; QA Plan rows Q-1…Q-9, Q-27).** Spec #3465
+> changes three observables this suite reads:
+> 1. **`main` is not a teleport destination.** A `companion-teleport {toWindow:'main', x, y}`
+>    event is INERT (every window's listener early-returns before teleport/markAway/presence) and
+>    the host command `companion_binding_teleport {targetLabel:'main', …}` returns
+>    `{kind:'refused', reason:'homeDestination'}` (binding byte-identical). The old
+>    "return Fredo to `main` by `companion-teleport {toWindow:'main'}`" setup lever used by
+>    **F-12** / **F-175** is therefore RETIRED: rows that need Fredo home drive the user-reachable
+>    **idle auto-return** path (F-7(a) measures it: configured timeout + 15 s idle) or start from a
+>    state where Fredo is home. The old gesture leg "Ctrl+right-click on empty space in `main` ⇒
+>    `targetNotAddressable`" (**F-8**) is INERT too — the `targetNotAddressable` arm is re-pointed to
+>    the command surface.
+> 2. **The teleported composer has no context row.** The target chip, the `bound to` badge and the
+>    region toggle/badge/clear — and the badge's `data-companion-bound-hosting` DOM hook — are
+>    REMOVED from the composer (Q-6…Q-9). The binding's observables are the HOST record
+>    (`companion_binding_get`) plus the production `companion-binding:changed` broadcast and the
+>    turn's grounded receipt (`data-companion-grounded-app` / `companion.injection` span
+>    `boundHostingId`); no row may require a badge text or the retired hook.
+> 3. **The overlay avatar is 80×80 at 1:1** (`AVATAR_SEAT.overlay`, `FREDO_AVATAR_ASPECT_SQUARE`),
+>    and `TELEPORT_OUT_MS`/`TELEPORT_IN_MS` = 800 ms (+50 ms settle preserved).
+> The contracts below are REWRITTEN (G-555 — a re-cut is a rewrite, never an annotation beside a
+> sentence a reader follows); historical PASS text is kept as the record of its round.
 
 ## AC-1 — window identity
 
@@ -49,14 +72,19 @@
       each window read the minted label (`tauri_webview_execute_js` →
       `window.__TAURI_INTERNALS__.metadata.currentWebview.label`) and compare with
       `tauri_manage_window(action="list")`. Then emit `companion-teleport {toWindow:'<that label>', x, y}`
-      from `main` (`tauri_ipc_emit_event`) and read WHICH window claims it.
+      from `main` (`tauri_ipc_emit_event`) and read WHICH window claims it. Do this for the three
+      ALLOWED application-window labels (`terminal`, `app-wireframe`, `app-mission-monitor`) AND for
+      `main` (#3465 — home is not a destination).
   - **Expected:** four DISTINCT identities, each EQUAL to the host-minted label (two channels); the
-    teleport emitted with a window's own label is claimed by THAT window only; every other window
-    stays hidden and console-clean.
+    teleport emitted with an ALLOWED application-window label is claimed by THAT window only; every
+    other window stays hidden and console-clean; the `toWindow:'main'` emit is claimed by NO window
+    (the home-inert leg, F-28 — Fredo stays at the home seat, no away mount).
   - **Control (FAIL):** on the pre-change tree the membership is `toWindow === MY_WINDOW`, so
-    `app-wireframe` derives `'main'` and claims a `toWindow:'main'` teleport — two claimants → RED.
-    Reading the identity alone is NOT the discriminator (`readHostingWebviewId()` is already
-    shipped and correct); the CLAIM is the failable leg.
+    `app-wireframe` derives `'main'` and claims a `toWindow:'main'` teleport — two claimants → RED;
+    and pre-#3465 `main` itself claims a `toWindow:'main'` emit. Reading the identity alone is NOT
+    the discriminator (`readHostingWebviewId()` is already shipped and correct); the CLAIM is the
+    failable leg. Non-vacuity: at least one ALLOWED-window claim must be observed — if no emit is
+    claimed the listener is globally dead and the home-inert reading means nothing.
   - **Producibility note:** the same-app two-window pair has no live instance — the host mints one
     singleton window per app (`app_window.rs:36,193`). Prove that pair on the resolver (F-2/F-3)
     and run the live leg over two DIFFERENT app windows. Disclosed disposition, not a blocker.
@@ -72,43 +100,63 @@
   - **Edge:** the defect model `myWindow = () => 'main'` in `windowIdentity.test.ts` STAYS — it is
     the model, not the retired symbol.
 
-- [ ] **F-3 [live] + [structural] An app window never claims `main`, and a collapsed pair fails loudly.**
-      Live: with Fredo in `main`, emit `companion-teleport {toWindow:'main', x, y}`; read presence in
-      `main` and in `app-wireframe`. Structural: the `windowIdentity.test.ts` distinctness pin over the
-      full vocabulary plus its forced-collapse control.
-  - **Expected:** `main` claims it; `app-wireframe` does not; the pin is GREEN over the vocabulary and
-    RED under the forced collapse, NAMING the collapsed identity.
-  - **Control (FAIL):** the pre-change tree has `app-wireframe` claiming `toWindow:'main'`.
-  - **Edge:** `labelFromSearch`'s `?view=` fallback is this round's CONTROL — byte-identical (G-514).
+- [ ] **F-3 [live] + [structural] Home is claimable by NO window (#3465 inversion), and a collapsed identity fails loudly.**
+      Live: with Fredo at home in `main`, emit `companion-teleport {toWindow:'main', x, y}`; read
+      presence / the home seat rect in `main` AND the DOM presence in `app-wireframe`, plus the
+      pre-installed `companion-teleport` listener arrays. Structural: the `windowIdentity.test.ts`
+      distinctness pin over the full vocabulary plus its forced-collapse control, and ST-1's
+      `isTeleportDestinationLabel` mirror pin.
+  - **Expected:** NEITHER window claims the `toWindow:'main'` emit — `main`'s seat rect is unchanged
+    (Fredo stays home, no teleport-out, no away/overlay state), `app-wireframe` stays empty, no
+    presence change; the pin is GREEN over the vocabulary and RED under the forced collapse, NAMING
+    the collapsed identity; the destination predicate pin reads `false` for `main`,
+    `companion-overlay`, `''` and `true` for `terminal` / `doom` / `app-<id>` / `installed-<id>`.
+  - **Control (FAIL):** the pre-change tree has `main` claiming `toWindow:'main'` (and pre-#3293
+    `app-wireframe` claiming it). Non-vacuity close: an emit to an ALLOWED label (F-30) IS claimed.
+  - **Edge:** `labelFromSearch`'s `?view=` fallback is the CONTROL — byte-identical (G-514).
 
-- [ ] **F-4 [live] The teleport choreography is byte-identical after the re-point.**
-      Run the companion suite's F-6 (same-window out→hidden→in→idle), F-9 (Ctrl+right-click clamps on
-      all four edges), F-10 (cross-window `main`↔terminal, one visible companion); read the console.
-  - **Expected:** identical behaviour to their recorded PASS text; only the identity expression
-    moves; console clean in both windows.
-  - **Control (FAIL):** any timing/animation change, or a new field on `companion-teleport`.
+- [ ] **F-4 [live] The teleport choreography SHAPE is preserved after the re-point (#3465 re-cut).**
+      Run the companion suite's F-6 (same-window out→hidden→in→idle — durations are re-derived from
+      400 to 800 ms by #3465; the SEQUENCE and the +50 ms settle are the invariant), F-9 (an
+      ALLOWED-window teleport clamps on all four edges; the `main` gesture is inert), F-10
+      (cross-window teleport between allowed windows, one visible companion); read the console.
+  - **Expected:** the sequence/gate/settle SHAPE and the single-companion invariant match their
+    recorded PASS text; the only movements are the identity expression (#3293) and the duration
+    constants (#3465); console clean in both windows.
+  - **Control (FAIL):** a new field on `companion-teleport`, a changed state sequence/settle gap, or
+    two visible companions. (The pre-#3465 "any timing/animation change" clause is retired: the
+    durations ARE the change this spec ships.)
 
 ## AC-3 — the recorded target binding
 
 - [ ] **F-5 [live] The gesture writes a binding naming app AND window.**
-      Ctrl+right-click inside `app-wireframe` → `requestTeleport` → `companion-teleport` → membership
-      (`toWindow === readHostingWebviewId()`) → `companion_binding_teleport` → record →
-      `companion-binding:changed` → `readCompanionBinding()`. Read TWO channels: the host record
-      (`await window.__TAURI_INTERNALS__.invoke('companion_binding_get')` in `main`) and the DOM hook
-      `data-companion-bound-hosting` in `app-wireframe`.
-  - **Expected:** `{binding:{appId:'wireframe', hostingId:'app-wireframe'}}`; the hook carries
-    `app-wireframe`; the badge reads `bound to Wireframe`.
-  - **Control (FAIL):** an appId-only record leaves the hook ABSENT (D-3) and takes the partial refusal.
-  - **Edge:** the raw `hostingId` must NEVER appear in visible text (`boundTargetCopy.ts:18-19`).
+      Ctrl+right-click inside `app-wireframe` (an ALLOWED destination — its own host label) →
+      `requestTeleport` → `companion-teleport` → membership (`toWindow === this window's label`) →
+      `companion_binding_teleport` → record → `companion-binding:changed` → the per-webview mirror.
+      Read TWO channels: the host record
+      (`await window.__TAURI_INTERNALS__.invoke('companion_binding_get')` in `main`) and a
+      PRE-INSTALLED `__TAURI__.event.listen('companion-binding:changed', …)` array in `app-wireframe`
+      (installed BEFORE the gesture; record the installed count). The badge's
+      `data-companion-bound-hosting` hook and the `bound to <app>` text are RETIRED by #3465 — do not
+      look for them (the composer is clean, Q-6/Q-9).
+  - **Expected:** `{binding:{appId:'wireframe', hostingId:'app-wireframe'}}` in `main`; the
+    `companion-binding:changed` payload heard in `app-wireframe` carries the same `{appId, hostingId}`
+    with `reason:'teleported'`; the composer renders no target/bound text.
+  - **Control (FAIL):** an appId-only record leaves `hostingId` absent from the host record and takes
+    the partial refusal; a build whose mirror never hydrates records no broadcast entry.
+  - **Edge:** the raw `hostingId` must NEVER appear in visible text (`boundTargetCopy.ts:18-19`) — on
+    this tree the composer renders none at all (Q-9).
 
 - [ ] **F-6 [live] The binding is readable outside the animation state and survives move / re-render / remount.**
       After F-5: (i) Ctrl+right-click at a DIFFERENT point inside `app-wireframe` — the shipped
       movement is Ctrl+right-click only (no drag handler exists, `FredoCompanion.tsx:269-297`), and the
       binding is re-recorded to the SAME app+window, so the value is IDENTICAL; (ii) open then close
       the composer; (iii) navigate the hosting window's route away and back, then reload that window.
-      Re-read the host record in `main` and the hook after EACH step.
+      Re-read the host record in `main` after EACH step (and the pre-installed
+      `companion-binding:changed` listener / the turn's grounded receipt after the reload — the
+      retired badge hook does not exist; #3465).
   - **Expected:** identical binding after every step, including after the reload (re-hydrated from the
-    host through `companion_binding_get`).
+    host through `companion_binding_get`); the composer renders no target/bound text (Q-6/Q-9).
   - **Control (FAIL):** a ref/state-backed binding reads `null` after (ii)/(iii); a destination-only
     value fails the `main` read.
 
@@ -154,37 +202,51 @@
   - **Control (FAIL):** a per-turn geometry re-derivation, a clear-on-auto-return, or a persisted
     binding (which would resurrect a dead one).
 
-- [ ] **F-8 [live] A refused teleport is typed, observable, and leaves the previous binding intact.**
-      With the binding on `app-wireframe` and Fredo in `main`: Ctrl+right-click in `main` on EMPTY
-      space (no app frame at the landing point) → `targetNotAddressable`. Read the outcome, the reply
-      SURFACE, and the host record before/after.
-  - **Expected:** `{kind:'refused', reason:'targetNotAddressable'}`; the LITERAL
-    `teleportRefusalReply('targetNotAddressable')` sentence (`boundTargetCopy.ts`, ST-2) on the reply
-    SURFACE (`[data-testid="fredo-companion-surface"]`) — byte-distinct from `boundInstanceGoneReply`
-    and `boundTargetPartialReply`, naming NO raw window label; the host record byte-identical; the
-    badge still `bound to Wireframe`.
-  - **Reading note (T-7):** read the reply SURFACE, not the polite region. The polite region is gated
-    on `announceGenerationRef` (`CompanionEntity.tsx:2085-2086`), which only `ask()` sets
-    (`:1815`) — so a PRE-SUBMIT refusal leaves the region empty BY DESIGN and it is not a reading for
-    this row.
-  - **Control (FAIL #3 of three):** a refusal path that CLEARS the binding.
-  - **Edge:** `unknownWindow` / `windowClosed` / `windowMinimized` / `teleportInFlight` have no gesture in
-    slice 1 — drive them on the product's own command surface from `main`
-    (`invoke('companion_binding_teleport', {targetLabel:'no-such-window', appId:'wireframe', anchorX:0, anchorY:0})`)
-    and require `{kind:'refused', reason:'unknownWindow'}` with the record unchanged, each raising that
-    reason's OWN `teleportRefusalReply(reason)` sentence (the closed switch makes a missing arm a
-    compile error; the per-reason character pins are ST-2's).
+- [ ] **F-8 [live] + [seam] A refused teleport is typed and leaves the previous binding intact; the home destination is its own reason (#3465 re-cut).**
+      With the binding on `app-wireframe` and Fredo back in `main` (the F-7(a) idle auto-return path —
+      the old `companion-teleport {toWindow:'main'}` lever is RETIRED by #3465, F-28), read the host
+      record. Drive the refusals on the product's own COMMAND surface from `main`
+      (`invoke('companion_binding_teleport', {targetLabel:<label>, appId:<appId>, anchorX:0, anchorY:0})`):
+      (a) `targetLabel:'main'` → `{kind:'refused', reason:'homeDestination'}` (ST-1, the wire value);
+      (b) `targetLabel:'no-such-window'` → `unknownWindow`; (c) a known window kind with no live window
+      (e.g. `terminal` when the terminal is closed) → `windowClosed`; (d) the `windowMinimized` arm
+      if a live minimized target can be driven — record the minimized fact, otherwise record it
+      UNVERIFIED-by-method, never PASS; (e) `targetNotAddressable` via a LIVE non-destination window
+      label with an empty `appId` — the `companion-overlay` window while it exists and is up
+      (`appId: ''`; the host resolves its app id empty) — record the exact label/state used. (The old
+      "Ctrl+right-click on empty space in `main` ⇒ `targetNotAddressable`" leg is INERT now: home is
+      not a teleport destination; do not use it.) `homeDestination` must win over every other arm
+      when the label is `main`.
+      Re-read the host record after EACH call.
+  - **Expected:** each call returns `{kind:'refused', reason:<expected>}`; `homeDestination` is the
+    LITERAL wire value on BOTH sides (Rust outcome-serialization pin + TS `TeleportRefusalReason`
+    member); the host record is byte-identical before/after every refusal (the previous
+    `{wireframe, app-wireframe}` binding survives); each reason's OWN
+    `teleportRefusalReply(reason)` sentence is pinned in the CLOSED switch (`companionBinding.test.ts`
+    — one distinct sentence per reason, byte-distinct from every neighbour and from
+    `boundInstanceGoneReply` / `boundTargetPartialReply` / `screenReadFaultReply` /
+    `beaconUnavailable`, naming NO raw window label); the `homeDestination` sentence says only that
+    Fredo teleports to other apps / cannot teleport home and that the previous binding is unchanged.
+  - **Reading note (T-7, re-cut by #3465):** the composer's bound badge and its hook are RETIRED, so
+    the "badge still `bound to Wireframe`" clause is deleted. The gesture's reply-SURFACE notice is
+    still reachable for the shipped `teleportInFlight` sentence (a submit during an in-flight
+    teleport: `CompanionEntity.tsx:1933`, pinned in `CompanionEntity.submitResilience.test.tsx`); a
+    `homeDestination` refusal from a GESTURE cannot occur because the emitter is inert before any
+    record call (F-28) — read it on the command surface and its sentence in the closed-switch pin,
+    never from a gesture.
+  - **Control (FAIL #3 of three):** a refusal path that CLEARS the binding; a `targetLabel:'main'`
+    call that binds (pre-change: `{hostingId:'main'}`) or returns a different reason.
 
 - [ ] **F-9 [live] A lost target CLEARS the binding and raises ONE notice naming the lost target.**
-      With the binding on `app-wireframe` and Fredo back in `main` (the F-7(a) leg, or the
-      binding-neutral `companion-teleport {toWindow:'main'}` lever F-12 documents when F-7(a) reads a
-      broken auto-return — record which), close the `app-wireframe` window. Read the host record, the
-      badge hook/text, the notice, then a further turn's receipt.
-  - **Expected:** `{binding: null}`; hook ABSENT; badge removed in place (no animation, no error
-    styling); ONE notice = the shipped `boundInstanceGoneReply(<displayName>)` naming NO raw label;
-    the next turn grounds in no bound app. **If Fredo could not be returned to `main` by EITHER
-    lever**, record F-9 as blocked on its precondition — never a PASS on a window-close read taken
-    while Fredo was still hosted there.
+      With the binding on `app-wireframe` and Fredo back in `main` (the F-7(a) idle auto-return path
+      — the old `companion-teleport {toWindow:'main'}` lever is RETIRED by #3465; record the
+      configured idle value and the wait), close the `app-wireframe` window. Read the host record,
+      the notice, then a further turn's receipt.
+  - **Expected:** `{binding: null}`; the composer renders no badge/bound text (retired, #3465) and no
+    raw label; ONE notice = the shipped `boundInstanceGoneReply(<displayName>)` naming NO raw label;
+    the next turn grounds in no bound app. **If Fredo could not be returned to `main` by the
+    auto-return**, record F-9 as blocked on its precondition — never a PASS on a window-close read
+    taken while Fredo was still hosted there.
   - **Control (FAIL #1 of three):** a build that KEEPS the dead binding.
   - **Control (FAIL #2 of three):** a build that silently re-binds to the FOCUSED window.
 
@@ -224,14 +286,14 @@
       `composerTarget.ts:83-101`). Then submit a turn with no mention and read
       `data-companion-grounded-app` and the turn's `companion.injection` span
       (`span_name='companion.injection'`, attribute `structuredLegSource`).
-  - **Setup lever (round-3 T-4 fallout, disclosed):** the idle auto-return is the user-reachable way
-    home, and F-7(a) is the row that MEASURES it. If F-7(a)'s complete reading establishes that the
-    auto-return did not fire, place Fredo in `main` with the shipped, binding-neutral event instead —
-    `tauri_ipc_emit_event` → `companion-teleport {toWindow:'main', x, y}` — which runs the same
-    membership/arrival path but records NO binding (`recordTeleportBinding` is called only by the two
-    gesture emitters, `CompanionEntity.tsx:1390` / `FredoCompanion.tsx:303`). Record which lever
-    placed Fredo. This row's own subject is the TURN; the auto-return's verdict belongs to F-7(a)
-    alone.
+  - **Setup lever (#3465 re-cut):** the idle auto-return is the ONLY user-reachable way home, and
+    F-7(a) is the row that MEASURES it. The former binding-neutral
+    `companion-teleport {toWindow:'main', x, y}` lever is RETIRED — `main` is not a teleport
+    destination, so that event is INERT (F-28 / Q-2) and cannot place Fredo home. If F-7(a)'s
+    complete reading establishes that the auto-return did not fire, record F-12 BLOCKED on its
+    precondition (never drive a home teleport). Record the configured idle value and the wait
+    actually elapsed. This row's own subject is the TURN; the auto-return's verdict belongs to
+    F-7(a) alone.
   - **Expected:** the hook reads `wireframe` (not the geometry default); the span carries
     `structuredLegSource='snapshot'` AND `boundHostingId='app-wireframe'` (the binding's own
     `hostingId`, round-3 T-5 / plan P-5 — read it with the same projection as the leg:
@@ -266,8 +328,9 @@
       With the binding on `app-wireframe` and Fredo in `main`: submit
       `how is Mission Monitor doing?`; read the receipt, the host record, the badge; then submit a
       no-mention turn.
-  - **Expected:** mention turn `mission-monitor`; host record UNCHANGED; badge still `bound to
-    Wireframe`; the next turn `wireframe` again.
+  - **Expected:** mention turn `mission-monitor`; host record UNCHANGED
+    (`{appId:'wireframe', hostingId:'app-wireframe'}`); the composer renders no target/bound text
+    (the chip/badge are retired by #3465 — Q-6/Q-9); the next turn `wireframe` again.
   - **Control (FAIL):** a one-off mention that MUTATES the binding.
 
 - [ ] **F-15 [live] The receipt lifecycle and the divergence announcement.**
@@ -278,13 +341,18 @@
   - **Control (FAIL):** a stale previous-turn appId during a new stream; a per-turn divergence
     sentence on every bound turn.
 
-- [ ] **F-16 [live] The chip and the turn name the SAME app under the ONE precedence (UI/UX D-1).**
-      In the F-12 state read the composer target chip's text AND the settled receipt's appId in the
-      same turn; repeat with a PARTIAL binding and with NO binding.
-  - **Expected:** whole binding → chip `for Wireframe` + receipt `wireframe`; no binding → both name
-    the geometry app; partial → both take the same branch. The two cells agree in every branch.
-  - **Control (FAIL):** two precedence functions → chip `for Mission Monitor` while the receipt reads
-    `wireframe`.
+- [ ] **F-16 [live] The turn names the SAME app under the ONE precedence; the teleported composer renders no chip (#3465 re-cut).**
+      In the F-12 state submit a no-mention turn and read the settled receipt's appId
+      (`data-companion-grounded-app`) and the turn's `companion.injection` span; read the composer's
+      rendered text for any target/claim. Repeat with a PARTIAL binding and with NO binding.
+  - **Expected:** whole binding → receipt `wireframe`; no binding → the geometry app; partial → the
+    same branch `resolveComposerAddressee` selects; in EVERY branch the composer renders NO target
+    chip and no `for <App>`/`bound to <App>` text (the chip and badge are retired by #3465 —
+    Q-6/Q-9). The former chip-vs-receipt pair is re-cut to the receipt + the composer's absence
+    because the chip element no longer exists.
+  - **Control (FAIL):** two precedence functions → the receipt reads `mission-monitor` while the
+    resolved addressee names `wireframe`; a resurrected chip/bound text in the composer reddens the
+    absence clause.
 
 - [ ] **F-17 [live] The installed half: an installed app is a valid bound target and the turn grounds in it.**
       The fixture is a GENERATED artefact (round-2 T-5) — run these steps IN ORDER, and a step that
@@ -338,10 +406,12 @@
       hostingId:'installed-<id>'}}`;
       (7) **turn** — in `main`, submit a turn with no mention and read the receipt, the badge and the
       span.
-  - **Expected:** `readCompanionAppRefs()` includes the installed registry; the host record and hook
-    read `installed-<id>`; badge text `bound to <displayName>`, never the raw label; receipt = the
-    installed id; span `structuredLegSource='snapshot'` (via `readInstalledAppSnapshot` → the gather's
-    installed leg → the beacon) **AND** `boundHostingId='installed-<id>'` (the binding's own
+  - **Expected:** `readCompanionAppRefs()` includes the installed registry; the host record reads
+    `{appId:'<id>', hostingId:'installed-<id>'}`; the composer renders NO badge (retired by #3465)
+    and the raw `installed-<id>` label never appears in visible text (the display-name resolution is
+    observed on the loss notice — `boundInstanceGoneReply(<displayName>)`, F-9); receipt = the
+    installed id; span `structuredLegSource='snapshot'` (via `readInstalledAppSnapshot` → the
+    gather's installed leg → the beacon) **AND** `boundHostingId='installed-<id>'` (the binding's own
     `hostingId`, round-3 T-5 / P-5 — the same two-key projection as F-12, read through the
     `telemetry-query` skill).
   - **Control (FAIL):** a build that exempts installed apps reads `outline-projection` or a typed
@@ -358,46 +428,51 @@
     (`tauri_ipc_emit_event` → `companion-teleport {toWindow:'app-wireframe', x, y}`); the listener's
     membership path records NO binding (`recordTeleportBinding` is called only by the two gesture
     emitters, `CompanionEntity.tsx:1390` and `FredoCompanion.tsx:303`), so the binding stays
-    `installed-<id>`. Submit the turn from `app-wireframe` and read the badge + the grounded receipt.
-    **Expected:** badge `bound to <displayName>` (never the raw `installed-<id>`), receipt = the
-    installed id. **Control (FAIL):** the pre-fix build — that window's store is empty, so the badge
-    renders the raw id and the turn refuses `unknownApp` (`appNoDescriptionReply`,
-    `CompanionEntity.tsx:2400`). A green primary leg alone is a green on the one window that did
-    the setup; it does not show the product fix.
+    `installed-<id>`. Submit the turn from `app-wireframe` and read the grounded receipt and the
+    composer's rendered text (no badge exists — retired by #3465; the raw label must not appear).
+    **Expected:** receipt = the installed id and the span's `boundHostingId='installed-<id>'`; the
+    composer renders no badge and no raw `installed-<id>` text; the display-name datum is read on
+    the loss notice (`boundInstanceGoneReply(<displayName>)`, F-9). **Control (FAIL):** the pre-fix
+    build — that window's installed store is empty, so the turn refuses `unknownApp`
+    (`appNoDescriptionReply`, `CompanionEntity.tsx:2400`). A green primary leg alone is a green on
+    the one window that did the setup; it does not show the product fix.
   - **Edge:** NO gesture originates inside the installed window (no host bundle there) — the command
     surface invoked from `main` IS the step-2b surface. No `tauri_webview_*` call against the
     installed window (R-32 preserved).
 
 ## Pinned design + a11y
 
-- [ ] **F-18 [pin] PIN-BOUND-SCOPE — Bound-Scope Badge, on the rendered chip and receipt.**
-      With a whole binding to Wireframe, read in the hosting window: the badge text, its computed
-      style, its DOM hook, and the composer card's height with and without the badge.
-  - **Expected:** `bound to Wireframe` (the new bound prefix, distinct from the chip's `for `);
-    `bg=accent.tint`, `border=1px solid accent.border`, `color=fg.default`, radius 4px, font-size
-    11px, line-height 24px, height 24px, max-width 45%, flex-shrink 0, no animation/transition;
-    `data-companion-bound-hosting` present; order chip → badge → region control; card height
-    UNCHANGED vs unbound.
-  - **fails if:** the badge renders the target chip's neutral pair (`bg.subtle` + `fg.muted`) or any
-    Chakra default radius/shadow/font stack, or the row grows a second line, or the card height
-    changes when the badge appears.
+- [ ] **F-18 [pin] RETIRED by Spec #3465 — the Bound-Scope Badge is removed from the teleported composer.**
+      The teleported composer now renders only the text input, Send, Close and the conditional order
+      ticker; the `bound to <app>` badge, the `for <app>` chip, the region toggle/badge/clear and the
+      `data-companion-bound-hosting` hook do not exist (Q-6…Q-9). The pinned design direction is
+      **Calm Column**: the `[pin]` row that judges the rendered teleported companion against it is
+      **F-35** in this suite's `#3465 extension` block (and the companion suite's own pin row).
+  - **Expected:** no row in this suite requires a badge text, computed style, hook or card-height
+    delta; the rendering of the clean composer is judged by F-34/F-35.
+  - **fails if:** any verdict credits a bound-badge pin, or the composer renders the retired badge
+    or its hook.
 
-- [ ] **F-19 [live] A11Y-FOCUS** — the badge takes NO tab stop and the shipped tab sequence is
-      unchanged (region toggle → textarea → Send → Close → Undo) in BOTH theme presets; every
-      focusable composer control still shows a visible focus ring in light AND dark.
-  - **Fails if:** the badge enters the tab sequence, or a focusable control shows no ring in a preset.
+- [ ] **F-19 [live] A11Y-FOCUS (#3465 re-cut)** — the removed context-row controls leave the tab
+      order entirely: the composer's focus order is **textarea → Send → Close → [Undo]** in BOTH
+      theme presets; every focusable composer control still shows a visible focus ring in light AND
+      dark; no removed control (chip, badge, region toggle/clear) is a tab stop.
+  - **Fails if:** the order includes a removed control or differs from textarea → Send → Close →
+    [Undo], or a focusable control shows no ring in a preset.
 
-- [ ] **F-20 [live] A11Y-REDUCED-MOTION** — with the `reduce` preference in force (loaded CSSOM +
-      `matchMedia('(prefers-reduced-motion: reduce)').matches`), no `animation`/`transition` runs on
-      the badge or the receipt surface; the run reads identically to the normal one.
+- [ ] **F-20 [live] A11Y-REDUCED-MOTION (#3465 re-cut)** — with the `reduce` preference in force
+      (loaded CSSOM + `matchMedia('(prefers-reduced-motion: reduce)').matches`), no `animation`/
+      `transition` runs on the clean composer or the receipt surface; the run reads identically to
+      the normal one (the retired badge does not exist). The teleport motion's reduce rule is the
+      companion suite's `A11Y-REDUCED-MOTION` row.
   - **Fails if:** motion still runs under reduce AND the owning sub-task carries no unit pin.
   - **Edge:** the live preference FLIP is undrivable (no media-emulation lever) — judge the loaded CSSOM.
 
-- [ ] **F-21 [live] A11Y-TARGET-SIZE** — the badge is NOT a hit target and must not be judged as one;
-      every INTERACTIVE control in the row (region toggle, region clear, Send, Close, Undo) measures
-      ≥ 24×24 CSS px.
-  - **Fails if:** an interactive control measures < 24×24, or the badge is made actionable without the
-    24 px control treatment.
+- [ ] **F-21 [live] A11Y-TARGET-SIZE (#3465 re-cut)** — the removed controls (target chip, bound
+      badge, region toggle/clear) do not exist; every remaining INTERACTIVE control (textarea, Send,
+      Close, Undo) measures ≥ 24×24 CSS px, and the decorative avatar/icon elements are not scored.
+  - **Fails if:** a remaining interactive control measures < 24×24; a decorative element of the same
+    size is scored (it MUST NOT fail).
 
 ## Contract + retirement
 
@@ -437,7 +512,9 @@
 - [ ] **F-24 [live] The UNBOUND submit path DISPATCHES and settles — the row the false "byte-identical" invariant should have carried.**
       In a window that renders an app IN-DOCUMENT (e.g. `app-wireframe`, whose document carries
       `[data-fredo-app-id="wireframe"]`) with NO binding (`companion_binding_get` →
-      `{binding: null}`; `data-companion-bound-hosting` absent), open the composer, type a short
+      `{binding: null}`), open the composer (the clean composer renders no bound badge — the
+      `data-companion-bound-hosting` hook is retired by #3465; assert instead that no target/bound/
+      region control is rendered), type a short
       prompt, and Send (`[data-testid="fredo-companion-composer-submit"]`). Read the console for
       `[companion] runGeneration called` (emitted at `CompanionEntity.tsx:1377` the moment `ask()` is
       reached) and wait for the reply surface (`[data-testid="fredo-companion-surface"]`) to settle.
@@ -502,3 +579,190 @@
   - **Control (FAIL):** a build that parks on an unbounded await (no fake-timer settle) reddens (a) or
     (e); a build that lets a rejection escape reddens (b)/(c)/(f). A green suite missing (a)/(e) is
     *not yet shown to discriminate* (G-520), never a PASS.
+
+---
+
+## #3465 extension — apps-only teleport destination + the clean away composer
+
+> **Spec #3465** (revises #3285): teleport targets only applications windows — `main`/home is never a
+> destination — and the teleported composer is a clean input surface (no target chip, bound badge or
+> region toggle; the badge's hook is retired). Row ids **F-28…F-36** are **PROVISIONAL** — read at the
+> planning tip `4eaabe55`; re-read the tail at the tested tip (G-549). The plan's QA Plan rows are
+> Q-1…Q-9, Q-27; the pinned design direction is **Calm Column** (`## UI/UX Expert`).
+>
+> **Forcing recipes (all shipped — no new lever invented):** home gesture = Ctrl+right-click
+> (`mousedown` button=2 ctrlKey=1) in `main` over an app frame AND over empty desktop space; allowed
+> destination = open `app-wireframe` (or `terminal`) and Ctrl+right-click inside THAT window (its own
+> label is the destination); home event = `tauri_ipc_emit_event` → `companion-teleport
+> {toWindow:'main', x, y}`; home command = `invoke('companion_binding_teleport', {targetLabel:'main',
+> appId:'wireframe', anchorX:120, anchorY:80})`; return home = the idle auto-return (Settings →
+> Companion idle timeout `5`, read back via `get_setting {key:'Fredo_companion_idle_timeout'}`, touch
+> nothing, wait configured + 15 s) and bound-window close. Listeners must be installed BEFORE a drive
+> (record the installed count): a listener installed after the drive sees nothing and reads as a
+> false pass.
+
+- [ ] **F-28 [live] Home is not a teleport destination — the gesture AND a `toWindow:'main'` event are inert.**
+      With Fredo at home in `main` (companion ON, home seat), pre-install
+      `__TAURI__.event.listen('companion-teleport', …)` arrays in `main` and `app-wireframe`; read
+      `invoke('companion_binding_get')`, the `.fredo-companion-avatar` seat rect + `[data-state]` in
+      `main`, and `tauri_manage_window action="list"`. Drive (a) Ctrl+right-click in `main` over an
+      in-document `[data-fredo-app-id="wireframe"]` frame point, (b) Ctrl+right-click in `main` on
+      empty desktop space, (c) `tauri_ipc_emit_event` → `companion-teleport {toWindow:'main', x:120,
+      y:80}`; wait ≥ 1200 ms after each; re-read every channel.
+  - **Expected:** zero `companion-teleport` events emitted by either gesture (arrays stay empty); the
+    `{toWindow:'main'}` event is claimed by NO window — `main`'s avatar rect and `data-state` are
+    unchanged (no teleport-out/in, no away mount), `app-wireframe` stays empty, no
+    `companion-overlay` window appears; `companion_binding_get` byte-identical; console error-level
+    empty. NON-VACUITY close: the SAME Ctrl+right-click inside an open `app-wireframe` DOES teleport
+    (F-30).
+  - **FAIL if:** a `companion-teleport` with `toWindow:'main'` is emitted or claimed (pre-change
+    `requestTeleport` emits it from `main` and `main` claims it), Fredo leaves the seat, an overlay
+    mounts, or a binding records `hostingId:'main'`. A listener installed after the drive is a FAILED
+    INSTRUMENT, not a PASS.
+  - **Edge:** the host-fallback gesture with no entity mounted; the composer-bridge self-teleport in
+    `main` (ST-3 guards the same predicate — record it is inert if drivable); a gesture over an app
+    frame vs empty space.
+
+- [ ] **F-29 [seam] The host refusal is typed `homeDestination`, is independent of window facts, and leaves the previous binding byte-identical.**
+      From `main`, invoke `companion_binding_teleport {targetLabel:'main', appId:'wireframe',
+      anchorX:120, anchorY:80}` first with no binding and then with a prior binding
+      `{appId:'wireframe', hostingId:'app-wireframe'}`; record the outcome and
+      `companion_binding_get` before/after. Run the ST-1 pins:
+      `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_binding'`
+      and `pnpm --filter @fredo/ui exec vitest run
+      src/shared/window-system/__tests__/windowIdentity.test.ts
+      src/shared/companion/__tests__/companionBindingStore.test.ts
+      src/shared/app-intelligibility/__tests__/companionBinding.test.ts`.
+  - **Expected:** `{kind:'refused', reason:'homeDestination'}` (the LITERAL wire value) in both
+    states; the host record byte-identical before/after; the ST-1 pins green with non-zero executed
+    counts: `is_teleport_destination_label`/`isTeleportDestinationLabel` agree on the exact predicate
+    (`terminal`, `doom`, `app-<id>` with non-empty id, `installed-<id>` with non-empty id → true;
+    `main`, `companion-overlay`, `''`, anything else → false), `TeleportRefusalReason` carries
+    `homeDestination` on both sides, `teleportRefusalReply('homeDestination')` is a distinct
+    closed-switch sentence (byte-distinct from every neighbour, names no raw window label, says
+    Fredo teleports only to other apps / cannot teleport home and that the previous binding is
+    unchanged).
+  - **FAIL if:** `{targetLabel:'main'}` binds (pre-change: records `{hostingId:'main'}`) or returns
+    any other reason (`targetNotAddressable`/`unknownWindow`); a `main`-labelled report is
+    byte-identical to any neighbour sentence; the record changes on refusal.
+  - **Edge:** `homeDestination` wins over the closed/minimized/unknown arms whenever the label is
+    `main`.
+
+- [ ] **F-30 [live] Allowed application-window destinations still teleport and record the binding.**
+      From a home state: open `app-wireframe` (built-in app window) and Ctrl+right-click inside it;
+      read its `.fredo-companion-avatar` arrival, the host record (`companion_binding_get`), a
+      pre-installed `companion-binding:changed` listener, and `tauri_manage_window action="list"`.
+      Then repeat with `terminal` (its own label) and, on the installed path, `installed-<id>` via
+      the command surface (`F-17`).
+  - **Expected:** Fredo arrives in the addressed window; the binding records the destination's
+    `appId`/`hostingId` (`{wireframe, app-wireframe}`, `{terminal, terminal}` — the allowed
+    destinations are the non-vacuity control for F-28); no `companion-overlay` window for `app-*` or
+    `terminal`; console clean.
+  - **FAIL if:** an allowed destination is refused/inert (predicate over-broad), the binding is not
+    recorded, or the companion renders in the wrong window.
+
+- [ ] **F-31 [live] Return-home paths still restore Fredo to his seat — never through teleport (regression).**
+      (a) Idle auto-return: bind to `app-wireframe` (F-30), set Settings → Companion idle timeout to
+      `5`, READ IT BACK (`get_setting {key:'Fredo_companion_idle_timeout'}`), touch nothing, wait
+      `configured + 15` s; read the home seat in `main`, the away surface in `app-wireframe`, the
+      host record, and the presence broadcast (a pre-installed `companion-presence` listener).
+      (b) Bound-window close: re-bind to `app-wireframe`, close that window (shipped window close;
+      installed target: `installed_app_close{appId}`); read `main`'s seat, the away surface absence,
+      the host record and the loss notice.
+  - **Expected:** (a) Fredo is home at the `main` seat and no away surface/overlay remains; the
+    host record is UNCHANGED (`{wireframe, app-wireframe}` — auto-return never clears the binding);
+    (b) Fredo is home at the `main` seat with no leftover overlay, `{binding:null}` and ONE shipped
+    `boundInstanceGoneReply(<displayName>)` notice naming no raw label. Neither path emits a
+    `companion-teleport` addressed to home (the return is presence/auto-return, not a teleport).
+  - **FAIL if:** either return path no longer restores Fredo to his seat, a ghost companion/overlay
+    remains, auto-return clears the binding, or a home-addressed `companion-teleport` is required to
+    return him (the old `toWindow:'main'` lever must stay inert).
+
+- [ ] **F-32 [structural] The destination predicate is ONE rule with TWO mirrors, and the decision precedence is pinned including the reachable `TargetNotAddressable` arm.**
+      Read `applications/companion_binding/state.rs` (`is_teleport_destination_label`,
+      `is_known_window_label`, `app_id_for_label`, `decide_teleport`) and
+      `windowIdentity.ts` (`isTeleportDestinationLabel`) at the tested commit; run the ST-1 pins
+      named in F-29 and quote the exit line/executed counts.
+  - **Expected:** the predicate is exactly `terminal | doom | app-<non-empty> | installed-<non-empty>`;
+    `decide_teleport` precedence = blank → `UnknownWindow`; `main` → `HomeDestination` (independent
+    of window facts); `!exists` → `WindowClosed` for a known label else `UnknownWindow`; minimized →
+    `WindowMinimized`; empty resolved app id → `TargetNotAddressable`; else `Bound`. `TargetNotAddressable`
+    is still REACHABLE and pinned through a live non-destination label (record which: e.g.
+    `companion-overlay` while the overlay window exists, or an empty-app-id destination) — never
+    through `main` (which now returns `HomeDestination`). `is_known_window_label`/`app_id_for_label`
+    keep `companion-overlay` OUTSIDE the vocabulary (byte-unchanged pins). A mutation that makes
+    either mirror accept `main` reddens its pin by name.
+  - **FAIL if:** one side accepts `main`; precedence lets `main` fall through; the
+    `TargetNotAddressable` row is pinned only via `main` (now unreachable), or a pin asserts the
+    old `main` landing-app resolution.
+
+- [ ] **F-33 [structural] This suite's #3465 re-cut landed — no surviving LIVE claim of a retired subject or of `main` as a destination.**
+      Re-run the searches over `.opencode/tests/companion-teleport-binding` for: the retired composer
+      controls/hooks (`companion-composer-target`, `companion-composer-bound`, `companion-composer-region`,
+      `data-companion-bound-hosting`), `bound to ` as a LIVE badge claim, `toWindow:'main'` as a
+      setup/return lever, and 400 ms as the live teleport duration. Use the ripgrep `grep` tool or
+      `git grep` (record the command, count and that it COMPLETED; a planted occurrence control).
+  - **Expected:** every surviving hit has a named disposition — either the historical PASS record of
+    an earlier round kept as history, a control sentence naming the defect world, or a #3465
+    re-cut block quoting the retired text — and NO row asserts a retired subject as LIVE. The
+    re-cut rows are rewritten in place (F-1/F-3/F-4/F-5/F-6/F-8/F-9/F-12/F-14/F-16/F-17/F-18…F-21/F-24
+    + the smoke/regression/exploratory re-cuts landed in this same pass); a hit outside those
+    dispositions is a suite defect, not a PASS (G-550: re-executed at the tested tip).
+  - **FAIL if:** a suite row still requires a badge/chip/region control or a home teleport as a LIVE
+    instruction; or the re-cut is an appended note beside the falsified sentence (G-555).
+
+- [ ] **F-34 [live] The teleported composer is the clean input surface — removed controls ABSENT with a positive non-vacuity control.**
+      In `app-wireframe` after Ctrl+right-click (away surface, DOM readable), open the composer and
+      read the composer root `[data-testid="fredo-companion-composer"]`: its `querySelectorAll('[data-testid]')`
+      set, its attributes, and its visible text; repeat in the `companion-overlay` path through the
+      product's own report (`regionControl=`) + a native Capture.
+  - **Expected:** NONE of `fredo-companion-composer-target`, `-bound`, `-region`, `-region-badge`,
+    `-region-clear` is present; no `data-region-scope`/`data-region-rect` on the root; no
+    `for <App>`/`bound to <App>`/`No app in front of Fredo`/`Point at an area` text; the retained
+    controls are POSITIVELY present in the same render — `…-input` (textarea), `…-submit` (Send),
+    `…-dismiss` (Close), and the order ticker row while an order is in flight (drive the shipped
+    `llm-skill-call` order booking, `order-loop/smoke.md:10-12`); the composer card's resting
+    `data-composer-box` is `400x64` (with ticker `400x92`) — the context row leaves the height; the
+    overlay report reads `regionControl=false`.
+  - **FAIL if:** any removed testid, copy or `data-region-*` attribute is present in the teleported
+    composer; the retained nodes are absent (a FAILED INSTRUMENT — an empty-world pass); the resting
+    card is still 92 px (the retired subject-row term) or the ticker stops rendering when an order
+    is in flight.
+
+- [ ] **F-35 [pin] Calm Column — the rendered teleported companion matches the pinned direction.**
+      Read the `## UI/UX Expert` `**Design direction:**` line (**Calm Column**) and its
+      `**Design choices:**` line; observe the RENDERED teleported companion in `app-wireframe` (DOM +
+      computed styles + screenshots, light AND dark): the away composer card with a reply above and
+      the composer below the avatar, and in-flight teleport frames.
+  - **Expected:** **Calm Column** on the rendered surface: one vertical stack — the response bubble
+    ABOVE the avatar (base 240×120 / game card 208×268; bottom edge at `avatar.top − 22`;
+    `data-reply-placement="above"`), the avatar 80×80 1:1, and the clean composer card BELOW it
+    (`data-composer-placement="below"`, `data-composer-clearance >= 14`), 400×64 resting / 400×92
+    with ticker; the card renders `bg.surface`, `borderRadius` `md` (6 px), `boxShadow` resolving to
+    the `dialog` shadow token (`var(--shadow-dialog)`), 4 px inner pad + 4 px row gap, a 13 px/18 px
+    body textarea (inheriting `fonts.body`) and an 11 px/16 px muted ticker, 28×28 Send/Close with
+    `sm` radius, and NO heading band/context row in the card or its height; the teleport in-flight
+    frames show the slower 800 ms out/in motion. Both themes resolve the same tokens.
+  - **`fails if:`** a stock Chakra card/control default satisfies the reading — the mutation that
+    must redden it is a default Chakra radius/shadow/font stack on the card or a context-row band in
+    the card height; also fails if the retired Command Deck 3-band card, a side/above composer
+    placement, or a 80×100 avatar passes the reading.
+  - **Edge:** light + dark; reply absent/present; game-card reply; ticker present/absent.
+
+- [ ] **F-36 [structural] The retired composer exports and hooks are ABSENT from product and code-test source (allowlist named).**
+      Run the ripgrep `grep` tool or `git grep` over `apps/ui/src` at the tested commit for the
+      retired exports (derived from `CompanionComposer.tsx`'s export list at the fix tip):
+      `COMPANION_COMPOSER_TARGET_TESTID`, `COMPANION_COMPOSER_TARGET_PREFIX`,
+      `COMPANION_COMPOSER_NO_TARGET_COPY`, `COMPANION_COMPOSER_BOUND_TESTID`,
+      `COMPANION_COMPOSER_BOUND_PREFIX`, `COMPANION_BOUND_HOSTING_ATTR`,
+      `COMPANION_COMPOSER_REGION_TESTID`, `COMPANION_COMPOSER_REGION_LABEL`,
+      `COMPANION_COMPOSER_REGION_BADGE_TESTID`, `COMPANION_COMPOSER_REGION_CLEAR_TESTID`,
+      `REGION_SCOPE_ATTR`, `REGION_RECT_ATTR`, `regionRectHookValue`, `addresseeChip`; and for the
+      raw retired testid strings. Record files examined, exclusions, hit count and a
+      planted-occurrence control (the scan must COMPLETE — exit recorded).
+  - **Expected:** ZERO hits for every retired export in `apps/ui/src` (product AND the re-cut code
+    tests); the raw retired testid strings appear ONLY in `overlaySurfaceReport.ts`'s three
+    absence-probe selectors (ST-2 preserves them) — the allowlist is exactly those three selector
+    literals plus the durable QA suites and the plan; the planted occurrence matches exactly once.
+  - **FAIL if:** a retired export or raw testid survives outside the named allowlist; or the scan
+    did not complete (an abandoned scan and a complete zero-hit scan print the same nothing).
