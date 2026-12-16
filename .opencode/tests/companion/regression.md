@@ -2122,6 +2122,15 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 > avatar 80×80 1:1, composer below); teleport-out/in are 800 ms and motion-safe. R-1..R-124 remain in
 > force with the #3465 re-cuts applied above (R-117, R-120). Row ids **R-125…R-129** are
 > **PROVISIONAL** — read at planning tip `4eaabe55` (G-549). **Verification policy: live.**
+> **Round-2 re-cut pointers (ST-5, QA-owned):** the rendered-over-time motion metric is the committed
+> instrument `companion/fixtures/motion-evidence.ps1` (F-375, first-green `-SelfTest` PASS before its
+> live run); the Q-5/Q-12 mutation pairs are Developer-executed and recorded in `dev-verify-<ST>.md`
+> (the Tester re-runs the seams and reads the receipts — F-369/F-376); the order-in-flight drive for the
+> ticker row is `llm-skill-call {skill:'order', …}` THEN `llm-done {}` in the active host window with
+> the composer open (F-371); the Q-17 installed-overlay recipe is the committed generator + install
+> steps (`## The fixture` in `companion-overlay/functional.md`); Q-25 withdraws the live no-reload
+> accent re-tint as a named pre-existing cross-window limitation (F-389). R-126's ticker/Undo clause
+> uses that corrected drive; no regression invariant is weakened.
 
 - [ ] **R-125 — the home/launcher companion and home avatar are UNCHANGED (non-goal).**
   With the companion ON at the home seat in `main`: measure `.fredo-companion-avatar` /
