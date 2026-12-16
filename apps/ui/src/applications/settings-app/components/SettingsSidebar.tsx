@@ -291,7 +291,7 @@ export const SettingsSidebar: React.FC<SettingsSidebarProps> = ({
       h="100%"
       bg="var(--header-bg)"
       borderRight="1px solid"
-      borderColor="var(--border-color)"
+      borderColor="var(--border-strong)"
       overflowY="auto"
       overflowX="hidden"
       css={thinScrollbar}
@@ -326,12 +326,13 @@ export const SettingsSidebar: React.FC<SettingsSidebarProps> = ({
           pr={2}
           bg="var(--card-bg)"
           border="1px solid"
-          borderColor="var(--border-color)"
+          borderColor="var(--border-strong)"
           borderRadius="md"
           color="var(--text-primary)"
           fontSize="sm"
           _placeholder={{ color: 'var(--text-secondary)' }}
-          _hover={{ borderColor: 'var(--accent-primary)' }}
+          _hover={{ borderColor: 'var(--accent-strong)' }}
+          _focusVisible={{ outline: '2px solid var(--accent-strong)', outlineOffset: '-2px' }}
         />
       </Box>
 
@@ -358,8 +359,9 @@ export const SettingsSidebar: React.FC<SettingsSidebarProps> = ({
             color="var(--text-primary)"
             bg="var(--card-bg)"
             border="1px solid"
-            borderColor="var(--border-color)"
-            _hover={{ borderColor: 'var(--accent-primary)' }}
+            borderColor="var(--border-strong)"
+            _hover={{ borderColor: 'var(--accent-strong)' }}
+            _focusVisible={{ outline: '2px solid var(--accent-strong)', outlineOffset: '-2px' }}
             onClick={handleClearSearch}
           >
             Clear search

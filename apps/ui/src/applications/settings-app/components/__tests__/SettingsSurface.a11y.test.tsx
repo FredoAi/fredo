@@ -9,10 +9,12 @@
  *  - Q-33: active and no-results states are NOT carried by colour alone —
  *    active row = `aria-current="page"` + weight 600 + 3px left accent border
  *    + tinted fill; no-results = message text + Clear search button;
- *  - R-4.1/R-4.2: the row/sub-line focus ring is a 2px token-based outline
- *    (`var(--accent-strong)`, offset -2px) — never a hex/rgb/hsl literal and
- *    never `outline: none`; the search field and Clear button rely on the
- *    global `:focus-visible` rule.
+ *  - R-4.1/R-4.2 (#3470 round 2 ST-2): every interactive shell element — nav/
+ *    result rows, setting sub-lines, the search field and the Clear search
+ *    button — declares its own 2px token-based outline (`var(--accent-strong)`,
+ *    offset -2px) — never a hex/rgb/hsl literal and never `outline: none`. The
+ *    search field and Clear button must NOT rely on Chakra's default focus ring
+ *    (`--focus-ring-color` #a1a1aa, Q-30/Q-38).
  *
  * Source assertions run over the comment-stripped `SettingsSidebar.tsx` using
  * the same read-from-`process.cwd()` convention as the shipped theming guard
@@ -178,9 +180,15 @@ describe('Q-33 — SettingsSidebar no-results state is not colour-only (R-2.3, R
   });
 });
 
-describe('R-4.1/R-4.2 — token-based focus ring on rows and sub-lines', () => {
-  it('declares exactly two explicit _focusVisible rings (nav/result rows + setting sub-lines)', () => {
-    expect(extractFocusRings(SIDEBAR_CODE)).toHaveLength(2);
+describe('R-4.1/R-4.2 — token-based focus ring on rows, sub-lines, search field and Clear button', () => {
+  it('declares exactly four explicit _focusVisible rings (rows, sub-lines, search input, Clear search)', () => {
+    expect(extractFocusRings(SIDEBAR_CODE)).toHaveLength(4);
+  });
+
+  it('the search input and Clear search button each carry their own token ring (Q-30)', () => {
+    const rings = extractFocusRings(SIDEBAR_CODE);
+    // The two shell controls that Chakra's default ring used to win (Q-30).
+    expect(rings.filter((ring) => ring.includes('var(--accent-strong)'))).toHaveLength(4);
   });
 
   it('every explicit focus ring is the accent-strong token outline at -2px; no outline: none', () => {

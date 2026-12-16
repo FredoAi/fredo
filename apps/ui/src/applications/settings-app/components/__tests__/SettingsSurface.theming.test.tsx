@@ -162,7 +162,10 @@ describe('#2868 ST-3 — Settings shell chrome consumes registered tokens (migra
     // dividers, and the save footer surface. Replaces the retired dialog's
     // `var(--overlay-bg)` backdrop + `var(--shadow-dialog)` elevation.
     expect(sidebarSource).toContain('var(--header-bg)');
-    expect(sidebarSource).toContain('var(--border-color)');
+    // #3470 round 2 ST-2 (Q-38): the sidebar divider and the search/Clear
+    // control boundaries use the `border.default` 3:1 token (`--border-strong`),
+    // not the soft `border.subtle` container chrome (`--border-color`).
+    expect(sidebarSource).toContain('var(--border-strong)');
     expect(sidebarSource).toContain('var(--card-bg)');
     // Nav text states — sidebar.
     expect(sidebarSource).toContain('var(--text-primary)');
