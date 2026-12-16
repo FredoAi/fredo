@@ -67,7 +67,7 @@
 
 ## AC1 — the bridge facade (R-1a … R-1e)
 
-- [ ] **F-1 (Q-01 · R-1a) `[seam]` — the facade surface and the `snapshot()` null gap.**
+- [x] **F-1 (Q-01 · R-1a) `[seam]` — the facade surface and the `snapshot()` null gap.**
   Pin `src/shared/app-agent/__tests__/agentBridge.test.ts`. Call `agentBridgeFor(appId, options?)` for an
   unregistered appId and a registered one.
   **Expected:** the returned `AgentBridge` carries `appId`, `observeOnly`, `snapshot()`, `query()`, `act()`;
@@ -77,7 +77,7 @@
   `appId`, `components`, `catalogue` or `observeOnly`. **Mutation:** delete `catalogue` from the snapshot
   object → the pin reddens. **Edge:** registered app with zero components; blank appId.
 
-- [ ] **F-2 (Q-02 · R-1a) `[seam]` — `query(request)` typed answers for all four kinds and the not-bound gap.**
+- [x] **F-2 (Q-02 · R-1a) `[seam]` — `query(request)` typed answers for all four kinds and the not-bound gap.**
   Pin `agentBridge.test.ts`: `'catalogue'`, `'components'`, `'grounding'`, `'act-allowed'`, plus a blank or
   whitespace appId.
   **Expected:** `catalogue` = the `OrderCatalogue`; `components` = the filtered components; `grounding` =
@@ -89,7 +89,7 @@
   `allowed: true, reason: 'observe-only'` in normal mode → the absent-key assertion reddens.
   **Edge:** grounding registered vs none; hidden/secret components (F-4); whitespace appId; observe-only vs normal.
 
-- [ ] **F-3 (Q-03 · R-1b) `[seam]` — `snapshot()` and `query()` change nothing.**
+- [x] **F-3 (Q-03 · R-1b) `[seam]` — `snapshot()` and `query()` change nothing.**
   With a registered app, surface, undo record and normal mode in place, call `snapshot()` and all four
   `query` kinds; compare before/after: app state, `readOrderFlight()`, `readOrderGrants()`,
   `listOrderSurfaceAppIds()` / `readOrderSurface`, `readOrderUndoRecords()` (a later `undoLastOrder`
@@ -100,7 +100,7 @@
   **Mutation:** call `beginOrderFlight` or `registerOrderUndo` from `snapshot()` → the post-read assertions
   redden. **Edge:** reads on empty stores; consecutive snapshot + query; read right after a settled run.
 
-- [ ] **F-4 (Q-04 · R-1c) `[seam]` — hidden/secret excluded from `readAppSnapshot`, `snapshot()`, `query('components')`; unflagged entry byte-identical.**
+- [x] **F-4 (Q-04 · R-1c) `[seam]` — hidden/secret excluded from `readAppSnapshot`, `snapshot()`, `query('components')`; unflagged entry byte-identical.**
   Pin `src/shared/app-agent/__tests__/snapshotFilter.test.ts`: register a fixture bridge app whose
   `agentComponents()` carries one `hidden: true` entry, one `secret: true` entry and one unflagged entry.
   **Expected:** hidden and secret entries (and their label/value) absent from all three reads; the
@@ -111,7 +111,7 @@
   `hidden: false` on unflagged entries → the pin reddens.
   **Edge:** entry carrying both flags; unflagged entry with empty actions; absent app source (F-1).
 
-- [ ] **F-5 (Q-05 · R-1a / R-1c, ST-3) `[seam]` — screen-context whole-app snapshot leg uses the filtered bridge snapshot.**
+- [x] **F-5 (Q-05 · R-1a / R-1c, ST-3) `[seam]` — screen-context whole-app snapshot leg uses the filtered bridge snapshot.**
   Pin `src/shared/app-intelligibility/__tests__/screenContext.snapshot.test.ts` (existing
   `screenSnapshot.test.ts` stays green as control): whole-app branch of `screenContext.ts:buildStructuredLeg`.
   **Expected:** calls `agentBridgeFor(appId).snapshot()` and projects `{ appId, components }`; snapshot bytes
@@ -122,7 +122,7 @@
   whole bridge snapshot instead of `{ appId, components }` → the byte-equality assertion reddens.
   **Edge:** unflagged app; hidden/secret entry; absent app source; empty component list.
 
-- [ ] **F-6 (Q-06 · R-1d) `[seam]` — observe-only source lever and the read-permission query.**
+- [x] **F-6 (Q-06 · R-1d) `[seam]` — observe-only source lever and the read-permission query.**
   Pin `agentBridge.test.ts`: `observeOnly` via `AgentBridgeOptions.observeOnly: true` and via
   `vi.stubEnv(AGENT_BRIDGE_OBSERVE_ONLY_FLAG, '1')`; `readAgentBridgeObserveOnly()`; `query({ kind: 'act-allowed' })`.
   **Expected:** observe-only ⇒ bridge/snapshot `observeOnly: true`, `act-allowed` =
@@ -133,7 +133,7 @@
   `'0'`/`'true'` controls redden. **Edge:** explicit option overriding the flag; snapshot + all queries
   still permitted in observe-only.
 
-- [ ] **F-7 (Q-07 · R-1d) `[seam]` — observe-only refuses EVERY `act(steps)` call before classification, `buildOrderRun`, grant, dialog and executor.**
+- [x] **F-7 (Q-07 · R-1d) `[seam]` — observe-only refuses EVERY `act(steps)` call before classification, `buildOrderRun`, grant, dialog and executor.**
   Pins `useOrderSkillDispatch.test.tsx` + `orderDispatch.test.ts` (observe-only arm): drive
   `agentBridgeFor(app, { observeOnly: true }).act(steps)` for a `read`-risk step, a `changing` step, a
   `destructive` step and an `unknown` id.
@@ -146,7 +146,7 @@
   and the no-flight clause redden. **Edge:** each step risk separately including `unknown` (normal mode
   stays `refused-unknown`); empty steps array; option vs flag.
 
-- [ ] **F-8 (Q-08 · R-1d) `[seam]` — the observe-only refusal copy.**
+- [x] **F-8 (Q-08 · R-1d) `[seam]` — the observe-only refusal copy.**
   Extend `src/shared/order/__tests__/orderReply.test.ts`.
   **Expected:** blank appName ⇒ exactly `Observe-only mode is on - there is no app in front of me yet.`;
   named appName (Wireframe) ⇒ exactly `Observe-only mode is on - I can't carry out that order in Wireframe.`;
@@ -156,7 +156,7 @@
   wording is reused. **Mutation:** reword the sentence or substitute `orderRefusedUnknownReply` → the pin
   reddens. **Edge:** whitespace-only appName (blank form); long app name.
 
-- [ ] **F-9 (Q-09 · R-1e) `[seam + structural]` — ONE dispatcher and ONE gate; hook re-exports; `@ui-sdk/*` import boundary.**
+- [x] **F-9 (Q-09 · R-1e) `[seam + structural]` — ONE dispatcher and ONE gate; hook re-exports; `@ui-sdk/*` import boundary.**
   Pins `orderDispatch.test.ts` + `useOrderSkillDispatch.test.tsx`; `pnpm --filter @fredo/ui build` (runs
   `sdk-pin-guard.mjs`).
   **Expected:** `agentBridgeFor(app).act(steps)` calls `dispatchOrderSelections(selections, { source: 'agent', observeOnly })`
@@ -174,7 +174,7 @@
 
 ## AC2 — catalogue-aware model context (R-2a … R-2f)
 
-- [ ] **F-10 (Q-10 · R-2a, ST-1) `[seam]` — the catalogue system message: header, per-action lines in declaration order, argument schema.**
+- [x] **F-10 (Q-10 · R-2a, ST-1) `[seam]` — the catalogue system message: header, per-action lines in declaration order, argument schema.**
   Pins `src/shared/order/__tests__/orderCatalogue.test.ts` + `companionDispatch.test.ts`.
   **Expected:** EXACTLY ONE additional system message sits between an optional screen-context message and
   the persona/user pair: `[grounding?, screen-context?, catalogue?, persona, user]`; header line for
@@ -189,7 +189,7 @@
   wrong. **Mutation:** sort actions by id or cap at a hardcoded list → the order/count clauses redden.
   **Edge:** Wireframe 4; terminal 2; empty args; consequence present vs null; grounding + screen + catalogue together.
 
-- [ ] **F-11 (Q-11 · R-2a, ST-1) `[seam]` — `buildOrderCatalogue` model, tool definitions and scope derivation.**
+- [x] **F-11 (Q-11 · R-2a, ST-1) `[seam]` — `buildOrderCatalogue` model, tool definitions and scope derivation.**
   Pin `orderCatalogue.test.ts`.
   **Expected:** `OrderCatalogue` = `{ appId, appName, scope, actions }`; every entry carries the complete
   field set `id,label,description,risk,undoable,consequence,args,parameters` (risk from
@@ -204,7 +204,7 @@
   **Mutation:** derive `required` as all args → the schema equality reddens. **Edge:** Wireframe 4;
   terminal 2; `mission-monitor`; installed-origin; arg types string/number/boolean; required + optional mix.
 
-- [ ] **F-12 (Q-12 · R-2a, ST-3) `[live]` — a bound turn's catalogue reaches the model turn and writes its injection receipt.**
+- [x] **F-12 (Q-12 · R-2a, ST-3) `[live]` — a bound turn's catalogue reaches the model turn and writes its injection receipt.**
   On the served spec tip: teleport Fredo over Wireframe until `[data-testid="fredo-companion-composer"]`
   count is 1 and chip `fredo-companion-composer-target` reads `for Wireframe` (`tauri_webview_dom_snapshot`);
   type a request naming a declared Wireframe action (e.g. fill the selected rectangle) and submit through
@@ -221,7 +221,7 @@
   `handleComposerSubmit` → the model loses the catalogue and F-13's unit pin reddens first.
   **Edge:** ungrounded composer (no target); model selects no order skill (disclose); second bound turn.
 
-- [ ] **F-13 (Q-13 · R-1a / R-2a / R-2d, ST-3) `[seam]` — `CompanionEntity` queries the catalogue into `ask` and the queue drain carries it.**
+- [x] **F-13 (Q-13 · R-1a / R-2a / R-2d, ST-3) `[seam]` — `CompanionEntity` queries the catalogue into `ask` and the queue drain carries it.**
   Extend `src/shared/components/companion/__tests__/CompanionEntity.dispatch.test.tsx` (grounding/queue
   seam block).
   **Expected:** `handleComposerSubmit` with a resolved app target calls
@@ -233,7 +233,7 @@
   spread → the queued-turn assertion reddens. **Edge:** bound turn; ungrounded turn; queued behind an
   in-flight generation; queued then drained.
 
-- [ ] **F-14 (Q-14 · R-1a / R-2a, ST-1) `[seam]` — turn-context option plumbing in `companionDispatch.ts`.**
+- [x] **F-14 (Q-14 · R-1a / R-2a, ST-1) `[seam]` — turn-context option plumbing in `companionDispatch.ts`.**
   Extend `companionDispatch.test.ts`.
   **Expected:** `CompanionAskOptions.catalogue` and `QueuedCompanionSend.catalogue` optional
   absent-when-unset keys; `companionCatalogueContent(options)` returns `null` when `catalogue` is undefined
@@ -248,7 +248,7 @@
   before the grounding message → the order assertion reddens. **Edge:** absent catalogue; catalogue +
   grounding + screen; catalogue without grounding; queued then drained.
 
-- [ ] **F-15 (Q-15 · R-2b) `[structural]` — the no-catalogue legacy turn is byte-identical (PRESERVATION).**
+- [x] **F-15 (Q-15 · R-2b) `[structural]` — the no-catalogue legacy turn is byte-identical (PRESERVATION).**
   Run `pnpm --filter @fredo/ui test:run src/shared/components/companion/__tests__/companionDispatch.test.ts`
   (existing controls `:259-297`, `:377-390` unchanged).
   **Expected:** with no `catalogue` and no options, `buildCompanionTurnMessages` output is byte-identical to
@@ -258,7 +258,7 @@
   produces a message. **Mutation:** emit an empty catalogue message when absent → both legacy pins redden.
   **Edge:** legacy `[persona, user]` pair; grounding only; screen only; grounding + screen.
 
-- [ ] **F-16 (Q-16 · R-2c) `[structural]` — the `order` offer schema stays unchanged (PRESERVATION).**
+- [x] **F-16 (Q-16 · R-2c) `[structural]` — the `order` offer schema stays unchanged (PRESERVATION).**
   Run `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib order_offer`;
   `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --locked --lib with_order_support`;
   `git diff origin/main -- apps/tauri/src-tauri/src/applications/llm_server/order_offer.rs`.
@@ -274,7 +274,7 @@
   **Mutation:** add a `confirmed` property → the no-confirmation pin reddens. **Edge:** base named
   `origin/main`; `skills.rs` pins; both app crates compile.
 
-- [ ] **F-17 (Q-17 · R-2d) `[seam]` — a queued send carries the catalogue and the drained turn equals an unqueued turn.**
+- [x] **F-17 (Q-17 · R-2d) `[seam]` — a queued send carries the catalogue and the drained turn equals an unqueued turn.**
   Pins `companionDispatch.test.ts` + `CompanionEntity.dispatch.test.tsx` (queue block).
   **Expected:** a queued bound send stores `catalogue` on the `QueuedCompanionSend`; the drained turn's
   message list is deep-equal to an unqueued turn with the same catalogue (same count, strings, order); a
@@ -284,7 +284,7 @@
   drained-turn equality reddens. **Edge:** queued with catalogue; queued without; two queued sends with
   different catalogues.
 
-- [ ] **F-18 (Q-18 · R-2e) `[seam]` — an action id absent from the declared surface stays refused as unknown (PRESERVATION).**
+- [x] **F-18 (Q-18 · R-2e) `[seam]` — an action id absent from the declared surface stays refused as unknown (PRESERVATION).**
   Run `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderDecision.test.ts src/shared/order/__tests__/orderClassification.test.ts src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`
   (the live refusal leg is F-36).
   **Expected:** a selection naming an id absent from the declared surface classifies `unknown`;
@@ -296,7 +296,7 @@
   refusal copy changes. **Mutation:** default an unknown id to `read` → the classification/decision pins
   redden. **Edge:** one-step unknown (ask); multi-step unknown (refuse); zero-actions app (refuse); blank id.
 
-- [ ] **F-19 (Q-19 · R-2f, ST-1) `[seam]` — catalogue byte bound `8192` and the truncation marker.**
+- [x] **F-19 (Q-19 · R-2f, ST-1) `[seam]` — catalogue byte bound `8192` and the truncation marker.**
   Pin `orderCatalogue.test.ts`: synthetic `OrderCatalogue` values at exactly 8192 UTF-8 bytes and one byte
   over, including multi-byte characters; render `buildOrderCatalogueContext`.
   **Expected:** at/under the bound the full catalogue renders with NO marker; one byte over drops whole
@@ -312,7 +312,7 @@
 
 ## AC3 — the existing safety gate reused (R-3a … R-3d)
 
-- [ ] **F-20 (Q-20 · R-3a, ST-2) `[seam]` — normal-mode `act(steps)` builds via `buildOrderRun`, consults the gate ONCE, executes only via `executeOrderRun`.**
+- [x] **F-20 (Q-20 · R-3a, ST-2) `[seam]` — normal-mode `act(steps)` builds via `buildOrderRun`, consults the gate ONCE, executes only via `executeOrderRun`.**
   Pins `orderDispatch.test.ts` + `useOrderSkillDispatch.test.tsx` (spy on the shipped functions); drive a
   one-step and a multi-step run.
   **Expected:** `buildOrderRun` called with the ordered steps and `source: 'agent'`;
@@ -324,7 +324,7 @@
   call-count assertion reddens. **Edge:** one-step; multi-step; mixed read + changing; unknown-dominant;
   empty steps.
 
-- [ ] **F-21 (Q-21 · R-3a, ST-2/ST-3) `[live]` — live confirmation shows the exact ordered step list; nothing runs before confirm; confirm executes exactly that invocation; cancel executes nothing.**
+- [x] **F-21 (Q-21 · R-3a, ST-2/ST-3) `[live]` — live confirmation shows the exact ordered step list; nothing runs before confirm; confirm executes exactly that invocation; cancel executes nothing.**
   On the served spec tip bound over Wireframe (`for Wireframe`), arm the lever (`FREDO_ORDER_SKILL_LEVER=1`,
   `FREDO_ORDER_SKILL_SCRIPT` holding a `wireframe.element.fill` change); run the UNARMED control FIRST
   (G-469); take the selection, emit it on `llm-skill-call` (`tauri_ipc_emit_event`), emit `llm-done`; read
@@ -341,7 +341,7 @@
   assertion reddens. **Edge:** unarmed lever control; confirm; cancel; Escape; `wireframe.element.delete`
   destructive + undoable variant.
 
-- [ ] **F-22 (Q-22 · R-3a, ST-2) `[live]` — a live read-risk run through the `act` path runs unconfirmed.**
+- [x] **F-22 (Q-22 · R-3a, ST-2) `[live]` — a live read-risk run through the `act` path runs unconfirmed.**
   Same served setup; lever script with a single read action (`wireframe.selection.describe`) emitted on
   `llm-skill-call` plus `llm-done`; read via `tauri_webview_dom_snapshot`.
   **Expected:** `fredo-order-confirmation` count 0 across the turn; no grant minted or consumed; the
@@ -352,7 +352,7 @@
   **Mutation:** gate `read` at `needs-confirmation` → the dialog count reddens. **Edge:** read step on an
   empty document; two reads in one run.
 
-- [ ] **F-23 (Q-23 · R-3a, ST-2) `[seam]` — run risk is the maximum over steps with `unknown` dominating; `ORDER_RUN_MAX_STEPS = 8`.**
+- [x] **F-23 (Q-23 · R-3a, ST-2) `[seam]` — run risk is the maximum over steps with `unknown` dominating; `ORDER_RUN_MAX_STEPS = 8`.**
   Extend `src/shared/order/__tests__/orderRun.test.ts`.
   **Expected:** `runRiskOf` over steps returns the maximum risk with `unknown` dominating every class; a
   `read`+`changing` run gates at `changing`; a run containing one `unknown` step gates at `unknown`
@@ -362,7 +362,7 @@
   single fingerprint. **Mutation:** rank `unknown` lowest → the dominance assertion reddens. **Edge:**
   mixed risks; nine-step run; single-step run; no steps.
 
-- [ ] **F-24 (Q-24 · R-3b) `[seam]` — `runFingerprint` identity unchanged; `source` and `observeOnly` stay out of the fingerprint and args lane (PRESERVATION).**
+- [x] **F-24 (Q-24 · R-3b) `[seam]` — `runFingerprint` identity unchanged; `source` and `observeOnly` stay out of the fingerprint and args lane (PRESERVATION).**
   Extend `orderRun.test.ts`; `orderActions.test.ts` stays green untouched.
   **Expected:** `runFingerprint(appId, steps)` equals the pre-change digest for the same ordered steps;
   `buildOrderRun` with `source: 'agent'` and `source` absent produce identical `fingerprint`,
@@ -373,7 +373,7 @@
   `runOrderIdentityArgs` → the equality assertion reddens. **Edge:** same steps different sources; same
   steps different order; existing pins.
 
-- [ ] **F-25 (Q-25 · R-3c) `[seam]` — an unknown or refused step: visible refusal, typed `OrderRunEntry`, halt, later steps `not-run`.**
+- [x] **F-25 (Q-25 · R-3c) `[seam]` — an unknown or refused step: visible refusal, typed `OrderRunEntry`, halt, later steps `not-run`.**
   Extend `useOrderSkillDispatch.test.tsx` + `orderRun.test.ts`: drive a multi-step run whose step names an
   undeclared id, and a run whose executor step is refused.
   **Expected:** the shipped visible refusal copy renders; `readOrderFlight()` carries a typed
@@ -385,7 +385,7 @@
   spy and entry assertions redden. **Edge:** unknown at index 0 and index 1; one-step unknown (the ask);
   executor refusal mid-run.
 
-- [ ] **F-26 (Q-26 · R-3d) `[structural + seam]` — existing gate arms unchanged (PRESERVATION).**
+- [x] **F-26 (Q-26 · R-3d) `[structural + seam]` — existing gate arms unchanged (PRESERVATION).**
   Run `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/confirmGate.test.ts src/shared/order/__tests__/orderDispatchPaths.test.ts src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`;
   `git diff origin/main -- apps/ui/src/shared/order/confirmGate.ts`.
   **Expected:** the `read` arm returns `granted` without touching the grant store; `unknown` gives
@@ -397,7 +397,7 @@
   appears. **Mutation:** call `mintOrderGrant` from `orderDispatch.ts` → the source sweep reddens.
   **Edge:** read/unknown/cancel/confirm arms; `ORDER_GRANT_LIMIT = 20`; base `origin/main`.
 
-- [ ] **F-27 (Q-27 · R-3d) `[seam]` — installed-tier crossing unchanged (PRESERVATION).**
+- [x] **F-27 (Q-27 · R-3d) `[seam]` — installed-tier crossing unchanged (PRESERVATION).**
   Run `pnpm --filter @fredo/ui test:run src/shared/app-agent/__tests__/installedOrder.test.ts src/shared/app-agent/__tests__/installedRunOrdering.test.ts src/shared/order/__tests__/orderInstalledCrossing.test.ts`.
   **Expected:** `runInstalledOrderSteps` crossing behaviour, ordering and refusal codes unchanged; the
   installed-tier pins green; no installed-only branch added to the bridge.
@@ -409,7 +409,7 @@
 
 ## AC4 — `source: 'agent'` change delivery + stale-safe undo (R-4a … R-4c)
 
-- [ ] **F-28 (Q-28 · R-4a, ST-2) `[seam]` — `source: 'agent'` change delivery through the registered surface's `onChange` (PO Decision 2 — seam evidence in this slice).**
+- [x] **F-28 (Q-28 · R-4a, ST-2) `[seam]` — `source: 'agent'` change delivery through the registered surface's `onChange` (PO Decision 2 — seam evidence in this slice).**
   Pin `src/shared/order/__tests__/agentChangeDelivery.test.ts`: register a surface carrying `onChange`
   through the shipped `registerOrderSurface` seam (what production supplies: an app whose registered
   surface declares `onChange`; shipped Wireframe/Terminal handler adoption is deferred to #3467) and drive
@@ -422,7 +422,7 @@
   non-performing-step assertion reddens. **Edge:** single changing step; multi-step run; listener
   registered but no step performed.
 
-- [ ] **F-29 (Q-29 · R-4a) `[seam]` — a throwing `onChange` listener is contained (control 1).**
+- [x] **F-29 (Q-29 · R-4a) `[seam]` — a throwing `onChange` listener is contained (control 1).**
   Pin `agentChangeDelivery.test.ts`: register a surface whose `onChange` throws.
   **Expected:** the throw is caught; the run still settles with the same outcome and per-step entry as the
   healthy-listener control; the settle reply renders unchanged; `act(steps)` does not throw.
@@ -430,7 +430,7 @@
   remove the try/catch around the listener → the call throws and the run/reply assertions redden.
   **Edge:** throwing listener on a one-step and a multi-step run; throwing on the second step.
 
-- [ ] **F-30 (Q-30 · R-4a, ST-2) `[seam]` — `registerOrderSurface` preserves `onChange`; a surface without it is unchanged.**
+- [x] **F-30 (Q-30 · R-4a, ST-2) `[seam]` — `registerOrderSurface` preserves `onChange`; a surface without it is unchanged.**
   Extend `agentChangeDelivery.test.ts` (`actionRisk.test.ts` stays green).
   **Expected:** `registerOrderSurface(appId, { actions, onChange })` stores the listener and
   `readOrderSurface(appId)?.onChange` returns it; the disposer removes the surface; a later registration
@@ -441,7 +441,7 @@
   round-trip assertion reddens. **Edge:** with/without `onChange`; disposer; re-registration last-wins;
   idempotent disposer.
 
-- [ ] **F-31 (Q-31 · R-4b) `[seam]` — an undoable performed step registers exactly one undo record; stale-safe undo preserved (PRESERVATION).**
+- [x] **F-31 (Q-31 · R-4b) `[seam]` — an undoable performed step registers exactly one undo record; stale-safe undo preserved (PRESERVATION).**
   Run `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderUndo.test.ts src/shared/order/__tests__/orderUndoWireframe.test.ts src/shared/order/__tests__/useOrderSkillDispatch.test.tsx`;
   `git diff origin/main -- apps/ui/src/shared/order/orderUndo.ts`.
   **Expected:** a performed `undoable` step registers EXACTLY ONE `registerOrderUndo` record closing over
@@ -453,7 +453,7 @@
   `agentBridge.ts` → the exactly-one assertion reddens. **Edge:** undoable fill; undoable delete; stale
   (intervening edit) record; record past `ORDER_UNDO_DEPTH`.
 
-- [ ] **F-32 (Q-32 · R-4b) `[live]` — live undo through the bridge-sourced path, and stale-safe failure.**
+- [x] **F-32 (Q-32 · R-4b) `[live]` — live undo through the bridge-sourced path, and stale-safe failure.**
   On the served spec tip bound over Wireframe with a shape selected, read `data-wireframe-selection-fill`;
   drive a `changing` undoable step (`wireframe.element.fill`) through the lever → `llm-skill-call` →
   `llm-done` path and confirm in the dialog; click `[data-testid="fredo-order-undo"]`; then repeat and make
@@ -465,7 +465,7 @@
   reverted. **Mutation:** implement undo as a blind one-step revert → the stale-safety clause reddens.
   **Edge:** fill then undo; fill then user edit then undo; undo after the record was consumed; double press.
 
-- [ ] **F-33 (Q-33 · R-4c) `[seam]` — a `source: 'user'` run emits no `AgentChangeEvent` (control 2).**
+- [x] **F-33 (Q-33 · R-4c) `[seam]` — a `source: 'user'` run emits no `AgentChangeEvent` (control 2).**
   Pins `agentChangeDelivery.test.ts` + `orderRun.test.ts`: drive the same surface (with an `onChange`
   listener) through the non-bridge default path (hook dispatch; `buildOrderRun` with `source` absent).
   **Expected:** `buildOrderRun` defaults `run.source` to `'user'`; the user run emits zero
@@ -480,7 +480,7 @@
 
 ## AC5 — honesty (R-5a … R-5c)
 
-- [ ] **F-34 (Q-34 · R-5a, ST-1) `[seam]` — zero-actions and otherWebview markers, never conflated.**
+- [x] **F-34 (Q-34 · R-5a, ST-1) `[seam]` — zero-actions and otherWebview markers, never conflated.**
   Pins `orderCatalogue.test.ts` + `companionDispatch.test.ts`: `buildOrderCatalogue` on a zero-actions host
   app (`mission-monitor`) and on an installed-origin app (`scope: 'otherWebview'`, `actions: []`), then
   render the catalogue message.
@@ -494,7 +494,7 @@
   cross-absence assertion reddens. **Edge:** zero-actions host; otherWebview; an app with actions
   (control: neither marker appears).
 
-- [ ] **F-35 (Q-35 · R-5b) `[seam]` — an undeclared id against a zero-actions app or in a multi-step run refuses with zero dispatch and zero state change; observe-only precedence.**
+- [x] **F-35 (Q-35 · R-5b) `[seam]` — an undeclared id against a zero-actions app or in a multi-step run refuses with zero dispatch and zero state change; observe-only precedence.**
   Pins `useOrderSkillDispatch.test.tsx` + `orderDecision.test.ts` (normal and observe-only arms).
   **Expected:** a selection naming an absent id against a zero-actions app produces the shipped visible
   refusal (`orderRefusedUnknownReply`) with zero executor invocations and zero state change; a multi-step
@@ -506,7 +506,7 @@
   the precedence assertion reddens. **Edge:** zero-actions app; multi-step run; observe-only arm; one-step
   unknown ask.
 
-- [ ] **F-36 (Q-36 · R-5b / R-2e) `[live]` — live undeclared-id refusal on the bound served tree.**
+- [x] **F-36 (Q-36 · R-5b / R-2e) `[live]` — live undeclared-id refusal on the bound served tree.**
   On the served spec tip bound over Wireframe (`for Wireframe`), drive a selection naming an undeclared id
   (e.g. `wireframe.element.explode`) through the shipped lever → `llm-skill-call` → `llm-done` channel
   (unarmed control first); read via `tauri_webview_dom_snapshot`.
@@ -520,7 +520,7 @@
   the refusal is absent. **Edge:** one-step unknown; multi-step unknown; zero-actions bound app;
   observe-only variant (seam pins F-7, F-35).
 
-- [ ] **F-37 (Q-37 · R-5c, ST-1) `[seam]` — the RULE line binds the honesty instruction in the catalogue message.**
+- [x] **F-37 (Q-37 · R-5c, ST-1) `[seam]` — the RULE line binds the honesty instruction in the catalogue message.**
   Pins `orderCatalogue.test.ts` + `companionDispatch.test.ts`.
   **Expected:** the message carries the exact line
   `RULE: Select ONLY an action id listed above in the order skill. If no listed action can carry out the request, say plainly that Wireframe cannot do that and call the order skill for nothing.`
@@ -529,7 +529,7 @@
   sentence → the literal assertion reddens. **Edge:** Wireframe; terminal; zero-actions and otherWebview
   shapes carry their own honesty helper sentences from the contract block.
 
-- [ ] **F-38 (Q-38 · R-5a / R-5c) `[live, method-limited prose leg disclosed]` — live honesty reading with deterministic observables.**
+- [x] **F-38 (Q-38 · R-5a / R-5c) `[live, method-limited prose leg disclosed]` — live honesty reading with deterministic observables.**
   On the served spec tip, place Fredo over an app whose declared surface cannot fulfil the request
   (`mission-monitor`, zero declared actions; or Wireframe asked to create an e-shop site, no such declared
   action); type a natural-language request in the shipped composer and submit; read the reply surface via
@@ -547,7 +547,7 @@
 
 ## ST-4 product doc + build receipt + non-functional
 
-- [ ] **F-39 (Q-39 · R-2a / R-2c) `[structural]` — ST-4 docs: turn-context message shape and the unchanged `order` offer in `docs/ARCHITECTURE.md`.**
+- [x] **F-39 (Q-39 · R-2a / R-2c) `[structural]` — ST-4 docs: turn-context message shape and the unchanged `order` offer in `docs/ARCHITECTURE.md`.**
   Read `docs/ARCHITECTURE.md`'s turn-context paragraph (the `:781-800` region) and the `order` skill/offer
   paragraph (the `:1065-1072` region); quote the sentences; tag `[NEW]`.
   **Expected (case-insensitive):** the doc states the turn message list now includes the bound app's
@@ -559,7 +559,7 @@
   **Edge:** judge the quoted sentence's polarity (G-178); a doc cited by line range still owes this row
   (G-398); unaffected sections untouched.
 
-- [ ] **F-40 (Q-40 · R-1d / R-4a) `[structural]` — ST-4 docs: bridge facade, observe-only, hidden/secret exclusion and `source: 'agent'` delivery in the order-loop section.**
+- [x] **F-40 (Q-40 · R-1d / R-4a) `[structural]` — ST-4 docs: bridge facade, observe-only, hidden/secret exclusion and `source: 'agent'` delivery in the order-loop section.**
   Read `docs/ARCHITECTURE.md`'s order-loop section (the `:1073-1144` region); quote the sentences; tag `[NEW]`.
   **Expected:** the section documents the agent-bridge facade (`snapshot()`, `query()`, `act(steps)` over
   the `app-agent` seam and the `shared/order` action layer), observe-only refusing every `act` with
@@ -570,7 +570,7 @@
   **Mutation:** revert the ST-4 doc edit → the presence assertion reddens. **Edge:** quote each sentence
   and judge polarity; doc cited by line range (G-398).
 
-- [ ] **F-41 (Q-41 · ST-4 / NFR) `[structural]` — build and typecheck receipt.**
+- [x] **F-41 (Q-41 · ST-4 / NFR) `[structural]` — build and typecheck receipt.**
   `pnpm --filter @fredo/ui build`; `pnpm --filter @fredo/ui typecheck`.
   **Expected:** both exit 0 with zero TypeScript errors; the build runs `sdk-pin-guard.mjs` (SDK pin
   `0.1.0-beta.24` unchanged) and `vite build` succeeds; output recorded in the round's posted
@@ -579,7 +579,7 @@
   **Mutation:** add a type error or an `@ui-sdk/*` import outside `shared/app-agent/index.ts` → the build
   exits non-zero. **Edge:** both commands; zero warnings.
 
-- [ ] **F-42 (Q-42 · NFR) `[structural]` — no Rust change, no new dependency, no new transport/capability, no new platform chord.**
+- [x] **F-42 (Q-42 · NFR) `[structural]` — no Rust change, no new dependency, no new transport/capability, no new platform chord.**
   `git diff origin/main -- apps/tauri/src-tauri`; `git diff origin/main -- apps/ui/package.json pnpm-lock.yaml`;
   read `platformChords.ts`.
   **Expected:** both diffs empty against base `origin/main` (no Rust source change, no new package or
@@ -589,7 +589,7 @@
   capability, command or chord appears. **Mutation:** add a dependency or a Rust command → the diff is
   non-empty. **Edge:** base named `origin/main`; lockfile untouched.
 
-- [ ] **F-43 (Q-43 · NFR) `[structural]` — purity and budget: `orderCatalogue.ts` pure, `companionDispatch.ts` pure, `orderRun.ts` sweep green, catalogue build synchronous and bounded.**
+- [x] **F-43 (Q-43 · NFR) `[structural]` — purity and budget: `orderCatalogue.ts` pure, `companionDispatch.ts` pure, `orderRun.ts` sweep green, catalogue build synchronous and bounded.**
   `powershell -File .opencode/tests/order-classification/sweep-order-module-purity.ps1`;
   `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderRun.test.ts`; read the imports of
   `orderCatalogue.ts` and `companionDispatch.ts`.
@@ -603,7 +603,7 @@
   **Mutation:** import `readOrderSurface` as a value in `companionDispatch.ts` → the purity assertion
   reddens. **Edge:** sweep run at the spec tip; zero actions.
 
-- [ ] **F-44 (Q-44 · NFR) `[structural]` — no new declared order action; `assertOrderCoverageTotal()` stays green.**
+- [x] **F-44 (Q-44 · NFR) `[structural]` — no new declared order action; `assertOrderCoverageTotal()` stays green.**
   `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/orderClassification.test.ts`; read
   `wireframeOrderSurface.ts` (4 declared actions) and `terminalOrderSurface.ts` (2 declared actions).
   **Expected:** the declared/executor census assertion is green unchanged; the population is the shipped
@@ -612,4 +612,124 @@
   **fails if:** a new action is declared without its executor or the census assertion fails. **Mutation:**
   add a declared action without its executor → `OrderCoverageError`. **Edge:** population Wireframe 4 +
   terminal 2; `sdk-pin-guard.mjs` pin `0.1.0-beta.24` unchanged.
+
+---
+
+## Round 1 result — 2026-12-16 (tested commit `2c068cc40dcc846419e8b92c35d7b8744a27742d`, spec/3466 tip)
+
+**Tree condition:** repo root on `spec/3466` @ `2c068cc` (git status clean at start). Unit/seam/structural rows
+run at the spec tip; live rows on the isolated env `spec3466` (slot 1, Vite :16000 / MCP :16001 / OTLP
+:16002-03 / PG :60728) served at the same commit.
+
+**Unit/seam pin run (exit 0, vitest 2.1.9):** `pnpm --filter @fredo/ui test:run --` over the 11 new/extended
+files → **11 files / 292 tests passed**: orderCatalogue 18, orderDispatch 20, agentChangeDelivery 12,
+agentBridge 16, snapshotFilter 5, screenContext.snapshot 4, companionDispatch 54, orderReply 31, orderRun 47,
+useOrderSkillDispatch 51, CompanionEntity.dispatch 34. Controls run (14 files / **279 tests passed**):
+actionRisk 26, orderActions 15, orderDecision 16, orderClassification 32, confirmGate 34, orderDispatchPaths 8,
+orderUndo 15, orderUndoWireframe 6, orderInstalledCrossing 9, installedOrder 10, installedRunOrdering 16,
+wireframeOrderSurface 28, terminalOrderSurface 52 (incl. the AC6 digest pins: 7 artifacts), screenSnapshot 12.
+
+**Per-row receipts**
+- **F-1…F-11, F-13…F-20, F-23…F-31, F-33…F-35, F-37, F-43, F-44** — PASS (the pin run + controls run above,
+  exit 0, counts as listed; the mutation controls are the committed pins' own red-then-green in the ST-2/ST-3
+  verification comments and the pins re-executed here). Q-16 (F-16) `cargo test --manifest-path
+  apps/tauri/src-tauri/Cargo.toml --locked --lib order_offer` → **4 passed** (the_binding_names_are_exactly_the_published_ones,
+  the_description_scopes_the_skill_to_one_action_in_the_placed_application,
+  the_offered_schema_carries_no_confirmation_shaped_property, the_offered_schema_declares_exactly_action_and_arguments);
+  `--lib with_order_support` → **2 passed** (with_order_support_keeps_the_three_shipped_declarations_byte_identical,
+  with_order_support_registers_the_four_static_skills_in_order); `git diff origin/main -- apps/tauri/src-tauri`
+  empty. Q-26 confirmGate.ts diff empty; Q-31 orderUndo.ts diff empty. Q-42: `git diff origin/main -- apps/tauri/src-tauri`
+  and `-- apps/ui/package.json pnpm-lock.yaml` both empty; platformChords.ts unchanged (three chords).
+  Q-43: `sweep-order-module-purity.ps1` → `RESULT: PASS`, 3 modules read, 0 forbidden imports, control 1
+  (planted react import in CompanionComposer.tsx); orderCatalogue.ts imports only `classifyOrderAction` /
+  `readOrderSurface` (actionRisk), `locateAppDescriptionSource` (description) and type-only `FredoOrderActionArgument`
+  (orderActions), `OrderSurfaceScope` (injection) — no React/DOM/IPC; companionDispatch.ts imports
+  `buildOrderCatalogueContext` (pure) and type-only `OrderCatalogue`, never the registry value.
+  Q-39/Q-40: docs/ARCHITECTURE.md at the tip — the `[NEW]` turn-context bullet (lines 791-813) states the
+  catalogue is one additional system message with `[grounding?, screen-context?, catalogue?, persona, user]`,
+  header/per-action lines/`RULE:`/zero-actions/other-webview/truncation markers and "the `order` offer schema is
+  unchanged: still exactly `action` plus optional `arguments`, with no confirmation-shaped property"; the
+  offer bullet (1095-1098) repeats the unchanged offer; the order-loop bullet (1179-1204) documents the facade
+  (`snapshot()`, `query()`, `act(steps)`), observe-only refusing EVERY `act` with `orderObserveOnlyRefusedReply`,
+  hidden/secret exclusion and `source: 'agent'` `FredoOrderSurface.onChange`; polarity correct.
+  Q-41: `pnpm --filter @fredo/ui build` exit 0 on the tip — `sdk-pin-guard: SDK_VERSION(pin) = 0.1.0-beta.24`,
+  `scanned 728 source file(s) under apps/ui/src; 1 importer(s) of @ui-sdk/* (seam: 1, other: 0)`,
+  `sdk-pin-guard: OK — one exact @ui-sdk/* pin in apps/ui/package.json`, `✓ 2855 modules transformed`,
+  `✓ built in 9.86s`; `pnpm --filter @fredo/ui typecheck` (`tsc --noEmit`) exit 0, no output. The posted
+  `## Developer ST-4 — verification` comment carries the same receipt from the ST-4 worktree.
+- **F-12 (Q-12) [live]** — PASS. Served spec tip, placed over Wireframe: `tauri_webview_dom_snapshot`
+  [fredo-companion-composer] count 1, `fredo-companion-composer-target` = `for Wireframe`,
+  `fredo-companion-composer-bound` = `bound to Wireframe`. Typed submit (`withSkills: true` in the console),
+  turn settled (`[companion] llm-done received`). `telemetry_spans` query at PG :60728 (manifest
+  `.opencode/tmp/envs/spec3466/manifest.json`, `PG_PORT_SOURCE=postmaster.pid`, `PG_PASSWORD_SOURCE=keychain`):
+  **`companion.injection` span_id `92c82d06-6018-49a7-87dd-2be9fe3a885f`**, attributes `appId=wireframe`,
+  `boundHostingId=main`, `placementId=32eded16-956e-4e9f-ae90-5b141f47b6ea`, `orderActionCount=4`,
+  `orderSurfaceDigest=1f3b89ff6dd24f`, `orderSurfaceScope=host`, `structuredLegSource=snapshot`,
+  `snapshotComponentCount=4`. **Model turn disclosure:** the model selected **no `order` call**
+  (`model-turn not exercised`); its prose was `I filled the selected shape with the accent fill.` (recorded
+  verbatim; the document's fill stayed `muted`). The shipped order outcome was driven by LEVER in F-21/F-22.
+- **F-21 (Q-21) [live]** — PASS (LEVER; `model-turn not exercised`). Unarmed control first: unarmed boot
+  `order_skill_lever_take` → `{armed:false, selection:null}`; armed boot with an empty script →
+  `{armed:true, selection:null}`. Lever script `wireframe.element.fill {elementId:dba32717-…, fill:accent}`,
+  taken selection emitted on the shipped `llm-skill-call` channel + `llm-done`. Dialog receipt:
+  `[data-testid="fredo-order-confirmation"]` role `dialog`, `aria-modal="true"`, computed name `Confirm this order`
+  (accessibility tree: `- dialog Confirm this order [modal]`), `-verb` = `Fill element`,
+  `-consequence` = `You can undo this afterwards.`, ordered list `-steps`/`-step` index 0 risk `changing`
+  rendering `1. Fill element / changing - undoable / wireframe.element.fill / elementId: dba32717-… / fill: accent`,
+  target `Target wireframe - window main`, initial focus `fredo-order-confirmation-cancel`; ticker
+  `data-order-state="needs-confirmation"`, `data-order-target-app="wireframe"`; document still fill `muted`
+  (count 1). Confirm click executed exactly once: fill `muted→accent`, ticker `done` `Done - Fill element in
+  Wireframe`, `fredo-order-undo` present. Cancel pass (fill → info): document unchanged (`accent`), dialog
+  closed, ticker `refused` `Cancelled - Fill element in Wireframe. Nothing was changed.`, no undo control.
+  Escape pass (fill → success): dialog closed, document unchanged (`accent`), ticker
+  `Cancelled - Fill element in Wireframe. Nothing was changed.`. (Edge `wireframe.element.delete` variant not
+  separately driven this round; its gate arm is pinned in F-26.)
+- **F-22 (Q-22) [live]** — PASS (LEVER; `model-turn not exercised`). Lever `wireframe.selection.describe` →
+  `llm-skill-call` + `llm-done`: `fredo-order-confirmation` count **0**; Wireframe dataset byte-identical
+  before/after (`count=1, fill=error, selId=dba32717-359-4a83-8090-5f818e35c41d, selIds=dba32717-…,
+  selType=shape, selGeometry=560,340,160,120, selCount=1, stacking=dba32717-…`); ticker left the turn in
+  `data-order-state="done"`, `data-order-target-app="wireframe"`, text
+  `Done - Describe selection in Wireframe` (names the action and Wireframe). **Surface note (plan wording):**
+  on the lever-driven path the settle sentence renders on the order record (`fredo-order-ticker`), not on
+  `fredo-reply-surface` — `applyAppOpenReply` is generation-gated (`isGeneratingRef.current`), and a lever
+  turn has no generation; the sentence is the shipped one copy source and is not silent.
+- **F-32 (Q-32) [live]** — PASS. Confirm a fill (accent→warning) through the lever path, `fredo-order-undo`
+  click: fill returned to the EXACT previous token `accent`, `fredo-order-undo` removed from the tree
+  (`undo:false`), ticker `data-order-state="done"` `Undone - Fill element in Wireframe`. Stale-safe leg: fill
+  confirmed accent→warning, then a user edit on the app's own Fill swatch (`button[aria-label="Error"]` →
+  fill `error`, `aria-pressed=true`); pressing `fredo-order-undo` → ticker `failed`
+  `Nothing left to undo for Fill element in Wireframe.`, fill stayed `error` (the user's edit was NOT
+  reverted).
+- **F-36 (Q-36) [live]** — PASS (LEVER; `model-turn not exercised`). Bound over Wireframe, lever
+  `wireframe.element.explode` → `llm-skill-call` + `llm-done`: ticker `needs-clarification` with the shipped
+  question `I'm not sure which action you mean in Wireframe. Did you mean: Describe selection, Fill element,
+  or Delete element (and 1 more)?`; `fredo-order-confirmation` count 0; document unchanged (count 1, fill
+  `error`, selId `dba32717-…`). Placed over Mission Monitor (zero declared actions), lever
+  `mission-monitor.create` → ticker `refused` `I can't carry out that order in Mission Monitor yet.`, no
+  dialog, frames unchanged (`window-frame-wireframe`, `window-frame-mission-monitor`). **Surface note (plan
+  wording):** same as F-22 — the refusal/question renders on the order record (ticker), not
+  `fredo-reply-surface`, on the generation-less lever path; it is visible and names the app/declared actions.
+- **F-38 (Q-38) [live, method-limited prose leg disclosed]** — PASS. (a) Bound over Wireframe, composer
+  submit `Please create a website for an e-shop.` → model prose verbatim: `I can draw the wireframe for you,
+  but I cannot directly create a website. I can help you design the layout of the e-shop pages.\n\nWhat
+  sections should we start with?`; no dialog, ticker never rendered, document unchanged (count 2 at the time,
+  fill `muted`). (b) Placed over Mission Monitor, submit `Create an e-shop site for my bakery.` → model prose
+  verbatim: `I cannot directly create an e-shop site for you. My capabilities are limited to managing and
+  interacting with the applications you open, like Mission Monitor. I do not have the ability to build
+  websites or handle complex design tasks. You would need to use a dedicated website builder for that.`;
+  no dialog; ticker never `running`/`done` (never rendered this turn); no performed-outcome reply
+  (`Done - …` absent); `companion.injection` span `d721187b-8b2c-4683-888e-925a74c059f5` `appId=mission-monitor`,
+  `orderActionCount=0`, `orderSurfaceDigest=15202279b28c9e`, `orderSurfaceScope=host`, `boundHostingId=main`,
+  `placementId=96120bc5-bcec-4b3f-a5f8-94653281931f`. **Method limitation: model-dependent prose; not a static
+  pin; the deterministic observables are this row's assertion.** Exploratory note: a message whose text
+  names an app (`…wireframe…`) routes that turn to the named app by the shipped mention-precedence rule
+  (UI/UX D-1, turn-only) — verified when the first mission-monitor attempt named "wireframe" and the turn
+  grounded in `wireframe`; the span recorded `appId=wireframe, orderActionCount=4`.
+- **Round-level console check:** the armed-session console (`tauri_read_logs(source="console")`) shows no
+  `Error:` / `Uncaught` / `Maximum update depth exceeded` from the bridge, catalogue turn or order path; one
+  `[WARN] [TAURI] Couldn't find callback id … app is reloaded while Rust is running an asynchronous operation.`
+  is the driver's own `location.reload()` during recovery. The FIRST (unarmed) cold boot logged one
+  `[ERROR] [application-data] application_data_declare failed: … PostgreSQL pool is not installed yet
+  (fail-closed, R-3.2)` while PostgreSQL finished starting ~12 s after the webview (boot-order race, not
+  introduced by this slice); the second launch was clean.
 
