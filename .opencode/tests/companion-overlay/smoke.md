@@ -57,3 +57,26 @@
       INSTRUMENT, not a product reading — every F-36…F-48 leg is unrunnable until it is green. This is also the
       cheapest confirmation that the fixture parses under PowerShell 5.1 (its ASCII-only control 7 is
       part of the same run).
+
+## #3465 extension — 80×80 / stacked box / clean composer quick paths
+
+> Quick paths for Spec #3465's overlay geometry changes. Full matrix: `functional.md` F-50…F-52 and
+> the re-cut F-1/F-3/F-5/F-7/F-27/F-33; regression R-22…R-24. Row ids **S-11…S-13 PROVISIONAL** at
+> planning tip `4eaabe55` (G-549). **Verification policy: live** — the product's own report from
+> `telemetry_logs` + a native Capture (the overlay's DOM is not injectable).
+
+- [ ] **S-11: The resting overlay is the 96×96 floor with an 80×80 avatar.** Teleport to
+      `installed-<id>` (the fixture, F-1); read the READY line (`width=`/`height=`/`rendered=`
+      `avatar=`) in `telemetry_logs`. **Expected:** box 96×96 (not 96×116), `avatar=` 80×80 (not
+      80×100), body transparent, no launcher/toast chrome in the Capture.
+- [ ] **S-12: The composer opens as the clean stacked card below the avatar.** Open the composer on
+      the overlay; read the RESIZED line + `regionControl=` + a Capture. **Expected:** box ≈416×174
+      (stacked formula; record measured ±8 variance), `regionControl=false`, the Capture shows the
+      clean input row (textarea + Send + Close) BELOW the avatar with no chip/badge/region toggle and
+      no context row; the avatar's screen point did not jump.
+- [ ] **S-13: `main` is not a teleport destination (overlay suite quick check).** Emit
+      `companion-teleport {toWindow:'main', x, y}` while the overlay is shown/over a target; read the
+      overlay window list, the binding and the captures. **Expected:** nothing moves — no arrival in
+      `main`, the overlay unchanged, binding unchanged; a command-surface call
+      `companion_binding_teleport {targetLabel:'main', …}` returns `{kind:'refused',
+      reason:'homeDestination'}` leaving the binding intact.
