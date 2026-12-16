@@ -83,15 +83,20 @@
   > readings move by one: `declared === 6` (wireframe's 4 + terminal's 2) and the census carries the
   > union's two keys. The SET is derived in F-47 from `TERMINAL_ORDER_SURFACE.actions` — never
   > appended to a literal, and never subtracted from #3295's list.
+  > **Re-cut #3467 (old → new):** the expanded Wireframe surface declares **14** actions, so the pair
+  > now reads `declared === 16` (wireframe's 14 + terminal's 2) and `classified === 16`; the previous
+  > reading was 6 (wireframe 4 + terminal 2). The terminal's census keys stay the two-key union.
   Register the wireframe surface AND the terminal surface in one file, then `readOrderCoverage()` and
   `assertOrderCoverageTotal()`.
-  **Expected:** `declared === 6`, `classified === 6`, `unclassified === []`, `orphans === []`, both
+  **Expected:** `declared === 16`, `classified === 16`, `unclassified === []`, `orphans === []`, both
   registries present, terminal census keys = exactly `['terminal.run_command','terminal.read_output']`;
   the suite PRINTS the `[order coverage]` counts line.
-  **FAIL if:** declared reads 5 (the read did not land) or 7+ (a third declaration), an orphan
-  appears, or the census carries a key without a declaration (or vice versa).
-  **Do not** rewrite the shipped 4-of-4 row in `orderClassification.test.ts` — its population is
-  registration-scoped (only wireframe mounts there) and remains correct (G-524).
+  **FAIL if:** declared reads 15 (the terminal's second declaration did not land), 14 (the terminal
+  mount is absent), 6 (the Wireframe surface is at the old 4-action population), 2 (the Wireframe
+  surface did not register), or 17+ (a declaration outside the declared sets); an orphan appears, or
+  the census carries a key without a declaration (or vice versa).
+  **Do not** rewrite the shipped 14-of-14 row in `orderClassification.test.ts` into 16 — its
+  population is registration-scoped (only wireframe mounts there) and remains correct (G-524).
 
 - [ ] **F-3 (REQ-W2) [structural] — the coverage assertion REDDENS both ways.**
   (a) a declaration with no executor ⇒ orphan named + throw; (b) an executor with no declaration ⇒
@@ -639,19 +644,21 @@
   call `assertOrderCoverageTotal()`.
   **Expected:** the terminal's ids are SET-EQUAL to `TERMINAL_ORDER_SURFACE.actions.map(a => a.id)`
   (the product's own emission point), exactly 2 members, containing `terminal.read_output`; the same
-  set equals the census keys; `declared === 6`, `classified === 6`, `orphans === []`,
-  `unclassified === []`; `assertOrderCoverageTotal()` throws nothing and reports `declared: 6`; the
-  suite prints its `[order coverage] … declared=6 … terminalCensusKeys=…` line.
-  **FAIL if:** `declared` reads 5 or 7; the expected set is written as a literal `['terminal.read_output']`
-  or appended to a previous literal instead of derived; a census key has no declaration (or the
-  reverse) and the assertion returns instead of throwing; registration throws; the printed counts line
-  is absent.
-  **Boundary controls, BOTH directions, on fixtures:** a third terminal declaration ⇒ `declared: 7`
+  set equals the census keys; `declared === 16`, `classified === 16`, `orphans === []`,
+  `unclassified === []` (**re-cut #3467**: 14 Wireframe + 2 terminal; pre-#3467 reading 6);
+  `assertOrderCoverageTotal()` throws nothing and reports `declared: 16`; the
+  suite prints its `[order coverage] … declared=16 … terminalCensusKeys=…` line.
+  **FAIL if:** `declared` reads 15 (terminal's second declaration missing), 14 (terminal mount
+  absent), 6 (old 4-action Wireframe surface) or 17+; the expected set is written as a literal
+  `['terminal.read_output']` or appended to a previous literal instead of derived; a census key has
+  no declaration (or the reverse) and the assertion returns instead of throwing; registration throws;
+  the printed counts line is absent.
+  **Boundary controls, BOTH directions, on fixtures:** a third terminal declaration ⇒ `declared: 17`
   plus a set mismatch; a declaration whose executor is missing ⇒ an orphan by name AND
   `pnpm --filter @fredo/ui build` fails on the `Record<TerminalOrderActionId, …>` annotation (the
   restore leg is the same build returning to exit 0 with zero TypeScript errors).
-  **Edge:** the shipped `orderClassification.test.ts` 4-of-4 row must STAY 4 (registration-scoped
-  population) — rewriting it to 6 is itself a defect.
+  **Edge:** the shipped `orderClassification.test.ts` 14-of-14 row must STAY 14 (registration-scoped
+  population) — rewriting it to 16 is itself a defect.
   **Instrument:** `pnpm --filter @fredo/ui test:run src/shared/order/__tests__/terminalOrderSurface.test.ts`
   (the assertions are the owning sub-task's deliverable, not QA's).
 
