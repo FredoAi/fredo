@@ -183,8 +183,9 @@ the webview's platform voice). `docs/ARCHITECTURE.md`'s "no companion audio/TTS 
   NOT edited; `WIREFRAME_HISTORY_LIMIT` (100) is untouched; the app's own Undo/Redo controls stay
   functional on the same history. The order's undo **delegates** to the app's shipped inverse — a second
   history or a re-implemented inverse is a FAIL.
-- [ ] **E-3 (`WIREFRAME_ACTIONS`).** No new row, no new id. The four declared order actions live in
-  `wireframeOrderSurface.ts`; the 35-verb table and the pointer strip are untouched.
+- [ ] **E-3 (`WIREFRAME_ACTIONS`).** No new row, no new id. The declared order actions live in
+  `wireframeOrderSurface.ts` — **re-cut #3467 (old → new): "the four declared order actions" → 14**
+  declared actions there; the 35-verb `WIREFRAME_ACTIONS` table and the pointer strip are untouched.
 - [ ] **E-4 (the 8 apps that declare no order surface).** They can be placed but an order against them
   classifies `unknown` and is refused — the gate is honest by construction (F-27).
 - [ ] **E-5 (the row pipeline / RTDB).** Not a party: `infrastructure/comm/` and `infrastructure/rtdb/`
