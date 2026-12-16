@@ -71,3 +71,17 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   only where the subject line renders it, and a whole-report scan then reddens on correct output as
   soon as an unrelated section adds the word. Keep the narrowed assertion failable: a defect
   printed in the subject region must still redden it.
+- **G-630 (keying a completion under an async lifecycle).** Observe the live tool's lifecycle
+  ordering before keying pending state: a dispatch tool that returns before its child closes
+  delivers completion after the dispatch record closed, so an attach gated on the dispatch still
+  being pending never fires, and state keyed by the parent (never consumed) serves the next dispatch
+  with a stale snapshot. Identify the child from the live dispatch result at dispatch time, key
+  pending state by the child, consume it once on child close, and patch completion onto the record
+  when the child closes. Pin the live order (completion after the dispatch record closes) and a
+  two-dispatch negative proving no stale snapshot carries over; a pin that pre-seeds the production
+  map with the assumed key cannot catch a wrong key.
+- **G-631 (a late update on a composited row).** When one logical row exists under several session
+  keys (the origin and its ancestor composited copies), a late in-place update must patch EVERY
+  existing copy — the origin and its ancestor chain — with the same merge, preserve every other
+  key, and never create a row for an absent ancestor. Verify on the copy the consuming view
+  selects, not only the row the writer addressed: copies identical, absent ancestor gains no row.

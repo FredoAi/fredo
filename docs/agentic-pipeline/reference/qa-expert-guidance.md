@@ -338,6 +338,13 @@ failure row. A long, streamed or resumable transfer needs at least one leg repro
 timing and volume class: a fixture with a deliberately idle stream and a partial at a realistic
 offset, never only a fast stub — a resume test whose fixture never idles cannot verify a resume.
 
+**Fresh-store provenance (§3464).** A row whose expected reading depends on an intake probe session
+driven before the isolated environment existed must make the freshly driven live session its PRIMARY
+lever and keep the probe-session check as a disclosed conditional: a fresh isolated store holds zero
+rows for a session recorded in the shared store, so the probe reading is unreachable by construction.
+Name that probe reading as an optional cross-check with its substitution disclosed, never a row the
+tester must fail.
+
 **Wire contracts (G-413).** When the observable crosses an IPC or language boundary, require a leg on
 the producing side that compares the serialized output against the shared fixture, including a case
 asserting an absent optional is not carried, and a leg that feeds the real wire value into the
