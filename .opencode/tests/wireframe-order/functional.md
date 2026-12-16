@@ -455,3 +455,91 @@
   payload/session disclosure names).
 - The model's other route (up to 8 `wireframe.element.add` steps) stays unchanged; >8 steps through
   adds is refused as `step-count` — never silently narrowed.
+
+## Execution — round 1 (2026-12-16, served tip f6c3c2c5, env spec3467)
+
+> Every `F-` row below was executed against the served spec tip `f6c3c2c5c3ebf9a4a470a348e4b3111fb7bad1ff`
+> (`spec/3467`) in the isolated env `spec3467` (Vite 16310, MCP 16311, OTLP/gRPC 16312; PG 64623
+> via `PG_PORT_SOURCE=postmaster.pid`, `PG_PASSWORD_SOURCE=keychain`). Evidence lives in the round's
+> posted `## Tests Runs` verdict; the per-row reading is summarised here.
+
+- **F-1 PASS (live).** One `fredo-order-confirmation` (role `dialog`, `aria-modal="true"`,
+  `aria-labelledby` label `Confirm this order`, focus on `-cancel`), 3 ordered steps
+  (`element.add`, `element.add`, `document.compose`), each `changing - undoable`; element count
+  stayed `0` while open; ticker `data-order-state="needs-confirmation"`.
+- **F-2 PASS (live).** After confirm: count `0→14`, `data-wireframe-stacking` carried all 14 ids,
+  `-selection-id`/`-selection-type` named the last added (line) element; the live document
+  carried every element with its type/props and clamped geometry (a text asked at `x=1250`
+  persisted at `x=1080`).
+- **F-3 PASS (live).** ONE `fredo-order-undo` click reverted a 12-element compose to count `0`;
+  `fredo-order-undo` left the tree; ticker `done` `Undone - Compose layout in Wireframe`.
+- **F-4 PASS (live, PATH-A).** Real bound Wireframe turn produced `companion.injection`
+  `appId=wireframe`, `placementId=8bbeff67-…`, `orderActionCount=14`, `orderSurfaceDigest=17c0c25b37a49f`
+  (≠ `EMPTY_ORDER_SURFACE_DIGEST=15202279b28c9e`); the unplaced/no-surface control (Mission Monitor
+  turn) read `orderActionCount=0`, digest `15202279b28c9e`. The model chose no `order` call
+  (`model-turn not exercised` for the order-selection leg); the `buildCompanionInjectionFacts`
+  unit witness over `readOrderSurface('wireframe')` is recorded as a disclosed substitution
+  (`injection.test.ts` 32 passed, incl. the 14-action / non-empty-digest assertions).
+- **F-5 PASS (seam).** `pnpm --filter @fredo/ui test:run shared/order` → 26 files / 583 tests
+  passed, EXITCODE=0; coverage logs `declared=16 classified=16 unclassified=0 orphans=0`
+  (both mounts); the Wireframe-only pins are 14.
+- **F-6 PASS (structural).** `shared/order/index.ts` re-exports the ten new action constants,
+  the two compose bounds, the parser and its two types; it does not export
+  `registerOrderExecutors`/`mintOrderGrant`; `pnpm --filter @fredo/ui build` → EXITCODE=0.
+- **F-7 PASS (live).** A confirmed 8-step add run built 8 element types with type-applicable props
+  (text/button/input/image/icon/card/section/shape), then a 9th add built `line`; geometry clamped
+  to the page, one history entry per step, last added selected.
+- **F-8 PASS (live).** `wireframe.element.update` with `content` + `x` changed only those fields
+  (id/type/align/size/textStyle/geometry intact), count unchanged, history +1.
+- **F-9 PASS (live).** duplicate (count +1, selected copy), toggleLock (locked true), reorder
+  (`-stacking` moved), group.create (`-group-count` 0→1), group.ungroup (1→0, and one app Undo
+  restored the group), page.setPreset (`-page` `768x1024`) — each one history entry.
+- **F-10 PASS (seam).** `wireframeOrderExpanded.test.ts` no-op matrix green in the shared/order run.
+- **F-11 PASS (seam).** `wireframeOrderExpanded.test.ts` describe pins green in the shared/order run.
+- **F-12 PASS (live).** One-step `wireframe.document.describe`: no dialog; ticker `done`
+  `Done - Read document in Wireframe`; document bytes, history length and selection unchanged.
+- **F-13 PASS (live).** Confirmed add, then the app's own Undo (user edit), then order undo:
+  flight `failed` `Nothing left to undo for Add element in Wireframe.`; user state (count 9)
+  stood; the order did not revert the user's edit.
+- **F-14 PASS (live).** `element.add` with `content` on `button` → `failed`
+  `argument "content" does not apply to a button element`; count/history unchanged; ticker
+  `failed` with the halt sentence.
+- **F-15 PASS (seam).** full failed-argument matrix green in `wireframeOrderExpanded.test.ts`.
+- **F-16 PASS (seam).** `orderCatalogue.test.ts` green; printed `[catalogue bytes #3467]
+  wireframe=4936 max=8192`, 14 ids, zero truncation marker.
+- **F-17 PASS (live).** ONE `wireframe.document.compose` with the 12-item e-shop spec: dialog
+  rendered the `spec: …` line at 143 chars (≤192), risk `changing`; confirm built 12 elements in
+  ONE history entry; ONE undo click reverted all 12.
+- **F-18 PASS (seam).** `wireframeComposeSpec.test.ts` (16 tests) + compose-executor matrix green.
+- **F-19 PASS (live).** a 187-char spec was refused before any dialog
+  (`I can't show you exactly an argument too long to show you in full would do in Wireframe, so I did not run it.`),
+  document unchanged; the 186-char control rendered a dialog with `spec:` line 192 chars.
+- **F-20 PASS (live).** a 9-step add run was refused `That is more than 8 actions at once - nothing
+  was run. Ask me for fewer.`; no dialog/executor/document change; the 8-step control built.
+- **F-21 PASS (live).** changing (`update`) and destructive (`delete`) both showed the confirmation
+  dialog with the grant store empty (`readOrderGrants().length` 0→0); the read executed with no
+  dialog and no grant-store change.
+- **F-22 PASS (live).** `wireframe.document.new` dialog showed
+  `The current unsaved wireframe is discarded and cannot be recovered with undo.`,
+  `data-order-undoable="false"`, count still 1 before the click; count reset to 0 only after.
+- **F-23 PASS (seam).** `wireframeOrderSurface.test.ts` surface/declaration pins green.
+- **F-24 PASS (live).** one-step `wireframe.element.explode` → `needs-clarification` shipped
+  question; two-step unknown-first run → `refused-unknown` (second step `not-run`); placed over
+  Mission Monitor → `refused-unknown`; no dialog/executor/document change in any arm.
+- **F-25 PASS (live).** two-step update(unresolved)→add: halted at step 0, step 1 `not-run`,
+  count/history unchanged; ticker `failed` `Stopped - Update element in Wireframe (no element
+  "no-such-element"). Nothing after it ran.`
+- **F-26 PASS (structural).** `git diff --name-only origin/main...HEAD` lists only the four
+  permitted product surfaces (two TS modules, the barrel, `docs/ARCHITECTURE.md`) plus test files;
+  the ten no-edit files are absent from the diff; their pins are green.
+- **F-27 PASS (seam).** the four existing declarations and fill/delete executors are pinned green in
+  `wireframeOrderSurface.test.ts`; the `WIREFRAME_ACTIONS` 35-row pin is green in the full UI run.
+- **F-28 PASS (structural).** `git grep` shows exactly ONE importer
+  (`applications/wireframe/components/WireframeEditor.tsx:30`) and ONE registration call site
+  (`WireframeEditor.tsx:73`).
+- **F-29 PASS (structural, Q-DOC-1).** `docs/ARCHITECTURE.md`'s order-loop bullet names the extended
+  14-action surface (`[NEW]`) and `wireframe.document.compose` (label `Compose layout`, risk
+  `changing`, undoable) as the >8-element path under the unchanged 8-step bound.
+- **F-30 PASS (structural, Q-DOC-2).** the bullet states neither a raised bound nor >8 separate
+  steps, and says compose runs under the same one-gate confirmation and the app's own stale-safe
+  wireframe history.
