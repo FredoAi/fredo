@@ -27,6 +27,7 @@ import { act, cleanup, waitFor } from '@testing-library/react';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider, useCompanion } from '@/shared/contexts/CompanionContext';
 import { CompanionEntity, FredoCompanion } from '@/shared/components/companion';
+import { ANIM_DURATION } from '@/shared/components/companion/CompanionEntity';
 import { getActiveCompanionEntity } from '@/shared/components/companion/CompanionEntity';
 import {
   COMPANION_COMPOSER_INPUT_TESTID,
@@ -201,6 +202,25 @@ const avatar = (c: HTMLElement): HTMLElement => {
 };
 
 /** Waits until the host has registered its `companion-teleport` listener. */
+/**
+ * Waits until the host's `companion-teleport` listener is registered in EITHER
+ * registry (the StrictMode replay's second dynamic `import('@tauri-apps/api/event')`
+ * continuation can resolve the REAL module — the harness documents this escape,
+ * so the StrictMode row reads both registries and delivers through both).
+ */
+async function waitForAnyTeleportListener(): Promise<Listener> {
+  let found: Listener | undefined;
+  await waitFor(() => {
+    const all = [
+      ...((tauri.listeners.get('companion-teleport') ?? []) as Set<Listener>),
+      ...((realBus.handlers.get('companion-teleport') ?? []) as Set<Listener>),
+    ];
+    expect(all.length).toBeGreaterThan(0);
+    found = all[0];
+  });
+  return found as Listener;
+}
+
 async function teleportListener(): Promise<Listener> {
   await waitFor(() => expect(tauri.listen.mock.calls.some(([e]) => e === 'companion-teleport')).toBe(true));
   const set = tauri.listeners.get('companion-teleport');
@@ -470,6 +490,96 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c, 
 
   it('registers exactly ONE companion-teleport listener without StrictMode (control)', async () => {
     await assertSingleTeleportListener(false);
+  });
+
+  // Spec #3465 ST-3-R1 — the arrival settle must survive React.StrictMode's
+  // mount replay. The dev root (main.tsx:69) runs under StrictMode; a newly
+  // mounted overlay's effects are cleaned up and re-run, so a settle timer armed
+  // imperatively by the arrival callback was CANCELLED by the simulated unmount
+  // and never re-armed. Discriminating row (RED on 30bbf7d2): render under
+  // `<React.StrictMode>` FIRST, drive an allowed arrival, and assert the state
+  // chain `teleport-in → idle` at `ANIM_DURATION['teleport-in'] + 50`.
+  // The non-StrictMode arrival row above is the green-green control (the
+  // ordinary path must not shift).
+  it('StrictMode: an allowed arrival settles teleport-in → idle at ANIM_DURATION[teleport-in] + 50', async () => {
+    setIdentity('app-wireframe');
+    localStorage.setItem('Fredo_companion_visible', 'true');
+    localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+    const view = renderWithChakra(
+      <React.StrictMode>
+        <CompanionProvider>
+          <SeatSlot />
+          <HostingProbe />
+          <FredoCompanion />
+          <ApiProbe />
+        </CompanionProvider>
+      </React.StrictMode>,
+    );
+    await waitFor(() =>
+      expect(view.container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1),
+    );
+    // Drain the async `import(...)` + `listen(...)` continuations under the
+    // StrictMode mount replay (the same real-macrotask drain `assertSingleTeleportListener`
+    // uses) before reading the listener registry.
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    });
+    const cb = await waitForAnyTeleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 260, y: 150 } });
+    });
+    const overlay = avatar(view.container);
+    expect(overlay.style.position).toBe('fixed');
+    expect(overlay.getAttribute('data-state')).toBe('teleport-in');
+
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(view.container).getAttribute('data-state')).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  // Spec #3465 ST-3-R1(b) — destination ownership clears on every away→false.
+  // After the shipped return-home settle (`confirmAutoReturn`) the next
+  // `companion-teleport` naming this window must take the CROSS-WINDOW ARRIVAL
+  // branch again (`pendingTeleportInRef` + `arrivalSeq` → `arrive` → teleport-in),
+  // never the stale same-window `teleportTo` branch. RED on 30bbf7d2: the stale
+  // `isInThisWindowRef` routed the second arrival through the same-window branch.
+  it('after an auto-return, a second arrival to this window plays teleport-in again (ownership reset)', async () => {
+    setIdentity('app-wireframe');
+    const { container, getByTestId } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 260, y: 150 } });
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+
+    // The shipped return-home settle (the idle auto-return's own call).
+    act(() => {
+      api.confirmAutoReturn();
+    });
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('false');
+
+    // Second arrival to the SAME window: arrives fresh (fixed overlay, in motion).
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 300, y: 180 } });
+    });
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    expect(overlay.getAttribute('data-state')).toBe('teleport-in');
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   // #2870 F-68: an idle auto-return followed by a teleport must leave exactly ONE

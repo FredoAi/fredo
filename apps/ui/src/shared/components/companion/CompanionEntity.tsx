@@ -839,6 +839,14 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
     // clears the previous teleport timer first (ownership), and the unmount cleanup
     // clears it beside `clearTimer`.
     const teleportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Spec #3465 ST-3-R1 — the teleport-in settle is EFFECT-OWNED (see the
+    // `[teleportInSeq]` effect below). `startTeleportIn` bumps this monotonic
+    // token; the effect arms `ANIM_DURATION['teleport-in'] + 50` on every new
+    // commit and its cleanup cancels on unmount. StrictMode's mount replay runs
+    // cleanup then the setup again, so the settle is RE-ARMED instead of lost;
+    // the timer still lives in `teleportTimerRef` so the `teleportInFlight()`
+    // flag⟺timer belt reads identically.
+    const [teleportInSeq, setTeleportInSeq] = useState(0);
     // #2917 r2 (FIX-1) — the `working` minimum-visible beat. `workingSinceRef`
     // stamps when the entity OBSERVED the skill selection (`null` ⇒ never observed
     // in this generation); `workingBeatTimerRef` owns the ONE pending
@@ -1396,14 +1404,34 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
       teleport(seat.x, seat.y);
       setDisplayPos(seat);
       playAnim('teleport-in');
+      // Spec #3465 ST-3-R1 — the settle timer is armed by the `[teleportInSeq]`
+      // effect below, NOT here: an imperative arm inside this callback was
+      // cancelled by React.StrictMode's mount replay (the newly mounted
+      // overlay's simulated unmount runs `clearTeleportTimer`) and never
+      // re-armed, leaving the arrival stuck in `teleport-in` forever. Bumping
+      // the token makes the effect re-run (and re-arm) after the replay.
+      setTeleportInSeq((n) => n + 1);
+    }, [clearTimer, clearTeleportTimer, teleport, playAnim, surface, overlayReplyPart]);
 
+    // Spec #3465 ST-3-R1 — the ONE owner of the teleport-in settle timer.
+    // Effect-owned so a React.StrictMode setup→cleanup→setup replay cancels and
+    // RE-ARMS it (the pattern the composer settle-open below already uses).
+    // Exactly one timer can be live: the setup clears any previous one first and
+    // React runs the cleanup before every re-run; the settle still sets
+    // `isTeleportingRef=false`, `pendingDestRef=null`, plays `idle` and settles
+    // the context state, and the +50 ms gap and ANIM_DURATION are unchanged.
+    useEffect(() => {
+      if (teleportInSeq === 0) return;
+      clearTeleportTimer();
       teleportTimerRef.current = setTimeout(() => {
+        teleportTimerRef.current = null;
         isTeleportingRef.current = false;
         pendingDestRef.current = null;
         playAnim('idle');
         setState('idle');
       }, ANIM_DURATION['teleport-in'] + 50);
-    }, [clearTimer, clearTeleportTimer, teleport, playAnim, setState, surface, overlayReplyPart]);
+      return clearTeleportTimer;
+    }, [teleportInSeq, clearTeleportTimer, playAnim, setState]);
 
     const startTeleportOut = useCallback((dest: { x: number; y: number }) => {
       clearTimer();

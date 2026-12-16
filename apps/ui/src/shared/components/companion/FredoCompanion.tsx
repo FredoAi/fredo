@@ -40,6 +40,45 @@ import type {
   CompanionBindingChangedPayload,
   CompanionBindingLostPayload,
 } from '../../companion/companionBindingStore';
+// Spec #3465 ST-4 — the order skill listener is mounted ONCE per webview by the
+// ACTIVE companion host (this file), gated by `isActiveCompanionHost` below, so
+// the hosting application window dispatches orders in its own placement/flight
+// store (and `Home.tsx` no longer mounts a second listener in `main`).
+import { useOrderSkillDispatch } from '../../order/useOrderSkillDispatch';
+
+/**
+ * Spec #3465 ST-4 — the ONE active-host predicate for the order skill listener.
+ *
+ * Exactly ONE webview is the order host at a time:
+ *   - the home window (`main`) while Fredo is HOME (`!isAway`);
+ *   - the destination window while Fredo is HOSTED there
+ *     (`isAway && isInThisWindow && !isAutoHidden`).
+ * Every other window (a second `app-*` window, the overlay, `main` while away)
+ * returns false, so the `llm-skill-call` listener is never registered twice.
+ */
+export interface ActiveCompanionHostInput {
+  readonly windowLabel: string;
+  readonly isAway: boolean;
+  readonly isInThisWindow: boolean;
+  readonly isAutoHidden: boolean;
+}
+
+export function isActiveCompanionHost(input: ActiveCompanionHostInput): boolean {
+  const { windowLabel, isAway, isInThisWindow, isAutoHidden } = input;
+  if (windowLabel === 'main') return !isAway;
+  return isAway && isInThisWindow && !isAutoHidden;
+}
+
+/**
+ * The shipped `useOrderSkillDispatch` hook's mount point: an inert element
+ * rendered only while this webview is the active companion host, so the hook's
+ * own effect owns the listener registration/unregistration (unchanged hook,
+ * unchanged dispatcher/gate/executors).
+ */
+function OrderSkillHost(): null {
+  useOrderSkillDispatch();
+  return null;
+}
 
 /** The default landing point for a composer request when Fredo is not hosted here. */
 function defaultComposerTeleportPoint(): { x: number; y: number } {
@@ -83,6 +122,17 @@ export const FredoCompanion: React.FC = () => {
   // report that lands first would let the host emit the arrival into a window that
   // cannot receive it.
   const teleportListenerArmedRef = useRef<Promise<void> | null>(null);
+  // Spec #3465 ST-3-R2 — the live `isAway` mirrored into a ref for the
+  // binding-loss listener (registered once in a `[]` effect): a bound hosting
+  // window closing while Fredo is AWAY here must drive the return-home settle and
+  // queue the ONE notice for the home-seat entity; already-home keeps the direct
+  // `surfaceNotice` path.
+  const isAwayRef = useRef(isAway);
+  isAwayRef.current = isAway;
+  // The queued loss sentence, drained exactly once by the effect below when the
+  // home-seat entity registers after the state commit. Cleared on delivery so a
+  // StrictMode replay or a repeat event cannot deliver it twice.
+  const pendingLossNoticeRef = useRef<string | null>(null);
 
   // Auto-return settle timer (distinct from the teleport sequence timer):
   // observed from `isAutoReturning`, cleared on cancel/unmount.
@@ -94,6 +144,21 @@ export const FredoCompanion: React.FC = () => {
   // seat, so the #2853 timer arms only for an out Fredo (never while he sits at
   // the seat).
   useEffect(() => { setHosting(isAway && isInThisWindow); }, [isAway, isInThisWindow, setHosting]);
+
+  // Spec #3465 ST-3-R1(b) — destination ownership clears on EVERY away→false
+  // transition (auto-return `confirmAutoReturn`, `SET_VISIBLE`, a remote
+  // `SYNC_PRESENCE` idle-settle/show). Leaving `isInThisWindowRef`/`isInThisWindow`
+  // stale made the NEXT `companion-teleport` to this window take the same-window
+  // `teleportTo`/direct-`teleport()` branch instead of the cross-window arrival
+  // branch, so a second arrival mounted `idle` and skipped `teleport-in`.
+  const wasAwayRef = useRef(isAway);
+  useEffect(() => {
+    if (wasAwayRef.current && !isAway) {
+      isInThisWindowRef.current = false;
+      setIsInThisWindow(false);
+    }
+    wasAwayRef.current = isAway;
+  }, [isAway]);
 
   // #3120 (rework) ST-2 / ST-2-R4 — a composer open request (command-bar `Ask`,
   // keyboard) is handled in exactly ONE of two ways, and never both:
@@ -360,7 +425,21 @@ export const FredoCompanion: React.FC = () => {
             // app — never the raw window label.
             const appName =
               readCompanionAppRefs().find((app) => app.id === payload.binding.appId)?.name ?? '';
-            getActiveCompanionEntity()?.surfaceNotice(boundInstanceGoneReply(appName));
+            const notice = boundInstanceGoneReply(appName);
+            if (readHostingWebviewId() === 'main' && isAwayRef.current) {
+              // Spec #3465 ST-3-R2 — closing the bound hosting window while Fredo
+              // is hosted there: the closing webview was the only presence emitter,
+              // so the home window never learned he was back. Drive the SHIPPED
+              // return-home settle (`confirmAutoReturn`: local `isAway:false`, then
+              // the `companion-presence {reason:'idle-settle', autoHidden:true,
+              // away:false}` broadcast) — never a teleport — and queue the ONE
+              // notice for the home-seat entity to drain once it mounts.
+              pendingLossNoticeRef.current = notice;
+              confirmAutoReturn();
+              return;
+            }
+            // Already home (F-9): the seat entity is mounted, deliver immediately.
+            getActiveCompanionEntity()?.surfaceNotice(notice);
           },
         );
         if (cancelled) {
@@ -380,6 +459,22 @@ export const FredoCompanion: React.FC = () => {
       offLost?.();
     };
   }, []);
+
+  // Spec #3465 ST-3-R2 — drain the queued loss sentence to the home-seat entity
+  // once it has mounted after the return-home state commit. `isAway` is the
+  // dependency so the effect runs on the return-home commit; the seat's own
+  // registration effect runs in the same commit before this host's (the launcher
+  // subtree precedes FredoCompanion). The ref is cleared BEFORE the delivery
+  // call, so a StrictMode replay of this effect or a repeat loss event can never
+  // deliver the sentence twice.
+  useEffect(() => {
+    const pending = pendingLossNoticeRef.current;
+    if (pending === null) return;
+    const entity = getActiveCompanionEntity();
+    if (!entity) return;
+    pendingLossNoticeRef.current = null;
+    entity.surfaceNotice(pending);
+  }, [isAway]);
 
   // ── Idle auto-return (host-initiated, distinct from teleport) ──────────────
   // The context requests the return when the host idle timer fires. Play the
@@ -484,13 +579,31 @@ export const FredoCompanion: React.FC = () => {
   // the LEAVING window while its out motion is still playing. The state stays true
   // through the leave motion (so the out animation completes); the ref clears
   // immediately. At home the launcher renders the seat.
-  if (!isAway || !isInThisWindowRef.current || isAutoHidden) return null;
+  const overlayActive = isAway && isInThisWindowRef.current && !isAutoHidden;
+
+  // Spec #3465 ST-4 — the order skill listener mounts ONCE per webview from here,
+  // behind the single active-host gate: `main` while Fredo is home, the hosting
+  // destination window while he is away. The hosted window's own placement
+  // (`readWindowAppId()`/frames → `placeFredo`), its app surface/executors and
+  // its module-scoped `orderFlight` (which the away composer subscribes to) are
+  // all in this webview — so the ticker renders on an in-flight order.
+  const orderHostActive = isActiveCompanionHost({
+    windowLabel: readHostingWebviewId(),
+    isAway,
+    isInThisWindow,
+    isAutoHidden,
+  });
 
   return (
-    <CompanionEntity
-      surface="overlay"
-      x={position.x}
-      y={position.y}
-    />
+    <>
+      {orderHostActive ? <OrderSkillHost /> : null}
+      {overlayActive ? (
+        <CompanionEntity
+          surface="overlay"
+          x={position.x}
+          y={position.y}
+        />
+      ) : null}
+    </>
   );
 };
