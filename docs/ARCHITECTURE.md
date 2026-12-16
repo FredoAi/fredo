@@ -788,6 +788,29 @@ enablement work in Fredo**.
   With no pair and no grounding the message list is the byte-identical legacy `[persona, user]` pair.
   The Rust `llm_chat_with_status` routes the image through the SAME media path the audio leg uses
   (`skills::skill_turn(…, image)`, which declares `SCREEN_VISUAL_TOKEN_BUDGET`, 1120 — the #3234 budget).
+- **The bound app's declared action catalogue is a turn-context message (Spec #3466).** When the turn
+  is built for a bound application, the companion turn message list includes that app's **declared
+  action catalogue** as **one additional `system` message** — `buildCompanionTurnMessages` emits it
+  from `companionCatalogueContent` (the pure `shared/order/orderCatalogue.ts` projection
+  `buildOrderCatalogueContext`), at the fixed message order `[grounding?, screen-context?, catalogue?, persona, user]`.
+  The message carries the header `APP ACTION CATALOGUE (<appName> / <appId>):`, one
+  line per declared action **in declaration order** (`id`, `label`, `risk`, `undoable`, `consequence`
+  or `none`, the `args` schema, and `description`), and the closing `RULE:` line that only a listed id
+  may be selected in the `order` skill and that when no listed action fits the companion says plainly
+  that `<appName>` cannot do that and calls the `order` skill for nothing. The two unavailable cases
+  are explicit and never conflated: a host app declaring zero actions carries the zero-actions marker
+  `DECLARED ACTIONS: none`, while an installed-origin app whose declarations live in another webview
+  carries the other-webview marker `DECLARED ACTIONS: not visible from this webview`. The rendered text
+  is bounded by `ORDER_CATALOGUE_MAX_BYTES` = **8192** UTF-8 bytes; when the full action list would
+  exceed the bound, whole action lines are dropped from the tail and an explicit
+  `CATALOGUE TRUNCATED: <shown> of <total> actions shown` marker names the true counts (the catalogue
+  is never silently omitted or clipped). A turn with no catalogue (ungrounded/legacy, or no ask
+  options) adds no catalogue message, so the legacy `[grounding?, screen-context?, persona, user]`
+  shape is byte-identical; the `catalogue` option
+  crosses a queued send as an absent-key-when-unset optional so a drained bound turn emits the same
+  message. The **`order` offer schema is unchanged**: still exactly `action` plus optional `arguments`,
+  with no confirmation-shaped property — the catalogue tells the model which declared ids exist and
+  grants it nothing.
 - **The live receipt.** Every app-targeted turn reports its injection facts (the `taught` /
   `perAppEntries` witness, `descriptionBytes`, `screenshotBytes`, and a screenshot digest) as the
   optional `injection` argument of `llm_chat_with_status`. Since **Spec #3290** the receipt also names
@@ -1069,7 +1092,10 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   declares **exactly those two properties and no confirmation-shaped one**, so there is no argument a
   model could fill to authorise its own action. The validated `llm-skill-call` is what the frontend acts
   on; an unknown, ambiguous or malformed selection performs no action and says so. Adding an application
-  cannot add a companion skill.
+  cannot add a companion skill. The bound app's **declared action catalogue now arrives in the turn
+  context** as an additional `system` message (Spec #3466 — described under the turn-context bullets
+  above), while the `order` offer schema above is **unchanged**: still exactly `action` plus `arguments`
+  and no confirmation-shaped property.
 - **The order loop (Spec #3243) — a placed order is one action, gated, undoable, and spoken.**
   A *placement* is the instruction composer open over a RESOLVED app target (not a new windowing
   concept: teleport stays the only relocation). It mints a **fresh identity** per placement in the
@@ -1149,6 +1175,33 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   (`resolveOrderHoldKeyDown` / `resolveOrderHoldKeyUp` / `orderSpaceWriteForVerdict`), adds only the
   field's own target predicate and the field-blur cancel, adds **no** `document`/`window` listener, and
   is **not a fourth platform chord** — the three chords are unchanged.
+
+- **The agent-bridge facade (Spec #3466) — one in-webview observation and act surface over the same
+  order loop.** `shared/app-agent/agentBridge.ts` exposes ONE bound application through the
+  ui-sdk-style facade `agentBridgeFor(appId, options?)` → `{ snapshot(), query(request), act(steps) }`,
+  built on top of the existing `shared/app-agent` seam and the `shared/order` action layer. `snapshot()`
+  returns the bound app's observation `{ appId, components, catalogue, observeOnly }` (or `null` — the
+  shipped typed gap — when this webview holds no app source for the id), and `query()` answers the
+  typed reads `catalogue`, `components`, `grounding` and `act-allowed`; `snapshot()` and `query()`
+  change nothing. `act(steps)` converts each `{ actionId, args }` step to the shipped selection shape
+  and delegates to the ONE shipped dispatcher and gate — `dispatchOrderSelections` → `buildOrderRun` →
+  `resolveOrderConfirmation` → `executeOrderRun` — so the order safety gate is unchanged: closed risk
+  classification (with `unknown` failing closed), the user-minted confirmation for
+  `changing`/`destructive`, stale-safe undo, and the run identity/fingerprint; every step goes through
+  that shipped path. **Observe-only** (`AgentBridgeOptions.observeOnly`, else the Vite build flag
+  `VITE_FREDO_AGENT_BRIDGE_OBSERVE_ONLY=1`) keeps `snapshot()`/`query()` permitted while refusing
+  **every** `act(steps)` call — for any step risk, `read` included — as the dispatcher's FIRST check,
+  before classification, any grant-store contact, any confirmation dialog and any executor, with the
+  visible typed refusal `orderObserveOnlyRefusedReply(appName)`. **Hidden/secret** component entries
+  (an `agentComponents()` entry declaring `hidden: true` or `secret: true`) are excluded from snapshots
+  and observations (`readAppSnapshot`, `snapshot()`, `query({ kind: 'components' })` and the
+  screen-context snapshot leg), while an unflagged entry serializes byte-identically. Change delivery:
+  a bridge run is stamped `source: 'agent'`, and for each performed step the registered surface's
+  optional `FredoOrderSurface.onChange` receives one frozen `AgentChangeEvent` (`source: 'agent'`,
+  `appId`, `actionId`, `label`, `args`, `runFingerprint`, `outcome: 'performed'`); a throwing listener
+  is caught and never faults the run, and a `source: 'user'` run emits no event. The facade is
+  in-webview TypeScript with no new Rust command, IPC surface or wire change; `@ui-sdk/*` stays
+  imported only by `shared/app-agent/index.ts` (SDK pin unchanged).
 
 - **Terminal orders (Specs #3295, #3421) — a second declared surface: the first `destructive` one addressed to a SESSION, and its bounded, attributed `read`.**
   The companion can type a confirmed payload into the PTY of the terminal session the user has bound Fredo
