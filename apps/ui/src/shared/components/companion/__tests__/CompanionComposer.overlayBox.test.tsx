@@ -16,12 +16,13 @@
  * content height at the requested width, under the browser's
  * `max(clientHeight, intrinsic)` floor while a height clamp is applied.
  *
- * Rows:
- *   (a) at the 96 × 96 stacked floor the stamp is `400x92` — RED on the pre-fix
+ * Rows (Spec #3465 ST-3 re-cut — the retired context row is no longer charged,
+ * so the resting box is 64 px and a ticker adds one 24 px row + 4 px gap):
+ *   (a) at the 96 × 96 stacked floor the stamp is `400x64` — RED on the pre-fix
  *       tree (`400x188`);
- *   (b) at the 416 × 174 composer-only box it stays `400x92`;
- *   (c) a long value stamps `400x188` — the non-vacuity control (growth works);
- *   (d) with an order flight present the resting stamp is `400x120` — the ticker
+ *   (b) at the 416 × 174 composer-only box it stays `400x64`;
+ *   (c) a long value stamps `400x160` — the non-vacuity control (growth works);
+ *   (d) with an order flight present the resting stamp is `400x92` — the ticker
  *       row is still charged.
  *
  * It pins the composer's REQUESTED box; it is NOT evidence for a focus indicator
@@ -141,7 +142,7 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 
-    await waitFor(() => expect(stamp(card)).toBe('400x92'));
+    await waitFor(() => expect(stamp(card)).toBe('400x64'));
     // The pre-fix tree stamped `400x188` here (the starved-width latch).
     expect(stamp(card)).not.toBe('400x188');
   });
@@ -151,20 +152,20 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 
-    await waitFor(() => expect(stamp(card)).toBe('400x92'));
+    await waitFor(() => expect(stamp(card)).toBe('400x64'));
   });
 
   it('(c) a long value still GROWS the field (the non-vacuity control)', async () => {
     setViewport(96, 96);
     const { getByTestId } = renderComposer();
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
-    await waitFor(() => expect(stamp(card)).toBe('400x92'));
+    await waitFor(() => expect(stamp(card)).toBe('400x64'));
 
     fireEvent.change(getByTestId(COMPANION_COMPOSER_INPUT_TESTID), {
       target: { value: 'x'.repeat(120) },
     });
 
-    await waitFor(() => expect(stamp(card)).toBe('400x188'));
+    await waitFor(() => expect(stamp(card)).toBe('400x160'));
   });
 
   it('(d) an order flight still charges the ticker row', async () => {
@@ -172,6 +173,6 @@ describe('composer requested-box stamp at the overlay floor (Spec #3383 ST-3R-12
     const { getByTestId } = renderComposer({ orderFlight: TICKER });
     const card = getByTestId(COMPANION_COMPOSER_TESTID);
 
-    await waitFor(() => expect(stamp(card)).toBe('400x120'));
+    await waitFor(() => expect(stamp(card)).toBe('400x92'));
   });
 });

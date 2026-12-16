@@ -35,6 +35,7 @@ import {
 import { DevAdapter } from '@/app/adapters/DevAdapter';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { AVATAR_HOME_SEAT } from '@/shared/components/fredo-avatar/fredoAvatarSizes';
+import { resetHostingWebviewIdForTests } from '@/shared/window-system/windowIdentity';
 
 // Force the Tauri branch BEFORE the companion modules are evaluated — with a
 // FUNCTIONAL internals stub, the same contract `CompanionContext.test.tsx:55-72`
@@ -160,7 +161,7 @@ vi.mock('framer-motion', () => ({
 
 // The entity measures the avatar wrapper's box: the fixture mounts the SEAT, so the
 // pin is the seat's declared 160×160 (spec #3284). The away overlay keeps its own
-// 80×100 box from the same table.
+// 80×80 (1:1) box from the same table (Spec #3465).
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
   configurable: true,
   get: () => AVATAR_HOME_SEAT.width,
@@ -224,6 +225,20 @@ async function renderCompanion() {
   return view;
 }
 
+/** Point the window identity at a label (the shipped build reads the Tauri label). */
+function setIdentity(label: string | undefined): void {
+  adapterBridge.setWindowLabel(label === undefined ? undefined : () => label);
+  resetHostingWebviewIdForTests();
+}
+
+/** Deliver a `companion-teleport` payload through BOTH listener registries. */
+function emitTeleport(payload: TeleportPayload): void {
+  const mockSet = tauri.listeners.get('companion-teleport');
+  for (const cb of [...((mockSet ?? []) as Set<Listener>)]) cb({ payload });
+  const realSet = realBus.handlers.get('companion-teleport');
+  for (const cb of [...(realSet ?? [])]) cb({ payload });
+}
+
 /**
  * #3120 (rework) ST-2-R5b — the window-level `companion-teleport` subscription must
  * survive React.StrictMode's mount replay with EXACTLY ONE live listener. The async
@@ -241,6 +256,10 @@ function liveTeleportSubscriptions(): number {
 }
 
 async function assertSingleTeleportListener(wrapStrictMode: boolean) {
+  // Spec #3465 ST-3 — the one-emit check runs on an ALLOWED application-window
+  // identity (`main` is not a teleport destination): the arrival leg mounts the
+  // overlay, then a same-window event reaches `teleportTo` once per live listener.
+  setIdentity('app-wireframe');
   localStorage.setItem('Fredo_companion_visible', 'true');
   // #3287 — suppress the first-run welcome (a returning user); these rows assert
   // cross-window teleport presence, not the welcome moment.
@@ -268,20 +287,16 @@ async function assertSingleTeleportListener(wrapStrictMode: boolean) {
 
   expect(liveTeleportSubscriptions()).toBe(1);
 
-  // A single emit invokes EVERY live listener — the spy must see exactly one
-  // `teleportTo` call (a leaked duplicate listener calls it twice).
+  // An allowed-window arrival mounts the overlay (the active entity).
+  act(() => {
+    emitTeleport({ toWindow: 'app-wireframe', x: 460, y: 350 });
+  });
+  await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
   const entity = getActiveCompanionEntity();
   expect(entity).not.toBeNull();
   const teleportToSpy = vi.spyOn(entity!, 'teleportTo').mockImplementation(() => {});
   act(() => {
-    const mockSet = tauri.listeners.get('companion-teleport');
-    for (const cb of [...((mockSet ?? []) as Set<Listener>)]) {
-      cb({ payload: { toWindow: 'main', x: 460, y: 350 } });
-    }
-    const realSet = realBus.handlers.get('companion-teleport');
-    for (const cb of [...(realSet ?? [])]) {
-      cb({ payload: { toWindow: 'main', x: 460, y: 350 } });
-    }
+    emitTeleport({ toWindow: 'app-wireframe', x: 460, y: 350 });
   });
   expect(teleportToSpy).toHaveBeenCalledTimes(1);
 
@@ -309,61 +324,67 @@ beforeEach(() => {
   // #2918 ST-5 — the structured-status transport is now the entity's ONE route.
   adapterBridge.setLlmChatWithStatus(devAdapter.llmChatWithStatus.bind(devAdapter));
   adapterBridge.setListen(() => Promise.resolve(() => {}));
+  setIdentity(undefined);
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  setIdentity(undefined);
   localStorage.clear();
 });
 
-describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)', () => {
-  it('Tauri Ctrl+right-click at the home seat emits companion-teleport {toWindow: main} with the clamped point', async () => {
-    await renderCompanion();
+describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c, #3465 ST-3 apps-only)', () => {
+  it('Tauri Ctrl+right-click at the home seat is INERT — home is not a teleport destination (no emit, no binding record, no motion)', async () => {
+    const { container } = await renderCompanion();
     await teleportListener();
+    const invokeSpy = vi.spyOn(adapterBridge, 'invoke');
 
     await act(async () => {
       window.dispatchEvent(
         new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 500, clientY: 400 }),
       );
     });
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    });
 
-    await waitFor(() =>
-      expect(tauri.emit).toHaveBeenCalledWith('companion-teleport', { toWindow: 'main', x: 420, y: 320 }),
-    );
+    expect(tauri.emit).not.toHaveBeenCalled();
+    expect(invokeSpy.mock.calls.some(([command]) => command === 'companion_binding_teleport')).toBe(false);
+    // Fredo stays home: the seat is still the one avatar, idle and in-flow.
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1);
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(avatar(container).style.position).toBe('relative');
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('same-window listener teleport drives the SEAT away (out → overlay at the point)', async () => {
-    const { container } = await renderCompanion();
+  it('a `toWindow: "main"` event is INERT — no teleport, no away, no hosting change (Fredo stays home)', async () => {
+    const { container, getByTestId } = await renderCompanion();
     const cb = await teleportListener();
 
     vi.useFakeTimers();
     act(() => {
-      // The wire payload already carries the CLAMPED destination (the request
-      // clamps before emitting) — (500,400) → (420,320) for the 160×160 seat box.
       cb({ payload: { toWindow: 'main', x: 420, y: 320 } });
     });
-    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(avatar(container).style.position).toBe('relative');
 
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(1200);
     });
     expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1);
-    const overlay = avatar(container);
-    expect(overlay.style.position).toBe('fixed');
-    expect(overlay.style.left).toBe('420px');
-    expect(overlay.style.top).toBe('320px');
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('false');
+    expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('false');
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('leaving drops the home seat and settles hosting; arrival mounts the overlay and plays in', async () => {
-    const { container, getByTestId, queryAllByTestId } = await renderCompanion();
+  it('an allowed event addressed to another window makes the home seat leave (markAway, hosting settles)', async () => {
+    const { container, getByTestId } = await renderCompanion();
     const cb = await teleportListener();
 
     vi.useFakeTimers();
-    // Source leg: this window is told Fredo moved to another window.
     act(() => {
       cb({ payload: { toWindow: 'terminal', x: 460, y: 350 } });
     });
@@ -371,10 +392,24 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('true');
     // The seat leave must settle hosting synchronously (no stuck isAway && hosting).
     expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('false');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 
-    // Destination leg: a teleport back to this window arrives.
+  it('in an ALLOWED application window: arrival mounts the overlay and plays in; same-window and leave legs use the label', async () => {
+    setIdentity('app-wireframe');
+    const { container, getByTestId, queryAllByTestId } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    // A `main` destination is ignored even here (Fredo stays put).
     act(() => {
-      cb({ payload: { toWindow: 'main', x: 260, y: 150 } });
+      cb({ payload: { toWindow: 'main', x: 10, y: 10 } });
+    });
+    expect(avatar(container).style.position).toBe('relative');
+
+    // Arrival leg: the payload names THIS (allowed) application window.
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 260, y: 150 } });
     });
     const overlay = avatar(container);
     expect(overlay.style.position).toBe('fixed');
@@ -384,7 +419,7 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     expect(overlay.getAttribute('data-state')).toBe('teleport-in');
 
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(avatar(container).getAttribute('data-state')).toBe('idle');
     expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('true');
@@ -393,6 +428,36 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c)'
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1);
     expect(getByTestId(COMPANION_COMPOSER_TESTID).getAttribute('data-composer-surface')).toBe('overlay');
     expect(document.activeElement).toBe(getByTestId(COMPANION_COMPOSER_INPUT_TESTID));
+
+    // Same-window leg: toWindow === this allowed window while hosting → out → in.
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 420, y: 320 } });
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('teleport-out');
+    act(() => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('teleport-in');
+    expect(avatar(container).style.left).toBe('420px');
+    expect(avatar(container).style.top).toBe('320px');
+    act(() => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+
+    // Leave leg: an allowed destination that is NOT this window makes the overlay
+    // leave — the host stops rendering it here (no ghost overlay in the leaving
+    // window). The home-seat leave path's synchronous hosting settle is pinned in
+    // the seat test above; here the overlay's own `leaveWindow` timer is the
+    // settle owner and the entity unmounts with the surface.
+    act(() => {
+      cb({ payload: { toWindow: 'terminal', x: 40, y: 40 } });
+    });
+    act(() => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(0);
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('true');
     expect(consoleError).not.toHaveBeenCalled();
   });
 

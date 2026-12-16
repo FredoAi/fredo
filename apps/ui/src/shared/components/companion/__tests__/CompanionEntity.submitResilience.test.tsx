@@ -119,10 +119,15 @@ function installInvoke(
 }
 
 /**
- * Mount the SHIPPED tree (seat + host) and drive the shipped Ctrl+right-click
- * gesture to the away overlay, whose settle opens the one composer. The host is
- * mounted on purpose: its mount effect is what issues `companion_binding_get`,
- * so control 1's never-resolving hydration is REAL product code, not a test stub.
+ * Mount the SHIPPED tree (seat + host) and drive the seat's teleport to the away
+ * overlay, whose settle opens the one composer. The host is mounted on purpose:
+ * its mount effect is what issues `companion_binding_get`, so control 1's
+ * never-resolving hydration is REAL product code, not a test stub.
+ *
+ * Spec #3465 ST-3 — the home-window Ctrl+right-click gesture is INERT now (home
+ * is not a teleport destination), so the relocation is driven through the active
+ * seat entity's `teleportTo`: the same out(800+50) → teleport-in → TELEPORT →
+ * overlay settle-open choreography the gesture used to start.
  */
 async function mountAndOpenComposer() {
   const view = renderWithChakra(
@@ -138,21 +143,19 @@ async function mountAndOpenComposer() {
   await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('seat'));
 
   vi.useFakeTimers();
-  // The shipped gesture: the out settle → the seat's teleport-in → TELEPORT, then
+  // The seat's teleport: the out settle → the seat's teleport-in → TELEPORT, then
   // the overlay's own settle → the ONE composer open (the live choreography).
   // TIMER DISCIPLINE: assertions are made BETWEEN `act` flushes — `waitFor` polls
   // with timers, so it must never run while the fake clock is installed.
   act(() => {
-    window.dispatchEvent(
-      new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 520, clientY: 420 }),
-    );
+    getActiveCompanionEntity()?.teleportTo({ x: 520, y: 420 });
   });
   act(() => {
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(850);
   });
   expect(getActiveCompanionEntity()?.surface).toBe('overlay');
   act(() => {
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(850);
   });
   expect(
     view.container.querySelectorAll(`[data-testid="${COMPANION_COMPOSER_TESTID}"]`).length,
@@ -344,11 +347,11 @@ describe('#3293 round 2 (ITEM 1) — the submit path is bounded and never dies s
 
     // The choreography still completes: out settle → in → idle.
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(avatarState(view.container)).toBe('teleport-in');
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(avatarState(view.container)).toBe('idle');
     vi.useRealTimers();
@@ -368,7 +371,7 @@ describe('#3293 round 2 (ITEM 1) — the submit path is bounded and never dies s
     );
     const view = await mountAndOpenComposer();
 
-    // Real timers: submit synchronously after the teleport starts, before its 450 ms
+    // Real timers: submit synchronously after the teleport starts, before its 850 ms
     // out settle can fire — the guard window is live.
     act(() => {
       getActiveCompanionEntity()?.teleportTo({ x: 120, y: 120 });
@@ -409,11 +412,11 @@ describe('#3293 round 2 (ITEM 1) — the submit path is bounded and never dies s
     expect(avatarState(view.container)).toBe('teleport-out');
     // …and the pending settle still fires on its own timer: out → in → idle.
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(avatarState(view.container)).toBe('teleport-in');
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(avatarState(view.container)).toBe('idle');
     vi.useRealTimers();

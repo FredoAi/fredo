@@ -9,7 +9,11 @@ import {
   recordTeleportBinding,
 } from './CompanionEntity';
 import { AVATAR_SM } from '../fredo-avatar';
-import { isCompanionOverlayWindow, readHostingWebviewId } from '../../window-system/windowIdentity';
+import {
+  isCompanionOverlayWindow,
+  isTeleportDestinationLabel,
+  readHostingWebviewId,
+} from '../../window-system/windowIdentity';
 import { subscribeCompanionComposerOpen } from '../../companion/composerBridge';
 import { adapterBridge } from '../../utils/adapterBridge';
 import { readCompanionAppRefs } from '../../installed-apps/companionTargetRefs';
@@ -103,6 +107,10 @@ export const FredoCompanion: React.FC = () => {
         openComposer();
         return;
       }
+      // Spec #3465 ST-3 — the self-teleport names THIS window's own label, so
+      // the apps-only rule refuses it at a non-destination window (home `main`,
+      // the overlay): no state change, no away mount.
+      if (!isTeleportDestinationLabel(readHostingWebviewId())) return;
       const dest = defaultComposerTeleportPoint();
       isInThisWindowRef.current = true;
       pendingTeleportInRef.current = dest;
@@ -148,6 +156,11 @@ export const FredoCompanion: React.FC = () => {
       if (cancelled) return;
       return listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
         const { toWindow, x, y } = ev.payload;
+        // Spec #3465 ST-3 — apps-only teleport: a destination that is not an
+        // application window (home `main`, `companion-overlay`, blank/unknown)
+        // is inert here — no teleport, no markAway, no presence or hosting
+        // change. Fredo stays where he is.
+        if (!isTeleportDestinationLabel(toWindow)) return;
 
         if (toWindow === readHostingWebviewId()) {
           if (isInThisWindowRef.current) {
@@ -400,6 +413,10 @@ export const FredoCompanion: React.FC = () => {
     // grant, so the Ctrl+right-click teleport gesture does not exist there: it
     // must not fire at all (no binding record, no emit, no rejection).
     if (isCompanionOverlayWindow()) return;
+    // Spec #3465 ST-3 — apps-only teleport: only an application window is a
+    // destination. In the home window (`main`) the gesture is inert — no
+    // binding record, no emit and no local teleport; Fredo stays where he is.
+    if (!isTeleportDestinationLabel(readHostingWebviewId())) return;
     e.preventDefault();
     const entity = getActiveCompanionEntity();
     if (entity) {

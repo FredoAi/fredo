@@ -126,7 +126,6 @@ function OverlayDomFixture() {
     <div>
       <div data-testid="fredo-companion-surface">{FIXTURE_REPLY}</div>
       <div className="fredo-companion-avatar" />
-      <button type="button" data-testid="fredo-companion-composer-region" />
       <span data-testid="fredo-companion-composer-hint-sr">Hold Space to speak</span>
       <div data-testid="fredo-order-confirmation" />
     </div>
@@ -230,7 +229,9 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     // jsdom lays out no pixels: the avatar IS mounted, so the field is a measured
     // rect (jsdom's zero rect), never `null`.
     expect(payload.rendered.avatarRect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
-    expect(payload.rendered.regionControl).toBe(true);
+    // Spec #3465 ST-3 — the clean away composer renders NO region control: the
+    // probe still reports the absence fact truthfully.
+    expect(payload.rendered.regionControl).toBe(false);
     expect(payload.rendered.micControl).toBe(true);
     expect(payload.rendered.orderConfirm).toBe(true);
     expect(payload.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
@@ -276,7 +277,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     expect(last.present).toBe(false);
     // The auto-hidden report still carries the rendered facts (the Tester reads
     // them from the host's log line, which this report produces).
-    expect(last.rendered.regionControl).toBe(true);
+    expect(last.rendered.regionControl).toBe(false);
     expect(last.rendered.replyTextLength).toBe(FIXTURE_REPLY.length);
   });
 
@@ -306,11 +307,12 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
       ...FLOOR_SEAT,
     });
 
-    // The user opens the composer: the card mounts with its REQUESTED box. The
-    // stacked box = 8 + 80 + (14 + 92) + 8 = 202 high, max(80, 400) + 16 = 416 wide.
+    // The user opens the clean composer: the card mounts with its REQUESTED box.
+    // Spec #3465 ST-3 — the resting clean card is 400 × 64 (no context row), so
+    // the stacked box = 8 + 80 + (14 + 64) + 8 = 174 high, max(80, 400) + 16 = 416 wide.
     const card = document.createElement('div');
     card.setAttribute('data-testid', 'fredo-companion-composer');
-    card.setAttribute('data-composer-box', '400x92');
+    card.setAttribute('data-composer-box', '400x64');
     await act(async () => {
       document.body.appendChild(card);
     });
@@ -318,7 +320,7 @@ describe('overlay surface report (Spec #3383 ST-3R-4)', () => {
     await waitFor(() => expect(overlayReports()).toHaveLength(2));
     expect(overlayReports()[1][1]).toMatchObject({
       width: 416,
-      height: 202,
+      height: 174,
       present: true,
       composerOpen: true,
       ...FLOOR_SEAT,

@@ -331,12 +331,12 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
     // The teleport cancels the hold — the out/in choreography wins…
     act(() => { ref.current?.teleportTo({ x: 10, y: 10 }); });
     expect(avatarState(container)).toBe('teleport-out');
-    act(() => { vi.advanceTimersByTime(450); });
+    act(() => { vi.advanceTimersByTime(850); });
     expect(avatarState(container)).toBe('teleport-in');
 
     // …and the cancelled hold's status RELEASES (never re-asserts after the
     // teleport ends): the wrapper returns to the shipped `idle`.
-    act(() => { vi.advanceTimersByTime(450); });
+    act(() => { vi.advanceTimersByTime(850); });
     expect(avatarState(container)).toBe('idle');
     expectAvatarShell(container);
 
@@ -369,8 +369,8 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
     // The cancelled hold's ONE hide gate ran: the reply is not stranded.
     expect(surfaceText()).not.toContain('Hello there');
 
-    act(() => { vi.advanceTimersByTime(450); });
-    act(() => { vi.advanceTimersByTime(450); });
+    act(() => { vi.advanceTimersByTime(850); });
+    act(() => { vi.advanceTimersByTime(850); });
     expect(avatarState(container)).toBe('idle');
     expect(surfaceText()).not.toContain('Hello there');
     expect(consoleError).not.toHaveBeenCalled();
@@ -390,7 +390,7 @@ describe('#2918 ST-8 — every hold-cancelling path releases the turn-scoped sta
     act(() => { ref.current?.arrive({ x: 20, y: 20 }); });
     expect(avatarState(container)).toBe('teleport-in');
 
-    act(() => { vi.advanceTimersByTime(450); });
+    act(() => { vi.advanceTimersByTime(850); });
     expect(avatarState(container)).toBe('idle');
     expectAvatarShell(container);
 

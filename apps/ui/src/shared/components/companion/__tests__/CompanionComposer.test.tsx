@@ -3,6 +3,11 @@
  * Spec #3151 (ST-2) — re-pointed off the retired `NavigationHost` registry: the
  * grounding source is now the application-level `registerCompanionGrounding`
  * (no engine import anywhere in this file).
+ * Spec #3465 ST-3 — re-cut to the CLEAN teleported composer: the context row
+ * (target chip, bound-scope badge, region toggle/badge/clear), its constants
+ * and its hooks are retired. The rows below assert the retained surface (input,
+ * Send, Close, conditional ticker), the submit/grounding path, and the ABSENCE
+ * of the removed controls/copy.
  *
  * Work bullet (c): open ⇒ the input is focused within one settle; Esc ⇒ the
  * composer is gone and focus lands on the app root (never `body`); submit ⇒ the
@@ -76,13 +81,7 @@ import {
   COMPANION_COMPOSER_DISMISS_TESTID,
   COMPANION_COMPOSER_INPUT_TESTID,
   COMPANION_COMPOSER_SUBMIT_TESTID,
-  COMPANION_COMPOSER_TARGET_TESTID,
   COMPANION_COMPOSER_TESTID,
-  COMPANION_COMPOSER_NO_TARGET_COPY,
-  COMPANION_COMPOSER_BOUND_TESTID,
-  COMPANION_COMPOSER_BOUND_PREFIX,
-  COMPANION_COMPOSER_TARGET_PREFIX,
-  COMPANION_BOUND_HOSTING_ATTR,
   resolveComposerAddressee,
   CompanionComposer,
 } from '@/shared/components/companion/CompanionComposer';
@@ -164,6 +163,33 @@ let disposeGrounding: Array<() => void> = [];
 
 function registerGrounding(appId: string, grounding: CompanionGrounding): void {
   disposeGrounding.push(registerCompanionGrounding(appId, () => grounding));
+}
+
+/** Every `data-testid` in the composer subtree (root excluded). */
+function composerTestIds(root: HTMLElement): string[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-testid]'))
+    .map((el) => el.getAttribute('data-testid') ?? '')
+    .sort();
+}
+
+const CLEAN_TESTIDS = [
+  COMPANION_COMPOSER_DISMISS_TESTID,
+  COMPANION_COMPOSER_INPUT_TESTID,
+  COMPANION_COMPOSER_SUBMIT_TESTID,
+].sort();
+
+/** Assert the clean away composer: retained hooks only and no removed claim text. */
+function expectCleanComposer(root: HTMLElement): void {
+  expect(composerTestIds(root)).toEqual(CLEAN_TESTIDS);
+  const text = root.textContent ?? '';
+  expect(text).not.toMatch(/\bfor /);
+  expect(text).not.toMatch(/bound to /i);
+  expect(text).not.toContain('No app in front of Fredo');
+  expect(text).not.toContain('Point at an area');
+  const attributes = Array.from(root.attributes).map((attr) => attr.name);
+  expect(attributes.some((name) => name.startsWith('data-region'))).toBe(false);
+  expect(attributes.some((name) => name.startsWith('data-companion-bound'))).toBe(false);
+  expect(root.querySelector('[data-companion-bound], [data-region-scope], [data-region-rect]')).toBeNull();
 }
 
 // ── harnesses ────────────────────────────────────────────────────────────────
@@ -287,10 +313,14 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     await waitFor(() => expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1));
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     expect(document.activeElement).toBe(input);
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe');
 
     const root = getByTestId(COMPANION_COMPOSER_TESTID);
-    // #3465 ST-2 — the composer rank allows and prefers `below` (stacked column).
+    // Spec #3465 ST-3 — the clean composer: retained controls only, no chip/badge/toggle.
+    expectCleanComposer(root);
+    expect(root.getAttribute('data-composer-box')).toBe('400x64');
+    // #3465 ST-2 — the composer rank allows `below` (the stacked column). This row
+    // asserts the measured decision is one of the legal placements with the bound
+    // clearance (the live 'below' pin is the tester's F-166/F-382).
     expect(['below', 'above', 'right', 'left']).toContain(
       root.getAttribute('data-composer-placement'),
     );
@@ -301,15 +331,14 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
   });
 
   /**
-   * #3120 (rework) ST-2-R4/R5 (R-3.1) — the shared FIRST same-window seat→overlay
-   * body. The out and in timers are advanced in SEPARATE `act` flushes so React
-   * COMMITS the `TELEPORT` that unmounts the seat (and clears its timer) between
-   * them — the live ordering. On the pre-fix tip the seat owned the only settle-open
-   * timer, so its unmount killed it and no composer ever appeared; here the
-   * surviving overlay owns the settle-open. ST-2-R5 (G-409): the same body is run
-   * under React.StrictMode (the live dev root) and WITHOUT it (the non-vacuity
-   * control) so the pin proves the double-invoke defect rather than an
-   * over-strict assertion.
+   * #3120 (rework) ST-2-R4/R5 (R-3.1) — the shared FIRST seat→overlay body. The
+   * out and in timers are advanced in SEPARATE `act` flushes so React COMMITS
+   * the `TELEPORT` that unmounts the seat (and clears its timer) between them.
+   * #3465 ST-3 — the relocation is driven through the active entity's teleport
+   * (the home-window Ctrl+right-click gesture is inert now; the timer lengths
+   * are ST-2's 800 ms + 50 ms settle = 850 ms). ST-2-R5 (G-409): the same body
+   * runs under React.StrictMode (the live dev root) and WITHOUT it (the
+   * non-vacuity control) so the pin proves the double-invoke defect.
    */
   async function assertFirstSeatToOverlayOpensOneFocusedComposer(wrapStrictMode: boolean) {
     const tree = (
@@ -327,23 +356,21 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(0);
 
     vi.useFakeTimers();
-    // 1) the gesture starts the out motion on the SEAT.
+    // 1) the teleport starts the out motion on the SEAT.
     act(() => {
-      window.dispatchEvent(
-        new MouseEvent('mousedown', { button: 2, ctrlKey: true, clientX: 520, clientY: 420 }),
-      );
+      getActiveCompanionEntity()?.teleportTo({ x: 520, y: 420 });
     });
     // 2) the out settle → the seat plays teleport-in → TELEPORT → the seat unmounts
     //    in THIS commit and the overlay mounts (the surviving settle-open owner).
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1);
     expect(getActiveCompanionEntity()?.surface).toBe('overlay');
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(0);
     // 3) the overlay's teleport-in settle → the ONE open.
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
 
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1);
@@ -387,14 +414,14 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     });
     expect(container.querySelector('.fredo-companion-avatar')?.getAttribute('data-state')).toBe('teleport-out');
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
     expect(container.querySelector('.fredo-companion-avatar')?.getAttribute('data-state')).toBe('teleport-in');
     // The overlay survives the TELEPORT; this commit only re-arms the settle.
     expect(getActiveCompanionEntity()?.surface).toBe('overlay');
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(0);
     act(() => {
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(850);
     });
 
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1);
@@ -423,7 +450,6 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     await waitFor(() => expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1));
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     expect(document.activeElement).toBe(input);
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe');
 
     // Move focus away (as a pointer activation of the command bar does), then ask again.
     act(() => {
@@ -437,7 +463,7 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
 
     expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1);
     expect(document.activeElement).toBe(input);
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe');
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
   });
 
   it('Escape closes the box and returns focus to the app root, never body', async () => {
@@ -494,7 +520,7 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     expect(input.value).toBe('');
   });
 
-  it('an explicitly named showable app overrides the default target', async () => {
+  it('an explicitly named showable app overrides the default target (the turn grounds there, no chip)', async () => {
     const statusSpy = vi
       .spyOn(adapterBridge, 'llmChatWithStatus')
       .mockImplementation(() => Promise.resolve());
@@ -512,9 +538,8 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
 
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'open Mission Monitor' } });
-    await waitFor(() =>
-      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Mission Monitor'),
-    );
+    // Spec #3465 ST-3 — the chip is retired: the mention is visible only in the turn's grounding.
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
@@ -621,7 +646,7 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it('renders the no-target copy when no app is in front of Fredo', async () => {
+  it('renders the clean composer (no removed claim text) when no app is in front of Fredo', async () => {
     resetWindowStoreForTests();
     const { getByTestId, queryByTestId } = renderWithChakra(
       <CompanionProvider>
@@ -632,12 +657,15 @@ describe('CompanionComposer — teleport-attached instruction box', () => {
     await waitFor(() => expect(getActiveCompanionEntity()?.surface).toBe('overlay'));
     act(() => { requestCompanionComposerOpen({ source: 'teleport', focus: true }); });
     await waitFor(() => expect(queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(COMPANION_COMPOSER_NO_TARGET_COPY);
+    const root = getByTestId(COMPANION_COMPOSER_TESTID);
+    expectCleanComposer(root);
+    expect(root.textContent ?? '').not.toContain('No app in front of Fredo');
+    expect(root.getAttribute('data-composer-box')).toBe('400x64');
   });
 });
 
-describe('the three-band command-deck structure (spec #3285)', () => {
-  it('puts the chip in the context row and keeps only the field + Send + Close in the input row', async () => {
+describe('the clean composer structure (spec #3465 ST-3, revising #3285)', () => {
+  it('keeps only the field + Send + Close in the input row (no context row, no chip)', async () => {
     const { getByTestId, queryByTestId } = renderWithChakra(
       <CompanionProvider>
         <AppRoot />
@@ -652,28 +680,26 @@ describe('the three-band command-deck structure (spec #3285)', () => {
     await waitFor(() => expect(queryByTestId(COMPANION_COMPOSER_TESTID)).not.toBeNull());
 
     const root = getByTestId(COMPANION_COMPOSER_TESTID);
-    const chip = getByTestId(COMPANION_COMPOSER_TARGET_TESTID);
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID);
     const send = getByTestId(COMPANION_COMPOSER_SUBMIT_TESTID);
     const close = getByTestId(COMPANION_COMPOSER_DISMISS_TESTID);
 
-    const contextRow = chip.parentElement;
-    const inputRow = input.parentElement;
-    // Context first, input second — reading order == DOM order.
-    expect(root.firstElementChild).toBe(contextRow);
-    expect(contextRow).not.toBe(inputRow);
-    // The input row holds ONLY the field + the two 28 px controls; the chip is
-    // NOT a child of it (moving the chip out is what frees the input's width).
+    // One child: the input row, holding ONLY the field + the two 28 px controls.
+    expect(root.children).toHaveLength(1);
+    const inputRow = root.firstElementChild as HTMLElement;
     expect(inputRow).toContainElement(input);
     expect(inputRow).toContainElement(send);
     expect(inputRow).toContainElement(close);
-    expect(inputRow).not.toContainElement(chip);
-    // The retired fixed 104 px clip is gone — the chip flexes to the row.
-    expect((chip as HTMLElement).style.maxWidth).not.toContain('104');
+    expect(Array.from(inputRow.querySelectorAll<HTMLElement>('textarea, button'))).toEqual([
+      input,
+      send,
+      close,
+    ]);
+    expectCleanComposer(root);
   });
 });
 
-// ── Spec #3293 ST-3 — the ONE precedence, the bound-scope badge, the receipt ──
+// ── Spec #3293 ST-3 — the ONE precedence (the resolver the submit path uses) ──
 
 const GEOMETRY_TARGET: CompanionTurnTarget = {
   appId: 'wireframe',
@@ -732,7 +758,7 @@ describe('#3293 ST-3 — resolveComposerAddressee (the ONE precedence, C-4)', ()
   });
 });
 
-describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)', () => {
+describe('#3293 ST-3 — the CLEAN composer under every binding state (the submit still grounds, no badge)', () => {
   async function openComposer() {
     const view = renderWithChakra(
       <CompanionProvider>
@@ -749,43 +775,29 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
     return view;
   }
 
-  it('is ABSENT when no whole binding exists (unbound, partial, pre-hydration)', async () => {
-    const { queryByTestId } = await openComposer();
-    expect(queryByTestId(COMPANION_COMPOSER_BOUND_TESTID)).toBeNull();
+  it('renders NO bound badge while no whole binding exists (unbound, partial, pre-hydration)', async () => {
+    const { getByTestId } = await openComposer();
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
 
-    // A PARTIAL binding is not a whole binding: no badge, no hook.
+    // A PARTIAL binding still renders no badge, no hook and no claim text.
     act(() => {
       hydrateCompanionBinding(PARTIAL_MONITOR);
     });
-    await waitFor(() =>
-      expect(queryByTestId(COMPANION_COMPOSER_TARGET_TESTID)?.textContent).toBe(
-        `${COMPANION_COMPOSER_TARGET_PREFIX}Mission Monitor`,
-      ),
-    );
-    expect(queryByTestId(COMPANION_COMPOSER_BOUND_TESTID)).toBeNull();
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
+    expect(getByTestId(COMPANION_COMPOSER_TESTID).textContent ?? '').not.toContain('Mission Monitor');
   });
 
-  it('renders `bound to <name>` with the hosting hook while a WHOLE binding exists', async () => {
+  it('renders NO bound badge while a WHOLE binding exists — the binding is still mirrored for the turn', async () => {
     const { getByTestId } = await openComposer();
     act(() => {
       hydrateCompanionBinding(WHOLE_MONITOR);
     });
-    const badge = await waitFor(() => getByTestId(COMPANION_COMPOSER_BOUND_TESTID));
-    expect(badge.textContent).toBe(`${COMPANION_COMPOSER_BOUND_PREFIX}Mission Monitor`);
-    expect(badge.getAttribute(COMPANION_BOUND_HOSTING_ATTR)).toBe('app-mission-monitor');
-    // The raw window label NEVER appears in the visible text (machine hook only).
-    expect(badge.textContent).not.toContain('app-mission-monitor');
-    // The chip is the SAME resolver's answer for the current text: with a whole
-    // binding and no mention that is the BOUND app, never the geometry default —
-    // so the badge and the chip agree here (they may differ only under a mention).
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(
-      `${COMPANION_COMPOSER_TARGET_PREFIX}Mission Monitor`,
-    );
-    // It is non-interactive text: no tab stop was added to the shipped sequence.
-    expect(badge.getAttribute('tabindex')).toBeNull();
+    expect(readCompanionBinding()).toEqual(WHOLE_MONITOR);
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
+    expect(getByTestId(COMPANION_COMPOSER_TESTID).textContent ?? '').not.toContain('Mission Monitor');
   });
 
-  it('D-1: the chip and the TURN name the SAME app — the binding, not the geometry default', async () => {
+  it('D-1: the TURN grounds in the BOUND app — the retired chip has no replacement claim text', async () => {
     gatherRows.rows = [boundSnapshot('mission-monitor')];
     let settle: (() => void) | null = null;
     const statusSpy = vi
@@ -800,18 +812,15 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
     act(() => {
       hydrateCompanionBinding(WHOLE_MONITOR);
     });
-    await waitFor(() =>
-      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Mission Monitor'),
-    );
 
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'change the card' } });
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
     const [, options] = statusSpy.mock.calls[0];
-    // The TURN grounded in the BOUND app (not the geometry default `wireframe`) —
-    // the chip promised the same app, so the two can never disagree.
+    // The TURN grounded in the BOUND app (not the geometry default `wireframe`).
     expect(options.injection).toMatchObject({ appId: 'mission-monitor' });
 
     // The receipt: cleared at send, stamped at settle with the turn's own fact.
@@ -835,9 +844,7 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
 
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'open Wireframe' } });
-    await waitFor(() =>
-      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Wireframe'),
-    );
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
@@ -845,13 +852,9 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
     expect(options.injection).toMatchObject({ appId: 'wireframe' });
     // A one-off mention NEVER mutates the sticky binding.
     expect(readCompanionBinding()).toEqual(WHOLE_MONITOR);
-    // ...and the badge still names the binding.
-    expect(getByTestId(COMPANION_COMPOSER_BOUND_TESTID).textContent).toBe(
-      `${COMPANION_COMPOSER_BOUND_PREFIX}Mission Monitor`,
-    );
   });
 
-  it('R-4.6: a PARTIAL binding is refused before any read, and the chip names the same app', async () => {
+  it('R-4.6: a PARTIAL binding is refused before any read, and the sentence names the app', async () => {
     const statusSpy = vi
       .spyOn(adapterBridge, 'llmChatWithStatus')
       .mockImplementation(() => Promise.resolve());
@@ -859,15 +862,13 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
     act(() => {
       hydrateCompanionBinding(PARTIAL_MONITOR);
     });
-    await waitFor(() =>
-      expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe('for Mission Monitor'),
-    );
 
     const input = getByTestId(COMPANION_COMPOSER_INPUT_TESTID) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'change the card' } });
+    expectCleanComposer(getByTestId(COMPANION_COMPOSER_TESTID));
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // The SAME bound call refuses it: the sentence names the app the chip promised.
+    // The SAME bound call refuses it: the sentence names the app the turn aimed at.
     await waitFor(() =>
       expect(getByTestId('fredo-companion-surface').textContent).toContain(
         boundTargetPartialReply('Mission Monitor'),
@@ -878,8 +879,7 @@ describe('#3293 ST-3 — the bound-scope badge + the chip/submit agreement (D-1)
 });
 
 // ── Spec #3293 ST-3 round 3 (P-3 / F-17) ─────────────────────────────────────
-// The composer keeps the text on a non-accepted turn (P-3), and a bound INSTALLED
-// app renders its display name, never the raw id (F-17's product half).
+// The composer keeps the text on a non-accepted turn (P-3).
 
 function renderComposerDirect(
   over: { target?: CompanionTurnTarget; onSubmit?: CompanionComposerProps['onSubmit'] } = {},
@@ -956,7 +956,7 @@ describe('#3293 ST-3 round 3 — a non-accepted turn keeps the composer text (P-
   });
 });
 
-describe('#3293 ST-3 round 3 — the F-17 product half: an installed binding renders its display name', () => {
+describe('#3293 ST-3 round 3 — the F-17 product half under the clean composer: no badge, no raw id', () => {
   function installedEntry(over: Partial<InstalledAppEntry> = {}): InstalledAppEntry {
     return {
       id: 'dev.example.tools',
@@ -971,7 +971,7 @@ describe('#3293 ST-3 round 3 — the F-17 product half: an installed binding ren
     };
   }
 
-  it('renders `bound to <displayName>` — never the raw installed id', async () => {
+  it('renders NO bound badge and neither the raw installed id nor the display name as claim text', async () => {
     // The store is the per-webview display-name source; populate it via the SAME
     // writer the settings pane uses (`recordInstalledApp`).
     recordInstalledApp(installedEntry());
@@ -982,12 +982,12 @@ describe('#3293 ST-3 round 3 — the F-17 product half: an installed binding ren
         hostingId: 'installed-dev.example.tools',
       });
     });
-    const badge = await waitFor(() => getByTestId(COMPANION_COMPOSER_BOUND_TESTID));
-    expect(badge.textContent).toBe(`${COMPANION_COMPOSER_BOUND_PREFIX}Example Tools`);
-    // The raw id is never visible text (it travels only in the DOM hook).
-    expect(badge.textContent).not.toContain('dev.example.tools');
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(
-      `${COMPANION_COMPOSER_TARGET_PREFIX}Example Tools`,
-    );
+    // Non-vacuity: the binding itself IS hydrated and readable by the turn path.
+    expect(readCompanionBinding()?.appId).toBe('dev.example.tools');
+    const root = getByTestId(COMPANION_COMPOSER_TESTID);
+    expectCleanComposer(root);
+    const text = root.textContent ?? '';
+    expect(text).not.toContain('dev.example.tools');
+    expect(text).not.toContain('Example Tools');
   });
 });

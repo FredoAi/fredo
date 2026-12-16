@@ -74,8 +74,6 @@ import { CompanionEntity } from '@/shared/components/companion';
 import { getActiveCompanionEntity } from '@/shared/components/companion/CompanionEntity';
 import {
   COMPANION_COMPOSER_TESTID,
-  COMPANION_COMPOSER_TARGET_TESTID,
-  COMPANION_COMPOSER_NO_TARGET_COPY,
 } from '@/shared/components/companion/CompanionComposer';
 import {
   readPlacement,
@@ -278,17 +276,19 @@ describe('the placement mint is keyed on the composerOpen + resolved-target tran
   });
 
   it('an UNGROUNDED composer reads NO placement — the reachable empty case', async () => {
-    // No app frames, no window app, no focus: the chip reads `No app in front of
-    // Fredo`. This is the state an unconditional mint makes unreachable, and it is
-    // the state F-18's `placementId === ''` leg depends on existing.
+    // No app frames, no window app, no focus: an app-less composer. This is the
+    // state an unconditional mint makes unreachable, and it is the state F-18's
+    // `placementId === ''` leg depends on existing.
+    // Spec #3465 ST-3 — the context-row target chip that named this state is
+    // retired with the clean composer; the NON-VACUITY contrast is the first
+    // test above (the same open path with the Wireframe window mints a non-empty
+    // placement), so the empty placement below is the ungrounded reading.
     resetWindowStoreForTests();
-    const { getByTestId, queryAllByTestId } = await mountOverlay();
+    const { queryAllByTestId } = await mountOverlay();
 
     act(() => { opener?.open(); });
     await waitFor(() => expect(queryAllByTestId(COMPANION_COMPOSER_TESTID)).toHaveLength(1));
 
-    // Prove the composer really is ungrounded before asserting the placement.
-    expect(getByTestId(COMPANION_COMPOSER_TARGET_TESTID).textContent).toBe(COMPANION_COMPOSER_NO_TARGET_COPY);
     expect(readPlacement()).toBeNull();
   });
 

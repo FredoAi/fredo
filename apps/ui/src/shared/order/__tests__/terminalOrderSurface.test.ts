@@ -1056,7 +1056,20 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     sha256: 'aef1976fd0eaf88652a6b6850209da29f3f2fb6ff0e2ac9208c02cb9fb8cccb6',
   },
   {
-    // Re-cut 2026-12-13 (Spec #3448 ST-4, the `memory.enabled` default kept OFF by
+    // Re-cut 2026-12-16 (Spec #3465 ST-3 — ST-1's legitimate lib.rs edit, the
+    // apps-only teleport contract): `db0ba25a...4875` -> `0db2f476...50fc`. ST-1
+    // edited lib.rs with ONE `#[doc(hidden)] pub use
+    // applications::companion_binding::state::is_teleport_destination_label;` so
+    // the new shared host predicate is reachable and warning-free (the existing
+    // private-module re-export pattern; zero warnings forbids `#[allow]`) —
+    // +1 line, no `generate_handler!` entry and no `#[tauri::command]`, so no
+    // command, capability or permission moved, and the other six pins plus
+    // `command_manifest.rs` still match their baselines. Digest re-measured in
+    // this tree with this file's OWN normalisation (CRLF->LF, SHA-256 over
+    // UTF-8, BOM preserved); this pin is a WHOLE-FILE freeze, so it reddened on
+    // an UNCHANGED command surface.
+    //
+    // Prior re-cut — 2026-12-13 (Spec #3448 ST-4, the `memory.enabled` default kept OFF by
     // operator decision): `a87c5afb...a8aec` -> `db0ba25a...4875`. ST-4 edited
     // lib.rs **comment-only** — the startup-default registration's comment now
     // records that the toggle stays `"false"` BY OPERATOR DECISION pending a design
@@ -1090,7 +1103,7 @@ const PINNED_ARTIFACTS: ReadonlyArray<{ readonly path: string; readonly sha256: 
     // baselines). Digest re-measured with this file's own normalisation
     // (CRLF->LF, SHA-256 over UTF-8, BOM preserved).
     path: 'apps/tauri/src-tauri/src/lib.rs',
-    sha256: 'db0ba25a82b9ea7c8e131415057b2f9523a51da53998e5930395b1bb5a8d4875',
+    sha256: '0db2f476400f0fccf8cef9ff908729039d9f8fdf1b990ce0b2fe5628a70050fc',
   },
   {
     // The slice's "no new dependency" invariant: a dependency change is what

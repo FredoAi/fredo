@@ -876,8 +876,9 @@ function OverlayHarnessProbe() {
 
 /**
  * Mount the entity ON THE OVERLAY (the hosting-window case AC5 speaks about).
- * The overlay teleport arms its own settle-open (450 ms) exactly as in the
- * product, so the caller dismisses that one before exercising the avatar click.
+ * The overlay teleport arms its own settle-open (`ANIM_DURATION['teleport-in'] + 50`
+ * = 850 ms since #3465) exactly as in the product, so the caller dismisses that
+ * one before exercising the avatar click.
  */
 async function mountOverlayEntity() {
   localStorage.clear();
@@ -897,7 +898,9 @@ async function mountOverlayEntity() {
   });
   // The teleport settle opens the composer once; wait for it, then dismiss so the
   // avatar-click assertion is unambiguous about what opened the next box.
-  await waitFor(() => expect(composerCount()).toBe(1));
+  // Spec #3465 — the settle-open is now 850 ms (800 ms teleport-in + 50 ms gap),
+  // so allow a bounded wait above the 1 s default.
+  await waitFor(() => expect(composerCount()).toBe(1), { timeout: 2000 });
   act(() => {
     fireEvent.click(screen.getByTestId('fredo-companion-composer-dismiss'));
   });
