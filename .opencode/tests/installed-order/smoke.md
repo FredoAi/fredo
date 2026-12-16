@@ -15,7 +15,7 @@
 > `fac7cef523ce989fb37630468375675d52466280` — **6** declared actions (wireframe 4 +
 > `terminal.run_command` + `terminal.read_output`), not 5: `terminal.read_output` (#3421) is in this
 > branch's base (`origin/main` `462ae65`) and was absent from the planning-time served tree
-> (`57fc9113`).
+> (`57fc9113`). **Re-cut by #3467:** the population is now **16** (Wireframe 14 + terminal 2) — see S-3.
 >
 > **Execution status — round 1 at `a74b50b05c848aa5f57430761fdac2600fb7196e` (policy `static`):**
 > S-3 and S-6 are settled from the committed instrument runs (receipts inline below). S-1, S-2, S-4,
@@ -31,14 +31,14 @@
   evidence.
 
 - [x] **S-3: The order surface is still wired** — with Wireframe open and a Terminal open, the census
-  reads the shipped population: 2 registered apps (`wireframe`, `terminal`) and **6** declared actions
-  (`[re-derived]` at `fac7cef`: 4 wireframe + `terminal.run_command` + `terminal.read_output`), no
-  orphan in either direction. (Read the printed `[order coverage #3291] apps=… declared=…` line
-  (`orderClassification.test.ts:402-409`) or `[order coverage] apps=… declared=…`
-  (`terminalOrderSurface.test.ts:317-321`) that the mounted suites emit, or the suite case itself; a
-  `declared` that is anything other than **6** is a FAIL — 5 is the stale pre-#3421 reading, 4 means
-  the terminal is unmounted.)
-  **Receipt (round 1, `a74b50b`):** C1 printed
+  reads the shipped population: 2 registered apps (`wireframe`, `terminal`) and **16** declared actions
+  (**re-cut by #3467**: 14 wireframe + `terminal.run_command` 1 + `terminal.read_output` 1; the
+  pre-#3467 reading was 6 = 4 wireframe + 2 terminal), no orphan in either direction. (Read the printed
+  `[order coverage #3291] apps=… declared=…` line (`orderClassification.test.ts:402-409`) or
+  `[order coverage] apps=… declared=…` (`terminalOrderSurface.test.ts:317-321`) that the mounted
+  suites emit, or the suite case itself; a `declared` that is anything other than **16** is a FAIL —
+  6 is the stale pre-#3467 reading, 14 means the terminal is unmounted.)
+  **Receipt (round 1, `a74b50b`, pre-#3467 6-action population) — historical:** C1 printed
   `[order coverage] apps=wireframe,terminal declared=6 classified=6 unclassified=0 orphans=0
   terminalCensusKeys=terminal.run_command,terminal.read_output` and
   `[order coverage #3291] apps=wireframe,terminal declared=6 … exempt=doom:0,launcher:0` →
