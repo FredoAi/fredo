@@ -726,6 +726,21 @@ The long form of the receipt rules the playbook states in one line each.
   focus was established programmatically. Keep an unresolved Tab-traversal leg a named driver
   blocker, never a product failure, and do not collapse the focus-ring row to static or unit receipts
   while the focus action can establish the state.
+- **The OS focus handover is a real click inside the target, not `SetForegroundWindow` (G-482).**
+  On a bridge older than the focus action, `window-control.ps1 -Action Foreground` reported Win32
+  `FOREGROUND_IS_TARGET=True` while the app's own `is_focused()` stayed false for an installed
+  window; a real OS left-click inside the target (`window-control.ps1 -Action Click`) registered
+  `focused:true` and the installed-overlay leg then worked end to end (#3465). When a focus-gated
+  surface stays hidden despite a foreground reading, click inside the window before calling it a
+  product defect, and disclose the substitution in the verdict.
+- **A webview `execute_js` script cannot resolve bare module imports (#3465).** `import
+  '@tauri-apps/api'` fails in the driver; use the page's own globals — `window.__TAURI__.event.emit`
+  or `window.__TAURI_INTERNALS__.invoke` — and probe that the global exists before the drive.
+- **Settled motion evidence is judged on the declared state, never raw frame equality on a living
+  animation (G-636).** A looping idle clip legitimately animates; a settled control is defined
+  against the declared state/phase or bounded to the declared animated footprint, derives its band
+  boundaries from the product's own settle gap and timeline, and never raises the motion floor.
+  Prove the control on a replay of the real timeline; a green synthetic self-test is not that replay.
 - **Probe an object event payload's delivery TYPE before driving (G-632).** An emit tool can report
   success while delivering an object payload to the webview as a JSON string (#3466: the bridge's
   emit tool stringified the payload on 0.12.0, so an object-shaped selection listener ignored it and a

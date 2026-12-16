@@ -80,6 +80,21 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   when the child closes. Pin the live order (completion after the dispatch record closes) and a
   two-dispatch negative proving no stale snapshot carries over; a pin that pre-seeds the production
   map with the assumed key cannot catch a wrong key.
+- **G-621 (a whole-file byte guard lives in another package's suite).** A one-line edit to a file
+  that a committed digest contract freezes (for example a UI contract test pinning the SHA-256 of a
+  Rust source file) reddens that suite, and a run of only your touched pins does NOT see it. Before
+  declaring green, search the whole guard tree for the edited file's path and for digest/baseline/
+  snapshot vocabulary, and run the covering suite — the leg owned by the other package is exactly
+  the one a touched-pin selection omits (#3465 ST-1/ST-2). Re-cut the frozen digest deliberately in
+  the same commit (quote old and new, state the product-neutrality argument); never weaken or
+  delete the guard.
+- **G-635 (a shared event listener's emitter census).** A destination/identity guard on a shared
+  event listener filters user gestures only; enumerate every emitter of the event — user gestures
+  AND host-internal announcements or control tokens — and give each a disposition. Keep the
+  destination predicate false for the internal label while routing that emitter through its own
+  declared branch, and bind a green-green control for the internal emitter beside the red-then-green
+  for the user-destination defect (#3465 round 2: an apps-only listener guard rejected the host's
+  arrival announcement and the installed overlay never mounted).
 - **G-631 (a late update on a composited row).** When one logical row exists under several session
   keys (the origin and its ancestor composited copies), a late in-place update must patch EVERY
   existing copy — the origin and its ancestor chain — with the same merge, preserve every other
