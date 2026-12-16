@@ -347,9 +347,9 @@ The skip shape carries **only** `status`, `missingFiles`, `modelsDirLever` and `
 
 ---
 
-## Setup (via UI)
+## Setup (CLI)
 
-Setup is driven through the **Fredo Setup** wizard in the Fredo UI — reachable from the **Fredo Setup** launcher tile or **Settings → Fredo Setup** — with the same two actions available from the CLI as `fredo setup --check` (inspect every step) and `fredo setup --install-plugin` (install the plugin). Both paths gate on the installed OpenCode version: **OpenCode 2** is the supported runtime, and on 1.x they name the version they found plus the `opencode upgrade` remedy and install nothing (upgrading is the bare `opencode upgrade`; re-run `fredo setup --check` afterwards). On OpenCode 2 the plugin is copied once into the **global** plugins directory (`~/.config/opencode/plugins/fredo.js`), which is the telemetry capture point — no OTLP environment variable is written, and the install never stops or restarts OpenCode's background service (a running turn is never interrupted). Available Tauri commands:
+Setup is driven from the CLI with two actions: `fredo setup --check` (inspect every step) and `fredo setup --install-plugin` (install the plugin). Both commands gate on the installed OpenCode version: **OpenCode 2** is the supported runtime, and on 1.x they name the version they found plus the `opencode upgrade` remedy and install nothing (upgrading is the bare `opencode upgrade`; re-run `fredo setup --check` afterwards). On OpenCode 2 the plugin is copied once into the **global** plugins directory (`~/.config/opencode/plugins/fredo.js`), which is the telemetry capture point — no OTLP environment variable is written, and the install never stops or restarts OpenCode's background service (a running turn is never interrupted). Available Tauri commands:
 
 | Command | Description |
 |---------|-------------|

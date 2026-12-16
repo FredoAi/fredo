@@ -120,14 +120,13 @@ export FREDO_TELEMETRY=0
 
 Fredo Terminal launches OpenCode against its **shared background service** by default, and that process loads the global plugin — that is the capture point, so the default path wires no per-session OTLP receiver and exports no variable. `--standalone` starts a private server instead of the background service and is the **isolation-only** lever: Fredo passes it only when the environment declares isolation (`FREDO_REQUIRE_ENV_ISOLATION`, or a non-default `OPENCODE_OTLP_ENDPOINT`), and on that path it also pins the child's `OPENCODE_ENABLE_TELEMETRY` / `OPENCODE_OTLP_PROTOCOL` / `OPENCODE_OTLP_ENDPOINT` to that environment's own receiver. It is never the default.
 
-### Using the Setup Wizard
+### Setup after installation
 
-Fredo no longer opens the wizard automatically on startup. Reach it through either explicit entry:
+Fredo has no standalone setup app and no in-app setup wizard. Setup is handled at install time and through the routes that remain:
 
-- **Launcher tile** — from the desktop/launcher, select the **Fredo Setup** tile.
-- **Settings** — open **Settings → Fredo Setup**.
-
-Either entry opens the same wizard. It probes the installed OpenCode version and gates on it: on 1.x the OpenCode step shows the version it found plus the `opencode upgrade` remedy and installs nothing; on OpenCode 2 it installs the Fredo plugin into the global plugins directory and prints one `[fredo] … (global …)` line naming the resolved file. Finishing the install touches nothing else on the running runtime: no service restart, no environment variable, and no turn is interrupted. The telemetry step states how capture works — OpenCode loads the installed global plugin itself — so no OTLP environment variable is written or needed.
+- **Install-time** — the installer adds `fredo` to your PATH and places the companion engine payload beside `fredo.exe` (see [After Installation](#after-installation)).
+- **OpenCode plugin (CLI)** — `fredo setup --check` inspects every step and `fredo setup --install-plugin` installs the Fredo plugin into the global plugins directory (`~/.config/opencode/plugins/fredo.js`). The setup commands probe the installed OpenCode version and gate on it: on 1.x they name the version they found plus the `opencode upgrade` remedy and install nothing; on OpenCode 2 they install the plugin and print one `[fredo] … (global …)` line naming the resolved file. Finishing the install touches nothing else on the running runtime: no service restart, no environment variable, and no turn is interrupted. OpenCode loads the installed global plugin itself, so no OTLP environment variable is written or needed.
+- **Companion** — the companion's model files and readiness are handled in **Settings → Companion** (see [Companion Setup](#companion-setup)).
 
 ## Development
 

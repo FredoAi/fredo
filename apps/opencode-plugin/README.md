@@ -22,14 +22,14 @@ pnpm --filter @fredo/fredo-opencode-plugin build
 ```
 
 The build is the single `bun build src/index.ts --outdir dist --target bun` script and produces
-**`apps/opencode-plugin/dist/index.js`** — the one artifact the Setup path installs and that
-`#3198` consumes. Unit tests: `pnpm --filter @fredo/fredo-opencode-plugin test`.
+**`apps/opencode-plugin/dist/index.js`** — the one artifact `install_plugin` (or
+`fredo setup --install-plugin`) installs and that `#3198` consumes. Unit tests:
+`pnpm --filter @fredo/fredo-opencode-plugin test`.
 
 ## Install (native path only)
 
-Install the built artifact through Fredo's own setup path — **Setup → SetupWizard** /
-`install_plugin`. The target is the flat global plugin file
-`~/.config/opencode/plugins/fredo.js`.
+Install the built artifact through `install_plugin` (or `fredo setup --install-plugin`). The
+target is the flat global plugin file `~/.config/opencode/plugins/fredo.js`.
 
 **Never copy `dist/index.js` into the plugins directory by hand.** A filesystem copy bypasses the
 install step's own behaviour and makes the currency proof below meaningless; the app's

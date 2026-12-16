@@ -133,7 +133,7 @@ By design. The UI is reactive — it subscribes to row deliveries via `useEventR
 
 Capture is **on by default** — no variable is required. The plugin sends to `http://localhost:4317` (gRPC) unless the endpoint is overridden, and `FREDO_TELEMETRY=0` (also `false` / `off`) opts out.
 
-Fredo supports **OpenCode 2**. Setup detects the installed version: on 1.x it names the version it found and directs you to the bare `opencode upgrade` (then re-run `fredo setup --check`) instead of reporting success, and installs nothing. On 2.x Fredo's Setup wizard (or `fredo setup --install-plugin`) installs the plugin into the global plugins directory (`~/.config/opencode/plugins/`), so it is installed once for the user, not per repository. OpenCode loads the installed global plugin itself, so setup never restarts OpenCode's background service and never ends a turn that is running.
+Fredo supports **OpenCode 2**. Setup detects the installed version: on 1.x it names the version it found and directs you to the bare `opencode upgrade` (then re-run `fredo setup --check`) instead of reporting success, and installs nothing. On 2.x `fredo setup --install-plugin` installs the plugin into the global plugins directory (`~/.config/opencode/plugins/`), so it is installed once for the user, not per repository. OpenCode loads the installed global plugin itself, so setup never restarts OpenCode's background service and never ends a turn that is running.
 
 ```bash
 # Windows — optional: point at a non-default receiver
@@ -148,7 +148,7 @@ export OPENCODE_OTLP_PROTOCOL=grpc
 FREDO_TELEMETRY=0
 ```
 
-`OPENCODE_ENABLE_TELEMETRY=0`/`false` also disables capture; its absence no longer disables anything. The plugin option `enabled: false` in `opencode.json(c)` takes precedence over both environment variables. Or let Fredo's Setup wizard install the plugin for you — it sets no OTLP variable, because the plugin is the capture point.
+`OPENCODE_ENABLE_TELEMETRY=0`/`false` also disables capture; its absence no longer disables anything. The plugin option `enabled: false` in `opencode.json(c)` takes precedence over both environment variables. Or let `fredo setup --install-plugin` install the plugin for you — it sets no OTLP variable, because the plugin is the capture point.
 
 Fredo Terminal launches OpenCode against its shared background service by default; `--standalone` (a private server) is used only in an isolated environment (`FREDO_REQUIRE_ENV_ISOLATION`, or a non-default `OPENCODE_OTLP_ENDPOINT`), never on the default path.
 
