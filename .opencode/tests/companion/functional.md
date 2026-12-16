@@ -6858,9 +6858,20 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > `BOX_OPEN_AT_MS` + measured `BOX_CLOSE_AT_MS`. **Band rule (round-3 re-cut):** `pre` only when BOTH
 > endpoints are wholly before the gesture; `settled` only when BOTH endpoints are at/after `CycleEndMs`
 > and in the declared composer-closed state; pairs spanning the box-open or box-close transitions are
-> `other`. **First-green precondition
+> `other`. **Rest-control rule (round-4 re-cut):** a `pre`/`settled` rest pair is OK iff its full-frame
+> diff count is `< 64 px` **OR** its changed-pixel bounding box (`bbox_w x bbox_h`, per-pair receipt keys)
+> is confined to ONE declared avatar footprint window `(box + 2 × IDLE_ENVELOPE_PX)` — `REST_FOOTPRINT_PX
+> = 96x96` away (80 + 2·8) / `176x176` home (160 + 2·8); `IDLE_ENVELOPE_PX = 8` is parsed fail-closed from
+> `fredoAvatarIdle.css:19-21` (largest `translateY` magnitude in `fredo-idle-bob` 2 px + largest
+> `drop-shadow` blur in `fredo-idle-glow` 6 px; missing/unparseable keyframes REFUSE the run
+> `idle-envelope-not-found`, exit 2), receipt `REST_CONTROL_RULE=confined-to-declared-avatar-footprint` +
+> `IDLE_ENVELOPE_PX` + `REST_FOOTPRINT_PX` + `PRE_MAX_BBOX_PX` + `SETTLED_MAX_BBOX_PX`; the mid-band gates
+> stay full-frame `>= 64 px` and the floor stays 64 away / 256 home — never raised. Mirrors the product's
+> shipped settled idle loop (`AVATAR_CLIPS.idle = {loop:true, durationSeconds:1.333}`, `avatarClips.ts:73`;
+> renderer mixer `avatarRenderer.ts:567-591`; wrapper keyframes gated off on the renderer path
+> `companion.css:10-12`). **First-green precondition
 > (G-406/G-531):** `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -SelfTest`
-> reads `SELFTEST: PASS (15 controls passed)` (exit 0) before the live run.
+> reads `SELFTEST: PASS (18 controls passed)` (exit 0) before the live run.
 > **Tree condition for every live row:** the served `spec/3465` desktop app built at the tested tip;
 > every structural row states the tested commit.
 
@@ -6991,13 +7002,14 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -Action Capture -WindowLabel app-wireframe -TitleMatch "Wireframe" -Box away -OutDir .opencode/tmp/3465/e2e`
   (resolve the app-wireframe window title via `window-control.ps1 -Action List` if it differs from
   `Wireframe`; optional `-X`/`-Y` override the gesture point, default the target window centre). First-green
-  precondition: `-SelfTest` reads `SELFTEST: PASS (15 controls passed)` (exit 0). The
+  precondition: `-SelfTest` reads `SELFTEST: PASS (18 controls passed)` (exit 0). The
   instrument drives ONE Ctrl+right-click inside the hosted window and captures full-viewport NATIVE frames
   at ~100 ms from `t = −200` to `t = +2200 ms`, writes the PNGs + a timestamped receipt under
   `.opencode/tmp/3465/e2e/`, and computes the pairwise full-frame diff count between consecutive frames; its
   constants are DERIVED from the product source (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS` from `avatarClips.ts`,
-  the `+50` settle gap from `CompanionEntity.tsx`, the away 80×80 box from `fredoAvatarSizes.ts`, floor
-  `ceil(1% of 80×80) = 64 px` named as the measured box) — never copied literals. **Band rule (round-3
+  the `+50` settle gap from `CompanionEntity.tsx`, the away 80×80 box from `fredoAvatarSizes.ts`, the
+  wrapper idle envelope `IDLE_ENVELOPE_PX = 8` from `fredoAvatarIdle.css` — 2 + 6 px, mirrored rule), floor
+  `ceil(1% of 80×80) = 64 px` named as the measured box — never copied literals. **Band rule (round-3
   re-cut, Q-11):** a pair is `pre` only when BOTH endpoints are wholly before the gesture (`to_t_ms < 0`; a
   pair straddling the gesture is `other`), and `settled` only when BOTH endpoints are at/after
   `CycleEndMs = InLegEndMs + SettleGapMs` (= 1700 ms: out 0..800, settle 50, in 850..1650, settle 50) —
@@ -7009,15 +7021,44 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   (80 ms), and records `CAPTURE_STATE=composer-closed`, `ESCAPE_SENT=true`, `BOX_OPEN_AT_MS` and the
   measured `BOX_CLOSE_AT_MS` in the receipt; pairs spanning the box-open (`CYCLE_END_MS`) or box-close
   (`BOX_CLOSE_AT_MS`) transitions are `other` (never `settled`), and `CONTROL_SETTLED` is evaluated on the
-  wholly-settled composer-closed pairs after `CycleEndMs`/`BOX_CLOSE_AT_MS`. SEPARATELY measure the
+  wholly-settled composer-closed pairs after `CycleEndMs`/`BOX_CLOSE_AT_MS`. **Rest-control rule
+  (round-4 re-cut, Q-11):** the `pre` and `settled` negative-control bands gate a pair on the **declared
+  avatar footprint** — a rest pair is OK iff its full-frame `diff_px < 64` **OR** its changed-pixel
+  bounding box (`bbox_w x bbox_h`, printed per pair) is confined to ONE declared avatar footprint window
+  `(box + 2 × IDLE_ENVELOPE_PX)`: `REST_FOOTPRINT_PX = 96x96` away (`80 + 2·8`) / `176x176` home
+  (`160 + 2·8`), `IDLE_ENVELOPE_PX = 8` parsed fail-closed from
+  `apps/ui/src/shared/components/fredo-avatar/fredoAvatarIdle.css:19-21` (largest `translateY` magnitude
+  in `fredo-idle-bob` = 2 px + largest `drop-shadow` blur in `fredo-idle-glow` = 6 px; a missing or
+  unparseable keyframe REFUSES the run `idle-envelope-not-found`, exit 2 — never defaulted; the css joins
+  the parsed constant sources and `PRODUCT_CONSTANTS_SOURCE`). Product authority: the shipped settled
+  presentation loops the authored idle clip (`AVATAR_CLIPS.idle = {loop:true, durationSeconds:1.333}`,
+  `avatarClips.ts:73`) through the renderer mixer (`avatarRenderer.ts:567-591`, `applyClip` `:600-622`)
+  confined to the avatar's declared `AVATAR_SEAT` box (`fredoAvatarSizes.ts:75-88`), with every wrapper
+  CSS keyframe gated off on the renderer path (`companion.css:10-12` `[data-avatar-anim='css']`); the
+  non-renderer poster path's wrapper bob/glow is the same declared 8 px envelope
+  (`fredoAvatarIdle.css:19-21`). Mid-band gates stay full-frame ≥ 64 px; `FLOOR_PX` stays 64 away / 256
+  home (never raised). Receipt adds `IDLE_ENVELOPE_PX`, `REST_FOOTPRINT_PX`,
+  `REST_CONTROL_RULE=confined-to-declared-avatar-footprint`, `PRE_MAX_BBOX_PX`, `SETTLED_MAX_BBOX_PX`, and
+  per-pair `bbox_w=`/`bbox_h=`/`confined=`. **What the rest control proves / does not prove:** it proves
+  that in the declared rest bands no motion ≥ the floor occurs OUTSIDE one declared avatar footprint
+  window — a composer rest beat (400×64), a reply bubble, a window artifact or capture noise ≥ 64 px still
+  reddens; it does NOT assert pixel stillness inside the avatar box, because the shipped settled state is
+  an authored looping idle clip (`avatarClips.ts:73`); the state settle (`teleport-in → idle` at
+  `ANIM_DURATION['teleport-in'] + 50`) stays owned by the separate `data-state` sampler leg below, never
+  inferred from the frame diff. SEPARATELY measure the
   state sequence with the `data-state` sampler (pre-installed observer, every 15–50 ms) across the same
   allowed teleport: the state sequence stays a separate measured leg, never inferred from the frame diff.
   **Expected:** the instrument receipt reads `VERDICT=PASS RESULT=OK` with `CYCLE_END_MS=1700`,
   `SETTLED_FROM_MS=1700`, `CAPTURE_STATE=composer-closed`, `ESCAPE_SENT=true`, a measured `BOX_CLOSE_AT_MS`,
   achieved cadence + every frame timestamp printed, pairwise diff ≥ 64 px at pairs whose midpoints fall in
   500–700 ms of BOTH the out and in legs (still animating after the retired 400 ms boundary), and the live
-  negative controls green — wholly-pre pair(s) < 64 px (`CONTROL_PRE=ok`) and wholly-settled
-  composer-closed pair(s) < 64 px (`CONTROL_SETTLED=ok`); the separate state leg reads
+  negative controls green under the rest-control rule — `CONTROL_PRE=ok` and `CONTROL_SETTLED=ok` (every
+  `pre` pair and every wholly-settled composer-closed pair reads `diff_px < 64` OR its changed-pixel bbox
+  is confined to the declared avatar footprint window: `bbox_w <= 96` and `bbox_h <= 96`, `confined=yes`
+  on the PAIR line), with `IDLE_ENVELOPE_PX=8`, `REST_FOOTPRINT_PX=96x96`,
+  `REST_CONTROL_RULE=confined-to-declared-avatar-footprint`, `PRE_MAX_BBOX_PX` and `SETTLED_MAX_BBOX_PX`
+  reported beside the diff maxima (`SETTLED_MAX_DIFF_PX` may legitimately read ≥ 64 px while
+  `SETTLED_MAX_BBOX_PX <= 96x96`); the separate state leg reads
   `idle → teleport-out → (gap) → teleport-in → idle` with measured out span ≥ 800 ms
   and in span ≥ 800 ms (±150 ms timer tolerance); attach the in-flight frames at ~200/400/600 ms of each leg.
   **FAIL if:** the active span is ≈400–450 ms (the pre-change 400 ms world's 500–700 ms band pairs read < floor
@@ -7025,15 +7066,23 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   state sequence/settle changes, a negative control is violated, the instrument REFUSES (e.g. capture cadence
   too coarse → `*-band-uncovered`; record the refusal verbatim, never a PASS), the post-settle Escape could
   not be sent (`FAILED_DRIVE` exit 3, never a PASS on an undeclared state), or a computed-style read replaces
-  the rendered metric; a pre/post-only diff with no mid-flight sampling is not evidence. The 64 px floor is
-  never raised: a rest beat ≥ 64 px inside the declared composer-closed state is a new instrument finding,
-  not a floor change.
+  the rendered metric; a pre/post-only diff with no mid-flight sampling is not evidence. The 64 px floor
+  and the mid-band gates (full-frame ≥ 64 px) are never raised: a rest-band pair reading `diff_px >= 64`
+  whose changed pixels CANNOT be confined to one declared avatar footprint window (`confined=no`, bbox
+  over `96x96` away) reddens `pre-gesture-control-violated` / `settled-control-violated` — record it as a
+  genuine new instrument finding, do NOT raise the floor.
   **Round-3 re-cut (old text, quoted):** *"pairwise diff ≥ 64 px at pairs whose midpoints fall in 500–700 ms
   of BOTH the out and in legs ... the live negative controls green — pre-gesture pair(s) < 64 px
   (`CONTROL_PRE=ok`) and settled post-cycle pair(s) < 64 px (`CONTROL_SETTLED=ok`)"* — the midpoint-only
   `pre` band (a pair straddling the gesture read 1100 px as `pre`) and the `InLegEndMs` (1650) settled start
   (catching the shipped composer auto-open at ~1700 ms) are retired by the both-endpoint band rule and the
   declared composer-closed capture state above.
+  **Round-4 re-cut (old text, quoted):** *"wholly-pre pair(s) < 64 px (`CONTROL_PRE=ok`) and
+  wholly-settled composer-closed pair(s) < 64 px (`CONTROL_SETTLED=ok`)"* and *"a rest beat ≥ 64 px inside
+  the declared composer-closed state is a new instrument finding, not a floor change"* — unsatisfiable for
+  the shipped looping idle clip (round-3 live receipt: settled pair 24→25 read 90 px at 2231.7 ms
+  mid-idle-loop, pre 52 px), replaced by the declared-footprint rest-control rule above (selftest controls
+  17/18 pin the positive confined beat and the negative unconfined ≥ floor beat).
 - [ ] **F-376 (Q-12) [seam] AC3 — seams mirror the 800 ms contract (timers, clip scale, auto-return timer).**
   Tree condition: tested commit (seam re-run). The Tester re-runs the re-cut pins naming the 800 ms / 0.8 s
   values (`avatarRenderer.test.ts`, `avatarAssetContract.test.ts`,
