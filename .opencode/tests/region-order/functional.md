@@ -295,14 +295,17 @@
 
 - [ ] **F-11 (R-2.4, LIVE wiring + unit pin — FINDING #3245-1) — `orderSurfaceScope` qualifies the count; a `0` for an installed target is "not visible here".**
   **(wiring leg — supplies nothing, G-525):** mount **Wireframe** through its production registration
-  (`WireframeEditor.tsx:73` — the production mount effect registers the four actions), make one app-targeted
+  (`WireframeEditor.tsx:73` — the production mount effect registers the surface: **14 actions after
+  #3467**, was four), make one app-targeted
   turn, and read its span. **Expected:** `orderActionCount` equals
-  `readOrderSurface('wireframe').actions.length` (the shipped four) — **never `0`** — `orderSurfaceDigest`
+  `readOrderSurface('wireframe').actions.length` (the shipped **14** after #3467; pre-#3467: four) —
+  **never `0`** — `orderSurfaceDigest`
   ≠ the empty-table digest, and `orderSurfaceScope="host"`.
   **(unit pin — supplies a surface, and says so):** in `injection.test.ts` (owner: C2), the three cases
   (the fixture **supplies what production must supply** — it calls `registerWireframeOrderSurface()`):
   **(a)** no registered surface, origin `built-in` → count `0`, empty-table digest, scope `host` (the true
-  declares-none); **(b)** after `registerWireframeOrderSurface()` → count `4` (= registry length), digest ≠
+  declares-none); **(b)** after `registerWireframeOrderSurface()` → count `14` (**re-cut #3467**;
+  pre-#3467: 4; equals the registry length), digest ≠
   empty, scope `host`; **(c)** an id present in the installed registry only → count `0`, **empty-table
   digest**, scope **`otherWebview`**. (a) and (c) share the count and differ in **scope**; (b) differs from
   (a) everywhere — the row can fail.
@@ -310,7 +313,7 @@
   **FAIL if:** a Wireframe (built-in, declaring) turn reports `orderActionCount: 0`, or `orderSurfaceScope`
   is absent/defaulted, or an installed-only id reads `host`.
   **Control:** revert the #3245-1 fix (the builder keeps `orderSurface` undefined) — the wiring leg reads
-  `0`/empty digest for a four-action app and reddens; make the scope derive from the count (inferred) rather
+  `0`/empty digest for a **14**-action app (re-cut #3467; pre-#3467: four-action) and reddens; make the scope derive from the count (inferred) rather
   than the app origin — (c) reads `host` and reddens.
   **Capsule:** C2 (`injection.ts` internal `readOrderSurface` + origin-derived scope, `injection.rs` pin).
 
