@@ -32,14 +32,20 @@
 
 ## The shipped companion behaviour must not change
 
-- [ ] **R-5.** The teleport choreography is unchanged: `companion-teleport` still carries exactly
-      `{toWindow, x, y}` with NO new field and NO second event name; the shipped leave branch
-      (`FredoCompanion.tsx:154-171`) is not modified; the arrival animation constants are not
-      re-tuned. **FAIL if:** a field, an event name or a timing constant moves.
-- [ ] **R-6.** The built-in in-window path behaves exactly as today (F-7 is the positive row): a
-      teleport to `main` / `terminal` / `app-<id>` creates no overlay and re-addresses nothing.
-      **FAIL if:** an `app-*` destination produces a `companion-overlay` window. Assert the
-      BEHAVIOUR, never "the file is byte-identical" (G-585).
+- [ ] **R-5 (re-cut by #3465).** The teleport choreography SHAPE is unchanged: `companion-teleport`
+      still carries exactly `{toWindow, x, y}` with NO new field and NO second event name; the shipped
+      leave branch (`FredoCompanion.tsx:154-171`) is not modified; the arrival animation durations are
+      re-derived by #3465 ST-2/ST-3 to `TELEPORT_OUT_MS`/`TELEPORT_IN_MS` = 800 ms (+50 ms settle
+      preserved) — the constants ARE the spec's change. **FAIL if:** a field or an event name moves, a
+      duration is still 400 ms, or the settle gap is gone.
+- [ ] **R-6 (re-cut by #3465).** The built-in in-window path behaves as today for ALLOWED destinations
+      (F-7 is the positive row): a teleport to `terminal` / `app-<id>` creates no overlay and
+      re-addresses nothing; `main` is NOT a destination at all — a `toWindow:'main'` event is INERT (no
+      arrival, no overlay, no binding; companion-teleport-binding F-28/F-366); `installed-<id>` is the
+      only overlay-creating path.
+      **FAIL if:** an `app-*`/`terminal` destination produces a `companion-overlay` window, or a
+      `toWindow:'main'` emit moves Fredo / creates an overlay. Assert the BEHAVIOUR, never "the file is
+      byte-identical" (G-585).
 - [ ] **R-7.** The binding shape is unchanged — `CompanionBinding { appId, hostingId }` — and
       `shared/companion/companionBindingStore.ts` is CONSUMED, not re-declared: no second binding
       type, no second store, no persisted anchor. **FAIL if:** a second authority for the binding
@@ -131,3 +137,31 @@
       reconfigure) — plus the neighbouring suites (`companion-teleport-binding`, `companion`,
       `app-intelligibility` incl. its re-cut `R-21`, `installable-apps`) stay green: run them, do not
       duplicate their rows.
+
+---
+
+## #3465 extension — the overlay ACL, label vocabulary and neighbours survive the redesign
+
+> **Spec #3465** re-derives the overlay geometry (80×80 avatar, 96×96 floor, 576×440 ceiling, stacked
+> box/seat) and makes `main`/home a non-teleport-destination. Row ids **R-22…R-24 PROVISIONAL** at
+> planning tip `4eaabe55` (G-549). R-1…R-21 stay in force with the R-5/R-6 re-cuts applied above.
+
+- [ ] **R-22.** The overlay ACL and label vocabulary are unchanged by #3465:
+  `capabilities/overlay-commands.json` keeps its ordered seven permissions, `companion-overlay` stays
+  OUTSIDE `is_known_window_label` / `app_id_for_label` AND outside the teleport destination predicate
+  (`is_teleport_destination_label` / `isTeleportDestinationLabel` return false for it — the new
+  predicate does not widen the vocabulary), `capabilities/app-commands.json`, `default.json`,
+  `mcp-bridge-dev.json` and `permissions/app/default.toml` are byte-unchanged. **FAIL if:** the ACL
+  widens, the overlay becomes a teleport destination or an addressable app id, or a built-in
+  capability matches the overlay label.
+- [ ] **R-23.** This suite's #3465 re-cut landed: F-1/F-3/F-5/F-7/F-27/F-33 and R-5/R-6 are rewritten
+  in place (G-555) and no LIVE row asserts the retired 80×100 avatar, 96×116 floor, 416×222 box,
+  576×314 ceiling, 400 ms teleport or `main` as a destination (no surviving live hit outside the
+  dispositioned historical/control quotes; F-52's search). **FAIL if:** a live row still asserts a
+  retired literal or the re-cut is an appended note beside the falsified sentence.
+- [ ] **R-24.** Neighbouring suites run (do not duplicate): `.opencode/tests/companion/` (F-365…F-396,
+  the re-cut F-323…F-339 and F-6/F-9/F-10/F-166/F-167/F-168/F-175/F-176),
+  `.opencode/tests/companion-teleport-binding/` (F-28…F-36 and the re-cut rows),
+  `.opencode/tests/fredo-avatar/`, `.opencode/tests/avatar-motion/`, `.opencode/tests/launcher/`,
+  `.opencode/tests/desktop-shell/`, `.opencode/tests/window-manager/` (the 80×100→80×80 / 400→800 rows
+  mirrored by ST-2/ST-3). **FAIL if:** any of them regresses.
