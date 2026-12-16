@@ -118,7 +118,11 @@ so a claim about a tool's runtime surface is either accompanied by a probe and i
 owner, or marked UNVERIFIED and bound to the row or capsule step that will assert it. The same duty
 covers required test data: every fixture, seam, generator or lever names the `ST-n` that ships it,
 because "the owning sub-task's deliverable" is a pronoun with no antecedent, and an unowned seam
-becomes a row nobody can satisfy.
+becomes a row nobody can satisfy. **A required test datum labelled "pre-existing, no sub-task
+owner" is unowned:** name the capsule step or QA row that generates, installs or drives it
+(G-460/G-409) — #3465's round-1 plan listed the installed-app fixture generator and the telemetry
+producer under that label, and Q-17/Q-21 read unverified until the Fix Plan named the generator
+recipe and the in-product bound-turn producer.
 
 **Keep the plan readable as ONE contract (G-570).** When the evidence a plan must carry pushes it past
 what a reader holds, move the OUTPUT to a named artifact the plan cites by path, and give that
@@ -135,7 +139,10 @@ head once the middle lands. One shared registry block — a harness census entry
 developer's edit. Rust-building streams contend for one target directory unless they are sequenced or
 handed the sanctioned isolated target; in a worktree the isolated wrapper's DEFAULT is a third cold
 directory, so the brief and the plan both spell the target dir and the executor verifies the printed
-`TARGET_DIR=` line.
+`TARGET_DIR=` line. **The spelled target dir is a warm path OUTSIDE the worktree** (the shared
+`.opencode/state/cargo-target` tree) — a path inside the worktree is a cold cache by construction
+and its unignored debris breaks `remove-worktree` (G-578, #3291); a brief that says "inside the
+worktree" contradicts G-578, and the executor follows the record, not the brief (#3465).
 
 **A stalled role's root cause before a re-dispatch (G-048).** A single role returning EMPTY dispatches
 across consecutive attempts with zero state-machine calls, while sibling roles on the same harness

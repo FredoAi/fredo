@@ -540,6 +540,17 @@ the rendered target's pixel delta over time: a full-frame diff between frames a 
 apart with named cadence, window, delta and coverage constants, corroborated by a human read, planned
 across a full cycle so a short window inside one phase cannot present as a one-shot settle.
 
+**A settled negative control on an animated surface is defined against the product's declared state (G-636).**
+When the moving subject carries a looping idle clip (declared `loop: true`), a settled pixel-stillness
+control cannot hold for the whole frame: define settled against the declared state/phase (the motion
+phase ended, `idle`, no teleport animation) or bound the rest delta to the declared animated footprint
+with a bound derived from the clip's authored amplitude — never raise the motion floor to make the
+control pass. Derive every band boundary from the product's own constants: a pair is `pre` only when
+wholly before the gesture, and the settled band starts at the declared settle gap after the leg ends,
+not at a fixed end instant. Prove the control on a replay of the real timeline (a first-green
+`-SelfTest` on synthetic frames does not catch a live boundary shift or the living idle clip), and
+keep the control failable: a motionless or wrongly timed input still FAILS.
+
 **Floors and geometry (G-221, G-235, G-253).** State each perceptibility floor as a value derived from
 the authored shape's rendered pixel union times the measured antialias factor with a margin, and
 declare whether the gate is the pairwise delta or the window delta; an undeclared choice lets one

@@ -101,6 +101,13 @@ conditional observable behavior — plain measurable prose, not forced "shall" s
 
 <endpoints, payloads, schemas, data models — as code blocks>
 
+> **Command sketches satisfy the repo's own lint budget (G-634):** a command sketch with more than
+> seven flat parameters names the bundled args/wire struct it pre-authorizes (or stays within the
+> lint's parameter count), because `clippy::too_many_arguments` under `-D warnings` rejects the flat
+> form. A test-only predicate's public re-export seam (G-616/G-525) is named in its capsule's
+> `Files:` line; and a narrowing guard on a shared event listener enumerates every emitter class,
+> user gestures and host-internal announcements alike (G-635).
+
 ### Sub-issue Decomposition + Effort Estimates
 
 <one `- [ ]` line per independent sub-issue; effort estimates feed the Staffing Plan.
