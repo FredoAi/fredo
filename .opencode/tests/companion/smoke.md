@@ -717,15 +717,20 @@
 
 ## #3285 extension — composer command-card quick paths
 
-- [ ] S-80: **The composer renders as a 3-band command card.** With the away overlay open (Ctrl+right-click)
-  and the composer open, `tauri_webview_dom_snapshot`/`execute_js` shows the card root
-  `[data-testid="fredo-companion-composer"]` carrying `data-composer-placement`/`data-composer-clearance`,
-  with the target chip in a CONTEXT row above the textarea row; `tauri_webview_screenshot` succeeds;
-  console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
-- [ ] S-81: **The input row is roomy.** The textarea `…-input` measures `offsetWidth ≥ 326` /
-  `offsetHeight ≥ 56` (border-accounted floor: `COMPOSER_W` 400 − **2·1 px border** − 2·`COMPOSER_PAD`(4)
-  − 2·28 px controls − 2·`COMPOSER_ROW_GAP`(4) = 326); the input row's children are textarea + `…-submit`
-  + `…-dismiss` only (no chip).
+- [ ] S-80 (#3465 re-cut): **The teleported composer renders as the CLEAN input surface.** With Fredo
+  away in an allowed window (`app-wireframe`, Ctrl+right-click inside it) and the composer open,
+  `tauri_webview_dom_snapshot`/`execute_js` shows the card root
+  `[data-testid="fredo-companion-composer"]` carrying `data-composer-placement="below"`/
+  `data-composer-clearance ≥ 14`/`data-composer-box="400x64"` and ONLY the input row (textarea, Send,
+  Close) + the conditional ticker; NO target chip, bound badge, region control or context row exists
+  in the card (#3465 — the pre-#3465 "3-band command card with the target chip in a CONTEXT row" is
+  retired); `tauri_webview_screenshot` succeeds; console clean of `Error:`/`Uncaught`/`Maximum update
+  depth exceeded`.
+- [ ] S-81 (#3465 re-cut): **The input row is roomy and the only row.** The textarea `…-input` measures
+  `offsetWidth ≥ 326` / `offsetHeight ≥ 56` (border-accounted floor: `COMPOSER_W` 400 − **2·1 px border**
+  − 2·`COMPOSER_PAD`(4) − 2·28 px controls − 2·`COMPOSER_ROW_GAP`(4) = 326); the input row's children
+  are textarea + `…-submit` + `…-dismiss` only; the resting card height is 64 px (92 with ticker), not
+  the retired 92-px context-row height.
 - [ ] S-82: **The order row + capture hook survive.** With an order active the ticker renders in its own
   row; `data-order-capture` is present on the root at rest; screenshot succeeds; console clean.
 
@@ -766,3 +771,37 @@
   `pnpm --filter @fredo/ui build` exit 0, zero TS errors.
 - **S-83 / S-84 / S-85 (live)** are captured after this suite commit and recorded in the round's
   `## Tests Runs` comment.
+
+## #3465 extension — apps-only teleport + Calm Column teleported companion quick paths
+
+> Quick paths for Spec #3465. Full matrix: `functional.md` F-365…F-396 / `regression.md`
+> R-125…R-129; plan QA Plan rows Q-1…Q-28. Row ids **S-87…S-91 PROVISIONAL** at planning tip
+> `4eaabe55` (G-549). **Verification policy: live** — the attached screenshot + `telemetry_spans`
+> receipt (F-385) is mandatory.
+
+- [ ] S-87: **Home is not a teleport destination.** With Fredo at home in `main`, Ctrl+right-click in
+  `main` (over an app frame and over empty space); also emit `companion-teleport {toWindow:'main', x,
+  y}`. **Expected:** nothing happens — no event emitted, Fredo stays at the home seat (160×160, no
+  teleport animation, no away mount/overlay), `companion_binding_get` unchanged; console clean. Then
+  Ctrl+right-click inside `app-wireframe` → Fredo arrives and binds `{wireframe, app-wireframe}`
+  (non-vacuity control).
+- [ ] S-88: **The clean away composer.** With Fredo away in `app-wireframe`, open the composer; read
+  the root's testid set, attributes and text. **Expected:** textarea + Send + Close (+ ticker when an
+  order is in flight) only; no `for <App>`/`bound to <App>`/`Point at an area` text/control; no
+  `data-region-*`; `data-composer-box="400x64"`; screenshot succeeds; console clean.
+- [ ] S-89: **Stacked layout + matching avatar ratio.** With a reply displayed and the composer open,
+  read the rects of `.fredo-companion-avatar`, `[data-testid="fredo-reply-surface"]` and
+  `[data-testid="fredo-companion-composer"]` in one `execute_js` task; read the home avatar rect in
+  `main`. **Expected:** reply ABOVE the avatar, composer BELOW (`data-composer-placement="below"`,
+  clearance ≥ 14), zero overlap with the avatar's resting rect at the default and 900×600 window; away
+  avatar 80×80 (ratio 1.0) = home 160×160 (ratio 1.0); screenshot succeeds.
+- [ ] S-90: **Slower teleport motion + reduced-motion rule.** Drive an allowed teleport; read
+  `TELEPORT_OUT_MS`/`TELEPORT_IN_MS` (800) and the loaded CSSOM reduce block; capture mid-flight
+  frames (~400 ms into out and in). **Expected:** out/in span ≈800 ms (+50 ms settle preserved); the
+  reduce rule degrades teleport to an 800 ms opacity crossfade + still renderer frame; the mid-flight
+  frames show the in-flight state (screenshots attached to the verdict).
+- [ ] S-91: **The pinned Calm Column shape + live receipt.** Judge the rendered away companion against
+  `Calm Column` (card `bg.surface`, `md` radius, `dialog` shadow token, 4 px pad/gap, 13/18 body + 11
+  muted ticker, no heading band) in light AND dark; run the `telemetry_spans` query and attach the
+  in-flight frames + layout + ratio + absent-controls receipts. **Expected:** the pinned direction is
+  observable on the rendered surface; the live receipt exists; console clean.
