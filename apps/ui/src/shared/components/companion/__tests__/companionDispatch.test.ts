@@ -21,6 +21,7 @@ import {
   QUEUED_WAITING_COPY,
   QUEUED_WAITING_TESTID,
   buildCompanionTurnMessages,
+  companionCatalogueContent,
   companionGroundingContent,
   companionScreenContextContent,
   createCompanionSendQueue,
@@ -30,6 +31,13 @@ import {
   resolveSendOutcome,
   screenRegionContextLine,
 } from '../companionDispatch';
+import {
+  ORDER_CATALOGUE_EMPTY_MARKER,
+  ORDER_CATALOGUE_HEADER,
+  ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER,
+  buildOrderCatalogueContext,
+} from '../../../order/orderCatalogue';
+import type { OrderCatalogue, OrderCatalogueEntry } from '../../../order/orderCatalogue';
 import { COMPANION_CAPABILITY_LIMITS } from '../../../companion/grounding';
 import type { CompanionGrounding } from '../../../companion/grounding';
 import {
@@ -717,5 +725,282 @@ describe('#3246 C2 — the queue carries the pair across the wait (R-1.6)', () =
     expect(item?.screen).toBe(screen);
     expect('description' in (item as object)).toBe(false);
     expect('context' in (item as object)).toBe(false);
+  });
+});
+
+// ── Spec #3466 ST-1 — catalogue-aware turn context + queue carry ──────────────
+
+const CATALOGUE_ENTRY: OrderCatalogueEntry = {
+  id: 'wireframe.element.fill',
+  label: 'Fill element',
+  description: 'Set the fill colour of one shape element.',
+  risk: 'changing',
+  undoable: true,
+  consequence: null,
+  args: [
+    { name: 'elementId', type: 'string', required: true },
+    { name: 'fill', type: 'string', required: true },
+  ],
+  parameters: {
+    type: 'object',
+    properties: { elementId: { type: 'string' }, fill: { type: 'string' } },
+    required: ['elementId', 'fill'],
+  },
+};
+
+const WIREFRAME_CATALOGUE: OrderCatalogue = {
+  appId: 'wireframe',
+  appName: 'Wireframe',
+  scope: 'host',
+  actions: [CATALOGUE_ENTRY],
+};
+
+const ZERO_ACTIONS_CATALOGUE: OrderCatalogue = {
+  appId: 'mission-monitor',
+  appName: 'Mission Monitor',
+  scope: 'host',
+  actions: [],
+};
+
+const OTHER_WEBVIEW_CATALOGUE: OrderCatalogue = {
+  appId: 'fixture-installed',
+  appName: 'Installed Fixture',
+  scope: 'otherWebview',
+  actions: [],
+};
+
+const CATALOGUE_RULE_LINE =
+  'RULE: Select ONLY an action id listed above in the order skill. If no listed action can carry out the request, say plainly that Wireframe cannot do that and call the order skill for nothing.';
+
+describe('#3466 ST-1 — companionCatalogueContent: null when absent, rendered text otherwise', () => {
+  it('returns null whenever no catalogue is supplied', () => {
+    expect(companionCatalogueContent()).toBeNull();
+    expect(companionCatalogueContent({})).toBeNull();
+    expect(companionCatalogueContent({ catalogue: undefined })).toBeNull();
+  });
+
+  it('returns buildOrderCatalogueContext(catalogue) when a catalogue is supplied', () => {
+    const content = companionCatalogueContent({ catalogue: WIREFRAME_CATALOGUE });
+    expect(content).toBe(buildOrderCatalogueContext(WIREFRAME_CATALOGUE));
+    expect(content).toContain('APP ACTION CATALOGUE (Wireframe / wireframe):');
+    expect(content).toContain('- wireframe.element.fill |');
+    expect(content).toContain(CATALOGUE_RULE_LINE);
+  });
+});
+
+describe('#3466 ST-1 — buildCompanionTurnMessages: exactly ONE catalogue message in order', () => {
+  const SCREEN: ScreenSnapshotPair = {
+    screenshotPngBase64: 'iVBORw0KGgo=',
+    structured: {
+      leg: 'outline-projection',
+      outline: {
+        nodes: [{ role: 'button', name: 'Save', tag: 'button', bbox: [1, 2, 3, 4] }],
+        truncated: false,
+      },
+    },
+  };
+  const DESCRIPTION: AppDescription = {
+    appId: 'wireframe',
+    name: 'Wireframe',
+    description: 'Draw and edit a wireframe document.',
+  };
+
+  it('adds exactly one catalogue system message before persona + user when alone', () => {
+    const messages = buildCompanionTurnMessages('fill it', PERSONA, {
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+
+    expect(messages).toStrictEqual([
+      { role: 'system', content: buildOrderCatalogueContext(WIREFRAME_CATALOGUE) },
+      { role: 'system', content: PERSONA },
+      { role: 'user', content: 'fill it' },
+    ]);
+    expect(messages.filter((m) => m.role === 'system')).toHaveLength(2);
+    expect(messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(messages.filter((m) => m.role === 'assistant')).toHaveLength(0);
+    expect(messages[0]?.content).toContain('APP ACTION CATALOGUE (Wireframe / wireframe):');
+    expect(messages[0]?.content).toContain(CATALOGUE_RULE_LINE);
+  });
+
+  it('orders [grounding, screen-context, catalogue, persona, user] when all are supplied', () => {
+    const context = makeContext();
+    const messages = buildCompanionTurnMessages('fill it', PERSONA, {
+      context,
+      screen: SCREEN,
+      description: DESCRIPTION,
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+
+    expect(messages).toHaveLength(5);
+    expect(messages.map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'system',
+      'system',
+      'user',
+    ]);
+    expect(messages[0]).toStrictEqual({ role: 'system', content: JSON.stringify(context) });
+    expect(messages[1]?.content).toContain('APP: Wireframe (wireframe)');
+    expect(messages[2]).toStrictEqual({
+      role: 'system',
+      content: buildOrderCatalogueContext(WIREFRAME_CATALOGUE),
+    });
+    expect(messages[3]).toStrictEqual({ role: 'system', content: PERSONA });
+    expect(messages[4]).toStrictEqual({ role: 'user', content: 'fill it' });
+
+    // Exactly ONE catalogue message, AFTER screen context and BEFORE persona.
+    const catalogueMessages = messages.filter(
+      (m) => m.role === 'system' && m.content.startsWith(ORDER_CATALOGUE_HEADER),
+    );
+    expect(catalogueMessages).toHaveLength(1);
+    const catalogueIndex = messages.findIndex((m) =>
+      m.content.startsWith(ORDER_CATALOGUE_HEADER),
+    );
+    const screenIndex = messages.findIndex((m) => m.content.startsWith('APP: '));
+    const personaIndex = messages.findIndex((m) => m.content === PERSONA);
+    expect(screenIndex).toBeGreaterThanOrEqual(0);
+    expect(catalogueIndex).toBeGreaterThan(screenIndex);
+    expect(catalogueIndex).toBeLessThan(personaIndex);
+  });
+
+  it('orders [screen-context, catalogue, persona, user] with no grounding', () => {
+    const messages = buildCompanionTurnMessages('fill it', PERSONA, {
+      screen: SCREEN,
+      description: DESCRIPTION,
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+    expect(messages).toHaveLength(4);
+    expect(messages[0]?.content).toContain('APP: Wireframe (wireframe)');
+    expect(messages[1]?.content).toContain('APP ACTION CATALOGUE');
+    expect(messages[2]).toStrictEqual({ role: 'system', content: PERSONA });
+    expect(messages[3]).toStrictEqual({ role: 'user', content: 'fill it' });
+  });
+
+  it('orders [grounding, catalogue, persona, user] with grounding and no screen', () => {
+    const context = makeContext();
+    const messages = buildCompanionTurnMessages('fill it', PERSONA, {
+      context,
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+    expect(messages).toHaveLength(4);
+    expect(messages[0]).toStrictEqual({ role: 'system', content: JSON.stringify(context) });
+    expect(messages[1]).toStrictEqual({
+      role: 'system',
+      content: buildOrderCatalogueContext(WIREFRAME_CATALOGUE),
+    });
+    expect(messages[2]).toStrictEqual({ role: 'system', content: PERSONA });
+    expect(messages[3]).toStrictEqual({ role: 'user', content: 'fill it' });
+  });
+
+  it('keeps the legacy list byte-identical when catalogue is absent or explicitly undefined', () => {
+    expect(buildCompanionTurnMessages('hello', PERSONA, { catalogue: undefined })).toStrictEqual([
+      { role: 'system', content: PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+
+    const context = makeContext();
+    expect(
+      buildCompanionTurnMessages('hello', PERSONA, { context, catalogue: undefined }),
+    ).toStrictEqual([
+      { role: 'system', content: JSON.stringify(context) },
+      { role: 'system', content: PERSONA },
+      { role: 'user', content: 'hello' },
+    ]);
+
+    // A screen-only turn with an absent catalogue is identical to the pre-change call.
+    expect(
+      buildCompanionTurnMessages('go', PERSONA, {
+        screen: SCREEN,
+        description: DESCRIPTION,
+        catalogue: undefined,
+      }),
+    ).toStrictEqual(
+      buildCompanionTurnMessages('go', PERSONA, { screen: SCREEN, description: DESCRIPTION }),
+    );
+  });
+
+  it('carries the zero-actions and otherWebview markers through the message, never conflated', () => {
+    const zero = buildCompanionTurnMessages('hi', PERSONA, {
+      catalogue: ZERO_ACTIONS_CATALOGUE,
+    });
+    expect(zero[0]?.content).toContain(ORDER_CATALOGUE_EMPTY_MARKER);
+    expect(zero[0]?.content).not.toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
+
+    const other = buildCompanionTurnMessages('hi', PERSONA, {
+      catalogue: OTHER_WEBVIEW_CATALOGUE,
+    });
+    expect(other[0]?.content).toContain(ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER);
+    expect(other[0]?.content).toContain('cannot read');
+    expect(other[0]?.content).toContain('must not claim');
+    expect(other[0]?.content).not.toContain(ORDER_CATALOGUE_EMPTY_MARKER);
+  });
+});
+
+describe('#3466 ST-1 — the queue carries the catalogue across the FIFO wait (Q-17)', () => {
+  it('stores the catalogue on the queued item and returns it on dequeue', () => {
+    const queue = createCompanionSendQueue();
+    const result = queue.enqueue('fill it', { catalogue: WIREFRAME_CATALOGUE });
+    const item = queue.dequeue();
+
+    expect(item).toEqual({
+      id: result.queueId,
+      text: 'fill it',
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+    expect(item?.catalogue).toBe(WIREFRAME_CATALOGUE);
+  });
+
+  it('omits the catalogue key entirely when unset (never an explicit undefined)', () => {
+    const queue = createCompanionSendQueue();
+    queue.enqueue('legacy');
+    const item = queue.dequeue();
+
+    expect(item).toBeDefined();
+    expect('catalogue' in (item as object)).toBe(false);
+    expect(item).toEqual({ id: item?.id, text: 'legacy' });
+
+    // Even an explicit `catalogue: undefined` option leaves the key absent.
+    queue.enqueue('explicit undefined', { catalogue: undefined });
+    const second = queue.dequeue();
+    expect(second).toBeDefined();
+    expect('catalogue' in (second as object)).toBe(false);
+  });
+
+  it('a drained turn equals the unqueued turn with the same catalogue', () => {
+    const queue = createCompanionSendQueue();
+    const context = makeContext();
+    queue.enqueue('fill it', { context, catalogue: WIREFRAME_CATALOGUE });
+    const drained = queue.dequeue();
+    expect(drained).toBeDefined();
+
+    const drainedTurn = buildCompanionTurnMessages(drained!.text, PERSONA, {
+      context: drained!.context,
+      catalogue: drained!.catalogue,
+    });
+    const unqueuedTurn = buildCompanionTurnMessages('fill it', PERSONA, {
+      context,
+      catalogue: WIREFRAME_CATALOGUE,
+    });
+    expect(drainedTurn).toStrictEqual(unqueuedTurn);
+  });
+
+  it('two queued sends keep their own catalogues; drainAll preserves the carry', () => {
+    const queue = createCompanionSendQueue();
+    const second: OrderCatalogue = {
+      appId: 'terminal',
+      appName: 'Terminal',
+      scope: 'host',
+      actions: [],
+    };
+
+    queue.enqueue('no catalogue');
+    queue.enqueue('wireframe turn', { catalogue: WIREFRAME_CATALOGUE });
+    queue.enqueue('terminal turn', { catalogue: second });
+
+    const drained = queue.drainAll();
+    expect(drained).toHaveLength(3);
+    expect('catalogue' in (drained[0] as object)).toBe(false);
+    expect(drained[1].catalogue).toBe(WIREFRAME_CATALOGUE);
+    expect(drained[2].catalogue).toBe(second);
   });
 });

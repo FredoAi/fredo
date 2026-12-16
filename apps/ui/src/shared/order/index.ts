@@ -170,3 +170,25 @@ export {
   undoLastOrder,
 } from './orderUndo';
 export type { OrderUndoOutcome, OrderUndoRecord } from './orderUndo';
+
+/**
+ * Spec #3466 ST-1 — the CATALOGUE projection: the bound app's declared action
+ * surface as the model (and the agent-bridge facade) sees it. Pure projection:
+ * the catalogue reads the in-memory registry and never mutates it.
+ */
+export {
+  ORDER_CATALOGUE_EMPTY_MARKER,
+  ORDER_CATALOGUE_HEADER,
+  ORDER_CATALOGUE_MAX_BYTES,
+  ORDER_CATALOGUE_OTHER_WEBVIEW_MARKER,
+  ORDER_CATALOGUE_TRUNCATED_PREFIX,
+  buildOrderCatalogue,
+  buildOrderCatalogueContext,
+  orderCatalogueToolDefinitions,
+} from './orderCatalogue';
+export type {
+  AgentOrderActionParameters,
+  AgentOrderToolDefinition,
+  OrderCatalogue,
+  OrderCatalogueEntry,
+} from './orderCatalogue';
