@@ -336,8 +336,9 @@ describe('Settings surface wiring', () => {
 
     const nav = screen.getByTestId('settings-nav-layout');
     expect(nav).toHaveTextContent('Layout');
-    // Existing static sections are untouched.
-    expect(screen.getByText('Companion')).toBeInTheDocument();
+    // Existing static sections are untouched (testid selector: in the grouped
+    // shell "Companion" is also a plain-text group label, #3470 ST-4 / Q-39).
+    expect(screen.getByTestId('settings-nav-companion')).toHaveTextContent('Companion');
 
     fireEvent.click(nav);
 

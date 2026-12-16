@@ -1,19 +1,26 @@
 /**
  * Spec #3147 ST-6 — the Installed applications pane is a STATIC section of the
- * live Settings shell, appended after `settings-nav-layout` and BEFORE the
- * registry-driven `Applications` group header.
+ * live Settings shell.
  *
  * Static (not a `featureSettingsTab`) is the point: the feature-tab memo is
  * built from the built-in registry, and an installed app must never join it.
+ *
+ * Spec #3470 ST-4 (Q-39 conversion) — the flat sidebar's "after
+ * settings-nav-layout, before the Applications header" ordering is replaced by
+ * the grouped IA: Installed applications is the second static row of the
+ * Applications group (after Apps), still STATIC and never part of the
+ * registry-driven legacy discovery that renders under the "Application
+ * settings" sub-list. The DOM-order check is kept with that rationale.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { LuActivity } from 'react-icons/lu';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 const registryState = vi.hoisted(() => ({
-  features: [] as Array<{ id: string; name: string; hasSettings: boolean; renderSettings: () => unknown }>,
+  features: [] as Array<{ id: string; name: string; icon?: unknown; hasSettings: boolean; renderSettings: () => unknown }>,
 }));
 
 vi.mock('@/applications/applicationRegistry', () => ({
@@ -46,29 +53,62 @@ import { SettingsSurface } from '../SettingsSurface';
 
 afterEach(cleanup);
 
-describe('#3147 ST-6 — Installed applications static section wiring', () => {
-  it('appends settings-nav-installed-apps after settings-nav-layout and opens the pane', () => {
+describe('#3147 ST-6 — Installed applications static section wiring (grouped shell)', () => {
+  it('is the second static Applications-group row (after Apps) and opens the pane', () => {
     registryState.features = [];
     renderWithChakra(<SettingsSurface />);
 
     const nav = screen.getByTestId('settings-nav-installed-apps');
     expect(nav).toHaveTextContent('Installed applications');
 
-    // Placed AFTER Layout in DOM order.
-    const layout = screen.getByTestId('settings-nav-layout');
-    expect(layout.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const applicationsGroup = screen.getByTestId('settings-group-applications');
+    const apps = screen.getByTestId('settings-nav-apps');
+    expect(applicationsGroup).toContainElement(apps);
+    expect(applicationsGroup).toContainElement(nav);
+
+    // Placed AFTER Apps in DOM order (the Applications group's static rows).
+    expect(apps.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // ...and BEFORE the "Application settings" sub-list that follows the two
+    // static rows when discovered contributors exist (none here).
+    expect(within(applicationsGroup).queryByTestId('settings-app-settings-sublist')).toBeNull();
 
     fireEvent.click(nav);
     expect(screen.getByTestId('installed-apps-pane')).toBeInTheDocument();
     expect(screen.queryByTestId('companion-settings')).toBeNull();
   });
 
-  it('is NOT a registry feature tab — it renders even with zero registered features', () => {
+  it('is NOT a registry feature tab — it renders as a STATIC row with zero registered features', () => {
     registryState.features = [];
     renderWithChakra(<SettingsSurface />);
-    // The `Applications` header only renders when a feature has settings; the
-    // installed-apps nav item is present regardless.
-    expect(screen.queryByText('Applications')).toBeNull();
-    expect(screen.getByTestId('settings-nav-installed-apps')).toBeInTheDocument();
+    // The "Application settings" sub-list only renders when a feature exposes
+    // settings; the installed-apps static row is present regardless and lives in
+    // the Applications group, not the discovered list.
+    expect(screen.queryByTestId('settings-app-settings-sublist')).toBeNull();
+    const applicationsGroup = screen.getByTestId('settings-group-applications');
+    expect(applicationsGroup).toContainElement(screen.getByTestId('settings-nav-installed-apps'));
+  });
+
+  it('stays static (never discovered) when a registry feature exposes settings', () => {
+    registryState.features = [
+      {
+        id: 'terminal',
+        name: 'Terminal',
+        icon: LuActivity,
+        hasSettings: true,
+        renderSettings: () => <div data-testid="terminal-settings" />,
+      },
+    ];
+    renderWithChakra(<SettingsSurface />);
+
+    const applicationsGroup = screen.getByTestId('settings-group-applications');
+    const installed = screen.getByTestId('settings-nav-installed-apps');
+    const sublist = screen.getByTestId('settings-app-settings-sublist');
+    const terminal = screen.getByTestId('settings-nav-terminal');
+
+    // Static rows precede the sub-list, which precedes the discovered rows.
+    expect(installed.compareDocumentPosition(sublist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sublist.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(applicationsGroup).toContainElement(installed);
+    expect(applicationsGroup).toContainElement(terminal);
   });
 });

@@ -19,11 +19,15 @@
  * flow THROUGH the new container, not around it. The sibling section components
  * (theming/setup/home) are stubbed — they are owned by their own suites and are
  * irrelevant to this gate.
+ *
+ * Spec #3470 ST-4 (Q-39 conversion) — the retired flat-sidebar "Settings" H2 is
+ * replaced by the grouped shell's navigation landmark
+ * (`<nav aria-label="Settings sections">`) in the chrome assertion.
  */
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { CompanionProvider } from '@/shared/contexts/CompanionContext';
@@ -113,10 +117,19 @@ function renderShell() {
   );
 }
 
-/** The shell chrome proves the Companion section rendered inside the container. */
+/**
+ * The shell chrome proves the Companion section rendered inside the container.
+ *
+ * #3470 ST-4 (Q-39 conversion): the retired flat sidebar's `Text as="h2"
+ * "Settings"` heading is gone; the navigation landmark
+ * (`<nav aria-label="Settings sections">`) is the shell's identity, with the
+ * Companion row active and the Appearance row present.
+ */
 function expectShellChrome() {
-  expect(screen.getByText('Settings')).toBeInTheDocument(); // sidebar heading
-  expect(screen.getByText('Appearance')).toBeInTheDocument(); // static nav item
+  const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+  expect(nav).toHaveAttribute('data-testid', 'settings-sidebar');
+  expect(within(nav).getByTestId('settings-nav-companion')).toHaveAttribute('aria-current', 'page');
+  expect(within(nav).getByTestId('settings-nav-appearance')).toHaveTextContent('Appearance');
 }
 
 beforeEach(() => {

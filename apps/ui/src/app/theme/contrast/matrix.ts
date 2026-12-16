@@ -396,6 +396,12 @@ const PAIR_SPECS: readonly PairSpec[] = [
   { surface: 'subtle', state: 'default', pairId: 'fg-default', kind: 'body', floor: BODY_FLOOR, composed: false, fgToken: 'fg.default', bgToken: 'bg.subtle', fg: (t) => t.textPrimary, bg: (t) => t.headerBg },
   { surface: 'subtle', state: 'default', pairId: 'fg-muted', kind: 'body', floor: BODY_FLOOR, composed: false, fgToken: 'fg.muted', bgToken: 'bg.subtle', fg: (t) => t.textSecondary, bg: (t) => t.headerBg },
   { surface: 'subtle', state: 'default', pairId: 'fg-subtle', kind: 'body', floor: BODY_FLOOR, composed: false, fgToken: 'fg.subtle', bgToken: 'bg.subtle', fg: (t) => t.textSubtle, bg: (t) => t.headerBg },
+  // #3470 round 2 ST-2 (Q-38) — the sidebar's structural right boundary (the
+  // Settings sidebar divider + search/Clear control boundaries, `--border-strong`
+  // = `border.default`) on the sidebar header surface (`bg.subtle`). The contrast
+  // contract already enumerates `subtle|default|border` (`addSurface`); this is
+  // its missing gate projection, pinned ≥3:1 across every preset.
+  { surface: 'subtle', state: 'default', pairId: 'border', kind: 'border', floor: UI_FLOOR, composed: false, fgToken: 'border.default', bgToken: 'bg.subtle', fg: (t) => t.borderColor, bg: (t) => t.headerBg },
   { surface: 'subtle', state: 'focus', pairId: 'nav-focus-ring', kind: 'focus', floor: UI_FLOOR, composed: false, fgToken: 'accent.strong', bgToken: 'bg.subtle', fg: (t) => t.accentStrong, bg: (t) => t.headerBg },
 
   // ── control-outline (global `button` + `button[data-variant=outline]`, :18-20) ─

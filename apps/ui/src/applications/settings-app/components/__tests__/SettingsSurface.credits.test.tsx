@@ -1,11 +1,18 @@
 /**
  * Spec #3206 ST-3 — the Credits section is a STATIC section of the live Settings
- * shell, appended LAST in the static group (after `settings-nav-installed-apps`
- * and before the registry-driven `Applications` group header).
+ * shell.
  *
  * QA row F-1a / U-9. The "last" assertion is the discriminating one: inserting
  * the item before `installed-apps` fails it, and the full ordered testid list is
  * printed in the failure message so two empty readings cannot pass (G-469).
+ *
+ * Spec #3470 ST-4 (Q-39 conversion) — grouped shell: Credits is the About
+ * group's only row and the LAST `settings-nav-*` row in the whole sidebar
+ * (About is the last group). The retired "before the Applications header"
+ * ordering claim is replaced by the grouped-IA claim: the About group follows
+ * the Applications group, so Credits still follows the static Applications rows
+ * and any discovered app-settings rows rendered under the "Application
+ * settings" sub-list.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -69,25 +76,34 @@ function navTestIds(): string[] {
 }
 
 describe('#3206 ST-3 — Credits is the last static Settings section', () => {
-  it('is the LAST element matching [data-testid^="settings-nav-"]', () => {
+  it('is the LAST element matching [data-testid^="settings-nav-"] and sits in the About group', () => {
     registryState.features = [];
     renderWithChakra(<SettingsSurface />);
 
     const ids = navTestIds();
     // Non-vacuity: the list itself is printed, so an empty/blocked read is visible.
-    expect(ids.length, `ordered nav testids: ${ids.join(', ')}`).toBeGreaterThanOrEqual(5);
+    expect(ids.length, `ordered nav testids: ${ids.join(', ')}`).toBe(9);
     expect(ids[ids.length - 1]).toBe('settings-nav-credits');
     expect(screen.getByTestId('settings-nav-credits')).toHaveTextContent('Credits');
 
-    // ...and it follows the previously-last static item.
-    const installed = screen.getByTestId('settings-nav-installed-apps');
+    // Credits is the About group's row, and About is the last group.
+    const aboutGroup = screen.getByTestId('settings-group-about');
     const credits = screen.getByTestId('settings-nav-credits');
+    expect(aboutGroup).toContainElement(credits);
+    expect(within(aboutGroup).getByTestId('settings-group-label-about')).toHaveTextContent('About');
+    const applicationsGroup = screen.getByTestId('settings-group-applications');
+    expect(
+      applicationsGroup.compareDocumentPosition(aboutGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // ...and it follows the last Applications-group static row.
+    const installed = screen.getByTestId('settings-nav-installed-apps');
     expect(
       installed.compareDocumentPosition(credits) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
-  it('still comes before the registry-driven `Applications` group header', () => {
+  it('stays the last nav row when discovered app settings render under Applications', () => {
     registryState.features = [
       {
         id: 'wireframe',
@@ -100,9 +116,17 @@ describe('#3206 ST-3 — Credits is the last static Settings section', () => {
     renderWithChakra(<SettingsSurface />);
 
     const credits = screen.getByTestId('settings-nav-credits');
-    const applicationsHeader = screen.getByText('Applications');
+    const applicationsGroup = screen.getByTestId('settings-group-applications');
+    const sublist = screen.getByTestId('settings-app-settings-sublist');
+    const discovered = screen.getByTestId('settings-nav-wireframe');
+
+    // Applications group (static rows → "Application settings" sub-list →
+    // discovered rows) precedes the About group's Credits row.
+    expect(applicationsGroup).toContainElement(sublist);
+    expect(applicationsGroup).toContainElement(discovered);
+    expect(sublist).toHaveTextContent('Application settings');
     expect(
-      credits.compareDocumentPosition(applicationsHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      discovered.compareDocumentPosition(credits) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(navTestIds()[navTestIds().length - 1]).toBe('settings-nav-credits');
   });

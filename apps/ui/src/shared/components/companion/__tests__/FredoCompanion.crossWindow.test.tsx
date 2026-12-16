@@ -302,10 +302,11 @@ async function assertSingleTeleportListener(wrapStrictMode: boolean) {
   // #3287 — suppress the first-run welcome (a returning user); these rows assert
   // cross-window teleport presence, not the welcome moment.
   localStorage.setItem('Fredo_companion_welcome_seen', 'true');
-  // Drain the async `import(...)` + `listen(...)` continuations. A real macrotask
-  // inside `act` guarantees BOTH StrictMode effect runs have settled before the
-  // assertion (never a transient `waitFor` — developer.md:42).
-  const drain = () =>
+  // #3470 round 2 ST-5 — wait DETERMINISTICALLY for the async
+  // `import('@tauri-apps/api/event')` + `listen(...)` continuations instead of a
+  // fixed 50 ms drain: under full-suite parallel load the module resolution can
+  // exceed 50 ms and the old fixed drain observed a still-pending 0 (Q-39).
+  const settle = () =>
     act(async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
     });
@@ -321,8 +322,10 @@ async function assertSingleTeleportListener(wrapStrictMode: boolean) {
     wrapStrictMode ? <React.StrictMode>{tree}</React.StrictMode> : tree,
   );
   await waitFor(() => expect(view.container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(1));
-  await drain();
-
+  await waitFor(() => expect(liveTeleportSubscriptions()).toBe(1), { timeout: 5000 });
+  // Bounded settle AFTER the listener is observed: a duplicate StrictMode
+  // registration would land in this window, so the re-assert proves exactly one.
+  await settle();
   expect(liveTeleportSubscriptions()).toBe(1);
 
   // An allowed-window arrival mounts the overlay (the active entity).
@@ -339,8 +342,7 @@ async function assertSingleTeleportListener(wrapStrictMode: boolean) {
   expect(teleportToSpy).toHaveBeenCalledTimes(1);
 
   view.unmount();
-  await drain();
-  expect(liveTeleportSubscriptions()).toBe(0);
+  await waitFor(() => expect(liveTeleportSubscriptions()).toBe(0), { timeout: 5000 });
 }
 
 let consoleError: ReturnType<typeof vi.spyOn>;
