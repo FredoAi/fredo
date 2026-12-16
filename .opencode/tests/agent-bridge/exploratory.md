@@ -86,7 +86,8 @@
   Does the confirmation dialog keep its computed name `Confirm this order`, initial focus on Cancel, and
   the ticker's `data-order-state`/`data-order-target-app`?
 
-- Read the `companion.injection` span for a bound Wireframe turn. Does `orderActionCount` equal 4 and
+- Read the `companion.injection` span for a bound Wireframe turn. Does `orderActionCount` equal the
+  mounted Wireframe surface's declared-action count (**14** after #3467; the pre-#3467 reading was 4) and
   `orderSurfaceScope='host'` (the shipped injection facts), with the structured-leg keys still present and
   unchanged from the base? A missing receipt field is a FAIL, not a skip.
 
