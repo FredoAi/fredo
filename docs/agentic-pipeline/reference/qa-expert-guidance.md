@@ -508,6 +508,18 @@ member with its reason. A store-level assertion never discharges a DOM-level cla
 The three perceptual rows are single-sourced in the playbook and cited by id. What follows is how the
 rendered evidence around them was earned.
 
+**Perceptual rows follow the UI/UX declaration (G-273).** Do not add the perceptual a11y rows
+preemptively before the UI/UX section records whether the slice has rendered motion/chrome: a recorded
+`**Motion/chrome:** none | reason:` marker is what makes them not required, and rows drafted for a
+no-UI slice measure pre-existing shipped controls, so they are unowned rows removed at convergence.
+Read the slice's file list or wait for the UI/UX record before adding them.
+
+**Expected surface follows the driving path (G-316).** An expected cell names the surface the path
+your row drives actually renders on: the reply surface that shows model prose is generation-gated, so
+on a generation-less lever path the shipped settle/refusal sentence renders on the order ticker
+instead. Name the surface for the driven path, or scope the expected cell to the constant sentence
+and disclose the container difference.
+
 **Separation and motion (G-169, G-213, G-216).** A separation that must hold through motion needs at
 least one sample whose measured transform matrix is non-identity, and its envelope is derived from
 every composed transform, because a scale about a bottom origin moves the top edge beyond its

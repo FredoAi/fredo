@@ -726,6 +726,14 @@ The long form of the receipt rules the playbook states in one line each.
   focus was established programmatically. Keep an unresolved Tab-traversal leg a named driver
   blocker, never a product failure, and do not collapse the focus-ring row to static or unit receipts
   while the focus action can establish the state.
+- **Probe an object event payload's delivery TYPE before driving (G-632).** An emit tool can report
+  success while delivering an object payload to the webview as a JSON string (#3466: the bridge's
+  emit tool stringified the payload on 0.12.0, so an object-shaped selection listener ignored it and a
+  teleport emit took its leave branch and hid the companion). Attach a probe listener to the channel
+  and confirm the payload arrives as an object, not a quoted string; when the tool stringifies it,
+  emit through the page's own shipped event channel with the object payload, verify the probe sees an
+  object, run the unarmed control first, and disclose the substitution — a successful emit call is
+  not delivery.
 - **Drive the app with the built-in `tauri_driver_session` (G-110).** Never hand-roll an MCP client or
   driver under `.opencode/tmp/<issue>/`: it re-implements a sanctioned tool, leaves unmanaged scratch,
   and a call that omits the env's MCP port fails with `no Tauri app found at localhost or
@@ -802,6 +810,16 @@ The long form of the receipt rules the playbook states in one line each.
   non-blocking connect for an expected-absent port (a blocking connectivity test against a port closed
   BY DESIGN is guaranteed to stall), scan the artifact's own log for a startup/absence line, then tear
   the process down unconditionally including on the failure path.
+- **A wait-tool call can itself return the script-execution timeout (G-229).** Against this bridge
+  `tauri_webview_wait_for` returned `Script execution timeout`; fall back to bounded in-page await/poll
+  calls comfortably under the driver cap, keep every call short, and attribute the timeout to the
+  driver tool rather than the product (routed to the Toolsmith as M-3466-C in the `#3466` batch note).
+- **A first cold boot may log one application-data PostgreSQL pool error while the cluster starts.**
+  On a fresh isolated env the cluster can finish starting ~12 s after the webview, so the first
+  launch logs one fail-closed `application_data_declare failed … PostgreSQL pool is not installed
+  yet` line; the second launch is clean, it is a boot-order race rather than the orphan case G-297
+  names, and it is not by itself a spec finding — record it in the console disclosure, do not burn a
+  round on it.
 - **A directly-denied tool is usually reachable through the sanctioned runner (G-399).** Route it
   through `.opencode/scripts/run-exitcode.ps1 -Command`, whose body runs inside the script and is not
   subject to the direct deny or the no-chaining rule; only when the wrapper ALSO fails is the leg a
