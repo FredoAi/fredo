@@ -13,8 +13,8 @@ confirmation. See `functional.md` for the per-row policy statement.
   `Uncaught` / `Maximum update depth exceeded` — in particular no failed module import from the
   retired barrel lines (`apps/ui/src/index.ts:91,94`).
 - [ ] **S-3: Every retained application still opens.** From the launcher, open `wireframe`,
-  `terminal`, `mission-monitor`, `database-client`, `settings`, `setup`, `theming`; Dev Mode via
-  the ten-stroke Konami sequence. Each renders its window frame
+  `terminal`, `mission-monitor`, `database-client`, `settings`, `theming`; Dev Mode via
+  the ten-stroke Konami sequence (`setup` is retired by #3468 — the 7 built-in ids). Each renders its window frame
   (`[data-testid="window-frame-<id>"]`) and a non-empty content region. A window that opens blank is
   a FAIL — the deleted providers were mounted in these shells.
 - [ ] **S-4: The three chords still work at the desktop.** `primary+Space` raises the launcher

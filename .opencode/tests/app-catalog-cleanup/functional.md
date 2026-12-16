@@ -24,7 +24,7 @@ Per-requirement cases for Issue #3055 (remove the **Query Viewer** and **Stepper
 
 ## Results (run 2026-10-13, spec/3055 @ 5bb52bf)
 
-- **F-1 PASS** — launcher grid `#fredo-launcher-grid` = 5 tiles `[PostgreSQL, Mission Monitor, Fredo Setup, Settings, Terminal]`; Settings → Apps = 5 rows; live `getApplications()` = 15 apps, none `query-viewer`/`stepper-probe`; companion + `fredo open-app` resolve neither.
+- **F-1 PASS (historical #3055 record — the tile set has since shrunk: the `Fredo Setup` tile is retired by #3468, and the surviving showable set is 5 tiles Wireframe/Terminal/Mission Monitor/SQL Studio/Settings).** launcher grid `#fredo-launcher-grid` = 5 tiles `[PostgreSQL, Mission Monitor, Fredo Setup, Settings, Terminal]`; Settings → Apps = 5 rows; live `getApplications()` = 15 apps, none `query-viewer`/`stepper-probe`; companion + `fredo open-app` resolve neither.
 - **F-2 PASS** — both dirs `Test-Path` False; case-insensitive `apps/` token grep = 0; glob unchanged.
 - **F-3 PASS** — UI build 0 TS errors; `cargo check`/`clippy -D warnings` 0 warnings; `cargo test --lib` 1343 passed; UI suite 213 files / 2689 tests passed.
 - **F-4 PASS** — every cited doc/comment re-pointed; `isMultiWindow` unchanged; `docs/` matches only out-of-scope `archive/browser-extension` + `references.md`.

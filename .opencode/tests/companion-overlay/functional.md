@@ -102,7 +102,7 @@
    writes the archives under `.opencode/tmp/3147/fixtures/behaviour` → read the `qa3147-lazy-trace`
    `id` and archive path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json`
    → `invoke('installed_app_install', { archivePath })` from `main` → run the product's own per-webview
-   `refreshInstalledApps()` (open the Settings app in `main` → `Fredo Setup` → confirm the pane lists
+   `refreshInstalledApps()` (open the Settings app in `main` → `Installed applications` → confirm the pane lists
    `[data-testid="installed-apps-entry"][data-app-id="<id>"]`; or the launcher's installed section) →
    `invoke('installed_app_open', { appId })` → the window `installed-<id>`. Bind via the command
    surface: `invoke('companion_binding_teleport', { targetLabel:'installed-<id>', appId:'<id>', anchorX,
@@ -1383,7 +1383,7 @@
       `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs` (or
       `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`), the
       `qa3147-lazy-trace` entry of `behaviour-fixtures.expected.json`, `installed_app_install {archivePath}` →
-      the per-webview `refreshInstalledApps()` (Settings → Fredo Setup pane entry check, or the launcher
+      the per-webview `refreshInstalledApps()` (Settings → Installed applications pane entry check — `Fredo Setup` retired by #3468 — or the launcher
       installed section) → `installed_app_open {appId}` → the `companion_binding_teleport` command binding —
       exactly `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and
       `companion-overlay/functional.md:95-115`. The per-webview refresh step is mandatory: a host-only

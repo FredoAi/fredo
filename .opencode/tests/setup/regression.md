@@ -17,8 +17,9 @@
 ## R-2 — The launcher grid still enumerates the live feature registry (no hardcoded list)
 
 - [ ] R-2: The grid tiles equal `SHOWABLE_FEATURES.map(f => f.name)` for the tested tip; the
-      `setup` feature is registered exactly once (no ghost/duplicate tile). Reference
-      `.opencode/tests/launcher/regression.md` R-2 and `.opencode/tests/launcher/functional.md` F-48.
+      `setup` feature is NOT registered and no `Fredo Setup` tile or ghost/duplicate tile renders
+      (the standalone setup app was retired by #3468; the 5 surviving showable tiles render).
+      Reference `.opencode/tests/launcher/regression.md` R-2 and `.opencode/tests/launcher/functional.md` F-48.
   - **Edge:** `dedupeByApplicationId` still keeps one tile per id.
 
 ## R-3 — Existing feature opens are unchanged
@@ -28,12 +29,13 @@
       `.opencode/tests/launcher/regression.md` R-3/R-8 and `.opencode/tests/window-manager/`.
   - **Edge:** presentation default stays `same-window` (no per-app default override added).
 
-## R-4 — Settings → Fredo Setup is not regressed
+## R-4 — Settings → Fredo Setup is RETIRED (absence assertion)
 
-- [ ] R-4: The Settings nav id `plugin-setup` (label `Fredo Setup`) still renders `<SetupWizard/>`
-      — the SettingsSurface suites that mock `SetupWizard` and assert the `plugin-setup` nav item
-      must remain green, unmodified.
-  - **Edge:** light + dark; section switch back and forth.
+- [ ] R-4: The Settings nav id `plugin-setup` (label `Fredo Setup`) and the `SetupWizard` render
+      are GONE (retired by #3468): **no** `plugin-setup` nav item, **no** `Fredo Setup` label and
+      **no** `SetupWizard` mounted; the SettingsSurface suites assert the reduced 9 static
+      sections with `queryByText('Fredo Setup') === null` and stay green.
+  - **Edge:** light + dark; section switch back and forth; the 9 surviving static sections render.
 
 ## R-5 — Boot path integrity (effect deletion must not break other boot work)
 
@@ -54,25 +56,27 @@
 ## R-6 — the setup wire shape stays snake_case and additive
 
 - [ ] R-6: read `CliCheckResult` / `SetupPlan` / `CheckAllSetupResult`
-      (`apps/tauri/src-tauri/src/applications/setup/commands.rs:18-66`) and the consumed keys in
-      `apps/ui/src/applications/setup/components/SetupWizard.tsx:107-146`.
+      (`apps/tauri/src-tauri/src/applications/setup/commands.rs:18-66`). (The UI consumer
+      `SetupWizard.tsx` is retired by #3468; the wire structs survive unchanged for the CLI and
+      the kept IPC callers.)
   **Expected:** the structs still carry **no** `#[serde(rename_all)]`; the serialized JSON keys
       are snake_case (`fredo_path`, `in_path`, `binary_path`, `opencode_plugin_installed`,
       `opencode_configured`, `can_proceed`, `steps`); the new fields are `opencode_version`
       (opt-in, absent when undetermined) and `opencode_min_major`; every pre-existing key is
       still present (additive only).
-  - **Edge:** an injected `rename_all` (camelCase) breaks the shipped wizard and must FAIL this
-    row; a `null` `opencode_version` (instead of an absent key) is G-413 FAIL.
+  - **Edge:** an injected `rename_all` (camelCase) breaks the retained CLI/IPC consumers (the
+    former `SetupWizard` UI is retired by #3468) and must FAIL this row; a `null`
+    `opencode_version` (instead of an absent key) is G-413 FAIL.
 
-## R-7 — command names, registration and the wizard surface are unchanged
+## R-7 — command names, registration and the wire surface are unchanged
 
 - [ ] R-7: `rg` the seven command names (`check_all_setup`, `get_setup_plan`,
       `check_cli_installations`, `install_plugin`, `run_setup_step`, `check_otel_configured`,
-      `configure_otel`) in `lib.rs:985-994` and `runtime/command_manifest.rs:86-95`; open the
-      Setup surface from the launcher tile and from Settings → `plugin-setup`.
-  **Expected:** all seven registered exactly once, names unchanged; the rail/wizard surface is
-      unchanged in structure (reuses `.opencode/tests/setup/functional.md` F-1..F-4); no new
-      settings section, no token/layout change.
+      `configure_otel`) in `lib.rs:985-994` and `runtime/command_manifest.rs:86-95`; drive the
+      kept routes — `fredo setup --check` and `invoke('check_all_setup')` (the launcher tile and
+      Settings → `plugin-setup` UI surface are retired by #3468).
+  **Expected:** all seven registered exactly once, names unchanged; the wire surface is unchanged
+      in structure; no new settings section, no token/layout change.
   - **Edge:** `install_plugin` stays `async`; the `fredo-path` and `model` steps untouched.
 
 ## R-8 — the not-found message is byte-identical

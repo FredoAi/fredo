@@ -7,17 +7,20 @@
 
 ## Invariants (must NOT change)
 
-- [ ] **R-1 (modal shell / navigation):** The dialog still opens from the gear
-      (`[aria-label="Settings"]`), renders the sidebar nav (Companion, Appearance, Fredo Setup,
-      Telemetry + discovered feature sections), 960×620 geometry, the close button, and the
+- [ ] **R-1 (modal shell / navigation — SUPERSEDED by R-10; the modal shell is retired):** The dialog still opens from the gear
+      (`[aria-label="Settings"]`), renders the sidebar nav — the 9 surviving static sections
+      (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed
+      applications, Credits; no `Fredo Setup`, retired by #3468) + discovered feature sections —
+      960×620 geometry, the close button, and the
       section-switch remount (`SettingsSaveProvider key={activeSection}`). The chrome recolor
       must not change layout/nav order/labels. Cross-ref `.opencode/tests/desktop-chrome/`
       F-19 and `.opencode/tests/app-dock/` S-4.
 - [ ] **R-2 (section content unchanged):** Appearance (`ThemingSettings` + `BackgroundSettings` — the
       `DockPositionSettings` control is REMOVED by #2954, see the #2954 note below),
-      Fredo Setup (`SetupWizard`), and Telemetry (`TelemetrySettings`) content is functionally
-      unchanged by the chrome recolor. Reference `.opencode/tests/theming/` F-1..F-10,
-      app feature settings sections.
+      Telemetry (`TelemetrySettings`), and the other surviving static sections (Apps / Background
+      capture / Database / Layout / Installed applications / Credits — the `Fredo Setup` section
+      was retired by #3468) content is functionally unchanged by the chrome recolor. Reference
+      `.opencode/tests/theming/` F-1..F-10, app feature settings sections.
 - [ ] **R-3 (SaveFooter contract + T5 on-accent):** The unified save footer still shows only when
       a panel registers a save fn (`useSettingsSave` / `SettingsSaveContext.saveFn`) and hides
       otherwise (`SaveFooter` returns null) — the recolor must not change its show/hide semantics.
@@ -52,8 +55,8 @@
 
 ### #2864 testing round 1 (spec/2864 @ f2c8923, product 5c0fb5b) — results
 
-- **R-1 PASS (live).** Gear opens the dialog; sidebar nav (Companion/Appearance/Fredo Setup/Telemetry + Features) renders; 960×620 content; close button present; section remount via `SettingsSaveProvider key={activeSection}` intact.
-- **R-2 PASS (live).** Appearance (ThemingSettings + DockPositionSettings), Fredo Setup, Telemetry render light+dark; no functional change observed.
+- **R-1 PASS (live, historical #2864 record — nav set since reduced to the 9 static sections, no `Fredo Setup`; retired by #3468).** Gear opens the dialog; sidebar nav (Companion/Appearance/Fredo Setup/Telemetry + Features) renders; 960×620 content; close button present; section remount via `SettingsSaveProvider key={activeSection}` intact.
+- **R-2 PASS (live, historical #2864 record — `Fredo Setup` section retired by #3468).** Appearance (ThemingSettings + DockPositionSettings), Fredo Setup, Telemetry render light+dark; no functional change observed.
 - **R-3 PASS (live).** `SaveFooter` shows only for the four panels that register a save fn; the Run CLI Save button uses `--accent-contrast` (white on purple 5.38:1 dark; #0c1117 on cyan 9.96:1 light) — no literal `white` regression.
 - **R-4 PASS (static).** No hardcoded hex/rgba/hsla and no `var(--x)NN` introduced in the chrome files.
 - **R-5 PASS (static).** No existing assertion weakened/disabled/deleted; ST-5 is ADD-only (33 tests green).
@@ -67,14 +70,17 @@
 > Run alongside R-1..R-6. The shell, nav order/labels, geometry, section content, SaveFooter
 > contract, and token contract must be unchanged by the wizard visual refactor.
 
-- [ ] **R-7 (dialog shell / nav unchanged):** the gear still opens the 960×620 dialog; sidebar nav
-      order/labels (Companion, Appearance, Fredo Setup, Telemetry + Features) unchanged; the
+- [ ] **R-7 (dialog shell / nav unchanged — SUPERSEDED by R-10; the modal shell is retired):** the gear still opens the 960×620 dialog; sidebar nav
+      order/labels — the 9 surviving static sections (Companion, Appearance, Telemetry, Apps,
+      Background capture, Database, Layout, Installed applications, Credits; no `Fredo Setup`,
+      retired by #3468) — unchanged; the
       section-switch remount via `SettingsSaveProvider key={activeSection}` intact; no orphan nav
       item. Reference R-1 + functional F-19.
   - **Edge:** open/close + rapid section churn; the modal open across the wizard→controls swap.
 
-- [ ] **R-8 (sibling sections unchanged + wizard content contract):** Appearance / Fredo Setup /
-      Telemetry content is functionally unchanged; the not-ready gate still renders ONE wizard
+- [ ] **R-8 (sibling sections unchanged + wizard content contract):** Appearance / Telemetry /
+      the surviving static sections content is functionally unchanged (the `Fredo Setup` section
+      was retired by #3468); the not-ready gate still renders ONE wizard
       (no toggle/tip duplication); the frozen `data-testid`/`data-state` hooks retained
       (`companion-setup-wizard`, `companion-step-*`, `data-server-state`). A dropped hook / second
       wizard / orphan section = FAIL.
@@ -107,10 +113,11 @@
     launcher grid is the sole entry.
 
 - [ ] **R-11 (section content unchanged by the container swap):** Companion
-      (`CompanionSettingsPanel`), Appearance (`ThemingSettings` + `DockPositionSettings`), Fredo
-      Setup (`SetupWizard`), Telemetry (`TelemetrySettings`), and every discovered
-      `f.hasSettings && f.renderSettings` section render functionally unchanged in the new window.
-      Reference functional F-29/F-30; cross-ref `.opencode/tests/theming/`.
+      (`CompanionSettingsPanel`), Appearance (`ThemingSettings`), Telemetry (`TelemetrySettings`),
+      the other surviving static sections (Apps / Background capture / Database / Layout /
+      Installed applications / Credits — the `Fredo Setup` section was retired by #3468), and every
+      discovered `f.hasSettings && f.renderSettings` section render functionally unchanged in the
+      new window. Reference functional F-29/F-30; cross-ref `.opencode/tests/theming/`.
 
 - [ ] **R-12 (SaveFooter contract preserved):** the unified Save footer still shows only when a
       panel registers a save fn (`useSettingsSave` / `SettingsSaveContext.saveFn`) and hides
@@ -142,7 +149,7 @@
 > Verdict: **PASS**. Detail in `.opencode/tmp/2868/tests-runs.md` / `## Tests Runs (round 1)`.
 
 - **R-10 PASS (live).** Settings reachable ONLY via the launcher tile → `div[role="group"][aria-label="Settings"]`; no floating gear; no `ProfileSettingsModal`/960×620 dialog.
-- **R-11 PASS (live).** Companion / Appearance / Fredo Setup / Telemetry + every discovered section render functionally unchanged in the new window.
+- **R-11 PASS (live, historical #2868 record — `Fredo Setup` section retired by #3468).** Companion / Appearance / Fredo Setup / Telemetry + every discovered section render functionally unchanged in the new window.
 - **R-12 PASS (live).** Save footer shows only for registering panels; Run CLI label uses `--accent-contrast`; per-section provider reset retained.
 - **R-13 PASS (live + component test).** Readiness gate preserved: probe-in-flight/not-ready → wizard only; ready → controls in place.
 - **R-14 PASS (static).** New Settings feature/chrome files carry zero hex/`rgba(`/`rgb(`/`hsla(` and no `var(--x)NN`; `tint()`/CSS vars only (only comment issue-refs matched).

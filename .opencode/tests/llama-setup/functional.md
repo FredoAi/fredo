@@ -602,8 +602,9 @@ tester sandbox allowlist; covered by CI `rust-validate` (`cargo test --locked`, 
       the app boots WITHOUT the legacy in-process model load (no `fredo::llm` engine-load log, no
       in-process GPU init); the new setup flow owns readiness; no dangling consumer of the old
       model-check path throws.
-  - **Edge:** legacy `gemma-e2b-it` layout no longer consulted; standalone `SetupWizard` still
-    resolves its model step; models-missing machine still guides to setup.
+  - **Edge:** legacy `gemma-e2b-it` layout no longer consulted; the Companion wizard's model step
+    still resolves (the standalone `SetupWizard` is retired by #3468); models-missing machine still
+    guides to setup.
 
 - [ ] **F-45 (NF):** Console + build hygiene across every leg. **Expected:** no `Error:`/`Uncaught`/
       `Maximum update depth exceeded` after any interaction; `pnpm --filter @fredo/ui build` exit 0;
@@ -762,11 +763,12 @@ offloaded). AC1 was not weakened; only the documented boolean-switch syntax was 
   - **Edge:** no state relies on the card tint alone; the Retry button text/icon is present in the
     error state.
 
-- [ ] **F-53 (R-3.4 / AC3, H4/H5):** Compare the wizard against Settings → Fredo Setup live —
-      heading treatment, typography scale, spacing rhythm, card radii/padding, control sizes. Read
-      computed values + geometry and screenshot side-by-side (dark AND light).
-  **Expected:** same tokens/typography/spacing/radii family as the sibling Settings sections (esp.
-      Fredo Setup); name every unintended divergence with its computed delta. The `bg.subtle`
+- [ ] **F-53 (R-3.4 / AC3, H4/H5):** Compare the wizard against a surviving sibling static
+      section (Appearance / Telemetry — the former Settings → Fredo Setup sibling is retired by
+      #3468) live — heading treatment, typography scale, spacing rhythm, card radii/padding,
+      control sizes. Read computed values + geometry and screenshot side-by-side (dark AND light).
+  **Expected:** same tokens/typography/spacing/radii family as the sibling Settings sections; name
+      every unintended divergence with its computed delta. The `bg.subtle`
       summary bar (`CompanionSetupWizard.tsx:145`) is a named H4 target — it must match the sibling
       treatment. Any off-brand divergence is a FAIL naming it.
   - **Edge:** compare in both themes; dialog chrome is out of scope; only the wizard's own content

@@ -35,9 +35,9 @@ structure + headless unit matrices). Its rows are NOT satisfied by a running-app
 
 ## AC3 / R-3 — `shell:allow-open` removed, links baseline-parity
 
-- [ ] F-6 (static): grep `capabilities/` for `shell:allow-open`; grep product source for `plugin:shell|open`, `shell.open`, `on_new_window`; read the five call sites. EXPECT: zero capability hits and zero product hits; each site still has `window.open(<url>, '_blank')` at `SetupWizard.tsx:226`, `JiraDetailPanel.tsx:88`, `jira/IssueCreatedSuccess.tsx:24`, `AzdoDetailPanel.tsx:73`, `azdo/WorkItemSuccess.tsx:23`.
+- [ ] F-6 (static): grep `capabilities/` for `shell:allow-open`; grep product source for `plugin:shell|open`, `shell.open`, `on_new_window`; read the four surviving call sites. EXPECT: zero capability hits and zero product hits; each site still has `window.open(<url>, '_blank')` at `JiraDetailPanel.tsx:88`, `jira/IssueCreatedSuccess.tsx:24`, `AzdoDetailPanel.tsx:73`, `azdo/WorkItemSuccess.tsx:23`. (The former `SetupWizard.tsx:226` call site is RETIRED with the deleted Setup Wizard by #3468 — the pinned set is now the four surviving sites.)
 - [ ] F-7 (live, DEV): `window.open('https://example.com','_blank')`; window list before/after; console read. EXPECT: returns `null`; window labels unchanged (no new Tauri window); no `Error:`/`Uncaught`/`Content Security Policy` console entry; no shell sentinel. **A browser NOT opening is the pre-existing baseline — never a FAIL.**
-- [ ] F-8 (live, per-site): click the Setup Wizard install-docs link (reachable); activate the Jira/Azdo sites only if a connection/work item exists in the booted env. EXPECT: activated sites show all F-7 observables; a non-reachable site is recorded "mechanism-verified, not UI-driven" (static call-site + F-7 probe) with the limitation disclosed; double-click queues no window.
+- [ ] F-8 (live, per-site): activate the four surviving Jira/Azdo sites only if a connection/work item exists in the booted env. (The former `SetupWizard` install-docs link drive is RETIRED with the deleted Setup Wizard by #3468.) EXPECT: activated sites show all F-7 observables; a non-reachable site is recorded "mechanism-verified, not UI-driven" (static call-site + F-7 probe) with the limitation disclosed; double-click queues no window.
 
 ## AC4 / R-4 — production CSP + `withGlobalTauri:false`
 

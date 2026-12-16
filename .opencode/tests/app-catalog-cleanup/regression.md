@@ -12,7 +12,7 @@ Overlaps: `launcher` (grid + open-apps row), `settings` (Settings → Apps), `wi
 
 ## Results (run 2026-10-13, spec/3055 @ 5bb52bf)
 
-- **R-1 PASS** — `#fredo-launcher-grid` = one real tile per surviving showable app (`[PostgreSQL, Mission Monitor, Fredo Setup, Settings, Terminal]`); arrow-nav selection always lands on a real tile, no gap/ghost (removed-app filtered queries render the "No apps available" empty state, not a ghost tile).
+- **R-1 PASS (historical #3055 record — the `Fredo Setup` tile is retired by #3468; the current surviving showable set is the 5 tiles Wireframe/Terminal/Mission Monitor/SQL Studio/Settings).** `#fredo-launcher-grid` = one real tile per surviving showable app (`[PostgreSQL, Mission Monitor, Fredo Setup, Settings, Terminal]`); arrow-nav selection always lands on a real tile, no gap/ghost (removed-app filtered queries render the "No apps available" empty state, not a ghost tile).
 - **R-2 PASS** — Settings → Apps lists the 5 surviving `showable` apps with working Main window/Own window radios; no empty/undefined row.
 - **R-3 PASS** — `isMultiWindow` capability retained; `appWindows.test.ts` + `appPresentationStore.test.ts` green in the 2689-test UI suite; `app_window_label("mission-monitor")` → `app-mission-monitor` (`cargo test --lib`).
 - **R-4 PASS** — `fredo open-app 'Mission Monitor'` → `{"outcome":"opened","displayName":"Mission Monitor"}` exit 0; Mission Monitor opened in-window (main window).

@@ -20,7 +20,7 @@
 
 ## F-2 — Real SHOWABLE_FEATURES grid (AC2a)
 - [x] F-2: Open the launcher; `tauri_webview_dom_snapshot(type="structure")` the grid. **Expected:** the rendered tile set equals `SHOWABLE_FEATURES.map(f => f.name)` (from `apps/ui/src/features/home/components/Home.tsx:22`); every showable feature appears as a tile; non-showable features are absent.
-  - **PASS (historical, #2808).** Live grid tile `aria-label`s equalled the `showable` set of the then-shipped registry. Source rule: `SHOWABLE_FEATURES = ALL_FEATURES.filter(f => f.showable)`; non-`showable` features are correctly ABSENT (`Dev Mode` is the only retained hidden app). The current retained set is the exact 8-id boot set asserted by `retainedApplicationSet.test.ts` (P8 / #3122); this row's observable remains "rendered tiles == the showable registry set". Grid DOM: `div#fredo-launcher-grid[role="grid"]` with one `[role="gridcell"]` per tile. Screenshot: `ac3-shell-light.jpeg`.
+  - **PASS (historical, #2808).** Live grid tile `aria-label`s equalled the `showable` set of the then-shipped registry. Source rule: `SHOWABLE_FEATURES = ALL_FEATURES.filter(f => f.showable)`; non-`showable` features are correctly ABSENT (`Dev Mode` is the only retained hidden app). The current retained set is the exact 7-id boot set asserted by `retainedApplicationSet.test.ts` (P8 / #3122; the `setup` id is retired by #3468); this row's observable remains "rendered tiles == the showable registry set". Grid DOM: `div#fredo-launcher-grid[role="grid"]` with one `[role="gridcell"]` per tile. Screenshot: `ac3-shell-light.jpeg`.
 
 ## F-3 — Tile select opens the feature through the own kernel (AC2b)
 - [x] F-3: Focus the grid, arrow to a tile, press Enter. **Expected:** the feature window opens (WindowFrame + feature title + content appears in the DOM snapshot); it is focused; `useWindows()` gains the entry. The open routes through `onOpenFeature(id, feature)` → own-kernel `openWindow`.
@@ -459,22 +459,26 @@
 > Settings and the gear is gone. Historical PASS records above are preserved. Live policy.
 > **Feature tests:** settings (this extension's cross-suite rows F-21/F-39 own the details).
 
-## F-48 (AC-1 / #2868, extended #3010) — The grid tile set includes Settings and Fredo Setup; no install/onboarding step
+## F-48 (AC-1 / #2868, extended #3010, re-cut #3468) — The grid tile set includes Settings and excludes the retired Fredo Setup tile; no install/onboarding step
 
-> **#3010:** `setup.showable` flipped `false`→`true`, so the grid gains a `Fredo Setup` tile (set
-> 6→7). The live expected list below is updated; the historical #2868 round-1 PASS (5 tiles) is
-> preserved. The binding tile hook is `#fredo-launcher-grid [role="button"][aria-label="Fredo Setup"]`.
+> **#3468 re-cut:** the standalone Fredo Setup app is RETIRED, so the grid loses its `Fredo Setup`
+> tile (and its `setup` app id is gone — the boot set is the 7 built-in ids). The live expected
+> list below is the reduced 5 surviving showable tiles; the historical #2868/#3010 records (5 and
+> 6 tiles) are preserved. The retired tile hook
+> `#fredo-launcher-grid [role="button"][aria-label="Fredo Setup"]` is asserted ABSENT (count 0).
 
 - [ ] F-48: Reveal the engaged grid (`input[role="searchbox"]` focus / Ctrl+Space) and
       `tauri_webview_dom_snapshot(type="structure")` it. Compare the tile `aria-label` set against
-      `SHOWABLE_FEATURES.map(f => f.name)` for the `spec/3010` tip.
-  **Expected:** the rendered tiles include `"Settings"` and (post-#3010) `"Fredo Setup"` in addition
-      to the prior showable features
-      (`["Mission Monitor","Query Viewer","Terminal","PostgreSQL","Stepper Probe","Settings","Fredo Setup"]` on the
-      `spec/3010` tip); neither tile carries an install/uninstall or onboarding step; non-showable
-      features remain absent; no duplicate tile (`dedupeByFeatureId`).
+      `SHOWABLE_FEATURES.map(f => f.name)` for the tested tip.
+  **Expected:** the rendered tiles are exactly the **5** surviving showable tiles —
+      `["Mission Monitor","Terminal","SQL Studio","Settings","Wireframe"]` — equal to
+      `SHOWABLE_FEATURES.map(f => f.name)`; there is **no** `Fredo Setup` tile
+      (`querySelectorAll('#fredo-launcher-grid [role="button"][aria-label="Fredo Setup"]').length === 0`);
+      no tile carries an install/uninstall or onboarding step; non-showable features remain absent;
+      no duplicate tile (`dedupeByFeatureId`).
   - **Edge:** present after app reload and with an empty/fresh store; the query filter matches
-    "settings"; deleted/closed Settings re-opens from the tile.
+    "settings" and the retired "setup"/"Fredo" query matches NO tile; deleted/closed Settings
+    re-opens from the tile.
 
 ## F-49 (AC-2 / #2868) — Settings tile opens the feature window through the own-kernel opener
 

@@ -53,14 +53,14 @@
 - [ ] **F-1 (AC-1a, STATIC/CI).** Unit pin over the live registry: load `allApplications`, iterate
       `getApplications()` and read each app's `description`
       (`apps/ui/src/applications/__tests__/retainedApplicationSet.test.ts` is the pattern to extend).
-  - **Expected:** every registered app exposes a **non-empty `description`** for all eight retained
-    ids (`wireframe`, `terminal`, `mission-monitor`, `database-client`, `theming`, `setup`, `settings`,
-    `dev-mode`). **FAIL on the pre-change tree** (no `description` member on `FredoApplicationClass`).
+  - **Expected:** every registered app exposes a **non-empty `description`** for all seven retained
+    ids (`wireframe`, `terminal`, `mission-monitor`, `database-client`, `theming`, `settings`,
+    `dev-mode` — the `setup` id is retired by #3468). **FAIL on the pre-change tree** (no `description` member on `FredoApplicationClass`).
   - **Record:** green UI-test CI job log on the tested head SHA + `## Developer ST-n — verification`.
   - **Edge:** a whitespace-only description FAILS; hidden-but-shipped `theming`/`dev-mode` must declare
     one too; a description present only on installed packages but absent from the first-party contract
     FAILS.
-  - **Data:** the eight retained app ids.
+  - **Data:** the seven retained app ids (the retired `setup` id is dropped by #3468).
 
 ## AC1B — a missing description is a visible, typed failure
 
@@ -284,8 +284,9 @@
 > `telemetry_spans` result is NOT a requirement for this feature, and none exists).
 >
 > **Data:** the fixtures these rows drive are authored by the conformance-check harness (ST-4) under
-> this folder; the 8 built-in ids are pinned by
-> `apps/ui/src/applications/__tests__/retainedApplicationSet.test.ts:22-31`.
+> this folder; the 7 built-in ids are pinned by
+> `apps/ui/src/applications/__tests__/retainedApplicationSet.test.ts:22-31` (the `setup` id is
+> retired by #3468).
 
 - [ ] **F-10 (R-1, LIVE).** Run the conformance check in the **main webview**; read its
       `ConformanceReport`.
@@ -319,12 +320,13 @@
     inferred/emptied exemption set FAILS; an exempt surface counted as coverage FAILS.
 
 - [ ] **F-13 (R-4, LIVE).** Read `scopedAgainst`, the in-scope count and `denominator` from the report.
-  - **Expected:** `scopedAgainst === 8` (built-ins the slice was scoped against) and in-scope `=== 7`,
-    **reported as figures on this run's report**; `denominator` is measured and DISTINCT from `scopedAgainst`.
-  - **Control (fail, G-520):** register a 9th built-in on a scratch branch → `denominator` reads 9 while
-    `scopedAgainst` stays 8 (in-scope 8); a check whose two figures **both stay 8** (hard-coded) or **both
+  - **Expected:** `scopedAgainst === 7` (built-ins the slice was scoped against — the `setup` id is
+    retired by #3468) and in-scope `=== 6`, **reported as figures on this run's report**; `denominator`
+    is measured and DISTINCT from `scopedAgainst`.
+  - **Control (fail, G-520):** register an 8th built-in on a scratch branch → `denominator` reads 8 while
+    `scopedAgainst` stays 7 (in-scope 7); a check whose two figures **both stay 7** (hard-coded) or **both
     move** (one echoes the other) is RED.
-  - **Edge:** 8 built-ins / 7 in scope ⇔ exactly `terminal` among the 8 is exempt; the installed tier is
+  - **Edge:** 7 built-ins / 6 in scope ⇔ exactly `terminal` among the 7 is exempt; the installed tier is
     measured at run time, so `denominator` may exceed `scopedAgainst`.
 
 - [ ] **F-14 (R-5, LIVE).** Register a fixture app `conforming-no-snapshot` (satisfies

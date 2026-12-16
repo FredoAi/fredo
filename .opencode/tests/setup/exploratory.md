@@ -1,6 +1,8 @@
 # setup — Exploratory
 
-> Unscripted edge/failure probes for the Fredo Setup auto-open removal + launcher tile (#3010).
+> Unscripted edge/failure probes for the Fredo Setup surface RETIREMENT (Spec #3468 — the
+> standalone app, launcher tile, Settings → Fredo Setup section and in-app `SetupWizard` are
+> removed) and the kept CLI/backend setup flow.
 > A confirmed finding **promotes** to `functional.md` (with the origin note). Live policy.
 
 ## E-1 — First-launch chrome with no wizard
@@ -12,29 +14,29 @@
 
 ## E-2 — Tile open while the launcher is in each engagement state
 
-- [ ] E-2: Probe activating the `Fredo Setup` tile from the resting, engaged, and
-      query-filtered grid, and with another feature window already open. Does the wizard window
-      open/focus exactly once, land on top, and leave the launcher usable? Any duplicate window,
-      lost focus, or clipped surface is a finding.
+- [ ] E-2: Probe the grid from the resting, engaged, and query-filtered states, and with another
+      feature window already open. Is a `Fredo Setup` tile absent in every state with the 5
+      surviving showable tiles intact and no duplicate window, lost focus, or clipped surface?
+      Any `Fredo Setup` tile or wizard window is a finding.
 
-## E-3 — Settings entry with a wizard window already open
+## E-3 — Settings has no Fredo Setup section
 
-- [ ] E-3: Probe Settings → `Fredo Setup` while the tile-opened wizard window is open. Does it
-      render the same wizard without a second/conflicting window, and does switching away and back
-      re-render cleanly? Any duplicate, stale, or blank surface is a finding.
+- [ ] E-3: Probe Settings with another section active and a feature window open. Is the
+      `plugin-setup` nav item / `Fredo Setup` label absent and no `SetupWizard` rendered, with the
+      9 surviving static sections switching cleanly back and forth? Any duplicate, stale, or blank
+      surface is a finding.
 
 ## E-4 — CLI/companion `open-app setup`
 
-- [ ] E-4: Probe `fredo open-app setup` / companion `open setup` on a booted env. Since
-      `showable=true` makes `setup` addressable, this is an explicit user route; confirm it opens
-      the wizard only on explicit command and never automatically, and that it does not create a
-      duplicate window. Any automatic/forced open is a finding.
+- [ ] E-4: Probe `fredo open-app setup` / companion `open setup` on a booted env. The `setup` id
+      is retired (#3468), so this must resolve unknown and open nothing (no Fredo Setup window or
+      wizard on any path). Any window opened by the retired id is a finding.
 
 ## E-5 — Reload / re-theme stability
 
-- [ ] E-5: Probe repeated `Ctrl+R`, light↔dark switches, and reduced-motion while the tile is
-      visible and the wizard window is open. Do the tile and window re-render token-native with no
-      stale color, no clip, and no console error? Any regression is a finding.
+- [ ] E-5: Probe repeated `Ctrl+R`, light↔dark switches, and reduced-motion while the surviving
+      tiles are visible and a feature window is open. Do the tiles and window re-render
+      token-native with no stale color, no clip, and no console error? Any regression is a finding.
 
 ## #3198 probes — version gate / plugin install / retired env writer
 

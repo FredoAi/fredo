@@ -20,16 +20,16 @@
     (not stuck disabled); settings modal mounts cleanly. Reference `.opencode/tests/companion/`
     R-12..R-18 + functional F-21..F-28.
 
-- [x] **R-2 (`check_model_files` contract + consumers unchanged):** The command still returns
-      `{ gguf_exists, mmproj_exists, gguf_path, mmproj_path }` (`commands.rs:969`) and its existing
-      consumers still work — `CompanionSettingsPanel`'s model gate and `SetupWizard`'s `model`
-      step (`SetupWizard.tsx:131`) both still resolve their state. The new per-prerequisite
-      detection does not replace or mutate the `check_model_files` contract out from under them.
-  - **Edge:** a GGUF-only / mmproj-only directory still yields the partial booleans; the `model`
-    step in the standalone SetupWizard still reaches `done` when both files exist; the Rust
+- [x] **R-2 (`check_model_files` contract + consumers unchanged — historical #2855 record; the standalone `SetupWizard` consumer is retired by #3468):** The command still returns
+      `{ gguf_exists, mmproj_exists, gguf_path, mmproj_path }` (`commands.rs:969`) and its surviving
+      consumer — `CompanionSettingsPanel`'s model gate — still resolves its state (the standalone
+      `SetupWizard`'s `model` step is retired by #3468). The new per-prerequisite
+      detection does not replace or mutate the `check_model_files` contract out from under it.
+  - **Edge:** a GGUF-only / mmproj-only directory still yields the partial booleans; the retained
+    `check_model_files` wire contract returns when both files exist; the Rust
     command compiles with its `ModelFilesStatus` shape unchanged.
 
-- [x] **R-3 (`Model not downloaded` banner / `handleOpenSetup` removal is clean):** The UI/UX plan
+- [x] **R-3 (`Model not downloaded` banner / `handleOpenSetup` removal is clean — historical #2855 record; the standalone setup app is retired by #3468 so no `setupFeature` exists anywhere):** The UI/UX plan
       (§1/§6) deliberately DELETES the model-missing banner (`CompanionSettingsPanel.tsx:154-187`)
       and its `handleOpenSetup`/`setupFeature` import (`:108-119`) — the inline wizard owns the
       flow. This is an intentional supersede, NOT a regression; the invariant is that the removal
@@ -38,14 +38,10 @@
       set-up states without a `ReferenceError`, and no other consumer broke.
   - **Edge:** grep the repo for `handleOpenSetup` / the removed banner string → zero orphaned
     references; mounting `CompanionSettingsPanel` on a models-missing machine does not throw (it
-    now renders the wizard instead); the standalone `SetupWizard` (R-4) is unaffected.
+    now renders the wizard instead); the standalone `SetupWizard` is retired by #3468 (R-4).
 
-- [x] **R-4 (standalone Fredo Setup wizard unchanged):** The existing `SetupWizard`
-      (`features/setup/components/SetupWizard.tsx`, the "Fredo Setup" nav item) still renders its
-      steps and its `model` / `fredo-path` / `plugin-*` / `otel` actions still invoke the same
-      commands. #2855 must not re-scope or break the standalone setup page.
-  - **Edge:** `get_setup_plan` / `check_cli_installations` / `download_model` wiring unchanged;
-    the standalone wizard opens from the nav.
+- [x] **R-4 (standalone Fredo Setup wizard RETIRED by #3468 — absence note; historical #2855 record):** The former standalone `SetupWizard` (`features/setup/components/SetupWizard.tsx`) and its "Fredo Setup" Settings nav item are GONE (retired by #3468): no launcher tile, no Settings section, no `SetupWizard` component. The `model` / `fredo-path` / `plugin-*` / `otel` actions now live only in the Companion setup wizard and the retained CLI/IPC commands.
+  - **Edge:** `get_setup_plan` / `check_cli_installations` / `download_model` wiring unchanged; the retired standalone wizard/tile/section remain absent.
 
 - [x] **R-5 (companion behavior untouched):** The companion overlay itself is unchanged —
       single-Fredo presence, auto-return, teleport, joke, TicTacToe, speech bubble, avatar
@@ -69,10 +65,12 @@ allowed command; covered by CI `rust-validate`, which was pending at capture).
   `Fredo_companion_visible` toggled true→false→true via the Switch (persisted each time).
 - R-2: `check_model_files` returns unchanged `{gguf_exists,mmproj_exists,gguf_path,mmproj_path}`
   (both true; real paths). Wire contract untouched.
-- R-3: grep for `handleOpenSetup` / "Model not downloaded" in `apps/ui/src` → 0 hits. The
-  remaining `setupFeature` refs are Home.tsx's intentional standalone-setup window, not the
+- R-3: grep for `handleOpenSetup` / "Model not downloaded" in `apps/ui/src` → 0 hits. (Historical
+  #2855 record — the standalone setup app and its `setupFeature` are retired by #3468.) The
+  remaining `setupFeature` refs were Home.tsx's intentional standalone-setup window, not the
   removed Companion path.
 - R-4: standalone `setupFeature` registration + `SetupWizard.test.tsx` still green (792 UI tests).
+  (Historical #2855 record — both are retired by #3468; R-4 is now the absence note above.)
 - R-5: no overlay file changed by the diff; controls render + toggle persists.
 - R-6: no hardcoded hex/rgba/hsl in the five new #2855 files (only pre-existing `tictactoe.css`).
 - R-7: `pnpm --filter @fredo/ui build` exit 0; `pnpm --filter @fredo/ui test:run` → 55 files /
@@ -88,7 +86,8 @@ invariants still hold; the change is a single constant + unit test, so no baseli
   `{gguf_exists,mmproj_exists,gguf_path,mmproj_path}`); MS-2/MS-3/MS-1 all resolved correctly. PASS.
 - R-3: no new dangling refs introduced by `e735e92` (single-constant diff); panel mounts in both
   wizard and controls states. PASS.
-- R-4: standalone `SetupWizard` file untouched; registered nav unchanged. PASS.
+- R-4: standalone `SetupWizard` file untouched; registered nav unchanged. PASS. (Historical #2855
+  record — the standalone `SetupWizard` and its nav item are retired by #3468.)
 - R-5: no overlay file touched by the diff. PASS.
 - R-6: token contract unaffected (no UI files changed). PASS.
 - R-7: `pnpm --filter @fredo/ui build` exit 0 (tsc + vite). `cargo` unavailable to the tester
@@ -99,24 +98,24 @@ invariants still hold; the change is a single constant + unit test, so no baseli
 > Added at Spec #2856. The model step gains per-file acquisition; these invariants pin the
 > surfaces it must not disturb. Run alongside R-1..R-7 above.
 
-- [x] **R-8 (`check_model_files` legacy contract preserved):** the command still returns
+- [x] **R-8 (`check_model_files` legacy contract preserved — historical #2856 record; the standalone `SetupWizard` consumer is retired by #3468):** the command still returns
       `{ gguf_exists, mmproj_exists, gguf_path, mmproj_path }` (`commands.rs:969`) for the
-      standalone `SetupWizard` model step (`SetupWizard.tsx:131`). #2856 EXTENDS the response
+      Companion wizard's model step (the former standalone `SetupWizard.tsx:131` consumer is
+      retired by #3468). #2856 EXTENDS the response
       (`complete`, `files`, additive `mtp_*`) — it does not rename/remove the legacy fields.
   - **Edge:** a GGUF-only / mmproj-only directory still yields the partial booleans; the
-    standalone model step reaches "done" ONLY when all three files are present (ST-7) — a
-    2-of-3 set must NOT read done. `SetupWizard.test.tsx` may be updated for ST-7, but the
-    legacy field names must not change.
+    model step reaches "done" ONLY when all three files are present (ST-7) — a
+    2-of-3 set must NOT read done. The retired `SetupWizard.test.tsx` is deleted with the app
+    (#3468); the legacy field names must not change.
 
 - [x] **R-9 (#2855 wizard shell untouched):** gating (wizard-only while not ready), the
       `llama-server` install step + in-place re-check, `COMPANION_SETUP_STEPS` ordering, the
       `companion-step-*` testids, and `useCompanionReadiness` fail-closed behavior are unchanged
       — F-01..F-17 + R-1..R-7 above still hold.
 
-- [x] **R-10 (`download_model` consumers + progress event):** the standalone `SetupWizard` model
-      step (`SetupWizard.tsx:242`) and its `setup:download-progress` listener contract
-      (`{ file, total, downloaded, percent }`) are preserved — or migrated with the consumer in
-      the same slice. No dangling listener / event rename.
+- [x] **R-10 (`download_model` consumers + progress event — historical #2856 record; the standalone `SetupWizard` model step is retired by #3468):** the `setup:download-progress`
+      listener contract (`{ file, total, downloaded, percent }`) is a retained backend event still
+      consumed by the Companion wizard — preserved, no dangling listener / event rename.
 
 - [x] **R-11 (models-dir resolution + fixed placement):** `resolve_models_dir` order (configured
       `models_dir` → `~/fredo-models`) and the fixed `<models_dir>/<MODEL_SUBDIR>/` placement
@@ -142,8 +141,9 @@ invariants still hold; the change is a single constant + unit test, so no baseli
 Real wizard-driven pull (human directive); `models_dir` = `C:\Code\fredo\models` via the IPC seam.
 - **R-8** PASS: the step rows + legacy `check_model_files` shape coexist; the panel rendered the
   per-file rows (model/vision/mtp) and the legacy `SetupWizard` model step was not exercised
-  (out of the real-pull path) — its completion gate now derives from `complete` (ST-7) per the
-  developer receipt; UI build + 797 UI tests green per the dev summary.
+  (out of the real-pull path; the standalone `SetupWizard` is retired by #3468) — its completion
+  gate now derives from `complete` (ST-7) per the developer receipt; UI build + 797 UI tests
+  green per the dev summary.
 - **R-9** PASS: single wizard preserved; `llama-server` row + `Install llama.cpp` + Re-check still
   render with the model step; gating held (wizard-only while not ready) across all legs.
 - **R-10** PASS: the pull was driven by the wizard `download_model`; `setup:download-progress`
@@ -233,8 +233,8 @@ the change is confined to the ST-2 acquisition engine, so no #2856 UI/contract b
       `models_dir` → `~/fredo-models`) and the fixed `<models_dir>/gemma-4-e2b-it-qat/` placement
       (incl. the nested `MTP/` segment) hold, so the launch config paths stay deterministic; the
       `#2853` settings surfaces still function.
-  - **Edge:** a custom/spaced `models_dir` still resolves; the standalone `SetupWizard` model step
-    still reaches done only when all three files are present.
+  - **Edge:** a custom/spaced `models_dir` still resolves; the model step still reaches done only
+    when all three files are present (the standalone `SetupWizard` is retired by #3468).
 
 - [ ] **R-21 (token + companion overlay):** no hardcoded hex/`rgba(`/`rgb(`/`hsla(` and no
       `var(--x)NN` alpha-append in the changed launch/health/error UI (`.opencode/tests/theming/`);

@@ -24,9 +24,10 @@
       `wireframe-canvas`, `wireframe-details-column`, `wireframe-control-strip`,
       `wireframe-page-controls`, `wireframe-insert` and
       `wireframe-status`.
-- [ ] **S-4: Telemetry Settings accessible** — the Settings window renders its sections
-      (Companion, Appearance, Fredo Setup, Telemetry) and shows NO Wireframe section
-      (`hasSettings=false`), proving the settings shell is untouched.
+- [ ] **S-4: Telemetry Settings accessible** — the Settings window renders its 9 surviving static
+      sections (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout,
+      Installed applications, Credits — no `Fredo Setup`, retired by #3468) and shows NO Wireframe
+      section (`hasSettings=false`), proving the settings shell is untouched.
 - [ ] **S-5: Screenshot captured** —
       `tauri_webview_screenshot(format="jpeg", quality=80, filePath=".opencode/tmp/3070/e2e/smoke.jpeg")`
       succeeds.
@@ -94,8 +95,9 @@ Root defect detail + repro: see `functional.md` → "Round 1 result — served a
   the whole drive (no `InvalidStateError`).
 - **S-3 PASS:** launcher tile + `Enter` opens the editor with `data-wireframe-page="1280x800"`,
   `-element-count="0"`, `-dirty="true"`.
-- **S-4 PASS (round 1, carried):** the Settings surface renders Companion/Appearance/Fredo
-  Setup/Telemetry with no Wireframe section (`hasSettings=false`).
+- **S-4 PASS (round 1, carried; historical #3070 record — the nav set is the 9 surviving static
+  sections with no `Fredo Setup`, retired by #3468):** the Settings surface renders
+  Companion/Appearance/Fredo Setup/Telemetry with no Wireframe section (`hasSettings=false`).
 - **S-5 PASS:** captures uploaded (editor open, nine types, twelve categories, light theme,
   hidden shape, Companion reply, standalone host).
 - **S-6 PASS:** key `1` from the `default` gate → count 0→1, `-selection-type=text`, rendered.

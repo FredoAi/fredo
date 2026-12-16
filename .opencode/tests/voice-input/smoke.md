@@ -21,7 +21,7 @@
 - **S-1 PASS** — `tauri_webview_dom_snapshot(accessibility)` returned a non-empty launcher DOM (FREDO notch, searchbox, companion seat).
 - **S-2 PASS (round start)** — `tauri_read_logs(console)` clean; only the pre-existing `motion() is deprecated` WARN. No `Error:`/`Uncaught`/`Maximum update depth exceeded` through the listening/model legs; console was clean again after the modelMissing/modelCorrupt legs.
 - **S-3 PASS** — launcher command bar (`input[role="searchbox"]`) rendered + focusable; Ctrl+Space branch (2) started listening into it.
-- **S-4 PASS** — Settings opened (Companion/Appearance/Fredo Setup/Telemetry nav + feature sections); **no voice/STT/autosend section** (voice lives inside Companion).
+- **S-4 PASS (historical #2876 record — the nav set is now the 9 surviving static sections with no `Fredo Setup`, retired by #3468)** — Settings opened (Companion/Appearance/Fredo Setup/Telemetry nav + feature sections); **no voice/STT/autosend section** (voice lives inside Companion).
 - **S-5 PASS** — screenshots captured under `.opencode/tmp/2876/e2e/` (uploaded).
 - **S-6 PASS** — listening flow started on bar-focus; DR-1 cue present (`placeholder="Listening…"`, `data-testid="launcher-command-listening"`); stopped by Escape; console clean. (Real audio absent — virtual device.)
 - **S-7 UNVERIFIED (G-053)** — no network-block lever in the sandbox (no firewall/adapter control); static pin: the voice module contains no remote client (`grep reqwest|hyper|websocket|TcpStream|UdpSocket` → none).

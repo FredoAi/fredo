@@ -843,9 +843,10 @@ Verdict: **PASS (9/9)**. The round-1 FAIL (F-24 "in use" suppression) is **FIXED
       affordance + changing phase narration, never a frozen screen. Cross-ref llama-setup F-51.
   - **Edge:** the watchdog wait has its own narration; a static caption during work = FAIL.
 
-- [ ] **F-53 (R-3.4 / AC3, H4/H5):** Compare the wizard content against Settings → Fredo Setup in
-      the SAME dialog (typography/spacing/radii/heading treatment); screenshot side-by-side +
-      computed values, dark and light.
+- [ ] **F-53 (R-3.4 / AC3, H4/H5):** Compare the wizard content against a surviving sibling static
+      section (Appearance / Telemetry — the former Settings → Fredo Setup sibling is retired by
+      #3468) in the SAME dialog (typography/spacing/radii/heading treatment); screenshot
+      side-by-side + computed values, dark and light.
   **Expected:** same tokens/typography/spacing/radii family; name every divergence with its delta.
       The `bg.subtle` summary bar (`CompanionSetupWizard.tsx:145`) is a named H4 target. Any
       off-brand divergence = FAIL naming it.
@@ -7158,8 +7159,9 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   archives under `.opencode/tmp/3147/fixtures/behaviour`) → read the `qa3147-lazy-trace` `id` and archive
   path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` →
   `invoke('installed_app_install', { archivePath })` from `main` → the product's own per-webview
-  `refreshInstalledApps()` (Settings → `Fredo Setup` pane, confirm
-  `[data-testid="installed-apps-entry"][data-app-id="<id>"]`, or the launcher installed section) →
+  `refreshInstalledApps()` (Settings → `Installed applications` pane, confirm
+  `[data-testid="installed-apps-entry"][data-app-id="<id>"]`, or the launcher installed section —
+  the former `Fredo Setup` nav item is retired by #3468) →
   `invoke('installed_app_open', { appId })` → bind via the command surface
   `invoke('companion_binding_teleport', { targetLabel:'installed-<id>', appId:'<id>', anchorX, anchorY })`
   — exactly `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and the `## The fixture`
