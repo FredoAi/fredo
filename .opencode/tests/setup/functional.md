@@ -564,7 +564,7 @@
 
 - [ ] **F-20 (R-5a / AC5 — supported runtime + default path + opt-out; runnable pre-#3197).**
   Read `docs/SETUP.md` (`## OTLP Configuration` / the reworked `### OpenCode`, and
-  `## Environment Variables`) and `docs/CLI_GUIDE.md` (`## Setup (via UI)` table,
+  `## Environment Variables`) and `docs/CLI_GUIDE.md` (`## Setup (CLI)` table,
   `### fredo open-terminal`).
   **Expected — THREE claims present, quoted verbatim into the receipt:** (1) OpenCode **2**
   is the supported runtime (the minimum the gate enforces, stated as a major); (2) the default
