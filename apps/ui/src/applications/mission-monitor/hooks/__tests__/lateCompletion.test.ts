@@ -293,3 +293,129 @@ describe('R-5c (P4.4) — an arbitrarily-late subagent completion patch attribut
     expect(JSON.parse(merged.toolInputJson ?? '{}').subagent_type).toBe('explore');
   });
 });
+
+// ── Spec #3464 Fix 1/Fix 2 — async `subagent` dispatch: child identity at
+//    dispatch time, child totals patched on the row later ───────────────────
+//
+// Live `subagent` is asynchronous: the dispatch tool span ends with the child's
+// `child_session_id` parsed from its result text, and the child's completion
+// fields arrive on a LATER tool_use_rows update (the classifier's late patch of
+// the dispatch row's rawJson). The node renders with the child identity and
+// ABSENT totals until that patch lands, and updates in place when it does.
+// Existing legacy `task` fixtures above stay byte-identical.
+
+describe('#3464 Fix 1/Fix 2 — async subagent dispatch (childSessionId at dispatch, totals patched later)', () => {
+  const SUBAGENT_CORR = `${PARENT}_s1`;
+  const CHILD_ASYNC = 'ses_child_async_mm';
+  const CHILD_ASYNC_TOOL_CORR = `${CHILD_ASYNC}_1`;
+
+  it('child identity at dispatch, absent totals, then patched totals update in place; child tools stay attributed', async () => {
+    const store = createRowPatchStore();
+    store.apply([
+      envelope('insert', 'Chat', 1, PARENT, `${PARENT}_1`, { ...chatRow({}) }, DISPATCH_T0),
+      // Dispatch-time row: childSessionId projected from the dispatch tool
+      // span's `child_session_id`; NO child totals yet.
+      envelope(
+        'insert',
+        'ToolUse',
+        1,
+        PARENT,
+        SUBAGENT_CORR,
+        {
+          ...toolRow({
+            correlationId: SUBAGENT_CORR,
+            toolName: 'subagent',
+            rawJson: JSON.stringify({ childSessionId: CHILD_ASYNC }),
+          }),
+        },
+        DISPATCH_T0,
+      ),
+      // The child's own tool call streams while the child runs — attributed to
+      // the SubagentNode via the dispatch-time childSessionId.
+      envelope(
+        'insert',
+        'ToolUse',
+        1,
+        CHILD_ASYNC,
+        CHILD_ASYNC_TOOL_CORR,
+        {
+          ...toolRow({
+            sessionId: CHILD_ASYNC,
+            correlationId: CHILD_ASYNC_TOOL_CORR,
+            toolName: 'Grep',
+            toolSuccess: true,
+            isSubagent: true,
+            startedAtNs: T0 + 30_000 * 1e6,
+            toolInputJson: JSON.stringify({ pattern: 'needle' }),
+            toolOutputJson: 'hit',
+            rawJson: JSON.stringify({ parentSessionId: PARENT }),
+          }),
+        },
+        DISPATCH_T0,
+      ),
+    ]);
+
+    const { result, rerender } = renderHook(
+      ({ rows }: { rows: ReturnType<typeof rowsProp> }) =>
+        useDeliveryGraph({ rows, sessionId: PARENT }),
+      { initialProps: { rows: rowsProp(store) } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === `subagent-${SUBAGENT_CORR}`)).toBeDefined();
+    });
+
+    // Dispatch-time state: identity present, child totals ABSENT (never 0),
+    // and the child's tool already attributed (no orphan counter).
+    const nodeBefore = result.current.nodes.find((n) => n.id === `subagent-${SUBAGENT_CORR}`)!;
+    const before = nodeBefore.data.payload as Record<string, unknown>;
+    expect(before.childSessionId).toBe(CHILD_ASYNC);
+    expect(before.childTokens).toBeUndefined();
+    expect(before.childCost).toBeUndefined();
+    expect(before.childMessages).toBeUndefined();
+    expect(result.current.unattributedCount).toBe(0);
+
+    // Child closes: the classifier's late patch updates the SAME row's rawJson
+    // with the projected child fields (all other keys preserved by the backend).
+    store.apply([
+      envelope(
+        'update',
+        'ToolUse',
+        2,
+        PARENT,
+        SUBAGENT_CORR,
+        {
+          state: 'Response',
+          endedAtNs: LATE_COMPLETION_NS,
+          toolSuccess: true,
+          updatedAt: LATE_COMPLETION_ISO,
+          rawJson: JSON.stringify({
+            childSessionId: CHILD_ASYNC,
+            childAgent: 'developer',
+            childTokens: 21887,
+            childCost: 0.0123,
+            childMessages: 1,
+          }),
+        },
+        LATE_COMPLETION_ISO,
+      ),
+    ]);
+    rerender({ rows: rowsProp(store) });
+
+    await waitFor(() => {
+      const node = result.current.nodes.find((n) => n.id === `subagent-${SUBAGENT_CORR}`);
+      expect((node!.data.payload as Record<string, unknown>).childTokens).toBe(21887);
+    });
+    const payload = result.current.nodes.find((n) => n.id === `subagent-${SUBAGENT_CORR}`)!.data
+      .payload as Record<string, unknown>;
+    expect(payload.childSessionId).toBe(CHILD_ASYNC);
+    expect(payload.childAgent).toBe('developer');
+    expect(payload.childCost).toBe(0.0123);
+    expect(payload.childMessages).toBe(1);
+    // The child's tool stays attached to this node; the orphan counter stays 0.
+    const tools = (payload.tools ?? []) as Array<{ correlationId: string }>;
+    expect(tools).toHaveLength(1);
+    expect(tools[0].correlationId).toBe(CHILD_ASYNC_TOOL_CORR);
+    expect(result.current.unattributedCount).toBe(0);
+  });
+});
