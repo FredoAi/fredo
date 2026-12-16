@@ -8,10 +8,13 @@
 
 ## The teleport choreography is byte-identical (R-1.6)
 
-- [ ] **R-1.** `ANIM_DURATION`, the `arrivalSeq` arrival (`FredoCompanion.tsx:89-94`), the
-      same-window / cross-window split (`:115-152`), the auto-return settle (`:171-184`) and the
-      render gate (`:242`) are unchanged. **FAIL if:** any timing, key or gate expression moves other
-      than the identity expression the re-point replaces.
+- [ ] **R-1 (re-cut by #3465).** The teleport choreography SHAPE — the `arrivalSeq` arrival
+      (`FredoCompanion.tsx:89-94`), the same-window / cross-window split (`:115-152`), the
+      auto-return settle (`:171-184`), the render gate (`:242`) and the +50 ms settle gap — is
+      unchanged; the DURATION VALUES are re-derived by #3465 ST-2/ST-3 to `TELEPORT_OUT_MS` /
+      `TELEPORT_IN_MS` = 800 ms (and the auto-return timer reads `ANIM_DURATION['teleport-out'] + 50`).
+      **FAIL if:** any key/gate/settle expression moves other than the identity expression (#3293)
+      and the duration values (#3465); or a duration is still 400 ms.
 - [ ] **R-2.** `companion-teleport`'s payload vocabulary is unchanged: `{toWindow, x, y}` gains no
       field and no second event is introduced. **FAIL if:** a new field or a second transport appears.
 - [ ] **R-3.** `companion-presence`'s payload is unchanged; only `from` is re-pointed onto
@@ -43,11 +46,16 @@
 - [ ] **R-8.** The region modality's refusals are untouched: an installed app refuses a region as
       `regionUnsupported` (shipped, `captureTarget.ts:97-104`); the submit-time region check
       (`pending.appId === appId`, `:2135-2137`) is byte-identical. **FAIL if:** either changes.
-- [ ] **R-9.** The composer adds ZERO `aria-live` regions; the reply keeps its ONE polite region; the
-      wrapper's `aria-label` ("Fredo's reply") is unchanged. **FAIL if:** a second region appears or
-      the badge gets an `aria-label` overriding its text.
-- [ ] **R-10.** The badge adds no row, no `composerBoxHeight` term, no new token, no `tint()`
-      alpha-append, no animation and no new dependency (D-2/D-5). **FAIL if:** any of them appears.
+- [ ] **R-9 (re-cut by #3465).** The composer adds ZERO `aria-live` regions; the reply keeps its ONE
+      polite region; the wrapper's `aria-label` ("Fredo's reply") is unchanged. **FAIL if:** a second
+      region appears, or a removed context-row control is resurrected with an `aria-label`
+      overriding its text.
+- [ ] **R-10 (re-cut by #3465).** The retired badge contributes nothing: the clean teleported
+      composer's card has NO context row and no `composerBoxHeight` subject-row term (resting
+      `data-composer-box` is `400x64`; with ticker `400x92`), no new colour token, no `tint()`
+      alpha-append, no animation beyond the shipped states, and no new dependency (D-2/D-5).
+      **FAIL if:** a context-row element or height term, the retired badge/chip/region control or
+      its hook, a new token, or an alpha-append appears.
 
 ## Storage and command surface
 
@@ -81,3 +89,38 @@
       region modality stay byte-identical. **FAIL if:** the unbound path or the region branch changes,
       or the media placement / visual budget moves. (The round-1 "reuses `captureTargetRegion`
       unchanged" claim is superseded: `captureTargetRegion` gains the hostingId path.)
+
+---
+
+## #3465 extension — apps-only teleport + clean away composer must not disturb the binding contract
+
+> **Spec #3465** makes `main`/home a non-destination and removes the teleported composer's context row
+> (badge/chip/region). Row ids **R-18…R-22** are **PROVISIONAL** — read at the planning tip
+> `4eaabe55`; re-read the tail at the tested tip (G-549). R-1…R-17 stay in force with the #3465
+> re-cuts applied above (R-1, R-9, R-10).
+
+- [ ] **R-18.** `companion-teleport`'s payload vocabulary is unchanged: exactly `{toWindow, x, y}` —
+  no new field, no second event or transport. The apps-only rule is enforced by the destination
+  predicate at the emitters/listener plus the host `homeDestination` refusal, never by widening the
+  payload. **FAIL if:** a field, a new event name or a second transport appears.
+- [ ] **R-19.** Exactly ONE visible companion across all windows before/during/after an allowed
+  teleport (the companion suite's F-10/F-30 leg is the receipt), and a home request leaves Fredo at
+  his current host with no second companion. **FAIL if:** two windows render an interactive
+  companion at any settle, or a home request moves him.
+- [ ] **R-20.** The binding's single authority stays the HOST record (`companion_binding_teleport` /
+  `companion_binding_get`) + the module-scoped per-webview mirror (`companionBindingStore.ts`); the
+  removed badge was a consumer only — removing it adds NO write path, no second store, no second
+  binding type, and the binding is still never persisted (no settings/localStorage/sessionStorage
+  key; the governed-restart read leaves `{binding:null}`). **FAIL if:** a second authority/type
+  appears, the removed badge removal changes a write path, or a persistence key appears.
+- [ ] **R-21.** Return-home paths are NOT teleports: the idle auto-return settle, `SET_VISIBLE`,
+  remote presence `show`/`idle-settle`, and bound-window close/loss keep their shipped behaviour and
+  do NOT depend on a `companion-teleport {toWindow:'main'}` event (that event is inert post-#3465 —
+  F-28/F-31). **FAIL if:** an auto-return / host-close / presence path moves, or home return starts
+  requiring a home-addressed teleport.
+- [ ] **R-22.** Neighbouring suites run (do not duplicate): `.opencode/tests/companion/` (F-1…F-10,
+  the new #3465 rows, and the re-cut F-323…F-339), `.opencode/tests/companion-overlay/` (the
+  re-cut box/seat/80×80 rows and R-5/R-6), `.opencode/tests/app-intelligibility/` (read/ground
+  path), `.opencode/tests/installable-apps/`, `.opencode/tests/region-order/` (toggle rows
+  re-cut to absence while the region store/component rows stay controls). **FAIL if:** any of
+  them regresses.
