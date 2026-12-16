@@ -16,6 +16,8 @@
  */
 
 import React, { useEffect } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
@@ -696,6 +698,47 @@ describe('the clean composer structure (spec #3465 ST-3, revising #3285)', () =>
       close,
     ]);
     expectCleanComposer(root);
+  });
+});
+
+// ── Spec #3465 ST-3-R3 (round 2) — the card elevation uses the semantic token ──
+//
+// F-3 / Q-20: the card passed `boxShadow="dialog"`, which Chakra emits as the
+// invalid declaration `box-shadow: dialog` (dropped by the browser → computed
+// `none` in both themes). The theme registers the semantic token under the key
+// `shadow.dialog` (`app/theme/system.ts` → `var(--shadow-dialog)`), the same key
+// the shipped dialog surfaces use. jsdom does not evaluate the app system's
+// semantic tokens (renderWithChakra mounts the base test system), so this pin
+// asserts the two halves of the resolution over the source: the card's emitted
+// prop is the token key, and the token key resolves to the CSS variable.
+
+const COMPOSER_SOURCE_PATH = 'src/shared/components/companion/CompanionComposer.tsx';
+const THEME_SYSTEM_SOURCE_PATH = 'src/app/theme/system.ts';
+
+/** vitest runs with cwd = apps/ui (the package root) — same pattern as the shipped source pins. */
+function readComposerSource(relativePath: string): string {
+  return readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+}
+
+describe('#3465 ST-3-R3 (F-3 / Q-20) — the composer card elevation is the shadow.dialog token', () => {
+  it('the card Box emits boxShadow="shadow.dialog" — never the bare literal "dialog"', () => {
+    const source = readComposerSource(COMPOSER_SOURCE_PATH);
+    // Non-vacuity: locate the ONE card root Box (`role="group"` + `bg="bg.surface"`).
+    const cardOpens = source.match(/<Box\b[^>]*\brole="group"[^>]*\bbg="bg\.surface"[^>]*>/g) ?? [];
+    expect(cardOpens).toHaveLength(1);
+    const card = cardOpens[0];
+    expect(card).toContain('data-testid={COMPANION_COMPOSER_TESTID}');
+    expect(card).toContain('boxShadow="shadow.dialog"');
+    // The defect's bare literal must not satisfy the pin, in string or expression form.
+    expect(card).not.toMatch(/boxShadow=["']dialog["']/);
+    expect(card).not.toMatch(/boxShadow=\{\s*["']dialog["']\s*\}/);
+  });
+
+  it('the shadow.dialog semantic token resolves to var(--shadow-dialog) in the app theme', () => {
+    const systemSource = readComposerSource(THEME_SYSTEM_SOURCE_PATH);
+    expect(systemSource).toMatch(
+      /['"]shadow\.dialog['"]\s*:\s*\{\s*value:\s*['"]var\(--shadow-dialog\)['"]\s*\}/,
+    );
   });
 });
 

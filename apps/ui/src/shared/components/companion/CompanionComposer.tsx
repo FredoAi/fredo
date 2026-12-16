@@ -828,7 +828,7 @@ export function CompanionComposer(props: CompanionComposerProps): React.ReactEle
       // (`var(--accent-primary)22` is invalid CSS — #2770 round 5).
       borderColor={listening ? 'accent.strong' : 'accent.border'}
       borderRadius="md"
-      boxShadow="dialog"
+      boxShadow="shadow.dialog"
     >
       {/* ── The INPUT row (Spec #3465 ST-3 — the clean composer) ──────────────
           DOM / focus order: textarea → Send → Close → order ticker. No context
