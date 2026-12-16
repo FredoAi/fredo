@@ -61,11 +61,13 @@
 > **A green exit whose population reads `0` where the claim is a set or a count is a FAILED DRIVE**
 > (G-524/G-586), never a PASS: every census/sweep case below prints its counts for exactly this reading.
 >
-> **The shipped population, re-derived at `fac7cef` (not inherited):** 2 registered apps, **6**
-> declared actions (wireframe 4 + `terminal.run_command` 1 + `terminal.read_output` 1) `[re-derived]`
-> — `shared/order/terminalOrderSurface.ts:163-165` declares `[TERMINAL_RUN_COMMAND_ACTION,
-> TERMINAL_READ_OUTPUT_ACTION]`, pinned `terminalOrderSurface.test.ts:327`; 6 executors
-> `[re-derived]` (`wireframe` 4 + the two-key `TERMINAL_ORDER_EXECUTORS`,
+> **The shipped population (re-derived at `fac7cef`; re-cut by #3467):** 2 registered apps, **16**
+> declared actions after #3467 (wireframe **14** + `terminal.run_command` 1 + `terminal.read_output`
+> 1; the pre-#3467 reading was 6 = wireframe 4 + terminal 2) — the Wireframe 14 are the binding names
+> block's declaration order (`## QA Expert` in `.opencode/tmp/3467/triage.md` / the shipped surface);
+> `shared/order/terminalOrderSurface.ts:163-165` declares `[TERMINAL_RUN_COMMAND_ACTION,
+> TERMINAL_READ_OUTPUT_ACTION]`, pinned `terminalOrderSurface.test.ts:327`; 16 executors
+> (`wireframe` 14 + the two-key `TERMINAL_ORDER_EXECUTORS`,
 > `terminalOrderSurface.ts:522-527`); `DISPATCH_TABLE` **8** rows `[carried]`
 > (`installed_apps/dispatch.rs:87-96`); `CapabilityId::ALL` **4** `[carried]` (`authority.rs:97`);
 > `CapabilityRefusalCode::ALL` **6** `[carried]` (`authority.rs:188-197`); `InstalledAppRefusalCode::ALL`
@@ -148,9 +150,9 @@
 - [x] **F-7 [static][structural] — the census reports the installed population on the same terms, and the `0` is READABLE.**
   Instrument: ST-4's census legs `shared/order/__tests__/orderClassification.test.ts:503-597` (count `:504-542`; unobserved `:544-554`; failure `:556-571`) **and** the enumerator legs `shared/app-agent/__tests__/installedOrder.test.ts:262-322` (count `:263-301`; zero `:303-321`) `[re-derived]` — the shipped `readOrderCoverage()` / `assertOrderCoverageTotal()` pair EXTENDED (D-11), never a second census.
   Expected at `fac7cef`, with the MOUNT SET named because the count is a function of it:
-  (a) BOTH shipped built-in mounts (wireframe 4 + terminal 2 = **6** declared) plus one installed app declaring 2 → `declared === 8`, `classified === 8`, `unclassified === []`, `orphans === []`, `installedPopulation === 'observed'`, `installedFailures === []`, `apps` contains `notes-app`.
-  (b) The LANDED legs mount `registerWireframeOrderSurface()` ONLY (no terminal), so they read `declared === baseline + 2` = **6** — a DERIVED assertion (`orderClassification.test.ts:526`, `installedOrder.test.ts:290-291`, where `WIREFRAME_ORDER_SURFACE.actions.length + 2 === 6`). A tester who also registers the terminal mount must read **8**; 6 with BOTH built-ins and the installed app registered is a FAILED DRIVE, and so is 8 from the wireframe-only leg.
-  (c) A COMPLETE observation over ZERO installed apps → `installedPopulation === 'observed'` and the built-in count only: **4** on the landed wireframe-only leg (`installedOrder.test.ts:318`) / **6** with both built-in mounts. The count is identical to the unobserved read — only the marker discriminates. The counts are PRINTED (`[installed-order census]`, `[installed-order F-7]`, `[installed-order F-7 zero]`).
+  (a) BOTH shipped built-in mounts (wireframe **14** + terminal 2 = **16** declared after #3467; pre-#3467: 4 + 2 = 6) plus one installed app declaring 2 → `declared === 18`, `classified === 18`, `unclassified === []`, `orphans === []`, `installedPopulation === 'observed'`, `installedFailures === []`, `apps` contains `notes-app`.
+  (b) The LANDED legs mount `registerWireframeOrderSurface()` ONLY (no terminal), so they read `declared === baseline + 2` = **16** — a DERIVED assertion (`orderClassification.test.ts:526`, `installedOrder.test.ts:290-291`, where `WIREFRAME_ORDER_SURFACE.actions.length + 2 === 16`; pre-#3467: 4 + 2 = 6). A tester who also registers the terminal mount must read **18**; 16 with BOTH built-ins and the installed app registered is a FAILED DRIVE, and so is 18 from the wireframe-only leg.
+  (c) A COMPLETE observation over ZERO installed apps → `installedPopulation === 'observed'` and the built-in count only: **14** on the landed wireframe-only leg (`installedOrder.test.ts:318`; pre-#3467: 4) / **16** with both built-in mounts (pre-#3467: 6). The count is identical to the unobserved read — only the marker discriminates. The counts are PRINTED (`[installed-order census]`, `[installed-order F-7]`, `[installed-order F-7 zero]`).
   **Population:** every id in `listOrderSurfaceAppIds()` plus every entry `listInstalledApps()` (`shared/installed-apps/client.ts:179` `[carried]`) returns.
   **Fails if:** the census reads only the host registry — `readOrderCoverage()` (`orderClassification.ts:508-562` `[re-derived]`) is the ONE census and it carries the marker and the failures (`:559-560`); an installed-order read that prints the built-in count with `installedPopulation: 'not-observed'` after a completed enumeration reddens on the MARKER. The trap, named: an UNOBSERVED read prints the SAME count as an OBSERVED zero, so only the marker discriminates (G-520).
 
@@ -198,7 +200,7 @@
 
 - [x] **F-12 [static][structural] — the exemption datum is REPORTED, and the terminal is NOT in it (SA-2).**
   Instrument: ST-4's census legs — `shared/order/__tests__/orderClassification.test.ts:394-449` `[re-derived]` — on the shipped mounts (`registerWireframeOrderSurface()` + `registerTerminalOrderSurface()`).
-  Expected, exact and IN ORDER: `report.exempt` equals `[{surfaceId:'doom', provenance:'decided', declared:0}, {surfaceId:'launcher', provenance:'proposed', declared:0}]`; **`declared === 6`** `[re-derived]` (`:430`; wireframe 4 + terminal 2, with `terminal.run_command` AND `terminal.read_output` INSIDE the count); `report.apps` contains `terminal`; the terminal is not an exempt member. `ORDER_EXEMPT_SURFACES` is the DECLARED const the census reads.
+  Expected, exact and IN ORDER: `report.exempt` equals `[{surfaceId:'doom', provenance:'decided', declared:0}, {surfaceId:'launcher', provenance:'proposed', declared:0}]`; **`declared === 16`** (**re-cut #3467**: wireframe 14 + terminal 2; pre-#3467 reading 6, wireframe 4 + terminal 2, with `terminal.run_command` AND `terminal.read_output` INSIDE the count); `report.apps` contains `terminal`; the terminal is not an exempt member. `ORDER_EXEMPT_SURFACES` is the DECLARED const the census reads.
   **Fails if:** the terminal is listed exempt; a `provenance` is dropped or the pair is reordered; `declared` excludes the terminal's actions (4 instead of 6); the census INFERS the set from "not registered" — `doom` is unregistered today, so an inferred set reads IDENTICALLY on this tree, which is why the discriminating control is F-13's probe, not today's reading (G-520).
 
 - [x] **F-13 [static][structural] — an added path into an exempt surface REDDENS the census.**
@@ -665,3 +667,8 @@ G-419/G-554):**
   sweep's receipt names the lawful path literally (`/src/shared/order/useOrderSkillDispatch.ts`).
 
 No row's **verdict** changes on any of the above: the tested tree binds (G-316).
+
+**#3467 forward re-cut (not a #3291 verdict change):** the built-in declared population is **16**
+(Wireframe 14 + terminal 2); wireframe-only mounts read **14**; wireframe-only + one installed app
+declaring 2 reads **16**; both built-ins + one installed app declaring 2 reads **18**. The verbatim
+printed populations above are the #3291 round-1 receipts at `a74b50b` and stay as historical records.
