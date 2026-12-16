@@ -80,6 +80,18 @@
 > logged field** — it is the gate's input, so presence is read from its OUTCOME (the `hide` line with
 > the `auto-hidden (present:false)` reason, or the show/ready pair), never from a log key.
 
+> **#3465 re-cut (authored at planning tip `4eaabe55`; QA Plan rows Q-13…Q-17).** Spec #3465 changes
+> the overlay's geometry: the away avatar is **80×80 at 1:1** (`AVATAR_SEAT.overlay`,
+> `FREDO_AVATAR_ASPECT_SQUARE`), the host box is the STACKED union of `overlayContentBox` (reply
+> above, avatar, composer below), the floor/ceiling/avatar-height constants re-derive
+> (`OVERLAY_FLOOR_SIZE 96×96`, `OVERLAY_CEILING_SIZE 576×440`, `OVERLAY_AVATAR_HEIGHT 80`), the avatar
+> seat inside the box is `overlayAvatarSeat({reply})` (no reply ⇒ `(8,8)`; reply 240×120 ⇒
+> `(8, 150)`), `companion_overlay_ready` carries the REQUIRED `avatarSeatX`/`avatarSeatY`, and
+> `window_origin` derives from the REPORTED seat in both the resize and retrack paths. The teleported
+> composer is the CLEAN input surface (no target chip, bound badge or region toggle/clear);
+> `main`/home is NOT a teleport destination (a `toWindow:'main'` event is inert — F-7 re-cut). The
+> contracts below are rewritten in place (G-555); old text is quoted where superseded.
+
 ## The fixture (identical for every row)
 
 1. Install the generated fixture app through the shipped path and open it — exactly
@@ -109,11 +121,16 @@
   - **Expected:** the overlay window `companion-overlay` exists; the AVATAR's screen top-left —
     the overlay window origin (`hosting_screen_rect`) + the `avatar=` rect in the `rendered=` summary
     (`x,y,w,h`, logical px) × scale — equals the target's origin + (120, 80) × scale (±2 px); the
+    resting box is **96×96** (`OVERLAY_FLOOR_SIZE`, #3465 re-cut: was 96×116) and the `avatar=` rect
+    is **80×80** (was 80×100); the
     capture shows the avatar painted in the overlay; the READY line fired (the gate opened); the
     avatar count in `main`/the target is 0; `invoke('companion_binding_get')` reads
     `{appId:'<id>', hostingId:'installed-<id>'}`.
   - **Edge (bind the AVATAR, not the window origin):** the window's origin is
-    `avatarTopLeft − seat` (UI/UX §1: the seat is `(8, 8)` resting, `(8, 206)` composer-open), so a
+    `avatarTopLeft − seat`, where the REPORTED seat comes from `overlayAvatarSeat({reply})`
+    (#3465 ST-2: `(8, 8)` resting and composer-open with no reply; `(8, 8 + 22 + replyH)` when a reply
+    is up — e.g. `(8, 150)` for a 240×120 reply; the old `(8, 206)` composer-open seat belongs to the
+    retired bottom-left/side-union box), so a
     row asserting "the window origin IS the anchor" would redden a correct implementation. The
     avatar's position is the user-observable and is invariant under either reading — see
     `## Discussion` for the coordination point the UI/UX section raises against the Architect's §E.3c.
@@ -155,29 +172,40 @@
       .opencode/tmp/3383/e2e/f3-<anchor>.png`). The avatar's on-screen top-left is window origin + the
       `avatar=` rect × scale.
   - **Expected — the BOX is DERIVED from the declared design constants, never copied from the report
-    and never from the code's own helper.** Operands (plan inputs, not runtime arithmetic):
-    `AVATAR_SM` 80 × 100, `REPLY_MARGIN` 8, `REPLY_AVATAR_CLEARANCE` 14, `COMPOSER_W` 400, and the
-    composer's declared resting height 92.
-    - **resting (avatar only):** `(80 + 2×8) × (100 + 2×8)` = **96 × 116**;
-    - **composer open:** `(max(80, 400) + 2×8) × (100 + 14 + 92 + 2×8)` = **416 × 222**, growing toward
-      the DECLARED WORST CASE **416 × 314** only when the textarea is at its declared maximum AND the
-      order-ticker row is up;
-    - the box is **never** the 314 ceiling while merely open, and **never the target's client rect** —
-      this spec forbids a full-target-size transparent sheet, which would swallow clicks meant for the
-      third-party app (the issue's own constraint, UI/UX §1).
+    and never from the code's own helper.** Operands (plan inputs, not runtime arithmetic; #3465
+    re-cut — the overlay avatar is 80×80, the composer sits BELOW and the reply ABOVE):
+    `AVATAR_SM` 80 × 80, `REPLY_MARGIN` 8, overlay reply placement offset 22 (clearance 14 + reserve
+    8), `COMPOSER_FACING_OFFSET` 14 (`max(COMPOSER_GAP 8, REPLY_AVATAR_CLEARANCE 14)`), `COMPOSER_W`
+    400, composer resting height 64 (ticker adds 24 + 4), reply base 240 × 120.
+    - **resting (avatar only):** `(80 + 2×8) × (80 + 2×8)` = **96 × 96**;
+    - **composer open (resting textarea):** `(max(80, 400) + 2×8) × (8 + 80 + 14 + 64 + 8)` =
+      **416 × 174**;
+    - **reply only:** `(max(80, 240) + 2×8) × (8 + 22 + 120 + 80 + 8)` = **256 × 238**;
+    - **reply + composer (resting):** `416 × (8 + 22 + 120 + 80 + 14 + 64 + 8)` = **416 × 316**;
+    - the DECLARED WORST CASE is **416 × 440** (reply + maxed 160 composer + ticker 28) and the host
+      ceiling is **576 × 440** (`OVERLAY_CEILING_SIZE`); the box is **never** the ceiling while merely
+      open, and **never the target's client rect** — this spec forbids a full-target-size transparent
+      sheet, which would swallow clicks meant for the third-party app (the issue's own constraint,
+      UI/UX §1). The UI/UX §1 example numbers (302/182) are a plan-input arithmetic point raised in
+      Discussion; use the declared formula operands above as the oracle and record the measured box.
   - **Expected — POSITION comes from an INDEPENDENT source (the target, not the overlay's report), and
     the clamp is the WORK-AREA clamp — never "inside the target":**
     (a) the avatar's screen top-left equals the TARGET's client-area origin
     (`invoke('hosting_screen_rect', {hostingId:'installed-<id>'})`) + the requested anchor (±2 px), so
     each arrival's avatar tracks ITS OWN anchor;
-    (b) the WINDOW origin equals that avatar top-left − the seat (`(8, 8)` resting), **clamped to the
+    (b) the WINDOW origin equals that avatar top-left − the REPORTED seat (`overlayAvatarSeat`; the
+    flat-rest seat is `(8, 8)`, and with a 240×120 reply it is `(8, 150)`; #3465 ST-2 — the host's
+    `window_origin` derives from the reported `avatar_seat_x`/`avatar_seat_y` in
+    `apply_surface_report` and `retrack_once`), **clamped to the
     target's monitor WORK AREA** — the host's `window_origin` / `clamp_box`
     (`infrastructure/companion_overlay.rs:345-399`), which keeps the whole box ON SCREEN within
     `[work.origin, work.origin + work.size − box]`.
     **A tall box at a LOW anchor may therefore extend ABOVE the target's client top, and that is the
-    SHIPPED CONTRACT, not a failure.** At this row's own anchors it is the expected reading: a 222-tall
-    open box at anchor (120, 80) needs 122 px above the avatar while the anchor leaves 80, so the box
-    overhangs the target's top edge by ~34 px while remaining inside the work area. **Do NOT assert
+    SHIPPED CONTRACT, not a failure.** At this row's own anchors it is the expected reading: a
+    reply-up box (256×238) at anchor (120, 80) needs 150 px above the avatar (8 margin + 22 + 120)
+    while the anchor leaves 80, so the box overhangs the target's top edge by ~70 px while remaining
+    inside the work area; a composer-only box grows BELOW the avatar and need not overhang the top.
+    **Do NOT assert
     containment inside the target's client rect** — the box is a SMALL owned surface that follows its
     PAINTED content, and the target's rect is the POSITIONING reference only (the same file's
     `window_origin` doc records that the window origin is never `rect.origin + anchor`).
@@ -191,12 +219,14 @@
     it inside the 8 px gutter. A report that changes box model without saying so would keep this row
     green on paper while moving the defect into the capture leg — record which box model the numbers
     came from.
-  - **One arithmetic reconciliation — record it, do not adjudicate it:** the declared resting composer
-    height (92) and the shipped helper `composerBoxHeight({textHeight: 64, hasSubjectRow: true,
-    hasTicker: false})` (`CompanionComposer.tsx:211-223`, `COMPOSER_PAD = 4`) differ by
-    `COMPOSER_PAD × 2 = 8`, so a correct build may measure **416 × 230** rather than 222. Record the
-    MEASURED box; a delta of exactly that 8 px is a DECLARED-DERIVATION VARIANCE for the Architect to
-    reconcile (a plan-input arithmetic point) — never a product FAIL, and never a silent pass.
+  - **One arithmetic reconciliation — record it, do not adjudicate it (#3465 re-cut):** the declared
+    resting composer height 64 and the shipped helper
+    `composerBoxHeight({textHeight: 56, hasTicker: false})` (`CompanionComposer.tsx`,
+    `COMPOSER_PAD = 4`; the context-row term is removed by ST-3) both give 64. If a build measures a
+    padding-inclusive text height a delta of exactly `COMPOSER_PAD × 2 = 8` may appear (e.g. 416×182
+    for the composer-only box). Record the MEASURED box; a delta of exactly that 8 px is a
+    DECLARED-DERIVATION VARIANCE for the Architect to reconcile (a plan-input arithmetic point) —
+    never a product FAIL, and never a silent pass.
   - **Control (FAIL):** a window fixed at the 576 × 314 ceiling while merely RESTING (it passes "drawn
     over the target" and blocks every click in that rectangle over the third-party app — UI/UX §1
     refuses it by name); a window sized to the TARGET's client rect (the forbidden sheet — it swallows
@@ -248,8 +278,8 @@
       overlay window origin (`hosting_screen_rect{hostingId:'companion-overlay'}`) + the report's
       `avatar=` rect × scale. *Fallback, disclosed:* the overlay window box's own centre lies inside the
       resting avatar (8 px gutter around an 80 × 100 avatar) — record which point was used;
-      (3) **read the transition** — the RESTING report line (96 × 116) and the composer-open `resized`
-      line (416 × 222) with their `rendered=` summaries, the `composer-focus` line, and a `Capture` of the
+      (3) **read the transition** — the RESTING report line (96 × 96, #3465 re-cut — was 96 × 116) and the composer-open `resized`
+      line (416 × 174 resting textarea, #3465 re-cut — was 416 × 222) with their `rendered=` summaries, the `composer-focus` line, and a `Capture` of the
       overlay (`-Action Capture -WindowLabel companion-overlay -OutPath
       .opencode/tmp/3383/e2e/f5-composer.png`; look at the image). The BOX CHANGE is the fresh `rendered=`
       reading: the facts ride the READY line only at FIRST PAINT and the RESIZED line only on a box change.
@@ -291,8 +321,10 @@
     exclusive with the live drive above (its own named gaps — the `visible(true)` creation variant and the
     avatar-landing leg — stay recorded there, not claimed here).
   - **Expected — the capture shows the overlay's composer OPEN and FOCUSED, and no other window's
-    composer.** The overlay's own viewport shows the composer card (its heading, the `Tell Fredo what to
-    change…` placeholder, the send control, the close `×`) with the avatar at the 8 px gutter, the textarea
+    composer.** The overlay's own viewport shows the CLEAN composer card (#3465 re-cut: the input row —
+    textarea with the `Tell Fredo what to change…` placeholder, Send, Close — below the 80×80 avatar,
+    NO target chip, bound badge or region toggle and no context band/heading) with the avatar at the
+    8 px gutter (seat from the report), the textarea
     FOCUSED and EMPTY, and NO launcher, Home or toast chrome; `main`'s DOM (readable) shows no
     `[data-testid="fredo-companion-composer"]` after the click. The real click landing on the OVERLAY's own
     hit target is this row's interactivity leg — the surface is visible AND receives the user's input.
@@ -355,16 +387,18 @@
     refused by serde and is a FAILED DRIVE, not evidence. Order matters (G-529): the unarmed leg runs
     BEFORE the armed one.
 
-- [ ] **F-7 [live] The built-in in-window path is unchanged and creates no overlay.**
-      Teleport to `app-wireframe`, to `terminal` and to `main` with the shipped global event (as
-      `companion-teleport-binding` F-1/F-12 drive it); read the window list, the avatar location and
-      the binding.
-  - **Expected:** the companion appears in the addressed window exactly as today;
+- [ ] **F-7 [live] The built-in in-window path is unchanged and creates no overlay; `main` is not a destination (#3465 re-cut).**
+      Teleport to `app-wireframe` and to `terminal` with the shipped global event (as
+      `companion-teleport-binding` F-1/F-30 drive it); also emit `companion-teleport {toWindow:'main',
+      x, y}` with Fredo hosted in an allowed window (#3465); read the window list, the avatar location
+      and the binding.
+  - **Expected:** the companion appears in the addressed ALLOWED window exactly as today;
     `tauri_manage_window list` shows NO `companion-overlay`; the event path records no binding (only
-    the gesture emitters call `recordTeleportBinding`).
+    the gesture emitters call `recordTeleportBinding`); the `toWindow:'main'` emit is INERT — no
+    companion moves, no overlay, nothing claims `main` (home is not a teleport destination).
   - **Control (FAIL):** a build that re-addresses EVERY teleport instead of only `installed-*`
     creates an overlay for an `app-*` destination — the companion renders in the overlay and the app
-    window stays empty.
+    window stays empty; a build that still accepts `toWindow:'main'` moves Fredo home.
   - **Edge:** assert the BEHAVIOUR (the companion arrives in that window), never byte identity — a
     byte-equality claim can be true while the path is broken (G-585).
 
@@ -732,16 +766,20 @@
       actually sees.
   - **Expected:** `bodyBackground === 'rgba(0, 0, 0, 0)'` (transparent — the third-party app shows
     through) WHILE `bodyBgToken` is NON-EMPTY (so `bg.surface` / `accent.border` still resolve inside
-    the cards); `avatarRect` is an 80 × 100 box at an 8 px gutter and the resting box is ~96 × 116; the
-    capture shows the avatar on transparency, the shipped composer card (`md` radius, 13 px/18 px
-    textarea, 11 px/16 px chips) and the shipped bubble (`14px` radius, 12 px text), with NO launcher
+    the cards); `avatarRect` is an **80 × 80** box at the reported seat / 8 px gutter and the resting
+    box is **96 × 96** (#3465 re-cut — was 80 × 100 / 96 × 116); the
+    capture shows the avatar on transparency, the CLEAN composer card (#3465 — Calm Column: `md`
+    radius, `dialog` shadow token, 13 px/18 px textarea, 11 px/16 px muted ticker, no context row/
+    chip/badge/region toggle; the companion suite's #3465 pin row F-384 governs the current design,
+    this row judges the overlay frame's transparency/no-launcher/no-toast) and the shipped bubble
+    (`14px` radius, 12 px text), with NO launcher
     and NO toast chrome; the window's own show/hide is INSTANT (no frame animation in the capture
     pair).
   - **fails if:** the body paints `--body-bg` (an opaque rectangle covering the third-party app — the
     defect that passes every functional row in this file), or `bodyBgToken` is empty (transparent
     because the theme never loaded), or a card renders a default Chakra radius/shadow/font stack
-    instead of the shipped values, or the resting box reads the 576 × 314 ceiling, or the avatar
-    renders at a size other than 80 × 100, or the capture shows launcher/toast chrome.
+    instead of the shipped values, or the resting box reads the 576 × 440 ceiling, or the avatar
+    renders at a size other than 80 × 80, or the capture shows launcher/toast chrome.
   - **Edge:** the body paint is set at FOUR sites in `ThemeProvider.tsx` (`:409`, `:428`, `:459`,
     `:520`) — the report's `bodyBackground` is the computed value at those sites, so a build that gates
     only one of them shows up as a non-transparent reading. The two halves are INDEPENDENT assertions:
@@ -866,37 +904,44 @@
     grants emit, this row is RE-CUT, never deleted (G-526).
 
 - [ ] **F-33 [seam] + [structural] + [live] The overlay's composer renders NO region/screen-scope
-      control and offers NO order Confirm — while a built-in window renders BOTH.**
+      control and offers NO order Confirm (#3465 re-cut: the region control is retired from the
+      composer EVERYWHERE; the mic + order-confirm gates stay identity-scoped, and the built-in
+      non-vacuity close runs in `app-wireframe` — the away composer's DOM is readable there; `main` no
+      longer hosts an away composer since home is not a teleport destination).**
       **`[seam]` half (the overlay's own report):** with the composer open and again in the reply state,
       read `regionControl=`, `micControl=` and `orderConfirm=` from the LATEST line carrying a
       `rendered=` summary in `telemetry_logs` (the READY line at first paint, the RESIZED line on a box
       change — opening the composer forces one). All three must be `false`; a `none` is **NOT
       MEASURED** (the surface did not report that fact), never a `false`.
-      **`[structural]` half (the shipped gates):** `read` the three identity gates —
-      `CompanionEntity.tsx:2775` (`voiceUsable={!isCompanionOverlayWindow() && …}`),
-      `:2802` (`regionControlAvailable={!isCompanionOverlayWindow()}`) and
-      `:2825` (`isCompanionOverlayWindow() ? null : <OrderConfirmation …>`).
-      **`[live]` NON-VACUITY close (a built-in window, where the DOM IS readable):** in `main` with the
-      composer open, assert `[data-testid="fredo-companion-composer-region"]` and the mic affordance
-      render; drive the order-shaped flow there
+      **`[structural]` half (the shipped gates):** `read` the remaining identity gates —
+      `CompanionEntity.tsx:2775` (`voiceUsable={!isCompanionOverlayWindow() && …}`) and
+      `:2825` (`isCompanionOverlayWindow() ? null : <OrderConfirmation …>`); record that the region
+      control/props were REMOVED with the retired control (ST-3), while the region store/component
+      unit suites stay green (not retired).
+      **`[live]` NON-VACUITY close (a built-in window, where the DOM IS readable):** teleport Fredo to
+      `app-wireframe` (allowed destination), open the away composer there, assert the mic affordance
+      (`[data-testid="fredo-companion-composer-hint-sr"]`) renders when voice is usable; drive the
+      order-shaped flow there
       (`tauri_ipc_emit_event` → `llm-skill-call { skill:'order', arguments:{ action:'wireframe.element.fill',
       arguments:{} } }`, the FALLBACK-F booking, `order-loop/smoke.md:10-12`, listener
       `useOrderSkillDispatch.ts:680`) and assert `[data-testid="fredo-order-confirmation"]` /
-      `-confirm` render. Add a `Capture` of the overlay's composer
+      `-confirm` render; assert NO `[data-testid="fredo-companion-composer-region"]` renders in ANY
+      window. Add a `Capture` of the overlay's composer
       (`-OutPath .opencode/tmp/3383/e2e/f33-composer.png`) showing no region toggle and no mic.
   - **Expected:** the overlay's report reads `regionControl: false`, `micControl: false`,
-    `orderConfirm: false`; the three source gates are present; the overlay's capture shows no region
-    toggle and no mic; and in `main` BOTH the region control AND the order confirmation DO render — so
-    the suppression is identity-scoped, not a global removal.
+    `orderConfirm: false`; the two source gates are present; the overlay's capture shows no region
+    toggle and no mic; and in `app-wireframe` the mic affordance AND the order confirmation DO render —
+    so the voice/confirm suppression is identity-scoped, not a global removal; the region control is
+    absent everywhere (retired by #3465) with the region store/component suites green.
   - **Control (FAIL):** an overlay that renders the region toggle calls an ungranted command
     (`capture_screen_region`) — a refusal at click time; an overlay that renders Confirm offers an
-    action it holds no grant to execute; a build that suppresses GLOBALLY reddens the close (neither
-    control renders in `main` either); a report that omits a boolean is a SUITE/NAME defect (see the
-    header's provenance note), not a product FAIL.
+    action it holds no grant to execute; a build that suppresses the mic/confirm GLOBALLY reddens the
+    close (neither renders in `app-wireframe` either); a report that omits a boolean is a SUITE/NAME
+    defect (see the header's provenance note), not a product FAIL.
   - **Edge:** if the order dialog does not appear in the built-in CONTROL leg either, the DRIVE failed
     (record it as such) — never the product. The `llm-skill-call` emit is the shipped execution channel,
     not a test-only seam. The overlay's three booleans come from the PRODUCT's report; the DOM read is
-    performed only where the DOM is readable (a built-in window).
+    performed only where the DOM is readable (a built-in app window).
 
 - [ ] **F-34 [structural] A STALE `companion_overlay_ready` generation cannot open the show gate.**
       Run `powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_overlay'`
@@ -1288,3 +1333,58 @@
     present in this block by construction: none of them is the row's premise, and `F-36` is the row
     that reads them on an actual drive. Re-draw the composer point before this run like every other
     drive (the ~60 s auto-hide bound is unchanged).
+
+---
+
+## #3465 extension — the stacked overlay box, 80×80 avatar and reported seat
+
+> **Spec #3465** re-derives the overlay geometry: avatar 80×80 1:1, box floor 96×96, ceiling 576×440,
+> stacked `overlayContentBox` (reply above / avatar / composer below), reply-aware
+> `overlayAvatarSeat({reply})`, required `avatarSeatX`/`avatarSeatY` on `companion_overlay_ready`, and
+> a `window_origin` derived from the REPORTED seat on both the resize and retrack paths. Row ids
+> **F-50…F-52 PROVISIONAL** at planning tip `4eaabe55` (G-549). Plan QA rows: Q-13…Q-17, Q-27.
+> **Tree condition:** served `spec/3465` build at the tested tip (live rows); tested commit
+> (structural).
+
+- [ ] **F-50 [structural] The stacked overlay box/seat contract holds across TS and Rust (with the re-derived constants).**
+      Read `replySurfaceLayout.ts` (`overlayContentBox` stacked formula, `overlayAvatarSeat` reply-aware
+      signature, `COMPOSER_SIDES` includes/prefers `below`, `COMPOSER_FACING_OFFSET`),
+      `overlaySurfaceReport.ts` (stacked box + sends required `avatarSeatX`/`avatarSeatY`),
+      `companion_overlay.rs` (`SurfaceReport`, `companion_overlay_ready` required `avatar_seat_x`/
+      `avatar_seat_y`, `window_origin` uses the REPORTED seat in `apply_surface_report` and
+      `retrack_once`, `OVERLAY_FLOOR_SIZE (96,96)`, `OVERLAY_CEILING_SIZE (576,440)`,
+      `OVERLAY_AVATAR_HEIGHT 80`); run the ST-2 pins
+      (`replySurfaceLayout.composer.test.ts`, `replySurfaceLayout.overlayBox.test.ts`,
+      `fredoAvatarSizes.test.ts`, `CompanionComposer.overlayBox.test.tsx`,
+      `FredoCompanion.overlayReport.test.tsx`) and the Rust module
+      (`powershell -File .opencode/scripts/cargo-isolated.ps1 -Verb test -ExtraArgs '--lib,companion_overlay'`).
+  - **Expected:** `overlayContentBox` follows the declared stacked formula (resting 96×96;
+    composer-only 416×174 at resting 64; reply-only 256×238; reply+composer 416×316; max 416×440;
+    ceiling 576×440 — record measured vs declared, ±8 padding variance noted per F-3);
+    `overlayAvatarSeat` reply-aware (no reply → `(8,8)`; 240×120 reply → `(8,150)`); the host receives
+    REQUIRED seat fields (an absent/optional seat is a schema fail) and derives the origin from the
+    reported seat on BOTH the resize and retrack paths; host constants equal the re-derived values;
+    every pin green with a non-zero executed count and the exit line quoted.
+  - **FAIL if:** the host still derives a bottom-left seat (`boxHeight − avatarH − gutter`), a seat
+    field is optional, a constant is the old 96×116 / 576×314 / 100, or a pin still asserts the old
+    side-union / 80×100 shape.
+- [ ] **F-51 [live] The avatar's screen point is fixed while the stacked box grows (arrival → composer → reply).**
+      On the installed-target path (F-1 fixture) at an anchor: read the overlay origin
+      (`hosting_screen_rect{hostingId:'companion-overlay'}`), the latest READY/RESIZED `width=`/`height=`
+      + `avatar=` rect, and a native Capture at (i) arrival (resting), (ii) composer open, (iii) a
+      reply displayed if reachable; repeat after one target Move.
+  - **Expected:** the avatar's screen top-left (origin + `avatar=` × scale) equals target origin +
+    anchor × scale (±2 px) at every state — it does NOT jump when the box grows (the host origin
+    follows the reported seat); the reported box grows to the stacked size (record exact numbers and
+    the ±8 variance); the Capture shows the reply ABOVE the avatar and the composer BELOW; the box
+    clamps inside the work area.
+  - **FAIL if:** the avatar jumps on the composer/reply open (origin computed from a stale seat), the
+    box is the old side-union shape, or the capture shows the composer above/beside the avatar.
+- [ ] **F-52 [structural] This suite's #3465 re-cut landed — no LIVE row asserts 80×100, 96×116, 416×222, 576×314, a 400 ms teleport, or `main` as a destination.**
+      Re-run the searches over `.opencode/tests/companion-overlay` for those literals (`80 × 100`,
+      `96 × 116`, `416 × 222`, `576 × 314`, `400`, `main`) and disposition every hit: a historical
+      PASS record / re-cut quoted old text / a control sentence / an unrelated meaning; a planted
+      occurrence control; record the completed count (ripgrep `grep` or `git grep`).
+  - **Expected:** NO live row asserts a retired literal; the re-cuts landed in place (F-1/F-3/F-5/F-7/
+    F-27/F-33 and R-5/R-6 in this suite). **FAIL if:** a surviving live claim asserts the old
+    geometry/destination, or the search did not complete.
