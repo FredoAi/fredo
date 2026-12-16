@@ -1994,24 +1994,17 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
 > gestures, presence lifecycle, persisted keys and the reply surface are NON-GOALS. R-1..R-116 remain
 > in force. **Verification policy: live.** Ranges read at tip `545d0d7` (PROVISIONAL per G-549).
 
-- [ ] **R-117 — the `COMPANION_COMPOSER_*` test ids stay on the SAME controls (AC-5).**
-  Read every id off the live composer DOM: `…-input` (textarea), `…-submit` (send), `…-dismiss`
-  (close), `…-target` (chip), `…-region` (toggle), `…-region-badge` (badge), `…-region-clear` (Clear).
-  **Expected:** each id marks the SAME control it named before the redesign; none moved, none dropped;
-  the pinned consumer suites (`CompanionComposer.test.tsx`, `CompanionComposer.region.test.tsx`,
-  `CompanionComposer.orderGesture.test.tsx`, `CompanionEntity.*`) stay green with their MEANING
-  unchanged. **FAIL if:** a shipped id is renamed, moved to a different control, or removed.
+- [ ] **R-117 (#3465 re-cut) — the RETAINED `COMPANION_COMPOSER_*` test ids stay on the SAME controls; the retired ids are absent.**
+  Read the live composer DOM for the retained ids: `…-input` (textarea), `…-submit` (send),
+  `…-dismiss` (close) + the ticker/undo ids; check the retired ids are ABSENT.
+  **Expected:** each RETAINED id marks the SAME control it named before the redesign; none moved, none
+  dropped; `…-target`, `…-region`, `…-region-badge`, `…-region-clear` and
+  `fredo-companion-composer-bound` do NOT render (retired by #3465); the re-cut consumer suites
+  (`CompanionComposer.test.tsx`, the absence suite `CompanionComposer.region.test.tsx`,
+  `CompanionComposer.orderGesture.test.tsx`, `CompanionEntity.*`) are green with their MEANING
+  unchanged. **FAIL if:** a retained id is renamed/moved/removed, or a retired id renders.
   **Mutation that MUST redden it:** move `…-submit` onto the close control → reddens.
-  - **Edge:** the scoped region (badge + Clear present, toggle absent).
-
-- [ ] **R-118 — the layout-independent hooks keep their meaning (AC-5 / REQ-5.2).**
-  Compare `data-composer-placement`, `data-composer-clearance`, `data-region-scope`, `data-region-rect`,
-  `data-order-capture` against their pre-change contracts.
-  **Expected:** each hook carries the same MEANING (placement ∈ ranking; clearance = rounded separation
-  ≥ 14; region scope + rect; capture state); the redesign adds no new meaning and drops none.
-  **FAIL if:** a hook is re-pointed at a different datum or a value semantics changes.
-  **Mutation that MUST redden it:** have `data-composer-clearance` read the raw float → reddens.
-  - **Edge:** each placement; the away overlay.
+  - **Edge:** the ticker row (Undo only on `done`).
 
 - [ ] **R-119 — send / close / subject semantics are behaviourally unchanged (REQ-5.3 parity).**
   Drive Enter (submit + clear), Shift+Enter (newline), Escape + close (dismiss), and an empty submit
@@ -2021,17 +2014,23 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   dispatches/blurs. **Mutation that MUST redden it:** swap the Enter/Shift+Enter branches → reddens.
   - **Edge:** IME composition; a trailing newline.
 
-- [ ] **R-120 — the placement algorithm + rank/bound constants are untouched.**
+- [ ] **R-120 (#3465 re-cut) — the placement acceptance rule + bound constants are untouched; the composer rank now allows/prefers `below`.**
   Read `computeComposerPlacement` / `acceptsComposerCandidate` and the constants
-  (`REPLY_AVATAR_CLEARANCE`, `COMPOSER_GAP`, `ORDER_TICKER_ROW_H`) in `replySurfaceLayout.ts`.
-  **Expected:** the ONE placement decision and its acceptance rule are logic-identical; the rank order
-  `above > right > left` (never `below`) is untouched; `REPLY_AVATAR_CLEARANCE` (14), `COMPOSER_GAP` (8)
-  and `ORDER_TICKER_ROW_H` (24) are UNCHANGED — only `COMPOSER_W`/`COMPOSER_H`/`COMPOSER_MAX_H` are
-  re-derived (AC-5), with their pinned suites re-pointed in the SAME change. **FAIL if:** a rank/bound
-  constant moves, or a pinned geometry suite is left asserting 96/`=== 120`.
-  **Mutation that MUST redden it:** move `REPLY_AVATAR_CLEARANCE` below 14 → F-326/R-120 redden.
-  - **Edge:** the `hasSubjectRow:false` branch retained for pure-function generality; `composerMaxHeight()`
-    (160/184) unchanged in shape.
+  (`REPLY_AVATAR_CLEARANCE`, `COMPOSER_GAP`, `ORDER_TICKER_ROW_H`, `COMPOSER_FACING_OFFSET`,
+  `COMPOSER_SIDES`) in `replySurfaceLayout.ts`.
+  **Expected:** the ONE placement decision and its acceptance rule (never intersect the avatar, keep
+  ≥ `REPLY_AVATAR_CLEARANCE` 14, stay in region, degrade by shrink/scroll) are logic-identical; the
+  COMPOSER rank is `below > above > right > left` (#3465 ST-2 — the old never-below rule is retired);
+  the away REPLY rank `above > right > left > below` is unchanged; `REPLY_AVATAR_CLEARANCE` (14),
+  `COMPOSER_GAP` (8) and `ORDER_TICKER_ROW_H` (24) are unchanged; new `COMPOSER_FACING_OFFSET = 14`
+  (`max(COMPOSER_GAP, REPLY_AVATAR_CLEARANCE)`); `COMPOSER_W` 400 / `COMPOSER_H` 64 / `COMPOSER_MAX_H`
+  160 unchanged; `composerBoxHeight` drops the `hasSubjectRow` term (resting 64; ticker 92; max 160;
+  max+ticker 188) — with the pinned suites re-pointed in the SAME change. **FAIL if:** the acceptance
+  rule/clearance moves, the composer rank still refuses `below`, or a pinned geometry suite is left
+  asserting the retired never-below / side-union shapes.
+  **Mutation that MUST redden it:** move `REPLY_AVATAR_CLEARANCE` below 14 → F-326/Q-13 redden;
+  remove `below` from `COMPOSER_SIDES` → F-325 reddens.
+  - **Edge:** `composerMaxHeight()` (160/184) unchanged in shape.
 
 ---
 
@@ -2113,3 +2112,59 @@ Verdict: **PASS** — the ST-8 entity fix releases the turn-scoped status on eve
   56×56 cells). Live geometry/theme half is recorded in the round's `## Tests Runs`.
 - **R-122 / R-123 live halves** are captured live after this suite commit and recorded in the
   round's `## Tests Runs` comment.
+
+---
+
+## #3465 extension — the apps-only teleport rule + the teleported companion redesign must not disturb the companion (G-136)
+
+> **Spec #3465** (revises #3285): teleport targets only application windows; the teleported composer
+> is the clean input surface (no context row); the away layout is the Calm Column stack (reply above,
+> avatar 80×80 1:1, composer below); teleport-out/in are 800 ms and motion-safe. R-1..R-124 remain in
+> force with the #3465 re-cuts applied above (R-117, R-120). Row ids **R-125…R-129** are
+> **PROVISIONAL** — read at planning tip `4eaabe55` (G-549). **Verification policy: live.**
+
+- [ ] **R-125 — the home/launcher companion and home avatar are UNCHANGED (non-goal).**
+  With the companion ON at the home seat in `main`: measure `.fredo-companion-avatar` /
+  `[data-avatar-render]` at **160×160** (1:1) and the launcher mascot/seat geometry; exercise single-click
+  joke, double-click TicTacToe, the seat presence lifecycle and the persisted `Fredo_companion_*` keys;
+  read `AVATAR_SEAT.home` (160×160, `FREDO_AVATAR_ASPECT_SQUARE`, size `home`). **Expected:** the home
+  seat renders 160×160 1:1, its gestures/presence/persisted keys are byte-equivalent to R-21/R-33/R-68,
+  no home-side control/content changes; only the AWAY avatar is re-proportioned (80×80, same 1:1
+  ratio). **FAIL if:** the home avatar's size/ratio/gestures move, or a home-side surface changes.
+  - **Mutation that MUST redden it:** change the home seat to 80×80 or 160×100 → reddens.
+- [ ] **R-126 — the clean composer preserves the retained controls, semantic hooks, voice gesture and submit path.**
+  In the away composer read the retained names/roles (`Tell Fredo what to change`, `Instruction for
+  Fredo`, `Send instruction`, `Close instruction box`, `Cancel dictation and close` while listening),
+  the retained testids/hooks (`…-input`, `…-submit`, `…-dismiss`, `data-composer-box`,
+  `data-composer-placement`, `data-composer-clearance`, `data-composer-surface`, `data-order-capture`;
+  ticker/Undo ids), hold-Space voice affordance (placeholder promise, `data-order-capture` states),
+  Enter/Shift+Enter/Escape behaviour, empty-submit no-op with focus retained, and the order ticker row
+  + Undo only on `done`. **Expected:** parity with R-119 / F-334 / F-330/F-331; the removed context row
+  leaves no tab stop and no copy; no `aria-live` region is added; no fourth platform chord or document
+  key listener. **FAIL if:** a retained control/name/hook/semantics changes, the hold-Space gesture
+  breaks, or a removed control is resurrected.
+- [ ] **R-127 — order execution, the safety gate, the binding record and the read/act legs are unchanged (non-goals).**
+  Read the binding record (`companion_binding_teleport`/`companion_binding_get`, `resolveComposerAddressee`,
+  `resolveTeleportLandingApp` kept), the submit grounding path, the safety gate/order execution and the
+  region STORE/component unit suites. **Expected:** binding record shape `{appId, hostingId}` unchanged
+  (no new field/persistence); `resolveComposerAddressee` is kept for the submit path (its unit pin
+  green); order execution, the action safety gate, target binding/reading/acting and the region
+  store/component are untouched (the region store/component remain in the tree — only the composer's
+  controls are removed, leaving no away-mode entry point; PO open question not adjudicated).
+  **FAIL if:** order execution/safety gate/read-act legs change, a binding field changes, or the region
+  store/component is deleted.
+- [ ] **R-128 — token contract, no new capability/command/dependency, and the docs are updated.**
+  Static-scan the touched UI files for new hardcoded `#hex`/`rgba(`/`rgb(`/`hsla(`/`var(--x)NN`; read
+  `capabilities/*.json`, `permissions/`, the compile command manifest, `Cargo.toml`; quote the
+  docs sentences (COPY rows Q-28a…e). **Expected:** zero NEW colour literal/alpha-append in the touched
+  lines; all colours theme tokens; no new capability/command/grant, no new Cargo/npm dependency, no new
+  testid, no new colour token; `docs/ARCHITECTURE.md`/`docs/FAQ.md` updated to the shipped facts
+  (apps-only teleport, clean composer, stacked layout, 80×80 1:1, 800 ms). **FAIL if:** a new colour
+  literal/token/capability/command/dependency appears or a doc still states a retired fact.
+- [ ] **R-129 — neighbouring suites run (do not duplicate).**
+  Run `.opencode/tests/companion-overlay/` (box/seat/80×80 re-cut rows; body transparency preserved),
+  `.opencode/tests/companion-teleport-binding/` (F-1…F-36 incl. the new home-refusal/return rows),
+  `.opencode/tests/avatar-motion/`, `.opencode/tests/fredo-avatar/` (overlay 80×80 1:1 rows),
+  `.opencode/tests/region-order/` (toggle rows re-cut to absence; store/component rows controls),
+  `.opencode/tests/navigation-retirement/` (F-177/F-176 chip clause re-cut), `.opencode/tests/app-intelligibility/`,
+  `.opencode/tests/installable-apps/`. **FAIL if:** any of them regresses.
