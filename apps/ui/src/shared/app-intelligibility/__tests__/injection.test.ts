@@ -489,14 +489,15 @@ describe('#3245-1 — orderSurfaceScope qualifies the count (R-2.4)', () => {
     expect(facts.orderSurfaceScope).toBe('host');
   });
 
-  it('(b) the SAME app after its production registration: 4 actions, non-empty digest, host', () => {
+  it('(b) the SAME app after its production registration: 14 actions, non-empty digest, host', () => {
     const factsBefore = factsFor({ appId: 'wireframe' });
     expect(factsBefore.orderActionCount).toBe(0);
 
     const dispose = registerWireframeOrderSurface();
     try {
       const factsAfter = factsFor({ appId: 'wireframe' });
-      expect(factsAfter.orderActionCount).toBe(4);
+      // Spec #3467: the Wireframe surface declares fourteen actions.
+      expect(factsAfter.orderActionCount).toBe(14);
       expect(factsAfter.orderSurfaceDigest).not.toBe(EMPTY_ORDER_SURFACE_DIGEST);
       expect(factsAfter.orderSurfaceScope).toBe('host');
     } finally {
@@ -527,11 +528,12 @@ describe('#3245-1 — orderSurfaceScope qualifies the count (R-2.4)', () => {
 
     const dispose = registerWireframeOrderSurface();
     try {
-      const declaresFour = factsFor({ appId: 'wireframe' });
-      expect(declaresFour.orderActionCount).toBe(4);
-      expect(declaresFour.orderActionCount).not.toBe(declaresNone.orderActionCount);
-      expect(declaresFour.orderSurfaceDigest).not.toBe(declaresNone.orderSurfaceDigest);
-      expect(declaresFour.orderSurfaceScope).toBe(declaresNone.orderSurfaceScope);
+      const declaresFourteen = factsFor({ appId: 'wireframe' });
+      // Spec #3467: the Wireframe surface declares fourteen actions.
+      expect(declaresFourteen.orderActionCount).toBe(14);
+      expect(declaresFourteen.orderActionCount).not.toBe(declaresNone.orderActionCount);
+      expect(declaresFourteen.orderSurfaceDigest).not.toBe(declaresNone.orderSurfaceDigest);
+      expect(declaresFourteen.orderSurfaceScope).toBe(declaresNone.orderSurfaceScope);
     } finally {
       dispose();
     }
@@ -552,12 +554,12 @@ describe('#3245-1 — orderSurfaceScope qualifies the count (R-2.4)', () => {
     expect(facts.orderSurfaceDigest).toBe(EMPTY_ORDER_SURFACE_DIGEST);
   });
 
-  it('a built-in app with four actions reads host with the declared count (the wiring leg)', () => {
+  it('a built-in app with fourteen actions reads host with the declared count (the wiring leg)', () => {
     const dispose = registerWireframeOrderSurface();
     try {
       const facts = factsFor({ appId: 'wireframe' });
       expect(facts.orderSurfaceScope).toBe('host');
-      expect(facts.orderActionCount).toBe(4);
+      expect(facts.orderActionCount).toBe(14);
     } finally {
       dispose();
     }

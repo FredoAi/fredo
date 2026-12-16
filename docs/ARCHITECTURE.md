@@ -1163,7 +1163,17 @@ The animated companion on the Home panel renders the **shared `FredoAvatar` comp
   classifying `unknown` still dominates — a `refused-unknown` run opens no dialog, runs nothing, and
   records every step `not-run` under the run's own verdict, so a failed lookup can never become a blind
   act. A run carries at most `ORDER_RUN_MAX_STEPS` = 8 steps; an over-long, unrenderable or empty run is
-  refused by name rather than narrowed to a renderable subset. A one-selection `dispatchOrderSelection`
+  refused by name rather than narrowed to a renderable subset. Wireframe's declared order surface now
+  exposes the app's real editing capabilities — extended from the original four-action demo to **14**
+  classified, executor-paired actions (`wireframe.selection.describe`, `wireframe.document.describe`,
+  `wireframe.document.compose`, `wireframe.element.add`, `wireframe.element.update`,
+  `wireframe.element.fill`, `wireframe.element.duplicate`, `wireframe.element.delete`,
+  `wireframe.element.toggleLock`, `wireframe.element.reorder`, `wireframe.group.create`,
+  `wireframe.group.ungroup`, `wireframe.page.setPreset`, `wireframe.document.new`) [NEW] — and
+  `wireframe.document.compose` (label `Compose layout`, risk `changing`, undoable) is the path for a
+  build of more than eight elements: ONE confirmed, gated step (the same one-gate confirmation as
+  every changing step) that commits the whole composed set as ONE entry in the app's own stale-safe
+  wireframe history, inside the unchanged `ORDER_RUN_MAX_STEPS` = 8 bound [NEW]. A one-selection `dispatchOrderSelection`
   with no turn open is its own ONE-step run — the shipped single order (the same sentence, gate and
   executor) — and emits no refusal. The run datum, its identity and its total renderability live in
   `shared/order/orderRun.ts`; the per-attempt record rides the turn's flight (`shared/order/orderFlight.ts`

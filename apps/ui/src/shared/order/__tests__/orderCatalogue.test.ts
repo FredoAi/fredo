@@ -173,7 +173,7 @@ describe('ST-1 — exact catalogue constants (binding names)', () => {
 });
 
 describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
-  it('projects Wireframe: host scope, 4 entries in declaration order, complete field set', () => {
+  it('projects Wireframe: host scope, 14 entries in declaration order, complete field set', () => {
     const catalogue = buildOrderCatalogue('wireframe', 'Wireframe');
 
     expect(catalogue.appId).toBe('wireframe');
@@ -181,8 +181,18 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
     expect(catalogue.scope).toBe('host');
     expect(catalogue.actions.map((entry) => entry.id)).toEqual([
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ]);
 
@@ -199,7 +209,15 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
       ]);
     }
 
-    const [describeAction, fill, del, newDocument] = catalogue.actions;
+    const byId = new Map(catalogue.actions.map((entry) => [entry.id, entry]));
+    const describeAction = byId.get('wireframe.selection.describe');
+    const fill = byId.get('wireframe.element.fill');
+    const del = byId.get('wireframe.element.delete');
+    const newDocument = byId.get('wireframe.document.new');
+    if (!describeAction || !fill || !del || !newDocument) {
+      throw new Error('expected the four preserved declarations in the catalogue');
+    }
+
     expect(describeAction.risk).toBe('read');
     expect(describeAction.undoable).toBe(false);
     expect(describeAction.consequence).toBeNull();
@@ -209,7 +227,10 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
     expect(fill.risk).toBe('changing');
     expect(fill.undoable).toBe(true);
     expect(fill.consequence).toBeNull();
-    expect(fill.args).toEqual(WIREFRAME_ORDER_SURFACE.actions[1].args);
+    const fillDeclaration = WIREFRAME_ORDER_SURFACE.actions.find(
+      (action) => action.id === 'wireframe.element.fill',
+    );
+    expect(fill.args).toEqual(fillDeclaration?.args);
     expect(fill.parameters).toEqual({
       type: 'object',
       properties: { elementId: { type: 'string' }, fill: { type: 'string' } },
@@ -237,6 +258,17 @@ describe('ST-1 — buildOrderCatalogue model (Q-11)', () => {
       type: 'object',
       properties: { preset: { type: 'string' } },
       required: [],
+    });
+
+    // The new compose declaration (Spec #3467) projects with its derived schema.
+    const compose = byId.get('wireframe.document.compose');
+    expect(compose?.label).toBe('Compose layout');
+    expect(compose?.risk).toBe('changing');
+    expect(compose?.undoable).toBe(true);
+    expect(compose?.parameters).toEqual({
+      type: 'object',
+      properties: { spec: { type: 'string' } },
+      required: ['spec'],
     });
   });
 
@@ -313,7 +345,7 @@ describe('ST-1 — orderCatalogueToolDefinitions (Q-11)', () => {
     const definitions: readonly AgentOrderToolDefinition[] =
       orderCatalogueToolDefinitions(catalogue);
 
-    expect(definitions).toHaveLength(4);
+    expect(definitions).toHaveLength(14);
     expect(definitions.map((definition) => definition.name)).toEqual(
       catalogue.actions.map((entry) => entry.id),
     );
@@ -348,7 +380,7 @@ describe('ST-1 — orderCatalogueToolDefinitions (Q-11)', () => {
 });
 
 describe('ST-1 — buildOrderCatalogueContext: header, action lines, RULE (Q-10, Q-37)', () => {
-  it('renders the Wireframe header, four complete action lines in declaration order and the RULE', () => {
+  it('renders the Wireframe header, fourteen complete action lines in declaration order and the RULE', () => {
     const text = buildOrderCatalogueContext(buildOrderCatalogue('wireframe', 'Wireframe'));
     const lines = text.split('\n');
 
@@ -356,8 +388,18 @@ describe('ST-1 — buildOrderCatalogueContext: header, action lines, RULE (Q-10,
     expect(lines).toEqual([
       'APP ACTION CATALOGUE (Wireframe / wireframe):',
       '- wireframe.selection.describe | label=Describe selection | risk=read | undoable=false | consequence=none | args=none | description=Read what is currently selected in the wireframe. Changes nothing.',
+      '- wireframe.document.describe | label=Read document | risk=read | undoable=false | consequence=none | args=none | description=Read the wireframe document: page preset and size, element count, every element id and type in document order, and every group id with its members. Changes nothing.',
+      '- wireframe.document.compose | label=Compose layout | risk=changing | undoable=true | consequence=none | args=spec:string(required) | description=Add a layout of elements in one step from a compact spec of semicolon-separated type or type:content items, e.g. "section:header;text:Shop;button:Buy". Undoable with the wireframe history.',
+      '- wireframe.element.add | label=Add element | risk=changing | undoable=true | consequence=none | args=type:string(required), content:string(optional), label:string(optional), placeholder:string(optional), preset:string(optional), shape:string(optional), iconId:string(optional), fill:string(optional), x:string(optional), y:string(optional), width:string(optional), height:string(optional), textStyle:string(optional), size:string(optional), align:string(optional), appearance:string(optional), border:string(optional), radius:string(optional), visible:string(optional) | description=Add one element of the given type to the wireframe with optional type-appropriate content, style and geometry. Undoable with the wireframe history.',
+      "- wireframe.element.update | label=Update element | risk=changing | undoable=true | consequence=none | args=elementId:string(required), content:string(optional), label:string(optional), placeholder:string(optional), x:string(optional), y:string(optional), width:string(optional), height:string(optional), visible:string(optional), textStyle:string(optional), size:string(optional), align:string(optional), appearance:string(optional), preset:string(optional), shape:string(optional), iconId:string(optional), fill:string(optional), border:string(optional), radius:string(optional) | description=Update one element's content, style, visibility or geometry; only fields valid for the element's type are accepted. Undoable with the wireframe history.",
       '- wireframe.element.fill | label=Fill element | risk=changing | undoable=true | consequence=none | args=elementId:string(required), fill:string(required) | description=Set the fill colour of one shape element. Undoable with the wireframe history.',
+      '- wireframe.element.duplicate | label=Duplicate element | risk=changing | undoable=true | consequence=none | args=elementId:string(required) | description=Duplicate one element beside the original and select the copy. Undoable with the wireframe history.',
       '- wireframe.element.delete | label=Delete element | risk=destructive | undoable=true | consequence=none | args=elementId:string(required) | description=Delete one element from the wireframe. Undoable with the wireframe history.',
+      '- wireframe.element.toggleLock | label=Toggle element lock | risk=changing | undoable=true | consequence=none | args=elementIds:string(required) | description=Flip the lock on the named elements (comma-separated ids). Undoable with the wireframe history.',
+      '- wireframe.element.reorder | label=Reorder elements | risk=changing | undoable=true | consequence=none | args=elementIds:string(required), direction:string(required) | description=Move the named elements (comma-separated ids) one step forward or backward in stacking order. Undoable with the wireframe history.',
+      '- wireframe.group.create | label=Group elements | risk=changing | undoable=true | consequence=none | args=elementIds:string(required) | description=Group two or more named elements (comma-separated ids) into one group. Undoable with the wireframe history.',
+      '- wireframe.group.ungroup | label=Ungroup elements | risk=changing | undoable=true | consequence=none | args=groupIds:string(required) | description=Ungroup the named groups (comma-separated ids), keeping their members in place. Undoable with the wireframe history.',
+      '- wireframe.page.setPreset | label=Set page preset | risk=changing | undoable=true | consequence=none | args=preset:string(required) | description=Set the page to a named preset (desktop, tablet or phone) with its exact dimensions. Undoable with the wireframe history.',
       '- wireframe.document.new | label=Create a new document | risk=destructive | undoable=false | consequence=The current unsaved wireframe is discarded and cannot be recovered with undo. | args=preset:string(optional) | description=Replace the whole wireframe with an empty new document. This cannot be undone.',
       'RULE: Select ONLY an action id listed above in the order skill. If no listed action can carry out the request, say plainly that Wireframe cannot do that and call the order skill for nothing.',
     ]);
@@ -365,12 +407,46 @@ describe('ST-1 — buildOrderCatalogueContext: header, action lines, RULE (Q-10,
     // Declaration order is the rendered order (ids appear in increasing index).
     const indexes = [
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ].map((id) => text.indexOf(`- ${id} |`));
     expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
     expect(indexes.every((value) => value >= 0)).toBe(true);
+  });
+
+  it('R-2h: the Wireframe catalogue renders all 14 declared ids with NO truncation marker within 8192 bytes', () => {
+    const catalogue = buildOrderCatalogue('wireframe', 'Wireframe');
+    const text = buildOrderCatalogueContext(catalogue);
+    const bytes = utf8ByteLength(text);
+
+    // The budget is a real bound: measure the rendered bytes and print them.
+    console.info(`[catalogue bytes #3467] wireframe=${bytes} max=${ORDER_CATALOGUE_MAX_BYTES}`);
+    expect(bytes).toBeLessThanOrEqual(ORDER_CATALOGUE_MAX_BYTES);
+    expect(text).not.toContain(ORDER_CATALOGUE_TRUNCATED_PREFIX);
+
+    const declaredIds = WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id);
+    expect(declaredIds).toHaveLength(14);
+    for (const id of declaredIds) expect(text).toContain(`- ${id} |`);
+    // Each id appears exactly once (no repeat, no omission).
+    const shown = text.split('\n').filter((line) => line.startsWith('- '));
+    expect(shown).toHaveLength(14);
+    expect(shown.map((line) => line.slice(2, line.indexOf(' |')))).toEqual(declaredIds);
+
+    // Tool definitions: one per declared action, name === id.
+    const definitions = orderCatalogueToolDefinitions(catalogue);
+    expect(definitions).toHaveLength(14);
+    expect(definitions.map((definition) => definition.name)).toEqual(declaredIds);
   });
 
   it('renders the terminal message with its own app name and TWO action lines', () => {

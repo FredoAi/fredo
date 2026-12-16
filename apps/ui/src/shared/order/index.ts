@@ -129,14 +129,38 @@ export type { OrderDecision, OrderUncertaintyReason } from './orderDecision';
 export {
   WIREFRAME_DELETE_ACTION,
   WIREFRAME_DESCRIBE_ACTION,
+  WIREFRAME_DOCUMENT_COMPOSE_ACTION,
+  WIREFRAME_DOCUMENT_DESCRIBE_ACTION,
+  WIREFRAME_ELEMENT_ADD_ACTION,
+  WIREFRAME_ELEMENT_DUPLICATE_ACTION,
+  WIREFRAME_ELEMENT_REORDER_ACTION,
+  WIREFRAME_ELEMENT_TOGGLE_LOCK_ACTION,
+  WIREFRAME_ELEMENT_UPDATE_ACTION,
   WIREFRAME_FILL_ACTION,
+  WIREFRAME_GROUP_CREATE_ACTION,
+  WIREFRAME_GROUP_UNGROUP_ACTION,
   WIREFRAME_NEW_DOCUMENT_ACTION,
   WIREFRAME_ORDER_EXECUTORS,
   WIREFRAME_ORDER_SURFACE,
+  WIREFRAME_PAGE_SET_PRESET_ACTION,
   registerWireframeOrderSurface,
   runWireframeOrder,
 } from './wireframeOrderSurface';
 export type { WireframeOrderExecutor, WireframeOrderOutcome } from './wireframeOrderSurface';
+
+/**
+ * Spec #3467 ST-3 — the compose-spec grammar (`wireframe.document.compose`):
+ * the exported bounds, the fail-closed parser and its item/result types.
+ */
+export {
+  WIREFRAME_COMPOSE_MAX_ITEMS,
+  WIREFRAME_COMPOSE_MAX_SPEC_CHARS,
+  parseWireframeComposeItems,
+} from './wireframeComposeSpec';
+export type {
+  WireframeComposeItem,
+  WireframeComposeParseResult,
+} from './wireframeComposeSpec';
 
 /**
  * The GATE (ST-5) and UNDO (ST-6) are exported here too, because a consumer that

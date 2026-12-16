@@ -304,9 +304,10 @@ describe('F-RM-2 — `runFingerprint` is the SHIPPED digest over the ORDERED lis
     const surface = readOrderSurface(APP_ID);
     expect(surface, 'the shipped Wireframe surface must be registered').not.toBeNull();
     // Non-vacuity: the population is the product's own declaration table, and it
-    // must be exactly the shipped four (a zero population is a FAILED DRIVE).
+    // must be exactly the shipped fourteen (Spec #3467; a zero population is a
+    // FAILED DRIVE).
     expect(surface?.actions.length).toBe(WIREFRAME_ORDER_SURFACE.actions.length);
-    expect(surface?.actions.length).toBe(4);
+    expect(surface?.actions.length).toBe(14);
 
     const sharedArgs = { elementId: 'e-1', fill: 'accent', preset: 'desktop' };
     const singles = new Set<string>();
@@ -319,9 +320,9 @@ describe('F-RM-2 — `runFingerprint` is the SHIPPED digest over the ORDERED lis
       runs.add(run);
     }
     // The inequality is not an artefact of collisions: both spaces are injective
-    // over the four members.
-    expect(singles.size).toBe(4);
-    expect(runs.size).toBe(4);
+    // over the fourteen members.
+    expect(singles.size).toBe(14);
+    expect(runs.size).toBe(14);
   });
 
   it('the reserved lane is UNREACHABLE: `assertDeclarable` refuses the blank action id', () => {

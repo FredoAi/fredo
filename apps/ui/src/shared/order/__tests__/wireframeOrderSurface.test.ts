@@ -1,11 +1,12 @@
 /**
- * Spec #3243 ST-4 — Wireframe's four declarations and their STALE-SAFE undo.
+ * Spec #3243 ST-4 — Wireframe's declared order surface and its STALE-SAFE undo
+ * (extended to the fourteen-action surface by Spec #3467 ST-2/ST-3).
  *
  * The load-bearing pins here are the G-520 ones:
  *
- *  - the four declarations are asserted by ID and by CLASS SHAPE (one `read`,
- *    one `changing`+undoable, one `destructive`+undoable, one
- *    `destructive`+NOT-undoable with a consequence), so dropping one reddens;
+ *  - the fourteen declarations are asserted by ID and by CLASS SHAPE (read /
+ *    changing+undoable / destructive+undoable / destructive+NOT-undoable with a
+ *    consequence), so dropping one reddens;
  *  - the fill/delete executors are read through the DOCUMENT (the element's
  *    `fill`, the element's presence), never through the registry's own report;
  *  - the undo is proved STALE-SAFE: after the user's own later edit the order's
@@ -71,12 +72,22 @@ function fillOf(id: string): string | null {
   return element.fill;
 }
 
-describe('wireframeOrderSurface — exactly FOUR declared actions, one per class shape', () => {
-  it('declares exactly the four bound ids, in order', () => {
+describe('wireframeOrderSurface — the fourteen declared actions (extended in Spec #3467)', () => {
+  it('declares exactly the fourteen bound ids, in binding declaration order', () => {
     expect(WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id)).toEqual([
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ]);
   });
@@ -109,8 +120,18 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
       WIREFRAME_ORDER_SURFACE.actions.map((action) => [action.id, action.risk, action.undoable]),
     ).toEqual([
       ['wireframe.selection.describe', 'read', false],
+      ['wireframe.document.describe', 'read', false],
+      ['wireframe.document.compose', 'changing', true],
+      ['wireframe.element.add', 'changing', true],
+      ['wireframe.element.update', 'changing', true],
       ['wireframe.element.fill', 'changing', true],
+      ['wireframe.element.duplicate', 'changing', true],
       ['wireframe.element.delete', 'destructive', true],
+      ['wireframe.element.toggleLock', 'changing', true],
+      ['wireframe.element.reorder', 'changing', true],
+      ['wireframe.group.create', 'changing', true],
+      ['wireframe.group.ungroup', 'changing', true],
+      ['wireframe.page.setPreset', 'changing', true],
       ['wireframe.document.new', 'destructive', false],
     ]);
   });
@@ -141,7 +162,7 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
   it('registers under the Wireframe app id and classifies each declared action', () => {
     const dispose = registerWireframeOrderSurface();
     expect(listOrderSurfaceAppIds()).toContain(WIREFRAME_APP_ID);
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
     expect(classifyOrder(WIREFRAME_APP_ID, WIREFRAME_DESCRIBE_ACTION.id).risk).toBe('read');
     expect(classifyOrder(WIREFRAME_APP_ID, WIREFRAME_FILL_ACTION.id).undoable).toBe(true);
     expect(classifyOrder(WIREFRAME_APP_ID, WIREFRAME_DELETE_ACTION.id).risk).toBe('destructive');
@@ -190,7 +211,7 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
     // The stale disposer is a NO-OP: it must not clear the live surface.
     disposeFirst();
     expect(listOrderSurfaceAppIds()).toContain(WIREFRAME_APP_ID);
-    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(4);
+    expect(readOrderSurface(WIREFRAME_APP_ID)?.actions).toHaveLength(14);
 
     // The current disposer still works.
     disposeSecond();
@@ -199,7 +220,7 @@ describe('wireframeOrderSurface — exactly FOUR declared actions, one per class
 });
 
 describe('wireframeOrderSurface — the executor record is EXHAUSTIVE over declared ids (R-4a)', () => {
-  it('declared ids and executor keys are set-EQUAL in BOTH directions (4 and 4)', () => {
+  it('declared ids and executor keys are set-EQUAL in BOTH directions (14 and 14)', () => {
     // One direction is not enough: a declaration with no executor is an action
     // Fredo advertises and cannot carry out; an executor key with no declaration
     // is a mechanism nothing can reach. Both are counted here, and both are
@@ -207,8 +228,8 @@ describe('wireframeOrderSurface — the executor record is EXHAUSTIVE over decla
     const declared = WIREFRAME_ORDER_SURFACE.actions.map((action) => action.id);
     const executorIds = Object.keys(WIREFRAME_ORDER_EXECUTORS);
 
-    expect(declared).toHaveLength(4);
-    expect(executorIds).toHaveLength(4);
+    expect(declared).toHaveLength(14);
+    expect(executorIds).toHaveLength(14);
 
     // Direction 1 — every declaration has its shipped mechanism.
     expect(declared.filter((id) => !executorIds.includes(id))).toEqual([]);
@@ -217,7 +238,7 @@ describe('wireframeOrderSurface — the executor record is EXHAUSTIVE over decla
     expect([...executorIds].sort()).toEqual([...declared].sort());
   });
 
-  it('the declared-id UNION is exactly those four ids (the key domain is not a second list)', () => {
+  it('the declared-id UNION is exactly those fourteen ids (the key domain is not a second list)', () => {
     // Compile-time half of AC4: `WIREFRAME_ORDER_EXECUTORS` is declared
     // `Readonly<Record<WireframeOrderActionId, WireframeOrderExecutor>>`, so a
     // union member with no key fails `pnpm --filter @fredo/ui typecheck` — the
@@ -226,8 +247,18 @@ describe('wireframeOrderSurface — the executor record is EXHAUSTIVE over decla
     // declaration carries.
     const unionIds: readonly WireframeOrderActionId[] = [
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ];
     expect([...unionIds].sort()).toEqual(

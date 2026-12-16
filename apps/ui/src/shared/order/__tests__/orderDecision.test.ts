@@ -10,9 +10,10 @@
  *      ONE copy source's output over the app's own declared labels, in
  *      declaration order (R-2a).
  *   3. **The question is composed by the shipped join rule** — three labels then
- *      `(and 1 more)` on the four-action Wireframe, never a four-item list. The
- *      pinned literal is the RULE'S OUTPUT (API Contracts §4's illustrative
- *      sentence is not producible, so pinning it would fail a correct build).
+ *      `(and 11 more)` on the fourteen-action Wireframe (Spec #3467), never a
+ *      fourteen-item list. The pinned literal is the RULE'S OUTPUT (API
+ *      Contracts §4's illustrative sentence is not producible, so pinning it
+ *      would fail a correct build).
  *   4. **An unanswerable miss still REFUSES**, with the reason that says why: an
  *      app declaring no actions, a declaration that resolves but cannot be
  *      classified, and an ungrounded/blank target. A question with zero
@@ -42,8 +43,23 @@ import {
 
 const APP_ID = 'wireframe';
 const APP_NAME = 'Wireframe';
-/** The four DECLARED labels, in declaration (offer) order. */
-const DECLARED_LABELS = ['Describe selection', 'Fill element', 'Delete element', 'Create a new document'];
+/** The fourteen DECLARED labels, in declaration (offer) order (Spec #3467). */
+const DECLARED_LABELS = [
+  'Describe selection',
+  'Read document',
+  'Compose layout',
+  'Add element',
+  'Update element',
+  'Fill element',
+  'Duplicate element',
+  'Delete element',
+  'Toggle element lock',
+  'Reorder elements',
+  'Group elements',
+  'Ungroup elements',
+  'Set page preset',
+  'Create a new document',
+];
 
 /** The one action id the shipped Wireframe does NOT declare. */
 const UNRESOLVED_ID = 'wireframe.no.such.action';
@@ -86,9 +102,9 @@ describe('resolveOrderDecision — the SURE path is untouched (R-2b / F-C10)', (
     }
   });
 
-  it('the four declared ids are the shipped surface (the population this control reads)', () => {
+  it('the fourteen declared ids are the shipped surface (the population this control reads)', () => {
     // Non-vacuity: the control above would also pass over an EMPTY loop.
-    expect(WIREFRAME_ORDER_SURFACE.actions).toHaveLength(4);
+    expect(WIREFRAME_ORDER_SURFACE.actions).toHaveLength(14);
   });
 
   it('the decision call moves no gate verdict and mints/consumes nothing (R-2b)', () => {
@@ -131,16 +147,16 @@ describe('resolveOrderDecision — the ASKABLE miss asks (R-2a / F-C7)', () => {
     expect(question).toBe(question.trim());
   });
 
-  it('the sentence names THREE labels then "(and 1 more)" — the join rule cannot produce four', () => {
+  it('the sentence names THREE labels then "(and 11 more)" — the join rule cannot produce fourteen', () => {
     const { question } = expectAsk(resolveOrderDecision(invocationFor(UNRESOLVED_ID), APP_NAME));
     expect(question).toBe(
       "I'm not sure which action you mean in Wireframe. Did you mean: " +
-        'Describe selection, Fill element, or Delete element (and 1 more)?',
+        'Describe selection, Read document, or Compose layout (and 11 more)?',
     );
-    // The four-item list is NOT the rule's output: the last declared label is
-    // summarised, never spelled out.
+    // The fourteen-item list is NOT the rule's output: the remaining declared
+    // labels are summarised, never spelled out.
     expect(question).not.toContain('Create a new document');
-    expect(question).toContain('(and 1 more)');
+    expect(question).toContain('(and 11 more)');
   });
 
   it('an id differing only by case or surrounding whitespace is still an askable miss', () => {

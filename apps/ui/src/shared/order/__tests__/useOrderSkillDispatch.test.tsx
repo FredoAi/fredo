@@ -380,19 +380,30 @@ describe('R-6d — fail closed', () => {
     expect(outcome.kind).toBe('ask');
     if (outcome.kind !== 'ask') throw new Error('expected an ask');
     const question = outcome.question;
-    // The ONE copy source's output over the app's declared labels, in order.
+    // The ONE copy source's output over the app's declared labels, in order
+    // (Spec #3467: the Wireframe surface now declares fourteen actions).
     expect(question).toBe(
       orderAskWhichActionReply('Wireframe', [
         'Describe selection',
+        'Read document',
+        'Compose layout',
+        'Add element',
+        'Update element',
         'Fill element',
+        'Duplicate element',
         'Delete element',
+        'Toggle element lock',
+        'Reorder elements',
+        'Group elements',
+        'Ungroup elements',
+        'Set page preset',
         'Create a new document',
       ]),
     );
     expect(question.startsWith("I'm not sure which action you mean in Wireframe.")).toBe(true);
     expect(question.endsWith('?')).toBe(true);
-    // The join rule's cap: three labels then "(and 1 more)" — never four.
-    expect(question).toContain('(and 1 more)');
+    // The join rule's cap: three labels then "(and 11 more)" — never fourteen.
+    expect(question).toContain('(and 11 more)');
     expect(question).not.toContain('Create a new document');
     // …and it is not the refusal: the user can tell the two apart by words.
     expect(question).not.toContain("can't carry out");

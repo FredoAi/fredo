@@ -11,10 +11,11 @@
  *  - the per-action TABLE is DERIVED through `classifyOrderAction`: the flip
  *    control below moves a row when a supplied declaration's `risk` moves, which
  *    a hand-written table could not do;
- *  - COVERAGE is total: 4 of 4 declared, 4 of 4 executors, 1 app — and the
- *    assertion throws for an executor with no declaration, a declaration with no
- *    executor, an unclassified declaration, and an EMPTY registry (a zero
- *    population is a failed drive, never a pass);
+ *  - COVERAGE is total: 14 of 14 declared (the Spec #3467 Wireframe surface),
+ *    14 of 14 executors, 1 app — and the assertion throws for an executor with
+ *    no declaration, a declaration with no executor, an unclassified
+ *    declaration, and an EMPTY registry (a zero population is a failed drive,
+ *    never a pass);
  *  - `unknown` is a verdict: the negative leg proves the classifier still speaks
  *    it, so "no row reads unknown" cannot be satisfied by a classifier that
  *    never produces it.
@@ -165,19 +166,39 @@ describe('orderClassification — the model is one row per class, `read` bound t
 /* ------------------------------------------------------------------------- */
 
 describe('orderClassification — the per-action table is DERIVED from the declarations', () => {
-  it('yields the shipped FOUR rows in declaration order, with the bound classes', () => {
+  it('yields the shipped FOURTEEN rows in declaration order, with the bound classes', () => {
     const rows = orderClassificationTable(WIREFRAME_APP_ID, WIREFRAME_ORDER_SURFACE);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(14);
     expect(rows.map((row) => [row.actionId, row.risk, row.undoable])).toEqual([
       ['wireframe.selection.describe', 'read', false],
+      ['wireframe.document.describe', 'read', false],
+      ['wireframe.document.compose', 'changing', true],
+      ['wireframe.element.add', 'changing', true],
+      ['wireframe.element.update', 'changing', true],
       ['wireframe.element.fill', 'changing', true],
+      ['wireframe.element.duplicate', 'changing', true],
       ['wireframe.element.delete', 'destructive', true],
+      ['wireframe.element.toggleLock', 'changing', true],
+      ['wireframe.element.reorder', 'changing', true],
+      ['wireframe.group.create', 'changing', true],
+      ['wireframe.group.ungroup', 'changing', true],
+      ['wireframe.page.setPreset', 'changing', true],
       ['wireframe.document.new', 'destructive', false],
     ]);
     expect(rows.map((row) => row.label)).toEqual([
       'Describe selection',
+      'Read document',
+      'Compose layout',
+      'Add element',
+      'Update element',
       'Fill element',
+      'Duplicate element',
       'Delete element',
+      'Toggle element lock',
+      'Reorder elements',
+      'Group elements',
+      'Ungroup elements',
+      'Set page preset',
       'Create a new document',
     ]);
     for (const row of rows) {
@@ -232,7 +253,7 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
     registerWireframeOrderSurface();
   });
 
-  it('reports 4 of 4 declared, 4 of 4 executors, 1 app (the executed count)', () => {
+  it('reports 14 of 14 declared, 14 of 14 executors, 1 app (the executed count)', () => {
     const report = assertOrderCoverageTotal();
     // Spec #3291 ST-4 — the WHOLE report, re-cut to the extended field list (the
     // ordered field list IS the contract). Deliberately `toEqual`, never
@@ -240,8 +261,8 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
     // invariant, and a matcher that ignored a new field would delete it.
     expect(report).toEqual({
       apps: [WIREFRAME_APP_ID],
-      declared: 4,
-      classified: 4,
+      declared: 14,
+      classified: 14,
       unclassified: [],
       orphans: [],
       exempt: [
@@ -252,9 +273,9 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
       installedPopulation: 'not-observed',
       installedFailures: [],
     });
-    // "4 of 4 executors" — the census half of the report, stated explicitly
+    // "14 of 14 executors" — the census half of the report, stated explicitly
     // because the report itself carries orphans rather than a count.
-    expect(Object.keys(WIREFRAME_ORDER_EXECUTORS)).toHaveLength(4);
+    expect(Object.keys(WIREFRAME_ORDER_EXECUTORS)).toHaveLength(14);
   });
 
   it('readOrderCoverage() returns the SAME report without throwing (diagnosable)', () => {
@@ -263,7 +284,7 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
 
   it('every declared action has exactly ONE class, and none of them is unknown', () => {
     const rows = orderClassificationTable(WIREFRAME_APP_ID, WIREFRAME_ORDER_SURFACE);
-    expect(new Set(rows.map((row) => row.actionId)).size).toBe(4);
+    expect(new Set(rows.map((row) => row.actionId)).size).toBe(14);
     for (const row of rows) {
       expect(ORDER_RISK_CLASSES as readonly string[]).toContain(row.risk);
       expect(row.risk).not.toBe('unknown');
@@ -282,7 +303,7 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
     expect(classifyOrderAction(bypassed)).toBe(unknownOrderClassification());
   });
 
-  it('MUTATION CONTROL: dropping a declaration reads declared:3 and a non-empty orphans', () => {
+  it('MUTATION CONTROL: dropping a declaration reads declared:13 and a non-empty orphans', () => {
     const three: FredoOrderSurface = {
       actions: WIREFRAME_ORDER_SURFACE.actions.filter(
         (declaration) => declaration.id !== WIREFRAME_DELETE_ACTION.id,
@@ -292,8 +313,8 @@ describe('orderClassification — coverage is TOTAL over the shipped population'
     // unpaired — the half a declaration-only count cannot see.
     registerOrderSurface(WIREFRAME_APP_ID, three);
     const report = readOrderCoverage();
-    expect(report.declared).toBe(3);
-    expect(report.classified).toBe(3);
+    expect(report.declared).toBe(13);
+    expect(report.classified).toBe(13);
     expect(report.orphans).toEqual([{ appId: WIREFRAME_APP_ID, actionId: WIREFRAME_DELETE_ACTION.id }]);
     expect(() => assertOrderCoverageTotal()).toThrow(OrderCoverageError);
   });
@@ -420,15 +441,14 @@ describe('Spec #3291 F-12 — the exemption datum is DECLARED, and the terminal 
     expect(report.declared).toBe(
       WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length,
     );
-    // The pinned reading, beside the derived one. The plan recorded `5` from a
-    // reading of main at `57fc9113`; #3421's `terminal.read_output` (`e5dea3c`,
-    // "Spec #3421 ST-1") landed before this spec branch was cut, so the terminal
-    // now declares TWO actions and the shipped built-in population is 6. The
-    // PROPERTY this pin protects is unchanged: the installed population must never
-    // leak into the built-in count (Assertion: installed population is added only
-    // by `registerInstalledOrderSurface`).
-    expect(report.declared).toBe(6);
-    expect(report.classified).toBe(6);
+    // The pinned reading, beside the derived one. Spec #3467 extended Wireframe
+    // from 4 to 14 actions, so with the terminal's TWO actions the shipped
+    // built-in population is 16 (14 + 2). The PROPERTY this pin protects is
+    // unchanged: the installed population must never leak into the built-in
+    // count (Assertion: installed population is added only by
+    // `registerInstalledOrderSurface`).
+    expect(report.declared).toBe(16);
+    expect(report.classified).toBe(16);
     expect(report.unclassified).toEqual([]);
     expect(report.orphans).toEqual([]);
     expect(() => assertOrderCoverageTotal()).not.toThrow();

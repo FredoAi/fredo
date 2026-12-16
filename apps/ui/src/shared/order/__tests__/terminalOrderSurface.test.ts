@@ -307,7 +307,7 @@ describe('terminalOrderSurface — the DECLARED ACTION SET (REQ-W1 / R-1)', () =
 /* ------------------------------------------------------------------------- */
 
 describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/REQ-W2 / R-1b)', () => {
-  it('reports 6 declared / 6 classified and NO orphan in either direction', () => {
+  it('reports 16 declared / 16 classified and NO orphan in either direction', () => {
     registerWireframeOrderSurface();
     registerTerminalOrderSurface();
 
@@ -320,12 +320,12 @@ describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/RE
         `orphans=${report.orphans.length} terminalCensusKeys=${Object.keys(TERMINAL_ORDER_EXECUTORS).join(',')}`,
     );
     // The population DERIVED from the two mounts' own declarations (non-vacuity),
-    // and the pinned reading beside it: wireframe's 4 + terminal's 2.
+    // and the pinned reading beside it: wireframe's 14 (Spec #3467) + terminal's 2.
     expect(report.declared).toBe(
       WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length,
     );
-    expect(report.declared).toBe(6);
-    expect(report.classified).toBe(6);
+    expect(report.declared).toBe(16);
+    expect(report.classified).toBe(16);
     expect(report.unclassified).toEqual([]);
     expect(report.orphans).toEqual([]);
     expect(report.apps).toContain('terminal');
@@ -338,7 +338,7 @@ describe('terminalOrderSurface — coverage is TOTAL with BOTH mounts (REQ-W1/RE
     expect(Object.keys(TERMINAL_ORDER_EXECUTORS)).toContain('terminal.read_output');
 
     // The assertion itself passes and returns the same population.
-    expect(assertOrderCoverageTotal().declared).toBe(6);
+    expect(assertOrderCoverageTotal().declared).toBe(16);
   });
 
   it('REDDENS direction 2: a declaration with no executor is an orphan', () => {
@@ -406,7 +406,7 @@ describe('terminalOrderSurface — the declared-set boundary reddens in BOTH dir
     expect(reading.paired).toBe(true);
   });
 
-  it('a THIRD declaration reddens: declared reads 7 and the census no longer pairs', () => {
+  it('a THIRD declaration reddens: declared reads 17 and the census no longer pairs', () => {
     registerWireframeOrderSurface();
     // The product's own surface with one extra terminal declaration, registered
     // through the shipped machinery — so the control exercises the REAL reading
@@ -419,18 +419,18 @@ describe('terminalOrderSurface — the declared-set boundary reddens in BOTH dir
     });
     registerOrderExecutors('terminal', TERMINAL_ORDER_EXECUTORS);
 
-    expect(readOrderCoverage().declared).toBe(7);
+    expect(readOrderCoverage().declared).toBe(17);
     expect(terminalSetReading().paired).toBe(false);
     expect(() => assertOrderCoverageTotal()).toThrow(/terminal\.third/);
   });
 
-  it('a REMOVED declaration reddens: declared reads 5 and the census no longer pairs', () => {
+  it('a REMOVED declaration reddens: declared reads 15 and the census no longer pairs', () => {
     registerWireframeOrderSurface();
     // The read dropped from the declaration while the census keeps its executor.
     registerOrderSurface('terminal', { actions: [TERMINAL_RUN_COMMAND_ACTION] });
     registerOrderExecutors('terminal', TERMINAL_ORDER_EXECUTORS);
 
-    expect(readOrderCoverage().declared).toBe(5);
+    expect(readOrderCoverage().declared).toBe(15);
     expect(terminalSetReading().paired).toBe(false);
     expect(() => assertOrderCoverageTotal()).toThrow(/terminal\.read_output/);
   });

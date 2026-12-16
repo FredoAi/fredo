@@ -1161,8 +1161,18 @@ describe('#3466 ST-3 — the bridge catalogue on the composer turn and its queue
     expect(optionsArg?.catalogue).toEqual(expectedCatalogue);
     expect(optionsArg?.catalogue?.actions.map((action) => action.id)).toEqual([
       'wireframe.selection.describe',
+      'wireframe.document.describe',
+      'wireframe.document.compose',
+      'wireframe.element.add',
+      'wireframe.element.update',
       'wireframe.element.fill',
+      'wireframe.element.duplicate',
       'wireframe.element.delete',
+      'wireframe.element.toggleLock',
+      'wireframe.element.reorder',
+      'wireframe.group.create',
+      'wireframe.group.ungroup',
+      'wireframe.page.setPreset',
       'wireframe.document.new',
     ]);
 
