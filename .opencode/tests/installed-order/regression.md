@@ -18,27 +18,39 @@
 
 ## Must-not-change baseline
 
-- [x] **R-O1 — the shipped declared-action population is 6, and stays 6.**
-  `wireframe.selection.describe`/`read`, `wireframe.element.fill`/`changing`, `wireframe.element.delete`/`destructive`,
-  `wireframe.document.new`/`destructive` (4) + `terminal.run_command`/**destructive**/irreversible (1) +
+- [x] **R-O1 — the shipped declared-action population is 16 (14 Wireframe + 2 terminal), re-cut by #3467.**
+  **Re-cut #3467 (old → new):** the shipped built-in population was 6 (Wireframe 4 + terminal 2);
+  after the expanded Wireframe order surface it is **16** (Wireframe 14 + terminal 2) — the binding
+  names order's 14 (`wireframe.selection.describe`/`read`, `wireframe.document.describe`/`read`,
+  `wireframe.document.compose`/`changing`, `wireframe.element.add`/`changing`,
+  `wireframe.element.update`/`changing`, `wireframe.element.fill`/`changing`,
+  `wireframe.element.duplicate`/`changing`, `wireframe.element.delete`/`destructive`,
+  `wireframe.element.toggleLock`/`changing`, `wireframe.element.reorder`/`changing`,
+  `wireframe.group.create`/`changing`, `wireframe.group.ungroup`/`changing`,
+  `wireframe.page.setPreset`/`changing`, `wireframe.document.new`/`destructive`) +
+  `terminal.run_command`/**destructive**/irreversible (1) +
   `terminal.read_output`/**read**/`undoable: false`/no `consequence` (1) — in registration order, and
-  the terminal's two are the terminal surface's own array order (`terminalOrderSurface.ts:163-165`
-  `[re-derived]`). This slice adds NO built-in action and reclassifies none. The pin
-  `terminalOrderSurface.test.ts:310-341` `[re-derived]` — the pre-refresh `:287-298` is the
-  "unwarnable declaration" block, NOT a count — asserts `declared === 6` (`:327`),
-  `classified === 6` (`:328`), `unclassified === []`, `orphans === []`, `apps` contains `wireframe`
+  the terminal's two are the terminal surface's own array order (`terminalOrderSurface.ts:163-165`).
+  The original four Wireframe declarations keep their ids/classes/undoability; #3467 adds ten and
+  reclassifies none; the installed tier adds NO built-in action. The pin
+  `terminalOrderSurface.test.ts:310-341` — the pre-refresh `:287-298` is the "unwarnable declaration"
+  block, NOT a count — asserts `declared === 16` (`:327`),
+  `classified === 16` (`:328`), `unclassified === []`, `orphans === []`, `apps` contains `wireframe`
   and `terminal` (`:331-332`), beside the DERIVED sum
-  `WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length` (`:324-326`). It
-  stays green and UNEDITED. **A move of the count is a defect**, not an accepted delta.
+  `WIREFRAME_ORDER_SURFACE.actions.length + TERMINAL_ORDER_SURFACE.actions.length` (`:324-326`). The
+  assertion is updated to the new population in the same change (ST-3). **A move of the count is a
+  defect**, not an accepted delta.
 
 - [x] **R-O2 — D-11's exact-equality report row is RE-CUT to the new field set, and stays exact.**
+  **Re-cut #3467 (old → new):** the whole-report row's `declared: 4` / `classified: 4` (wireframe
+  ONLY mounted) becomes `declared: 14` / `classified: 14`; the row is also the control that the
+  installed population does not leak into the built-in count (no terminal, no installed app).
   TWO rows compare the WHOLE report: `shared/order/__tests__/orderClassification.test.ts:235-258`
   (shipped population, `toEqual` at `:241-254`) and `:339-355` (empty registry). Both are `[re-derived]`
   — the pre-refresh `:220-232` addresses the one-action/zero-action edge test, NOT the report row.
   The landed re-cut adds `exempt` (`[doom decided 0, launcher proposed 0]`), `installedPopulation`
   (`'not-observed'` — no enumeration ran in that suite, the honest default) and `installedFailures`
-  (`[]`) to the expectation, and keeps the shipped `declared: 4` (wireframe ONLY is mounted there, so
-  this row is also the control that the built-in count is unaffected). **Never `toMatchObject`**, which
+  (`[]`) to the expectation, with the re-cut `declared: 14` above. **Never `toMatchObject`**, which
   would delete the population claim's regression invariant. **FAILS IF** the re-cut loosens the
   comparison, drops a field from the expectation, or either row is left red.
 
@@ -113,6 +125,12 @@
 | 2 | `terminalOrderSurface.test.ts:310-341` (was `:287-298`) | `declared === 6` with 2 apps (`:327`) | UNCHANGED by this slice — the control that the installed population did not leak into the built-in count. Its `6` is #3421's read half landing before this branch was cut, NOT this slice's delta | ST-4 |
 | 3 | `packages/fredo-authoring/schema/fredo-app.schema.json` | `manifestVersion` is an ordered `enum: [1, 2]` (`manifest.rs:2625-2634`) + `$defs.capabilities.orderActions` | REGENERATED and GREEN (the drift gate `schema_matches_the_committed_artifact`, `manifest.rs:3002`, proves it) | ST-1 |
 | 4 | `manifest.rs` tests | `SUPPORTED_MANIFEST_VERSIONS = [1, 2]` (`manifest.rs:74`), asserted at `manifest.rs:1950`; the legacy `SUPPORTED_MANIFEST_VERSION = 1` (`mod.rs:105`) keeps its own exact pin at `mod.rs:454`; `CAPABILITY_MANIFEST_VERSION` = 1 at `mod.rs:116` | RE-CUT and GREEN: the accepted-SET assertion on the const the reader consults, with the single-version pins retained | ST-1 |
+
+> **#3467 supersedes the population literals in this table** (the table is the #3291 plan-time record):
+> the built-in declared population is now **16** (Wireframe 14 + terminal 2), the wireframe-only leg
+> reads **14**, wireframe-only + one installed app declaring 2 reads **16**, and both built-ins + one
+> installed app declaring 2 reads **18** — see the R-O1 / R-O2 re-cuts above and
+> `functional.md` F-7/F-12.
 
 ---
 
