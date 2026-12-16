@@ -217,7 +217,12 @@ export function registerOrderSurface(appId: string, surface: FredoOrderSurface):
     }
     seen.add(action.id);
   }
-  const entry: FredoOrderSurface = { actions: [...surface.actions] };
+  // Spec #3466 ST-2 — preserve the optional `onChange` sink on the stored entry.
+  // An ABSENT key when the surface declares none (never `onChange: undefined`).
+  const entry: FredoOrderSurface = {
+    actions: [...surface.actions],
+    ...(surface.onChange ? { onChange: surface.onChange } : {}),
+  };
   surfaces.set(key, entry);
   let disposed = false;
   return () => {

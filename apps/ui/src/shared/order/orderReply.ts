@@ -573,6 +573,22 @@ export function orderRunNothingToDoReply(appName: string): string {
 }
 
 /**
+ * Spec #3466 ST-2 — the observe-only act-boundary refusal (R-1d, PO Decision 1).
+ *
+ * One copy source, ASCII only, and its own sentence (G-505): observe-only is a
+ * mode the user chose, not a classification failure, so it does not borrow the
+ * unknown-refusal or cancellation wording. A blank app name is the ungrounded
+ * composer form; a named app form names the app.
+ */
+export function orderObserveOnlyRefusedReply(appName: string): string {
+  const name = typeof appName === 'string' ? appName.trim() : '';
+  if (name === '') {
+    return 'Observe-only mode is on - there is no app in front of me yet.';
+  }
+  return `Observe-only mode is on - I can't carry out that order in ${name}.`;
+}
+
+/**
  * The confirmation's statement for an UNDOABLE change. It is bound to the
  * declared `undoable` datum (not a promise about what will be registered), and
  * it lives here so the dialog does not become a second copy source.

@@ -852,3 +852,93 @@ describe('F-RM-5 — the committed module-purity sweep examines `orderRun.ts`', 
     expect(mutantModules).not.toContain(ORDER_RUN_MODULE);
   });
 });
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3466 ST-2 — OrderRun.source, identity immutability and the bounds    */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3466 ST-2 — `buildOrderRun` source default, identity immutability and bounds (R-3b / R-4c / Q-23 / Q-24)', () => {
+  it('defaults `source` to "user" when absent, and preserves an explicit "user"/"agent"', () => {
+    const steps = [stepOf('changing', { actionId: 'wireframe.element.fill' })];
+    const absent = buildOrderRun({ appId: APP_ID, appName: APP_NAME, hostingId: HOSTING_ID, steps });
+    const explicitUser = buildOrderRun({
+      appId: APP_ID,
+      appName: APP_NAME,
+      hostingId: HOSTING_ID,
+      steps,
+      source: 'user',
+    });
+    const agent = buildOrderRun({
+      appId: APP_ID,
+      appName: APP_NAME,
+      hostingId: HOSTING_ID,
+      steps,
+      source: 'agent',
+    });
+    expect(absent?.source).toBe('user');
+    expect(explicitUser?.source).toBe('user');
+    expect(agent?.source).toBe('agent');
+  });
+
+  it('source:"agent" does NOT change runFingerprint / gateInvocation.fingerprint / runOrderIdentityArgs', () => {
+    const steps = [
+      stepOf('read', { actionId: 'wireframe.selection.describe', undoable: false }),
+      stepOf('changing', { actionId: 'wireframe.element.fill', args: { elementId: 'e1', fill: 'accent' } }),
+    ];
+    const userRun = buildRun(steps);
+    const agentRun = buildOrderRun({
+      appId: APP_ID,
+      appName: APP_NAME,
+      hostingId: HOSTING_ID,
+      steps,
+      source: 'agent',
+    });
+    if (agentRun === null) throw new Error('expected the agent run');
+
+    expect(agentRun.fingerprint).toBe(userRun.fingerprint);
+    expect(agentRun.gateInvocation.fingerprint).toBe(userRun.gateInvocation.fingerprint);
+    expect(agentRun.gateInvocation.fingerprint).toBe(agentRun.fingerprint);
+    expect(runFingerprint(APP_ID, steps)).toBe(agentRun.fingerprint);
+    expect(runFingerprint(APP_ID, steps)).toBe(userRun.fingerprint);
+    // The args lane carries ONLY the ordered steps — no source/observeOnly.
+    const identityArgs = runOrderIdentityArgs(steps);
+    expect(Object.keys(identityArgs)).toEqual(['steps']);
+    expect(identityArgs.steps).not.toContain('agent');
+    expect(identityArgs).not.toHaveProperty('source');
+    expect(identityArgs).not.toHaveProperty('observeOnly');
+    expect(userRun.gateInvocation.args).toEqual(identityArgs);
+    expect(agentRun.gateInvocation.args).toEqual(identityArgs);
+  });
+
+  it('the order of steps still changes the identity (source is not the only discriminator)', () => {
+    const a = stepOf('read', { actionId: 'wireframe.selection.describe', undoable: false });
+    const b = stepOf('changing', { actionId: 'wireframe.element.fill', args: { elementId: 'e1' } });
+    const forwards = buildRun([a, b], APP_ID);
+    const backwards = buildRun([b, a], APP_ID);
+    expect(forwards.fingerprint).not.toBe(backwards.fingerprint);
+  });
+
+  it('runRiskOf is the maximum: read+changing ⇒ changing; `unknown` dominates (unknown-dominant ⇒ unknown)', () => {
+    const readStep = stepOf('read', { actionId: 'wireframe.selection.describe', undoable: false });
+    const changingStep = stepOf('changing', { actionId: 'wireframe.element.fill' });
+    expect(runRiskOf([readStep, changingStep])).toBe('changing');
+    expect(runRiskOf([changingStep, readStep])).toBe('changing');
+
+    const unknownStep = stepOf('unknown', { actionId: 'wireframe.nonexistent', undoable: false });
+    expect(runRiskOf([readStep, unknownStep])).toBe('unknown');
+    expect(runRiskOf([changingStep, unknownStep])).toBe('unknown');
+    expect(runRiskOf([unknownStep, stepOf('destructive', { undoable: true })])).toBe('unknown');
+  });
+
+  it('ORDER_RUN_MAX_STEPS = 8 still bounds a run: nine steps are refused as `step-count`, never narrowed', () => {
+    expect(ORDER_RUN_MAX_STEPS).toBe(8);
+    const nineSteps = Array.from({ length: 9 }, (_, index) =>
+      stepOf('changing', { actionId: 'wireframe.element.fill', args: { elementId: `e${index}` } }),
+    );
+    // buildOrderRun still BUILDS the authored list (it never narrows or drops steps).
+    const run = buildRun(nineSteps);
+    expect(run.steps).toHaveLength(9);
+    const renderability = canRenderOrderRun(run);
+    expect(renderability).toEqual({ renderable: false, reason: 'step-count' });
+  });
+});

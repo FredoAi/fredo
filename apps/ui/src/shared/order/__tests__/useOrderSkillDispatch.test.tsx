@@ -25,15 +25,33 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 
 import {
   ORDER_SKILL_NAME,
   cancelOrderExecution,
   confirmOrderExecution,
   dispatchOrderSelection,
+  dispatchOrderSelections,
+  executeOrderRun,
+  haltOrderRun,
+  resetOrderRunSelectionsForTests,
   undoOrderExecution,
+  useOrderSkillDispatch,
+  type OrderDispatchOptions,
+  type OrderSkillSelection,
 } from '../useOrderSkillDispatch';
+import * as orderRunModule from '../orderRun';
+import * as actionRiskModule from '../actionRisk';
+import * as confirmGateModule from '../confirmGate';
+import * as orderFlightModule from '../orderFlight';
+import * as orderDispatchModule from '../orderDispatch';
+import {
+  orderObserveOnlyRefusedReply,
+  orderRefusedUnknownReply,
+} from '../orderReply';
+import { runFingerprint, type OrderRunStep } from '../orderRun';
+import { readOrderUndoRecords } from '../orderUndo';
 import {
   hasLiveOrderGrant,
   mintOrderGrant,
@@ -1116,5 +1134,257 @@ describe('Spec #3295 ST-6 — Terminal: the bound target, the pending arm and th
       );
       expect(readOrderFlight()?.text).toBe('Done - Describe selection in Wireframe');
     });
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Spec #3466 ST-2 — the hook routes the model-turn path through the bridge  */
+/* (`agentBridgeFor(placementAppId).act(steps)`) and re-exports the moved    */
+/* dispatcher names.                                                          */
+/* ------------------------------------------------------------------------- */
+
+describe('Spec #3466 ST-2 — the hook routes the model-turn path through agentBridgeFor(...).act(steps)', () => {
+  type Handler = (payload: unknown) => void;
+  let handlers: Record<string, Handler[]> = {};
+
+  const SKILL_CHANNEL = 'llm-skill-call';
+  const DONE_CHANNEL = 'llm-done';
+
+  beforeEach(() => {
+    handlers = {};
+    resetOrderRunSelectionsForTests();
+    adapterBridge.setListen((async (event: string, handler: Handler) => {
+      (handlers[event] ??= []).push(handler);
+      return () => {};
+    }) as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+    adapterBridge.setListen(undefined as never);
+    resetOrderRunSelectionsForTests();
+    vi.unstubAllEnvs();
+  });
+
+  async function mountHook(): Promise<void> {
+    renderHook(() => useOrderSkillDispatch());
+    await waitFor(() => expect(handlers[SKILL_CHANNEL]).toHaveLength(1));
+    await waitFor(() => expect(handlers[DONE_CHANNEL]).toHaveLength(1));
+  }
+
+  async function emitSkillCall(payload: unknown): Promise<void> {
+    await act(async () => {
+      for (const listener of handlers[SKILL_CHANNEL] ?? []) listener(payload);
+    });
+  }
+
+  async function finishTurn(): Promise<void> {
+    await act(async () => {
+      for (const listener of handlers[DONE_CHANNEL] ?? []) listener(undefined);
+    });
+  }
+
+  it('normal mode: a model-turn selection enters act(...) and a `read` runs unconfirmed', async () => {
+    await mountHook();
+    const dispatchSpy = vi.spyOn(orderDispatchModule, 'dispatchOrderSelections');
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.selection.describe', arguments: {} },
+    });
+    // Buffered until the turn boundary — nothing dispatched mid-turn.
+    expect(dispatchSpy).not.toHaveBeenCalled();
+
+    await finishTurn();
+
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      [{ action: 'wireframe.selection.describe', arguments: {} }],
+      { source: 'agent', observeOnly: false },
+    );
+    expect(readOrderConfirmationRequest()).toBeNull();
+    expect(readOrderGrants()).toHaveLength(0);
+    expect(readOrderFlight()?.state).toBe('done');
+    expect(pushedReplies[pushedReplies.length - 1]).toBe(
+      'Done - Describe selection in Wireframe',
+    );
+  });
+
+  it('normal mode: a changing selection reaches needs-confirmation with the exact ordered step list and runFingerprint identity', async () => {
+    await mountHook();
+    const elementId = firstShapeId();
+    const before = fillOf(elementId);
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: {
+        action: 'wireframe.element.fill',
+        arguments: { elementId, fill: 'accent' },
+      },
+    });
+    await finishTurn();
+
+    const request = readOrderConfirmationRequest();
+    expect(request).not.toBeNull();
+    expect(request?.run?.steps.map((step) => step.actionId)).toEqual([
+      'wireframe.element.fill',
+    ]);
+    expect(request?.run?.steps[0]?.args).toEqual({ elementId, fill: 'accent' });
+
+    const steps: OrderRunStep[] = [
+      {
+        index: 0,
+        actionId: 'wireframe.element.fill',
+        label: 'Fill element',
+        risk: 'changing',
+        undoable: true,
+        consequence: null,
+        args: { elementId, fill: 'accent' },
+        hostAction: null,
+      },
+    ];
+    expect(request?.invocation.fingerprint).toBe(runFingerprint('wireframe', steps));
+    expect(request?.run?.fingerprint).toBe(runFingerprint('wireframe', steps));
+    // Nothing executed before the user's confirm.
+    expect(fillOf(elementId)).toBe(before);
+    expect(readOrderFlight()?.state).toBe('needs-confirmation');
+  });
+
+  it('normal mode: a multi-step turn shows the exact ordered step list (read then changing)', async () => {
+    await mountHook();
+    const elementId = firstShapeId();
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.selection.describe', arguments: {} },
+    });
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: {
+        action: 'wireframe.element.fill',
+        arguments: { elementId, fill: 'accent' },
+      },
+    });
+    await finishTurn();
+
+    const request = readOrderConfirmationRequest();
+    expect(request?.run?.steps.map((step) => step.actionId)).toEqual([
+      'wireframe.selection.describe',
+      'wireframe.element.fill',
+    ]);
+    expect(request?.invocation.risk).toBe('changing');
+  });
+
+  it('normal mode: a destructive selection reaches needs-confirmation with the document unchanged', async () => {
+    await mountHook();
+    const documentBefore = getSnapshot().document;
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.document.new', arguments: {} },
+    });
+    await finishTurn();
+
+    const request = readOrderConfirmationRequest();
+    expect(request?.run?.steps[0]?.actionId).toBe('wireframe.document.new');
+    expect(request?.invocation.risk).toBe('destructive');
+    expect(getSnapshot().document).toBe(documentBefore);
+  });
+
+  it('normal mode: an unknown step in a multi-step turn stays refused-unknown with zero execution', async () => {
+    await mountHook();
+    const documentBefore = getSnapshot().document;
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.nonexistent', arguments: {} },
+    });
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.selection.describe', arguments: {} },
+    });
+    await finishTurn();
+
+    expect(pushedReplies[pushedReplies.length - 1]).toBe(orderRefusedUnknownReply('Wireframe'));
+    expect(getSnapshot().document).toBe(documentBefore);
+    expect(readOrderFlight()?.state).toBe('refused');
+    expect(readOrderGrants()).toHaveLength(0);
+  });
+
+  it('normal mode: an undeclared id against a zero-actions app refuses with the shipped copy, zero dispatch', async () => {
+    await mountHook();
+    placeFredo('mission-monitor', 'Mission Monitor');
+    const documentBefore = getSnapshot().document;
+
+    await emitSkillCall({
+      skill: ORDER_SKILL_NAME,
+      arguments: { action: 'wireframe.nonexistent', arguments: {} },
+    });
+    await finishTurn();
+
+    expect(pushedReplies[pushedReplies.length - 1]).toBe(
+      orderRefusedUnknownReply('Mission Monitor'),
+    );
+    expect(getSnapshot().document).toBe(documentBefore);
+    expect(readOrderGrants()).toHaveLength(0);
+    expect(readOrderConfirmationRequest()).toBeNull();
+  });
+
+  it('observe-only (Vite flag): EVERY model-turn act call refuses FIRST, zero grant/executor contact, no flight/run record', async () => {
+    vi.stubEnv('VITE_FREDO_AGENT_BRIDGE_OBSERVE_ONLY', '1');
+    await mountHook();
+
+    const buildSpy = vi.spyOn(orderRunModule, 'buildOrderRun');
+    const classifySpy = vi.spyOn(actionRiskModule, 'classifyOrder');
+    const gateSpy = vi.spyOn(confirmGateModule, 'resolveOrderConfirmation');
+    const mintSpy = vi.spyOn(confirmGateModule, 'mintOrderGrant');
+    const executeSpy = vi.spyOn(orderFlightModule, 'markOrderFlightRunning');
+    const beginFlightSpy = vi.spyOn(orderFlightModule, 'beginOrderFlight');
+    const beginRecordSpy = vi.spyOn(orderFlightModule, 'beginOrderRunRecord');
+    const elementId = firstShapeId();
+
+    const cases = [
+      { action: 'wireframe.selection.describe', arguments: {} },
+      { action: 'wireframe.element.fill', arguments: { elementId, fill: 'accent' } },
+      { action: 'wireframe.document.new', arguments: {} },
+      { action: 'wireframe.nonexistent', arguments: {} },
+    ];
+
+    for (const selection of cases) {
+      pushedReplies = [];
+      const documentBefore = getSnapshot().document;
+
+      await emitSkillCall({ skill: ORDER_SKILL_NAME, arguments: selection });
+      await finishTurn();
+      await waitFor(() => expect(pushedReplies).toHaveLength(1));
+
+      expect(pushedReplies[0]).toBe(orderObserveOnlyRefusedReply('Wireframe'));
+      expect(getSnapshot().document).toBe(documentBefore);
+      expect(readOrderFlight()).toBeNull();
+      expect(readOrderGrants()).toHaveLength(0);
+      expect(readOrderConfirmationRequest()).toBeNull();
+      expect(readOrderUndoRecords()).toHaveLength(0);
+    }
+
+    expect(buildSpy).not.toHaveBeenCalled();
+    expect(classifySpy).not.toHaveBeenCalled();
+    expect(gateSpy).not.toHaveBeenCalled();
+    expect(mintSpy).not.toHaveBeenCalled();
+    expect(executeSpy).not.toHaveBeenCalled();
+    expect(beginFlightSpy).not.toHaveBeenCalled();
+    expect(beginRecordSpy).not.toHaveBeenCalled();
+  });
+
+  it('the hook module re-exports the moved public dispatcher names (compile + runtime)', () => {
+    expect(typeof dispatchOrderSelections).toBe('function');
+    expect(typeof executeOrderRun).toBe('function');
+    expect(typeof haltOrderRun).toBe('function');
+    const options: OrderDispatchOptions = { source: 'agent', observeOnly: true };
+    const selection: OrderSkillSelection = {
+      action: 'wireframe.selection.describe',
+      arguments: {},
+    };
+    expect(options.observeOnly).toBe(true);
+    expect(selection.action).toBe('wireframe.selection.describe');
   });
 });

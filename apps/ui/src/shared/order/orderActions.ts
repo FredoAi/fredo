@@ -56,9 +56,36 @@ export interface FredoOrderAction {
   readonly args: readonly FredoOrderActionArgument[];
 }
 
+/**
+ * Spec #3466 ST-2 — the literal `source` stamped on a change event delivered to
+ * a declared surface's `onChange` (R-4a). Only a bridge/agent run emits one.
+ */
+export const AGENT_CHANGE_SOURCE = 'agent' as const;
+
+/**
+ * Spec #3466 ST-2 — the change event a `source: 'agent'` run delivers to the
+ * registered surface's optional `onChange` for EACH performed step (R-4a).
+ *
+ * Every field is the run/declaration's own datum — never model-supplied prose:
+ * `source` is the literal `'agent'`, `appId`/`actionId`/`label`/`args` describe
+ * the performed step, `outcome` is the literal `'performed'` (a non-performing
+ * step emits nothing) and `runFingerprint` is the run's ONE identity.
+ */
+export interface AgentChangeEvent {
+  readonly source: 'agent';
+  readonly appId: string;
+  readonly actionId: string;
+  readonly label: string;
+  readonly args: Readonly<Record<string, string>>;
+  readonly outcome: 'performed';
+  readonly runFingerprint: string;
+}
+
 /** A placed application's declared action table (empty when it declares none). */
 export interface FredoOrderSurface {
   readonly actions: readonly FredoOrderAction[];
+  /** Optional app-owned sink; invoked for each step a bridge run performs (R-4a). */
+  readonly onChange?: (change: AgentChangeEvent) => void;
 }
 
 /** The dispatch datum the gate and the executor both key on. */

@@ -22,6 +22,7 @@ import {
   orderIrreversibleWarning,
   orderNeedsConfirmationReply,
   orderNothingToUndoReply,
+  orderObserveOnlyRefusedReply,
   orderPerformedReply,
   orderRefusedUnknownReply,
   orderSupersededReply,
@@ -302,5 +303,49 @@ describe('orderReply — R-5a: a DISPLACED selection gets its own sentence', () 
     expect(reply.trim().length).toBeGreaterThan(0);
     expect(reply).toContain(APP);
     expect(reply).toContain('not carried out');
+  });
+});
+
+describe('orderReply — Spec #3466 ST-2: the observe-only refusal copy (R-1d / Q-08)', () => {
+  it('a blank appName is the exact ungrounded observe-only sentence', () => {
+    const reply = orderObserveOnlyRefusedReply('');
+    expect(reply).toBe('Observe-only mode is on - there is no app in front of me yet.');
+    expectPlainAscii(reply);
+  });
+
+  it('a whitespace-only appName trims to the blank form', () => {
+    expect(orderObserveOnlyRefusedReply('   ')).toBe(
+      'Observe-only mode is on - there is no app in front of me yet.',
+    );
+  });
+
+  it('a named app is the exact named observe-only sentence', () => {
+    const reply = orderObserveOnlyRefusedReply(APP);
+    expect(reply).toBe("Observe-only mode is on - I can't carry out that order in Wireframe.");
+    expect(reply).toContain(APP);
+    expectPlainAscii(reply);
+  });
+
+  it('is ASCII only (no curly quote or dash) for a long app name too', () => {
+    expectPlainAscii(orderObserveOnlyRefusedReply('A very long application name ' + 'x'.repeat(80)));
+    expect(orderObserveOnlyRefusedReply('A very long application name ' + 'x'.repeat(80))).toContain(
+      'A very long application name',
+    );
+  });
+
+  it("contains no couldn't wording and does not borrow the unknown-refusal or cancellation copy", () => {
+    const named = orderObserveOnlyRefusedReply(APP);
+    const blank = orderObserveOnlyRefusedReply('');
+    expect(named).not.toContain("couldn't");
+    expect(blank).not.toContain("couldn't");
+    // Distinct sentences (their own wording, G-505): not the unknown refusal,
+    // not the cancellation, not the ask.
+    expect(named).not.toBe(orderRefusedUnknownReply(APP));
+    expect(blank).not.toBe(orderRefusedUnknownReply(''));
+    expect(named).not.toBe(orderCancelledReply(APP, LABEL));
+    expect(named).not.toContain('Cancelled');
+    expect(named).not.toContain('Nothing was changed');
+    expect(named).not.toBe(orderAskWhichActionReply(APP, ['Alpha', 'Beta']));
+    expect(named).not.toContain('?');
   });
 });
