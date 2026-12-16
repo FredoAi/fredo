@@ -361,7 +361,7 @@
       `installed-<id>` is NEVER a submitting window: its document is the external `fredoapp` origin
       with no host bundle (`installed_apps/window.rs:66-71`), so no gesture and no composer exists
       there.
-      (1) generate — `node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs`
+      (1) generate — `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs` (or the committed wrapper `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`)
       (default out `.opencode/tmp/3147/fixtures/behaviour`, gitignored);
       (2) read the fixture's `id` and archive path from
       `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` (pick the
@@ -690,11 +690,17 @@
     is still REACHABLE and pinned through a live non-destination label (record which: e.g.
     `companion-overlay` while the overlay window exists, or an empty-app-id destination) — never
     through `main` (which now returns `HomeDestination`). `is_known_window_label`/`app_id_for_label`
-    keep `companion-overlay` OUTSIDE the vocabulary (byte-unchanged pins). A mutation that makes
-    either mirror accept `main` reddens its pin by name.
+    keep `companion-overlay` OUTSIDE the vocabulary (byte-unchanged pins).
+  - **Mutation leg (round-2 re-cut — Developer-executed, Tester reads the receipt):** the Tester holds no
+    product-source edit grant (`opencode.json` tester `edit` deny on `*`), so the mutation accepting `main`
+    on either mirror belongs to the Developer in the owning ST's verification and is recorded in
+    `dev-verify-<ST>.md` (posted as `## Developer <ST-id> — verification`). Read that receipt and require the
+    NAMED failing pin's message quoted VERBATIM (not a count), a byte-identical restore, and — for the Rust
+    leg — the rebuilt-artifact proof with an up-to-date second build as its control. A missing receipt, or
+    one quoting only a count, is UNVERIFIED (named gap), never a PASS.
   - **FAIL if:** one side accepts `main`; precedence lets `main` fall through; the
-    `TargetNotAddressable` row is pinned only via `main` (now unreachable), or a pin asserts the
-    old `main` landing-app resolution.
+    `TargetNotAddressable` row is pinned only via `main` (now unreachable), a pin asserts the
+    old `main` landing-app resolution, or the restore is not byte-identical/proven rebuilt.
 
 - [ ] **F-33 [structural] This suite's #3465 re-cut landed — no surviving LIVE claim of a retired subject or of `main` as a destination.**
       Re-run the searches over `.opencode/tests/companion-teleport-binding` for: the retired composer
@@ -721,7 +727,8 @@
     `for <App>`/`bound to <App>`/`No app in front of Fredo`/`Point at an area` text; the retained
     controls are POSITIVELY present in the same render — `…-input` (textarea), `…-submit` (Send),
     `…-dismiss` (Close), and the order ticker row while an order is in flight (drive the shipped
-    `llm-skill-call` order booking, `order-loop/smoke.md:10-12`); the composer card's resting
+    `llm-skill-call {skill:'order', …}` booking THEN its `llm-done {}` turn boundary — the F-371 round-2
+    re-cut; a bare selection stays buffered and opens no flight); the composer card's resting
     `data-composer-box` is `400x64` (with ticker `400x92`) — the context row leaves the height; the
     overlay report reads `regionControl=false`.
   - **FAIL if:** any removed testid, copy or `data-region-*` attribute is present in the teleported

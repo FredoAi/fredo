@@ -94,12 +94,21 @@
 
 ## The fixture (identical for every row)
 
-1. Install the generated fixture app through the shipped path and open it — exactly
-   `companion-teleport-binding/functional.md` F-17 steps (1)–(5): generated fixture →
-   `installed_app_install{archivePath}` → the product's own per-webview refresh (Settings → Fredo
-   Setup, or the launcher's installed section) → `installed_app_open{appId}`. Step (4) is not
-   polish: the installed registry is a MODULE-SCOPED PER-WEBVIEW snapshot, so a host-only install
-   leaves the turn's grounding unpopulated and the turn refuses `unknownApp`.
+1. Install the generated fixture app through the shipped path and open it — the exact recipe is
+   `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) / `## The fixture` here
+   (`companion-overlay/functional.md:95-115`). **Q-17 round-2 re-cut (committed generator + install
+   steps):** `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs`
+   (or the committed wrapper `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`)
+   writes the archives under `.opencode/tmp/3147/fixtures/behaviour` → read the `qa3147-lazy-trace`
+   `id` and archive path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json`
+   → `invoke('installed_app_install', { archivePath })` from `main` → run the product's own per-webview
+   `refreshInstalledApps()` (open the Settings app in `main` → `Fredo Setup` → confirm the pane lists
+   `[data-testid="installed-apps-entry"][data-app-id="<id>"]`; or the launcher's installed section) →
+   `invoke('installed_app_open', { appId })` → the window `installed-<id>`. Bind via the command
+   surface: `invoke('companion_binding_teleport', { targetLabel:'installed-<id>', appId:'<id>', anchorX,
+   anchorY })` (no gesture can originate in an installed window). Steps (4)+(5) are not polish: the
+   installed registry is a MODULE-SCOPED PER-WEBVIEW snapshot, so a host-only install leaves the turn's
+   grounding unpopulated and the turn refuses `unknownApp`.
 2. Record `<id>`, the window label `installed-<id>`, the target's rect
    (`hosting_screen_rect{hostingId:'installed-<id>'}`, physical px) and the scale factor.
 3. Every row states which entry point it drove (the launcher lever or the IPC channel) — the two are
@@ -1369,6 +1378,16 @@
     field is optional, a constant is the old 96×116 / 576×314 / 100, or a pin still asserts the old
     side-union / 80×100 shape.
 - [ ] **F-51 [live] The avatar's screen point is fixed while the stacked box grows (arrival → composer → reply).**
+      **Recipe (Q-17 round-2 re-cut — the exact committed generator + install steps):** this row runs on the
+      installed-target fixture built and installed by `## The fixture` above — the committed generator
+      `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs` (or
+      `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`), the
+      `qa3147-lazy-trace` entry of `behaviour-fixtures.expected.json`, `installed_app_install {archivePath}` →
+      the per-webview `refreshInstalledApps()` (Settings → Fredo Setup pane entry check, or the launcher
+      installed section) → `installed_app_open {appId}` → the `companion_binding_teleport` command binding —
+      exactly `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and
+      `companion-overlay/functional.md:95-115`. The per-webview refresh step is mandatory: a host-only
+      install leaves the submitting window's mirror empty.
       On the installed-target path (F-1 fixture) at an anchor: read the overlay origin
       (`hosting_screen_rect{hostingId:'companion-overlay'}`), the latest READY/RESIZED `width=`/`height=`
       + `avatar=` rect, and a native Capture at (i) arrival (resting), (ii) composer open, (iii) a

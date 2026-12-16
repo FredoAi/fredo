@@ -6438,6 +6438,12 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **FAIL if:** no live rendered receipt, or a blank/stale `telemetry_spans` result.
   **A static-only PASS with no live receipt is a FALSE PASS** under the live policy.
   - **Edge:** re-run the receipt on the tested tip; keep output verbatim in `## Tests Runs`.
+  - **Producer (Q-21 round-2 re-cut, ST-5 — owner QA):** the non-zero `telemetry_spans` receipt is
+    produced by ONE BOUND turn through the away composer (binding `{wireframe, app-wireframe}`) —
+    `record_injection_span` writes `event_type='companion.injection'` (`status.rs:951-998` →
+    `injection.rs:217-260`) — then queried via
+    `telemetry-query.ps1 -Manifest .opencode/tmp/envs/<id>/manifest.json` (count ≥ 1 + recent
+    `max(ingested_at)`); the exact recipe is F-385's Required test data below.
 
 ---
 
@@ -6839,10 +6845,14 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
 > tip before promotion (G-549). The `#3285 extension` rows F-323…F-339 were re-cut above in place
 > (G-555); historical PASS records are kept as the record of their round.
 >
-> **Named constants for F-375 (the rendered-over-time metric):** `FRAME_INTERVAL_MS = 100`,
-> `PAIR_GAP_MS = 100`, per-channel pixel threshold `T = 8`, derived perceptual floor
-> `ceil(1% of the rendered avatar footprint)` = 64 px for the 80×80 away box (256 px for the 160×160
-> home box); `T_CYCLE_COVER_MS = 2200` (a full out 800 + gap 50 + in 800 + gap 50 cycle plus margin).
+> **Named constants for F-375 (the rendered-over-time metric), shipped by the committed instrument
+> `companion/fixtures/motion-evidence.ps1`:** `FRAME_INTERVAL_MS = 100`, `PAIR_GAP_MS = 100`,
+> per-channel pixel threshold `T = 8`, perceptual floor DERIVED as `ceil(1% of the measured box area)`
+> (= 64 px away 80×80, 256 px home 160×160), `PRE_ROLL_MS = 200`, `CYCLE_COVER_MS = 2200`
+> (out + settle + in + settle + 500 ms margin, derived from the product's `TELEPORT_OUT_MS`/
+> `TELEPORT_IN_MS` and the `+50` settle gap — never copied literals). **First-green precondition
+> (G-406/G-531):** `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -SelfTest`
+> reads `SELFTEST: PASS (13 controls passed)` (exit 0) before the live run.
 > **Tree condition for every live row:** the served `spec/3465` desktop app built at the tested tip;
 > every structural row states the tested commit.
 
@@ -6885,16 +6895,24 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   to restore Fredo home, a ghost remains, the auto-return clears the binding, or a home-addressed
   `companion-teleport` is required to return him.
 - [ ] **F-369 (Q-5) [structural] AC1 — one predicate, two mirrors; decision precedence; `TargetNotAddressable` reachable without `main`.**
-  Read `state.rs` (`is_teleport_destination_label`, `is_known_window_label`, `app_id_for_label`,
-  `decide_teleport`) and `windowIdentity.ts` (`isTeleportDestinationLabel`) at the tested commit; run
-  the pins in F-367. **Expected:** predicate = `terminal | doom | app-<non-empty> | installed-<non-empty>`;
-  precedence blank → `UnknownWindow`, `main` → `HomeDestination` (independent of window facts),
-  `!exists` → `WindowClosed`/`UnknownWindow`, minimized → `WindowMinimized`, empty resolved app id →
+  Tree condition: tested commit. Read `state.rs` (`is_teleport_destination_label`, `is_known_window_label`,
+  `app_id_for_label`, `decide_teleport`) and `windowIdentity.ts` (`isTeleportDestinationLabel`) at the tested
+  commit; run the pins in F-367 (Rust + vitest) and quote their non-zero executed counts + exit lines.
+  **Expected:** predicate = `terminal | doom | app-<non-empty> | installed-<non-empty>`; precedence blank →
+  `UnknownWindow`, `main` → `HomeDestination` (independent of window facts), `!exists` →
+  `WindowClosed`/`UnknownWindow`, minimized → `WindowMinimized`, empty resolved app id →
   `TargetNotAddressable`, else `Bound`; `TargetNotAddressable` still reachable/pinned via a live
   non-destination label (e.g. `companion-overlay` while the overlay exists) — never via `main`;
-  `is_known_window_label`/`app_id_for_label` keep `companion-overlay` out (byte-unchanged pins); a
-  mutation accepting `main` reddens its pin by name. **FAIL if:** one side accepts `main`, precedence
-  lets `main` fall through, or `TargetNotAddressable` is pinned only through `main`.
+  `is_known_window_label`/`app_id_for_label` keep `companion-overlay` out (byte-unchanged pins).
+  **Mutation leg (round-2 re-cut — Developer-executed, Tester reads the receipt):** the Tester cannot mutate
+  product source (`opencode.json` tester `edit` deny on `*`), so the mutation accepting `main` on a mirror
+  belongs to the Developer in the owning ST's verification and is recorded in `dev-verify-<ST>.md` (posted
+  as `## Developer <ST-id> — verification`). Read that receipt and require the NAMED failing pin's message
+  quoted VERBATIM (not a count), a byte-identical restore, and — for the Rust leg — the rebuilt-artifact
+  proof with an up-to-date second build as its control. A missing receipt, or one quoting only a count, is
+  UNVERIFIED (named gap), never a PASS. **FAIL if:** one side accepts `main`, precedence lets `main` fall
+  through, `TargetNotAddressable` is pinned only through `main`, or the restore is not byte-identical/proven
+  rebuilt.
 - [ ] **F-370 (Q-6) [live] AC2 — the three removed controls are ABSENT from the teleported composer (positive non-vacuity control).**
   In `app-wireframe` after an allowed teleport (away surface, DOM readable), open the composer; read
   the composer root `[data-testid="fredo-companion-composer"]` testid set, attributes and text; repeat
@@ -6905,15 +6923,33 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   `regionControl=false`. **FAIL if:** any removed control/copy/hook renders, or the absence probe also
   reports on an empty composer (FAILED INSTRUMENT).
 - [ ] **F-371 (Q-7) [live] AC2 — the clean composer's exact control set, ticker presence and derived height.**
-  Enumerate the composer's interactive children + `data-testid` set in resting, order-in-flight (drive
-  `tauri_ipc_emit_event` → `llm-skill-call {skill:'order', arguments:{action:'wireframe.element.fill',
-  arguments:{}}}` as `order-loop/smoke.md:10-12`) and done states; read `data-composer-box`.
-  **Expected:** interactive controls exactly textarea (`Instruction for Fredo`) + Send (`Send
-  instruction`) + Close (`Close instruction box`) + the ticker row only in flight (Undo only on
-  done); the testid set is a subset of the retained set derived from the paint sites; `data-composer-box`
-  equals `400x64` resting / `400x92` with ticker (the retired context term is gone). **FAIL if:** a
-  non-allowlisted testid/context row renders, the ticker stops rendering in flight, the resting height
-  is 92 px, or an icon-only control has no accessible name.
+  Tree condition: served `spec/3465` build at the tested tip. In the HOSTING window's away composer
+  (`app-wireframe`, Fredo teleported there; composer open; a LIVE placement exists — the placement store
+  has the window's app frames) enumerate the composer's interactive children + `data-testid` set and read
+  every control's accessible name + `data-composer-box` in the RESTING state. Then drive the order-in-flight
+  state from the shipped global event channel: emit `tauri_ipc_emit_event` →
+  `llm-skill-call {skill:'order', arguments:{action:'wireframe.element.fill', arguments:{}}}` **THEN**
+  `llm-done {}` (the shipped turn boundary — a bare selection stays buffered in `turnSelections` and the run
+  materialises only on `llm-done`/`llm-error`, `useOrderSkillDispatch.ts:365-399`; the round-1 bare
+  `llm-skill-call` drive is the retired recipe, quoted below). Wait for the flight and read
+  `[data-testid="fredo-order-ticker"]` + `data-composer-box="400x92"`; then let the flight settle (`done`)
+  and enumerate the `Undo` state.
+  **#3465 round-2 re-cut (old text, quoted):** *"order-in-flight (drive `tauri_ipc_emit_event` →
+  `llm-skill-call {skill:'order', arguments:{action:'wireframe.element.fill', arguments:{}}}` as
+  `order-loop/smoke.md:10-12`)"* — the single-event drive left the selection buffered and never opened a
+  flight, so the ticker could not render. The drive is now the selection **plus** its `llm-done` turn
+  boundary, executed in the active companion host window (ST-4 mounts the one order listener there), with
+  the composer open and a live placement.
+  **Expected:** interactive controls exactly textarea (`…-input`, `Instruction for Fredo`) + Send
+  (`…-submit`, `Send instruction`) + Close (`…-dismiss`, `Close instruction box`) + the ticker row only in
+  flight (Undo only on `done`); the testid set is a subset of the retained set derived from the paint sites
+  (`fredo-companion-composer`, `…-input`, `…-submit`, `…-dismiss`, `…-hint-sr`, ticker testids,
+  `ORDER_UNDO_TESTID`); no other interactive element exists in the card; `data-composer-box` equals
+  `composerBoxHeight({textHeight, hasTicker})`: `400x64` resting, `400x92` with ticker (the retired context
+  term is gone); no icon-only control lacks an accessible name. **FAIL if:** a non-allowlisted
+  testid/context row renders; the ticker stops rendering in flight (or `[data-testid="fredo-order-ticker"]`
+  is absent after `llm-done`); `data-composer-box` stays `400x64` in flight; the resting height is 92 px;
+  or an icon-only control has no accessible name.
 - [ ] **F-372 (Q-8) [structural] AC2 — retired exports/hooks/constants are absent (scan universe + control named).**
   Grep `apps/ui/src` at the tested commit for the 13 retired export names + `addresseeChip`
   (`COMPANION_COMPOSER_TARGET_TESTID`, `_TARGET_PREFIX`, `_NO_TARGET_COPY`, `_BOUND_TESTID`,
@@ -6941,21 +6977,52 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   unchanged; pins green with non-zero executed counts. **FAIL if:** any duration is still 400/0.4,
   CSS and TS disagree, the settle gap is gone, or pins were deleted instead of re-cut.
 - [ ] **F-375 (Q-11) [live] AC3 — the rendered-over-time metric proves the slower motion (pairwise full-frame diff over a full cycle).**
-  Record full-viewport frames at `FRAME_INTERVAL_MS = 100 ms` from `t = −200` to `t = +2200 ms` around
-  an allowed teleport; compute the pairwise full-frame diff count between frames 100 ms apart (`T = 8`,
-  floor = 64 px away / 256 px home — name the measured box); read `data-state` with the same timestamps.
-  **Expected:** state sequence `idle → teleport-out → (gap) → teleport-in → idle`; measured out span
-  ≥ 800 ms and in span ≥ 800 ms (±150 ms timer tolerance); pairwise diff ≥ floor at pairs with
-  midpoints in 500–700 ms of BOTH the out and in legs (the animation is still changing after the
-  retired 400 ms boundary); the pre-gesture pair < floor (control); attached in-flight screenshots at
-  ~200/400/600 ms of out and in. **FAIL if:** the active span is ≈400–450 ms, the sequence/settle
-  changes, or a computed-style read replaces the rendered metric.
+  Tree condition: served `spec/3465` build at the tested tip. With Fredo HOSTED and settled
+  (`data-state="idle"`) in an allowed application window (`app-wireframe`) — a same-window Ctrl+right-click
+  there plays the full out→in cycle in that ONE window — invoke the committed instrument
+  `powershell -File .opencode/tests/companion/fixtures/motion-evidence.ps1 -Action Capture -WindowLabel app-wireframe -TitleMatch "Wireframe" -Box away -OutDir .opencode/tmp/3465/e2e`
+  (resolve the app-wireframe window title via `window-control.ps1 -Action List` if it differs from
+  `Wireframe`; optional `-X`/`-Y` override the gesture point, default the target window centre). The
+  instrument drives ONE Ctrl+right-click inside the hosted window and captures full-viewport NATIVE frames
+  at ~100 ms from `t = −200` to `t = +2200 ms`, writes the PNGs + a timestamped receipt under
+  `.opencode/tmp/3465/e2e/`, and computes the pairwise full-frame diff count between consecutive frames; its
+  constants are DERIVED from the product source (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS` from `avatarClips.ts`,
+  the `+50` settle gap from `CompanionEntity.tsx`, the away 80×80 box from `fredoAvatarSizes.ts`, floor
+  `ceil(1% of 80×80) = 64 px` named as the measured box) — never copied literals. SEPARATELY measure the
+  state sequence with the `data-state` sampler (pre-installed observer, every 15–50 ms) across the same
+  allowed teleport: the state sequence stays a separate measured leg, never inferred from the frame diff.
+  **Expected:** the instrument receipt reads `RESULT=OK` with achieved cadence + every frame timestamp
+  printed, pairwise diff ≥ 64 px at pairs whose midpoints fall in 500–700 ms of BOTH the out and in legs
+  (still animating after the retired 400 ms boundary), and the live negative controls green — pre-gesture
+  pair(s) < 64 px (`CONTROL_PRE=ok`) and settled post-cycle pair(s) < 64 px (`CONTROL_SETTLED=ok`); the
+  separate state leg reads `idle → teleport-out → (gap) → teleport-in → idle` with measured out span ≥ 800 ms
+  and in span ≥ 800 ms (±150 ms timer tolerance); attach the in-flight frames at ~200/400/600 ms of each leg.
+  **FAIL if:** the active span is ≈400–450 ms (the pre-change 400 ms world's 500–700 ms band pairs read < floor
+  and its state span is short — the instrument's own selftest controls 8/9 redden exactly this timing), the
+  state sequence/settle changes, a negative control is violated, the instrument REFUSES (e.g. capture cadence
+  too coarse → `*-band-uncovered`; record the refusal verbatim, never a PASS), or a computed-style read
+  replaces the rendered metric; a pre/post-only diff with no mid-flight sampling is not evidence.
 - [ ] **F-376 (Q-12) [seam] AC3 — seams mirror the 800 ms contract (timers, clip scale, auto-return timer).**
-  Run the re-cut pins naming the 800 ms / 0.8 s values; mutation-read: setting one constant to 400
-  reddens the matching pin; read the auto-return timer = `ANIM_DURATION['teleport-out'] + 50` (850).
-  **Expected:** every pin green and naming its 800 ms/0.8 value; both one-shots normalise into the
-  0.8 s window; a constant move to 400 reddens the pin. **FAIL if:** a suite still asserts 0.4/400/450
-  boundaries, the constants are duplicated literals, or executed count is zero.
+  Tree condition: tested commit (seam re-run). The Tester re-runs the re-cut pins naming the 800 ms / 0.8 s
+  values (`avatarRenderer.test.ts`, `avatarAssetContract.test.ts`,
+  `CompanionEntity.motionContinuity.test.tsx`, `FredoCompanion.newStates.test.tsx`,
+  `CompanionEntity.replyStatus.test.tsx`, `CompanionEntity.submitResilience.test.tsx`,
+  `CompanionComposer.test.tsx`) and quotes the non-zero executed counts + exit line; reads the auto-return
+  timer = `ANIM_DURATION['teleport-out'] + 50` (850) and the single TS source
+  (`TELEPORT_OUT_MS`/`TELEPORT_IN_MS`, `ONE_SHOT_WINDOW_SECONDS`, `AVATAR_CLIP_TIME_SCALE`).
+  **Mutation leg (round-2 re-cut — Developer-executed, Tester reads the receipt):** the Tester holds no
+  product-source edit grant (`opencode.json` tester `edit` deny on `*`), so the mutation pair belongs to the
+  Developer in the owning ST's round-2 verification and is recorded in `dev-verify-<ST>.md` (posted as
+  `## Developer <ST-id> — verification`). Read that receipt and require: the mutated seam named (e.g. one
+  constant moved to 400), the NAMED failing pin's assertion message quoted VERBATIM (not a pass/fail
+  count), the byte-identical restore recorded (`git diff` empty / content hash identical to the tested
+  tip), and — for the Rust leg — the rebuilt-artifact proof with an up-to-date second build as its control.
+  A missing receipt, or a receipt quoting only a count, is UNVERIFIED (named gap), never a PASS.
+  **Expected:** every seam pin green and naming its 800 ms/0.8 s value; both one-shots normalise into the
+  0.8 s window; the auto-return timer 850; the Developer receipt shows the named pin RED under the mutation
+  with its message quoted and the byte-identical (rebuilt) restore. **FAIL if:** a suite still asserts
+  0.4/400/450 boundaries, the two constants are duplicated literals, executed count is zero, or the
+  restore is not byte-identical/proven rebuilt.
 - [ ] **F-377 (Q-13) [live] AC4 — the away layout: bubble ABOVE the avatar, composer BELOW it.**
   Teleport to `app-wireframe`; submit a plain prompt (reply surfaces); open the composer; in ONE
   `execute_js` task read `getBoundingClientRect()` of `.fredo-companion-avatar`,
@@ -7003,6 +7070,20 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   return `below`, the host derives a bottom-left seat, the seat field is optional/absent, a constant is
   the old 96×116 / 576×314 / 100, or a pin asserts the old side-union box.
 - [ ] **F-381 (Q-17) [live] AC4 — the overlay's avatar stays put when its box grows (stacked seat live).**
+  Tree condition: served `spec/3465` build at the tested tip. **Recipe (Q-17 round-2 re-cut — the exact
+  committed generator + install steps, owner QA/ST-5):** build the fixture with
+  `pnpm exec node .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.mjs` (or the committed
+  wrapper `powershell -File .opencode/tests/installable-apps/fixtures/build-behaviour-fixtures.ps1`; writes
+  archives under `.opencode/tmp/3147/fixtures/behaviour`) → read the `qa3147-lazy-trace` `id` and archive
+  path from `.opencode/tests/installable-apps/fixtures/behaviour-fixtures.expected.json` →
+  `invoke('installed_app_install', { archivePath })` from `main` → the product's own per-webview
+  `refreshInstalledApps()` (Settings → `Fredo Setup` pane, confirm
+  `[data-testid="installed-apps-entry"][data-app-id="<id>"]`, or the launcher installed section) →
+  `invoke('installed_app_open', { appId })` → bind via the command surface
+  `invoke('companion_binding_teleport', { targetLabel:'installed-<id>', appId:'<id>', anchorX, anchorY })`
+  — exactly `companion-teleport-binding/functional.md:357-408` (F-17 steps (1)–(6)) and the `## The fixture`
+  block of `companion-overlay/functional.md:95-115`. The per-webview refresh step is mandatory (the installed
+  registry is module-scoped per webview).
   On the installed-target path: teleport to `installed-<id>` at an anchor; open the composer; display a
   reply if reachable; read the `fredo::companion_overlay` READY/RESIZED lines (`width=`/`height=`,
   `avatar=`), the overlay origin (`hosting_screen_rect{hostingId:'companion-overlay'}`), the target rect
@@ -7013,12 +7094,19 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   **FAIL if:** the avatar jumps when the composer/reply opens, the box is the old side-union shape, or
   the Capture shows the composer above/beside the avatar.
 - [ ] **F-382 (Q-18) [live] AC4 — `below` is emitted across the supported sizes; no idle thrash.**
-  With the away composer open, resize the hosting window default → 900×600 → default (and move the
-  landing point to the window edges); sample `data-composer-placement`/rects/console at each; then wait
-  1 s with no input and record whether the placement/hooks change. **Expected:** placement `below` at
-  every supported size where it fits (degrade by shrink/scroll never covering), stable while viewport
-  and content are static, console clean. **FAIL if:** a side is chosen while below room exists, an
-  overlap appears, the attribute flaps during idle (re-render loop), or a console error appears.
+  Tree condition: served `spec/3465` build at the tested tip. With the away composer open in the hosting
+  app window (`app-wireframe`, Fredo teleported there), record its current rect (`window-control.ps1 -Action
+  List` or the first call's `BEFORE_RECT`), then drive the resize steps with the committed harness:
+  `powershell -File .opencode/tests/companion-overlay/fixtures/window-control.ps1 -Action Resize -TitleMatch "<hosting window title>" -Width 900 -Height 600`
+  → sample `data-composer-placement`/rects/console → resize BACK to the recorded BEFORE_RECT
+  (`-Action Resize -TitleMatch "<hosting window title>" -Width <before.w> -Height <before.h>`) → sample again.
+  Also move the landing point to the window edges (Ctrl+right-click near each edge) and sample. Then wait
+  1 s with no input and record whether the placement/hooks change. **Expected:** `data-composer-placement`
+  reads `below` at every supported size where below room exists; degrades by shrinking/scrolling rather
+  than covering at the minimum; stable while viewport and content are static; console clean of
+  `Error:`/`Uncaught`/`Maximum update depth exceeded`; no new interval/poll (rAF-coalesced measurement
+  retained). **FAIL if:** placement reverts to `above`/`right`/`left` while below room exists, an overlap
+  appears at any resize step, the attribute flaps during idle (re-render loop), or a console error appears.
 - [ ] **F-383 (Q-19) [structural] AC5 — the design-pass plan structure and census hold.**
   Run the planning-exit checks (`check-ui-surface-declared.ps1`, `check-a11y-rows-declared.ps1`) over
   the assembled plan; read `## UI/UX Expert`: one `**Design direction:** Calm Column | derived from:
@@ -7043,16 +7131,29 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   stack) satisfies the reading — the mutation that must redden it is a default radius/shadow/font on
   the card or a context-row band in the card height; also fails if the retired Command Deck 3-band
   card, a side/above composer placement, or an 80×100 avatar passes.
-- [ ] **F-385 (Q-21) [live] AC5 — mandatory live verification receipt (attached screenshots + live DOM + `telemetry_spans`).**
-  Same run as the live rows: attach to the posted `## Tests Runs` verdict the in-flight teleport frames
-  (out and in at the named sample instants with timestamps), the layout rect table/screenshot (bubble
-  above / avatar / composer below), the measured avatar ratios (home vs away), and the away composer
-  with the removed controls absent (DOM + overlay report + Capture); run the live `telemetry_spans`
-  query through the `telemetry-query` skill and keep its output verbatim (count + recent
-  `max(ingested_at)`). **Expected:** every artifact is a live rendered-webview receipt from the tested
-  tip; the verdict shows the four admissions; `telemetry_spans` NON-ZERO with a recent timestamp.
-  **FAIL if:** any of the four visual admissions is missing (a static-only PASS is a FALSE PASS), a
-  computed-style statement replaces a frame, or the query is blank/stale/fabricated.
+- [ ] **F-385 (Q-21) [live] AC5 — mandatory live verification receipt (attached screenshots + live DOM + live `companion.injection` `telemetry_spans`).**
+  Tree condition: served `spec/3465` build at the tested tip, same run as the live rows. **Required test
+  data (owner: QA / ST-5, re-cut round 2):** the producer is the companion turn's screen-injection path —
+  `screenTurnExtras` in `CompanionEntity.tsx:436-459` builds the injection facts, the turn passes
+  `injection` to `llm_chat_with_status` (`CompanionEntity.tsx:1791-1801` → `TauriAdapter.ts:421-432`), and the
+  host records ONE `telemetry_spans` row `event_type='companion.injection'` via `record_injection_span`
+  (`applications/llm_server/status.rs:951-998` → `injection.rs:217-260`, span name `injection.rs:41`). The
+  producer needs a BOUND, grounded turn: with `companion_binding_get` reading
+  `{appId:'wireframe', hostingId:'app-wireframe'}` and Fredo teleported into `app-wireframe`, submit ONE turn
+  through the away composer (`…-input` + `…-submit`, e.g. a plain prompt) so `buildBoundTurnScreenContext`
+  produces the bound pair (`CompanionEntity.tsx:2495-2544`). A 0-row reading is consistent with an
+  unbound/no-target turn and does not disprove the producer.
+  Then run the live query (verbatim, through the telemetry-query script):
+  `powershell -File .opencode/skills/telemetry-query/telemetry-query.ps1 -Query "SELECT count(*) AS injections, max(ingested_at) AS recent FROM telemetry_spans WHERE event_type='companion.injection'" -Manifest .opencode/tmp/envs/<id>/manifest.json -Format table`.
+  Same run: attach to the posted `## Tests Runs` verdict the in-flight teleport frames (out and in at the
+  named sample instants with timestamps), the layout rect table/screenshot (bubble above / avatar / composer
+  below), the measured avatar ratios (home vs away), and the away composer with the removed controls absent
+  (DOM + overlay report + Capture).
+  **Expected:** every artifact is a live rendered-webview receipt from the tested tip; the verdict shows the
+  four admissions; the `companion.injection` query returns a NON-ZERO count with a recent `max(ingested_at)`
+  after the bound turn. **FAIL if:** any of the four visual admissions is missing (a static-only PASS is a
+  FALSE PASS), a computed-style statement replaces a frame, or the query is blank/stale/fabricated (record
+  the verbatim result block). A named 0-row reading after the bound turn is a real FAIL — never re-labelled.
 - [ ] **F-386 (Q-22) [live] A11Y-FOCUS — focus visibility and the clean composer's tab order.**
   Keyboard-focus each interactive control in BOTH presets and read computed outline/box-shadow; Tab
   through the composer (resting, ticker present) recording the sequence. **Expected:** every focused
@@ -7076,14 +7177,27 @@ Verdict: **PASS** — ST-8/ST-9 release the turn-scoped status on every hold-can
   textarea ≥ 326×56 resting); the decorative avatar/icon elements are not scored; no removed control
   exists to measure. **FAIL if:** any interactive control measures < 24×24, or a decorative element is
   scored instead. (Definition single-sourced in the QA playbook.)
-- [ ] **F-389 (Q-25) [live] NFR — theme tokens only, live re-tint, no hardcoded palette.**
-  With the away composer open and a reply displayed in `app-wireframe` (and the overlay Capture), read
-  computed colors in dark + a light preset + after an accent change; scan the touched component lines
-  for `#hex`/`rgba(`/`rgb(`/`hsla(`/`var(--x)NN`. **Expected:** all colors resolve from theming
-  tokens/CSS vars and re-tint live (no stale color, no reload); zero NEW hardcoded colour literal or
-  invalid `var()NN` alpha-append in touched lines; any new token is added to the theming application,
-  never inlined. **FAIL if:** a hardcoded colour/alpha-append appears in the touched code, or a
-  theme/accent switch leaves a stale colour.
+- [ ] **F-389 (Q-25) [live] NFR — theme tokens only, computed-style token resolution, no hardcoded palette (round-2 scope re-cut).**
+  Tree condition: served `spec/3465` build at the tested tip. With the away composer open and a reply
+  displayed in `app-wireframe` (and the overlay Capture where reachable), read the computed colours of the
+  card, input row, controls, bubble and text in dark and in a light preset — the light preset is read AFTER
+  the app window loads that preset (select the preset in Settings, then read the away window), and the
+  preset load is disclosed. Scan the touched component lines for `#hex`/`rgba(`/`rgb(`/`hsla(`/
+  `var(--x)NN` with the ripgrep `grep` tool or `git grep`, recording the command, count, completion and a
+  planted-occurrence control.
+  **#3465 round-2 re-cut (scope/limitation — old text, quoted):** *"read computed colors in dark + a light
+  preset + after an accent change ... and re-tint live (no stale color, no reload)"* — the live
+  no-reload accent re-tint clause is WITHDRAWN as a named pre-existing cross-window theming limitation:
+  `usePersistedSetting.ts:36-47` loads once on mount and listens for no change, and `ThemeProvider.tsx:302-572`
+  writes the CSS vars for its own window only with no cross-window theme propagation; theme controls live
+  only in `main`'s Settings and the away composer exists only in an `app-*` window. It is not introduced by
+  #3465 and is not in AC5 — a row-scope re-cut, never an AC narrowing.
+  **Expected:** all computed colours resolve from theming tokens/CSS variables in dark AND the loaded light
+  preset (record the resolving values); zero NEW hardcoded colour literal or invalid `var()NN` alpha-append
+  in the touched lines (any new token added to the theming application, never inlined); the live no-reload
+  accent re-tint is recorded as the named limitation above, not asserted. **FAIL if:** a hardcoded
+  hex/rgba/hsla or invalid `var(--x)NN` appears in the touched code, or a computed colour in either preset
+  does not resolve to a theming token/CSS var (a stale hardcoded value).
 - [ ] **F-390 (Q-26) [live] NFR — build/suite gates, console hygiene, no layout thrash, retained guards.**
   Run `pnpm --filter @fredo/ui build` + `pnpm --filter @fredo/ui test:run`; read the console after
   every live leg in every opened window; sample the away view 10 s idle (no pointer/key) and read
