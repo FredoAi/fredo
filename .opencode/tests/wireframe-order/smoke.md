@@ -34,3 +34,38 @@
       test:run` green, `pnpm --filter @fredo/ui typecheck` exit 0, and the Rust gates
       (`cargo check` / `cargo clippy -D warnings` / `cargo nextest run`, all `--locked`) green. No
       weakened/disabled assertion.
+
+## Execution — round 1 (2026-12-16, served tip f6c3c2c5, env spec3467)
+
+- **S-1 PASS.** The served webview rendered (DOM snapshot non-empty, no `vite-error-overlay`);
+  `tauri_webview_screenshot` succeeded throughout.
+- **S-2 PASS (with a boot-order note).** The round console after the fresh webview reload showed no
+  `Error:` / `Uncaught` / `Maximum update depth exceeded`; the only non-LOG line was
+  `[WARN] [TAURI] Couldn't find callback id …` from the deliberate `location.reload()` recovery.
+  The FIRST cold boot logged one `[ERROR] [application-data] application_data_declare failed: …
+  PostgreSQL pool is not installed yet (fail-closed, R-3.2)` while PostgreSQL finished starting ~9 s
+  after the webview (boot-order race, unchanged by this frontend-only slice).
+- **S-3 PASS.** Launcher query `wire` + Enter rendered `[data-testid="wireframe-root"]` with
+  `data-wireframe-page="1280x800"`, `-element-count="0"`, `-dirty="true"`, plus
+  `wireframe-canvas`, `wireframe-details-column`, `wireframe-control-strip`,
+  `wireframe-page-controls`, `wireframe-insert`, `wireframe-status`.
+- **S-4 PASS.** Settings window rendered its sections (Companion, Appearance, Fredo Setup,
+  Telemetry, Apps, Background capture, Database, Layout, Installed applications, Credits) and no
+  Wireframe-specific section.
+- **S-5 PASS.** Screenshots saved under `.opencode/tmp/3467/e2e/` and attached to the verdict.
+- **S-6 PASS.** Fresh document: confirmed one `wireframe.element.add` → `-element-count` 0→1,
+  `fredo-order-undo` present; one click → count 0 and the control removed.
+- **S-7 PASS.** One `wireframe.document.compose` (12-item spec) confirmed → count 0→12;
+  `fredo-order-undo` present; one click reverted to 0.
+- **S-8 PASS (UI) + NAMED LIMITATION (unchanged Rust tree).** `pnpm --filter @fredo/ui build`
+  EXITCODE=0; full `pnpm --filter @fredo/ui test:run` EXITCODE=0 (output truncated by the harness,
+  wrapper exit code is the receipt); `cargo check` EXITCODE=0 and `cargo clippy -D warnings`
+  EXITCODE=0 through `cargo-isolated.ps1`. `cargo nextest run --locked` is RED on this host on ONE
+  unrelated, pre-existing engine test —
+  `applications::llm_server::engine::chat_format::tests::the_schema_grammar_accepts_a_valid_reply_and_rejects_an_extra_key`
+  (`the grammar must reject a status outside the closed enum`), reproduced on a targeted re-run; the
+  spec changes no Rust file (`git diff --name-only origin/main...HEAD` contains no `apps/tauri/**`),
+  so the failure is on the UNCHANGED tree and is not attributable to #3467. The first `cargo check`
+  attempt also failed `os error 32` on `engine-payload\ggml-base.dll` while the dev app held it; the
+  env was stopped and the same verb then passed (the artefact lock is an environment reading, not a
+  build failure).
