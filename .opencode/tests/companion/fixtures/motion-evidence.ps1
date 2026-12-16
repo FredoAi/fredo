@@ -23,7 +23,10 @@
 #   the gesture; write PNGs + a timestamped receipt; compute the pairwise full-frame
 #   diff count), SelfTest (hermetic controls, no network, no real input).
 #   Input: ONE SendInput Ctrl+right-click at the point (defaults to the centre of
-#   the resolved target window), cursor saved and restored. It never types, never
+#   the resolved target window), cursor saved and restored, PLUS ONE post-settle
+#   SendInput Escape key (VK_ESCAPE down/up) to the focused composer field after the
+#   cycle end, which closes the auto-opened composer through the shipped field-scoped
+#   handler (the declared composer-closed capture state). It never types text, never
 #   moves/resizes a window and never injects code into any document.
 #
 # DERIVED CONSTANTS (mirrored rule, G-509 - never copied literals)
@@ -37,18 +40,45 @@
 #   (160x160). T_CYCLE_COVER_MS = out + settle + in + settle + 500 ms sampling
 #   margin. A missing/unparseable product constant is REFUSED (exit 2), never
 #   silently defaulted.
+#   BAND ARITHMETIC (rework round 3, ST-5-R2): the product cycle ends at
+#   `CycleEndMs = InLegEndMs + SettleGapMs` (1700 ms for the shipped 800 ms
+#   teleport: out 0..800, settle 50, in 850..1650, settle 50 -> 1700). A pair is
+#   `pre` ONLY when BOTH endpoints are wholly before the gesture (`ToT <
+#   OutLegStartMs`; a pair straddling the gesture is `other`). A pair is `settled`
+#   ONLY when BOTH endpoints are at/after `CycleEndMs` AND the pair is in the
+#   declared composer-closed state (both endpoints at/after the recorded
+#   `BOX_CLOSE_AT_MS`). Pairs spanning the box-open (`CycleEndMs`) or box-close
+#   transitions are `other`, never `settled`. Mid-band pairs stay midpoint-based
+#   offsets 500..700 ms of the out and in legs.
+#   KNOWN CAPTURE STATE: the same-window teleport auto-opens and focuses the
+#   composer at `ANIM_DURATION['teleport-in'] + 50` after arrival (CompanionEntity
+#   settle-open -> openComposer, CompanionComposer focuses the field). After the
+#   cycle end the instrument sends exactly ONE OS Escape key (SendInput, no typing,
+#   no eval) to the focused field, which closes the box through the shipped
+#   field-scoped handler (`CompanionComposer.tsx` handleKeyDown Escape -> dismiss),
+#   waits `EscapeSettleMs`, and records `CAPTURE_STATE=composer-closed`, the
+#   derived `BOX_OPEN_AT_MS` and the measured `BOX_CLOSE_AT_MS`. If that Escape
+#   cannot be sent to the target window (not foreground / short SendInput) the run
+#   is FAILED_DRIVE (exit 3), never a PASS on an undeclared state.
 #   Sampling constants (plan-named): FRAME_INTERVAL_MS=100, PAIR_GAP_MS=100,
 #   per-channel pixel threshold T=8, PRE_ROLL_MS=200, mid-band offsets 500..700 ms
-#   of the out and in legs, timer tolerance 150 ms.
+#   of the out and in legs, timer tolerance 150 ms, composer Escape scheduled
+#   `EscapeAfterMs = CycleEndMs + 100`, `EscapeSettleMs = 80`.
 #
 # FALSIFIABILITY (G-509)
 #   -SelfTest runs the SAME evaluator over known-answer synthetic frame sets: a
 #   correctly-timed 800 ms set PASSES, and a motionless set, a pre-change 400 ms
 #   world, a stalled-out set, an out-800/in-400 set, a pre-gesture-motion set, a
 #   settled-motion set, a sparse (uncovered band) set and a dimension-changed set
-#   each FAIL naming their clause. The live run carries its own negative controls:
-#   the pre-gesture pair(s) must read < floor and the settled post-cycle pair(s)
-#   must read < floor.
+#   each FAIL naming their clause. Two further controls pin the round-3 band
+#   re-cut: a synthetic pair straddling the gesture (midpoint before 0, motion >=
+#   floor) is classed `other` and leaves `CONTROL_PRE=ok` while `pre-motion` still
+#   reddens pre-gesture-control-violated; a synthetic pair straddling `CycleEndMs`
+#   with motion is classed `other` and leaves `CONTROL_SETTLED=ok` while
+#   `settled-motion` (motion after `CycleEndMs`) still reddens
+#   settled-control-violated. The live run carries its own negative controls: the
+#   wholly-pre pair(s) must read < floor and the wholly-settled composer-closed
+#   pair(s) after `CycleEndMs` must read < floor. The 64 px floor is never raised.
 #
 # EXIT CODES (distinct states, never coerced - G-315 / G-470)
 #   0  OK: frames captured, receipt written, metric PASS.
@@ -56,8 +86,10 @@
 #      unreadable, bridge unreachable, target window unresolved/ambiguous, point
 #      not on target, capture failed, receipt unwritable, or -SelfTest reddened a
 #      control. No metric reading is claimed.
-#   3  FAILED_DRIVE: the gesture was sent and a later frame capture failed (or the
-#      receipt could not be written) - the run is incomplete, not a metric reading.
+#   3  FAILED_DRIVE: the gesture was sent and a later frame capture failed, the
+#      post-settle composer-close Escape could not be sent (target not foreground
+#      or short SendInput), or the receipt could not be written - the run is
+#      incomplete, not a metric reading.
 #   4  METRIC_FAIL: the frames were captured and the receipt written, and the
 #      rendered-over-time metric did NOT meet the criterion. REASON=<code> lines
 #      name every failing clause. This is a PRODUCT reading, distinct from a refusal.
@@ -434,12 +466,21 @@ function Get-MotionPlan {
         MidBandStartMs = 500
         MidBandEndMs = 700
         TimerToleranceMs = 150
+        ComposerEscapeDelayMs = 100
+        EscapeSettleMs = 80
     }
     $plan.CycleCoverMs = $plan.OutMs + $plan.SettleGapMs + $plan.InMs + $plan.SettleGapMs + $plan.CycleMarginMs
     $plan.OutLegStartMs = 0
     $plan.OutLegEndMs = $plan.OutMs
     $plan.InLegStartMs = $plan.OutMs + $plan.SettleGapMs
     $plan.InLegEndMs = $plan.InLegStartMs + $plan.InMs
+    # The product cycle ends at the in leg end PLUS the trailing settle gap
+    # (1700 ms for the shipped 800 ms teleport). The settled control band starts
+    # here, never at the bare InLegEndMs.
+    $plan.CycleEndMs = $plan.InLegEndMs + $plan.SettleGapMs
+    $plan.SettledFromMs = $plan.CycleEndMs
+    # One post-settle Escape closes the auto-opened composer after the cycle end.
+    $plan.EscapeAfterMs = $plan.CycleEndMs + $plan.ComposerEscapeDelayMs
     $plan.MinOutSpanMs = $plan.OutMs - $plan.TimerToleranceMs
     $plan.MinInSpanMs = $plan.InMs - $plan.TimerToleranceMs
     return $plan
@@ -526,24 +567,51 @@ function Invoke-MotionEvaluate {
     param(
         [hashtable]$Plan,
         [int]$FloorPx,
-        [object[]]$Frames
+        [object[]]$Frames,
+        # Measured post-settle composer-close instant (ms relative to the gesture).
+        # < 0 means no composer-closed state was declared (synthetic controls): the
+        # settled band then requires only both endpoints at/after CycleEndMs.
+        [double]$BoxCloseAtMs = -1.0
     )
     $reasons = New-Object System.Collections.ArrayList
     $pairs = New-Object System.Collections.ArrayList
     $frameArr = @($Frames)
     if ($frameArr.Count -lt 4) { [void]$reasons.Add('frames-insufficient') }
 
+    $cycleEnd = [double]$Plan.CycleEndMs
+    $boxOpen = $cycleEnd
+    $boxClose = $BoxCloseAtMs
+    $composerClosedDeclared = ($boxClose -ge 0.0)
     $dimChanged = $false
     for ($i = 0; $i -lt ($frameArr.Count - 1); $i++) {
         $a = $frameArr[$i]
         $b = $frameArr[$i + 1]
-        $gap = [double]$b.T - [double]$a.T
-        $mid = ([double]$a.T + [double]$b.T) / 2.0
+        $fromT = [double]$a.T
+        $toT = [double]$b.T
+        $gap = $toT - $fromT
+        $mid = ($fromT + $toT) / 2.0
+        $spanBoxOpen = (($fromT -lt $boxOpen) -and ($toT -ge $boxOpen))
+        $spanBoxClose = $false
+        if ($composerClosedDeclared) { $spanBoxClose = (($fromT -lt $boxClose) -and ($toT -ge $boxClose)) }
         $band = 'other'
-        if ($mid -lt [double]$Plan.OutLegStartMs) { $band = 'pre' }
+        if ($toT -lt [double]$Plan.OutLegStartMs) {
+            # `pre` ONLY when BOTH endpoints are wholly before the gesture: a pair
+            # straddling the gesture (ToT >= OutLegStartMs) is never the pre control.
+            $band = 'pre'
+        }
+        elseif ($spanBoxOpen -or $spanBoxClose) {
+            # A pair spanning the box-open (CycleEndMs) or box-close state change
+            # straddles a known transition and is never settled/pre.
+            $band = 'other'
+        }
         elseif (($mid -ge ([double]$Plan.OutLegStartMs + $Plan.MidBandStartMs)) -and ($mid -le ([double]$Plan.OutLegStartMs + $Plan.MidBandEndMs))) { $band = 'out-mid' }
         elseif (($mid -ge ([double]$Plan.InLegStartMs + $Plan.MidBandStartMs)) -and ($mid -le ([double]$Plan.InLegStartMs + $Plan.MidBandEndMs))) { $band = 'in-mid' }
-        elseif ($mid -gt [double]$Plan.InLegEndMs) { $band = 'settled' }
+        elseif (($fromT -ge $cycleEnd) -and ((-not $composerClosedDeclared) -or ($fromT -ge $boxClose))) {
+            # `settled` ONLY when BOTH endpoints are at/after CycleEndMs AND the
+            # pair is wholly in the declared composer-closed state (both endpoints
+            # at/after the recorded BOX_CLOSE_AT_MS when one was declared).
+            $band = 'settled'
+        }
         $diffPx = -1
         if (([int]$a.Width -ne [int]$b.Width) -or ([int]$a.Height -ne [int]$b.Height)) {
             $dimChanged = $true
@@ -554,8 +622,8 @@ function Invoke-MotionEvaluate {
             Index = $pairs.Count + 1
             FromIndex = [int]$a.Index
             ToIndex = [int]$b.Index
-            FromT = [double]$a.T
-            ToT = [double]$b.T
+            FromT = $fromT
+            ToT = $toT
             MidpointMs = $mid
             GapMs = $gap
             Band = $band
@@ -708,10 +776,20 @@ function Format-MotionReceiptLines {
     Add-ReceiptField -Lines $lines -Name 'PIXEL_THRESHOLD_T' -Value $p.PixelThreshold
     Add-ReceiptField -Lines $lines -Name 'PRE_ROLL_MS' -Value $p.PreRollMs
     Add-ReceiptField -Lines $lines -Name 'CYCLE_COVER_MS' -Value $p.CycleCoverMs
+    Add-ReceiptField -Lines $lines -Name 'CYCLE_END_MS' -Value $p.CycleEndMs
+    Add-ReceiptField -Lines $lines -Name 'SETTLED_FROM_MS' -Value $p.SettledFromMs
+    Add-ReceiptField -Lines $lines -Name 'ESCAPE_AFTER_MS' -Value $p.EscapeAfterMs
+    Add-ReceiptField -Lines $lines -Name 'ESCAPE_SETTLE_MS' -Value $p.EscapeSettleMs
     Add-ReceiptField -Lines $lines -Name 'OUT_LEG_WINDOW_MS' -Value (([string]$p.OutLegStartMs) + '..' + ([string]$p.OutLegEndMs))
     Add-ReceiptField -Lines $lines -Name 'IN_LEG_WINDOW_MS' -Value (([string]$p.InLegStartMs) + '..' + ([string]$p.InLegEndMs))
     Add-ReceiptField -Lines $lines -Name 'MID_BAND_OFFSET_MS' -Value (([string]$p.MidBandStartMs) + '..' + ([string]$p.MidBandEndMs))
     Add-ReceiptField -Lines $lines -Name 'TIMER_TOLERANCE_MS' -Value $p.TimerToleranceMs
+    Add-ReceiptField -Lines $lines -Name 'CAPTURE_STATE' -Value $Run.CaptureState
+    Add-ReceiptField -Lines $lines -Name 'ESCAPE_SENT' -Value $Run.EscapeSent
+    Add-ReceiptField -Lines $lines -Name 'ESCAPE_SENT_EVENTS' -Value $Run.EscapeSentEvents
+    Add-ReceiptField -Lines $lines -Name 'ESCAPE_FOREGROUND_IS_TARGET' -Value $Run.EscapeForegroundIsTarget
+    Add-ReceiptField -Lines $lines -Name 'BOX_OPEN_AT_MS' -Value $Run.BoxOpenAtMs
+    Add-ReceiptField -Lines $lines -Name 'BOX_CLOSE_AT_MS' -Value $Run.BoxCloseAtMs
     Add-ReceiptField -Lines $lines -Name 'WS_URL' -Value $Run.WsUrl
     Add-ReceiptField -Lines $lines -Name 'OUT_DIR' -Value $Run.OutDir
     Add-ReceiptField -Lines $lines -Name 'RECEIPT_PATH' -Value $Run.ReceiptPath
@@ -725,7 +803,9 @@ function Format-MotionReceiptLines {
         $reqText = Format-Number1 -Value ([double]$fr.RequestMs)
         $recText = Format-Number1 -Value ([double]$fr.ReceivedMs)
         $path = Assert-ResolvedValue -Name ('FRAME_' + $idx + '_PATH') -Value $fr.Path
-        $bytes = Assert-ResolvedValue -Name ('FRAME_' + $idx + '_BYTES') -Value $fr.Bytes
+        $bytesValue = $fr.Bytes
+        if ($bytesValue -is [byte[]]) { $bytesValue = [int]$bytesValue.Length }
+        $bytes = Assert-ResolvedValue -Name ('FRAME_' + $idx + '_BYTES') -Value $bytesValue
         $w = Assert-ResolvedValue -Name ('FRAME_' + $idx + '_WIDTH') -Value $fr.Width
         $h = Assert-ResolvedValue -Name ('FRAME_' + $idx + '_HEIGHT') -Value $fr.Height
         [void]$lines.Add('FRAME idx=' + $idx + ' path=' + $path + ' t_ms=' + $tText + ' request_ms=' + $reqText + ' received_ms=' + $recText + ' bytes=' + ([string]$bytes) + ' width=' + ([string]$w) + ' height=' + ([string]$h))
@@ -1001,6 +1081,39 @@ function Invoke-AllowedTeleportGesture {
     return $result
 }
 
+function New-EscapeInputs {
+    $VK_ESCAPE = 0x1B
+    $inputs = [QaMotion.Win+INPUT[]]::new(2)
+    $inputs[0] = New-KeyInputFor -VirtualKey $VK_ESCAPE -Up $false
+    $inputs[1] = New-KeyInputFor -VirtualKey $VK_ESCAPE -Up $true
+    return , $inputs
+}
+
+# One post-settle Escape key to the target window's focused field: the shipped
+# field-scoped handler (CompanionComposer.tsx handleKeyDown Escape -> dismiss)
+# closes the auto-opened composer. No typing, no eval, no window move. Refuses
+# (never sends blindly) when the target window is not the foreground window.
+function Invoke-ComposerCloseEscape {
+    param([System.IntPtr]$TargetHandle)
+    $result = @{ Ok = $false; Error = ''; Sent = 0; ForegroundIsTarget = $false }
+    $fg = ([QaMotion.Win]::GetForegroundWindow() -eq $TargetHandle)
+    if (-not $fg) {
+        [void][QaMotion.Win]::SetForegroundWindow($TargetHandle)
+        Start-Sleep -Milliseconds 80
+        $fg = ([QaMotion.Win]::GetForegroundWindow() -eq $TargetHandle)
+    }
+    $result.ForegroundIsTarget = $fg
+    if (-not $fg) { $result.Error = 'escape-foreground-not-target'; return $result }
+    $inputs = New-EscapeInputs
+    $cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][QaMotion.Win+INPUT])
+    $sent = [QaMotion.Win]::SendInput([uint32]$inputs.Length, $inputs, $cbSize)
+    $result.Sent = [int]$sent
+    if ($sent -ne $inputs.Length) { $result.Error = 'escape-sendinput-incomplete'; return $result }
+    if (-not $fg) { $result.Error = 'escape-foreground-lost'; return $result }
+    $result.Ok = $true
+    return $result
+}
+
 # ---------------------------------------------------------------------------
 # Pure argument validation (self-tested)
 # ---------------------------------------------------------------------------
@@ -1050,6 +1163,7 @@ function Get-SyntheticPhase {
     elseif ($Mode -eq 'out800-in400') { $inDur = 400.0 }
     elseif ($Mode -eq 'pre-motion') { $preMotion = $true }
     elseif ($Mode -eq 'settled-motion') { $postMotion = $true }
+    elseif ($Mode -eq 'cycle-end-jump') { }
 
     $phase = 0.0
     if ($preMotion -and $T -lt 0.0) {
@@ -1061,33 +1175,44 @@ function Get-SyntheticPhase {
     if ($T -ge $inStart -and $inDur -gt 0.0) {
         $phase += [Math]::Floor([Math]::Min($T - $inStart, $inDur) / [double]$Plan.FrameIntervalMs)
     }
-    if ($postMotion -and $T -gt [double]$Plan.InLegEndMs) {
-        $phase += [Math]::Floor(($T - [double]$Plan.InLegEndMs) / [double]$Plan.FrameIntervalMs)
+    # settled-motion moves ONLY at/after CycleEndMs (InLegEndMs + SettleGapMs), the
+    # same boundary the evaluator's settled band uses.
+    if ($postMotion -and $T -gt [double]$Plan.CycleEndMs) {
+        $phase += [Math]::Floor(($T - [double]$Plan.CycleEndMs) / [double]$Plan.FrameIntervalMs)
+    }
+    # cycle-end-jump is the one-step state change at CycleEndMs (the composer
+    # open): frames before the boundary are static, frames at/after it step once
+    # and then stay static (so no settled pair moves; only the straddling pair does).
+    if (($Mode -eq 'cycle-end-jump') -and ($T -ge [double]$Plan.CycleEndMs)) {
+        $phase += 1
     }
     return [int]$phase
 }
 
 function New-SyntheticMotionFrames {
-    param([hashtable]$Plan, [string]$Mode = 'correct800', [int]$Width = 64, [int]$Height = 64)
-    $times = New-Object System.Collections.ArrayList
-    if ($Mode -eq 'sparse') {
-        [void]$times.Add(-200.0)
-        [void]$times.Add(-100.0)
-        [void]$times.Add(0.0)
-        [void]$times.Add(500.0)
-        [void]$times.Add(1000.0)
-        [void]$times.Add(1500.0)
-        [void]$times.Add(2000.0)
-        [void]$times.Add(2500.0)
+    param([hashtable]$Plan, [string]$Mode = 'correct800', [int]$Width = 64, [int]$Height = 64, [double[]]$FrameTimes = $null)
+    $timeList = New-Object System.Collections.ArrayList
+    if ($null -ne $FrameTimes -and $FrameTimes.Length -gt 0) {
+        foreach ($t in $FrameTimes) { [void]$timeList.Add([double]$t) }
+    }
+    elseif ($Mode -eq 'sparse') {
+        [void]$timeList.Add(-200.0)
+        [void]$timeList.Add(-100.0)
+        [void]$timeList.Add(0.0)
+        [void]$timeList.Add(500.0)
+        [void]$timeList.Add(1000.0)
+        [void]$timeList.Add(1500.0)
+        [void]$timeList.Add(2000.0)
+        [void]$timeList.Add(2500.0)
     } else {
-        for ($t = -$Plan.PreRollMs; $t -lt 0; $t += $Plan.FrameIntervalMs) { [void]$times.Add([double]$t) }
-        [void]$times.Add(0.0)
-        for ($off = $Plan.FrameIntervalMs; $off -le $Plan.CycleCoverMs; $off += $Plan.FrameIntervalMs) { [void]$times.Add([double]$off) }
+        for ($t = -$Plan.PreRollMs; $t -lt 0; $t += $Plan.FrameIntervalMs) { [void]$timeList.Add([double]$t) }
+        [void]$timeList.Add(0.0)
+        for ($off = $Plan.FrameIntervalMs; $off -le $Plan.CycleCoverMs; $off += $Plan.FrameIntervalMs) { [void]$timeList.Add([double]$off) }
     }
     $frames = New-Object System.Collections.ArrayList
     $base = [QaMotion.Diff]::NewSolidFrame($Width, $Height, [byte]16, [byte]16, [byte]16)
     $idx = 0
-    foreach ($t in $times) {
+    foreach ($t in $timeList) {
         $idx++
         $phase = 0
         if ($Mode -ne 'sparse') { $phase = Get-SyntheticPhase -T ([double]$t) -Mode $Mode -Plan $Plan }
@@ -1147,11 +1272,15 @@ function Invoke-SelfTest {
         $planReal = Get-MotionPlan -Contract $contract
         $planRealOk = ($planReal.CycleCoverMs -eq ($contract.OutMs + $contract.SettleGapMs + $contract.InMs + $contract.SettleGapMs + $planReal.CycleMarginMs)) -and
             ($planReal.InLegStartMs -eq ($contract.OutMs + $contract.SettleGapMs)) -and
-            ($planReal.InLegEndMs -eq ($planReal.InLegStartMs + $contract.InMs))
+            ($planReal.InLegEndMs -eq ($planReal.InLegStartMs + $contract.InMs)) -and
+            ($planReal.CycleEndMs -eq ($planReal.InLegEndMs + $contract.SettleGapMs)) -and
+            ($planReal.SettledFromMs -eq $planReal.CycleEndMs) -and
+            ($planReal.EscapeAfterMs -eq ($planReal.CycleEndMs + $planReal.ComposerEscapeDelayMs)) -and
+            ($planReal.EscapeAfterMs -lt $planReal.CycleCoverMs)
         if ($planRealOk) {
-            Add-ControlResult -Number 1 -Ok $true -PassText ('derived from the product tree: out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floor_away=' + $contract.FloorAwayPx + ' floor_home=' + $contract.FloorHomePx + ' cycle_cover=' + $planReal.CycleCoverMs) -FailText 'real contract parsed but the plan arithmetic did not derive'
+            Add-ControlResult -Number 1 -Ok $true -PassText ('derived from the product tree: out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floor_away=' + $contract.FloorAwayPx + ' floor_home=' + $contract.FloorHomePx + ' cycle_cover=' + $planReal.CycleCoverMs + ' cycle_end=' + $planReal.CycleEndMs + ' settled_from=' + $planReal.SettledFromMs + ' escape_after=' + $planReal.EscapeAfterMs) -FailText 'real contract parsed but the plan arithmetic did not derive'
         } else {
-            Add-ControlResult -Number 1 -Ok $false -FailText ('the plan arithmetic did not derive from the parsed contract: cycle=' + $planReal.CycleCoverMs + ' inStart=' + $planReal.InLegStartMs + ' inEnd=' + $planReal.InLegEndMs) -PassText ''
+            Add-ControlResult -Number 1 -Ok $false -FailText ('the plan arithmetic did not derive from the parsed contract: cycle=' + $planReal.CycleCoverMs + ' inStart=' + $planReal.InLegStartMs + ' inEnd=' + $planReal.InLegEndMs + ' cycleEnd=' + $planReal.CycleEndMs + ' settledFrom=' + $planReal.SettledFromMs + ' escapeAfter=' + $planReal.EscapeAfterMs + ' cover=' + $planReal.CycleCoverMs) -PassText ''
         }
     } else {
         Add-ControlResult -Number 1 -Ok $false -FailText ('the real product motion contract did not resolve: ok=' + $contract.Ok + ' error=' + $contract.Error + ' out=' + $contract.OutMs + ' in=' + $contract.InMs + ' settle=' + $contract.SettleGapMs + ' away=' + $contract.AwayWidth + 'x' + $contract.AwayHeight + ' home=' + $contract.HomeWidth + 'x' + $contract.HomeHeight + ' floorAway=' + $contract.FloorAwayPx + ' floorHome=' + $contract.FloorHomePx) -PassText ''
@@ -1174,14 +1303,18 @@ function Invoke-SelfTest {
     Add-ControlResult -Number 2 -Ok $deriveOk -PassText 'synthetic text derives 1010/990, 200/96 boxes, settle 40; missing or inconsistent text is refused - non-vacuous (not hardcoded)' -FailText ('synthetic-derivation control red: timing=[' + $synTiming.Ok + ' ' + $synTiming.OutMs + '/' + $synTiming.InMs + '] badTiming=[' + $badTiming.Ok + '] boxes=[' + $synBoxes.Ok + ' ' + $synBoxes.HomeWidth + '/' + $synBoxes.AwayWidth + 'x' + $synBoxes.AwayHeight + '] badBoxes=[' + $badBoxes.Ok + '] settle=[' + $synSettle.Ok + ' ' + $synSettle.SettleGapMs + '] badSettle=[' + $badSettle.Ok + ']')
 
     # 3. PLAN ARITHMETIC on a synthetic contract (not the 800 literals): cycle cover
-    #    1000+40+600+40+500=2180, in-leg 1040..1640, floors 25 (50x50) / 16 (40x40).
+    #    1000+40+600+40+500=2180, in-leg 1040..1640, cycle end 1680 (1640 + 40
+    #    settle), Escape scheduled at 1680 + 100 = 1780, settle 80 ms, floors 25
+    #    (50x50) / 16 (40x40).
     $synContract = @{ OutMs = 1000; InMs = 600; SettleGapMs = 40; AwayWidth = 50; AwayHeight = 50; HomeWidth = 40; HomeHeight = 40; FloorAwayPx = 25; FloorHomePx = 16 }
     $synPlan = Get-MotionPlan -Contract $synContract
     $planChecks = ($synPlan.CycleCoverMs -eq 2180) -and ($synPlan.InLegStartMs -eq 1040) -and ($synPlan.InLegEndMs -eq 1640) -and
+        ($synPlan.CycleEndMs -eq 1680) -and ($synPlan.SettledFromMs -eq 1680) -and
+        ($synPlan.ComposerEscapeDelayMs -eq 100) -and ($synPlan.EscapeAfterMs -eq 1780) -and ($synPlan.EscapeSettleMs -eq 80) -and
         ($synPlan.MinOutSpanMs -eq 850) -and ($synPlan.MinInSpanMs -eq 450) -and
         ($synPlan.MidBandStartMs -eq 500) -and ($synPlan.MidBandEndMs -eq 700) -and
         ($synPlan.PixelThreshold -eq 8) -and ($synPlan.FrameIntervalMs -eq 100) -and ($synPlan.PairGapMs -eq 100)
-    Add-ControlResult -Number 3 -Ok $planChecks -PassText 'synthetic plan: cycle 2180, in 1040..1640, spans 850/450, bands 500..700, T=8, cadence 100' -FailText ('plan arithmetic: cycle=' + $synPlan.CycleCoverMs + ' inStart=' + $synPlan.InLegStartMs + ' inEnd=' + $synPlan.InLegEndMs + ' minOut=' + $synPlan.MinOutSpanMs + ' minIn=' + $synPlan.MinInSpanMs)
+    Add-ControlResult -Number 3 -Ok $planChecks -PassText 'synthetic plan: cycle 2180, in 1040..1640, cycleEnd/settledFrom 1680, escapeAfter 1780 (settle 80), spans 850/450, bands 500..700, T=8, cadence 100' -FailText ('plan arithmetic: cycle=' + $synPlan.CycleCoverMs + ' inStart=' + $synPlan.InLegStartMs + ' inEnd=' + $synPlan.InLegEndMs + ' cycleEnd=' + $synPlan.CycleEndMs + ' settledFrom=' + $synPlan.SettledFromMs + ' escapeAfter=' + $synPlan.EscapeAfterMs + ' escapeSettle=' + $synPlan.EscapeSettleMs + ' minOut=' + $synPlan.MinOutSpanMs + ' minIn=' + $synPlan.MinInSpanMs)
 
     # 4. FRAME DIFF KNOWN ANSWERS: identical -> 0; a 4x4 block delta 17 -> 16 changed
     #    pixels; a delta EQUAL to T=8 -> 0; a delta of 9 -> 16. Non-vacuous.
@@ -1258,9 +1391,10 @@ function Invoke-SelfTest {
     Add-ControlResult -Number 9 -Ok $perLegOk -PassText 'per-leg gates independent: stalled-out reddens out band only; out800-in400 reddens in band only' -FailText ('per-leg independence red: stalled=[' + (@($evalStalled.Reasons) -join ',') + '] in400=[' + (@($evalIn400.Reasons) -join ',') + ']')
 
     # 10. THE LIVE NEGATIVE CONTROLS can FAIL: pre-gesture motion reddens
-    #     pre-gesture-control-violated (bands still pass); settled motion reddens
-    #     settled-control-violated; a sparse (uncovered) cadence names the uncovered
-    #     bands; a dimension-changed frame names frame-dimensions-changed.
+    #     pre-gesture-control-violated (bands still pass); settled motion (moving
+    #     at/after the CycleEndMs boundary) reddens settled-control-violated; a
+    #     sparse (uncovered) cadence names the uncovered bands; a dimension-changed
+    #     frame names frame-dimensions-changed.
     $preMotionFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'pre-motion'
     $evalPreMotion = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $preMotionFrames
     $settledMotionFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'settled-motion'
@@ -1274,7 +1408,7 @@ function Invoke-SelfTest {
         (-not $evalSettledMotion.Ok) -and (Test-HasReason -Reasons $evalSettledMotion.Reasons -Code 'settled-control-violated') -and (-not (Test-HasReason -Reasons $evalSettledMotion.Reasons -Code 'in-mid-band-below-floor')) -and
         (-not $evalSparse.Ok) -and (Test-HasReason -Reasons $evalSparse.Reasons -Code 'out-mid-band-uncovered') -and (Test-HasReason -Reasons $evalSparse.Reasons -Code 'in-mid-band-uncovered') -and
         (-not $evalDim.Ok) -and (Test-HasReason -Reasons $evalDim.Reasons -Code 'frame-dimensions-changed')
-    Add-ControlResult -Number 10 -Ok $controlsOk -PassText 'falsifiability controls: pre-motion -> pre-gesture-control-violated; settled-motion -> settled-control-violated; sparse -> out/in band uncovered; dims -> frame-dimensions-changed' -FailText ('control red why: pre=[' + (@($evalPreMotion.Reasons) -join ',') + '] settled=[' + (@($evalSettledMotion.Reasons) -join ',') + '] sparse=[' + (@($evalSparse.Reasons) -join ',') + '] dim=[' + (@($evalDim.Reasons) -join ',') + ']')
+    Add-ControlResult -Number 10 -Ok $controlsOk -PassText ('falsifiability controls: pre-motion -> pre-gesture-control-violated; settled-motion (at/after CycleEndMs 1680) -> settled-control-violated; sparse -> out/in band uncovered; dims -> frame-dimensions-changed') -FailText ('control red why: pre=[' + (@($evalPreMotion.Reasons) -join ',') + '] settled=[' + (@($evalSettledMotion.Reasons) -join ',') + '] sparse=[' + (@($evalSparse.Reasons) -join ',') + '] dim=[' + (@($evalDim.Reasons) -join ',') + ']')
 
     # 11. RECEIPT COMPLETENESS + UNRESOLVED-FOLD REFUSAL: the formatter emits every
     #     required key with a non-empty value for a resolved run, emits one FRAME
@@ -1288,13 +1422,15 @@ function Invoke-SelfTest {
             TargetRect = '0,0,900,600'; GesturePoint = '450,300';
             GestureSent = $true; GestureSentEvents = 4; ForegroundIsTarget = $true; CursorRestored = $true;
             ConsoleHidden = 'hidden'
+            CaptureState = 'composer-closed'; EscapeSent = $true; EscapeSentEvents = 2; EscapeForegroundIsTarget = $true
+            BoxOpenAtMs = [double]$synPlan.CycleEndMs; BoxCloseAtMs = ([double]$synPlan.EscapeAfterMs + 80.0)
             ConstantsSource = ($contract.ClipsPath + '; ' + $contract.SizesPath + '; ' + $contract.CompanionEntityPath)
             Contract = $synContract; Plan = $synPlan; Box = 'away'; BoxW = 50; BoxH = 50; FloorPx = $synFloor
             WsUrl = 'ws://127.0.0.1:9223'; OutDir = 'synthetic-out'; ReceiptPath = 'synthetic-out/receipt.txt'
             Frames = $correctFrames; Evaluation = $evalCorrect; Verdict = 'PASS'; Result = 'OK'
         }
         $receiptLines = @(Format-MotionReceiptLines -Run $synRun)
-        $requiredKeys = @('ACTION', 'WINDOW_LABEL', 'WINDOW_SELECTOR', 'TARGET_RECT', 'GESTURE_POINT', 'GESTURE_SENT', 'PRODUCT_CONSTANTS_SOURCE', 'TELEPORT_OUT_MS', 'TELEPORT_IN_MS', 'SETTLE_GAP_MS', 'AVATAR_AWAY_BOX', 'BOX', 'BOX_W', 'BOX_H', 'FLOOR_PX', 'FRAME_INTERVAL_MS', 'PAIR_GAP_MS', 'PIXEL_THRESHOLD_T', 'PRE_ROLL_MS', 'CYCLE_COVER_MS', 'OUT_LEG_WINDOW_MS', 'IN_LEG_WINDOW_MS', 'MID_BAND_OFFSET_MS', 'TIMER_TOLERANCE_MS', 'FRAME_COUNT', 'ACHIEVED_CADENCE_MS', 'PRE_PAIR_COUNT', 'PRE_MAX_DIFF_PX', 'CONTROL_PRE', 'OUT_MID_PAIR_COUNT', 'OUT_MID_MIN_DIFF_PX', 'IN_MID_PAIR_COUNT', 'IN_MID_MIN_DIFF_PX', 'SETTLED_PAIR_COUNT', 'SETTLED_MAX_DIFF_PX', 'CONTROL_SETTLED', 'VERDICT', 'RESULT')
+        $requiredKeys = @('ACTION', 'WINDOW_LABEL', 'WINDOW_SELECTOR', 'TARGET_RECT', 'GESTURE_POINT', 'GESTURE_SENT', 'PRODUCT_CONSTANTS_SOURCE', 'TELEPORT_OUT_MS', 'TELEPORT_IN_MS', 'SETTLE_GAP_MS', 'AVATAR_AWAY_BOX', 'BOX', 'BOX_W', 'BOX_H', 'FLOOR_PX', 'FRAME_INTERVAL_MS', 'PAIR_GAP_MS', 'PIXEL_THRESHOLD_T', 'PRE_ROLL_MS', 'CYCLE_COVER_MS', 'CYCLE_END_MS', 'SETTLED_FROM_MS', 'ESCAPE_AFTER_MS', 'ESCAPE_SETTLE_MS', 'CAPTURE_STATE', 'ESCAPE_SENT', 'ESCAPE_SENT_EVENTS', 'ESCAPE_FOREGROUND_IS_TARGET', 'BOX_OPEN_AT_MS', 'BOX_CLOSE_AT_MS', 'OUT_LEG_WINDOW_MS', 'IN_LEG_WINDOW_MS', 'MID_BAND_OFFSET_MS', 'TIMER_TOLERANCE_MS', 'FRAME_COUNT', 'ACHIEVED_CADENCE_MS', 'PRE_PAIR_COUNT', 'PRE_MAX_DIFF_PX', 'CONTROL_PRE', 'OUT_MID_PAIR_COUNT', 'OUT_MID_MIN_DIFF_PX', 'IN_MID_PAIR_COUNT', 'IN_MID_MIN_DIFF_PX', 'SETTLED_PAIR_COUNT', 'SETTLED_MAX_DIFF_PX', 'CONTROL_SETTLED', 'VERDICT', 'RESULT')
         $missingKeys = New-Object System.Collections.ArrayList
         foreach ($key in $requiredKeys) {
             $found = $false
@@ -1339,8 +1475,10 @@ function Invoke-SelfTest {
         $wasm = [QaMotion.Win]::GetConsoleWindow()
         [void][QaMotion.Win]::WindowFromPointXY(0, 0)
         $gestureInputs = New-GestureInputs
-        $nativeResolved = ($gestureInputs.Length -eq 4) -and ($gestureInputs[0].ki.wVk -eq 0x11) -and ($gestureInputs[1].mi.dwFlags -eq 0x0008) -and ($gestureInputs[2].mi.dwFlags -eq 0x0010) -and ($gestureInputs[3].ki.dwFlags -eq 0x0002)
-        $nativeNote = 'gestureInputs=4 ctrl-down/right-down/right-up/ctrl-up'
+        $escapeInputs = New-EscapeInputs
+        $nativeResolved = ($gestureInputs.Length -eq 4) -and ($gestureInputs[0].ki.wVk -eq 0x11) -and ($gestureInputs[1].mi.dwFlags -eq 0x0008) -and ($gestureInputs[2].mi.dwFlags -eq 0x0010) -and ($gestureInputs[3].ki.dwFlags -eq 0x0002) -and
+            ($escapeInputs.Length -eq 2) -and ($escapeInputs[0].ki.wVk -eq 0x1B) -and ($escapeInputs[0].ki.dwFlags -eq 0) -and ($escapeInputs[1].ki.wVk -eq 0x1B) -and ($escapeInputs[1].ki.dwFlags -eq 0x0002)
+        $nativeNote = 'gestureInputs=4 ctrl-down/right-down/right-up/ctrl-up escapeInputs=2 esc-down/esc-up'
     } catch {
         $nativeResolved = $false
         $nativeNote = $_.Exception.Message
@@ -1357,6 +1495,76 @@ function Invoke-SelfTest {
         foreach ($b in $raw) { if ($b -gt 127) { $allAscii = $false; break } }
     } else { $allAscii = $false }
     Add-ControlResult -Number 13 -Ok $allAscii -PassText 'file is ASCII-only' -FailText 'file contains a non-ASCII byte or could not be read'
+
+    # 14. ROUND-3 BAND RE-CUT (G-509 falsifiability): a pair that STRADDLES the
+    #     gesture (midpoint before 0 under the retired midpoint rule, motion >= floor
+    #     across the gesture) is classed `other`, not `pre`; pre then holds only the
+    #     wholly-pre pair and CONTROL_PRE=ok; the pre-motion control still reddens.
+    $straddleGestureTimes = New-Object System.Collections.ArrayList
+    [void]$straddleGestureTimes.Add(-200.0)
+    [void]$straddleGestureTimes.Add(-140.0)
+    for ($t = 100; $t -le 2200; $t += 100) { [void]$straddleGestureTimes.Add([double]$t) }
+    $straddleGestureFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'correct800' -FrameTimes ($straddleGestureTimes.ToArray([double]))
+    $evalStraddleGesture = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $straddleGestureFrames
+    $straddleGesturePair = $null
+    foreach ($p in @($evalStraddleGesture.Pairs)) {
+        if (([double]$p.FromT -eq -140.0) -and ([double]$p.ToT -eq 100.0)) { $straddleGesturePair = $p }
+    }
+    $straddleGestureOk = ($null -ne $straddleGesturePair) -and
+        ([string]$straddleGesturePair.Band -eq 'other') -and
+        ([int]$straddleGesturePair.DiffPx -ge $synFloor) -and
+        ([double]$straddleGesturePair.MidpointMs -lt [double]$synPlan.OutLegStartMs) -and
+        ($evalStraddleGesture.PreControl -eq 'ok') -and
+        ($evalStraddleGesture.PreCount -ge 1) -and
+        ($evalStraddleGesture.SettledControl -eq 'ok') -and
+        $evalStraddleGesture.Ok -and
+        (-not $evalPreMotion.Ok) -and (Test-HasReason -Reasons $evalPreMotion.Reasons -Code 'pre-gesture-control-violated')
+    $straddleGestureWhy = ''
+    if ($null -ne $straddleGesturePair) {
+        $straddleGestureWhy = 'band=' + [string]$straddleGesturePair.Band + ' diff=' + [int]$straddleGesturePair.DiffPx + ' midpoint=' + (Format-Number1 -Value ([double]$straddleGesturePair.MidpointMs)) + ' preCount=' + $evalStraddleGesture.PreCount + ' preMax=' + $evalStraddleGesture.PreMaxDiffPx + ' preControl=' + $evalStraddleGesture.PreControl + ' ok=' + $evalStraddleGesture.Ok + ' reasons=[' + (@($evalStraddleGesture.Reasons) -join ',') + ']'
+    } else {
+        $straddleGestureWhy = 'straddling pair -140..100 not found; ok=' + $evalStraddleGesture.Ok + ' preCount=' + $evalStraddleGesture.PreCount + ' reasons=[' + (@($evalStraddleGesture.Reasons) -join ',') + ']'
+    }
+    Add-ControlResult -Number 14 -Ok $straddleGestureOk -PassText ('gesture-straddle pair (midpoint < 0, motion >= floor) is other; CONTROL_PRE=ok; pre-motion still violated (' + $straddleGestureWhy + ')') -FailText ('gesture-straddle control red: ' + $straddleGestureWhy + ' pre-motion=[' + (@($evalPreMotion.Reasons) -join ',') + ']')
+
+    # 15. ROUND-3 CYCLE-END RE-CUT (G-509 falsifiability): a pair that STRADDLES
+    #     CycleEndMs (InLegEndMs + SettleGapMs = 1680 on the synthetic contract) with
+    #     motion >= floor is classed `other`, not `settled`; the wholly-settled
+    #     static pairs after it read < floor (CONTROL_SETTLED=ok); settled-motion
+    #     (moving only at/after CycleEndMs) still reddens settled-control-violated.
+    $cycleEndTimes = New-Object System.Collections.ArrayList
+    [void]$cycleEndTimes.Add(-200.0)
+    [void]$cycleEndTimes.Add(-100.0)
+    [void]$cycleEndTimes.Add(0.0)
+    for ($t = 100; $t -le 1600; $t += 100) { [void]$cycleEndTimes.Add([double]$t) }
+    [void]$cycleEndTimes.Add(1670.0)
+    [void]$cycleEndTimes.Add(1790.0)
+    [void]$cycleEndTimes.Add(1890.0)
+    [void]$cycleEndTimes.Add(1990.0)
+    [void]$cycleEndTimes.Add(2090.0)
+    [void]$cycleEndTimes.Add(2180.0)
+    $cycleEndFrames = New-SyntheticMotionFrames -Plan $synPlan -Mode 'cycle-end-jump' -FrameTimes ($cycleEndTimes.ToArray([double]))
+    $evalCycleEnd = Invoke-MotionEvaluate -Plan $synPlan -FloorPx $synFloor -Frames $cycleEndFrames
+    $cycleEndPair = $null
+    foreach ($p in @($evalCycleEnd.Pairs)) {
+        if (([double]$p.FromT -eq 1670.0) -and ([double]$p.ToT -eq 1790.0)) { $cycleEndPair = $p }
+    }
+    $cycleEndOk = ($null -ne $cycleEndPair) -and
+        ([string]$cycleEndPair.Band -eq 'other') -and
+        ([int]$cycleEndPair.DiffPx -ge $synFloor) -and
+        ([double]$cycleEndPair.MidpointMs -gt [double]$synPlan.InLegEndMs) -and
+        ($evalCycleEnd.SettledControl -eq 'ok') -and
+        ($evalCycleEnd.SettledCount -ge 1) -and
+        ($evalCycleEnd.PreControl -eq 'ok') -and
+        $evalCycleEnd.Ok -and
+        (-not $evalSettledMotion.Ok) -and (Test-HasReason -Reasons $evalSettledMotion.Reasons -Code 'settled-control-violated')
+    $cycleEndWhy = ''
+    if ($null -ne $cycleEndPair) {
+        $cycleEndWhy = 'band=' + [string]$cycleEndPair.Band + ' diff=' + [int]$cycleEndPair.DiffPx + ' midpoint=' + (Format-Number1 -Value ([double]$cycleEndPair.MidpointMs)) + ' settledCount=' + $evalCycleEnd.SettledCount + ' settledMax=' + $evalCycleEnd.SettledMaxDiffPx + ' settledControl=' + $evalCycleEnd.SettledControl + ' ok=' + $evalCycleEnd.Ok + ' reasons=[' + (@($evalCycleEnd.Reasons) -join ',') + ']'
+    } else {
+        $cycleEndWhy = 'straddling pair 1670..1790 not found; ok=' + $evalCycleEnd.Ok + ' settledCount=' + $evalCycleEnd.SettledCount + ' reasons=[' + (@($evalCycleEnd.Reasons) -join ',') + ']'
+    }
+    Add-ControlResult -Number 15 -Ok $cycleEndOk -PassText ('cycle-end-straddle pair (midpoint > InLegEndMs, motion >= floor) is other; CONTROL_SETTLED=ok; settled-motion still violated (' + $cycleEndWhy + ')') -FailText ('cycle-end-straddle control red: ' + $cycleEndWhy + ' settled-motion=[' + (@($evalSettledMotion.Reasons) -join ',') + ']')
 
     if ($script:stFailed -eq 0) {
         Write-Output ('SELFTEST: PASS (' + $script:stPassed + ' controls passed)')
@@ -1495,6 +1703,10 @@ if (-not $gesture.Ok) {
 }
 
 $postCount = 0
+$escapeSent = $false
+$escapeAtMs = 0.0
+$escapeSentEvents = 0
+$escapeForeground = $false
 for ($off = [int]$plan.FrameIntervalMs; $off -le [int]$plan.CycleCoverMs; $off += [int]$plan.FrameIntervalMs) {
     $targetElapsed = $gestureMs + [double]$off
     while ($sw.Elapsed.TotalMilliseconds -lt $targetElapsed) { Start-Sleep -Milliseconds 5 }
@@ -1516,6 +1728,26 @@ for ($off = [int]$plan.FrameIntervalMs; $off -le [int]$plan.CycleCoverMs; $off +
         Data = $frame.Decoded.Data
         Path = ''
     })
+    # Post-settle composer-close Escape: after the first frame captured at/after
+    # `EscapeAfterMs` (= CycleEndMs + 100, the composer auto-opened at CycleEndMs)
+    # completes, send ONE Escape to the focused field, then wait EscapeSettleMs so
+    # the NEXT capture is wholly in the declared composer-closed rest state. The
+    # frame just captured is the last open-state frame; the pair to the next frame
+    # spans BOX_CLOSE_AT_MS and is classed `other`.
+    if ((-not $escapeSent) -and ([double]$off -ge [double]$plan.EscapeAfterMs)) {
+        $escapeResult = Invoke-ComposerCloseEscape -TargetHandle $target.Handle
+        $escapeAtMs = $sw.Elapsed.TotalMilliseconds - $gestureMs
+        if (-not $escapeResult.Ok) {
+            Write-FailedDrive $escapeResult.Error ('the post-settle composer-close Escape could not be sent at ' + $off + ' ms (escapeAtMs=' + (Format-Number1 -Value $escapeAtMs) + '); the declared composer-closed capture state is missing')
+        }
+        $escapeSent = $true
+        $escapeSentEvents = [int]$escapeResult.Sent
+        $escapeForeground = [bool]$escapeResult.ForegroundIsTarget
+        if ([int]$plan.EscapeSettleMs -gt 0) { Start-Sleep -Milliseconds ([int]$plan.EscapeSettleMs) }
+    }
+}
+if (-not $escapeSent) {
+    Write-FailedDrive 'escape-not-scheduled' ('the capture window ended at ' + $plan.CycleCoverMs + ' ms before the Escape schedule ' + $plan.EscapeAfterMs + ' ms; the declared composer-closed capture state is missing')
 }
 
 # Frame timestamps relative to the gesture epoch (midpoint of request/receive).
@@ -1531,7 +1763,7 @@ for ($i = 0; $i -lt $frames.Count; $i++) {
 }
 
 $frameArray = $frames.ToArray()
-$eval = Invoke-MotionEvaluate -Plan $plan -FloorPx $floorPx -Frames $frameArray
+$eval = Invoke-MotionEvaluate -Plan $plan -FloorPx $floorPx -Frames $frameArray -BoxCloseAtMs $escapeAtMs
 $verdict = 'FAIL'
 $resultToken = 'METRIC_FAIL'
 if ($eval.Ok) { $verdict = 'PASS'; $resultToken = 'OK' }
@@ -1552,6 +1784,12 @@ $run = @{
     ForegroundIsTarget = [bool]$gesture.ForegroundIsTarget
     CursorRestored = [bool]$gesture.CursorRestored
     ConsoleHidden = $consoleHidden
+    CaptureState = 'composer-closed'
+    EscapeSent = [bool]$escapeSent
+    EscapeSentEvents = [int]$escapeSentEvents
+    EscapeForegroundIsTarget = [bool]$escapeForeground
+    BoxOpenAtMs = [double]$plan.CycleEndMs
+    BoxCloseAtMs = [double]$escapeAtMs
     ConstantsSource = $constantsSource
     Contract = $contract
     Plan = $plan
