@@ -90,6 +90,7 @@ function recordingContext(): { ctx: HandlerContext; calls: string[] } {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     suppressParentRouting: false,
     onExporterFlush: record("otel.flush"),

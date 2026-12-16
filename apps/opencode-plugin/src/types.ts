@@ -61,7 +61,7 @@ export const MAX_PENDING = 500;
  * (Spec #2745 R-2). Capped with oldest-first eviction like every other plugin
  * map; a dedicated (larger) bound because one parent session can dispatch many
  * subagents across a long run and the snapshot must survive until the parent's
- * `fredo.tool.task` span exports.
+ * dispatch-tool span (`fredo.tool.subagent` / `fredo.tool.task`) exports.
  */
 export const MAX_CHILD_COMPLETIONS = 10_000;
 
@@ -80,8 +80,22 @@ export type PluginLogger = (
 export type PendingToolSpan = {
   tool: string;
   sessionID: string;
+  /** The tool-call id (`session.tool.called` `data.id`) — dispatch-link key. */
+  toolCallId: string;
   startMs: number;
   span?: Span;
+};
+
+/**
+ * The dispatch link recorded when a dispatch tool success names its child
+ * session (Spec #3464 R-2). Keyed by the CHILD session id in
+ * `HandlerContext.dispatchByChildSession` so a late child close can find the
+ * parent and the exact dispatch tool call it belongs to.
+ */
+export type ChildDispatchLink = {
+  parentSessionId: string;
+  toolCallId: string;
+  tool: string;
 };
 
 /**
@@ -205,8 +219,10 @@ export type PendingRun = {
 
 /**
  * Child-session completion snapshot (Spec #2745 R-2) recorded at the child's
- * `session.idle`/`session.error` and attached to the PARENT's `fredo.tool.task`
- * span before it exports. Keyed by the PARENT session id in
+ * `session.idle`/`session.error`, carried by the completed child's
+ * `fredo.session` span with the dispatch link (Spec #3464 R-2) and/or attached
+ * to the PARENT's still-pending dispatch-tool span (`fredo.tool.subagent` /
+ * `fredo.tool.task`) before it exports. Keyed by the CHILD session id in
  * `HandlerContext.pendingChildCompletions`.
  */
 export type PendingChildCompletion = {
@@ -282,8 +298,15 @@ export type HandlerContext = {
   messageThinking: Map<string, string>;
   pendingSubagentInstructions: Map<string, string>;
   messageMeta: Map<string, MessageMeta>;
-  /** Child-completion snapshots keyed by PARENT session id (Spec #2745 R-2). */
+  /** Child-completion snapshots keyed by CHILD session id (Spec #2745 R-2, #3464 R-2). */
   pendingChildCompletions: Map<string, PendingChildCompletion>;
+  /**
+   * Dispatch links keyed by CHILD session id (Spec #3464 R-2): recorded at the
+   * dispatch tool's success from the result-parsed child id so a late child
+   * close can resolve its parent and stamp the completion on its own session
+   * span with the dispatch link.
+   */
+  dispatchByChildSession: Map<string, ChildDispatchLink>;
   /**
    * Per-agent model-configuration identity, built ONCE at plugin init (Spec
    * #3342 ST-2): `buildModelConfigIndex(loadModelConfigFiles())` — derived from

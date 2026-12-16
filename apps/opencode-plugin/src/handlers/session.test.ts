@@ -32,13 +32,24 @@ import {
   routingParentSessionId,
 } from "./session";
 import { handleStepStarted, handleStepEnded } from "./message";
-import { handleToolCalled, handleToolInputStarted } from "./tool";
+import { handleToolCalled, handleToolInputStarted, handleToolSuccess } from "./tool";
 import { handleV2Event } from "../index";
 import {
   ATTR_SESSION_ID,
   ATTR_AGENT_TYPE,
   ATTR_IS_SUBAGENT,
   ATTR_PARENT_SESSION_ID,
+  ATTR_CHILD_SESSION_ID,
+  ATTR_CHILD_AGENT,
+  ATTR_CHILD_TOTAL_TOKENS,
+  ATTR_CHILD_TOTAL_COST,
+  ATTR_CHILD_TOTAL_MESSAGES,
+  ATTR_CHILD_INPUT_TOKENS,
+  ATTR_CHILD_CACHE_READ_TOKENS,
+  ATTR_CHILD_REASONING_TOKENS,
+  ATTR_CHILD_OUTPUT_TOKENS,
+  ATTR_DISPATCH_TOOL_CALL_ID,
+  ATTR_DISPATCH_PARENT_SESSION_ID,
   ATTR_TOTAL_TOKENS,
   ATTR_TOTAL_COST,
   ATTR_TOTAL_MESSAGES,
@@ -196,6 +207,7 @@ function harness(): {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     // Spec #3142 ST-6: the setup-captured project identity every session
     // emission carries (the "present" world).
@@ -218,6 +230,8 @@ function harness(): {
 // ── Typed event literals ────────────────────────────────────────────────────
 
 const durable = { aggregateID: "agg", seq: 1, version: 1 } as const;
+/** `session.tool.success` carries the v2 durable envelope shape (as in tool.test.ts). */
+const durableV2 = { aggregateID: "agg", seq: 2, version: 2 } as const;
 const SESSION = "ses_parent";
 const CHILD = "ses_child";
 
@@ -296,7 +310,11 @@ function idle(sessionID: string, created: number): V2EventOf<"session.idle"> {
 }
 
 /** A minimal completed step, used to attribute usage to the session totals. */
-function stepStarted(sessionID: string, created: number): V2EventOf<"session.step.started"> {
+function stepStarted(
+  sessionID: string,
+  created: number,
+  agent = "build",
+): V2EventOf<"session.step.started"> {
   return {
     id: `evt-step-${sessionID}`,
     created,
@@ -305,7 +323,7 @@ function stepStarted(sessionID: string, created: number): V2EventOf<"session.ste
     data: {
       sessionID,
       assistantMessageID: "msg_a",
-      agent: "build",
+      agent,
       model: { id: "claude-sonnet", providerID: "anthropic" },
       started: created,
     },
@@ -826,6 +844,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 105,
     });
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
@@ -842,6 +861,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 120,
     });
     expect(resolveParentSessionId(CHILD, h.ctx)).toBeUndefined();
@@ -859,6 +879,7 @@ describe("resolveParentSessionId", () => {
     h.ctx.pendingToolSpans.set(`${SESSION}:call-task`, {
       tool: "task",
       sessionID: SESSION,
+      toolCallId: "call-task",
       startMs: 105,
     });
     // No `parentID` on the payload: the only parent source would be the scan,
@@ -866,5 +887,335 @@ describe("resolveParentSessionId", () => {
     handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
     expect(h.ctx.sessionTotals.get(CHILD)!.parentId).toBeUndefined();
     expect(routingParentSessionId(CHILD, h.ctx)).toBeUndefined();
+  });
+
+  // Spec #3464 (QA F-60 / F-64): the pending-dispatch scan accepts the live
+  // `subagent` tool name exactly like legacy `task`.
+  test("falls back to the pending `subagent` dispatch scan with the temporal-origin guard", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    h.ctx.pendingToolSpans.set(`${SESSION}:call-subagent`, {
+      tool: "subagent",
+      sessionID: SESSION,
+      toolCallId: "call-subagent",
+      startMs: 105,
+    });
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+
+    expect(resolveParentSessionId(CHILD, h.ctx)).toBe(SESSION);
+    expect(h.ctx.sessionTotals.get(CHILD)!.agentType).toBe("subagent");
+  });
+
+  test("a similar-sounding pending tool (`subagents`) is NOT a parent candidate", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100), h.ctx);
+    h.ctx.pendingToolSpans.set(`${SESSION}:call-subagents`, {
+      tool: "subagents",
+      sessionID: SESSION,
+      toolCallId: "call-subagents",
+      startMs: 105,
+    });
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+
+    expect(resolveParentSessionId(CHILD, h.ctx)).toBeUndefined();
+  });
+});
+
+// ── Spec #3464: attach-at-close on a pending `subagent` dispatch span ────────
+
+describe("attach-at-close (Spec #3464 — subagent dispatch span)", () => {
+  test("the child's completion attaches child-completion attributes to the parent's still-pending `subagent` tool span", () => {
+    const h = harness();
+    // Parent session + a pending `subagent` tool call opened before the child.
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+    handleToolInputStarted(
+      {
+        id: "evt-tool-input-subagent",
+        created: 105,
+        type: "session.tool.input.started",
+        durable,
+        data: {
+          sessionID: SESSION,
+          assistantMessageID: "msg_a",
+          id: "call-1",
+          name: "subagent",
+        },
+      },
+      h.ctx,
+    );
+    handleToolCalled(toolCalled(SESSION, 106), h.ctx);
+
+    // Child session created with NO parentID — it resolves the parent from
+    // the pending `subagent` dispatch span, then closes while that span is
+    // still pending.
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+    expect(h.ctx.sessionTotals.get(CHILD)!.parentId).toBe(SESSION);
+
+    const toolSpan = h.spans.find((s) => s.name === "fredo.tool.subagent")!;
+    expect(toolSpan).toBeDefined();
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBeUndefined();
+
+    handleExecutionSucceeded(executionSucceeded(CHILD, 200), h.ctx);
+
+    // Attach-at-close wrote the child-completion attributes onto the parent's
+    // pending dispatch-tool span BEFORE it ended.
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
+    expect(typeof toolSpan.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe("number");
+  });
+
+  test("legacy `task` control: attach-at-close still works byte-identically", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+    handleToolInputStarted(
+      {
+        id: "evt-tool-input-task",
+        created: 105,
+        type: "session.tool.input.started",
+        durable,
+        data: {
+          sessionID: SESSION,
+          assistantMessageID: "msg_a",
+          id: "call-1",
+          name: "task",
+        },
+      },
+      h.ctx,
+    );
+    handleToolCalled(toolCalled(SESSION, 106), h.ctx);
+    handleSessionCreated(sessionCreated(CHILD, 110), h.ctx);
+    const toolSpan = h.spans.find((s) => s.name === "fredo.tool.task")!;
+    expect(toolSpan).toBeDefined();
+
+    handleExecutionSucceeded(executionSucceeded(CHILD, 200), h.ctx);
+
+    expect(toolSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
+  });
+});
+
+// ── Spec #3464 Fix 1: async `subagent` dispatch order ─────────────────────
+//
+// Live order: the dispatch tool span ENDS at tool success (child still
+// running), then the child closes seconds later. The child's own closing
+// `fredo.session` span is the carrier for the completion attrs + dispatch link;
+// the dispatch span keeps the dispatch-time `child_session_id` and NO completion
+// attrs. Each dispatch is keyed by its own child — never a stale parent-keyed
+// snapshot. Pinned as the contract the Rust classifier patches from.
+
+function subagentInputStarted(
+  sessionID: string,
+  created: number,
+  callId: string,
+): V2EventOf<"session.tool.input.started"> {
+  return {
+    id: `evt-input-started-${sessionID}-${callId}`,
+    created,
+    type: "session.tool.input.started",
+    durable,
+    data: { sessionID, assistantMessageID: "msg_a", id: callId, name: "subagent" },
+  };
+}
+
+function toolCalledWith(
+  sessionID: string,
+  created: number,
+  callId: string,
+): V2EventOf<"session.tool.called"> {
+  return {
+    id: `evt-tool-called-${sessionID}-${callId}`,
+    created,
+    type: "session.tool.called",
+    durable,
+    data: {
+      sessionID,
+      assistantMessageID: "msg_a",
+      id: callId,
+      input: { agent: "developer", prompt: "do the work" },
+      executed: true,
+    },
+  };
+}
+
+function toolSuccessWithChild(
+  sessionID: string,
+  created: number,
+  callId: string,
+  childSessionID: string,
+): V2EventOf<"session.tool.success"> {
+  return {
+    id: `evt-tool-success-${sessionID}-${callId}`,
+    created,
+    type: "session.tool.success",
+    durable: durableV2,
+    data: {
+      sessionID,
+      assistantMessageID: "msg_a",
+      id: callId,
+      content: [
+        {
+          type: "text",
+          text: `The subagent is working in the background (sessionID: ${childSessionID})`,
+        },
+      ],
+      executed: true,
+    },
+  };
+}
+
+/** A step-ended literal with caller-chosen usage (to distinguish children). */
+function stepEndedWithUsage(
+  sessionID: string,
+  created: number,
+  usage: { input: number; output: number; cost: number },
+): V2EventOf<"session.step.ended"> {
+  return {
+    id: `evt-step-ended-${sessionID}`,
+    created,
+    type: "session.step.ended",
+    durable,
+    data: {
+      sessionID,
+      assistantMessageID: "msg_a",
+      finish: "stop",
+      cost: usage.cost,
+      tokens: {
+        input: usage.input,
+        output: usage.output,
+        reasoning: 0,
+        cache: { read: 0, write: 0 },
+      },
+    },
+  };
+}
+
+describe("async `subagent` dispatch order (Spec #3464 Fix 1)", () => {
+  test("tool success then child close: dispatch span has child_session_id only; the child's closing session span carries the completion + dispatch link", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+
+    // Dispatch tool: opened 105, succeeded 120, ends BEFORE the child closes.
+    handleToolInputStarted(subagentInputStarted(SESSION, 105, "call-1"), h.ctx);
+    handleToolCalled(toolCalledWith(SESSION, 106, "call-1"), h.ctx);
+    // The child session is created with the parent link (live shape).
+    handleSessionCreated(
+      sessionCreated(CHILD, 110, { parentID: SESSION, agent: "developer" }),
+      h.ctx,
+    );
+    handleToolSuccess(toolSuccessWithChild(SESSION, 120, "call-1", CHILD), h.ctx);
+
+    const dispatchSpan = h.spans.find((s) => s.name === "fredo.tool.subagent")!;
+    expect(dispatchSpan).toBeDefined();
+    expect(dispatchSpan.ended).toBe(true);
+    // Dispatch-time identity only — the child has not run or closed yet.
+    expect(dispatchSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
+    expect(dispatchSpan.attributes[ATTR_CHILD_AGENT]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_TOTAL_COST]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_TOTAL_MESSAGES]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_INPUT_TOKENS]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_OUTPUT_TOKENS]).toBeUndefined();
+    // The dispatch link recorded at success: parent + exact tool call id.
+    expect(h.ctx.dispatchByChildSession.get(CHILD)).toEqual({
+      parentSessionId: SESSION,
+      toolCallId: "call-1",
+      tool: "subagent",
+    });
+
+    // The child runs (usage 10 in / 5 out, cost 0.01, 1 message), then closes.
+    handleStepStarted(stepStarted(CHILD, 130, "developer"), h.ctx);
+    handleStepEnded(stepEnded(CHILD, 160), h.ctx);
+    handleExecutionSucceeded(executionSucceeded(CHILD, 200), h.ctx);
+
+    const childSpan = h.spans.find(
+      (s) => s.name === "fredo.session" && s.attributes[ATTR_SESSION_ID] === CHILD,
+    )!;
+    expect(childSpan).toBeDefined();
+    expect(childSpan.ended).toBe(true);
+    // The closing child session span carries the full child-completion set …
+    expect(childSpan.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD);
+    expect(childSpan.attributes[ATTR_CHILD_AGENT]).toBe("developer");
+    expect(childSpan.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe(15);
+    expect(childSpan.attributes[ATTR_CHILD_TOTAL_COST]).toBe(0.01);
+    expect(childSpan.attributes[ATTR_CHILD_TOTAL_MESSAGES]).toBe(1);
+    expect(childSpan.attributes[ATTR_CHILD_INPUT_TOKENS]).toBe(10);
+    expect(childSpan.attributes[ATTR_CHILD_OUTPUT_TOKENS]).toBe(5);
+    expect(childSpan.attributes[ATTR_CHILD_CACHE_READ_TOKENS]).toBe(0);
+    expect(childSpan.attributes[ATTR_CHILD_REASONING_TOKENS]).toBe(0);
+    // … plus the dispatch link so the classifier can patch the ended dispatch row.
+    expect(childSpan.attributes[ATTR_DISPATCH_TOOL_CALL_ID]).toBe("call-1");
+    expect(childSpan.attributes[ATTR_DISPATCH_PARENT_SESSION_ID]).toBe(SESSION);
+
+    // The ended dispatch span was NOT retro-stamped with completion attrs.
+    expect(dispatchSpan.attributes[ATTR_CHILD_AGENT]).toBeUndefined();
+    expect(dispatchSpan.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBeUndefined();
+    // The child-keyed snapshot was consumed by the closing span.
+    expect(h.ctx.pendingChildCompletions.size).toBe(0);
+  });
+
+  test("two dispatches: dispatch 2 has no child_1 completion attrs; each child's closing span carries its own totals and link", () => {
+    const h = harness();
+    handleSessionCreated(sessionCreated(SESSION, 100, { agent: "build" }), h.ctx);
+
+    const CHILD_1 = "ses_child_async_1";
+    const CHILD_2 = "ses_child_async_2";
+
+    // ── Dispatch 1 → child 1 (developer, 10+5 tokens, $0.01) ─────────────
+    handleToolInputStarted(subagentInputStarted(SESSION, 105, "call-1"), h.ctx);
+    handleToolCalled(toolCalledWith(SESSION, 106, "call-1"), h.ctx);
+    handleSessionCreated(
+      sessionCreated(CHILD_1, 110, { parentID: SESSION, agent: "developer" }),
+      h.ctx,
+    );
+    handleToolSuccess(toolSuccessWithChild(SESSION, 120, "call-1", CHILD_1), h.ctx);
+    handleStepStarted(stepStarted(CHILD_1, 130, "developer"), h.ctx);
+    handleStepEnded(stepEndedWithUsage(CHILD_1, 160, { input: 10, output: 5, cost: 0.01 }), h.ctx);
+    handleExecutionSucceeded(executionSucceeded(CHILD_1, 200), h.ctx);
+
+    // ── Dispatch 2 in the SAME parent → child 2 (explorer, 100+20, $0.02) ─
+    handleToolInputStarted(subagentInputStarted(SESSION, 300, "call-2"), h.ctx);
+    handleToolCalled(toolCalledWith(SESSION, 301, "call-2"), h.ctx);
+    handleSessionCreated(
+      sessionCreated(CHILD_2, 305, { parentID: SESSION, agent: "explorer" }),
+      h.ctx,
+    );
+    handleToolSuccess(toolSuccessWithChild(SESSION, 320, "call-2", CHILD_2), h.ctx);
+
+    const dispatchSpans = h.spans.filter((s) => s.name === "fredo.tool.subagent");
+    expect(dispatchSpans).toHaveLength(2);
+    const dispatch1 = dispatchSpans[0]!;
+    const dispatch2 = dispatchSpans[1]!;
+    expect(dispatch1.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD_1);
+    expect(dispatch2.attributes[ATTR_CHILD_SESSION_ID]).toBe(CHILD_2);
+    // The crux: child 1's completion fields never leak onto dispatch 2.
+    expect(dispatch2.attributes[ATTR_CHILD_AGENT]).toBeUndefined();
+    expect(dispatch2.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBeUndefined();
+    expect(dispatch2.attributes[ATTR_CHILD_TOTAL_COST]).toBeUndefined();
+    expect(dispatch2.attributes[ATTR_CHILD_TOTAL_MESSAGES]).toBeUndefined();
+    expect(h.ctx.pendingChildCompletions.size).toBe(0);
+
+    // Child 2 runs and closes.
+    handleStepStarted(stepStarted(CHILD_2, 330, "explorer"), h.ctx);
+    handleStepEnded(stepEndedWithUsage(CHILD_2, 360, { input: 100, output: 20, cost: 0.02 }), h.ctx);
+    handleExecutionSucceeded(executionSucceeded(CHILD_2, 400), h.ctx);
+
+    const childSpan = (id: string) =>
+      h.spans.find((s) => s.name === "fredo.session" && s.attributes[ATTR_SESSION_ID] === id)!;
+
+    // Child 1's closing span: its own totals + call-1 link.
+    expect(childSpan(CHILD_1).attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe(15);
+    expect(childSpan(CHILD_1).attributes[ATTR_CHILD_AGENT]).toBe("developer");
+    expect(childSpan(CHILD_1).attributes[ATTR_DISPATCH_TOOL_CALL_ID]).toBe("call-1");
+    // Child 2's closing span: its own totals + call-2 link.
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_TOTAL_TOKENS]).toBe(120);
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_TOTAL_COST]).toBe(0.02);
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_TOTAL_MESSAGES]).toBe(1);
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_INPUT_TOKENS]).toBe(100);
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_OUTPUT_TOKENS]).toBe(20);
+    expect(childSpan(CHILD_2).attributes[ATTR_CHILD_AGENT]).toBe("explorer");
+    expect(childSpan(CHILD_2).attributes[ATTR_DISPATCH_TOOL_CALL_ID]).toBe("call-2");
+    expect(childSpan(CHILD_2).attributes[ATTR_DISPATCH_PARENT_SESSION_ID]).toBe(SESSION);
+    // Neither dispatch span was retro-stamped in this async order.
+    expect(dispatch1.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBeUndefined();
+    expect(dispatch2.attributes[ATTR_CHILD_TOTAL_TOKENS]).toBeUndefined();
+    expect(h.ctx.pendingChildCompletions.size).toBe(0);
   });
 });

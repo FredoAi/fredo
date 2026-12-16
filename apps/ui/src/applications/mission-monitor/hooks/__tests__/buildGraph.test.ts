@@ -1253,3 +1253,197 @@ describe('Spec #2762: nested tool lifecycle init → update → end', () => {
     expect((sa.data.payload as any).nestedCount).toBeUndefined();
   });
 });
+
+// ── Spec #3464 — live `subagent` dispatch tool (F-57, F-58, F-67, F-68) ───────
+
+describe('Spec #3464 — live `subagent` dispatch tool', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDeliveries.length = 0;
+  });
+
+  function makeChildActivity(
+    id: string,
+    lifecycle: 'init' | 'update' | 'end',
+    sessionId: string,
+    correlationId: string,
+    toolName: string,
+    innerPayload: Record<string, unknown> = {},
+  ): ContractDelivery {
+    return {
+      id,
+      contractName: 'subagent-tool-activity',
+      lifecycle,
+      key: { sessionId, correlationId },
+      payload: {
+        toolName,
+        state: lifecycle === 'init' ? 'Init' : lifecycle === 'end' ? 'Response' : 'Update',
+        payload: {
+          'gen_ai.tool.name': toolName,
+          tool_name: toolName,
+          input: '',
+          output: '',
+          is_subagent: true,
+          ...innerPayload,
+        },
+      },
+      timestamp: '2027-01-01T00:00:00.000Z',
+    };
+  }
+
+  it('F-58(a)/F-67: a `subagent` dispatch renders a SubagentNode with live args; similar-sounding names stay embedded tools', async () => {
+    const liveArgs = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-03T10:00:00.000Z',
+      }),
+      makeDelivery('e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-03T10:00:00.000Z',
+        endTime: '2026-09-03T10:01:00.000Z',
+      }),
+      makeToolDelivery('t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: liveArgs,
+        output: 'CHILD',
+        startTime: '2026-09-03T10:00:05.000Z',
+        endTime: '2026-09-03T10:00:15.000Z',
+      }),
+      makeToolDelivery('t2', 'end', 's1', 'neg-1', 'subagents', {
+        input: 'x',
+        output: 'ok',
+        startTime: '2026-09-03T10:00:20.000Z',
+        endTime: '2026-09-03T10:00:21.000Z',
+      }),
+      makeToolDelivery('t3', 'end', 's1', 'neg-2', 'Task', {
+        input: 'x',
+        output: 'ok',
+        startTime: '2026-09-03T10:00:22.000Z',
+        endTime: '2026-09-03T10:00:23.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+      const agentNode = result.current.nodes.find((n) => n.id === 'agent-chat-1');
+      expect(((agentNode?.data.payload as any)?.tools ?? []).length).toBe(2);
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('developer');
+    expect(payload.instruction).toBe('P');
+    expect(payload.output).toBe('CHILD');
+    // Exactly ONE SubagentNode; the similar-sounding names stay embedded tools.
+    expect(result.current.nodes.filter((n) => n.id.startsWith('subagent-'))).toHaveLength(1);
+    const agentPayload = result.current.nodes.find((n) => n.id === 'agent-chat-1')!.data.payload as any;
+    expect(agentPayload.tools.map((t: any) => t.toolName).sort()).toEqual(['Task', 'subagents']);
+  });
+
+  it('F-57: a nested `subagent` dispatch renders a nested SubagentNode, not an embedded child tool item', async () => {
+    const rootArgs = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'root P' });
+    const nestedArgs = JSON.stringify({ agent: 'explore', description: 'nd', prompt: 'nested P' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-03T11:00:00.000Z',
+      }),
+      makeDelivery('e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-03T11:00:00.000Z',
+        endTime: '2026-09-03T11:01:00.000Z',
+      }),
+      makeToolDelivery('t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: rootArgs,
+        output: 'root done',
+        childSessionId: 'ses_child_1',
+        startTime: '2026-09-03T11:00:10.000Z',
+        endTime: '2026-09-03T11:00:40.000Z',
+      }),
+      makeChildActivity('c1', 'end', 'ses_child_1', 'child-tool-1', 'Bash', {
+        input: 'ls',
+        output: 'files',
+        parentSessionId: 's1',
+        startTime: '2026-09-03T11:00:20.000Z',
+        endTime: '2026-09-03T11:00:21.000Z',
+      }),
+      makeChildActivity('c2', 'end', 'ses_child_1', 'child-dispatch-1', 'subagent', {
+        input: nestedArgs,
+        output: 'nested done',
+        childSessionId: 'ses_child_2',
+        parentSessionId: 's1',
+        startTime: '2026-09-03T11:00:25.000Z',
+        endTime: '2026-09-03T11:00:35.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-child-dispatch-1')).toBeDefined();
+    });
+
+    const l1 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    const l2 = result.current.nodes.find((n) => n.id === 'subagent-child-dispatch-1')!.data.payload as any;
+    expect(l2.parentCorrelationId).toBe('dispatch-1');
+    expect(l2.name).toBe('explore');
+    expect(l2.instruction).toBe('nested P');
+    expect(l1.tools).toHaveLength(1);
+    expect(l1.tools[0].toolName).toBe('Bash');
+    expect(l1.tools.some((t: any) => t.toolName === 'subagent')).toBe(false);
+    expect(l1.nestedCount).toBe(1);
+  });
+
+  it('F-68: internal build/plan dispatch names are excluded for `subagent` and `task`', async () => {
+    const cases: Array<[string, Record<string, string>]> = [
+      ['subagent', { agent: 'build', prompt: 'execute tool' }],
+      ['subagent', { agent: 'plan', prompt: 'plan' }],
+      ['subagent', { subagent_type: 'build', prompt: 'execute tool' }],
+      ['task', { subagent_type: 'plan', prompt: 'plan' }],
+    ];
+
+    for (const [toolName, args] of cases) {
+      const deliveries: ContractDelivery[] = [
+        makeDelivery('i-1', 'init', 's1', 'chat-1', {
+          userMessage: 'internal dispatch',
+          startTime: '2026-09-03T12:00:00.000Z',
+        }),
+        makeDelivery('e-1', 'end', 's1', 'chat-1', {
+          userMessage: 'internal dispatch',
+          agentReply: 'done',
+          startTime: '2026-09-03T12:00:00.000Z',
+        }),
+        makeToolDelivery('t-1', 'end', 's1', 'dispatch-1', toolName, {
+          input: JSON.stringify(args),
+          output: 'ok',
+          startTime: '2026-09-03T12:00:05.000Z',
+          endTime: '2026-09-03T12:00:06.000Z',
+        }),
+      ];
+
+      const { result, unmount } = renderHook(() =>
+        useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+      );
+
+      await waitFor(() => {
+        expect(result.current.nodes.find((n) => n.id === 'agent-chat-1')).toBeDefined();
+      });
+
+      expect(
+        result.current.nodes.filter((n) => n.id.startsWith('subagent-')).length,
+        `${toolName} ${JSON.stringify(args)} must not render a SubagentNode`,
+      ).toBe(0);
+      const agentPayload = result.current.nodes.find((n) => n.id === 'agent-chat-1')!.data.payload as any;
+      expect(agentPayload.tools).toBeUndefined();
+      unmount();
+    }
+  });
+});

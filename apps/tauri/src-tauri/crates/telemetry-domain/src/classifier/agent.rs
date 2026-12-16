@@ -17,12 +17,14 @@ use serde_json::Value;
 use super::relationship::is_internal_tool_execution_agent;
 use super::{attr_f64, attr_i64, attr_str, rfc3339_now, row_state_of};
 use crate::attrs::{
-    extract_messages_text, is_subagent_span, otlp_attrs_to_map, otlp_attrs_to_payload,
-    req_11_event_state_from_span, resolve_op_name, resolve_provider_token, row_event_state_from_op,
-    ATTR_CONVERSATION_ID, ATTR_INPUT_MESSAGES, ATTR_TOOL_CALL_ARGUMENTS,
-    ATTR_USAGE_INPUT_TOKENS, ATTR_USAGE_OUTPUT_TOKENS,
-    CC_ATTR_PROMPT_FLAT, CC_ATTR_SESSION_ID, CC_ATTR_SESSION_PARENT_ID, CC_ATTR_TOOL_INPUT,
-    MAP_CAPACITY, OP_CHAT_CANON, OP_SESSION, OP_TOOL_PREFIX, PROVIDER_COPILOT_CLI,
+    extract_messages_text, is_subagent_dispatch_tool, is_subagent_span, otlp_attrs_to_map,
+    otlp_attrs_to_payload, req_11_event_state_from_span, resolve_op_name, resolve_provider_token,
+    row_event_state_from_op, ATTR_CONVERSATION_ID, ATTR_DISPATCH_PARENT_SESSION_ID,
+    ATTR_DISPATCH_TOOL_CALL_ID, ATTR_INPUT_MESSAGES, ATTR_TOOL_CALL_ARGUMENTS,
+    ATTR_TOOL_CALL_ID, ATTR_TOOL_CALL_ID_FLAT, ATTR_USAGE_INPUT_TOKENS,
+    ATTR_USAGE_OUTPUT_TOKENS, CC_ATTR_PROMPT_FLAT, CC_ATTR_SESSION_ID,
+    CC_ATTR_SESSION_PARENT_ID, CC_ATTR_TOOL_INPUT, CHILD_COMPLETION_PAYLOAD_KEYS, MAP_CAPACITY,
+    OP_CHAT_CANON, OP_SESSION, OP_TOOL_PREFIX, PROVIDER_COPILOT_CLI,
 };
 use crate::event::EventState;
 use crate::merge::{AgentSessionPatch, ChatPatch, ToolUsePatch};
@@ -243,20 +245,31 @@ impl super::IngestClassifier {
             }
         }
 
-        // Bug 1 (Spec #633): capture the task instruction for task tool spans
-        // (keyed by the dispatching parent session).
-        if op_name == "tool.task" {
+        // Bug 1 (Spec #633): capture the dispatch instruction for
+        // subagent-dispatch tool spans (keyed by the dispatching parent
+        // session). Spec #3464 R-3.1: the tool gate is the ONE shared Rust
+        // predicate (live `subagent` / legacy `task`).
+        if op_name
+            .strip_prefix(OP_TOOL_PREFIX)
+            .is_some_and(is_subagent_dispatch_tool)
+        {
             let tool_input_str = merged
                 .get(ATTR_TOOL_CALL_ARGUMENTS)
                 .and_then(|v| v.as_str())
                 .or_else(|| merged.get(CC_ATTR_TOOL_INPUT).and_then(|v| v.as_str()));
             if let Some(input_json) = tool_input_str {
                 if let Ok(parsed) = serde_json::from_str::<Value>(input_json) {
-                    if let Some(instr) = parsed
-                        .get("task")
-                        .or_else(|| parsed.get("instruction"))
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
+                    // Spec #3464 R-1.3: ordered non-empty-string chain —
+                    // live args key `prompt` first, then `description`, then
+                    // the legacy `task` / `instruction` keys.
+                    if let Some(instr) = ["prompt", "description", "task", "instruction"]
+                        .iter()
+                        .find_map(|key| {
+                            parsed
+                                .get(*key)
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                        })
                         .map(|s| s.to_string())
                     {
                         if let Ok(mut map) = self.pending_task_instructions.lock() {
@@ -387,6 +400,30 @@ impl super::IngestClassifier {
                     raw_json: Some(raw_json),
                 };
                 copied += self.ingest_session_with_copy(patch, &session_id).await;
+
+                // Spec #3464 round-2 Fix 2: the live `subagent` dispatch tool
+                // span has already ended when the child session closes, so the
+                // child's own closing `fredo.session` span is the carrier for
+                // the child-completion (`child_*`) attrs plus the dispatch
+                // link. Patch the parent's existing dispatch tool-use row in
+                // place (never creates a row).
+                if let Some(call_id) = attr_str(payload_map, ATTR_DISPATCH_TOOL_CALL_ID) {
+                    let carries_child_completion = CHILD_COMPLETION_PAYLOAD_KEYS
+                        .iter()
+                        .any(|key| payload_map.contains_key(*key));
+                    if carries_child_completion {
+                        if let Some(parent) = attr_str(payload_map, ATTR_DISPATCH_PARENT_SESSION_ID)
+                            .or_else(|| session_parent_id.clone())
+                        {
+                            if self
+                                .apply_child_completion_to_dispatch(&parent, &call_id, payload_map)
+                                .await
+                            {
+                                copied += 1;
+                            }
+                        }
+                    }
+                }
             }
             OP_CHAT_CANON => {
                 // Text/tokens come from the adapter projector's canonical
@@ -423,6 +460,27 @@ impl super::IngestClassifier {
                     .strip_prefix(OP_TOOL_PREFIX)
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| op_name.clone());
+                // Spec #3464 round-2 Fix 2: remember `(parent session, tool
+                // call id) -> dispatch correlationId` for a subagent-dispatch
+                // tool span so the child's closing session span can late-patch
+                // this row after the span has ended. Worst case the bounded
+                // map misses and `apply_child_completion_to_dispatch` falls
+                // back to enumerating the parent's persisted tool rows.
+                if is_subagent_dispatch_tool(&tool_name) {
+                    if let Some(call_id) = attr_str(payload_map, ATTR_TOOL_CALL_ID)
+                        .or_else(|| attr_str(payload_map, ATTR_TOOL_CALL_ID_FLAT))
+                    {
+                        if let Ok(mut map) = self.dispatch_tool_call_to_correlation.lock() {
+                            let key = (session_id.clone(), call_id);
+                            if map.len() >= MAP_CAPACITY && !map.contains_key(&key) {
+                                if let Some(oldest) = map.keys().next().cloned() {
+                                    map.remove(&oldest);
+                                }
+                            }
+                            map.insert(key, correlation_id.clone());
+                        }
+                    }
+                }
                 let patch = ToolUsePatch {
                     session_id: Some(session_id.clone()),
                     correlation_id: Some(correlation_id.clone()),

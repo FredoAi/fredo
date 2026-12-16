@@ -4790,3 +4790,517 @@ describe('#2835 sub-task 1 — selected-session graph output is foreign-row-tran
   });
 });
 
+// ── Spec #3464 — live `subagent` dispatch tool (F-57, F-58, F-62, F-67, F-68) ─
+
+describe('Spec #3464 — live `subagent` dispatch tool', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDeliveries.length = 0;
+  });
+
+  it('F-58(a): `{agent, description, prompt}` args render name developer and instruction P (live args shape)', async () => {
+    const liveArgs = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('l-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:00:00.000Z',
+      }),
+      makeDelivery('l-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:00:00.000Z',
+        endTime: '2026-09-02T10:01:00.000Z',
+      }),
+      makeToolDelivery('l-t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: liveArgs,
+        output: 'CHILD',
+        startTime: '2026-09-02T10:00:05.000Z',
+        endTime: '2026-09-02T10:00:45.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('developer');
+    expect(payload.instruction).toBe('P');
+    expect(payload.output).toBe('CHILD');
+    // The dispatch is the SubagentNode's SOLE representation — never embedded.
+    const agentPayload = result.current.nodes.find((n) => n.id === 'agent-chat-1')!.data.payload as any;
+    expect(agentPayload.tools).toBeUndefined();
+    const edge = result.current.edges.find((e) => e.id === 'e-calls-dispatch-1');
+    expect(edge).toBeDefined();
+    expect(edge!.source).toBe('agent-chat-1');
+    expect(edge!.target).toBe('subagent-dispatch-1');
+  });
+
+  it('F-58(a): description-only args render instruction d', async () => {
+    const args = JSON.stringify({ agent: 'developer', description: 'd' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('d-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:10:00.000Z',
+      }),
+      makeDelivery('d-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:10:00.000Z',
+        endTime: '2026-09-02T10:11:00.000Z',
+      }),
+      makeToolDelivery('d-t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:10:05.000Z',
+        endTime: '2026-09-02T10:10:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('developer');
+    expect(payload.instruction).toBe('d');
+  });
+
+  it('F-58(a): an empty-string `prompt` falls through to `description` (first non-empty string chain)', async () => {
+    const args = JSON.stringify({ agent: 'developer', description: 'd', prompt: '' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:40:00.000Z',
+      }),
+      makeDelivery('e-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:40:00.000Z',
+        endTime: '2026-09-02T10:41:00.000Z',
+      }),
+      makeToolDelivery('e-t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:40:05.000Z',
+        endTime: '2026-09-02T10:40:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('developer');
+    expect(payload.instruction).toBe('d');
+  });
+
+  it('F-58(a): empty `prompt` + `description` fall through to legacy `task`', async () => {
+    const args = JSON.stringify({ prompt: '', description: '', task: 'T' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i2', 'init', 's1', 'chat-2', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:50:00.000Z',
+      }),
+      makeDelivery('e-e2', 'end', 's1', 'chat-2', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:50:00.000Z',
+        endTime: '2026-09-02T10:51:00.000Z',
+      }),
+      makeToolDelivery('e-t2', 'end', 's1', 'dispatch-2', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:50:05.000Z',
+        endTime: '2026-09-02T10:50:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-2')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-2')!.data.payload as any;
+    expect(payload.instruction).toBe('T');
+  });
+
+  it('F-58(a): non-string values are skipped and all-empty/missing instruction keys yield ""', async () => {
+    // Non-string `prompt` is skipped; the next non-empty string wins.
+    const nonStringArgs = JSON.stringify({ agent: 'developer', prompt: 123, description: 'd' });
+    const allEmptyArgs = JSON.stringify({
+      agent: 'developer',
+      prompt: '',
+      description: '',
+      task: '',
+      instruction: '',
+    });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i3', 'init', 's1', 'chat-3', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T11:00:00.000Z',
+      }),
+      makeDelivery('e-e3', 'end', 's1', 'chat-3', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:00:00.000Z',
+        endTime: '2026-09-02T11:01:00.000Z',
+      }),
+      makeDelivery('e-i4', 'init', 's1', 'chat-4', {
+        userMessage: 'delegate again',
+        startTime: '2026-09-02T11:02:00.000Z',
+      }),
+      makeDelivery('e-e4', 'end', 's1', 'chat-4', {
+        userMessage: 'delegate again',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:02:00.000Z',
+        endTime: '2026-09-02T11:03:00.000Z',
+      }),
+      makeToolDelivery('e-t3', 'end', 's1', 'dispatch-3', 'subagent', {
+        input: nonStringArgs,
+        output: 'done',
+        startTime: '2026-09-02T11:00:05.000Z',
+        endTime: '2026-09-02T11:00:15.000Z',
+      }),
+      makeToolDelivery('e-t4', 'end', 's1', 'dispatch-4', 'subagent', {
+        input: allEmptyArgs,
+        output: 'done',
+        startTime: '2026-09-02T11:02:05.000Z',
+        endTime: '2026-09-02T11:02:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-3')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-4')).toBeDefined();
+    });
+
+    const p3 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-3')!.data.payload as any;
+    const p4 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-4')!.data.payload as any;
+    expect(p3.instruction).toBe('d');
+    expect(p4.instruction).toBe('');
+  });
+
+  it('F-58(a): malformed or empty args JSON does not crash and yields instruction ""', async () => {
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('e-i5', 'init', 's1', 'chat-5', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T11:10:00.000Z',
+      }),
+      makeDelivery('e-e5', 'end', 's1', 'chat-5', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:10:00.000Z',
+        endTime: '2026-09-02T11:11:00.000Z',
+      }),
+      makeToolDelivery('e-t5', 'end', 's1', 'dispatch-5', 'subagent', {
+        input: '{not-valid-json',
+        output: 'done',
+        startTime: '2026-09-02T11:10:05.000Z',
+        endTime: '2026-09-02T11:10:15.000Z',
+      }),
+      makeToolDelivery('e-t6', 'end', 's1', 'dispatch-6', 'subagent', {
+        input: '',
+        output: 'done',
+        startTime: '2026-09-02T11:10:25.000Z',
+        endTime: '2026-09-02T11:10:35.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-5')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-6')).toBeDefined();
+    });
+
+    const p5 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-5')!.data.payload as any;
+    const p6 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-6')!.data.payload as any;
+    expect(p5.instruction).toBe('');
+    expect(p5.name).toBe('Subagent');
+    expect(p6.instruction).toBe('');
+    expect(p6.name).toBe('Subagent');
+  });
+
+  it('F-58(a): legacy `{subagent_type, task}` args are unchanged (task key still honoured)', async () => {
+    const args = JSON.stringify({ subagent_type: 'explore', task: 'T' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('l-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate legacy',
+        startTime: '2026-09-02T10:20:00.000Z',
+      }),
+      makeDelivery('l-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate legacy',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:20:00.000Z',
+        endTime: '2026-09-02T10:21:00.000Z',
+      }),
+      makeToolDelivery('l-t1', 'end', 's1', 'dispatch-1', 'task', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:20:05.000Z',
+        endTime: '2026-09-02T10:20:15.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.name).toBe('explore');
+    expect(payload.instruction).toBe('T');
+  });
+
+  it('F-62: a `subagent` dispatch payload carries the child-completion fields + per-family breakdown', async () => {
+    const args = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('c-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        startTime: '2026-09-02T10:30:00.000Z',
+      }),
+      makeDelivery('c-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate',
+        agentReply: 'done',
+        startTime: '2026-09-02T10:30:00.000Z',
+        endTime: '2026-09-02T10:31:00.000Z',
+      }),
+      makeToolDelivery('c-t1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T10:30:05.000Z',
+        endTime: '2026-09-02T10:30:45.000Z',
+        childSessionId: 'ses_child_1',
+        childAgent: 'developer',
+        childTokens: 1234,
+        childCost: 0.0456,
+        childMessages: 12,
+        childInputTokens: 20,
+        childCacheReadTokens: 5,
+        childReasoningTokens: 2,
+        childOutputTokens: 15,
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+    });
+
+    const payload = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    expect(payload.childSessionId).toBe('ses_child_1');
+    expect(payload.childAgent).toBe('developer');
+    expect(payload.childTokens).toBe(1234);
+    expect(payload.childCost).toBe(0.0456);
+    expect(payload.childMessages).toBe(12);
+    expect(payload.childInputTokens).toBe(20);
+    expect(payload.childCacheReadTokens).toBe(5);
+    expect(payload.childReasoningTokens).toBe(2);
+    expect(payload.childOutputTokens).toBe(15);
+  });
+
+  it('F-57: a child session\'s own `subagent` dispatch renders a nested SubagentNode and is not embedded in the child\'s TOOLS', async () => {
+    const rootArgs = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'root P' });
+    const nestedArgs = JSON.stringify({ agent: 'explore', description: 'nested d', prompt: 'nested P' });
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('n-i1', 'init', 's1', 'corr-1', {
+        userMessage: 'delegate work',
+        startTime: '2026-09-02T11:00:00.000Z',
+      }),
+      makeDelivery('n-e1', 'end', 's1', 'corr-1', {
+        userMessage: 'delegate work',
+        agentReply: 'done',
+        startTime: '2026-09-02T11:00:00.000Z',
+        endTime: '2026-09-02T11:01:00.000Z',
+      }),
+      makeToolDelivery('n-t1', 'init', 's1', 'dispatch-1', 'subagent', {
+        input: rootArgs,
+        startTime: '2026-09-02T11:00:10.000Z',
+      }),
+      makeToolDelivery('n-t2', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: rootArgs,
+        output: 'root done',
+        childSessionId: 'ses_child_1',
+        startTime: '2026-09-02T11:00:10.000Z',
+        endTime: '2026-09-02T11:00:40.000Z',
+      }),
+      // The child session's own activity: one Bash tool + one nested `subagent` dispatch.
+      makeSubagentActivityDelivery('c-a1', 'end', 'ses_child_1', 'child-tool-1', 'Bash', {
+        input: 'ls',
+        output: 'files',
+        parentSessionId: 's1',
+        startTime: '2026-09-02T11:00:20.000Z',
+        endTime: '2026-09-02T11:00:21.000Z',
+      }),
+      makeSubagentActivityDelivery('c-a2', 'init', 'ses_child_1', 'child-dispatch-1', 'subagent', {
+        input: nestedArgs,
+        parentSessionId: 's1',
+        startTime: '2026-09-02T11:00:25.000Z',
+      }),
+      makeSubagentActivityDelivery('c-a3', 'end', 'ses_child_1', 'child-dispatch-1', 'subagent', {
+        input: nestedArgs,
+        output: 'nested done',
+        childSessionId: 'ses_child_2',
+        parentSessionId: 's1',
+        startTime: '2026-09-02T11:00:25.000Z',
+        endTime: '2026-09-02T11:00:35.000Z',
+      }),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+      expect(result.current.nodes.find((n) => n.id === 'subagent-child-dispatch-1')).toBeDefined();
+    });
+
+    const l1 = result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')!.data.payload as any;
+    const l2 = result.current.nodes.find((n) => n.id === 'subagent-child-dispatch-1')!.data.payload as any;
+    expect(l2.parentCorrelationId).toBe('dispatch-1');
+    expect(l2.name).toBe('explore');
+    expect(l2.instruction).toBe('nested P');
+    expect(l2.childSessionId).toBe('ses_child_2');
+    // The child's embedded TOOLS list holds ONLY the Bash call — the nested
+    // subagent dispatch is the nested SubagentNode's sole representation.
+    expect(l1.tools).toHaveLength(1);
+    expect(l1.tools[0].toolName).toBe('Bash');
+    expect(l1.tools.some((t: any) => t.toolName === 'subagent')).toBe(false);
+    expect(l1.nestedCount).toBe(1);
+    const nestedEdge = result.current.edges.find((e) => e.id === 'e-calls-child-dispatch-1');
+    expect(nestedEdge).toBeDefined();
+    expect(nestedEdge!.source).toBe('subagent-dispatch-1');
+    expect(nestedEdge!.target).toBe('subagent-child-dispatch-1');
+  });
+
+  it('F-67: similar-sounding non-dispatch tool names stay embedded tool items — never a SubagentNode', async () => {
+    const args = JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' });
+    const negatives = ['bash', 'subagents', 'my_subagent', 'Task', 'task.foo'];
+    const deliveries: ContractDelivery[] = [
+      makeDelivery('f-i1', 'init', 's1', 'chat-1', {
+        userMessage: 'delegate + tools',
+        startTime: '2026-09-02T12:00:00.000Z',
+      }),
+      makeDelivery('f-e1', 'end', 's1', 'chat-1', {
+        userMessage: 'delegate + tools',
+        agentReply: 'done',
+        startTime: '2026-09-02T12:00:00.000Z',
+        endTime: '2026-09-02T12:01:00.000Z',
+      }),
+      makeToolDelivery('f-s1', 'end', 's1', 'dispatch-1', 'subagent', {
+        input: args,
+        output: 'done',
+        startTime: '2026-09-02T12:00:05.000Z',
+        endTime: '2026-09-02T12:00:15.000Z',
+      }),
+      ...negatives.map((name, i) =>
+        makeToolDelivery(`f-neg-init-${i}`, 'init', 's1', `neg-${i}`, name, {
+          input: 'x',
+          startTime: `2026-09-02T12:00:${20 + i}.000Z`,
+        }),
+      ),
+      ...negatives.map((name, i) =>
+        makeToolDelivery(`f-neg-end-${i}`, 'end', 's1', `neg-${i}`, name, {
+          input: 'x',
+          output: 'ok',
+          startTime: `2026-09-02T12:00:${20 + i}.000Z`,
+          endTime: `2026-09-02T12:00:${21 + i}.000Z`,
+        }),
+      ),
+    ];
+
+    const { result } = renderHook(() =>
+      useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.nodes.find((n) => n.id === 'subagent-dispatch-1')).toBeDefined();
+      const agentNode = result.current.nodes.find((n) => n.id === 'agent-chat-1');
+      expect(((agentNode?.data.payload as any)?.tools ?? []).length).toBe(5);
+    });
+
+    // Exactly ONE SubagentNode (the `subagent` dispatch); the similar-sounding
+    // names never create a SubagentNode.
+    expect(result.current.nodes.filter((n) => n.id.startsWith('subagent-'))).toHaveLength(1);
+    const agentPayload = result.current.nodes.find((n) => n.id === 'agent-chat-1')!.data.payload as any;
+    expect(agentPayload.tools.map((t: any) => t.toolName).sort()).toEqual([...negatives].sort());
+  });
+
+  it('F-68: internal build/plan dispatch names (agent or subagent_type) create no SubagentNode and no embedded tool item for both `subagent` and `task`', async () => {
+    const cases: Array<[string, Record<string, string>]> = [
+      ['subagent', { agent: 'build', prompt: 'execute tool' }],
+      ['subagent', { agent: 'plan', prompt: 'plan' }],
+      ['subagent', { subagent_type: 'build', prompt: 'execute tool' }],
+      ['task', { subagent_type: 'build', prompt: 'execute tool' }],
+      ['task', { subagent_type: 'plan', prompt: 'plan' }],
+      ['task', { agent: 'plan', prompt: 'plan' }],
+    ];
+
+    for (const [toolName, args] of cases) {
+      const deliveries: ContractDelivery[] = [
+        makeDelivery('i-1', 'init', 's1', 'chat-1', {
+          userMessage: 'internal dispatch',
+          startTime: '2026-09-02T13:00:00.000Z',
+        }),
+        makeDelivery('e-1', 'end', 's1', 'chat-1', {
+          userMessage: 'internal dispatch',
+          agentReply: 'done',
+          startTime: '2026-09-02T13:00:00.000Z',
+        }),
+        makeToolDelivery('t-1', 'end', 's1', 'dispatch-1', toolName, {
+          input: JSON.stringify(args),
+          output: 'ok',
+          startTime: '2026-09-02T13:00:05.000Z',
+          endTime: '2026-09-02T13:00:06.000Z',
+        }),
+      ];
+
+      const { result, unmount } = renderHook(() =>
+        useDeliveryGraph({ rows: rowSource(deliveries), sessionId: 's1' }),
+      );
+
+      await waitFor(() => {
+        expect(result.current.nodes.find((n) => n.id === 'agent-chat-1')).toBeDefined();
+      });
+
+      expect(
+        result.current.nodes.filter((n) => n.id.startsWith('subagent-')).length,
+        `${toolName} ${JSON.stringify(args)} must not render a SubagentNode`,
+      ).toBe(0);
+      const agentPayload = result.current.nodes.find((n) => n.id === 'agent-chat-1')!.data.payload as any;
+      expect(agentPayload.tools).toBeUndefined();
+      unmount();
+    }
+  });
+});
+

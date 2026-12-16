@@ -174,7 +174,6 @@ export const SubagentNode = React.memo(({ data, selected }: NodeProps<MonitorNod
     boxShadow: selected
       ? `${nestedStripe}0 0 0 2px ${tint('var(--accent-primary)', 40)}`
       : `${nestedStripe}0 2px 8px ${tint('var(--border-color)', 20)}`,
-    transition: 'border-color 0.3s ease, box-shadow 0.3s ease',
   };
 
   // #2743 ST-6 (AC-7): keyboard access equivalent to double-click.
@@ -209,7 +208,7 @@ export const SubagentNode = React.memo(({ data, selected }: NodeProps<MonitorNod
         }} />
       <div
         title="Double-click to view details"
-        className={styles.nodeContainer}
+        className={`${styles.nodeContainer} ${styles.subagentNode}`}
         style={containerStyle}
         role="article"
         aria-label={

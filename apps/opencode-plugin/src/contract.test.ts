@@ -272,6 +272,7 @@ function harness(): Harness {
     pendingSubagentInstructions: new Map(),
     messageMeta: new Map(),
     pendingChildCompletions: new Map(),
+    dispatchByChildSession: new Map(),
     registeredSessions: new Set(),
     // Spec #3342: a populated index, so the frozen LLM key sets include the
     // three model-configuration attributes (the "present" world).

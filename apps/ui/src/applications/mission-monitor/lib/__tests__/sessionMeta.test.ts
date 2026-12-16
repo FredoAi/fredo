@@ -66,6 +66,22 @@ function taskDelivery(
   });
 }
 
+/** Tool-use-lifecycle delivery for the LIVE `subagent` dispatch span with the
+ *  live args shape `{agent, description, prompt}` + child-completion fields. */
+function subagentDelivery(
+  sessionId: string,
+  correlationId: string,
+  lifecycle: 'init' | 'update' | 'end',
+  timestamp: string,
+  overrides: Record<string, unknown> = {},
+): ContractDelivery {
+  return makeDelivery('tool-use-lifecycle', sessionId, correlationId, lifecycle, timestamp, {
+    'gen_ai.tool.name': 'subagent',
+    input: JSON.stringify({ agent: 'developer', description: 'd', prompt: 'P' }),
+    ...overrides,
+  });
+}
+
 const SESSION = 'sess-1';
 const OTHER_SESSION = 'sess-2';
 
@@ -380,5 +396,103 @@ describe('computeSubagentCostTotals (#2750 AC1)', () => {
       }),
     ];
     expect(computeSubagentCostTotals(toolRowsOf(deliveries), SESSION)).toBeCloseTo(0.0020461224, 12);
+  });
+});
+
+// ── Spec #3464 F-62 / F-67 / F-68 — `subagent`-shaped totals ─────────────────
+
+describe('Spec #3464 — SUBAGENTS token/cost totals for `subagent` rows (F-62)', () => {
+  it('computes non-zero SUBAGENTS totals for `subagent`-shaped rows (aggregate childTokens)', () => {
+    const deliveries = [
+      subagentDelivery(SESSION, 'subagent-1', 'end', T0, { childTokens: 1_234 }),
+    ];
+    expect(computeSubagentTokenTotals(toolRowsOf(deliveries), SESSION)).toBe(1_234);
+  });
+
+  it('uses the per-family breakdown when any family field is present for `subagent` rows', () => {
+    const deliveries = [
+      subagentDelivery(SESSION, 'subagent-1', 'end', T0, {
+        childInputTokens: 100,
+        childCacheReadTokens: 20,
+        childReasoningTokens: 10,
+        childOutputTokens: 40,
+        childTokens: 999, // aggregate deliberately ≠ breakdown sum
+      }),
+    ];
+    expect(computeSubagentTokenTotals(toolRowsOf(deliveries), SESSION)).toBe(170);
+  });
+
+  it('computes the subagent cost share for `subagent`-shaped rows', () => {
+    const deliveries = [
+      subagentDelivery(SESSION, 'subagent-1', 'end', T0, { childCost: 0.0123 }),
+    ];
+    expect(computeSubagentCostTotals(toolRowsOf(deliveries), SESSION)).toBeCloseTo(0.0123, 6);
+  });
+
+  it('sums aggregate and per-family `subagent` dispatches together with legacy `task` controls', () => {
+    const deliveries = [
+      subagentDelivery(SESSION, 'subagent-1', 'end', T0, { childTokens: 100 }),
+      subagentDelivery(SESSION, 'subagent-2', 'end', T0, {
+        childInputTokens: 10,
+        childOutputTokens: 5,
+      }),
+      taskDelivery(SESSION, 'task-1', 'end', T0, { childTokens: 1_000 }),
+      subagentDelivery(SESSION, 'subagent-3', 'end', T0, { childCost: 0.01 }),
+      taskDelivery(SESSION, 'task-2', 'end', T0, { childCost: 0.02 }),
+    ];
+    expect(computeSubagentTokenTotals(toolRowsOf(deliveries), SESSION)).toBe(1_115);
+    expect(computeSubagentCostTotals(toolRowsOf(deliveries), SESSION)).toBeCloseTo(0.03, 6);
+  });
+
+  it('F-67: similar-sounding tool names never enter SUBAGENTS totals', () => {
+    const deliveries = ['bash', 'subagents', 'my_subagent', 'Task', 'task.foo'].map(
+      (name, index) =>
+        makeDelivery('tool-use-lifecycle', SESSION, `negative-${index}`, 'end', T0, {
+          'gen_ai.tool.name': name,
+          input: JSON.stringify({ agent: 'developer', prompt: 'P' }),
+          childTokens: 999,
+          childCost: 0.5,
+        }),
+    );
+    expect(computeSubagentTokenTotals(toolRowsOf(deliveries), SESSION)).toBe(0);
+    expect(computeSubagentCostTotals(toolRowsOf(deliveries), SESSION)).toBe(0);
+  });
+
+  it('F-68: internal build/plan dispatch names are excluded for both `subagent` and `task`, parsed via `agent` and `subagent_type`', () => {
+    const deliveries = [
+      subagentDelivery(SESSION, 's-build', 'end', T0, {
+        input: JSON.stringify({ agent: 'build', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      subagentDelivery(SESSION, 's-plan', 'end', T0, {
+        input: JSON.stringify({ agent: 'plan', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      subagentDelivery(SESSION, 's-build-st', 'end', T0, {
+        input: JSON.stringify({ subagent_type: 'build', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      taskDelivery(SESSION, 't-build', 'end', T0, {
+        input: JSON.stringify({ subagent_type: 'build', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      taskDelivery(SESSION, 't-plan', 'end', T0, {
+        input: JSON.stringify({ subagent_type: 'plan', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      taskDelivery(SESSION, 't-plan-agent', 'end', T0, {
+        input: JSON.stringify({ agent: 'plan', prompt: 'x' }),
+        childTokens: 999,
+        childCost: 0.5,
+      }),
+      subagentDelivery(SESSION, 's-ok', 'end', T1, { childTokens: 100, childCost: 0.01 }),
+    ];
+    expect(computeSubagentTokenTotals(toolRowsOf(deliveries), SESSION)).toBe(100);
+    expect(computeSubagentCostTotals(toolRowsOf(deliveries), SESSION)).toBeCloseTo(0.01, 6);
   });
 });

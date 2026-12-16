@@ -64,7 +64,8 @@ export const ATTR_TOTAL_COST = "total_cost_usd" as const;
 export const ATTR_TOTAL_MESSAGES = "total_messages" as const;
 
 /**
- * Child-completion attributes attached to the parent's `fredo.tool.task` span
+ * Child-completion attributes attached to the parent's dispatch-tool span
+ * (`fredo.tool.subagent` / `fredo.tool.task`)
  * (Spec #2745 R-2). Fredo-native FLAT keys — deliberately NOT `gen_ai.*` (the
  * OTel GenAI registry is the source of truth and defines no child-completion
  * aggregate keys); the adapter projects them onto canonical payload keys and the
@@ -80,6 +81,15 @@ export const ATTR_CHILD_INPUT_TOKENS = "child_input_tokens" as const;
 export const ATTR_CHILD_CACHE_READ_TOKENS = "child_cache_read_tokens" as const;
 export const ATTR_CHILD_REASONING_TOKENS = "child_reasoning_tokens" as const;
 export const ATTR_CHILD_OUTPUT_TOKENS = "child_output_tokens" as const;
+
+/**
+ * Dispatch link carried on the completed child's `fredo.session` span (Spec
+ * #3464 R-2). Fredo-native FLAT keys — deliberately NOT `gen_ai.*` — that let
+ * the ingest classifier merge the child's projected completion fields onto the
+ * parent's dispatch `tool_use_rows.raw_json` after the child closes.
+ */
+export const ATTR_DISPATCH_TOOL_CALL_ID = "dispatch_tool_call_id" as const;
+export const ATTR_DISPATCH_PARENT_SESSION_ID = "dispatch_parent_session_id" as const;
 
 // ── Plugin Config Interface ────────────────────────────────────────────────────
 

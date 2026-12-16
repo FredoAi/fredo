@@ -28,7 +28,8 @@
  *     before the span ends is an orphan the BatchSpanProcessor never exports).
  *   · `session.tool.progress` emits NOTHING (diagnostic only — preserved V1
  *     contract).
- *   · The `task`-tool child-completion attributes are preserved (Spec #2745 R-2).
+ *   · The dispatch-tool child-completion attributes are preserved (Spec #2745 R-2)
+ *     for every dispatch tool (`subagent` live, `task` legacy).
  *   · `session.tool.called` is where the ST-5 git-commit signal is derived (V2
  *     has no `command.executed`): `handleToolCommandForCommit` gets the tool name
  *     and the flattened input bag, and emits the `commit` LOG record only.
@@ -40,6 +41,7 @@ import {
   ATTR_SESSION_ID,
   ATTR_AGENT_TYPE,
   ATTR_PARENT_SESSION_ID,
+  ATTR_CHILD_SESSION_ID,
   ATTR_DURATION_MS,
   ATTR_TOOL_NAME,
   ATTR_TOOL_SUCCESS,
@@ -55,6 +57,7 @@ import {
   resolveSessionTraceContext,
   setBoundedMap,
 } from "../util";
+import { extractChildSessionId, isSubagentDispatchTool } from "../dispatch-tools";
 import { routingParentSessionId } from "./session";
 import { extractCommandText, handleToolCommandForCommit } from "./activity";
 import {
@@ -72,6 +75,7 @@ import {
   genAiToolCallArgumentsAttr,
   genAiToolCallResultAttr,
 } from "../genai-conventions";
+import { MAX_CHILD_COMPLETIONS } from "../types";
 import type { HandlerContext, V2EventOf } from "../types";
 
 /** `pendingToolSpans` / `pendingToolInputs` key for one tool call. */
@@ -200,7 +204,7 @@ export function handleToolCalled(
     },
     resolveSessionTraceContext(sessionID, ctx, { assistantMessageID }),
   );
-  setBoundedMap(ctx.pendingToolSpans, key, { tool, sessionID, startMs, span: toolSpan });
+  setBoundedMap(ctx.pendingToolSpans, key, { tool, sessionID, toolCallId: id, startMs, span: toolSpan });
   // EARS-9: every ISSUED call counts once, failed/interrupted included; the
   // count is recorded at session close as gen_ai.invoke_agent.tool_calls.
   incrementSessionCounters(sessionID, { toolCalls: 1 }, ctx);
@@ -278,11 +282,27 @@ export function handleToolSuccess(
       ...(parentSessionId ? { [ATTR_PARENT_SESSION_ID]: parentSessionId } : {}),
     });
     toolSpan.setStatus({ code: SpanStatusCode.OK });
-    // Spec #2745 R-2: the child-completion snapshot recorded at the child's
-    // close is attached to the parent's `fredo.tool.task` span before it exports.
-    if (tool === "task") {
-      const childCompletion = ctx.pendingChildCompletions.get(sessionID);
-      if (childCompletion) toolSpan.setAttributes(childCompletionAttrs(childCompletion));
+    // Spec #2745 R-2 / #3464 R-2: the dispatch tool's result names its child
+    // session. Stamp that identity at dispatch time (the span is still open),
+    // record the dispatch link keyed by the CHILD session id, and attach a
+    // child-keyed completion snapshot a synchronous/racing child close already
+    // recorded (consumed on read). Never read a snapshot keyed by the parent.
+    if (isSubagentDispatchTool(tool)) {
+      const childSessionId = extractChildSessionId(resultText);
+      if (childSessionId) {
+        toolSpan.setAttribute(ATTR_CHILD_SESSION_ID, childSessionId);
+        setBoundedMap(
+          ctx.dispatchByChildSession,
+          childSessionId,
+          { parentSessionId: sessionID, toolCallId: id, tool },
+          MAX_CHILD_COMPLETIONS,
+        );
+        const childCompletion = ctx.pendingChildCompletions.get(childSessionId);
+        if (childCompletion) {
+          toolSpan.setAttributes(childCompletionAttrs(childCompletion));
+          ctx.pendingChildCompletions.delete(childSessionId);
+        }
+      }
     }
     toolSpan.end(end);
   }

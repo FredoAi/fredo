@@ -203,6 +203,18 @@ export function isSubagentChatRow(row: ChatRow): boolean {
 // qualifies (AC3). The graph hook (`useMissionMonitor.ts`) imports these from
 // HERE; the predicate lives here too.
 
+/** The tool names that represent a subagent dispatch — the LIVE name
+ *  (`subagent`) first, the legacy name (`task`) second. Exact membership only
+ *  (case-sensitive, no prefix/substring/trim) — the ONE shared predicate
+ *  every mission-monitor consumer uses to identify a dispatch tool call. */
+export const SUBAGENT_DISPATCH_TOOL_NAMES = ['subagent', 'task'] as const;
+
+/** True iff `toolName` is exactly one of `SUBAGENT_DISPATCH_TOOL_NAMES`
+ *  (exact membership, case-sensitive — no prefix/substring/trim). */
+export function isSubagentDispatchTool(toolName: string): boolean {
+  return (SUBAGENT_DISPATCH_TOOL_NAMES as readonly string[]).includes(toolName);
+}
+
 /** #2745 R-4 (AC-4): internal opencode tool-execution agents. Their `task`
  *  dispatches are spawned internally to execute tool calls in sub-sessions and
  *  are NOT user-requested @-subagent dispatches — they create NO SubagentNode
@@ -402,14 +414,15 @@ export function deriveRenderableSessions(state: GraphBuilderState): Set<string> 
 
   // Pass 2: sessions owning a user-requested (non-internal) subagent dispatch
   // whose parent chat row exists in the session. `toolCallsBySession[sid]`
-  // holds the session's OWN `task` calls (a parent dispatch turn is a
-  // non-subagent row); internal `build`/`plan` tool-execution dispatches create
-  // no SubagentNode and are excluded.
+  // holds the session's OWN dispatch calls (`subagent`, legacy `task` — via
+  // the one shared predicate; a parent dispatch turn is a non-subagent row);
+  // internal `build`/`plan` tool-execution dispatches create no SubagentNode
+  // and are excluded.
   for (const [sid, calls] of state.toolCallsBySession) {
     if (renderable.has(sid)) continue;
     if (!sessionsWithChatNodes.has(sid)) continue;
     for (const call of calls.values()) {
-      if (call.toolName !== 'task') continue;
+      if (!isSubagentDispatchTool(call.toolName)) continue;
       const name = taskDispatchName(call.input);
       if (INTERNAL_TOOL_EXECUTION_AGENTS.includes(name)) continue;
       renderable.add(sid);
@@ -631,7 +644,7 @@ export function deriveRowGraphState(chatRows: ChatRow[], toolRows: ToolUseRow[])
       // Child-session activity — task dispatches and the child's own tools
       // split at collection time (the tool name rides the row). The
       // already-computed summary is passed through (RD-2) — no second parse.
-      upsertChildActivity(row, summary.toolName === 'task', summary);
+      upsertChildActivity(row, isSubagentDispatchTool(summary.toolName), summary);
     } else {
       // The session's own tool call (v1 tool-use-lifecycle path — the engine
       // excluded is_subagent spans; the row's flag column does it now).

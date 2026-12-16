@@ -84,6 +84,7 @@ import {
 } from "./handlers/tool";
 import { handlePermissionAsked, handlePermissionReplied } from "./handlers/permission";
 import type {
+  ChildDispatchLink,
   HandlerContext,
   MessageMeta,
   PendingChildCompletion,
@@ -500,6 +501,7 @@ export const fredoPluginDefinition = Plugin.define({
     const pendingSubagentInstructions = new Map<string, string>();
     const messageMeta = new Map<string, MessageMeta>();
     const pendingChildCompletions = new Map<string, PendingChildCompletion>();
+    const dispatchByChildSession = new Map<string, ChildDispatchLink>();
     const registeredSessions = new Set<string>();
 
     // ── Model-configuration identity (Spec #3342 ST-2) ───────────────────
@@ -558,6 +560,7 @@ export const fredoPluginDefinition = Plugin.define({
       pendingSubagentInstructions,
       messageMeta,
       pendingChildCompletions,
+      dispatchByChildSession,
       registeredSessions,
       modelConfig,
       projectIdentity,
