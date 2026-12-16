@@ -97,3 +97,48 @@
 ### #2892 testing round 1 — result
 
 - [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
+
+## #3470 extension — grouped Settings shell quick paths
+
+> Quick paths for the grouped-sidebar master–detail shell (five groups, nine static sections,
+> Settings-local search, legacy app-settings discovery under Applications). The full matrix lives
+> in `functional.md` F-49..F-89 / `regression.md` R-21..R-28. **Verification policy: live** —
+> rendered-webview receipts, screenshots attached to the posted `## Tests Runs`; no `telemetry_spans`
+> leg (no OTLP producer for this slice).
+
+- [ ] S-17: **Grouped shell renders.** Open the Settings window from the launcher tile; DOM-snapshot
+      `[data-testid="settings-sidebar"]`. **Expected:** `<nav aria-label="Settings sections">` with
+      the five group containers in order (`settings-group-general`, `settings-group-companion`,
+      `settings-group-agent-data`, `settings-group-applications`, `settings-group-about`), nine
+      static `settings-nav-*` rows, `settings-nav-companion` carrying `aria-current="page"`, and
+      `settings-section-region` inside `settings-section-shell`; screenshot succeeds; console clean
+      of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+- [ ] S-18: **Search quick path.** Type `theme` into `settings-search-input`; activate
+      `settings-search-result-appearance`; type `zzzz-nothing`; activate `settings-search-clear`.
+      **Expected:** `theme` renders `settings-search-result-appearance` with sub-lines
+      `settings-search-setting-appearance-0` (Theme Presets) and `...-1` (Reset to theme defaults)
+      and no `settings-nav-*` rows; activation opens Appearance with focus on its
+      `settings-section-heading`; `zzzz-nothing` renders `settings-search-no-results` with
+      `No settings match "zzzz-nothing"` and Clear search; Clear search restores the five groups and
+      focus in the field; screenshot succeeds; console clean.
+- [ ] S-19: **Discovered pages quick path.** Open `settings-nav-terminal` and
+      `settings-nav-database-client` under the Applications `Application settings` sub-list.
+      **Expected:** each renders its settings panel with a shell-owned `settings-section-heading`
+      (Terminal / SQL Studio) and the Save footer button; `settings-nav-theming` is absent; back on
+      Appearance, ThemingSettings still renders; console clean.
+- [ ] S-20: **Theme quick path.** Switch dark classic -> light default -> custom accent with the
+      Settings window open. **Expected:** the sidebar surface, active-row accent border/tint, focus
+      ring and borders re-tint token-native with no stale colour; screenshot of each look attached
+      to the posted `## Tests Runs`; console clean.
+- [ ] S-21: **Chords quick path.** Focus `settings-search-input` and press Ctrl+Space; click a
+      neutral area and press Ctrl+Space again. **Expected:** the chord does NOT toggle the launcher
+      while the search field is focused; after blurring it toggles the launcher (control); console
+      clean.
+- [ ] S-22: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `test:run`, `contrast:gate`
+      and `composition:gate`. **Expected:** all exit 0; the old shell suites and the new suites
+      listed in `functional.md` F-87 are green; no colour literal in the new shell files; console
+      clean.
+
+### #3470 testing round 1 — result
+
+- [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
