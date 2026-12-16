@@ -958,3 +958,37 @@
   double-click) while the companion is still deciding; then reopen the game. Does the in-flight
   decision land on a mounted game, or leave a disabled/`Companion's turn (O)` state after reopen? Any
   stale closure applying to the next game, or a stuck state, is a finding (promotes to F-357).
+
+---
+
+## #3465 extension — apps-only teleport + Calm Column teleported companion edge probes
+
+> Unscripted probes for Spec #3465. A confirmed finding **PROMOTES** to `functional.md` as a new `F-`
+> row (keep the origin note); a regression-free probe is recorded here. Row-id range reserved at
+> planning tip `4eaabe55` (PROVISIONAL per G-549). **Verification policy: live.**
+
+- [ ] E-128: **Second teleport during the 800 ms out/in window.** Start a same-window teleport in an
+  allowed window and Ctrl+right-click again at ~300 ms (and at ~900 ms, mid-in). Does the second
+  request hit `teleportInFlight` or restart the animation? Does the avatar settle at the second
+  point with no stuck `teleport-out`/half-faded world, and does the binding reflect the last
+  successful teleport? Record the states/timestamps and the binding.
+- [ ] E-129: **The long draft + ticker + reply stack at 900×600.** In the away view display a reply,
+  open the composer with a 152 px maxed draft and an order ticker up (drive the shipped order
+  skill booking) at the shipped 900×600 minimum. Does the stacked box still fit the avatar below
+  the reply and the composer below with ≥ 14 px gaps (or degrade safely), with no overlap and no
+  clipped ticker? Any overlap/clip/scrollbar stealing the card is a finding (promotes to
+  F-377/F-378).
+- [ ] E-130: **TicTacToe card above the avatar in the away view.** Open the game (double-click) while
+  Fredo is away in an allowed window: is the 208×268 game card placed ABOVE the avatar, the avatar
+  still visible, and the composer (if opened) below without covering either? Any overlap or a
+  re-anchored avatar jump is a finding (promotes to F-380/F-381).
+- [ ] E-131: **Overlay box at the floor while the composer/reply is open.** On the installed-target
+  path at the 96×96 floor box, open the composer then show a reply: does the box grow to the
+  stacked content (416 wide), keep the avatar's screen point fixed, and clamp inside the work
+  area — or does the composer/reply clip or cover the avatar? Record the READY/RESIZED lines,
+  `hosting_screen_rect`, and a native Capture (promotes to F-380/F-381).
+- [ ] E-132: **Home-emit race with an auto-return.** While the idle auto-return is mid-flight (the
+  leave animation running in the hosting window), emit `companion-teleport {toWindow:'main', x,
+  y}` from another window. Does anything claim it, or does the return finish cleanly with Fredo
+  home and the binding unchanged? Record every channel; any teleport-to-home effect is a finding
+  (promotes to F-366/F-368).
