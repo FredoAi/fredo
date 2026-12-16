@@ -10,6 +10,7 @@ import {
 } from './CompanionEntity';
 import { AVATAR_SM } from '../fredo-avatar';
 import {
+  COMPANION_OVERLAY_WINDOW_LABEL,
   isCompanionOverlayWindow,
   isTeleportDestinationLabel,
   readHostingWebviewId,
@@ -221,11 +222,21 @@ export const FredoCompanion: React.FC = () => {
       if (cancelled) return;
       return listen<{ toWindow: string; x: number; y: number }>('companion-teleport', (ev) => {
         const { toWindow, x, y } = ev.payload;
-        // Spec #3465 ST-3 — apps-only teleport: a destination that is not an
-        // application window (home `main`, `companion-overlay`, blank/unknown)
-        // is inert here — no teleport, no markAway, no presence or hosting
-        // change. Fredo stays where he is.
-        if (!isTeleportDestinationLabel(toWindow)) return;
+        // Spec #3465 ST-3 / ST-3-R5 — the apps-only destination predicate is the
+        // USER teleport-destination rule: `main` (home), blank and unknown labels
+        // stay inert here — no teleport, no markAway, no presence or hosting
+        // change; Fredo stays where he is. The host's single internal arrival
+        // token `companion-overlay` (`announce_arrival` in
+        // `companion_overlay.rs`) is the ONE non-destination token admitted, so
+        // the overlay window mounts the companion from its own arrival and a
+        // hosting window runs its leave branch. `isTeleportDestinationLabel`
+        // itself is unchanged (false for `companion-overlay` and `main`).
+        if (
+          !isTeleportDestinationLabel(toWindow) &&
+          toWindow !== COMPANION_OVERLAY_WINDOW_LABEL
+        ) {
+          return;
+        }
 
         if (toWindow === readHostingWebviewId()) {
           if (isInThisWindowRef.current) {

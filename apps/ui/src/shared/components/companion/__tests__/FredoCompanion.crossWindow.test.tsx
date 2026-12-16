@@ -245,6 +245,24 @@ async function renderCompanion() {
   return view;
 }
 
+/**
+ * Render in the shipped OVERLAY route's shape: there is no launcher / seat slot
+ * in the `companion-overlay` window (main.tsx mounts only `<FredoCompanion />`
+ * around the router), so the only surface that can mount here is the away
+ * overlay mounted by the listener's own-window arrival.
+ */
+async function renderOverlayWindow() {
+  localStorage.setItem('Fredo_companion_visible', 'true');
+  localStorage.setItem('Fredo_companion_welcome_seen', 'true');
+  return renderWithChakra(
+    <CompanionProvider>
+      <HostingProbe />
+      <FredoCompanion />
+      <ApiProbe />
+    </CompanionProvider>,
+  );
+}
+
 /** Point the window identity at a label (the shipped build reads the Tauri label). */
 function setIdentity(label: string | undefined): void {
   adapterBridge.setWindowLabel(label === undefined ? undefined : () => label);
@@ -538,6 +556,119 @@ describe('FredoCompanion cross-window companion-teleport listener (#2870 ST-2c, 
       vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
     });
     expect(avatar(view.container).getAttribute('data-state')).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  // Spec #3465 ST-3-R5 (Q-17 / F-51 / AC4) — the host's own internal overlay-arrival
+  // token (`companion_overlay.rs::announce_arrival` emits
+  // `{toWindow:'companion-overlay', x:seatX, y:seatY}` globally) must mount the
+  // away overlay in the overlay window. The apps-only ST-3 guard returned BEFORE
+  // the `toWindow === readHostingWebviewId()` arrival branch here, leaving the
+  // installed overlay blank. RED on 9aa4f17e: no entity mounts.
+  it('the host overlay-arrival token mounts the overlay and plays teleport-in → idle in the overlay window (Q-17 / F-51)', async () => {
+    setIdentity('companion-overlay');
+    const { container, getByTestId } = await renderOverlayWindow();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'companion-overlay', x: 8, y: 8 } });
+    });
+    expect(getActiveCompanionEntity()?.surface).toBe('overlay');
+    const overlay = avatar(container);
+    expect(overlay.style.position).toBe('fixed');
+    expect(overlay.style.left).toBe('8px');
+    expect(overlay.style.top).toBe('8px');
+    expect(overlay.getAttribute('data-state')).toBe('teleport-in');
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('true');
+
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(avatar(container).getAttribute('data-state')).toBe('idle');
+    expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('true');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  // Spec #3465 ST-3-R5 — the host's `announce_arrival` comment states the event
+  // is GLOBAL deliberately: a window that is not the overlay observes the
+  // non-matching `companion-overlay` token and runs its LEAVE branch, so two
+  // companions never render during the arrival. The widened listener admission
+  // must preserve that for a hosting application window.
+  it('a HOSTING application window receiving the overlay-arrival token takes the existing leaving branch (no second companion)', async () => {
+    setIdentity('app-wireframe');
+    const { container, getByTestId } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'app-wireframe', x: 260, y: 150 } });
+    });
+    expect(avatar(container).style.position).toBe('fixed');
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-in'] + 50);
+    });
+    expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('true');
+    expect(getActiveCompanionEntity()?.surface).toBe('overlay');
+
+    // The host emits the overlay arrival globally: this window is not the
+    // overlay, so the leaving branch runs and the surface unmounts (no second
+    // companion). Same shipped branch shape as the `toWindow:'terminal'` leave
+    // leg above; the entity's own out-motion cannot outlive the parent's
+    // synchronous-ref gate, so only the unmount + away state are pinned here.
+    act(() => {
+      cb({ payload: { toWindow: 'companion-overlay', x: 8, y: 8 } });
+    });
+    act(() => {
+      vi.advanceTimersByTime(ANIM_DURATION['teleport-out'] + 50);
+    });
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(0);
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('true');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  // Spec #3465 ST-3-R5 — the home window (`main`) also sees the host's global
+  // overlay-arrival token; the home seat is not the overlay, so the existing
+  // seat-leave branch runs (`markAway`, hosting settles), the same as the
+  // `toWindow:'terminal'` leave row above.
+  it('the HOME window receiving the overlay-arrival token takes the existing seat-leave branch (away, no seat)', async () => {
+    const { container, getByTestId } = await renderCompanion();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'companion-overlay', x: 8, y: 8 } });
+    });
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(0);
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('true');
+    expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('false');
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(0);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  // Green-green control (G-509) — the widened admission is NOT match-all: an
+  // explicit home (`main`) payload is still inert inside the overlay window (no
+  // teleport, no away, no mounting); the predicate itself still refuses
+  // `companion-overlay` and `main` (`windowIdentity.test.ts`).
+  it('in the overlay window, a `toWindow: "main"` event is INERT — admission is not match-all', async () => {
+    setIdentity('companion-overlay');
+    const { container, getByTestId } = await renderOverlayWindow();
+    const cb = await teleportListener();
+
+    vi.useFakeTimers();
+    act(() => {
+      cb({ payload: { toWindow: 'main', x: 420, y: 320 } });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(container.querySelectorAll('.fredo-companion-avatar')).toHaveLength(0);
+    expect(getActiveCompanionEntity()).toBeNull();
+    expect(getByTestId('hosting-probe').getAttribute('data-away')).toBe('false');
+    expect(getByTestId('hosting-probe').getAttribute('data-hosting')).toBe('false');
     expect(consoleError).not.toHaveBeenCalled();
   });
 
