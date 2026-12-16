@@ -1,84 +1,48 @@
-import React, { useMemo, useState } from 'react';
-import { Box, Button, HStack, Icon, Text, VStack } from '@chakra-ui/react';
-import { LuPalette, LuBot, LuSave, LuActivity, LuMonitorDot, LuAppWindow, LuLayoutGrid, LuPackageOpen, LuServer, LuFileText } from 'react-icons/lu';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Button, HStack } from '@chakra-ui/react';
+import { LuSave } from 'react-icons/lu';
 import { CompanionSettingsPanel } from '../../../shared/components/companion/CompanionSettingsPanel';
 import { SettingsSaveProvider, useSettingsSaveContext } from '../../settings/SettingsSaveContext';
 import { ThemingSettings } from '../../theming';
 import { TelemetrySettings, BackgroundSettings } from '../../home';
 import { IngestAutostartSettings } from '../../ingest/IngestAutostartSettings';
 import { getApplications, dedupeByApplicationId } from '../../applicationRegistry';
-import { tint } from '../../../shared/utils/colorTint';
 import { AppPresentationSettings } from './AppPresentationSettings';
 import { InstalledAppsSettings } from './InstalledAppsSettings';
 import { LayoutSettings, LAYOUT_NAV_ID } from './LayoutSettings';
 import { PostgresSettings } from './PostgresSettings';
 import { CreditsSettings } from '../credits/CreditsSettings';
+import { SettingsSidebar } from './SettingsSidebar';
+import { SettingsSectionShell } from './SettingsSectionShell';
+import type { SettingsSectionFocusRequest } from './SettingsSectionShell';
+import {
+  DEFAULT_SETTINGS_SECTION_ID,
+  SETTINGS_SECTIONS,
+  searchSettings,
+} from '../settingsCatalog';
+import type {
+  SettingsDiscoveredEntry,
+  SettingsHeadingMode,
+  SettingsNavId,
+} from '../settingsCatalog';
 
 /**
- * SettingsSurface — the inner Settings shell (Spec #2868 ST-1).
+ * SettingsSurface — the inner Settings shell (Spec #2868 ST-1; grouped
+ * sidebar + section shell wired in Spec #3470 ST-4).
  *
  * Moved verbatim from the retired modal's inner container (sidebar nav,
  * section composition, keyed Save provider, unified footer), MINUS the
  * `<Dialog.*>` chrome / `Dialog.Title` / internal close button — the feature
  * window frame now owns the title, icon, and min/max/close controls. Section
  * content is unchanged; only the container moved.
+ *
+ * #3470 ST-4: the flat sidebar is replaced by the grouped `SettingsSidebar`
+ * (five task groups + Settings-local search) and the per-section padded
+ * wrappers by the single padded `SettingsSectionShell` pane. The legacy
+ * `hasSettings` + `renderSettings()` discovery filter, the `theming` direct
+ * in-section mount inside Appearance, the `SettingsSaveProvider key=
+ * {activeSection}` provider and the `<SaveFooter />` stay where they shipped.
  */
-
-const thinScrollbar = {
-  '&::-webkit-scrollbar': { width: '5px', height: '5px' },
-  '&::-webkit-scrollbar-track': { background: 'transparent' },
-  '&::-webkit-scrollbar-thumb': {
-    background: 'var(--scrollbar-thumb)',
-    borderRadius: '3px',
-  },
-  '&::-webkit-scrollbar-thumb:hover': { background: 'var(--scrollbar-thumb-hover)' },
-  '&::-webkit-scrollbar-corner': { background: 'transparent' },
-} as const;
-
-// ── Reusable sidebar nav item ─────────────────────────────────────────────────
-
-interface NavItemProps {
-  id: string;
-  label: string;
-  icon: React.ElementType;
-  activeSection: string;
-  onClick: (id: string) => void;
-  testId?: string;
-}
-
-const NavItem: React.FC<NavItemProps> = ({ id, label, icon, activeSection, onClick, testId }) => {
-  const isActive = activeSection === id;
-  return (
-    <HStack
-      as="button"
-      data-testid={testId}
-      gap={2}
-      px={5}
-      py={2}
-      fontWeight={isActive ? '600' : '500'}
-      color={isActive ? 'var(--text-primary)' : 'var(--text-secondary)'}
-      bg={isActive ? tint('var(--accent-primary)', 12) : 'transparent'}
-      borderLeft="3px solid"
-      borderColor={isActive ? 'var(--accent-strong)' : 'transparent'}
-      aria-current={isActive ? 'page' : undefined}
-      textAlign="left"
-      w="100%"
-      cursor="pointer"
-      transition="all 0.15s"
-      onClick={() => onClick(id)}
-      _hover={{
-        color: 'var(--text-primary)',
-        bg: isActive ? tint('var(--accent-primary)', 12) : 'var(--hover-bg)',
-      }}
-      _focusVisible={{ outline: '2px solid var(--accent-primary)', outlineOffset: '-2px' }}
-    >
-      <Icon as={icon as any} boxSize="14px" flexShrink={0} />
-      <Text fontSize="sm" fontWeight="inherit" lineHeight="short">
-        {label}
-      </Text>
-    </HStack>
-  );
-};
 
 // ── Unified save footer — reads save fn from context ─────────────────────────
 const SaveFooter: React.FC = () => {
@@ -126,149 +90,114 @@ export const SettingsSurface: React.FC = () => {
     [],
   );
 
-  type StaticSection = 'appearance' | 'companion' | 'telemetry' | 'ingest' | 'layout' | 'installed-apps' | 'credits';
-  type SectionId = StaticSection | string;
-  const [activeSection, setActiveSection] = useState<SectionId>('companion');
+  // Legacy app-settings discovery stays under the Applications group's
+  // "Application settings" sub-list (R-3.2). `theming` (hasSettings = false)
+  // is excluded by the filter above and remains a direct in-section mount
+  // inside Appearance — it never becomes a nav row.
+  const discoveredSections = useMemo<SettingsDiscoveredEntry[]>(
+    () => featureSettingsTabs.map((feature, index) => ({
+      id: feature.id,
+      label: feature.name,
+      icon: feature.icon,
+      order: 2 + index,
+      testId: `settings-nav-${feature.id}`,
+      heading: 'shell',
+      keywords: [],
+      settingLabels: [],
+    })),
+    [featureSettingsTabs],
+  );
+
+  const [activeSection, setActiveSection] = useState<SettingsNavId>(DEFAULT_SETTINGS_SECTION_ID);
+  const [query, setQuery] = useState('');
+  const [focusRequest, setFocusRequest] = useState<SettingsSectionFocusRequest | null>(null);
+  const focusTokenRef = useRef(0);
+
+  const searchResult = useMemo(
+    () => searchSettings(query, discoveredSections),
+    [query, discoveredSections],
+  );
+
+  // R-2.4 — passive auto-activation: while a query is active and matches exist,
+  // a section that is not among the matches yields to the first match with NO
+  // focus request, so focus stays in the search field. A zero-match query
+  // leaves the active section rendered.
+  useEffect(() => {
+    if (!searchResult.active || searchResult.matches.length === 0) return;
+    if (searchResult.matches.some((match) => match.sectionId === activeSection)) return;
+    const firstMatch = searchResult.matches[0];
+    if (!firstMatch) return;
+    setActiveSection(firstMatch.sectionId);
+  }, [searchResult, activeSection]);
+
+  const handleSelectSection = useCallback(
+    (sectionId: SettingsNavId, settingLabel?: string | null) => {
+      focusTokenRef.current += 1;
+      setActiveSection(sectionId);
+      setFocusRequest({
+        sectionId,
+        settingLabel: settingLabel ?? null,
+        token: focusTokenRef.current,
+      });
+    },
+    [],
+  );
+
+  const activeStaticEntry = SETTINGS_SECTIONS.find((entry) => entry.id === activeSection);
+  const activeDiscoveredEntry = discoveredSections.find((entry) => entry.id === activeSection);
+  const activeLabel = activeStaticEntry?.label ?? activeDiscoveredEntry?.label ?? '';
+  const activeHeading: SettingsHeadingMode =
+    activeStaticEntry?.heading ?? activeDiscoveredEntry?.heading ?? 'shell';
 
   return (
     <HStack align="stretch" h="100%" gap={0}>
 
-      {/* Left sidebar */}
-      <VStack
-        align="stretch"
-        gap={0}
-        w="220px"
-        flexShrink={0}
-        bg="var(--header-bg)"
-        borderRight="1px solid"
-        borderColor="var(--border-color)"
-        overflowY="auto"
-        css={thinScrollbar}
-      >
-        {/* Sidebar header — plain semantic heading; the window frame owns
-            the title/close chrome (no Dialog.Title outside Dialog.Root). */}
-        <HStack px={5} pt={5} pb={3} flexShrink={0}>
-          <Text
-            as="h2"
-            fontSize="xs"
-            fontWeight="700"
-            color="var(--text-secondary)"
-            textTransform="uppercase"
-            letterSpacing="0.1em"
-          >
-            Settings
-          </Text>
-        </HStack>
+      {/* Left sidebar — grouped navigation + Settings-local search */}
+      <SettingsSidebar
+        staticSections={SETTINGS_SECTIONS}
+        discoveredSections={discoveredSections}
+        activeSectionId={activeSection}
+        query={query}
+        searchResult={searchResult}
+        onQueryChange={setQuery}
+        onSelectSection={handleSelectSection}
+      />
 
-        {/* Nav items */}
-
-        {/* Static: Companion */}
-        <NavItem id="companion" label="Companion" icon={LuBot} activeSection={activeSection} onClick={setActiveSection} />
-
-        {/* Static: Appearance */}
-        <NavItem id="appearance" label="Appearance" icon={LuPalette} activeSection={activeSection} onClick={setActiveSection} />
-
-        {/* Static: Telemetry */}
-        <NavItem id="telemetry" label="Telemetry" icon={LuActivity} activeSection={activeSection} onClick={setActiveSection} />
-
-        {/* Static: Apps (Spec #2955 ST-3 — per-app main/own window choice) */}
-        <NavItem id="apps" label="Apps" icon={LuAppWindow} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-apps" />
-
-        {/* Static: Background capture (Spec #3193 ST-2 — the per-user login item that
-            starts the RESIDENT Fredo at sign-in; the section id and testid are
-            unchanged so no other surface or QA row churns). Spec #3195 ST-3 — the
-            icon is LuMonitorDot, NOT the retired database cylinder: this section
-            is about a running process, and the cylinder shadowed the neighbouring
-            `Database` section. */}
-        <NavItem id="ingest" label="Background capture" icon={LuMonitorDot} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-ingest" />
-
-        {/* Static: Database (Spec #3022 ST-8 — PostgreSQL store pane) */}
-        <NavItem id="postgres" label="Database" icon={LuServer} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-postgres" />
-
-        {/* Static: Layout (Spec #2980 ST-2 — platform-level, immediate write-through) */}
-        <NavItem id={LAYOUT_NAV_ID} label="Layout" icon={LuLayoutGrid} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-layout" />
-
-        {/* Static: Installed applications (Spec #3147 ST-6). A STATIC section, not
-            a `featureSettingsTab`: the feature-tab memo above is built from the
-            built-in registry, and an installed app is a second trust tier that must
-            never join it. Placed at the END of the static group so the following
-            `Applications` header reads as the other tier. */}
-        <NavItem id="installed-apps" label="Installed applications" icon={LuPackageOpen} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-installed-apps" />
-
-        {/* Static: Credits (Spec #3206 ST-3). LAST in the static group — a legal
-            reference document belongs after the operational panes, and the
-            following `Applications` header still reads as the other tier. */}
-        <NavItem id="credits" label="Credits" icon={LuFileText} activeSection={activeSection} onClick={setActiveSection} testId="settings-nav-credits" />
-
-        {/* Feature settings */}
-        {featureSettingsTabs.length > 0 && (
-          <Text
-            fontSize="xs"
-            fontWeight="700"
-            color="var(--text-secondary)"
-            textTransform="uppercase"
-            letterSpacing="0.1em"
-            px={5}
-            pt={4}
-            pb={1}
-          >
-            Applications
-          </Text>
-        )}
-        {featureSettingsTabs.map((feature) => {
-          const FeatureIcon = feature.icon;
-          return (
-            <NavItem key={feature.id} id={feature.id} label={feature.name} icon={FeatureIcon} activeSection={activeSection} onClick={setActiveSection} />
-          );
-        })}
-      </VStack>
-
-      {/* Right content area — provider resets on section change via key */}
+      {/* Right content column — provider resets on section change via key */}
       <SettingsSaveProvider key={activeSection}>
-        <Box flex={1} display="flex" flexDirection="column" overflow="hidden">
-          <Box flex={1} overflowY="auto" css={thinScrollbar}>
-            {activeSection === 'companion' && (
-              <Box minH="100%"><CompanionSettingsPanel /></Box>
-            )}
+        <Box flex={1} display="flex" flexDirection="column" overflow="hidden" minW={0}>
+          <SettingsSectionShell
+            sectionId={activeSection}
+            label={activeLabel}
+            heading={activeHeading}
+            focusRequest={focusRequest}
+          >
+            {activeSection === 'companion' && <CompanionSettingsPanel />}
             {activeSection === 'appearance' && (
-              <Box p={0} minH="100%">
+              <>
                 {/* Desktop background (Spec #2899 ST-4) — home-owned, rendered
                     FIRST so the headline control is discoverable without
                     scrolling; immediate write-through via the background store
                     (no Save-footer gating). */}
                 <BackgroundSettings />
                 <ThemingSettings />
-              </Box>
+              </>
             )}
-            {activeSection === 'telemetry' && (
-              <Box p={5} minH="100%"><TelemetrySettings /></Box>
-            )}
-            {activeSection === 'apps' && (
-              <Box p={5} minH="100%"><AppPresentationSettings /></Box>
-            )}
-            {activeSection === 'ingest' && (
-              <Box p={5} minH="100%"><IngestAutostartSettings /></Box>
-            )}
-            {activeSection === 'postgres' && (
-              <Box p={5} minH="100%"><PostgresSettings /></Box>
-            )}
-            {activeSection === LAYOUT_NAV_ID && (
-              <Box p={0} minH="100%"><LayoutSettings /></Box>
-            )}
-            {activeSection === 'installed-apps' && (
-              <Box minH="100%"><InstalledAppsSettings /></Box>
-            )}
-            {activeSection === 'credits' && (
-              <Box p={5} minH="100%"><CreditsSettings /></Box>
-            )}
+            {activeSection === 'telemetry' && <TelemetrySettings />}
+            {activeSection === 'apps' && <AppPresentationSettings />}
+            {activeSection === 'ingest' && <IngestAutostartSettings />}
+            {activeSection === 'postgres' && <PostgresSettings />}
+            {activeSection === LAYOUT_NAV_ID && <LayoutSettings />}
+            {activeSection === 'installed-apps' && <InstalledAppsSettings />}
+            {activeSection === 'credits' && <CreditsSettings />}
             {featureSettingsTabs.map((feature) =>
               activeSection === feature.id ? (
-                <Box key={feature.id} minH="100%">
+                <React.Fragment key={feature.id}>
                   {feature.renderSettings!() as React.ReactNode}
-                </Box>
-              ) : null
+                </React.Fragment>
+              ) : null,
             )}
-          </Box>
+          </SettingsSectionShell>
           <SaveFooter />
         </Box>
       </SettingsSaveProvider>

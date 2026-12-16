@@ -23,6 +23,11 @@
  * `#2864`) are stripped before scanning, and the allowed CSS keywords
  * `transparent` / `inherit` / `currentColor` / `none` are not color literals.
  * `theme.ts` token VALUE data is data, not a component, so it is out of scope.
+ *
+ * #3470 ST-4 (Q-39 conversion): the grouped shell's `settingsCatalog.ts`,
+ * `SettingsSidebar.tsx` and `SettingsSectionShell.tsx` join AUDITED_FILES, and
+ * the token-literal assertions follow the chrome they name (sidebar / section
+ * shell) while the retained Save footer assertions stay on SettingsSurface.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -32,6 +37,11 @@ import { resolve } from 'node:path';
 /** The exact files the #2864 audit covers (paths relative to `apps/ui`). */
 const AUDITED_FILES = [
   'src/applications/settings-app/components/SettingsSurface.tsx',
+  // #3470 ST-1/ST-2/ST-3 — the grouped shell's catalogue + sidebar + section
+  // shell join the audit in the same landing that wires them (G-403 / Q-39).
+  'src/applications/settings-app/settingsCatalog.ts',
+  'src/applications/settings-app/components/SettingsSidebar.tsx',
+  'src/applications/settings-app/components/SettingsSectionShell.tsx',
   'src/applications/settings-app/SettingsFeature.tsx',
   // #3206 ST-3 — the Credits pane (UI/UX §6: a new Settings component joins the
   // audit in the same landing, G-403). One component file, so exactly one line.
@@ -120,37 +130,53 @@ describe('#2864 ST-5 literal guard — audited component files', () => {
   });
 });
 
-describe('#2868 ST-3 — SettingsSurface chrome consumes registered tokens (migrated)', () => {
-  const source = readSource('src/applications/settings-app/components/SettingsSurface.tsx');
+describe('#2868 ST-3 — Settings shell chrome consumes registered tokens (migrated; #3470 grouped shell)', () => {
+  const surfaceSource = readSource('src/applications/settings-app/components/SettingsSurface.tsx');
+  const sidebarSource = readSource('src/applications/settings-app/components/SettingsSidebar.tsx');
+  const shellSource = readSource('src/applications/settings-app/components/SettingsSectionShell.tsx');
 
   it('routes every chrome value through its theme token', () => {
-    // Scrollbar thumb + hover (T3/T4).
-    expect(source).toContain('var(--scrollbar-thumb)');
-    expect(source).toContain('var(--scrollbar-thumb-hover)');
-    // Active-nav fill + indicator (T6, live accent).
-    expect(source).toContain("tint('var(--accent-primary)', 12)");
-    expect(source).toContain('var(--accent-strong)');
-    // Nav hover + focus (T1).
-    expect(source).toContain('var(--hover-bg)');
+    // #3470 ST-4: the flat sidebar's chrome moved to the grouped
+    // `SettingsSidebar`; the padded pane's scrollbar recipe moved to
+    // `SettingsSectionShell`; the retained Save footer keeps its tokens on
+    // `SettingsSurface`. Every assertion below is preserved with its new home.
+    //
+    // Save footer chrome (SettingsSurface — retained, PRESERVATION R-1.7).
+    expect(surfaceSource).toContain('var(--border-color)');
+    expect(surfaceSource).toContain('var(--card-bg)');
+    expect(surfaceSource).toContain('var(--accent-primary)');
+    // Save button foreground (T5).
+    expect(surfaceSource).toContain('var(--accent-contrast)');
+
+    // Scrollbar thumb + hover (T3/T4) — sidebar + section shell.
+    expect(sidebarSource).toContain('var(--scrollbar-thumb)');
+    expect(sidebarSource).toContain('var(--scrollbar-thumb-hover)');
+    expect(shellSource).toContain('var(--scrollbar-thumb)');
+    expect(shellSource).toContain('var(--scrollbar-thumb-hover)');
+    // Active-nav fill + indicator (T6, live accent) — sidebar.
+    expect(sidebarSource).toContain("tint('var(--accent-primary)', 12)");
+    expect(sidebarSource).toContain('var(--accent-strong)');
+    // Nav hover + focus (T1) — sidebar.
+    expect(sidebarSource).toContain('var(--hover-bg)');
     // Live window-frame chrome: sidebar header surface, content/sidebar
     // dividers, and the save footer surface. Replaces the retired dialog's
     // `var(--overlay-bg)` backdrop + `var(--shadow-dialog)` elevation.
-    expect(source).toContain('var(--header-bg)');
-    expect(source).toContain('var(--border-color)');
-    expect(source).toContain('var(--card-bg)');
-    // Nav text states.
-    expect(source).toContain('var(--text-primary)');
-    expect(source).toContain('var(--text-secondary)');
-    // Save button foreground (T5).
-    expect(source).toContain('var(--accent-contrast)');
+    expect(sidebarSource).toContain('var(--header-bg)');
+    expect(sidebarSource).toContain('var(--border-color)');
+    expect(sidebarSource).toContain('var(--card-bg)');
+    // Nav text states — sidebar.
+    expect(sidebarSource).toContain('var(--text-primary)');
+    expect(sidebarSource).toContain('var(--text-secondary)');
   });
 
   it('no longer carries the removed hardcoded chrome values', () => {
-    const stripped = stripComments(source);
-    // The classic-purple active-nav fill + white-alpha hover/scrollbar.
-    expect(stripped).not.toMatch(/147,\s*51,\s*234/);
-    expect(stripped).not.toMatch(/255,\s*255,\s*255/);
-    // The backdrop + shadow rgba literals.
-    expect(stripped).not.toMatch(/0,\s*0,\s*0/);
+    for (const source of [surfaceSource, sidebarSource, shellSource]) {
+      const stripped = stripComments(source);
+      // The classic-purple active-nav fill + white-alpha hover/scrollbar.
+      expect(stripped).not.toMatch(/147,\s*51,\s*234/);
+      expect(stripped).not.toMatch(/255,\s*255,\s*255/);
+      // The backdrop + shadow rgba literals.
+      expect(stripped).not.toMatch(/0,\s*0,\s*0/);
+    }
   });
 });
