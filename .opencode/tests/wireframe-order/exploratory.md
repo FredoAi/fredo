@@ -60,3 +60,30 @@
   none) — this is the limitation the telemetry row discloses, not a defect.
 - Read the digest input (the ordered `[id, risk, undoable]` triples) and recompute the digest;
   does it equal the span's `orderSurfaceDigest` in the same reading?
+
+## Execution — round 1 (2026-12-16, served tip f6c3c2c5, env spec3467)
+
+- **E-1 (compose bounds) OBSERVED.** Live: a 187-char compose spec was refused before any dialog;
+  the 186-char control rendered a dialog whose `spec:` line measured 192 chars (the exact
+  `ORDER_RUN_MAX_STEP_TEXT` boundary). Seam: `wireframeComposeSpec.test.ts` covers 24 items pass /
+  25 refuse, `text:a:b` keeps `a:b`, `;;`/trailing `;`/unknown type/content-on-image/line all
+  refuse with an item index — all green in the shared/order run.
+- **E-2 (compose undo) OBSERVED.** A 12-element compose reverted in ONE `fredo-order-undo` click
+  (count 12→0) and the control left the tree.
+- **E-3 (run length) OBSERVED.** 8 adds build; 9 adds are refused as `step-count`; one compose step
+  for 12 elements completes inside the unchanged 8-step bound.
+- **E-4 (unknown/refusal branches) OBSERVED.** one-step unknown in Wireframe asks the shipped
+  clarification; a two-step run with an unknown first step settles `refused-unknown` and records the
+  later step `not-run`; placed over Mission Monitor the same id refuses `refused-unknown`. No dialog
+  and no document change in any arm.
+- **E-5 (undo LIFO / stale-safe) OBSERVED.** After a confirmed add followed by the app's own Undo,
+  the order undo returned `Nothing left to undo for Add element in Wireframe.` and the user's state
+  stood (count 9); a confirmed group ungroup is restored by ONE app Undo (group count 1).
+- **E-6 (environment) OBSERVED.** The companion overlay's idle auto-return (~60 s) closes the
+  composer and clears the placement; a fixture selection emitted after that refuses ungrounded
+  `I can't carry out that order - there is no app in front of me yet.` Re-place before each lever
+  drive (this matches the shipped lifetime recorded by the agent-bridge suite).
+- **E-7 (telemetry) OBSERVED.** The bound Wireframe turn emitted `companion.injection` with
+  `orderActionCount=14` and `orderSurfaceDigest=17c0c25b37a49f`; the Mission Monitor control emitted
+  `0` + `15202279b28c9e` (= `EMPTY_ORDER_SURFACE_DIGEST`). The model chose no `order` call on the
+  bound turn (`model-turn not exercised`); the unit witness is recorded in F-4.
