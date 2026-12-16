@@ -93,6 +93,17 @@ export const ORDER_RUN_MAX_STEP_TEXT = 192;
 export type OrderRunTargetTier = 'built-in' | 'installed';
 
 /**
+ * Spec #3466 ST-2 — who drove the run. `'user'` is the default for a direct,
+ * non-bridge dispatch; `'agent'` marks a run invoked through the agent-bridge
+ * facade (`agentBridgeFor(...).act(steps)`) and is what enables `onChange`
+ * delivery (R-4a / R-4c).
+ *
+ * Deliberately NOT part of the run's identity: `runFingerprint`,
+ * `gateInvocation.fingerprint` and `runOrderIdentityArgs` never read it (R-3b).
+ */
+export type OrderRunSource = 'user' | 'agent';
+
+/**
  * One step of a run. `index` is the step's position in the ORDERED list and is
  * stamped by `buildOrderRun` (an authored order, never a set).
  *
@@ -124,6 +135,8 @@ export interface OrderRun {
   /** The window/instance the steps address (a blank value is still BUILT). */
   readonly hostingId: string;
   readonly targetTier: OrderRunTargetTier;
+  /** Who drove the run (`'user'` default; `'agent'` = bridge facade). NOT identity. */
+  readonly source: OrderRunSource;
   readonly steps: readonly OrderRunStep[];
   /** MAX over the steps; `unknown` dominates. */
   readonly risk: OrderRiskClass;
@@ -461,10 +474,14 @@ export function buildOrderRun(input: {
   appName: string;
   hostingId: string;
   steps: readonly OrderRunStep[];
+  source?: OrderRunSource;
 }): OrderRun | null {
   const appId = typeof input.appId === 'string' ? input.appId.trim() : '';
   const authored = Array.isArray(input.steps) ? input.steps : [];
   if (appId === '' || authored.length === 0) return null;
+  // Absent ⇒ `'user'` (R-4c). Only the literal `'agent'` marks an agent run, so a
+  // malformed value fails closed to the non-emitting default.
+  const source: OrderRunSource = input.source === 'agent' ? 'agent' : 'user';
   const steps = Object.freeze(
     authored.map((step, index) =>
       Object.freeze({
@@ -496,6 +513,7 @@ export function buildOrderRun(input: {
     appName: typeof input.appName === 'string' ? input.appName : '',
     hostingId: typeof input.hostingId === 'string' ? input.hostingId : '',
     targetTier: orderRunTargetTier(appId),
+    source,
     steps,
     risk,
     gateInvocation,

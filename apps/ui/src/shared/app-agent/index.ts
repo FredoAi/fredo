@@ -84,7 +84,18 @@ export const SDK_VERSION = '0.1.0-beta.24';
  * what makes it "named" for the conformance check), and `value` carries its current
  * value as text.
  */
-export type AgentSurfaceComponent = BridgeAgentComponent;
+export type AgentSurfaceComponent = BridgeAgentComponent & {
+  /**
+   * Spec #3466 ST-2 — an entry the bridge must EXCLUDE from every snapshot
+   * observation (R-1c). OPTIONAL and absent unless the declaration says `true`.
+   */
+  readonly hidden?: boolean;
+  /**
+   * Spec #3466 ST-2 — secret content the bridge must EXCLUDE from every snapshot
+   * observation (R-1c). OPTIONAL and absent unless the declaration says `true`.
+   */
+  readonly secret?: boolean;
+};
 
 /**
  * One application component as an agent reads it (Fredo's committed interface).
@@ -104,6 +115,15 @@ export interface AgentComponent {
   readonly value: string;
   /** Action ids the component exposes to an agent. */
   readonly actions: readonly string[];
+  /**
+   * Spec #3466 ST-2 — present only as `hidden: true` when a declared entry was
+   * flagged hidden; the key is ABSENT otherwise (G-413). A `readAppSnapshot`
+   * result never carries a hidden entry — the filter runs before projection —
+   * so this member is the projection's own documentation of the flag it copies.
+   */
+  readonly hidden?: boolean;
+  /** Spec #3466 ST-2 — present only as `secret: true`; key ABSENT otherwise. */
+  readonly secret?: boolean;
 }
 
 /** An application's agent-readable snapshot. */
@@ -149,11 +169,26 @@ export function registerAppAgent(appId: string, source: AgentSource): void {
 export function readAppSnapshot(appId: string): AppSnapshot | null {
   const source = sources.get(appId);
   if (!source) return null;
-  return { appId, components: source.components().map(toAgentComponent) };
+  // Spec #3466 ST-2 (R-1c): an entry flagged `hidden: true` or `secret: true` is
+  // EXCLUDED (with its label/value) from every observation — filtered BEFORE
+  // projection, so its content never reaches the returned snapshot.
+  return {
+    appId,
+    components: source
+      .components()
+      .filter((entry) => entry.hidden !== true && entry.secret !== true)
+      .map(toAgentComponent),
+  };
 }
 
-/** Project a bridge-shaped component entry into the committed `AgentComponent`. */
-function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
+/**
+ * Project a bridge-shaped component entry into the committed `AgentComponent`.
+ *
+ * Spec #3466 ST-2: `hidden`/`secret` are copied ONLY when the declared entry
+ * carries `=== true`; otherwise both keys are ABSENT, so an unflagged entry
+ * serializes byte-identically to `{ref, component, label, value, actions}`.
+ */
+function toAgentComponent(entry: AgentSurfaceComponent): AgentComponent {
   const value = entry.value;
   return {
     ref: entry.ref,
@@ -161,6 +196,8 @@ function toAgentComponent(entry: BridgeAgentComponent): AgentComponent {
     label: typeof entry.label === 'string' ? entry.label : '',
     value: typeof value === 'string' ? value : value == null ? '' : String(value),
     actions: Array.isArray(entry.actions) ? entry.actions : [],
+    ...(entry.hidden === true ? { hidden: true as const } : {}),
+    ...(entry.secret === true ? { secret: true as const } : {}),
   };
 }
 

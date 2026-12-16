@@ -52,6 +52,12 @@ import type {
 import type { ScreenRegion } from '../../app-intelligibility/regionSelection';
 import type { AppDescription } from '../../app-intelligibility/description';
 import type { LlmMessage } from '../../../app/adapters/HostAdapter';
+// Spec #3466 ST-1 — the bound app's declared action catalogue as ONE additional
+// system message. The builder is PURE (no React/DOM/IPC), so this module stays
+// pure; `OrderCatalogue` is a TYPE-only import and the order registry is NEVER
+// read from here — the catalogue object arrives as an ask option.
+import { buildOrderCatalogueContext } from '../../order/orderCatalogue';
+import type { OrderCatalogue } from '../../order/orderCatalogue';
 
 /** What actually happened to a send. `rejected` is the ONLY non-accepting outcome. */
 export type CompanionSendOutcome = 'dispatched' | 'queued' | 'rejected';
@@ -93,6 +99,12 @@ export interface CompanionAskOptions {
    * names its hosting when it drains.
    */
   readonly bindingHostingId?: string;
+  /**
+   * Spec #3466 ST-1 — the bound app's declared action catalogue, when the turn
+   * is bound to one. ABSENT KEY when not supplied (G-413), so a turn without a
+   * catalogue builds the byte-identical legacy message list.
+   */
+  readonly catalogue?: OrderCatalogue;
 }
 
 export interface QueuedCompanionSend {
@@ -121,6 +133,12 @@ export interface QueuedCompanionSend {
    * ABSENT KEY when the send carried none (an unbound/mention/geometry turn).
    */
   readonly bindingHostingId?: string;
+  /**
+   * Spec #3466 ST-1 — the queued turn's bound-app catalogue, so a bound send
+   * queued behind an in-flight generation still carries its declared actions
+   * when it drains. ABSENT KEY when the send carried none (G-413).
+   */
+  readonly catalogue?: OrderCatalogue;
 }
 
 export interface CompanionSendQueue {
@@ -155,6 +173,7 @@ export function createCompanionSendQueue(): CompanionSendQueue {
       const screen = options?.screen;
       const description = options?.description;
       const bindingHostingId = options?.bindingHostingId;
+      const catalogue = options?.catalogue;
       // #3120 ST-3 — carry the grounding context across the wait. Spec #3246
       // (R-1.6) — carry the PAIR and its description too: a region turn queued
       // behind an in-flight generation must still be region-scoped when it drains
@@ -171,6 +190,9 @@ export function createCompanionSendQueue(): CompanionSendQueue {
         // Spec #3293 ST-3 round 3 (P-5) — a queued BOUND turn keeps the hosting
         // it was bound to, so its drained injection facts still name it.
         ...(bindingHostingId !== undefined ? { bindingHostingId } : {}),
+        // Spec #3466 ST-1 — a queued BOUND turn keeps its catalogue so the
+        // drained turn emits the same catalogue message as an unqueued turn.
+        ...(catalogue !== undefined ? { catalogue } : {}),
       });
       return { outcome: 'queued', queuePosition: items.length, queueId: id };
     },
@@ -348,6 +370,21 @@ export function companionScreenContextContent(options?: CompanionAskOptions): st
 }
 
 /**
+ * Spec #3466 ST-1 — the ONE catalogue decision: the content for the single
+ * additional `system` message carrying the bound app's declared action
+ * catalogue, or `null` when no catalogue was supplied.
+ *
+ * `null` (no `catalogue`) is the legacy case: the message list is untouched.
+ * The catalogue object arrives as an option — this module never reads the order
+ * registry as a value.
+ */
+export function companionCatalogueContent(options?: CompanionAskOptions): string | null {
+  const catalogue = options?.catalogue;
+  if (catalogue === undefined) return null;
+  return buildOrderCatalogueContext(catalogue);
+}
+
+/**
  * #3120 ST-3 — build the ONE fresh turn a companion ask sends. When a bounded
  * `context` is present, exactly ONE grounding `system` message carrying
  * `JSON.stringify(context)` is PREPENDED before the existing `FREDO_CHAT_PERSONA`
@@ -375,6 +412,11 @@ export function buildCompanionTurnMessages(
   if (grounding !== null) messages.push({ role: 'system', content: grounding });
   const screen = companionScreenContextContent(options);
   if (screen !== null) messages.push({ role: 'system', content: screen });
+  // Spec #3466 ST-1 — the catalogue system message sits AFTER the screen
+  // context and BEFORE the persona: [grounding?, screen?, catalogue?, persona, user].
+  // Absent catalogue adds nothing, keeping the legacy list byte-identical.
+  const catalogue = companionCatalogueContent(options);
+  if (catalogue !== null) messages.push({ role: 'system', content: catalogue });
   messages.push({ role: 'system', content: persona });
   messages.push({ role: 'user', content: text });
   return messages;

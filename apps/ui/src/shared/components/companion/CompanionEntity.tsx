@@ -46,6 +46,7 @@ import {
   subscribeCompanionComposerOpen,
 } from '../../companion/composerBridge';
 import type { CompanionComposerOpenRequest } from '../../companion/composerBridge';
+import { agentBridgeFor } from '../../app-agent/agentBridge';
 import {
   resolveCompanionTargetApp,
   resolveNamedAppMention,
@@ -1781,6 +1782,9 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
         // Spec #3293 ST-3 round 3 (P-5) — a queued BOUND turn keeps the hosting it
         // was bound to, so its drained injection facts still name it.
         ...(next.bindingHostingId !== undefined ? { bindingHostingId: next.bindingHostingId } : {}),
+        // Spec #3466 ST-3 — a queued bound turn keeps the catalogue it carried,
+        // absent when the send carried none (G-413 absent-key rule).
+        ...(next.catalogue !== undefined ? { catalogue: next.catalogue } : {}),
       };
       const hasOptions = Object.keys(options).length > 0;
       runGeneration(
@@ -2479,11 +2483,21 @@ export const CompanionEntity = forwardRef<CompanionEntityHandle, CompanionEntity
           groundedAppId: screenContext.description.appId,
           addresseeAppId: appId,
         };
+        // Spec #3466 ST-3 — the bound turn's declared action catalogue rides the
+        // SAME agent-bridge facade: `query({ kind: 'catalogue' })` feeds the
+        // catalogue into the ask options (a not-bound answer carries no catalogue
+        // and leaves the key ABSENT, G-413).
+        const catalogueQuery = agentBridgeFor(appId).query({ kind: 'catalogue' });
+        const catalogue =
+          catalogueQuery.ok && catalogueQuery.kind === 'catalogue'
+            ? catalogueQuery.catalogue
+            : undefined;
         return ask(text, {
           ...(context ?? {}),
           screen: screenContext.pair,
           description: screenContext.description,
           ...(bindingHostingId !== undefined ? { bindingHostingId } : {}),
+          ...(catalogue !== undefined ? { catalogue } : {}),
         });
       } catch (fault) {
         // The SYNCHRONOUS prelude (the resolver, the grounding/region reads) and any
