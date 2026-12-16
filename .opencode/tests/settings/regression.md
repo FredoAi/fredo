@@ -207,3 +207,94 @@
 - **R-17 PASS (live).** Existing Companion controls (visibility toggle, `#companion-idle-timeout-seconds`, voice group) unchanged; the two new controls are additive; no new nav item.
 - **R-19 PASS (static/build).** Zero colour literals / no `var(--x)NN` in the changed files; Save-footer contract unchanged (the two new controls persist immediately, no save fn); `pnpm --filter @fredo/ui build` exit 0; `test:run` 98 files / 1645 tests / 0 failed. `pnpm --filter @fredo/tauri build:webview` exit 0.
 - **R-20 PASS (live).** No `Error:`/`Uncaught`/`Maximum update depth exceeded` across open/close, section churn, control edits, theme switch.
+
+---
+
+## #3470 extension — grouped Settings shell must not break the retained surface
+
+> Issue #3470 replaces the flat Settings sidebar with the grouped-sidebar master–detail shell
+> (`settingsCatalog.ts`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`, wired in
+> `SettingsSurface.tsx`). Run alongside `.opencode/tests/theming/`, `.opencode/tests/companion/`
+> and `.opencode/tests/llama-setup/`. **Verification policy: live** — rendered-webview receipts
+> (DOM / computed-style / geometry reads, screenshots attached to the posted `## Tests Runs`).
+> Fail-closed conservation rows (R-21..R-28) map to QA Plan rows Q-10, Q-19..Q-24, Q-37..Q-41 in
+> `.opencode/tmp/3470/triage.md` `## QA Expert`.
+
+- [ ] **R-21 (SaveFooter + content preservation — Q-10 / F-58):** The unified Save footer still
+      shows ONLY where a panel registers a save fn (`useSettingsSave` / `SettingsSaveContext` —
+      Terminal and SQL Studio are the two discovered contributors) and hides on the nine static
+      sections; the per-section provider reset (`SettingsSaveProvider key={activeSection}`) is
+      retained; `postgres` keeps its single `settings-postgres-apply` batch; no section component
+      file (`CompanionSettingsPanel.tsx`, `ThemingSettings.tsx`, `BackgroundSettings.tsx`,
+      `TelemetrySettings.tsx`, `IngestAutostartSettings.tsx`, `PostgresSettings.tsx`,
+      `LayoutSettings.tsx`, `InstalledAppsSettings.tsx`, `CreditsSettings.tsx`,
+      `AppPresentationSettings.tsx`, `TerminalSettings.tsx`, `DatabaseClientSettings.tsx`,
+      `SettingsSaveContext.tsx`) is in the slice diff. A dropped Save, a second Apply, or an edited
+      section component is a FAIL.
+  - **Edge:** switch from a registering section to another and press Save; rapid section churn.
+
+- [ ] **R-22 (heading modes — Q-7 / Q-8 / F-55 / F-56):** Content-mode panes (`companion`, `apps`,
+      `installed-apps`, `credits`) keep their shipped H2 and render ZERO
+      `settings-section-heading` nodes; shell-mode panes (`appearance`, `telemetry`, `ingest`,
+      `postgres`, `layout` and every discovered page) render exactly one
+      `settings-section-heading` H2 naming the section; each region is named (`aria-labelledby`
+      in shell mode, `aria-label` in content mode). A duplicate heading in a content pane or a
+      missing shell heading is a FAIL.
+  - **Edge:** Companion not-ready wizard heading; discovered page heading = feature name.
+
+- [ ] **R-23 (legacy discovery preserved — Q-22 / Q-23 / Q-24 / F-70..F-72):** Discovery still runs
+      through `dedupeByApplicationId(getApplications()).filter(f => f.hasSettings && typeof f.renderSettings === 'function')`;
+      the discovered rows render under Applications' `Application settings` sub-list after Apps
+      and Installed applications; `theming` (`hasSettings = false`) stays an in-section mount inside
+      Appearance and never becomes a nav row; `installed-apps` stays a static section; with zero
+      discovered contributors (seam only, G-138) the sub-list label and discovered rows are absent.
+      A discovered feature shown as top-level/without `renderSettings()`, or a theming nav row, is
+      a FAIL.
+  - **Edge:** duplicate feature id (first-wins); `hasSettings` true without `renderSettings`.
+
+- [ ] **R-24 (chords / window / backend / human-owned — Q-19 / Q-20 / Q-41 / F-67 / F-68 / F-89):**
+      `platformChords.ts` and `chordSuppression.ts` are unchanged; no new document/window keydown
+      listener in the new shell files; focus in `settings-search-input` suppresses the platform
+      chords (text-entry) and blur restores them; `SettingsFeature.tsx` still declares
+      `isMultiWindow = false`; no change to `apps/tauri/src-tauri/**`; `AGENTS.md` and
+      `opencode.json` are never edited; `ProfileSettingsModal.tsx` / `SettingsPanel.tsx` stay
+      retired.
+  - **Edge:** focused terminal still receives every key; modal outranks text-entry.
+
+- [ ] **R-25 (token contract + gates — Q-37 / Q-38 / F-85 / F-86):** zero hex/rgb/rgba/hsl/hsla
+      literals and no `var(--x)NN` alpha-append in `settingsCatalog.ts`, `SettingsSidebar.tsx`,
+      `SettingsSectionShell.tsx`, `SettingsSurface.tsx`; no `NativeSelect`; `contrast:gate` and
+      `composition:gate` exit 0; live computed pairs clear `BODY_FLOOR = 4.5` (text) and
+      `UI_FLOOR = 3` (UI/borders/focus ring) in light, dark and custom-accent looks; the shell
+      re-tints on a live accent change with no stale colour.
+  - **Edge:** comment issue-refs exempt; `tint()` is not a literal.
+
+- [ ] **R-26 (no re-render loop / console clean):** opening/closing the Settings window, section
+      churn, typing/clearing the search query, and switching theme/accent produce no `Error:`,
+      `Uncaught` or `Maximum update depth exceeded` in the console (`tauri_read_logs`).
+  - **Edge:** rapid section churn with a focus request in flight; theme switch while searching.
+
+- [ ] **R-27 (no test weakening — Q-39 / F-87):** the seven old shell suites
+      (`SettingsSurface.zeroSections.test.tsx`, `SettingsSurface.installedApps.test.tsx`,
+      `SettingsSurface.ingest.test.tsx`, `SettingsSurface.credits.test.tsx`,
+      `SettingsSurface.companionGate.test.tsx`, `SettingsSurface.theming.test.tsx`,
+      `LayoutSettings.test.tsx`) are converted to the grouped IA (role/testid selectors, the
+      `settings-app-settings-sublist` conditional label, the nav landmark instead of the retired
+      Settings H2) and none is deleted or had its guard weakened (the zero-literal guard in
+      `SettingsSurface.theming.test.tsx` must still assert zero literals over the new shell files);
+      `pnpm --filter @fredo/ui test:run` exits 0. Any refreshed assertion is owned per G-125 in the
+      posted `## Developer ST-n — verification` comment.
+  - **Edge:** a silently relaxed assertion is a FAIL; the new suites are present and green.
+
+- [ ] **R-28 (docs retained sentences + scope — Q-26..Q-29 / F-74..F-77):** only
+      `docs/ENGINEERING_RULES.md`, `docs/ARCHITECTURE.md`, `docs/FAQ.md` change under `docs/`; the
+      retained statements stay true (retired `ProfileSettingsModal.tsx`/`SettingsPanel.tsx`
+      warning and wiring instruction; FAQ three-chords keyboard model; `hasSettings` +
+      `renderSettings()` description; Layout and Credits entries; Settings -> Installed
+      applications answer) and no doc describes a declarative `SettingsContribution` contract as
+      shipped (#3489) or save-footer retirement (#3487/#3488).
+  - **Edge:** `docs/agentic-pipeline/**` and `research/spikes/**` untouched.
+
+### #3470 testing round 1 — result
+
+- [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
