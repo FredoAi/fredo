@@ -1002,3 +1002,162 @@
 ### #3470 testing round 1 — result
 
 - [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
+
+### #3471 — shared section design-language foundation + failure-surfacing write path
+
+> Rows F-90 .. F-104. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec
+> tip `482422fcf` (F-89 was the last row read then; re-read the tail before promoting). These are
+> the foundation rows of the retained slice #3471; the About › Credits rows live in
+> `.opencode/tests/settings-credits/functional.md` (F-18 .. F-29). Verification policy is the
+> plan's `live`; the rows below are `seam` / `structural` and carry the class on each row.
+
+- [ ] **F-90 (REQ-4.2 / ST-1, structural):** Run `settingsCatalog.test.ts` via
+      `run-exitcode.ps1 -Command "pnpm --filter @fredo/ui test:run src/applications/settings-app/__tests__/settingsCatalog.test.ts"`.
+  - **Expected:** `EXITCODE=0`, every pre-existing `it()` title present and green (five
+    `SETTINGS_GROUPS`, nine `SETTINGS_SECTIONS` incl. credits `settingLabels: []`, labels, icons,
+    all `searchSettings` cases), plus the new cases: `settingsAnchorAttributes('anchor-x')` returns
+    `{ 'data-testid': 'anchor-x', tabIndex: -1 }`; `settingsAnchorAttributes(undefined)` returns
+    `{}`; `settingsAnchorAttributes('')` returns `{}`. `settingsCatalog.ts` still imports no React.
+  - **Fails if:** any pre-existing catalogue/search assertion is deleted or changed, the hook
+    returns a different object shape for a non-empty string (no `tabIndex` or undefined testid),
+    an empty/undefined input yields a testid, or the module gains a React import.
+- [ ] **F-91 (REQ-1.4 / ST-2, structural):** Import the two new modules in the ST-2 unit suites
+      and assert their exported namespace; read both files at the spec tip.
+  - **Expected:** `SettingsSectionPrimitives.tsx` exports `SettingsSectionHeader`,
+    `SettingsSectionGroup`, `SettingsSettingRow`, `SettingsControlField`,
+    `SettingsAdvancedDisclosure`, `SettingsResetButton`; `SettingsSectionStates.tsx` exports
+    `SettingsLoadingSkeleton`, `SettingsEmptyState`, `SettingsErrorState`, `SettingsStatusRegion`;
+    all are functions/components at runtime and their `*Props` types exist (typecheck green).
+  - **Fails if:** any Names Block export is missing or renamed, or either file does not exist at
+    the Names Block path.
+- [ ] **F-92 (REQ-2.1 / ST-2, seam):** In `SettingsSectionPrimitives.test.tsx`, render
+      `SettingsAdvancedDisclosure` with child content.
+  - **Expected:** default render: trigger `[data-testid="settings-advanced-trigger"]` is a
+    `BUTTON` with `aria-expanded="false"`, `aria-controls` resolving to the
+    `[data-testid="settings-advanced-content"]` element, children NOT visible; activating the
+    trigger sets `aria-expanded="true"` and reveals the children inline; `defaultOpen` renders
+    open; default label text `Advanced`; root testid `settings-advanced-disclosure`; the default
+    render contains exactly one disclosure trigger (a nested disclosure inside the content is a
+    defect — the level rule is Normal + Advanced only).
+  - **Fails if:** children are visible before activation, `aria-expanded` stays `"false"` after
+    activation, `aria-controls` resolves to no element, a second disclosure renders inside the
+    content, or the default label/testid differs from the Names Block.
+- [ ] **F-93 (REQ-2.2 / ST-2, seam):** In `SettingsSectionPrimitives.test.tsx`, render
+      `SettingsResetButton` with a `vi.fn()` `onReset`, without and with `confirmLabel` /
+      `confirmMessage`; drive with `@testing-library/user-event`.
+  - **Expected:** no `confirmLabel`: activating `settings-reset-button` calls `onReset` exactly
+    once, no dialog renders. With `confirmLabel` + `confirmMessage`: a dialog renders with
+    `settings-reset-cancel` holding the initial focus and the `confirmMessage` text visible;
+    `onReset` not yet called; activating `settings-reset-confirm` calls `onReset` exactly once and
+    closes the dialog; focus returns to the trigger on close (Cancel and Esc close without calling
+    `onReset`); `disabled` prevents activation.
+  - **Fails if:** `onReset` fires before confirmation, initial focus is on the confirm button,
+    `onReset` fires zero or more than once, focus does not return to the trigger, or keyboard
+    activation cannot trigger a reset.
+- [ ] **F-94 (REQ-2.3 / ST-2, seam):** In `SettingsSectionPrimitives.test.tsx`, render
+      `SettingsSettingRow` and `SettingsControlField` with and without `error` / `feedback`, with
+      an `errorTestId` / `feedbackTestId` override, and with `anchorTestId="settings-anchor-probe"`.
+  - **Expected:** non-empty `error` → an element with `role="alert"` and default
+    `data-testid="settings-setting-error"` carrying the error text; `feedback` → `role="status"`
+    with default `data-testid="settings-setting-feedback"`; overrides honoured; absent error
+    renders no error node; `anchorTestId` puts `data-testid="settings-anchor-probe"` and
+    `tabindex="-1"` on the primitive root.
+  - **Fails if:** the error text renders without `role="alert"` or without the default testid,
+    feedback lacks `role="status"` or the default testid, an override is ignored, or the root
+    lacks the anchor testid/tabIndex.
+- [ ] **F-95 (REQ-2.6 / ST-2, seam):** In `SettingsSectionStates.test.tsx`, render every state
+      component with its defaults.
+  - **Expected:** `SettingsLoadingSkeleton` root testid `settings-loading-skeleton`,
+    `role="status"`, `aria-busy="true"`, label `Loading settings`, default 3 rows;
+    `SettingsEmptyState` root testid `settings-empty-state` with title/description/action;
+    `SettingsErrorState` root testid `settings-error-state`, `role="alert"` by default,
+    `tone="inline"` variant present, `role="status"` switches the live region to polite,
+    `testId`/`dataAttributes`/`nextStep`/`detail` honoured; `SettingsStatusRegion` renders
+    `role="status"` + `aria-live="polite"` by default and `role="alert"` +
+    `aria-live="assertive"` for `tone="alert"`, empty when `message === null`, and stays mounted
+    (never `display: none`/`visibility: hidden`).
+  - **Fails if:** a default testid/label differs from the Names Block, the status region is
+    unmounted or hidden when null, or a row/role is missing.
+- [ ] **F-96 (REQ-2.4 / ST-3, seam):** In `settingsService.test.ts`, register a recording
+      `adapterBridge.setInvoke` that resolves, then `await settingsService.set('probe.key',
+      'probe-value')`.
+  - **Expected:** resolves to `{ ok: true }`; `localStorage.getItem('probe.key') === 'probe-value'`;
+    the recorder recorded exactly one call with `('save_setting', { key: 'probe.key', value:
+    'probe-value' })`.
+  - **Fails if:** the resolved value is `undefined`/void or not `{ ok: true }`, the shadow is not
+    written, or the invoke payload differs from the exact `{ key, value }` pair or fires twice.
+- [ ] **F-97 (REQ-2.5 / ST-3, seam):** In `settingsService.test.ts`, drive a rejecting recorder
+      with a string, an `Error` and a wire-style refusal string.
+  - **Expected:** rejecting with `'db down'` → `{ ok: false, error: 'db down' }`; rejecting with
+    `new Error('boom')` → `{ ok: false, error: 'boom' }`; rejecting with `'external link refused:
+    not-https'` → `{ ok: false, error: 'external link refused: not-https' }`; `set` resolves in
+    every case (never throws).
+  - **Fails if:** `set` rejects, returns `{ ok: true }` on rejection, or alters/wraps the error.
+- [ ] **F-98 (REQ-2.7 / ST-3, seam + structural):** Re-run the existing `settingsService.test.ts`
+      `get` block; read `settings/index.tsx`; run `pnpm --filter @fredo/ui typecheck` via
+      `run-exitcode.ps1`.
+  - **Expected:** all seven existing `get` assertions green unchanged (DB authoritative; shadow
+    fallback only on thrown transport or undefined bridge); `remove` removes the localStorage key
+    and writes `save_setting` `{ key, value: '' }` inside its swallow guard;
+    `serializeValue('a') === 'a'` and `serializeValue({ a: 1 }) === '{"a":1}'`; typecheck exits 0
+    over every existing `settingsService.set(` caller (call sites enumerated by repo grep).
+  - **Fails if:** a `get` assertion is deleted/weakened, the `remove` payload changes,
+    `serializeValue` changes, or typecheck fails on an existing caller (the widened
+    `Promise<SettingsWriteResult>` return type is the planning UNVERIFIED item this closes).
+- [ ] **F-99 (REQ-2.6 / ST-2 + ST-3, seam):** Harness render (ST-2 unit suites):
+      `settingsService.set` on a rejecting recorder resolves `{ ok: false, error: 'boom' }`; pass
+      `error="boom"` to `SettingsSettingRow` (and `SettingsControlField`) and `message` to
+      `SettingsStatusRegion` in the same render.
+  - **Expected:** the control renders `role="alert"` testid `settings-setting-error` with text
+    `boom`; the status region renders `role="status"`, `aria-live="polite"`, testid
+    `settings-status-region` with the outcome message. (The first production settings-write
+    consumer is sibling #3495/#3497 — this row binds the foundation contract.)
+  - **Fails if:** the error prop renders no alert node, or the status region lacks
+    `role`/`aria-live` or renders without the message.
+- [ ] **F-100 (REQ-4.2 / ST-1 + ST-2, seam):** In `SettingsSectionPrimitives.test.tsx`, render
+      `SettingsSettingRow` and `SettingsControlField` with `anchorTestId="settings-anchor-probe"`;
+      run the retained `SettingsSectionShell.test.tsx`.
+  - **Expected:** each root carries `data-testid="settings-anchor-probe"` and `tabindex="-1"`,
+    which the unchanged `SettingsSectionShell` `querySelector('[data-testid="<anchorTestId>"]')`
+    + `scrollIntoView` + `focus` path resolves; `SettingsSectionShell.test.tsx` anchor scroll+focus
+    assertions stay green and unedited; no production section declares an `anchorTestId` in this
+    slice (per-section production caller is sibling #3495-#3499).
+  - **Fails if:** the primitive root lacks the testid/tabindex the shell queries, or the shell's
+    anchor assertions fail or are edited.
+- [ ] **F-101 (REQ-5.1 / ST-2, structural):** Read `AUDITED_FILES` in
+      `SettingsSurface.theming.test.tsx`, then run it via `run-exitcode.ps1`.
+  - **Expected:** `AUDITED_FILES` includes
+    `src/applications/settings-app/components/SettingsSectionPrimitives.tsx`,
+    `src/applications/settings-app/components/SettingsSectionStates.tsx` and
+    `src/applications/settings-app/credits/CreditsSettings.tsx`; `EXITCODE=0`; the literal guard
+    reports zero colour-literal findings for every audited file (hex, rgb/rgba, hsl/hsla,
+    `var(--x)NN` alpha-append).
+  - **Fails if:** a new module is absent from `AUDITED_FILES`, the suite exits non-zero, or a
+    literal-shaped paint appears in an audited file while the suite stays green (scan blind spot —
+    report it).
+- [ ] **F-102 (REQ-5.1 / ST-1..ST-4, structural):** Run each gate through `run-exitcode.ps1`:
+      `pnpm --filter @fredo/ui build`, `typecheck`, `test:run`, `contrast:gate`,
+      `composition:gate`.
+  - **Expected:** every run reports `EXITCODE=0` and the literal `EXITCODE=0` line is quoted with
+    the suite counts; `settingsCatalog.test.ts`, `settingsService.test.ts`,
+    `CreditsSettings.test.tsx`, `SettingsSurface.credits.test.tsx`, `SettingsSectionShell.test.tsx`
+    and the ST-2 unit suites are all green with `Tests N passed` counts quoted.
+  - **Fails if:** any gate exits non-zero, a TypeScript error appears, or a named suite is missing,
+    red or weakened.
+- [ ] **F-103 (REQ-6.1, structural):** Grep the committed source for every Names Block spelling
+      (files, exports, default testids) at the spec tip.
+  - **Expected:** every shared name in the plan's Names Block table appears with the exact spelling
+    at its named path (`SettingsSectionPrimitives.tsx`, `SettingsSectionStates.tsx`,
+    `settingsCatalog.ts`, `settings/index.tsx`) and every default testid is present in the source
+    or test assertions; the Names Block is published in this plan before siblings #3495-#3499.
+  - **Fails if:** any shared name, prop, default testid or path differs from the Names Block
+    spelling, or a sibling-consumed name is absent.
+- [ ] **F-104 (REQ-1.4 / ST-2 + ST-4, structural):** Source-read `CreditsSettings.tsx` for its
+      imports/usages of the shared modules.
+  - **Expected:** imports `SettingsSectionHeader`, `SettingsSectionGroup` from
+    `../components/SettingsSectionPrimitives` and `SettingsErrorState` from
+    `../components/SettingsSectionStates`; at least one `SettingsSectionHeader`, exactly four
+    `SettingsSectionGroup` usages, `SettingsErrorState` on the refusal; zero bespoke header/group/
+    refusal markup.
+  - **Fails if:** any of the three usages is absent, a bespoke equivalent remains, or the imports
+    point at a different path than the Names Block.
