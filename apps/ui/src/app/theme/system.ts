@@ -223,6 +223,33 @@ const config = defineConfig({
           },
         },
       },
+      /**
+       * #3487 ST-5 — the Input recipe's focus + invalid colours come from the
+       * contract tokens, not Chakra's stock palette. The built-in recipe
+       * (`@chakra-ui/react@3.34.0` `theme/recipes/input.js:19-24,69-70`) sets
+       * `--focus-color: colors.colorPalette.focusRing` (gray `#a1a1aa`) and
+       * `--error-color: colors.border.error` (stock red), and its outline variant
+       * paints `focusRingColor: var(--focus-color)` with `_invalid` mapping
+       * `borderColor` / `focusRingColor` to `var(--error-color)`. Deep-merged over
+       * the built-in recipe, mapping `--focus-color` onto the bridged
+       * `accent.focusRing` token makes the variant's `var(--focus-color)` ring
+       * resolve the theme focus token, and mapping the invalid pair onto
+       * `status.errorStrong` gives a failed-save invalid Input the contract error
+       * colour instead of Chakra's stock red.
+       */
+      input: {
+        base: {
+          // Custom-property values take Chakra's full token path (`colors.*`) —
+          // the same shape the built-in recipe's `--focus-color` uses — so the
+          // resolver emits the bridged var, not the literal token name.
+          '--focus-color': 'colors.accent.focusRing',
+          '--error-color': 'colors.status.errorStrong',
+          _invalid: {
+            borderColor: 'status.errorStrong',
+            focusRingColor: 'status.errorStrong',
+          },
+        },
+      },
     },
     /**
      * Spec #3086 ST-2 — the Chakra SLOT recipes for the Wireframe control classes.
@@ -331,6 +358,52 @@ const config = defineConfig({
           itemTrigger: {
             _focusVisible: {
               outlineColor: 'accent.focusRing',
+            },
+          },
+        },
+      }),
+      /**
+       * #3487 ST-5 — Chakra's built-in `switch` slot recipe's `solid` variant
+       * `control` declares `focusVisibleRing: "outside"` with no `focusRingColor`
+       * (`@chakra-ui/react@3.34.0` `theme/recipes/switch.js:82-90`), so the ring
+       * resolves stock `colors.colorPalette.focusRing` (gray `#a1a1aa`). The
+       * mapping is declared at the VARIANT level — a base-level `focusRingColor`
+       * is overridden by the variant's `focusVisibleRing` — and leaves the
+       * built-in 2px outside ring geometry untouched. `_motionReduce: {
+       * transition: 'none' }` on that `control` and its `thumb` suppresses the
+       * stock switch transition (`backgrounds` / `translate`) under
+       * `prefers-reduced-motion: reduce`.
+       */
+      switch: partialSlotRecipe({
+        variants: {
+          variant: {
+            solid: {
+              control: {
+                focusRingColor: 'accent.focusRing',
+                _motionReduce: { transition: 'none' },
+              },
+              thumb: {
+                _motionReduce: { transition: 'none' },
+              },
+            },
+          },
+        },
+      }),
+      /**
+       * #3487 ST-5 — Chakra's built-in `radioCard` slot recipe ships no focus
+       * ring (`@chakra-ui/react@3.34.0` `theme/recipes/radio-card.js:16-32,49-59`):
+       * the focusable radio input is sr-only, so the base-layer `:focus-visible`
+       * outline lands on the hidden input, not the visible card. Mirroring the
+       * shipped `segmentGroup` pattern, the card's `item` draws the 2px token
+       * ring whenever its hidden input is focus-visible.
+       */
+      radioCard: partialSlotRecipe({
+        base: {
+          item: {
+            '&:has(input:focus-visible)': {
+              outline: '2px solid',
+              outlineColor: 'accent.focusRing',
+              outlineOffset: '2px',
             },
           },
         },

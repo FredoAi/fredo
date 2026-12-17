@@ -272,37 +272,149 @@ describe('#2946 ST-11 global :focus-visible rule', () => {
 const ACCENT_FOCUS_RING_VAR = 'var(--chakra-colors-accent\\.focus-ring)';
 /** Chakra's stock palette ring var (`colorPalette.focusRing` → gray `#a1a1aa`). */
 const STOCK_FOCUS_RING_VAR = 'var(--chakra-colors-color-palette-focus-ring)';
+/**
+ * #3487 ST-5 — the contract error token var the invalid Input maps onto
+ * (`status.errorStrong`, Chakra kebab-cases the camelCase leaf).
+ */
+const STATUS_ERROR_STRONG_VAR = 'var(--chakra-colors-status\\.error-strong)';
 const FOCUS_VISIBLE_SELECTOR = '&:is(:focus-visible, [data-focus-visible])';
+/** The card-level ring selector RadioCard shares with the `segmentGroup` pattern. */
+const CARD_FOCUS_SELECTOR = '&:has(input:focus-visible)';
+/** Chakra's resolved `_invalid` condition key (the recipe's `_invalid`). */
+const INVALID_SELECTOR = '&:is([data-invalid], [aria-invalid=true], [data-state=invalid])';
+/** Chakra's resolved `_motionReduce` condition key. */
+const MOTION_REDUCE_SELECTOR = '@media (prefers-reduced-motion: reduce)';
 
 /** Resolve a recipe `base` through the system's own utility resolver. */
 const resolvedBase = (base: Dict): Dict =>
   (system.css as unknown as (styles: Dict) => Dict)(base);
 
+/** Resolve a composed recipe style (e.g. `base` + a variant) the same way. */
+const resolvedRecipe = (...styles: Dict[]): Dict =>
+  (system.css as unknown as (...styles: Dict[]) => Dict)(...styles);
+
+/**
+ * Optional per-recipe expectations for `focusRingViolations` (#3487 ST-5).
+ * The defaults preserve the original `#3471` button/accordion behaviour: a
+ * `:focus-visible` ring resolving `accent.focusRing`, no stock palette token.
+ */
+interface FocusRingExpectation {
+  /**
+   * Which focus-indicator mechanism the recipe must ship:
+   *  - `focus-visible` (default): a `:focus-visible` / `[data-focus-visible]` ring;
+   *  - `card`: the card-level `&:has(input:focus-visible)` outline (RadioCard);
+   *  - `none`: no ring is expected (a slot such as the switch `thumb`).
+   */
+  ring?: 'focus-visible' | 'card' | 'none';
+  /** Require the Input's `--focus-color` / `--error-color` contract mapping. */
+  inputFocusColours?: boolean;
+  /** Require the invalid-state pair (border + focus ring) on `status.errorStrong`. */
+  invalidPair?: boolean;
+  /** Require the `_motionReduce` `transition: none` suppression clause. */
+  motionReduce?: boolean;
+}
+
 /**
  * Focus-ring predicate: the resolved focus-visible outline must paint the
- * bridged `accent.focusRing` token — directly, or via `--focus-ring-color` —
- * and the base must carry no stock `colorPalette.focusRing` token.
+ * bridged `accent.focusRing` token — directly, via `--focus-ring-color`, or via
+ * the Input's `--focus-color` indirection — and the recipe must carry no stock
+ * `colorPalette.focusRing` token. #3487 ST-5 extends the SAME predicate with the
+ * `inputFocusColours` / `invalidPair` / `motionReduce` / `card` expectations so
+ * the input, switch and radioCard recipes are pinned by one owning predicate.
  */
-function focusRingViolations(resolved: Dict): string[] {
+function focusRingViolations(
+  resolved: Dict,
+  expectation: FocusRingExpectation = {},
+): string[] {
   const violations: string[] = [];
   if (JSON.stringify(resolved).includes(STOCK_FOCUS_RING_VAR)) {
     violations.push(`stock colorPalette.focusRing token present (${STOCK_FOCUS_RING_VAR})`);
   }
-  const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict | undefined;
-  if (!focusVisible) {
-    violations.push('no :focus-visible rule emitted');
-    return violations;
+
+  const ring = expectation.ring ?? 'focus-visible';
+  if (ring === 'card') {
+    const cardFocus = resolved[CARD_FOCUS_SELECTOR] as Dict | undefined;
+    if (!cardFocus) {
+      violations.push(`no ${CARD_FOCUS_SELECTOR} card ring emitted`);
+    } else {
+      if (cardFocus.outline !== '2px solid') {
+        violations.push(`card ring outline is not 2px solid: ${String(cardFocus.outline)}`);
+      }
+      if (cardFocus.outlineColor !== ACCENT_FOCUS_RING_VAR) {
+        violations.push(
+          `card ring outlineColor is not the accent ring: ${String(cardFocus.outlineColor)}`,
+        );
+      }
+      if (cardFocus.outlineOffset !== '2px') {
+        violations.push(`card ring outlineOffset is not 2px: ${String(cardFocus.outlineOffset)}`);
+      }
+    }
+  } else if (ring === 'focus-visible') {
+    const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict | undefined;
+    if (!focusVisible) {
+      violations.push('no :focus-visible rule emitted');
+    } else {
+      const ringVar = resolved['--focus-ring-color'];
+      const outlineColor = focusVisible.outlineColor;
+      if (outlineColor !== ACCENT_FOCUS_RING_VAR && outlineColor !== 'var(--focus-ring-color)') {
+        violations.push(
+          `focus-visible outlineColor is not the accent ring: ${String(outlineColor)}`,
+        );
+      }
+      // #3487 ST-5 — the Input's outline variant sets `focusRingColor:
+      // var(--focus-color)`; that indirection resolves the accent ring only
+      // when the base `--focus-color` maps `accent.focusRing`.
+      const resolvesAccent =
+        ringVar === ACCENT_FOCUS_RING_VAR ||
+        outlineColor === ACCENT_FOCUS_RING_VAR ||
+        (ringVar === 'var(--focus-color)' &&
+          resolved['--focus-color'] === ACCENT_FOCUS_RING_VAR);
+      if (!resolvesAccent) {
+        violations.push(
+          `focus ring does not resolve to ${ACCENT_FOCUS_RING_VAR} (ring=${String(ringVar)}, outlineColor=${String(outlineColor)})`,
+        );
+      }
+    }
   }
-  const ringVar = resolved['--focus-ring-color'];
-  const outlineColor = focusVisible.outlineColor;
-  if (outlineColor !== ACCENT_FOCUS_RING_VAR && outlineColor !== 'var(--focus-ring-color)') {
-    violations.push(`focus-visible outlineColor is not the accent ring: ${String(outlineColor)}`);
+
+  if (expectation.inputFocusColours) {
+    if (resolved['--focus-color'] !== ACCENT_FOCUS_RING_VAR) {
+      violations.push(
+        `input --focus-color is not ${ACCENT_FOCUS_RING_VAR}: ${String(resolved['--focus-color'])}`,
+      );
+    }
+    if (resolved['--error-color'] !== STATUS_ERROR_STRONG_VAR) {
+      violations.push(
+        `input --error-color is not ${STATUS_ERROR_STRONG_VAR}: ${String(resolved['--error-color'])}`,
+      );
+    }
   }
-  if (ringVar !== ACCENT_FOCUS_RING_VAR && outlineColor !== ACCENT_FOCUS_RING_VAR) {
-    violations.push(
-      `focus ring does not resolve to ${ACCENT_FOCUS_RING_VAR} (ring=${String(ringVar)}, outlineColor=${String(outlineColor)})`,
-    );
+
+  if (expectation.invalidPair) {
+    const invalid = resolved[INVALID_SELECTOR] as Dict | undefined;
+    if (!invalid) {
+      violations.push('no invalid-state rule emitted');
+    } else {
+      if (invalid.borderColor !== STATUS_ERROR_STRONG_VAR) {
+        violations.push(
+          `invalid borderColor is not ${STATUS_ERROR_STRONG_VAR}: ${String(invalid.borderColor)}`,
+        );
+      }
+      if (invalid['--focus-ring-color'] !== STATUS_ERROR_STRONG_VAR) {
+        violations.push(
+          `invalid focus ring is not ${STATUS_ERROR_STRONG_VAR}: ${String(invalid['--focus-ring-color'])}`,
+        );
+      }
+    }
   }
+
+  if (expectation.motionReduce) {
+    const reduced = resolved[MOTION_REDUCE_SELECTOR] as Dict | undefined;
+    if (!reduced || reduced.transition !== 'none') {
+      violations.push(`no ${MOTION_REDUCE_SELECTOR} transition: none clause`);
+    }
+  }
+
   return violations;
 }
 
@@ -364,6 +476,165 @@ describe('#3471 round 2 — Chakra recipes map their focus ring onto accent.focu
     expect(
       focusRingViolations(resolvedBase(system.getSlotRecipe('accordion').base.itemTrigger)),
     ).toEqual([]);
+  });
+});
+
+// ── #3487 ST-5 — input / switch / radioCard recipe focus map ──────────────────
+// Chakra's built-in recipes paint stock tokens or no ring at all (measured
+// against the installed `@chakra-ui/react@3.34.0`: `theme/recipes/input.js:19-24,
+// 69-70`, `theme/recipes/switch.js:82-90`, `theme/recipes/radio-card.js:16-32,
+// 49-59`). `system.ts` maps the input focus colour + invalid pair, the switch
+// `solid` variant control ring and the radioCard card-level ring onto the
+// bridged `accent.focusRing` / `status.errorStrong` tokens, and suppresses the
+// stock switch transition under `prefers-reduced-motion`. The SAME
+// `focusRingViolations` predicate above carries the per-recipe expectations; the
+// planted stock shapes below prove each clause reddens.
+
+/** A loose view of the merged input recipe the system resolver returns. */
+const mergedInputRecipe = (): { base: Dict; variants: { variant: Record<string, Dict> } } =>
+  system.getRecipe('input') as unknown as {
+    base: Dict;
+    variants: { variant: Record<string, Dict> };
+  };
+
+/** A loose view of the merged switch slot recipe. */
+const mergedSwitchRecipe = (): {
+  base: Record<string, Dict>;
+  variants: { variant: Record<string, Record<string, Dict>> };
+} =>
+  system.getSlotRecipe('switch') as unknown as {
+    base: Record<string, Dict>;
+    variants: { variant: Record<string, Record<string, Dict>> };
+  };
+
+/** A loose view of the merged radioCard slot recipe. */
+const mergedRadioCardRecipe = (): { base: Record<string, Dict> } =>
+  system.getSlotRecipe('radioCard') as unknown as { base: Record<string, Dict> };
+
+describe('#3487 ST-5 — input / switch / radioCard recipe focus, invalid and reduced-motion map', () => {
+  it('pins the contract token vars the new mappings resolve through', () => {
+    const base = tokenBase();
+    expect(base['--chakra-colors-accent\\.focus-ring']).toBe('var(--accent-strong)');
+    expect(base['--chakra-colors-status\\.error-strong']).toBe(
+      'color-mix(in srgb, var(--status-error) 50%, var(--text-primary) 50%)',
+    );
+  });
+
+  it('maps the merged input recipe focus colour + invalid pair onto the contract tokens', () => {
+    const recipe = mergedInputRecipe();
+    const outline = recipe.variants.variant.outline;
+    expect(outline, 'merged input outline variant').toBeTruthy();
+
+    // The base overrides deep-merged over the built-in recipe.
+    expect(recipe.base['--focus-color']).toBe('colors.accent.focusRing');
+    expect(recipe.base['--error-color']).toBe('colors.status.errorStrong');
+    expect(recipe.base._invalid).toMatchObject({
+      borderColor: 'status.errorStrong',
+      focusRingColor: 'status.errorStrong',
+    });
+
+    // The resolved base + default outline variant composition: the variant's
+    // `focusRingColor: var(--focus-color)` resolves the accent ring, and the
+    // invalid rule's border + ring resolve the contract error token.
+    const resolved = resolvedRecipe(recipe.base, outline);
+    expect(resolved['--focus-color']).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(resolved['--error-color']).toBe(STATUS_ERROR_STRONG_VAR);
+    expect(resolved['--focus-ring-color']).toBe('var(--focus-color)');
+    const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict;
+    expect(focusVisible.outlineColor).toBe('var(--focus-ring-color)');
+    const invalid = resolved[INVALID_SELECTOR] as Dict;
+    expect(invalid.borderColor).toBe(STATUS_ERROR_STRONG_VAR);
+    expect(invalid['--focus-ring-color']).toBe(STATUS_ERROR_STRONG_VAR);
+    expect(
+      focusRingViolations(resolved, { inputFocusColours: true, invalidPair: true }),
+    ).toEqual([]);
+  });
+
+  it('maps the merged switch solid variant control ring + control/thumb reduced-motion clause', () => {
+    const recipe = mergedSwitchRecipe();
+    const solid = recipe.variants.variant.solid;
+    // The focus-ring mapping lives at the VARIANT level (base-level loses to the
+    // variant's `focusVisibleRing`), beside the untouched ring geometry.
+    expect(solid.control.focusRingColor).toBe('accent.focusRing');
+    expect(solid.control._motionReduce).toMatchObject({ transition: 'none' });
+    expect(solid.thumb._motionReduce).toMatchObject({ transition: 'none' });
+
+    // Resolved base + variant composition: the ring resolves the accent token and
+    // the control carries the reduce-rule suppression.
+    const resolvedControl = resolvedRecipe(recipe.base.control, solid.control);
+    expect(resolvedControl['--focus-ring-color']).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(resolvedControl[MOTION_REDUCE_SELECTOR]).toMatchObject({ transition: 'none' });
+    expect(focusRingViolations(resolvedControl, { motionReduce: true })).toEqual([]);
+
+    // The thumb is the other half of the stock switch transition; the same
+    // predicate's `motionReduce` clause pins its suppression.
+    const resolvedThumb = resolvedRecipe(recipe.base.thumb, solid.thumb);
+    expect(resolvedThumb[MOTION_REDUCE_SELECTOR]).toMatchObject({ transition: 'none' });
+    expect(focusRingViolations(resolvedThumb, { ring: 'none', motionReduce: true })).toEqual([]);
+  });
+
+  it('maps the merged radioCard item to a card-level accent ring on its hidden input focus', () => {
+    const recipe = mergedRadioCardRecipe();
+    const item = recipe.base.item;
+    expect(item[CARD_FOCUS_SELECTOR]).toMatchObject({
+      outline: '2px solid',
+      outlineColor: 'accent.focusRing',
+      outlineOffset: '2px',
+    });
+    const resolved = resolvedBase(item);
+    const cardFocus = resolved[CARD_FOCUS_SELECTOR] as Dict;
+    expect(cardFocus.outline).toBe('2px solid');
+    expect(cardFocus.outlineColor).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(cardFocus.outlineOffset).toBe('2px');
+    expect(focusRingViolations(resolved, { ring: 'card' })).toEqual([]);
+  });
+
+  it('reddens the extended predicate on the pre-change stock shapes (planted-violation control)', () => {
+    // Stock Input: base `--focus-color`/`--error-color` and `_invalid` paint the
+    // palette focusRing and `border.error` red.
+    const stockInput = resolvedRecipe(
+      {
+        '--focus-color': 'colors.colorPalette.focusRing',
+        '--error-color': 'colors.border.error',
+        _invalid: {
+          focusRingColor: 'var(--error-color)',
+          borderColor: 'var(--error-color)',
+        },
+      },
+      { focusVisibleRing: 'inside', focusRingColor: 'var(--focus-color)' },
+    );
+    expect(
+      focusRingViolations(stockInput, { inputFocusColours: true, invalidPair: true }).length,
+    ).toBeGreaterThan(0);
+
+    // Stock Switch solid control: `focusVisibleRing: "outside"` with no ring
+    // colour and no `_motionReduce` clause.
+    const stockSwitchControl = resolvedBase({ focusVisibleRing: 'outside' });
+    expect(focusRingViolations(stockSwitchControl, { motionReduce: true }).length).toBeGreaterThan(
+      0,
+    );
+
+    // Stock RadioCard item: no card-level ring at all (only the faint `_focus` wash).
+    const stockRadioCardItem = resolvedBase({ _focus: { bg: 'colorPalette.muted/20' } });
+    expect(focusRingViolations(stockRadioCardItem, { ring: 'card' }).length).toBeGreaterThan(0);
+
+    // Non-vacuity: the LIVE merged recipes pass the SAME predicate.
+    const inputLive = mergedInputRecipe();
+    expect(
+      focusRingViolations(resolvedRecipe(inputLive.base, inputLive.variants.variant.outline), {
+        inputFocusColours: true,
+        invalidPair: true,
+      }),
+    ).toEqual([]);
+    const switchLive = mergedSwitchRecipe();
+    expect(
+      focusRingViolations(
+        resolvedRecipe(switchLive.base.control, switchLive.variants.variant.solid.control),
+        { motionReduce: true },
+      ),
+    ).toEqual([]);
+    const radioLive = mergedRadioCardRecipe();
+    expect(focusRingViolations(resolvedBase(radioLive.base.item), { ring: 'card' })).toEqual([]);
   });
 });
 

@@ -164,10 +164,9 @@ export abstract class FredoApplicationClass<TProps = {}> {
    * Render the feature's settings panel.
    * Required when `hasSettings` is true.
    *
-   * The panel should call `useSettingsSave(fn)` from `applications/settings/SettingsSaveContext`
-   * to register its save function with the modal's unified Save button.
-   * Direct save buttons inside the panel are discouraged — the settings modal
-   * owns the single Save button and delegates to whatever fn is registered.
+   * A discovered settings panel applies each control immediately (with its own
+   * inline saved/saving/error feedback); the shell offers no save registration
+   * and no shared save action.
    */
   renderSettings?(): ReactElement;
 

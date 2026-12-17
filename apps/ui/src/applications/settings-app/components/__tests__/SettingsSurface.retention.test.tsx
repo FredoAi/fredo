@@ -1,7 +1,7 @@
 /**
  * #3470 ST-4 — SettingsSurface retention: the nine static sections, the
  * retained component mount map, legacy discovery under Applications, and the
- * preserved Save shim.
+ * retired save plumbing (inverted absence pin, #3487 ST-4).
  *
  * Covers:
  *  - R-3.1 / Q-21 (mount map, stubbed): every nav id mounts its retained
@@ -17,24 +17,20 @@
  *    Applications group's "Application settings" sub-list after the static
  *    rows, in registry order, and each renders its `renderSettings()` output
  *    under a shell-owned heading;
- *  - R-1.7 / Q-10 (save shim, behavioural): the Save footer renders only when
- *    the active section registers through the real `useSettingsSave` context,
- *    is absent on all nine static sections, fires the registered save, and
- *    disappears again when the section switches (provider reset via key) —
- *    plus source pins for the preserved construction sites
- *    (`SettingsSaveProvider key={activeSection}`, `<SaveFooter />` after the
- *    section shell, the untouched discovery filter, no old `NavItem` /
- *    per-section padding wrapper in SettingsSurface).
+ *  - R-3.1 / R-1.7 (#3487 ST-4, inverted per G-526): NO Save button and no
+ *    save/footer testid node renders on any static or discovered section —
+ *    every section applies immediately — plus source pins that the retired
+ *    save plumbing is absent from `SettingsSurface.tsx` while the discovery
+ *    filter, grouped sidebar, section shell and the
+ *    `export const SettingsSurface` non-vacuity guard are kept.
  */
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
+import { screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { LuActivity } from 'react-icons/lu';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
-import { useSettingsSave } from '@/applications/settings/SettingsSaveContext';
 
 interface RegistryFeature {
   id: string;
@@ -159,25 +155,6 @@ const SECTION_MOUNTS = [
 
 const ALL_SECTION_ROOTS = SECTION_MOUNTS.flatMap((mount) => mount.roots);
 
-function makeRegisteringContributor(
-  id: string,
-  name: string,
-  saveSpy: () => Promise<void>,
-  testId: string,
-): RegistryFeature {
-  const SettingsContent: React.FC = () => {
-    useSettingsSave(saveSpy);
-    return <div data-testid={testId} />;
-  };
-  return {
-    id,
-    name,
-    icon: LuActivity,
-    hasSettings: true,
-    renderSettings: () => <SettingsContent />,
-  };
-}
-
 function makeContributor(id: string, name: string, testId: string): RegistryFeature {
   return {
     id,
@@ -301,67 +278,66 @@ describe('SettingsSurface — legacy discovery under Applications (R-3.2, Q-22 s
   });
 });
 
-describe('SettingsSurface — Save shim preservation (R-1.7, Q-10)', () => {
-  it('renders Save only on a registering section, is absent on all nine static sections, and resets on section change', async () => {
-    const saveSpy = vi.fn(async () => {});
+describe('SettingsSurface — no save action or footer (R-3.1 / R-1.7, #3487 ST-4; inverted per G-526)', () => {
+  it('renders no Save button and no save/footer testid node on any static or discovered section', () => {
     registryState.features = [
       makeContributor('database-client', 'SQL Studio', 'discovered-database-client-settings'),
-      makeRegisteringContributor('terminal', 'Terminal', saveSpy, 'terminal-settings'),
+      makeContributor('terminal', 'Terminal', 'discovered-terminal-settings'),
     ];
-    renderWithChakra(<SettingsSurface />);
+    const { container } = renderWithChakra(<SettingsSurface />);
 
-    // Default Companion registers nothing → no Save footer.
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    const countSaveChrome = () => {
+      const saveButtons = screen
+        .queryAllByRole('button')
+        .filter((button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === 'Save');
+      const saveNodes = container.querySelectorAll('[data-testid*="save"], [data-testid*="footer"]');
+      return { saveButtons: saveButtons.length, saveNodes: saveNodes.length };
+    };
 
-    // All nine static sections render no Save button.
+    // The shell renders (non-vacuity: the sidebar rows are present).
+    expect(screen.getByTestId('settings-sidebar')).toBeInTheDocument();
+
+    // Default Companion section: no save chrome.
+    expect(countSaveChrome()).toEqual({ saveButtons: 0, saveNodes: 0 });
+
+    // All nine static sections: no save chrome.
     for (const { nav } of SECTION_MOUNTS) {
       fireEvent.click(screen.getByTestId(nav));
       expect(
-        screen.queryByRole('button', { name: 'Save' }),
-        `${nav} unexpectedly rendered a Save button`,
-      ).toBeNull();
+        countSaveChrome(),
+        `${nav} unexpectedly rendered save chrome`,
+      ).toEqual({ saveButtons: 0, saveNodes: 0 });
     }
 
-    // The registering discovered section shows the retained Save footer.
+    // Discovered application-settings contributors apply immediately — the
+    // retired save footer must not render for them either.
     fireEvent.click(screen.getByTestId('settings-nav-terminal'));
-    const saveButton = screen.getByRole('button', { name: 'Save' });
-    expect(saveButton).toBeInTheDocument();
-    fireEvent.click(saveButton);
-    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('discovered-terminal-settings')).toBeInTheDocument();
+    expect(countSaveChrome()).toEqual({ saveButtons: 0, saveNodes: 0 });
 
-    // Switching away resets the provider (key={activeSection}): the footer
-    // disappears and a stale saveFn cannot fire.
-    fireEvent.click(screen.getByTestId('settings-nav-companion'));
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(saveSpy).toHaveBeenCalledTimes(1);
-
-    // Returning re-registers through useSettingsSave on mount.
-    fireEvent.click(screen.getByTestId('settings-nav-terminal'));
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('settings-nav-database-client'));
+    expect(screen.getByTestId('discovered-database-client-settings')).toBeInTheDocument();
+    expect(countSaveChrome()).toEqual({ saveButtons: 0, saveNodes: 0 });
   });
 
-  it('keeps the preserved construction sites in SettingsSurface.tsx (provider key, SaveFooter after the shell, discovery filter, no old flat nav/padding wrapper)', () => {
+  it('keeps the retired save plumbing out of SettingsSurface.tsx and retains the shell construction sites', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/applications/settings-app/components/SettingsSurface.tsx'),
       'utf8',
     );
 
-    // 1. Provider keyed by activeSection, wrapping the content column.
-    expect(source).toContain('<SettingsSaveProvider key={activeSection}>');
-    // 2. <SaveFooter /> rendered after the section shell (lastIndexOf: the file
-    //    header comment also names the component in prose).
-    expect(source).toContain('<SaveFooter />');
-    expect(source.lastIndexOf('</SettingsSectionShell>')).toBeGreaterThan(-1);
-    expect(source.lastIndexOf('<SaveFooter />')).toBeGreaterThan(
-      source.lastIndexOf('</SettingsSectionShell>'),
-    );
-    // 3. The legacy discovery filter is unchanged.
+    // 1. Inverted pin (G-526): the retired save plumbing is ABSENT from the shell.
+    expect(source).not.toContain('SaveFooter');
+    expect(source).not.toContain('SettingsSaveProvider');
+    expect(source).not.toContain('useSettingsSave');
+    expect(source).not.toContain('SettingsSaveContext');
+    // 2. The legacy discovery filter is unchanged.
     expect(source).toContain('dedupeByApplicationId(getApplications()).filter(');
     expect(source).toContain('(f) => f.hasSettings && typeof f.renderSettings === \'function\'');
-    // 4. The grouped shell is wired through the created modules.
+    // 3. The grouped shell is wired through the created modules.
     expect(source).toContain('<SettingsSidebar');
     expect(source).toContain('<SettingsSectionShell');
-    // 5. The old flat row component and the per-section padding wrappers are gone
+    // 4. The old flat row component and the per-section padding wrappers are gone
     //    (the section shell owns the single padded pane).
     expect(source).not.toContain('NavItem');
     expect(source).not.toMatch(/<Box[^>]*\bp=\{/);

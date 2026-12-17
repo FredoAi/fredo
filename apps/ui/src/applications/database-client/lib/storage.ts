@@ -11,6 +11,7 @@
  */
 
 import { settingsService } from '../../settings';
+import type { SettingsWriteResult } from '../../settings';
 import type {
   DbClientLayoutPrefs,
   DbClientPrefs,
@@ -114,8 +115,8 @@ export async function loadPrefs(): Promise<DbClientPrefs> {
   );
 }
 
-export async function savePrefs(prefs: DbClientPrefs): Promise<void> {
-  await settingsService.set(DBCLIENT_PREFS_KEY, JSON.stringify(prefs));
+export async function savePrefs(prefs: DbClientPrefs): Promise<SettingsWriteResult> {
+  return settingsService.set(DBCLIENT_PREFS_KEY, JSON.stringify(prefs));
 }
 
 // ── SQL Studio layout (Spec #3049, ST-1) ──────────────────────────────────────
