@@ -259,6 +259,114 @@ describe('#2946 ST-11 global :focus-visible rule', () => {
   });
 });
 
+// ── #3471 round 2 — recipe focus-ring mapping (button + accordion) ───────────
+// Chakra's built-in `button` recipe (`focusVisibleRing: "outside"`) and
+// `accordion` slot recipe (`itemTrigger._focusVisible.outlineColor`) paint the
+// stock `colors.colorPalette.focusRing` token (gray `#a1a1aa`) from
+// `@layer recipes`, which outranks the `@layer base` global `:focus-visible`
+// rule. `system.ts` maps both recipes onto the bridged `accent.focusRing` token;
+// the pins below read the MERGED recipes through the system resolver (G-476),
+// with a pre-fix stock control so the predicate reddens on the defect tree.
+
+/** The bridged `accent.focusRing` token var (Chakra escapes the dotted leaf). */
+const ACCENT_FOCUS_RING_VAR = 'var(--chakra-colors-accent\\.focus-ring)';
+/** Chakra's stock palette ring var (`colorPalette.focusRing` → gray `#a1a1aa`). */
+const STOCK_FOCUS_RING_VAR = 'var(--chakra-colors-color-palette-focus-ring)';
+const FOCUS_VISIBLE_SELECTOR = '&:is(:focus-visible, [data-focus-visible])';
+
+/** Resolve a recipe `base` through the system's own utility resolver. */
+const resolvedBase = (base: Dict): Dict =>
+  (system.css as unknown as (styles: Dict) => Dict)(base);
+
+/**
+ * Focus-ring predicate: the resolved focus-visible outline must paint the
+ * bridged `accent.focusRing` token — directly, or via `--focus-ring-color` —
+ * and the base must carry no stock `colorPalette.focusRing` token.
+ */
+function focusRingViolations(resolved: Dict): string[] {
+  const violations: string[] = [];
+  if (JSON.stringify(resolved).includes(STOCK_FOCUS_RING_VAR)) {
+    violations.push(`stock colorPalette.focusRing token present (${STOCK_FOCUS_RING_VAR})`);
+  }
+  const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict | undefined;
+  if (!focusVisible) {
+    violations.push('no :focus-visible rule emitted');
+    return violations;
+  }
+  const ringVar = resolved['--focus-ring-color'];
+  const outlineColor = focusVisible.outlineColor;
+  if (outlineColor !== ACCENT_FOCUS_RING_VAR && outlineColor !== 'var(--focus-ring-color)') {
+    violations.push(`focus-visible outlineColor is not the accent ring: ${String(outlineColor)}`);
+  }
+  if (ringVar !== ACCENT_FOCUS_RING_VAR && outlineColor !== ACCENT_FOCUS_RING_VAR) {
+    violations.push(
+      `focus ring does not resolve to ${ACCENT_FOCUS_RING_VAR} (ring=${String(ringVar)}, outlineColor=${String(outlineColor)})`,
+    );
+  }
+  return violations;
+}
+
+describe('#3471 round 2 — Chakra recipes map their focus ring onto accent.focusRing', () => {
+  it('pins the accent.focusRing token var the recipes resolve through', () => {
+    const base = tokenBase();
+    // The recipe emits `var(--chakra-colors-accent\.focus-ring)`; the bridge
+    // defines that var as the deepened `--accent-strong` contract var.
+    expect(ACCENT_FOCUS_RING_VAR).toContain('--chakra-colors-accent\\.focus-ring');
+    expect(base['--chakra-colors-accent\\.focus-ring']).toBe('var(--accent-strong)');
+  });
+
+  it('resolves the merged button recipe focus ring to the accent token, not colorPalette.focusRing', () => {
+    const recipe = system.getRecipe('button') as { base?: Dict };
+    expect(recipe.base, 'merged button recipe base').toBeTruthy();
+    const resolved = resolvedBase(recipe.base!);
+    expect(resolved['--focus-ring-color']).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(JSON.stringify(resolved)).not.toContain(STOCK_FOCUS_RING_VAR);
+    const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict;
+    expect(focusVisible.outlineColor).toBe('var(--focus-ring-color)');
+    expect(focusVisible.outlineWidth).toBe('var(--focus-ring-width, 2px)');
+    expect(focusVisible.outlineOffset).toBe('var(--focus-ring-offset, 2px)');
+    expect(focusVisible.outlineStyle).toBe('var(--focus-ring-style, solid)');
+    expect(focusRingViolations(resolved)).toEqual([]);
+  });
+
+  it('maps the merged accordion slot recipe itemTrigger focus ring onto accent.focusRing', () => {
+    const recipe = system.getSlotRecipe('accordion') as { base?: Record<string, Dict> };
+    const trigger = recipe.base?.itemTrigger;
+    expect(trigger, 'merged accordion itemTrigger base').toBeTruthy();
+    expect(trigger!._focusVisible).toMatchObject({
+      outline: '2px solid',
+      outlineColor: 'accent.focusRing',
+    });
+    const resolved = resolvedBase(trigger!);
+    const focusVisible = resolved[FOCUS_VISIBLE_SELECTOR] as Dict;
+    expect(focusVisible.outline).toBe('2px solid');
+    expect(focusVisible.outlineColor).toBe(ACCENT_FOCUS_RING_VAR);
+    expect(JSON.stringify(resolved)).not.toContain(STOCK_FOCUS_RING_VAR);
+    expect(focusRingViolations(resolved)).toEqual([]);
+  });
+
+  it('reddens the same predicate on the pre-fix stock recipe shapes (planted-violation control)', () => {
+    // Pre-fix button: stock `focusVisibleRing: "outside"` with no base focus
+    // colour resolves `--focus-ring-color` to Chakra's gray palette token.
+    const stockButton = resolvedBase({ focusVisibleRing: 'outside' });
+    expect(stockButton['--focus-ring-color']).toBe(STOCK_FOCUS_RING_VAR);
+    expect(focusRingViolations(stockButton).length).toBeGreaterThan(0);
+
+    // Pre-fix accordion: stock `itemTrigger._focusVisible` declares the gray
+    // palette token directly.
+    const stockAccordion = resolvedBase({
+      _focusVisible: { outline: '2px solid', outlineColor: 'colorPalette.focusRing' },
+    });
+    expect(focusRingViolations(stockAccordion).length).toBeGreaterThan(0);
+
+    // Non-vacuity: the LIVE merged bases pass the SAME predicate.
+    expect(focusRingViolations(resolvedBase(system.getRecipe('button').base))).toEqual([]);
+    expect(
+      focusRingViolations(resolvedBase(system.getSlotRecipe('accordion').base.itemTrigger)),
+    ).toEqual([]);
+  });
+});
+
 describe('#2946 ST-11 G-235 per-preset governing-tier table', () => {
   it('covers every shipped preset plus the reachable no-preset base', () => {
     expect(TABLE).toHaveLength(themePresets.length + 1);

@@ -181,6 +181,22 @@ const config = defineConfig({
      */
     recipes: {
       button: {
+        /**
+         * #3471 round 2 — Chakra's built-in `button` recipe declares
+         * `focusVisibleRing: "outside"` in `base`, which resolves
+         * `--focus-ring-color` from the stock `colors.colorPalette.focusRing`
+         * (`#a1a1aa`, gray) in `@layer recipes` — outranking the `@layer base`
+         * global `:focus-visible` rule. Mapping the recipe's focus-ring colour
+         * to the bridged `accent.focusRing` token (emitted as
+         * `--focus-ring-color: var(--chakra-colors-accent\.focus-ring)` →
+         * `var(--accent-strong)`) makes the built-in `outline-color:
+         * var(--focus-ring-color)` rule read the theme's live accent ring on
+         * every Button. Deep-merged after `focusVisibleRing`, so the accent
+         * declaration wins the same rule.
+         */
+        base: {
+          focusRingColor: 'accent.focusRing',
+        },
         variants: {
           variant: {
             outline: {
@@ -228,6 +244,10 @@ const config = defineConfig({
      *  - `numberInput` (Wireframe `NumberSliderField.tsx`): input `bg.surface` /
      *    `fg.default` / `border.default` (hover `accent.border`), stepper
      *    `fg.muted`, focus ring `accent.focusRing`.
+     *  - `accordion` (#3471 round 2): `itemTrigger._focusVisible` keeps the
+     *    built-in `outline: 2px solid` and replaces only the colour — the stock
+     *    `colorPalette.focusRing` (gray `#a1a1aa`) becomes `accent.focusRing`
+     *    (`var(--chakra-colors-accent\.focus-ring)` = `var(--accent-strong)`).
      *
      * Contract tokens only — no raw colour. The one var reference
      * (`var(--border-strong)` / `var(--accent-strong)`) is the same contract
@@ -296,6 +316,23 @@ const config = defineConfig({
           control: { color: 'fg.muted' },
           incrementTrigger: { color: 'fg.muted' },
           decrementTrigger: { color: 'fg.muted' },
+        },
+      }),
+      /**
+       * #3471 round 2 — Chakra's built-in `accordion` slot recipe hardcodes
+       * `itemTrigger._focusVisible = { outline: '2px solid', outlineColor:
+       * 'colorPalette.focusRing' }`. Deep-merged over the built-in recipe
+       * (`mergeConfigs`), this partial keeps the 2px solid outline (and the
+       * `2px` offset from the global `:focus-visible` rule) and replaces only
+       * the colour with the bridged `accent.focusRing` token.
+       */
+      accordion: partialSlotRecipe({
+        base: {
+          itemTrigger: {
+            _focusVisible: {
+              outlineColor: 'accent.focusRing',
+            },
+          },
         },
       }),
     },
