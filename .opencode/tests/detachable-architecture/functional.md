@@ -231,27 +231,72 @@ Row-id mapping to the QA Plan (the UI/UX copy contract binds to the QA row ids):
 ## F-6 (R-5 / AC5) — repo docs validation passes (the CI `docs-validate` leg's commands)
 
 - [ ] **F-6 — run each command from the repo root through `run-exitcode.ps1` on the spec/3510 tip
-  tree; paste each command + its `EXITCODE=` line and output:**
+  tree; paste each command + its `EXITCODE=` line and its full output:**
   1. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1"`
   2. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1 -SelfTest"`
   3. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-ports-seam.ps1"`
   4. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-ports-seam.ps1 -SelfTest"`
   5. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-ui-structure-retained.ps1 -SelfTest"`
   6. `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "node .opencode/tests/installable-apps/fixtures/theme-parity/build-theme-fixtures.mjs --check"`
-  **Expected:** **all six** print `EXITCODE=0`; commands 1 and 3 print `Scanned files: N` with
-  **N > 0** and `HITS: 0 (0 not covered by the evidence allowlist)` (command 1) / its clean result
-  (command 3); command 2 prints all **seven** self-test control lines and PASS; command 5 prints
-  PASS; command 6 exits 0 (fixtures in sync). Tree condition written verbatim: `spec/3510 tip` +
-  the head SHA.
-  **`fails if:`** any `EXITCODE` is non-zero; OR command 1 reports ≥1 hit (defect: the new document
-  or this suite teaches a deleted keyboard-navigation vocabulary — the guard scans `docs/` and
-  `.opencode/tests/` as raw text, fences included); OR command 2's self-test loses a control;
-  OR any command cannot run / is absent (record as a FAILED DRIVE, never a PASS).
+
+  **Expected — the SHIPPED scripts' own output contract (read from the tree). The posted plan's
+  Q-6 literal `HITS: 0 (...)` is a known plan-literal erratum: THIS durable row governs the expected
+  text and the PROPERTY is the grade (G-466/G-419 — the tester records the stale plan literal beside
+  the property it drove).**
+
+  - **all six** print `EXITCODE=0`.
+  - **1 — navigation-prose guard (plain run):** prints `Scanned files: N` with **N > 0**,
+    `Ignore filter: X path(s) excluded (git check-ignore)`, the token-class count lines, then
+    `HITS: <T> (0 not covered by the evidence allowlist)` — the **PROPERTY is the second number:
+    `0 not covered by the evidence allowlist`**. `<T>` is the TOTAL hit count **including hits inside
+    the evidence allowlist**, so **`<T>` may be > 0 on a clean tree** (the allowlisted suites and
+    the guard's own 45 tokens are counted in it; e.g. `HITS: 372 (0 not covered by the evidence
+    allowlist)` is a CLEAN reading) — a non-zero `<T>` is **not** a failure. Then the clean verdict
+    line `RESULT: CLEAN (...)` (either `RESULT: CLEAN (zero deleted-navigation references in the
+    scanned prose roots)` or `RESULT: CLEAN (<T> hit(s), all covered by the evidence allowlist)`).
+    Paste the exact `HITS:` line and the exact `RESULT:` line.
+  - **2 — navigation-prose guard (`-SelfTest`):** prints all **seven** control headings
+    `CONTROL 1 - POSITIVE ...` through `CONTROL 7 - ALLOWLIST AUDIT ...` and the final line
+    `SELFTEST: PASS (all seven controls passed; <tokens> tokens / <legs> legs)`.
+  - **3 — ports-seam guard (plain run):** its output contract has **no `Scanned files:` line** (the
+    script does not print one). The clean receipt is the line
+    `PORTS SEAM: OK - the mock is an adapter, is reachable as a trait implementation, and no raw spawn escapes the seam`
+    (preceded by the `MOCK REACHABILITY: OK` block) and exit 0.
+  - **4 — ports-seam guard (`-SelfTest`):** prints all **seven** per-control lines
+    `CONTROL <n> (...)` ending ` - PASS` and the final line
+    `SELFTEST: PASS (all seven controls passed)`.
+  - **5 — UI-structure-retention (`-SelfTest`):** prints **ten** per-control lines
+    `CONTROL <n> (<label>) PASS` and the final line `RESULT: CLEAN (10 controls)`.
+  - **6 — theme-parity drift gate (`--check`):** prints
+    `DRIFT OK: <P> packages match the theme contract and this generator` and exits 0 (the in-script
+    self-check runs first — a `SELF-CHECK FAILED:` block exits 1; drift prints
+    `DRIFT: the committed theme fixtures are stale — <list>` and exits 1; a bad argument prints
+    `ERROR: ...` and exits 2).
+
+  Tree condition written verbatim: `spec/3510 tip` + the head SHA.
+
+  **`fails if:`** any `EXITCODE` is non-zero; OR command 1 prints a `HITS:` line whose
+  `not covered by the evidence allowlist` count is **> 0**, or `RESULT: FAIL (...)` (defect: the
+  new document or this suite teaches a deleted keyboard-navigation vocabulary — the guard scans
+  `docs/` and `.opencode/tests/` as raw text, fences included); OR command 1 omits `Scanned files:`,
+  prints `Scanned files: 0`, or omits the `RESULT: CLEAN` line; OR command 2 omits any of the seven
+  `CONTROL <n>` headings or the `SELFTEST: PASS (all seven controls passed` line; OR command 3 does
+  not print the `PORTS SEAM: OK` line; OR command 4 does not print all seven `CONTROL <n>` lines
+  and `SELFTEST: PASS (all seven controls passed)`; OR command 5 does not print all ten
+  `CONTROL <n> ... PASS` lines and `RESULT: CLEAN (10 controls)`; OR command 6 does not print
+  `DRIFT OK:`; OR any command cannot run / is absent (exit 2 or missing script — record as a FAILED
+  DRIVE, never a PASS).
+
   **Edge:** (a) The Windows host uses `powershell`; CI runs the same scripts via `pwsh` on ubuntu —
   the scripts are the same files. (b) A skipped/unrun gate is not a PASS (G-279). (c) **Corroboration
   only (not the binding receipt):** `gh pr checks <PR>` shows `docs-validate` SUCCESS (not skipped)
   on the spec PR head; if CI is unavailable, record the local six-command receipt as binding.
-  (d) Re-run command 1 twice on the same tree — identical `Scanned files:`/`HITS:` lines (determinism).
+  (d) Re-run command 1 twice on the same tree — identical `Scanned files:` / `HITS:` / `RESULT:`
+  lines (determinism). (e) Do **not** grade a clean tree as a FAIL because `HITS:`'s first number is
+  non-zero — the allowlisted hits are counted there; the property is the second number (`0 not
+  covered by the evidence allowlist`), `RESULT: CLEAN`, and exit 0. (f) Both `HITS: <T> (0 not
+  covered by the evidence allowlist)` and `HITS: 0 (0 not covered by the evidence allowlist)` are
+  clean readings (exit 0 + `RESULT: CLEAN`).
   **Tree:** spec/3510 tip. **Class:** structural. **Sub-task:** ST-1.
 
 ## F-7 (R-5 / AC5) — the changed-path set is confined to the allowlist
