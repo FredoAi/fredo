@@ -1,11 +1,24 @@
 /**
- * Settings → Credits (Spec #3206, ST-3; UI/UX §1–§6).
+ * Settings → About › Credits (Spec #3206, ST-3; UI/UX §1–§6; redesigned onto the
+ * shared Settings section foundation in Spec #3471, ST-4).
  *
  * One static, scrollable legal-reference document: the third-party components
  * Fredo bundles or depends on (§1–§4), Fredo's own dual licence with both texts
  * readable in-app, the CC BY 4.0 design reference (§7), and the DOOM trademark /
  * non-affiliation notice — in the canonical doc's own reading order, so a
  * reviewer can diff the pane against `docs/THIRD_PARTY_NOTICES.md` line by line.
+ *
+ * # The shared section foundation (#3471 ST-2)
+ *
+ * The section chrome composes the shared primitives rather than bespoke markup:
+ * `SettingsSectionHeader` (`variant="heading"`) renders the content-mode `<h2>`
+ * that `SettingsSectionShell` treats as the section heading plus the muted
+ * subtitle; four `SettingsSectionGroup`s render the `<h3>` groups in doc order;
+ * and the pane's one runtime state — a refused upstream link — renders through
+ * `SettingsErrorState` (`tone="inline"`, `testId="credits-link-error"`,
+ * `data-refusal-code`) directly under the clicked link. The entry names stay the
+ * pane's only heading elements (`h4`), so the heading tree is
+ * `h2 → h3 → h4` with no skipped level.
  *
  * # One content authority
  *
@@ -47,16 +60,15 @@ import {
   Box,
   Button,
   Card,
-  Heading,
-  HStack,
   Icon,
   Separator,
   Text,
   VStack,
 } from '@chakra-ui/react';
-import { LuCircleAlert, LuExternalLink } from 'react-icons/lu';
+import { LuExternalLink } from 'react-icons/lu';
 
-import { tint } from '../../../shared/utils/colorTint';
+import { SettingsSectionGroup, SettingsSectionHeader } from '../components/SettingsSectionPrimitives';
+import { SettingsErrorState } from '../components/SettingsSectionStates';
 import {
   CREDIT_ENTRIES,
   CREDITS_SOURCE,
@@ -203,7 +215,8 @@ interface LicenceBodiesProps {
  *
  * The trigger's accessible name is its natural text (`MIT licence text`) — the
  * doc's identifier plus the muted suffix — so the trigger carries NO `aria-label`
- * (it would mask `aria-expanded`'s subject).
+ * (it would mask `aria-expanded`'s subject). It meets the 24×24 target floor
+ * through `minH="24px"` on top of its `py={2}` line box.
  */
 const LicenceBodies: React.FC<LicenceBodiesProps> = ({ idPrefix, valuePrefix, bodies }) => (
   <Accordion.Root multiple defaultValue={[]} variant="plain">
@@ -219,6 +232,7 @@ const LicenceBodies: React.FC<LicenceBodiesProps> = ({ idPrefix, valuePrefix, bo
           data-testid={`credits-body-${idPrefix}-${body.id}`}
           gap={2}
           py={2}
+          minH="24px"
           cursor="pointer"
         >
           <Accordion.ItemIndicator color="fg.muted" />
@@ -310,41 +324,6 @@ const CreditFieldList: React.FC<{ readonly entryId: string; readonly fields: rea
   </Box>
 );
 
-// ── The refusal block (inline, under the clicked button, exactly one) ─────────
-
-const LinkRefusalBlock: React.FC<{ readonly entryName: string; readonly refusal: LinkRefusal }> = ({
-  entryName,
-  refusal,
-}) => (
-  // `key` lives on the mount site (the attempt counter); the code is the parsed
-  // pinned refusal, never a paraphrase of the backend string.
-  <Box
-    data-testid="credits-link-error"
-    data-refusal-code={refusalCodeFrom(refusal.raw)}
-    role="alert"
-    bg={tint('var(--status-error)', 10)}
-    borderWidth="1px"
-    borderStyle="solid"
-    borderColor="status.error"
-    borderRadius="md"
-    px={3}
-    py={2.5}
-  >
-    <HStack align="flex-start" gap={2}>
-      {/* Shape carries the verdict; the colour only reinforces it. */}
-      <Icon as={LuCircleAlert} boxSize="4" color="status.errorStrong" aria-hidden="true" flexShrink={0} mt="0.5" />
-      <Box minW={0} flex="1">
-        <Text fontSize="sm" color="fg.default" lineHeight="short">
-          {linkRefusalSentence(entryName)}
-        </Text>
-        <Text fontSize="xs" color="fg.muted" fontFamily="mono" mt={1} wordBreak="break-word">
-          {refusal.raw}
-        </Text>
-      </Box>
-    </HStack>
-  </Box>
-);
-
 // ── One entry card ───────────────────────────────────────────────────────────
 
 interface CreditEntryCardProps {
@@ -361,6 +340,7 @@ const CreditEntryCard: React.FC<CreditEntryCardProps> = ({ entry, refusal, onOpe
     borderColor="border.subtle"
     borderRadius="lg"
     w="100%"
+    minW={0}
   >
     <Card.Body display="flex" flexDirection="column" gap={3} p={4}>
       <Text
@@ -386,6 +366,8 @@ const CreditEntryCard: React.FC<CreditEntryCardProps> = ({ entry, refusal, onOpe
           onClick={() => onOpen(entry)}
           cursor="pointer"
           height="auto"
+          minH="24px"
+          minW="24px"
           px={2}
           py={1}
           gap={1.5}
@@ -403,10 +385,20 @@ const CreditEntryCard: React.FC<CreditEntryCardProps> = ({ entry, refusal, onOpe
         </Button>
       </Box>
 
-      {/* A refusal is inline, under THIS entry's button (the state carries the
-          entry id), and remounts per attempt so a repeat failure re-announces. */}
+      {/* A refusal renders through the shared error state, inline under THIS
+          entry's button (the state carries the entry id), and remounts per
+          attempt so a repeat failure re-announces. `data-refusal-code` is the
+          parsed pinned refusal, never a paraphrase of the backend string. */}
       {refusal ? (
-        <LinkRefusalBlock key={refusal.attempt} entryName={entry.name} refusal={refusal} />
+        <SettingsErrorState
+          key={refusal.attempt}
+          testId="credits-link-error"
+          role="alert"
+          tone="inline"
+          message={linkRefusalSentence(entry.name)}
+          detail={refusal.raw}
+          dataAttributes={{ 'data-refusal-code': refusalCodeFrom(refusal.raw) }}
+        />
       ) : null}
 
       <LicenceBodies idPrefix={entry.id} valuePrefix={entry.id} bodies={entry.licenceBodies} />
@@ -449,49 +441,31 @@ export const CreditsSettings: React.FC = () => {
   const designEntries = CREDIT_ENTRIES.filter((entry) => entry.section === 7);
 
   return (
-    <VStack data-testid="credits-settings" align="stretch" gap={0}>
-      {/* Header — the pane's own h2 (the sidebar's "Settings" h2 is a separate
-          region, the shape every shipped pane already has). */}
-      <Box pb={4}>
-        <Heading as="h2" size="md" fontFamily="heading" color="fg.default">
-          {CREDITS_TITLE}
-        </Heading>
-        <Text fontSize="sm" color="fg.muted" mt={1}>
-          {CREDITS_SUBTITLE}
-        </Text>
-      </Box>
+    <VStack data-testid="credits-settings" align="stretch" gap={6} minW={0} w="100%">
+      {/* Header — the shared section header renders the pane's own h2 (the
+          shell's content-mode focus target) and its muted subtitle. */}
+      <SettingsSectionHeader title={CREDITS_TITLE} description={CREDITS_SUBTITLE} variant="heading" />
 
       {/* ── Group A — the bundled/depended components (§1–§4). FIVE cards for
              FOUR obligation classes, because §2 contributes two (Vulkan, ggml):
              membership is filtered from the artifact, never a hardcoded count. ── */}
-      <Box>
-        <Heading as="h3" size="sm" fontFamily="heading" color="fg.default">
-          {GROUP_THIRD_PARTY}
-        </Heading>
-        <Text fontSize="sm" color="fg.muted" mt={1} pb={3}>
-          {GROUP_THIRD_PARTY_INTRO}
-        </Text>
-        <VStack align="stretch" gap={3}>
-          {thirdPartyEntries.map((entry) => (
-            <CreditEntryCard
-              key={entry.id}
-              entry={entry}
-              refusal={refusal?.entryId === entry.id ? refusal : null}
-              onOpen={handleOpen}
-            />
-          ))}
-        </VStack>
-      </Box>
+      <SettingsSectionGroup title={GROUP_THIRD_PARTY} description={GROUP_THIRD_PARTY_INTRO}>
+        {thirdPartyEntries.map((entry) => (
+          <CreditEntryCard
+            key={entry.id}
+            entry={entry}
+            refusal={refusal?.entryId === entry.id ? refusal : null}
+            onOpen={handleOpen}
+          />
+        ))}
+      </SettingsSectionGroup>
 
-      <Separator my={6} borderColor="border.subtle" />
+      <Separator borderColor="border.subtle" />
 
       {/* ── Group B — Fredo's own dual licence. No h4: the group h3 is the
              heading, and the statement is body text, so the heading tree never
              claims a "Fredo" entry that does not exist in the doc. ── */}
-      <Box>
-        <Heading as="h3" size="sm" fontFamily="heading" color="fg.default" pb={3}>
-          {GROUP_FREDO_LICENCE}
-        </Heading>
+      <SettingsSectionGroup title={GROUP_FREDO_LICENCE}>
         <Card.Root
           data-testid="credits-fredo-licence"
           bg="bg.surface"
@@ -499,50 +473,36 @@ export const CreditsSettings: React.FC = () => {
           borderColor="border.subtle"
           borderRadius="lg"
           w="100%"
+          minW={0}
         >
           <Card.Body display="flex" flexDirection="column" gap={3} p={4}>
             <Text fontSize="sm" color="fg.default">
               {FREDO_LICENCE.statement}
             </Text>
-            <LicenceBodies
-              idPrefix="fredo"
-              valuePrefix="fredo"
-              bodies={FREDO_LICENCE.licenceBodies}
-            />
+            <LicenceBodies idPrefix="fredo" valuePrefix="fredo" bodies={FREDO_LICENCE.licenceBodies} />
           </Card.Body>
         </Card.Root>
-      </Box>
+      </SettingsSectionGroup>
 
-      <Separator my={6} borderColor="border.subtle" />
+      <Separator borderColor="border.subtle" />
 
       {/* ── Group C — the design reference(s) (§7). ── */}
-      <Box>
-        <Heading as="h3" size="sm" fontFamily="heading" color="fg.default">
-          {GROUP_DESIGN_REFERENCES}
-        </Heading>
-        <Text fontSize="sm" color="fg.muted" mt={1} pb={3}>
-          {GROUP_DESIGN_REFERENCES_INTRO}
-        </Text>
-        <VStack align="stretch" gap={3}>
-          {designEntries.map((entry) => (
-            <CreditEntryCard
-              key={entry.id}
-              entry={entry}
-              refusal={refusal?.entryId === entry.id ? refusal : null}
-              onOpen={handleOpen}
-            />
-          ))}
-        </VStack>
-      </Box>
+      <SettingsSectionGroup title={GROUP_DESIGN_REFERENCES} description={GROUP_DESIGN_REFERENCES_INTRO}>
+        {designEntries.map((entry) => (
+          <CreditEntryCard
+            key={entry.id}
+            entry={entry}
+            refusal={refusal?.entryId === entry.id ? refusal : null}
+            onOpen={handleOpen}
+          />
+        ))}
+      </SettingsSectionGroup>
 
-      <Separator my={6} borderColor="border.subtle" />
+      <Separator borderColor="border.subtle" />
 
       {/* ── Group D — the trademark notice, ALWAYS visible: a legal disclaimer
              behind an accordion is not a disclaimer. ── */}
-      <Box>
-        <Heading as="h3" size="sm" fontFamily="heading" color="fg.default" pb={3}>
-          {GROUP_TRADEMARKS}
-        </Heading>
+      <SettingsSectionGroup title={GROUP_TRADEMARKS}>
         <Box
           data-testid="credits-doom-trademark"
           bg="bg.subtle"
@@ -555,9 +515,9 @@ export const CreditsSettings: React.FC = () => {
             {DOOM_TRADEMARK.text}
           </Text>
         </Box>
-      </Box>
+      </SettingsSectionGroup>
 
-      <Text fontSize="xs" color="fg.muted" pt={6}>
+      <Text fontSize="xs" color="fg.muted">
         {canonicalSourceLine(CREDITS_SOURCE.docPath)}
       </Text>
     </VStack>
