@@ -177,3 +177,62 @@
 
 _Evidence convention: quote the exit code, the file:line or the count; "unchanged" without a
 quoted artifact is not evidence._
+
+---
+
+### #3471 — Credits redesign regression baseline
+
+> Rows R-12 .. R-16. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (R-11 was the last row read then; re-read before promoting). The #3471 redesign
+> moves Credits' chrome onto the shared primitives; these rows are the "must not change" baseline
+> for the move.
+
+- [ ] **R-12 (every pre-existing Credits capability retained):** Visit About › Credits in the
+      running built app and read the DOM against the base set re-read at triage tip `482422fcf`
+      from `CreditsSettings.tsx` + `credits.generated.ts`.
+  - **Expected:** all six entries, the Fredo licence block, the design-reference card, the DOOM
+    trademark notice and the canonical-source footer render; nine licence-body triggers expand
+    independently with full `<pre>` bodies; six upstream link `Button`s invoke
+    `open_external_link` (never `<a href>`; zero `[href]` / `[target]` nodes in the pane); the one
+    inline refusal block still renders `credits-link-error` / `role="alert"` /
+    `data-refusal-code`; success shows no feedback and no `role="status"` node; the `<dl>`
+    field pairs carry the `credits-field-<id>-<fieldSlug>` testids and exact artifact values.
+  - **Fails if:** an entry, licence body, trigger, link, trademark, footer or testid is dropped,
+    hidden without a path, or loses capability; a link becomes an anchor; or a refusal/feedback
+    behaviour changes.
+- [ ] **R-13 (token-only audit covers the new modules and Credits):** Read `AUDITED_FILES` in
+      `SettingsSurface.theming.test.tsx` and run it via `run-exitcode.ps1`.
+  - **Expected:** `AUDITED_FILES` includes
+    `src/applications/settings-app/components/SettingsSectionPrimitives.tsx`,
+    `src/applications/settings-app/components/SettingsSectionStates.tsx` and
+    `src/applications/settings-app/credits/CreditsSettings.tsx`; `EXITCODE=0`; zero colour
+    literals (hex, rgb/rgba, hsl/hsla, `var(--x)NN` alpha-append) in every audited file; the
+    Credits module still uses the shared `tint()` helper and theme tokens only.
+  - **Fails if:** a new module is absent from `AUDITED_FILES`, the suite exits non-zero, or a
+    literal paint is present in an audited file while the suite stays green.
+- [ ] **R-14 (no second content authority and no hand-copied notice literals):** Grep
+      `apps/ui/src/applications/settings-app/credits/` for notice literals and `https://` URLs
+      outside `credits.generated.ts` and `__tests__`.
+  - **Expected:** every notice string and URL lives in `credits.generated.ts` only;
+    `CreditsSettings.tsx` and `externalLink.ts` carry no notice content and no URL literal;
+    `credits.generated.ts` and `docs/THIRD_PARTY_NOTICES.md` are unchanged by this slice.
+  - **Fails if:** a hand-copied notice value/URL appears in the redesigned component, or the
+    generated artifact/doc is edited.
+- [ ] **R-15 (existing suites updated only for the new design, nothing weakened):** Run
+      `pnpm --filter @fredo/ui test:run src/applications/settings-app` and inspect the diff of the
+      Credits suites.
+  - **Expected:** `CreditsSettings.test.tsx` and `SettingsSurface.credits.test.tsx` stay green
+    with their content/retention assertions preserved (heading tree, doc order, `<dl>` equality,
+    heading testids moved only where the shared `SettingsSectionHeader` now owns the `h2`);
+    `SettingsSurface.theming.test.tsx` and `SettingsSectionShell.test.tsx` stay green; no
+    assertion is deleted or weakened for convenience.
+  - **Fails if:** a retention/content assertion is dropped or weakened, the suites are renamed/
+    deleted, or `pnpm --filter @fredo/ui test:run` exits non-zero.
+- [ ] **R-16 (shell, docs and human-owned files untouched by the Credits move):** Read the slice
+      diff file list.
+  - **Expected:** `SettingsSurface.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`,
+    `SettingsSaveContext.tsx`, `SettingsFeature.tsx` and `ThemingFeature.tsx` absent from the
+    diff; `AGENTS.md` and `opencode.json` absent; no product doc under `docs/` changed (docs
+    truthfulness is sibling #3499); no Rust file changed.
+  - **Fails if:** any named shell file, doc or human-owned file appears in the diff, or the
+    Credits redesign edits the shell instead of the shared primitives.
