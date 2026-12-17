@@ -12,7 +12,8 @@
       (Companion, Appearance, Telemetry, Apps, Background capture, Database, Layout, Installed
       applications, Credits; no `Fredo Setup`, retired by #3468) + discovered feature sections —
       960×620 geometry, the close button, and the
-      section-switch remount (`SettingsSaveProvider key={activeSection}`). The chrome recolor
+      section-switch remount (the save provider is retired by #3487 — see R-3; the section
+      content remounts per switch). The chrome recolor
       must not change layout/nav order/labels. Cross-ref `.opencode/tests/desktop-chrome/`
       F-19 and `.opencode/tests/app-dock/` S-4.
 - [ ] **R-2 (section content unchanged):** Appearance (`ThemingSettings` + `BackgroundSettings` — the
@@ -21,14 +22,20 @@
       capture / Database / Layout / Installed applications / Credits — the `Fredo Setup` section
       was retired by #3468) content is functionally unchanged by the chrome recolor. Reference
       `.opencode/tests/theming/` F-1..F-10, app feature settings sections.
-- [ ] **R-3 (SaveFooter contract + T5 on-accent):** The unified save footer still shows only when
-      a panel registers a save fn (`useSettingsSave` / `SettingsSaveContext.saveFn`) and hides
-      otherwise (`SaveFooter` returns null) — the recolor must not change its show/hide semantics.
-      The four panels that DO register a save fn (`RunCliSettings.tsx:25`,
-      `WorkItemsSettings.tsx:107`, `DiagramSettings.tsx:54`, `ModelStorageSettings.tsx:28`) render
-      their Save button with a label legible on the accent bg via the T5 foreground token
-      `var(--accent-contrast)` (never a literal `white`); a literal-`white`/white-on-pale-accent
-      regression is a FAIL.
+- [ ] **R-3 (Save-footer retirement — INVERTED by #3487: the unified save footer is RETIRED; re-cut
+      from the pre-#3487 "SaveFooter contract + T5 on-accent" row):** NO section renders a save
+      footer or a `Save` button, and no section registers a save function. Terminal and SQL Studio
+      apply each control immediately with per-control saved/saving/error feedback (see
+      `.opencode/tests/settings-save/` F-1..F-12). The retired save-plumbing symbols
+      (`SettingsSaveContext` module, `SettingsSaveProvider`, `useSettingsSave`,
+      `useSettingsSaveContext`, `SaveFooter`, `registerSave`, `SaveFn`, `saveFn`) exist nowhere in
+      `apps/ui/src` live code — the five named absence-statement comments
+      (`PostgresSettings.tsx:19`, `BackgroundSettings.tsx:10`, `LayoutSettings.tsx:9`,
+      `AppPresentationSettings.tsx:41`, `CompanionSettingsPanel.tsx:318`) are the allowed hits.
+      The old T5 on-accent label clause is retired WITH the footer button that carried it (on-accent
+      tokens stay covered by R-4 and `.opencode/tests/theming/` F-13). A resurrected save footer, a
+      registering panel, or a live retired symbol is a FAIL. Full contract:
+      `.opencode/tests/settings-save/` F-13/F-14/F-15.
 - [ ] **R-4 (token contract):** No hardcoded hex/rgba/hsla and no `var(--x)NN` alpha-append is
       introduced in the chrome files; colors use theme tokens/CSS vars/`tint()`. Reference
       `.opencode/tests/theming/` R-7.
@@ -74,7 +81,7 @@
       order/labels — the 9 surviving static sections (Companion, Appearance, Telemetry, Apps,
       Background capture, Database, Layout, Installed applications, Credits; no `Fredo Setup`,
       retired by #3468) — unchanged; the
-      section-switch remount via `SettingsSaveProvider key={activeSection}` intact; no orphan nav
+      section-switch remount intact (the save provider is retired by #3487 — see R-3); no orphan nav
       item. Reference R-1 + functional F-19.
   - **Edge:** open/close + rapid section churn; the modal open across the wizard→controls swap.
 
@@ -119,12 +126,13 @@
       discovered `f.hasSettings && f.renderSettings` section render functionally unchanged in the
       new window. Reference functional F-29/F-30; cross-ref `.opencode/tests/theming/`.
 
-- [ ] **R-12 (SaveFooter contract preserved):** the unified Save footer still shows only when a
-      panel registers a save fn (`useSettingsSave` / `SettingsSaveContext.saveFn`) and hides
-      otherwise; the four registering panels (`RunCliSettings`, `WorkItemsSettings`,
-      `DiagramSettings`, `ModelStorageSettings`) keep their `var(--accent-contrast)` label; the
-      per-section provider reset (`SettingsSaveProvider key={activeSection}`) is retained.
-      Reference functional F-31/F-32.
+- [ ] **R-12 (Save footer retired — INVERTED by #3487; re-cut from the pre-#3487 "SaveFooter
+      contract preserved" row):** the unified Save footer and the save-context plumbing are gone —
+      no section renders a save footer or a `Save` button, no section registers a save fn, and
+      Terminal and SQL Studio commit each control immediately with per-control feedback (see
+      `.opencode/tests/settings-save/` F-13). No `SaveFooter` / `SettingsSaveProvider` /
+      `useSettingsSave` symbol remains in `apps/ui/src` live code outside the five named
+      absence-statement comments. Reference functional F-31/F-32 (both re-cut).
 
 - [ ] **R-13 (companion readiness gate preserved):** while not ready OR the first readiness probe is
       in flight, Companion renders the wizard ONLY and never the normal controls; on ready the
@@ -184,12 +192,17 @@
 
 ## R-19 — Save-footer / token contract / build gates unchanged
 
-- [ ] R-19: static-grep the changed files for colour literals + `var(--x)NN`; check the unified Save
-      footer still shows only for registering panels; run `pnpm --filter @fredo/ui build` + `test:run`.
-  **Expected:** ZERO colour literals / no alpha-append; the Save-footer contract is unchanged (the two
-      new controls persist immediately and do NOT register a save fn); build exit 0 / suite green with
-      no weakened assertion (any refreshed assertion owned per G-125).
-  - **Edge:** the two new controls must not force the Save footer to appear.
+- [ ] R-19: static-grep the changed files for colour literals + `var(--x)NN`; assert NO section
+      renders a save footer or a `Save` button (with the probe control —
+      `.opencode/tests/settings-save/` F-13); run `pnpm --filter @fredo/ui build` + `test:run`.
+      **(Re-cut by #3487 — the pre-#3487 "unified Save footer still shows only for registering panels"
+      clause is retired with the footer itself.)**
+  **Expected:** ZERO colour literals / no alpha-append; no section renders a save footer or a `Save`
+      button (the two Terminal controls and the three SQL Studio controls persist immediately and no
+      section registers a save fn); build exit 0 / suite green with no weakened assertion (any
+      refreshed assertion owned per G-125).
+  - **Edge:** the migrated controls must not force a Save footer or a Save button to appear; the
+    probe control proves the zero is a reading, not a blind spot (G-430).
 
 ## R-20 — Console clean / no re-render loop after the additive controls
 
@@ -220,18 +233,24 @@
 > Fail-closed conservation rows (R-21..R-28) map to QA Plan rows Q-10, Q-19..Q-24, Q-37..Q-41 in
 > `.opencode/tmp/3470/triage.md` `## QA Expert`.
 
-- [ ] **R-21 (SaveFooter + content preservation — Q-10 / F-58):** The unified Save footer still
-      shows ONLY where a panel registers a save fn (`useSettingsSave` / `SettingsSaveContext` —
-      Terminal and SQL Studio are the two discovered contributors) and hides on the nine static
-      sections; the per-section provider reset (`SettingsSaveProvider key={activeSection}`) is
-      retained; `postgres` keeps its single `settings-postgres-apply` batch; no section component
-      file (`CompanionSettingsPanel.tsx`, `ThemingSettings.tsx`, `BackgroundSettings.tsx`,
+- [ ] **R-21 (Save footer retired + section content preserved — Q-10 / F-58; RE-CUT by #3487):**
+      No section renders a save footer or a `Save` button (see `.opencode/tests/settings-save/`
+      F-13); Terminal and SQL Studio render no Save action and commit each control immediately
+      with per-control saved/saving/error feedback (`.opencode/tests/settings-save/` F-1..F-12);
+      `postgres` keeps its single `settings-postgres-apply` batch; the nine static section
+      components (`CompanionSettingsPanel.tsx`, `ThemingSettings.tsx`, `BackgroundSettings.tsx`,
       `TelemetrySettings.tsx`, `IngestAutostartSettings.tsx`, `PostgresSettings.tsx`,
-      `LayoutSettings.tsx`, `InstalledAppsSettings.tsx`, `CreditsSettings.tsx`,
-      `AppPresentationSettings.tsx`, `TerminalSettings.tsx`, `DatabaseClientSettings.tsx`,
-      `SettingsSaveContext.tsx`) is in the slice diff. A dropped Save, a second Apply, or an edited
-      section component is a FAIL.
-  - **Edge:** switch from a registering section to another and press Save; rapid section churn.
+      `LayoutSettings.tsx`, `InstalledAppsSettings.tsx`, `CreditsSettings.tsx`) and
+      `AppPresentationSettings.tsx` are functionally unchanged by the save/apply slice. The #3487
+      slice legitimately edits `TerminalSettings.tsx`, `DatabaseClientSettings.tsx`,
+      `SettingsSurface.tsx`, `FredoApplicationClass.ts`, `SettingsFeature.tsx`,
+      `database-client/lib/storage.ts` and deletes `SettingsSaveContext.tsx` — those edits are
+      expected here, not a regression. A dropped control, a second Apply, or an edited STATIC
+      section component is a FAIL. (The pre-#3487 clause requiring the Save footer to show on
+      Terminal/SQL Studio and forbidding any section-component file in the slice diff is
+      superseded by #3487.)
+  - **Edge:** switch from Terminal to another section and back; rapid section churn; the five
+    absence-statement comments stay byte-identical.
 
 - [ ] **R-22 (heading modes — Q-7 / Q-8 / F-55 / F-56):** Content-mode panes (`companion`, `apps`,
       `installed-apps`, `credits`) keep their shipped H2 and render ZERO
@@ -286,14 +305,20 @@
       posted `## Developer ST-n — verification` comment.
   - **Edge:** a silently relaxed assertion is a FAIL; the new suites are present and green.
 
-- [ ] **R-28 (docs retained sentences + scope — Q-26..Q-29 / F-74..F-77):** only
+- [ ] **R-28 (docs retained sentences + scope — Q-26..Q-29 / F-74..F-77; RE-CUT by #3487):** only
       `docs/ENGINEERING_RULES.md`, `docs/ARCHITECTURE.md`, `docs/FAQ.md` change under `docs/`; the
       retained statements stay true (retired `ProfileSettingsModal.tsx`/`SettingsPanel.tsx`
       warning and wiring instruction; FAQ three-chords keyboard model; `hasSettings` +
       `renderSettings()` description; Layout and Credits entries; Settings -> Installed
-      applications answer) and no doc describes a declarative `SettingsContribution` contract as
-      shipped (#3489) or save-footer retirement (#3487/#3488).
-  - **Edge:** `docs/agentic-pipeline/**` and `research/spikes/**` untouched.
+      applications answer); no doc describes a declarative `SettingsContribution` contract as
+      shipped (#3489); and — INVERTED by #3487 — the product doc MUST now describe the retired
+      save footer and immediate apply: `docs/ARCHITECTURE.md` `:609` (the `settings/` line names
+      `settingsService` + `useSettingsWrite`, not `SettingsSaveContext`), `:610` and `:874`
+      describe immediate apply with per-control feedback and carry NO "unified Save" claim
+      (`.opencode/tests/settings-save/` F-24). The pre-#3487 clause "no doc describes … save-footer
+      retirement (#3487/#3488)" is superseded.
+  - **Edge:** `docs/agentic-pipeline/**` and `research/**` untouched; the #3488 sibling docs scope
+    stays open.
 
 ### #3470 testing round 1 — result
 
