@@ -173,3 +173,51 @@
 
 - **S-23 PASS.** `run-exitcode.ps1` over the four files → `EXITCODE=0`, 4 files / 86 tests passed: `settingsService.test.ts` (15), `settingsCatalog.test.ts` (23), `SettingsSectionStates.test.tsx` (14), `SettingsSectionPrimitives.test.tsx` (34). Namespace exports importable (F-91).
 - **S-24 PASS (live).** Launcher tile count `#fredo-launcher-grid [role="button"][aria-label="Settings"]` = 1 → Settings window `div[role="group"][aria-label="Settings"]` renders grouped sidebar (5 groups, 9 static rows); `settings-nav-credits` → `credits-settings` with `h2[data-testid="settings-section-title"]` `Credits`, four `h3` groups, six `h4` entries; screenshot `e2e/ac1-credits-classic-dark.png`; console (`tauri_read_logs source:console`) holds ONE pre-existing boot-time error at 03:20:15 (`[application-data] application_data_declare failed … mission-monitor … PostgreSQL pool is not installed yet`, ~8 min before Settings opened) and zero entries from the session — disclosed, not attributed.
+
+### #3489 extension — declarative settings contribution contract quick paths
+
+> Rows S-25 .. S-29. **Row ids PROVISIONAL (G-549):** reserved from the tail read at `2e481d96`
+> (S-24 was the last row read then; re-read before promoting). Full matrix: `functional.md`
+> F-105..F-130 / `regression.md` R-36..R-41. **Verification policy: live** — rendered-webview
+> receipts, screenshots attached to the posted `## Tests Runs`; no `telemetry_spans` leg.
+
+- [ ] **S-25: Settings opens with the grouped sidebar and the migrated contribution rows.** Open
+  Settings from the launcher tile; DOM-snapshot `settings-sidebar`.
+  **Expected:** nine static `settings-nav-*` rows; in `settings-group-applications` after
+  `settings-nav-apps`, `settings-nav-installed-apps` and the `settings-app-settings-sublist` label
+  (`Application settings`), rows `settings-nav-database-client.preferences` (`SQL Studio`) and
+  `settings-nav-terminal.defaults` (`Terminal`); NO `settings-nav-theming.appearance` /
+  `settings-nav-theming` row; screenshot succeeds; console clean of
+  `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+
+- [ ] **S-26: Search quick path.** Type `row limit` into `settings-search-input`; activate
+  `settings-search-result-database-client.preferences`; type `pty`; activate
+  `settings-search-result-terminal.defaults`.
+  **Expected:** `row limit` renders the result row under the Applications group with
+  `settings-app-settings-sublist` and no static `settings-nav-*` rows; activating it opens
+  `settings-contribution-database-client.preferences` with `settings-section-heading` text
+  `SQL Studio` and the DatabaseClientSettings controls; `pty` opens
+  `settings-contribution-terminal.defaults` with heading `Terminal`; screenshot succeeds; console
+  clean.
+
+- [ ] **S-27: Appearance in-section quick path.** Click `settings-nav-appearance`; DOM-snapshot the
+  region.
+  **Expected:** `BackgroundSettings` content renders first (`desktop-background-chooser`), then
+  `settings-contribution-theming.appearance[data-placement="in-section"]` carrying the
+  ThemingSettings controls; no theming nav row anywhere in the sidebar; screenshot succeeds;
+  console clean.
+
+- [ ] **S-28: Gates quick path.** Run `pnpm --filter @fredo/ui build`, `test:run`,
+  `contrast:gate` and `composition:gate` via `run-exitcode.ps1`.
+  **Expected:** all exit 0; the three new suites (`settingsContributions.test.ts`,
+  `SettingsContributionBoundary.test.tsx`, `settingsMigrations.test.ts`) and the re-cut suites are
+  green with counts quoted; `SettingsContributionBoundary.tsx` is in `AUDITED_FILES`; no colour
+  literal in the new files.
+
+- [ ] **S-29: Docs quick path.** Read `docs/ENGINEERING_RULES.md` Settings UI Hierarchy bullet 99
+  and `docs/ARCHITECTURE.md` at the settings-app line, the `settings` row and the
+  `FredoApplicationClass` block.
+  **Expected:** the declarative `SettingsContribution` contract (fields, `<appId>.<slug>`, reserved
+  ids, first-wins, ordering, error boundary message `This app's settings could not be displayed.`,
+  legacy adapter) and the in-section `theming.appearance` placement are described; no
+  `featureSettingsTab` live-memo claim remains; `AGENTS.md` and `opencode.json` untouched.
