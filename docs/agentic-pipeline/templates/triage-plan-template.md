@@ -292,7 +292,9 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > zero-session worlds — and confirm each arm's precondition can hold in the world it is meant to
 > select, and that the table's own precedence routes each world to its intended arm. A precondition
 > that needs rows only a non-empty population produces cannot gate the population arm; give that arm
-> its own read, or reorder the arms so the population check precedes the instrument check.
+> its own read, or reorder the arms so the population check precedes the instrument check. The same
+> walk covers an API contract's VALIDATION LADDER: each refusal code needs an input class that passes
+> every earlier predicate, or a general earlier rule shadows the specific code.
 >
 > **Every receipt names its POPULATION (G-524).** Where a row's claim is a cross-cutting invariant
 > — a registered command is also granted, a set is complete, every consumer agrees — the receipt is
