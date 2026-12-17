@@ -549,5 +549,6 @@
       three carriers, the named Companion unit suites, `SettingsSurface.theming.test.tsx` and (only
       if its mock is refreshed) `SettingsSurface.navigation.test.tsx` are the product edits; no new
       document/window key listener or chord; sibling Settings suites green with counts quoted.
-  **Fails if:** a human-owned/out-of-scope doc is edited, a new chord/listener appears, or a suite
-      is red.
+  **Fails if:** a human-owned/out-of-scope doc is edited, a new chord/listener appears, or a
+      Settings/Companion suite is red, or the full run's red count exceeds the inherited
+      `terminalOrderSurface` AC6 red attributed in F-179 (RE-CUT by #3495 amendment 1).
