@@ -11,7 +11,8 @@ import { SettingsSurface } from './components/SettingsSurface';
  * Settings used to be a modal mounted by the floating gear. It is now registered
  * like every other app — a `showable` singleton opened in Fredo's own window kernel
  * exactly like Mission Monitor. The shell (sidebar nav + static/auto-discovered
- * sections + unified Save footer) lives in feature-owned `SettingsSurface`.
+ * sections; every section applies its controls immediately with inline
+ * saved/saving/error feedback) lives in feature-owned `SettingsSurface`.
  *
  * The stable `id = 'settings'` doubles as the window key, so `windowStore`'s
  * open/focus dedup raises the existing window instead of spawning a duplicate.

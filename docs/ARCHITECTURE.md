@@ -608,8 +608,8 @@ apps/ui/src/
 |   +-- allApplications.ts              — Vite glob auto-discovery: `import.meta.glob('./*/index.ts', { eager: true })`
 |   +-- home/                       — Home panel + AlertHandler + FredoCompanion
 |   +-- terminal/                   — Ghostty terminal (PTY output)
-|   +-- settings/                   — Settings persistence service (settingsService + SettingsSaveContext)
-|   +-- settings-app/               — Settings app (first-class application; grouped sidebar with five task groups + Settings-local search + legacy `hasSettings`/`renderSettings()` discovery + unified Save; shared section design-language primitives `components/SettingsSectionPrimitives.tsx` + `components/SettingsSectionStates.tsx`)
+|   +-- settings/                   — Settings persistence service (settingsService + useSettingsWrite — the shared per-control settings write hook)
+|   +-- settings-app/               — Settings app (first-class application; grouped sidebar with five task groups + Settings-local search + legacy `hasSettings`/`renderSettings()` discovery + immediate-apply sections with per-control inline saved/saving/error feedback and no save footer; shared section design-language primitives `components/SettingsSectionPrimitives.tsx` + `components/SettingsSectionStates.tsx`)
 |   +-- mission-monitor/            — Real-time agent activity graph
 |   +-- dev-mode/                   — Dev tools + OTLP inspector
 |   +-- theming/                    — Theme customization
@@ -873,7 +873,7 @@ history controls. Its undo/redo is an app-local bounded history (`WIREFRAME_HIST
 |---------|----------|-------------|-------------|
 | home | ✓ | — | Navigation grid, FredoCompanion |
 | terminal | ✓ | — | Ghostty terminal (PTY output from Rust); a focused terminal session receives every keystroke by focus — the platform chords decline to fire while `classifyChordSuppression` reports `terminal`, and clicking away or moving focus hands the keyboard back |
-| settings | ✓ | — | Settings app — nine static sections in five task groups (General, Companion, Agent & data, Applications, About), a Settings-local search over sections and setting labels, legacy auto-discovered application settings (`hasSettings` + `renderSettings()`) under Applications' "Application settings" sub-list, and unified Save |
+| settings | ✓ | — | Settings app — nine static sections in five task groups (General, Companion, Agent & data, Applications, About), a Settings-local search over sections and setting labels, legacy auto-discovered application settings (`hasSettings` + `renderSettings()`) under Applications' "Application settings" sub-list, and immediate-apply controls with per-control inline saved/saving/error feedback (no save footer) |
 | mission-monitor | ✓ | RTDB Chat/ToolUse rows | Row-driven agent activity graph (ReactFlow; height-aware chat chain, recursive per-subagent delegation tree with per-subagent tool ownership); driven entirely by the pointer — rows, the session drawer and the detail panel are click targets, and the app owns no key binding |
 | dev-mode | ✗ | RTDB row-mutation log | Dev tools + live row-mutation inspector; driven by the pointer — hidden and reachable only through the Konami sequence, and its controls are ordinary buttons that bind no key |
 | theming | ✗ | — | Theme customization (hidden from grid) |

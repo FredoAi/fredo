@@ -15,7 +15,7 @@
  * `SettingsSurface`). The retired modal's `<Dialog.*>` chrome (backdrop
  * `var(--overlay-bg)`, elevation `var(--shadow-dialog)`) no longer exists; the
  * live window-frame chrome it carried instead (sidebar `var(--header-bg)`,
- * `var(--border-color)` dividers, `var(--card-bg)` footer) is asserted in its
+ * `var(--border-strong)` dividers, `var(--card-bg)` surface) is asserted in its
  * place. Every still-applicable token assertion is preserved verbatim — the
  * guard is relocated and refreshed, never weakened.
  *
@@ -27,7 +27,12 @@
  * #3470 ST-4 (Q-39 conversion): the grouped shell's `settingsCatalog.ts`,
  * `SettingsSidebar.tsx` and `SettingsSectionShell.tsx` join AUDITED_FILES, and
  * the token-literal assertions follow the chrome they name (sidebar / section
- * shell) while the retained Save footer assertions stay on SettingsSurface.
+ * shell).
+ *
+ * #3487 ST-4: the shell's retired save action and footer are removed, so the
+ * four footer-chrome token assertions on `SettingsSurface` are retired (the
+ * chrome they named no longer ships there). The `AUDITED_FILES` zero-literal
+ * guard is unchanged and SettingsSurface stays audited.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -142,15 +147,13 @@ describe('#2868 ST-3 — Settings shell chrome consumes registered tokens (migra
   it('routes every chrome value through its theme token', () => {
     // #3470 ST-4: the flat sidebar's chrome moved to the grouped
     // `SettingsSidebar`; the padded pane's scrollbar recipe moved to
-    // `SettingsSectionShell`; the retained Save footer keeps its tokens on
-    // `SettingsSurface`. Every assertion below is preserved with its new home.
+    // `SettingsSectionShell`. Every assertion below is preserved with its new
+    // home.
     //
-    // Save footer chrome (SettingsSurface — retained, PRESERVATION R-1.7).
-    expect(surfaceSource).toContain('var(--border-color)');
-    expect(surfaceSource).toContain('var(--card-bg)');
-    expect(surfaceSource).toContain('var(--accent-primary)');
-    // Save button foreground (T5).
-    expect(surfaceSource).toContain('var(--accent-contrast)');
+    // #3487 ST-4: the four former footer-token assertions on `surfaceSource`
+    // (`var(--border-color)`, `var(--card-bg)`, `var(--accent-primary)`,
+    // `var(--accent-contrast)`) are retired — that chrome left the file with
+    // the retired save footer.
 
     // Scrollbar thumb + hover (T3/T4) — sidebar + section shell.
     expect(sidebarSource).toContain('var(--scrollbar-thumb)');
@@ -162,9 +165,9 @@ describe('#2868 ST-3 — Settings shell chrome consumes registered tokens (migra
     expect(sidebarSource).toContain('var(--accent-strong)');
     // Nav hover + focus (T1) — sidebar.
     expect(sidebarSource).toContain('var(--hover-bg)');
-    // Live window-frame chrome: sidebar header surface, content/sidebar
-    // dividers, and the save footer surface. Replaces the retired dialog's
-    // `var(--overlay-bg)` backdrop + `var(--shadow-dialog)` elevation.
+    // Live window-frame chrome: sidebar header surface, panel surface and
+    // dividers. Replaces the retired dialog's `var(--overlay-bg)` backdrop +
+    // `var(--shadow-dialog)` elevation.
     expect(sidebarSource).toContain('var(--header-bg)');
     // #3470 round 2 ST-2 (Q-38): the sidebar divider and the search/Clear
     // control boundaries use the `border.default` 3:1 token (`--border-strong`),
