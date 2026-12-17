@@ -88,6 +88,19 @@ import type {
 const VOICE_ENABLE_HELP_ID = 'companion-voice-enable-help';
 const VOICE_DEVICE_HELP_ID = 'companion-voice-device-help';
 
+// ── Shared focus helper (R-2.6) ──────────────────────────────────────────────
+// A reset trigger unmounts the instant the value returns to its default, so
+// focus would fall to the document body. Move it to the row's own control
+// instead (the R-2.6 focus contract) — scheduled for after the commit unmounts
+// the trigger, so focus is never lost. Module-scoped twin of the panel's helper
+// (`CompanionSettingsPanel.tsx:83-87`); a shared util module would widen the
+// planned file set (R-4.4).
+const focusRowControl = (selector: string): void => {
+  window.requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>(selector)?.focus();
+  });
+};
+
 /** Human name for the system-default device option. */
 export const SYSTEM_DEFAULT_DEVICE_LABEL = 'System default';
 
@@ -209,7 +222,11 @@ export function modelAudioProbeDetail(
     : null;
 }
 
-/** The block's caption colour per state (text carries the state; never colour alone). */
+/**
+ * The block's state-ICON glyph colour per state (non-text UI chrome, floor 3:1).
+ * The sentence itself is the theme text token (`fg.default`); the state is
+ * carried by word + icon + tint — never colour alone.
+ */
 export function modelAudioRowColor(state: ModelAudioReadinessRow['state']): string {
   switch (state) {
     case 'ready':
@@ -344,14 +361,6 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
         : modelAudioRow.state === 'unsupported'
           ? LuCircleX
           : LuTriangleAlert;
-  const modelAudioIconColor =
-    modelAudioRow.state === 'ready'
-      ? 'status.success'
-      : modelAudioRow.state === 'unknown'
-        ? 'status.error'
-        : modelAudioRow.state === 'checking'
-          ? 'fg.muted'
-          : 'status.warning';
 
   // ── DR-10 — one persistent polite live region for settings changes ──────────
   const [announcement, setAnnouncement] = useState('');
@@ -412,11 +421,27 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   // ── R-2.5 / R-2.6 — per-control resets (declared defaults) ─────────────────
   const handleResetVoiceEnable = useCallback(() => {
     handleEnableChange(false);
+    // The trigger unmounts the instant the value returns to its default; move
+    // focus to the row's own control (the R-2.6 focus contract), never the
+    // document body. The enable switch is present in every voice state.
+    focusRowControl('[aria-label="Enable voice input"]');
   }, [handleEnableChange]);
 
   const handleResetDevice = useCallback(() => {
     setVoiceDeviceId('');
     setAnnouncement('Input device set to system default.');
+    // Focus the row's own control. The reset renders whenever a device id is
+    // persisted (`selectedId !== null`) while the select is disabled in
+    // `checking` / `no-device` / `unavailable`; a disabled control cannot take
+    // focus, so pick the first target that exists and is not disabled.
+    const select = document.querySelector<HTMLSelectElement>(
+      '[data-testid="companion-voice-device-select"]',
+    );
+    focusRowControl(
+      select && !select.disabled
+        ? '[data-testid="companion-voice-device-select"]'
+        : '[data-testid="companion-voice-device-row"]',
+    );
   }, [setVoiceDeviceId]);
 
   return (
@@ -476,7 +501,7 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
           <HStack justify="space-between" align="flex-start" gap={2}>
             <VStack align="start" gap={0} minW="0" flex={1}>
               <HStack gap={1} align="center">
-                <Icon as={modelAudioIcon} boxSize="14px" color={modelAudioIconColor} aria-hidden />
+                <Icon as={modelAudioIcon} boxSize="14px" color={modelAudioRowColor(modelAudioRow.state)} aria-hidden />
                 <Text fontSize="sm" fontWeight={600} color="fg.default">
                   Model audio status
                 </Text>
@@ -485,7 +510,7 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
                 data-testid="companion-voice-model-audio-status"
                 data-state={modelAudioRow.state}
                 fontSize="sm"
-                color={modelAudioRowColor(modelAudioRow.state)}
+                color="fg.default"
               >
                 {modelAudioRow.sentence}
               </Text>
@@ -538,7 +563,7 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
       {/* ── C3 — input device selection (DR-5) ────────────────────────────── */}
       {/* The `data-state` wrapper CONTAINS the setting row (the row root keeps the
           shared label/description/reset anatomy). */}
-      <Box data-testid="companion-voice-device-row" data-state={deviceView.state}>
+      <Box data-testid="companion-voice-device-row" data-state={deviceView.state} tabIndex={-1}>
         <SettingsSettingRow
           label="Input device"
           description={<span id={VOICE_DEVICE_HELP_ID}>{deviceView.help}</span>}

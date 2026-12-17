@@ -52,6 +52,7 @@ import {
 } from '@/shared/components/companion/VoiceInputSettings';
 import type { VoiceInputSettingsProps } from '@/shared/components/companion/VoiceInputSettings';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
+import { deriveSttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 import type { SttDeviceProbe } from '@/shared/components/companion/companionReadiness';
 
 // ── #2882 ST-7 pinned copy (R-7); re-pointed by #2914 ST-8 (one model-audio path) ──
@@ -181,6 +182,16 @@ describe('VoiceInputSettings — pure derivations (#2914 ST-3)', () => {
         deviceCount: 2,
       }).state,
     ).toBe('permission-denied');
+  });
+
+  it('derives `unavailable` for a null/malformed probe (fail-closed, never `no-device`)', () => {
+    // #3495 ST-2-GAP: the device-probe fail-closed rule had no seam receipt.
+    // Mutation that reddens this: return `no-device` for a null/malformed result
+    // — the fail-closed rule is lost and the arm reads `no-device`.
+    expect(deriveSttDeviceProbe({ checking: false, result: null }).state).toBe('unavailable');
+    expect(
+      deriveSttDeviceProbe({ checking: false, result: { devices: undefined } as never }).state,
+    ).toBe('unavailable');
   });
 });
 
@@ -487,6 +498,25 @@ describe('VoiceInputSettings — C3 device selection (#2914 ST-3)', () => {
     expect(screen.getByTestId('companion-voice-device-rescan')).toBeInTheDocument();
   });
 
+  it('unavailable: curated backend-unavailable copy + disabled select + Re-scan', () => {
+    // #3495 ST-2-GAP: the device `unavailable` state had no seam receipt.
+    // Mutation that reddens this: drop the `unavailable` branch of
+    // `deriveDeviceRowView` (falls through to `devices`) — the state/help/copy
+    // clauses redden.
+    renderSettings({
+      sttDevices: { state: 'unavailable', devices: [], selectedId: null, code: null },
+    });
+    expect(screen.getByTestId('companion-voice-device-row')).toHaveAttribute(
+      'data-state',
+      'unavailable',
+    );
+    expect(screen.getByTestId('companion-voice-device-row')).toHaveTextContent(
+      /Couldn't check your microphones — the Fredo backend is unavailable/,
+    );
+    expect(screen.getByTestId('companion-voice-device-select')).toBeDisabled();
+    expect(screen.getByTestId('companion-voice-device-rescan')).toBeInTheDocument();
+  });
+
   it('checking: disables the selector while the enumeration is in flight', () => {
     renderSettings({
       sttDevices: deviceProbe({ state: 'checking', devices: [], selectedId: null }),
@@ -575,6 +605,13 @@ describe('VoiceInputSettings — shared section language + resets (#3495 ST-2)',
     expect(
       screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
     ).toBeNull();
+    // F-1 (R-2.6): the trigger unmounts, so focus must move to the row's own
+    // control — never `document.body`. G-528: assert on the settled value.
+    // Reddening mutation: delete the `focusRowControl(...)` line from
+    // `handleResetVoiceEnable` -> `document.activeElement === document.body`.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText('Enable voice input'));
+    });
   });
 
   it('resets a non-default input device to system default and announces', async () => {
@@ -591,6 +628,21 @@ describe('VoiceInputSettings — shared section language + resets (#3495 ST-2)',
       'Input device set to system default.',
     );
     expect(screen.queryByRole('button', { name: 'Reset Input device to default' })).toBeNull();
+    // F-1 (R-2.6): focus lands on the row's own control — the enabled select
+    // (the `devices` probe keeps it enabled). Never `document.body`.
+    // Reddening mutation: delete the `focusRowControl(...)` line from
+    // `handleResetDevice` -> `document.activeElement === document.body`.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('companion-voice-device-select'));
+    });
+  });
+
+  it('harness: the post-unmount focus move has a working requestAnimationFrame (G-531)', () => {
+    // The two focus arms above depend on `window.requestAnimationFrame` being
+    // defined under this suite's jsdom. If this ever fails, those arms are a
+    // NAMED BLOCKER — never swap in a synchronous focus (that would stop proving
+    // the post-unmount behaviour).
+    expect(typeof window.requestAnimationFrame).toBe('function');
   });
 });
 
@@ -650,5 +702,31 @@ describe('VoiceInputSettings — DR-12 token + shared-primitive pins (#3495 ST-2
     expect(source).not.toContain('Streaming Zipformer');
     expect(source).not.toContain('MODEL_AUDIO_USE_LOCAL_LABEL');
     expect(source).not.toContain('VOICE_ENGINE_NAME');
+  });
+
+  it('moves focus only in the two reset handlers — never in handleEnableChange (F-1 invariant)', () => {
+    // Bounded source pin: the enable switch's `onCheckedChange` path must NOT
+    // move focus; only the two reset handlers do. Reddening mutation: move the
+    // `focusRowControl(...)` line into `handleEnableChange` — the two focus arms
+    // above would still pass, but this invariant pin reddens.
+    const start = source.indexOf('const handleEnableChange = useCallback(');
+    const end = source.indexOf('[setVoiceEnabled, listening, stop],');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(source.slice(start, end)).not.toContain('focusRowControl');
+  });
+
+  it('binds the model-audio state sentence to the theme text token (F-2 mechanism pin)', () => {
+    // Mechanism pin (NOT a ratio proof — the live ratio re-measurement is the
+    // tester's). Reddening mutation: revert the sentence to
+    // `color={modelAudioRowColor(modelAudioRow.state)}` — the bounded window no
+    // longer contains `fg.default`.
+    const at = source.indexOf('data-testid="companion-voice-model-audio-status"');
+    expect(at).toBeGreaterThan(-1);
+    const statusWindow = source.slice(at, at + 300);
+    expect(statusWindow).toContain('color="fg.default"');
+    expect(statusWindow).not.toContain('modelAudioRowColor');
+    // The exported `modelAudioRowColor` keeps a live call site (the state icon).
+    expect(source).toContain('color={modelAudioRowColor(modelAudioRow.state)}');
   });
 });
