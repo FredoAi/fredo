@@ -192,3 +192,28 @@
 ### #3470 testing round 1 — result
 
 - [ ] _(pending — the Tester appends probe findings here; do not pre-fill)_
+
+### #3471 — exploratory probes for the shared foundation
+
+> Rows E-29 .. E-30. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (E-28 was the last row read then; re-read before promoting). Probes, not gates.
+
+- [ ] E-29: **Anchored row focus and scroll under the new primitives.** Render a
+      `SettingsSettingRow` / `SettingsControlField` with an `anchorTestId` inside the intact
+      `SettingsSectionShell` and trigger the shell's anchor path (search-result activation in the
+      live app, or the shell unit harness). Observe: does the row scroll to the centre of the
+      content region, does the anchored root receive focus with `tabindex="-1"`, and is the focus
+      ring only painted in the keyboard (`:focus-visible`) world (no permanent ring on pointer
+      activation)? Does the anchor root stay OUT of the Tab order (the next Tab lands on the row's
+      control)?
+  - **Promote if:** the anchor lookup fails to find `[data-testid="<anchorTestId>"]`, focus lands
+    on `body`, the anchored root enters the Tab order, or a per-component outline override
+    suppresses the global ring.
+- [ ] E-30: **Reset confirm dialog edge paths.** In the ST-2 unit harness, open the
+      `SettingsResetButton` confirm dialog: press Esc, press Cancel, double-activate the confirm
+      button, and activate the trigger twice quickly. Observe: is `onReset` called exactly once
+      per confirmation, does focus return to the trigger on every close path (Esc / Cancel /
+      confirm), does a rapid double activation open only one dialog, and with
+      `prefers-reduced-motion` emulated does the dialog open with no fade/transition?
+  - **Promote if:** `onReset` fires on Esc/Cancel, double-fires on confirm, focus is lost to
+    `body`, two dialogs stack, or the dialog animates under the reduce preference.
