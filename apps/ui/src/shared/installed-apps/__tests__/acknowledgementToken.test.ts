@@ -11,13 +11,12 @@
  *   - TS:   `apps/ui/src/shared/installed-apps/types.ts`
  *     const `INSTALL_ACKNOWLEDGEMENT_TOKEN`
  *
- * The TS half is always asserted. The Rust file is landed by ST-1 on the same
- * spec branch; until ST-1's file is present in this checkout the cross-source
- * test is explicitly reported as skipped (never a silent pass), and it runs
- * automatically the moment the Rust file lands.
+ * The pin executes unconditionally: ST-1 landed `acknowledgement.rs` on the same
+ * spec branch (commit `ef879e4`, const at `acknowledgement.rs:62`), so both
+ * sources are read from the tree on every run — no skip path remains.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -34,8 +33,6 @@ const TS_CONST_PATTERN = /export\s+const\s+INSTALL_ACKNOWLEDGEMENT_TOKEN\s*=\s*'
 const RUST_CONST_PATTERN =
   /const\s+THIRD_PARTY_DISCLOSURE_ACKNOWLEDGEMENT\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]+)"/;
 
-const RUST_FILE_PRESENT = existsSync(RUST_ACKNOWLEDGEMENT_PATH);
-
 describe('#3463 ST-2 — the acknowledgement token literal (F-5)', () => {
   it('types.ts declares INSTALL_ACKNOWLEDGEMENT_TOKEN = third-party-insecure-v1', () => {
     expect(INSTALL_ACKNOWLEDGEMENT_TOKEN).toBe('third-party-insecure-v1');
@@ -46,11 +43,7 @@ describe('#3463 ST-2 — the acknowledgement token literal (F-5)', () => {
     expect(match![1]).toBe('third-party-insecure-v1');
   });
 
-  // Explicit, named skip ONLY while ST-1's Rust file is not yet on the branch;
-  // once it is, this test reads both sources and asserts equality (F-5).
-  const crossSourceIt = RUST_FILE_PRESENT ? it : it.skip;
-
-  crossSourceIt(
+  it(
     'cross-source pin: acknowledgement.rs THIRD_PARTY_DISCLOSURE_ACKNOWLEDGEMENT equals types.ts INSTALL_ACKNOWLEDGEMENT_TOKEN',
     () => {
       const tsSource = readFileSync(TS_TYPES_PATH, 'utf8');

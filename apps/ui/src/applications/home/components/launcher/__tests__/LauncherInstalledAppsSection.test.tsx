@@ -42,6 +42,7 @@ import {
   installedAppEntryAccessibleName,
 } from '../LauncherInstalledAppsSection';
 import { INSTALL_REFUSAL_COPY } from '@/shared/installed-apps/refusals';
+import type { InstalledAppOpenOutcome } from '@/shared/installed-apps/types';
 
 function entry(over: Partial<InstalledAppEntry> = {}): InstalledAppEntry {
   return {
@@ -61,7 +62,7 @@ function entry(over: Partial<InstalledAppEntry> = {}): InstalledAppEntry {
 beforeEach(() => {
   storeMock.entries = [];
   storeMock.refresh = vi.fn(async () => {});
-  clientMock.open = vi.fn(async () => {});
+  clientMock.open = vi.fn(async () => 'opened' as InstalledAppOpenOutcome);
 });
 
 afterEach(cleanup);
@@ -109,8 +110,8 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     let release: (() => void) | undefined;
     clientMock.open = vi.fn(
       () =>
-        new Promise<void>((resolve) => {
-          release = () => resolve();
+        new Promise<InstalledAppOpenOutcome>((resolve) => {
+          release = () => resolve('opened');
         }),
     );
 
@@ -133,7 +134,7 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     clientMock.open = vi
       .fn()
       .mockRejectedValueOnce({ code: 'integrity_mismatch', detail: 'main.js changed' })
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce('opened');
 
     renderWithChakra(<LauncherInstalledAppsSection query="" />);
 
