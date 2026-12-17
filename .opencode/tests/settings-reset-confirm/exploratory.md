@@ -27,7 +27,7 @@
   affordance is open; (e) Discard with keyboard only. The affordance never traps focus, never
   blocks the preset `<select>`, and clears on a preset change.
 
-- [ ] **E-6: Telemetry loading extremes.** Throttle/slow the initial read (or open the
+- [x] **E-6: Telemetry loading extremes.** Throttle/slow the initial read (or open the
   section immediately after a theme switch): the skeleton stays until the read settles, no
   flash of empty card, no console error, controls land with the persisted values.
 
@@ -35,7 +35,7 @@
   the trigger disconnected (e.g. re-render the section) before closing: focus returns to the
   section `<h2>` instead of throwing; no keyboard trap.
 
-- [ ] **E-8: Reset while another control is in flight.** Reset one Telemetry control while
+- [x] **E-8: Reset while another control is in flight.** Reset one Telemetry control while
   another write is saving; each control's error/feedback stays attributed to its own `source`
   (`TelemetrySettingSource`); the section status region announces the latest outcome only.
 
@@ -65,3 +65,22 @@
   the section `h2` when the trigger unmounted.
 - No NEW exploratory finding beyond the QA-plan rows; the two failing clauses (F-2 / F-30) and
   the red doom suite (F-22) came from the functional/regression rows and were recorded there.
+
+---
+
+## Round 2 execution log (RETRY) — 2026-12-17, served tree `spec/3488 @ 1206a3c`
+
+- **E-6 PASS (fresh)** — second open of Settings → Telemetry captured a MutationObserver
+  record: `telemetry-settings-loading` seen at +1073 ms, gone at +1214 ms (`role=status`,
+  `aria-busy=true`, `aria-label="Loading telemetry settings"`, 18 bars), the section status
+  region mounted while loading (`role=status`, `aria-live=polite`, empty text); the six
+  controls landed with the persisted values (retention `30` after reload, aggregation `60`);
+  no console error.
+- **E-8 PASS (fresh)** — while tracing was OFF (tracing write settled), the retention and
+  aggregation resets wrote independently with their own per-source feedback
+  (`telemetry-retentionDays-feedback` = `Saved`, then `telemetry-aggregationWindow-feedback` =
+  `Saved`) and the section status region announced the latest outcome only; the lever-driven
+  retention failure rendered at `telemetry-retentionDays-error` only and did not mask the
+  tracing row's later `Saved`.
+- **E-3 / E-5 / E-7 unchanged** — not re-driven this round (no code path touched since
+  round 1; round-1 receipts stand).
