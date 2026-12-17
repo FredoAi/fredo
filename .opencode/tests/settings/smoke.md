@@ -142,3 +142,25 @@
 ### #3470 testing round 1 — result
 
 - [ ] _(pending — the Tester records the round verdict + per-row evidence here; do not pre-fill)_
+
+### #3471 — smoke quick paths for the shared foundation
+
+> Rows S-23 .. S-24. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (S-22 was the last row read then; re-read before promoting). Foundation detail is in
+> `functional.md` F-90 .. F-104 and the About › Credits quick paths in
+> `.opencode/tests/settings-credits/smoke.md` S-9 .. S-10.
+
+- [ ] S-23: **Foundation unit quick path.** Run
+      `pnpm --filter @fredo/ui test:run src/applications/settings-app/components/__tests__/SettingsSectionPrimitives.test.tsx src/applications/settings-app/components/__tests__/SettingsSectionStates.test.tsx src/applications/settings/__tests__/settingsService.test.ts src/applications/settings-app/__tests__/settingsCatalog.test.ts`
+      via `run-exitcode.ps1`.
+  **Expected:** `EXITCODE=0`; each file is named in the output with its `Tests N passed` count
+  (a "no test files found" green is a FAILED DRIVE — record it, never a PASS); the new exports are
+  importable (Namespace Block check F-91 green).
+- [ ] S-24: **Live Settings window still opens with the foundation mounted.** Boot the isolated
+  dev env, open Settings from the launcher tile (`div#fredo-launcher-grid [role="button"][aria-label="Settings"]`,
+  count exactly 1), click `settings-nav-credits`, then read `tauri_webview_dom_snapshot` and
+  `tauri_read_logs(source="console", lines=50)`.
+  **Expected:** the Settings window renders with the grouped sidebar; `credits-settings` renders
+  on the shared primitives (h2 carries `settings-section-title`, four `h3` groups, six entries);
+  the console shows no `Error:`/`Uncaught`/`Maximum update depth exceeded`; screenshot succeeds.
+  An unrelated pre-existing console error is disclosed, never attributed to this slice.
