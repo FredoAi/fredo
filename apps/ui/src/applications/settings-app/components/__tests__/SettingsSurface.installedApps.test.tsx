@@ -20,7 +20,14 @@ import { LuActivity } from 'react-icons/lu';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 const registryState = vi.hoisted(() => ({
-  features: [] as Array<{ id: string; name: string; icon?: unknown; hasSettings: boolean; renderSettings: () => unknown }>,
+  features: [] as Array<{
+    id: string;
+    name: string;
+    icon?: unknown;
+    hasSettings?: boolean;
+    renderSettings?: () => unknown;
+    settingsContribution?: unknown;
+  }>,
 }));
 
 vi.mock('@/applications/applicationRegistry', () => ({
@@ -28,7 +35,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
   dedupeByApplicationId: (features: Array<{ id: string }>) => features,
 }));
 
-vi.mock('@/applications/theming', () => ({ ThemingSettings: () => <div data-testid="theming-settings" /> }));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -88,14 +94,23 @@ describe('#3147 ST-6 — Installed applications static section wiring (grouped s
     expect(applicationsGroup).toContainElement(screen.getByTestId('settings-nav-installed-apps'));
   });
 
-  it('stays static (never discovered) when a registry feature exposes settings', () => {
+  it('stays static (never a contribution) when a registry feature declares a section contribution', () => {
     registryState.features = [
       {
         id: 'terminal',
         name: 'Terminal',
         icon: LuActivity,
-        hasSettings: true,
-        renderSettings: () => <div data-testid="terminal-settings" />,
+        hasSettings: false,
+        settingsContribution: {
+          id: 'terminal.defaults',
+          title: 'Terminal',
+          group: 'applications',
+          placement: 'section',
+          order: 0,
+          keywords: [],
+          saveSemantics: 'immediate',
+          render: () => <div data-testid="terminal-settings" />,
+        },
       },
     ];
     renderWithChakra(<SettingsSurface />);
@@ -103,9 +118,9 @@ describe('#3147 ST-6 — Installed applications static section wiring (grouped s
     const applicationsGroup = screen.getByTestId('settings-group-applications');
     const installed = screen.getByTestId('settings-nav-installed-apps');
     const sublist = screen.getByTestId('settings-app-settings-sublist');
-    const terminal = screen.getByTestId('settings-nav-terminal');
+    const terminal = screen.getByTestId('settings-nav-terminal.defaults');
 
-    // Static rows precede the sub-list, which precedes the discovered rows.
+    // Static rows precede the sub-list, which precedes the contribution rows.
     expect(installed.compareDocumentPosition(sublist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(sublist.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(applicationsGroup).toContainElement(installed);

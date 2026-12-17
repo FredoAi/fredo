@@ -7,15 +7,20 @@
  *    rows placed in exactly one group each (preserved ids/labels/testids);
  *  - R-1.6/R-3.1 retired/conditional labels: no `Fredo Setup`, no `Applications`
  *    heading, no heading element inside the sidebar;
- *  - QA Q-23/Q-24 registry-stub seam (stubbing `getApplications` and
- *    `dedupeByApplicationId` exactly as the shipped zero-section suite does):
- *    zero discovered contributors, non-contributing features
- *    (`hasSettings === false` with `renderSettings`, `hasSettings === true`
- *    without `renderSettings`), duplicate ids (first-wins), and registry-order
- *    discovered rows under the Applications group's "Application settings"
- *    sub-list — production supplies the live registry;
- *  - R-3.2 discovered pages render `renderSettings()` with a shell-owned `<h2>`;
- *    `theming` stays a direct in-section mount inside Appearance (no nav row).
+ *  - QA Q-23/Q-24 registry-stub seam (stubbing `getApplications` exactly as the
+ *    shipped zero-section suite does): zero contributors, non-contributing
+ *    features (`hasSettings === false` with `renderSettings`, `hasSettings ===
+ *    true` without `renderSettings`), duplicate contribution ids (first-wins),
+ *    and resolver-order section contributions under the Applications group's
+ *    "Application settings" sub-list — production supplies the live registry;
+ *  - R-3.2 section contributions render `render()` with a shell-owned `<h2>`
+ *    naming the contribution; `theming` is an in-section contribution inside
+ *    Appearance (no nav row).
+ *
+ * #3489 ST-5 re-cut: fixtures declare `settingsContribution` descriptors with
+ * the `settings-nav-<contribution.id>` testids; the retired legacy-only
+ * discovery predicate and the direct theming mount are replaced by the
+ * declarative contract and the in-section `theming.appearance` contribution.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -30,6 +35,7 @@ interface RegistryFeature {
   icon?: unknown;
   hasSettings?: boolean;
   renderSettings?: () => unknown;
+  settingsContribution?: unknown;
 }
 
 const registryState = vi.hoisted(() => ({
@@ -51,9 +57,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 }));
 
 // ── Section stubs — the shell composition is under test, not section internals ──
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -120,13 +123,50 @@ function makeContributor(
   id: string,
   name: string,
   testId: string,
+  contributionId = `${id}.panel`,
+  order = 0,
 ): RegistryFeature {
   return {
     id,
     name,
     icon: LuActivity,
-    hasSettings: true,
-    renderSettings: () => <div data-testid={testId} />,
+    hasSettings: false,
+    settingsContribution: {
+      id: contributionId,
+      title: name,
+      group: 'applications',
+      placement: 'section',
+      order,
+      keywords: [],
+      saveSemantics: 'immediate',
+      render: () => <div data-testid={testId} />,
+    },
+  };
+}
+
+function makeInSectionContributor(
+  id: string,
+  name: string,
+  testId: string,
+  targetSectionId: string,
+  contributionId = `${id}.panel`,
+): RegistryFeature {
+  return {
+    id,
+    name,
+    icon: LuActivity,
+    hasSettings: false,
+    settingsContribution: {
+      id: contributionId,
+      title: name,
+      group: 'general',
+      placement: 'in-section',
+      targetSectionId,
+      order: 0,
+      keywords: [],
+      saveSemantics: 'immediate',
+      render: () => <div data-testid={testId} />,
+    },
   };
 }
 
@@ -201,8 +241,8 @@ describe('SettingsSurface — registry-stub seam (Q-23, Q-24)', () => {
     renderWithChakra(<SettingsSurface />);
 
     expect(screen.queryByTestId('settings-app-settings-sublist')).toBeNull();
-    expect(screen.queryByTestId('settings-nav-terminal')).toBeNull();
-    expect(screen.queryByTestId('settings-nav-database-client')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-terminal.defaults')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-database-client.preferences')).toBeNull();
 
     expect(groupContainerTestIds()).toEqual(GROUP_ORDER.map((id) => `settings-group-${id}`));
     for (const groupId of GROUP_ORDER) {
@@ -236,9 +276,9 @@ describe('SettingsSurface — registry-stub seam (Q-23, Q-24)', () => {
     expect(groupContainerTestIds()).toHaveLength(5);
   });
 
-  it('Q-23 predicate filter: only hasSettings===true with a renderSettings function contribute, in registry order', () => {
+  it('Q-23 predicate filter: declarative contributions and legacy-shaped apps contribute, in resolver order', () => {
     registryState.features = [
-      makeContributor('database-client', 'SQL Studio', 'database-client-settings'),
+      makeContributor('database-client', 'SQL Studio', 'database-client-settings', 'database-client.preferences', 0),
       {
         id: 'theming',
         name: 'Theming',
@@ -246,17 +286,17 @@ describe('SettingsSurface — registry-stub seam (Q-23, Q-24)', () => {
         renderSettings: () => <div data-testid="theming-discovered" />,
       },
       { id: 'broken', name: 'Broken', hasSettings: true },
-      makeContributor('terminal', 'Terminal', 'terminal-settings'),
+      makeContributor('terminal', 'Terminal', 'terminal-settings', 'terminal.defaults', 1),
     ];
     renderWithChakra(<SettingsSurface />);
 
     // Static Applications rows strictly precede the "Application settings" sub-list,
-    // which precedes the discovered rows in registry order.
+    // which precedes the contribution rows in resolver order.
     expect(rowsInGroup('applications')).toEqual([
       'settings-nav-apps',
       'settings-nav-installed-apps',
-      'settings-nav-database-client',
-      'settings-nav-terminal',
+      'settings-nav-database-client.preferences',
+      'settings-nav-terminal.defaults',
     ]);
     const applicationsGroup = screen.getByTestId('settings-group-applications');
     const sublist = screen.getByTestId('settings-app-settings-sublist');
@@ -268,49 +308,50 @@ describe('SettingsSurface — registry-stub seam (Q-23, Q-24)', () => {
         .compareDocumentPosition(sublist) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      sublist.compareDocumentPosition(screen.getByTestId('settings-nav-database-client')) &
+      sublist.compareDocumentPosition(screen.getByTestId('settings-nav-database-client.preferences')) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByTestId('settings-nav-database-client')).toHaveTextContent('SQL Studio');
-    expect(screen.getByTestId('settings-nav-terminal')).toHaveTextContent('Terminal');
+    expect(screen.getByTestId('settings-nav-database-client.preferences')).toHaveTextContent('SQL Studio');
+    expect(screen.getByTestId('settings-nav-terminal.defaults')).toHaveTextContent('Terminal');
 
     // Non-contributors never produce a row.
     expect(screen.queryByTestId('settings-nav-theming')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-theming.appearance')).toBeNull();
     expect(screen.queryByTestId('settings-nav-broken')).toBeNull();
   });
 
   it('Q-23 first-wins dedupe: a duplicate feature id yields ONE row, labelled by the first registration', () => {
     registryState.features = [
-      makeContributor('terminal', 'Terminal', 'terminal-settings'),
-      makeContributor('terminal', 'Terminal duplicate', 'terminal-duplicate-settings'),
-      makeContributor('database-client', 'SQL Studio', 'database-client-settings'),
+      makeContributor('terminal', 'Terminal', 'terminal-settings', 'terminal.defaults', 1),
+      makeContributor('terminal', 'Terminal duplicate', 'terminal-duplicate-settings', 'terminal.defaults', 1),
+      makeContributor('database-client', 'SQL Studio', 'database-client-settings', 'database-client.preferences', 0),
     ];
     renderWithChakra(<SettingsSurface />);
 
-    // Dedupe first-wins: exactly one terminal row, in registry order.
-    expect(screen.getAllByTestId('settings-nav-terminal')).toHaveLength(1);
-    expect(screen.getByTestId('settings-nav-terminal')).toHaveTextContent('Terminal');
-    expect(screen.getByTestId('settings-nav-terminal')).not.toHaveTextContent('duplicate');
+    // First-wins on the duplicate contribution id: exactly one terminal row.
+    expect(screen.getAllByTestId('settings-nav-terminal.defaults')).toHaveLength(1);
+    expect(screen.getByTestId('settings-nav-terminal.defaults')).toHaveTextContent('Terminal');
+    expect(screen.getByTestId('settings-nav-terminal.defaults')).not.toHaveTextContent('duplicate');
     expect(rowsInGroup('applications')).toEqual([
       'settings-nav-apps',
       'settings-nav-installed-apps',
-      'settings-nav-terminal',
-      'settings-nav-database-client',
+      'settings-nav-database-client.preferences',
+      'settings-nav-terminal.defaults',
     ]);
     // Selecting the deduped row renders the FIRST feature's settings output.
-    fireEvent.click(screen.getByTestId('settings-nav-terminal'));
+    fireEvent.click(screen.getByTestId('settings-nav-terminal.defaults'));
     expect(screen.getByTestId('terminal-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('terminal-duplicate-settings')).toBeNull();
   });
 
-  it('R-3.2 discovered rows mount renderSettings() with a shell-owned heading naming the feature', () => {
+  it('R-3.2 section contributions mount render() with a shell-owned heading naming the contribution', () => {
     registryState.features = [
-      makeContributor('database-client', 'SQL Studio', 'database-client-settings'),
-      makeContributor('terminal', 'Terminal', 'terminal-settings'),
+      makeContributor('database-client', 'SQL Studio', 'database-client-settings', 'database-client.preferences', 0),
+      makeContributor('terminal', 'Terminal', 'terminal-settings', 'terminal.defaults', 1),
     ];
     renderWithChakra(<SettingsSurface />);
 
-    fireEvent.click(screen.getByTestId('settings-nav-terminal'));
+    fireEvent.click(screen.getByTestId('settings-nav-terminal.defaults'));
     expect(screen.getByTestId('terminal-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('companion-settings')).toBeNull();
     const terminalHeading = screen.getByTestId('settings-section-heading');
@@ -318,37 +359,42 @@ describe('SettingsSurface — registry-stub seam (Q-23, Q-24)', () => {
     expect(terminalHeading).toHaveTextContent('Terminal');
     expect(screen.getByTestId('settings-section-region')).toHaveAttribute(
       'aria-labelledby',
-      'terminal-section-heading',
+      'terminal.defaults-section-heading',
+    );
+    expect(screen.getByTestId('settings-contribution-terminal.defaults')).toHaveAttribute(
+      'data-placement',
+      'section',
     );
 
-    fireEvent.click(screen.getByTestId('settings-nav-database-client'));
+    fireEvent.click(screen.getByTestId('settings-nav-database-client.preferences'));
     expect(screen.getByTestId('database-client-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('terminal-settings')).toBeNull();
     expect(screen.getByTestId('settings-section-heading')).toHaveTextContent('SQL Studio');
   });
 
-  it('R-3.2 theming stays a direct in-section mount inside Appearance and never becomes a nav row', () => {
+  it('R-3.2 theming is an in-section contribution inside Appearance and never becomes a nav row', () => {
     registryState.features = [
-      {
-        id: 'theming',
-        name: 'Theming',
-        icon: LuActivity,
-        hasSettings: false,
-        renderSettings: () => <div data-testid="theming-discovered" />,
-      },
-      makeContributor('terminal', 'Terminal', 'terminal-settings'),
+      makeInSectionContributor('theming', 'Theming', 'theming-settings', 'appearance', 'theming.appearance'),
+      makeContributor('terminal', 'Terminal', 'terminal-settings', 'terminal.defaults', 1),
     ];
     renderWithChakra(<SettingsSurface />);
 
-    // No nav row for theming; only the genuine contributor is discovered.
+    // No nav row for theming; only the section contribution is a nav row.
     expect(screen.queryByTestId('settings-nav-theming')).toBeNull();
-    expect(screen.getByTestId('settings-nav-terminal')).toBeInTheDocument();
+    expect(screen.queryByTestId('settings-nav-theming.appearance')).toBeNull();
+    expect(screen.getByTestId('settings-nav-terminal.defaults')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('settings-nav-appearance'));
-    // Appearance mounts BackgroundSettings then ThemingSettings in-section; the
-    // filtered-out theming feature's renderSettings output never mounts.
+    // Appearance mounts BackgroundSettings then the in-section theming contribution.
     expect(screen.getByTestId('background-settings')).toBeInTheDocument();
-    expect(screen.getByTestId('theming-settings')).toBeInTheDocument();
+    const wrapper = screen.getByTestId('settings-contribution-theming.appearance');
+    expect(wrapper).toHaveAttribute('data-placement', 'in-section');
+    expect(wrapper).toContainElement(screen.getByTestId('theming-settings'));
+    expect(
+      screen
+        .getByTestId('background-settings')
+        .compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByTestId('theming-discovered')).toBeNull();
     expect(screen.getByTestId('settings-section-heading')).toHaveTextContent('Appearance');
   });

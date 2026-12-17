@@ -33,8 +33,9 @@ const registryState = vi.hoisted(() => ({
     id: string;
     name: string;
     icon?: unknown;
-    hasSettings: boolean;
-    renderSettings: () => unknown;
+    hasSettings?: boolean;
+    renderSettings?: () => unknown;
+    settingsContribution?: unknown;
   }>,
 }));
 
@@ -43,7 +44,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
   dedupeByApplicationId: (features: Array<{ id: string }>) => features,
 }));
 
-vi.mock('@/applications/theming', () => ({ ThemingSettings: () => <div data-testid="theming-settings" /> }));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -115,14 +115,23 @@ describe('#3206 ST-3 — Credits is the last static Settings section', () => {
     ).toBeTruthy();
   });
 
-  it('stays the last nav row when discovered app settings render under Applications', () => {
+  it('stays the last nav row when section contributions render under Applications', () => {
     registryState.features = [
       {
         id: 'wireframe',
         name: 'Wireframe',
         icon: LuFileText,
-        hasSettings: true,
-        renderSettings: () => <div data-testid="wireframe-settings" />,
+        hasSettings: false,
+        settingsContribution: {
+          id: 'wireframe.panel',
+          title: 'Wireframe',
+          group: 'applications',
+          placement: 'section',
+          order: 0,
+          keywords: [],
+          saveSemantics: 'immediate',
+          render: () => <div data-testid="wireframe-settings" />,
+        },
       },
     ];
     renderWithChakra(<SettingsSurface />);
@@ -130,10 +139,10 @@ describe('#3206 ST-3 — Credits is the last static Settings section', () => {
     const credits = screen.getByTestId('settings-nav-credits');
     const applicationsGroup = screen.getByTestId('settings-group-applications');
     const sublist = screen.getByTestId('settings-app-settings-sublist');
-    const discovered = screen.getByTestId('settings-nav-wireframe');
+    const discovered = screen.getByTestId('settings-nav-wireframe.panel');
 
     // Applications group (static rows → "Application settings" sub-list →
-    // discovered rows) precedes the About group's Credits row.
+    // contribution rows) precedes the About group's Credits row.
     expect(applicationsGroup).toContainElement(sublist);
     expect(applicationsGroup).toContainElement(discovered);
     expect(sublist).toHaveTextContent('Application settings');

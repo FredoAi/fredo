@@ -31,7 +31,14 @@ import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 
 // ── Registry stub (vi.hoisted so the factory can read mutable per-test state) ──
 const registryState = vi.hoisted(() => ({
-  features: [] as Array<{ id: string; name: string; icon?: unknown; hasSettings?: boolean; renderSettings?: () => unknown }>,
+  features: [] as Array<{
+    id: string;
+    name: string;
+    icon?: unknown;
+    hasSettings?: boolean;
+    renderSettings?: () => unknown;
+    settingsContribution?: unknown;
+  }>,
 }));
 
 vi.mock('@/applications/applicationRegistry', () => ({
@@ -49,9 +56,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 }));
 
 // ── Section stubs — the shell must compile the composition, not the sections ──
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -104,14 +108,23 @@ describe('#2868 ST-1 — SettingsSurface zero-section affordance (AC-3 / R-3c)',
     expect(screen.getByTestId('companion-settings')).toBeInTheDocument();
   });
 
-  it('renders the "Application settings" sub-list + one nav item per settings-exposing feature (positive control)', () => {
+  it('renders the "Application settings" sub-list + one nav item per settings-contributing app (positive control)', () => {
     registryState.features = [
       {
         id: 'wireframe',
         name: 'Wireframe',
         icon: LuActivity,
-        hasSettings: true,
-        renderSettings: () => <div data-testid="wireframe-settings" />,
+        hasSettings: false,
+        settingsContribution: {
+          id: 'wireframe.panel',
+          title: 'Wireframe',
+          group: 'applications',
+          placement: 'section',
+          order: 0,
+          keywords: [],
+          saveSemantics: 'immediate',
+          render: () => <div data-testid="wireframe-settings" />,
+        },
       },
     ];
 
@@ -123,7 +136,7 @@ describe('#2868 ST-1 — SettingsSurface zero-section affordance (AC-3 / R-3c)',
     expect(sublist).toHaveTextContent('Application settings');
     expect(applicationsGroup).toContainElement(sublist);
 
-    const navButton = screen.getByTestId('settings-nav-wireframe');
+    const navButton = screen.getByTestId('settings-nav-wireframe.panel');
     expect(navButton.tagName).toBe('BUTTON');
     expect(navButton).toHaveTextContent('Wireframe');
     expect(applicationsGroup).toContainElement(navButton);

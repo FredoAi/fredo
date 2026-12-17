@@ -48,11 +48,13 @@ const SIDEBAR_CODE = stripComments(SIDEBAR_SOURCE);
 
 const DISCOVERED: readonly SettingsDiscoveredEntry[] = [
   {
-    id: 'terminal',
+    id: 'terminal.defaults',
     label: 'Terminal',
     icon: LuActivity,
-    order: 2,
-    testId: 'settings-nav-terminal',
+    order: 1,
+    group: 'applications',
+    placement: 'section',
+    testId: 'settings-nav-terminal.defaults',
     heading: 'shell',
     keywords: [],
     settingLabels: [],

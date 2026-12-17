@@ -35,26 +35,30 @@ import type { SettingsSidebarProps } from '../SettingsSidebar';
 
 afterEach(cleanup);
 
-/** Discovered fixture mirroring the shipped legacy contributors (registry order). */
+/** Discovered fixture mirroring the shipped section contributions (resolver order). */
 const DISCOVERED: readonly SettingsDiscoveredEntry[] = [
   {
-    id: 'database-client',
+    id: 'database-client.preferences',
     label: 'SQL Studio',
     icon: LuAppWindow,
-    order: 2,
-    testId: 'settings-nav-database-client',
+    order: 0,
+    group: 'applications',
+    placement: 'section',
+    testId: 'settings-nav-database-client.preferences',
     heading: 'shell',
-    keywords: [],
+    keywords: ['sql', 'database', 'query', 'row limit', 'page size', 'destructive'],
     settingLabels: [],
   },
   {
-    id: 'terminal',
+    id: 'terminal.defaults',
     label: 'Terminal',
     icon: LuActivity,
-    order: 3,
-    testId: 'settings-nav-terminal',
+    order: 1,
+    group: 'applications',
+    placement: 'section',
+    testId: 'settings-nav-terminal.defaults',
     heading: 'shell',
-    keywords: [],
+    keywords: ['session', 'shell', 'working directory', 'terminal default', 'pty'],
     settingLabels: [],
   },
 ];
@@ -185,8 +189,8 @@ describe('SettingsSidebar — idle mode: grouped IA (R-1.1, R-1.2, R-1.6, R-3.3,
 
     const installed = within(apps).getByTestId('settings-nav-installed-apps');
     const sublist = within(apps).getByTestId('settings-app-settings-sublist');
-    const sqlStudio = within(apps).getByTestId('settings-nav-database-client');
-    const terminal = within(apps).getByTestId('settings-nav-terminal');
+    const sqlStudio = within(apps).getByTestId('settings-nav-database-client.preferences');
+    const terminal = within(apps).getByTestId('settings-nav-terminal.defaults');
 
     expect(sublist).toHaveTextContent('Application settings');
     expect(sublist.tagName).toBe('P');
@@ -201,8 +205,8 @@ describe('SettingsSidebar — idle mode: grouped IA (R-1.1, R-1.2, R-1.6, R-3.3,
     // Discovered rows never leak into another group.
     for (const id of ['general', 'companion', 'agent-data', 'about']) {
       const group = screen.getByTestId(`settings-group-${id}`);
-      expect(within(group).queryByTestId('settings-nav-database-client')).toBeNull();
-      expect(within(group).queryByTestId('settings-nav-terminal')).toBeNull();
+      expect(within(group).queryByTestId('settings-nav-database-client.preferences')).toBeNull();
+      expect(within(group).queryByTestId('settings-nav-terminal.defaults')).toBeNull();
     }
   });
 
@@ -210,8 +214,8 @@ describe('SettingsSidebar — idle mode: grouped IA (R-1.1, R-1.2, R-1.6, R-3.3,
     renderWithChakra(<SettingsSidebar {...baseProps({ discoveredSections: [] })} />);
 
     expect(screen.queryByTestId('settings-app-settings-sublist')).toBeNull();
-    expect(screen.queryByTestId('settings-nav-database-client')).toBeNull();
-    expect(screen.queryByTestId('settings-nav-terminal')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-database-client.preferences')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-terminal.defaults')).toBeNull();
     expect(screen.getByTestId('settings-nav-apps')).toBeInTheDocument();
     expect(screen.getByTestId('settings-nav-installed-apps')).toBeInTheDocument();
   });
@@ -367,10 +371,10 @@ describe('SettingsSidebar — filtered mode (R-2.2)', () => {
 
     expect(screen.getByTestId('settings-group-applications')).toBeInTheDocument();
     expect(screen.getByTestId('settings-app-settings-sublist')).toHaveTextContent('Application settings');
-    const result = screen.getByTestId('settings-search-result-terminal');
+    const result = screen.getByTestId('settings-search-result-terminal.defaults');
     expect(result).toHaveAccessibleName('Terminal');
-    expect(screen.queryByTestId('settings-search-setting-terminal-0')).toBeNull();
-    expect(screen.queryByTestId('settings-nav-terminal')).toBeNull();
+    expect(screen.queryByTestId('settings-search-setting-terminal.defaults-0')).toBeNull();
+    expect(screen.queryByTestId('settings-nav-terminal.defaults')).toBeNull();
   });
 
   it('orders static Applications matches before the sub-list label and discovered matches (query "a")', () => {
@@ -382,7 +386,7 @@ describe('SettingsSidebar — filtered mode (R-2.2)', () => {
     const appsResult = within(apps).getByTestId('settings-search-result-apps');
     const installedResult = within(apps).getByTestId('settings-search-result-installed-apps');
     const sublist = within(apps).getByTestId('settings-app-settings-sublist');
-    const terminalResult = within(apps).getByTestId('settings-search-result-terminal');
+    const terminalResult = within(apps).getByTestId('settings-search-result-terminal.defaults');
 
     expect(appsResult.compareDocumentPosition(installedResult) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(installedResult.compareDocumentPosition(sublist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -526,8 +530,8 @@ describe('SettingsSidebar — keyboard model and semantics (R-2.6, R-4.4)', () =
       'settings-nav-postgres',
       'settings-nav-apps',
       'settings-nav-installed-apps',
-      'settings-nav-database-client',
-      'settings-nav-terminal',
+      'settings-nav-database-client.preferences',
+      'settings-nav-terminal.defaults',
       'settings-nav-credits',
     ]);
   });

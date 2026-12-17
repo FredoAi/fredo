@@ -12,17 +12,21 @@
  *    LAYOUT_NAV_ID; `installed-apps` → InstalledAppsSettings; `credits` →
  *    CreditsSettings), the previous pane unmounts, and the single padded
  *    `settings-section-region` holds the mounted content;
- *  - R-3.2 / Q-22 (structure, stubbed): the legacy
- *    `hasSettings` + `renderSettings()` contributors render as rows under the
- *    Applications group's "Application settings" sub-list after the static
- *    rows, in registry order, and each renders its `renderSettings()` output
- *    under a shell-owned heading;
+ *  - R-3.2 / Q-22 (structure, stubbed): the section contributions render as
+ *    rows under the Applications group's "Application settings" sub-list after
+ *    the static rows, in resolver order, and each renders its `render()` output
+ *    under a shell-owned heading; the theming contribution is in-section under
+ *    Appearance after BackgroundSettings;
  *  - R-3.1 / R-1.7 (#3487 ST-4, inverted per G-526): NO Save button and no
  *    save/footer testid node renders on any static or discovered section —
  *    every section applies immediately — plus source pins that the retired
- *    save plumbing is absent from `SettingsSurface.tsx` while the discovery
- *    filter, grouped sidebar, section shell and the
+ *    save plumbing is absent from `SettingsSurface.tsx` while the contribution
+ *    resolver wiring, grouped sidebar, section shell and the
  *    `export const SettingsSurface` non-vacuity guard are kept.
+ *
+ * #3489 ST-5 re-cut: fixtures declare `settingsContribution` descriptors and the
+ * retired legacy discovery filter source pin is replaced by the resolver wiring
+ * pin (the retired filter and the direct theming mount are asserted absent).
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -38,6 +42,7 @@ interface RegistryFeature {
   icon?: unknown;
   hasSettings?: boolean;
   renderSettings?: () => unknown;
+  settingsContribution?: unknown;
 }
 
 const registryState = vi.hoisted(() => ({
@@ -61,9 +66,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
 // ── Section stubs — one unique root testid per retained component ────────────
 vi.mock('@/shared/components/companion/CompanionSettingsPanel', () => ({
   CompanionSettingsPanel: () => <div data-testid="companion-settings-panel" />,
-}));
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
 }));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
@@ -107,7 +109,7 @@ const SECTION_MOUNTS = [
     nav: 'settings-nav-appearance',
     label: 'Appearance',
     heading: 'shell',
-    roots: ['background-settings', 'theming-settings'],
+    roots: ['background-settings'],
   },
   {
     nav: 'settings-nav-telemetry',
@@ -155,13 +157,48 @@ const SECTION_MOUNTS = [
 
 const ALL_SECTION_ROOTS = SECTION_MOUNTS.flatMap((mount) => mount.roots);
 
-function makeContributor(id: string, name: string, testId: string): RegistryFeature {
+function makeContributor(
+  id: string,
+  name: string,
+  testId: string,
+  contributionId = `${id}.panel`,
+  order = 0,
+): RegistryFeature {
   return {
     id,
     name,
     icon: LuActivity,
-    hasSettings: true,
-    renderSettings: () => <div data-testid={testId} />,
+    hasSettings: false,
+    settingsContribution: {
+      id: contributionId,
+      title: name,
+      group: 'applications',
+      placement: 'section',
+      order,
+      keywords: [],
+      saveSemantics: 'immediate',
+      render: () => <div data-testid={testId} />,
+    },
+  };
+}
+
+function makeThemingContribution(): RegistryFeature {
+  return {
+    id: 'theming',
+    name: 'Theming',
+    icon: LuActivity,
+    hasSettings: false,
+    settingsContribution: {
+      id: 'theming.appearance',
+      title: 'Theming',
+      group: 'general',
+      placement: 'in-section',
+      targetSectionId: 'appearance',
+      order: 0,
+      keywords: ['theme', 'accent'],
+      saveSemantics: 'immediate',
+      render: () => <div data-testid="theming-settings" />,
+    },
   };
 }
 
@@ -207,30 +244,28 @@ describe('SettingsSurface — retained component mount map (R-3.1, Q-21)', () =>
     },
   );
 
-  it('appearance composes BackgroundSettings then ThemingSettings in that DOM order', () => {
+  it('appearance composes BackgroundSettings then the in-section theming contribution in that DOM order', () => {
+    registryState.features = [makeThemingContribution()];
     renderWithChakra(<SettingsSurface />);
     fireEvent.click(screen.getByTestId('settings-nav-appearance'));
 
     const background = screen.getByTestId('background-settings');
-    const theming = screen.getByTestId('theming-settings');
+    const themingWrapper = screen.getByTestId('settings-contribution-theming.appearance');
+    expect(themingWrapper).toHaveAttribute('data-placement', 'in-section');
+    expect(themingWrapper).toContainElement(screen.getByTestId('theming-settings'));
     expect(
-      background.compareDocumentPosition(theming) & Node.DOCUMENT_POSITION_FOLLOWING,
+      background.compareDocumentPosition(themingWrapper) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 });
 
-describe('SettingsSurface — legacy discovery under Applications (R-3.2, Q-22 structure)', () => {
-  it('renders the discovered rows under the "Application settings" sub-list after the static Applications rows, in registry order', () => {
+describe('SettingsSurface — section contributions under Applications (R-3.2, Q-22 structure)', () => {
+  it('renders the section contributions under the "Application settings" sub-list after the static Applications rows, in resolver order', () => {
     registryState.features = [
-      makeContributor('database-client', 'SQL Studio', 'discovered-database-client-settings'),
-      // theming-shaped non-contributor (hasSettings=false + renderSettings): never a row.
-      {
-        id: 'theming',
-        name: 'Theming',
-        hasSettings: false,
-        renderSettings: () => <div data-testid="theming-discovered" />,
-      },
-      makeContributor('terminal', 'Terminal', 'discovered-terminal-settings'),
+      makeContributor('database-client', 'SQL Studio', 'discovered-database-client-settings', 'database-client.preferences', 0),
+      // in-section theming contribution (targets appearance): never a nav row.
+      makeThemingContribution(),
+      makeContributor('terminal', 'Terminal', 'discovered-terminal-settings', 'terminal.defaults', 1),
     ];
     renderWithChakra(<SettingsSurface />);
 
@@ -239,10 +274,10 @@ describe('SettingsSurface — legacy discovery under Applications (R-3.2, Q-22 s
     expect(sublist).toHaveTextContent('Application settings');
     const staticApplications = within(applicationsGroup).getByTestId('settings-nav-apps');
     const installed = within(applicationsGroup).getByTestId('settings-nav-installed-apps');
-    const sqlStudio = within(applicationsGroup).getByTestId('settings-nav-database-client');
-    const terminal = within(applicationsGroup).getByTestId('settings-nav-terminal');
+    const sqlStudio = within(applicationsGroup).getByTestId('settings-nav-database-client.preferences');
+    const terminal = within(applicationsGroup).getByTestId('settings-nav-terminal.defaults');
 
-    // Order: Apps → Installed applications → sub-list → discovered (registry order).
+    // Order: Apps → Installed applications → sub-list → contributions (resolver order).
     expect(
       staticApplications.compareDocumentPosition(installed) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -256,16 +291,16 @@ describe('SettingsSurface — legacy discovery under Applications (R-3.2, Q-22 s
       sqlStudio.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // Labels come from the feature names; the non-contributor never appears.
+    // Labels come from the contribution titles; the in-section contribution never appears.
     expect(sqlStudio).toHaveTextContent('SQL Studio');
     expect(terminal).toHaveTextContent('Terminal');
-    expect(screen.queryByTestId('settings-nav-theming')).toBeNull();
-    expect(screen.getAllByTestId(/^settings-nav-database-client$/)).toHaveLength(1);
-    expect(screen.getAllByTestId(/^settings-nav-terminal$/)).toHaveLength(1);
-    // Discovered rows live only under the Applications group.
+    expect(screen.queryByTestId('settings-nav-theming.appearance')).toBeNull();
+    expect(screen.getAllByTestId(/^settings-nav-database-client\.preferences$/)).toHaveLength(1);
+    expect(screen.getAllByTestId(/^settings-nav-terminal\.defaults$/)).toHaveLength(1);
+    // Section contribution rows live only under the Applications group.
     expect(screen.getByTestId('settings-group-about')).not.toContainElement(terminal);
 
-    // Each discovered row renders its renderSettings() output under a shell heading.
+    // Each contribution row renders its render() output under a shell heading.
     fireEvent.click(terminal);
     expect(screen.getByTestId('discovered-terminal-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('companion-settings-panel')).toBeNull();
@@ -281,8 +316,8 @@ describe('SettingsSurface — legacy discovery under Applications (R-3.2, Q-22 s
 describe('SettingsSurface — no save action or footer (R-3.1 / R-1.7, #3487 ST-4; inverted per G-526)', () => {
   it('renders no Save button and no save/footer testid node on any static or discovered section', () => {
     registryState.features = [
-      makeContributor('database-client', 'SQL Studio', 'discovered-database-client-settings'),
-      makeContributor('terminal', 'Terminal', 'discovered-terminal-settings'),
+      makeContributor('database-client', 'SQL Studio', 'discovered-database-client-settings', 'database-client.preferences', 0),
+      makeContributor('terminal', 'Terminal', 'discovered-terminal-settings', 'terminal.defaults', 1),
     ];
     const { container } = renderWithChakra(<SettingsSurface />);
 
@@ -309,13 +344,13 @@ describe('SettingsSurface — no save action or footer (R-3.1 / R-1.7, #3487 ST-
       ).toEqual({ saveButtons: 0, saveNodes: 0 });
     }
 
-    // Discovered application-settings contributors apply immediately — the
-    // retired save footer must not render for them either.
-    fireEvent.click(screen.getByTestId('settings-nav-terminal'));
+    // Section contributions apply immediately — the retired save footer must not
+    // render for them either.
+    fireEvent.click(screen.getByTestId('settings-nav-terminal.defaults'));
     expect(screen.getByTestId('discovered-terminal-settings')).toBeInTheDocument();
     expect(countSaveChrome()).toEqual({ saveButtons: 0, saveNodes: 0 });
 
-    fireEvent.click(screen.getByTestId('settings-nav-database-client'));
+    fireEvent.click(screen.getByTestId('settings-nav-database-client.preferences'));
     expect(screen.getByTestId('discovered-database-client-settings')).toBeInTheDocument();
     expect(countSaveChrome()).toEqual({ saveButtons: 0, saveNodes: 0 });
   });
@@ -325,15 +360,24 @@ describe('SettingsSurface — no save action or footer (R-3.1 / R-1.7, #3487 ST-
       resolve(process.cwd(), 'src/applications/settings-app/components/SettingsSurface.tsx'),
       'utf8',
     );
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
     // 1. Inverted pin (G-526): the retired save plumbing is ABSENT from the shell.
-    expect(source).not.toContain('SaveFooter');
-    expect(source).not.toContain('SettingsSaveProvider');
-    expect(source).not.toContain('useSettingsSave');
-    expect(source).not.toContain('SettingsSaveContext');
-    // 2. The legacy discovery filter is unchanged.
-    expect(source).toContain('dedupeByApplicationId(getApplications()).filter(');
-    expect(source).toContain('(f) => f.hasSettings && typeof f.renderSettings === \'function\'');
+    expect(code).not.toContain('SaveFooter');
+    expect(code).not.toContain('SettingsSaveProvider');
+    expect(code).not.toContain('useSettingsSave');
+    expect(code).not.toContain('SettingsSaveContext');
+    // 2. #3489 ST-5 re-cut: the retired legacy discovery filter and the direct
+    //    theming mount are GONE; the shell consumes the contribution resolver.
+    expect(code).not.toContain('dedupeByApplicationId');
+    expect(code).not.toContain('featureSettingsTabs');
+    expect(code).not.toContain('hasSettings');
+    expect(code).not.toContain('renderSettings');
+    expect(code).not.toContain('ThemingSettings');
+    expect(code).toContain('resolveSettingsContributions(getApplications())');
+    expect(code).toContain('reportSettingsContributionRefusals');
+    expect(code).toContain('toSettingsDiscoveredEntry');
+    expect(code).toContain('<SettingsContributionBoundary');
     // 3. The grouped shell is wired through the created modules.
     expect(source).toContain('<SettingsSidebar');
     expect(source).toContain('<SettingsSectionShell');
