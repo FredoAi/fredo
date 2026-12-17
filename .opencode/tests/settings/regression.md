@@ -312,8 +312,8 @@
       `renderSettings()` description; Layout and Credits entries; Settings -> Installed
       applications answer); no doc describes a declarative `SettingsContribution` contract as
       shipped (#3489); and — INVERTED by #3487 — the product doc MUST now describe the retired
-      save footer and immediate apply: `docs/ARCHITECTURE.md` `:609` (the `settings/` line names
-      `settingsService` + `useSettingsWrite`, not `SettingsSaveContext`), `:610` and `:874`
+      save footer and immediate apply: `docs/ARCHITECTURE.md` `:611` (the `settings/` line names
+      `settingsService` + `useSettingsWrite`, not `SettingsSaveContext`), `:612` and `:876`
       describe immediate apply with per-control feedback and carry NO "unified Save" claim
       (`.opencode/tests/settings-save/` F-24). The pre-#3487 clause "no doc describes … save-footer
       retirement (#3487/#3488)" is superseded.
