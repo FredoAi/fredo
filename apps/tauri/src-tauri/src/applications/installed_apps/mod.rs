@@ -65,6 +65,7 @@ pub mod lifecycle;
 pub mod manifest;
 pub mod scheme;
 pub mod scope;
+pub mod security_check;
 pub mod store;
 pub mod theme_push;
 pub mod theme_state;
