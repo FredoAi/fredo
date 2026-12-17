@@ -23,6 +23,15 @@ be driven: the real window label, the real test id, the real constant, the route
 can reach. A route that closes a window by a label the app never renders is a silent no-op; a
 precondition the round's own quit verb destroys can only block or be improvised.
 
+**Resting state (G-648).** A row that needs a subsystem quiet or inactive does not get that state
+from a fresh boot. Read the shipped startup path first: an auto-start, a restored session or a
+background initialiser can move the subsystem out of the resting state within seconds of launch, and
+then a row saying "at boot the thing is idle" can never hold without changing shipped behaviour. Name
+the shipped command that puts the subsystem in the wanted state, order the row so the lever runs
+before the read, and add a control that the lever actually took effect — #3491's four companion rows
+assumed an idle fresh boot while the pre-existing launch auto-start started the engine, and the
+tester had to reach not-ready through the shipped stop command instead.
+
 **Difference (G-520).** The subtle one, and the reason two adjacent guardrails exist. A row can be
 failable in principle and still read identically in both worlds because it observes a property both
 of them satisfy. The canonical case is a value that crosses a serializer or a persistence boundary
