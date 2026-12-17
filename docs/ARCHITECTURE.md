@@ -11,6 +11,8 @@ Agents integrate through two paths:
 
 OTLP telemetry is persisted **raw on receipt** (spans, metrics, and logs — no span dropped) and then classified by the **RTDB ingest classifier** into typed rows (`chat_rows` / `tool_use_rows` / `agent_session_rows`) on the **embedded PostgreSQL cluster** (the shipped default since Spec #2979; the SQLite data path was removed) that stream to the frontend as row deliveries over the `"fredo-stream-event"` IPC channel (the RTDB is the only delivery path; the v1 contract-engine pipeline was deleted). The React UI reacts in real time — no polling.
 
+The **locked target architecture** for the detachable frontend/backend initiative is recorded in [docs/detachable-architecture.md](detachable-architecture.md) — the locked target architecture record — while this document describes the current single-process desktop application.
+
 ---
 
 ## Design Philosophy
@@ -1804,3 +1806,4 @@ All commands registered in `generate_handler![]` in `lib.rs`:
 | [docs/SETUP.md](SETUP.md) | Local development setup, model configuration |
 | [docs/CLI_GUIDE.md](CLI_GUIDE.md) | Fredo CLI commands, OTLP setup |
 | [docs/SECURITY.md](SECURITY.md) | Security model, capabilities, input handling |
+| [docs/detachable-architecture.md](detachable-architecture.md) | Locked target architecture record for the detachable frontend/backend initiative: host/shell ownership, connection contract, security and trust, product and rollout, migration phases, Android enablement, non-goals |
