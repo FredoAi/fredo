@@ -907,7 +907,7 @@
       remain as the description.
 
 - [ ] **F-75 (Q-27 / R-3.5 — RE-CUT by #3487):** Read `docs/ARCHITECTURE.md` settings entries (dir
-      map `:609`/`:610`, Active UI Applications `settings` row `:874`, Installed applications row)
+      map `:611`/`:612`, Active UI Applications `settings` row `:876`, Installed applications row)
       and quote them.
   **Expected:** grouped sidebar + search + legacy discovery named; the `settings/` line names
       `settingsService` + the settings write hooks (`useSettingsWrite`) and NO LONGER
