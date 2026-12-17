@@ -168,6 +168,14 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > plan names the recipe (or slot-recipe) path where that mapping lives, so every control the recipe
 > covers (including future consumers) resolves the theme ring.
 
+> **A design-record trait that names a component prop is an owned code anchor on the rendered control (G-644).**
+> A trait in `**Design choices:**` (a radius, spacing or typography token) is carried by a prop or token set on
+> the rendered control itself; a shared wrapper primitive that passes children through supplies nothing, and
+> the framework's stock component recipe default renders whenever the prop is omitted. State the owning
+> prop/token for each named trait in the UI/UX component spec, and have the QA `[pin]` row assert each trait's
+> resolved rendered value individually, rejecting the framework's stock default (#3487 round 1:
+> `borderRadius="md"` controls rendered the framework's stock 4 px radius because the prop was omitted).
+
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
      a block that opens with the reason reads as a PINNED section with no valid direction. Every

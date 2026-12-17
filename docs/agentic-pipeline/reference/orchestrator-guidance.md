@@ -526,6 +526,15 @@ actually produced.
 every planner and developer must run uses its own cache, not the repo build tree. And a triage's entry
 leg is a single untracked-file write, so it is overlap-safe from its first action.
 
+**When the root is on another spec's branch, the planning base is the fetched trunk (G-356, G-506).** A
+spec in planning has no branch of its own, and the live round holds the root; the triage's read base is
+the fetched trunk the spec will fork from (or `origin/spec/<N>` once it exists), never the root's
+foreign HEAD — a dispatch record names the foreign branch rather than calling its HEAD the spec tip
+(#3487's first planning dispatches recorded `spec/3510`'s head as the "resolved spec tip"). Keep the
+triage's tracked-suite authoring out of that foreign checkout: stage the durable-suite edits under the
+issue scratch and apply them when the spec owns the root or a worktree (#3487's QA edits sat dirty on
+the `spec/3510` tree until the transition's `tests-commit` reconciled them).
+
 **One procedural need, one owner.** Do not route a procedural need through the planner roles: their
 shells cannot run an author-written instrument, so the honest form arrives blocked. Put the capability
 in the machine or in your own action set, and route the gap to the owner by name.
