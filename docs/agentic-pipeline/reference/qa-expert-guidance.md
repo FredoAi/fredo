@@ -699,6 +699,21 @@ script exiting zero does not prove the runtime is ready from the named install d
 runtime's own readiness probe, and when the staged copy never becomes ready, drive the real runtime
 from the default install directory, disclose the substitution, and never present a stub.
 
+**Expected output of a command (G-643).** A row — and the durable suite row it seeds — that pins the
+expected output of a script quotes the script's OWN output statement (the format string in the
+shipped source), never a plausible rendering of a clean run. Write runtime numbers as placeholders
+and separate the property the row grades from the runtime-dependent total: the navigation-prose
+guard's `HITS:` line counts allowlisted hits in its first number, so a clean tree prints
+`HITS: <total> (0 not covered by the evidence allowlist)` (the total is often non-zero); the
+ports-seam guard prints no `Scanned files:` line at all, only its `PORTS SEAM: OK` receipt; and the
+ui-structure self-test ends `RESULT: CLEAN (10 controls)`, not a bare `PASS` (#3510: a plan row and
+three durable rows expecting `HITS: 0 (0 not covered …)` and a bare `PASS` could not be met by any
+correct run). Where you hold no execution grant to run the script, reading its output statement is
+the derivation, and the row names the role that executes it first (G-460); a literal you could not
+read is written as the property with the authored expectation marked, never as a quoted receipt. A
+mismatch found at test time is a plan defect: re-cut the durable row in the same round (G-550, G-554)
+and publish the erratum on the channel a reader consumes (G-599).
+
 **Identity and reachability (G-371, G-372, G-024, G-093).** For a rename, every enumerated surface's
 row asserts the new name is present; removing the old name is necessary and not sufficient, and an
 absence-only or tool-neutral copy is not a pass for that surface. Confirm the executing role can reach
