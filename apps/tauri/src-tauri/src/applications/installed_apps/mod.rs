@@ -10,6 +10,7 @@
 //!
 //! | Module | Owns |
 //! |---|---|
+//! | [`acknowledgement`] | the host-owned third-party acknowledgement store (`installed-apps-acknowledgements.json`): the recorded per-id disclosure acknowledgement, fail-closed reads, atomic writes and the `InstallAcknowledgement` literal token (Spec #3463) |
 //! | [`manifest`] | `fredo-app.json` decoding + every field rule, the reserved-id set, the `engines.fredo` range check against the running Fredo version |
 //! | [`archive`] | ZIP reading, entry-name safety (zip-slip, reserved paths, non-regular entries) and the three archive budgets |
 //! | [`store`] | the on-disk install root, `manifest.json`/`record.json`/`files/`, SHA-256 pinning, the atomic install transaction, the registry listing, and the development marker (`development.json`, Spec #3241) |
@@ -49,6 +50,7 @@
 //! performs no read, [`window`] builds a window only from an explicit open, and
 //! [`theme_state`] is empty until the host's theme effect pushes a value.
 
+pub mod acknowledgement;
 pub mod archive;
 pub mod authority;
 pub mod beacon;
@@ -143,6 +145,21 @@ pub const INSTALLED_APPS_STATE_FILENAME: &str = "installed-apps-state.json";
 /// A state file that declares another version is read FAIL-CLOSED (nothing
 /// disabled, nothing failed) — it can only ever REMOVE a refusal, never create one.
 pub const INSTALLED_APPS_STATE_VERSION: u32 = 1;
+
+/// The host-owned third-party acknowledgement store's file name
+/// (`<app_data_dir>/installed-apps-acknowledgements.json`, Spec #3463).
+///
+/// A SIBLING of `<app_data_dir>/installed-apps/`, the consent store and the
+/// lifecycle state file — never inside an integrity-pinned `<id>/` tree, because
+/// an acknowledgement write must not touch a package's pinned bytes.
+pub const ACKNOWLEDGEMENT_STORE_FILENAME: &str = "installed-apps-acknowledgements.json";
+
+/// The one version of the acknowledgement store
+/// (`<app_data_dir>/installed-apps-acknowledgements.json`).
+///
+/// A document that declares another version is read FAIL-CLOSED (nothing
+/// acknowledged), exactly like a missing or corrupt one.
+pub const ACKNOWLEDGEMENT_STORE_VERSION: u32 = 1;
 
 
 /// The running Fredo version, used for the `engines.fredo` range check.
@@ -483,5 +500,16 @@ mod tests {
         // package artifact name.
         assert_ne!(CONSENT_STORE_FILENAME, PACKAGE_MANIFEST_FILENAME);
         assert_ne!(CONSENT_STORE_FILENAME, INSTALLED_RECORD_FILENAME);
+    }
+
+    #[test]
+    fn the_acknowledgement_store_constants_are_the_plans_values() {
+        assert_eq!(ACKNOWLEDGEMENT_STORE_FILENAME, "installed-apps-acknowledgements.json");
+        assert_eq!(ACKNOWLEDGEMENT_STORE_VERSION, 1);
+        // Host-owned data, distinct from every package artifact and sibling store.
+        assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, PACKAGE_MANIFEST_FILENAME);
+        assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, INSTALLED_RECORD_FILENAME);
+        assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, CONSENT_STORE_FILENAME);
+        assert_ne!(ACKNOWLEDGEMENT_STORE_FILENAME, INSTALLED_APPS_STATE_FILENAME);
     }
 }

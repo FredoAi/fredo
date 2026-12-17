@@ -5,7 +5,7 @@
 //!
 //! | Command | Args | Success | Failure |
 //! |---|---|---|---|
-//! | [`installed_app_install`] | `archivePath?: string` (absent ⇒ native picker) | [`InstalledAppEntry`] | [`InstalledAppError`] |
+//! | [`installed_app_install`] | `archivePath?: string` (absent ⇒ native picker), `acknowledgement: "third-party-insecure-v1"` (required literal) | [`InstalledAppEntry`] | [`InstalledAppError`] |
 //! | [`installed_apps_list`] | none | `Vec<InstalledAppEntry>` | [`InstalledAppError`] |
 //!
 //! # Nothing runs at startup
@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::Manager;
 
+use super::acknowledgement::{self, InstallAcknowledgement};
 use super::consent;
 use super::lifecycle;
 use super::store::{self, InstalledAppEntry};
@@ -112,11 +113,24 @@ pub const CANCEL_DETAIL: &str = "the package picker was dismissed; nothing was i
 /// `archivePath` absent (or blank) opens the native picker. Every failure is a
 /// named [`InstalledAppError`]; on refusal nothing is written to the install
 /// root (see [`store::install_archive`]).
+///
+/// `acknowledgement` is the required disclosure token (Spec #3463, R-2.4): its
+/// type accepts ONLY [`acknowledgement::THIRD_PARTY_DISCLOSURE_ACKNOWLEDGEMENT`],
+/// so a missing or wrong value is an IPC argument rejection before this body
+/// runs — no archive is read, no picker opened and nothing is written. After a
+/// successful install the acknowledgement is recorded for the installed id
+/// best-effort (R-2.2): a store write failure never turns a completed install
+/// into a reported failure, and the open gate still asks explicitly.
 #[tauri::command]
 pub async fn installed_app_install(
     app: tauri::AppHandle,
     archive_path: Option<String>,
+    acknowledgement: InstallAcknowledgement,
 ) -> InstalledAppResult<InstalledAppEntry> {
+    // The argument's type IS the validation: only the exact literal reaches this
+    // body, so the acknowledgement is consumed here.
+    let _ = acknowledgement;
+
     let named = archive_path.as_deref().map(str::trim).filter(|value| !value.is_empty());
     let picked = if named.is_some() {
         None
@@ -129,14 +143,20 @@ pub async fn installed_app_install(
 
     // The install is synchronous filesystem work with bounded, archive-declared
     // sizes; it runs on the blocking pool so the IPC thread stays responsive.
-    tauri::async_runtime::spawn_blocking(move || store::install_archive(&data_dir, &path))
-        .await
-        .map_err(|error| {
-            InstalledAppError::new(
-                InstalledAppRefusalCode::IoError,
-                format!("the install task could not be run: {error}"),
-            )
-        })?
+    tauri::async_runtime::spawn_blocking(move || -> InstalledAppResult<InstalledAppEntry> {
+        let entry = store::install_archive(&data_dir, &path)?;
+        // Best-effort: recording the acknowledgement after a completed install
+        // must never turn it into a reported failure.
+        let _ = acknowledgement::record_acknowledgement(&data_dir, &entry.id);
+        Ok(entry)
+    })
+    .await
+    .map_err(|error| {
+        InstalledAppError::new(
+            InstalledAppRefusalCode::IoError,
+            format!("the install task could not be run: {error}"),
+        )
+    })?
 }
 
 /// List every installed application (R-1.1's read surface).
@@ -263,6 +283,24 @@ mod tests {
         );
         assert!(product.contains("pub async fn installed_app_install("));
         assert!(product.contains("pub async fn installed_apps_list("));
+
+        // The re-cut arg shape (Spec #3463): the install command takes the
+        // optional archive path PLUS the required literal `acknowledgement`
+        // token — never a bare `bool` that could be silently false.
+        assert!(
+            product.contains("archive_path: Option<String>,"),
+            "installed_app_install keeps the optional archivePath argument"
+        );
+        assert_eq!(
+            product.matches("acknowledgement: InstallAcknowledgement,").count(),
+            1,
+            "installed_app_install requires the typed acknowledgement argument"
+        );
+        assert!(
+            !product.contains("acknowledgement: bool"),
+            "the acknowledgement is a literal token newtype, never a bare bool"
+        );
+        assert!(product.contains("acknowledgement::record_acknowledgement(&data_dir, &entry.id)"));
         for other in [
             "installed_app_open",
             "installed_app_close",

@@ -5,17 +5,18 @@
 //!
 //! | Command | Args (camelCase) | Success | Failure |
 //! |---|---|---|---|
-//! | [`installed_app_install_development`] | `archivePath?: string` (absent **or blank** ⇒ native picker) | [`InstalledAppEntry`] with `mode: development` | [`InstalledAppError`] (one of the frozen 22) |
+//! | [`installed_app_install_development`] | `archivePath?: string` (absent **or blank** ⇒ native picker), `acknowledgement: "third-party-insecure-v1"` (required literal) | [`InstalledAppEntry`] with `mode: development` | [`InstalledAppError`] (one of the frozen 22) |
 //!
 //! # Why a separate command and not an argument on `installed_app_install`
 //!
 //! Two shipped invariants depend on the install command's shape, and both are
-//! pinned: `installed_app_install`'s signature (`archivePath: Option<String>` →
-//! `InstalledAppResult<InstalledAppEntry>`) and
+//! pinned: `installed_app_install`'s signature and
 //! `commands_install.rs::the_module_owns_exactly_the_two_install_commands`. Adding
-//! a `mode` argument to the shipped command would move the first, and adding this
-//! command to that file would move the second. So it gets its own module, and the
-//! shipped file is not edited at all.
+//! a `mode` argument to the shipped command would move the first, and adding
+//! this command to that file would move the second. So it gets its own module.
+//! (Spec #3463 / ST-1 added the shared required `acknowledgement` disclosure
+//! token to BOTH install commands, with arg-shape pins re-cut in both modules; the
+//! development `mode` argument still does not exist on either.)
 //!
 //! # Zero privilege
 //!
@@ -35,6 +36,7 @@
 //! per call, so startup cost does not grow with the number of installed
 //! applications.
 
+use super::acknowledgement::{self, InstallAcknowledgement};
 use super::commands_install::{app_data_dir, pick_archive, resolve_archive_path};
 use super::store::{self, InstalledAppEntry, InstalledAppMode};
 use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
@@ -51,11 +53,22 @@ use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
 /// publishes the application also publishes its mark
 /// ([`store::install_archive_with_mode`]). Every refusal reuses one of the frozen
 /// 22 codes — this command adds none.
+///
+/// `acknowledgement` is the required disclosure token (Spec #3463, R-2.4): its
+/// type accepts ONLY [`acknowledgement::THIRD_PARTY_DISCLOSURE_ACKNOWLEDGEMENT`],
+/// so a missing or wrong value is an IPC argument rejection before this body
+/// runs. A successful install records the acknowledgement for the installed id
+/// best-effort (R-2.2).
 #[tauri::command]
 pub async fn installed_app_install_development(
     app: tauri::AppHandle,
     archive_path: Option<String>,
+    acknowledgement: InstallAcknowledgement,
 ) -> InstalledAppResult<InstalledAppEntry> {
+    // The argument's type IS the validation: only the exact literal reaches this
+    // body, so the acknowledgement is consumed here.
+    let _ = acknowledgement;
+
     let named = archive_path.as_deref().map(str::trim).filter(|value| !value.is_empty());
     let picked = if named.is_some() {
         None
@@ -68,8 +81,13 @@ pub async fn installed_app_install_development(
 
     // Synchronous filesystem work with bounded, archive-declared sizes, so it runs
     // on the blocking pool exactly like the ordinary install.
-    tauri::async_runtime::spawn_blocking(move || {
-        store::install_archive_with_mode(&data_dir, &path, InstalledAppMode::Development)
+    tauri::async_runtime::spawn_blocking(move || -> InstalledAppResult<InstalledAppEntry> {
+        let entry =
+            store::install_archive_with_mode(&data_dir, &path, InstalledAppMode::Development)?;
+        // Best-effort: recording the acknowledgement after a completed install
+        // must never turn it into a reported failure.
+        let _ = acknowledgement::record_acknowledgement(&data_dir, &entry.id);
+        Ok(entry)
     })
     .await
     .map_err(|error| {
@@ -109,6 +127,20 @@ mod tests {
             "commands_development.rs must carry exactly installed_app_install_development"
         );
         assert!(product.contains("pub async fn installed_app_install_development("));
+
+        // The re-cut arg shape (Spec #3463): optional archive path PLUS the
+        // required literal `acknowledgement` token — never a bare bool.
+        assert!(product.contains("archive_path: Option<String>,"));
+        assert_eq!(
+            product.matches("acknowledgement: InstallAcknowledgement,").count(),
+            1,
+            "installed_app_install_development requires the typed acknowledgement argument"
+        );
+        assert!(
+            !product.contains("acknowledgement: bool"),
+            "the acknowledgement is a literal token newtype, never a bare bool"
+        );
+        assert!(product.contains("acknowledgement::record_acknowledgement(&data_dir, &entry.id)"));
         for other in [
             "installed_app_install",
             "installed_apps_list",

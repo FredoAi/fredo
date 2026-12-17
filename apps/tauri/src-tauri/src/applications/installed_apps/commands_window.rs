@@ -6,22 +6,32 @@
 //!
 //! | Command | Args (camelCase) | Success | Failure |
 //! |---|---|---|---|
-//! | [`installed_app_open`] | `appId: string` | `()` | [`InstalledAppError`] |
+//! | [`installed_app_open`] | `appId: string`, `acknowledge?: boolean` (omitted unless true) | [`InstalledAppOpenOutcome`] (`opened` \| `acknowledgement_required`) | [`InstalledAppError`] |
 //! | [`installed_app_close`] | `appId: string` | `bool` (true iff a window was closed) | [`InstalledAppError`] |
 //!
 //! # Order of operations on open
 //!
 //! 1. The id is normalised and refused if malformed or if it names a built-in
 //!    application (`id_invalid` / `id_is_installed_app`).
-//! 2. [`window::resolve_open_target`] proves the whole install record against the
+//! 2. The disabled check (Spec #3144) refuses a turned-off application before
+//!    anything is resolved (`id_not_installed`, no outcome recorded).
+//! 3. [`window::resolve_open_target`] proves the whole install record against the
 //!    bytes on disk (`integrity_mismatch` / `integrity_record_corrupt`) and the
 //!    directory's existence (`id_not_installed`) — **before any window exists**,
 //!    so the refusal is reported by the launcher the user clicked from (AC-4.4).
-//! 3. The package's declared data tables (`capabilities.data.tables`) are
+//! 4. The third-party acknowledgement gate (Spec #3463, R-3.1 / R-3.3 /
+//!    R-3.4): an application with no recorded acknowledgement returns the
+//!    structured [`InstalledAppOpenOutcome::AcknowledgementRequired`] with NO
+//!    window built — unless the caller passed `acknowledge: true`, which records
+//!    the acknowledgement for the id and continues. The store read fails closed
+//!    (missing/corrupt/unknown-version reads as nothing acknowledged).
+//! 5. The package's declared data tables (`capabilities.data.tables`) are
 //!    MATERIALISED through the one declaration registry (Spec #3146 W-1), so the
 //!    declared set exists before the document's first call. A package that
 //!    declares no table does no database work at all here.
-//! 4. Only then is the window built (or an existing one focused).
+//! 6. Only then is the window built (or an existing one focused); a successful
+//!    build records the open success and returns
+//!    [`InstalledAppOpenOutcome::Opened`].
 //!
 //! # Nothing at startup
 //!
@@ -35,16 +45,34 @@
 //! blocking pool. The window itself is built on the async runtime's main thread
 //! — a `WebviewWindowBuilder` cannot be constructed from a blocking worker.
 
+use std::path::Path;
 use std::sync::Arc;
 
+use serde::Serialize;
 use tauri::AppHandle;
 
+use super::acknowledgement;
 use super::lifecycle;
 use super::store;
 use super::window;
 use super::{InstalledAppError, InstalledAppRefusalCode, InstalledAppResult};
 use crate::infrastructure::application_data::commands::ApplicationDataState;
 use crate::infrastructure::application_data::declaration::ApplicationDataDeclaration;
+
+/// The structured outcome of one open attempt (Spec #3463).
+///
+/// Serialized `snake_case` — the wire strings are `"opened"` and
+/// `"acknowledgement_required"`, the contract the launcher and settings client
+/// mirror as `InstalledAppOpenOutcome`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstalledAppOpenOutcome {
+    /// The application's window was built (or an existing one focused).
+    Opened,
+    /// No acknowledgement is recorded for the id and the caller did not pass
+    /// `acknowledge: true`; NO window was built.
+    AcknowledgementRequired,
+}
 
 /// Resolve the app-data dir through the ONE shipped resolver.
 ///
@@ -62,14 +90,46 @@ fn app_data_dir(app: &AppHandle) -> InstalledAppResult<std::path::PathBuf> {
     Ok(crate::infrastructure::storage::boot_config::resolve_app_data_dir(&os_dir))
 }
 
+/// The third-party acknowledgement gate for one open attempt (Spec #3463).
+///
+/// Returns `Ok(Some(outcome))` when the open must stop early with that outcome
+/// (no window built), or `Ok(None)` when the open may continue. An already
+/// acknowledged id continues untouched; an unacknowledged id returns
+/// [`InstalledAppOpenOutcome::AcknowledgementRequired`] unless the caller
+/// explicitly passed `acknowledge: Some(true)`, in which case the
+/// acknowledgement is recorded for the id and the open continues (R-3.1 / R-3.3).
+fn open_acknowledgement_gate(
+    data_dir: &Path,
+    id: &str,
+    acknowledge: Option<bool>,
+) -> InstalledAppResult<Option<InstalledAppOpenOutcome>> {
+    if acknowledgement::is_acknowledged(data_dir, id) {
+        return Ok(None);
+    }
+    if acknowledge != Some(true) {
+        return Ok(Some(InstalledAppOpenOutcome::AcknowledgementRequired));
+    }
+    acknowledgement::record_acknowledgement(data_dir, id)?;
+    Ok(None)
+}
+
 /// Open an installed application in its own window (R-1.2's window half, R-5.4).
 ///
 /// Creates the singleton `installed-<id>` window at the `fredoapp` document URL
 /// with the application's `displayName` as the OS title; an already-open window
 /// is focused and nothing is rebuilt. Every refusal is a named
 /// [`InstalledAppError`], and **no window is created on a refusal**.
+///
+/// `acknowledge` is an optional `bool` (absent unless true): without it, an
+/// application with no recorded acknowledgement returns
+/// [`InstalledAppOpenOutcome::AcknowledgementRequired`] and NO window is built;
+/// with `Some(true)` the acknowledgement is recorded before the open continues.
 #[tauri::command]
-pub async fn installed_app_open(app: AppHandle, app_id: String) -> InstalledAppResult<()> {
+pub async fn installed_app_open(
+    app: AppHandle,
+    app_id: String,
+    acknowledge: Option<bool>,
+) -> InstalledAppResult<InstalledAppOpenOutcome> {
     let id = window::normalize_app_id(&app_id)?;
     let data_dir = app_data_dir(&app)?;
 
@@ -109,6 +169,15 @@ pub async fn installed_app_open(app: AppHandle, app_id: String) -> InstalledAppR
         }
     };
 
+    // Spec #3463 — the third-party acknowledgement gate sits AFTER the record
+    // verification and BEFORE any table materialisation or window build: an
+    // unacknowledged app returns `acknowledgement_required` with NO window
+    // created (R-3.1), and `acknowledge: true` records the acknowledgement
+    // persistently before continuing (R-3.3). The read fails closed (R-3.4).
+    if let Some(outcome) = open_acknowledgement_gate(&data_dir, &id, acknowledge)? {
+        return Ok(outcome);
+    }
+
     // Materialise the package's declared data tables BEFORE the window exists
     // (Spec #3146 W-1): an installed application's first call must already find
     // the declaration it was installed with. Reading the canonical manifest is
@@ -133,7 +202,7 @@ pub async fn installed_app_open(app: AppHandle, app_id: String) -> InstalledAppR
         // window is open either way.
         let _ = lifecycle::record_open_success(&data_dir, &id);
     }
-    result
+    result.map(|()| InstalledAppOpenOutcome::Opened)
 }
 
 /// Compose the declaration an installed package's own declared tables make.
@@ -204,7 +273,9 @@ pub async fn installed_app_close(app: AppHandle, app_id: String) -> InstalledApp
 
 #[cfg(test)]
 mod tests {
-    use super::open_declaration;
+    use super::{open_acknowledgement_gate, open_declaration, InstalledAppOpenOutcome};
+    use crate::applications::installed_apps::acknowledgement;
+    use crate::applications::installed_apps::acknowledgement::acknowledgement_store_path;
 
     /// The command surface this module owns is exactly two functions — a guard
     /// so a later sub-task's command cannot be added here by accident (the plan
@@ -246,9 +317,45 @@ mod tests {
             );
         }
 
-        // The return shapes are the plan's: open -> (), close -> bool.
-        assert!(product.contains("InstalledAppResult<()>"));
+        // The return shapes are the plan's: open -> InstalledAppOpenOutcome,
+        // close -> bool (Spec #3463 re-cut the open return shape).
+        assert!(product.contains("InstalledAppResult<InstalledAppOpenOutcome>"));
         assert!(product.contains("InstalledAppResult<bool>"));
+
+        // The re-cut open argument list (Spec #3463): appId plus the optional
+        // acknowledge flag, on the open command only.
+        let open_start = product
+            .find("pub async fn installed_app_open(")
+            .expect("the open command exists");
+        let open_head = &product[open_start
+            ..open_start
+                + product[open_start..]
+                    .find('{')
+                    .expect("the open command has a body")];
+        assert!(
+            open_head.contains("app_id: String,"),
+            "open keeps the appId argument: {open_head}"
+        );
+        assert!(
+            open_head.contains("acknowledge: Option<bool>,"),
+            "open takes the optional acknowledge flag: {open_head}"
+        );
+        assert!(
+            open_head.contains("-> InstalledAppResult<InstalledAppOpenOutcome>"),
+            "open returns the structured outcome: {open_head}"
+        );
+        let close_start = product
+            .find("pub async fn installed_app_close(")
+            .expect("the close command exists");
+        let close_head = &product[close_start
+            ..close_start
+                + product[close_start..]
+                    .find('{')
+                    .expect("the close command has a body")];
+        assert!(
+            !close_head.contains("acknowledge"),
+            "installed_app_close keeps its appId-only contract: {close_head}"
+        );
     }
 
     /// No startup hook: nothing in the product code calls either command.
@@ -531,6 +638,135 @@ mod tests {
             read < guarded && guarded < materialize && materialize < build,
             "order must be read (at {read}) → guard (at {guarded}) → \
              materialize (at {materialize}) → build (at {build})"
+        );
+    }
+
+    // ── ST-1 (Spec #3463): the acknowledgment gate on open ─────────────────
+
+    /// The wire outcome is the two documented snake_case strings (R-3.1).
+    #[test]
+    fn the_open_outcome_wire_strings_are_the_plans_values() {
+        assert_eq!(
+            serde_json::to_value(InstalledAppOpenOutcome::Opened).expect("serialize"),
+            serde_json::json!("opened")
+        );
+        assert_eq!(
+            serde_json::to_value(InstalledAppOpenOutcome::AcknowledgementRequired)
+                .expect("serialize"),
+            serde_json::json!("acknowledgement_required")
+        );
+        assert_ne!(
+            InstalledAppOpenOutcome::Opened,
+            InstalledAppOpenOutcome::AcknowledgementRequired
+        );
+    }
+
+    /// R-3.1 — an unacknowledged app with no `acknowledge: true` yields
+    /// `acknowledgement_required` and writes no acknowledgement.
+    #[test]
+    fn an_unacknowledged_open_without_acknowledge_requires_acknowledgement() {
+        let data = tempfile::tempdir().expect("tempdir");
+        for acknowledge in [None, Some(false)] {
+            let outcome = open_acknowledgement_gate(data.path(), "qa3463-app-a", acknowledge)
+                .expect("the gate evaluates");
+            assert_eq!(
+                outcome,
+                Some(InstalledAppOpenOutcome::AcknowledgementRequired),
+                "acknowledge={acknowledge:?} must not open an unacknowledged app"
+            );
+            assert!(
+                !acknowledgement_store_path(data.path()).exists(),
+                "a refused open records nothing"
+            );
+        }
+    }
+
+    /// R-3.3 — `acknowledge: true` records the acknowledgement persistently and
+    /// later opens proceed with no option, while another id stays gated.
+    #[test]
+    fn acknowledge_true_records_persistently_and_later_opens_proceed() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let first = open_acknowledgement_gate(data.path(), "qa3463-app-a", Some(true))
+            .expect("the gate evaluates");
+        assert_eq!(first, None, "the acknowledged open continues");
+        assert!(acknowledgement::is_acknowledged(data.path(), "qa3463-app-a"));
+
+        let second = open_acknowledgement_gate(data.path(), "qa3463-app-a", None)
+            .expect("the gate evaluates");
+        assert_eq!(second, None, "a recorded acknowledgement opens directly");
+
+        let other = open_acknowledgement_gate(data.path(), "qa3463-app-b", None)
+            .expect("the gate evaluates");
+        assert_eq!(
+            other,
+            Some(InstalledAppOpenOutcome::AcknowledgementRequired),
+            "another id is not enabled by A's acknowledgement"
+        );
+    }
+
+    /// R-3.4 — a corrupt / unknown-version store fails closed at the open gate.
+    #[test]
+    fn a_damaged_store_fails_closed_at_the_open_gate() {
+        let data = tempfile::tempdir().expect("tempdir");
+        let path = acknowledgement_store_path(data.path());
+        for raw in [
+            "{ not json",
+            r#"{"version":2,"acknowledged":["qa3463-app-a"]}"#,
+        ] {
+            std::fs::write(&path, raw).expect("write damaged store");
+            let outcome = open_acknowledgement_gate(data.path(), "qa3463-app-a", None)
+                .expect("the gate evaluates");
+            assert_eq!(
+                outcome,
+                Some(InstalledAppOpenOutcome::AcknowledgementRequired),
+                "damaged store must fail closed: {raw}"
+            );
+        }
+
+        // Control: the valid version-1 document with the id opens directly.
+        std::fs::write(&path, r#"{"version":1,"acknowledged":["qa3463-app-a"]}"#)
+            .expect("write valid store");
+        assert_eq!(
+            open_acknowledgement_gate(data.path(), "qa3463-app-a", None).expect("gate"),
+            None
+        );
+    }
+
+    /// R-3.1 — the gate sits after `resolve_open_target` and BEFORE any declared
+    /// table work or window build: an unacknowledged open returns early, so no
+    /// window is ever constructed.
+    #[test]
+    fn the_open_path_gates_before_any_table_or_window_work() {
+        let source = include_str!("commands_window.rs");
+        let start = source
+            .find("pub async fn installed_app_open(")
+            .expect("the open command exists");
+        let body = &source[start..];
+        let body = body
+            .find("pub async fn installed_app_close(")
+            .map(|end| &body[..end])
+            .expect("the close command follows the open command");
+
+        let resolve = body
+            .find("window::resolve_open_target(&resolve_dir, &resolve_id)")
+            .expect("the open command verifies the record");
+        let gate = body
+            .find("open_acknowledgement_gate(&data_dir, &id, acknowledge)")
+            .expect("the open command evaluates the acknowledgement gate");
+        let early_return = body
+            .find("return Ok(outcome);")
+            .expect("the gate returns the structured outcome early");
+        let read = body
+            .find("open_declaration(&manifest_dir)")
+            .expect("the open command reads the declaration");
+        let build = body
+            .find("window::open_installed_app_window(&app, &target)")
+            .expect("the open command builds the window");
+
+        assert!(
+            resolve < gate && gate < early_return && early_return < read && read < build,
+            "order must be verify (at {resolve}) → gate (at {gate}) → early return \
+             (at {early_return}) → declaration read (at {read}) → build (at {build})"
         );
     }
 }
