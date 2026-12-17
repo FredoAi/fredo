@@ -51,6 +51,9 @@ const AUDITED_FILES = [
   // the same landing that wires them (G-403).
   'src/applications/settings-app/components/SettingsSectionPrimitives.tsx',
   'src/applications/settings-app/components/SettingsSectionStates.tsx',
+  // #3489 ST-3 — the contribution error boundary joins the audit in the same
+  // landing that wires it (G-403).
+  'src/applications/settings-app/components/SettingsContributionBoundary.tsx',
   'src/applications/settings-app/SettingsFeature.tsx',
   // #3206 ST-3 — the Credits pane (UI/UX §6: a new Settings component joins the
   // audit in the same landing, G-403). One component file, so exactly one line.
