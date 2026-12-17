@@ -15,11 +15,14 @@
 //!   window when turning it off. They never touch the package's files, its
 //!   install record, its grants or its stored data (R-2.5). A disable takes
 //!   effect on the NEXT call with no restart.
-//! - **remove** closes the window, removes the install directory (rename-aside
-//!   then delete — the registry is consistent even when the bytes cannot be freed
-//!   immediately), drops the application's grants and its lifecycle record, and
-//!   **KEEPS its stored data** (AC-3). There is no `DROP TABLE` path here and no
-//!   change to the registry's no-drop rule.
+//! - **remove** (Spec #3144, extended by Spec #3463) closes the window, removes
+//!   the install directory (rename-aside then delete — the registry is consistent
+//!   even when the bytes cannot be freed immediately), drops the application's
+//!   grants, forgets its third-party acknowledgement and its lifecycle record, and
+//!   **KEEPS its stored data** (AC-3). The acknowledgement forget is best-effort:
+//!   a store write failure or an already-gone install directory never fails the
+//!   removal. There is no `DROP TABLE` path here and no change to the registry's
+//!   no-drop rule.
 //!
 //! # Built-in tier only
 //!
@@ -40,6 +43,7 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::AppHandle;
 
+use super::acknowledgement;
 use super::commands_install::app_data_dir;
 use super::store::{self, InstalledAppEntry};
 use super::window::{self, TauriWindowHost};
@@ -192,13 +196,15 @@ pub async fn installed_app_remove(
             )
         })??;
 
-    // Drop the application's grants and its lifecycle record. Its stored DATA is
-    // KEPT (the registry's no-drop rule is untouched). Best-effort: the directory
-    // is already gone, so a cleanup write failure must not report the removal as
-    // failed.
+    // Drop the application's grants, its third-party acknowledgement and its
+    // lifecycle record. Its stored DATA is KEPT (the registry's no-drop rule is
+    // untouched). Best-effort: the directory is already gone, so a cleanup write
+    // failure (including the acknowledgement store) must not report the removal
+    // as failed — a reinstall therefore re-asks the third-party warning (R-3.3).
     for capability in consent::grants_for(&data_dir, &id) {
         let _ = consent::revoke(&data_dir, &id, &capability);
     }
+    let _ = acknowledgement::forget_acknowledgement(&data_dir, &id);
     let _ = lifecycle::forget(&data_dir, &id);
 
     Ok(InstalledAppRemovalOutcome {
@@ -281,5 +287,36 @@ mod tests {
         let error = require_installed(data.path(), "qa3144-ghost").expect_err("not installed");
         assert_eq!(error.code, InstalledAppRefusalCode::IdNotInstalled);
         assert_eq!(error.field.as_deref(), Some("appId"));
+    }
+
+    /// R-3.3 / F-19 — removal forgets the acknowledgement best-effort (the `Err`
+    /// is discarded so a store failure or an already-gone install directory never
+    /// fails the removal).
+    #[test]
+    fn the_removal_forgets_the_acknowledgement_best_effort() {
+        let source = include_str!("commands_manage.rs");
+        let product = source
+            .find("#[cfg(test)]")
+            .map(|split| &source[..split])
+            .unwrap_or(source);
+        let start = product
+            .find("pub async fn installed_app_remove(")
+            .expect("the removal command exists");
+        let body = &product[start..];
+
+        let remove_dir = body
+            .find("store::remove_install(&remove_dir, &remove_id)")
+            .expect("the removal removes the install directory");
+        let forget = body
+            .find("let _ = acknowledgement::forget_acknowledgement(&data_dir, &id);")
+            .expect("the removal forgets the acknowledgement best-effort");
+        assert!(
+            remove_dir < forget,
+            "the acknowledgement is forgotten after the install directory is removed"
+        );
+        assert!(
+            !body.contains("acknowledgement::forget_acknowledgement(&data_dir, &id)?;"),
+            "a failed acknowledgement forget must never fail the removal"
+        );
     }
 }

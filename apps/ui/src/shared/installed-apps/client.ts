@@ -4,10 +4,10 @@
  *
  * | Wrapper | Rust command | Args | Success |
  * |---|---|---|---|
- * | `installPackage` | `installed_app_install` | `archivePath?` (absent ⇒ native picker) | `InstalledAppEntry` |
- * | `installDevelopmentPackage` | `installed_app_install_development` | `archivePath?` (absent ⇒ native picker) | `InstalledAppEntry` (`mode: development`) |
+ * | `installPackage` | `installed_app_install` | `acknowledgement` + optional `archivePath` (absent ⇒ native picker) | `InstalledAppEntry` |
+ * | `installDevelopmentPackage` | `installed_app_install_development` | `acknowledgement` + optional `archivePath` (absent ⇒ native picker) | `InstalledAppEntry` (`mode: development`) |
  * | `listInstalledApps` | `installed_apps_list` | — | `InstalledAppEntry[]` |
- * | `openInstalledApp` | `installed_app_open` | `appId` | `()` |
+ * | `openInstalledApp` | `installed_app_open` | `appId` + optional `acknowledge: true` | `InstalledAppOpenOutcome` |
  * | `closeInstalledApp` | `installed_app_close` | `appId` | `bool` |
  * | `pushTheme` | `installed_apps_push_theme` | `payload` | `()` |
  * | `grantCapabilityConsent` | `installed_app_consent_grant` | `appId`, `capability` | `InstalledAppCapabilityStatus` |
@@ -36,11 +36,13 @@
 
 import { adapterBridge } from '../utils/adapterBridge';
 import {
+  INSTALL_ACKNOWLEDGEMENT_TOKEN,
   isInstalledAppRefusalCode,
   type FredoThemeTokens,
   type InstalledAppCapabilityStatus,
   type InstalledAppEntry,
   type InstalledAppError,
+  type InstalledAppOpenOutcome,
   type InstalledAppRefusalCode,
   type InstalledAppRemovalOutcome,
 } from './types';
@@ -139,8 +141,10 @@ function requireResult<T>(value: T | undefined, what: string): T {
  */
 export async function installPackage(archivePath?: string): Promise<InstalledAppEntry> {
   try {
-    const args: Record<string, unknown> =
-      archivePath === undefined || archivePath.trim() === '' ? {} : { archivePath };
+    const args: Record<string, unknown> = {
+      ...(archivePath === undefined || archivePath.trim() === '' ? {} : { archivePath }),
+      acknowledgement: INSTALL_ACKNOWLEDGEMENT_TOKEN,
+    };
     const entry = await adapterBridge.invoke<InstalledAppEntry>('installed_app_install', args);
     return requireResult(entry, 'install that package');
   } catch (rejection) {
@@ -164,8 +168,10 @@ export async function installDevelopmentPackage(
   archivePath?: string,
 ): Promise<InstalledAppEntry> {
   try {
-    const args: Record<string, unknown> =
-      archivePath === undefined || archivePath.trim() === '' ? {} : { archivePath };
+    const args: Record<string, unknown> = {
+      ...(archivePath === undefined || archivePath.trim() === '' ? {} : { archivePath }),
+      acknowledgement: INSTALL_ACKNOWLEDGEMENT_TOKEN,
+    };
     const entry = await adapterBridge.invoke<InstalledAppEntry>(
       'installed_app_install_development',
       args,
@@ -194,10 +200,29 @@ export async function installDevelopmentPackage(
   }
 }
 
-/** Open an installed application in its own window (focuses an already-open one). */
-export async function openInstalledApp(appId: string): Promise<void> {
+/**
+ * Open an installed application in its own window (focuses an already-open one).
+ *
+ * Spec #3463: the host gate returns a structured outcome. `acknowledgement_required`
+ * means no window was built and the application has no recorded acknowledgement;
+ * the caller must show the third-party insecurity warning and retry with
+ * `{ acknowledge: true }` only after the user explicitly acknowledges.
+ *
+ * Absent-key discipline: `acknowledge` is sent ONLY when true — a normal open
+ * sends `{ appId }` (never `acknowledge: false`, never `null`).
+ */
+export async function openInstalledApp(
+  appId: string,
+  options?: { acknowledge?: boolean },
+): Promise<InstalledAppOpenOutcome> {
   try {
-    await adapterBridge.invoke<void>('installed_app_open', { appId });
+    const args: Record<string, unknown> =
+      options?.acknowledge === true ? { appId, acknowledge: true } : { appId };
+    const outcome = await adapterBridge.invoke<InstalledAppOpenOutcome>(
+      'installed_app_open',
+      args,
+    );
+    return requireResult(outcome, 'open that application');
   } catch (rejection) {
     throw asCommandError(rejection);
   }

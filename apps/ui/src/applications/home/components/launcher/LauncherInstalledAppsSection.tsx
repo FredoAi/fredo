@@ -28,17 +28,32 @@
  * `id_is_installed_app` all refuse **before any window exists**, so the failure
  * has no child document to live in. It is therefore reported here, directly
  * below the entries, and it is not sticky — the next activation attempt clears it.
+ *
+ * # Third-party insecurity gate (Spec #3463)
+ *
+ * Both levers — the tile's open and "Send Fredo over this app" — share ONE
+ * `attemptOpen(entry, intent)` path. The first `openInstalledApp(entry.id)` call
+ * carries no acknowledgement: on `'acknowledgement_required'` the shared
+ * `ThirdPartyWarningDialog` opens naming the application and NO window is built.
+ * Only an explicit acknowledge retries with `{ acknowledge: true }`; a decline /
+ * Escape / backdrop renders the visible `launcher-installed-app-open-declined`
+ * `role="alert"` strip. The binding + `companion-teleport` emit run ONLY after an
+ * `'opened'` outcome — never on a decline, a refusal, or an unacknowledged open.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Box, chakra, Icon, Text } from '@chakra-ui/react';
-import { LuPackageOpen } from 'react-icons/lu';
+import { Box, chakra, HStack, Icon, Text } from '@chakra-ui/react';
+import { LuPackageOpen, LuShieldAlert } from 'react-icons/lu';
 
 import { tint } from '../../../../shared/utils/colorTint';
 import { openInstalledApp, installedAppErrorFrom } from '../../../../shared/installed-apps/client';
 import { InstalledAppModeBadge } from '../../../../shared/installed-apps/InstalledAppModeBadge';
 import { InstalledAppOpenRefusal } from '../../../../shared/installed-apps/RefusalBlocks';
 import { refreshInstalledApps } from '../../../../shared/installed-apps/store';
+import {
+  ThirdPartyWarningDialog,
+  THIRD_PARTY_OPEN_DECLINED_SENTENCE,
+} from '../../../../shared/installed-apps/ThirdPartyWarningDialog';
 import { useInstalledApps } from '../../../../shared/installed-apps/useInstalledApps';
 import type {
   InstalledAppEntry,
@@ -121,12 +136,24 @@ export interface LauncherInstalledAppsSectionProps {
   query: string;
 }
 
+/** Which launcher lever opened the third-party warning gate (Spec #3463). */
+type LauncherOpenIntent = 'open' | 'send-over';
+
+interface PendingAck {
+  entry: InstalledAppEntry;
+  intent: LauncherOpenIntent;
+}
+
 export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSectionProps> = ({
   query,
 }) => {
   const entries = useInstalledApps();
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<InstalledAppError | null>(null);
+  // Spec #3463 — the pending acknowledgement target and the visible decline strip.
+  const [pendingAck, setPendingAck] = useState<PendingAck | null>(null);
+  const [acknowledging, setAcknowledging] = useState(false);
+  const [openDeclined, setOpenDeclined] = useState(false);
 
   // The section appears when the launcher engages, so this is a user action —
   // never startup work (R-5.5). A `[]` dependency: the store notifies on its own.
@@ -134,25 +161,8 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
     void refreshInstalledApps();
   }, []);
 
-  const handleOpen = useCallback(
-    async (entry: InstalledAppEntry) => {
-      if (openingId !== null) return;
-      // Not sticky: the previous attempt's refusal is cleared by the next attempt.
-      setOpenError(null);
-      setOpeningId(entry.id);
-      try {
-        await openInstalledApp(entry.id);
-      } catch (rejection) {
-        setOpenError(installedAppErrorFrom(rejection));
-      } finally {
-        setOpeningId(null);
-      }
-    },
-    [openingId],
-  );
-
   /**
-   * Spec #3383 ST-4 — the "send Fredo over this app" lever.
+   * Spec #3383 ST-4 — the "send Fredo over this app" effect.
    *
    * It FIRST ensures the app's own window is live (`openInstalledApp` focuses an
    * already-open one) — there is no window to draw over otherwise — and then
@@ -162,34 +172,55 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
    * document). The binding record is the same AC-3 write the Ctrl+right-click
    * gesture makes, so the host owns exactly one record of where Fredo was sent.
    *
-   * A refused open renders the section's ONE refusal sentence (never a silent
-   * no-op); a transport refusal is logged, never an unhandled rejection.
+   * Spec #3463: invoked ONLY after an `'opened'` outcome (the first call when the
+   * app was already acknowledged, or the acknowledged retry) — never on a
+   * decline, a refusal, or an unacknowledged open.
    */
-  const handleSendFredoOver = useCallback(
-    async (entry: InstalledAppEntry) => {
+  const sendFredoOver = useCallback((entry: InstalledAppEntry) => {
+    const toWindow = `installed-${entry.id}`;
+    // The default landing point (the shipped composer-teleport default): the
+    // host re-positions the overlay over the target, so this is only the
+    // initial seat.
+    const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
+    void recordTeleportBinding(toWindow, landing).catch((error) => {
+      console.warn('[companion] send-over binding record failed', error);
+    });
+    if (IS_TAURI) {
+      void import('@tauri-apps/api/event')
+        .then(({ emit }) => {
+          emit('companion-teleport', { toWindow, x: landing.x, y: landing.y });
+        })
+        .catch((error) => {
+          console.warn('[companion] send-over teleport broadcast failed', error);
+        });
+    }
+  }, []);
+
+  /**
+   * The ONE open path both levers share (Spec #3463, UI/UX flow B).
+   *
+   * The first call carries NO acknowledgement. `'acknowledgement_required'`
+   * opens the warning dialog and performs no open/binding/teleport; `'opened'`
+   * keeps the shipped behaviour; a rejection renders the existing refusal block
+   * and never opens the dialog.
+   */
+  const attemptOpen = useCallback(
+    async (entry: InstalledAppEntry, intent: LauncherOpenIntent) => {
       if (openingId !== null) return;
-      // Not sticky: the previous attempt's refusal is cleared by the next attempt.
+      // Not sticky: the previous attempt's refusal/decline is cleared by the next attempt.
       setOpenError(null);
+      setOpenDeclined(false);
       setOpeningId(entry.id);
       try {
-        // `app-not-live` → open (or focus) that app's own window first.
-        await openInstalledApp(entry.id);
-        const toWindow = `installed-${entry.id}`;
-        // The default landing point (the shipped composer-teleport default): the
-        // host re-positions the overlay over the target, so this is only the
-        // initial seat.
-        const landing = { x: window.innerWidth - 24, y: window.innerHeight - 24 };
-        void recordTeleportBinding(toWindow, landing).catch((error) => {
-          console.warn('[companion] send-over binding record failed', error);
-        });
-        if (IS_TAURI) {
-          void import('@tauri-apps/api/event')
-            .then(({ emit }) => {
-              emit('companion-teleport', { toWindow, x: landing.x, y: landing.y });
-            })
-            .catch((error) => {
-              console.warn('[companion] send-over teleport broadcast failed', error);
-            });
+        const outcome = await openInstalledApp(entry.id);
+        if (outcome === 'acknowledgement_required') {
+          setPendingAck({ entry, intent });
+          return;
+        }
+        // Fail closed: only an explicit `'opened'` outcome continues to the
+        // send-over binding/teleport; no other value ever reaches it.
+        if (outcome === 'opened' && intent === 'send-over') {
+          sendFredoOver(entry);
         }
       } catch (rejection) {
         setOpenError(installedAppErrorFrom(rejection));
@@ -197,10 +228,59 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
         setOpeningId(null);
       }
     },
-    [openingId],
+    [openingId, sendFredoOver],
   );
 
+  /** Explicit acknowledge: retry with `acknowledge: true` and continue only on `opened`. */
+  const handleWarningAcknowledge = useCallback(async () => {
+    const pending = pendingAck;
+    if (pending === null || acknowledging) return;
+    const { entry, intent } = pending;
+    setAcknowledging(true);
+    setOpeningId(entry.id);
+    setOpenError(null);
+    try {
+      const outcome = await openInstalledApp(entry.id, { acknowledge: true });
+      if (outcome !== 'opened') {
+        // Defensive edge: the gate is still unsatisfied (or an unexpected
+        // outcome). Keep the dialog open, idle; perform no open/binding/teleport.
+        setAcknowledging(false);
+        setOpeningId(null);
+        return;
+      }
+      setPendingAck(null);
+      setAcknowledging(false);
+      setOpeningId(null);
+      setOpenDeclined(false);
+      if (intent === 'send-over') sendFredoOver(entry);
+    } catch (rejection) {
+      setPendingAck(null);
+      setAcknowledging(false);
+      setOpeningId(null);
+      setOpenError(installedAppErrorFrom(rejection));
+    }
+  }, [acknowledging, pendingAck, sendFredoOver]);
+
+  /** Decline / Escape / backdrop: nothing opens, nothing binds, nothing teleports. */
+  const handleWarningDecline = useCallback(() => {
+    if (pendingAck === null || acknowledging) return;
+    setPendingAck(null);
+    setAcknowledging(false);
+    setOpeningId(null);
+    setOpenDeclined(true);
+  }, [acknowledging, pendingAck]);
+
   const visible = filterInstalledApps(entries, query);
+
+  // An entries list that empties while the dialog is open unmounts the dialog
+  // and drops the pending intent — no binding, no teleport (Spec #3463).
+  useEffect(() => {
+    if (visible.length === 0) {
+      setPendingAck(null);
+      setAcknowledging(false);
+    }
+  }, [visible.length]);
+
   // An all-filtered-out query (or an empty registry) is an ABSENCE, never an empty
   // `| INSTALLED APPS` box — and with no entries there is no row for the refusal to
   // sit under. The refusal state itself is not lost: it clears on the next
@@ -251,7 +331,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               aria-label={installedAppEntryAccessibleName(entry)}
               aria-busy={openingId === entry.id ? 'true' : undefined}
               disabled={openingId !== null}
-              onClick={() => void handleOpen(entry)}
+              onClick={() => void attemptOpen(entry, 'open')}
               display="flex"
               alignItems="center"
               gap={2.5}
@@ -315,7 +395,7 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
               aria-label={SEND_FREDO_OVER_ACCESSIBLE_NAME}
               aria-busy={openingId === entry.id ? 'true' : undefined}
               disabled={openingId !== null}
-              onClick={() => void handleSendFredoOver(entry)}
+              onClick={() => void attemptOpen(entry, 'send-over')}
               display="flex"
               alignItems="center"
               justifyContent="center"
@@ -353,6 +433,48 @@ export const LauncherInstalledAppsSection: React.FC<LauncherInstalledAppsSection
       {openError !== null ? (
         <InstalledAppOpenRefusal code={openError.code} detail={openError.detail} />
       ) : null}
+
+      {/* Spec #3463 — the visible decline verdict (role=alert). Not a refusal
+          code: a decline is the user's choice, never a failed command. */}
+      {openDeclined ? (
+        <Box
+          data-testid="launcher-installed-app-open-declined"
+          role="alert"
+          bg={tint('var(--status-warning)', 10)}
+          borderWidth="1px"
+          borderStyle="solid"
+          borderColor="border.default"
+          borderRadius="md"
+          px={3}
+          py={2.5}
+        >
+          <HStack align="flex-start" gap={2}>
+            <Icon
+              as={LuShieldAlert}
+              boxSize="4"
+              color="var(--status-warning)"
+              aria-hidden="true"
+              flexShrink={0}
+              mt="0.5"
+            />
+            <Text fontSize="sm" color="fg.default" lineHeight="short">
+              {THIRD_PARTY_OPEN_DECLINED_SENTENCE}
+            </Text>
+          </HStack>
+        </Box>
+      ) : null}
+
+      {/* Spec #3463 — the shared third-party insecurity warning gate (open
+          context; the body names the application). Rendered only while an
+          unacknowledged open is pending; an empty entries list unmounts it. */}
+      <ThirdPartyWarningDialog
+        open={pendingAck !== null}
+        context="open"
+        appName={pendingAck?.entry.displayName}
+        busy={acknowledging}
+        onAcknowledge={() => void handleWarningAcknowledge()}
+        onDecline={handleWarningDecline}
+      />
     </Box>
   );
 };

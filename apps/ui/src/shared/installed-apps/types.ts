@@ -382,3 +382,27 @@ export interface FredoThemeTokens {
   /** Derived host-side from the resolved `--body-bg` luminance. */
   colorScheme: 'light' | 'dark';
 }
+
+// ── Spec #3463 — the third-party disclosure contract ─────────────────────────
+
+/**
+ * The outcome of an `installed_app_open` call (Spec #3463).
+ *
+ * Mirrors `commands_window.rs` / `mod.rs` — `InstalledAppOpenOutcome`, serde
+ * `snake_case`: `"opened"` means the window was built or focused;
+ * `"acknowledgement_required"` means no acknowledgement is recorded for the
+ * application and NO window was built — the caller must show the third-party
+ * insecurity warning and retry with `acknowledge: true` only after the user
+ * explicitly acknowledges.
+ */
+export type InstalledAppOpenOutcome = 'opened' | 'acknowledgement_required';
+
+/**
+ * The literal acknowledgement token the two install commands require (Spec #3463).
+ *
+ * Mirrors the Rust `THIRD_PARTY_DISCLOSURE_ACKNOWLEDGEMENT` const in
+ * `applications/installed_apps/acknowledgement.rs`. A committed cross-source pin
+ * (`__tests__/acknowledgementToken.test.ts`) reads BOTH sources and asserts they
+ * are equal — the literal is ONE wire contract, never two drifting strings.
+ */
+export const INSTALL_ACKNOWLEDGEMENT_TOKEN = 'third-party-insecure-v1';
