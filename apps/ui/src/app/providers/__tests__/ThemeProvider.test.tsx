@@ -15,7 +15,7 @@ import { system } from '../../theme/system';
 vi.mock('../../../applications/settings', () => ({
   settingsService: {
     get: vi.fn(),
-    set: vi.fn().mockResolvedValue(undefined),
+    set: vi.fn().mockResolvedValue({ ok: true }),
   },
   serializeValue: (v: unknown) => JSON.stringify(v),
 }));
@@ -96,7 +96,7 @@ describe('ThemeProvider preset layer (#2811)', () => {
     const baseAccent = themes.classic.colors.accentPrimary;
 
     // Select a preset → its token values apply immediately.
-    act(() => result.current.setPreset('matrix'));
+    act(() => { result.current.setPreset('matrix'); });
     await flush();
 
     const matrix = themePresets.find((p) => p.id === 'matrix')!;
@@ -108,14 +108,14 @@ describe('ThemeProvider preset layer (#2811)', () => {
     expect(readVar('--accent-subagent')).toBe(themes.classic.colors.accentSubagent);
 
     // Override a single token → it wins over the preset value.
-    act(() => result.current.setOverride('accentPrimary', '#123456'));
+    act(() => { result.current.setOverride('accentPrimary', '#123456'); });
     await flush();
     expect(readVar('--accent-primary')).toBe('#123456');
     // Every OTHER token still equals the preset value.
     expect(readVar('--body-bg')).toBe(matrix.colors.bodyBg);
 
     // Reset → clears the preset AND the override → stock base theme.
-    act(() => result.current.resetTheme());
+    act(() => { result.current.resetTheme(); });
     await flush();
     expect(result.current.selectedPreset).toBe('');
     expect(result.current.overrides).toEqual({});
@@ -131,16 +131,16 @@ describe('ThemeProvider preset layer (#2811)', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalled());
     await flush();
 
-    act(() => result.current.setPreset('synthwave'));
+    act(() => { result.current.setPreset('synthwave'); });
     await flush();
-    act(() => result.current.setOverride('bodyBg', '#0a0a0a'));
-    act(() => result.current.setOverride('statusSuccess', '#00ff00'));
+    act(() => { result.current.setOverride('bodyBg', '#0a0a0a'); });
+    act(() => { result.current.setOverride('statusSuccess', '#00ff00'); });
     await flush();
 
     expect(result.current.selectedPreset).toBe('synthwave');
     expect(result.current.overrides).toEqual({ bodyBg: '#0a0a0a', statusSuccess: '#00ff00' });
 
-    act(() => result.current.resetTheme());
+    act(() => { result.current.resetTheme(); });
     await flush();
 
     expect(result.current.selectedPreset).toBe('');
@@ -209,12 +209,12 @@ describe('ThemeProvider user presets (#2845)', () => {
     await flush();
 
     // Seed an active preset + a diverging override so the capture is meaningful.
-    act(() => result.current.setPreset('tokyo-night'));
+    act(() => { result.current.setPreset('tokyo-night'); });
     await flush();
-    act(() => result.current.setOverride('accentPrimary', '#123456'));
+    act(() => { result.current.setOverride('accentPrimary', '#123456'); });
     await flush();
 
-    act(() => result.current.createUserPresetFromCurrent('My custom'));
+    act(() => { result.current.createUserPresetFromCurrent('My custom'); });
     await flush();
 
     expect(result.current.userPresets).toHaveLength(1);
@@ -233,7 +233,7 @@ describe('ThemeProvider user presets (#2845)', () => {
     expect(result.current.overrides).toEqual({});
     expect(readVar('--accent-primary')).toBe('#123456');
     // Switching back to Default / None still falls back to base (no crash).
-    act(() => result.current.setPreset(''));
+    act(() => { result.current.setPreset(''); });
     await flush();
     expect(readVar('--accent-primary')).toBe(themes.classic.colors.accentPrimary);
   });
@@ -246,9 +246,9 @@ describe('ThemeProvider user presets (#2845)', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalled());
     await flush();
 
-    act(() => result.current.setPreset('dark'));
+    act(() => { result.current.setPreset('dark'); });
     await flush();
-    act(() => result.current.createUserPresetFromCurrent());
+    act(() => { result.current.createUserPresetFromCurrent(); });
     await flush();
 
     expect(result.current.userPresets).toHaveLength(1);
@@ -264,15 +264,15 @@ describe('ThemeProvider user presets (#2845)', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalled());
     await flush();
 
-    act(() => result.current.setOverride('accentPrimary', '#111111'));
-    act(() => result.current.setOverride('bodyBg', '#222222'));
-    act(() => result.current.setOverride('statusSuccess', '#333333'));
+    act(() => { result.current.setOverride('accentPrimary', '#111111'); });
+    act(() => { result.current.setOverride('bodyBg', '#222222'); });
+    act(() => { result.current.setOverride('statusSuccess', '#333333'); });
     await flush();
     expect(Object.keys(result.current.overrides)).toHaveLength(3);
 
     // Batch-clear two of the three in a single call.
     const setCallsBefore = setMock.mock.calls.length;
-    act(() => result.current.clearOverrides(['accentPrimary', 'bodyBg']));
+    act(() => { result.current.clearOverrides(['accentPrimary', 'bodyBg']); });
     await flush();
 
     // Only the two requested keys are removed; the untouched one survives.
@@ -335,21 +335,21 @@ describe('ThemeProvider ST-1 token foundation (#2864)', () => {
     expect(readVar('--accent-contrast')).toBe('#ffffff');
 
     // Pale cyan preset → near-black on-accent.
-    act(() => result.current.setPreset('light-default'));
+    act(() => { result.current.setPreset('light-default'); });
     await flush();
     expect(readVar('--accent-primary')).toBe('#00d1d1');
     expect(readVar('--accent-contrast')).toBe('#0c1117');
 
     // Arbitrary user override wins: black → white, amber → near-black.
-    act(() => result.current.setOverride('accentPrimary', '#000000'));
+    act(() => { result.current.setOverride('accentPrimary', '#000000'); });
     await flush();
     expect(readVar('--accent-contrast')).toBe('#ffffff');
-    act(() => result.current.setOverride('accentPrimary', '#eab308'));
+    act(() => { result.current.setOverride('accentPrimary', '#eab308'); });
     await flush();
     expect(readVar('--accent-contrast')).toBe('#0c1117');
 
     // Clearing the override returns to (preset ?? base); here the preset is cleared.
-    act(() => result.current.resetTheme());
+    act(() => { result.current.resetTheme(); });
     await flush();
     expect(readVar('--accent-contrast')).toBe('#ffffff');
   });
@@ -525,7 +525,7 @@ describe('ThemeProvider ST-5 derived-token resolution (#2864)', () => {
     expect(darkAlpha).toBeLessThan(1);
 
     // Same single derived expression under the light preset …
-    act(() => result.current.setPreset('light-default'));
+    act(() => { result.current.setPreset('light-default'); });
     await flush();
     const lightValue = readVar('--hover-bg');
     expect(lightValue).toBe(darkValue);
@@ -576,7 +576,7 @@ describe('ThemeProvider ST-5 derived-token resolution (#2864)', () => {
     };
 
     assertDerived('dark');
-    act(() => result.current.setPreset('light-default'));
+    act(() => { result.current.setPreset('light-default'); });
     await flush();
     assertDerived('light');
   });
@@ -600,7 +600,7 @@ describe('ThemeProvider ST-5 derived-token resolution (#2864)', () => {
       'tokyo-night': '#0c1117',
     };
     for (const [id, expected] of Object.entries(presetOracles)) {
-      act(() => result.current.setPreset(id));
+      act(() => { result.current.setPreset(id); });
       await flush();
       expect(readVar('--accent-contrast'), id).toBe(expected);
     }
@@ -610,7 +610,7 @@ describe('ThemeProvider ST-5 derived-token resolution (#2864)', () => {
     for (const preset of themePresets) {
       const accent = preset.colors.accentPrimary;
       if (!accent) continue;
-      act(() => result.current.setPreset(preset.id));
+      act(() => { result.current.setPreset(preset.id); });
       await flush();
       expect(readVar('--accent-primary'), preset.id).toBe(accent);
       const contrast = readVar('--accent-contrast');
@@ -619,13 +619,156 @@ describe('ThemeProvider ST-5 derived-token resolution (#2864)', () => {
     }
 
     // An arbitrary user accent override (no preset supplies its contrast).
-    act(() => result.current.resetTheme());
+    act(() => { result.current.resetTheme(); });
     await flush();
-    act(() => result.current.setOverride('accentPrimary', '#eab308'));
+    act(() => { result.current.setOverride('accentPrimary', '#eab308'); });
     await flush();
     expect(readVar('--accent-contrast')).toBe('#0c1117');
-    act(() => result.current.setOverride('accentPrimary', '#123456'));
+    act(() => { result.current.setOverride('accentPrimary', '#123456'); });
     await flush();
     expect(readVar('--accent-contrast')).toBe('#ffffff');
+  });
+});
+
+describe('ThemeProvider ST-2 persisted write-result plumbing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (settingsService.set as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue({ ok: true });
+    document.documentElement.removeAttribute('style');
+    document.body.removeAttribute('style');
+  });
+
+  const flush = async () => {
+    await act(async () => {});
+  };
+
+  const mount = async () => {
+    const getMock = settingsService.get as ReturnType<typeof vi.fn>;
+    getMock.mockImplementation(async (_key: string, defaultValue: unknown) => defaultValue);
+    const hook = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+    await waitFor(() => expect(getMock).toHaveBeenCalled());
+    await flush();
+    return hook;
+  };
+
+  it('resetTheme resolves { ok: false, error } on a failed write while still clearing preset and overrides', async () => {
+    const setMock = settingsService.set as ReturnType<typeof vi.fn>;
+    setMock.mockImplementation(async (key: string) =>
+      key === 'Fredo_theme_preset' ? { ok: false, error: 'sqlite locked' } : { ok: true },
+    );
+    const { result } = await mount();
+
+    act(() => { result.current.setPreset('synthwave'); });
+    await flush();
+    act(() => { result.current.setOverride('bodyBg', '#0a0a0a'); });
+    await flush();
+    expect(result.current.selectedPreset).toBe('synthwave');
+    expect(result.current.overrides).toEqual({ bodyBg: '#0a0a0a' });
+
+    const writesBefore = setMock.mock.calls.length;
+    let resetResult: unknown;
+    await act(async () => {
+      resetResult = await result.current.resetTheme();
+    });
+    await flush();
+
+    // The first failure is returned verbatim.
+    expect(resetResult).toEqual({ ok: false, error: 'sqlite locked' });
+    // BOTH persisted writes were attempted.
+    expect(setMock.mock.calls.length - writesBefore).toBe(2);
+    expect(setMock).toHaveBeenCalledWith('Fredo_theme_preset', '""');
+    expect(setMock).toHaveBeenCalledWith('Fredo_theme_overrides', '{}');
+    // Optimistic state still cleared preset + overrides, and the base theme applies.
+    expect(result.current.selectedPreset).toBe('');
+    expect(result.current.overrides).toEqual({});
+    expect(document.documentElement.style.getPropertyValue('--body-bg')).toBe(
+      themes.classic.colors.bodyBg,
+    );
+  });
+
+  it('resetTheme resolves { ok: true } when both persisted writes succeed', async () => {
+    const { result } = await mount();
+    act(() => { result.current.setPreset('dark'); });
+    await flush();
+    act(() => { result.current.setOverride('accentPrimary', '#123456'); });
+    await flush();
+
+    let resetResult: unknown;
+    await act(async () => {
+      resetResult = await result.current.resetTheme();
+    });
+    expect(resetResult).toEqual({ ok: true });
+    expect(result.current.selectedPreset).toBe('');
+    expect(result.current.overrides).toEqual({});
+  });
+
+  it('single-write writers return their write result and keep optimistic state on failure', async () => {
+    const setMock = settingsService.set as ReturnType<typeof vi.fn>;
+    const { result } = await mount();
+
+    let presetResult: unknown;
+    await act(async () => {
+      presetResult = await result.current.setPreset('matrix');
+    });
+    expect(presetResult).toEqual({ ok: true });
+    expect(result.current.selectedPreset).toBe('matrix');
+
+    let overrideResult: unknown;
+    await act(async () => {
+      overrideResult = await result.current.setOverride('accentPrimary', '#abcdef');
+    });
+    expect(overrideResult).toEqual({ ok: true });
+    expect(result.current.overrides).toEqual({ accentPrimary: '#abcdef' });
+
+    setMock.mockResolvedValue({ ok: false, error: 'quota exceeded' });
+    let failedOverride: unknown;
+    await act(async () => {
+      failedOverride = await result.current.setOverride('accentPrimary', '#111111');
+    });
+    // The failure is returned verbatim; optimistic local state stays updated.
+    expect(failedOverride).toEqual({ ok: false, error: 'quota exceeded' });
+    expect(result.current.overrides).toEqual({ accentPrimary: '#111111' });
+
+    let clearResult: unknown;
+    await act(async () => {
+      clearResult = await result.current.clearOverrides(['accentPrimary']);
+    });
+    expect(clearResult).toEqual({ ok: false, error: 'quota exceeded' });
+    expect(result.current.overrides).toEqual({});
+
+    let resetOverridesResult: unknown;
+    await act(async () => {
+      resetOverridesResult = await result.current.resetOverrides();
+    });
+    expect(resetOverridesResult).toEqual({ ok: false, error: 'quota exceeded' });
+    expect(result.current.overrides).toEqual({});
+  });
+
+  it('createUserPresetFromCurrent composes the three writes and returns the first failure', async () => {
+    const setMock = settingsService.set as ReturnType<typeof vi.fn>;
+    const { result } = await mount();
+    setMock.mockImplementation(async (key: string) => {
+      if (key === 'Fredo_user_presets') return { ok: false, error: 'presets write failed' };
+      if (key === 'Fredo_theme_preset') return { ok: false, error: 'preset selection failed' };
+      return { ok: true };
+    });
+
+    let createResult: unknown;
+    await act(async () => {
+      createResult = await result.current.createUserPresetFromCurrent('My composed');
+    });
+    await flush();
+
+    // First failure in attempt order (user_presets → preset → overrides).
+    expect(createResult).toEqual({ ok: false, error: 'presets write failed' });
+    // All three persisted writes were attempted.
+    expect(setMock).toHaveBeenCalledWith('Fredo_user_presets', expect.any(String));
+    expect(setMock).toHaveBeenCalledWith('Fredo_theme_preset', expect.stringMatching(/^"user-/));
+    expect(setMock).toHaveBeenCalledWith('Fredo_theme_overrides', '{}');
+    // Optimistic local state still reflects the new preset + cleared overrides.
+    expect(result.current.userPresets).toHaveLength(1);
+    expect(result.current.userPresets[0].name).toBe('My composed');
+    expect(result.current.selectedPreset).toBe(result.current.userPresets[0].id);
+    expect(result.current.overrides).toEqual({});
   });
 });

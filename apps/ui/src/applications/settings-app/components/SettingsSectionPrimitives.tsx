@@ -2,14 +2,18 @@
  * SettingsSectionPrimitives — the shared Settings section design language
  * (Spec #3471 ST-2; Names Block binding for siblings #3495–#3499).
  *
- * Six primitives every Settings section composes:
+ * Seven primitives every Settings section composes:
  *  - `SettingsSectionHeader` — the content-mode `<h2>` (or the description-only
  *    line for shell-headed sections whose `<h2>` is owned by the shell);
  *  - `SettingsSectionGroup` — an `<h3>`-headed group with its 12 px body stack;
  *  - `SettingsSettingRow` — a horizontal label/control/reset row;
  *  - `SettingsControlField` — a vertical field (label above control);
  *  - `SettingsAdvancedDisclosure` — a single-level inline disclosure;
- *  - `SettingsResetButton` — a discoverable reset that never discards silently.
+ *  - `SettingsResetButton` — a discoverable reset that never discards silently
+ *    (icon or text trigger, optional acknowledgement gate);
+ *  - `SettingsDestructiveConfirm` — the ONE destructive-confirmation
+ *    `alertdialog` (initial focus Cancel, focus return to trigger, explicit
+ *    acknowledgement for irreversible actions, inline verbatim error).
  *
  * Token-only paints: semantic tokens (`fg.*`, `bg.*`, `border.*`, `status.*`)
  * and the shared `tint()` helper; zero colour literals. This file is in
@@ -23,6 +27,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Box,
   Button,
+  Checkbox,
   Collapsible,
   Dialog,
   Field,
@@ -33,7 +38,7 @@ import {
   Text,
   VStack,
 } from '@chakra-ui/react';
-import { LuChevronDown, LuCircleAlert, LuRotateCcw } from 'react-icons/lu';
+import { LuChevronDown, LuCircleAlert, LuRotateCcw, LuTriangleAlert } from 'react-icons/lu';
 import { settingsAnchorAttributes, type SettingsAnchorProps } from '../settingsCatalog';
 
 // ── SettingsSectionHeader ─────────────────────────────────────────────────────
@@ -439,14 +444,24 @@ export const SettingsAdvancedDisclosure: React.FC<SettingsAdvancedDisclosureProp
 
 // ── SettingsResetButton ───────────────────────────────────────────────────────
 
+/**
+ * The accessible name (and visible label, for `variant="text"`) of a
+ * section-level "reset to defaults" control.
+ */
+export const SETTINGS_SECTION_RESET_LABEL = 'Reset section to defaults';
+
 export interface SettingsResetButtonProps {
   readonly label: string;
-  readonly onReset: () => void;
+  readonly onReset: () => void | Promise<void>;
   readonly confirmLabel?: string;
   readonly confirmMessage?: string;
+  readonly acknowledgeLabel?: string;
+  readonly variant?: 'icon' | 'text';
   readonly testId?: string;
+  readonly confirmDialogTestId?: string;
   readonly confirmCancelTestId?: string;
   readonly confirmTestId?: string;
+  readonly confirmAckTestId?: string;
   readonly disabled?: boolean;
 }
 
@@ -454,34 +469,43 @@ export interface SettingsResetButtonProps {
  * Discoverable reset affordance. Without `confirmLabel` one activation calls
  * `onReset` exactly once. With `confirmLabel` activation opens a Chakra
  * `role="alertdialog"` confirmation whose initial focus is Cancel, whose
- * Confirm button calls `onReset` exactly once, and whose close returns focus to
- * the trigger. It never discards a value silently and never shows a spinner.
+ * Confirm button calls `onReset` at most once (disabled until the optional
+ * `acknowledgeLabel` checkbox is checked), and whose close returns focus to
+ * the trigger (or the section `h2` when the trigger is disconnected). It never
+ * discards a value silently and never shows a spinner.
  */
 export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
   label,
   onReset,
   confirmLabel,
   confirmMessage,
+  acknowledgeLabel,
+  variant = 'icon',
   testId = 'settings-reset-button',
+  confirmDialogTestId = 'settings-reset-dialog',
   confirmCancelTestId = 'settings-reset-cancel',
   confirmTestId = 'settings-reset-confirm',
+  confirmAckTestId = 'settings-reset-ack',
   disabled = false,
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [acked, setAcked] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const confirmedRef = useRef(false);
   const wasOpenRef = useRef(false);
   const titleId = useId();
   const hasConfirm = confirmLabel !== undefined && confirmLabel.length > 0;
+  const hasAck = acknowledgeLabel !== undefined && acknowledgeLabel.length > 0;
 
   const handleTrigger = useCallback(() => {
     if (disabled) return;
     if (hasConfirm) {
       confirmedRef.current = false;
+      setAcked(false);
       setDialogOpen(true);
     } else {
-      onReset();
+      void onReset();
     }
   }, [disabled, hasConfirm, onReset]);
 
@@ -491,10 +515,11 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
 
   const handleConfirm = useCallback(() => {
     if (confirmedRef.current) return;
+    if (hasAck && !acked) return;
     confirmedRef.current = true;
     setDialogOpen(false);
-    onReset();
-  }, [onReset]);
+    void onReset();
+  }, [acked, hasAck, onReset]);
 
   useEffect(() => {
     if (dialogOpen) {
@@ -513,28 +538,45 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
 
   return (
     <>
-      <Button
-        ref={triggerRef}
-        type="button"
-        variant="ghost"
-        data-testid={testId}
-        aria-label={label}
-        title={label}
-        disabled={disabled}
-        onClick={handleTrigger}
-        minW="24px"
-        minH="24px"
-        p={1}
-        borderRadius="md"
-        color="fg.muted"
-        bg="transparent"
-        cursor="pointer"
-        _hover={{ bg: 'bg.hover', color: 'fg.default' }}
-        _active={{ bg: 'bg.muted', color: 'fg.default' }}
-        _disabled={{ color: 'fg.subtle', borderColor: 'border.subtle', cursor: 'not-allowed' }}
-      >
-        <Icon as={LuRotateCcw} boxSize="3.5" aria-hidden="true" />
-      </Button>
+      {variant === 'text' ? (
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="outline"
+          size="xs"
+          data-testid={testId}
+          title={label}
+          disabled={disabled}
+          onClick={handleTrigger}
+          minH="32px"
+          borderRadius="md"
+        >
+          {label}
+        </Button>
+      ) : (
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="ghost"
+          data-testid={testId}
+          aria-label={label}
+          title={label}
+          disabled={disabled}
+          onClick={handleTrigger}
+          minW="24px"
+          minH="24px"
+          p={1}
+          borderRadius="md"
+          color="fg.muted"
+          bg="transparent"
+          cursor="pointer"
+          _hover={{ bg: 'bg.hover', color: 'fg.default' }}
+          _active={{ bg: 'bg.muted', color: 'fg.default' }}
+          _disabled={{ color: 'fg.subtle', borderColor: 'border.subtle', cursor: 'not-allowed' }}
+        >
+          <Icon as={LuRotateCcw} boxSize="3.5" aria-hidden="true" />
+        </Button>
+      )}
 
       {hasConfirm ? (
         <Dialog.Root
@@ -545,14 +587,18 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
           role="alertdialog"
           ids={{ title: titleId }}
           initialFocusEl={() => cancelRef.current}
-          finalFocusEl={() => triggerRef.current}
+          finalFocusEl={() => {
+            const trigger = triggerRef.current;
+            return trigger?.isConnected ? trigger : document.querySelector<HTMLElement>('h2');
+          }}
         >
           <Portal>
             <Dialog.Backdrop bg="overlay.scrim" />
             <Dialog.Positioner>
               <Dialog.Content
-                data-testid="settings-reset-dialog"
+                data-testid={confirmDialogTestId}
                 aria-labelledby={titleId}
+                aria-modal="true"
                 bg="bg.surface"
                 border="1px solid"
                 borderColor="border.default"
@@ -562,20 +608,38 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
                 _motionReduce={{ transition: 'none', animation: 'none' }}
               >
                 <Dialog.Header p={0}>
-                  <Dialog.Title id={titleId} color="fg.default" fontSize="md" fontWeight={600}>
+                  <Dialog.Title
+                    as="div"
+                    id={titleId}
+                    color="fg.default"
+                    fontSize="md"
+                    fontWeight={600}
+                  >
                     {label}
                   </Dialog.Title>
                 </Dialog.Header>
                 <Dialog.Body p={0} mt={3}>
-                  {confirmMessage !== undefined ? (
-                    <Text fontSize="sm" color="fg.default" lineHeight="short">
-                      {confirmMessage}
-                    </Text>
-                  ) : (
-                    <Text fontSize="sm" color="fg.muted" lineHeight="short">
-                      This restores the default value.
-                    </Text>
-                  )}
+                  <VStack align="stretch" gap={2}>
+                    {confirmMessage !== undefined ? (
+                      <Text fontSize="sm" color="fg.default" lineHeight="short">
+                        {confirmMessage}
+                      </Text>
+                    ) : (
+                      <Text fontSize="sm" color="fg.muted" lineHeight="short">
+                        This restores the default value.
+                      </Text>
+                    )}
+                    {hasAck ? (
+                      <Checkbox.Root
+                        checked={acked}
+                        onCheckedChange={(details) => setAcked(Boolean(details.checked))}
+                      >
+                        <Checkbox.HiddenInput data-testid={confirmAckTestId} />
+                        <Checkbox.Control />
+                        <Checkbox.Label fontSize="sm">{acknowledgeLabel}</Checkbox.Label>
+                      </Checkbox.Root>
+                    ) : null}
+                  </VStack>
                 </Dialog.Body>
                 <Dialog.Footer p={0} mt={4} gap={2}>
                   <HStack justify="flex-end" gap={2} w="100%">
@@ -593,6 +657,7 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
                       type="button"
                       data-testid={confirmTestId}
                       minH="32px"
+                      disabled={hasAck && !acked}
                       bg="status.errorTint"
                       color="fg.default"
                       borderWidth="1px"
@@ -611,5 +676,224 @@ export const SettingsResetButton: React.FC<SettingsResetButtonProps> = ({
         </Dialog.Root>
       ) : null}
     </>
+  );
+};
+
+// ── SettingsDestructiveConfirm ────────────────────────────────────────────────
+
+export interface SettingsDestructiveConfirmProps {
+  readonly open: boolean;
+  readonly title: string;
+  readonly consequence: string;
+  readonly acknowledgeLabel?: string;
+  readonly confirmLabel: string;
+  readonly cancelLabel?: string;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+  readonly triggerRef: React.RefObject<HTMLElement | null>;
+  readonly busy?: boolean;
+  readonly error?: string;
+  readonly testId?: string;
+  readonly titleTestId?: string;
+  readonly consequenceTestId?: string;
+  readonly ackTestId?: string;
+  readonly cancelTestId?: string;
+  readonly confirmTestId?: string;
+  readonly errorTestId?: string;
+}
+
+/**
+ * The ONE destructive-confirmation primitive: a `role="alertdialog"` modal
+ * whose initial focus is Cancel, whose confirm is gated on the optional
+ * `acknowledgeLabel` checkbox (for irreversible actions) and invokes
+ * `onConfirm` at most once, whose Cancel/Escape/dismiss calls `onCancel` and
+ * performs nothing, and whose close returns focus to the opening trigger (or
+ * the section `h2` when the trigger is disconnected). While `busy` both
+ * buttons are disabled and dismissal is suppressed.
+ */
+export const SettingsDestructiveConfirm: React.FC<SettingsDestructiveConfirmProps> = ({
+  open,
+  title,
+  consequence,
+  acknowledgeLabel,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  onConfirm,
+  onCancel,
+  triggerRef,
+  busy = false,
+  error,
+  testId = 'settings-destructive-confirm',
+  titleTestId = 'settings-destructive-title',
+  consequenceTestId = 'settings-destructive-consequence',
+  ackTestId = 'settings-destructive-ack',
+  cancelTestId = 'settings-destructive-cancel',
+  confirmTestId = 'settings-destructive-confirm-run',
+  errorTestId = 'settings-destructive-error',
+}) => {
+  const [acked, setAcked] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const confirmedRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const titleId = useId();
+  const hasAck = acknowledgeLabel !== undefined && acknowledgeLabel.length > 0;
+  const hasError = typeof error === 'string' && error.length > 0;
+
+  useEffect(() => {
+    if (open) {
+      setAcked(false);
+      confirmedRef.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      wasOpenRef.current = true;
+      const frame = window.requestAnimationFrame(() => cancelRef.current?.focus());
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const trigger = triggerRef.current;
+      const target = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>('h2');
+      target?.focus();
+    }
+    return undefined;
+  }, [open, triggerRef]);
+
+  const handleCancel = useCallback(() => {
+    if (busy) return;
+    onCancel();
+  }, [busy, onCancel]);
+
+  const handleConfirm = useCallback(() => {
+    if (confirmedRef.current || busy) return;
+    if (hasAck && !acked) return;
+    confirmedRef.current = true;
+    onConfirm();
+  }, [acked, busy, hasAck, onConfirm]);
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => {
+        if (!details.open) handleCancel();
+      }}
+      role="alertdialog"
+      ids={{ title: titleId }}
+      initialFocusEl={() => cancelRef.current}
+      finalFocusEl={() => {
+        const trigger = triggerRef.current;
+        return trigger?.isConnected ? trigger : document.querySelector<HTMLElement>('h2');
+      }}
+    >
+      <Portal>
+        <Dialog.Backdrop bg="overlay.scrim" />
+        <Dialog.Positioner>
+          <Dialog.Content
+            data-testid={testId}
+            aria-labelledby={titleId}
+            aria-modal="true"
+            bg="bg.surface"
+            border="1px solid"
+            borderColor="border.default"
+            borderRadius="md"
+            p={4}
+            maxW="100%"
+            _motionReduce={{ transition: 'none', animation: 'none' }}
+          >
+            <Dialog.Header p={0}>
+              <HStack gap={2} align="center">
+                <Icon
+                  as={LuTriangleAlert}
+                  boxSize="4"
+                  color="status.errorStrong"
+                  aria-hidden="true"
+                  flexShrink={0}
+                />
+                <Dialog.Title
+                  as="div"
+                  id={titleId}
+                  data-testid={titleTestId}
+                  color="fg.default"
+                  fontSize="md"
+                  fontWeight={600}
+                >
+                  {title}
+                </Dialog.Title>
+              </HStack>
+            </Dialog.Header>
+            <Dialog.Body p={0} mt={3}>
+              <VStack align="stretch" gap={3}>
+                <Dialog.Description
+                  data-testid={consequenceTestId}
+                  fontSize="sm"
+                  lineHeight="short"
+                  color="fg.default"
+                >
+                  {consequence}
+                </Dialog.Description>
+                {hasAck ? (
+                  <Checkbox.Root
+                    checked={acked}
+                    onCheckedChange={(details) => setAcked(Boolean(details.checked))}
+                  >
+                    <Checkbox.HiddenInput data-testid={ackTestId} />
+                    <Checkbox.Control />
+                    <Checkbox.Label fontSize="sm">{acknowledgeLabel}</Checkbox.Label>
+                  </Checkbox.Root>
+                ) : null}
+                {hasError ? (
+                  <HStack role="alert" data-testid={errorTestId} gap={2} align="flex-start">
+                    <Icon
+                      as={LuCircleAlert}
+                      boxSize="3.5"
+                      color="status.errorStrong"
+                      aria-hidden="true"
+                      flexShrink={0}
+                      mt="0.5"
+                    />
+                    <Text fontSize="sm" color="fg.default" lineHeight="short">
+                      {error}
+                    </Text>
+                  </HStack>
+                ) : null}
+              </VStack>
+            </Dialog.Body>
+            <Dialog.Footer p={0} mt={4} gap={2}>
+              <HStack justify="flex-end" gap={2} w="100%">
+                <Button
+                  ref={cancelRef}
+                  type="button"
+                  variant="outline"
+                  data-testid={cancelTestId}
+                  minH="32px"
+                  disabled={busy}
+                  onClick={handleCancel}
+                >
+                  {cancelLabel}
+                </Button>
+                <Button
+                  type="button"
+                  data-testid={confirmTestId}
+                  minH="32px"
+                  disabled={busy || (hasAck && !acked)}
+                  loading={busy}
+                  bg="status.errorTint"
+                  color="fg.default"
+                  borderWidth="1px"
+                  borderStyle="solid"
+                  borderColor="status.errorStrong"
+                  _hover={{ bg: 'status.errorTint' }}
+                  onClick={handleConfirm}
+                >
+                  {confirmLabel}
+                </Button>
+              </HStack>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   );
 };

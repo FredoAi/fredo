@@ -7,10 +7,23 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { settingsService, serializeValue } from '../../applications/settings';
+import {
+  settingsService,
+  serializeValue,
+  type SettingsWriteResult,
+} from '../../applications/settings';
 
 type Serialize<T> = (value: T) => string;
 type Deserialize<T> = (raw: string) => T;
+
+/**
+ * The persisted-setting setter: optimistically updates local state, persists
+ * through `settingsService.set`, and returns that write's result. It never
+ * rejects — a failed write resolves `{ ok: false, error }` with the verbatim
+ * error so callers can surface it. Existing callers that ignore the return
+ * stay valid.
+ */
+export type PersistedSettingSetter<T> = (value: T) => Promise<SettingsWriteResult>;
 
 /**
  * #3287 — the 3rd tuple element (`loaded`) is ADDITIVE: `false` until the async
@@ -24,7 +37,7 @@ export function usePersistedSetting<T>(
   defaultValue: T,
   serialize: Serialize<T> = serializeValue,
   deserialize?: Deserialize<T>,
-): [T, (value: T) => void, boolean] {
+): [T, PersistedSettingSetter<T>, boolean] {
   const [value, setValueState] = useState<T>(defaultValue);
   const [loaded, setLoaded] = useState(false); // #3287 — false until the async read resolves
   const dirtyRef = useRef(false); // true once the user has set a value — don't overwrite with async load
@@ -48,10 +61,13 @@ export function usePersistedSetting<T>(
 
   // ── Persist on change ──────────────────────────────────────────────
   const setValue = useCallback(
-    (newValue: T) => {
+    (newValue: T): Promise<SettingsWriteResult> => {
       dirtyRef.current = true;
       setValueState(newValue);
-      settingsService.set(key, serialize(newValue)).catch(() => { /* dev — ignore */ });
+      // `settingsService.set` never rejects (it resolves `{ ok: false, error }`
+      // on failure), so returning it directly preserves the never-rejects
+      // setter contract while surfacing the write result to callers.
+      return settingsService.set(key, serialize(newValue));
     },
     [key, serialize],
   );

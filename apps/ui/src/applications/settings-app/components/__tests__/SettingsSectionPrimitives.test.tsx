@@ -28,8 +28,10 @@ import userEvent from '@testing-library/user-event';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import * as Primitives from '../SettingsSectionPrimitives';
 import {
+  SETTINGS_SECTION_RESET_LABEL,
   SettingsAdvancedDisclosure,
   SettingsControlField,
+  SettingsDestructiveConfirm,
   SettingsResetButton,
   SettingsSectionGroup,
   SettingsSectionHeader,
@@ -55,6 +57,8 @@ describe('#3471 ST-2 — SettingsSectionPrimitives Names Block exports (REQ-6.1)
     expect(typeof Primitives.SettingsControlField).toBe('function');
     expect(typeof Primitives.SettingsAdvancedDisclosure).toBe('function');
     expect(typeof Primitives.SettingsResetButton).toBe('function');
+    expect(typeof Primitives.SettingsDestructiveConfirm).toBe('function');
+    expect(Primitives.SETTINGS_SECTION_RESET_LABEL).toBe('Reset section to defaults');
   });
 
   it('declares every Names Block prop interface with its exact spelling', () => {
@@ -65,6 +69,7 @@ describe('#3471 ST-2 — SettingsSectionPrimitives Names Block exports (REQ-6.1)
       'SettingsControlFieldProps',
       'SettingsAdvancedDisclosureProps',
       'SettingsResetButtonProps',
+      'SettingsDestructiveConfirmProps',
     ]) {
       expect(PRIMITIVES_SOURCE, `missing interface ${name}`).toContain(`export interface ${name}`);
     }
@@ -600,13 +605,417 @@ describe('#3471 ST-2 — SettingsResetButton (REQ-2.2)', () => {
   });
 });
 
+// ── SettingsResetButton extensions (#3488 ST-1) ──────────────────────────────
+
+describe('#3488 ST-1 — SettingsResetButton text variant and acknowledgement gate', () => {
+  it('variant="text" renders a labelled outline button whose visible label is its accessible name', async () => {
+    const user = userEvent.setup();
+    const onReset = vi.fn();
+    renderWithChakra(
+      <SettingsResetButton
+        label={SETTINGS_SECTION_RESET_LABEL}
+        onReset={onReset}
+        variant="text"
+        testId="theme-reset-defaults"
+      />,
+    );
+
+    const trigger = screen.getByTestId('theme-reset-defaults');
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger).toHaveTextContent('Reset section to defaults');
+    expect(trigger).not.toHaveAttribute('aria-label');
+
+    await user.click(trigger);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('acknowledgeLabel gates the confirm: unchecked on open, disabled until checked, reset on re-open', async () => {
+    const user = userEvent.setup();
+    const onReset = vi.fn();
+    renderWithChakra(
+      <SettingsResetButton
+        label="Reset section"
+        onReset={onReset}
+        confirmLabel="Reset section"
+        confirmMessage="This restores the defaults."
+        acknowledgeLabel="I understand this cannot be undone."
+      />,
+    );
+
+    const trigger = screen.getByTestId('settings-reset-button');
+    await user.click(trigger);
+
+    const confirm = await screen.findByTestId('settings-reset-confirm');
+    const ack = screen.getByTestId('settings-reset-ack');
+    expect(ack).not.toBeChecked();
+    expect(confirm).toBeDisabled();
+    expect(screen.getByTestId('settings-reset-dialog')).toHaveAttribute('aria-modal', 'true');
+
+    // An unacknowledged confirm performs nothing.
+    fireEvent.click(confirm);
+    expect(onReset).not.toHaveBeenCalled();
+
+    fireEvent.click(ack);
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+    expect(ack).toBeChecked();
+
+    await user.click(confirm);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    // Re-open: the acknowledgement is reset and the confirm is gated again.
+    await user.click(trigger);
+    const reConfirm = await screen.findByTestId('settings-reset-confirm');
+    await waitFor(() => expect(screen.getByTestId('settings-reset-ack')).not.toBeChecked());
+    expect(reConfirm).toBeDisabled();
+  });
+
+  it('honours confirmDialogTestId and confirmAckTestId overrides', async () => {
+    const user = userEvent.setup();
+    renderWithChakra(
+      <SettingsResetButton
+        label="Reset section"
+        onReset={vi.fn()}
+        confirmLabel="Reset section"
+        acknowledgeLabel="I understand."
+        confirmDialogTestId="custom-reset-dialog"
+        confirmAckTestId="custom-reset-ack"
+      />,
+    );
+
+    await user.click(screen.getByTestId('settings-reset-button'));
+    expect(await screen.findByTestId('custom-reset-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-reset-ack')).toBeInTheDocument();
+    expect(screen.queryByTestId('settings-reset-dialog')).toBeNull();
+    expect(screen.queryByTestId('settings-reset-ack')).toBeNull();
+  });
+
+  it('returns focus to the section h2 when the reset trigger is disconnected on close', async () => {
+    const user = userEvent.setup();
+    const onReset = vi.fn();
+    renderWithChakra(
+      <>
+        <h2 tabIndex={-1}>Database</h2>
+        <SettingsResetButton
+          label="Reset to default"
+          onReset={onReset}
+          confirmLabel="Reset"
+          confirmMessage="Resets this setting."
+        />
+      </>,
+    );
+
+    const trigger = screen.getByTestId('settings-reset-button');
+    await user.click(trigger);
+    const cancel = await screen.findByTestId('settings-reset-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    // Simulate the trigger being disconnected from the document at close time.
+    Object.defineProperty(trigger, 'isConnected', { configurable: true, get: () => false });
+    await user.click(cancel);
+
+    expect(onReset).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveFocus());
+  });
+});
+
+// ── SettingsDestructiveConfirm (#3488 ST-1) ──────────────────────────────────
+
+interface DestructiveHarnessProps {
+  readonly acknowledgeLabel?: string;
+  readonly error?: string;
+  readonly busy?: boolean;
+  readonly cancelLabel?: string;
+  readonly customTestIds?: boolean;
+  readonly stayOpenOnConfirm?: boolean;
+  readonly onConfirm?: () => void;
+  readonly onCancel?: () => void;
+}
+
+const DestructiveHarness: React.FC<DestructiveHarnessProps> = ({
+  acknowledgeLabel,
+  error,
+  busy,
+  cancelLabel,
+  customTestIds = false,
+  stayOpenOnConfirm = false,
+  onConfirm,
+  onCancel,
+}) => {
+  const [open, setOpen] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <h2 tabIndex={-1}>Database</h2>
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="open-destructive-confirm"
+        onClick={() => setOpen(true)}
+      >
+        Reset database…
+      </button>
+      <SettingsDestructiveConfirm
+        open={open}
+        title="Reset the database?"
+        consequence="This permanently deletes all stored data. This action cannot be undone."
+        acknowledgeLabel={acknowledgeLabel}
+        confirmLabel="Reset database"
+        cancelLabel={cancelLabel}
+        onConfirm={() => {
+          onConfirm?.();
+          if (!stayOpenOnConfirm) setOpen(false);
+        }}
+        onCancel={() => {
+          onCancel?.();
+          setOpen(false);
+        }}
+        triggerRef={triggerRef}
+        busy={busy}
+        error={error}
+        testId={customTestIds ? 'custom-destructive' : undefined}
+        titleTestId={customTestIds ? 'custom-destructive-title' : undefined}
+        consequenceTestId={customTestIds ? 'custom-destructive-consequence' : undefined}
+        ackTestId={customTestIds ? 'custom-destructive-ack' : undefined}
+        cancelTestId={customTestIds ? 'custom-destructive-cancel' : undefined}
+        confirmTestId={customTestIds ? 'custom-destructive-confirm' : undefined}
+        errorTestId={customTestIds ? 'custom-destructive-error' : undefined}
+      />
+    </>
+  );
+};
+
+describe('#3488 ST-1 — SettingsDestructiveConfirm (R-2.1, R-2.2, R-2.3, R-2.4)', () => {
+  it('renders nothing while closed', () => {
+    renderWithChakra(<DestructiveHarness />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('settings-destructive-confirm')).toBeNull();
+  });
+
+  it('opens an alertdialog with aria-modal, labelled title (never a heading), consequence and Cancel initial focus', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    renderWithChakra(<DestructiveHarness onConfirm={onConfirm} />);
+
+    await user.click(screen.getByTestId('open-destructive-confirm'));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByTestId('settings-destructive-confirm')).toBe(dialog);
+
+    const title = screen.getByTestId('settings-destructive-title');
+    expect(title).toHaveTextContent('Reset the database?');
+    expect(title.tagName).not.toMatch(/^H[1-6]$/);
+    expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+    expect(dialog.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+    expect(screen.getByTestId('settings-destructive-consequence')).toHaveTextContent(
+      'This permanently deletes all stored data. This action cannot be undone.',
+    );
+    expect(screen.getByTestId('settings-destructive-cancel')).toHaveTextContent('Cancel');
+    expect(screen.getByTestId('settings-destructive-confirm-run')).toHaveTextContent('Reset database');
+    expect(screen.queryByTestId('settings-destructive-ack')).toBeNull();
+    expect(screen.queryByTestId('settings-destructive-error')).toBeNull();
+
+    const cancel = screen.getByTestId('settings-destructive-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('confirm calls onConfirm once, closes, and returns focus to the opening trigger', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    renderWithChakra(<DestructiveHarness onConfirm={onConfirm} />);
+
+    const trigger = screen.getByTestId('open-destructive-confirm');
+    await user.click(trigger);
+    const confirm = await screen.findByTestId('settings-destructive-confirm-run');
+    expect(confirm).not.toBeDisabled();
+
+    await user.click(confirm);
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('a double activation of confirm calls onConfirm at most once', async () => {
+    const onConfirm = vi.fn();
+    renderWithChakra(<DestructiveHarness onConfirm={onConfirm} stayOpenOnConfirm />);
+
+    await userEvent.setup().click(screen.getByTestId('open-destructive-confirm'));
+    const confirm = await screen.findByTestId('settings-destructive-confirm-run');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('acknowledgement gates confirm for irreversible actions and resets on every re-open', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    renderWithChakra(
+      <DestructiveHarness
+        acknowledgeLabel="I understand all data will be deleted."
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const trigger = screen.getByTestId('open-destructive-confirm');
+    await user.click(trigger);
+
+    const confirm = await screen.findByTestId('settings-destructive-confirm-run');
+    const ack = screen.getByTestId('settings-destructive-ack');
+    expect(ack).not.toBeChecked();
+    expect(confirm).toBeDisabled();
+    expect(screen.getByText('I understand all data will be deleted.')).toBeInTheDocument();
+
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(ack);
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+    expect(ack).toBeChecked();
+
+    await user.click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    await user.click(trigger);
+    await waitFor(() => expect(screen.getByTestId('settings-destructive-ack')).not.toBeChecked());
+    expect(screen.getByTestId('settings-destructive-confirm-run')).toBeDisabled();
+  });
+
+  it('Cancel calls onCancel only, performs nothing and returns focus to the trigger', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    renderWithChakra(<DestructiveHarness onConfirm={onConfirm} onCancel={onCancel} />);
+
+    const trigger = screen.getByTestId('open-destructive-confirm');
+    await user.click(trigger);
+    const cancel = await screen.findByTestId('settings-destructive-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    await user.click(cancel);
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('Escape calls onCancel only, performs nothing and closes the dialog', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    renderWithChakra(<DestructiveHarness onConfirm={onConfirm} onCancel={onCancel} />);
+
+    const trigger = screen.getByTestId('open-destructive-confirm');
+    await user.click(trigger);
+    await waitFor(() => expect(screen.getByTestId('settings-destructive-cancel')).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('busy disables both actions, suppresses dismissal and keeps the confirm label beside progress', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const { rerender } = renderWithChakra(
+      <DestructiveHarness onConfirm={onConfirm} onCancel={onCancel} />,
+    );
+
+    await user.click(screen.getByTestId('open-destructive-confirm'));
+    const cancel = await screen.findByTestId('settings-destructive-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    rerender(<DestructiveHarness onConfirm={onConfirm} onCancel={onCancel} busy />);
+
+    const busyCancel = screen.getByTestId('settings-destructive-cancel');
+    const busyConfirm = screen.getByTestId('settings-destructive-confirm-run');
+    expect(busyCancel).toBeDisabled();
+    expect(busyConfirm).toBeDisabled();
+    expect(busyConfirm).toHaveTextContent('Reset database');
+
+    await user.keyboard('{Escape}');
+    fireEvent.click(busyConfirm);
+    fireEvent.click(busyCancel);
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
+  it('renders a non-empty error as an inline verbatim role="alert" line and omits it when empty', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderWithChakra(
+      <DestructiveHarness error="Couldn't reset the database: boom" stayOpenOnConfirm />,
+    );
+
+    await user.click(screen.getByTestId('open-destructive-confirm'));
+    const error = await screen.findByTestId('settings-destructive-error');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(error).toHaveTextContent("Couldn't reset the database: boom");
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+
+    rerender(<DestructiveHarness error="" stayOpenOnConfirm />);
+    expect(screen.queryByTestId('settings-destructive-error')).toBeNull();
+  });
+
+  it('returns focus to the section h2 when the trigger is disconnected on close', async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    renderWithChakra(<DestructiveHarness onCancel={onCancel} />);
+
+    const trigger = screen.getByTestId('open-destructive-confirm');
+    await user.click(trigger);
+    const cancel = await screen.findByTestId('settings-destructive-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    Object.defineProperty(trigger, 'isConnected', { configurable: true, get: () => false });
+    await user.click(cancel);
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveFocus());
+  });
+
+  it('honours cancelLabel and every testid override', async () => {
+    const user = userEvent.setup();
+    renderWithChakra(
+      <DestructiveHarness
+        acknowledgeLabel="I understand."
+        cancelLabel="Dismiss"
+        customTestIds
+        error="boom"
+      />,
+    );
+
+    await user.click(screen.getByTestId('open-destructive-confirm'));
+    expect(await screen.findByTestId('custom-destructive')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-destructive-title')).toHaveTextContent('Reset the database?');
+    expect(screen.getByTestId('custom-destructive-consequence')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-destructive-ack')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-destructive-cancel')).toHaveTextContent('Dismiss');
+    expect(screen.getByTestId('custom-destructive-confirm')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-destructive-error')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('settings-destructive-confirm')).toBeNull();
+  });
+});
+
 // ── A11Y-REDUCED-MOTION static pin (ST-2 product-unit pin) ───────────────────
 
 describe('#3471 ST-2 — reduced-motion suppression pin (A11Y-REDUCED-MOTION)', () => {
   it('every animated node in SettingsSectionPrimitives carries _motionReduce with transition+animation none', () => {
     const suppression = /_motionReduce=\{\{ transition: 'none', animation: 'none' \}\}/g;
-    expect(PRIMITIVES_SOURCE.match(suppression) ?? []).toHaveLength(3);
-    expect(PRIMITIVES_SOURCE.match(/_motionReduce=/g) ?? []).toHaveLength(3);
+    expect(PRIMITIVES_SOURCE.match(suppression) ?? []).toHaveLength(4);
+    expect(PRIMITIVES_SOURCE.match(/_motionReduce=/g) ?? []).toHaveLength(4);
     // The one animated transition (the chevron rotation) is suppressed for reduced motion.
     expect(PRIMITIVES_SOURCE).toContain('transition="transform 150ms ease"');
   });
