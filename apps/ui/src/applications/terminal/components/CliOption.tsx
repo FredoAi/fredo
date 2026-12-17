@@ -24,16 +24,33 @@ function kindIcon(value: TerminalSessionKind) {
   return LuTerminal;
 }
 
-export const CliOption: React.FC<{ value: TerminalSessionKind; selected: boolean }> = ({
-  value,
-  selected,
-}) => (
-  <RadioCard.Item value={value}>
+export const CliOption: React.FC<{
+  value: TerminalSessionKind;
+  selected: boolean;
+  /**
+   * Optional token radius for the option card (Settings → Terminal, Spec #3487
+   * round 2). Absent by default so the shared add-session dialog's cards render
+   * byte-identically.
+   *
+   * The card carrying the 1 px border and the RadioCard recipe's `border-radius`
+   * is the `item` slot — the `<label>` (`RadioCard.Item`), whose recipe default
+   * is `--chakra-radii-l2`; `RadioCard.ItemControl`'s recipe radius is
+   * `rounded: inherit` (it inherits from that label). The token is therefore
+   * applied to the label card and to the ItemControl, both absent by default.
+   */
+  controlBorderRadius?: 'md';
+}> = ({ value, selected, controlBorderRadius }) => (
+  <RadioCard.Item
+    value={value}
+    {...(controlBorderRadius ? { borderRadius: controlBorderRadius } : {})}
+  >
     <RadioCard.ItemHiddenInput
       aria-checked={selected}
       data-testid={`terminal-default-type-${value}`}
     />
-    <RadioCard.ItemControl>
+    <RadioCard.ItemControl
+      {...(controlBorderRadius ? { borderRadius: controlBorderRadius } : {})}
+    >
       <RadioCard.ItemContent>
         <HStack gap={2}>
           <Icon as={kindIcon(value)} boxSize="16px" color="fg.muted" />

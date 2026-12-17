@@ -217,6 +217,7 @@ export const DatabaseClientSettings: React.FC = () => {
             min={1}
             max={5000}
             size="sm"
+            borderRadius="md"
             value={Number.isNaN(prefs.defaultRowLimit) ? '' : prefs.defaultRowLimit}
             onChange={(event) => handleRowLimitChange(event.target.value)}
             onBlur={commitRowLimit}
@@ -238,6 +239,7 @@ export const DatabaseClientSettings: React.FC = () => {
             min={1}
             max={5000}
             size="sm"
+            borderRadius="md"
             value={Number.isNaN(prefs.pageSize) ? '' : prefs.pageSize}
             onChange={(event) => handlePageSizeChange(event.target.value)}
             onBlur={commitPageSize}

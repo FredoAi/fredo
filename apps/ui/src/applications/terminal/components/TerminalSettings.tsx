@@ -195,9 +195,9 @@ export const TerminalSettings: React.FC = () => {
           mt={1}
         >
           <HStack align="stretch" gap={3} wrap="wrap">
-            <CliOption value="shell" selected={defaultKind === 'shell'} />
-            <CliOption value="opencode" selected={defaultKind === 'opencode'} />
-            <CliOption value="copilot" selected={defaultKind === 'copilot'} />
+            <CliOption value="shell" selected={defaultKind === 'shell'} controlBorderRadius="md" />
+            <CliOption value="opencode" selected={defaultKind === 'opencode'} controlBorderRadius="md" />
+            <CliOption value="copilot" selected={defaultKind === 'copilot'} controlBorderRadius="md" />
           </HStack>
         </RadioCard.Root>
       </SettingsControlField>
@@ -213,6 +213,7 @@ export const TerminalSettings: React.FC = () => {
           data-testid="terminal-working-directory-input"
           aria-label="Working directory"
           size="sm"
+          borderRadius="md"
           placeholder="C:\Users\you\my-repo"
           value={workDir}
           onChange={(e) => handleDirChange(e.target.value)}

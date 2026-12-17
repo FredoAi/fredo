@@ -29,8 +29,11 @@
  * timer advance, and no transition/animation wait.
  */
 
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ChakraProvider, createSystem, defaultBaseConfig } from '@chakra-ui/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { system } from '@/app/theme/system';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { TerminalSettings } from '../TerminalSettings';
@@ -93,6 +96,61 @@ function workDirInput(): HTMLInputElement {
 
 function liveRegion(): HTMLElement {
   return screen.getByTestId('terminal-settings-status');
+}
+
+/**
+ * Radius-pin instrument (Spec #3487 round 2 — the `[pin]` row's
+ * `borderRadius="md"` radius trait).
+ *
+ * jsdom 24 cannot parse the `@layer recipes` stylesheets Chakra emits, so the
+ * stock recipe's `border-radius: var(--chakra-radii-l2)` never computes here.
+ * The pin therefore renders the panel under a token-only system that LIFTS the
+ * radii tokens from the app system (`system.token('radii.md')` /
+ * `system.token('radii.sm')`, layers disabled so no recipe is emitted): a
+ * `borderRadius="md"` control then emits the same `var(--chakra-radii-md)`
+ * custom-property reference the product `Provider` emits, and an unset control
+ * emits no radius at all. The token value is resolved through the app system's
+ * emitted token CSS — `--chakra-radii-md` = `0.375rem` (6 px at the 16 px root)
+ * and the stock recipe default `--chakra-radii-l2` (aliased to
+ * `--chakra-radii-sm`) = `0.25rem` (4 px) — so the assertion names the token,
+ * never a px literal.
+ */
+const radiusPinSystem = createSystem({
+  ...defaultBaseConfig,
+  disableLayers: true,
+  preflight: false,
+  globalCss: {},
+  theme: {
+    tokens: {
+      radii: {
+        md: { value: system.token('radii.md') as string },
+        sm: { value: system.token('radii.sm') as string },
+      },
+    },
+  },
+});
+
+const MD_RADIUS_REF = 'var(--chakra-radii-md)';
+const STOCK_L2_RADIUS_REF = 'var(--chakra-radii-l2)';
+
+/** Resolve a `var(--chakra-radii-*)` reference against the app system's emitted token CSS. */
+function resolveRadiusRef(radius: string): string | undefined {
+  const match = /^var\((--chakra-radii-[a-z0-9]+)\)$/.exec(radius);
+  if (!match) return undefined;
+  const tokenCss = system.getTokenCss() as unknown as {
+    '@layer tokens'?: Record<string, Record<string, string>>;
+  };
+  const base = tokenCss['@layer tokens']?.['&:where(html, .chakra-theme)'] ?? {};
+  let value: string | undefined = base[match[1]];
+  const alias = /^var\((--chakra-radii-[a-z0-9]+)\)$/.exec(value ?? '');
+  if (alias) value = base[alias[1]];
+  return value;
+}
+
+async function renderRadiusPin(ui: ReactElement) {
+  const result = render(<ChakraProvider value={radiusPinSystem}>{ui}</ChakraProvider>);
+  await flushAsync();
+  return result;
 }
 
 beforeEach(() => {
@@ -585,5 +643,53 @@ describe('TerminalSettings — legacy panel contract', () => {
     expect(radio('shell')).toBeTruthy();
     expect(screen.getByTestId('terminal-working-directory-input')).toBeTruthy();
     expect(workDirInput()).toHaveAttribute('placeholder', 'C:\\Users\\you\\my-repo');
+  });
+});
+
+describe('TerminalSettings — pinned borderRadius="md" radius trait (R-3.3 / R-4.1, design pin)', () => {
+  it('renders the working-directory Input and the three session-type cards with the md radius token, never the stock l2', async () => {
+    await renderRadiusPin(<TerminalSettings />);
+
+    // The token the pinned Design choices line names (0.375rem = 6px at the
+    // 16px root) vs the stock Chakra recipe default it excludes (`l2` ->
+    // `sm` = 0.25rem = 4px), resolved from the app system's emitted token CSS.
+    expect(resolveRadiusRef(MD_RADIUS_REF)).toBe('0.375rem');
+    expect(resolveRadiusRef(STOCK_L2_RADIUS_REF)).toBe('0.25rem');
+
+    const cardRadii: Record<string, string> = {};
+    for (const value of ['shell', 'opencode', 'copilot'] as const) {
+      const hidden = document.querySelector(`[data-testid="terminal-default-type-${value}"]`);
+      const card = hidden?.closest('label') as HTMLElement | null;
+      expect(card, `session-type card (label) for ${value}`).not.toBeNull();
+      cardRadii[value] = getComputedStyle(card as HTMLElement).borderRadius;
+    }
+
+    const readings = { input: getComputedStyle(workDirInput()).borderRadius, ...cardRadii };
+    expect(readings).toEqual({
+      input: MD_RADIUS_REF,
+      shell: MD_RADIUS_REF,
+      opencode: MD_RADIUS_REF,
+      copilot: MD_RADIUS_REF,
+    });
+
+    // Resolved through the app token CSS: the md token (0.375rem / 6px), never
+    // the stock l2 default (0.25rem / 4px).
+    for (const [name, radius] of Object.entries(readings)) {
+      expect(resolveRadiusRef(radius), `${name} resolves to the md token`).toBe('0.375rem');
+      expect(radius, `${name} must not reference the stock l2`).not.toContain('l2');
+      expect(radius, `${name} must not be the stock 4px`).not.toBe('4px');
+    }
+
+    // The card's inner control carries the md radius token too (the md token
+    // applied at the CliOption ItemControl site).
+    for (const value of ['shell', 'opencode', 'copilot'] as const) {
+      const hidden = document.querySelector(`[data-testid="terminal-default-type-${value}"]`);
+      const itemControl = hidden?.nextElementSibling as HTMLElement | null;
+      expect(itemControl, `item control for ${value}`).not.toBeNull();
+      expect(
+        getComputedStyle(itemControl as HTMLElement).borderRadius,
+        `item control radius for ${value}`,
+      ).toBe(MD_RADIUS_REF);
+    }
   });
 });
