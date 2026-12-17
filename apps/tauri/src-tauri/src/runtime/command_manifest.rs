@@ -236,6 +236,12 @@ pub const COMMAND_MANIFEST: &[&str] = &[
     "installed_app_disable",
     "installed_app_enable",
     "installed_app_remove",
+    // Spec #3491 ST-3 — the advisory package security check
+    // (`installed_app_security_check`). Built-in windows only: its one grant is
+    // `allow-installed-app-security-check` in `permissions/app/default.toml`;
+    // the installed tier's capability (`installed-app-commands.json`) stays
+    // byte-identical (only `allow-installed-app-invoke`).
+    "installed_app_security_check",
 ];
 
 #[cfg(test)]

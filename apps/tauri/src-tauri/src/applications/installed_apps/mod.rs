@@ -17,6 +17,8 @@
 //! | [`commands_install`] | exactly `installed_app_install` and `installed_apps_list` |
 //! | [`commands_development`] | exactly `installed_app_install_development` (Spec #3241): the ONE way to load a build as a development build |
 //! | [`commands_manage`] | exactly `installed_app_disable`, `installed_app_enable` and `installed_app_remove` (Spec #3144) |
+//! | [`security_check`] | the advisory companion security-check contract (Spec #3491 ST-2): bound report/outcome wire types, the bounded data-only package digest builder, the strict reply parser + sanitizer, and the mapping to `could_not_complete` reports |
+//! | [`commands_security`] | exactly `installed_app_security_check` (Spec #3491 ST-3): resolve the picked package, run the shared archive preflight, build the digest, run the advisory companion check and return the report (or `cancelled`) |
 //! | [`lifecycle`] | the host-owned lifecycle state file (`installed-apps-state.json`): `disabled` + the last recorded open failure, and the `disabled > failing > working` precedence (Spec #3144) |
 //! | [`consent`] | the host-owned per-application consent store (`installed-apps-consent.json`) |
 //! | [`commands_consent`] | exactly `installed_app_consent_grant` and `installed_app_consent_revoke` |
@@ -58,6 +60,7 @@ pub mod commands_consent;
 pub mod commands_development;
 pub mod commands_install;
 pub mod commands_manage;
+pub mod commands_security;
 pub mod commands_window;
 pub mod consent;
 pub mod dispatch;
@@ -65,6 +68,7 @@ pub mod lifecycle;
 pub mod manifest;
 pub mod scheme;
 pub mod scope;
+pub mod security_check;
 pub mod store;
 pub mod theme_push;
 pub mod theme_state;

@@ -14,11 +14,16 @@
 pub mod doom_decision;
 pub mod download;
 pub mod models;
+pub mod one_shot;
 pub mod performance_mode;
 pub mod skills;
 
 pub use doom_decision::{
     DoomDecision, DoomDecisionError, DoomDecisionSource, DoomDecisionSourceState,
+};
+pub use one_shot::{
+    CompanionOneShot, CompanionOneShotError, CompanionOneShotRequest, CompanionOneShotState,
+    SECURITY_CHECK_TIMEOUT,
 };
 pub use performance_mode::PerformanceModeState;
 pub use models::{

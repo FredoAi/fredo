@@ -211,4 +211,10 @@ permissions = [
   # capability file changes: `capabilities/app-commands.json` already targets
   # `main`/`terminal`/`doom`/`app-*`.
   "allow-open-external-link",
+  # Spec #3491 ST-3 — the advisory package security check
+  # (`installed_app_security_check`). Granted to the BUILT-IN window class only:
+  # the `installed-<id>` window matches exactly ONE capability
+  # (`installed-app-commands.json`), which grants only `allow-installed-app-invoke`,
+  # so an installed document can never invoke the check.
+  "allow-installed-app-security-check",
 ]
