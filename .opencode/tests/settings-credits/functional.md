@@ -706,3 +706,144 @@
 _Evidence convention: pass keeps `- [x]` + the observed value / file:line / exit code; fail
 leaves `- [ ]` and marks `FAIL` with expected-vs-actual + repro; a row that cannot run is
 `UNVERIFIED` with a named blocker — never a PASS._
+
+---
+
+### #3471 — About › Credits redesigned onto the shared section foundation
+
+> Rows F-18 .. F-29. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (F-17 was the last row read then; re-read before promoting). The foundation rows
+> live in `.opencode/tests/settings/functional.md` (F-90 .. F-104). Each row states its evidence
+> class: `live` = rendered built served tree at the spec tip after `align-root`; `seam` = the
+> product's own unit seam (`adapterBridge.setInvoke` recorder / jsdom render); `structural` =
+> committed source/test at the spec tip.
+
+- [ ] **F-18 (REQ-1.1 / ST-4, structural):** Read `CreditsSettings.tsx` and run
+      `pnpm --filter @fredo/ui test:run src/applications/settings-app/credits/__tests__/CreditsSettings.test.tsx`
+      via `run-exitcode.ps1`.
+  - **Expected:** the pane's first heading is an `h2` with `data-testid="settings-section-title"`
+    and text `Credits`; a description node `data-testid="settings-section-description"` follows;
+    exactly four `h3` group headings render in order `Third-party components`, `Fredo's own
+    licence`, `Design references`, `Trademarks`; the source imports `SettingsSectionHeader` and
+    `SettingsSectionGroup` from `../components/SettingsSectionPrimitives` and contains no bespoke
+    h2/h3 header/group markup; `EXITCODE=0` with the suite's `Tests N passed` count quoted.
+  - **Fails if:** the h2 or four h3 groups render without the shared primitives (no
+    `settings-section-title` testid or fewer than four `SettingsSectionGroup` usages), bespoke
+    Heading-based header/group markup remains, or the suite is red.
+- [ ] **F-19 (REQ-1.2 / ST-4, live + unit):** On the built served tree open Settings → About ›
+      Credits (click `settings-nav-credits`); read the DOM snapshot + screenshot; run
+      `SettingsSurface.credits.test.tsx`.
+  - **Expected:** `[data-testid="credits-settings"]` renders synchronously with all six
+    `credits-entry-<id>` roots (`llama-cpp`, `vulkan`, `ggml`, `neurodoom`, `doom1-wad`,
+    `posable-doomguy`), `credits-fredo-licence`, `credits-doom-trademark` and the canonical-source
+    footer present in the same snapshot; ZERO `settings-loading-skeleton` and ZERO
+    `settings-empty-state` nodes inside the pane; the unit test renders the pane on click without
+    `await`/`findBy` and exits 0.
+  - **Fails if:** any entry/footer node needs an async tick to appear, a loading skeleton or empty
+    state renders in Credits, or the pane is blank between click and content.
+- [ ] **F-20 (REQ-1.3 / ST-4, seam):** In `CreditsSettings.test.tsx`, register an
+      `adapterBridge.setInvoke` recorder that rejects `open_external_link` with `external link
+      refused: loopback-host`; click `credits-link-llama-cpp`.
+  - **Expected:** ONE `[data-testid="credits-link-error"]` renders inside the clicked
+    `credits-entry-llama-cpp` card, with `role="alert"`, `data-refusal-code="loopback-host"`,
+    the preserved `linkRefusalSentence('llama.cpp')` sentence and the verbatim wire string; the
+    source renders `SettingsErrorState` with `testId="credits-link-error"` and a `dataAttributes`
+    entry carrying `data-refusal-code`; no `LinkRefusalBlock` definition or import remains.
+  - **Fails if:** the node lacks the testid / `role="alert"` / `data-refusal-code`, renders
+    outside the activated entry card, or `LinkRefusalBlock` still exists. (The refusal can only be
+    produced by this seam in this slice — the live webview cannot reject a generator-validated
+    URL; see the plan's Required test data.)
+- [ ] **F-21 (REQ-1.4 / ST-2 + ST-4, structural):** Source-read `CreditsSettings.tsx` and the two
+      shared modules.
+  - **Expected:** both modules exist at their Names Block paths and export every Names Block
+    symbol; `CreditsSettings.tsx` uses at least one `SettingsSectionHeader`, exactly four
+    `SettingsSectionGroup` usages and `SettingsErrorState` on refusal; no bespoke header/group/
+    refusal equivalent remains.
+  - **Fails if:** a shared module is absent/missing an export, Credits has fewer than four
+    `SettingsSectionGroup` usages or no `SettingsSectionHeader`, or a bespoke equivalent remains.
+- [ ] **F-22 (REQ-3.1 / ST-4, live):** On About › Credits in the built served tree read every
+      heading inside `[data-testid="credits-settings"]`.
+  - **Expected:** exactly one `h2` with text `Credits`; four `h3` in doc order `Third-party
+    components`, `Fredo's own licence`, `Design references`, `Trademarks`; six `h4` entry names in
+    doc order `llama.cpp`, `Vulkan`, `ggml`, `neurodoom`, `DOOM1.WAD`, `Posable Doomguy`; zero
+    `h1`; no skipped level; the retained heading unit in `CreditsSettings.test.tsx` still green.
+  - **Fails if:** a heading level is missing/added/skipped, the order differs, an `h1` renders, or
+    the retained heading unit is deleted or weakened.
+- [ ] **F-23 (REQ-3.2 / ST-4, seam):** In `CreditsSettings.test.tsx` with the recorder, activate
+      `credits-link-llama-cpp` and `credits-link-vulkan`; also drive a rejection and a success.
+  - **Expected:** the invoke is called exactly once with `('open_external_link', { url:
+    'https://github.com/ggml-org/llama.cpp' })` (and `https://www.vulkan.org/` for vulkan, read
+    from the artifact, do not retype); on rejection exactly one `role="alert"`
+    `credits-link-error` renders with `data-refusal-code` equal to `refusalCodeFrom(raw)` plus the
+    sentence and verbatim wire string; on resolve no in-app feedback renders and
+    `queryByRole('status')` is null.
+  - **Fails if:** the payload is not the artifact `upstreamUrl`, a refusal renders zero or two
+    error blocks or lacks `role="alert"` / the code, or success renders any status/feedback node.
+- [ ] **F-24 (REQ-3.2 / ST-4, live):** On About › Credits in the running built app click
+      `credits-link-llama-cpp`; read DOM + `location.href` + `document.title` +
+      `tauri_manage_window action="list"` before and after.
+  - **Expected:** `credits-settings` stays present; zero `credits-link-error` nodes; zero
+    `role="status"` nodes inside the pane; `location.href` and `document.title` unchanged; window
+    list unchanged. A browser process appearing is corroboration only, never a gate (G-470).
+  - **Fails if:** an error block or `role="status"` appears on success, the pane blanks/unmounts,
+    the webview navigates, or a new Fredo window is created.
+- [ ] **F-25 (REQ-3.3 / ST-4, seam):** In `CreditsSettings.test.tsx` with a rejecting recorder,
+      fail on `llama-cpp` then `vulkan`, then fail again on `vulkan`.
+  - **Expected:** exactly ONE `credits-link-error` exists at a time, inside `credits-entry-vulkan`
+    with none left in `credits-entry-llama-cpp`; the second failure on the same entry yields a
+    newly mounted alert node (the `attempt`-keyed remount) so the alert re-announces; the pane
+    never blanks and no unhandled rejection is logged.
+  - **Fails if:** two error nodes coexist, the block stays in the previous entry, the repeat
+    failure keeps the same mounted node with no remount, or an unhandled rejection appears.
+- [ ] **F-26 (REQ-3.4 / ST-4, seam):** In `CreditsSettings.test.tsx` with a pending invoke
+      promise, click `credits-link-llama-cpp` twice; then settle and click again.
+  - **Expected:** exactly ONE invoke for the double click; during pending the badge stays a
+    `BUTTON`, not `disabled`, with its frozen visible label and `aria-label`, no spinner and no
+    `aria-busy`; the click after settle invokes again.
+  - **Fails if:** two invokes fire, the button becomes disabled or changes label while pending, or
+    a spinner / `aria-busy` appears.
+- [ ] **F-27 (REQ-4.1 / ST-4, live):** On About › Credits read the DOM for every field, entry,
+      trigger and panel; compare against the committed `credits.generated.ts` at the spec tip.
+  - **Expected:** six `credits-entry-<id>` roots and `credits-entry-name-<id>` texts equal the
+    artifact `name` values; every `credits-field-<id>-<fieldSlug>` `dt`'s `nextElementSibling`
+    `dd` equals the artifact value character for character; nine licence triggers (7 entry bodies
+    + 2 Fredo bodies) each have a `credits-body-<idPrefix>-<bodyId>` trigger and
+    `credits-text-<idPrefix>-<bodyId>` `pre` body, expandable independently (`multiple`);
+    `credits-fredo-licence` and `credits-doom-trademark` always visible; `canonicalSourceLine`
+    footer present; zero mismatches.
+  - **Fails if:** any datum differs from the artifact, a named testid/entry/trigger is missing, a
+    body is missing/truncated, or a second source of notice literals exists.
+- [ ] **F-28 (REQ-4.3 / ST-4, structural):** Grep `apps/ui/src` for `LinkRefusalBlock`; read
+      `CreditsSettings.tsx` exports and rendered testid patterns.
+  - **Expected:** `LinkRefusalBlock` → 0 matches; all fifteen preserved exports are exported
+    verbatim (`CREDITS_TITLE`, `CREDITS_SUBTITLE`, `GROUP_THIRD_PARTY`,
+    `GROUP_THIRD_PARTY_INTRO`, `GROUP_FREDO_LICENCE`, `GROUP_DESIGN_REFERENCES`,
+    `GROUP_DESIGN_REFERENCES_INTRO`, `GROUP_TRADEMARKS`, `LICENCE_TRIGGER_SUFFIX`,
+    `linkVisibleLabel`, `linkAccessibleName`, `linkRefusalSentence`, `canonicalSourceLine`,
+    `fieldSlug`, `refusalCodeFrom`); every preserved testid pattern still renders
+    (`credits-settings`, six `credits-entry-<id>`, six `credits-entry-name-<id>`,
+    `credits-field-<id>-<fieldSlug>`, six `credits-link-<id>`, nine `credits-body-*`, nine
+    `credits-text-*`, `credits-fredo-licence`, `credits-doom-trademark`, `credits-link-error`);
+    no dead duplicate header/group/refusal component or dead export remains.
+  - **Fails if:** `LinkRefusalBlock` appears anywhere under `apps/ui/src`, a preserved export or
+    testid pattern is dropped/renamed, or an unused duplicate remains.
+- [ ] **F-29 (REQ-5.2 + A11Y-FOCUS / A11Y-REDUCED-MOTION / A11Y-TARGET-SIZE + pin, live):**
+      On About › Credits drive the preset select `select[aria-label="Theme presets"]` to classic
+      (dark), `light-default` (light) and `cyberpunk` (distinct accent), restoring the original
+      preset at the end; capture a screenshot per preset (attach to the posted `## Tests Runs`
+      comment as `user-attachments` URLs) and read computed styles; then judge the three
+      single-sourced a11y rows and the `settings-section-design-language` `[pin]` row of the plan.
+  - **Expected:** surfaces resolve through `var(--card-bg)`, `var(--text-primary)`,
+    `var(--border-color)` and `var(--accent-strong)`; link and focus-ring colours move with the
+    preset and no surface keeps a previous preset's colour; the rendered About › Credits shows
+    the direction traits (heading scale h2 `size="md"` / h3 `size="sm"` / h4 heading font, the
+    24/16/12/8/4 spacing rhythm, `md`/`lg` radii with 1 px `border.subtle`, zero shadows and zero
+    gradients, an inline `settings-error-state` refusal treatment with
+    `tint('var(--status-error)', 10)` + `status.errorStrong` border/icon); every interactive
+    control measures ≥24×24 CSS px (`getBoundingClientRect`); the loaded CSSOM carries the
+    `prefers-reduced-motion: reduce` suppression and the ST-2 unit pin is green; `contrast:gate`
+    and `composition:gate` exit 0.
+  - **Fails if:** a preset has no screenshot, a computed colour is a literal or stale, a
+    Chakra-default tell is rendered (default heading sizes, arbitrary spacing, default radius/
+    shadow, untinted or colour-only error), an interactive control measures <24×24 CSS px, the
+    reduce suppression is absent with no unit pin, or a gate is red.
