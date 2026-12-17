@@ -413,6 +413,7 @@ describe('#3488 ST-3 — SettingsDestructiveConfirm shared contract (R-2.1–R-2
     await screen.findByRole('alertdialog');
     await waitFor(() => expect(screen.getByTestId('settings-destructive-ack')).not.toBeChecked());
     expect(screen.getByTestId('settings-destructive-confirm-run')).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId('settings-destructive-cancel')).toHaveFocus());
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -527,6 +528,7 @@ describe('#3488 ST-3 — Telemetry reset contract (R-1.1–R-1.3, Q-7)', () => {
     // Escape performs no write and returns focus.
     await user.click(trigger);
     await screen.findByRole('alertdialog');
+    await waitFor(() => expect(screen.getByTestId('settings-reset-cancel')).toHaveFocus());
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -602,6 +604,9 @@ describe('#3488 ST-3 — Purge All Telemetry destructive confirmation (R-2.1–R
       expect(screen.getByTestId('settings-telemetry-purge-confirm-ack')).not.toBeChecked(),
     );
     expect(screen.getByTestId('settings-telemetry-purge-confirm-run')).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-telemetry-purge-confirm-cancel')).toHaveFocus(),
+    );
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -715,6 +720,7 @@ describe('#3488 ST-3 — Database reset + destructive confirmation contract (R-1
     await screen.findByRole('alertdialog');
     await waitFor(() => expect(screen.getByTestId('settings-postgres-reset-ack')).not.toBeChecked());
     expect(screen.getByTestId('settings-postgres-reset-confirm')).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId('settings-postgres-reset-cancel')).toHaveFocus());
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(trigger).toHaveFocus());
