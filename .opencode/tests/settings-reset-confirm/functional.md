@@ -71,7 +71,7 @@
   default. **Edge:** resetting an already-default field is a no-op; the password stays
   write-only and is never reset-able.
 
-- [ ] **F-2 (R-1.1 · ST-4 · live).** Open Settings → Agent & data → Telemetry. Turn
+- [x] **F-2 (R-1.1 · ST-4 · live).** Open Settings → Agent & data → Telemetry. Turn
   `settings-telemetry-tracing` off and set `settings-telemetry-retention` to `30` (both
   non-default). Activate `telemetry-tracingEnabled-reset`. **Expected:** the tracing switch
   returns to its default ON; `telemetry-tracingEnabled-feedback` shows `Saved`; the
@@ -105,6 +105,24 @@
     === TELEMETRY_DEFAULTS.aggregationWindow` are false at default. (Booleans use the
     `raw === 'true'` deserializer and `INFO` falls back to the raw string, so those are
     unaffected.)
+
+  - **Round 2 (2026-12-17, served commit 1206a3c) — PASS.** Re-driven on the served tree
+    `spec/3488 @ 1206a3c` (isolated env `spec3488`). Fresh mount of Settings → Agent & data →
+    Telemetry with the store at defaults (retention `7`, aggregation `60`, log level `INFO`,
+    tracing/metrics/logging checked): **all six** reset triggers read `disabled: true`,
+    including `telemetry-retentionDays-reset` and `telemetry-aggregationWindow-reset`. Live
+    reset legs: tracing OFF (DB `tracing.enabled` = `false`) → `telemetry-tracingEnabled-reset`
+    → switch ON (`tracingState checked`), `telemetry-tracingEnabled-feedback` = `Saved`,
+    `settings-telemetry-status` = `Saved` (role=status, aria-live=polite), DB
+    `tracing.enabled` = `true`, reset disabled after, child select re-enabled; retention `30`
+    (DB `'30'`) → `telemetry-retentionDays-reset` → select `7`, feedback `Saved`, DB
+    `tracing.retention_days` = `'7'`, reset disabled, aggregation untouched (`300` at the time);
+    aggregation `300` (DB `'300'`) → `telemetry-aggregationWindow-reset` → select `60`,
+    feedback `Saved`, DB `tracing.metrics_aggregation_s` = `'60'`, reset disabled; disabled-child
+    logic preserved while tracing OFF (metrics/logging/retention/logLevel/aggregation disabled).
+    Root-cause fix read in the committed tree: `TelemetrySettings.tsx` `rawString = (raw) =>
+    raw` passed as the third argument to the three string-key `settingsService.get` calls
+    (`deb3ffd`). Screenshot: `q2-telemetry-defaults-r2` (verdict).
 
 - [x] **F-3 (R-1.1 · ST-2/ST-3 · live).** Open Settings → Appearance → Theming, select a
   preset (e.g. `light-default`), then set an `accentPrimary` override via the colour picker.
@@ -325,7 +343,7 @@
   report success; no setting is silently lost, reset, or left unsaved. **Edge:** a user preset
   created via the affordance survives reload (`Fredo_user_presets`).
 
-- [ ] **F-22 (R-3.4 · ST-1..ST-5 · structural).** The pre-existing suites are present and
+- [x] **F-22 (R-3.4 · ST-1..ST-5 · structural).** The pre-existing suites are present and
   green (updated, not deleted): `usePersistedSetting.test.ts` (ST-2), `ThemeProvider.test.tsx`
   (ST-2, incl. `resetTheme` clearing state + resolving `{ ok: false, error }` on a failed
   write), `SettingsSectionPrimitives.test.tsx` (ST-1), `SettingsSurface.theming.test.tsx`
@@ -354,6 +372,17 @@
     `Warning: You called act(async () => ...) without await` and the state never applies,
     cascading into the third test's timed-out `getMock` wait. The doom suite was not updated
     for the new writer signature (existing suite not updated).
+
+  - **Round 2 (2026-12-17, served commit 1206a3c) — PASS.** `pnpm --filter @fredo/ui test:run`
+    (via `.opencode/scripts/run-exitcode.ps1 -Command`, `--reporter=dot --silent`):
+    **EXITCODE=0 — 359 test files passed (359), 5378 tests passed (5378)**, duration 194.03s.
+    `src/app/providers/__tests__/ThemeProvider.doom.test.tsx` (3 tests) passed in the full run
+    (the ST-2-r2 commit `1206a3c` awaits the two Promise writers inside async `act`).
+    Named suites (counts from the same full run): `SettingsSectionPrimitives.test.tsx` 49,
+    `ThemeProvider.test.tsx` 20, `SettingsSurface.theming.test.tsx` 17,
+    `settingsService.test.ts` 15, `usePersistedSetting.test.ts` 7, plus the five functional
+    artifacts (see F-23). The overlapping durable suites exist
+    (`.opencode/tests/{settings,settings-save,theming,postgres-config,theme-contract,composition-gate,contrast-gate}/`).
 
 ## Tests and gates (AC4 / R-4)
 
@@ -420,7 +449,7 @@
   the loaded CSSOM + unit pin green. The LIVE preference flip is undrivable in the MCP
   driver (no media-emulation lever) and is not required.
 
-- [ ] **F-30 (A11Y-TARGET-SIZE · ST-1/ST-4/ST-5/ST-3 · live).** Judge the single-sourced
+- [x] **F-30 (A11Y-TARGET-SIZE · ST-1/ST-4/ST-5/ST-3 · live).** Judge the single-sourced
   `A11Y-TARGET-SIZE` row on every interactive control this slice adds or touches: reset
   buttons (shipped `minW/minH="24px"`), dialog actions (`minH="32px"`), the affordance's
   input/save/discard buttons, telemetry switches/selects/reset. Measure
@@ -446,6 +475,19 @@
     Chakra `Switch` `size="md"` default is 20 px tall; the row fails "any interactive
     control measures under 24 CSS px in either dimension" for the three telemetry
     switches.
+
+  - **Round 2 (2026-12-17, served commit 1206a3c) — PASS.** Measured live with
+    `getBoundingClientRect()` on the rendered Telemetry section (dark preset, served tree):
+    `settings-telemetry-tracing`, `-metrics`, `-logging` roots all **48 × 32** CSS px
+    (computed `min-width`/`min-height` `32px`); each root's `.chakra-switch__control` all
+    **48 × 24** CSS px (computed `min-width`/`min-height` `24px`). ≥ 24×24 satisfied on both
+    dimensions. Other Telemetry controls re-measured: reset icon triggers `24 × 40`, selects
+    `86 × 39` / `83 × 39` / `67 × 39`, `settings-telemetry-purge` `176.4 × 36`,
+    `settings-telemetry-reset-section` `155.2 × 32`; the decorative `LuRotateCcw` icon glyph
+    `14 × 14` (`aria-hidden="true"`) was correctly NOT treated as a control. Source fix read in
+    the committed tree: three `Switch.Root`s `size="lg"` + `minH="32px" minW="32px"` and each
+    `Switch.Control` `minH="24px" minW="24px"` (`deb3ffd`). Screenshot:
+    `q30-telemetry-switches-r2` (verdict).
 
 ---
 
@@ -650,3 +692,52 @@ and `pg_config_get` / `get_setting` through `window.__TAURI__.core.invoke`; gate
   (primitives `_motionReduce` ×4, states skeleton ×3). `matchMedia('(prefers-reduced-motion: reduce)').matches`
   = `false` (the live flip is undrivable in the driver, per the row).
 - **F-30 FAIL** — see above (Telemetry switches 40 × 20 CSS px < 24).
+
+---
+
+## Round 2 execution log (RETRY) — 2026-12-17, served tree `spec/3488 @ 1206a3c` (isolated env `spec3488`)
+
+**Scope: the three previously-failing rows F-2, F-22, F-30 + a regression sweep of the fixed
+surface (Telemetry resets/loading/error/purge, settings persistence, theme status) and the
+QA rows Q-4 / Q-7 / Q-16 / Q-19 / Q-23 / Q-25 / Q-27 / Q-28 / Q-29.**
+
+**Status: F-2 PASS · F-22 PASS · F-30 PASS.** Live instruments: driver session on
+`127.0.0.1:16001` (`tauri_driver_session`), `tauri_webview_execute_js` (DOM/computed-style/
+geometry/DB `get_setting` reads), `tauri_webview_interact` clicks, `tauri_webview_keyboard`
+(launcher Enter / Escape), `tauri_webview_screenshot`, `tauri_webview_wait_for`,
+`tauri_read_logs(source="console")`, `telemetry-query.ps1 -Manifest
+.opencode/tmp/envs/spec3488/manifest.json`; gates via `.opencode/scripts/run-exitcode.ps1`.
+
+- **F-2 PASS** — see the Round 2 note on F-2. Fresh mount all six resets disabled at defaults
+  (numeric selects included); tracing-OFF reset → ON + `Saved` + DB `true`; retention `30` →
+  reset `7` + DB `'7'`; aggregation `300` → reset `60` + DB `'60'`; disabled-child logic
+  preserved; each reset disabled after its default.
+- **F-4 PASS (re-drive)** — non-defaults (tracing OFF, retention `30`, log level `DEBUG`) →
+  `settings-telemetry-reset-section` → one `settings-reset-dialog` alertdialog
+  (`aria-modal=true`, initial focus `settings-reset-cancel`, title DIV `Reset section to
+  defaults`, copy verbatim "This restores Tracing, Metrics, Logging, Retention, Min Log Level,
+  and Aggregation to their defaults. Stored telemetry data is not deleted.", no
+  `settings-reset-ack`, confirm `Reset telemetry settings`, borderRadius `6px`, padding
+  `16px`); confirm → six DB keys at defaults (`true`/`true`/`'60'`/`'7'`/`true`/`'INFO'`),
+  `telemetry-resetSection-feedback` `Saved`, `settings-telemetry-status` `Saved`, focus
+  returned to `settings-telemetry-reset-section`, no purge (`telemetry_logs` count 1061 → 1088
+  — kept growing, not wiped; stats line still `1,069 logs`). Escape on the same dialog wrote
+  nothing (DB retention stayed `'7'`) and returned focus to the trigger.
+- **F-7 PASS (re-drive)** — lever set, separate probe call returned
+  `string:forced settings write failure probe-3488`. With the lever active:
+  `telemetry-tracingEnabled-reset` (tracing OFF) → verbatim error at
+  `telemetry-tracingEnabled-error` (`role=alert`), no feedback line, tracing stays OFF
+  (`unchecked`), DB `tracing.enabled` `false`, status region `role=alert` `aria-live=assertive`
+  verbatim, purge still present; `telemetry-retentionDays-reset` (retention `30`) → verbatim
+  error at `telemetry-retentionDays-error` (`role=alert`), select stays `30`, DB `'30'`, status
+  region verbatim, reset stays enabled. Lever cleared (`typeof` → `undefined`) and re-driven:
+  tracing reset → `Saved`, DB `true`, reset disabled; retention reset → `Saved`, select `7`,
+  DB `'7'`, reset disabled, stale error cleared.
+- **F-11 / F-12 / F-13 / F-14 / F-16 / F-19 / F-27 / F-28 / F-29 PASS (regression)** —
+  re-verified on the served tree; see regression.md round-2 log and the posted verdict.
+- **F-23 PASS (seam row)** — full `test:run` counts: `settingsResetConfirm.functional.test.tsx`
+  16, `settingsStatusConsistency.functional.test.tsx` 9, `themingResetAffordance.test.tsx` 17,
+  `TelemetrySettings.functional.test.tsx` 16 (was 14; +2 round-2 pins),
+  `PostgresSettings.functional.test.tsx` 14 → 5 files / 72 tests passed; `ThemeProvider.doom`
+  3 passed.
+- **F-30 PASS** — see the Round 2 note on F-30 (switches 48 × 32 root / 48 × 24 control).
