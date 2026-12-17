@@ -196,7 +196,7 @@ _Probe convention: record the command/probe, the observed value, and a dispositi
 > Rows E-10 .. E-11. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
 > `482422fcf` (E-9 was the last row read then; re-read before promoting). Probes, not gates.
 
-- [ ] **E-10 (dev-bridge refusal injection — optional probe, NOT a gate).** On the DEV build
+- [ ] **E-10 (dev-bridge refusal injection — optional probe, NOT a gate).** — (testing round 1: NOT RUN — `window.__TAURI_INTERNALS__.invoke` is non-writable/non-configurable (descriptor `writable:false, configurable:false`); seam substitution stands (F-20 unit recorder).) On the DEV build
       (the build where `window.__TAURI__.core.invoke` / `window.__TAURI_INTERNALS__.invoke`
       exists), wrap `window.__TAURI_INTERNALS__.invoke` so `open_external_link` rejects with
       `external link refused: loopback-host`, click `credits-link-llama-cpp`, read
@@ -210,7 +210,7 @@ _Probe convention: record the command/probe, the observed value, and a dispositi
   - **NOT RUN acceptable:** if the bridge object is frozen/non-writable or the build is a release
     build without the dev handle, record `NOT RUN — seam substitution stands (F-20 unit recorder)`
     and never report a product FAIL. This is corroboration only; the gate is the seam row F-20.
-- [ ] **E-11 (narrow window under the new group/stack wrappers).** At the 900 px minimum width
+- [x] **E-11 (narrow window under the new group/stack wrappers).** At the 900 px minimum width
       (and the 900×600 viewport) with Credits open, measure the second scroller/overflow: read the
       Credits root's `scrollWidth` vs `clientWidth`, the ancestors with computed `overflow-y`
       auto/scroll, and the longest `Distribution form` value's wrapping. Expand the Apache body
@@ -222,3 +222,8 @@ _Probe convention: record the command/probe, the observed value, and a dispositi
     clientWidth + 1` on the Credits root and long value; the open body survives scroll/resize.
   - **Promote if:** a horizontal scrollbar appears, a value or entry name clips, or a second
     scroller is introduced by the redesign.
+
+### #3471 testing round 1 — result
+
+- **E-10 NOT RUN — seam substitution stands (F-20 unit recorder).** `window.__TAURI_INTERNALS__` exists on the dev build but `invoke` is an own non-writable, non-configurable property (`{ writable: false, configurable: false }`); the wrap assignment did not take (`wrappedRejected=0`, no `credits-link-error` appeared). Recorded per the row's NOT RUN clause — no product FAIL. Live refusal corroboration stays with F-20 (unit recorder).
+- **E-11 PASS (live) — no defect.** At 900×600: Credits pane `scrollWidth == clientWidth == 628`, `overflowX: visible`; document `scrollWidth == clientWidth == 900`; longest `Distribution form` value (`credits-field-llama-cpp-distribution-form` sibling) `scrollWidth == clientWidth == 418`, `scrollHeight == clientHeight == 168`, `overflow-wrap: anywhere` (no clip); expanded `credits-body-fredo-apache-2-0` body (11357 chars, visible) survives resize to 1400×900 (`aria-expanded="true"`, pane 1128/1128, shell 1168/1168, value 918/918). Ancestors with `overflow-y: auto` between the Credits root and the viewport are `settings-section-shell` and the pre-existing window wrapper `window-content-settings` — both are untouched shell/window files (not introduced by the redesign; the Credits root itself has no scroller). Promoted: nothing.
