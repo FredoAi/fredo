@@ -70,3 +70,35 @@
   `contrast:gate` EXITCODE=0 (50 tests); screenshots captured to `.opencode/tmp/3488/e2e/`
   (PNG). (Note: the full `test:run` is red on the pre-existing ThemeProvider.doom suite —
   see regression R-10 / functional F-22.)
+
+---
+
+## Round 2 execution log (RETRY) — 2026-12-17, served tree `spec/3488 @ 1206a3c` (isolated env `spec3488`)
+
+- **S-1 PASS** — app booted in the isolated env (window `main`, title `Fredo [spec3488]`),
+  `tauri_webview_execute_js` DOM read non-empty; Settings opened via the launcher
+  (`settings` → Enter → `window-frame-settings`).
+- **S-2 PASS** — `tauri_read_logs(source="console")` after the drives and after the webview
+  reload: MCP-bridge/Vite/DevTools info lines only;
+  `tauri_read_logs(source="console", level="error")` returned nothing.
+- **S-3 PASS** — sidebar renders the five groups / nine sections; `settings-nav-telemetry`
+  opened and the `Telemetry` heading rendered.
+- **S-4 PASS** — retention `30` → `telemetry-retentionDays-reset` → select `7`,
+  `telemetry-retentionDays-feedback` = `Saved`, `settings-telemetry-status` = `Saved`,
+  DB `tracing.retention_days` = `7`.
+- **S-5 PASS** — regressed on Telemetry purge: `settings-telemetry-purge` opens
+  `settings-telemetry-purge-confirm` alertdialog with focus on `-cancel`; Escape closed it,
+  focus returned to `settings-telemetry-purge`, DB unchanged. (Reset-database quick path
+  unchanged since round 1; Postgres files untouched.)
+- **S-6 PASS (unchanged)** — no Theming file changed (`git diff --name-only 65bd504 1206a3c`);
+  `theme-settings-status` mounted on the Appearance pane (role=status, aria-live=polite,
+  empty before writes); round-1 affordance receipt stands.
+- **S-7 PASS** — MutationObserver on the second open of Telemetry: `telemetry-settings-loading`
+  seen at +1073 ms and gone at +1214 ms (`role=status`, `aria-busy=true`, `aria-label="Loading
+  telemetry settings"`, 18 skeleton bars, controls absent), `settings-telemetry-status` mounted
+  while loading; six controls rendered after settle.
+- **S-8 PASS** — build EXITCODE=0 (9.93s, sdk-pin-guard OK); `composition:gate` EXITCODE=0
+  (54 tests); `composition:selftest` EXITCODE=0 (1 test); `contrast:gate` EXITCODE=0 (50 tests);
+  fresh screenshots captured under `.opencode/tmp/3488/e2e/` (`q2-telemetry-defaults-r2`,
+  `q4-telemetry-section-reset-dialog-r2`, `q7-telemetry-tracing-error-r2`,
+  `q30-telemetry-switches-r2`). Full `test:run` now green (359 files / 5378 tests).
