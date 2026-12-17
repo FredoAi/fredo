@@ -66,3 +66,28 @@
 
 _Evidence convention: pass keeps `- [x]` + the observed value; fail leaves `- [ ]` with
 expected-vs-actual; a row that cannot run is `UNVERIFIED` with a named blocker._
+
+### #3471 — smoke quick paths for the redesigned Credits section
+
+> Rows S-9 .. S-10. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (S-8 was the last row read then; re-read before promoting). Detailed rows live in
+> `functional.md` F-18 .. F-29 and the foundation rows in
+> `.opencode/tests/settings/functional.md` F-90 .. F-104.
+
+- [ ] **S-9 (shared primitives render Credits):** Open Settings → About › Credits on the built
+      served tree and snapshot the DOM.
+  **Expected:** `[data-testid="credits-settings"]` renders synchronously with an `h2`
+  `data-testid="settings-section-title"` reading `Credits`, a
+  `settings-section-description` node, four `h3` group headings in order (`Third-party
+  components`, `Fredo's own licence`, `Design references`, `Trademarks`), six entries, and ZERO
+  `settings-loading-skeleton` / `settings-empty-state` nodes; console clean; screenshot succeeds.
+  **Fails if:** the heading/groups render without the shared primitives' testids, a skeleton/
+  empty state appears, or the pane is blank.
+- [ ] **S-10 (theme matrix quick path):** With Credits open, drive
+      `select[aria-label="Theme presets"]` to classic (dark), `light-default` and `cyberpunk`,
+      restoring the original at the end.
+  **Expected:** the pane re-tints token-native with no stale colour, screenshots of the three
+  looks are attached to the posted `## Tests Runs` (user-attachments URLs), `contrast:gate` and
+  `composition:gate` exit 0, console clean.
+  **Fails if:** a surface keeps a previous preset's colour, a screenshot is missing, or a gate is
+  red.
