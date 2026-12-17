@@ -188,7 +188,7 @@
 - **F-6 PASS (live).** Active-nav bg re-tints with the live accent: dark `color(srgb .576 .2 .918 / .12)` (purple tint); light `color(srgb 0 .820 .820 / .12)` (cyan tint); accent `color(srgb .918 .702 .031 / .12)` (amber tint). Active-nav left border = `--accent-strong` (derived). Nav hover uses `var(--hover-bg)` (no white-alpha). Scrollbar = `var(--scrollbar-thumb)` (derived, visible both themes). Save/action buttons use `--accent-contrast`.
 - **F-7 PASS with named residuals (live).** Measured (dark / light / accent): active-nav label 8.26 / 15.11 / 7.0:1; help `fg.subtle` 4.57 / 7.31 / —:1; input text 8.58 / 17.83 / —:1; heading 8.58 / 17.83 / —:1; Switch checked thumb-vs-track 5.38 / 9.96 / 9.88:1; light Save label 9.96:1. **Named residuals** (pre-existing, untouched by the diff): inactive-nav label (`--text-secondary` on the dark header) = **4.05:1**; not-ready-gate dark card body/path text = **1.53:1** (R3). See the verdict's Residuals section for the call.
 - **F-8 PASS (live).** Switch DOM change 1.2 ms + 0.15 s transition; nav `aria-current` change 22.8 ms; input focus ring transition 0 s (instant) → each well under 400 ms.
-- **F-9 PASS (live).** Dialog accessible name via `Dialog.Title` (`aria-labelledby` → `<h2 id="dialog::r1::title">Settings`); Companion `<h2 id="companion-settings-heading">` + section `aria-labelledby`; ONE wizard in the gate; switch `aria-label="Show Fredo Companion"`; input `aria-describedby=#companion-idle-timeout-help`; commit `role=status aria-live=polite aria-atomic`; tab order matches visual order. (Observation: no `nav` landmark `aria-label="Settings sections"` — not a Q-7 requirement.)
+- **F-9 PASS (live; historical #2864 record — the Companion heading ids quoted here were RETIRED by #3495: the section now mounts `SettingsSectionHeader` `settings-section-title` + the shell region `aria-label="Companion"`, re-cut in F-54 / F-56 / F-69 and the #3495 rows below).** Dialog accessible name via `Dialog.Title` (`aria-labelledby` → `<h2 id="dialog::r1::title">Settings`); Companion `<h2 id="companion-settings-heading">` + section `aria-labelledby`; ONE wizard in the gate; switch `aria-label="Show Fredo Companion"`; input `aria-describedby=#companion-idle-timeout-help`; commit `role=status aria-live=polite aria-atomic`; tab order matches visual order. (Observation: no `nav` landmark `aria-label="Settings sections"` — not a Q-7 requirement.)
 - **F-10 PASS (live, historical #2864 record — the `Fredo Setup` section is retired by #3468; the surviving static set is the 9 sections).** Appearance / Fredo Setup / Telemetry / Run CLI rendered light+dark (`tester-appearance-*.png`, `tester-setup-*.png`, `tester-telemetry-*.png`, `tester-runcli-*.png`). Run CLI Save button uses `--accent-contrast`: white on purple 5.38:1 (dark); `#0c1117` on cyan 9.96:1 (light). No orphan nav item, crash, or blank content.
 - **F-11 PASS (static/build).** `pnpm --filter @fredo/ui build` exit 0, zero TS errors (only the pre-existing chunk-size warning); `pnpm --filter @fredo/ui test:run` = 59 files / **832 passed / 0 failed**; ST-5 files 33/33.
 - **F-12 PASS (live).** Preset select/reset + accent override set/clear work; `--card-hover-bg`/`--node-bg`/`--accent-subagent` unchanged; new derived tokens resolve per theme (`--hover-bg` = color-mix(#cccccc 6%,transparent) dark → `color(srgb .8 .8 .8/.06)`; color-mix(#0c1117 6%,transparent) light). No `var(--x)NN`.
@@ -748,10 +748,13 @@
   - **Edge:** focus step asserted before activation (G-482); quick second activation; Space must
       not scroll instead of activating.
 
-- [ ] **F-54 (Q-6 / R-1.4):** Fresh open of the Settings window.
+- [ ] **F-54 (Q-6 / R-1.4 — RE-CUT by #3495):** Fresh open of the Settings window.
   **Expected:** `settings-nav-companion` carries `aria-current="page"` (count 1); Companion content
-      renders (`#companion-settings-heading` or `#companion-setup-heading`); initial mount does not
-      steal focus (`document.activeElement` is not the heading).
+      renders through the shared section header — the content-mode heading is
+      `[data-testid="settings-section-title"]` reading `Companion` (ready branch) or
+      `Set up Fredo Companion` (not-ready gate), inside the shell region named `aria-label="Companion"`;
+      zero nodes carry the retired heading ids `companion-settings-heading` / `companion-setup-heading`;
+      initial mount does not steal focus (`document.activeElement` is not the heading).
   - **Edge:** close/reopen the window; reload; return to Companion after another section.
 
 - [ ] **F-55 (Q-7 / R-1.5):** Read the heading for every `shell`-mode section (`appearance`,
@@ -761,11 +764,15 @@
       `aria-labelledby` resolving to it.
   - **Edge:** discovered heading uses the feature name; re-read after a theme switch.
 
-- [ ] **F-56 (Q-8 / R-1.5):** Read the heading for every `content`-mode section (`companion` ready
-      and not-ready, `apps`, `installed-apps`, `credits`).
-  **Expected:** ZERO `settings-section-heading` nodes; the shipped H2 renders
-      (`#companion-settings-heading` / `#companion-setup-heading`, Apps, Installed applications,
-      Credits); the region carries `aria-label` or `aria-labelledby` equal to the section label.
+- [ ] **F-56 (Q-8 / R-1.5 — RE-CUT by #3495):** Read the heading for every `content`-mode section
+      (`companion` ready and not-ready, `apps`, `installed-apps`, `credits`).
+  **Expected:** ZERO `settings-section-heading` nodes; the content H2 renders through
+      `SettingsSectionHeader` — Companion ready `[data-testid="settings-section-title"]` reading
+      `Companion`, not-ready gate `[data-testid="settings-section-title"]` reading
+      `Set up Fredo Companion`, plus the Apps, Installed applications and Credits H2s; zero nodes
+      carry the retired Companion heading ids (`companion-settings-heading` /
+      `companion-setup-heading`); the region carries `aria-label` equal to the section label in
+      content mode.
   - **Edge:** no generic "exactly one h2 by count" assertion in content-mode panes.
 
 - [ ] **F-57 (Q-9 / R-1.6):** Scan the rendered sidebar for retired and conditional labels.
@@ -859,15 +866,17 @@
       not move between windows; after blurring, Ctrl+Space toggles the launcher (control).
   - **Edge:** focused terminal still receives every key; modal still outranks text-entry.
 
-- [ ] **F-69 (Q-21 / R-3.1):** Walk all nine static sections plus both discovered pages, operating
-      one harmless control each.
-  **Expected:** each mounts its retained component (`#companion-settings-heading` or
-      `companion-setup-wizard`; `desktop-background-chooser` + theme preset select;
-      Tracing/Metrics/Logging switches; Apps H2 + presentation rows;
+- [ ] **F-69 (Q-21 / R-3.1 — RE-CUT by #3495):** Walk all nine static sections plus both discovered
+      pages, operating one harmless control each.
+  **Expected:** each mounts its retained component (Companion ready: `companion-controls` with
+      `[data-testid="settings-section-title"]` `Companion`; Companion not-ready: `companion-setup-wizard`
+      with `[data-testid="settings-section-title"]` `Set up Fredo Companion`; `desktop-background-chooser`
+      + theme preset select; Tracing/Metrics/Logging switches; Apps H2 + presentation rows;
       `settings-ingest-autostart-toggle`; `settings-postgres-password`; `layout-enabled-toggle`;
       `installed-apps-install-button`; Credits H2; TerminalSettings controls;
-      DatabaseClientSettings controls); state changes read back; Fredo Setup absent; sidebar shows
-      9 static + 2 discovered rows.
+      DatabaseClientSettings controls); zero nodes carry the retired heading ids
+      `companion-settings-heading` / `companion-setup-heading`; state changes read back; Fredo Setup
+      absent; sidebar shows 9 static + 2 discovered rows.
   - **Edge:** Companion not-ready wizard; Installed apps loading/empty states.
 
 - [ ] **F-70 (Q-22 / R-3.2):** Read the applications group and select the discovered rows.
@@ -1538,3 +1547,206 @@
   missing 0.875rem / 14px, weight 400, no `role="alert"`, `aria-live="polite"`), or the wrapper
   carries padding. *(The error card is unreachable in the shipped live registry; F-122 is the live
   zero-card control.)*
+
+---
+
+## #3495 extension — Companion section on the shared section design language
+
+> Rows F-131 .. F-191. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `e1569bf` (F-130 was the last row read then; re-read the tail before promoting). The rows map 1:1
+> to the `## QA Expert` table in `.opencode/tmp/3495/triage.md` (R-1.1..R-5.3, AC1–AC5, UI/UX
+> states S-1..S-19, the three perceptual a11y rows and the two `[pin]` rows). **Verification policy:
+> live** — rendered-webview receipts (DOM snapshot, computed-style / `getBoundingClientRect`, CSSOM,
+> screenshots attached to the posted `## Tests Runs` from `.opencode/tmp/3495/e2e/`); this slice
+> ships no OTLP producer, so NO `telemetry_spans` leg is required and none may be fabricated (G-256).
+> Carrier owners: `CompanionSettingsPanel.tsx` + docs + panel suites = **ST-1**;
+> `VoiceInputSettings.tsx` + its suite + the `AUDITED_FILES` addition = **ST-2**;
+> `CompanionSetupWizard.tsx` + its suite = **ST-3**. Tree conditions: **served tip** = built served
+> app in the isolated env (`align-root` then `dev-env.ps1 -Action Up -Spec 3495`); **forced-not-ready**
+> = the same env Up with `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"` (shipped FS-2 seam,
+> `commands.rs:967`); **unit harness** = the committed ST-owned vitest suite; **source/diff** = a read
+> of the committed spec-tip tree / `git diff origin/main...HEAD`.
+
+- [ ] **F-131 (R-1.1 / AC1 — ST-1, live):** Served tip, ready branch (S-6): open Settings → Companion, DOM-snapshot the section.
+  **Expected:** `[data-testid="companion-controls"]` is the ready root; its first h2 is `[data-testid="settings-section-title"]` reading exactly `Companion`; `[data-testid="settings-section-description"]` reads `Show or hide the desktop buddy and set how it behaves.`; zero nodes carry id `companion-settings-heading`; no bespoke icon header row; the shell region is named `aria-label="Companion"`.
+  **Fails if:** the heading is a bespoke h2 with id `companion-settings-heading` (or an icon header instead of `SettingsSectionHeader`), or a title/description testid is absent or its text differs.
+- [ ] **F-132 (R-1.2 / AC1 — ST-3, live):** Forced-not-ready (S-2/S-19): open Settings → Companion, DOM-snapshot `[data-testid="companion-setup-wizard"]`.
+  **Expected:** wizard root is a `<section>` with `aria-label="Set up Fredo Companion"` and NO `aria-labelledby`; heading `<h2 data-testid="settings-section-title">Set up Fredo Companion</h2>` + `[data-testid="settings-section-description"]` `Fredo downloads the companion model files once, then starts the built-in engine. Nothing else to install.`; zero nodes carry id `companion-setup-heading`; no uppercase mini-label row.
+  **Fails if:** the retired h2 id or `aria-labelledby="companion-setup-heading"` survives, the heading lacks `settings-section-title`, or the wizard is absent (blank pane).
+- [ ] **F-133 (R-1.3 / AC1 — ST-1, ST-2, live):** Served tip, ready branch (S-6): snapshot the heading tree + group testids; expand Advanced once and re-snapshot.
+  **Expected:** h3 `Behavior` in `[data-testid="companion-group-behavior"]`, h3 `Voice input` in `companion-group-voice-input`, h3 `Teleport` in `companion-group-teleport` (DOM order), h3 `Companion engine` in `companion-group-engine` ONLY while Advanced is expanded; one h2, four h3 when expanded, zero h1, zero h4, no skipped level; zero uppercase mini-label nodes.
+  **Fails if:** a group is a bare uppercase mini-label or rows are ungrouped, a group testid is missing, or the heading tree has an h1/h4/skipped level/three heading sizes.
+- [ ] **F-134 (R-1.4 / AC1 — ST-1, ST-2, live):** Served tip, ready branch: read DOM structure + computed styles of the four Behavior rows, the enable row, the device row and the section roots.
+  **Expected:** every editable setting renders label + description + control through `SettingsSettingRow`; the four Behavior rows, the enable row and the device row compute transparent background and no border (no hover-bg card chrome); `companion-controls` padding 0 px and the shell's `settings-section-region` owns the 20 px pane padding; wizard root padding 0 px; the only tinted block is the model-audio `data-state` status inset (`companion-voice-model-audio-row`).
+  **Fails if:** an editable row paints `background: var(--hover-bg)` card chrome or a card border, or a carrier root computes an outer 24 px padding (the retired `p={6}`).
+- [ ] **F-135 (R-1.5 / AC1 — ST-1, ST-2, ST-3, structural):** Source/diff read of the three carriers + run `SettingsSurface.theming.test.tsx`.
+  **Expected:** zero true hex/rgb/rgba/hsl/hsla colour literals and zero `var(--x)NN` alpha-appends in `CompanionSettingsPanel.tsx`, `CompanionSetupWizard.tsx`, `VoiceInputSettings.tsx` (comment issue-refs exempt); both selects (`companion-send-during-reply`, `companion-voice-device-select`) are `<chakra.select>` spreading `selectRecipe` / `selectRecipeWith` from `shared/utils/selectStyles.ts`; zero `NativeSelect`; all three carriers in `AUDITED_FILES`.
+  **Fails if:** a literal/alpha-append appears, a select is plain/native or overrides the recipe, or the guard reports a finding while green.
+- [ ] **F-136 (R-1.6 / AC1 — ST-1, structural):** `git diff origin/main...HEAD -- apps/ui/src/applications/settings-app/settingsCatalog.ts` + read `settingsCatalog.ts:188-207`.
+  **Expected:** the diff is empty; the companion entry is byte-identical (six settingLabels, anchors `companion-backend-mode`, `companion-send-during-reply`, `companion-reply-leave-grace`, `heading: 'content'`).
+  **Fails if:** the catalogue file appears in the diff or any companion label/anchor changed.
+- [ ] **F-137 (R-1.6 / AC1 — ST-1, ST-2, live):** Served tip, ready branch (Advanced expanded for the backend label): read the visible labels.
+  **Expected:** `Companion backend`, `Show Fredo Companion`, `Auto-return after inactivity`, `Sending while Fredo is replying`, `Keep replies open after the pointer leaves`, and the group h3 `Voice input`.
+  **Fails if:** a visible label is renamed, shortened or missing.
+- [ ] **F-138 (R-2.1 / AC2 — ST-1, live):** Served tip, ready branch (S-6): DOM-snapshot the disclosure before any interaction.
+  **Expected:** `[data-testid="settings-advanced-disclosure"]` present once; `[data-testid="settings-advanced-trigger"]` is a `BUTTON` named `Advanced` with `aria-expanded="false"`; `settings-advanced-content` and `companion-backend-mode` absent from the DOM; exactly one disclosure trigger in the Companion section.
+  **Fails if:** the engine group renders while collapsed, `aria-expanded` is true on first paint, a nested/second disclosure renders, or the trigger is not a button named `Advanced`.
+- [ ] **F-139 (R-2.1 / AC2 — ST-1, live):** Served tip, ready branch: activate the Advanced trigger (click), wait ≥150 ms, snapshot; collapse and re-snapshot.
+  **Expected:** `aria-expanded="true"`; `settings-advanced-content` mounts inline containing `companion-group-engine` with h3 `Companion engine`; focus stays on the trigger and the next Tab enters the content in DOM order; collapse unmounts content and keeps the persisted selection.
+  **Fails if:** content is not inline after activation, focus drops to `document.body`, collapse leaves content mounted, or the selection is lost.
+- [ ] **F-140 (R-2.2 / AC2 — ST-1, live):** Served tip, ready + Advanced expanded (S-14/S-15): read the backend hooks and readout.
+  **Expected:** `companion-backend-mode` role `radiogroup`, `aria-label="Companion backend"`, `aria-describedby` starting with `companion-backend-mode-help` (no error id while no failure); segments `companion-backend-mode-auto/-gpu/-cpu`; help id `companion-backend-mode-help`; readout `companion-backend-readout` with `data-backend` + `data-mode`, text one of `Running on …` / `Not running` / `Can't check` + `The Fredo backend is unavailable.`; announcer `companion-backend-announcer` role `status` aria-live `polite`; not a select.
+  **Fails if:** a hook/id/aria-label is dropped or renamed, the readout omits `data-backend`/`data-mode`, the readout is blank, or the radiogroup becomes a select.
+- [ ] **F-141 (R-2.2 / AC2 — ST-1, seam):** Unit harness `CompanionSettingsPanel.backendMode.test.tsx` (adapterBridge recorder; S-11/S-12): select a backend segment; hydrate; score a pending write.
+  **Expected:** selection paints synchronously and records exactly one `save_setting` with `{ key: 'llama_server_backend', value: <mode> }`; while `engineRunning` the pending note `The running engine keeps its current backend until it restarts — restart Fredo to apply this now.` renders with the polite announcement `Companion backend set to <Automatic/GPU/CPU>. Applies the next time the companion engine starts.` in `companion-backend-announcer` (no spinner); hydrating (`mode === null`) disables the radiogroup with `aria-busy="true"` and renders the `companion-backend-readout` skeleton (static pulse under reduce).
+  **Fails if:** another command/key/payload is recorded, the selection waits on the write, or the pending/hydrating state lacks its note/skeleton or announces through an alert.
+- [ ] **F-142 (R-2.3 / AC2 — ST-1, seam):** Unit harness `CompanionSettingsPanel.backendMode.test.tsx` with rejecting `save_setting` (S-13).
+  **Expected:** selection reverts to the last persisted mode; inline `SettingsErrorState` testid+id `companion-backend-mode-error`, role `alert`, `tone="inline"`, text `COMPANION_BACKEND_SAVE_ERROR_COPY`; radiogroup `aria-describedby="companion-backend-mode-help companion-backend-mode-error"`; `companion-backend-announcer` carries the save-error sentence; re-choosing a mode retries and success clears the error and restores `aria-describedby` to the help id alone.
+  **Fails if:** the rejected selection sticks, the error lacks role=alert/testid/id, `aria-describedby` omits the error id, or no retry is possible.
+- [ ] **F-143 (R-2.4 / AC2 — ST-1, live):** Served tip, ready, Advanced COLLAPSED: search `Companion backend`, activate `settings-search-setting-companion-0`.
+  **Expected:** companion active (`settings-nav-companion` aria-current page); `companion-backend-mode` absent; the content-mode heading fallback focuses the section h2 (`settings-section-title`, text `Companion`, `tabIndex=-1`) — `document.activeElement` is that h2.
+  **Fails if:** focus lands on `document.body`, the section does not open, or an anchor is fabricated while collapsed.
+- [ ] **F-144 (R-2.4 / AC2 — ST-1, live):** Served tip, ready, Advanced EXPANDED first, then search `Companion backend` and activate `settings-search-setting-companion-0`.
+  **Expected:** companion active; `companion-backend-mode` present and its rect lies inside the `settings-section-shell` viewport after activation; heading fallback did NOT fire (the section h2's `tabIndex` stays unset, `document.activeElement` is not that h2); activeElement is not `document.body`.
+  **Fails if:** activation lands on the section h2, focus is lost to `document.body`, or the anchor is absent / outside the shell viewport while expanded.
+- [ ] **F-145 (R-2.4 / AC2 — ST-1, live):** Served tip, ready: search `Sending while Fredo is replying`, activate its matched sub-line `settings-search-setting-companion-0` (the only matched label for that query).
+  **Expected:** `document.activeElement` is `[data-testid="companion-send-during-reply"]` (the select carrying the anchor testid) with its rect inside the shell viewport.
+  **Fails if:** focus lands on the h2/body or the anchor testid is not on the select.
+- [ ] **F-146 (R-2.4 / AC2 — ST-1, live):** Served tip, ready: search `Keep replies open after the pointer leaves`, activate its matched sub-line `settings-search-setting-companion-0`, press Tab once.
+  **Expected:** `document.activeElement` is the row root `[data-testid="companion-reply-leave-grace"]` (`SettingsSettingRow` root, `tabIndex=-1`, rect inside the shell viewport); the next Tab lands on `#companion-reply-leave-grace`; the `NumberInput.Root` carries no anchor testid.
+  **Fails if:** the anchor testid stays on the `NumberInput.Root`, focus lands on the h2/body, or the next Tab does not reach the input.
+- [ ] **F-147 (R-2.4 / AC2 — ST-1, live):** Served tip, ready: activate the matched sub-line `settings-search-setting-companion-0` for each non-anchored label query `Show Fredo Companion`, `Auto-return after inactivity` and `Voice input` (one query at a time — each query matches that one label, index 0).
+  **Expected:** each falls back to the section heading (`document.activeElement` is `settings-section-title` `Companion`, `tabIndex=-1`); no fabricated anchor/row testid for those labels.
+  **Fails if:** a non-anchored label gains an invented anchor, or focus lands on `document.body`.
+- [ ] **F-148 (R-2.5 / AC2 — ST-1, ST-2, live):** Served tip, ready, fresh profile (all seven values at declared defaults).
+  **Expected:** `[data-testid="settings-reset-button"]` count inside Companion is 0; every reset slot empty.
+  **Fails if:** any reset renders while the value equals its default, or one remains after a reset returns the value to default.
+- [ ] **F-149 (R-2.5 / AC2 — ST-1, ST-2, live):** Served tip, ready: drive each setting off default (visibility off, idle 120, send interrupt, grace 10, backend GPU via expanded Advanced, voice on, Input device to an enumerated mic) and read that row's reset shape.
+  **Expected:** each non-default row shows the icon-variant `settings-reset-button` in its own reset slot with accessible name `Reset Show Fredo Companion to default` / `Reset Auto-return after inactivity to default` / `Reset Sending while Fredo is replying to default` / `Reset Keep replies open after the pointer leaves to default` / `Reset Companion backend to default` / `Reset Hold Space to dictate to default` / `Reset Input device to default`. No enumerated microphone → the Input-device leg is BLOCKED-named with the `stt_list_devices` reading and the ST-2 seam pins are its evidence (never a PASS by substitution).
+  **Fails if:** a reset is missing on a non-default value, its accessible name differs from the reset table, or it appears in another row.
+- [ ] **F-150 (R-2.6 / AC2 — ST-1, ST-2, live):** Served tip, ready: activate each shown reset once and read `localStorage`, AppStore `get_setting`, the owning polite region and focus.
+  **Expected:** Show Fredo Companion → `Fredo_companion_visible` `true`; Auto-return → `Fredo_companion_idle_timeout` `60` + `Auto-return set to 60 s`; Sending → `Fredo_companion_send_during_reply` `queue` + `Sending while Fredo is replying set to Queue until Fredo finishes`; Keep replies open → `Fredo_companion_reply_leave_grace_ms` `2000` + `Reply hold-open grace set to 2 s`; Companion backend → `llama_server_backend` `auto` (existing announcement in `companion-backend-announcer`); Hold Space to dictate → `Fredo_companion_voice_enabled` `false` (stops a live session) + `Voice input is off.`; Input device → `Fredo_companion_voice_device_id` `''` + `Input device set to system default.`; the trigger unmounts and focus moves to that row's own control; no `settings-reset-dialog`; no reset fires without activation.
+  **Fails if:** a key holds a non-default after activation, an announcement is missing or in the wrong region, the trigger stays mounted, focus drops to `document.body`, a confirmation dialog gates a reversible reset, or a reset fires unprompted.
+- [ ] **F-151 (R-2.7 / AC2 — ST-1, ST-2, live):** Served tip, ready (S-7): type `9999` into `#companion-idle-timeout-seconds` without committing.
+  **Expected:** row error `[data-testid="settings-setting-error"]` role `alert` text `Enter 5–3600 s` (LuCircleAlert icon); input `aria-invalid="true"`; `aria-describedby` still `companion-idle-timeout-help` with steady help present; nothing persisted.
+  **Fails if:** the error line is absent (colour-only), the steady help id is swapped out, or the invalid draft is persisted before commit.
+- [ ] **F-152 (R-2.7 / AC2 — ST-1, ST-2, live):** Served tip, ready (S-7/S-8): type `999999` into `#companion-reply-leave-grace`; read uncommitted; commit with Enter; repeat with `-5`.
+  **Expected:** uncommitted — error `Enter 0–60 s`, `aria-invalid="true"`, no persist; committed — display heals to `60` (then `0`), `aria-invalid="false"`, error clears, persisted `Fredo_companion_reply_leave_grace_ms` `60000` (then `0`), `companion-settings-commit-announcer` announces `Reply hold-open grace set to 60 s` (then `… 0 s`).
+  **Fails if:** the display does not heal to the clamped value, the error stays, the announcement is missing/wrong region, or the persisted value is not integer ms.
+- [ ] **F-153 (R-2.7 / AC2 — ST-1, ST-2, live):** Served tip, ready (S-8/S-9/S-10): commit idle `120`; send select → `interrupt`; Show Fredo Companion off; Hold Space to dictate on; type (do not commit) a digit in the idle field.
+  **Expected:** idle persists `Fredo_companion_idle_timeout` `120` + `Auto-return set to 120 s`; send persists `Fredo_companion_send_during_reply` `interrupt` immediately + `Sending while Fredo is replying set to Interrupt and send now`; visibility persists `Fredo_companion_visible` `false` immediately (no fabricated announcement); voice persists `Fredo_companion_voice_enabled` `true` + `Voice input is on.` in `companion-voice-settings-announcer`; typing a draft writes nothing.
+  **Fails if:** a committed change is not persisted, typing triggers a write, or an outcome announcement is missing from its owning polite region.
+- [ ] **F-154 (R-3.1 / AC3 — ST-1, ST-3, seam):** Unit harness `CompanionSettingsPanel.test.tsx` + `CompanionSetupWizard.test.tsx` with readiness `checking: true, readiness: null` (S-1).
+  **Expected:** gate renders `companion-setup-wizard` with summary `Checking prerequisites…` and step rows in their `checking` state (`companion-step-<id>-status`, `Checking…` word + `aria-hidden` spinner); `companion-controls` and `companion-backend-mode` absent; no blank pane.
+  **Fails if:** ready controls render while checking, the summary is not `Checking prerequisites…`, or the pane is blank.
+- [ ] **F-155 (R-3.2 / AC3 — ST-1, ST-3, live):** Forced-not-ready (S-2/S-19): env Up with `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"`, open Settings → Companion.
+  **Expected:** `companion-setup-wizard` renders; `companion-controls` count 0; `companion-setup-summary` (role status, aria-live polite) reads `Model files needed before the companion can run`; `companion-step-model-files` in missing state with `companion-step-model-files-install`; `companion-step-server-launch` renders; `companion-setup-handoff` renders; zero `settings-advanced-disclosure` and zero `companion-backend-mode`; no blank pane.
+  **Fails if:** ready controls render while not ready, the gate offers no next action, the engine group renders while model files are missing, or the pane is blank.
+- [ ] **F-156 (R-3.2 / AC3 — ST-1, seam):** Unit harness `CompanionSettingsPanel.test.tsx` with readiness not-ready + model files installed (S-3).
+  **Expected:** wizard renders AND below it a collapsed `SettingsAdvancedDisclosure` whose expanded content holds `companion-group-engine` + `companion-backend-mode`; `companion-controls` absent; one engine renderer serves both branches.
+  **Fails if:** the engine group is absent here, rendered outside the Advanced disclosure, or duplicated by a second renderer.
+- [ ] **F-157 (R-3.3 / AC3 — ST-1, seam, non-AC error-path pin G-300):** Unit harness `CompanionSettingsPanel.test.tsx` with the bridge seam returning an empty/rejecting `check_companion_readiness` (S-5; no live backend-failure lever exists).
+  **Expected:** `[data-testid="companion-readiness-error"]` role `alert` renders above the wizard; primary message is a curated readiness sentence (raw caught text only in the muted `detail` line); next step `Choose Re-check to try again.`; Re-check invokes `refresh()` once and, with the seam returning a ready shape, clears the error and resolves the branch with no reload; `companion-controls` absent while errored.
+  **Fails if:** the error block is missing or lacks role=alert, a raw wire string is the primary sentence, Re-check does not call `refresh`, or the section blanks.
+- [ ] **F-158 (R-3.4 / AC3 — ST-1, ST-3, seam):** Unit harness `CompanionSettingsPanel.test.tsx` + `CompanionSetupWizard.test.tsx` with failing `download_model` / `launch_llama_server` (S-4).
+  **Expected:** failing step card renders its curated error sentence + Retry action (never a raw wire string as the sentence); page not blanked; every non-error step state renders `aria-hidden` icon + visible word + `companion-step-<id>-status` testid.
+  **Fails if:** the step error sentence is a raw error string, no Retry is offered, a state is colour-only, or an icon lacks `aria-hidden`.
+- [ ] **F-159 (R-3.5 / AC3 — ST-2, seam):** Unit harness `VoiceInputSettings.test.tsx`, `stt_audio_capability` in flight (S-16 checking).
+  **Expected:** `companion-voice-model-audio-row` + `companion-voice-model-audio-status` `data-state="checking"`, sentence `Checking the companion model's audio support…`; no action.
+  **Fails if:** state/sentence differs, the block is blank, or an action renders while checking.
+- [ ] **F-160 (R-3.5 / AC3 — ST-2, seam):** Unit harness, `stt_audio_capability` state `ready` (S-16 ready).
+  **Expected:** `data-state="ready"`, sentence `<model> can interpret audio. Recordings stay on this machine.` (or `The installed companion model can interpret audio. …` with no model name); no action.
+  **Fails if:** the ready sentence is absent/differs, `data-state` is wrong, or an action renders.
+- [ ] **F-161 (R-3.5 / AC3 — ST-2, seam):** Unit harness, `stt_audio_capability` state `unsupported` (S-16 unsupported).
+  **Expected:** `data-state="unsupported"`, sentence `The installed companion model can't interpret audio. Recordings won't be sent.`; `companion-voice-model-audio-change-model` (`aria-label="Change model"`) activation announces `Install a companion model with audio support from Companion setup.` in `companion-voice-settings-announcer`; non-empty `detail` only in the demoted technical line.
+  **Fails if:** the sentence is swapped for detail/raw text, `data-state` differs, or the Change model action/announcement is missing.
+- [ ] **F-162 (R-3.5 / AC3 — ST-2, seam):** Unit harness, `stt_audio_capability` state `serverUnavailable` (S-16 server-unavailable).
+  **Expected:** `data-state="server-unavailable"`, sentence `The companion engine isn't running, so Fredo can't interpret audio.`; `companion-voice-model-audio-retry` (`aria-label="Try again"`) announces `Checking the companion model's audio support again.` and re-invokes `stt_audio_capability`.
+  **Fails if:** state/sentence differs, Try again is absent, or activation does not re-probe.
+- [ ] **F-163 (R-3.5 / AC3 — ST-2, seam):** Unit harness, `stt_audio_capability` missing/rejected/unknown (S-16 unknown).
+  **Expected:** `data-state="unknown"`, sentence `Can't check audio support right now.`; Try again offered and re-probes.
+  **Fails if:** a fabricated ready state renders, the unknown sentence is missing, or no retry is offered.
+- [ ] **F-164 (R-3.5 / AC3 — ST-2, seam):** Unit harness, device probe `checking` (S-17 checking).
+  **Expected:** `companion-voice-device-row` `data-state="checking"`, help `companion-voice-device-help` reads `Checking your microphones…`, select disabled, `companion-voice-device-rescan` shown disabled.
+  **Fails if:** the row blanks, state/help differs, the select is enabled, or Re-scan is hidden/enabled.
+- [ ] **F-165 (R-3.5 / AC3 — ST-2, seam):** Unit harness, device probe `devices` (S-17 devices).
+  **Expected:** `data-state="devices"`, help `Choose which microphone Fredo listens to.`, select `companion-voice-device-select` enabled and themed (recipe), Re-scan hidden; changing the select persists `Fredo_companion_voice_device_id` and announces `Input device set to …` / `Input device set to system default.` in `companion-voice-settings-announcer`.
+  **Fails if:** the select is disabled/unstyled, Re-scan shows in the devices state, or the selection does not persist/announce.
+- [ ] **F-166 (R-3.5 / AC3 — ST-2, seam):** Unit harness, device probe `no-device` (S-17 no-device).
+  **Expected:** `data-state="no-device"`, help `No microphone found. Connect a microphone, then choose Re-scan.`, select disabled (still offering `System default`), Re-scan shown.
+  **Fails if:** the row blanks, help differs, the select is enabled, or Re-scan is missing.
+- [ ] **F-167 (R-3.5 / AC3 — ST-2, seam):** Unit harness, persisted selection absent from the enumerated devices (S-17 vanished).
+  **Expected:** `data-state="vanished"`, help `The previously selected microphone isn't available — pick a microphone or use the system default. Fredo never switches devices on its own.`, vanished option rendered disabled and selected, select enabled, Re-scan shown; stored device id not silently rewritten.
+  **Fails if:** the selection is silently switched, state/help differs, or the vanished option is missing/selectable.
+- [ ] **F-168 (R-3.5 / AC3 — ST-2, seam):** Unit harness, device probe code `permissionDenied` (S-17 permission-denied).
+  **Expected:** `data-state="permission-denied"`, help `Microphone access is blocked — allow it in Windows Settings → Privacy → Microphone, then choose Re-scan.`, select enabled, Re-scan shown.
+  **Fails if:** state/help differs or Re-scan is missing.
+- [ ] **F-169 (R-3.5 / AC3 — ST-2, seam):** Unit harness, device probe `unavailable` (S-17 unavailable).
+  **Expected:** `data-state="unavailable"`, help `Couldn't check your microphones — the Fredo backend is unavailable. Choose Re-scan to try again.`, select disabled, Re-scan shown.
+  **Fails if:** state/help differs, the select is enabled, or Re-scan is missing.
+- [ ] **F-170 (R-3.5 / AC3 — ST-2, live):** Served tip, ready branch: DOM-snapshot the Voice input group; read both `data-state` wrappers.
+  **Expected:** both `companion-voice-model-audio-row` and `companion-voice-device-row` render with a `data-state`; `companion-voice-model-audio-status` and `companion-voice-device-help` carry the curated sentence matching their `data-state`; Re-scan renders when the device state differs from `devices`; neither row is blank.
+  **Fails if:** either row/status/help is blank or carries a state whose curated sentence does not belong to it.
+- [ ] **F-171 (R-3.6 / AC3 — ST-1, ST-2, ST-3, live):** Served tip (ready and forced-not-ready): `tauri_read_logs(source="console", lines=50)` after opening Companion, expanding Advanced, switching to Teleport/Voice; DOM-snapshot announcers.
+  **Expected:** no `Error:`, `Uncaught`, `Maximum update depth exceeded`; no blank pane in either branch; announcements carried by `SettingsStatusRegion` instances preserving `companion-settings-commit-announcer`, `companion-voice-settings-announcer`, `companion-backend-announcer` (role `status`, aria-live polite, mounted, not display-hidden).
+  **Fails if:** any console error, a blank pane, an announcer testid dropped, or a non-polite channel.
+- [ ] **F-172 (R-4.1 / AC4 — ST-1, ST-2, live):** Served tip, ready + Advanced expanded: enumerate the retained hooks/ids/names once each.
+  **Expected:** present exactly once: `companion-controls`, `companion-group-behavior`, `companion-group-voice-input`, `companion-group-teleport`, `companion-group-engine`; `companion-idle-timeout-seconds` + `companion-idle-timeout-help`; `companion-send-during-reply` + `companion-send-during-reply-help`; `companion-reply-leave-grace` (row root anchor) + `#companion-reply-leave-grace` + `companion-reply-leave-grace-help`; `companion-settings-commit-announcer`; `companion-voice-enable-help`; `companion-voice-model-audio-row`/`-status`; `companion-voice-device-row`/`-select`/`-help`; `companion-voice-settings-announcer`; `companion-backend-mode` (`-auto`/`-gpu`/`-cpu`), `companion-backend-readout`, `companion-backend-announcer`, `companion-backend-mode-help`; Teleport `kbd` `Ctrl`; aria-labels `Show Fredo Companion`, `Auto-return after inactivity (seconds)`, `Sending while Fredo is replying`, `Keep replies open after the pointer leaves (seconds)`, `Companion backend`, `Enable voice input`, `Input device for voice dictation`; the conditional actions `companion-voice-model-audio-change-model`, `companion-voice-model-audio-retry` and `companion-voice-device-rescan` are present in the F-161/F-162/F-164/F-165..F-169 seam states.
+  **Fails if:** any retained hook/id/aria-label is missing, renamed or duplicated.
+- [ ] **F-173 (R-4.1 / AC4 — ST-3, live):** Forced-not-ready (S-2): enumerate the gate hooks.
+  **Expected:** present once each: `companion-setup-wizard`, `companion-setup-summary` (role status, aria-live polite, aria-atomic true), `companion-setup-optional` when optional steps exist, `companion-setup-handoff`, `companion-step-model-files`, `companion-step-server-launch` + card descendants; wizard step actions keep their testids.
+  **Fails if:** a gate hook/testid/role is dropped or renamed.
+- [ ] **F-174 (R-4.2 / AC4 — ST-1, ST-2, ST-3, live):** Served tip, both branches: walk the retention map in `.opencode/tmp/3495/triage.md` `## QA Expert` (old control → new location) and operate each mapped control once.
+  **Expected:** every mapped old control present at its new location and operable within ≤2 interactions of opening Companion (Advanced expanded for the engine backend): visibility switch, idle input, send select, grace input, backend radiogroup + readout + announcer, voice enable switch, model-audio status block + actions, device select + Re-scan, Teleport tip, wizard summary / required steps / optional group / handoff; zero controls hidden without a path; zero dead duplicates.
+  **Fails if:** any old control is absent, unreachable, hidden without a path, or rendered by a second duplicate implementation.
+- [ ] **F-175 (R-4.2 / AC4 — ST-1, ST-2, ST-3, structural):** Source/diff read of the three carriers + DOM check of the retired symbols.
+  **Expected:** `sectionLabel` (component helper) and `COMPANION_SETTINGS_HEADING_ID` absent from `CompanionSettingsPanel.tsx` and `VoiceInputSettings.tsx`; ids `companion-settings-heading` and `companion-setup-heading` exist nowhere in the three carriers; `SettingsSectionHeader` / `SettingsSectionGroup` / `SettingsSettingRow` usages replace the bespoke markup; ONE engine render site (`CompanionEngineGroup`) used by both branches; no duplicate of a shared primitive.
+  **Fails if:** a retired symbol survives in a carrier, a bespoke duplicate remains, or a second engine renderer exists.
+- [ ] **F-176 (R-4.3 / AC4 — ST-1, ST-2, live):** Served tip, ready: write each setting once and read `localStorage` + AppStore `get_setting`.
+  **Expected:** keys/defaults unchanged: `Fredo_companion_visible` (`true`), `Fredo_companion_idle_timeout` (`60`, clamp 5–3600), `Fredo_companion_send_during_reply` (`queue`), `Fredo_companion_reply_leave_grace_ms` (`2000`, integer ms 0–60000 step 250), `Fredo_companion_voice_enabled` (`false`), `Fredo_companion_voice_device_id` (`''`), `llama_server_backend` (`auto`); no extra key written.
+  **Fails if:** a key name/default differs, a value serializes differently, or an extra key is written.
+- [ ] **F-177 (R-4.3 / AC4, structural):** `git diff --name-only origin/main...HEAD` + command-registration grep.
+  **Expected:** no file under `apps/tauri/src-tauri/**` in the diff; no new command registration; `save_setting` / `get_setting` names and `{ key, value }` argument shapes unchanged; no new settings key/default; no `#[allow(...)]` added.
+  **Fails if:** a Rust file is edited, a command is renamed/re-shaped, or a new key appears.
+- [ ] **F-178 (R-4.4 / AC4 — ST-1, ST-2, ST-3, structural):** `git diff --name-only origin/main...HEAD` restricted to the no-change set + a path check for the retired files.
+  **Expected:** `SettingsSurface.tsx`, `settingsCatalog.ts`, `SettingsSectionPrimitives.tsx`, `SettingsSectionStates.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`, `CompanionContext.tsx`, `useCompanionReadiness.ts`, `companionReadiness.ts`, `SetupStepCard.tsx`, `ModelFilesStepCard.tsx`, `ServerLaunchStepCard.tsx` absent from the diff; `ProfileSettingsModal.tsx` and `SettingsPanel.tsx` absent from the tree; the slice edits exactly the three carriers, the named unit suites and the two docs.
+  **Fails if:** a listed no-change file appears in the diff, a retired file reappears, or an out-of-scope product file is edited.
+- [ ] **F-179 (R-5.1 / AC5 — ST-1, ST-2, ST-3, structural):** Run `pnpm --filter @fredo/ui build`, `typecheck`, `test:run`, `contrast:gate`, `composition:gate` via `run-exitcode.ps1`.
+  **Expected:** each prints `EXITCODE=0`; zero TS errors/warnings; suite counts quoted; the updated Companion suites (`CompanionSettingsPanel.test.tsx`, `.sendDuringReply.test.tsx`, `.backendMode.test.tsx`, `.theming.test.tsx`, `.voiceInput.test.tsx`, `VoiceInputSettings.test.tsx`, `CompanionSetupWizard.test.tsx`) green.
+  **Fails if:** any gate exits non-zero, a TS error appears, or a named suite is missing/red.
+- [ ] **F-180 (R-5.1 / AC5 — ST-2, structural):** Read `AUDITED_FILES` in `SettingsSurface.theming.test.tsx`; run that suite via `run-exitcode.ps1`.
+  **Expected:** `AUDITED_FILES` includes `src/shared/components/companion/VoiceInputSettings.tsx` alongside `CompanionSettingsPanel.tsx` and `CompanionSetupWizard.tsx` (the only edit there); literal guard zero findings; suite green with count quoted.
+  **Fails if:** `VoiceInputSettings.tsx` is absent from `AUDITED_FILES`, the guard reports a finding, or the suite is red.
+- [ ] **F-181 (R-5.1 / AC5 — ST-1, ST-2, ST-3, structural):** Read the seven named Companion unit suites + diff them against their pre-slice versions; also read the preserved exports (`SYSTEM_DEFAULT_DEVICE_LABEL`, `voiceErrorCopyFor`, `MODEL_AUDIO_CHANGE_MODEL_LABEL`, `MODEL_AUDIO_RETRY_LABEL`, `MODEL_AUDIO_CHANGE_MODEL_ANNOUNCEMENT`, `modelAudioRowTint`, `modelAudioProbeDetail`, `modelAudioRowColor`, `deriveDeviceRowView`, `deriveSetupSummary`, the `COMPANION_BACKEND_*` constants, `companionBackendWord`, `companionBackendReadoutValue`) in their suites.
+  **Expected:** suites updated (not deleted) to the new heading/group/row/disclosure structure; no assertion weakened or removed for readiness gate, backend write payload, clamping, announcer contracts, capability retention or the preserved exports; refreshed assertions owned per G-125 in the posted developer verification comment; `test:run` green.
+  **Fails if:** a suite is deleted, an invariant/exports assertion is weakened or removed, or a refreshed assertion is unowned.
+- [ ] **F-182 (R-5.2 / AC5 — ST-1, ST-2, ST-3, live):** Served tip: capture the ready body, Advanced expanded, and forced-not-ready gate in light `light-default`, dark `classic` and a custom accent; switch theme/accent live with the Settings window open; attach screenshots to the posted `## Tests Runs` (relative paths under `.opencode/tmp/3495/e2e/`); read `tauri_read_logs(source="console", lines=50)`.
+  **Expected:** one legible frame per state × look attached to the posted comment; surfaces token-derived and re-tint on the live switch with no stale colour; console clean.
+  **Fails if:** a state × look frame is missing, a surface shows a stale/unreadable colour after a live switch, or the console reports an error.
+- [ ] **F-183 (R-5.2 / AC5 — ST-1, ST-2, live):** Served tip: compute contrast ratios from live computed colours for Companion (row label / description-help / error text / readout / state sentence / reset icon vs surface / focus ring) in light, dark and custom accent; also read the per-file composition bounds.
+  **Expected:** every text pair ≥ 4.5:1 and every non-text/UI pair ≥ 3:1 in all three looks, each ratio quoted; per-file composition bounds respected (≤3 radii, ≤3 shadows, ≤1 gradient, ≤6 spacing values, ≤2 heading sizes).
+  **Fails if:** any measured pair is below its floor, a colour does not re-tint with the live accent, or a composition bound is exceeded.
+- [ ] **F-184 (R-5.2 / AC5 — ST-1, ST-2, ST-3, live):** Served tip: drive Companion by keyboard with trusted input (`.opencode/tests/settings/keyboard-drive.ps1 -SelfTest` first, then Press/Tab/ShiftTab/Enter/Space; the env launched with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334`; explicit focus step before any activation).
+  **Expected:** every interactive control reachable by Tab in DOM order (no focus trap; Tab past the last control leaves the window per the existing boundary rule); switches, selects, number inputs, reset triggers, Advanced trigger and Re-scan activate with Enter/Space; no bare key or new chord; `Shift+Tab` reverses.
+  **Fails if:** a control is unreachable by keyboard, fails to activate with Enter/Space, traps focus, or a new key listener/chord is introduced.
+- [ ] **F-185 (R-5.3 / AC5 — ST-1, structural):** Read `docs/SETUP.md:85` and `docs/ARCHITECTURE.md:562,1325` and quote them.
+  **Expected:** all three describe the shipped placement truthfully — the Companion engine backend group lives under the Companion **Advanced** disclosure (`Settings → Companion → Advanced → Companion engine`); the retained surrounding sentences (`SETUP.md:53,78,87,129`; `ARCHITECTURE.md:1684`) stay true; no doc describes the retired unsectioned engine group; `docs/FAQ.md` and other docs untouched.
+  **Fails if:** either doc still places the engine group directly in Companion without the Advanced disclosure, or a doc claims a retired layout.
+- [ ] **F-186 (R-5.3 / AC5, structural):** Grep this durable suite `.opencode/tests/settings/functional.md` (population: that file) for the retired heading ids `companion-settings-heading` and `companion-setup-heading`.
+  **Expected:** every hit sits in a historical record or an explicit absence assertion — zero hit in a live mount expectation; the re-cut rows (F-54, F-56, F-69) assert `settings-section-title` heading text + shell region name; the #3495 rows are present.
+  **Fails if:** a live expectation still asserts a retired heading id mounts, or a re-cut row is missing.
+- [ ] **F-187 (A11Y-FOCUS — ST-1, ST-2, ST-3, live):** Served tip in light `light-default`, dark `classic` and a custom accent: explicit `.focus()` (never Tab) on a button-recipe control (`settings-advanced-trigger`, a shown reset trigger), both switches, a backend segment item, both number inputs, both selects.
+  **Expected:** each recipe control shows a visible focus indicator derived from the theme focus token (`var(--accent-strong)` / `accent.focusRing`, 2 px solid on button / switch / segmentGroup / numberInput), never Chakra's stock palette value, and it changes with the accent; both selects show the shared `selectRecipe` `_focus` indicator (`outline: none`, `borderColor: accent.border`, `boxShadow: 0 0 0 1px var(--accent-primary)`); zero component-level `_focus` / `_focusVisible` overrides in the three carriers.
+  **Fails if:** a focused control shows no indicator, its indicator resolves from Chakra's stock palette in any preset, a select lacks the shared recipe indicator, or a component-level `_focus` override reappears.
+- [ ] **F-188 (A11Y-REDUCED-MOTION — ST-1, ST-2, ST-3, live):** Served tip: read `matchMedia('(prefers-reduced-motion: reduce)')` + loaded CSSOM reduce rules; read the owning unit pins for the disclosure chevron/Collapsible, switch slot recipe transitions, skeleton pulse and step-card motion.
+  **Expected:** the loaded CSSOM carries reduce-suppression for the disclosure chevron/Collapsible, switch control/thumb, skeleton pulse (static under reduce) and step-card motion; carriers add no animation of their own; the `_motionReduce` unit pins are green (the live OS-preference flip is undrivable via the driver — preference reading + CSSOM reading + unit pin are the receipts).
+  **Fails if:** a named transition/animation still runs under the reduce rule and no owning unit pin carries the suppression.
+- [ ] **F-189 (A11Y-TARGET-SIZE — ST-1, ST-2, ST-3, live):** Served tip: `getBoundingClientRect` every interactive Companion control (ready body + expanded Advanced + forced-not-ready gate): both switches, each shown reset trigger, both selects, Advanced trigger, backend segment items, Re-check / step / Change model / Try again / Re-scan / Retry buttons.
+  **Expected:** each measures ≥24×24 CSS px in both dimensions (switch root ≥32×32 with control ≥24×24; resets 24×24; selects ≥32 tall; Advanced trigger ≥32 tall; button actions ≥24); each box recorded; a 14 px decorative state icon is not failed.
+  **Fails if:** any interactive control measures below 24×24 CSS px (e.g. a 20×20 switch control or a bare glyph reset trigger).
+- [ ] **F-190 ([pin] companion-section-design-language — R-1.1/R-1.4, AC1+AC5, ST-1, ST-2, live):** Served tip (ready body, three looks): read the resolved rendered traits of the pinned direction `companion-section-design-language` on the ready body individually — spacing / radius / typography / motion-or-state.
+  **Expected:** spacing — `companion-controls` row-gap 24 px (gap 6), model-audio block and wizard summary inset 16 px, header bottom pad 16 px, group inner stack + step list 12 px, `SettingsSettingRow` vertical padding 12 px (not the stock 8 px stack default); radius — controls `md` 6 px (0.375rem) and ONLY the summary banner `lg` 8 px (0.5rem), rejecting the stock 4 px `radii-l2`; 1 px `border.subtle`; no shadow/gradient; typography — exactly two heading sizes, h2 `settings-section-title` (`Heading size=md`, heading font) larger than h3 group titles (`size=sm`, weight 600), zero h1/h4; motion-or-state — chevron rotates 180° over 150 ms, content reveals inline; state is word + icon/shape + tint (never colour alone); the inline error is `tint('var(--status-error)', 10)` + `status.errorStrong` border + `LuCircleAlert`.
+  **Fails if:** the 24 px group gap reads the stock 8 px, a control radius reads the stock 4 px, the heading scale collapses or shows a stock font, the chevron does not rotate 180° over 150 ms, or a state block is unstyled/colour-only.
+- [ ] **F-191 ([pin] companion-section-design-language — R-1.2, AC1+AC5, ST-3, live):** Forced-not-ready: read the resolved rendered traits of `companion-section-design-language` on the gate — spacing / radius / typography / motion-or-state.
+  **Expected:** wizard root padding 0 px and no outer gap stack (parent's 24 px gap); summary banner radius `lg` 8 px, padding 16 px, background `tint(statusVar, 10)`, border `tint(statusVar, 30)`; `Optional` group is a `SettingsSectionGroup` h3 (`size=sm`, weight 600, description `Not required for companion chat.`), not an uppercase mini-label; step list gap 12 px; step-card states keep icon + word + testid + `_motionReduce`.
+  **Fails if:** the gate root computes a 24 px outer padding, the summary banner reads a stock radius/unstyled surface, the optional heading is an uppercase mini-label or missing when optional steps exist, or a step state is colour-only.
