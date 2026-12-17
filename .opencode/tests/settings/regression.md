@@ -473,3 +473,81 @@
   the adapter; no doc claims installed-application settings contributions are declared/validated in
   the install manifest (out of scope, recorded as a future backend item).
   **Fails if:** a retained sentence is falsified, or an out-of-scope manifest claim appears.
+
+### #3495 extension — Companion redesign must not regress the Settings shell or sibling surfaces
+
+> Rows R-42 .. R-49. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `e1569bf` (R-41 was the last row read then; re-read the tail before promoting). The Companion
+> section carriers (`CompanionSettingsPanel.tsx`, `CompanionSetupWizard.tsx`, `VoiceInputSettings.tsx`)
+> are rebuilt onto the shared section design language (#3471 foundation); the shell, catalogue,
+> foundation and hooks must not change. **Verification policy: live** — rendered-webview receipts;
+> no `telemetry_spans` leg (this slice ships no OTLP producer). Full matrix: `functional.md`
+> F-131..F-191 / the QA Plan in `.opencode/tmp/3495/triage.md` `## QA Expert`.
+
+- [ ] **R-42 (static catalogue / static rows / shell unchanged — structural + live):** Read
+      `settingsCatalog.ts` and enumerate the nine static nav rows on the running app; diff
+      `SettingsSectionShell.tsx`.
+  **Expected:** the nine static sections keep their ids, labels, testids, group membership and order
+      (5 groups); the default active section is `companion`; the companion catalogue entry
+      (`settingsCatalog.ts:188-207`) is byte-identical (six settingLabels, three anchors);
+      `SettingsSectionShell.tsx` is byte-identical (focus/anchor path unchanged).
+  **Fails if:** any static row/catalogue entry changes, the default moves, or `SettingsSectionShell.tsx`
+      is edited.
+- [ ] **R-43 (shell / foundation / hooks / step cards byte-identical — structural):** Read
+      `git diff --name-only origin/main...HEAD` for the no-change set.
+  **Expected:** `SettingsSurface.tsx`, `settingsCatalog.ts`, `SettingsSectionPrimitives.tsx`,
+      `SettingsSectionStates.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`,
+      `CompanionContext.tsx`, `useCompanionReadiness.ts`, `companionReadiness.ts`,
+      `SetupStepCard.tsx`, `ModelFilesStepCard.tsx`, `ServerLaunchStepCard.tsx` are ABSENT from the
+      diff; `SettingsSurface.theming.test.tsx` changes only by adding `VoiceInputSettings.tsx` to
+      `AUDITED_FILES`; `SettingsSurface.navigation.test.tsx` is untouched unless its test-local
+      Companion mock fixture is refreshed (owned by ST-1).
+  **Fails if:** a listed no-change file appears in the diff or an out-of-scope edit is made.
+- [ ] **R-44 (retired surfaces / symbols stay retired — structural):** Grep `apps/ui/src` for
+      `ProfileSettingsModal`, `SettingsPanel`, `Fredo Setup`, `COMPANION_SETTINGS_HEADING_ID`,
+      `companion-settings-heading`, `companion-setup-heading` and the `sectionLabel` component
+      helper in the three Companion carriers.
+  **Expected:** `ProfileSettingsModal` / `SettingsPanel` stay retired; the old Companion heading ids
+      and `COMPANION_SETTINGS_HEADING_ID` exist nowhere in the three carriers; `sectionLabel` is gone
+      from `CompanionSettingsPanel.tsx` and `VoiceInputSettings.tsx`; no dead duplicate engine
+      renderer or bespoke replacement of a shared primitive.
+  **Fails if:** a retired surface/symbol is resurrected or a duplicate renderer remains.
+- [ ] **R-45 (no backend/IPC/schema change; keys unchanged — structural + live):** Read the diff
+      for `apps/tauri/src-tauri/**` and command registrations; write each Companion setting and read
+      `localStorage` + AppStore `get_setting`.
+  **Expected:** no Rust file in the diff; `save_setting` / `get_setting` names and `{ key, value }`
+      shapes unchanged; no new key; `Fredo_companion_visible`, `Fredo_companion_idle_timeout`,
+      `Fredo_companion_send_during_reply`, `Fredo_companion_reply_leave_grace_ms`,
+      `Fredo_companion_voice_enabled`, `Fredo_companion_voice_device_id` and `llama_server_backend`
+      keep their keys, defaults and serialization; backend write stays the direct `save_setting`
+      invoke.
+  **Fails if:** a Rust file is edited, a key/default/payload changes, or a phantom write appears.
+- [ ] **R-46 (token contract + gates — structural):** Literal-grep the three carriers; read
+      `AUDITED_FILES`; run `pnpm --filter @fredo/ui contrast:gate` and `composition:gate`.
+  **Expected:** zero hex/rgb/rgba/hsl/hsla literals and zero `var(--x)NN` alpha-appends in the three
+      carrier files; `AUDITED_FILES` includes `VoiceInputSettings.tsx` alongside
+      `CompanionSettingsPanel.tsx` and `CompanionSetupWizard.tsx`; both gates exit 0; no `NativeSelect`.
+  **Fails if:** a literal appears, `VoiceInputSettings.tsx` is absent from `AUDITED_FILES`, or a
+      gate fails.
+- [ ] **R-47 (save footer stays retired; siblings unaffected — structural + live):** Visit the nine
+      static sections plus Terminal and SQL Studio; count save footers/`Save` buttons with the probe
+      control (`.opencode/tests/settings-save/` F-13).
+  **Expected:** no section renders a save footer or a `Save` button; Terminal and SQL Studio apply
+      immediately with per-control feedback; no `SettingsSaveContext` / `SettingsSaveProvider` /
+      `useSettingsSave` symbol returns; the retouched Companion carriers do not register a save fn.
+  **Fails if:** a save footer/Save button or a retired save-plumbing symbol reappears.
+- [ ] **R-48 (no re-render loop / console clean — live):** Open/close Settings, expand/collapse
+      Advanced, edit and reset Companion controls, switch theme/accent; read
+      `tauri_read_logs(source="console", lines=50)` after each.
+  **Expected:** no `Error:`, `Uncaught` or `Maximum update depth exceeded`; the section stays
+      responsive; no effect/memo dependency on array `.length`/fresh objects.
+  **Fails if:** any console error or re-render loop appears.
+- [ ] **R-49 (scope boundary + sibling suites — structural):** Read the full diff file list; run
+      `pnpm --filter @fredo/ui test:run` via `run-exitcode.ps1`.
+  **Expected:** only `docs/SETUP.md` and `docs/ARCHITECTURE.md` change under `docs/`; `AGENTS.md`,
+      `opencode.json`, `docs/FAQ.md`, `docs/agentic-pipeline/**` and `research/**` are untouched; the
+      three carriers, the named Companion unit suites, `SettingsSurface.theming.test.tsx` and (only
+      if its mock is refreshed) `SettingsSurface.navigation.test.tsx` are the product edits; no new
+      document/window key listener or chord; sibling Settings suites green with counts quoted.
+  **Fails if:** a human-owned/out-of-scope doc is edited, a new chord/listener appears, or a suite
+      is red.
