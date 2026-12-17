@@ -54,10 +54,11 @@
   stored keys are still `terminal_default_cli` / `terminal_work_dir` with the same
   value domain (`shell` | `opencode` | `copilot`).
 
-- [ ] **R-8 — Terminal settings tab still wired into the settings shell.**
+- [ ] **R-8 — Terminal settings tab still wired into the settings shell (re-cut by #3487).**
   Open Settings; the Terminal section is present (auto-discovered via `hasSettings`).
   **Expected:** `SettingsSurface` renders the Terminal nav item and `TerminalSettings`
-  without a shell edit; the unified Save footer is intact.
+  without a shell edit; Terminal commits each control immediately with no Save footer (the
+  unified Save footer is RETIRED by #3487 — `.opencode/tests/settings-save/`).
 
 - [ ] **R-9 — presentation-only constraint: no backend wire/CLI-set change.**
   Diff the feature's touched surface against the plan's non-goals.
