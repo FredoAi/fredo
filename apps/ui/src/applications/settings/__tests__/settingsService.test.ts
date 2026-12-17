@@ -19,7 +19,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { settingsService } from '../index';
+import { serializeValue, settingsService } from '../index';
 import { adapterBridge } from '../../../shared/utils/adapterBridge';
 
 const KEY = 'c1.settings.key';
@@ -96,5 +96,111 @@ describe('settingsService.get — DB is authoritative (Spec #2955 C-1)', () => {
     });
 
     await expect(settingsService.get(KEY, 'fallback')).resolves.toBe('fallback');
+  });
+});
+
+/**
+ * Spec #3471 ST-3 — failure-surfacing settings write path (REQ-2.4, REQ-2.5,
+ * REQ-2.6 seam, REQ-2.7).
+ *
+ * Contract pinned here:
+ *  - `settingsService.set(key, value)` resolves `{ ok: true }` when the
+ *    `save_setting` invocation resolves, having attempted the localStorage
+ *    shadow write and invoked `save_setting` exactly once with `{ key, value }`;
+ *  - a rejected `save_setting` resolves `{ ok: false, error }` where `error` is
+ *    the rejection's string / `Error.message` verbatim — `set` never rejects;
+ *  - `remove` and `serializeValue` keep their shipped behaviour/payloads.
+ */
+
+describe('settingsService.set — failure-surfacing write path (Spec #3471 ST-3)', () => {
+  const WRITE_KEY = 'probe.key';
+  const WRITE_VALUE = 'probe-value';
+
+  it('resolves { ok: true }, writes the localStorage shadow and invokes save_setting once with the exact { key, value } payload', async () => {
+    const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => 'ok');
+    setInvoke(invoke);
+
+    await expect(settingsService.set(WRITE_KEY, WRITE_VALUE)).resolves.toEqual({ ok: true });
+
+    // localStorage shadow write attempted (unchanged behaviour).
+    expect(localStorage.getItem(WRITE_KEY)).toBe(WRITE_VALUE);
+    // Exactly one save_setting invoke carrying the exact { key, value } pair.
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('save_setting', { key: WRITE_KEY, value: WRITE_VALUE });
+  });
+
+  it('maps a string rejection to { ok: false, error } verbatim and resolves (never throws)', async () => {
+    const invoke = vi.fn(async () => {
+      throw 'db down';
+    });
+    setInvoke(invoke);
+
+    await expect(settingsService.set(WRITE_KEY, WRITE_VALUE)).resolves.toEqual({
+      ok: false,
+      error: 'db down',
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    // The shadow write still happens first — it is independent of the DB write.
+    expect(localStorage.getItem(WRITE_KEY)).toBe(WRITE_VALUE);
+  });
+
+  it('maps an Error rejection to its message verbatim and resolves (never throws)', async () => {
+    setInvoke(async () => {
+      throw new Error('boom');
+    });
+
+    await expect(settingsService.set(WRITE_KEY, WRITE_VALUE)).resolves.toEqual({
+      ok: false,
+      error: 'boom',
+    });
+  });
+
+  it('preserves an external-link refusal wire string verbatim', async () => {
+    setInvoke(async () => {
+      throw 'external link refused: not-https';
+    });
+
+    await expect(settingsService.set(WRITE_KEY, WRITE_VALUE)).resolves.toEqual({
+      ok: false,
+      error: 'external link refused: not-https',
+    });
+  });
+
+  it('maps a non-Error, non-string rejection via String(e) and resolves (never throws)', async () => {
+    setInvoke(async () => {
+      throw { code: 42, toString: () => 'object failure' } as unknown;
+    });
+
+    await expect(settingsService.set(WRITE_KEY, WRITE_VALUE)).resolves.toEqual({
+      ok: false,
+      error: 'object failure',
+    });
+  });
+
+  it('keeps existing callers that ignore the returned result compiling and working', async () => {
+    setInvoke(async () => 'ok');
+
+    // The shipped call shape `await settingsService.set(k, v);` (result ignored).
+    await settingsService.set(WRITE_KEY, WRITE_VALUE);
+    expect(localStorage.getItem(WRITE_KEY)).toBe(WRITE_VALUE);
+  });
+});
+
+describe('settingsService.remove / serializeValue — preserved contracts (Spec #3471 ST-3, REQ-2.7)', () => {
+  it('remove deletes the localStorage key and writes save_setting with an empty value', async () => {
+    const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => 'ok');
+    setInvoke(invoke);
+    localStorage.setItem(KEY, 'to-be-removed');
+
+    await settingsService.remove(KEY);
+
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('save_setting', { key: KEY, value: '' });
+  });
+
+  it('serializeValue passes strings through and JSON-encodes non-strings', () => {
+    expect(serializeValue('a')).toBe('a');
+    expect(serializeValue({ a: 1 })).toBe('{"a":1}');
   });
 });

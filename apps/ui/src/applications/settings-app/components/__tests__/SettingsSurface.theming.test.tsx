@@ -42,6 +42,10 @@ const AUDITED_FILES = [
   'src/applications/settings-app/settingsCatalog.ts',
   'src/applications/settings-app/components/SettingsSidebar.tsx',
   'src/applications/settings-app/components/SettingsSectionShell.tsx',
+  // #3471 ST-2 — the shared section design-language modules join the audit in
+  // the same landing that wires them (G-403).
+  'src/applications/settings-app/components/SettingsSectionPrimitives.tsx',
+  'src/applications/settings-app/components/SettingsSectionStates.tsx',
   'src/applications/settings-app/SettingsFeature.tsx',
   // #3206 ST-3 — the Credits pane (UI/UX §6: a new Settings component joins the
   // audit in the same landing, G-403). One component file, so exactly one line.

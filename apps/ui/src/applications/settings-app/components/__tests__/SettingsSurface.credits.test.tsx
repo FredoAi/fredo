@@ -13,6 +13,12 @@
  * the Applications group, so Credits still follows the static Applications rows
  * and any discovered app-settings rows rendered under the "Application
  * settings" sub-list.
+ *
+ * Spec #3471 ST-4 — the pane now renders its section heading through the shared
+ * `SettingsSectionHeader` (default `settings-section-title` /
+ * `settings-section-description` hooks) and its groups through four
+ * `SettingsSectionGroup`s: the synchronous-render pin reads the complete document
+ * on the first paint after the click (no `await`/`findBy`) through those hooks.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -63,6 +69,12 @@ vi.mock('@/shared/utils/adapterBridge', () => ({
 }));
 
 import { SettingsSurface } from '../SettingsSurface';
+import {
+  CREDITS_SUBTITLE,
+  CREDITS_TITLE,
+  canonicalSourceLine,
+} from '../../credits/CreditsSettings';
+import { CREDITS_SOURCE } from '../../credits/credits.generated';
 
 afterEach(() => {
   cleanup();
@@ -145,6 +157,47 @@ describe('#3206 ST-3 — Credits is the last static Settings section', () => {
     // paint after the click already holds the whole document.
     expect(screen.getByRole('heading', { level: 2, name: 'Credits' })).toBeInTheDocument();
     expect(screen.getByTestId('credits-doom-trademark')).toBeInTheDocument();
+  });
+
+  it('renders the complete Credits document synchronously through the shared section header (REQ-1.1 / REQ-1.2)', () => {
+    registryState.features = [];
+    renderWithChakra(<SettingsSurface />);
+
+    // One synchronous click — no `await`, no `findBy`: the first paint after the
+    // click already holds every entry, the licence block, the trademark notice
+    // and the canonical-source footer.
+    fireEvent.click(screen.getByTestId('settings-nav-credits'));
+
+    const pane = screen.getByTestId('credits-settings');
+    const testIds = Array.from(pane.querySelectorAll<HTMLElement>('[data-testid]')).map(
+      (node) => node.getAttribute('data-testid'),
+    );
+    // Non-vacuity: a blocked/empty read would print the list.
+    expect(testIds.length, `pane testids: ${testIds.join(', ')}`).toBeGreaterThan(0);
+    for (const id of ['llama-cpp', 'vulkan', 'ggml', 'neurodoom', 'doom1-wad', 'posable-doomguy']) {
+      expect(testIds, `missing credits-entry-${id}`).toContain(`credits-entry-${id}`);
+    }
+    expect(screen.getByTestId('credits-fredo-licence')).toBeInTheDocument();
+    expect(screen.getByTestId('credits-doom-trademark')).toBeInTheDocument();
+    expect(pane).toHaveTextContent(canonicalSourceLine(CREDITS_SOURCE.docPath));
+
+    // The pane's first heading is the shared section header's h2 (the shell's
+    // content-mode heading), with the shared default testids.
+    const firstHeading = pane.querySelector('h2, h3, h4');
+    expect(firstHeading?.tagName).toBe('H2');
+    expect(firstHeading?.getAttribute('data-testid')).toBe('settings-section-title');
+    expect(firstHeading?.textContent).toBe(CREDITS_TITLE);
+    const description = pane.querySelector('[data-testid="settings-section-description"]');
+    expect(description, 'the shared header description node must render').not.toBeNull();
+    expect(description).toHaveTextContent(CREDITS_SUBTITLE);
+
+    // Static content: no loading gate, no empty state, no block error state and
+    // no status/alert region in the pane.
+    expect(pane.querySelector('[data-testid="settings-loading-skeleton"]')).toBeNull();
+    expect(pane.querySelector('[data-testid="settings-empty-state"]')).toBeNull();
+    expect(pane.querySelector('[data-testid="settings-error-state"]')).toBeNull();
+    expect(within(pane).queryByRole('status')).toBeNull();
+    expect(within(pane).queryByRole('alert')).toBeNull();
   });
 
   it('keeps the heading structure intact inside the shell (h2 → h3 → h4, no skips)', () => {

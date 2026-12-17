@@ -22,6 +22,14 @@
  * Layout/token properties are pinned as a SOURCE assertion (the last block):
  * Chakra props become emotion classes, not inline styles, so reading
  * `element.style` would be a reading from an instrument that cannot see them.
+ *
+ * Spec #3471 ST-4 — About › Credits renders onto the shared section foundation:
+ * the rendered assertions pin the shared `SettingsSectionHeader` title/description
+ * hooks, the four ordered `SettingsSectionGroup` h3s and the refusal rendered by
+ * `SettingsErrorState` (`credits-link-error`, `role="alert"`, `data-refusal-code`);
+ * the source assertions pin the primitive imports/usages and the retired bespoke
+ * header/group markup and bespoke refusal component. Every retained
+ * content/retention assertion above stays green as a control.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -41,13 +49,16 @@ vi.mock('@/shared/utils/adapterBridge', () => ({
 
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { CREDIT_ENTRIES, CREDITS_SOURCE, DOOM_TRADEMARK, FREDO_LICENCE } from '../credits.generated';
+import * as CreditsModule from '../CreditsSettings';
 import {
   CREDITS_SUBTITLE,
   CREDITS_TITLE,
   CreditsSettings,
   GROUP_DESIGN_REFERENCES,
+  GROUP_DESIGN_REFERENCES_INTRO,
   GROUP_FREDO_LICENCE,
   GROUP_THIRD_PARTY,
+  GROUP_THIRD_PARTY_INTRO,
   GROUP_TRADEMARKS,
   LICENCE_TRIGGER_SUFFIX,
   canonicalSourceLine,
@@ -170,6 +181,101 @@ describe('#3206 ST-3 — the Credits pane renders from the artifact, synchronous
     for (const entry of CREDIT_ENTRIES) {
       expect(screen.getAllByTestId(`credits-link-${entry.id}`)).toHaveLength(1);
     }
+  });
+});
+
+describe('#3471 ST-4 — About › Credits renders onto the shared section foundation', () => {
+  it('renders the section heading and description through SettingsSectionHeader (REQ-1.1 / REQ-3.1)', () => {
+    renderWithChakra(<CreditsSettings />);
+    const root = creditsRoot();
+
+    // Exactly one h2 in the pane, and it is the shared header's title node.
+    const h2s = [...root.querySelectorAll('h2')];
+    expect(h2s).toHaveLength(1);
+    expect(h2s[0]!.getAttribute('data-testid')).toBe('settings-section-title');
+    expect(h2s[0]!.textContent).toBe(CREDITS_TITLE);
+    // The shared primitive renders the default testids unless overridden; the
+    // pane does not override them, so a sibling section gets the same hooks.
+    const title = screen.getByTestId('settings-section-title');
+    expect(root).toContainElement(title);
+    const description = screen.getByTestId('settings-section-description');
+    expect(root).toContainElement(description);
+    expect(description.textContent).toBe(CREDITS_SUBTITLE);
+    // The heading is the region's FIRST heading — the shell's content-mode focus
+    // target — and carries no competing tabindex of its own.
+    const firstHeading = root.querySelector('h2, h3, h4');
+    expect(firstHeading).toBe(h2s[0]);
+    expect(h2s[0]!.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('renders the four groups as ordered h3 SettingsSectionGroups (REQ-1.1)', () => {
+    renderWithChakra(<CreditsSettings />);
+    const root = creditsRoot();
+
+    const h3s = [...root.querySelectorAll('h3')];
+    expect(h3s.map((node) => node.textContent)).toEqual([
+      GROUP_THIRD_PARTY,
+      GROUP_FREDO_LICENCE,
+      GROUP_DESIGN_REFERENCES,
+      GROUP_TRADEMARKS,
+    ]);
+    // Each group renders its heading element (not a text node) — the primitive
+    // owns the h3 — and the two group descriptions render as muted copy under it.
+    for (const h3 of h3s) {
+      expect(h3.textContent!.trim().length).toBeGreaterThan(0);
+    }
+    expect(root).toHaveTextContent(GROUP_THIRD_PARTY_INTRO);
+    expect(root).toHaveTextContent(GROUP_DESIGN_REFERENCES_INTRO);
+  });
+
+  it('renders no loading, empty, block-error or status artefact (static content, REQ-1.2)', () => {
+    renderWithChakra(<CreditsSettings />);
+    const root = creditsRoot();
+
+    // The artifact is a static ES import: nothing gates the first paint.
+    expect(root.querySelector('[data-testid="settings-loading-skeleton"]')).toBeNull();
+    expect(root.querySelector('[data-testid="settings-empty-state"]')).toBeNull();
+    expect(root.querySelector('[data-testid="settings-error-state"]')).toBeNull();
+    expect(root.querySelector('[data-testid="settings-status-region"]')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('exports all fifteen preserved symbols verbatim and nothing else (REQ-4.3)', () => {
+    const PRESERVED_EXPORTS = [
+      'CREDITS_TITLE',
+      'CREDITS_SUBTITLE',
+      'GROUP_THIRD_PARTY',
+      'GROUP_THIRD_PARTY_INTRO',
+      'GROUP_FREDO_LICENCE',
+      'GROUP_DESIGN_REFERENCES',
+      'GROUP_DESIGN_REFERENCES_INTRO',
+      'GROUP_TRADEMARKS',
+      'LICENCE_TRIGGER_SUFFIX',
+      'linkVisibleLabel',
+      'linkAccessibleName',
+      'linkRefusalSentence',
+      'canonicalSourceLine',
+      'fieldSlug',
+      'refusalCodeFrom',
+    ];
+
+    // Exact-set equality: every preserved name is exported AND no dead export
+    // was added (set sorted on both sides, so order of declaration is free).
+    expect(Object.keys(CreditsModule).sort()).toEqual(
+      [...PRESERVED_EXPORTS, 'CreditsSettings'].sort(),
+    );
+    for (const name of PRESERVED_EXPORTS) {
+      expect(
+        CreditsModule[name as keyof typeof CreditsModule],
+        `missing preserved export ${name}`,
+      ).toBeDefined();
+    }
+    // The helper values themselves are the preserved authored strings.
+    expect(CreditsModule.fieldSlug('Distribution form')).toBe('distribution-form');
+    expect(CreditsModule.canonicalSourceLine('docs/THIRD_PARTY_NOTICES.md')).toBe(
+      'Canonical source: docs/THIRD_PARTY_NOTICES.md — this list is generated from that file.',
+    );
   });
 });
 
@@ -402,12 +508,24 @@ describe('#3206 ST-3 — link activation and the inline refusal (R-5.1/R-5.2, cl
 
     const button = screen.getByTestId('credits-link-llama-cpp');
     await user.click(button);
-    expect(button).not.toBeDisabled(); // the guard is logic, not a disabled state
+    // While pending the control stays a plain, enabled, unchanged Button: the
+    // guard is logic (not `disabled`), and no spinner / aria-busy appears.
+    expect(button.tagName).toBe('BUTTON');
+    expect(button).not.toBeDisabled();
+    expect(button).not.toHaveAttribute('aria-busy');
+    expect(button.getAttribute('aria-label')).toBe(linkAccessibleName('llama.cpp'));
+    expect(button.textContent).toBe(linkVisibleLabel('llama.cpp'));
+    // Only the decorative external-link glyph is in the button — never a spinner.
+    expect(button.querySelectorAll('svg')).toHaveLength(1);
+    expect(screen.queryByRole('status')).toBeNull();
     await user.click(button);
     expect(invokeMock).toHaveBeenCalledTimes(1);
 
     settle!();
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    // A click AFTER the pending call settles is a fresh attempt: it invokes again.
+    await user.click(button);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
   });
 
   it('renders ONE inline role="alert" under the clicked entry naming it and pointing at the address above', async () => {
@@ -423,6 +541,10 @@ describe('#3206 ST-3 — link activation and the inline refusal (R-5.1/R-5.2, cl
 
     const alert = screen.getByTestId('credits-link-error');
     expect(alert).toHaveAttribute('role', 'alert');
+    // Rendered by the shared SettingsErrorState under the overridden testid:
+    // the primitive's default testid is NOT used and the alert is assertive.
+    expect(screen.queryByTestId('settings-error-state')).toBeNull();
+    expect(alert).toHaveAttribute('aria-live', 'assertive');
     expect(alert).toHaveAttribute('data-refusal-code', 'loopback-host');
     expect(alert).toHaveTextContent(linkRefusalSentence('llama.cpp'));
     // The typed backend string is rendered unedited, never paraphrased.
@@ -535,5 +657,91 @@ describe('#3206 ST-3 — the pane source keeps one scroller, no truncation and t
     expect(code).not.toContain('<a ');
     expect(code).not.toContain('href=');
     expect(code).not.toContain('target=');
+  });
+});
+
+/**
+ * #3471 ST-4 (REQ-1.1 / REQ-1.3 / REQ-1.4 / REQ-4.3) — the source-level half:
+ * the shared primitives are IMPORTED and USED, the bespoke header/group markup
+ * and the retired bespoke refusal component are gone, and the refusal renders
+ * through `SettingsErrorState` with the preserved hook contract. Chakra props
+ * become emotion classes, so the source is the only instrument that can read
+ * them.
+ *
+ * The retired component's name is composed at runtime (`['LinkRefusal',
+ * 'Block'].join('')`) rather than spelled in this file: the durable retention
+ * row greps `apps/ui/src` for that literal and expects a clean zero, so the
+ * assertion must not satisfy its own subject.
+ */
+describe('#3471 ST-4 — CreditsSettings.tsx composes the shared section foundation (source)', () => {
+  const source = readFileSync(
+    resolve(process.cwd(), 'src/applications/settings-app/credits/CreditsSettings.tsx'),
+    'utf8',
+  );
+  /** Scan CODE only: the header prose names the very shapes this block reads. */
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '');
+
+  it('imports SettingsSectionHeader + SettingsSectionGroup from the shared primitives module (REQ-1.1 / REQ-1.4)', () => {
+    const primitivesImport =
+      /import\s*\{([^}]*)\}\s*from\s*'\.\.\/components\/SettingsSectionPrimitives'/.exec(code);
+    expect(
+      primitivesImport,
+      'CreditsSettings.tsx must import from ../components/SettingsSectionPrimitives',
+    ).not.toBeNull();
+    expect(primitivesImport![1]).toContain('SettingsSectionHeader');
+    expect(primitivesImport![1]).toContain('SettingsSectionGroup');
+
+    const statesImport =
+      /import\s*\{([^}]*)\}\s*from\s*'\.\.\/components\/SettingsSectionStates'/.exec(code);
+    expect(
+      statesImport,
+      'CreditsSettings.tsx must import from ../components/SettingsSectionStates',
+    ).not.toBeNull();
+    expect(statesImport![1]).toContain('SettingsErrorState');
+  });
+
+  it('uses one SettingsSectionHeader, exactly four SettingsSectionGroups and one SettingsErrorState (REQ-1.4)', () => {
+    const headerUsages = code.match(/<SettingsSectionHeader\b/g) ?? [];
+    const groupUsages = code.match(/<SettingsSectionGroup\b/g) ?? [];
+    const errorUsages = code.match(/<SettingsErrorState\b/g) ?? [];
+    // Non-vacuity: the count instrument sees the primitive names it asserts,
+    // and a planted extra usage reddens the exact count below.
+    expect(headerUsages.length, 'SettingsSectionHeader usages').toBeGreaterThanOrEqual(1);
+    expect(groupUsages.length, 'SettingsSectionGroup usages').toBe(4);
+    expect(errorUsages.length, 'SettingsErrorState usages').toBe(1);
+  });
+
+  it('keeps no bespoke header/group Heading markup and no retired bespoke refusal component (REQ-1.1 / REQ-4.3)', () => {
+    // No Chakra Heading at all: h2/h3 are owned by the primitives, h4 by the
+    // entry-name Text, so the pane source carries exactly one heading level.
+    expect(code).not.toMatch(/\bHeading\b/);
+    expect(code).not.toContain('as="h2"');
+    expect(code).not.toContain('as="h3"');
+    expect(code).toContain('as="h4"');
+
+    // The retired bespoke inline refusal component is gone for good. Its name
+    // is composed here so the literal stays absent from `apps/ui/src` (F-28's
+    // zero-match grep must not be satisfied by this assertion itself).
+    const retired = ['LinkRefusal', 'Block'].join('');
+    expect(retired.length).toBeGreaterThan(0);
+    expect(code).not.toContain(retired);
+    // Non-vacuity: the same probe DOES see the token once it is planted.
+    const planted = `${code}\nconst ${retired}: React.FC = () => null;`;
+    expect(planted).toContain(retired);
+  });
+
+  it('renders the refusal through SettingsErrorState with the preserved contract (REQ-1.3)', () => {
+    const refusalBlock = /<SettingsErrorState\b[\s\S]*?\/>/.exec(code);
+    expect(refusalBlock, 'SettingsErrorState must render the refusal').not.toBeNull();
+    const block = refusalBlock![0];
+    expect(block).toContain('key={refusal.attempt}');
+    expect(block).toContain('testId="credits-link-error"');
+    expect(block).toContain('role="alert"');
+    expect(block).toContain('tone="inline"');
+    expect(block).toContain('message={linkRefusalSentence(entry.name)}');
+    expect(block).toContain('detail={refusal.raw}');
+    expect(block).toContain("'data-refusal-code': refusalCodeFrom(refusal.raw)");
   });
 });

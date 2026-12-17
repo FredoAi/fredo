@@ -28,6 +28,15 @@ import { adapterBridge } from '../../shared/utils/adapterBridge';
 
 // ── Core service ──────────────────────────────────────────────────────────────
 
+/**
+ * Result of a settings write. `{ ok: true }` means the `save_setting` invocation
+ * resolved; `{ ok: false, error }` carries the rejection's message verbatim so a
+ * failed write surfaces at the caller instead of being swallowed.
+ */
+export type SettingsWriteResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
 export const settingsService = {
   /**
    * Read a setting.
@@ -70,15 +79,21 @@ export const settingsService = {
   /**
    * Persist a setting.
    * Writes to localStorage first (synchronous, instant), then to SQLite via Tauri.
+   * Never rejects: a failed `save_setting` resolves `{ ok: false, error }` with
+   * the rejection's message verbatim so callers can surface it.
    */
-  async set(key: string, value: string): Promise<void> {
+  async set(key: string, value: string): Promise<SettingsWriteResult> {
     // Keep localStorage in sync so dev server and same-session reads work
     try { localStorage.setItem(key, value); } catch { /* quota exceeded */ }
 
     // Persist to SQLite when running inside Tauri
     try {
       await adapterBridge.invoke('save_setting', { key, value });
-    } catch { /* not available in dev — localStorage write is sufficient */ }
+      return { ok: true };
+    } catch (e) {
+      const error = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+      return { ok: false, error };
+    }
   },
 
   /**
