@@ -5,8 +5,9 @@
  * The singleton `databaseClientFeature` is registered here; `allApplications.ts`
  * auto-discovers this module via its eager `import.meta.glob` over every
  * feature folder's `index.ts`, so no central shell/list edit is required (the
- * settings section is discovered the same way through
- * `FredoApplicationClass.hasSettings`).
+ * settings section is contributed the same way through the declarative
+ * `FredoApplicationClass.settingsContribution` contract —
+ * `database-client.preferences`).
  */
 
 export {

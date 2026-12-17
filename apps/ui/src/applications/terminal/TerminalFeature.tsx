@@ -1,5 +1,5 @@
 import React from 'react';
-import { FredoApplicationClass } from '../../shared/classes';
+import { FredoApplicationClass, type SettingsContribution } from '../../shared/classes';
 import { TerminalSettings } from './components/TerminalSettings';
 import { TerminalEntry } from './components/TerminalEntry';
 import { LuTerminal } from 'react-icons/lu';
@@ -12,7 +12,16 @@ export class TerminalFeature extends FredoApplicationClass {
   readonly icon: IconType = LuTerminal;
   readonly isMultiWindow = false;
   readonly showable = true;
-  readonly hasSettings = true;
+  readonly settingsContribution: SettingsContribution = {
+    id: 'terminal.defaults',
+    title: 'Terminal',
+    group: 'applications',
+    placement: 'section',
+    order: 1,
+    keywords: ['session', 'shell', 'working directory', 'terminal default', 'pty'],
+    saveSemantics: 'immediate',
+    render: () => <TerminalSettings />,
+  };
 
   /**
    * In-window Terminal host (Spec #2947 ST-3, reworked by #2955 ST-4): the
@@ -38,9 +47,5 @@ export class TerminalFeature extends FredoApplicationClass {
    */
   override agentComponents() {
     return [];
-  }
-
-  renderSettings() {
-    return <TerminalSettings />;
   }
 }

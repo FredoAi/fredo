@@ -19,7 +19,9 @@ import { DEFAULT_KIND, normalizeKind, type TerminalSessionKind } from '../sessio
 import { CliOption } from './CliOption';
 
 /**
- * Settings → Terminal (auto-discovered via `hasSettings` — no shell edit).
+ * Settings → Terminal — contributed through the declarative
+ * `TerminalFeature.settingsContribution` descriptor (`terminal.defaults`,
+ * resolved by `resolveSettingsContributions` — no shell edit).
  *
  * Two fields, each committed immediately through its own `useSettingsWrite`
  * controller (Spec #3487 ST-2 — immediate apply; no shell-level save action or Save button):

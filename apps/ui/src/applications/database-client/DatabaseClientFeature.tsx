@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Flex, VStack } from '@chakra-ui/react';
 import { LuDatabase, LuUnplug } from 'react-icons/lu';
-import { FredoApplicationClass } from '../../shared/classes';
+import { FredoApplicationClass, type SettingsContribution } from '../../shared/classes';
 import { ConnectionForm } from './components/ConnectionForm';
 import {
   ConnectionsPanel,
@@ -667,14 +667,19 @@ export class DatabaseClientFeature extends FredoApplicationClass {
   readonly description = 'Connect to PostgreSQL, browse schemas, and run SQL queries.';
   readonly icon = LuDatabase;
   readonly showable = true;
-  readonly hasSettings = true;
+  readonly settingsContribution: SettingsContribution = {
+    id: 'database-client.preferences',
+    title: 'SQL Studio',
+    group: 'applications',
+    placement: 'section',
+    order: 0,
+    keywords: ['sql', 'database', 'query', 'row limit', 'page size', 'destructive'],
+    saveSemantics: 'immediate',
+    render: () => <DatabaseClientSettings />,
+  };
 
   render() {
     return <DatabaseClientFeatureView />;
-  }
-
-  renderSettings() {
-    return <DatabaseClientSettings />;
   }
 
   // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).

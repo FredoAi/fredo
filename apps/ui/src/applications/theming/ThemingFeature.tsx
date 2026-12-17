@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ReactElement } from 'react';
 import { LuPalette } from 'react-icons/lu';
-import { FredoApplicationClass } from '../../shared/classes/FredoApplicationClass';
+import { FredoApplicationClass, type SettingsContribution } from '../../shared/classes';
 import { ThemingSettings } from './components/ThemingSettings';
 
 /**
@@ -14,14 +14,20 @@ export class ThemingFeature extends FredoApplicationClass {
   readonly description = "Customise Fredo's colours, fonts and overall appearance.";
   readonly icon = LuPalette;
   readonly showable = false;
-  readonly hasSettings = false;
+  readonly settingsContribution: SettingsContribution = {
+    id: 'theming.appearance',
+    title: 'Theming',
+    group: 'general',
+    placement: 'in-section',
+    targetSectionId: 'appearance',
+    order: 0,
+    keywords: ['theme', 'themes', 'accent', 'font', 'preset', 'colour', 'color'],
+    saveSemantics: 'immediate',
+    render: () => <ThemingSettings />,
+  };
 
   render(): ReactElement {
     return React.createElement(React.Fragment, null);
-  }
-
-  renderSettings(): ReactElement {
-    return React.createElement(ThemingSettings, null);
   }
 
   // Spec #3289 Landing A — the app-author snapshot surface (through the ONE seam).
