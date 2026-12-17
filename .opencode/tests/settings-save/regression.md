@@ -43,7 +43,7 @@
       `SaveFooter|SettingsSaveProvider|SettingsSaveContext|useSettingsSaveContext|useSettingsSave|registerSave|\bsaveFn\b|\bSaveFn\b|unified Save|save footer|Save footer|Save shim`.
       Also check `apps/ui/src/applications/settings/SettingsSaveContext.tsx` is gone.
   - **Expected:** the ONLY hits are the five named absence-statement comment controls
-    (`PostgresSettings.tsx:19`, `BackgroundSettings.tsx:10`, `LayoutSettings.tsx:9`,
+    (`PostgresSettings.tsx:18,19`, `BackgroundSettings.tsx:10`, `LayoutSettings.tsx:9`,
     `AppPresentationSettings.tsx:41`, `CompanionSettingsPanel.tsx:318`), each byte-identical to its
     tip-`6ad9400` text; the module file is absent; no import/JSX/call/export of a retired symbol.
     In the `__tests__` universe every hit is a negative assertion or a comment — a positive use is
@@ -172,7 +172,7 @@
 
 ## R-12 (ST-4, structural) — product doc describes the retired contract
 
-- [ ] **R-12 (structural).** Read `docs/ARCHITECTURE.md` at `:609`, `:610`, `:874` and quote each
+- [ ] **R-12 (structural).** Read `docs/ARCHITECTURE.md` at `:611`, `:612`, `:876` and quote each
       sentence.
   - **Expected:** `settings/` names `settingsService` + `useSettingsWrite` (not
     `SettingsSaveContext`); `settings-app/` and the `settings` row describe immediate apply with

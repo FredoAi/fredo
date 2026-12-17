@@ -311,7 +311,7 @@
       exist). Then search the **test** universe (`apps/ui/src/**/__tests__/**`) with the same
       pattern and classify every hit.
   - **Expected:** in the production universe the ONLY hits are the five named absence-statement
-    comment controls — `apps/ui/src/applications/settings-app/components/PostgresSettings.tsx:19`,
+    comment controls — `apps/ui/src/applications/settings-app/components/PostgresSettings.tsx:18,19`,
     `apps/ui/src/applications/home/components/background/BackgroundSettings.tsx:10`,
     `apps/ui/src/applications/settings-app/components/LayoutSettings.tsx:9`,
     `apps/ui/src/applications/settings-app/components/AppPresentationSettings.tsx:41`,
@@ -493,10 +493,10 @@
   - **Edge:** `storage.test.ts:157`'s `await savePrefs(prefs)` ignores the new return value — the
     round-trip assertion must be unchanged, not rewritten to fit.
 
-## F-24 (ST-4, structural) — product-doc truthfulness: `docs/ARCHITECTURE.md` `:609`, `:610`, `:874`
+## F-24 (ST-4, structural) — product-doc truthfulness: `docs/ARCHITECTURE.md` `:611`, `:612`, `:876`
 
-- [ ] **F-24 (structural).** Read `docs/ARCHITECTURE.md` at the three lines ST-4 re-cuts — `:609`
-      (the `settings/` directory-map line), `:610` (the `settings-app/` line), `:874` (the Active UI
+- [ ] **F-24 (structural).** Read `docs/ARCHITECTURE.md` at the three lines ST-4 re-cuts — `:611`
+      (the `settings/` directory-map line), `:612` (the `settings-app/` line), `:876` (the Active UI
       applications `settings` row) — and quote each sentence (G-178).
   - **Expected:** the `settings/` line names `settingsService` + the settings write hooks
     (`useSettingsWrite`) and no longer `SettingsSaveContext`; the `settings-app/` line and the
