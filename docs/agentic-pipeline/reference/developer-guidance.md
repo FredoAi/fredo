@@ -92,7 +92,9 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   round used** — the flush's idempotency key is the filename/id, so it reports the draft already
   posted and skips it; a `-round2` suffix derives a different title and the flush re-posts the body
   as a duplicate comment (#3471: `dev-verify-ST-2-round2.md` re-posted as
-  `## Developer ST-2-round2 — verification`; machine lever M-3471-D in the `#3471` batch note).
+  `## Developer ST-2-round2 — verification`; machine lever M-3471-D in the `#3471` batch note). Any
+  suffix — `-round2`, `-r2`, `-followup` — derives a different title and re-posts the body; #3487
+  re-posted three drafts this way (M-3487-C in the `#3487` batch note).
 - **G-578 (the build wrapper's default target dir is caller-relative).** From a worktree,
   `cargo-isolated.ps1`'s default target dir resolves inside the worktree
   (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm
@@ -149,3 +151,15 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   controls live. The committed pin fires two synchronous activations inside one act with no
   re-render flush between them and asserts the side effect ran once, plus a release-after-refusal
   leg; the dialog's busy visual stays as designed and the latch is not a new visual state.
+- **G-644 (a pinned design trait is an owned component anchor, not an inherited default).** A trait the
+  plan's pinned `**Design choices:**` line names (a radius, spacing or typography token) is carried by a
+  prop or token on the rendered control itself. Where the trait names a component prop, set that prop on
+  the component with the token name — never a px literal — because a shared wrapper primitive that passes
+  children through supplies nothing, and the framework's stock component recipe default renders whenever
+  the prop is omitted. Where the control component is shared with another surface, make the trait an
+  opt-in prop whose default leaves that other surface byte-identical. Prove it with a committed component
+  pin reading the emitted token reference and its resolved token value, and state the instrument's limit:
+  a token-only jsdom run does not compute the framework's recipe-layer default (its pre-fix reading is
+  empty), so the rendered computed value in each scored preset is the live `[pin]` row's receipt (#3487
+  round 1: the Inputs and radio-card items rendered the stock 4 px radius against the pinned 6 px token;
+  round 2 set the token prop on the controls).

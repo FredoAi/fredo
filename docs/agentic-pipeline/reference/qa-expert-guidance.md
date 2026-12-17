@@ -598,7 +598,10 @@ search states its case mode, and a presence row is tagged new, retained or guard
 presence row passes on an unchanged tree. Suite titles and negative claims are literal facts about the
 committed sources: cite a title verbatim, strip comments and string text before a symbolic token ban
 while still scanning interpolations as code, and cite a ledger record by id rather than by line
-number, since the ledger gains records at its head.
+number, since the ledger gains records at its head. A product-doc citation names the section heading or
+the quoted sentence, not a line number: lines move when the doc is edited, so a line-pinned durable row
+is re-derived in the SAME round the doc changes (G-419; #3487's doc edit shifted four `settings-save`
+citations by two lines).
 
 **Rescopes (G-136, G-428).** A rescope or a post-verdict directive can change the shipped surface with
 no new planning pass, and every durable literal that asserted the old surface goes stale. Re-derive
@@ -624,6 +627,15 @@ pinned the global rule, the focused buttons and triggers computed the stock gray
 the light card surface, and the recipe-level mapping fixed it in round 2). Name the recipe layer the
 design record's Focus clause commits to (G-640), and read the resolved token/variable on the focused
 element beside the outline value so the reading names the mechanism, not only the colour.
+
+**Pinned-trait rows (G-644).** A `[pin]` row covers each trait the design record's `**Design choices:**`
+line names INDIVIDUALLY, with the resolved expected value and a `fails if` that rejects the framework's
+stock default (for example the rendered computed border radius equals the named token's resolved value in
+every scored preset, never the stock recipe default). Read the rendered computed value live — a
+token-only jsdom pin cannot compute the framework's recipe-layer default and can only pin the emitted
+token reference plus its resolved value (#3487 round 1: the live pin read the stock 4 px radius against
+the pinned 6 px token and named the omitted component prop; round 2 passed in both presets). A pinned
+component prop omitted in the implementation is a row FAIL, never a design-record narrowing.
 
 ## Absence and guards
 
