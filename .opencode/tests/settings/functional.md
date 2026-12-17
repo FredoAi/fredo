@@ -78,19 +78,25 @@
 
 - [ ] F-6: For dark, light, and the non-default accent, read live computed styles of the active
       nav highlight (bg + `borderLeftColor` + text), a hovered inactive nav item (bg + text), the
-      sidebar `::-webkit-scrollbar-thumb`, dialog border/backdrop, and the SaveFooter button
-      (`background`, `color`). Change theme/accent with the modal open.
+      sidebar `::-webkit-scrollbar-thumb`, the Settings window border/backdrop, and the
+      per-control save feedback/error text of the active section (`color`, re-cut by #3487 — the
+      SaveFooter button is RETIRED and no longer exists to read). Change theme/accent with the
+      Settings window open.
   **Expected:** every value derives from the theming feature and re-tints with the live accent —
       no stale color; the nav highlight uses `tint()`/a token; the scrollbar thumb is visible on
-      BOTH themes (the white-alpha `rgba(255,255,255,0.12)` on light is the H2 lead).
-  - **Edge:** accent switched while the modal is open; high-contrast/light presets; a sidebar with
-    no overflow (no thumb) vs forced overflow.
+      BOTH themes (the white-alpha `rgba(255,255,255,0.12)` on light is the H2 lead); the
+      feedback/error text colour resolves from a theme token in both themes and re-tints.
+  - **Edge:** accent switched while the window is open; high-contrast/light presets; a sidebar with
+    no overflow (no thumb) vs forced overflow; a section showing an error line while the accent
+    changes (`.opencode/tests/settings-save/` F-25).
 
 ## F-7 (Q-5 / AC-3) — Chrome contrast AA (dark + light + non-default accent)
 
 - [ ] F-7: From live computed colors compute contrast for: nav labels (active + inactive) vs
       sidebar bg; section labels vs surface; the nav highlight label vs its tinted bg; scrollbar
-      thumb vs track; Save button label vs accent bg.
+      thumb vs track; the per-control save feedback/error text vs the section surface (re-cut by
+      #3487: the Save button label vs accent bg pair is retired with the SaveFooter button; the
+      on-accent token is still exercised by the `postgres` Apply and other solid-accent buttons).
   **Expected:** text ≥ 4.5:1 and non-text UI ≥ 3:1 in every combination; quote the measured
       ratios. A failing pair is a FAIL naming it.
   - **Edge:** on-accent buttons (H7) MUST use the T5 foreground token `var(--accent-contrast)`
@@ -99,8 +105,10 @@
 
 ## F-8 (Q-6 / AC-3) — Local feedback < 400 ms
 
-- [ ] F-8: Timestamp click→visible-change for nav section selection, the Save button press, and a
-      nav hover (transition). Probe via rAF/attribute sampling + screenshot pairing.
+- [ ] F-8: Timestamp click→visible-change for nav section selection, an immediate-apply commit's
+      visible feedback change (the `Saved` feedback line appearing after a commit — re-cut by
+      #3487; the SaveFooter button press it named is retired), and a nav hover (transition).
+      Probe via rAF/attribute sampling + screenshot pairing.
   **Expected:** each local affordance responds well under 400 ms (CSS transitions 0.15–0.2 s).
       Backend waits are not counted as control feedback.
   - **Edge:** first open vs steady state; rapid switching.
@@ -118,18 +126,21 @@
 
 - [ ] F-10: Open and capture each surviving section: Appearance (ThemingSettings +
       BackgroundSettings), Telemetry (TelemetrySettings), the other static sections (Apps /
-      Background capture / Database / Layout / Installed applications / Credits), and ≥1 discovered
-      feature settings section. Additionally exercise the four feature panels that register a
-      SaveFooter save fn (`RunCliSettings.tsx:25`, `WorkItemsSettings.tsx:107`,
-      `DiagramSettings.tsx:54`, `ModelStorageSettings.tsx:28`) with T5 `--accent-contrast` applied.
-      (The `Fredo Setup` section and its `SetupWizard` are retired by #3468.)
+      Background capture / Database / Layout / Installed applications / Credits), and the two
+      discovered app-settings panels (Terminal and SQL Studio). *(Re-cut by #3487: the four
+      feature panels that once registered a SaveFooter save fn — `RunCliSettings`,
+      `WorkItemsSettings`, `DiagramSettings`, `ModelStorageSettings` — are long retired from the
+      app, and the SaveFooter itself is retired by #3487: Terminal and SQL Studio now commit each
+      control immediately with no footer — `.opencode/tests/settings-save/`.)* (The `Fredo Setup`
+      section and its `SetupWizard` are retired by #3468.)
   **Expected:** each renders correctly light AND dark; no orphan nav item, no crash, no blank
-      content; shared-shell changes do not regress their content; each SaveFooter button shows/
-      hides correctly and its label is legible on the accent bg (T5 must not break them); the
-      non-Companion `--hover-bg` consumers (the Companion step cards; `SetupWizard.tsx` retired,
-      `FloatingSettingsButton.tsx` retired by #2868) render a real surface, not transparent. Cross-ref `.opencode/tests/app-dock/`
-      F-1/S-6 and `.opencode/tests/theming/` F-1..F-10.
-  - **Edge:** open each after switching theme; feature section present; close/reopen modal.
+      content; shared-shell changes do not regress their content; NO section renders a save footer
+      or a `Save` button; the Terminal/SQL Studio inline feedback/error text is legible in both
+      themes; the non-Companion `--hover-bg` consumers (the Companion step cards; `SetupWizard.tsx`
+      retired, `FloatingSettingsButton.tsx` retired by #2868) render a real surface, not
+      transparent. Cross-ref `.opencode/tests/app-dock/` F-1/S-6, `.opencode/tests/theming/`
+      F-1..F-10 and `.opencode/tests/settings-save/` F-13.
+  - **Edge:** open each after switching theme; feature section present; close/reopen Settings.
     `TelemetrySettings.tsx:380` keeps its own backdrop literal `rgba(0,0,0,0.55)` (outside the
     audited files, so the grep is clean) — record accepted-divergence vs in-scope cleanup; the 18
     non-Companion `colorPalette="purple"` sites are out of slice unless the UI/UX audit flags a
@@ -393,30 +404,36 @@
   - **Edge:** rapid churn; switching while a section is mid-edit; console clean of
     `Maximum update depth exceeded`.
 
-## F-31 (REQ-6 / AC-3) — Unified Save footer still shows/hides and delegates
+## F-31 (REQ-6 / AC-3) — Save footer RETIRED: no section shows or delegates to a save footer (RE-CUT by #3487)
 
-- [ ] F-31: Visit the four save-registering panels (`RunCliSettings`, `WorkItemsSettings`,
-      `DiagramSettings`, `ModelStorageSettings`) and then the non-registering static sections;
-      observe the unified Save button (`LuSave`); press it on a registering panel and verify the
-      panel's save executes.
-  **Expected:** the single Save footer renders ONLY where a panel calls `useSettingsSave(fn)` and
-      is absent on the static sections (Companion/Appearance/Telemetry/Apps/Background capture/
-      Database/Layout/Installed applications/Credits — no `saveFn`); pressing Save invokes
-      the registered fn (observable persistence — e.g. reload/read-back); the button label uses
-      `var(--accent-contrast)` on the accent bg and is legible in light + dark. Identical behavior
-      to the retired modal.
-  - **Edge:** switching sections resets the provider (`SettingsSaveProvider key={activeSection}`)
-    so a stale saveFn never persists; Save while saving shows the loading state; rapid section
-    churn + Save.
+- [ ] F-31: Visit the two discovered app-settings panels (Terminal, SQL Studio) and the nine
+      static sections; on each count the `[data-testid*="save"], [data-testid*="footer"]` nodes and
+      the `button`s whose whitespace-normalised text is exactly `Save`, with the probe control
+      (append `<div data-testid="__probe-save-footer"><button>Save</button></div>` to the content
+      region, require both counts to rise by exactly 1, remove it — G-430).
+  **Expected:** both counts are 0 on EVERY section INCLUDING Terminal and SQL Studio; no save
+      footer / `Save` button renders anywhere; no section registers a save function (the
+      `SettingsSaveContext` module, `SettingsSaveProvider`, `useSettingsSave` and `SaveFooter` are
+      deleted). *(The pre-#3487 "unified Save footer shows only where a panel calls
+      `useSettingsSave(fn)`" expectation is retired WITH the footer.)* Full contract:
+      `.opencode/tests/settings-save/` F-13 / F-14 / F-15.
+  - **Edge:** the `postgres` section keeps its single `settings-postgres-apply` Apply (not a `Save`
+    button); switching sections rapidly and re-counting; the probe control proves the zero is a
+    reading, not a blind spot.
 
-## F-32 (REQ-6 / AC-3) — No direct per-panel Save button replaces the footer
+## F-32 (REQ-6 / AC-3) — No section delegates a save to the shell (re-cut by #3487)
 
-- [ ] F-32: Inspect each save-registering settings panel for its own standalone Save button.
-  **Expected:** the four panels delegate to the unified Settings Save footer (via
-      `useSettingsSave`), not a duplicated inline Save; the single Save affordance in the window is
-      the footer. Cross-ref the settings regression R-12.
-  - **Edge:** Appearance dock-position write-through (no Save gating) unchanged; a panel registering
-    a conditional fn hides the footer when the fn is null.
+- [ ] F-32: Inspect Terminal and SQL Studio for a standalone Save/Apply button and for any call to
+      a save-registration hook; read the shell `SettingsSurface.tsx` source for a provider/footer.
+  **Expected:** neither panel renders its own Save button and neither registers a save fn; each
+      control commits immediately and shows the per-control `Saved` feedback
+      (`.opencode/tests/settings-save/` F-1..F-7); the shell renders no footer and mounts no
+      provider. Cross-ref settings regression R-3 / R-12 and
+      `.opencode/tests/settings-save/regression.md` R-1 / R-3.
+  - **Edge:** Appearance dock-position write-through unchanged; the `postgres` Apply stays the one
+    declared deferred-commit exception; the old "four registering panels" list
+    (`RunCliSettings`, `WorkItemsSettings`, `DiagramSettings`, `ModelStorageSettings`) is retired
+    with the app's removed panels.
 
 ## F-33 (REQ-7 / AC-3) — Zero discovered feature sections: no empty "Features" grouping
 
@@ -479,11 +496,12 @@
 
 ## F-38 (REQ-9 / AC-5) — Retiring the modal removes no settings capability
 
-- [ ] F-38: Cross-check F-29 (section parity), F-31 (unified Save), F-35/F-36 (companion gate),
-      and the theming regression (R-11/R-17) against the new container.
+- [ ] F-38: Cross-check F-29 (section parity), F-31 (save footer retired — re-cut by #3487),
+      F-35/F-36 (companion gate), and the theming regression (R-11/R-17) against the new container.
   **Expected:** every capability the modal provided is reachable in the Settings window: all
-      sections, unified Save, dock-position write-through, companion wizard gate, theme/accent
-      controls. A capability lost with the modal ⇒ FAIL.
+      sections, immediate-apply save feedback (saved/saving/error) on Terminal and SQL Studio
+      (`.opencode/tests/settings-save/`), dock-position write-through, companion wizard gate,
+      theme/accent controls. A capability lost with the modal ⇒ FAIL.
   - **Edge:** Appearance theme controls still persist across restart; dock position still applies.
 
 ## F-39 (REQ-10 / AC-1 / AC-2) — No other Settings entry point (gear gone; launcher-grid only)
@@ -756,13 +774,17 @@
       settings (discovered rows present); no label-only empty group.
   - **Edge:** zero-discovered half is the seam row F-72.
 
-- [ ] **F-58 (Q-10 / R-1.7):** Visit the discovered sections and the nine static sections; press
-      Save on Terminal; read the postgres controls.
-  **Expected:** Save footer button renders on Terminal and SQL Studio and is ABSENT on the nine
-      static sections; Save on Terminal invokes the registered save (observable read-back);
-      switching sections resets the provider; postgres has exactly one `settings-postgres-apply`;
-      no section component file is in the slice diff.
-  - **Edge:** switch from a registering section and press Save; rapid section churn.
+- [ ] **F-58 (Q-10 / R-1.7 — RE-CUT by #3487):** Visit the discovered sections (Terminal, SQL
+      Studio) and the nine static sections; commit a change on Terminal; read the postgres controls.
+  **Expected:** no section shows a Save footer or Save button; Terminal and SQL Studio commit each
+      control immediately and show the inline `Saved` feedback at the committing control
+      (`.opencode/tests/settings-save/` F-1 / F-3 / F-6); the persisted key is observable by
+      read-back; `postgres` has exactly one `settings-postgres-apply`; the retained shell pins
+      (discovery filter, `<SettingsSidebar`, `<SettingsSectionShell`) are intact. *(The pre-#3487
+      "Save footer button renders on Terminal and SQL Studio and is ABSENT on the nine static
+      sections" expectation is retired WITH the footer.)*
+  - **Edge:** switch from Terminal to another section and back; rapid section churn; the five
+    absence-statement comments stay byte-identical.
 
 - [ ] **F-59 (Q-11 / R-2.1):** Type into `settings-search-input`: `port`, `PORT`, `  port  `,
       `background capture`, then clear to empty and to spaces only.
@@ -884,13 +906,18 @@
   - **Edge:** the old "static sections (Companion, Appearance, Telemetry)" sentence must not
       remain as the description.
 
-- [ ] **F-75 (Q-27 / R-3.5):** Read `docs/ARCHITECTURE.md` settings entries (dir map, Active UI
-      Applications row, Installed applications row) and quote them.
-  **Expected:** grouped sidebar + search + legacy discovery named; `settings` row states five
-      groups and nine sections plus search and unified Save; Installed applications row states its
-      Applications-group placement and no longer claims a NavItem after `settings-nav-layout`
-      ([NEW]); Layout and Credits entries still accurate ([RETAINED]).
-  - **Edge:** no declarative-contract claim.
+- [ ] **F-75 (Q-27 / R-3.5 — RE-CUT by #3487):** Read `docs/ARCHITECTURE.md` settings entries (dir
+      map `:609`/`:610`, Active UI Applications `settings` row `:874`, Installed applications row)
+      and quote them.
+  **Expected:** grouped sidebar + search + legacy discovery named; the `settings/` line names
+      `settingsService` + the settings write hooks (`useSettingsWrite`) and NO LONGER
+      `SettingsSaveContext` ([NEW] — #3487); the `settings-app/` line and the `settings` row state
+      five groups and nine sections plus search and immediate apply with per-control saved/saving/
+      error feedback — NO "unified Save" claim ([NEW] — #3487); Installed applications row states
+      its Applications-group placement and no longer claims a NavItem after `settings-nav-layout`
+      ([NEW]); Layout and Credits entries still accurate ([RETAINED]). Full contract:
+      `.opencode/tests/settings-save/` F-24.
+  - **Edge:** no declarative-contract claim; no "unified Save" claim left anywhere in the doc.
 
 - [ ] **F-76 (Q-28 / R-3.5):** Read `docs/FAQ.md` grouped Settings entry and the keyboard answer.
   **Expected:** a General entry describes the grouped navigation and Settings-local search
