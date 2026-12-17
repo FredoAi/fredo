@@ -784,3 +784,20 @@ instrument's owner with its cause and the fix location.
 **Documentation of a mechanism (G-398 in the product docs).** When a change alters a stated mechanism,
 the blast radius over documents is enumerated in the same commit: search every product document for
 the superseded mechanism's name, fix each hit, and say which documents were touched.
+
+**A portaled modal dialog's flow pin composes the real host (G-641).** React synthetic keydown/blur
+events bubble through the component tree, not the DOM tree, so a host shell's ancestor keydown/blur
+handler consumes Escape/Enter aimed at an open portaled aria-modal dialog — Escape collapses the host
+and unmounts the dialog before its decline feedback renders, and Enter is preventDefaulted into the
+host's send branch (#3463 round 1). A row for a flow hosted over a portaled modal dialog names the
+REAL host composition as its pin (never the isolated leaf), asserts the dialog's decline feedback,
+and carries non-vacuity controls that the host's own key sources still behave (Escape on the host
+search still collapses; Enter on a typed query still sends).
+
+**A stateful acknowledge control's row includes a double-activation arm (G-642).** A guard keyed on
+async React state is not a re-entrancy guard: a second activation in the same task reads the stale
+state and the async action runs twice (here two native pickers, #3463). A row for a confirm or
+acknowledge action that opens an OS dialog or commits once names a double-activation leg (two
+synchronous activations with no re-render between, asserting the side effect ran once) and a
+release-after-refusal leg (a refused action leaves the control live for a fresh flow); single-
+activation tests alone do not prove idempotence.

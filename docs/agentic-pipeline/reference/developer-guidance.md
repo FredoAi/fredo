@@ -129,3 +129,23 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `-NoProfile -File` spelling is denied (measured #3471; the same parity gap as #3433 item 4). Drop
   the flag and use the granted spelling; the wrapper's `EXITCODE=<n>` line is the receipt. The
   permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note.
+- **G-641 (a portaled modal dialog's events reach the host's ancestor handlers).** React synthetic
+  keydown/blur events bubble through the component tree, not the DOM tree, so a host shell's ancestor
+  keydown/blur handler consumes Escape/Enter raised inside an open portaled aria-modal dialog:
+  Escape collapses or unmounts the host (killing the dialog and its decline feedback), Enter is
+  preventDefaulted into the host's send branch instead of activating the focused control, and a
+  focus hop into the dialog closes the host. Narrow the ancestor handlers by event target (the
+  dialog's events belong to the dialog; a focus hop into it is not a blur out of the host), and when
+  the guard is a narrowing guard on a shared listener enumerate every emitter class (G-635). The
+  committed pin must compose the REAL host shell, never the isolated leaf, with non-vacuity controls
+  that the host's own key sources still fire (#3463 round 1: the isolated section test passed while
+  the live launcher lost Escape and Enter to the warning dialog).
+- **G-642 (a re-entrancy guard keyed on async React state admits two activations).** React state has
+  not committed when a second activation in the same task arrives, so a handler guarded only on an
+  installing flag runs its async action twice — two install flows and two native pickers on one
+  double-click (#3463). Hold a synchronous latch before the first await (a ref or module-scoped flag
+  owned by the action, never React state alone), read it in every re-entrant handler arm, and
+  release it in the finally arm on BOTH success and refusal or throw so a refused action leaves the
+  controls live. The committed pin fires two synchronous activations inside one act with no
+  re-render flush between them and asserts the side effect ran once, plus a release-after-refusal
+  leg; the dialog's busy visual stays as designed and the latch is not a new visual state.
