@@ -64,11 +64,14 @@
 > Unscripted edge/failure probes for the retired-modal → feature-window container swap. A confirmed
 > finding PROMOTES to `functional.md` as a new `F-` row (keep the origin note). Live policy.
 
-- [ ] **E-10 — Window close/reopen with a dirty section.** Half-edit a setting that registers a Save
-      fn (e.g. Run CLI) and/or the companion idle-timeout draft, then close the Settings window
-      without saving and reopen it. Is the in-progress edit lost cleanly (no stale/ghost value), and
-      does `SettingsSaveProvider` reset so a stale `saveFn` cannot fire? Any phantom save, stale
-      content, or console error is a finding (promotes to F-31/F-32).
+- [ ] **E-10 — Window close/reopen with a dirty section (re-cut by #3487 — there is no save provider
+      to reset).** Type a working-directory draft on Terminal without committing it, and/or
+      half-edit the companion idle-timeout draft, then close the Settings window and reopen it. Is
+      the uncommitted draft gone cleanly (the persisted value intact, no phantom write on reopen),
+      and is any committed edit still persisted? With the save tier now immediate-apply, there is
+      no `saveFn`/`SettingsSaveProvider` left to reset — probe for a **phantom write** instead. Any
+      phantom write, stale draft/content, or console error is a finding (promotes to F-31/F-32 /
+      `.opencode/tests/settings-save/` F-1 / F-10).
 
 - [ ] **E-11 — Theme/accent switch with the Settings window open + section mid-edit.** Switch
       dark↔light and set a non-default accent while a section is focused/half-edited. Does the
@@ -179,11 +182,14 @@
       and a Companion result while the not-ready wizard renders. Does the shell fall back without an
       error (heading focus, wizard content intact), with no console error? Any thrown `focus()` error
       or focus on `body` is a finding (promotes to F-65).
-- [ ] E-27: **Discovered-page edge: save footer and switching.** On Terminal / SQL Studio edit a
-      field without saving, switch to Companion and back, then press Save. Does the provider reset on
-      section change (no stale saveFn fires), the footer show only on registering sections, and the
-      unsaved edit behave exactly as the shipped panel does? Any phantom save or wrong footer
-      visibility is a finding (promotes to F-58 / R-21).
+- [ ] E-27: **Discovered-page edge: immediate apply and switching (re-cut by #3487 — the save footer
+      is retired).** On Terminal / SQL Studio commit a change (no other action pressed), switch to
+      Companion and back; then set the forced-failure lever, commit another change (error shows),
+      switch away and back. Does the committed edit persist across the section switch, does a failed
+      write leave no persisted change and no error after the section unmounts (R-2.2 "or unmount"),
+      and does no Save footer or Save button ever appear? Any phantom write, resurrected error, or
+      wrong footer visibility is a finding (promotes to F-58 / R-21 /
+      `.opencode/tests/settings-save/` F-8 / F-10).
 - [ ] E-28: **Companion gate inside the new shell.** With the backend not ready, open Settings ->
       Companion; then let readiness flip to ready. Does the wizard render alone inside the shell with
       the grouped sidebar intact and swap to the controls in place (no reload)? Any orphan shell
