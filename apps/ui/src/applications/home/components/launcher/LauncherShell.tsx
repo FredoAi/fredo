@@ -172,6 +172,44 @@ const NOTCH_SELECTOR = '[role="button"][aria-label="Fredo launcher"]';
 const BAR_FIELD_TAGS: ReadonlySet<string> = new Set(['INPUT', 'TEXTAREA']);
 const isBarFieldTag = (el: Element | null): boolean => !!el && BAR_FIELD_TAGS.has(el.tagName);
 
+/**
+ * Spec #3463 FIX-1 (G-635 narrowing-guard) — the launcher's surface-level
+ * keyboard/blur handlers treat an open portaled aria-modal dialog as part of
+ * their own interaction, never as an outside source.
+ *
+ * `ThirdPartyWarningDialog` portals its `role="alertdialog" aria-modal="true"`
+ * content outside `overlayRef`, but React synthetic events still bubble through
+ * the COMPONENT tree — so a keydown on its decline/acknowledge controls also
+ * reaches the surface Box's `onKeyDown={handleKeyDown}` and would otherwise run
+ * the launcher's Escape branch (collapse engaged → unmount the shelf and dialog,
+ * so no decline strip renders) or Enter branch (`preventDefault` cancels the
+ * focused button's native click and commits the query to the companion). A
+ * focus hop into the portaled dialog likewise reports `relatedTarget` outside
+ * `overlayRef`, so `handleSurfaceBlur` would collapse the surface out from under
+ * it.
+ *
+ * The selector mirrors `shared/window-system/chordSuppression.ts` — the
+ * `aria-modal="true"` attribute is the gate (the launcher overlay itself is a
+ * `role="dialog"` WITHOUT `aria-modal`, so it is never matched).
+ *
+ * G-635 narrowing-guard emitter-class enumeration for these surface handlers:
+ *   (1) the launcher command-bar text field/textarea (typing, Escape, Enter,
+ *       Shift+Enter, Space, arrows) — unchanged;
+ *   (2) the launcher grid tiles, installed-apps shelf controls, chrome and
+ *       search controls inside `overlayRef` — unchanged;
+ *   (3) an open portaled aria-modal dialog (today only `ThirdPartyWarningDialog`,
+ *       `role="alertdialog"` + `aria-modal="true"`) — excluded by this guard.
+ * No `document`/window keydown listener is added; `PlatformChordHost`'s
+ * capture-phase three-chord listener is untouched (its modal classification
+ * already reads `aria-modal="true"` via `chordSuppression.ts`).
+ */
+const MODAL_DIALOG_SELECTOR =
+  '[role="alertdialog"][aria-modal="true"], [role="dialog"][aria-modal="true"]';
+
+function isInsideModalDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(MODAL_DIALOG_SELECTOR) !== null;
+}
+
 /** Surface stacking: resting Main above the (transparent) window stack when it
  *  is not covered; dropped BELOW it once a maximized feature window covers the
  *  desktop (AC5 — a maximized window legitimately covers the surface). */
@@ -1017,6 +1055,9 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   // keeps the grid engaged so ESC is the only exit.
   const handleSurfaceBlur = useCallback(
     (e: React.FocusEvent<HTMLElement>) => {
+      // Spec #3463 FIX-1 — a focus hop into an open portaled aria-modal dialog is
+      // not leaving the launcher; never collapse the surface out from under it.
+      if (isInsideModalDialog(e.relatedTarget)) return;
       if (query.trim() !== '') return;
       const root = overlayRef.current;
       const next = e.relatedTarget as Node | null;
@@ -1314,6 +1355,10 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // Spec #3463 FIX-1 — a keydown raised inside an open portaled aria-modal
+      // dialog belongs to the dialog, never to the launcher (see the selector's
+      // emitter-class enumeration above).
+      if (isInsideModalDialog(e.target)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         // Spec #2882 ST-5 — a HOLD gesture in flight is disarmed FIRST: its
