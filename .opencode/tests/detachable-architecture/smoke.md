@@ -18,9 +18,14 @@ on every testing phase that touches this feature's surface.
   **Edge:** a 0-byte file or a file with no `#` heading is a FAIL.
 - [ ] **S-2: the docs-validation gate runs green —**
   `powershell -File .opencode/scripts/run-exitcode.ps1 -Command "powershell -NoProfile -File .opencode/scripts/check-navigation-prose-retired.ps1"`
-  prints `EXITCODE=0`, `Scanned files: N` with N > 0, and
-  `HITS: 0 (0 not covered by the evidence allowlist)`.
-  **Edge:** a guard that cannot run (exit 2) is a FAILED DRIVE, never a PASS.
+  prints `EXITCODE=0`, `Scanned files: N` with N > 0, the
+  `HITS: <T> (0 not covered by the evidence allowlist)` line — the PROPERTY is the second number
+  (`0 not covered by the evidence allowlist`); `<T>` includes allowlisted hits, so `<T>` may be > 0
+  on a clean tree — and a `RESULT: CLEAN (...)` line. (The posted plan's Q-6 literal `HITS: 0 (...)`
+  is a known plan-literal erratum; the shipped script's contract above is the grade — see
+  `functional.md` F-6 and G-466/G-419.)
+  **Edge:** a guard that cannot run (exit 2) is a FAILED DRIVE, never a PASS; a non-zero
+  `not covered` count, `RESULT: FAIL`, or exit 1 is a FAIL.
 - [ ] **S-3: the diff instrument is live — `git diff --name-only origin/main` prints a non-empty
   list that includes `<DOC>`** (proves the spec-branch change is visible against the integration
   base; paste the list).
