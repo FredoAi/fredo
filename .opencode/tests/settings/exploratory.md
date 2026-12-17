@@ -228,3 +228,47 @@
 
 - **E-29 PASS (seam) — no defect.** `SettingsSectionPrimitives.test.tsx` renders `SettingsSettingRow` / `SettingsControlField` with `anchorTestId="settings-anchor-probe"` → root `data-testid="settings-anchor-probe"` + `tabindex="-1"`; `SettingsSectionShell.test.tsx` (18 tests) anchor lookup `querySelector('[data-testid="<anchorTestId>"]')` + `scrollIntoView` + `focus` passes unchanged. No production section declares an `anchorTestId` in this slice, so the live search-result leg is not reachable on this tree; the anchor root is `tabIndex=-1` (not a Tab stop) by the hook contract, and no component outline override exists (the global/focus rule governs — see the A11Y-FOCUS finding in `tests-runs.md` for the Chakra-recipe ring override).
 - **E-30 PASS (seam) — no defect.** `SettingsSectionPrimitives.test.tsx` covers: Esc closes with `onReset` not called; Cancel closes with `onReset` not called and focus returns to the trigger; double click on Confirm → `onReset` ×1; confirm path returns focus to the trigger. Rapid double activation of the trigger is idempotent by source (`setDialogOpen(true)` on a boolean, `SettingsSectionPrimitives.tsx:478-486`) — one dialog. No second dialog stacks; no `body` focus loss observed in the unit.
+
+### #3489 extension — declarative settings contribution edge probes
+
+> Rows E-31 .. E-36. **Row ids PROVISIONAL (G-549):** reserved from the tail read at `2e481d96`
+> (E-30 was the last row read then; re-read before promoting). Unscripted probes for the
+> contribution contract; a confirmed finding PROMOTES to `functional.md` as a new `F-` row (keep
+> the origin note). Live policy; rendered-webview receipts; an undrivable probe is a named blocker,
+> never a fabricated reading.
+
+- [ ] **E-31: Reserved-id reachability probe (unit).** Feed a descriptor whose id equals a static
+  section id (`appearance`, `companion`, `credits`, `installed-apps`) and read the refusal code.
+  Is the code `reservedId` (reserved check ahead of the id-shape check) or `invalidId` (the pinned
+  order in the API block)? Does a descriptor with a valid `<appId>.<slug>` id whose slug equals a
+  static section id (e.g. `myapp.appearance`) resolve as a normal entry? **Promote if:** the
+  reserved code is unreachable for every static id (see the `## Discussion` QA → Software Architect
+  point) or a reserved id is accepted.
+- [ ] **E-32: Duplicate application registration (#2826) probe.** Register two applications with
+  the same id, both declaring a valid `settingsContribution`; read the resolved registry and the
+  rendered sidebar. Is exactly one entry kept (first-registered app wins) with one `duplicateId`
+  refusal for the later, and does the sidebar show one row? **Promote if:** two rows render, the
+  later app wins, or the refusal message omits the id or the first app.
+- [ ] **E-33: Throwing in-section contribution probe.** In the boundary harness, render a throwing
+  contribution with `placement: 'in-section'` targeting `appearance` beside the static content and
+  a healthy sibling; then navigate away and back (remount). Does the error card render in place
+  inside the target section after the static content while BackgroundSettings, sidebar, search
+  field and static sections stay usable, and does re-entering retry a fresh render (same card if it
+  throws again)? **Promote if:** the whole Appearance pane is replaced, the static content
+  disappears, or re-entry shows a stale/blank state.
+- [ ] **E-34: Repeated refusal message probe.** Feed two refused descriptors from two different
+  apps that produce the same formatted message; call `reportSettingsContributionRefusals` twice
+  without a reset. Does `console.error` fire once per unique message across both reports (and once
+  more after `resetReportedSettingsContributionRefusalsForTests`)? **Promote if:** the message is
+  logged once per descriptor or the reset fails to clear the reported set.
+- [ ] **E-35: Empty vs omitted keywords probe.** Resolve one descriptor with `keywords: []` and one
+  with `keywords` omitted; search by `title` and by a would-be keyword. Do both behave identically
+  (title match only, no keyword match)? **Promote if:** an empty array throws, is treated as a
+  keyword match, or the two shapes resolve differently.
+- [ ] **E-36: Overlapping keyword and ordering probe.** Search `theme`, `accent`, `preset` (static
+  Appearance keywords and `theming.appearance` keywords overlap) and `sql`, `database` (static
+  Database keywords and `database-client.preferences` keywords overlap). Does the in-section entry
+  yield no row of its own, does each static section appear once, and does the section-placement
+  result append after static matches in resolver order? **Promote if:** `theming.appearance`
+  appears as its own result row, a static section duplicates, or a section result precedes a
+  static result.
