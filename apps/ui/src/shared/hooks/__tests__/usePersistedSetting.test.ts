@@ -13,7 +13,7 @@ import { usePersistedSetting } from '../usePersistedSetting';
 vi.mock('../../../applications/settings', () => ({
   settingsService: {
     get: vi.fn(),
-    set: vi.fn().mockResolvedValue(undefined),
+    set: vi.fn().mockResolvedValue({ ok: true }),
   },
   serializeValue: (v: unknown) => JSON.stringify(v),
 }));
@@ -23,6 +23,7 @@ import { settingsService } from '../../../applications/settings';
 describe('usePersistedSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (settingsService.set as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue({ ok: true });
   });
 
   it('should return the default value initially', () => {
@@ -100,5 +101,47 @@ describe('usePersistedSetting', () => {
       // Should still be the user-set value
       expect(result.current[0]).toBe('user-value');
     });
+  });
+
+  it('returns the write result on success while updating state optimistically', async () => {
+    (settingsService.get as ReturnType<typeof vi.fn>).mockResolvedValue('initial');
+    const setMock = settingsService.set as ReturnType<typeof vi.fn>;
+    setMock.mockResolvedValue({ ok: true });
+
+    const { result } = renderHook(() =>
+      usePersistedSetting('test-key', 'default'),
+    );
+    await waitFor(() => expect(result.current[0]).toBe('initial'));
+
+    let writeResult: unknown;
+    await act(async () => {
+      writeResult = await result.current[1]('updated');
+    });
+
+    expect(writeResult).toEqual({ ok: true });
+    expect(result.current[0]).toBe('updated');
+    expect(setMock).toHaveBeenCalledWith('test-key', '"updated"');
+  });
+
+  it('returns { ok: false, error } on a failed write while preserving the optimistic value', async () => {
+    (settingsService.get as ReturnType<typeof vi.fn>).mockResolvedValue('initial');
+    const setMock = settingsService.set as ReturnType<typeof vi.fn>;
+    setMock.mockResolvedValue({ ok: false, error: 'disk full' });
+
+    const { result } = renderHook(() =>
+      usePersistedSetting('test-key', 'default'),
+    );
+    await waitFor(() => expect(result.current[0]).toBe('initial'));
+
+    let writeResult: unknown;
+    await act(async () => {
+      writeResult = await result.current[1]('optimistic-value');
+    });
+
+    // The failure is returned verbatim (never rejected) …
+    expect(writeResult).toEqual({ ok: false, error: 'disk full' });
+    // … and the optimistic local state is preserved (the setter does not roll back).
+    expect(result.current[0]).toBe('optimistic-value');
+    expect(setMock).toHaveBeenCalledWith('test-key', '"optimistic-value"');
   });
 });

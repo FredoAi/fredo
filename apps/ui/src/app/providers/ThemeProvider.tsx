@@ -9,6 +9,7 @@ import React, {
 import type { ThemeMode, Theme, ThemeOverrides, ThemePreset } from '../types/theme';
 import { themes, themePresets, USER_PRESET_PREFIX } from '../types/theme';
 import { usePersistedSetting } from '../../shared/hooks/usePersistedSetting';
+import type { SettingsWriteResult } from '../../applications/settings';
 // #2971 ST-4 — the mode-scoped Doom layer. `DOOM_PALETTE` is the ONLY token
 // record this file imports (never added to `themePresets`/`allPresets`); the
 // module-scoped store is the ONE cross-mount engaged flag shared with the armor
@@ -53,17 +54,17 @@ export interface ThemeContextType {
   /** Active per-key overrides (on top of the base theme) */
   overrides: ThemeOverrides;
   /** Set or clear a single override. Pass an empty string to remove the key. */
-  setOverride: (key: keyof ThemeOverrides, value: string) => void;
+  setOverride: (key: keyof ThemeOverrides, value: string) => Promise<SettingsWriteResult>;
   /** Clear a batch of keys in ONE composed write, avoiding stale-closure drops. */
-  clearOverrides: (keys: (keyof ThemeOverrides)[]) => void;
+  clearOverrides: (keys: (keyof ThemeOverrides)[]) => Promise<SettingsWriteResult>;
   /** Remove all overrides, reverting to the base theme values. */
-  resetOverrides: () => void;
+  resetOverrides: () => Promise<SettingsWriteResult>;
   /** Currently selected preset id, or '' for none. */
   selectedPreset: string;
   /** Apply a preset (its token values sit below per-token overrides). '' clears it. */
-  setPreset: (presetId: string) => void;
+  setPreset: (presetId: string) => Promise<SettingsWriteResult>;
   /** Clear the selected preset AND all per-token overrides → stock base theme. */
-  resetTheme: () => void;
+  resetTheme: () => Promise<SettingsWriteResult>;
   /** User-created presets, persisted under 'Fredo_user_presets'. */
   userPresets: ThemePreset[];
   /** All selectable presets: user presets first, then the 18 built-ins. */
@@ -75,7 +76,18 @@ export interface ThemeContextType {
    * tokens) as a new user preset, select it, clear per-token overrides, and
    * return its id. Auto-titles 'Custom preset N'; id = 'user-<uuid>'.
    */
-  createUserPresetFromCurrent: (name?: string) => void;
+  createUserPresetFromCurrent: (name?: string) => Promise<SettingsWriteResult>;
+}
+
+/**
+ * Compose multiple persisted writes: return the FIRST failure in attempt order,
+ * or `{ ok: true }` when every write succeeded.
+ */
+function firstWriteFailure(results: readonly SettingsWriteResult[]): SettingsWriteResult {
+  for (const result of results) {
+    if (!result.ok) return result;
+  }
+  return { ok: true };
 }
 
 /**
@@ -308,8 +320,10 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
 
   // Capture the effective `override ?? preset ?? base` palette for all 15
   // tokens, persist it as a new user preset, select it, and clear per-token
-  // overrides so the applied palette is byte-preserved.
-  const createUserPresetFromCurrent = (name?: string) => {
+  // overrides so the applied palette is byte-preserved. Composes the three
+  // persisted writes and returns the FIRST failure (or `{ ok: true }`); each
+  // write still updates its optimistic local state.
+  const createUserPresetFromCurrent = (name?: string): Promise<SettingsWriteResult> => {
     const base = themes[activeTheme].colors as Record<keyof ThemeOverrides, string>;
     const palette: Partial<ThemeOverrides> = {};
     for (const key of USER_PRESET_TOKEN_KEYS) {
@@ -319,12 +333,14 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       if (value) palette[key] = value;
     }
     const id = `${USER_PRESET_PREFIX}${crypto.randomUUID()}`;
-    setUserPresets([
-      ...userPresets,
-      { id, name: name ?? `Custom preset ${userPresets.length + 1}`, colors: palette },
-    ]);
-    setPreset(id);
-    resetOverrides();
+    return Promise.all([
+      setUserPresets([
+        ...userPresets,
+        { id, name: name ?? `Custom preset ${userPresets.length + 1}`, colors: palette },
+      ]),
+      setPreset(id),
+      resetOverrides(),
+    ]).then(firstWriteFailure);
   };
 
   // Apply CSS variables whenever theme or overrides change
@@ -579,14 +595,14 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     scheduleThemePush();
   }, [activeTheme, overrides, activePreset, doomEngaged]);
 
-  const setOverride = (key: keyof ThemeOverrides, value: string) => {
+  const setOverride = (key: keyof ThemeOverrides, value: string): Promise<SettingsWriteResult> => {
     const next = { ...overrides };
     if (!value) {
       delete next[key];
     } else {
       next[key] = value;
     }
-    setOverridesStorage(next);
+    return setOverridesStorage(next);
   };
 
   // Clear a batch of keys in ONE composed write. Without this, a multi-token
@@ -594,24 +610,21 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   // so under React batching only the last key's deletion survives (N-1 dirty
   // tokens remain). Deleting every key from a single copy and writing once keeps
   // the batch atomic (F-9 multi-edit).
-  const clearOverrides = (keys: (keyof ThemeOverrides)[]) => {
+  const clearOverrides = (keys: (keyof ThemeOverrides)[]): Promise<SettingsWriteResult> => {
     const next = { ...overrides };
     for (const key of keys) delete next[key];
-    setOverridesStorage(next);
+    return setOverridesStorage(next);
   };
 
-  const resetOverrides = () => {
-    setOverridesStorage({});
-  };
+  const resetOverrides = (): Promise<SettingsWriteResult> => setOverridesStorage({});
 
-  const setPreset = (presetId: string) => {
+  const setPreset = (presetId: string): Promise<SettingsWriteResult> =>
     setSelectedPreset(presetId);
-  };
 
-  const resetTheme = () => {
-    setSelectedPreset('');
-    setOverridesStorage({});
-  };
+  const resetTheme = (): Promise<SettingsWriteResult> =>
+    // Attempts BOTH persisted writes (still clearing the selected preset AND
+    // all overrides) and returns the first failure, or `{ ok: true }`.
+    Promise.all([setSelectedPreset(''), setOverridesStorage({})]).then(firstWriteFailure);
 
   return (
     <ThemeContext.Provider
