@@ -11,10 +11,15 @@
  *    keeps focus in the field; no other key handling, no autofocus on mount);
  *  - idle mode: the five plain-text group labels with their section rows
  *    (never headings, ids/labels/testids preserved, `aria-current="page"` on
- *    the active row) and the Applications "Application settings" sub-list for
- *    discovered rows (only when at least one discovered section exists);
+ *    the active row), followed by any section-placement settings contribution
+ *    placed in its declared `group`; the Applications "Application settings"
+ *    sub-list label sits before its contribution rows (only when at least one
+ *    exists), other groups append their contribution rows after the static
+ *    rows;
  *  - filtered mode: matching groups only (empty groups omitted), result rows
  *    and sibling setting-label sub-line buttons (never nested buttons);
+ *    contribution matches group by their declared `group` with the same
+ *    Applications sub-list label rule;
  *  - the inline no-results state with the query echoed and a Clear search
  *    button that clears the query and returns focus to the search field.
  *
@@ -46,7 +51,7 @@ import type {
 export interface SettingsSidebarProps {
   /** SETTINGS_SECTIONS */
   readonly staticSections: readonly SettingsSectionEntry[];
-  /** legacy hasSettings+renderSettings tabs */
+  /** section-placement settings contributions, resolver-sorted (declared group) */
   readonly discoveredSections: readonly SettingsDiscoveredEntry[];
   readonly activeSectionId: SettingsNavId;
   readonly query: string;
@@ -244,40 +249,43 @@ export const SettingsSidebar: React.FC<SettingsSidebarProps> = ({
   };
 
   // Idle mode: static sections grouped in SETTINGS_GROUPS order, rows by
-  // ascending catalogue `order`; discovered rows only under Applications.
+  // ascending catalogue `order`; section-placement contributions render in
+  // their declared group after the static rows (resolver order preserved).
   const idleGroups: Array<{
     group: SettingsGroup;
     staticRows: SidebarRowSource[];
-    discoveredRows: SidebarRowSource[];
+    contributionRows: SidebarRowSource[];
   }> = SETTINGS_GROUPS.map((group) => ({
     group,
     staticRows: staticSections
       .filter((entry) => entry.group === group.id)
       .sort((a, b) => a.order - b.order)
       .map(rowSource),
-    discoveredRows:
-      group.id === 'applications' ? discoveredSections.map(rowSource) : [],
-  })).filter(({ staticRows, discoveredRows }) => staticRows.length > 0 || discoveredRows.length > 0);
+    contributionRows: discoveredSections
+      .filter((entry) => entry.group === group.id)
+      .map(rowSource),
+  })).filter(({ staticRows, contributionRows }) => staticRows.length + contributionRows.length > 0);
 
-  // Filtered mode: matches in searchResult order, grouped by the entry's group;
-  // empty groups are omitted, static matches precede discovered matches.
+  // Filtered mode: matches in searchResult order, grouped by the entry's
+  // declared group; empty groups are omitted, static matches precede
+  // contribution matches.
   const filteredGroups: Array<{
     group: SettingsGroup;
     staticMatches: SettingsSearchMatch[];
-    discoveredMatches: SettingsSearchMatch[];
+    contributionMatches: SettingsSearchMatch[];
   }> = SETTINGS_GROUPS.map((group) => {
     const groupMatches = searchResult.matches.filter((match) => {
       const staticEntry = staticById.get(match.sectionId);
       if (staticEntry) return staticEntry.group === group.id;
       const discoveredEntry = discoveredById.get(match.sectionId);
-      return group.id === 'applications' && discoveredEntry !== undefined;
+      return discoveredEntry !== undefined && discoveredEntry.group === group.id;
     });
     return {
       group,
       staticMatches: groupMatches.filter((match) => staticById.has(match.sectionId)),
-      discoveredMatches: groupMatches.filter((match) => discoveredById.has(match.sectionId)),
+      contributionMatches: groupMatches.filter((match) => discoveredById.has(match.sectionId)),
     };
-  }).filter(({ staticMatches, discoveredMatches }) => staticMatches.length + discoveredMatches.length > 0);
+  }).filter(({ staticMatches, contributionMatches }) => staticMatches.length + contributionMatches.length > 0);
 
   return (
     <VStack
@@ -369,34 +377,30 @@ export const SettingsSidebar: React.FC<SettingsSidebarProps> = ({
         </VStack>
       ) : searchResult.active ? (
         /* Filtered mode — matching groups only, result rows + sibling sub-lines */
-        filteredGroups.map(({ group, staticMatches, discoveredMatches }) => (
+        filteredGroups.map(({ group, staticMatches, contributionMatches }) => (
           <VStack key={group.id} data-testid={`settings-group-${group.id}`} align="stretch" gap={0}>
             <GroupLabel testId={`settings-group-label-${group.id}`}>{group.label}</GroupLabel>
             {staticMatches.map(renderMatch)}
-            {discoveredMatches.length > 0 && (
-              <>
-                <GroupLabel testId="settings-app-settings-sublist">
-                  {APPLICATION_SETTINGS_SUBLIST_LABEL}
-                </GroupLabel>
-                {discoveredMatches.map(renderMatch)}
-              </>
+            {contributionMatches.length > 0 && group.id === 'applications' && (
+              <GroupLabel testId="settings-app-settings-sublist">
+                {APPLICATION_SETTINGS_SUBLIST_LABEL}
+              </GroupLabel>
             )}
+            {contributionMatches.map(renderMatch)}
           </VStack>
         ))
       ) : (
         /* Idle mode — five plain-text group labels with their nav rows */
-        idleGroups.map(({ group, staticRows, discoveredRows }) => (
+        idleGroups.map(({ group, staticRows, contributionRows }) => (
           <VStack key={group.id} data-testid={`settings-group-${group.id}`} align="stretch" gap={0}>
             <GroupLabel testId={`settings-group-label-${group.id}`}>{group.label}</GroupLabel>
             {staticRows.map((row) => renderNavRow(row, row.id))}
-            {discoveredRows.length > 0 && (
-              <>
-                <GroupLabel testId="settings-app-settings-sublist">
-                  {APPLICATION_SETTINGS_SUBLIST_LABEL}
-                </GroupLabel>
-                {discoveredRows.map((row) => renderNavRow(row, row.id))}
-              </>
+            {contributionRows.length > 0 && group.id === 'applications' && (
+              <GroupLabel testId="settings-app-settings-sublist">
+                {APPLICATION_SETTINGS_SUBLIST_LABEL}
+              </GroupLabel>
             )}
+            {contributionRows.map((row) => renderNavRow(row, row.id))}
           </VStack>
         ))
       )}

@@ -34,6 +34,7 @@ interface RegistryFeature {
   icon?: unknown;
   hasSettings?: boolean;
   renderSettings?: () => unknown;
+  settingsContribution?: unknown;
 }
 
 const registryState = vi.hoisted(() => ({
@@ -104,9 +105,6 @@ vi.mock('@/shared/components/companion/CompanionSettingsPanel', async () => {
     },
   };
 });
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,
@@ -155,15 +153,50 @@ beforeEach(() => {
       id: 'database-client',
       name: 'SQL Studio',
       icon: LuActivity,
-      hasSettings: true,
-      renderSettings: () => <div data-testid="database-client-settings" />,
+      hasSettings: false,
+      settingsContribution: {
+        id: 'database-client.preferences',
+        title: 'SQL Studio',
+        group: 'applications',
+        placement: 'section',
+        order: 0,
+        keywords: [],
+        saveSemantics: 'immediate',
+        render: () => <div data-testid="database-client-settings" />,
+      },
     },
     {
       id: 'terminal',
       name: 'Terminal',
       icon: LuActivity,
-      hasSettings: true,
-      renderSettings: () => <div data-testid="terminal-settings" />,
+      hasSettings: false,
+      settingsContribution: {
+        id: 'terminal.defaults',
+        title: 'Terminal',
+        group: 'applications',
+        placement: 'section',
+        order: 1,
+        keywords: [],
+        saveSemantics: 'immediate',
+        render: () => <div data-testid="terminal-settings" />,
+      },
+    },
+    {
+      id: 'theming',
+      name: 'Theming',
+      icon: LuActivity,
+      hasSettings: false,
+      settingsContribution: {
+        id: 'theming.appearance',
+        title: 'Theming',
+        group: 'general',
+        placement: 'in-section',
+        targetSectionId: 'appearance',
+        order: 0,
+        keywords: [],
+        saveSemantics: 'immediate',
+        render: () => <div data-testid="theming-settings" />,
+      },
     },
   ];
 });

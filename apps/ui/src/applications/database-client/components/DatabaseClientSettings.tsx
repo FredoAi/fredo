@@ -19,8 +19,9 @@ import { SettingsStatusRegion } from '../../settings-app/components/SettingsSect
 import type { DbClientPrefs } from '../lib/types';
 
 /**
- * DatabaseClientSettings — the auto-discovered settings panel for
- * `DbClientPrefs` (Spec #2950, ST-7; R-1.4 settings surface).
+ * DatabaseClientSettings — the SQL Studio settings panel for `DbClientPrefs`,
+ * contributed through `DatabaseClientFeature.settingsContribution`
+ * (`database-client.preferences`) (Spec #2950, ST-7; R-1.4 settings surface).
  *
  * Spec #3487 ST-3: immediate apply through ONE shared `useSettingsWrite`
  * controller for the whole `Fredo_dbclient_prefs` document — no Save button.
@@ -32,9 +33,10 @@ import type { DbClientPrefs } from '../lib/types';
  * any control clears the shared section error, and a committed value equal to
  * the last persisted one issues no write.
  *
- * Rendered through `FredoApplicationClass.hasSettings`/`renderSettings()` and
- * discovered by `SettingsSurface` with NO central-list edit (G-220 — the
- * section is purely additive). Persistence goes through `storage.ts`
+ * Rendered by the Settings shell through the declarative
+ * `FredoApplicationClass.settingsContribution` contract (`SettingsContribution`,
+ * resolved by `resolveSettingsContributions`) with NO central-list edit (G-220
+ * — the section is purely additive). Persistence goes through `storage.ts`
  * (`Fredo_dbclient_prefs`).
  *
  * Defaults: default row limit 100, page size 100, confirm destructive true.

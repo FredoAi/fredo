@@ -21,8 +21,17 @@ import {
   LuPalette,
   LuServer,
 } from 'react-icons/lu';
+import type {
+  SettingsContributionPlacement,
+  SettingsGroupId,
+} from '../../shared/classes';
 
-export type SettingsGroupId = 'general' | 'companion' | 'agent-data' | 'applications' | 'about';
+/**
+ * Re-exported for existing importers — the Settings contract declares
+ * `SettingsGroupId` in `shared/classes/FredoApplicationClass.ts` (Spec #3489
+ * ST-2); the import path from `settingsCatalog` is unchanged.
+ */
+export type { SettingsGroupId };
 
 export interface SettingsGroup {
   readonly id: SettingsGroupId;
@@ -111,17 +120,22 @@ export interface SettingsSectionEntry {
 }
 
 export interface SettingsDiscoveredEntry {
-  /** feature.id */
+  /** contribution id (or legacy `<appId>.settings`) */
   readonly id: string;
-  /** feature.name */
+  /** contribution title */
   readonly label: string;
   readonly icon: IconType;
-  /** 2 + registry index, after the static Applications rows. */
   readonly order: number;
-  /** `settings-nav-${feature.id}` */
+  /** declared group (Spec #3489 ST-2) */
+  readonly group: SettingsGroupId;
+  /** declared placement: `'section'` nav row or `'in-section'` inside its target */
+  readonly placement: SettingsContributionPlacement;
+  /** in-section target (present only for `placement: 'in-section'`) */
+  readonly targetSectionId?: SettingsSectionId;
+  /** `settings-nav-${id}` */
   readonly testId: string;
   readonly heading: 'shell';
-  readonly keywords: readonly [];
+  readonly keywords: readonly string[];
   readonly settingLabels: readonly [];
 }
 
@@ -344,11 +358,15 @@ const STATIC_SECTIONS_IN_RENDER_ORDER: readonly SettingsSectionEntry[] = [...SET
  *
  * Trim the query; an empty trimmed query returns
  * `{ query: '', active: false, matches: [], empty: false }`. Otherwise split on
- * whitespace into lowercase tokens. A candidate matches iff EVERY token is a
- * substring of at least one searchable field (`label`, `keywords`,
- * `settingLabels[].label`). Discovered entries carry empty keywords and setting
- * labels, so they match on their label only. Candidate order is the catalogue
- * render order, followed by `discovered` in registry order.
+ * whitespace into lowercase tokens. A static candidate matches iff EVERY token
+ * is a substring of at least one of its searchable fields: its own `label`,
+ * `keywords`, `settingLabels[].label`, AND the `label` + `keywords` of every
+ * discovered contribution with `placement === 'in-section'` targeting that
+ * static section. Setting-placement discovered entries match on
+ * `[label, ...keywords]` and append after every static match in the supplied
+ * (resolver-sorted) order; in-section entries never produce their own result
+ * row. Matching settings sub-lines (`matchedSettingLabels`) stay scoped to the
+ * static section's declared `settingLabels`.
  */
 export function searchSettings(
   query: string,
@@ -362,11 +380,23 @@ export function searchSettings(
   const tokens = trimmed.toLowerCase().split(/\s+/);
   const matches: SettingsSearchMatch[] = [];
 
+  // In-section contributions fold their label + keywords into their target
+  // static section; they never produce a result row of their own.
+  const inSectionByTarget = new Map<string, SettingsDiscoveredEntry[]>();
+  for (const entry of discovered) {
+    if (entry.placement !== 'in-section' || entry.targetSectionId === undefined) continue;
+    const folded = inSectionByTarget.get(entry.targetSectionId);
+    if (folded) folded.push(entry);
+    else inSectionByTarget.set(entry.targetSectionId, [entry]);
+  }
+
   for (const entry of STATIC_SECTIONS_IN_RENDER_ORDER) {
+    const inSection = inSectionByTarget.get(entry.id) ?? [];
     const searchable: readonly string[] = [
       entry.label,
       ...entry.keywords,
       ...entry.settingLabels.map((settingLabel) => settingLabel.label),
+      ...inSection.flatMap((contribution) => [contribution.label, ...contribution.keywords]),
     ];
     if (!matchesEveryToken(searchable, tokens)) continue;
     const matchedSettingLabels = entry.settingLabels
@@ -376,7 +406,8 @@ export function searchSettings(
   }
 
   for (const entry of discovered) {
-    if (!matchesEveryToken([entry.label], tokens)) continue;
+    if (entry.placement !== 'section') continue;
+    if (!matchesEveryToken([entry.label, ...entry.keywords], tokens)) continue;
     matches.push({ sectionId: entry.id, matchedSettingLabels: [] });
   }
 

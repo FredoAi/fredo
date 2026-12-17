@@ -53,9 +53,6 @@ vi.mock('@/applications/applicationRegistry', () => ({
   dedupeByApplicationId: (features: Array<{ id: string }>) => features,
 }));
 
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
   BackgroundSettings: () => <div data-testid="background-settings" />,

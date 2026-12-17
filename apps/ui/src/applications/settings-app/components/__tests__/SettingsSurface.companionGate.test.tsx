@@ -50,9 +50,6 @@ vi.mock('@/shared/components/companion/useCompanionReadiness', () => ({
 }));
 
 // ── Sibling sections stubbed — not under test here ──
-vi.mock('@/applications/theming', () => ({
-  ThemingSettings: () => <div data-testid="theming-settings" />,
-}));
 vi.mock('@/applications/home', () => ({
   TelemetrySettings: () => <div data-testid="telemetry-settings" />,
 }));

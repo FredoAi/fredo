@@ -9,9 +9,16 @@
  *  - Q-12: the pure `searchSettings(query, discovered?)` matcher — blank and
  *    whitespace-only queries, trimming, case-insensitivity, whitespace-split
  *    lowercased tokens, AND-of-substrings over label/keywords/setting labels,
- *    setting-label matches in declared order, discovered entries matching on
- *    their label only, candidate order (catalogue render order then discovered
- *    registry order), and the no-match (`empty: true`) result.
+ *    setting-label matches in declared order, section-placement discovered
+ *    entries matching on `[label, ...keywords]`, in-section entries folding
+ *    their label + keywords into their target static section (never their own
+ *    row), candidate order (catalogue render order then discovered resolver
+ *    order), and the no-match (`empty: true`) result.
+ *
+ * #3489 ST-5 re-cut: the discovered fixtures carry the new
+ * `SettingsDiscoveredEntry` shape (`group`, `placement`, `targetSectionId?`,
+ * non-empty `keywords`) and the matcher contract (keywords searchable;
+ * in-section entries fold into their target static section).
  *
  * Pure module test — no DOM render, no mock, no fixture data from the app.
  */
@@ -315,26 +322,30 @@ describe('#3470 ST-1 — searchSettings matcher (Q-12)', () => {
     });
   });
 
-  it('matches discovered entries on their label only — empty keywords/settingLabels', () => {
+  it('matches section-placement discovered entries on label + keywords — empty settingLabels', () => {
     const discovered: readonly SettingsDiscoveredEntry[] = [
       {
-        id: 'database-client',
+        id: 'database-client.preferences',
         label: 'SQL Studio',
         icon: LuServer,
-        order: 2,
-        testId: 'settings-nav-database-client',
+        order: 0,
+        group: 'applications',
+        placement: 'section',
+        testId: 'settings-nav-database-client.preferences',
         heading: 'shell',
-        keywords: [],
+        keywords: ['sql', 'row limit'],
         settingLabels: [],
       },
       {
-        id: 'terminal',
+        id: 'terminal.defaults',
         label: 'Terminal',
         icon: LuServer,
-        order: 3,
-        testId: 'settings-nav-terminal',
+        order: 1,
+        group: 'applications',
+        placement: 'section',
+        testId: 'settings-nav-terminal.defaults',
         heading: 'shell',
-        keywords: [],
+        keywords: ['pty'],
         settingLabels: [],
       },
     ];
@@ -343,14 +354,51 @@ describe('#3470 ST-1 — searchSettings matcher (Q-12)', () => {
     expect(searchSettings('terminal', discovered)).toEqual({
       query: 'terminal',
       active: true,
-      matches: [{ sectionId: 'terminal', matchedSettingLabels: [] }],
+      matches: [{ sectionId: 'terminal.defaults', matchedSettingLabels: [] }],
       empty: false,
     });
     expect(searchSettings('sql studio', discovered).matches).toEqual([
-      { sectionId: 'database-client', matchedSettingLabels: [] },
+      { sectionId: 'database-client.preferences', matchedSettingLabels: [] },
     ]);
-    // The discovered id is NOT a searchable field — label only.
-    expect(searchSettings('database-client', discovered).empty).toBe(true);
+    // Declared keywords are searchable on a section-placement entry.
+    expect(searchSettings('row limit', discovered).matches).toEqual([
+      { sectionId: 'database-client.preferences', matchedSettingLabels: [] },
+    ]);
+    expect(searchSettings('pty', discovered).matches).toEqual([
+      { sectionId: 'terminal.defaults', matchedSettingLabels: [] },
+    ]);
+    // The discovered id is NOT a searchable field — title + keywords only.
+    expect(searchSettings('database-client.preferences', discovered).empty).toBe(true);
+  });
+
+  it('folds an in-section discovered entry into its target static section and never yields its own row', () => {
+    const discovered: readonly SettingsDiscoveredEntry[] = [
+      {
+        id: 'theming.appearance',
+        label: 'Theming',
+        icon: LuPalette,
+        order: 0,
+        group: 'general',
+        placement: 'in-section',
+        targetSectionId: 'appearance',
+        testId: 'settings-nav-theming.appearance',
+        heading: 'shell',
+        keywords: ['accent', 'preset'],
+        settingLabels: [],
+      },
+    ];
+    // The folded title + keyword match the static appearance section only.
+    expect(searchSettings('theming', discovered).matches.map((match) => match.sectionId)).toEqual([
+      'appearance',
+    ]);
+    expect(searchSettings('accent', discovered).matches.map((match) => match.sectionId)).toEqual([
+      'appearance',
+    ]);
+    expect(
+      searchSettings('theming', discovered).matches.some(
+        (match) => match.sectionId === 'theming.appearance',
+      ),
+    ).toBe(false);
   });
 
   it('orders candidates by catalogue render order (group order, then section order), then discovered registry order', () => {
@@ -364,24 +412,28 @@ describe('#3470 ST-1 — searchSettings matcher (Q-12)', () => {
     ]);
     // 'window' matches layout (general) then apps (applications) — not alphabetical.
     expect(searchSettings('window').matches.map((match) => match.sectionId)).toEqual(['layout', 'apps']);
-    // Discovered entries follow every static match, in registry order.
+    // Discovered entries follow every static match, in supplied (resolver) order.
     const discovered: readonly SettingsDiscoveredEntry[] = [
       {
-        id: 'terminal',
+        id: 'terminal.defaults',
         label: 'App Terminal',
         icon: LuServer,
-        order: 2,
-        testId: 'settings-nav-terminal',
+        order: 1,
+        group: 'applications',
+        placement: 'section',
+        testId: 'settings-nav-terminal.defaults',
         heading: 'shell',
         keywords: [],
         settingLabels: [],
       },
       {
-        id: 'database-client',
+        id: 'database-client.preferences',
         label: 'App SQL Studio',
         icon: LuServer,
-        order: 3,
-        testId: 'settings-nav-database-client',
+        order: 0,
+        group: 'applications',
+        placement: 'section',
+        testId: 'settings-nav-database-client.preferences',
         heading: 'shell',
         keywords: [],
         settingLabels: [],
@@ -392,8 +444,8 @@ describe('#3470 ST-1 — searchSettings matcher (Q-12)', () => {
       'postgres',
       'apps',
       'installed-apps',
-      'terminal',
-      'database-client',
+      'terminal.defaults',
+      'database-client.preferences',
     ]);
   });
 

@@ -49,6 +49,87 @@ import type { IconType } from 'react-icons';
 import type { GridItemConfig } from './types';
 import type { AgentSurfaceComponent } from '../app-agent';
 
+/** The five top-level Settings groups, in catalogue order (`settingsCatalog.ts`). */
+export type SettingsGroupId = 'general' | 'companion' | 'agent-data' | 'applications' | 'about';
+
+/** Where an application's settings contribution renders inside Settings. */
+export type SettingsContributionPlacement = 'section' | 'in-section';
+
+/** The one save model the Settings shell offers: each control applies immediately. */
+export type SettingsContributionSaveSemantics = 'immediate';
+
+/**
+ * The declarative settings contribution contract an application declares on
+ * `FredoApplicationClass.settingsContribution` (Spec #3489).
+ *
+ * An application's declaration is discovered from the built-in application
+ * registry and resolved by `resolveSettingsContributions`
+ * (`applications/settings-app/settingsContributions.ts`):
+ *
+ * - **Fields:** `id` (stable, `<appId>.<slug>` where `slug` is lowercase
+ *   kebab-case — `[a-z0-9]+(-[a-z0-9]+)*`), `title` (non-blank nav label +
+ *   section heading), `group` (one of the five `SettingsGroupId` groups),
+ *   `placement` (`'section'` adds a nav row in its declared `group`;
+ *   `'in-section'` renders inside the section named by `targetSectionId`, never
+ *   as a nav row), `targetSectionId` (required iff `placement === 'in-section'`;
+ *   must be one of the nine static section ids), `order` (finite number,
+ *   ascending within the group), optional `keywords` (extra search synonyms,
+ *   matched alongside `title`), `saveSemantics` (must be `'immediate'` — the
+ *   shell offers no save registration or footer), and `render()` (returns the
+ *   panel content; it is invoked through a per-contribution error boundary).
+ * - **Validation:** first failing check refuses the descriptor with a
+ *   `SettingsContributionRefusal` naming the app and offending descriptor, in
+ *   this order: `reservedId` (an `id` equal to a static section id — checked
+ *   BEFORE the id-shape rule), `invalidId`, `unknownGroup`, `invalidPlacement`,
+ *   `missingTargetSection` / `unknownTargetSection`, `nonFiniteOrder`,
+ *   `missingTitle`, `invalidSaveSemantics`, `missingRender`, then `duplicateId`.
+ *   A refused descriptor is never rendered and never crashes the shell; each
+ *   unique refusal message is reported once (`console.error`), and every
+ *   accepted contribution and static section keeps rendering.
+ * - **Collision:** duplicate ids are first-registered-wins (the accepted
+ *   descriptor is kept; every later one is refused with `duplicateId` naming
+ *   the first-registered application).
+ * - **Ordering:** accepted contributions are sorted deterministically by
+ *   `group` (catalogue group order: general → companion → agent-data →
+ *   applications → about), then `order` ascending, then `title` and `id` in
+ *   code-unit order (no locale compare) — stable across reloads.
+ * - **Safe rendering:** each contribution renders inside an error boundary; a
+ *   throwing `render()` replaces only that contribution with the local
+ *   error card ("This app's settings could not be displayed.") while the
+ *   shell, sidebar, search and every other contribution remain usable.
+ * - **Legacy adapter:** `hasSettings` + `renderSettings()` stay on the class
+ *   as a retained legacy path for un-migrated apps. When an application
+ *   declares no `settingsContribution` and `hasSettings === true` with a
+ *   `renderSettings` function, the shell adapts it into a contribution with
+ *   `id: '<appId>.settings'`, `title: app.name`, `group: 'applications'`,
+ *   `placement: 'section'`, `order: 100`, no keywords, `legacy: true`. The
+ *   declarative `settingsContribution` takes precedence when present: the
+ *   legacy fields are ignored for discovery, and an invalid declarative
+ *   descriptor is refused — never silently replaced by the legacy adapter.
+ *   `hasSettings: true` without a `renderSettings` function contributes no
+ *   row (and is not a refusal).
+ */
+export interface SettingsContribution {
+  /** Stable `<appId>.<slug>` id (`slug` lowercase kebab-case). */
+  readonly id: string;
+  /** Non-blank nav label and shell heading text. */
+  readonly title: string;
+  /** One of the five top-level Settings groups. */
+  readonly group: SettingsGroupId;
+  /** `'section'` adds a nav row; `'in-section'` renders inside `targetSectionId`. */
+  readonly placement: SettingsContributionPlacement;
+  /** Required iff `placement === 'in-section'`; must be a static section id. */
+  readonly targetSectionId?: string;
+  /** Finite number; ascending within the group (ties by title then id). */
+  readonly order: number;
+  /** Optional extra search synonyms, matched alongside `title`. */
+  readonly keywords?: readonly string[];
+  /** Must declare compatibility with the one immediate-apply save model. */
+  readonly saveSemantics: SettingsContributionSaveSemantics;
+  /** Required — rendered inside the Settings shell's contribution boundary. */
+  render(): ReactElement;
+}
+
 export abstract class FredoApplicationClass<TProps = {}> {
   // === REQUIRED IMPLEMENTATIONS ===
 
@@ -153,16 +234,34 @@ export abstract class FredoApplicationClass<TProps = {}> {
   readonly isMultiWindow: boolean = false;
 
   /**
-   * Whether this feature has a settings panel.
-   * When true, `renderSettings()` must be implemented — it will be rendered
-   * inside the feature's settings drawer/panel.
+   * Declarative settings contribution (Spec #3489) — the preferred way for an
+   * application to contribute settings to the Settings shell. See
+   * `SettingsContribution` above for the fields, validation, collision,
+   * ordering, error-boundary and legacy-adapter rules.
+   *
+   * When present, this descriptor is the app's only discovery declaration: the
+   * retained legacy `hasSettings` / `renderSettings()` fields are ignored for
+   * discovery, and an invalid descriptor is refused (never silently replaced by
+   * the legacy adapter).
+   */
+  readonly settingsContribution?: SettingsContribution;
+
+  /**
+   * LEGACY (retained, adapter path): whether this feature has a settings panel.
+   * When true and `renderSettings()` is implemented — and no
+   * `settingsContribution` is declared — the shell adapts the app into a
+   * contribution (`id: '<appId>.settings'`, `title: app.name`,
+   * `group: 'applications'`, `placement: 'section'`, `order: 100`, no
+   * keywords). A `hasSettings: true` with no `renderSettings` function yields
+   * no row (not a refusal).
    * Default: false
    */
   readonly hasSettings: boolean = false;
 
   /**
-   * Render the feature's settings panel.
-   * Required when `hasSettings` is true.
+   * LEGACY (retained, adapter path): render the feature's settings panel.
+   * Used only when `hasSettings` is true and no `settingsContribution` is
+   * declared; new contributors should declare `settingsContribution` instead.
    *
    * A discovered settings panel applies each control immediately (with its own
    * inline saved/saving/error feedback); the shell offers no save registration

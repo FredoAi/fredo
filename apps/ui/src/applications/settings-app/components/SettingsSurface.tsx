@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, HStack } from '@chakra-ui/react';
 import { CompanionSettingsPanel } from '../../../shared/components/companion/CompanionSettingsPanel';
-import { ThemingSettings } from '../../theming';
 import { TelemetrySettings, BackgroundSettings } from '../../home';
 import { IngestAutostartSettings } from '../../ingest/IngestAutostartSettings';
-import { getApplications, dedupeByApplicationId } from '../../applicationRegistry';
+import { getApplications } from '../../applicationRegistry';
 import { AppPresentationSettings } from './AppPresentationSettings';
 import { InstalledAppsSettings } from './InstalledAppsSettings';
 import { LayoutSettings, LAYOUT_NAV_ID } from './LayoutSettings';
 import { PostgresSettings } from './PostgresSettings';
 import { CreditsSettings } from '../credits/CreditsSettings';
+import { SettingsContributionBoundary } from './SettingsContributionBoundary';
 import { SettingsSidebar } from './SettingsSidebar';
 import { SettingsSectionShell } from './SettingsSectionShell';
 import type { SettingsSectionFocusRequest } from './SettingsSectionShell';
@@ -23,6 +23,12 @@ import type {
   SettingsHeadingMode,
   SettingsNavId,
 } from '../settingsCatalog';
+import {
+  reportSettingsContributionRefusals,
+  resolveSettingsContributions,
+  toSettingsDiscoveredEntry,
+} from '../settingsContributions';
+import type { SettingsContributionEntry } from '../settingsContributions';
 
 /**
  * SettingsSurface — the inner Settings shell (Spec #2868 ST-1; grouped
@@ -36,9 +42,17 @@ import type {
  *
  * #3470 ST-4: the flat sidebar is replaced by the grouped `SettingsSidebar`
  * (five task groups + Settings-local search) and the per-section padded
- * wrappers by the single padded `SettingsSectionShell` pane. The legacy
- * `hasSettings` + `renderSettings()` discovery filter and the `theming` direct
- * in-section mount inside Appearance stay where they shipped.
+ * wrappers by the single padded `SettingsSectionShell` pane.
+ *
+ * #3489 ST-3: the shell consumes the declarative `SettingsContribution`
+ * contract through `resolveSettingsContributions(getApplications())` — the
+ * legacy `hasSettings` + `renderSettings()` discovery filter and the direct
+ * `<ThemingSettings />` mount inside Appearance are retired. Accepted entries
+ * are placed by their declared `group` / `placement` (`section` = a nav row +
+ * shell-heading pane behind `SettingsContributionBoundary`; `in-section` =
+ * rendered inside the target static section after its static content), and
+ * refused descriptors are reported once via `reportSettingsContributionRefusals`
+ * while every accepted contribution and static section keeps rendering.
  *
  * #3487 ST-4: the shell renders no save action or footer; every section
  * applies its controls immediately with its own inline saved/saving/error
@@ -49,29 +63,29 @@ export const SettingsSurface: React.FC = () => {
   // Computed at render, never at module scope: the `allApplications` glob may
   // evaluate this module before later features register. The registry is
   // immutable after startup, so a single memo is stable for the app lifetime.
-  const featureSettingsTabs = useMemo(
-    () => dedupeByApplicationId(getApplications()).filter(
-      (f) => f.hasSettings && typeof f.renderSettings === 'function',
-    ),
+  const contributionRegistry = useMemo(
+    () => resolveSettingsContributions(getApplications()),
     [],
   );
+  const contributions = contributionRegistry.entries;
 
-  // Legacy app-settings discovery stays under the Applications group's
-  // "Application settings" sub-list (R-3.2). `theming` (hasSettings = false)
-  // is excluded by the filter above and remains a direct in-section mount
-  // inside Appearance — it never becomes a nav row.
-  const discoveredSections = useMemo<SettingsDiscoveredEntry[]>(
-    () => featureSettingsTabs.map((feature, index) => ({
-      id: feature.id,
-      label: feature.name,
-      icon: feature.icon,
-      order: 2 + index,
-      testId: `settings-nav-${feature.id}`,
-      heading: 'shell',
-      keywords: [],
-      settingLabels: [],
-    })),
-    [featureSettingsTabs],
+  // R-2.4 — each unique refusal message is reported once through the bounded
+  // reporter; a refused descriptor renders nothing while every accepted
+  // contribution and all nine static sections keep rendering.
+  useEffect(() => {
+    reportSettingsContributionRefusals(contributionRegistry.refusals);
+  }, [contributionRegistry]);
+
+  // Every accepted entry feeds Settings search (an in-section entry folds its
+  // title + keywords into its target static section and never yields its own
+  // result row); only section-placement entries become sidebar nav rows.
+  const discoveredEntries = useMemo<SettingsDiscoveredEntry[]>(
+    () => contributions.map(toSettingsDiscoveredEntry),
+    [contributions],
+  );
+  const sectionDiscoveredEntries = useMemo<SettingsDiscoveredEntry[]>(
+    () => discoveredEntries.filter((entry) => entry.placement === 'section'),
+    [discoveredEntries],
   );
 
   const [activeSection, setActiveSection] = useState<SettingsNavId>(DEFAULT_SETTINGS_SECTION_ID);
@@ -79,9 +93,18 @@ export const SettingsSurface: React.FC = () => {
   const [focusRequest, setFocusRequest] = useState<SettingsSectionFocusRequest | null>(null);
   const focusTokenRef = useRef(0);
 
+  // In-section contributions targeting the active static section, in resolver
+  // order — rendered after that section's static content (R-1.1).
+  const inSectionContributions = useMemo<SettingsContributionEntry[]>(
+    () => contributions.filter(
+      (entry) => entry.placement === 'in-section' && entry.targetSectionId === activeSection,
+    ),
+    [contributions, activeSection],
+  );
+
   const searchResult = useMemo(
-    () => searchSettings(query, discoveredSections),
-    [query, discoveredSections],
+    () => searchSettings(query, discoveredEntries),
+    [query, discoveredEntries],
   );
 
   // R-2.4 — passive auto-activation: while a query is active and matches exist,
@@ -110,10 +133,23 @@ export const SettingsSurface: React.FC = () => {
   );
 
   const activeStaticEntry = SETTINGS_SECTIONS.find((entry) => entry.id === activeSection);
-  const activeDiscoveredEntry = discoveredSections.find((entry) => entry.id === activeSection);
+  const activeDiscoveredEntry = discoveredEntries.find((entry) => entry.id === activeSection);
   const activeLabel = activeStaticEntry?.label ?? activeDiscoveredEntry?.label ?? '';
   const activeHeading: SettingsHeadingMode =
     activeStaticEntry?.heading ?? activeDiscoveredEntry?.heading ?? 'shell';
+
+  // One contribution pane: the pass-through wrapper carries only the two data
+  // attributes (no padding/radius/font props) and the boundary contains a
+  // throwing `render()` to the local error card.
+  const renderContribution = (entry: SettingsContributionEntry) => (
+    <Box
+      key={entry.id}
+      data-testid={`settings-contribution-${entry.id}`}
+      data-placement={entry.placement}
+    >
+      <SettingsContributionBoundary contributionId={entry.id} render={entry.render} />
+    </Box>
+  );
 
   return (
     <HStack align="stretch" h="100%" gap={0}>
@@ -121,7 +157,7 @@ export const SettingsSurface: React.FC = () => {
       {/* Left sidebar — grouped navigation + Settings-local search */}
       <SettingsSidebar
         staticSections={SETTINGS_SECTIONS}
-        discoveredSections={discoveredSections}
+        discoveredSections={sectionDiscoveredEntries}
         activeSectionId={activeSection}
         query={query}
         searchResult={searchResult}
@@ -143,9 +179,9 @@ export const SettingsSurface: React.FC = () => {
               {/* Desktop background (Spec #2899 ST-4) — home-owned, rendered
                   FIRST so the headline control is discoverable without
                   scrolling; immediate write-through via the background store
-                  (no Save-footer gating). */}
+                  (no Save-footer gating). Theming renders after it as the
+                  in-section `theming.appearance` contribution (Spec #3489). */}
               <BackgroundSettings />
-              <ThemingSettings />
             </>
           )}
           {activeSection === 'telemetry' && <TelemetrySettings />}
@@ -155,12 +191,15 @@ export const SettingsSurface: React.FC = () => {
           {activeSection === LAYOUT_NAV_ID && <LayoutSettings />}
           {activeSection === 'installed-apps' && <InstalledAppsSettings />}
           {activeSection === 'credits' && <CreditsSettings />}
-          {featureSettingsTabs.map((feature) =>
-            activeSection === feature.id ? (
-              <React.Fragment key={feature.id}>
-                {feature.renderSettings!() as React.ReactNode}
-              </React.Fragment>
-            ) : null,
+          {/* In-section contributions render inside the active static section's
+              content, after that section's static content (R-1.1). */}
+          {inSectionContributions.map((entry) => renderContribution(entry))}
+          {/* Section-placement contributions render only when active; the shell
+              heading text is the contribution title (`heading: 'shell'`). */}
+          {contributions.map((entry) =>
+            entry.placement === 'section' && activeSection === entry.id
+              ? renderContribution(entry)
+              : null,
           )}
         </SettingsSectionShell>
       </Box>
