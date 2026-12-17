@@ -578,6 +578,10 @@ The long form of the receipt rules the playbook states in one line each.
   the exact sequence and timings, every reproduction attempt and its outcome, whether the diff touches
   that code path, and an owner. That four-part record lets the audit rule it a residual instead of
   stalling.
+- **A reproduced observation that meets a row's own `fails if` is that row's FAIL (G-638).** Report it
+  against the row and its criterion rather than as an exploratory note, whatever step surfaced it and
+  even when the row's named drive was green; a Fix Plan cannot waive it by declaring it out of scope.
+  The G-492 named-residual record is for a one-off that cannot reproduce, not for a reproduced violation.
 
 ## sweeps
 

@@ -596,6 +596,96 @@ its value from the tree and its identity from the report.
 > from the agent tool (`ipc_execute_command` / the native command) and then POLL for the window
 > (`tauri_manage_window action="list"` or `hosting_screen_rect`) instead of awaiting it in `execute_js`.
 
+### Trusted keyboard input into WebView2 (`keyboard-drive.ps1`)
+
+**When to use it.** Any live row that needs **native** keyboard semantics in a webview:
+Enter/Space button activation (native default action), Tab / Shift+Tab focus traversal, Escape,
+ArrowDown (no-roving check), or keyboard-only text entry (e.g. the Settings keyboard rows Q-5 /
+Q-18). `tauri_webview_keyboard` synthesizes **untrusted** DOM key events (`isTrusted=false`): it
+delivers `keydown`/`keyup` with `defaultPrevented:false` but runs NO native button default action
+(no click on Enter/Space) and NO Tab traversal — it cannot prove the keyboard-only clauses.
+
+**Why not OS SendInput (the localised failed-drive layer, G-527).** The committed Win32 SendInput
+route (`overlay-evidence.ps1`) is the companion-overlay instrument. Its standalone `-Action Key`
+has no target-window selector and reads NO keyboard focus: it waits only for a non-console
+foreground window and then injects keys into whatever holds the OS input focus. On #3470 it
+reported `FOREGROUND_AFTER_CLICK=<hwnd> title=[Fredo [spec3470]]` and events sent, yet the main
+Settings webview recorded ZERO DOM keydowns: foreground named the MAIN window, but nothing proved
+the target WebView2 child HWND held the per-thread keyboard focus (the premise the overlay
+`-Action Turn` route reads and gates on). The failed-drive layer is therefore that unverified
+focus premise, not SendInput itself.
+
+**The committed instrument.** `.opencode/tests/settings/keyboard-drive.ps1` drives the target
+webview's **WebView2 DevTools** input pipeline (`Input.dispatchKeyEvent` keyDown/rawKeyDown/keyUp
+with the real `key`/`code`/virtual-key codes, `Input.insertText` for `-Action Type`) over the
+shared `.opencode/scripts/fredo-cdp.psm1` client. Chromium runs the native default action and
+focus traversal, there is no OS foreground/focus race, no click coordinate, and no JS/eval seam.
+It is covered by the Tester's existing `powershell -File .opencode/tests/*` allow (no new grant).
+
+**Prerequisite — the DevTools port must be enabled at app launch.** The app's WebView2 reads
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>` from its process
+environment at start (default port `9334`; `-CdpPort` overrides it; never one of the app's own
+ports). An app already running without it answers nothing on the port and the tool REFUSES
+(`REASON=cdp-unreachable`, exit 2) naming the prerequisite. Restart the isolated env with the
+variable through the sanctioned dev-env lever (Down then Up, re-specifying the slot — G-328):
+
+```
+powershell -File .opencode/scripts/dev-env.ps1 -Action Down -Spec <N> -EnvId <id>
+powershell -File .opencode/scripts/dev-env.ps1 -Action Up -Spec <N> -EnvId <id> -EnvSlot <n> -RequireIsolation -EnvVar "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334"
+```
+
+**Closed key set:** `Enter`, `Space`, `Tab`, `ShiftTab`, `Escape`, `ArrowUp`, `ArrowDown`,
+`ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Backspace`, `Delete` — one token
+or a comma-separated sequence (max 32). Unknown/blank tokens are a USAGE refusal (exit 1).
+
+```
+# One trusted key press (each is a single invocation; focus state is read by the tester's DOM read)
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key Enter
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key Space
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key Tab
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key ShiftTab
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key Escape
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key ArrowDown
+
+# Sequence in one bounded process (Tab x2 then Shift+Tab; max 32 keys, -SettleMs between keys)
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key "Tab,Tab,ShiftTab"
+
+# Text entry into the focused editable (Input.insertText; literal -Text, max 256 chars, no CR/LF/TAB)
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Type -Text "zzzz-nothing"
+
+# Select the DevTools page target by title (case-insensitive substring) when several are open
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -Action Press -Key Tab -CdpPort 9334 -TargetTitle "spec3470"
+
+# Hermetic self-test (key plan, sequences, CDP wire shape, target selection, format, guards, no seam, ASCII)
+powershell -File .opencode/tests/settings/keyboard-drive.ps1 -SelfTest
+```
+
+- **Target selection is fail-closed:** non-blank `page`/`webview` targets only (`about:blank`,
+  `devtools://` and service workers are excluded); with zero or multiple matches the tool REFUSES
+  (`target-not-found` / `target-ambiguous`) instead of guessing. The result echoes `TARGET_TITLE`
+  and `TARGET_URL` so the receipt names the page driven.
+- **Result contract:** ONE `key=value` line on stdout —
+  `OK=true ACTION=Press KEYS=Enter EVENTS_SENT=2 EVENTS_EXPECTED=2 CDP_PORT=9334 TARGET_TITLE=[...] TARGET_URL=[...]`.
+  Refusals / usage / failed drives read `OK=false RESULT=REFUSED|USAGE|FAILED_DRIVE ACTION=... REASON=... STATE=[...]`
+  (plus `PREREQUISITE=WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>` on a
+  REFUSED line).
+- **Exit codes:** `0` OK; `1` USAGE (`usage-key-empty`, `usage-key-unknown`, `usage-key-empty-token`,
+  `usage-key-sequence-too-long`, `usage-text-empty`, `usage-text-too-long`,
+  `usage-text-control-char`, `usage-port-invalid`, `usage-timeout-invalid`,
+  `usage-settle-invalid`); `2` REFUSED (`cdp-unreachable`, `target-not-found`,
+  `target-ambiguous`, `connect-failed`, `cdp-module-missing`, or `-SelfTest` failure); `3`
+  FAILED_DRIVE (`key-dispatch-failed`, `text-insert-failed` — the DevTools command answered with
+  an error, so the input was not delivered).
+- **Bounds:** `-TimeoutMs` 100..60000 (default 5000), `-SettleMs` 0..1000 between sequence keys
+  (default 40), `-Text` max 256 characters.
+- **Failure modes / remedies:** `cdp-unreachable` → the app was launched without
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`; restart the env with the `-EnvVar` above.
+  `target-not-found` → a blank/booting webview (`about:blank` is excluded — wait for first paint)
+  or a wrong `-TargetTitle`. `target-ambiguous` → pass a narrower `-TargetTitle` (e.g. the env
+  title substring). `key-dispatch-failed` → the DevTools target closed or the command errored;
+  re-read the DOM and retry. The instrument never mutates OS focus and never falls back to
+  synthetic trusted=false events — a missing precondition is a REFUSAL, never a silent no-op.
+
 ### Typical agent workflow
 
 ```

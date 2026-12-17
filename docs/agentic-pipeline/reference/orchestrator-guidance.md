@@ -293,6 +293,8 @@ uniform refusal to be reproduced and the cause distinction to come from an out-o
 never a per-cause detail behind a contract that requires one response. When several failing rows report
 one code, independent causes must be ruled out before a single fix is declared.
 
+**A delegated Fix Plan step is executed and recorded before the tester is dispatched (G-637).** When a Fix Plan step names another role's action — routing an instrument gap to the Toolsmith or Machinist, asking for a permission change, amending a posted record — nothing dispatches it by itself. Re-read the posted Fix Plan's delegated steps before a rework round, run each one (`dispatch` naming this issue, `set-permission`, the artifact read), and close it only on a recorded event or a tree read; a step still unexecuted at round end is a round-boundary blocker, never carried as a plan line. A step whose named action cannot reach its artifact is replaced by one that can (the posted plan is append-only: a `Status` amendment, not `update-plan`), and an instrument gap already carried a round is routed under G-180 rather than re-tested.
+
 **Never narrow an AC on a failed drive (G-583).** A tester that could not drive one lever has shown
 that lever is wrong, not that the capability is absent. Return the plan for a re-drive with the
 enumerated levers in the brief; an amendment is the Product Owner's, supported by the full enumeration.

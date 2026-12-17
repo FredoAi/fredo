@@ -15704,6 +15704,107 @@ Test-Script "overlay-evidence: INPUT union offset follows the pointer width, ABI
   return "overlay-evidence: union offset emitted for the pointer width, ABI asserted + enforced, read-back probe shipped (#3295)"
 }
 
+# --- Settings keyboard-drive instrument (Spec #3470 ST-7) --------------------
+# The Q-5/Q-18 live keyboard-evidence gap: `tauri_webview_keyboard` synthetic events are
+# untrusted (no native Enter/Space default action, no Tab traversal) and the standalone
+# OS SendInput action carries no target/focus premise. The committed instrument drives the
+# WebView2 DevTools input pipeline (`Input.dispatchKeyEvent` / `Input.insertText`) over
+# `.opencode/scripts/fredo-cdp.psm1`. These pins assert its hermetic self-test, the closed
+# action/key surface + no write-and-execute seam, the deterministic USAGE refusal arms, and
+# the skill that documents it (principle 9).
+
+Test-Script "keyboard-drive: -SelfTest passes (key map, sequences, CDP wire shape, target selection, format, guards, no seam, ASCII)" {
+  $out = & powershell -NoProfile -File ".opencode/tests/settings/keyboard-drive.ps1" -SelfTest 2>&1
+  $code = $LASTEXITCODE
+  $text = if ($out -is [array]) { $out -join "`n" } else { "$out" }
+  if ($code -ne 0) { throw "keyboard-drive self-test failed (exit ${code}): $text" }
+  if ($text -notmatch 'SELFTEST: PASS') { throw "keyboard-drive self-test did not report PASS: $text" }
+  return "keyboard-drive self-test passes"
+}
+
+Test-Script "keyboard-drive: closed action/key set, named DevTools method + launch prerequisite, no free-form code seam" {
+  $src = Get-Content ".opencode/tests/settings/keyboard-drive.ps1" -Raw
+  if ($src -notmatch [regex]::Escape("ValidateSet('Press', 'Type', 'SelfTest')")) {
+    throw "keyboard-drive lacks the closed action ValidateSet"
+  }
+  foreach ($needle in @(
+    'function Get-KeyDescriptor',
+    'Input.dispatchKeyEvent',
+    'Input.insertText',
+    'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',
+    'fredo-cdp.psm1',
+    "'ShiftTab'"
+  )) {
+    if ($src -notmatch [regex]::Escape($needle)) { throw "keyboard-drive is missing its contract token: $needle" }
+  }
+  $seams = @(
+    '\bInvoke-Expression\b',
+    '\bInvoke-Command\b',
+    '\bStart-Process\b',
+    '\bScriptBlock\b',
+    '\biex\b',
+    '(?m)^\s*\[(string|string\[\])\]\s*\$(Script|Expression|Code|Command)\b'
+  )
+  foreach ($s in $seams) {
+    if ($src -match $s) { throw "keyboard-drive declares a free-form execution seam ($s)" }
+  }
+  if ($src -notmatch [regex]::Escape("Import-Module `$script:ModulePath")) {
+    throw "keyboard-drive does not import the shared fredo-cdp.psm1 client"
+  }
+  if ($src -match [regex]::Escape('Runtime.evaluate')) {
+    throw "keyboard-drive evaluates JS (it is an input-only instrument)"
+  }
+  # NON-VACUITY: the seam patterns must fire on a real seam.
+  $probe = "Invoke-Expression `$x`nStart-Process foo"
+  $caught = $false
+  foreach ($s in $seams) { if ($probe -match $s) { $caught = $true } }
+  if (-not $caught) { throw "the free-form-seam patterns do not fire on a real seam (vacuous pin)" }
+  return "keyboard-drive: closed actions/keys, Input.dispatchKeyEvent via fredo-cdp.psm1, launch prerequisite named, no free-form seam"
+}
+
+Test-Script "keyboard-drive: USAGE refusals are deterministic and happen before any DevTools contact" {
+  $out1 = & powershell -NoProfile -File ".opencode/tests/settings/keyboard-drive.ps1" -Action Press -Key Bogus 2>&1
+  $code1 = $LASTEXITCODE
+  $text1 = if ($out1 -is [array]) { $out1 -join "`n" } else { "$out1" }
+  $global:LASTEXITCODE = 0
+  if ($code1 -ne 1) { throw "unknown key should exit 1, got ${code1}: $text1" }
+  if ($text1 -notmatch 'REASON=usage-key-unknown') { throw "unknown key did not refuse with usage-key-unknown: $text1" }
+  if ($text1 -notmatch '^OK=false RESULT=USAGE ') { throw "unknown key receipt is not OK=false RESULT=USAGE: $text1" }
+  if (($text1 -split "`n").Count -ne 1) { throw "unknown key receipt is not one line: $text1" }
+
+  $out2 = & powershell -NoProfile -File ".opencode/tests/settings/keyboard-drive.ps1" -Action Type 2>&1
+  $code2 = $LASTEXITCODE
+  $text2 = if ($out2 -is [array]) { $out2 -join "`n" } else { "$out2" }
+  $global:LASTEXITCODE = 0
+  if ($code2 -ne 1) { throw "empty text should exit 1, got ${code2}: $text2" }
+  if ($text2 -notmatch 'REASON=usage-text-empty') { throw "empty text did not refuse with usage-text-empty: $text2" }
+
+  $out3 = & powershell -NoProfile -File ".opencode/tests/settings/keyboard-drive.ps1" -Action Press -Key Enter -CdpPort 0 2>&1
+  $code3 = $LASTEXITCODE
+  $text3 = if ($out3 -is [array]) { $out3 -join "`n" } else { "$out3" }
+  $global:LASTEXITCODE = 0
+  if ($code3 -ne 1) { throw "port 0 should exit 1, got ${code3}: $text3" }
+  if ($text3 -notmatch 'REASON=usage-port-invalid') { throw "port 0 did not refuse with usage-port-invalid: $text3" }
+
+  return "keyboard-drive: unknown key / empty text / invalid port each exit 1 with one-line USAGE receipt"
+}
+
+Test-Script "dev-environment skill documents the keyboard-drive instrument (invocation, prerequisite, failure modes)" {
+  $src = Get-Content ".opencode/skills/dev-environment/SKILL.md" -Raw
+  foreach ($needle in @(
+    '.opencode/tests/settings/keyboard-drive.ps1',
+    'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=',
+    'cdp-unreachable',
+    'target-ambiguous',
+    'Input.dispatchKeyEvent',
+    '-Action Press -Key',
+    '-SelfTest'
+  )) {
+    if ($src -notmatch [regex]::Escape($needle)) { throw "dev-environment skill is missing keyboard-drive documentation: $needle" }
+  }
+  return "dev-environment skill documents keyboard-drive invocation, DevTools prerequisite and failure modes"
+}
+
 # --- PostgreSQL credential/port resolver (G-375 / M-TELEMETRY-HELPER) --------
 # The sanctioned telemetry read could not authenticate against a managed cluster
 # for six consecutive rounds because the keychain read had no committed home, so
