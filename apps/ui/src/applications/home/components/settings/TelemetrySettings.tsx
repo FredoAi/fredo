@@ -1,20 +1,60 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Box,
   Button,
   Card,
   chakra,
-  Dialog,
   HStack,
+  Icon,
   Separator,
   Switch,
   Text,
 } from '@chakra-ui/react';
-import { LuTrash2, LuTriangleAlert } from 'react-icons/lu';
+import { LuTrash2 } from 'react-icons/lu';
 import { adapterBridge } from '../../../../shared/utils/adapterBridge';
-import { settingsService } from '../../../../applications/settings';
+import { settingsService, type SettingsWriteResult } from '../../../../applications/settings';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  settingsWriteErrorText,
+  useSettingsWrite,
+  type SettingsWriteStatus,
+} from '../../../../applications/settings/useSettingsWrite';
+import {
+  SETTINGS_SECTION_RESET_LABEL,
+  SettingsDestructiveConfirm,
+  SettingsResetButton,
+  SettingsSettingRow,
+} from '../../../../applications/settings-app/components/SettingsSectionPrimitives';
+import {
+  SettingsLoadingSkeleton,
+  SettingsStatusRegion,
+} from '../../../../applications/settings-app/components/SettingsSectionStates';
+import { selectRecipeWith } from '../../../../shared/utils/selectStyles';
 
-// ── Types ──────────────────────────────────────────────────────────────────────
+/**
+ * TelemetrySettings — Agent & data → Telemetry (Spec #3488 ST-4).
+ *
+ * Reworked around the shipped Settings contract:
+ *  - a loading skeleton (`telemetry-settings-loading`) instead of rendering
+ *    nothing while the six persisted keys load;
+ *  - ONE `useSettingsWrite` controller whose `source` is a
+ *    `TelemetrySettingSource`, so every write (toggle, select, reset, purge)
+ *    renders `Saving…` / `Saved` / the verbatim error at the failing control
+ *    and announces the outcome in one persistently mounted live region
+ *    (`settings-telemetry-status`);
+ *  - per-control default resets (`telemetry-<source>-reset`) and one section
+ *    default reset (`settings-telemetry-reset-section`, confirmed, reversible,
+ *    never purges);
+ *  - the purge confirmation through the shared `SettingsDestructiveConfirm`
+ *    primitive (irreversible → acknowledgement required, initial focus Cancel,
+ *    focus returns to the purge trigger).
+ *
+ * Non-goals preserved: the six keys/defaults/serialization, the backend
+ * commands and payloads, the `!enabled` / `!metricsEnabled` /
+ * `!loggingEnabled` disabled-child logic, the compact stats line, and the
+ * `Card.Root` section body. A section default-reset never calls
+ * `telemetry_purge`; the purge action never counts as a default-reset.
+ */
 
 interface TelemetryStats {
   spanCount: number;
@@ -45,6 +85,64 @@ const LEVEL_OPTIONS = [
   { value: 'ERROR', label: 'ERROR' },
 ] as const;
 
+/** The select chrome — the ONE shared token recipe (`selectStyles.ts`), never NativeSelect. */
+const selectStyles = selectRecipeWith({
+  width: 'auto',
+  p: 2,
+});
+
+/** Controller `source` ids (Names Block — `TelemetrySettingSource`). */
+export type TelemetrySettingSource =
+  | 'tracingEnabled'
+  | 'metricsEnabled'
+  | 'loggingEnabled'
+  | 'loggingLevel'
+  | 'retentionDays'
+  | 'aggregationWindow'
+  | 'purge'
+  | 'resetSection';
+
+/** The six persisted controls (the value-bearing sources). */
+type TelemetryControlSource = Exclude<TelemetrySettingSource, 'purge' | 'resetSection'>;
+
+interface TelemetryValues {
+  tracingEnabled: boolean;
+  metricsEnabled: boolean;
+  loggingEnabled: boolean;
+  loggingLevel: string;
+  retentionDays: string;
+  aggregationWindow: string;
+}
+
+/** Defaults + persisted keys — frozen literals (byte-unchanged by this slice). */
+const TELEMETRY_DEFAULTS: TelemetryValues = {
+  tracingEnabled: true,
+  metricsEnabled: true,
+  loggingEnabled: true,
+  loggingLevel: 'INFO',
+  retentionDays: '7',
+  aggregationWindow: '60',
+};
+
+const SETTING_KEYS: Record<TelemetryControlSource, string> = {
+  tracingEnabled: 'tracing.enabled',
+  metricsEnabled: 'tracing.metrics_enabled',
+  loggingEnabled: 'tracing.logging_enabled',
+  loggingLevel: 'tracing.logging_level',
+  retentionDays: 'tracing.retention_days',
+  aggregationWindow: 'tracing.metrics_aggregation_s',
+};
+
+/** The composed section-reset write order (the first control is the attribution fallback). */
+const CONTROL_ORDER: readonly TelemetryControlSource[] = [
+  'tracingEnabled',
+  'metricsEnabled',
+  'loggingEnabled',
+  'retentionDays',
+  'loggingLevel',
+  'aggregationWindow',
+];
+
 // ── Helpers ─────────────────────────────────────────────────────────────────────
 
 function formatBytes(bytes: number): string {
@@ -54,22 +152,131 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Same string/Error/String rule as `settingsService.set`. */
+function writeErrorMessage(error: unknown): string {
+  return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
+}
+
+/** Per-control error/feedback props: exactly ONE of `error` / `feedback`, attributed by `source`. */
+function controlMessages(
+  status: SettingsWriteStatus,
+  source: string | null,
+  error: string | null,
+  expected: TelemetrySettingSource,
+): { error?: string; feedback?: string } {
+  if (status === 'error' && source === expected && error !== null) {
+    return { error: settingsWriteErrorText(error) };
+  }
+  if (source === expected && status === 'saving') {
+    return { feedback: SETTINGS_SAVING_FEEDBACK };
+  }
+  if (source === expected && status === 'saved') {
+    return { feedback: SETTINGS_SAVED_FEEDBACK };
+  }
+  return {};
+}
+
+/** The three toggle controls (Ark's hidden checkbox input needs a remount to resync). */
+type TelemetryToggleSource = 'tracingEnabled' | 'metricsEnabled' | 'loggingEnabled';
+
+function isToggleSource(source: TelemetryControlSource): source is TelemetryToggleSource {
+  return (
+    source === 'tracingEnabled' ||
+    source === 'metricsEnabled' ||
+    source === 'loggingEnabled'
+  );
+}
+
+/** Return a copy of `values` with ONE control set to `next`. */
+function applyControlValue(
+  values: TelemetryValues,
+  source: TelemetryControlSource,
+  next: boolean | string,
+): TelemetryValues {
+  switch (source) {
+    case 'tracingEnabled':
+      return { ...values, tracingEnabled: Boolean(next) };
+    case 'metricsEnabled':
+      return { ...values, metricsEnabled: Boolean(next) };
+    case 'loggingEnabled':
+      return { ...values, loggingEnabled: Boolean(next) };
+    case 'loggingLevel':
+      return { ...values, loggingLevel: String(next) };
+    case 'retentionDays':
+      return { ...values, retentionDays: String(next) };
+    case 'aggregationWindow':
+      return { ...values, aggregationWindow: String(next) };
+    default:
+      return values;
+  }
+}
+
+/** Invoke a backend command, then persist the setting — a failure at either step is a failed write. */
+async function invokeThenSet(
+  command: string,
+  args: Record<string, unknown>,
+  key: string,
+  value: string,
+): Promise<SettingsWriteResult> {
+  try {
+    await adapterBridge.invoke(command, args);
+  } catch (error) {
+    return { ok: false, error: writeErrorMessage(error) };
+  }
+  return settingsService.set(key, value);
+}
+
+/** The SAME persistence path a normal edit takes for each control. */
+async function writeSettingValue(
+  source: TelemetryControlSource,
+  value: boolean | string,
+): Promise<SettingsWriteResult> {
+  const key = SETTING_KEYS[source];
+  const serialized = String(value);
+  if (source === 'retentionDays' || source === 'aggregationWindow') {
+    return settingsService.set(key, serialized);
+  }
+  if (source === 'tracingEnabled') {
+    return invokeThenSet('telemetry_toggle', { enabled: Boolean(value) }, key, serialized);
+  }
+  if (source === 'metricsEnabled') {
+    return invokeThenSet('telemetry_metrics_toggle', { enabled: Boolean(value) }, key, serialized);
+  }
+  if (source === 'loggingEnabled') {
+    return invokeThenSet('telemetry_logging_toggle', { enabled: Boolean(value) }, key, serialized);
+  }
+  return invokeThenSet('telemetry_logging_set_level', { level: String(value) }, key, serialized);
+}
+
 // ── Component ───────────────────────────────────────────────────────────────────
 
 export const TelemetrySettings: React.FC = () => {
-  const [enabled, setEnabled] = useState(true);
-  const [metricsEnabled, setMetricsEnabled] = useState(true);
-  const [aggregationWindow, setAggregationWindow] = useState('60');
-  const [retentionDays, setRetentionDays] = useState('7');
-  const [stats, setStats] = useState<TelemetryStats>({ spanCount: 0, metricPointCount: 0, logCount: 0, storageBytes: 0 });
-  const [toggling, setToggling] = useState(false);
-  const [metricsToggling, setMetricsToggling] = useState(false);
-  const [loggingEnabled, setLoggingEnabled] = useState(true);
-  const [loggingLevel, setLoggingLevel] = useState('INFO');
-  const [loggingToggling, setLoggingToggling] = useState(false);
-  const [purging, setPurging] = useState(false);
+  const [values, setValues] = useState<TelemetryValues>({ ...TELEMETRY_DEFAULTS });
+  const persistedRef = useRef<TelemetryValues>({ ...TELEMETRY_DEFAULTS });
+  // Ark's Switch.HiddenInput is an uncontrolled `defaultChecked` input while the
+  // root is controlled: a value change that did NOT come from the user's own
+  // click on that input (a failed write reverted, a reset, a section reset)
+  // leaves the native checkbox out of sync. Bumping this epoch remounts the
+  // three Switch roots so each hidden input's defaultChecked matches the
+  // controlled value again (R-1.3 / R-1.1).
+  const [switchEpoch, setSwitchEpoch] = useState(0);
+  const [stats, setStats] = useState<TelemetryStats>({
+    spanCount: 0,
+    metricPointCount: 0,
+    logCount: 0,
+    storageBytes: 0,
+  });
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [showPurgeDialog, setShowPurgeDialog] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [sectionFailure, setSectionFailure] = useState<{
+    source: TelemetryControlSource;
+    error: string;
+  } | null>(null);
+  const purgeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const { status, error, source, run } = useSettingsWrite();
 
   /** Fetch span count + storage statistics. */
   const refreshStats = useCallback(async () => {
@@ -83,108 +290,199 @@ export const TelemetrySettings: React.FC = () => {
 
   // On mount: read persisted settings + fetch stats
   useEffect(() => {
-    (async () => {
+    let cancelled = false;
+    void (async () => {
       try {
-        const [enabledVal, metricsEnabledVal, aggregationVal, retentionVal, loggingEnabledVal, loggingLevelVal] = await Promise.all([
-          settingsService.get<boolean>('tracing.enabled', true, (raw) => raw === 'true'),
-          settingsService.get<boolean>('tracing.metrics_enabled', true, (raw) => raw === 'true'),
-          settingsService.get<string>('tracing.metrics_aggregation_s', '60'),
-          settingsService.get<string>('tracing.retention_days', '7'),
-          settingsService.get<boolean>('tracing.logging_enabled', true, (raw) => raw === 'true'),
-          settingsService.get<string>('tracing.logging_level', 'INFO'),
+        const [
+          tracingVal,
+          metricsVal,
+          loggingVal,
+          levelVal,
+          retentionVal,
+          aggregationVal,
+        ] = await Promise.all([
+          settingsService.get<boolean>(
+            SETTING_KEYS.tracingEnabled,
+            TELEMETRY_DEFAULTS.tracingEnabled,
+            (raw) => raw === 'true',
+          ),
+          settingsService.get<boolean>(
+            SETTING_KEYS.metricsEnabled,
+            TELEMETRY_DEFAULTS.metricsEnabled,
+            (raw) => raw === 'true',
+          ),
+          settingsService.get<boolean>(
+            SETTING_KEYS.loggingEnabled,
+            TELEMETRY_DEFAULTS.loggingEnabled,
+            (raw) => raw === 'true',
+          ),
+          settingsService.get<string>(
+            SETTING_KEYS.loggingLevel,
+            TELEMETRY_DEFAULTS.loggingLevel,
+          ),
+          settingsService.get<string>(
+            SETTING_KEYS.retentionDays,
+            TELEMETRY_DEFAULTS.retentionDays,
+          ),
+          settingsService.get<string>(
+            SETTING_KEYS.aggregationWindow,
+            TELEMETRY_DEFAULTS.aggregationWindow,
+          ),
         ]);
-        setEnabled(enabledVal);
-        setMetricsEnabled(metricsEnabledVal);
-        setAggregationWindow(aggregationVal);
-        setRetentionDays(retentionVal);
-        setLoggingEnabled(loggingEnabledVal);
-        setLoggingLevel(loggingLevelVal);
+        if (cancelled) return;
+        const loaded: TelemetryValues = {
+          tracingEnabled: tracingVal,
+          metricsEnabled: metricsVal,
+          loggingEnabled: loggingVal,
+          loggingLevel: levelVal,
+          retentionDays: retentionVal,
+          aggregationWindow: aggregationVal,
+        };
+        persistedRef.current = loaded;
+        setValues(loaded);
       } catch {
         // defaults already set
       }
+      if (cancelled) return;
       await refreshStats();
-      setLoadingInitial(false);
+      if (!cancelled) setLoadingInitial(false);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [refreshStats]);
 
-  /** Handle toggle switch change. */
-  const handleToggle = async (checked: boolean) => {
-    setToggling(true);
-    try {
-      await adapterBridge.invoke('telemetry_toggle', { enabled: checked });
-      await settingsService.set('tracing.enabled', String(checked));
-      setEnabled(checked);
-    } catch {
-      // IPC unavailable — revert
-    } finally {
-      setToggling(false);
-    }
-  };
+  /**
+   * Commit ONE control: optimistic visible state, write through the shared
+   * controller, persist the baseline on success or revert the optimistic value
+   * to the previously persisted one on failure (R-1.1, R-1.3, R-3.3).
+   */
+  const commitControl = useCallback(
+    (controlSource: TelemetryControlSource, next: boolean | string, resyncSwitches = false) => {
+      const previous = persistedRef.current[controlSource];
+      if (next === previous) return;
+      setValues((prev) => applyControlValue(prev, controlSource, next));
+      void run(
+        () => writeSettingValue(controlSource, next),
+        controlSource,
+      ).then((result) => {
+        if (result.ok) {
+          persistedRef.current = applyControlValue(persistedRef.current, controlSource, next);
+          if (resyncSwitches && isToggleSource(controlSource)) {
+            setSwitchEpoch((epoch) => epoch + 1);
+          }
+        } else {
+          setValues((prev) =>
+            applyControlValue(prev, controlSource, persistedRef.current[controlSource]),
+          );
+          if (isToggleSource(controlSource)) {
+            setSwitchEpoch((epoch) => epoch + 1);
+          }
+        }
+      });
+    },
+    [run],
+  );
 
-  /** Handle metrics toggle switch change. */
-  const handleMetricsToggle = async (checked: boolean) => {
-    setMetricsToggling(true);
-    try {
-      await adapterBridge.invoke('telemetry_metrics_toggle', { enabled: checked });
-      await settingsService.set('tracing.metrics_enabled', String(checked));
-      setMetricsEnabled(checked);
-    } catch {
-      // IPC unavailable — revert
-    } finally {
-      setMetricsToggling(false);
-    }
-  };
+  /**
+   * Section reset: write all six defaults in ONE composed pass (one controller
+   * run, `source='resetSection'`). Never purges. On failure the non-default
+   * values stay visible; the error is attributed to the first failing control.
+   */
+  const handleSectionReset = useCallback(() => {
+    let failedSource: TelemetryControlSource | null = null;
+    void run(async () => {
+      for (const controlSource of CONTROL_ORDER) {
+        const result = await writeSettingValue(controlSource, TELEMETRY_DEFAULTS[controlSource]);
+        if (!result.ok) {
+          failedSource = controlSource;
+          return result;
+        }
+      }
+      return { ok: true };
+    }, 'resetSection').then((result) => {
+      if (result.ok) {
+        setSectionFailure(null);
+        const restored: TelemetryValues = { ...TELEMETRY_DEFAULTS };
+        persistedRef.current = restored;
+        setValues(restored);
+        setSwitchEpoch((epoch) => epoch + 1);
+      } else {
+        setSectionFailure({
+          source: failedSource ?? 'tracingEnabled',
+          error: result.error,
+        });
+      }
+    });
+  }, [run]);
 
-  /** Handle logging toggle switch change. */
-  const handleLoggingToggle = async (checked: boolean) => {
-    setLoggingToggling(true);
-    try {
-      await adapterBridge.invoke('telemetry_logging_toggle', { enabled: checked });
-      await settingsService.set('tracing.logging_enabled', String(checked));
-      setLoggingEnabled(checked);
-    } catch {
-      // IPC unavailable — revert
-    } finally {
-      setLoggingToggling(false);
-    }
-  };
+  /** Open the purge confirmation with a clean inline error. */
+  const openPurgeDialog = useCallback(() => {
+    setPurgeError(null);
+    setShowPurgeDialog(true);
+  }, []);
 
-  /** Handle logging level change. */
-  const handleLoggingLevelChange = async (value: string) => {
-    setLoggingLevel(value);
-    try {
-      await adapterBridge.invoke('telemetry_logging_set_level', { level: value });
-    } catch {
-      // IPC unavailable
-    }
-    await settingsService.set('tracing.logging_level', value);
-  };
-
-  /** Handle aggregation window change. */
-  const handleAggregationChange = async (value: string) => {
-    setAggregationWindow(value);
-    await settingsService.set('tracing.metrics_aggregation_s', value);
-  };
-
-  /** Handle retention days change. */
-  const handleRetentionChange = async (value: string) => {
-    setRetentionDays(value);
-    await settingsService.set('tracing.retention_days', value);
-  };
-
-  /** Handle purge confirmation — close dialog, invoke purge, refresh stats. */
-  const handlePurgeConfirm = async () => {
-    setPurging(true);
+  const closePurgeDialog = useCallback(() => {
     setShowPurgeDialog(false);
-    try {
-      await adapterBridge.invoke('telemetry_purge');
-      await refreshStats();
-    } catch {
-      // IPC unavailable
-    } finally {
-      setPurging(false);
+  }, []);
+
+  /** Purge through the shared controller (`source='purge'`); success refreshes stats and closes. */
+  const handlePurgeConfirm = useCallback(() => {
+    setPurging(true);
+    setPurgeError(null);
+    void run(async (): Promise<SettingsWriteResult> => {
+      try {
+        await adapterBridge.invoke('telemetry_purge');
+        return { ok: true };
+      } catch (purgeFailure) {
+        return { ok: false, error: writeErrorMessage(purgeFailure) };
+      }
+    }, 'purge').then(async (result) => {
+      if (result.ok) {
+        await refreshStats();
+        setPurging(false);
+        setShowPurgeDialog(false);
+      } else {
+        setPurging(false);
+        setPurgeError(settingsWriteErrorText(result.error));
+      }
+    });
+  }, [run, refreshStats]);
+
+  /** Per-control error/feedback props; a failed section reset also surfaces at its failing control. */
+  const messagesFor = (control: TelemetryControlSource): { error?: string; feedback?: string } => {
+    if (
+      status === 'error' &&
+      source === 'resetSection' &&
+      error !== null &&
+      sectionFailure?.source === control
+    ) {
+      return { error: settingsWriteErrorText(error) };
     }
+    return controlMessages(status, source, error, control);
   };
+
+  const liveMessage =
+    status === 'error' && error !== null
+      ? settingsWriteErrorText(error)
+      : status === 'saving'
+        ? SETTINGS_SAVING_FEEDBACK
+        : status === 'saved'
+          ? SETTINGS_SAVED_FEEDBACK
+          : null;
+  const liveTone: 'status' | 'alert' = status === 'error' ? 'alert' : 'status';
+
+  const savingSource = status === 'saving' ? source : null;
+  const tracingDisabled = savingSource === 'tracingEnabled';
+  const metricsDisabled = !values.tracingEnabled || savingSource === 'metricsEnabled';
+  const loggingDisabled = !values.tracingEnabled || savingSource === 'loggingEnabled';
+  const retentionDisabled = !values.tracingEnabled || savingSource === 'retentionDays';
+  const levelDisabled =
+    !values.tracingEnabled || !values.loggingEnabled || savingSource === 'loggingLevel';
+  const aggregationDisabled =
+    !values.tracingEnabled || !values.metricsEnabled || savingSource === 'aggregationWindow';
+
+  const sectionMessages = controlMessages(status, source, error, 'resetSection');
 
   return (
     <Card.Root
@@ -194,83 +492,139 @@ export const TelemetrySettings: React.FC = () => {
       borderRadius="lg"
     >
       <Card.Body display="flex" flexDirection="column" gap={4}>
-        {loadingInitial ? null : (
+        {loadingInitial ? (
+          <SettingsLoadingSkeleton
+            rows={6}
+            label="Loading telemetry settings"
+            testId="telemetry-settings-loading"
+          />
+        ) : (
           <>
             {/* ── Toggle Rows ── */}
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Tracing
-              </Text>
+            <SettingsSettingRow
+              label="Tracing"
+              {...messagesFor('tracingEnabled')}
+              errorTestId="telemetry-tracingEnabled-error"
+              feedbackTestId="telemetry-tracingEnabled-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Tracing to default"
+                  testId="telemetry-tracingEnabled-reset"
+                  disabled={
+                    values.tracingEnabled === TELEMETRY_DEFAULTS.tracingEnabled || tracingDisabled
+                  }
+                  onReset={() =>
+                    commitControl('tracingEnabled', TELEMETRY_DEFAULTS.tracingEnabled, true)
+                  }
+                />
+              }
+            >
               <Switch.Root
-                checked={enabled}
-                disabled={toggling}
-                onCheckedChange={(e) => handleToggle(e.checked)}
-                colorPalette="purple"
+                key={`settings-telemetry-tracing-${switchEpoch}`}
+                data-testid="settings-telemetry-tracing"
+                checked={values.tracingEnabled}
+                disabled={tracingDisabled}
+                onCheckedChange={(details) => commitControl('tracingEnabled', details.checked)}
+                colorPalette="accent"
                 size="md"
               >
-                <Switch.HiddenInput />
+                <Switch.HiddenInput aria-label="Tracing" />
                 <Switch.Control />
               </Switch.Root>
-            </HStack>
+            </SettingsSettingRow>
 
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Metrics
-              </Text>
+            <SettingsSettingRow
+              label="Metrics"
+              {...messagesFor('metricsEnabled')}
+              errorTestId="telemetry-metricsEnabled-error"
+              feedbackTestId="telemetry-metricsEnabled-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Metrics to default"
+                  testId="telemetry-metricsEnabled-reset"
+                  disabled={
+                    values.metricsEnabled === TELEMETRY_DEFAULTS.metricsEnabled || metricsDisabled
+                  }
+                  onReset={() =>
+                    commitControl('metricsEnabled', TELEMETRY_DEFAULTS.metricsEnabled, true)
+                  }
+                />
+              }
+            >
               <Switch.Root
-                checked={metricsEnabled}
-                disabled={metricsToggling || !enabled}
-                onCheckedChange={(e) => handleMetricsToggle(e.checked)}
-                colorPalette="purple"
+                key={`settings-telemetry-metrics-${switchEpoch}`}
+                data-testid="settings-telemetry-metrics"
+                checked={values.metricsEnabled}
+                disabled={metricsDisabled}
+                onCheckedChange={(details) => commitControl('metricsEnabled', details.checked)}
+                colorPalette="accent"
                 size="md"
               >
-                <Switch.HiddenInput />
+                <Switch.HiddenInput aria-label="Metrics" />
                 <Switch.Control />
               </Switch.Root>
-            </HStack>
+            </SettingsSettingRow>
 
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Logging
-              </Text>
+            <SettingsSettingRow
+              label="Logging"
+              {...messagesFor('loggingEnabled')}
+              errorTestId="telemetry-loggingEnabled-error"
+              feedbackTestId="telemetry-loggingEnabled-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Logging to default"
+                  testId="telemetry-loggingEnabled-reset"
+                  disabled={
+                    values.loggingEnabled === TELEMETRY_DEFAULTS.loggingEnabled || loggingDisabled
+                  }
+                  onReset={() =>
+                    commitControl('loggingEnabled', TELEMETRY_DEFAULTS.loggingEnabled, true)
+                  }
+                />
+              }
+            >
               <Switch.Root
-                checked={loggingEnabled}
-                disabled={loggingToggling || !enabled}
-                onCheckedChange={(e) => handleLoggingToggle(e.checked)}
-                colorPalette="purple"
+                key={`settings-telemetry-logging-${switchEpoch}`}
+                data-testid="settings-telemetry-logging"
+                checked={values.loggingEnabled}
+                disabled={loggingDisabled}
+                onCheckedChange={(details) => commitControl('loggingEnabled', details.checked)}
+                colorPalette="accent"
                 size="md"
               >
-                <Switch.HiddenInput />
+                <Switch.HiddenInput aria-label="Logging" />
                 <Switch.Control />
               </Switch.Root>
-            </HStack>
+            </SettingsSettingRow>
 
             <Separator borderColor="border.default" />
 
             {/* ── Config Rows ── */}
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Retention
-              </Text>
+            <SettingsSettingRow
+              label="Retention"
+              {...messagesFor('retentionDays')}
+              errorTestId="telemetry-retentionDays-error"
+              feedbackTestId="telemetry-retentionDays-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Retention to default"
+                  testId="telemetry-retentionDays-reset"
+                  disabled={
+                    values.retentionDays === TELEMETRY_DEFAULTS.retentionDays || retentionDisabled
+                  }
+                  onReset={() =>
+                    commitControl('retentionDays', TELEMETRY_DEFAULTS.retentionDays)
+                  }
+                />
+              }
+            >
               <chakra.select
+                {...selectStyles}
+                data-testid="settings-telemetry-retention"
                 aria-label="Retention"
-                value={retentionDays}
-                onChange={(e) => handleRetentionChange(e.currentTarget.value)}
-                disabled={!enabled}
-                width="auto"
-                p={2}
-                borderRadius="md"
-                bg="var(--card-bg)"
-                border="1px solid"
-                borderColor="var(--border-color)"
-                color="var(--text-primary)"
-                fontSize="sm"
-                fontWeight="500"
-                cursor="pointer"
-                transition="all 0.2s"
-                _disabled={{ color: 'fg.subtle', cursor: 'not-allowed' }}
-                _hover={{ borderColor: 'var(--accent-primary)' }}
-                _focus={{ outline: 'none', borderColor: 'var(--accent-primary)', boxShadow: '0 0 0 1px var(--accent-primary)' }}
+                value={values.retentionDays}
+                onChange={(e) => commitControl('retentionDays', e.currentTarget.value)}
+                disabled={retentionDisabled}
               >
                 {RETENTION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -278,31 +632,33 @@ export const TelemetrySettings: React.FC = () => {
                   </option>
                 ))}
               </chakra.select>
-            </HStack>
+            </SettingsSettingRow>
 
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Min Log Level
-              </Text>
+            <SettingsSettingRow
+              label="Min Log Level"
+              {...messagesFor('loggingLevel')}
+              errorTestId="telemetry-loggingLevel-error"
+              feedbackTestId="telemetry-loggingLevel-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Min Log Level to default"
+                  testId="telemetry-loggingLevel-reset"
+                  disabled={
+                    values.loggingLevel === TELEMETRY_DEFAULTS.loggingLevel || levelDisabled
+                  }
+                  onReset={() =>
+                    commitControl('loggingLevel', TELEMETRY_DEFAULTS.loggingLevel)
+                  }
+                />
+              }
+            >
               <chakra.select
+                {...selectStyles}
+                data-testid="settings-telemetry-log-level"
                 aria-label="Min Log Level"
-                value={loggingLevel}
-                onChange={(e) => handleLoggingLevelChange(e.currentTarget.value)}
-                disabled={!enabled || !loggingEnabled}
-                width="auto"
-                p={2}
-                borderRadius="md"
-                bg="var(--card-bg)"
-                border="1px solid"
-                borderColor="var(--border-color)"
-                color="var(--text-primary)"
-                fontSize="sm"
-                fontWeight="500"
-                cursor="pointer"
-                transition="all 0.2s"
-                _disabled={{ color: 'fg.subtle', cursor: 'not-allowed' }}
-                _hover={{ borderColor: 'var(--accent-primary)' }}
-                _focus={{ outline: 'none', borderColor: 'var(--accent-primary)', boxShadow: '0 0 0 1px var(--accent-primary)' }}
+                value={values.loggingLevel}
+                onChange={(e) => commitControl('loggingLevel', e.currentTarget.value)}
+                disabled={levelDisabled}
               >
                 {LEVEL_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -310,31 +666,34 @@ export const TelemetrySettings: React.FC = () => {
                   </option>
                 ))}
               </chakra.select>
-            </HStack>
+            </SettingsSettingRow>
 
-            <HStack justify="space-between" align="center">
-              <Text fontSize="sm" fontWeight="500" color="fg.default">
-                Aggregation
-              </Text>
+            <SettingsSettingRow
+              label="Aggregation"
+              {...messagesFor('aggregationWindow')}
+              errorTestId="telemetry-aggregationWindow-error"
+              feedbackTestId="telemetry-aggregationWindow-feedback"
+              reset={
+                <SettingsResetButton
+                  label="Reset Aggregation to default"
+                  testId="telemetry-aggregationWindow-reset"
+                  disabled={
+                    values.aggregationWindow === TELEMETRY_DEFAULTS.aggregationWindow ||
+                    aggregationDisabled
+                  }
+                  onReset={() =>
+                    commitControl('aggregationWindow', TELEMETRY_DEFAULTS.aggregationWindow)
+                  }
+                />
+              }
+            >
               <chakra.select
+                {...selectStyles}
+                data-testid="settings-telemetry-aggregation"
                 aria-label="Aggregation"
-                value={aggregationWindow}
-                onChange={(e) => handleAggregationChange(e.currentTarget.value)}
-                disabled={!enabled || !metricsEnabled}
-                width="auto"
-                p={2}
-                borderRadius="md"
-                bg="var(--card-bg)"
-                border="1px solid"
-                borderColor="var(--border-color)"
-                color="var(--text-primary)"
-                fontSize="sm"
-                fontWeight="500"
-                cursor="pointer"
-                transition="all 0.2s"
-                _disabled={{ color: 'fg.subtle', cursor: 'not-allowed' }}
-                _hover={{ borderColor: 'var(--accent-primary)' }}
-                _focus={{ outline: 'none', borderColor: 'var(--accent-primary)', boxShadow: '0 0 0 1px var(--accent-primary)' }}
+                value={values.aggregationWindow}
+                onChange={(e) => commitControl('aggregationWindow', e.currentTarget.value)}
+                disabled={aggregationDisabled}
               >
                 {AGGREGATION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -342,24 +701,29 @@ export const TelemetrySettings: React.FC = () => {
                   </option>
                 ))}
               </chakra.select>
-            </HStack>
+            </SettingsSettingRow>
 
             <Separator borderColor="border.default" />
 
             {/* ── Purge Button ── */}
             <HStack justify="flex-start">
               <Button
+                ref={purgeButtonRef}
+                type="button"
+                data-testid="settings-telemetry-purge"
                 variant="solid"
-                bg="var(--status-error)"
-                color="white"
+                bg="status.errorTint"
+                color="fg.default"
+                border="1px solid"
+                borderColor="status.errorStrong"
                 size="sm"
                 disabled={purging}
                 loading={purging}
                 loadingText="Purging…"
-                onClick={() => setShowPurgeDialog(true)}
-                _hover={{ opacity: 0.9 }}
+                onClick={openPurgeDialog}
+                _hover={{ bg: 'status.errorTint' }}
               >
-                <LuTrash2 size={14} />
+                <Icon as={LuTrash2} boxSize="3.5" aria-hidden="true" />
                 Purge All Telemetry
               </Button>
             </HStack>
@@ -372,68 +736,48 @@ export const TelemetrySettings: React.FC = () => {
               <Text>{formatBytes(stats.storageBytes)}</Text>
             </HStack>
 
-            {/* ── Purge Confirmation Dialog ── */}
-            <Dialog.Root
-              open={showPurgeDialog}
-              onOpenChange={(details) => setShowPurgeDialog(details.open)}
+            {/* ── Section default reset ── */}
+            <SettingsSettingRow
+              label="Section defaults"
+              {...sectionMessages}
+              errorTestId="telemetry-resetSection-error"
+              feedbackTestId="telemetry-resetSection-feedback"
             >
-              <Dialog.Backdrop bg="var(--overlay-bg)" backdropFilter="blur(4px)" />
-              <Dialog.Positioner>
-                <Dialog.Content
-                  bg="bg.surface"
-                  borderColor="border.default"
-                  borderWidth="1px"
-                  borderRadius="lg"
-                >
-                  <Dialog.Header>
-                    <Dialog.Title color="fg.default">
-                      <HStack gap={2}>
-                        <Box color="status.error" fontSize="lg">
-                          <LuTriangleAlert />
-                        </Box>
-                        <Text>Purge telemetry data?</Text>
-                      </HStack>
-                    </Dialog.Title>
-                  </Dialog.Header>
-                  <Dialog.Body>
-                    <Text color="fg.default">
-                      This will permanently delete all stored telemetry data including
-                      spans, metrics, and logs. This action cannot be undone.
-                    </Text>
-                  </Dialog.Body>
-                  <Dialog.Footer gap={2}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      colorPalette="gray"
-                      onClick={() => setShowPurgeDialog(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      bg="var(--status-error)"
-                      color="white"
-                      size="sm"
-                      disabled={purging}
-                      loading={purging}
-                      loadingText="Purging…"
-                      onClick={handlePurgeConfirm}
-                    >
-                      Yes, purge everything
-                    </Button>
-                  </Dialog.Footer>
-                  <Dialog.CloseTrigger
-                    position="absolute"
-                    top="8px"
-                    right="8px"
-                    color="fg.muted"
-                    onClick={() => setShowPurgeDialog(false)}
-                  />
-                </Dialog.Content>
-              </Dialog.Positioner>
-            </Dialog.Root>
+              <SettingsResetButton
+                variant="text"
+                label={SETTINGS_SECTION_RESET_LABEL}
+                testId="settings-telemetry-reset-section"
+                confirmLabel="Reset telemetry settings"
+                confirmMessage="This restores Tracing, Metrics, Logging, Retention, Min Log Level, and Aggregation to their defaults. Stored telemetry data is not deleted."
+                onReset={handleSectionReset}
+              />
+            </SettingsSettingRow>
           </>
         )}
+
+        <SettingsStatusRegion
+          testId="settings-telemetry-status"
+          tone={liveTone}
+          message={liveMessage}
+        />
+
+        <SettingsDestructiveConfirm
+          open={showPurgeDialog}
+          title="Purge telemetry data?"
+          consequence="This permanently deletes all stored telemetry data — spans, metrics, and logs. This action cannot be undone."
+          acknowledgeLabel="I understand this permanently deletes all telemetry data"
+          confirmLabel="Purge all telemetry"
+          onConfirm={handlePurgeConfirm}
+          onCancel={closePurgeDialog}
+          triggerRef={purgeButtonRef}
+          busy={purging}
+          error={purgeError ?? undefined}
+          testId="settings-telemetry-purge-confirm"
+          ackTestId="settings-telemetry-purge-confirm-ack"
+          cancelTestId="settings-telemetry-purge-confirm-cancel"
+          confirmTestId="settings-telemetry-purge-confirm-run"
+          errorTestId="settings-telemetry-purge-confirm-error"
+        />
       </Card.Body>
     </Card.Root>
   );
