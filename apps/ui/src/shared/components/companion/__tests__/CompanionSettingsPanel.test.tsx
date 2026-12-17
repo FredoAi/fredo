@@ -305,3 +305,117 @@ describe('CompanionSettingsPanel turn-on → canonical context (#2870 ST-1)', ()
     expect(screen.getByTestId('companion-state-probe').getAttribute('data-away')).toBe('false');
   });
 });
+
+// ── #3495 ST-1-RESET-FOCUS — the R-2.6 frame-contract half ────────────────────
+// R-2.6: activating a shown reset returns the value to its declared default,
+// announces it, and — because the trigger UNMOUNTS the instant the value
+// returns — moves focus to that row's OWN control (never `document.body`). F-1
+// shipped green because no suite asserted WHERE focus goes; each arm below
+// asserts the settled focus move (G-528) beside the value, the announcer
+// sentence and the trigger unmount (the engine reset lives in the `backendMode`
+// suite). Reddening mutation per arm: delete that handler's `focusRowControl(...)`
+// call → `document.activeElement === document.body`.
+
+describe('#3495 ST-1-RESET-FOCUS — the four Behavior resets move focus to the row control', () => {
+  const readyInvoke = (command: string): unknown => {
+    if (command === 'check_companion_readiness') return bothInstalled;
+    if (command === 'get_llama_server_status') {
+      return status({ running: true, healthy: true, backend: 'cpu' });
+    }
+    return undefined;
+  };
+
+  it('Show Fredo Companion reset writes the default, announces, unmounts and focuses the switch input', async () => {
+    localStorage.setItem('Fredo_companion_visible', 'false');
+    adapterBridge.setInvoke(async (command: string) => readyInvoke(command));
+    renderPanel();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Show Fredo Companion to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText('Show Fredo Companion'));
+    });
+    expect(localStorage.getItem('Fredo_companion_visible')).toBe('true');
+    expect(screen.getByTestId('companion-settings-commit-announcer')).toHaveTextContent(
+      'Show Fredo Companion set to on',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Reset Show Fredo Companion to default' }),
+    ).toBeNull();
+  });
+
+  it('Auto-return reset writes the default, announces, unmounts and focuses the idle input', async () => {
+    localStorage.setItem('Fredo_companion_idle_timeout', '120');
+    adapterBridge.setInvoke(async (command: string) => readyInvoke(command));
+    renderPanel();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Auto-return after inactivity to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        document.getElementById('companion-idle-timeout-seconds'),
+      );
+    });
+    expect(localStorage.getItem('Fredo_companion_idle_timeout')).toBe('60');
+    expect(screen.getByTestId('companion-settings-commit-announcer')).toHaveTextContent(
+      'Auto-return set to 60 s',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Reset Auto-return after inactivity to default' }),
+    ).toBeNull();
+  });
+
+  it('Sending-while-replying reset writes the default, announces, unmounts and focuses the select', async () => {
+    localStorage.setItem('Fredo_companion_send_during_reply', 'interrupt');
+    adapterBridge.setInvoke(async (command: string) => readyInvoke(command));
+    renderPanel();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Sending while Fredo is replying to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('companion-send-during-reply'));
+    });
+    expect(localStorage.getItem('Fredo_companion_send_during_reply')).toBe('queue');
+    expect(screen.getByTestId('companion-settings-commit-announcer')).toHaveTextContent(
+      'Sending while Fredo is replying set to Queue until Fredo finishes',
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'Reset Sending while Fredo is replying to default',
+      }),
+    ).toBeNull();
+  });
+
+  it('Keep-replies-open reset writes the default, announces, unmounts and focuses the grace input', async () => {
+    localStorage.setItem('Fredo_companion_reply_leave_grace_ms', '5000');
+    adapterBridge.setInvoke(async (command: string) => readyInvoke(command));
+    renderPanel();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Keep replies open after the pointer leaves to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(document.getElementById('companion-reply-leave-grace'));
+    });
+    expect(localStorage.getItem('Fredo_companion_reply_leave_grace_ms')).toBe('2000');
+    expect(screen.getByTestId('companion-settings-commit-announcer')).toHaveTextContent(
+      'Reply hold-open grace set to 2 s',
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'Reset Keep replies open after the pointer leaves to default',
+      }),
+    ).toBeNull();
+  });
+});

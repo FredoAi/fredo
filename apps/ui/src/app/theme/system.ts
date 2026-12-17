@@ -264,7 +264,14 @@ const config = defineConfig({
      *    `border.default` rail boundary, hover boundary `accent.border`, selected
      *    indicator `accent.tint` with an `accent.strong` boundary, item text
      *    `fg.default` (selected + unselected), disabled `fg.subtle`, focus ring
-     *    `accent.focusRing` (= `--accent-strong`).
+     *    `accent.focusRing` (= `--accent-strong`). How the ring is delivered: the
+     *    ring COLOUR token is mapped (`focusRingColor: 'accent.focusRing'`) on the
+     *    item's `&:has(input:focus-visible)` block; the built-in `focusRing:
+     *    'outside'` (Chakra `theme/recipes/segment-group.js:40-42`) ships the
+     *    2px/2px geometry and reads its colour from the emitted
+     *    `--focus-ring-color` var, so the mapped token is the value the painted
+     *    ring resolves (a bare `outlineColor` on the outer selector lost to the
+     *    built-in's nested `&:is(:focus, [data-focus])` re-declaration).
      *  - `slider` (Wireframe `NumberSliderField.tsx`): rail fill `bg.subtle` with
      *    a `border.default` boundary, range/thumb `accent.strong`, disabled range
      *    `fg.subtle`, focus ring `accent.focusRing`.
@@ -276,10 +283,11 @@ const config = defineConfig({
      *    `colorPalette.focusRing` (gray `#a1a1aa`) becomes `accent.focusRing`
      *    (`var(--chakra-colors-accent\.focus-ring)` = `var(--accent-strong)`).
      *
-     * Contract tokens only — no raw colour. The one var reference
-     * (`var(--border-strong)` / `var(--accent-strong)`) is the same contract
+     * Contract tokens only — no raw colour. The remaining var references
+     * (`var(--border-strong)` / `var(--accent-strong)`) are the same contract
      * boundary the `boxShadow: 'inset'` ring already drew, only recoloured (no
-     * layout change).
+     * layout change); `segmentGroup`'s ring is a full TOKEN mapping
+     * (`accent.focusRing`), not a raw var reference.
      */
     slotRecipes: {
       segmentGroup: partialSlotRecipe({
@@ -294,7 +302,16 @@ const config = defineConfig({
             '&[data-state=checked]': { color: 'fg.default' },
             _before: { bg: 'border.default' },
             _disabled: { opacity: 1, color: 'fg.subtle' },
-            '&:has(input:focus-visible)': { outlineColor: 'var(--accent-strong)' },
+            // #3495 ST-1-F3 — map the ring COLOUR onto the bridged
+            // `accent.focusRing` token (`button`/`switch` idiom) instead of a
+            // bare `outlineColor`, which the built-in card block re-declared at
+            // a higher-specificity nested selector. The built-in
+            // `focusRing: 'outside'` (Chakra `segment-group.js:40-42`) supplies
+            // the 2px/2px geometry and reads its colour from
+            // `--focus-ring-color`, so mapping the colour token here makes the
+            // emitted `--focus-ring-color: var(--chakra-colors-accent\.focus-ring)`
+            // → `var(--accent-strong)` the value the painted ring resolves.
+            '&:has(input:focus-visible)': { focusRingColor: 'accent.focusRing' },
           },
           indicator: {
             bg: 'accent.tint',
