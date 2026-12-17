@@ -730,6 +730,20 @@ The long form of the receipt rules the playbook states in one line each.
   focus was established programmatically. Keep an unresolved Tab-traversal leg a named driver
   blocker, never a product failure, and do not collapse the focus-ring row to static or unit receipts
   while the focus action can establish the state.
+- **A native-keyboard row is driven with trusted input through the committed instrument (G-639).**
+  A row whose observable is Enter/Space button activation, Tab/Shift+Tab focus traversal,
+  Escape, arrow keys or keyboard-only text entry cannot be driven by an untrusted synthetic
+  keydown (`isTrusted=false`: no native default action, no focus move) or by an OS SendInput
+  probe whose keyboard-focus premise was never read (it can report events sent with zero DOM
+  keydowns). Drive it with the committed keyboard-drive instrument (WebView2 DevTools
+  `Input.dispatchKeyEvent` over the shared CDP client, documented in the `dev-environment`
+  skill and harness-pinned), target the webview by title, and require the structured result
+  line to show the planned event count delivered. Launch the isolated env with the instrument's
+  DevTools-port prerequisite through the sanctioned dev-env lever; a `cdp-unreachable` refusal
+  is that launch-prerequisite miss, never a product FAIL. An untrusted synthetic keydown is a
+  disclosed oracle only for a row binding a handler's own decision, never a drive of native
+  activation or traversal. Where an OS probe reports events sent but zero DOM keydowns,
+  localise the failed drive to its unverified keyboard-focus premise (G-527) before concluding.
 - **The OS focus handover is a real click inside the target, not `SetForegroundWindow` (G-482).**
   On a bridge older than the focus action, `window-control.ps1 -Action Foreground` reported Win32
   `FOREGROUND_IS_TARGET=True` while the app's own `is_focused()` stayed false for an installed
