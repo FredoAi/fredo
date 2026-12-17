@@ -30,12 +30,16 @@
       sections) once.
   - **Expected:** each renders its own pane; no pane is blank; `credits-settings` is absent
     unless Credits is active (the section switch is exclusive).
-  - **Shell-chrome baseline (re-derived — the old `SaveFooter` clause was stale and could never
-    pass):** the shell renders **no** save footer on ANY section today. `SaveFooter`
-    (`SettingsSurface.tsx:85-117`) returns `null` whenever
-    `useSettingsSaveContext().saveFn` is null; its registration hook `useSettingsSave`
-    (`applications/settings/SettingsSaveContext.tsx:51`) has **zero call sites** under
-    `apps/ui/src`, and the footer carries no `data-testid` at all — so a `*save*` / `*footer*`
+  - **Shell-chrome baseline (RE-CUT by #3487 — the save footer is RETIRED, not merely hidden):** the
+    shell renders **no** save footer on ANY section, and no section registers a save function: the
+    `SaveFooter` component, `SettingsSaveProvider`, `useSettingsSave`, `useSettingsSaveContext` and
+    the `SettingsSaveContext` module are deleted (`SettingsSurface.tsx` mounts no provider and no
+    footer — `.opencode/tests/settings-save/` F-13/F-14/F-15). **Corrected in this re-cut:** the
+    earlier sentence claiming `useSettingsSave` "has **zero call sites** under `apps/ui/src`" was
+    FALSE at tip `6ad9400` — the hook had two real call sites
+    (`apps/ui/src/applications/terminal/components/TerminalSettings.tsx:55`,
+    `apps/ui/src/applications/database-client/components/DatabaseClientSettings.tsx:79`); both were
+    removed by #3487. No `data-testid*="save"` / `*="footer"` node exists, so a `*save*` / `*footer*`
     testid query reads 0 by construction, on every section, Credits included.
   - **What to assert instead (still able to fail):** on the same live visit, read on three
     sibling sections (`companion`, `apps`, `installed-apps`) **and** on `credits`:
@@ -45,11 +49,12 @@
     `<div data-testid="__probe-save-footer"><button>Save</button></div>` to the content region,
     require both counts to rise by exactly 1, remove it, re-count (G-430: a zero from a selector
     that cannot see such a node is a blind spot, not a reading).
-  - **Expected:** both counts are EQUAL across the four sections and none changes when Credits is
-    opened and closed — the chrome is shell-owned, not pane-owned. **Fails if:** Credits (or a
-    neighbour) starts rendering a save footer, the `if (!saveFn) return null;` gate is removed, or
-    one section's count differs from the others. Do not restore the old wording — it asserted a
-    footer that this tree never renders.
+  - **Expected:** both counts are 0 and EQUAL across the four sections, and none changes when
+    Credits is opened and closed — the chrome is shell-owned, not pane-owned. **Fails if:** Credits
+    (or a neighbour) starts rendering a save footer or a `Save` button, a save footer/save
+    registration is resurrected, or one section's count differs from the others. Do not restore the
+    old wording — it asserted a footer that this tree never renders (and its "zero call sites"
+    claim was false at tip `6ad9400`). Full contract: `.opencode/tests/settings-save/` F-13.
 
 ## R-3 — The webview capability surface is unchanged (the opener must not widen it)
 
