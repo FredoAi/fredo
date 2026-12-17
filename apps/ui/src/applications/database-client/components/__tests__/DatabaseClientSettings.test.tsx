@@ -1,47 +1,90 @@
 /**
- * DatabaseClientSettings tests (Spec #2950, ST-7; settings surface).
+ * DatabaseClientSettings tests (Spec #2950, ST-7; Spec #3487 ST-3 immediate
+ * apply + failure surfacing).
  *
- * Pins the `DbClientPrefs` defaults, the unified-Save delegation
- * (`useSettingsSave` — no direct save button), persistence through
- * `Fredo_dbclient_prefs`, and the range clamp.
+ * Pins the `DbClientPrefs` defaults, the range clamp, and the ST-3 immediate
+ * apply contract: each control commits through ONE shared `useSettingsWrite`
+ * controller (inputs on blur / Enter, the switch on `onCheckedChange`), the
+ * whole `Fredo_dbclient_prefs` document is persisted, a failing `save_setting`
+ * surfaces a verbatim inline error at the failing control (and in the
+ * `db-settings-status` live region), a later success clears the section error
+ * and shows `Saved` only at the issuing control, a no-op commit issues no
+ * write, and there is NO Save button.
+ *
+ * A11Y-REDUCED-MOTION corroborating pin (Q-26): the feedback text is asserted
+ * directly on the DOM after flushing only microtasks — no fake timers, no
+ * timer advance, and no transition/animation wait.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 import { DBCLIENT_PREFS_KEY } from '../../lib/storage';
-import { useSettingsSaveContext, SettingsSaveProvider } from '../../../settings/SettingsSaveContext';
+import type { DbClientPrefs } from '../../lib/types';
 import { clampPref, DatabaseClientSettings } from '../DatabaseClientSettings';
 
-function SaveProbe() {
-  const { saveFn } = useSettingsSaveContext();
-  return (
-    <button data-testid="db-settings-save-probe" onClick={() => void saveFn?.()}>
-      save
-    </button>
-  );
+const db = new Map<string, string>();
+const saved: Array<{ key: string; value: string }> = [];
+let failSave: Error | string | null = null;
+
+const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+  if (command === 'get_setting') {
+    const key = String(args?.key ?? '');
+    return db.has(key) ? db.get(key) : null;
+  }
+  if (command === 'save_setting') {
+    if (failSave !== null) throw failSave;
+    const key = String(args?.key ?? '');
+    const value = String(args?.value ?? '');
+    saved.push({ key, value });
+    db.set(key, value);
+    return 'ok';
+  }
+  return undefined;
+});
+
+/** Flush the async write/read promise chain without timers (microtasks only). */
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await Promise.resolve();
+    }
+  });
 }
 
-function renderSettings() {
-  return renderWithChakra(
-    <SettingsSaveProvider>
-      <DatabaseClientSettings />
-      <SaveProbe />
-    </SettingsSaveProvider>,
-  );
+async function renderSettings() {
+  const result = renderWithChakra(<DatabaseClientSettings />);
+  await flushAsync();
+  return result;
+}
+
+function persisted(): DbClientPrefs | null {
+  const raw = db.get(DBCLIENT_PREFS_KEY);
+  return raw === undefined ? null : (JSON.parse(raw) as DbClientPrefs);
+}
+
+function rowLimit(): HTMLInputElement {
+  return screen.getByTestId('db-settings-default-row-limit') as HTMLInputElement;
+}
+
+function pageSize(): HTMLInputElement {
+  return screen.getByTestId('db-settings-page-size') as HTMLInputElement;
 }
 
 beforeEach(() => {
+  db.clear();
+  saved.length = 0;
+  failSave = null;
   localStorage.clear();
-  // Force the localStorage fallback — no Tauri host in jsdom.
-  adapterBridge.setInvoke(async () => {
-    throw new Error('no tauri in test');
-  });
+  invoke.mockClear();
+  adapterBridge.setInvoke(invoke as never);
 });
 
 afterEach(() => {
-  localStorage.clear();
   cleanup();
+  adapterBridge.setInvoke(undefined as never);
+  localStorage.clear();
+  vi.clearAllMocks();
 });
 
 describe('clampPref', () => {
@@ -53,90 +96,339 @@ describe('clampPref', () => {
   });
 });
 
-describe('DatabaseClientSettings — defaults', () => {
-  it('renders the DbClientPrefs defaults (100 / 100 / confirm true)', async () => {
-    renderSettings();
-    await waitFor(() =>
-      expect(screen.getByTestId('db-settings-default-row-limit')).toHaveValue(100),
-    );
-    expect(screen.getByTestId('db-settings-page-size')).toHaveValue(100);
+describe('DatabaseClientSettings — defaults, wrappers and no Save button', () => {
+  it('renders the DbClientPrefs defaults (100 / 100 / confirm true) and no Save action', async () => {
+    await renderSettings();
+
+    expect(rowLimit()).toHaveValue(100);
+    expect(pageSize()).toHaveValue(100);
     expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
       'data-state',
       'checked',
     );
     expect(screen.getByTestId('dbclient-settings')).toBeInTheDocument();
-    // Spec #3048 (R-1.2): the panel heading reads the tool name, not the engine.
     const panel = screen.getByTestId('dbclient-settings');
+    // Spec #3048 (R-1.2): the panel heading reads the tool name, not the engine.
     expect(panel).toHaveTextContent('SQL Studio preferences');
     expect(panel.textContent).not.toMatch(/PostgreSQL/);
+
+    // R-3.1: no Save button anywhere in the panel.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByTestId('db-settings-save-probe')).toBeNull();
+
+    // Q-17: the preserved labels render and the live region is mounted while idle.
+    expect(screen.getByText('Default row limit')).toBeInTheDocument();
+    expect(screen.getByText('Page size')).toBeInTheDocument();
+    expect(screen.getByText('Confirm destructive statements')).toBeInTheDocument();
+    const status = screen.getByTestId('db-settings-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status.textContent).toBe('');
+  });
+
+  it('keeps the confirm-destructive Switch.Root at a 32 px minimum target (A11Y-TARGET-SIZE)', async () => {
+    await renderSettings();
+
+    const root = screen.getByTestId('db-settings-confirm-destructive');
+    expect(root).toHaveStyle({ minHeight: '32px', minWidth: '32px' });
+    expect(screen.getByTestId('db-settings-confirm-destructive-control')).toBeInTheDocument();
   });
 });
 
-describe('DatabaseClientSettings — unified save persists prefs', () => {
-  it('persists the edited row limit under Fredo_dbclient_prefs', async () => {
-    renderSettings();
-    await waitFor(() =>
-      expect(screen.getByTestId('db-settings-default-row-limit')).toHaveValue(100),
-    );
+describe('DatabaseClientSettings — immediate apply per control', () => {
+  it('commits the row limit on blur, persists the whole document and shows Saved at that control', async () => {
+    await renderSettings();
 
-    fireEvent.change(screen.getByTestId('db-settings-default-row-limit'), {
-      target: { value: '250' },
-    });
-    fireEvent.change(screen.getByTestId('db-settings-page-size'), { target: { value: '50' } });
-    fireEvent.click(screen.getByTestId('db-settings-save-probe'));
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    expect(rowLimit()).toHaveValue(250);
+    // No per-keystroke write.
+    expect(saved).toHaveLength(0);
 
-    await waitFor(() => {
-      const raw = localStorage.getItem(DBCLIENT_PREFS_KEY);
-      expect(raw).toBeTruthy();
-      expect(JSON.parse(raw as string)).toMatchObject({
-        defaultRowLimit: 250,
-        pageSize: 50,
-        confirmDestructive: true,
-      });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0].key).toBe(DBCLIENT_PREFS_KEY);
+    expect(JSON.parse(saved[0].value)).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 100,
+      confirmDestructive: true,
     });
-    expect(screen.getByTestId('db-settings-status')).toHaveTextContent('Preferences saved');
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 100,
+      confirmDestructive: true,
+    });
+
+    // Direct-DOM feedback assertion — no timers/transitions advanced.
+    const feedback = screen.getByTestId('db-settings-default-row-limit-feedback');
+    expect(feedback).toHaveAttribute('role', 'status');
+    expect(feedback.textContent).toBe('Saved');
+    expect(screen.queryByTestId('db-settings-default-row-limit-error')).toBeNull();
+    expect(screen.queryByTestId('db-settings-page-size-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-confirm-destructive-feedback')).toBeNull();
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('Saved');
   });
 
-  it('clamps an out-of-range row limit on save', async () => {
-    renderSettings();
-    await waitFor(() =>
-      expect(screen.getByTestId('db-settings-default-row-limit')).toHaveValue(100),
+  it('clears the Saved line as soon as the draft is edited (R-1.6)', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(screen.getByTestId('db-settings-default-row-limit-feedback').textContent).toBe(
+      'Saved',
     );
 
-    fireEvent.change(screen.getByTestId('db-settings-default-row-limit'), {
-      target: { value: '999999' },
-    });
-    fireEvent.click(screen.getByTestId('db-settings-save-probe'));
-
-    await waitFor(() => {
-      const raw = localStorage.getItem(DBCLIENT_PREFS_KEY);
-      expect(raw).toBeTruthy();
-      expect(JSON.parse(raw as string).defaultRowLimit).toBe(5000);
-    });
+    fireEvent.change(rowLimit(), { target: { value: '260' } });
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('');
   });
 
-  it('persists the destructive-confirm toggle', async () => {
-    renderSettings();
-    await waitFor(() =>
-      expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
-        'data-state',
-        'checked',
-      ),
+  it('commits the row limit on Enter', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '300' } });
+    fireEvent.keyDown(rowLimit(), { key: 'Enter' });
+    await flushAsync();
+
+    expect(saved).toHaveLength(1);
+    expect(persisted()?.defaultRowLimit).toBe(300);
+    expect(screen.getByTestId('db-settings-default-row-limit-feedback').textContent).toBe(
+      'Saved',
     );
+  });
+
+  it('clamps the row limit to 1..5000 and falls back to the default on blank (blur / Enter)', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '99999' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(rowLimit()).toHaveValue(5000);
+    expect(persisted()?.defaultRowLimit).toBe(5000);
+
+    fireEvent.change(rowLimit(), { target: { value: '0' } });
+    fireEvent.keyDown(rowLimit(), { key: 'Enter' });
+    await flushAsync();
+    expect(rowLimit()).toHaveValue(1);
+    expect(persisted()?.defaultRowLimit).toBe(1);
+
+    fireEvent.change(rowLimit(), { target: { value: '' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(rowLimit()).toHaveValue(100);
+    expect(persisted()?.defaultRowLimit).toBe(100);
+    expect(saved).toHaveLength(3);
+  });
+
+  it('commits the page size on Enter and blur, clamping and keeping the other fields', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(persisted()?.defaultRowLimit).toBe(250);
+
+    fireEvent.change(pageSize(), { target: { value: '75' } });
+    fireEvent.keyDown(pageSize(), { key: 'Enter' });
+    await flushAsync();
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 75,
+      confirmDestructive: true,
+    });
+    expect(screen.getByTestId('db-settings-page-size-feedback').textContent).toBe('Saved');
+    // Saved only at the issuing control.
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+
+    fireEvent.change(pageSize(), { target: { value: '99999' } });
+    fireEvent.blur(pageSize());
+    await flushAsync();
+    expect(pageSize()).toHaveValue(5000);
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 5000,
+      confirmDestructive: true,
+    });
+    expect(saved).toHaveLength(3);
+  });
+
+  it('persists the confirm-destructive switch immediately on toggle, both directions', async () => {
+    await renderSettings();
+    const root = screen.getByTestId('db-settings-confirm-destructive');
+    expect(root).toHaveAttribute('data-state', 'checked');
 
     fireEvent.click(screen.getByTestId('db-settings-confirm-destructive-control'));
-    await waitFor(() =>
-      expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
-        'data-state',
-        'unchecked',
-      ),
-    );
-    fireEvent.click(screen.getByTestId('db-settings-save-probe'));
+    await flushAsync();
 
-    await waitFor(() => {
-      const raw = localStorage.getItem(DBCLIENT_PREFS_KEY);
-      expect(raw).toBeTruthy();
-      expect(JSON.parse(raw as string).confirmDestructive).toBe(false);
+    expect(root).toHaveAttribute('data-state', 'unchecked');
+    expect(saved).toHaveLength(1);
+    expect(persisted()).toEqual({
+      defaultRowLimit: 100,
+      pageSize: 100,
+      confirmDestructive: false,
     });
+    expect(screen.getByTestId('db-settings-confirm-destructive-feedback').textContent).toBe(
+      'Saved',
+    );
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('Saved');
+
+    fireEvent.click(screen.getByTestId('db-settings-confirm-destructive-control'));
+    await flushAsync();
+
+    expect(root).toHaveAttribute('data-state', 'checked');
+    expect(saved).toHaveLength(2);
+    expect(persisted()?.confirmDestructive).toBe(true);
+  });
+
+  it('issues NO write when the committed value equals the last persisted one (R-1.7)', async () => {
+    await renderSettings();
+
+    // Unchanged blur / Enter / toggle-to-same: no write, no feedback.
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    fireEvent.keyDown(pageSize(), { key: 'Enter' });
+    await flushAsync();
+    expect(saved).toHaveLength(0);
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-page-size-feedback')).toBeNull();
+    expect(screen.getByTestId('db-settings-status').textContent).toBe('');
+
+    // One changed commit writes once; an equal re-commit does not write again.
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(saved).toHaveLength(1);
+
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(saved).toHaveLength(1);
+  });
+});
+
+describe('DatabaseClientSettings — failure surfacing and recovery', () => {
+  it('surfaces a rejected save_setting at the failing control with role="alert", verbatim text and the draft kept', async () => {
+    await renderSettings();
+    failSave = new Error('db down');
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+
+    const errorNode = screen.getByTestId('db-settings-default-row-limit-error');
+    expect(errorNode).toHaveAttribute('role', 'alert');
+    expect(errorNode).toHaveTextContent("Couldn't save this setting: db down");
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(screen.queryByTestId('db-settings-page-size-error')).toBeNull();
+    expect(screen.queryByTestId('db-settings-confirm-destructive-error')).toBeNull();
+
+    const status = screen.getByTestId('db-settings-status');
+    expect(status).toHaveAttribute('role', 'alert');
+    expect(status.textContent).toBe("Couldn't save this setting: db down");
+
+    // R-2.2: the edited draft stays in the control; the persisted document is unchanged.
+    expect(rowLimit()).toHaveValue(250);
+    expect(persisted()).toBeNull();
+    expect(saved).toHaveLength(0);
+  });
+
+  it('surfaces a failed confirm-destructive toggle at the switch control and keeps the draft', async () => {
+    await renderSettings();
+    failSave = 'forced save failure probe-3487';
+
+    fireEvent.click(screen.getByTestId('db-settings-confirm-destructive-control'));
+    await flushAsync();
+
+    const errorNode = screen.getByTestId('db-settings-confirm-destructive-error');
+    expect(errorNode).toHaveAttribute('role', 'alert');
+    expect(errorNode).toHaveTextContent(
+      "Couldn't save this setting: forced save failure probe-3487",
+    );
+    expect(screen.queryByTestId('db-settings-confirm-destructive-feedback')).toBeNull();
+    expect(screen.getByTestId('db-settings-status')).toHaveAttribute('role', 'alert');
+    expect(screen.getByTestId('db-settings-confirm-destructive')).toHaveAttribute(
+      'data-state',
+      'unchecked',
+    );
+    expect(persisted()).toBeNull();
+    expect(saved).toHaveLength(0);
+  });
+
+  it('clears the error on a later success from the same control (retryable draft)', async () => {
+    await renderSettings();
+    failSave = new Error('db down');
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(screen.getByTestId('db-settings-default-row-limit-error')).toBeInTheDocument();
+
+    failSave = null;
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+
+    expect(screen.queryByTestId('db-settings-default-row-limit-error')).toBeNull();
+    expect(screen.getByTestId('db-settings-default-row-limit-feedback').textContent).toBe(
+      'Saved',
+    );
+    const status = screen.getByTestId('db-settings-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status.textContent).toBe('Saved');
+    expect(persisted()).toEqual({
+      defaultRowLimit: 250,
+      pageSize: 100,
+      confirmDestructive: true,
+    });
+    expect(saved).toHaveLength(1);
+  });
+
+  it('clears the shared section error on a success from ANOTHER control, shows Saved only at the issuing control, and leaves the failed draft off disk (Q-11)', async () => {
+    await renderSettings();
+    failSave = new Error('db down');
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+    expect(screen.getByTestId('db-settings-default-row-limit-error')).toBeInTheDocument();
+    expect(screen.getByTestId('db-settings-status')).toHaveAttribute('role', 'alert');
+
+    failSave = null;
+    fireEvent.change(pageSize(), { target: { value: '75' } });
+    fireEvent.blur(pageSize());
+    await flushAsync();
+
+    // Section error cleared; Saved only at the issuing control.
+    expect(screen.queryByTestId('db-settings-default-row-limit-error')).toBeNull();
+    expect(screen.queryByTestId('db-settings-default-row-limit-feedback')).toBeNull();
+    expect(screen.getByTestId('db-settings-page-size-feedback').textContent).toBe('Saved');
+    const status = screen.getByTestId('db-settings-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status.textContent).toBe('Saved');
+
+    // The failed control keeps its draft; the document carries the unchanged row limit.
+    expect(rowLimit()).toHaveValue(250);
+    expect(persisted()).toEqual({
+      defaultRowLimit: 100,
+      pageSize: 75,
+      confirmDestructive: true,
+    });
+    expect(saved).toHaveLength(1);
+  });
+});
+
+describe('DatabaseClientSettings — no-transition feedback (A11Y-REDUCED-MOTION corroborating pin)', () => {
+  it('asserts the feedback text directly on the DOM after microtask settle — no timer or transition wait', async () => {
+    await renderSettings();
+
+    fireEvent.change(rowLimit(), { target: { value: '250' } });
+    fireEvent.blur(rowLimit());
+    await flushAsync();
+
+    const feedback = screen.getByTestId('db-settings-default-row-limit-feedback');
+    expect(feedback.textContent).toBe('Saved');
+    expect(feedback).toHaveAttribute('role', 'status');
+    // The feedback chrome carries no transition/animation of its own.
+    expect(feedback.style.transition).toBe('');
+    expect(feedback.style.animation).toBe('');
   });
 });
