@@ -27,6 +27,7 @@ import {
   pushTheme,
   removeInstalledApp,
 } from '@/shared/installed-apps/client';
+import { INSTALL_ACKNOWLEDGEMENT_TOKEN } from '@/shared/installed-apps/types';
 
 const invokeMock = vi.hoisted(() => ({ current: vi.fn() }));
 
@@ -55,48 +56,55 @@ afterEach(() => {
 });
 
 describe('#3147 ST-6 — client command wrappers', () => {
-  it('installPackage invokes installed_app_install with no args when the path is absent', async () => {
+  it('installPackage invokes installed_app_install with the acknowledgement token when the path is absent (Spec #3463)', async () => {
     invokeMock.current.mockResolvedValue(ENTRY);
     await expect(installPackage()).resolves.toEqual(ENTRY);
-    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_install', {});
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_install', {
+      acknowledgement: 'third-party-insecure-v1',
+    });
+    // The wire literal and the exported TS mirror are one string.
+    expect(INSTALL_ACKNOWLEDGEMENT_TOKEN).toBe('third-party-insecure-v1');
   });
 
-  it('installPackage forwards a non-blank archivePath, and treats blank as absent', async () => {
+  it('installPackage forwards a non-blank archivePath, and treats blank as absent (with the acknowledgement token)', async () => {
     invokeMock.current.mockResolvedValue(ENTRY);
     await installPackage('C:/tmp/pkg.zip');
     expect(invokeMock.current).toHaveBeenCalledWith('installed_app_install', {
       archivePath: 'C:/tmp/pkg.zip',
+      acknowledgement: 'third-party-insecure-v1',
     });
 
     invokeMock.current.mockClear();
     await installPackage('   ');
-    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_install', {});
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_install', {
+      acknowledgement: 'third-party-insecure-v1',
+    });
   });
 
-  it('installDevelopmentPackage invokes installed_app_install_development with no args when the path is absent (Spec #3241)', async () => {
+  it('installDevelopmentPackage invokes installed_app_install_development with the acknowledgement token when the path is absent (Spec #3241 / #3463)', async () => {
     const DEV_ENTRY = { ...ENTRY, mode: 'development' };
     invokeMock.current.mockResolvedValue(DEV_ENTRY);
     await expect(installDevelopmentPackage()).resolves.toEqual(DEV_ENTRY);
     expect(invokeMock.current).toHaveBeenCalledWith(
       'installed_app_install_development',
-      {},
+      { acknowledgement: 'third-party-insecure-v1' },
     );
   });
 
-  it('installDevelopmentPackage forwards a non-blank archivePath, and treats blank as absent (Spec #3241)', async () => {
+  it('installDevelopmentPackage forwards a non-blank archivePath, and treats blank as absent (with the acknowledgement token)', async () => {
     const DEV_ENTRY = { ...ENTRY, mode: 'development' };
     invokeMock.current.mockResolvedValue(DEV_ENTRY);
     await installDevelopmentPackage('C:/tmp/pkg.zip');
     expect(invokeMock.current).toHaveBeenCalledWith(
       'installed_app_install_development',
-      { archivePath: 'C:/tmp/pkg.zip' },
+      { archivePath: 'C:/tmp/pkg.zip', acknowledgement: 'third-party-insecure-v1' },
     );
 
     invokeMock.current.mockClear();
     await installDevelopmentPackage('   ');
     expect(invokeMock.current).toHaveBeenCalledWith(
       'installed_app_install_development',
-      {},
+      { acknowledgement: 'third-party-insecure-v1' },
     );
   });
 
@@ -117,11 +125,49 @@ describe('#3147 ST-6 — client command wrappers', () => {
     await expect(listInstalledApps()).rejects.toBeInstanceOf(InstalledAppsCommandError);
   });
 
-  it('openInstalledApp invokes installed_app_open with appId', async () => {
-    invokeMock.current.mockResolvedValue(undefined);
-    await openInstalledApp('dev.example.tools');
+  it('openInstalledApp invokes installed_app_open with appId only and returns the outcome (Spec #3463)', async () => {
+    invokeMock.current.mockResolvedValue('opened');
+    await expect(openInstalledApp('dev.example.tools')).resolves.toBe('opened');
     expect(invokeMock.current).toHaveBeenCalledWith('installed_app_open', {
       appId: 'dev.example.tools',
+    });
+    // Absent-key discipline: the `acknowledge` key is NOT present unless true.
+    const args = invokeMock.current.mock.calls[0][1] as Record<string, unknown>;
+    expect('acknowledge' in args).toBe(false);
+    expect(Object.keys(args)).toEqual(['appId']);
+  });
+
+  it('openInstalledApp sends acknowledge: true only when explicitly true (Spec #3463)', async () => {
+    invokeMock.current.mockResolvedValue('acknowledgement_required');
+    await expect(
+      openInstalledApp('dev.example.tools', { acknowledge: true }),
+    ).resolves.toBe('acknowledgement_required');
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_open', {
+      appId: 'dev.example.tools',
+      acknowledge: true,
+    });
+
+    // `acknowledge: false` and `{}` still omit the key — never `acknowledge: false`.
+    invokeMock.current.mockClear();
+    invokeMock.current.mockResolvedValue('opened');
+    await openInstalledApp('dev.example.tools', { acknowledge: false });
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_open', {
+      appId: 'dev.example.tools',
+    });
+    const args = invokeMock.current.mock.calls[0][1] as Record<string, unknown>;
+    expect('acknowledge' in args).toBe(false);
+
+    invokeMock.current.mockClear();
+    await openInstalledApp('dev.example.tools', {});
+    expect(invokeMock.current).toHaveBeenCalledWith('installed_app_open', {
+      appId: 'dev.example.tools',
+    });
+  });
+
+  it('openInstalledApp rejects a missing adapter result as a typed io_error', async () => {
+    invokeMock.current.mockResolvedValue(undefined);
+    await expect(openInstalledApp('dev.example.tools')).rejects.toMatchObject({
+      code: 'io_error',
     });
   });
 

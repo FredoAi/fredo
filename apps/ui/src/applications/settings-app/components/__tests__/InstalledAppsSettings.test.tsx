@@ -18,6 +18,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import type {
@@ -112,6 +113,11 @@ import {
   REMOVE_CONFIRM_LABEL,
   removalDisclosureSentence,
 } from '../RemoveInstalledAppDialog';
+import {
+  THIRD_PARTY_INSTALL_DECLINED_SENTENCE,
+  THIRD_PARTY_WARNING_BODY,
+  THIRD_PARTY_WARNING_TITLE,
+} from '@/shared/installed-apps/ThirdPartyWarningDialog';
 import { CAPABILITY_CONSENT_COPY, CAPABILITY_DECLARED_COPY } from '@/shared/installed-apps/capabilityRefusals';
 import { installedAppFailureReason } from '@/shared/installed-apps/failureReasons';
 import { INSTALL_REFUSAL_COPY } from '@/shared/installed-apps/refusals';
@@ -347,6 +353,8 @@ describe('#3147 ST-6 — install verdicts (R-3.5 recovery)', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    // Spec #3463: the warning gate runs first; acknowledge continues the flow.
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
     const refusal = await screen.findByTestId('installed-apps-refusal');
     expect(refusal).toHaveAttribute('data-refusal-code', 'no_manifest');
@@ -365,6 +373,7 @@ describe('#3147 ST-6 — install verdicts (R-3.5 recovery)', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
     const success = await screen.findByTestId('installed-apps-install-success');
     expect(success).toHaveAttribute('role', 'status');
@@ -1273,6 +1282,8 @@ describe('#3241 — the development load control', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    // Spec #3463: the development control opens the warning gate first.
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
     await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
     // The ordinary install is NOT the one that ran.
@@ -1296,6 +1307,7 @@ describe('#3241 — the development load control', () => {
 
     const button = screen.getByTestId('installed-apps-install-development-button');
     fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
     const refusal = await screen.findByTestId('installed-apps-refusal');
     expect(refusal).toHaveAttribute('data-refusal-code', 'io_error');
@@ -1322,6 +1334,7 @@ describe('#3241 — the development load control', () => {
     renderWithChakra(<InstalledAppsSettings />);
 
     fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    fireEvent.click(await screen.findByTestId('third-party-warning-acknowledge'));
 
     await waitFor(() => {
       expect(screen.getByTestId('installed-apps-install-development-button')).toBeDisabled();
@@ -1332,6 +1345,142 @@ describe('#3241 — the development load control', () => {
     await waitFor(() => {
       expect(screen.getByTestId('installed-apps-install-development-button')).not.toBeDisabled();
     });
+  });
+});
+
+// ── Spec #3463 — the third-party insecurity warning gate (R-2.1 … R-2.3) ──────
+
+describe('#3463 — the Settings install flow is gated on the warning dialog', () => {
+  it('F-3: activating the install control opens the dialog and calls NO install wrapper before acknowledge', async () => {
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+
+    const dialog = await screen.findByTestId('third-party-warning-dialog');
+    expect(dialog).toHaveAttribute('role', 'alertdialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByTestId('third-party-warning-title').textContent).toBe(
+      THIRD_PARTY_WARNING_TITLE,
+    );
+    expect(screen.getByTestId('third-party-warning-body').textContent).toBe(
+      THIRD_PARTY_WARNING_BODY,
+    );
+    expect(screen.getByTestId('third-party-warning-decline')).toBeInTheDocument();
+    expect(screen.getByTestId('third-party-warning-acknowledge')).toBeInTheDocument();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    expect(screen.queryByTestId('installed-apps-install-success')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-refusal')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+
+    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+  });
+
+  it('F-3: activating the development-load control opens the dialog and calls NO install wrapper before acknowledge', async () => {
+    const developmentEntry: InstalledAppEntry = {
+      ...ENTRY,
+      id: 'dev.example.wip',
+      displayName: 'Example WIP',
+      mode: 'development',
+    };
+    clientMock.installDevelopment = vi.fn(async () => developmentEntry);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+
+    expect(await screen.findByTestId('third-party-warning-dialog')).toBeInTheDocument();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+
+    fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+
+    await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+  });
+
+  it('F-7/F-9: decline installs nothing and renders the role=alert decline strip', async () => {
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+
+    fireEvent.click(screen.getByTestId('third-party-warning-decline'));
+
+    const strip = await screen.findByTestId('installed-apps-install-declined');
+    expect(strip).toHaveAttribute('role', 'alert');
+    expect(strip).toHaveTextContent(THIRD_PARTY_INSTALL_DECLINED_SENTENCE);
+    expect(strip).toHaveTextContent(
+      'Nothing was installed — you declined the third-party app warning.',
+    );
+    // Not a refusal code block.
+    expect(strip).not.toHaveAttribute('data-refusal-code');
+    expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+    expect(screen.queryByTestId('installed-apps-install-success')).toBeNull();
+    expect(screen.queryByTestId('installed-apps-refusal')).toBeNull();
+  });
+
+  it('F-9: Escape dismissal declines (never acknowledges) and shows the decline strip', async () => {
+    const user = userEvent.setup();
+    renderWithChakra(<InstalledAppsSettings />);
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    await waitFor(() =>
+      expect(screen.getByTestId('third-party-warning-decline')).toHaveFocus(),
+    );
+
+    await user.keyboard('{Escape}');
+
+    const strip = await screen.findByTestId('installed-apps-install-declined');
+    expect(strip).toHaveAttribute('role', 'alert');
+    expect(strip).toHaveTextContent(THIRD_PARTY_INSTALL_DECLINED_SENTENCE);
+    await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+  });
+
+  it('decline strip lifecycle: cleared when either install control reopens the gate, and on acknowledge', async () => {
+    const developmentEntry: InstalledAppEntry = { ...ENTRY, mode: 'development' };
+    clientMock.installDevelopment = vi.fn(async () => developmentEntry);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    // No strip before any decline.
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+
+    // Decline once.
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    fireEvent.click(screen.getByTestId('third-party-warning-decline'));
+    await screen.findByTestId('installed-apps-install-declined');
+
+    // Activating a control again clears the strip and reopens the gate.
+    fireEvent.click(screen.getByTestId('installed-apps-install-development-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+    expect(clientMock.install).toHaveBeenCalledTimes(0);
+    expect(clientMock.installDevelopment).toHaveBeenCalledTimes(0);
+
+    // Acknowledge closes the dialog and runs that kind's flow; no strip appears.
+    fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    await waitFor(() => expect(clientMock.installDevelopment).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('installed-apps-install-declined')).toBeNull();
+  });
+
+  it('adds no Open control to the pane (registry view unchanged)', () => {
+    storeMock.status = {
+      entries: [lifecycleEntry({ id: 'ok', displayName: 'Ok App', state: 'working' })],
+      loading: false,
+      settled: true,
+      error: null,
+    };
+    renderWithChakra(<InstalledAppsSettings />);
+    expect(screen.queryByRole('button', { name: /^Open\b/i })).toBeNull();
   });
 });
 

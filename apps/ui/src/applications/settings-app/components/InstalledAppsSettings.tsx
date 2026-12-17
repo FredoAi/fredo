@@ -38,6 +38,14 @@
  * never leaves a control disabled or spinning (`finally` clears the in-flight
  * flag whichever way the call went) — R-3.5.
  *
+ * # The third-party insecurity gate (#3463)
+ *
+ * Both install controls (`install` and `development`) open the shared
+ * `ThirdPartyWarningDialog` FIRST; no native picker opens and no install command
+ * is called until the user explicitly acknowledges. Acknowledge continues the
+ * shipped flow; decline / Escape / backdrop installs nothing and renders the
+ * visible `installed-apps-install-declined` `role="alert"` strip.
+ *
  * # A state change is CONFIRMED, not optimistic (#3144, UI/UX §4; G-475)
  *
  * The state word is a claim about the HOST'S RECORD, so it flips only on the
@@ -72,12 +80,17 @@ import {
   LuPackageOpen,
   LuPackagePlus,
   LuPowerOff,
+  LuShieldAlert,
   LuShieldCheck,
   LuShieldOff,
 } from 'react-icons/lu';
 
 import { tint } from '../../../shared/utils/colorTint';
 import { InstalledAppModeBadge } from '../../../shared/installed-apps/InstalledAppModeBadge';
+import {
+  ThirdPartyWarningDialog,
+  THIRD_PARTY_INSTALL_DECLINED_SENTENCE,
+} from '../../../shared/installed-apps/ThirdPartyWarningDialog';
 import {
   disableInstalledApp,
   enableInstalledApp,
@@ -337,6 +350,9 @@ type Verdict =
   | { readonly kind: 'refusal'; readonly error: InstalledAppError }
   | null;
 
+/** Which install control opened the third-party warning gate (Spec #3463). */
+type PendingInstallKind = 'install' | 'development';
+
 /** The state chip — the ONE state node per row (glyph shape + tint reinforce the word). */
 const StateChip: React.FC<{ state: InstalledAppLifecycleState }> = ({ state }) => {
   const config: Record<
@@ -540,6 +556,11 @@ export const InstalledAppsSettings: React.FC = () => {
   const [actionRefusal, setActionRefusal] = useState<InstalledAppError | null>(null);
   const [removalTarget, setRemovalTarget] = useState<InstalledAppEntry | null>(null);
 
+  // #3463 — the third-party insecurity gate. Both install controls open the
+  // warning dialog first; nothing is picked or invoked until explicit acknowledge.
+  const [pendingInstall, setPendingInstall] = useState<PendingInstallKind | null>(null);
+  const [installDeclined, setInstallDeclined] = useState(false);
+
   const installButtonRef = useRef<HTMLButtonElement | null>(null);
   const toggleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const registerToggle = useCallback((id: string, node: HTMLButtonElement | null) => {
@@ -554,14 +575,28 @@ export const InstalledAppsSettings: React.FC = () => {
     void refreshInstalledApps();
   }, []);
 
-  const handleInstall = useCallback(async () => {
-    if (installing) return;
+  const handleInstallRequest = useCallback(
+    (kind: PendingInstallKind) => {
+      if (installing) return;
+      // Starting a flow clears both the decline strip and the previous verdict.
+      setInstallDeclined(false);
+      setVerdict(null);
+      setPendingInstall(kind);
+    },
+    [installing],
+  );
+
+  /**
+   * Run the shipped install flow for one kind (Spec #3463: invoked only after
+   * the warning dialog was explicitly acknowledged). The picker opens only now;
+   * the verdict slot is emptied so the next attempt's result is the only verdict.
+   */
+  const runInstall = useCallback(async (kind: PendingInstallKind) => {
     setInstalling(true);
-    // The picker opens only after the button has acknowledged the click; the
-    // verdict slot is emptied so the next attempt's result is the only verdict.
     setVerdict(null);
     try {
-      const entry = await installPackage();
+      const entry =
+        kind === 'development' ? await installDevelopmentPackage() : await installPackage();
       recordInstalledApp(entry);
       setVerdict({ kind: 'success', entry });
     } catch (rejection) {
@@ -570,30 +605,22 @@ export const InstalledAppsSettings: React.FC = () => {
       // R-3.5: a refusal is data on screen, never a wedged install surface.
       setInstalling(false);
     }
-  }, [installing]);
+  }, []);
 
-  /**
-   * Load a work-in-progress build as a development build (Spec #3241).
-   *
-   * Shares `installing` with the ordinary install: both controls are disabled
-   * while EITHER is in flight, so a second native picker cannot open and the one
-   * verdict slot cannot be raced. The verdict carries the returned entry, whose
-   * `mode` is the datum the success sentence is chosen from.
-   */
-  const handleInstallDevelopment = useCallback(async () => {
-    if (installing) return;
-    setInstalling(true);
-    setVerdict(null);
-    try {
-      const entry = await installDevelopmentPackage();
-      recordInstalledApp(entry);
-      setVerdict({ kind: 'success', entry });
-    } catch (rejection) {
-      setVerdict({ kind: 'refusal', error: installedAppErrorFrom(rejection) });
-    } finally {
-      setInstalling(false);
-    }
-  }, [installing]);
+  const handleWarningAcknowledge = useCallback(() => {
+    const kind = pendingInstall;
+    if (kind === null || installing) return;
+    setPendingInstall(null);
+    setInstallDeclined(false);
+    void runInstall(kind);
+  }, [installing, pendingInstall, runInstall]);
+
+  const handleWarningDecline = useCallback(() => {
+    if (pendingInstall === null) return;
+    setPendingInstall(null);
+    setInstalling(false);
+    setInstallDeclined(true);
+  }, [pendingInstall]);
 
   // ── #3144 — the three management actions ──────────────────────────────────
 
@@ -733,7 +760,7 @@ export const InstalledAppsSettings: React.FC = () => {
             size="sm"
             loading={installing}
             disabled={installing}
-            onClick={() => void handleInstall()}
+            onClick={() => handleInstallRequest('install')}
             background="var(--accent-primary)"
             color="var(--accent-contrast)"
             _hover={{ opacity: 0.9 }}
@@ -752,7 +779,7 @@ export const InstalledAppsSettings: React.FC = () => {
             variant="outline"
             loading={installing}
             disabled={installing}
-            onClick={() => void handleInstallDevelopment()}
+            onClick={() => handleInstallRequest('development')}
           >
             {INSTALL_DEVELOPMENT_BUTTON_LABEL}
           </Button>
@@ -806,6 +833,37 @@ export const InstalledAppsSettings: React.FC = () => {
               testId="installed-apps-action-refusal"
               reasonText={managementRefusalCopy(actionRefusal.code)}
             />
+          ) : null}
+        </Box>
+        {/* Spec #3463 — the visible decline verdict (role=alert). Not a refusal
+            code: a decline is the user's choice, never a failed command. */}
+        <Box>
+          {installDeclined ? (
+            <Box
+              data-testid="installed-apps-install-declined"
+              role="alert"
+              bg={tint('var(--status-warning)', 10)}
+              borderWidth="1px"
+              borderStyle="solid"
+              borderColor="border.default"
+              borderRadius="md"
+              px={3}
+              py={2.5}
+            >
+              <HStack align="flex-start" gap={2}>
+                <Icon
+                  as={LuShieldAlert}
+                  boxSize="4"
+                  color="var(--status-warning)"
+                  aria-hidden="true"
+                  flexShrink={0}
+                  mt="0.5"
+                />
+                <Text fontSize="sm" color="fg.default" lineHeight="short">
+                  {THIRD_PARTY_INSTALL_DECLINED_SENTENCE}
+                </Text>
+              </HStack>
+            </Box>
           ) : null}
         </Box>
       </Box>
@@ -1098,6 +1156,16 @@ export const InstalledAppsSettings: React.FC = () => {
         busy={manageBusyId !== null}
         onCancel={handleRemoveCancel}
         onConfirm={() => void handleRemoveConfirm()}
+      />
+
+      {/* Spec #3463 — the third-party insecurity warning gate. Both install
+          controls open it first; nothing is picked or invoked until acknowledged. */}
+      <ThirdPartyWarningDialog
+        open={pendingInstall !== null}
+        context="install"
+        busy={false}
+        onAcknowledge={handleWarningAcknowledge}
+        onDecline={handleWarningDecline}
       />
     </VStack>
   );
