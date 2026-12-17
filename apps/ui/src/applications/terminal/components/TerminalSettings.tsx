@@ -22,7 +22,7 @@ import { CliOption } from './CliOption';
  * Settings → Terminal (auto-discovered via `hasSettings` — no shell edit).
  *
  * Two fields, each committed immediately through its own `useSettingsWrite`
- * controller (Spec #3487 ST-2 — no Save footer, no Save button):
+ * controller (Spec #3487 ST-2 — immediate apply; no shell-level save action or Save button):
  *  - "Default session type" (`terminal_default_cli`) — commits on selection
  *    change through the kind controller, `source: 'defaultSessionType'`;
  *  - "Working directory" (`terminal_work_dir`) — a local draft commits on blur
