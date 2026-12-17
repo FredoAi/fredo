@@ -70,7 +70,12 @@ its required elements into the brief verbatim, separating the expected ANSWER fr
 
 **Name the footer (G-223).** Every draft that becomes a timeline comment must end with its author
 footer line. Omit it and the flush refuses the draft, which blocks the transition whose guard needs
-the comment.
+the comment. State the exact line in the brief for every draft the round will flush — `*Authored by
+Tester*` for the tests-runs draft, `*Authored by Developer*` for developer verification, `*Authored
+by Software Architect*` for a fix plan — because a hand-added footer after the refusal is what keeps
+the cheap deadlock alive (#3471 round 1: the round-1 tests-runs draft carried no footer, the flush
+fired `draft_author_footer_absent`, and the transition blocked until the Orchestrator added it;
+fifth recurrence of the footer half).
 
 **Scope comes from the sub-task's own line (G-207), and work is identified by FILE (G-493).** A plan
 can carry two numberings; an id silently changes meaning between them. Diff the brief's allowed paths
@@ -326,6 +331,16 @@ CONTENT before discarding anything: a path equal to the target is redundant, one
 recoverable, and only a path equal to neither holds real work. `align-root` is the sanctioned checkout
 step — never force, never drop a stash.
 
+**An index-staged suite residue blocks `align-root` with raw git stderr (G-368).** If `align-root`
+errors with git's `Your local changes ... would be overwritten by checkout` on persisted-suite paths
+after a transition's stage-reconcile, settle the direction by content first: when the worktree equals
+the target (EOL-insensitive — `git diff --ignore-space-at-eol origin/spec/<N> -- <paths>` is empty)
+while the index still holds the pre-persist content, the residue is provably redundant. Restore both
+index and worktree from the target (`git restore --source=origin/spec/<N> --staged --worktree --
+<paths>`) and re-run `align-root`; it then reports the paths `discarded-redundant` (#3471). Never
+force and never discard a path whose normalized diff is not empty — the machine fix is M-3471-A in
+the `#3471` batch note.
+
 **Sync before the tester, and re-serve after the sync (G-239, G-160, G-032, G-421, G-436, G-464).** A
 rule or doc fix merged to `main` after the branch forked is invisible to every agent in the spec: the
 served tree supplies the playbook, the common rules and the sandbox itself. The obligation is keyed to
@@ -361,7 +376,15 @@ bold-prefixed form is accepted by the reader and refused by the draft-flush gate
 draft behind a guard that needed it.
 
 **Evidence renderability (G-104).** Evidence frames are named without image extensions in prose; an
-image token only on a line that also carries an `https://` URL; descriptive link labels.
+image token only on a line that also carries an `https://` URL; descriptive link labels. An
+inline-code filename is not exempt: to point at a frame, the draft carries a markdown image
+reference under its own directory (the attach route), never a filename in prose or code.
+
+**Developer verification drafts (G-405).** A round-2 verification of the same sub-task reuses the
+exact `dev-verify-<ST-id>.md` filename the earlier round used (the flush keys its idempotency on the
+filename/id); a `-round2` suffix derives a different title and the `implementation → testing` flush
+re-posts the body as a duplicate comment under it (#3471). Carry the filename rule in the developer
+brief; the machine-side consume-on-post is M-3471-D in the `#3471` batch note.
 
 **Evidence ordering and channel (G-357, G-569, G-572, G-180).** Take the span receipt BEFORE the
 screenshots — a session that dies between the two leaves unusable images and none of the gate's

@@ -614,6 +614,17 @@ document body (#3462), while the focus action established it live. State in the 
 set programmatically, keep an unresolved Tab-traversal leg a named driver blocker, and never let the
 row fall back to static or unit receipts while the focus action can produce the live reading.
 
+**Focus-ring mechanism (G-640, G-365).** A focus-visibility row on a control rendered through a
+component recipe binds the RECIPE path as its observed mechanism: the focused control's computed
+focus indicator must resolve through the theme's focus token to the preset-resolved theme value, and
+must not be the framework's stock palette value — read in every scored preset. Measuring only that a
+ring exists, or reading the global base-layer rule's declaration, does not prove the component's own
+ring, because the component recipe layer outranks the base layer (#3471 round 1: the design record
+pinned the global rule, the focused buttons and triggers computed the stock gray ring at 2.41:1 on
+the light card surface, and the recipe-level mapping fixed it in round 2). Name the recipe layer the
+design record's Focus clause commits to (G-640), and read the resolved token/variable on the focused
+element beside the outline value so the reading names the mechanism, not only the colour.
+
 ## Absence and guards
 
 **Literal predicates (G-430, G-431).** A bound absence guard implements the criterion's exact token,
