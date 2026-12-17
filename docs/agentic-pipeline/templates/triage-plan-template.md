@@ -238,6 +238,11 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > stock palette value — in every scored preset. Asserting only that a ring is present, or reading the
 > global base-layer rule's declaration, does not prove the component's own ring: the component recipe
 > layer outranks the base layer. Drive it with the explicit focus action (G-629), not a Tab traversal.
+>
+> **A resting-state row names the lever that produces the state (G-648).** Do not write "at fresh boot
+> the subsystem is idle / stopped / empty". Read the shipped startup path for auto-start or restore
+> steps that transition it before the first read; when the resting state is needed, name the shipped
+> stop/disable command, order the row lever-then-read, and keep a control that the lever took effect.
 
 <plus pass/fail criteria, required test data, non-functional checks>
 
