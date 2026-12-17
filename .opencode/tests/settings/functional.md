@@ -1564,7 +1564,15 @@
 > `CompanionSetupWizard.tsx` + its suite = **ST-3**. Tree conditions: **served tip** = built served
 > app in the isolated env (`align-root` then `dev-env.ps1 -Action Up -Spec 3495`); **forced-not-ready**
 > = the same env Up with `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"` (shipped FS-2 seam,
-> `commands.rs:967`); **unit harness** = the committed ST-owned vitest suite; **source/diff** = a read
+> `commands.rs:967`) — it forces the READINESS PROBE only, so it produces the not-ready gate and does
+> NOT reach the model-files card's `check_model_files` data source; **model-files-not-ready** (RE-CUT by
+> #3495 amendment 2) = the served tip with `save_setting('models_dir', '<an empty absolute dir>')`
+> written before the probe (via `tauri_ipc_execute_command('save_setting', {key,value})`, or
+> `tauri_webview_execute_js` → `__TAURI__.core.invoke('save_setting', {key,value})` when the bridge
+> drops `args`) — BOTH `check_companion_readiness` and `check_model_files` resolve `models_dir`
+> (`infrastructure/companion/models.rs:319-335`), so the gate renders AND the model-files card renders
+> `missing` with its download action; restored with `save_setting { key: 'models_dir', value: '' }`;
+> **unit harness** = the committed ST-owned vitest suite; **source/diff** = a read
 > of the committed spec-tip tree / `git diff origin/main...HEAD`.
 
 - [ ] **F-131 (R-1.1 / AC1 — ST-1, live):** Served tip, ready branch (S-6): open Settings → Companion, DOM-snapshot the section.
@@ -1639,9 +1647,10 @@
 - [ ] **F-154 (R-3.1 / AC3 — ST-1, ST-3, seam):** Unit harness `CompanionSettingsPanel.test.tsx` + `CompanionSetupWizard.test.tsx` with readiness `checking: true, readiness: null` (S-1).
   **Expected:** gate renders `companion-setup-wizard` with summary `Checking prerequisites…` and step rows in their `checking` state (`companion-step-<id>-status`, `Checking…` word + `aria-hidden` spinner); `companion-controls` and `companion-backend-mode` absent; no blank pane.
   **Fails if:** ready controls render while checking, the summary is not `Checking prerequisites…`, or the pane is blank.
-- [ ] **F-155 (R-3.2 / AC3 — ST-1, ST-3, live):** Forced-not-ready (S-2/S-19): env Up with `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"`, open Settings → Companion.
-  **Expected:** `companion-setup-wizard` renders; `companion-controls` count 0; `companion-setup-summary` (role status, aria-live polite) reads `Model files needed before the companion can run`; `companion-step-model-files` in missing state with `companion-step-model-files-install`; `companion-step-server-launch` renders; `companion-setup-handoff` renders; zero `settings-advanced-disclosure` and zero `companion-backend-mode`; no blank pane.
-  **Fails if:** ready controls render while not ready, the gate offers no next action, the engine group renders while model files are missing, or the pane is blank.
+- [ ] **F-155 (R-3.2 / AC3 — ST-1, ST-3, live — RE-CUT by #3495 amendment 2):** Model-files-not-ready (S-2/S-19): on the served tip write `save_setting('models_dir', '<an empty absolute dir, e.g. C:/Code/fredo/.opencode/tmp/3495/empty-models>')` (via `tauri_ipc_execute_command('save_setting', {key,value})`, or `tauri_webview_execute_js` → `__TAURI__.core.invoke('save_setting', {key,value})` when the bridge drops `args`), re-check, then open Settings → Companion. Restore with `save_setting { key:'models_dir', value:'' }` afterwards.
+  **Expected:** `companion-setup-wizard` renders; `companion-controls` count 0; `companion-setup-summary` (role status, aria-live polite) reads `Model files needed before the companion can run`; the `companion-step-model-files` root carries `data-state="missing"` and renders the download action `companion-step-model-files-download` (its `companion-step-model-files-recheck` is present); `companion-step-server-launch` renders; `companion-setup-handoff` renders; zero `settings-advanced-disclosure` and zero `companion-backend-mode` (engine group absent while model files are missing); no blank pane.
+  **Fails if:** ready controls render while not ready, the gate offers no next action, the engine group renders while model files are missing, the pane is blank, the row is read on a tree whose `models_dir` still resolves the real `{home}/fredo-models` (the card then reads `data-state="complete"` / `3 of 3 present` with NO download action — the FS-2 env lever does NOT reach this clause), or `companion-step-model-files-install` (a hook the model-files step never renders) is asserted.
+  **Green control / reddening mutation:** on the unmodified tree (`models_dir` unset) the card must read `data-state="complete"` / `3 of 3 present` with NO `companion-step-model-files-download`; point `models_dir` at a directory that DOES contain the manifest files → the card reads `complete` and this clause reddens, proving the lever is the discriminator rather than a constant.
 - [ ] **F-156 (R-3.2 / AC3 — ST-1, seam):** Unit harness `CompanionSettingsPanel.test.tsx` with readiness not-ready + model files installed (S-3).
   **Expected:** wizard renders AND below it a collapsed `SettingsAdvancedDisclosure` whose expanded content holds `companion-group-engine` + `companion-backend-mode`; `companion-controls` absent; one engine renderer serves both branches.
   **Fails if:** the engine group is absent here, rendered outside the Advanced disclosure, or duplicated by a second renderer.
