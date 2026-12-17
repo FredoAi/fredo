@@ -44,10 +44,12 @@
   `tokio::spawn`.
   **Edge / FAIL:** a `tokio::spawn` or a feature→feature import.
 
-- [ ] **R-7 (settings shell intact):** the existing settings sections (Companion, Appearance, Fredo
+- [ ] **R-7 (settings shell intact — re-cut by #3487):** the existing settings sections (Companion, Appearance, Fredo
   Setup, Telemetry, Apps, Ingest, Layout) still render and save; the new PostgreSQL tab is ADDITIVE
-  and does not disturb `SettingsSurface.tsx` section composition or the unified Save footer.
-  **Edge / FAIL:** a missing/broken existing settings section.
+  and does not disturb `SettingsSurface.tsx` section composition. The unified Save footer is
+  RETIRED (#3487) — no section renders a save footer or a `Save` button; `postgres` keeps its
+  single `settings-postgres-apply` Apply (`.opencode/tests/settings-save/` F-13).
+  **Edge / FAIL:** a missing/broken existing settings section, or a resurrected save footer.
 
 - [ ] **R-8 (build gates):** `cargo check --locked` zero warnings AND
   `cargo clippy --locked -- -D warnings` AND `cargo test --locked` green; if UI is touched,
