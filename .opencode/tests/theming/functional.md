@@ -63,12 +63,14 @@
 - [ ] **F-12 (Q-4 / AC-2): Settings chrome re-tints with the live accent.**
       In Settings, switch preset (dark → light → Matrix) and set/clear an `accentPrimary`
       override; read computed styles of the active nav highlight, nav hover, scrollbar thumb,
-      dialog border, and the SaveFooter button.
+      window border, and the per-control save feedback/error text of the active section (re-cut by
+      #3487: the SaveFooter button it named is RETIRED — `SettingsSurface.tsx` renders no footer;
+      `.opencode/tests/settings-save/`).
       **Expected:** every accent-linked value changes with the accent and reverts on reset;
       no stale color; the nav highlight is `tint('var(--accent-primary)', …)` or a token (NOT
       `rgba(147, 51, 234, 0.12)`); hover is a token (NOT white-alpha); the scrollbar thumb is
-      visible on BOTH themes.
-      **Edge:** switch while the modal is open; clear override → revert to preset/base.
+      visible on BOTH themes; the feedback/error text colour resolves from a theme token.
+      **Edge:** switch while the window is open; clear override → revert to preset/base.
 - [ ] **F-13 (Q-5 / AC-3): Settings chrome contrast AA (dark + light + non-default accent).**
       Compute contrast for nav labels (active/inactive) vs sidebar bg, section labels/help vs
       surface, scrollbar thumb vs track, and button label vs accent bg.
