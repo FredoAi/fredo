@@ -148,9 +148,13 @@ describe('ThemeProvider Doom layer (#2971 ST-4)', () => {
     await flush();
 
     const matrix = themePresets.find((p) => p.id === 'matrix')!;
-    act(() => result.current.setPreset('matrix'));
+    await act(async () => {
+      await result.current.setPreset('matrix');
+    });
     await flush();
-    act(() => result.current.setOverride('accentPrimary', '#123456'));
+    await act(async () => {
+      await result.current.setOverride('accentPrimary', '#123456');
+    });
     await flush();
 
     // The user's effective palette: override wins over the preset.
