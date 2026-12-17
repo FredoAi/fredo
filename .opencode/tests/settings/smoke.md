@@ -221,3 +221,34 @@
   ids, first-wins, ordering, error boundary message `This app's settings could not be displayed.`,
   legacy adapter) and the in-section `theming.appearance` placement are described; no
   `featureSettingsTab` live-memo claim remains; `AGENTS.md` and `opencode.json` untouched.
+
+## #3495 extension — Companion section quick paths
+
+> Rows S-30 .. S-33. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `e1569bf` (S-29 was the last row read then; re-read before promoting). Full matrix: `functional.md`
+> F-131..F-191 / `regression.md` R-42..R-49. **Verification policy: live** — rendered-webview
+> receipts, screenshots attached to the posted `## Tests Runs`; no `telemetry_spans` leg
+> (this slice ships no OTLP producer).
+
+- [ ] S-30: **Companion ready body renders on the shared header.** Open Settings → Companion on the
+      ready branch. **Expected:** `[data-testid="companion-controls"]` with `[data-testid="settings-section-title"]`
+      `Companion` + description; h3 groups `Behavior`, `Voice input`, `Teleport`; Advanced collapsed
+      (`aria-expanded="false"`, no `companion-backend-mode` in the DOM); zero `companion-settings-heading`
+      id; screenshot succeeds; console clean of `Error:`/`Uncaught`/`Maximum update depth exceeded`.
+- [ ] S-31: **Advanced disclosure quick path.** Activate `settings-advanced-trigger`.
+      **Expected:** `aria-expanded="true"`, `settings-advanced-content` mounts inline with
+      `companion-group-engine` h3 `Companion engine` and `companion-backend-mode` radiogroup
+      (`companion-backend-mode-auto/-gpu/-cpu`, readout `companion-backend-readout` with
+      `data-backend`/`data-mode`); collapse unmounts the content; screenshot succeeds; console clean.
+- [ ] S-32: **Not-ready gate quick path (forced).** Restart the isolated env Up with
+      `-EnvVar "FREDO_COMPANION_FORCE_NOT_INSTALLED=1"` (`dev-env.ps1 -Action Down` then
+      `-Action Up -Spec 3495 -EnvId <id> -EnvSlot <n> -RequireIsolation -EnvVar ...`), open
+      Settings → Companion. **Expected:** `companion-setup-wizard` ONLY (`companion-controls` count 0,
+      `settings-section-title` `Set up Fredo Companion`, summary `Model files needed before the
+      companion can run`, `companion-step-model-files-install` present, engine group absent);
+      screenshot succeeds; console clean.
+- [ ] S-33: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `typecheck`, `test:run`,
+      `contrast:gate` and `composition:gate` via `run-exitcode.ps1`. **Expected:** all exit 0; the
+      re-cut Companion unit suites (`CompanionSettingsPanel*.test.tsx`, `VoiceInputSettings.test.tsx`,
+      `CompanionSetupWizard.test.tsx`) and `SettingsSurface.theming.test.tsx` green with counts;
+      `AUDITED_FILES` includes `VoiceInputSettings.tsx`; zero colour literals in the three carriers.
