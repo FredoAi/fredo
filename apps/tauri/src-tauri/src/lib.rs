@@ -65,18 +65,6 @@ pub use applications::llm_server::doom_agent;
 #[doc(hidden)]
 pub use applications::llm_server::engine::score;
 
-// Spec #3491 ST-1 — the security-check one-shot engine adapter
-// (`llm_server::engine::stream::EngineCompanionOneShot`): the shared
-// `CompanionOneShot` seam (infrastructure/companion/one_shot.rs) is consumed by
-// the installed-apps security check, and this adapter implements it. ST-1's
-// owned-file list did not reach the private `mod applications`, so this
-// orchestrator-authorized one-line `#[doc(hidden)]` re-export keeps the seam
-// items reachable (and free of dead-code) until ST-3 wires the adapter into the
-// composition root. `mod applications` is private, hence the re-export.
-// `#[doc(hidden)]`: not part of the app surface.
-#[doc(hidden)]
-pub use applications::llm_server::engine::stream::EngineCompanionOneShot;
-
 // Spec #3099 ST-4 — test seam. The durable companion-offer suite
 // (`tests/companion_offer_static_only.rs`) renders the offer through the SAME
 // renderer the live paths use (`render_tools`), so the shipped static skills are
@@ -512,6 +500,22 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             // The engine lives on ONE owned OS thread (LlamaContext/MtpSession
             // are `!Send`); commands talk to it through the bounded handle.
             app.manage(applications::llm_server::commands::CompanionEngineState::default());
+
+            // -- Companion one-shot source for the package security check (Spec #3491 ST-3)
+            // The composition root installs the engine adapter into the shared
+            // Tauri-managed holder the advisory package check reads — the ONLY place
+            // both `infrastructure::companion` and the companion engine application
+            // are visible. Constructing the holder is the entire startup work: no
+            // engine start and no archive read; the check runs only on an explicit
+            // IPC invocation, never from this closure.
+            let companion_one_shot_state =
+                infrastructure::companion::CompanionOneShotState::default();
+            companion_one_shot_state.set(Arc::new(
+                applications::llm_server::engine::stream::EngineCompanionOneShot::new(
+                    app.handle().clone(),
+                ),
+            ));
+            app.manage(companion_one_shot_state);
 
             // -- Companion launch auto-start (Spec #3180 ST-2) -----------------
             // A fresh install must be up and healthy without the user finding
@@ -1405,6 +1409,14 @@ pub fn run(launch: infrastructure::launch::LaunchMode) {
             applications::installed_apps::commands_manage::installed_app_disable,
             applications::installed_apps::commands_manage::installed_app_enable,
             applications::installed_apps::commands_manage::installed_app_remove,
+            // Spec #3491 ST-3 — the advisory package security check
+            // (`applications::installed_apps::commands_security`): returns a
+            // validated, sanitized advisory report (pass / not_pass /
+            // could_not_complete) or `{"kind":"cancelled"}`, installs nothing and
+            // blocks nothing. Built-in tier only: the installed tier's one
+            // capability grants exactly `allow-installed-app-invoke`. Nothing here
+            // runs at startup.
+            applications::installed_apps::commands_security::installed_app_security_check,
             // Spec #3192 ST-1 — the resident shell (`infrastructure::app_lifecycle`):
             // `open_main_window` focuses the `main` window or rebuilds it when it was
             // destroyed (the SAME `ensure_main_window` the tray Open item and the
