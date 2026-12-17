@@ -54,8 +54,10 @@ validation instrument or touches a human-owned file has left its scope.
   from `functional.md` F-6 (navigation-prose guard, ports-seam guard) — or, at minimum, the
   navigation-prose guard plain run.
   **Expected:** the diff over `.opencode/scripts` and `.github/workflows` is empty; the plain
-  navigation-prose guard prints `EXITCODE=0` and `HITS: 0 (0 not covered by the evidence allowlist)`
-  on the spec/3510 tip.
+  navigation-prose guard prints `EXITCODE=0`, a `HITS: <T> (0 not covered by the evidence
+  allowlist)` line (property: the not-covered count is 0; `<T>` includes allowlisted hits and may
+  be > 0 — the posted plan's Q-6 `HITS: 0 (...)` literal is a known erratum) and `RESULT: CLEAN
+  (...)` on the spec/3510 tip (see `functional.md` F-6 for the shipped output contract).
   **Edge:** (a) Widening/changing a guard or a workflow to "make the new doc pass" is a FAIL.
   (b) A green guard proves the new doc and this suite did not introduce a banned token.
 - [ ] **RP-6 — no existing durable suite is modified by this spec.**
