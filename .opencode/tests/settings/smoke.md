@@ -124,8 +124,10 @@
 - [ ] S-19: **Discovered pages quick path.** Open `settings-nav-terminal` and
       `settings-nav-database-client` under the Applications `Application settings` sub-list.
       **Expected:** each renders its settings panel with a shell-owned `settings-section-heading`
-      (Terminal / SQL Studio) and the Save footer button; `settings-nav-theming` is absent; back on
-      Appearance, ThemingSettings still renders; console clean.
+      (Terminal / SQL Studio) and NO Save footer / `Save` button (the Save footer button is retired
+      by #3487 — re-cut; the panels commit each control immediately with inline feedback, see
+      `.opencode/tests/settings-save/`); `settings-nav-theming` is absent; back on Appearance,
+      ThemingSettings still renders; console clean.
 - [ ] S-20: **Theme quick path.** Switch dark classic -> light default -> custom accent with the
       Settings window open. **Expected:** the sidebar surface, active-row accent border/tint, focus
       ring and borders re-tint token-native with no stale colour; screenshot of each look attached
