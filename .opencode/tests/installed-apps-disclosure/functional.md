@@ -101,6 +101,15 @@
   - FAIL IF: either install wrapper omits `acknowledgement` or sends another literal, or the
     Rust/TS literals differ, or the pin test is absent.
 
+- [ ] **F-31 (R-2.2) [live]** — Double activation of the Settings acknowledge control starts at most one install flow.
+  Steps: Settings → Installed applications; activate `[data-testid="installed-apps-install-button"]`; when
+  `third-party-warning-dialog` renders, double-click `[data-testid="third-party-warning-acknowledge"]`.
+  - EXPECTED: at most ONE native picker window appears (`window-a11y.ps1 -TitleLike "Choose an application package"`
+    MATCHED=1; single activation control also MATCHED=1), one install flow is in flight (install controls
+    busy/disabled), no console error. Pre-fix world: two picker windows (E-4).
+  - FAIL IF: two pickers / two install flows start, or the acknowledge control remains able to start a
+    second flow before the first settles.
+
 - [ ] **F-6 (R-2.2) [live]** — A successful install records the acknowledgement for the installed id.
   Steps: from `main` execute_js, invoke `installed_app_install` with
   `{ archivePath: "<absolute path to qa3147-valid-1.0.0.zip>", acknowledgement: "third-party-insecure-v1" }`.
@@ -129,6 +138,7 @@
   - EXPECTED: the dialog closes with the same `[data-testid="installed-apps-install-declined"]`
     `role="alert"` message; no picker window; no install-root change.
   - FAIL IF: dismiss closes with no visible message, or routes to acknowledge (picker opens).
+  - NOTE (instrument): this plugin's `tauri_webview_interact` click emits `mousedown`/`mouseup`/`click` only and NO `pointerdown`; Ark's outside-interact backdrop dismissal is driven with an in-page `PointerEvent('pointerdown', { bubbles: true })` dispatched on `[data-scope="dialog"][data-part="backdrop"]` (observed working in both Settings and launcher contexts), or use the explicit Escape route.
 
 - [ ] **F-9 (R-2.3) [seam]** — Committed component test: decline and dismiss both call `onDecline` only.
   Instrument: `pnpm --filter @fredo/ui test:run`.
@@ -217,6 +227,21 @@
   - FAIL IF: the test mocks `opened` from the first call, or teleport/binding fires on decline/refusal,
     or no committed launcher test covers this.
 
+- [ ] **F-30 (R-3.2) [live]** — Launcher warning keyboard dismissal routes to decline and keeps the launcher engaged.
+  Steps: with `qa3147-valid` installed and the store `{"version":1,"acknowledged":[]}`, open the launcher,
+  type a matching query, click `[data-testid="launcher-installed-app"]`; wait for
+  `[data-testid="third-party-warning-decline"]` to have focus. (A) Press Escape. (B) Reopen and press Enter
+  on the focused decline control.
+  - EXPECTED: both Escape and Enter close `third-party-warning-dialog`, render
+    `[data-testid="launcher-installed-app-open-declined"]` with `role="alert"` and exact text
+    `The app was not opened — you declined the third-party app warning.`, keep the launcher engaged
+    (`launcher-installed-apps-section` and the tile still present), leave the query unchanged, do NOT send/
+    clear the query to the companion (no `runGeneration` / companion dispatch), and create no
+    `installed-qa3147-valid`/`companion-overlay` window, no binding and no teleport. The pre-fix world
+    collapses the launcher and omits the declined strip (E-8).
+  - FAIL IF: Escape or Enter collapses the shelf, omits the declined alert, sends the query to the
+    companion, activates the acknowledge path, or opens/binds/teleports.
+
 - [ ] **F-18 (R-3.3) [live]** — `acknowledge: true` records the acknowledgement persistently; later opens
   return `opened` without the warning again.
   Steps (store empty, app installed): execute_js
@@ -231,14 +256,20 @@
   - FAIL IF: the acknowledgement is not recorded, a later open returns `acknowledgement_required` or
     shows the warning, or the window fails to open.
 
-- [ ] **F-19 (R-3.3) [live]** — Removal forgets the acknowledgement.
+- [ ] **F-19 (R-3.3) [live]** — Removal forgets the acknowledgement; a reinstall re-asks at install time and records a fresh acknowledgement.
   Steps: with `qa3147-valid` acknowledged, remove it in Settings
   (`[data-testid="installed-apps-remove"]` on its row → confirm the removal dialog).
-  - EXPECTED: `installed-apps-acknowledgements.json` no longer lists `qa3147-valid`. Reinstall the same
-    archive with the token (`installed_app_install { archivePath, acknowledgement: "third-party-insecure-v1" }`)
-    and open without `acknowledge`: EXPECTED `"acknowledgement_required"` (the forgotten ack is not
-    carried to the reinstall).
-  - FAIL IF: the id remains acknowledged after removal, or the reinstall opens without the warning.
+  - EXPECTED: `installed-apps-acknowledgements.json` no longer lists `qa3147-valid` (reads
+    `{"version":1,"acknowledged":[]}` or the key is absent) — removal forgot the old acknowledgement.
+    Reinstall the same archive with the token (`installed_app_install { archivePath, acknowledgement: "third-party-insecure-v1" }`):
+    the token is required at install time (an invocation without it is refused — F-10), and the
+    successful install records a FRESH acknowledgement for `qa3147-valid` (R-2.2 / F-6: the store
+    reads `{"version":1,"acknowledged":["qa3147-valid"]}`). Then open without `acknowledge`: EXPECTED
+    `"opened"` — the fresh install-time acknowledgement authorizes the open; it is NOT
+    `"acknowledgement_required"`.
+  - FAIL IF: the id remains acknowledged after removal, a reinstall without the token succeeds, or the
+    fresh install fails to record the acknowledgement (the subsequent open returns
+    `"acknowledgement_required"`).
 
 - [ ] **F-20 (R-3.4) [seam]** — Acknowledgement store unit tests: path, constants, fail-closed, atomic, per-id.
   Instrument: `cargo test --lib --locked` from `apps/tauri/src-tauri` (`run-exitcode.ps1`).
@@ -374,12 +405,13 @@
   - EXPECTED: title `Third-party apps are insecure`; body sentence (install context verbatim; open
     context prefixed `QA3147 Valid is a third-party app. `); left-hand decline `Cancel` and right-hand
     accent acknowledge `I understand, continue` with 8px gap; initial focus on decline; dialog `bg`
-    resolves `--card-bg` (`bg.surface`) with a 1px `border.default` boundary and radius 8px; warning
-    band resolves a 10% `--status-warning` `color-mix` over the surface, radius 8px; title 600 weight
-    at `md` size; body 14px (`sm`) `lineHeight="short"`; Escape/backdrop closes with no install
-    invoked / no open, binding or teleport; light and dark both repaint from tokens with no hardcoded
-    value.
+    resolves `--card-bg` (`bg.surface`) with a 1px `border.default` boundary and radius 6px
+    (`radius md` — Chakra `md` = 0.375rem); warning band resolves a 10% `--status-warning`
+    `color-mix` over the surface, radius 6px (`radius md`); title 600 weight at `md` size; body 14px
+    (`sm`) `lineHeight="short"`; Escape/backdrop closes with no install invoked / no open, binding
+    or teleport; light and dark both repaint from tokens with no hardcoded value.
   - FAIL IF: the dialog does not render, omits the insecurity sentence, names the app only in the
-    install context, focuses acknowledge first, routes Escape/backdrop to acknowledge, or renders the
+    install context, focuses acknowledge first, routes Escape/backdrop to acknowledge, renders the
     framework stock surface (default radius/shadow/font stack/palette colour) instead of the
-    direction's named traits.
+    direction's named traits, or the dialog/warning-band computed border-radius is not 6px
+    (`radius md`).
