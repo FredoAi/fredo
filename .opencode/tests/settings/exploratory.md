@@ -272,3 +272,31 @@
   result append after static matches in resolver order? **Promote if:** `theming.appearance`
   appears as its own result row, a static section duplicates, or a section result precedes a
   static result.
+
+### #3495 extension — Companion redesign edge probes
+
+> Rows E-37 .. E-40. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `e1569bf` (E-36 was the last row read then; re-read before promoting). Probes, not gates; a
+> confirmed finding PROMOTES to `functional.md` as a new `F-` row (keep the origin note). Live
+> policy; a probe that cannot be driven is a named blocker, never a fabricated reading.
+
+- [ ] **E-37: Theme/accent switch mid-state.** With Advanced expanded, or with an uncommitted invalid
+      idle/grace draft, or while a backend selection is pending, switch dark ↔ light and change the
+      accent. Do the section, disclosure content, status blocks and error line re-tint token-native
+      with no stale colour, and is the draft/selection preserved? **Promote if:** a stale colour,
+      lost draft, lost selection, or console error appears (promotes to F-182 / F-151 / F-152).
+- [ ] **E-38: Reset trigger focus repair + rapid activation.** Activate a reset trigger (focus it
+      first) and read `document.activeElement` after the trigger unmounts; double-activate a reset
+      trigger quickly; reset Hold Space to dictate while a dictation session is listening.
+      **Promote if:** focus falls to `document.body`, a reset double-fires or opens a dialog, or a
+      live dictation session keeps the microphone after the voice reset (promotes to F-150).
+- [ ] **E-39: Search anchor during the checking → ready swap and in the not-ready gate.** With
+      Companion on the gate (forced-not-ready) and again immediately after the first readiness probe
+      resolves, activate the search results `Companion backend` (collapsed and expanded Advanced) and
+      `Keep replies open after the pointer leaves`. **Promote if:** focus lands on a removed heading
+      and falls to `body`, the anchor lookup throws, or the gate's wizard state is disturbed
+      (promotes to F-143 / F-144 / F-146).
+- [ ] **E-40: Narrow / minimum window with Companion + expanded Advanced.** Restore the Settings
+      window to its floating size and to the minimum (320×200) with Advanced expanded and with an
+      invalid numeric draft showing. **Promote if:** a row clips, the disclosure content overflows
+      horizontally, the error line is unreadable, or the pane collapses (promotes to F-134 / F-151).
