@@ -25,13 +25,10 @@ import {
   Button,
   Card,
   chakra,
-  Checkbox,
-  Dialog,
   Field,
   HStack,
   Icon,
   Input,
-  Portal,
   RadioCard,
   Separator,
   Skeleton,
@@ -43,6 +40,11 @@ import { LuCircle, LuCircleCheck, LuLoader, LuTriangleAlert } from 'react-icons/
 
 import { tint } from '../../../shared/utils/colorTint';
 import { selectRecipeWith } from '../../../shared/utils/selectStyles';
+import {
+  SETTINGS_SECTION_RESET_LABEL,
+  SettingsDestructiveConfirm,
+  SettingsResetButton,
+} from './SettingsSectionPrimitives';
 import {
   applyPostgresConfig,
   DEFAULT_PG_CONFIG,
@@ -87,6 +89,12 @@ const RESET_DIALOG_BODY =
 const RESET_ACK_LABEL = 'I understand all data will be deleted.';
 const RESET_CONFIRM_LABEL = 'Reset database';
 const CANCEL_LABEL = 'Cancel';
+const PORT_MODE_RESET_LABEL = 'Reset Port mode to default';
+const PORT_RESET_LABEL = 'Reset Port to default';
+const VERBOSITY_RESET_LABEL = 'Reset Log verbosity to default';
+const SECTION_RESET_CONFIRM_LABEL = 'Reset form to defaults';
+const SECTION_RESET_CONFIRM_MESSAGE =
+  'This sets Port mode to Automatic and Log verbosity to info in the form. Nothing changes until you choose Apply.';
 
 /** The step readout shown while a restart is in flight (Doherty). */
 const APPLY_STEPS = ['Saving config…', 'Restarting cluster…', 'Reconnecting…'] as const;
@@ -181,10 +189,8 @@ export const PostgresSettings: React.FC = () => {
 
   // Reset dialog state.
   const [resetOpen, setResetOpen] = useState(false);
-  const [resetAck, setResetAck] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const resetTriggerRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
 
   const hydrateDrafts = useCallback((view: PgConfigView) => {
     setPortMode(view.portMode);
@@ -242,6 +248,36 @@ export const PostgresSettings: React.FC = () => {
   const portValid =
     portMode === 'auto' ||
     (Number.isInteger(parsedPort) && parsedPort >= PG_PORT_MIN && parsedPort <= PG_PORT_MAX);
+
+  // Draft-only default resets (deferred-commit exception: no write, no
+  // resetPostgresDatabase — the draft default commits through Apply).
+  const resetPortModeDraft = useCallback(() => {
+    setPortMode(DEFAULT_PG_CONFIG.portMode);
+    setPortText('');
+    setPortFieldError(null);
+    setApplyResult(null);
+  }, []);
+
+  const resetPortDraft = useCallback(() => {
+    setPortText('');
+    setPortFieldError(null);
+    setApplyResult(null);
+  }, []);
+
+  const resetVerbosityDraft = useCallback(() => {
+    setVerbosity(DEFAULT_PG_LOG_VERBOSITY);
+    setApplyResult(null);
+  }, []);
+
+  const resetFormDrafts = useCallback(() => {
+    resetPortModeDraft();
+    setVerbosity(DEFAULT_PG_LOG_VERBOSITY);
+  }, [resetPortModeDraft]);
+
+  const draftAtDefaults =
+    portMode === DEFAULT_PG_CONFIG.portMode &&
+    portText === '' &&
+    verbosity === DEFAULT_PG_LOG_VERBOSITY;
 
   const effectivePortText =
     config && config.portMode === 'fixed' && config.port !== null ? String(config.port) : '';
@@ -340,7 +376,6 @@ export const PostgresSettings: React.FC = () => {
   // ── Reset ─────────────────────────────────────────────────────────────────────
 
   const openReset = useCallback(() => {
-    setResetAck(false);
     setResetError(null);
     setResetOpen(true);
   }, []);
@@ -348,18 +383,17 @@ export const PostgresSettings: React.FC = () => {
   const closeReset = useCallback(() => {
     if (resetting) return;
     setResetOpen(false);
-    setResetAck(false);
     setResetError(null);
   }, [resetting]);
 
   const confirmReset = useCallback(async () => {
-    if (resetting || !resetAck) return;
+    if (resetting) return;
     setResetError(null);
     setResetting(true);
     try {
       const result = await resetPostgresDatabase();
       if (!result.ok) {
-        // Failure: stay open, show the error inline.
+        // Failure: stay open, show the error inline (verbatim).
         setResetError(result.error ?? 'unknown error');
         return;
       }
@@ -374,7 +408,6 @@ export const PostgresSettings: React.FC = () => {
       }
       if (statusResult.status === 'fulfilled') setSupervisor(statusResult.value);
       setResetOpen(false);
-      setResetAck(false);
       setLastError(null);
       setPortFieldError(null);
       setApplyResult({ ok: true, message: RESET_SUCCESS_TEXT });
@@ -383,7 +416,7 @@ export const PostgresSettings: React.FC = () => {
     } finally {
       setResetting(false);
     }
-  }, [resetting, resetAck, hydrateDrafts]);
+  }, [resetting, hydrateDrafts]);
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
@@ -465,7 +498,23 @@ export const PostgresSettings: React.FC = () => {
 
           {/* ── Port ── */}
           <Field.Root>
-            <Field.Label>{PORT_LABEL}</Field.Label>
+            <HStack justify="space-between" align="center" gap={2} w="100%">
+              <Field.Label>{PORT_LABEL}</Field.Label>
+              <HStack gap={1}>
+                <SettingsResetButton
+                  label={PORT_MODE_RESET_LABEL}
+                  testId="settings-postgres-port-mode-reset"
+                  disabled={controlsDisabled || (portMode === 'auto' && portText === '')}
+                  onReset={resetPortModeDraft}
+                />
+                <SettingsResetButton
+                  label={PORT_RESET_LABEL}
+                  testId="settings-postgres-port-reset"
+                  disabled={controlsDisabled || portMode === 'auto' || portText === ''}
+                  onReset={resetPortDraft}
+                />
+              </HStack>
+            </HStack>
             <RadioCard.Root
               value={portMode}
               onValueChange={(details) => {
@@ -530,7 +579,15 @@ export const PostgresSettings: React.FC = () => {
 
           {/* ── Log verbosity ── */}
           <Field.Root>
-            <Field.Label>{VERBOSITY_LABEL}</Field.Label>
+            <HStack justify="space-between" align="center" gap={2} w="100%">
+              <Field.Label>{VERBOSITY_LABEL}</Field.Label>
+              <SettingsResetButton
+                label={VERBOSITY_RESET_LABEL}
+                testId="settings-postgres-verbosity-reset"
+                disabled={controlsDisabled || verbosity === DEFAULT_PG_LOG_VERBOSITY}
+                onReset={resetVerbosityDraft}
+              />
+            </HStack>
             <chakra.select
               {...selectStyles}
               data-testid="settings-postgres-log-verbosity"
@@ -549,6 +606,19 @@ export const PostgresSettings: React.FC = () => {
               ))}
             </chakra.select>
           </Field.Root>
+
+          {/* ── Section default-reset (drafts only — never the database) ── */}
+          <HStack justify="flex-start" align="center">
+            <SettingsResetButton
+              variant="text"
+              label={SETTINGS_SECTION_RESET_LABEL}
+              testId="settings-postgres-reset-section"
+              confirmLabel={SECTION_RESET_CONFIRM_LABEL}
+              confirmMessage={SECTION_RESET_CONFIRM_MESSAGE}
+              disabled={controlsDisabled || draftAtDefaults}
+              onReset={resetFormDrafts}
+            />
+          </HStack>
 
           <Separator borderColor="border.subtle" />
 
@@ -601,92 +671,27 @@ export const PostgresSettings: React.FC = () => {
         </Card.Body>
       </Card.Root>
 
-      {/* ── Reset confirmation (real alertdialog) ── */}
-      <Dialog.Root
+      {/* ── Reset database confirmation (shared destructive alertdialog) ── */}
+      <SettingsDestructiveConfirm
         open={resetOpen}
-        onOpenChange={(details) => {
-          if (!details.open) closeReset();
+        title={RESET_DIALOG_TITLE}
+        consequence={RESET_DIALOG_BODY}
+        acknowledgeLabel={RESET_ACK_LABEL}
+        confirmLabel={RESET_CONFIRM_LABEL}
+        cancelLabel={CANCEL_LABEL}
+        onConfirm={() => {
+          void confirmReset();
         }}
-        role="alertdialog"
-        initialFocusEl={() => cancelRef.current}
-        finalFocusEl={() => resetTriggerRef.current}
-      >
-        <Portal>
-          <Dialog.Backdrop bg="var(--overlay-bg)" />
-          <Dialog.Positioner>
-            <Dialog.Content
-              data-testid="settings-postgres-reset-dialog"
-              bg="var(--card-bg)"
-              borderColor="var(--border-color)"
-              borderWidth="1px"
-              borderRadius="lg"
-              maxW="lg"
-            >
-              <Dialog.Header>
-                <Dialog.Title color="fg.default">{RESET_DIALOG_TITLE}</Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body>
-                <VStack align="stretch" gap={3}>
-                  {resetting ? (
-                    <HStack role="status" aria-live="polite" gap={2} color="status.warning">
-                      <Spinner size="xs" />
-                      <Text fontSize="sm">Re-initializing the database…</Text>
-                    </HStack>
-                  ) : (
-                    <>
-                      <Dialog.Description color="fg.muted" fontSize="sm">
-                        {RESET_DIALOG_BODY}
-                      </Dialog.Description>
-                      <Checkbox.Root
-                        checked={resetAck}
-                        onCheckedChange={(details) => setResetAck(!!details.checked)}
-                      >
-                        <Checkbox.HiddenInput data-testid="settings-postgres-reset-ack" />
-                        <Checkbox.Control />
-                        <Checkbox.Label>{RESET_ACK_LABEL}</Checkbox.Label>
-                      </Checkbox.Root>
-                      {resetError ? (
-                        <HStack
-                          data-testid="settings-postgres-reset-error"
-                          gap={2}
-                          align="flex-start"
-                          color="status.error"
-                        >
-                          <Icon as={LuTriangleAlert} boxSize="14px" flexShrink={0} mt="2px" />
-                          <Text fontSize="sm">Could not reset the database: {resetError}</Text>
-                        </HStack>
-                      ) : null}
-                    </>
-                  )}
-                </VStack>
-              </Dialog.Body>
-              <Dialog.Footer gap={2}>
-                <Button
-                  ref={cancelRef}
-                  data-testid="settings-postgres-reset-cancel"
-                  variant="ghost"
-                  color="var(--text-secondary)"
-                  disabled={resetting}
-                  onClick={closeReset}
-                >
-                  {CANCEL_LABEL}
-                </Button>
-                <Button
-                  data-testid="settings-postgres-reset-confirm"
-                  variant="solid"
-                  bg="status.error"
-                  color="fg.onAccent"
-                  loading={resetting}
-                  disabled={!resetAck}
-                  onClick={() => void confirmReset()}
-                >
-                  {RESET_CONFIRM_LABEL}
-                </Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
+        onCancel={closeReset}
+        triggerRef={resetTriggerRef}
+        busy={resetting}
+        error={resetError ?? undefined}
+        testId="settings-postgres-reset-dialog"
+        ackTestId="settings-postgres-reset-ack"
+        cancelTestId="settings-postgres-reset-cancel"
+        confirmTestId="settings-postgres-reset-confirm"
+        errorTestId="settings-postgres-reset-error"
+      />
     </>
   );
 };
