@@ -20,6 +20,7 @@ Core product and engineering documentation.
 | Document | Purpose |
 |----------|---------|
 | [Architecture](ARCHITECTURE.md) | Communication layer, RTDB row store + ingest classifier, Rust module map, IPC protocol, OTLP receivers, Tauri commands, application modules, agent integrations, startup sequence |
+| [Detachable Frontend/Backend Architecture](detachable-architecture.md) | Locked target architecture record for the detachable frontend/backend initiative (slice 1 of 12): host/shell ownership model, `hello` connection contract, security and trust boundaries, product and rollout, migration phases, Android enablement, non-goals |
 | [Setup Guide](SETUP.md) | Prerequisites, install, dev commands, model download, OTLP configuration |
 | [CLI Guide](CLI_GUIDE.md) | All `fredo` CLI subcommands with examples |
 | [Security](SECURITY.md) | IPC socket security, OTLP, Tauri capabilities, input handling, process isolation |
