@@ -207,6 +207,16 @@ was to anchor the predicate on the subject and print the exclusion in the same r
 the mechanism that would implement a contract where the shipped code implements the same contract by a
 different idiom — assert the contract, never the idiom.
 
+**Native keyboard (G-639).** A row whose observable is native Enter/Space button activation,
+Tab/Shift+Tab focus traversal, Escape, arrow keys or keyboard-only text entry names the
+committed trusted-input instrument as its drive (WebView2 DevTools `Input.dispatchKeyEvent`
+over the shared CDP client, documented in the `dev-environment` skill) and the launch
+prerequisite the isolated env must carry (the WebView2 DevTools port variable); an untrusted
+synthetic keydown (`isTrusted=false`: no native default action, no traversal) is never the
+named drive of those rows, and is an oracle only for a row that binds a handler's own
+decision. An OS SendInput probe with no read keyboard-focus premise is not a drive either —
+its zero DOM keydowns is a layer to localise (G-527), not a product finding.
+
 **Method (G-452, G-316, G-544).** The row's own command is part of producibility. An ancestry proof
 spelled with a verb the executor's allowlist omits, or with a `..` range the sandbox treats as
 chaining, forces either a disclosed substitution or an undrivable row nobody needed. Validate the
