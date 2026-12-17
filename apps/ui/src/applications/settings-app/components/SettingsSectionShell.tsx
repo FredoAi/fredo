@@ -102,11 +102,51 @@ export const SettingsSectionShell: React.FC<SettingsSectionShellProps> = ({
 
     // 3. Content-heading mode: the shipped content component's first `<h2>` IS
     //    the section heading, made programmatically focusable at focus time.
-    const contentHeading = region.querySelector<HTMLElement>('h2');
-    if (contentHeading) {
-      contentHeading.tabIndex = -1;
-      contentHeading.focus();
+    //    The content heading can be replaced asynchronously after this request
+    //    (e.g. Companion's checking -> ready swap), which drops focus to the
+    //    document when the focused heading is removed. Keep the request sticky
+    //    to the region's heading across replacement: track the focused heading
+    //    and observe THIS region's subtree only (no global/document listener).
+    let trackedHeading = region.querySelector<HTMLElement>('h2');
+    if (trackedHeading) {
+      trackedHeading.tabIndex = -1;
+      trackedHeading.focus();
     }
+
+    let disposed = false;
+    let settled = false;
+    const observer = new MutationObserver(() => {
+      if (disposed || settled || requestSectionId !== sectionId) return;
+      const currentHeading = region.querySelector<HTMLElement>('h2');
+      if (!currentHeading) return;
+      // The tracked heading is still mounted (stable, or unrelated mutation).
+      if (trackedHeading !== null && trackedHeading.isConnected) return;
+      if (trackedHeading === null) {
+        // No heading existed at request time — focus the one that arrived now.
+        currentHeading.tabIndex = -1;
+        currentHeading.focus();
+        trackedHeading = currentHeading;
+        return;
+      }
+      // The tracked heading was removed/replaced. Repair focus only when focus
+      // fell to the document (the focused heading was removed); if focus moved
+      // somewhere else, settle and stop observing — never steal it back.
+      const ownerDocument = region.ownerDocument;
+      const active = ownerDocument.activeElement;
+      if (active === null || active === ownerDocument.body || active === trackedHeading) {
+        currentHeading.tabIndex = -1;
+        currentHeading.focus();
+        trackedHeading = currentHeading;
+      } else {
+        settled = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(region, { childList: true, subtree: true });
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
     // `requestToken` is listed so a new token re-runs the effect.
   }, [requestSectionId, requestSettingLabel, requestToken, sectionId, heading]);
 

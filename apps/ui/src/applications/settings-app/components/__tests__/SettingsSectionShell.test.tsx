@@ -13,7 +13,7 @@
  */
 import React, { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, cleanup } from '@testing-library/react';
+import { screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
 import { SettingsSectionShell } from '../SettingsSectionShell';
 import type { SettingsSectionFocusRequest } from '../SettingsSectionShell';
@@ -396,5 +396,172 @@ describe('SettingsSectionShell — focus effect (Q-17 / Q-33)', () => {
       </React.StrictMode>,
     );
     expect(screen.getByTestId('settings-section-heading')).toHaveFocus();
+  });
+
+  it('content-mode heading replaced asynchronously after the focus request: focus follows the replacement heading (never BODY) (E-28)', async () => {
+    const request: SettingsSectionFocusRequest = {
+      sectionId: 'companion',
+      settingLabel: null,
+      token: 1,
+    };
+    const { rerender } = renderWithChakra(
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={request}
+      >
+        <section>
+          <h2 id="companion-setup-heading">Set up Fredo Companion</h2>
+        </section>
+      </SettingsSectionShell>,
+    );
+
+    const setupHeading = screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' });
+    expect(setupHeading).toHaveFocus();
+
+    // The checking/setup heading is replaced by the ready heading without a new
+    // focus request token (the effect does not re-run). The branch swap mounts
+    // a different subtree, so the focused heading node is removed from the DOM.
+    rerender(
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={request}
+      >
+        <div>
+          <h2 id="companion-settings-heading">Companion</h2>
+        </div>
+      </SettingsSectionShell>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toHaveFocus();
+    });
+    const readyHeading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(readyHeading).toHaveAttribute('tabindex', '-1');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('content-mode heading that mounts after the focus request receives focus when it arrives', async () => {
+    const request: SettingsSectionFocusRequest = {
+      sectionId: 'companion',
+      settingLabel: null,
+      token: 1,
+    };
+    const { rerender } = renderWithChakra(
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={request}
+      >
+        <div data-testid="companion-checking" />
+      </SettingsSectionShell>,
+    );
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={request}
+      >
+        <h2 id="companion-settings-heading">Companion</h2>
+      </SettingsSectionShell>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toHaveFocus();
+    });
+    const heading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(heading).toHaveAttribute('tabindex', '-1');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('does not steal focus back when focus has moved elsewhere before the content heading is replaced', async () => {
+    const request: SettingsSectionFocusRequest = {
+      sectionId: 'companion',
+      settingLabel: null,
+      token: 1,
+    };
+    const tree = (headingId: string, headingText: string, swapBranch: boolean) => (
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={request}
+      >
+        {swapBranch ? (
+          <div>
+            <h2 id={headingId}>{headingText}</h2>
+          </div>
+        ) : (
+          <section>
+            <h2 id={headingId}>{headingText}</h2>
+          </section>
+        )}
+        <button type="button" data-testid="companion-other-control">
+          Other control
+        </button>
+      </SettingsSectionShell>
+    );
+    const { rerender } = renderWithChakra(
+      tree('companion-setup-heading', 'Set up Fredo Companion', false),
+    );
+    expect(screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' })).toHaveFocus();
+
+    const other = screen.getByTestId('companion-other-control');
+    other.focus();
+    expect(other).toHaveFocus();
+
+    rerender(tree('companion-settings-heading', 'Companion', true));
+
+    // Let the region observer process the replacement batch.
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toBeInTheDocument();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(other).toHaveFocus();
+    expect(document.activeElement).toBe(other);
+    expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).not.toHaveFocus();
+  });
+
+  it('a content heading mounting after a request-less mount never steals focus (fresh-open control)', async () => {
+    const tree = (withHeading: boolean) => (
+      <SettingsSectionShell
+        sectionId="companion"
+        label="Companion"
+        heading="content"
+        focusRequest={null}
+      >
+        {withHeading ? (
+          <h2 id="companion-settings-heading">Companion</h2>
+        ) : (
+          <div data-testid="companion-checking" />
+        )}
+      </SettingsSectionShell>
+    );
+    const { rerender } = renderWithChakra(tree(false));
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(tree(true));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toBeInTheDocument();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(heading).not.toHaveFocus();
+    expect(heading).not.toHaveAttribute('tabindex');
+    expect(document.activeElement).toBe(document.body);
   });
 });

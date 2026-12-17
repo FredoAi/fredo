@@ -23,7 +23,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { screen, fireEvent, cleanup, within, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LuActivity } from 'react-icons/lu';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
@@ -40,6 +40,31 @@ const registryState = vi.hoisted(() => ({
   features: [] as RegistryFeature[],
 }));
 
+// E-28 (ST-8): the Companion panel stub is configurable so a test can render
+// the checking/setup heading first and swap to the ready heading asynchronously
+// (default: ready heading synchronously, unchanged from the original stub).
+const companionMockState = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const state = {
+    ready: true,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setReady(value: boolean) {
+      state.ready = value;
+      for (const listener of Array.from(listeners)) listener();
+    },
+    reset() {
+      state.ready = true;
+      listeners.clear();
+    },
+  };
+  return state;
+});
+
 vi.mock('@/applications/applicationRegistry', () => ({
   getApplications: () => registryState.features,
   dedupeByApplicationId: (features: Array<{ id: string }>) => {
@@ -55,13 +80,30 @@ vi.mock('@/applications/applicationRegistry', () => ({
 }));
 
 // ── Section stubs: content-mode panes ship their own <h2>; shell-mode stubs have none ──
-vi.mock('@/shared/components/companion/CompanionSettingsPanel', () => ({
-  CompanionSettingsPanel: () => (
-    <div data-testid="companion-settings">
-      <h2 id="companion-settings-heading">Companion</h2>
-    </div>
-  ),
-}));
+vi.mock('@/shared/components/companion/CompanionSettingsPanel', async () => {
+  const React = await import('react');
+  return {
+    CompanionSettingsPanel: () => {
+      const ready = React.useSyncExternalStore(
+        companionMockState.subscribe,
+        () => companionMockState.ready,
+      );
+      return (
+        <div data-testid="companion-settings">
+          {ready ? (
+            <div key="ready" data-testid="companion-ready-pane">
+              <h2 id="companion-settings-heading">Companion</h2>
+            </div>
+          ) : (
+            <section key="setup" data-testid="companion-setup-pane">
+              <h2 id="companion-setup-heading">Set up Fredo Companion</h2>
+            </section>
+          )}
+        </div>
+      );
+    },
+  };
+});
 vi.mock('@/applications/theming', () => ({
   ThemingSettings: () => <div data-testid="theming-settings" />,
 }));
@@ -130,6 +172,7 @@ afterEach(() => {
   delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
   cleanup();
   registryState.features = [];
+  companionMockState.reset();
 });
 
 function sidebar(): HTMLElement {
@@ -456,5 +499,101 @@ describe('SettingsSurface — setting-label result activation (R-2.5, Q-17 integ
     expect(screen.getByTestId('settings-section-heading')).toHaveTextContent('Telemetry');
     expect(screen.getByTestId('settings-section-heading')).toHaveFocus();
     expect(scrollSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsSurface — async Companion heading replacement (E-28, R-1.3)', () => {
+  it('first activation of Companion focuses the final ready heading when the setup heading is replaced asynchronously (E-28)', async () => {
+    companionMockState.setReady(false);
+    renderWithChakra(<SettingsSurface />);
+
+    // Default open on Companion, no focus request: focus stays on the document.
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' }),
+    ).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.click(screen.getByTestId('settings-nav-credits'));
+    expect(screen.getByTestId('credits-settings')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-nav-companion'));
+    const setupHeading = screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' });
+    expect(setupHeading).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+
+    // The readiness probe resolves: the setup heading is replaced by the ready
+    // heading with no new focus token.
+    act(() => {
+      companionMockState.setReady(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toHaveFocus();
+    });
+    const readyHeading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(readyHeading).toHaveAttribute('id', 'companion-settings-heading');
+    expect(readyHeading).toHaveAttribute('tabindex', '-1');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('fresh open with the async Companion heading arriving after mount does not steal focus', async () => {
+    companionMockState.setReady(false);
+    renderWithChakra(<SettingsSurface />);
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Set up Fredo Companion' }),
+    ).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+
+    act(() => {
+      companionMockState.setReady(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toBeInTheDocument();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const readyHeading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(readyHeading).not.toHaveFocus();
+    expect(readyHeading).not.toHaveAttribute('tabindex');
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('passive search auto-activation does not steal focus when a content heading is replaced asynchronously', async () => {
+    companionMockState.setReady(false);
+    renderWithChakra(<SettingsSurface />);
+
+    fireEvent.click(screen.getByTestId('settings-nav-credits'));
+    expect(screen.getByTestId('credits-settings')).toBeInTheDocument();
+
+    const input = searchInput();
+    input.focus();
+    expect(input).toHaveFocus();
+
+    // Passive auto-activation: a query matching Companion activates it with NO
+    // focus request (R-2.4 / Q-15).
+    fireEvent.change(input, { target: { value: 'companion' } });
+    expect(screen.getByTestId('companion-settings')).toBeInTheDocument();
+    expect(screen.queryByTestId('credits-settings')).toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    act(() => {
+      companionMockState.setReady(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toBeInTheDocument();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const readyHeading = screen.getByRole('heading', { level: 2, name: 'Companion' });
+    expect(readyHeading).not.toHaveFocus();
+    expect(readyHeading).not.toHaveAttribute('tabindex');
+    expect(input).toHaveFocus();
+    expect(document.activeElement).toBe(input);
   });
 });
