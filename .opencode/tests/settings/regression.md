@@ -407,3 +407,69 @@
 - **R-33 PASS.** `pnpm --filter @fredo/ui test:run src/applications/settings-app src/applications/settings` → 23 files / 355 tests passed `EXITCODE=0` (incl. `SettingsSurface.installedApps`, `ingest`, `theming`, `zeroSections`, `companionGate`, `groups`, `search`, `navigation`, `retention`, `a11y`, `SettingsSectionShell`, `settingsCatalog`, `settingsService`, Credits suites); `Credits` remains last static row (`settings-nav-credits`).
 - **R-34 PASS.** `Select-String` over `apps/ui/src/**/*.{ts,tsx}` for `LinkRefusalBlock` → 0 matches; `ProfileSettingsModal` → 0; `SettingsPanel` → only legitimate `CompanionSettingsPanel`; `plugin-setup` → only the negative `settings-nav-plugin-setup` assertion in `SettingsSurface.groups.test.tsx:189`; no duplicate Credits header/group/refusal implementation remains.
 - **R-35 PASS.** Diff file list has no `AGENTS.md`, no `opencode.json`, no `docs/**`, no `credits.generated.ts` (diff is 12 product UI files).
+
+### #3489 extension — declarative settings contribution contract must not regress the retained Settings surface
+
+> Rows R-36 .. R-41. **Row ids PROVISIONAL (G-549):** reserved from the tail read at `2e481d96`
+> (R-35 was the last row read then; re-read before promoting). Run alongside `.opencode/tests/theming/`,
+> `.opencode/tests/settings-save/`, `.opencode/tests/settings-credits/` and
+> `.opencode/tests/companion/`. **Verification policy: live** — rendered-webview receipts; no
+> `telemetry_spans` leg (this slice ships no telemetry producer).
+
+- [ ] **R-36 (static-section catalogue preserved):** Read `settingsCatalog.ts` and enumerate the
+  static nav rows on the running app; read the default section.
+  **Expected:** the nine static sections keep their ids, labels, testids, group membership and
+  order (five groups General → Companion → Agent & data → Applications → About); the default active
+  section is `companion`; `installed-apps` stays static; `SettingsSectionShell.tsx` is
+  byte-identical (focus contract, region/heading testids, `aria-labelledby` shape).
+  **Fails if:** any static row changes, the default moves, `installed-apps` becomes a
+  contribution, or `SettingsSectionShell.tsx` is edited.
+
+- [ ] **R-37 (existing suites re-cut, not deleted; absence pins preserved):** Run
+  `pnpm --filter @fredo/ui test:run`; diff the pre-slice and post-slice test file lists; inspect
+  the re-cut suites.
+  **Expected:** `SettingsSurface.zeroSections`, `installedApps`, `ingest`, `credits`,
+  `companionGate`, `theming`, `groups`, `retention`, `navigation`, `search`, `a11y`,
+  `LayoutSettings`, `settingsCatalog.test.ts` and `database-client/__tests__/registration.test.tsx`
+  all present and green (re-cut to the contribution contract where they pinned the retired
+  discovery shape); the `useSettingsSave` absence pin in `SettingsSurface.retention.test.tsx`
+  stays; the nine-section assertions stay; no assertion weakened/deleted (any refreshed assertion
+  owned per G-125).
+  **Fails if:** a suite is renamed/deleted, an assertion is weakened, or the absence pin is
+  removed.
+
+- [ ] **R-38 (token contract + gates):** Literal-grep `settingsContributions.ts` and
+  `SettingsContributionBoundary.tsx` for hex/rgb/rgba/hsl/hsla and `var(--x)NN`; run
+  `pnpm --filter @fredo/ui contrast:gate` and `composition:gate`; read `AUDITED_FILES` in
+  `SettingsSurface.theming.test.tsx`.
+  **Expected:** zero colour literals/alpha-appends in the new files; `AUDITED_FILES` includes
+  `SettingsContributionBoundary.tsx`; both gates exit 0; the error card reuses `SettingsErrorState`
+  (`tint('var(--status-error)', 10)`, `status.errorStrong`); no `NativeSelect` added.
+  **Fails if:** a literal appears, the boundary is absent from `AUDITED_FILES`, or a gate fails.
+
+- [ ] **R-39 (chords / window / human-owned untouched):** Read the slice diff; inspect the shell
+  files for new listeners; check `SettingsFeature.tsx`; check the root files.
+  **Expected:** no new document/window `addEventListener`, no new chord, no focus trap; the three
+  platform chords and `chordSuppression.ts` unchanged; `SettingsFeature` still declares
+  `isMultiWindow = false`; `AGENTS.md`, `opencode.json` absent from the diff; `docs/FAQ.md`
+  untouched; `ProfileSettingsModal.tsx`/`SettingsPanel.tsx` stay retired.
+  **Fails if:** a new listener/chord/focus trap appears, a human-owned file is edited, or a retired
+  surface is resurrected.
+
+- [ ] **R-40 (immediate-apply write path and storage unchanged; console clean):** On Terminal and
+  SQL Studio commit one control each (immediate apply) and read the persisted keys; switch theme
+  and section; read `tauri_read_logs(source="console", lines=50)`.
+  **Expected:** storage keys, defaults and the `useSettingsWrite` immediate-apply path are
+  unchanged for the three migrated panels (no save footer/Save button appears); no phantom write;
+  no `Error:`/`Uncaught`/`Maximum update depth exceeded`; no re-render loop.
+  **Fails if:** a key/default/write-path changes, a phantom write or save footer appears, or a
+  console error surfaces.
+
+- [ ] **R-41 (doc retained sentences):** Read `docs/ENGINEERING_RULES.md` Settings UI Hierarchy and
+  `docs/ARCHITECTURE.md` at the settings anchors.
+  **Expected:** the retired `ProfileSettingsModal.tsx`/`SettingsPanel.tsx` warning and wiring
+  instruction stay; the group/sections and search bullets stay true; the immediate-apply/no-save-
+  footer description stays; the legacy `hasSettings` + `renderSettings()` statement stays true via
+  the adapter; no doc claims installed-application settings contributions are declared/validated in
+  the install manifest (out of scope, recorded as a future backend item).
+  **Fails if:** a retained sentence is falsified, or an out-of-scope manifest claim appears.
