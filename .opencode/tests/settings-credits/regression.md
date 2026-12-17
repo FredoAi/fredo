@@ -187,7 +187,7 @@ quoted artifact is not evidence._
 > moves Credits' chrome onto the shared primitives; these rows are the "must not change" baseline
 > for the move.
 
-- [ ] **R-12 (every pre-existing Credits capability retained):** Visit About › Credits in the
+- [x] **R-12 (every pre-existing Credits capability retained):** Visit About › Credits in the
       running built app and read the DOM against the base set re-read at triage tip `482422fcf`
       from `CreditsSettings.tsx` + `credits.generated.ts`.
   - **Expected:** all six entries, the Fredo licence block, the design-reference card, the DOOM
@@ -200,7 +200,7 @@ quoted artifact is not evidence._
   - **Fails if:** an entry, licence body, trigger, link, trademark, footer or testid is dropped,
     hidden without a path, or loses capability; a link becomes an anchor; or a refusal/feedback
     behaviour changes.
-- [ ] **R-13 (token-only audit covers the new modules and Credits):** Read `AUDITED_FILES` in
+- [x] **R-13 (token-only audit covers the new modules and Credits):** Read `AUDITED_FILES` in
       `SettingsSurface.theming.test.tsx` and run it via `run-exitcode.ps1`.
   - **Expected:** `AUDITED_FILES` includes
     `src/applications/settings-app/components/SettingsSectionPrimitives.tsx`,
@@ -210,7 +210,7 @@ quoted artifact is not evidence._
     Credits module still uses the shared `tint()` helper and theme tokens only.
   - **Fails if:** a new module is absent from `AUDITED_FILES`, the suite exits non-zero, or a
     literal paint is present in an audited file while the suite stays green.
-- [ ] **R-14 (no second content authority and no hand-copied notice literals):** Grep
+- [x] **R-14 (no second content authority and no hand-copied notice literals):** Grep
       `apps/ui/src/applications/settings-app/credits/` for notice literals and `https://` URLs
       outside `credits.generated.ts` and `__tests__`.
   - **Expected:** every notice string and URL lives in `credits.generated.ts` only;
@@ -218,7 +218,7 @@ quoted artifact is not evidence._
     `credits.generated.ts` and `docs/THIRD_PARTY_NOTICES.md` are unchanged by this slice.
   - **Fails if:** a hand-copied notice value/URL appears in the redesigned component, or the
     generated artifact/doc is edited.
-- [ ] **R-15 (existing suites updated only for the new design, nothing weakened):** Run
+- [x] **R-15 (existing suites updated only for the new design, nothing weakened):** Run
       `pnpm --filter @fredo/ui test:run src/applications/settings-app` and inspect the diff of the
       Credits suites.
   - **Expected:** `CreditsSettings.test.tsx` and `SettingsSurface.credits.test.tsx` stay green
@@ -228,7 +228,7 @@ quoted artifact is not evidence._
     assertion is deleted or weakened for convenience.
   - **Fails if:** a retention/content assertion is dropped or weakened, the suites are renamed/
     deleted, or `pnpm --filter @fredo/ui test:run` exits non-zero.
-- [ ] **R-16 (shell, docs and human-owned files untouched by the Credits move):** Read the slice
+- [x] **R-16 (shell, docs and human-owned files untouched by the Credits move):** Read the slice
       diff file list.
   - **Expected:** `SettingsSurface.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`,
     `SettingsSaveContext.tsx`, `SettingsFeature.tsx` and `ThemingFeature.tsx` absent from the
@@ -236,3 +236,13 @@ quoted artifact is not evidence._
     truthfulness is sibling #3499); no Rust file changed.
   - **Fails if:** any named shell file, doc or human-owned file appears in the diff, or the
     Credits redesign edits the shell instead of the shared primitives.
+
+### #3471 testing round 1 — result
+
+> Env `spec3471` (slot 33, served commit `0efb2de96`). All R-12..R-16 PASS (live + structural; the focus-ring finding is recorded under F-29 / A11Y-FOCUS).
+
+- **R-12 PASS (live).** Live DOM: six entries, Fredo licence block (statement + MIT/Apache triggers), design-reference card, DOOM trademark notice always visible, canonical-source footer; nine licence triggers expand independently with full `<pre>` bodies (MIT 1063 / Apache 11357 chars); six upstream links are `BUTTON`s, zero `[href]`/`[target]`; refusal contract pinned by the unit seam (F-20); success shows no feedback/`role="status"`; `<dl>` field pairs carry `credits-field-<id>-<fieldSlug>` + exact artifact values.
+- **R-13 PASS (structural).** `AUDITED_FILES` includes `SettingsSectionPrimitives.tsx`, `SettingsSectionStates.tsx`, `credits/CreditsSettings.tsx`; `SettingsSurface.theming.test.tsx` 17 tests passed `EXITCODE=0`; zero colour literals.
+- **R-14 PASS (structural).** Source read: `CreditsSettings.tsx` carries no notice value/URL literal (only the pre-existing `isAddressValue` `'https://'` scheme check at `:168`, unchanged from base); `externalLink.ts` has no URL; `credits.generated.ts` unchanged by the diff; no `docs/THIRD_PARTY_NOTICES.md` change.
+- **R-15 PASS (structural).** `pnpm --filter @fredo/ui test:run src/applications/settings-app src/applications/settings` → 23 files / 355 tests passed `EXITCODE=0`; `CreditsSettings.test.tsx` diff is +209/-1 (one line replaced with a stronger pending-state assertion); `SettingsSurface.credits.test.tsx` +53; `settingsCatalog.test.ts` +48/-1 (import split only); no assertion deleted or weakened.
+- **R-16 PASS (structural).** `git diff --name-only origin/main HEAD` = 12 files, all under `apps/ui/src/applications/{settings-app,settings}`; `SettingsSurface.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`, `SettingsSaveContext.tsx`, `SettingsFeature.tsx`, `ThemingFeature.tsx`, `AGENTS.md`, `opencode.json`, `docs/**`, Rust files all absent.

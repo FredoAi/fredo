@@ -198,7 +198,7 @@
 > Rows E-29 .. E-30. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
 > `482422fcf` (E-28 was the last row read then; re-read before promoting). Probes, not gates.
 
-- [ ] E-29: **Anchored row focus and scroll under the new primitives.** Render a
+- [x] E-29: **Anchored row focus and scroll under the new primitives.** Render a
       `SettingsSettingRow` / `SettingsControlField` with an `anchorTestId` inside the intact
       `SettingsSectionShell` and trigger the shell's anchor path (search-result activation in the
       live app, or the shell unit harness). Observe: does the row scroll to the centre of the
@@ -209,7 +209,7 @@
   - **Promote if:** the anchor lookup fails to find `[data-testid="<anchorTestId>"]`, focus lands
     on `body`, the anchored root enters the Tab order, or a per-component outline override
     suppresses the global ring.
-- [ ] E-30: **Reset confirm dialog edge paths.** In the ST-2 unit harness, open the
+- [x] E-30: **Reset confirm dialog edge paths.** In the ST-2 unit harness, open the
       `SettingsResetButton` confirm dialog: press Esc, press Cancel, double-activate the confirm
       button, and activate the trigger twice quickly. Observe: is `onReset` called exactly once
       per confirmation, does focus return to the trigger on every close path (Esc / Cancel /
@@ -217,3 +217,8 @@
       `prefers-reduced-motion` emulated does the dialog open with no fade/transition?
   - **Promote if:** `onReset` fires on Esc/Cancel, double-fires on confirm, focus is lost to
     `body`, two dialogs stack, or the dialog animates under the reduce preference.
+
+### #3471 testing round 1 — result
+
+- **E-29 PASS (seam) — no defect.** `SettingsSectionPrimitives.test.tsx` renders `SettingsSettingRow` / `SettingsControlField` with `anchorTestId="settings-anchor-probe"` → root `data-testid="settings-anchor-probe"` + `tabindex="-1"`; `SettingsSectionShell.test.tsx` (18 tests) anchor lookup `querySelector('[data-testid="<anchorTestId>"]')` + `scrollIntoView` + `focus` passes unchanged. No production section declares an `anchorTestId` in this slice, so the live search-result leg is not reachable on this tree; the anchor root is `tabIndex=-1` (not a Tab stop) by the hook contract, and no component outline override exists (the global/focus rule governs — see the A11Y-FOCUS finding in `tests-runs.md` for the Chakra-recipe ring override).
+- **E-30 PASS (seam) — no defect.** `SettingsSectionPrimitives.test.tsx` covers: Esc closes with `onReset` not called; Cancel closes with `onReset` not called and focus returns to the trigger; double click on Confirm → `onReset` ×1; confirm path returns focus to the trigger. Rapid double activation of the trigger is idempotent by source (`setDialogOpen(true)` on a boolean, `SettingsSectionPrimitives.tsx:478-486`) — one dialog. No second dialog stacks; no `body` focus loss observed in the unit.

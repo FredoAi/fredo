@@ -307,7 +307,7 @@
 > `SettingsSectionPrimitives.tsx` / `SettingsSectionStates.tsx` and widens
 > `settingsService.set`.
 
-- [ ] **R-29 (catalogue/search unchanged):** Run
+- [x] **R-29 (catalogue/search unchanged):** Run
       `pnpm --filter @fredo/ui test:run src/applications/settings-app/__tests__/settingsCatalog.test.ts`
       and read the committed `settingsCatalog.ts`.
   - **Expected:** every pre-existing `it()` title present and green (five `SETTINGS_GROUPS`, nine
@@ -317,7 +317,7 @@
     additive only.
   - **Fails if:** an existing catalogue row or search assertion changes, a nav id/label/testid is
     renamed, the module gains a React import, or the suite is deleted or weakened.
-- [ ] **R-30 (settings write/read service preserved):** Re-run `settingsService.test.ts` and read
+- [x] **R-30 (settings write/read service preserved):** Re-run `settingsService.test.ts` and read
       `apps/ui/src/applications/settings/index.tsx`.
   - **Expected:** all seven `get` pins green unchanged; `get` remains DB-authoritative with the
     localStorage shadow consulted ONLY on a thrown transport error or an undefined bridge answer;
@@ -328,7 +328,7 @@
     `Promise<SettingsWriteResult>`.
   - **Fails if:** a `get` rule changes (the stale shadow overriding an authoritative absent DB
     answer), a key/default/serialization changes, or `set` rejects on a failed `save_setting`.
-- [ ] **R-31 (shell untouched):** Read `git diff --name-only` for the spec branch against `origin/main`.
+- [x] **R-31 (shell untouched):** Read `git diff --name-only` for the spec branch against `origin/main`.
   - **Expected:** `apps/ui/src/applications/settings-app/components/SettingsSurface.tsx`,
     `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`,
     `apps/ui/src/applications/settings/SettingsSaveContext.tsx`, `SettingsFeature.tsx` and
@@ -338,14 +338,14 @@
     lookup `resolveAnchorTestId` in `SettingsSectionShell.tsx` is byte-identical.
   - **Fails if:** any shell file appears in the diff, a shell suite fails, or `SettingsSaveProvider`
     / `SaveFooter` is retired in this slice (that is sibling #3499).
-- [ ] **R-32 (no backend/IPC or schema change):** Read the slice diff and
+- [x] **R-32 (no backend/IPC or schema change):** Read the slice diff and
       `git grep` for new/changed command registrations.
   - **Expected:** no file under `apps/tauri/src-tauri/**` changed; no new settings key or default
     introduced; `save_setting` / `get_setting` command names and argument shapes are unchanged; no
     Rust warnings / `#[allow(...)]` added.
   - **Fails if:** a Rust file is edited, a command is renamed/re-shaped, or a new setting key
     appears.
-- [ ] **R-33 (sibling sections and legacy discovery preserved):** Run the pre-existing Settings
+- [x] **R-33 (sibling sections and legacy discovery preserved):** Run the pre-existing Settings
       and Credits suites (`pnpm --filter @fredo/ui test:run src/applications/settings-app` and
       `src/applications/settings`).
   - **Expected:** `SettingsSurface.installedApps`, `SettingsSurface.ingest`,
@@ -358,15 +358,27 @@
     `settings-nav-credits`.
   - **Fails if:** a suite is renamed/deleted, an assertion is weakened, discovery changes, or a
     sibling section loses a control.
-- [ ] **R-34 (retired surfaces stay retired):** Grep `apps/ui/src` for `ProfileSettingsModal`,
+- [x] **R-34 (retired surfaces stay retired):** Grep `apps/ui/src` for `ProfileSettingsModal`,
       `SettingsPanel` and `plugin-setup`/`Fredo Setup`.
   - **Expected:** zero mounted/exported matches for the retired modal/section (`ProfileSettingsModal`
     and `SettingsPanel` stay retired; the former Fredo Setup section stays gone); `CreditsSettings`
     keeps no dead duplicate header/group/refusal implementation after the redesign.
   - **Fails if:** a retired surface is resurrected or a duplicate Credits implementation remains.
-- [ ] **R-35 (human-owned files and product docs untouched):** Read the slice diff file list.
+- [x] **R-35 (human-owned files and product docs untouched):** Read the slice diff file list.
   - **Expected:** `AGENTS.md` and `opencode.json` absent from the diff; no product doc under
     `docs/` changed (docs truthfulness is sibling #3499); `docs/THIRD_PARTY_NOTICES.md` and
     `credits.generated.ts` unchanged.
   - **Fails if:** either human-owned file or a product doc appears in the diff, or the generated
     credits artifact/doc is edited by this slice.
+
+### #3471 testing round 1 — result
+
+> Env `spec3471` (slot 33, served commit `0efb2de96`). All R-29..R-35 PASS (structural; see `.opencode/tmp/3471/tests-runs.md`).
+
+- **R-29 PASS.** `settingsCatalog.test.ts` 23 tests passed `EXITCODE=0`; diff of `settingsCatalog.test.ts` is +48/-1 (one import line split to add `SettingsAnchorProps` type import only, no assertion changed); `settingsCatalog.ts` imports no React (`:12-23` `react-icons` only); `settingsAnchorAttributes`/`SettingsAnchorProps` additive (+29 lines).
+- **R-30 PASS.** `settingsService.test.ts` 15 tests passed (7 `get` pins unchanged); `settings/index.tsx` read: `get` DB-authoritative with shadow only on thrown/undefined; `remove` local key + `save_setting { key, value: '' }` in swallow guard; `serializeValue` unchanged; `set` shadow-then-invoke, never rejects, returns `Promise<SettingsWriteResult>`.
+- **R-31 PASS.** `git diff --name-only origin/main HEAD` = 12 files, all under `apps/ui/src/applications/{settings-app,settings}`; `SettingsSurface.tsx`, `SettingsSidebar.tsx`, `SettingsSectionShell.tsx`, `SettingsSaveContext.tsx`, `SettingsFeature.tsx`, `ThemingFeature.tsx` absent; `SettingsSectionShell.test.tsx` 18 tests + shell suites green; `resolveAnchorTestId` untouched.
+- **R-32 PASS.** No file under `apps/tauri/src-tauri/**` in the diff; no new settings key/default; `save_setting`/`get_setting` untouched (no Rust edit).
+- **R-33 PASS.** `pnpm --filter @fredo/ui test:run src/applications/settings-app src/applications/settings` → 23 files / 355 tests passed `EXITCODE=0` (incl. `SettingsSurface.installedApps`, `ingest`, `theming`, `zeroSections`, `companionGate`, `groups`, `search`, `navigation`, `retention`, `a11y`, `SettingsSectionShell`, `settingsCatalog`, `settingsService`, Credits suites); `Credits` remains last static row (`settings-nav-credits`).
+- **R-34 PASS.** `Select-String` over `apps/ui/src/**/*.{ts,tsx}` for `LinkRefusalBlock` → 0 matches; `ProfileSettingsModal` → 0; `SettingsPanel` → only legitimate `CompanionSettingsPanel`; `plugin-setup` → only the negative `settings-nav-plugin-setup` assertion in `SettingsSurface.groups.test.tsx:189`; no duplicate Credits header/group/refusal implementation remains.
+- **R-35 PASS.** Diff file list has no `AGENTS.md`, no `opencode.json`, no `docs/**`, no `credits.generated.ts` (diff is 12 product UI files).
