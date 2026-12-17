@@ -150,13 +150,13 @@
 > `functional.md` F-90 .. F-104 and the About › Credits quick paths in
 > `.opencode/tests/settings-credits/smoke.md` S-9 .. S-10.
 
-- [ ] S-23: **Foundation unit quick path.** Run
+- [x] S-23: **Foundation unit quick path.** Run
       `pnpm --filter @fredo/ui test:run src/applications/settings-app/components/__tests__/SettingsSectionPrimitives.test.tsx src/applications/settings-app/components/__tests__/SettingsSectionStates.test.tsx src/applications/settings/__tests__/settingsService.test.ts src/applications/settings-app/__tests__/settingsCatalog.test.ts`
       via `run-exitcode.ps1`.
   **Expected:** `EXITCODE=0`; each file is named in the output with its `Tests N passed` count
   (a "no test files found" green is a FAILED DRIVE — record it, never a PASS); the new exports are
   importable (Namespace Block check F-91 green).
-- [ ] S-24: **Live Settings window still opens with the foundation mounted.** Boot the isolated
+- [x] S-24: **Live Settings window still opens with the foundation mounted.** Boot the isolated
   dev env, open Settings from the launcher tile (`div#fredo-launcher-grid [role="button"][aria-label="Settings"]`,
   count exactly 1), click `settings-nav-credits`, then read `tauri_webview_dom_snapshot` and
   `tauri_read_logs(source="console", lines=50)`.
@@ -164,3 +164,10 @@
   on the shared primitives (h2 carries `settings-section-title`, four `h3` groups, six entries);
   the console shows no `Error:`/`Uncaught`/`Maximum update depth exceeded`; screenshot succeeds.
   An unrelated pre-existing console error is disclosed, never attributed to this slice.
+
+### #3471 testing round 1 — result
+
+> Env `spec3471` (slot 33, served commit `0efb2de96`). Both rows PASS; live evidence is the rendered built served tree (no `telemetry_spans` leg — this slice ships no telemetry producer).
+
+- **S-23 PASS.** `run-exitcode.ps1` over the four files → `EXITCODE=0`, 4 files / 86 tests passed: `settingsService.test.ts` (15), `settingsCatalog.test.ts` (23), `SettingsSectionStates.test.tsx` (14), `SettingsSectionPrimitives.test.tsx` (34). Namespace exports importable (F-91).
+- **S-24 PASS (live).** Launcher tile count `#fredo-launcher-grid [role="button"][aria-label="Settings"]` = 1 → Settings window `div[role="group"][aria-label="Settings"]` renders grouped sidebar (5 groups, 9 static rows); `settings-nav-credits` → `credits-settings` with `h2[data-testid="settings-section-title"]` `Credits`, four `h3` groups, six `h4` entries; screenshot `e2e/ac1-credits-classic-dark.png`; console (`tauri_read_logs source:console`) holds ONE pre-existing boot-time error at 03:20:15 (`[application-data] application_data_declare failed … mission-monitor … PostgreSQL pool is not installed yet`, ~8 min before Settings opened) and zero entries from the session — disclosed, not attributed.
