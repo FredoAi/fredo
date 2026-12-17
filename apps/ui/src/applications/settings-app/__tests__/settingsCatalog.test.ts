@@ -17,6 +17,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   LuActivity,
   LuAppWindow,
@@ -36,8 +38,14 @@ import {
   SETTINGS_SEARCH_ARIA_LABEL,
   SETTINGS_SECTIONS,
   searchSettings,
+  settingsAnchorAttributes,
 } from '../settingsCatalog';
-import type { SettingsDiscoveredEntry, SettingsGroupId, SettingsHeadingMode } from '../settingsCatalog';
+import type {
+  SettingsAnchorProps,
+  SettingsDiscoveredEntry,
+  SettingsGroupId,
+  SettingsHeadingMode,
+} from '../settingsCatalog';
 
 // ── Expected catalogue contract (the plan's binding table, verbatim) ─────────
 
@@ -392,5 +400,44 @@ describe('#3470 ST-1 — searchSettings matcher (Q-12)', () => {
   it('is deterministic across repeated calls (no module-scoped state)', () => {
     expect(searchSettings('theme')).toEqual(searchSettings('theme'));
     expect(searchSettings('theme', [])).toEqual(searchSettings('theme'));
+  });
+});
+
+// ── #3471 ST-1 — catalogue anchor hook (REQ-4.2, REQ-6.1) ────────────────────
+
+describe('#3471 ST-1 — settingsAnchorAttributes anchor hook (REQ-4.2)', () => {
+  it('returns data-testid + tabIndex -1 for a non-empty anchor testid', () => {
+    const attrs = settingsAnchorAttributes('anchor-x');
+    expect(attrs).toEqual({ 'data-testid': 'anchor-x', tabIndex: -1 });
+    // Exact key set — no extra prop leaks onto the primitive root.
+    expect(Object.keys(attrs).sort()).toEqual(['data-testid', 'tabIndex']);
+    expect(attrs.tabIndex).toBe(-1);
+  });
+
+  it('returns an empty object for undefined and for the empty string', () => {
+    expect(settingsAnchorAttributes(undefined)).toEqual({});
+    expect(settingsAnchorAttributes()).toEqual({});
+    expect(settingsAnchorAttributes('')).toEqual({});
+    expect(Object.keys(settingsAnchorAttributes(''))).toHaveLength(0);
+  });
+
+  it('is the SettingsAnchorProps contract the shared primitives accept', () => {
+    const props: SettingsAnchorProps = { anchorTestId: 'settings-anchor-probe' };
+    expect(settingsAnchorAttributes(props.anchorTestId)).toEqual({
+      'data-testid': 'settings-anchor-probe',
+      tabIndex: -1,
+    });
+    const empty: SettingsAnchorProps = {};
+    expect(settingsAnchorAttributes(empty.anchorTestId)).toEqual({});
+  });
+
+  it('keeps settingsCatalog.ts free of any React import (pure data module)', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/applications/settings-app/settingsCatalog.ts'),
+      'utf8',
+    );
+    expect(source).not.toMatch(/from\s+['"]react['"]/);
+    expect(source).not.toMatch(/from\s+['"]react\//);
+    expect(source).not.toMatch(/\brequire\(\s*['"]react/);
   });
 });

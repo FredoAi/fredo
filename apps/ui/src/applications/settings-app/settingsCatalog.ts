@@ -65,6 +65,35 @@ export interface SettingsSettingLabel {
   readonly anchorTestId?: string;
 }
 
+/**
+ * #3471 ST-1 — the catalogue-side anchor hook contract the shared section
+ * primitives accept (`SettingsSettingRow` / `SettingsControlField`).
+ */
+export interface SettingsAnchorProps {
+  /** Optional catalogue anchor testid attached to the primitive's root. */
+  readonly anchorTestId?: string;
+}
+
+/**
+ * #3471 ST-1 — props a shared primitive spreads on its root when a catalogue
+ * anchor is attached.
+ *
+ * A non-empty string becomes the root's `data-testid` plus a programmatic
+ * focus target (`tabIndex: -1`, never a Tab stop); an absent/empty value adds
+ * nothing. Composes with `SettingsSectionShell`'s unchanged lookup of
+ * `SETTINGS_SECTIONS[].settingLabels[].anchorTestId` and its
+ * `querySelector('[data-testid="<anchorTestId>"]')` + `scrollIntoView` +
+ * `focus` path.
+ */
+export function settingsAnchorAttributes(
+  anchorTestId?: string,
+): { 'data-testid'?: string; tabIndex?: -1 } {
+  if (anchorTestId === undefined || anchorTestId.length === 0) {
+    return {};
+  }
+  return { 'data-testid': anchorTestId, tabIndex: -1 };
+}
+
 export interface SettingsSectionEntry {
   readonly id: SettingsSectionId;
   readonly group: SettingsGroupId;
