@@ -160,6 +160,14 @@ literal and required — a pinned section without the line is REFUSED by the pla
 naming the missing marker. An `N/A` / override section is not pinned, so it owes no
 `**Design choices:**` line (a non-UI plan pays nothing).>
 
+> **A Focus clause names the layer that decides the control's focus indicator (G-365, G-640).** For a
+> control rendered through a component recipe (a button, an accordion trigger), the focus ring is
+> painted by the component recipe layer from the framework's stock palette token, which outranks the
+> global base-layer focus-visible rule. The design record's Focus clause names the recipe-layer
+> override mapped to the theme's focus token as the mechanism — never the global rule alone — and the
+> plan names the recipe (or slot-recipe) path where that mapping lives, so every control the recipe
+> covers (including future consumers) resolves the theme ring.
+
 <!-- The indented blocks above are EXAMPLES. Indentation is NOT a marker: strip() removes fenced
      blocks and HTML comments only, and the classifier reads the first non-heading content line, so
      a block that opens with the reason reads as a PINNED section with no valid direction. Every
@@ -215,6 +223,13 @@ naming the missing marker. An `N/A` / override section is not pinned, so it owes
 > records the omission, so the rows are not required. The row DEFINITIONS are single-sourced in
 > `docs/agentic-pipeline/playbooks/qa-expert.md` ("### Perceptual a11y rows (single-sourced)") and
 > are NOT restated here (AC4).
+>
+> **A focus-visibility row names the recipe path as the observed mechanism (G-640, G-365).** For a
+> control rendered through a component recipe, the row binds the focused control's computed focus
+> indicator to the theme's focus token and its preset-resolved value — and rejects the framework's
+> stock palette value — in every scored preset. Asserting only that a ring is present, or reading the
+> global base-layer rule's declaration, does not prove the component's own ring: the component recipe
+> layer outranks the base layer. Drive it with the explicit focus action (G-629), not a Tab traversal.
 
 <plus pass/fail criteria, required test data, non-functional checks>
 

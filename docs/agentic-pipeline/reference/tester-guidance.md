@@ -215,7 +215,10 @@ driven.
   Name the frame descriptively (`the AC1 clipped-read frame`) or keep the token inside a markdown image
   ref; before ANY transition that will flush a verdict, scan the whole draft — Caveats and disclosures
   first — for an image extension outside a ref. #3421 was refused three times in one round on exactly
-  this line, at a cost of three blocked events and no round.
+  this line, at a cost of three blocked events and no round. An inline-code spelling is NOT exempt
+  (2026-12-16, #3471 round 1: two `e2e/<name>.png` filenames written as inline code in prose tripped
+  the guard and blocked the flush): to point at a frame, reference it as a markdown image under the
+  draft's directory (the attach route), never as a filename in prose or code.
 
 ## absence-guards
 
@@ -455,6 +458,11 @@ The long form of the receipt rules the playbook states in one line each.
 
 ## evidence-channel
 
+- **The verdict draft carries its exact author footer line — `*Authored by Tester*` (G-223).** The
+  anti-spoofing flush refuses a `tests-runs.md` with no author footer (`draft_author_footer_absent`)
+  and the transition blocks until someone adds it (observed again #3471 round 1, the fifth
+  recurrence). Put the line in the draft when you author it, not after a refusal, and re-check the
+  draft's last line before you report the round complete.
 - **Attach route (primary).** The draft references each image by a relative markdown path under the
   draft's own directory; the machine posts it with `gh issue comment --body-file <staged body>
   --attach <rel>#<alt>` through the ordinary `gh` CLI credential, and `gh` rewrites the reference to a

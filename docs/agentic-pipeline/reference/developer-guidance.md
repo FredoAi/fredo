@@ -87,7 +87,12 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   nested heading. Keep the filename stem's ST spelling and the body heading's identical, or move the
   draft out of `.opencode/tmp/<N>/` after your `comment` call, so the `implementation → testing`
   flush cannot repost it (#3468; the machine-side consume-on-post / file-keyed dedupe is
-  M-DEVVERIFY-IDEMPOTENCE / M-DEVVERIFY-TITLE in the `#3468` machine batch note).
+  M-DEVVERIFY-IDEMPOTENCE / M-DEVVERIFY-TITLE in the `#3468` machine batch note). **For a round-2
+  verification of the same sub-task, reuse the exact `dev-verify-<ST-id>.md` filename the earlier
+  round used** — the flush's idempotency key is the filename/id, so it reports the draft already
+  posted and skips it; a `-round2` suffix derives a different title and the flush re-posts the body
+  as a duplicate comment (#3471: `dev-verify-ST-2-round2.md` re-posted as
+  `## Developer ST-2-round2 — verification`; machine lever M-3471-D in the `#3471` batch note).
 - **G-578 (the build wrapper's default target dir is caller-relative).** From a worktree,
   `cargo-isolated.ps1`'s default target dir resolves inside the worktree
   (`<worktree>/.opencode/state/cargo-target`) and re-pays the full engine build; pass the shared warm
@@ -119,3 +124,8 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   existing copy — the origin and its ancestor chain — with the same merge, preserve every other
   key, and never create a row for an absent ancestor. Verify on the copy the consuming view
   selects, not only the row the writer addressed: copies identical, absent ancestor gains no row.
+- **G-534/G-342 (the exit-code wrapper's granted spelling for `developer`).** The wrapper
+  `run-exitcode.ps1` is granted to this role in the bare `powershell -File ...` form only: the
+  `-NoProfile -File` spelling is denied (measured #3471; the same parity gap as #3433 item 4). Drop
+  the flag and use the granted spelling; the wrapper's `EXITCODE=<n>` line is the receipt. The
+  permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note.
