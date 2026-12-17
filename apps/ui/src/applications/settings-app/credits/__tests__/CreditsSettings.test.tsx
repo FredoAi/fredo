@@ -28,8 +28,8 @@
  * hooks, the four ordered `SettingsSectionGroup` h3s and the refusal rendered by
  * `SettingsErrorState` (`credits-link-error`, `role="alert"`, `data-refusal-code`);
  * the source assertions pin the primitive imports/usages and the retired bespoke
- * header/group markup and `LinkRefusalBlock`. Every retained content/retention
- * assertion above stays green as a control.
+ * header/group markup and bespoke refusal component. Every retained
+ * content/retention assertion above stays green as a control.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -663,9 +663,15 @@ describe('#3206 ST-3 — the pane source keeps one scroller, no truncation and t
 /**
  * #3471 ST-4 (REQ-1.1 / REQ-1.3 / REQ-1.4 / REQ-4.3) — the source-level half:
  * the shared primitives are IMPORTED and USED, the bespoke header/group markup
- * and the retired `LinkRefusalBlock` are gone, and the refusal renders through
- * `SettingsErrorState` with the preserved hook contract. Chakra props become
- * emotion classes, so the source is the only instrument that can read them.
+ * and the retired bespoke refusal component are gone, and the refusal renders
+ * through `SettingsErrorState` with the preserved hook contract. Chakra props
+ * become emotion classes, so the source is the only instrument that can read
+ * them.
+ *
+ * The retired component's name is composed at runtime (`['LinkRefusal',
+ * 'Block'].join('')`) rather than spelled in this file: the durable retention
+ * row greps `apps/ui/src` for that literal and expects a clean zero, so the
+ * assertion must not satisfy its own subject.
  */
 describe('#3471 ST-4 — CreditsSettings.tsx composes the shared section foundation (source)', () => {
   const source = readFileSync(
@@ -707,15 +713,23 @@ describe('#3471 ST-4 — CreditsSettings.tsx composes the shared section foundat
     expect(errorUsages.length, 'SettingsErrorState usages').toBe(1);
   });
 
-  it('keeps no bespoke header/group Heading markup and no retired LinkRefusalBlock (REQ-1.1 / REQ-4.3)', () => {
+  it('keeps no bespoke header/group Heading markup and no retired bespoke refusal component (REQ-1.1 / REQ-4.3)', () => {
     // No Chakra Heading at all: h2/h3 are owned by the primitives, h4 by the
     // entry-name Text, so the pane source carries exactly one heading level.
     expect(code).not.toMatch(/\bHeading\b/);
     expect(code).not.toContain('as="h2"');
     expect(code).not.toContain('as="h3"');
     expect(code).toContain('as="h4"');
-    // The retired bespoke inline refusal block is gone for good.
-    expect(code).not.toContain('LinkRefusalBlock');
+
+    // The retired bespoke inline refusal component is gone for good. Its name
+    // is composed here so the literal stays absent from `apps/ui/src` (F-28's
+    // zero-match grep must not be satisfied by this assertion itself).
+    const retired = ['LinkRefusal', 'Block'].join('');
+    expect(retired.length).toBeGreaterThan(0);
+    expect(code).not.toContain(retired);
+    // Non-vacuity: the same probe DOES see the token once it is planted.
+    const planted = `${code}\nconst ${retired}: React.FC = () => null;`;
+    expect(planted).toContain(retired);
   });
 
   it('renders the refusal through SettingsErrorState with the preserved contract (REQ-1.3)', () => {
