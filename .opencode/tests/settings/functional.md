@@ -1208,3 +1208,333 @@
 - **F-102 PASS (structural).** Gates via `run-exitcode.ps1`: `build` EXITCODE=0, `typecheck` EXITCODE=0, `test:run` EXITCODE=0, `contrast:gate` EXITCODE=0 (50 tests), `composition:gate` EXITCODE=0 (54 tests). Named suites: `settingsCatalog.test.ts` 23, `settingsService.test.ts` 15, `CreditsSettings.test.tsx` 34, `SettingsSurface.credits.test.tsx` 6, `SettingsSectionShell.test.tsx` 18, `SettingsSectionPrimitives.test.tsx` 34, `SettingsSectionStates.test.tsx` 14.
 - **F-103 PASS (structural).** Source read of both new modules + `settingsCatalog.ts` + `settings/index.tsx` confirms every Names Block spelling (14 default testids, `SettingsAnchorProps`/`settingsAnchorAttributes`, `SettingsWriteResult`, `set(): Promise<SettingsWriteResult>`); Names Block published in the plan.
 - **F-104 PASS (structural).** `CreditsSettings.tsx:70-71` imports `SettingsSectionGroup, SettingsSectionHeader` from `../components/SettingsSectionPrimitives` and `SettingsErrorState` from `../components/SettingsSectionStates`; one `<SettingsSectionHeader>`, four `<SettingsSectionGroup>`, one `<SettingsErrorState>`; zero `Heading`/`as="h2"`/`as="h3"` in code.
+
+---
+
+## #3489 extension — declarative settings contribution contract (AC1–AC4)
+
+> Issue #3489 adds the declarative `SettingsContribution` contract (`id`, `title`, `group`,
+> `placement`, `targetSectionId`, `order`, `keywords`, `saveSemantics`, `render`), registration
+> validation, first-registered-wins collision, deterministic ordering, the contribution error
+> boundary, the legacy `hasSettings` + `renderSettings()` adapter, the three migrations
+> (`database-client`, `terminal`, `theming`) and the contract documentation. Rows map 1:1 to the
+> QA Plan `Q-1..Q-26` in `.opencode/tmp/3489/triage.md` `## QA Expert`.
+> **Verification policy: live** — rendered-webview receipts (DOM snapshot / computed-style /
+> `getBoundingClientRect` / screenshot attached to the posted `## Tests Runs`); this slice ships
+> no telemetry producer, so no `telemetry_spans` leg is required and none may be fabricated.
+> Binding names: resolver `settingsContributions.ts` (`resolveSettingsContributions`,
+> `compareSettingsContributions`, `formatSettingsContributionRefusal`,
+> `reportSettingsContributionRefusals`, `resetReportedSettingsContributionRefusalsForTests`,
+> `toSettingsDiscoveredEntry`, codes `invalidId`, `reservedId`, `unknownGroup`, `invalidPlacement`,
+> `missingTargetSection`, `unknownTargetSection`, `nonFiniteOrder`, `missingTitle`,
+> `invalidSaveSemantics`, `missingRender`, `duplicateId`); boundary
+> `SettingsContributionBoundary.tsx` (`SETTINGS_CONTRIBUTION_ERROR_MESSAGE` = `This app's settings
+> could not be displayed.`, `settings-contribution-error-<id>`); wrapper
+> `settings-contribution-<id>` + `data-placement`; nav `settings-nav-<id>`; search result
+> `settings-search-result-<id>`; migrated ids `database-client.preferences`, `terminal.defaults`,
+> `theming.appearance`.
+> **Row ids PROVISIONAL (G-549):** reserved from the tail read at `2e481d96` (F-104 was the last
+> row read then; re-read before promoting).
+
+- [ ] **F-105 (Q-1 / R-1.1 / AC1 — ST-2, seam + structural):** Read `FredoApplicationClass.ts`,
+  `settingsContributions.ts`, `shared/classes/index.ts` and `settingsCatalog.ts`; run
+  `pnpm --filter @fredo/ui test:run src/applications/settings-app/__tests__/settingsContributions.test.ts`
+  via `run-exitcode.ps1`.
+  **Expected:** `SettingsContribution` declares exactly the pinned fields; `SettingsGroupId` = five
+  literals; `SettingsContributionPlacement` = `'section'` or `'in-section'`;
+  `SettingsContributionSaveSemantics` = `'immediate'`; `settingsContribution?: SettingsContribution`
+  sits beside retained `hasSettings: boolean = false` and `renderSettings?(): ReactElement`;
+  `shared/classes/index.ts` re-exports the contract; `settingsCatalog.ts` re-exports
+  `SettingsGroupId`; every resolver export/type/constant of the Binding Names Block is present;
+  suite exits 0 with its test count quoted.
+  **Fails if:** any pinned symbol is missing/renamed, a field is omitted, a `settingsCatalog`
+  importer breaks on the moved type, or the namespace import throws.
+
+- [ ] **F-106 (Q-2 / R-1.1 / AC1 — ST-3, ST-4, live):** Open Settings from the launcher tile on the
+  built served tree; DOM-snapshot the sidebar and activate `settings-nav-database-client.preferences`
+  then `settings-nav-terminal.defaults`.
+  **Expected:** in `settings-group-applications`, after `settings-nav-apps`,
+  `settings-nav-installed-apps` and the `settings-app-settings-sublist` label (`Application
+  settings`), rows `settings-nav-database-client.preferences` (label `SQL Studio`) and
+  `settings-nav-terminal.defaults` (label `Terminal`); activating each renders
+  `settings-contribution-database-client.preferences` / `settings-contribution-terminal.defaults`
+  with `data-placement="section"`, one `settings-section-heading` H2 reading `SQL Studio` /
+  `Terminal`, and the existing panel content inside the wrapper.
+  **Edge:** reload; narrow 480x320; switch away and return.
+  **Fails if:** a row is absent, under another group, keeps a legacy testid
+  (`settings-nav-database-client` / `settings-nav-terminal`), the heading is not the title, or the
+  pane is blank.
+
+- [ ] **F-107 (Q-3 / R-1.1 / AC1 — ST-3, ST-4, live):** Open Appearance; DOM-snapshot the region;
+  scan the whole sidebar for any theming row.
+  **Expected:** `settings-contribution-theming.appearance` with `data-placement="in-section"`
+  renders inside Appearance after the `BackgroundSettings` content (after
+  `desktop-background-chooser`) and carries the ThemingSettings controls; NO
+  `settings-nav-theming.appearance` and NO `settings-nav-theming` row anywhere in
+  `settings-sidebar`.
+  **Edge:** switch away and back; reload; theme switch.
+  **Fails if:** ThemingSettings is absent, renders before the background content, appears as a nav
+  row, or the wrapper carries `data-placement="section"`.
+
+- [ ] **F-108 (Q-4 / R-1.1 / AC1 — ST-2, ST-3, seam + live):** Call `searchSettings(query,
+  discovered)` for `row limit`, `SQL Studio`, `destructive`, `pty`, `accent`; then type
+  `row limit`, `accent`, `pty` into `settings-search-input` live.
+  **Expected:** `row limit` matches `{ sectionId: 'database-client.preferences',
+  matchedSettingLabels: [] }` and no static section; `SQL Studio` and `destructive` match the same
+  entry; `pty` matches `terminal.defaults`; `accent` matches static `appearance` once and yields NO
+  row for `theming.appearance`; section matches append after static matches in resolver order;
+  live: `row limit` renders `settings-search-result-database-client.preferences` under the
+  Applications group with `settings-app-settings-sublist` and no `settings-nav-*` rows, and
+  activating it opens the contribution.
+  **Edge:** `ROW LIMIT`; multi-token query; overlapping in-section keyword.
+  **Fails if:** `row limit` returns empty (the pre-change label-only matcher), an in-section entry
+  yields its own row, or a section result precedes a static result.
+
+- [ ] **F-109 (Q-5 / R-1.2 / AC1 — ST-2, ST-5, seam):** Resolve a legacy-shaped app
+  (`hasSettings = true` + `renderSettings()`, no `settingsContribution`), a flag-only app
+  (`hasSettings = true`, no `renderSettings`), a both-declared app, and an app with an invalid
+  `settingsContribution` plus valid legacy fields; render `SettingsSurface` with the legacy-shaped
+  fixture in `settingsMigrations.test.ts`.
+  **Expected:** legacy app yields `{ id: '<appId>.settings', title: app.name, group:
+  'applications', placement: 'section', order: 100, keywords: [], legacy: true }` and renders via
+  `settings-contribution-<appId>.settings`; flag-only yields no entry and no refusal; both-declared
+  resolves the declarative descriptor only; invalid descriptor yields a refusal and NO legacy
+  fallback.
+  **Edge:** kebab-case app id; fragment render; legacy id colliding with a declarative id.
+  **Fails if:** the legacy app yields no entry (silent drop), the adapted fields differ, a
+  flag-only app yields a refusal/row, or an invalid descriptor falls back to `renderSettings()`.
+  *(Disclosed: no shipped app exercises the legacy path live after ST-4 — seam-class.)*
+
+- [ ] **F-110 (Q-6 / R-1.2 / AC1 — ST-4, live):** Open Settings and visit SQL Studio, Terminal,
+  Appearance → Theming and the nine static sections; compare against the pre-slice three
+  contributors (`database-client`, `terminal`, `theming`).
+  **Expected:** all three migrated panels render their controls and all nine static sections render
+  unchanged; 9 static rows + 2 section contribution rows + no theming row; every pre-slice
+  contributor is still reachable.
+  **Edge:** fresh profile; reload; Companion not-ready wizard.
+  **Fails if:** a panel is blank/missing or a pre-slice contributor disappears (silent drop).
+
+- [ ] **F-111 (Q-7 / R-1.3 / AC1 + AC3 — ST-6, structural):** Read `docs/ENGINEERING_RULES.md`
+  Settings UI Hierarchy and quote bullet `:99` plus its neighbours; judge polarity.
+  **Expected:** `:99` states the declarative `SettingsContribution` contract (nine fields,
+  `<appId>.<slug>` id shape, reserved static ids refused, first-wins collision, `group` → `order` →
+  `title` → `id` ordering, error boundary message `This app's settings could not be displayed.`,
+  legacy adapter) and that Theming renders as the in-section `theming.appearance` contribution in
+  Appearance rather than a direct mount or a nav row ([NEW]); `:97` and `:98` byte-identical
+  ([RETAINED]); `:100` warning and `:101` wiring instruction remain ([GUARD]).
+  **Fails if:** `:99` keeps the pre-slice legacy-only sentence, the contract or Theming placement is
+  absent, or `:97`/`:98`/`:100`/`:101` changed.
+
+- [ ] **F-112 (Q-8 / R-1.3 / AC1 + AC3 — ST-6, structural):** Read `docs/ARCHITECTURE.md` at `:612`,
+  `:876`, `:956-979` and `:1650`; quote each sentence and judge polarity.
+  **Expected:** `:612` names the contract + resolver/boundary modules; `:876` states app-contributed
+  settings come from the contract with the legacy adapter; the class block adds
+  `settingsContribution?: SettingsContribution` and notes the legacy adapter; `:1650` no longer
+  claims `featureSettingsTab` is the live memo ([NEW]) and keeps the Applications-group placement
+  ([RETAINED]); no installed-manifest contribution claim.
+  **Fails if:** an anchor describes only the legacy filter, `featureSettingsTab` survives as a
+  live-memo claim, `settingsContribution` is missing from the class block, or the manifest claim
+  appears.
+
+- [ ] **F-113 (Q-9 / R-1.2 / AC1 + AC3 — ST-6, structural):** Read the legacy-adapter and
+  save-model sentences in `docs/ENGINEERING_RULES.md` Settings UI Hierarchy and
+  `docs/ARCHITECTURE.md` `:612`/`:876`; quote them.
+  **Expected:** docs still present `hasSettings` + `renderSettings()` as a working declaration
+  served by the legacy adapter (adapted `<appId>.settings`, Applications "Application settings"
+  sub-list, order 100, no silent drop); one immediate-apply model (`saveSemantics: 'immediate'`, no
+  save footer or save-registration hook).
+  **Fails if:** the docs state the legacy declaration was removed or its settings no longer appear,
+  or claim a save footer/registration hook exists.
+
+- [ ] **F-114 (Q-10 / R-3.2 / AC3 — ST-6, structural):** Read the Theming sentences in
+  `docs/ENGINEERING_RULES.md` `:99` and `docs/ARCHITECTURE.md` `:612`/`:876`/`:1650`; read the
+  `FredoApplicationClass` JSDoc.
+  **Expected:** no doc says Theming is a discovered nav row or a direct shell mount; docs state
+  `theming.appearance` is an in-section contribution targeting `appearance` inside Appearance;
+  `featureSettingsTab` is not described as live; the legacy declaration is not described as removed.
+  **Fails if:** any doc still says Theming is a direct mount/nav row, or the legacy declaration is
+  described as removed.
+
+- [ ] **F-115 (Q-11 / R-1.3 / AC3 — ST-2, ST-6, structural):** Read the `settingsContribution` JSDoc
+  in `FredoApplicationClass.ts`; run `git diff --name-only origin/main...HEAD`.
+  **Expected:** the JSDoc names the fields, `<appId>.<slug>` shape, reserved ids, first-wins
+  collision, ordering key and legacy adapter; the diff's `docs/**` set is exactly
+  `docs/ENGINEERING_RULES.md` and `docs/ARCHITECTURE.md`; `AGENTS.md`, `opencode.json`,
+  `docs/FAQ.md`, `docs/agentic-pipeline/**`, `research/spikes/**` absent.
+  **Fails if:** the JSDoc omits the contract/contradicts the resolver, or a human-owned or
+  out-of-scope doc path appears.
+
+- [ ] **F-116 (Q-12 / R-2.1 / AC2 — ST-2, seam):** In `settingsContributions.test.ts` feed one
+  invalid descriptor per code: `invalidId` (`myapp`, `myapp.Bad_Slug`, `otherapp.x`), `reservedId`
+  (id `appearance`), `unknownGroup` (`misc`), `invalidPlacement` (`panel`), `missingTargetSection`,
+  `unknownTargetSection` (`nope`), `nonFiniteOrder` (`NaN`, `Infinity`, `-Infinity`), `missingTitle`
+  (`''`, `'   '`), `invalidSaveSemantics` (`deferred`), `missingRender`, `duplicateId` (F-118).
+  **Expected:** each yields exactly one refusal with the pinned `code` and message shape
+  `Settings contribution refused (<code>): app "<appId>" id "<id or (missing)>": <detail>`; the
+  refused descriptor is absent from `registry.entries`; accepted siblings still appear.
+  **Edge:** `order: 0` and negative finite orders accepted; omitted `keywords`; `targetSectionId`
+  on `'section'` ignored.
+  **Fails if:** a code is unreachable or renamed, the message omits the app/descriptor id, or a
+  refused entry stays in `entries`.
+
+- [ ] **F-117 (Q-13 / R-2.4 / AC2 — ST-2, ST-3, seam):** Call
+  `reportSettingsContributionRefusals` with two refusals sharing one message and one distinct;
+  reset with `resetReportedSettingsContributionRefusalsForTests()` and report again; render
+  `SettingsSurface` with a stubbed registry holding one accepted contribution, one refused
+  descriptor and the nine static sections.
+  **Expected:** `console.error` once per unique message (2, then 2 after reset, 0 on repeat without
+  reset); shell renders the accepted contribution, sidebar and nine static sections; the refused
+  descriptor renders no nav row/wrapper/content.
+  **Fails if:** duplicate messages log more than once per run, a refusal is not logged, the
+  accepted/static surface disappears, or a refused id renders.
+
+- [ ] **F-118 (Q-14 / R-2.2 / AC2 — ST-2, seam):** Pass two valid descriptors from different apps
+  with the same `id` in both input orders; also the #2826 duplicate-application shape and three
+  descriptors sharing one id.
+  **Expected:** one entry with `appId` = the FIRST-registered app; one `duplicateId` refusal per
+  later descriptor naming the id and the first-registered app; swapping input order swaps the
+  winner.
+  **Fails if:** the later descriptor wins, both entries survive, or the message omits the id/first
+  app.
+
+- [ ] **F-119 (Q-15 / R-2.3 / AC2 — ST-2, seam):** Call `compareSettingsContributions` and
+  `resolveSettingsContributions` on crafted entries: same group different `order`; same
+  group+order with titles `Alpha` vs `alpha`; same title ids `app.b` vs `app.a`; cross-group with
+  inverted numeric orders (general 999 vs applications 0); resolve twice; grep the resolver for
+  `localeCompare`.
+  **Expected:** group catalogue index → `order` asc → `title` code-unit asc (`Alpha` before
+  `alpha`) → `id` code-unit asc; cross-group beats numeric order; identical id sequences across
+  two resolutions; zero `localeCompare`; legacy adapted entry `order: 100`.
+  **Fails if:** any tie-break differs, cross-group ordering is numeric-first, `localeCompare`
+  appears, or the order changes between runs.
+
+- [ ] **F-120 (Q-16 / R-2.3 / AC2 — ST-3, ST-4, live):** Read the DOM order of `settings-nav-*`
+  rows in `settings-group-applications`; reload the webview twice and re-read; read the Appearance
+  region order.
+  **Expected:** each reading gives `settings-nav-apps`, `settings-nav-installed-apps`,
+  `settings-app-settings-sublist`, `settings-nav-database-client.preferences` (order 0),
+  `settings-nav-terminal.defaults` (order 1); `settings-contribution-theming.appearance` follows
+  the BackgroundSettings content; all three readings identical.
+  **Fails if:** the order differs between reloads/opens, Terminal precedes SQL Studio, or the
+  theming contribution moves/vanishes.
+
+- [ ] **F-121 (Q-17 / R-3.1 / AC3 — ST-3, seam):** Run `SettingsContributionBoundary.test.tsx`:
+  render the boundary with a `render` that throws beside a healthy sibling and the shell, sidebar
+  and static sections; also render a non-throwing contribution.
+  **Expected:** the throwing contribution is replaced by the `SettingsErrorState` fallback with
+  `settings-contribution-error-<contributionId>`, `role="alert"`, text `This app's settings could
+  not be displayed.`; sibling, sidebar, search field and static sections stay mounted/operable; the
+  non-throwing contribution renders with no card; the throw is caught from the internal host
+  invoking `render`.
+  **Edge:** throw on first render only; two boundaries side by side; re-render after error; an
+  in-section throwing contribution.
+  **Fails if:** the throw escapes and unmounts the shell, the testid/message differs, or a sibling
+  disappears.
+
+- [ ] **F-122 (Q-18 / R-3.1 / AC3 — ST-3, live):** On the running app visit the three contributed
+  surfaces and Appearance; count `[data-testid^="settings-contribution-error-"]` nodes and read
+  each wrapper.
+  **Expected:** zero error cards; wrappers `settings-contribution-database-client.preferences`,
+  `settings-contribution-terminal.defaults`, `settings-contribution-theming.appearance` render
+  content; sidebar, search field and nine static sections stay usable.
+  **Fails if:** any error card renders on the shipped registry, or a wrapper is empty.
+
+- [ ] **F-123 (Q-19 / R-3.2 / AC3 — ST-4, seam):** Run `settingsMigrations.test.ts`; read the three
+  shipped singletons' `settingsContribution`; resolve `resolveSettingsContributions(getApplications())`.
+  **Expected:** database-client `{ id: 'database-client.preferences', title: 'SQL Studio', group:
+  'applications', placement: 'section', order: 0, keywords: ['sql', 'database', 'query',
+  'row limit', 'page size', 'destructive'], saveSemantics: 'immediate' }` rendering
+  `DatabaseClientSettings`; terminal `{ id: 'terminal.defaults', title: 'Terminal', group:
+  'applications', placement: 'section', order: 1, keywords: ['session', 'shell',
+  'working directory', 'terminal default', 'pty'], saveSemantics: 'immediate' }` rendering
+  `TerminalSettings`; theming `{ id: 'theming.appearance', title: 'Theming', group: 'general',
+  placement: 'in-section', targetSectionId: 'appearance', order: 0, keywords: ['theme', 'themes',
+  'accent', 'font', 'preset', 'colour', 'color'], saveSemantics: 'immediate' }` rendering
+  `ThemingSettings`; 3 entries, 0 refusals; the three classes no longer declare
+  `hasSettings`/`renderSettings`; legacy members remain on `FredoApplicationClass`.
+  **Fails if:** any field differs from the Binding Names Block, a shipped descriptor is refused,
+  `render()` returns another component, or a legacy declaration survives.
+
+- [ ] **F-124 (Q-20 / R-4.3 / AC4 — ST-3, ST-4, live):** Type `row limit` into
+  `settings-search-input`, read the filtered sidebar, activate
+  `settings-search-result-database-client.preferences`, clear the query and browse Applications →
+  `Application settings` → `settings-nav-database-client.preferences`.
+  **Expected:** filtered list shows `settings-search-result-database-client.preferences` (label
+  `SQL Studio`) inside `settings-group-applications` under `settings-app-settings-sublist` with no
+  static `settings-nav-*` rows; activation opens
+  `settings-contribution-database-client.preferences` with heading `SQL Studio` and the
+  DatabaseClientSettings controls, focus on the section heading; browsing shows both migrated rows;
+  `pty` finds and opens `terminal.defaults`.
+  **Fails if:** `row limit` yields no result, the result is under another group, activation is
+  blank, or heading/focus is wrong.
+
+- [ ] **F-125 (Q-21 / R-4.1 / AC4 — ST-5, seam + structural):** Run
+  `pnpm --filter @fredo/ui test:run` via `run-exitcode.ps1`; confirm the three new suites and quote
+  counts; diff the pre-slice test file list; inspect the re-cut suites.
+  **Expected:** exit 0 with totals; `settingsContributions.test.ts`,
+  `SettingsContributionBoundary.test.tsx`, `settingsMigrations.test.ts` present and green; re-cut
+  suites green (`settingsCatalog.test.ts`, `SettingsSurface.groups/retention/navigation/search/
+  zeroSections/installedApps/a11y.test.tsx`, `database-client/__tests__/registration.test.tsx`,
+  ST-5 mock suites); no `it()` title deleted or assertion weakened; the `useSettingsSave` absence
+  pin preserved; nine static-section assertions intact.
+  **Fails if:** a named suite is missing/red, a test is deleted/weakened, or the absence pin is
+  removed.
+
+- [ ] **F-126 (Q-22 / R-4.2 / AC4 — ST-5, ST-3, structural):** Run via `run-exitcode.ps1`:
+  `pnpm --filter @fredo/ui build`, `test:run`, `contrast:gate`, `composition:gate`; read
+  `AUDITED_FILES` in `SettingsSurface.theming.test.tsx`; scan `settingsContributions.ts` and
+  `SettingsContributionBoundary.tsx` for colour literals.
+  **Expected:** each prints `EXITCODE=0`; `build` reports zero TypeScript errors; `AUDITED_FILES`
+  includes `src/applications/settings-app/components/SettingsContributionBoundary.tsx`; zero
+  hex/rgb/rgba/hsl/hsla literals and zero `var(--x)NN` alpha-appends in the new files;
+  `settingsContributions.ts` imports no React at runtime and no `localeCompare`.
+  **Fails if:** a gate exits non-zero, a TS error appears, the boundary is absent from
+  `AUDITED_FILES`, or a literal/alpha-append appears.
+
+- [ ] **F-127 (Q-23 / R-4.2 / AC4 — ST-1, structural):** Read the posted
+  `## Developer ST-1 — verification` comment, which quotes the pre-flight transcript
+  (`.opencode/tmp/3489/preflight.md`) recorded at `2e481d96` before any product edit.
+  **Expected:** the comment records the sha, `node -v`/`pnpm -v`, and for each of `build`,
+  `test:run`, `contrast:gate`, `composition:gate` the exit status and tail output; all baseline
+  gates exit 0, or a red baseline was recorded as a blocker.
+  **Fails if:** no transcript is posted, a red baseline is unrecorded, or a result is asserted
+  without its command.
+
+- [ ] **F-128 (Q-24 / R-1.1 preservation / AC1 — ST-2, ST-3, live + structural):** Enumerate the
+  static nav rows live and read the default section; read `SETTINGS_SECTIONS`/`SETTINGS_GROUPS`;
+  diff `SettingsSectionShell.tsx`.
+  **Expected:** the nine static rows render with their ids/labels/testids in the same five groups
+  and order (`settings-nav-appearance`, `settings-nav-layout`, `settings-nav-companion`,
+  `settings-nav-telemetry`, `settings-nav-ingest`, `settings-nav-postgres`, `settings-nav-apps`,
+  `settings-nav-installed-apps`, `settings-nav-credits`); default active section `companion`;
+  `installed-apps` static; `SettingsSectionShell.tsx` byte-identical.
+  **Fails if:** a static row id/label/testid/group/order changes, the default moves,
+  `installed-apps` becomes a contribution, or `SettingsSectionShell.tsx` is modified.
+
+- [ ] **F-129 (Q-25 / R-2.4 + R-3.1 NF — ST-3, live):** Open Settings, visit the three
+  contributions and nine static sections, type/clear a search query, switch theme and accent; read
+  `tauri_read_logs(source="console", lines=50)`.
+  **Expected:** no `Error:`, `Uncaught` or `Maximum update depth exceeded`; zero
+  `console.error` calls from `reportSettingsContributionRefusals` on the shipped registry (3
+  accepted, 0 refusals); sidebar and pane stay responsive.
+  **Fails if:** any console error (other than a disclosed pre-existing boot error) or a re-render
+  loop appears.
+
+- [ ] **F-130 (Q-26 / R-3.1 / AC3 — ST-3, ST-5, seam — `[pin]` Inherited Settings Shell):** Render
+  `SettingsContributionBoundary` with a throwing contribution and a healthy sibling under the app
+  token-lifted Chakra system (the `TerminalSettings.test.tsx:118-148` pattern, tokens lifted from
+  `@/app/theme/system`); read the error card `settings-contribution-error-<id>` and the wrapper
+  `settings-contribution-<id>` in both presets (dark `classic`, light `light-default`).
+  **Expected (each trait individually):** `border-radius` = `var(--chakra-radii-md)` resolving to
+  `0.375rem` / 6px (rejects stock `var(--chakra-radii-l2)` 0.25rem / 4px and a 0px bare wrapper);
+  padding = `var(--chakra-spacing-4)` resolving to `1rem` / 16px on all four sides (block tone);
+  `role="alert"` and `aria-live="assertive"`; message text exactly `This app's settings could not
+  be displayed.`; message `font-size` = `var(--chakra-font-sizes-sm)` resolving to `0.875rem` /
+  14px at `font-weight: 500`; wrapper computes padding 0 on all four sides; border resolves to
+  `status.errorStrong` and fill to `tint('var(--status-error)', 10)` in both presets.
+  **Edge:** healthy sibling has no card; the card carries no focusable control; a bare `div`
+  fallback or a recipe Button default must redden the row.
+  **Fails if:** any trait reads a stock default or 0 value (4px radius, 0px radius, 0 padding,
+  missing 0.875rem / 14px, weight 400, no `role="alert"`, `aria-live="polite"`), or the wrapper
+  carries padding. *(The error card is unreachable in the shipped live registry; F-122 is the live
+  zero-card control.)*
