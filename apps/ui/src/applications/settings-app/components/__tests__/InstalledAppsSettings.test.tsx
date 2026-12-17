@@ -17,7 +17,7 @@
 
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
@@ -1481,6 +1481,79 @@ describe('#3463 — the Settings install flow is gated on the warning dialog', (
     };
     renderWithChakra(<InstalledAppsSettings />);
     expect(screen.queryByRole('button', { name: /^Open\b/i })).toBeNull();
+  });
+
+  /**
+   * F-31 / E-4 — the Settings install flow owns a SYNCHRONOUS re-entrancy latch
+   * (`installInFlightRef`): two activations of the acknowledge control inside
+   * one task (a double-click) start at most ONE install flow and ONE native
+   * picker. The two click events are dispatched inside a single `act` so no
+   * re-render can flush between them — a state-only guard (`installing`) is
+   * still `false` in the second handler's stale closure in that window.
+   *
+   * StrictMode / double-invoke consideration (FIX-2): the latch lives in the
+   * event-handler path, is set synchronously BEFORE the first `await`, and is
+   * released only when the install promise settles (`finally`). React's
+   * StrictMode double-invokes renders and effects, not event handlers, and the
+   * latch owns no effect state — so rendering under StrictMode cannot duplicate
+   * the flow; it is included as a guard that exactly one `installPackage` call
+   * still occurs.
+   */
+  it('F-31 / E-4: two synchronous activations of acknowledge start at most one install flow', async () => {
+    clientMock.install = vi.fn(async () => ENTRY);
+    renderWithChakra(
+      <React.StrictMode>
+        <InstalledAppsSettings />
+      </React.StrictMode>,
+    );
+
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    const acknowledge = screen.getByTestId('third-party-warning-acknowledge');
+
+    await act(async () => {
+      acknowledge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      acknowledge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+
+    expect(clientMock.install).toHaveBeenCalledTimes(1);
+    expect(clientMock.installDevelopment).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+  });
+
+  it('F-31: a refused install releases the latch so a later activation starts a fresh flow', async () => {
+    clientMock.install = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 'io_error', detail: 'disk full' })
+      .mockResolvedValueOnce(ENTRY);
+    renderWithChakra(<InstalledAppsSettings />);
+
+    // Single activation calls the wrapper exactly once (control leg).
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(1));
+    expect(clientMock.installDevelopment).not.toHaveBeenCalled();
+
+    // The refusal still renders in its slot and the controls stay live.
+    const refusal = await screen.findByTestId('installed-apps-refusal');
+    expect(refusal).toHaveAttribute('data-refusal-code', 'io_error');
+    expect(screen.getByTestId('installed-apps-refusal-reason')).toHaveTextContent(
+      INSTALL_REFUSAL_COPY.io_error,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('installed-apps-install-button')).not.toBeDisabled();
+    });
+
+    // Latch released: a fresh activation reopens the dialog and acknowledge
+    // calls the wrapper again (count increments).
+    fireEvent.click(screen.getByTestId('installed-apps-install-button'));
+    await screen.findByTestId('third-party-warning-dialog');
+    fireEvent.click(screen.getByTestId('third-party-warning-acknowledge'));
+    await waitFor(() => expect(clientMock.install).toHaveBeenCalledTimes(2));
+    expect(clientMock.installDevelopment).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTestId('third-party-warning-dialog')).toBeNull());
+    expect(await screen.findByTestId('installed-apps-install-success')).toBeInTheDocument();
   });
 });
 

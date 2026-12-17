@@ -560,6 +560,13 @@ export const InstalledAppsSettings: React.FC = () => {
   // warning dialog first; nothing is picked or invoked until explicit acknowledge.
   const [pendingInstall, setPendingInstall] = useState<PendingInstallKind | null>(null);
   const [installDeclined, setInstallDeclined] = useState(false);
+  // Spec #3463 FIX-2 (E-4): a SYNCHRONOUS re-entrancy latch for the install
+  // flow. React state (`installing`) is not observable until the next render,
+  // so two activations of the acknowledge control inside one task (a
+  // double-click) would both read `installing === false` and start two pickers.
+  // The ref is set before the first `await` and released in `finally`, on both
+  // success and refusal/throw so a refused install leaves the controls live.
+  const installInFlightRef = useRef(false);
 
   const installButtonRef = useRef<HTMLButtonElement | null>(null);
   const toggleRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
@@ -577,7 +584,7 @@ export const InstalledAppsSettings: React.FC = () => {
 
   const handleInstallRequest = useCallback(
     (kind: PendingInstallKind) => {
-      if (installing) return;
+      if (installing || installInFlightRef.current) return;
       // Starting a flow clears both the decline strip and the previous verdict.
       setInstallDeclined(false);
       setVerdict(null);
@@ -592,6 +599,11 @@ export const InstalledAppsSettings: React.FC = () => {
    * the verdict slot is emptied so the next attempt's result is the only verdict.
    */
   const runInstall = useCallback(async (kind: PendingInstallKind) => {
+    // The synchronous latch lives here so EVERY caller gets it, and it is set
+    // before any state update or await: a second activation in the same task
+    // reads the ref and returns without starting a second flow/picker.
+    if (installInFlightRef.current) return;
+    installInFlightRef.current = true;
     setInstalling(true);
     setVerdict(null);
     try {
@@ -603,20 +615,21 @@ export const InstalledAppsSettings: React.FC = () => {
       setVerdict({ kind: 'refusal', error: installedAppErrorFrom(rejection) });
     } finally {
       // R-3.5: a refusal is data on screen, never a wedged install surface.
+      installInFlightRef.current = false;
       setInstalling(false);
     }
   }, []);
 
   const handleWarningAcknowledge = useCallback(() => {
     const kind = pendingInstall;
-    if (kind === null || installing) return;
+    if (kind === null || installing || installInFlightRef.current) return;
     setPendingInstall(null);
     setInstallDeclined(false);
     void runInstall(kind);
   }, [installing, pendingInstall, runInstall]);
 
   const handleWarningDecline = useCallback(() => {
-    if (pendingInstall === null) return;
+    if (pendingInstall === null || installInFlightRef.current) return;
     setPendingInstall(null);
     setInstalling(false);
     setInstallDeclined(true);
