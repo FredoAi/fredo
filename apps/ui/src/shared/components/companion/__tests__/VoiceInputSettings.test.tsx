@@ -19,8 +19,18 @@
  *     `Fredo_companion_voice_device_id`, and NO silent switch for a vanished
  *     selection (R-3.2 / R-5.1 / AC4);
  *   • DR-10 — one persistent polite live region for settings state changes;
- *   • DR-12 — token-first source pins (no `var(--x)NN` alpha-append, `tint()`
- *     for every alpha, unit-string geometry) + AC1 source absence pins.
+ *   • DR-12 — token-first / shared-primitive source pins (no `var(--x)NN`
+ *     alpha-append, `tint()` for every alpha, unit-string geometry, the shipped
+ *     #3471 `SettingsSectionGroup`/`SettingsSettingRow`/`SettingsStatusRegion`
+ *     composition, `selectRecipeWith` on the device select) + AC1 source absence
+ *     pins.
+ *
+ * #3495 ST-2 rebuild: the group is rebuilt onto the shared Settings section
+ * design language (`SettingsSectionGroup` `companion-group-voice-input` +
+ * `SettingsSettingRow` rows + `SettingsResetButton` per-control resets +
+ * `SettingsStatusRegion`), preserving every capability/state assertion. Only the
+ * source-vocabulary pins (DR-12) and the group/reset structure assertions change;
+ * the capability, state-sentence and persistence assertions are unchanged.
  */
 
 import React from 'react';
@@ -517,9 +527,76 @@ describe('VoiceInputSettings — DR-10 live region (#2914 ST-3)', () => {
   });
 });
 
-// ── DR-12 — token / geometry source pins ─────────────────────────────────────
+// ── #3495 ST-2 — shared group language + per-control resets ──────────────────
 
-describe('VoiceInputSettings — DR-12 token + geometry pins (#2914 ST-3)', () => {
+describe('VoiceInputSettings — shared section language + resets (#3495 ST-2)', () => {
+  it('renders the group through the shared primitives (h3 heading + rows + status region)', () => {
+    renderSettings();
+
+    const group = screen.getByTestId('companion-group-voice-input');
+    expect(
+      within(group).getByRole('heading', { level: 3, name: 'Voice input' }),
+    ).toBeInTheDocument();
+    // The group carries no bespoke h2 (the section heading is the panel's).
+    expect(within(group).queryByRole('heading', { level: 2 })).toBeNull();
+    // Row labels come from SettingsSettingRow's Field.Label.
+    expect(within(group).getByText('Hold Space to dictate')).toBeInTheDocument();
+    expect(within(group).getByText('Input device')).toBeInTheDocument();
+    // outcome announcements are carried by the shared polite status region.
+    expect(
+      within(group).getByTestId('companion-voice-settings-announcer'),
+    ).toHaveAttribute('role', 'status');
+  });
+
+  it('shows no reset while every voice value is at its declared default', () => {
+    renderSettings();
+    expect(
+      screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset Input device to default' })).toBeNull();
+  });
+
+  it('resets the enable switch to its default (off) and announces in the voice region', async () => {
+    localStorage.setItem(VOICE_ENABLED_SETTING_KEY, 'true');
+    renderSettings();
+
+    const reset = await screen.findByRole('button', {
+      name: 'Reset Hold Space to dictate to default',
+    });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_ENABLED_SETTING_KEY)).toBe('false');
+    });
+    expect(screen.getByTestId('companion-voice-settings-announcer')).toHaveTextContent(
+      'Voice input is off.',
+    );
+    // The reset unmounts once the value returns to its default.
+    expect(
+      screen.queryByRole('button', { name: 'Reset Hold Space to dictate to default' }),
+    ).toBeNull();
+  });
+
+  it('resets a non-default input device to system default and announces', async () => {
+    localStorage.setItem(VOICE_DEVICE_ID_SETTING_KEY, 'Iriun Webcam');
+    renderSettings();
+
+    const reset = await screen.findByRole('button', { name: 'Reset Input device to default' });
+    fireEvent.click(reset);
+
+    await waitFor(() => {
+      expect(localStorage.getItem(VOICE_DEVICE_ID_SETTING_KEY)).toBe('');
+    });
+    expect(screen.getByTestId('companion-voice-settings-announcer')).toHaveTextContent(
+      'Input device set to system default.',
+    );
+    expect(screen.queryByRole('button', { name: 'Reset Input device to default' })).toBeNull();
+  });
+});
+
+// ── DR-12 — token / shared-primitive source pins ─────────────────────────────
+
+describe('VoiceInputSettings — DR-12 token + shared-primitive pins (#3495 ST-2)', () => {
   const source = readFileSync(
     resolve(
       process.cwd(),
@@ -533,18 +610,34 @@ describe('VoiceInputSettings — DR-12 token + geometry pins (#2914 ST-3)', () =
     expect(source).toContain('tint(');
   });
 
-  it('uses chakra.select (never NativeSelect) with theme CSS-var props', () => {
+  it('composes the shipped #3471 section language (group + row + status region + reset)', () => {
+    // Mutation that reddens this: drop `<SettingsSectionGroup …>` (or hand-roll a
+    // `<Box>` group) — the group spelling disappears.
+    expect(source).toContain('SettingsSectionGroup');
+    expect(source).toContain('testId="companion-group-voice-input"');
+    expect(source).toContain('SettingsSettingRow');
+    expect(source).toContain('SettingsResetButton');
+    expect(source).toContain('SettingsStatusRegion');
+    expect(source).toContain('companion-voice-settings-announcer');
+    // Mutation that reddens this: reintroduce the retired bespoke mini-label.
+    expect(source).not.toContain('sectionLabel');
+  });
+
+  it('uses chakra.select (never NativeSelect) spreading the shared select recipe', () => {
+    // Mutation that reddens this: swap `<chakra.select>` for `<NativeSelect>` /
+    // inline the chrome instead of spreading `selectRecipeWith`.
     expect(source).not.toMatch(/<NativeSelect|NativeSelect\./);
     expect(source).toContain('chakra.select');
-    expect(source).toContain('bg="var(--card-bg)"');
-    expect(source).toContain('borderColor="var(--border-color)"');
-    expect(source).toContain('height="32px"');
-    expect(source).toContain('maxWidth="260px"');
+    expect(source).toContain('selectRecipeWith');
+    expect(source).toContain("maxW: '260px'");
+    expect(source).toContain("height: '32px'");
   });
 
   it('states geometry as CSS unit strings (never a bare numeric size prop)', () => {
-    expect(source).toContain('width="1px"');
-    expect(source).toContain('height="1px"');
+    // Mutation that reddens this: `minH={32}` / `minW={24}` (bare numerics) or a
+    // `boxSize={14}` icon size.
+    expect(source).toContain('minH="32px"');
+    expect(source).toContain('minW="24px"');
     expect(source).not.toMatch(/boxSize=\{?\d/);
   });
 

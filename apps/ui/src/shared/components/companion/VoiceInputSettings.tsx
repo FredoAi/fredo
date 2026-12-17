@@ -1,29 +1,33 @@
 /**
- * VoiceInputSettings — the Companion settings "Voice input" group (Spec #2877
- * ST-4; DR-1/2/3/5/6/10/11/12).
+ * VoiceInputSettings — the Companion settings "Voice input" group, rebuilt onto
+ * the shared Settings section design language (Spec #3495 ST-2, round 2 of the
+ * #3471 → #3495 section redesign; originally #2877 ST-4, reduced by #2914 ST-3).
  *
- * This is a THIRD group inside the EXISTING Companion settings section
+ * This is the THIRD group inside the EXISTING Companion settings section
  * (`CompanionSettingsPanel` ready branch) — no new settings nav item and no
- * dedicated Voice section. Spec #2914 ST-3 reduced it to the SINGLE model-audio
- * mode: the speech-handling selector, the STT ("Voice input model") download
- * row, the sherpa engine-status line and the autosend switch are gone, so no
- * affordance selects, installs or repairs a local on-device engine. The group
- * hosts, in order:
+ * dedicated Voice section. It is now rendered through the shipped #3471
+ * `SettingsSectionGroup` (`<h3>Voice input</h3>`), `SettingsSettingRow`,
+ * `SettingsResetButton` and `SettingsStatusRegion` primitives so it matches the
+ * Behavior / Teleport groups; the bespoke uppercase mini-label helper and the
+ * hover-bg card markup are retired. The group hosts, in order:
  *   1. C1 — the master opt-in enable switch (`Hold Space to dictate`,
  *      `aria-label="Enable voice input"`, DEFAULT OFF). Toggling OFF while a
  *      session is live stops it and releases the microphone (DR-2 / R-1.1).
  *      The label/help teach the SHIPPED gesture — hold Space in the launcher
  *      search bar (#2882 ST-7).
- *   2. R-4 — the model-audio capability row (unconditional). The backend owns
- *      the `stt_audio_capability` verdict; the row derives its sentence/actions
- *      from it and NEVER infers capability from a model name. There is exactly
- *      ONE voice path, so the row cannot be gated behind a mode selector.
+ *   2. R-4 — the model-audio capability status block (unconditional). The backend
+ *      owns the `stt_audio_capability` verdict; the block derives its
+ *      sentence/actions from it and NEVER infers capability from a model name.
+ *      There is exactly ONE voice path, so the block cannot be gated behind a
+ *      mode selector. It has no editable control and no reset.
  *   3. C3 — the input-device selector using `chakra.select` (NEVER
- *      `NativeSelect`), persisting `Fredo_companion_voice_device_id`, with
- *      checking / devices / no-device / vanished / permission-denied /
- *      unavailable sub-states and a Re-scan control (R-3.2 / R-5.1). A vanished
- *      selection is never silently switched to another device (AC4).
- *   4. DR-10 — ONE persistent polite live region for settings state changes.
+ *      `NativeSelect`) spreading the shared `selectRecipeWith` recipe,
+ *      persisting `Fredo_companion_voice_device_id`, with checking / devices /
+ *      no-device / vanished / permission-denied / unavailable sub-states and a
+ *      Re-scan control (R-3.2 / R-5.1). A vanished selection is never silently
+ *      switched to another device (AC4).
+ *   4. DR-10 — ONE persistent polite live region for settings state changes
+ *      (`SettingsStatusRegion`, testid `companion-voice-settings-announcer`).
  *
  * The group is informational with respect to companion chat: it NEVER feeds
  * `CompanionReadiness.ready` — installing, enabling or removing voice input can
@@ -32,6 +36,9 @@
  * Token-first: every color is a semantic token / CSS var, every alpha goes
  * through the shared `tint()` helper (never a `var(--x)NN` alpha-append), and
  * every geometric size is a CSS unit string (never a bare numeric size prop).
+ * Every select chrome comes from `selectRecipe` / `selectRecipeWith`; the legacy
+ * inline `_focus` / `_hover` overrides and the `Switch.Control` `_focusVisible`
+ * override are removed so the themed recipe ring paints.
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
@@ -53,11 +60,18 @@ import {
   LuTriangleAlert,
 } from 'react-icons/lu';
 
+import {
+  SettingsResetButton,
+  SettingsSectionGroup,
+  SettingsSettingRow,
+} from '../../../applications/settings-app/components/SettingsSectionPrimitives';
+import { SettingsStatusRegion } from '../../../applications/settings-app/components/SettingsSectionStates';
 import { useCompanion } from '../../contexts/CompanionContext';
 import { useModelAudioCapability } from '../../hooks/useModelAudioCapability';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import type { VoiceErrorCode } from '../../hooks/useVoiceDictation';
 import { tint } from '../../utils/colorTint';
+import { selectRecipeWith } from '../../utils/selectStyles';
 import {
   deriveModelAudioReadinessRow,
   MODEL_AUDIO_FAILURE_COPY,
@@ -141,10 +155,17 @@ export const MODEL_AUDIO_RETRY_LABEL = 'Try again';
 export const MODEL_AUDIO_CHANGE_MODEL_ANNOUNCEMENT =
   'Install a companion model with audio support from Companion setup.';
 
+/** The reset affordance label for the master enable switch (R-2.5 / R-2.6). */
+export const VOICE_ENABLE_RESET_LABEL = 'Reset Hold Space to dictate to default';
+
+/** The reset affordance label for the input-device select (R-2.5 / R-2.6). */
+export const VOICE_DEVICE_RESET_LABEL = 'Reset Input device to default';
+
 /**
- * The row's `data-state` brush. The row's anatomy mirrors the shipped device row
- * (`var(--hover-bg)` / `var(--border-color)`), with success/warning/error token
- * tints for the resolved states.
+ * The status block's `data-state` brush. The block is the ONE tinted inset in the
+ * group: success/warning/error token tints for the resolved states, the shipped
+ * neutral surface for `checking`/unknown-default. Every alpha goes through the
+ * shared `tint()` helper (never a `var(--x)NN` alpha-append).
  */
 export function modelAudioRowTint(state: ModelAudioReadinessRow['state']): {
   bg: string;
@@ -188,7 +209,7 @@ export function modelAudioProbeDetail(
     : null;
 }
 
-/** The row's caption colour per state (text carries the state; never colour alone). */
+/** The block's caption colour per state (text carries the state; never colour alone). */
 export function modelAudioRowColor(state: ModelAudioReadinessRow['state']): string {
   switch (state) {
     case 'ready':
@@ -285,18 +306,8 @@ export interface VoiceInputSettingsProps {
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-const sectionLabel = (text: string) => (
-  <Text
-    fontSize="xs"
-    fontWeight="700"
-    color="var(--text-subtle)"
-    letterSpacing="wider"
-    textTransform="uppercase"
-    mb={2}
-  >
-    {text}
-  </Text>
-);
+/** The one shared select chrome (selectStyles recipe) + this control's layout. */
+const deviceSelectStyles = selectRecipeWith({ maxW: '260px', height: '32px' });
 
 export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   sttDevices,
@@ -311,9 +322,9 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
   const { listening, stop } = useVoiceDictation();
 
   // ── R-4 — Model audio status (#2897 ST-6 / REQ-7) ──────────────────────────
-  // There is exactly ONE voice path, so the row is UNCONDITIONAL; the backend
+  // There is exactly ONE voice path, so the block is UNCONDITIONAL; the backend
   // capability probe is scoped to the feature being enabled (no probe/no chip
-  // churn while voice is off). The row consumes the typed verdict and never
+  // churn while voice is off). The block consumes the typed verdict and never
   // infers capability from a model name.
   const {
     capability: modelAudioCapability,
@@ -324,6 +335,23 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
     () => deriveModelAudioReadinessRow(modelAudioCapability, modelAudioChecking),
     [modelAudioCapability, modelAudioChecking],
   );
+  const modelAudioDetail = modelAudioProbeDetail(modelAudioCapability, modelAudioRow.state);
+  const modelAudioIcon =
+    modelAudioRow.state === 'ready'
+      ? LuCircleCheck
+      : modelAudioRow.state === 'checking'
+        ? LuCircleDashed
+        : modelAudioRow.state === 'unsupported'
+          ? LuCircleX
+          : LuTriangleAlert;
+  const modelAudioIconColor =
+    modelAudioRow.state === 'ready'
+      ? 'status.success'
+      : modelAudioRow.state === 'unknown'
+        ? 'status.error'
+        : modelAudioRow.state === 'checking'
+          ? 'fg.muted'
+          : 'status.warning';
 
   // ── DR-10 — one persistent polite live region for settings changes ──────────
   const [announcement, setAnnouncement] = useState('');
@@ -381,257 +409,194 @@ export const VoiceInputSettings: React.FC<VoiceInputSettingsProps> = ({
     onRescanDevices();
   }, [onRescanDevices]);
 
+  // ── R-2.5 / R-2.6 — per-control resets (declared defaults) ─────────────────
+  const handleResetVoiceEnable = useCallback(() => {
+    handleEnableChange(false);
+  }, [handleEnableChange]);
+
+  const handleResetDevice = useCallback(() => {
+    setVoiceDeviceId('');
+    setAnnouncement('Input device set to system default.');
+  }, [setVoiceDeviceId]);
+
   return (
-    <Box>
-      {sectionLabel('Voice input')}
-      <VStack align="stretch" gap={2}>
-        {/* ── C1 — master enable (DR-2) ───────────────────────────────────── */}
-        <HStack
-          justify="space-between"
-          p={3}
-          borderRadius="md"
-          background="var(--hover-bg)"
-          border="1px solid var(--border-color)"
-        >
-          <VStack align="start" gap={0}>
-            <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-              Hold Space to dictate
-            </Text>
-            <Text
-              id={VOICE_ENABLE_HELP_ID}
-              fontSize="xs"
-              color="var(--text-subtle)"
-            >
-              {VOICE_ENABLE_HELP_COPY}
-            </Text>
-          </VStack>
-          <Switch.Root
-            checked={voiceEnabled}
-            onCheckedChange={(e) => handleEnableChange(e.checked)}
-            colorPalette="accent"
-            size="md"
-          >
-            <Switch.HiddenInput
-              aria-label="Enable voice input"
-              aria-describedby={VOICE_ENABLE_HELP_ID}
+    <SettingsSectionGroup title="Voice input" testId="companion-group-voice-input">
+      {/* ── C1 — master enable (DR-2) ─────────────────────────────────────── */}
+      <SettingsSettingRow
+        label="Hold Space to dictate"
+        description={<span id={VOICE_ENABLE_HELP_ID}>{VOICE_ENABLE_HELP_COPY}</span>}
+        reset={
+          voiceEnabled ? (
+            <SettingsResetButton
+              label={VOICE_ENABLE_RESET_LABEL}
+              onReset={handleResetVoiceEnable}
             />
-            <Switch.Control
-              bg="var(--text-primary)"
-              _checked={{ bg: 'var(--accent-primary)' }}
-              _focusVisible={{ outline: '2px solid var(--accent-primary)', outlineOffset: '2px' }}
-            >
-              <Switch.Thumb bg="var(--card-bg)" _checked={{ bg: 'var(--accent-contrast)' }} />
-            </Switch.Control>
-          </Switch.Root>
-        </HStack>
-
-        {/* ── R-4 — Model audio status (#2897 ST-6 / REQ-7) ──────────────── */}
-        {/* UNCONDITIONAL (Spec #2914 ST-3): there is ONE voice path, so the
-            backend-owned capability verdict is always shown. The capability is
-            never inferred from a model name; a not-ready verdict shows the row's
-            sentence and never blocks the group or companion chat. */}
-        <Box
-          data-testid="companion-voice-model-audio-row"
-          data-state={modelAudioRow.state}
-          p={3}
-          borderRadius="md"
-          bg={modelAudioRowTint(modelAudioRow.state).bg}
-          border="1px solid"
-          borderColor={modelAudioRowTint(modelAudioRow.state).borderColor}
+          ) : undefined
+        }
+      >
+        <Switch.Root
+          checked={voiceEnabled}
+          onCheckedChange={(e) => handleEnableChange(e.checked)}
+          colorPalette="accent"
+          size="lg"
+          minH="32px"
+          minW="32px"
         >
-          <VStack align="stretch" gap={2}>
-            <HStack justify="space-between" align="flex-start" gap={2}>
-              <VStack align="start" gap={0} minW="0" flex={1}>
-                <HStack gap={1} align="center">
-                  <Icon
-                    as={
-                      modelAudioRow.state === 'ready'
-                        ? LuCircleCheck
-                        : modelAudioRow.state === 'checking'
-                          ? LuCircleDashed
-                          : modelAudioRow.state === 'unsupported'
-                            ? LuCircleX
-                            : LuTriangleAlert
-                    }
-                    boxSize="14px"
-                    color={
-                      modelAudioRow.state === 'ready'
-                        ? 'status.success'
-                        : modelAudioRow.state === 'unknown'
-                          ? 'status.error'
-                          : modelAudioRow.state === 'checking'
-                            ? 'var(--text-subtle)'
-                            : 'status.warning'
-                    }
-                    aria-hidden
-                  />
-                  <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                    Model audio status
-                  </Text>
-                </HStack>
-                <Text
-                  data-testid="companion-voice-model-audio-status"
-                  data-state={modelAudioRow.state}
-                  fontSize="xs"
-                  color={modelAudioRowColor(modelAudioRow.state)}
-                >
-                  {modelAudioRow.sentence}
+          <Switch.HiddenInput
+            aria-label="Enable voice input"
+            aria-describedby={VOICE_ENABLE_HELP_ID}
+          />
+          <Switch.Control
+            bg="var(--text-primary)"
+            _checked={{ bg: 'var(--accent-primary)' }}
+            minH="24px"
+            minW="24px"
+          >
+            <Switch.Thumb bg="var(--card-bg)" _checked={{ bg: 'var(--accent-contrast)' }} />
+          </Switch.Control>
+        </Switch.Root>
+      </SettingsSettingRow>
+
+      {/* ── R-4 — Model audio status (#2897 ST-6 / REQ-7) ────────────────── */}
+      {/* UNCONDITIONAL (Spec #2914 ST-3): there is ONE voice path, so the
+          backend-owned capability verdict is always shown. The capability is
+          never inferred from a model name; a not-ready verdict shows the block's
+          sentence and never blocks the group or companion chat. This is the ONE
+          tinted status inset; it has no editable control and no reset. */}
+      <Box
+        data-testid="companion-voice-model-audio-row"
+        data-state={modelAudioRow.state}
+        bg={modelAudioRowTint(modelAudioRow.state).bg}
+        border="1px solid"
+        borderColor={modelAudioRowTint(modelAudioRow.state).borderColor}
+        borderRadius="md"
+        p={4}
+      >
+        <VStack align="stretch" gap={2}>
+          <HStack justify="space-between" align="flex-start" gap={2}>
+            <VStack align="start" gap={0} minW="0" flex={1}>
+              <HStack gap={1} align="center">
+                <Icon as={modelAudioIcon} boxSize="14px" color={modelAudioIconColor} aria-hidden />
+                <Text fontSize="sm" fontWeight={600} color="fg.default">
+                  Model audio status
                 </Text>
-              </VStack>
-
-              {(modelAudioRow.offerChangeModel || modelAudioRow.offerRetry) && (
-                <HStack gap={1} align="center" flexShrink={0}>
-                  {modelAudioRow.offerChangeModel && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid="companion-voice-model-audio-change-model"
-                      aria-label={MODEL_AUDIO_CHANGE_MODEL_LABEL}
-                      color="var(--text-primary)"
-                      onClick={handleChangeModel}
-                      _hover={{ bg: 'var(--hover-bg)' }}
-                    >
-                      {MODEL_AUDIO_CHANGE_MODEL_LABEL}
-                    </Button>
-                  )}
-                  {modelAudioRow.offerRetry && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid="companion-voice-model-audio-retry"
-                      aria-label={MODEL_AUDIO_RETRY_LABEL}
-                      color="var(--text-primary)"
-                      onClick={handleRetryModelAudio}
-                      disabled={modelAudioChecking}
-                      _hover={{ bg: 'var(--hover-bg)' }}
-                    >
-                      <Icon as={LuRefreshCw} boxSize="14px" mr={1} aria-hidden />
-                      {MODEL_AUDIO_RETRY_LABEL}
-                    </Button>
-                  )}
-                </HStack>
-              )}
-            </HStack>
-
-            {/* The backend qualifier is demoted to a labelled mono line — the
-                curated sentence above is the primary message. */}
-            {modelAudioProbeDetail(modelAudioCapability, modelAudioRow.state) && (
+              </HStack>
               <Text
-                fontSize="11px"
-                fontFamily="mono"
-                color="var(--text-subtle)"
-                wordBreak="break-all"
-              >
-                Technical details: {modelAudioProbeDetail(modelAudioCapability, modelAudioRow.state)}
-              </Text>
-            )}
-          </VStack>
-        </Box>
-
-        {/* ── C3 — input device selection (DR-5) ──────────────────────────── */}
-        <Box
-          data-testid="companion-voice-device-row"
-          data-state={deviceView.state}
-          p={3}
-          borderRadius="md"
-          background="var(--hover-bg)"
-          border="1px solid var(--border-color)"
-        >
-          <VStack align="stretch" gap={2}>
-            <HStack justify="space-between" align="center" gap={2}>
-              <Text fontSize="sm" fontWeight="600" color="var(--text-primary)">
-                Input device
-              </Text>
-              <chakra.select
-                value={selectedId ?? ''}
-                onChange={handleDeviceChange}
-                disabled={deviceSelectDisabled}
-                aria-label="Input device for voice dictation"
-                aria-describedby={VOICE_DEVICE_HELP_ID}
-                data-testid="companion-voice-device-select"
-                maxWidth="260px"
-                height="32px"
-                border="1px solid"
-                borderRadius="md"
-                px={2}
+                data-testid="companion-voice-model-audio-status"
+                data-state={modelAudioRow.state}
                 fontSize="sm"
-                bg="var(--card-bg)"
-                borderColor="var(--border-color)"
-                color="var(--text-primary)"
-                cursor="pointer"
-                _hover={{ borderColor: 'var(--accent-primary)' }}
-                _focus={{
-                  outline: 'none',
-                  borderColor: 'var(--accent-primary)',
-                  boxShadow: '0 0 0 1px var(--accent-primary)',
-                }}
-                _disabled={{ color: 'fg.subtle' }}
+                color={modelAudioRowColor(modelAudioRow.state)}
               >
-                <option value="">{SYSTEM_DEFAULT_DEVICE_LABEL}</option>
-                {deviceVanishedOption && (
-                  <option value={deviceVanishedOption} disabled>
-                    {deviceVanishedOption} — not available
-                  </option>
-                )}
-                {devices.map((device) => (
-                  <option key={device.id} value={device.id}>
-                    {device.name}
-                  </option>
-                ))}
-                {deviceView.state === 'checking' && (
-                  <option value="">Checking microphones…</option>
-                )}
-              </chakra.select>
-            </HStack>
+                {modelAudioRow.sentence}
+              </Text>
+            </VStack>
 
-            <Text
-              id={VOICE_DEVICE_HELP_ID}
-              fontSize="xs"
-              color={deviceView.warning ? 'var(--status-warning)' : 'var(--text-subtle)'}
-            >
-              {deviceView.help}
-            </Text>
-
-            {deviceView.state !== 'devices' && (
-              <HStack>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  data-testid="companion-voice-device-rescan"
-                  aria-label="Re-scan for microphones"
-                  color="var(--text-primary)"
-                  disabled={deviceView.state === 'checking'}
-                  onClick={handleRescanDevices}
-                  _hover={{ bg: 'var(--hover-bg)' }}
-                >
-                  <Icon as={LuRefreshCw} boxSize="13px" mr={1} aria-hidden />
-                  Re-scan
-                </Button>
+            {(modelAudioRow.offerChangeModel || modelAudioRow.offerRetry) && (
+              <HStack gap={1} align="center" flexShrink={0}>
+                {modelAudioRow.offerChangeModel && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="companion-voice-model-audio-change-model"
+                    aria-label={MODEL_AUDIO_CHANGE_MODEL_LABEL}
+                    color="var(--text-primary)"
+                    onClick={handleChangeModel}
+                    _hover={{ bg: 'var(--hover-bg)' }}
+                  >
+                    {MODEL_AUDIO_CHANGE_MODEL_LABEL}
+                  </Button>
+                )}
+                {modelAudioRow.offerRetry && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="companion-voice-model-audio-retry"
+                    aria-label={MODEL_AUDIO_RETRY_LABEL}
+                    color="var(--text-primary)"
+                    onClick={handleRetryModelAudio}
+                    disabled={modelAudioChecking}
+                    _hover={{ bg: 'var(--hover-bg)' }}
+                  >
+                    <Icon as={LuRefreshCw} boxSize="14px" mr={1} aria-hidden />
+                    {MODEL_AUDIO_RETRY_LABEL}
+                  </Button>
+                )}
               </HStack>
             )}
-          </VStack>
-        </Box>
+          </HStack>
 
-        {/* ── DR-10 — ONE persistent polite live region for settings changes ─ */}
-        <Box
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          data-testid="companion-voice-settings-announcer"
-          position="absolute"
-          width="1px"
-          height="1px"
-          padding="0"
-          margin="-1px"
-          overflow="hidden"
-          clipPath="inset(50%)"
-          whiteSpace="nowrap"
-          borderWidth="0"
+          {/* The backend qualifier is demoted to a labelled mono line — the
+              curated sentence above is the primary message. */}
+          {modelAudioDetail && (
+            <Text fontSize="xs" fontFamily="mono" color="fg.muted" wordBreak="break-all">
+              Technical details: {modelAudioDetail}
+            </Text>
+          )}
+        </VStack>
+      </Box>
+
+      {/* ── C3 — input device selection (DR-5) ────────────────────────────── */}
+      {/* The `data-state` wrapper CONTAINS the setting row (the row root keeps the
+          shared label/description/reset anatomy). */}
+      <Box data-testid="companion-voice-device-row" data-state={deviceView.state}>
+        <SettingsSettingRow
+          label="Input device"
+          description={<span id={VOICE_DEVICE_HELP_ID}>{deviceView.help}</span>}
+          reset={
+            selectedId !== null ? (
+              <SettingsResetButton label={VOICE_DEVICE_RESET_LABEL} onReset={handleResetDevice} />
+            ) : undefined
+          }
         >
-          {announcement}
-        </Box>
-      </VStack>
-    </Box>
+          <chakra.select
+            {...deviceSelectStyles}
+            value={selectedId ?? ''}
+            onChange={handleDeviceChange}
+            disabled={deviceSelectDisabled}
+            aria-label="Input device for voice dictation"
+            aria-describedby={VOICE_DEVICE_HELP_ID}
+            data-testid="companion-voice-device-select"
+          >
+            <option value="">{SYSTEM_DEFAULT_DEVICE_LABEL}</option>
+            {deviceVanishedOption && (
+              <option value={deviceVanishedOption} disabled>
+                {deviceVanishedOption} — not available
+              </option>
+            )}
+            {devices.map((device) => (
+              <option key={device.id} value={device.id}>
+                {device.name}
+              </option>
+            ))}
+            {deviceView.state === 'checking' && (
+              <option value="">Checking microphones…</option>
+            )}
+          </chakra.select>
+
+          {deviceView.state !== 'devices' && (
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="companion-voice-device-rescan"
+              aria-label="Re-scan for microphones"
+              color="var(--text-primary)"
+              disabled={deviceView.state === 'checking'}
+              onClick={handleRescanDevices}
+              _hover={{ bg: 'var(--hover-bg)' }}
+            >
+              <Icon as={LuRefreshCw} boxSize="13px" mr={1} aria-hidden />
+              Re-scan
+            </Button>
+          )}
+        </SettingsSettingRow>
+      </Box>
+
+      {/* ── DR-10 — ONE persistent polite live region for settings changes ── */}
+      <SettingsStatusRegion
+        message={announcement}
+        testId="companion-voice-settings-announcer"
+      />
+    </SettingsSectionGroup>
   );
 };
 
