@@ -1,7 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { HStack, Input, RadioCard, Text, VStack } from '@chakra-ui/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { HStack, Input, RadioCard, VStack } from '@chakra-ui/react';
 import { settingsService } from '../../settings';
-import { useSettingsSave } from '../../settings/SettingsSaveContext';
+import {
+  SETTINGS_SAVED_FEEDBACK,
+  SETTINGS_SAVING_FEEDBACK,
+  settingsWriteErrorText,
+  useSettingsWrite,
+  type SettingsWriteStatus,
+} from '../../settings/useSettingsWrite';
+import { SettingsControlField } from '../../settings-app/components/SettingsSectionPrimitives';
+import { SettingsStatusRegion } from '../../settings-app/components/SettingsSectionStates';
 import {
   ensureTerminalSettingsMigrated,
   DEFAULT_CLI_KEY,
@@ -13,9 +21,22 @@ import { CliOption } from './CliOption';
 /**
  * Settings → Terminal (auto-discovered via `hasSettings` — no shell edit).
  *
- * Two fields, persisted through the unified Save footer (`useSettingsSave`):
- *  - "Default session type" (`terminal_default_cli`)
- *  - "Working directory" (`terminal_work_dir`)
+ * Two fields, each committed immediately through its own `useSettingsWrite`
+ * controller (Spec #3487 ST-2 — no Save footer, no Save button):
+ *  - "Default session type" (`terminal_default_cli`) — commits on selection
+ *    change through the kind controller, `source: 'defaultSessionType'`;
+ *  - "Working directory" (`terminal_work_dir`) — a local draft commits on blur
+ *    or Enter through the directory controller, `source: 'workingDirectory'`;
+ *    blank commits verbatim (no trim).
+ *
+ * Each field renders through the shipped #3471 `SettingsControlField` (label
+ * above, description, error/feedback line below) with its own error/feedback
+ * testids, and the section-local live region (`terminal-settings-status` via
+ * `SettingsStatusRegion`) is mounted from first paint. A failed write keeps
+ * the user's edited draft in the control and leaves the persisted value on
+ * disk unchanged; the error persists until a subsequent successful write for
+ * that control or unmount. A successful write on one control leaves the other
+ * control untouched.
  *
  * The Terminal presentation control (Spec #2947) was SUBSUMED by the platform-
  * wide Settings → Apps section (Spec #2955 ST-3): Terminal is now one row there,
@@ -23,50 +44,152 @@ import { CliOption } from './CliOption';
  * confirm-before-ending-sessions dialog. There is exactly ONE presentation
  * control in the product. The terminal session/PTY model is untouched.
  */
+
+type TerminalSettingSource = 'defaultSessionType' | 'workingDirectory';
+
+/**
+ * Per-control error/feedback props: exactly ONE of `error` / `feedback` is
+ * supplied, attributed to the control that issued the outcome via `source`.
+ */
+function controlMessages(
+  status: SettingsWriteStatus,
+  source: string | null,
+  error: string | null,
+  expected: TerminalSettingSource,
+): { error?: string; feedback?: string } {
+  if (status === 'error' && source === expected && error !== null) {
+    return { error: settingsWriteErrorText(error) };
+  }
+  if (source === expected && status === 'saving') {
+    return { feedback: SETTINGS_SAVING_FEEDBACK };
+  }
+  if (source === expected && status === 'saved') {
+    return { feedback: SETTINGS_SAVED_FEEDBACK };
+  }
+  return {};
+}
+
 export const TerminalSettings: React.FC = () => {
   const [workDir, setWorkDir] = useState('');
   const [defaultKind, setDefaultKind] = useState<TerminalSessionKind>(DEFAULT_KIND);
-  const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // Last persisted values (no-op-commit baseline; updated only on a successful write).
+  const persistedKindRef = useRef<TerminalSessionKind>(DEFAULT_KIND);
+  const persistedDirRef = useRef('');
+
+  // Two independent controllers: a failure on one control leaves the other
+  // control's Saved/error state untouched.
+  const {
+    status: kindStatus,
+    error: kindError,
+    source: kindSource,
+    run: runKind,
+    clearSaved: clearKindSaved,
+  } = useSettingsWrite();
+  const {
+    status: dirStatus,
+    error: dirError,
+    source: dirSource,
+    run: runDir,
+    clearSaved: clearDirSaved,
+  } = useSettingsWrite();
+
+  // Which control's commit is most recent — used only to pick the section
+  // live region's error text when BOTH controls are in error (tie:
+  // `defaultSessionType` first).
+  const [lastCommitSource, setLastCommitSource] = useState<TerminalSettingSource | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       await ensureTerminalSettingsMigrated();
       const [savedDir, savedKind] = await Promise.all([
         settingsService.get<string>(WORK_DIR_KEY, ''),
         settingsService.get<string>(DEFAULT_CLI_KEY, DEFAULT_KIND),
       ]);
-      if (savedDir) setWorkDir(savedDir);
+      if (cancelled) return;
+      persistedDirRef.current = savedDir;
+      persistedKindRef.current = normalizeKind(savedKind);
+      setWorkDir(savedDir);
       setDefaultKind(normalizeKind(savedKind));
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  /** Persist both fields through the unified Save footer. */
-  const handleSave = useCallback(async () => {
-    setStatus(null);
-    try {
-      await settingsService.set(WORK_DIR_KEY, workDir);
-      await settingsService.set(DEFAULT_CLI_KEY, defaultKind);
-      setStatus({ ok: true, message: 'Saved.' });
-    } catch {
-      setStatus({ ok: false, message: "Couldn't save this setting. Try again." });
-    }
-  }, [workDir, defaultKind]);
+  const handleKindChange = (rawValue: string | null) => {
+    const next = normalizeKind(rawValue);
+    if (next === defaultKind) return;
+    setDefaultKind(next);
+    clearKindSaved();
+    if (next === persistedKindRef.current) return;
+    setLastCommitSource('defaultSessionType');
+    void runKind(
+      () => settingsService.set(DEFAULT_CLI_KEY, next),
+      'defaultSessionType',
+    ).then((result) => {
+      if (result.ok) persistedKindRef.current = next;
+    });
+  };
 
-  useSettingsSave(handleSave);
+  const handleDirChange = (next: string) => {
+    if (next === workDir) return;
+    setWorkDir(next);
+    clearDirSaved();
+  };
+
+  const commitDir = () => {
+    const next = workDir;
+    if (next === persistedDirRef.current) return;
+    setLastCommitSource('workingDirectory');
+    void runDir(
+      () => settingsService.set(WORK_DIR_KEY, next),
+      'workingDirectory',
+    ).then((result) => {
+      if (result.ok) persistedDirRef.current = next;
+    });
+  };
+
+  const handleDirKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') commitDir();
+  };
+
+  const kindErrorText =
+    kindStatus === 'error' && kindError !== null ? settingsWriteErrorText(kindError) : null;
+  const dirErrorText =
+    dirStatus === 'error' && dirError !== null ? settingsWriteErrorText(dirError) : null;
+
+  let liveTone: 'status' | 'alert' = 'status';
+  let liveMessage: string | null = null;
+  if (kindErrorText !== null || dirErrorText !== null) {
+    liveTone = 'alert';
+    if (kindErrorText !== null && dirErrorText !== null) {
+      // Both controls in error: announce the most recent commit's controller;
+      // when that cannot be distinguished, `defaultSessionType` comes first.
+      liveMessage = lastCommitSource === 'workingDirectory' ? dirErrorText : kindErrorText;
+    } else {
+      liveMessage = kindErrorText ?? dirErrorText;
+    }
+  } else if (kindStatus === 'saving' || dirStatus === 'saving') {
+    liveMessage = SETTINGS_SAVING_FEEDBACK;
+  } else if (kindStatus === 'saved' || dirStatus === 'saved') {
+    liveMessage = SETTINGS_SAVED_FEEDBACK;
+  }
 
   return (
-    <VStack align="stretch" gap={5} p={4}>
-      <VStack align="stretch" gap={1}>
-        <Text fontSize="sm" fontWeight="600" color="fg.default">Default session type</Text>
-        <Text fontSize="xs" color="fg.muted">
-          New sessions start as this type.
-        </Text>
+    <VStack align="stretch" gap={3} p={4}>
+      <SettingsControlField
+        label="Default session type"
+        description="New sessions start as this type."
+        {...controlMessages(kindStatus, kindSource, kindError, 'defaultSessionType')}
+        errorTestId="terminal-default-type-error"
+        feedbackTestId="terminal-default-type-feedback"
+      >
         <RadioCard.Root
           value={defaultKind}
-          onValueChange={(details) => {
-            setDefaultKind(normalizeKind(details.value));
-            setStatus(null);
-          }}
+          invalid={kindErrorText !== null}
+          onValueChange={(details) => handleKindChange(details.value)}
           orientation="horizontal"
           gap={3}
           mt={1}
@@ -77,30 +200,32 @@ export const TerminalSettings: React.FC = () => {
             <CliOption value="copilot" selected={defaultKind === 'copilot'} />
           </HStack>
         </RadioCard.Root>
-      </VStack>
+      </SettingsControlField>
 
-      <VStack align="stretch" gap={1}>
-        <Text fontSize="sm" fontWeight="600" color="fg.default">Working directory</Text>
-        <Text fontSize="xs" color="fg.muted">Used to prefill new sessions. Blank = home folder.</Text>
+      <SettingsControlField
+        label="Working directory"
+        description="Used to prefill new sessions. Blank = home folder."
+        {...controlMessages(dirStatus, dirSource, dirError, 'workingDirectory')}
+        errorTestId="terminal-working-directory-error"
+        feedbackTestId="terminal-working-directory-feedback"
+      >
         <Input
+          data-testid="terminal-working-directory-input"
+          aria-label="Working directory"
           size="sm"
           placeholder="C:\Users\you\my-repo"
           value={workDir}
-          onChange={(e) => {
-            setWorkDir(e.target.value);
-            setStatus(null);
-          }}
+          onChange={(e) => handleDirChange(e.target.value)}
+          onBlur={commitDir}
+          onKeyDown={handleDirKeyDown}
         />
-      </VStack>
+      </SettingsControlField>
 
-      {status && (
-        <Text
-          fontSize="xs"
-          color={status.ok ? 'var(--status-success)' : 'var(--status-error)'}
-        >
-          {status.message}
-        </Text>
-      )}
+      <SettingsStatusRegion
+        testId="terminal-settings-status"
+        tone={liveTone}
+        message={liveMessage}
+      />
     </VStack>
   );
 };
