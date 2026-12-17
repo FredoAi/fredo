@@ -47,6 +47,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use tauri::{AppHandle, Emitter};
 
+use crate::infrastructure::companion::one_shot::{
+    CompanionOneShot, CompanionOneShotError, CompanionOneShotRequest, SECURITY_CHECK_TIMEOUT,
+};
+
+use super::super::chat::LlmMessage;
 use super::request::ChatTurn;
 use super::CompanionEngineErrorCode;
 
@@ -697,6 +702,125 @@ impl OneShotSource for EngineOneShotSource {
                  Start the engine again and retry.",
                 "ended a one-shot turn early",
             )),
+        }
+    }
+}
+
+// ── The security-check one-shot adapter (Spec #3491, ST-1) ───────────────────
+
+/// The test-only induction seam for the security-check reply (Spec #3491,
+/// ST-1). Read PER CALL; when set and non-blank it returns its literal value as
+/// the reply instead of calling the engine, and is inert when unset or blank.
+pub const SECURITY_CHECK_TEST_REPLY_ENV: &str = "FREDO_COMPANION_SECURITY_CHECK_TEST_REPLY";
+
+/// The production [`CompanionOneShot`] adapter over the in-process engine.
+///
+/// Built in the composition root (`lib.rs`) and installed into the shared
+/// [`CompanionOneShotState`](crate::infrastructure::companion::one_shot::CompanionOneShotState),
+/// so the installed-apps security check reaches the engine without importing
+/// this application.
+///
+/// One call runs exactly ONE bounded `EngineCommand::OneShot` turn:
+///
+/// * the test-only [`SECURITY_CHECK_TEST_REPLY_ENV`] seam is honoured first
+///   (when non-blank) and never touches or starts the engine;
+/// * an unhealthy engine (`current_status().healthy == false`) is refused as
+///   [`CompanionOneShotError::NotReady`] WITHOUT starting it — the check never
+///   lazily starts the engine;
+/// * a missing handle / unresolved model paths is
+///   [`CompanionOneShotError::Unavailable`];
+/// * a busy channel is [`CompanionOneShotError::NotReady`], any other engine
+///   failure or a dropped reply channel is [`CompanionOneShotError::Unavailable`];
+/// * the awaited turn is bounded by [`SECURITY_CHECK_TIMEOUT`] (60 s); exceeding
+///   it is [`CompanionOneShotError::TimedOut`].
+pub struct EngineCompanionOneShot {
+    app: AppHandle,
+}
+
+impl EngineCompanionOneShot {
+    /// Build the adapter over `app`. The engine handle, model paths and backend
+    /// mode are resolved per call through the SAME lookup the streaming one-shot
+    /// source uses, so the adapters can never resolve different engine instances.
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+/// The effective test reply override: the configured value only when it is
+/// non-blank; unset or blank is inert (the engine path runs).
+fn test_reply_override(configured: Option<String>) -> Option<String> {
+    configured.filter(|value| !value.trim().is_empty())
+}
+
+/// Map a typed engine failure onto the one-shot error vocabulary: a busy
+/// channel is "not ready" (a turn is in flight), every other engine failure is
+/// "unavailable".
+fn one_shot_error_for(code: CompanionEngineErrorCode) -> CompanionOneShotError {
+    if code == CompanionEngineErrorCode::Busy {
+        CompanionOneShotError::NotReady
+    } else {
+        CompanionOneShotError::Unavailable
+    }
+}
+
+#[async_trait]
+impl CompanionOneShot for EngineCompanionOneShot {
+    async fn one_shot_text(
+        &self,
+        request: CompanionOneShotRequest,
+    ) -> Result<String, CompanionOneShotError> {
+        // The seam is read per call and substitutes for the engine entirely.
+        if let Some(reply) =
+            test_reply_override(std::env::var(SECURITY_CHECK_TEST_REPLY_ENV).ok())
+        {
+            return Ok(reply);
+        }
+
+        // Never lazily start the engine: an unhealthy engine is refused before
+        // any command reaches the engine thread.
+        if !crate::applications::llm_server::commands::current_status(&self.app).healthy {
+            return Err(CompanionOneShotError::NotReady);
+        }
+
+        let source = EngineOneShotSource::for_app(&self.app)
+            .map_err(|_| CompanionOneShotError::Unavailable)?;
+
+        let messages = vec![
+            LlmMessage {
+                role: "system".to_string(),
+                content: request.system_prompt,
+            },
+            LlmMessage {
+                role: "user".to_string(),
+                content: request.user_prompt,
+            },
+        ];
+        let mut turn = ChatTurn::text(messages).with_max_tokens(request.max_tokens);
+        if let Some((name, schema)) = request.json_schema {
+            turn = turn.with_json_schema(name, schema);
+        }
+
+        let (reply, received) = tokio::sync::oneshot::channel();
+        let one_shot_request = super::OneShotRequest {
+            turn,
+            reply,
+            paths: source.paths.clone(),
+            mode: source.mode,
+            seed: fresh_seed(),
+        };
+        if let Err((code, detail)) = source.handle.one_shot(one_shot_request) {
+            let _ = failed(code, &detail, "refused a security-check one-shot turn");
+            return Err(one_shot_error_for(code));
+        }
+        match tokio::time::timeout(SECURITY_CHECK_TIMEOUT, received).await {
+            Err(_elapsed) => Err(CompanionOneShotError::TimedOut),
+            // A dropped reply channel means the engine thread went away mid-turn.
+            Ok(Err(_dropped)) => Err(CompanionOneShotError::Unavailable),
+            Ok(Ok(Ok(reply))) => Ok(reply.content),
+            Ok(Ok(Err((code, detail)))) => {
+                let _ = failed(code, &detail, "failed a security-check one-shot turn");
+                Err(one_shot_error_for(code))
+            }
         }
     }
 }
@@ -2078,5 +2202,46 @@ mod tests {
             vec!["llm-token", "llm-error", "llm-done"],
             "one settle sequence: the token, the error, the single terminator"
         );
+    }
+}
+
+#[cfg(test)]
+mod security_check_one_shot_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The seam is inert when unset (None) or blank, and returns the literal
+    /// value when non-blank — the reply-shape test lever contract (ST-1).
+    #[test]
+    fn the_test_reply_seam_is_inert_when_unset_or_blank() {
+        assert_eq!(test_reply_override(None), None);
+        assert_eq!(test_reply_override(Some(String::new())), None);
+        assert_eq!(test_reply_override(Some("   \n".to_string())), None);
+        let reply = "{\"result\":\"pass\",\"findings\":[]}".to_string();
+        assert_eq!(test_reply_override(Some(reply.clone())), Some(reply));
+    }
+
+    /// The secure-default error mapping: a busy channel is "not ready", every
+    /// other engine failure is "unavailable".
+    #[test]
+    fn busy_maps_to_not_ready_and_other_engine_errors_to_unavailable() {
+        assert_eq!(
+            one_shot_error_for(CompanionEngineErrorCode::Busy),
+            CompanionOneShotError::NotReady
+        );
+        assert_eq!(
+            one_shot_error_for(CompanionEngineErrorCode::ModelLoadFailed),
+            CompanionOneShotError::Unavailable
+        );
+        assert_eq!(
+            one_shot_error_for(CompanionEngineErrorCode::BackendInitFailed),
+            CompanionOneShotError::Unavailable
+        );
+    }
+
+    /// The bounded await uses the shared 60 s timeout.
+    #[test]
+    fn the_one_shot_await_is_bounded_by_sixty_seconds() {
+        assert_eq!(SECURITY_CHECK_TIMEOUT, Duration::from_secs(60));
     }
 }

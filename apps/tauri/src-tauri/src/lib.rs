@@ -65,6 +65,18 @@ pub use applications::llm_server::doom_agent;
 #[doc(hidden)]
 pub use applications::llm_server::engine::score;
 
+// Spec #3491 ST-1 — the security-check one-shot engine adapter
+// (`llm_server::engine::stream::EngineCompanionOneShot`): the shared
+// `CompanionOneShot` seam (infrastructure/companion/one_shot.rs) is consumed by
+// the installed-apps security check, and this adapter implements it. ST-1's
+// owned-file list did not reach the private `mod applications`, so this
+// orchestrator-authorized one-line `#[doc(hidden)]` re-export keeps the seam
+// items reachable (and free of dead-code) until ST-3 wires the adapter into the
+// composition root. `mod applications` is private, hence the re-export.
+// `#[doc(hidden)]`: not part of the app surface.
+#[doc(hidden)]
+pub use applications::llm_server::engine::stream::EngineCompanionOneShot;
+
 // Spec #3099 ST-4 — test seam. The durable companion-offer suite
 // (`tests/companion_offer_static_only.rs`) renders the offer through the SAME
 // renderer the live paths use (`render_tools`), so the shipped static skills are

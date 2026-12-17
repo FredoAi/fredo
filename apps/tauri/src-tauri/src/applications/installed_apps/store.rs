@@ -722,6 +722,72 @@ fn sweep_removal_debris(data_dir: &Path) {
     }
 }
 
+/// The validated package source shared by the install path and the advisory
+/// security check (Spec #3491, ST-1).
+///
+/// Produced by [`validate_archive_for_install`]: the open archive, its validated
+/// index and its parsed manifest — everything steps 5+ of the install need and
+/// nothing written.
+pub(crate) struct ValidatedInstallSource {
+    /// The open archive, positioned for payload reads.
+    pub archive: ZipArchive<BufReader<File>>,
+    /// The validated whole-archive index (names + budgets, no payload).
+    pub index: archive::ArchiveIndex,
+    /// The parsed `fredo-app.json` manifest (parsed with `serde_json` only).
+    pub manifest: AppManifest,
+}
+
+/// Steps 1–4 of the install pipeline: the ONE validation preflight (Spec #3491,
+/// ST-1).
+///
+/// Every refusal here keeps its exact install-path code, order and detail:
+/// 1. index the archive (names + budgets, whole-archive, no payload);
+/// 2. read and parse the root manifest with `serde_json` and nothing else;
+/// 3. require both entry files to exist in the archive;
+/// 4. refuse a re-install before writing anything.
+///
+/// The advisory security check calls this SAME preflight before reading the
+/// package, so the two paths cannot drift.
+pub(crate) fn validate_archive_for_install(
+    app_data_dir: &Path,
+    archive_path: &Path,
+) -> InstalledAppResult<ValidatedInstallSource> {
+    let root = install_root(app_data_dir);
+
+    // ---- 1. Index the archive (names + budgets, whole-archive, no payload) ----
+    let mut archive = archive::open_archive(archive_path)?;
+    let index = archive_index_in_place(&mut archive)?;
+
+    // ---- 2. The manifest, read with serde_json and nothing else ----
+    let Some(manifest_entry) = index.manifest_entry() else {
+        return Err(InstalledAppError::new(
+            InstalledAppRefusalCode::NoManifest,
+            format!(
+                "the package has no {PACKAGE_MANIFEST_FILENAME} at its root; a package must \
+                 declare itself before anything is installed"
+            ),
+        ));
+    };
+    let manifest_bytes = archive::read_entry_bytes(&mut archive, manifest_entry)?;
+    let manifest = manifest::parse_manifest(&manifest_bytes)?;
+
+    // ---- 3. Both entry files must exist in the archive ----
+    require_entry_file(&index, &manifest.entry.document, "entry.document")?;
+    require_entry_file(&index, &manifest.entry.module, "entry.module")?;
+
+    // ---- 4. Refuse a re-install before writing anything ----
+    let target = app_dir(&root, &manifest.id);
+    if target.exists() {
+        return Err(already_installed_error(&manifest.id));
+    }
+
+    Ok(ValidatedInstallSource {
+        archive,
+        index,
+        manifest,
+    })
+}
+
 /// Install one package archive into the registry as an **ordinary install**.
 ///
 /// This is the shipped entry point and its behaviour is unchanged: it is a
@@ -754,32 +820,15 @@ pub fn install_archive_with_mode(
 ) -> InstalledAppResult<InstalledAppEntry> {
     let root = install_root(app_data_dir);
 
-    // ---- 1. Index the archive (names + budgets, whole-archive, no payload) ----
-    let mut archive = archive::open_archive(archive_path)?;
-    let index = archive_index_in_place(&mut archive)?;
-
-    // ---- 2. The manifest, read with serde_json and nothing else ----
-    let Some(manifest_entry) = index.manifest_entry() else {
-        return Err(InstalledAppError::new(
-            InstalledAppRefusalCode::NoManifest,
-            format!(
-                "the package has no {PACKAGE_MANIFEST_FILENAME} at its root; a package must \
-                 declare itself before anything is installed"
-            ),
-        ));
-    };
-    let manifest_bytes = archive::read_entry_bytes(&mut archive, manifest_entry)?;
-    let manifest = manifest::parse_manifest(&manifest_bytes)?;
-
-    // ---- 3. Both entry files must exist in the archive ----
-    require_entry_file(&index, &manifest.entry.document, "entry.document")?;
-    require_entry_file(&index, &manifest.entry.module, "entry.module")?;
-
-    // ---- 4. Refuse a re-install before writing anything ----
+    // ---- 1–4. The shared validation preflight (index, manifest, entry files,
+    // already-installed) — the SAME preflight the advisory security check runs,
+    // so the refusal order/codes/details cannot drift. ----
+    let ValidatedInstallSource {
+        mut archive,
+        index,
+        manifest,
+    } = validate_archive_for_install(app_data_dir, archive_path)?;
     let target = app_dir(&root, &manifest.id);
-    if target.exists() {
-        return Err(already_installed_error(&manifest.id));
-    }
 
     // ---- 5. Assemble in a staging directory, then rename ----
     std::fs::create_dir_all(&root)
