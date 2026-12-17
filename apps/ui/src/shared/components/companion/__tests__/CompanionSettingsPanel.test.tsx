@@ -150,8 +150,16 @@ describe('CompanionSettingsPanel readiness gate (#2855 / #3141)', () => {
     expect(screen.queryByTestId('companion-controls')).toBeNull();
     // ModelFilesStepCard's own state vocabulary (`complete` once all 3 are present).
     expect(screen.getByTestId('companion-step-model-files')).toHaveAttribute('data-state', 'complete');
-    // AC-25 recovery path: the backend control IS present below the wizard.
-    expect(screen.getByTestId('companion-backend-mode')).toBeInTheDocument();
+    // AC-25 recovery path: the backend control is reachable below the wizard,
+    // progressively disclosed inside the collapsed-by-default Advanced disclosure
+    // (#3495 — the engine group is no longer an always-visible row).
+    const advancedTrigger = screen.getByTestId('settings-advanced-trigger');
+    expect(advancedTrigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(advancedTrigger);
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-advanced-trigger')).toHaveAttribute('aria-expanded', 'true');
+    });
+    expect(screen.getByTestId('companion-backend-mode')).toBeVisible();
   });
 
   it('omits the backend control while the model files are missing (one decision: download)', async () => {

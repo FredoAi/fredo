@@ -98,6 +98,19 @@ function renderPanel(options: RenderOptions = {}) {
   return { ...utils, invoke };
 }
 
+/**
+ * #3495 — the engine group now lives inside the collapsed-by-default Advanced
+ * disclosure, so every test that reads a backend hook must expand it first (the
+ * primitive keeps collapsed content `hidden`, and role queries skip hidden
+ * subtrees).
+ */
+async function expandAdvanced(): Promise<void> {
+  fireEvent.click(await screen.findByTestId('settings-advanced-trigger'));
+  await waitFor(() => {
+    expect(screen.getByTestId('settings-advanced-trigger')).toHaveAttribute('aria-expanded', 'true');
+  });
+}
+
 beforeEach(() => {
   localStorage.clear();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
@@ -115,6 +128,7 @@ afterEach(() => {
 describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
   it('renders a segmented radiogroup with the frozen hooks, copy and item values', async () => {
     renderPanel();
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     // A radiogroup — NOT a `<select>`, NOT a NativeSelect.
@@ -165,6 +179,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
       }),
       storedMode: 'auto',
     });
+    await expandAdvanced();
 
     const readout = await screen.findByTestId('companion-backend-readout');
     await waitFor(() => {
@@ -181,6 +196,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     renderPanel({
       engineStatus: status({ running: false, healthy: false, backend: undefined, devices: [] }),
     });
+    await expandAdvanced();
 
     const readout = await screen.findByTestId('companion-backend-readout');
     await waitFor(() => {
@@ -192,6 +208,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
 
   it('persists a selection under `llama_server_backend` and announces it politely', async () => {
     const { invoke } = renderPanel({ storedMode: 'auto' });
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     await waitFor(() => {
@@ -218,6 +235,7 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
         throw new Error('disk full');
       },
     });
+    await expandAdvanced();
 
     const group = await screen.findByTestId('companion-backend-mode');
     await waitFor(() => {
@@ -267,7 +285,9 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('companion-setup-wizard')).toBeInTheDocument();
     });
-    // …AND the engine group is right there for AC-25's recovery.
+    // …AND the engine group is reachable there for AC-25's recovery, inside the
+    // collapsed-by-default Advanced disclosure.
+    await expandAdvanced();
     const group = await screen.findByTestId('companion-backend-mode');
     expect(group).not.toBeDisabled();
     expect(group).not.toHaveAttribute('aria-busy');
@@ -285,11 +305,14 @@ describe('#3141 ST-6 — AC-24 backend-mode control hooks (C-1)', () => {
     });
     expect(screen.queryByTestId('companion-backend-mode')).toBeNull();
     expect(screen.queryByTestId('companion-backend-readout')).toBeNull();
+    // The recovery disclosure itself is not rendered while the model files are missing.
+    expect(screen.queryByTestId('settings-advanced-disclosure')).toBeNull();
   });
 
   it('renders in the READY branch too (one render site, both branches)', async () => {
     renderPanel();
     await screen.findByTestId('companion-controls');
+    await expandAdvanced();
     expect(screen.getByTestId('companion-backend-mode')).toBeInTheDocument();
     expect(screen.getByTestId('companion-backend-readout')).toBeInTheDocument();
   });
@@ -349,6 +372,9 @@ describe('#3141 ST-6 — backend readout composition + token discipline', () => 
     expect(source).not.toMatch(/var\(--[a-z0-9-]+\)[0-9a-fA-F]{2}/);
     expect(source).not.toMatch(/(?:bg|color|borderColor|fill|stroke|outline)=["']#/);
     expect(source).not.toMatch(/bg=["']rgba?\(/);
-    expect(source).toContain('tint(');
+    // #3495 — the engine row's selected-indicator fill is a semantic token; the
+    // panel no longer carries a local `tint()` call (its alpha flows through the
+    // shared primitives), so the token assertion replaces the old `tint(` pin.
+    expect(source).toContain('accent.tint');
   });
 });

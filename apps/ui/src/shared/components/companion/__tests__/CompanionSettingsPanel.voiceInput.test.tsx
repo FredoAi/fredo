@@ -282,9 +282,10 @@ describe('CompanionSettingsPanel voice group placement + status (#2914 ST-3)', (
     // The voice group lives in the existing Companion section.
     expect(within(section).getByText('Voice input')).toBeInTheDocument();
     expect(within(section).getByText('Hold Space to dictate')).toBeInTheDocument();
-    // No dedicated Voice section heading was added anywhere.
+    // No dedicated Voice SECTION heading was added anywhere: the group is an h3
+    // inside the Companion section, never a top-level h2 section heading.
     expect(screen.queryByRole('heading', { name: 'Voice' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Voice input' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Voice input' })).toBeNull();
   });
 
   it('shows the model-audio row + the settings live region (no model row / engine status)', async () => {

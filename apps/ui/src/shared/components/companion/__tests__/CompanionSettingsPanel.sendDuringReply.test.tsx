@@ -241,7 +241,12 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
     await user.clear(input);
     await user.type(input, '90');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(help).toHaveTextContent('Enter 0–60 s');
+    // #3495 — the range message is the row's OWN error line; the steady help keeps
+    // its id + sentence (the error is a separate `role="alert"` line).
+    expect(screen.getByTestId('settings-setting-error')).toHaveTextContent('Enter 0–60 s');
+    expect(help).toHaveTextContent(
+      'Fredo keeps a finished reply on screen for this long after your pointer leaves it.',
+    );
 
     fireEvent.blur(input);
 
@@ -253,6 +258,7 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
     await waitFor(() => {
       expect(graceInput()).toHaveAttribute('aria-invalid', 'false');
     });
+    expect(screen.queryByTestId('settings-setting-error')).toBeNull();
     expect(screen.getByTestId('companion-settings-commit-announcer')).toHaveTextContent(
       'Reply hold-open grace set to 60 s',
     );
@@ -275,7 +281,7 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
     await user.clear(input);
     await user.type(input, '999999');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(help).toHaveTextContent('Enter 0–60 s');
+    expect(screen.getByTestId('settings-setting-error')).toHaveTextContent('Enter 0–60 s');
 
     await user.keyboard('{Enter}');
 
@@ -286,6 +292,7 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
       expect(input.value).toBe('60');
     });
     expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByTestId('settings-setting-error')).toBeNull();
     expect(help).toHaveTextContent(
       'Fredo keeps a finished reply on screen for this long after your pointer leaves it.',
     );
@@ -321,12 +328,11 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
     await screen.findByTestId('companion-controls');
 
     const input = graceInput();
-    const help = document.getElementById('companion-reply-leave-grace-help') as HTMLElement;
 
     await user.clear(input);
     await user.type(input, '-5');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(help).toHaveTextContent('Enter 0–60 s');
+    expect(screen.getByTestId('settings-setting-error')).toHaveTextContent('Enter 0–60 s');
 
     await user.keyboard('{Enter}');
 
@@ -337,6 +343,7 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
       expect(input.value).toBe('0');
     });
     expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByTestId('settings-setting-error')).toBeNull();
   });
 
   it('clears the shared announcement after 2500 ms', async () => {
@@ -364,10 +371,11 @@ describe('CompanionSettingsPanel — send-during-reply + grace controls (#2892 S
       'utf8',
     );
     expect(source).toContain('chakra.select');
+    // #3495 — the select's chrome comes from the shared select recipe.
+    expect(source).toContain('selectRecipeWith');
     expect(source).not.toContain('NativeSelect');
     expect(source).toContain('var(--card-bg)');
     expect(source).toContain('var(--accent-primary)');
-    expect(source).toContain('var(--status-error)');
     // No hardcoded colors and no invalid `var(--x)NN` alpha-append. `#2892`-style
     // issue refs in comments are exempt (a 4+-digit all-numeric ref is not a color).
     expect(source).not.toMatch(/#(?![0-9]{4}\b)[0-9a-fA-F]{3,8}\b/);

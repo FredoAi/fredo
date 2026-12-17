@@ -93,11 +93,11 @@ vi.mock('@/shared/components/companion/CompanionSettingsPanel', async () => {
         <div data-testid="companion-settings">
           {ready ? (
             <div key="ready" data-testid="companion-ready-pane">
-              <h2 id="companion-settings-heading">Companion</h2>
+              <h2 data-testid="settings-section-title">Companion</h2>
             </div>
           ) : (
             <section key="setup" data-testid="companion-setup-pane">
-              <h2 id="companion-setup-heading">Set up Fredo Companion</h2>
+              <h2 data-testid="settings-section-title">Set up Fredo Companion</h2>
             </section>
           )}
         </div>
@@ -564,7 +564,7 @@ describe('SettingsSurface — async Companion heading replacement (E-28, R-1.3)'
       expect(screen.getByRole('heading', { level: 2, name: 'Companion' })).toHaveFocus();
     });
     const readyHeading = screen.getByRole('heading', { level: 2, name: 'Companion' });
-    expect(readyHeading).toHaveAttribute('id', 'companion-settings-heading');
+    expect(readyHeading).toHaveAttribute('data-testid', 'settings-section-title');
     expect(readyHeading).toHaveAttribute('tabindex', '-1');
     expect(document.activeElement).not.toBe(document.body);
   });
