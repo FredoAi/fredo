@@ -263,6 +263,37 @@ describe('TelemetrySettings — loaded defaults, compact stats and live region (
   });
 });
 
+// ── Stored-at-default values (R-1.1, Q-2) ────────────────────────────────────
+
+describe('TelemetrySettings — stored-at-default values keep every reset disabled (R-1.1, Q-2)', () => {
+  it('seeds the six defaults in storage, renders loaded, and keeps all six per-control resets disabled with no save', async () => {
+    db.set('tracing.enabled', 'true');
+    db.set('tracing.metrics_enabled', 'true');
+    db.set('tracing.logging_enabled', 'true');
+    db.set('tracing.logging_level', 'INFO');
+    db.set('tracing.retention_days', '7');
+    db.set('tracing.metrics_aggregation_s', '60');
+
+    await renderLoaded();
+
+    // Selects read the stored strings (the raw-string deserializer keeps '7'/'60' strings).
+    expect(selectEl('settings-telemetry-retention')).toHaveValue('7');
+    expect(selectEl('settings-telemetry-log-level')).toHaveValue('INFO');
+    expect(selectEl('settings-telemetry-aggregation')).toHaveValue('60');
+
+    // Every stored value equals its default → every per-control reset is disabled.
+    expect(screen.getByTestId('telemetry-tracingEnabled-reset')).toBeDisabled();
+    expect(screen.getByTestId('telemetry-metricsEnabled-reset')).toBeDisabled();
+    expect(screen.getByTestId('telemetry-loggingEnabled-reset')).toBeDisabled();
+    expect(screen.getByTestId('telemetry-retentionDays-reset')).toBeDisabled();
+    expect(screen.getByTestId('telemetry-loggingLevel-reset')).toBeDisabled();
+    expect(screen.getByTestId('telemetry-aggregationWindow-reset')).toBeDisabled();
+
+    // Reading the stored defaults never writes.
+    expect(saved).toHaveLength(0);
+  });
+});
+
 // ── Per-control resets ───────────────────────────────────────────────────────
 
 describe('TelemetrySettings — per-control resets (R-1.1, Q-2)', () => {
@@ -386,6 +417,28 @@ describe('TelemetrySettings — per-control resets (R-1.1, Q-2)', () => {
     expect(screen.getByTestId('telemetry-retentionDays-reset')).toBeDisabled();
     expect(screen.getByTestId('telemetry-loggingLevel-reset')).toBeDisabled();
     expect(screen.getByTestId('telemetry-aggregationWindow-reset')).toBeDisabled();
+  });
+});
+
+// ── Switch target size (A11Y-TARGET-SIZE, R-4.2, Q-30) ──────────────────────
+
+describe('TelemetrySettings — switches meet the 32 px / 24 px minimum target (A11Y-TARGET-SIZE, R-4.2, Q-30)', () => {
+  it('keeps each Switch.Root at a 32 px minimum target and its control at a 24 px minimum', async () => {
+    await renderLoaded();
+
+    for (const testId of [
+      'settings-telemetry-tracing',
+      'settings-telemetry-metrics',
+      'settings-telemetry-logging',
+    ]) {
+      const root = screen.getByTestId(testId);
+      expect(root).toHaveStyle({ minHeight: '32px', minWidth: '32px' });
+      const control = root.querySelector('[data-part="control"]');
+      if (!(control instanceof HTMLElement)) {
+        throw new Error(`no switch control inside ${testId}`);
+      }
+      expect(control).toHaveStyle({ minHeight: '24px', minWidth: '24px' });
+    }
   });
 });
 

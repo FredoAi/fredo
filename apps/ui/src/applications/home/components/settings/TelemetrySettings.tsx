@@ -143,6 +143,15 @@ const CONTROL_ORDER: readonly TelemetryControlSource[] = [
   'aggregationWindow',
 ];
 
+/**
+ * Raw-string deserializer for the three string-valued telemetry settings.
+ * `settingsService.get`'s default deserializer JSON-parses a stored `'7'`/`'60'`
+ * into a number, so a strict string-default equality predicate sees `7 !== '7'`
+ * and leaves the reset enabled at default (R-1.1, Q-2). Passing `(raw) => raw`
+ * keeps the value the string the six controls store and compare.
+ */
+const rawString = (raw: string): string => raw;
+
 // ── Helpers ─────────────────────────────────────────────────────────────────────
 
 function formatBytes(bytes: number): string {
@@ -319,14 +328,17 @@ export const TelemetrySettings: React.FC = () => {
           settingsService.get<string>(
             SETTING_KEYS.loggingLevel,
             TELEMETRY_DEFAULTS.loggingLevel,
+            rawString,
           ),
           settingsService.get<string>(
             SETTING_KEYS.retentionDays,
             TELEMETRY_DEFAULTS.retentionDays,
+            rawString,
           ),
           settingsService.get<string>(
             SETTING_KEYS.aggregationWindow,
             TELEMETRY_DEFAULTS.aggregationWindow,
+            rawString,
           ),
         ]);
         if (cancelled) return;
@@ -526,10 +538,12 @@ export const TelemetrySettings: React.FC = () => {
                 disabled={tracingDisabled}
                 onCheckedChange={(details) => commitControl('tracingEnabled', details.checked)}
                 colorPalette="accent"
-                size="md"
+                size="lg"
+                minH="32px"
+                minW="32px"
               >
                 <Switch.HiddenInput aria-label="Tracing" />
-                <Switch.Control />
+                <Switch.Control minH="24px" minW="24px" />
               </Switch.Root>
             </SettingsSettingRow>
 
@@ -558,10 +572,12 @@ export const TelemetrySettings: React.FC = () => {
                 disabled={metricsDisabled}
                 onCheckedChange={(details) => commitControl('metricsEnabled', details.checked)}
                 colorPalette="accent"
-                size="md"
+                size="lg"
+                minH="32px"
+                minW="32px"
               >
                 <Switch.HiddenInput aria-label="Metrics" />
-                <Switch.Control />
+                <Switch.Control minH="24px" minW="24px" />
               </Switch.Root>
             </SettingsSettingRow>
 
@@ -590,10 +606,12 @@ export const TelemetrySettings: React.FC = () => {
                 disabled={loggingDisabled}
                 onCheckedChange={(details) => commitControl('loggingEnabled', details.checked)}
                 colorPalette="accent"
-                size="md"
+                size="lg"
+                minH="32px"
+                minW="32px"
               >
                 <Switch.HiddenInput aria-label="Logging" />
-                <Switch.Control />
+                <Switch.Control minH="24px" minW="24px" />
               </Switch.Root>
             </SettingsSettingRow>
 
