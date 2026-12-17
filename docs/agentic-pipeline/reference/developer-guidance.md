@@ -163,3 +163,38 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   empty), so the rendered computed value in each scored preset is the live `[pin]` row's receipt (#3487
   round 1: the Inputs and radio-card items rendered the stock 4 px radius against the pinned 6 px token;
   round 2 set the token prop on the controls).
+- **G-645 (a target-size floor is an owned floor on the control, not the framework recipe's stock size).**
+  A minimum rendered size over interactive controls (a target-size row) is met by an explicit
+  component-level size step plus minimum-height/minimum-width floors on BOTH the control root and the
+  interactive control track — the framework recipe's stock size is not a floor and source review cannot
+  see the rendered box. Read the shipped recipe's size table before choosing the step, never change a
+  global recipe for one slice, pin the floors in a committed component style assertion (min-height/min-width
+  styles on root and control), and leave the live bounding-box reading as the receipt (jsdom does not
+  compute the recipe layer) (#3488 round 1: the three Telemetry switches rendered at the stock 40 × 20
+  against the 24 px floor; round 2 set the larger recipe step 48 × 24 and explicit floors on root and
+  control).
+- **G-646 (prove a persisted setting on its STORED path, not only the absent-key fallback).** When a
+  reader passes a stored raw value through a generic deserializer, the runtime type can differ from the
+  declared model (a stored numeric string parses to a number) and a strict comparison against the
+  declared-type default is false at the stored default. Read a raw-string setting with a raw-string
+  deserializer (or compare against the deserializer's runtime type), and seed the STORE with the
+  stored-at-default values in the committed pin — an empty-store fixture never reaches the parse path
+  (#3488 round 1: retention `'7'` and aggregation `'60'` parsed to numbers so two reset triggers
+  rendered enabled at default; the existing pin left the store empty; round 2 read them with a
+  raw-string deserializer and added a stored-at-default leg).
+- **G-647 (a promise-returning call inside synchronous `act`).** A shared setter or hook that now
+  returns a promise must be awaited inside an ASYNC `act` in every caller test; a synchronous
+  expression-bodied `act(() => writer())` returns the thenable un-awaited, leaves the act scope
+  interleaved and state never flushes — a pre-existing suite goes red with a warning about an async act
+  without await. Update every caller test in the same change and run the caller suite family (a
+  touched-file run misses the suite in another file) (#3488 round 1: the Doom-mode provider suite passed
+  two promise-returning writers to synchronous `act`, failing two of three tests and reddening the full
+  UI run; round 2 awaited the writers inside async `act`).
+- **G-528 (a CI-only keyboard race is an ordering defect, never a flake).** A committed functional test
+  that dispatches a keyboard interaction (for example Escape to dismiss a dialog) after opening it
+  awaits the focus/effect precondition the handler depends on (a `waitFor` on the focused element)
+  before the key, because under CI load the key can arrive before the focus listener is installed; a
+  full local run green on the same head does not excuse the red. Prove the ordering from the source
+  and leave the assertions unchanged rather than loosening or retrying (#3488: `ui-validate` red on an
+  Escape-dismiss `waitFor` timeout while the suite passed locally 5378/5378 on the same head; the
+  test-only CI fix awaited the Cancel focus before the Escape key).

@@ -102,7 +102,10 @@ later reader can tell a deliberate absence from a stale one.
 emitted event — and wait and read that, never the invocation. Establish the order from the source;
 where the row is a durable case, keep the deliberate-delay reproduction that shows the interleaving
 is real, because a row that can sample before the effect is a race that passes locally and fails in
-CI, and the agent who meets it will loosen the assertion instead of ordering the read.
+CI, and the agent who meets it will loosen the assertion instead of ordering the read. A row over a
+promise-returning shared writer (G-647) names the settled state the promise completes, never the
+call's invocation, and the durable test awaits the returned promise inside an async act (a synchronous
+act expression returns the thenable un-awaited, leaving the state unflushed — #3488 round 1).
 
 **Unblocked properties (G-529).** When a capsule adds a grant, a seam or a re-point that makes
 something observable for the first time, the row that observes it belongs to that capsule's
@@ -148,6 +151,14 @@ cannot reach store semantics: a write to an absent key creating the first row, a
 being a no-op that does not advance the version, a re-declare plus restart leaving the row intact.
 Bind one env-gated integration leg for those, take its first-green precondition (G-406), quote its
 run line by line, and record a unit-only proof as a disclosed substitution with what it cannot show.
+
+**Stored-default rows (G-646).** A row asserting a control's "at default" state (for example a reset
+affordance disabled) seeds the store with the STORED default values — not an absent key — because an
+absent-key read takes the reader's fallback branch and never exercises its deserialization path; bind a
+separate absent-key row if that fallback is part of the contract. The row names both the stored-
+representation type (a raw string where the setting is a string) and the at-default observable, with no
+write (#3488 round 1: stored `'7'`/`'60'` parsed to numbers and two resets rendered enabled at default;
+the existing pin's empty store never reached the parse path).
 
 **Behaviour over bytes (G-585, G-586, G-584).** A preserved path is preserved by a row that fails if
 the behaviour changed — the action still dispatches, the turn still settles — with byte identity as a
@@ -636,6 +647,15 @@ token-only jsdom pin cannot compute the framework's recipe-layer default and can
 token reference plus its resolved value (#3487 round 1: the live pin read the stock 4 px radius against
 the pinned 6 px token and named the omitted component prop; round 2 passed in both presets). A pinned
 component prop omitted in the implementation is a row FAIL, never a design-record narrowing.
+
+**Target-size rows (G-645).** A minimum target-size row names each control's root test id AND its
+interactive control element, and binds the live rendered bounding-box reading of both (root and
+interactive control) with a fails-if on either dimension below the floor — never a source scan of a
+size prop. State that the floor applies to every control the slice adds or touches so one undersized
+control names itself, and expect the implementation to set an explicit recipe size step plus minimum
+floors on root and track; the framework's stock recipe size is not a floor (#3488 round 1: three
+Telemetry switches rendered 40 × 20 against a 24 px floor under the stock size; round 2 passed at
+48 × 24 with explicit floors).
 
 ## Absence and guards
 
