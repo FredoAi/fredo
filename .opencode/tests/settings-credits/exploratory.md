@@ -190,3 +190,35 @@
 
 _Probe convention: record the command/probe, the observed value, and a disposition
 (`no defect` / `promoted to F-n` / `out of scope — reason`)._
+
+### #3471 — exploratory probes for the redesigned Credits section
+
+> Rows E-10 .. E-11. **Row ids PROVISIONAL (G-549):** reserved from the tail read at the spec tip
+> `482422fcf` (E-9 was the last row read then; re-read before promoting). Probes, not gates.
+
+- [ ] **E-10 (dev-bridge refusal injection — optional probe, NOT a gate).** On the DEV build
+      (the build where `window.__TAURI__.core.invoke` / `window.__TAURI_INTERNALS__.invoke`
+      exists), wrap `window.__TAURI_INTERNALS__.invoke` so `open_external_link` rejects with
+      `external link refused: loopback-host`, click `credits-link-llama-cpp`, read
+      `[data-testid="credits-link-error"]` (its `role`, `data-refusal-code`, text), then restore
+      the original invoke and click again.
+  - **Observe:** does the inline refusal render under the clicked entry through the shared
+    `SettingsErrorState` on the LIVE pane, and does the restore return the success path to zero
+    error/status nodes?
+  - **Expected:** one inline `role="alert"` block with `data-refusal-code="loopback-host"` while
+    wrapped; after restore, no error block and no `role="status"`.
+  - **NOT RUN acceptable:** if the bridge object is frozen/non-writable or the build is a release
+    build without the dev handle, record `NOT RUN — seam substitution stands (F-20 unit recorder)`
+    and never report a product FAIL. This is corroboration only; the gate is the seam row F-20.
+- [ ] **E-11 (narrow window under the new group/stack wrappers).** At the 900 px minimum width
+      (and the 900×600 viewport) with Credits open, measure the second scroller/overflow: read the
+      Credits root's `scrollWidth` vs `clientWidth`, the ancestors with computed `overflow-y`
+      auto/scroll, and the longest `Distribution form` value's wrapping. Expand the Apache body
+      and resize 900×600 → 1400×900.
+  - **Observe:** does the new `SettingsSectionGroup` `VStack gap={3}` / `VStack gap={6}` wrappers
+    keep a single scroll container, no horizontal scrollbar, and no clipped/truncated value or
+    group header?
+  - **Expected:** exactly one content scroller (`settings-section-shell`); `scrollWidth <=
+    clientWidth + 1` on the Credits root and long value; the open body survives scroll/resize.
+  - **Promote if:** a horizontal scrollbar appears, a value or entry name clips, or a second
+    scroller is introduced by the redesign.
