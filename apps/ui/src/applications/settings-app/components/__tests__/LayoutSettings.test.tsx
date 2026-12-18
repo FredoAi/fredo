@@ -1,34 +1,53 @@
 /**
- * LayoutSettings DOM suite (Spec #2980 ST-2; EARS R-1.1, R-1.2 UI, R-1.3 UI,
- * R-2.2 list, R-2.3 assign; plan UI/UX §1 LayoutSettings).
+ * LayoutSettings DOM suite (Spec #2980 ST-2; Spec #3496 ST-3;
+ * EARS L1.1–L1.9, X1.1, X2.1, X2.3, X4.1, X4.2; plan UI/UX §6–§8, §11).
  *
- * Integration through the live section: the enable toggle, active-layout picker,
- * gap field and chord select write through to the ST-1 store; the active picker
- * is disabled while management is off or no layout exists; a zero-zone layout
- * cannot be assigned (R-2.4); the defined-layout list carries the zone/template
- * summary, an `aria-current` active row + text "Active" pill; delete goes through
- * an inline `role="alertdialog"`; and `ZoneLayoutEditor` opens in place from
- * New and Edit. The Settings surface wiring is pinned as a STATIC nav item. A
- * source audit pins the token-first chrome (no hex/rgba, no `var(--x)NN`).
+ * Integration through the live section: the description-only header (the shell
+ * owns the single `<h2>`, so the retired duplicate `<h3>Layout</h3>` is gone),
+ * the two `<h3>` groups, the ONE `Advanced` disclosure holding Zone gap +
+ * Activation chord with their per-setting resets, the shared status region, the
+ * ONE shared destructive confirmation and the explicit loading / ready / empty
+ * / error states derived from `hydrateZoneLayout()`.
+ *
+ * Retention (X4.1) is pinned element-class-aware: the four catalogue anchors
+ * (`layout-enabled-toggle`, `layout-active-select`, `layout-gap-input`,
+ * `layout-chord-select`) live on the CONTROL itself (an `input` / `select`,
+ * never a wrapper `div`), so the shell's `querySelector(...).focus()` still
+ * lands on a focusable control.
  *
  * `settingsService` is mocked at the same seam as the ST-1/ST-3 suites so the
- * store stays host-agnostic; the store is reset between tests. The Ark `Switch`
- * `onCheckedChange` lands after the synchronous click, so the toggle test awaits
- * the store effect (the Hotkeys/Ingest precedent).
+ * store stays host-agnostic; the store is reset between tests. `hydrateZoneLayout`
+ * is wrapped so the loading / error arms (L1.6 / L1.7) can be driven
+ * deterministically — the shipped store swallows its own read failure, so the
+ * section's error arm is only observable when the hydrate promise REJECTS. The
+ * Ark `Switch` `onCheckedChange` lands after the synchronous click, so the toggle
+ * test awaits the store effect (the Hotkeys/Ingest precedent).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
-import { buildTemplateZones, type ZoneLayout } from '@/shared/window-system/zoneLayout';
+import { scanComposition } from '@/app/theme/composition/scanComposition';
+import { evaluateSurface } from '@/app/theme/composition/rules';
 import {
+  buildTemplateZones,
+  DEFAULT_ZONE_CHORD,
+  DEFAULT_ZONE_GAP,
+  type ZoneLayout,
+} from '@/shared/window-system/zoneLayout';
+import {
+  assignWindowToZone,
+  deleteZoneLayout,
   getZoneLayoutSnapshot,
+  hydrateZoneLayout,
   resetZoneLayoutStoreForTests,
   saveZoneLayout,
   setActiveZoneLayout,
+  setZoneChord,
+  setZoneGap,
   setZoneLayoutEnabled,
 } from '@/shared/window-system/zoneLayoutStore';
 
@@ -64,6 +83,16 @@ vi.mock('@/shared/components/companion/CompanionSettingsPanel', () => ({
   CompanionSettingsPanel: () => <div data-testid="companion-settings" />,
 }));
 
+/**
+ * Wrap `hydrateZoneLayout` so a test can drive the pending (L1.6) and rejected
+ * (L1.7) arms; every other store export passes through unchanged.
+ */
+vi.mock('@/shared/window-system/zoneLayoutStore', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/shared/window-system/zoneLayoutStore')>();
+  return { ...actual, hydrateZoneLayout: vi.fn(actual.hydrateZoneLayout) };
+});
+
 import { LayoutSettings } from '../LayoutSettings';
 import { SettingsSurface } from '../SettingsSurface';
 
@@ -90,44 +119,126 @@ function seedLayout(id: string, name: string, columns = 2): ZoneLayout {
   });
 }
 
-function renderSection() {
-  return renderWithChakra(<LayoutSettings />);
+/** Render the section and wait past the hydration skeleton (L1.6). */
+async function renderSection() {
+  const result = renderWithChakra(<LayoutSettings />);
+  await screen.findByTestId('layout-enabled-toggle');
+  return result;
 }
 
-// ── 1. First-open surface ─────────────────────────────────────────────────────
+/** Open the Layout `Advanced` disclosure (Zone gap + Activation chord). */
+async function openAdvanced() {
+  fireEvent.click(screen.getByTestId('layout-advanced-trigger'));
+  await waitFor(() =>
+    expect(screen.getByTestId('layout-advanced-trigger')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    ),
+  );
+}
+
+// ── 1. Section structure + hierarchy (L1.1) ───────────────────────────────────
 
 describe('layout settings surface', () => {
-  it('renders the pane, header and first-open empty state', () => {
-    renderSection();
+  it('renders the pane, the description hook, the group heading and the empty state', async () => {
+    await renderSection();
 
     expect(screen.getByTestId('layout-settings')).toBeInTheDocument();
-    expect(
-      screen.getByText('Arrange windows into zones by dragging them with an activation chord.'),
-    ).toBeInTheDocument();
+    // L1.1 — the shell owns the `<h2>Layout</h2>`; the section renders its
+    // description line and MUST NOT render a second local "Layout" heading.
+    expect(screen.getByTestId('layout-section-description')).toHaveTextContent(
+      'Arrange windows into zones by dragging them with an activation chord.',
+    );
+    expect(screen.queryByRole('heading', { level: 3, name: 'Layout' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 3, name: 'Layout management' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Layouts' })).toBeInTheDocument();
     expect(screen.getByTestId('layout-enabled-toggle')).toHaveAttribute(
       'aria-label',
       'Enable layout management',
     );
     expect(screen.getByTestId('layout-enabled-toggle')).not.toBeChecked();
-    // Management off → the dependent controls are disabled and dimmed.
-    expect(screen.getByTestId('layout-gap-input')).toBeDisabled();
-    expect(screen.getByTestId('layout-chord-select')).toBeDisabled();
-    expect(screen.getByTestId('layout-gap-input')).toHaveValue(8);
-    expect(screen.getByTestId('layout-chord-select')).toHaveValue('alt');
-    expect(screen.getByTestId('layout-list-empty')).toHaveTextContent(
-      'No layouts yet — create one to get started.',
-    );
     // Empty list → active picker disabled with the caption.
     expect(screen.getByTestId('layout-active-select')).toBeDisabled();
     expect(screen.getByText('Define a layout first')).toBeInTheDocument();
+    // L1.5 — the empty state names the next step and offers the New-layout action.
+    expect(screen.getByTestId('layout-list-empty')).toHaveTextContent('No layouts yet');
+    expect(screen.getByTestId('layout-list-empty')).toHaveTextContent(
+      'Create a layout to arrange windows into zones.',
+    );
+    expect(
+      within(screen.getByTestId('layout-list-empty')).getByTestId('layout-new-button'),
+    ).toBeInTheDocument();
+  });
+
+  it('renders exactly ONE layout-new-button in each list state (defect guard)', async () => {
+    await renderSection();
+    expect(screen.getAllByTestId('layout-new-button')).toHaveLength(1);
+    cleanup();
+    resetZoneLayoutStoreForTests();
+
+    seedLayout('l1', 'Work');
+    await renderSection();
+    expect(screen.getAllByTestId('layout-new-button')).toHaveLength(1);
+    expect(screen.queryByTestId('layout-list-empty')).toBeNull();
   });
 });
 
-// ── 2. Write-through controls ─────────────────────────────────────────────────
+// ── 2. Advanced disclosure: anchors on the control itself (L1.2 / X1.1) ──────
 
-describe('immediate write-through (R-1.2)', () => {
-  it('writes the enable toggle through and un-dims the dependent controls', async () => {
-    renderSection();
+describe('Advanced disclosure (L1.2)', () => {
+  it('is collapsed by default and reveals gap/chord INSIDE the disclosure on activation', async () => {
+    setZoneLayoutEnabled(true);
+    await renderSection();
+
+    // Collapsed by default. The shipped primitive keeps its content MOUNTED
+    // (`hidden` + `aria-expanded=false`) rather than unmounting it — that is the
+    // primitive's own pinned behaviour (SettingsSectionPrimitives.test.tsx:352-371),
+    // so the collapse state is read from the trigger + the `hidden` attribute.
+    const trigger = screen.getByTestId('layout-advanced-trigger');
+    expect(trigger).toHaveTextContent('Advanced');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('layout-advanced-content')).toHaveAttribute('hidden');
+    // The anchors resolve INSIDE the disclosure container, never at level 1.
+    expect(
+      within(screen.getByTestId('layout-advanced-content')).getByTestId('layout-gap-input'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('layout-advanced-content')).getByTestId('layout-chord-select'),
+    ).toBeInTheDocument();
+
+    await openAdvanced();
+
+    expect(screen.getByTestId('layout-advanced-trigger')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('layout-advanced-content')).not.toHaveAttribute('hidden');
+    // The four catalogue anchors ride the CONTROL (an input / select), so the
+    // shell's `querySelector('[data-testid=...]').focus()` lands on a control.
+    expect(screen.getByTestId('layout-gap-input').tagName).toBe('INPUT');
+    expect(screen.getByTestId('layout-chord-select').tagName).toBe('SELECT');
+    expect(screen.getByTestId('layout-active-select').tagName).toBe('SELECT');
+    expect(screen.getByTestId('layout-enabled-toggle').tagName).toBe('INPUT');
+    expect(screen.getByTestId('layout-gap-input')).toHaveValue(8);
+    expect(screen.getByTestId('layout-chord-select')).toHaveValue('alt');
+  });
+
+  it('disables gap/chord while layout management is off, then enables them', async () => {
+    await renderSection();
+    await openAdvanced();
+
+    expect(screen.getByTestId('layout-gap-input')).toBeDisabled();
+    expect(screen.getByTestId('layout-chord-select')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
+    await waitFor(() => expect(getZoneLayoutSnapshot().enabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId('layout-gap-input')).toBeEnabled());
+    expect(screen.getByTestId('layout-chord-select')).toBeEnabled();
+  });
+});
+
+// ── 3. Write-through controls + the shared status region (L1.3) ──────────────
+
+describe('immediate write-through', () => {
+  it('writes the enable toggle through and announces it in the shared status region', async () => {
+    await renderSection();
 
     fireEvent.click(screen.getByTestId('layout-enabled-toggle'));
 
@@ -135,13 +246,12 @@ describe('immediate write-through (R-1.2)', () => {
     expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
       'Layout management enabled.',
     );
-    await waitFor(() => expect(screen.getByTestId('layout-gap-input')).toBeEnabled());
-    expect(screen.getByTestId('layout-chord-select')).toBeEnabled();
   });
 
-  it('writes the gap through and clamps out-of-range input on blur', () => {
+  it('writes the gap through, clamps out-of-range input on blur and acknowledges at the control', async () => {
     setZoneLayoutEnabled(true);
-    renderSection();
+    await renderSection();
+    await openAdvanced();
 
     const gap = screen.getByTestId('layout-gap-input');
     expect(gap).toBeEnabled();
@@ -156,25 +266,24 @@ describe('immediate write-through (R-1.2)', () => {
     fireEvent.blur(gap);
     // The out-of-range field reverts to the last committed (clamped) value.
     expect(gap).toHaveValue(32);
+    // Visible acknowledgement at the control AND the full sentence in the region.
+    expect(screen.getByTestId('layout-gap-feedback')).toHaveTextContent('Saved');
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Zone gap: 32 px.');
   });
 
-  it('writes the activation chord through to the store', () => {
+  it('writes the activation chord through, announces it and spells each option', async () => {
     setZoneLayoutEnabled(true);
-    renderSection();
+    await renderSection();
+    await openAdvanced();
 
-    fireEvent.change(screen.getByTestId('layout-chord-select'), {
-      target: { value: 'primary+alt' },
-    });
+    const select = screen.getByTestId('layout-chord-select');
+    fireEvent.change(select, { target: { value: 'primary+alt' } });
 
     expect(getZoneLayoutSnapshot().chord).toBe('primary+alt');
+    expect(screen.getByTestId('layout-chord-feedback')).toHaveTextContent('Saved');
     expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
       'Activation chord: Ctrl+Alt.',
     );
-  });
-
-  it('spells each chord option and keeps the visible modifier label', () => {
-    renderSection();
-    const select = screen.getByTestId('layout-chord-select');
 
     const option = select.querySelector('option[value="primary+alt"]');
     expect(option).not.toBeNull();
@@ -188,12 +297,61 @@ describe('immediate write-through (R-1.2)', () => {
   });
 });
 
-// ── 3. Active-layout picker ───────────────────────────────────────────────────
+// ── 4. Per-setting resets (L1.8) ─────────────────────────────────────────────
+
+describe('per-setting resets', () => {
+  it('resets Zone gap to the shipped default through setZoneGap, announces it and disables at default', async () => {
+    setZoneLayoutEnabled(true);
+    setZoneGap(12);
+    const seeded = seedLayout('l1', 'Work');
+    setActiveZoneLayout('l1');
+    assignWindowToZone('win1', seeded.zones[0].id);
+    await renderSection();
+    await openAdvanced();
+
+    const reset = screen.getByTestId('layout-gap-reset');
+    expect(reset).toHaveAttribute('aria-label', `Reset Zone gap to ${DEFAULT_ZONE_GAP} px`);
+    expect(reset).toBeEnabled();
+
+    fireEvent.click(reset);
+
+    expect(getZoneLayoutSnapshot().gap).toBe(DEFAULT_ZONE_GAP);
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent(
+      `Zone gap: ${DEFAULT_ZONE_GAP} px.`,
+    );
+    // Disabled once back at its default (never silently discards).
+    expect(screen.getByTestId('layout-gap-reset')).toBeDisabled();
+    // The reset touches gap/chord ONLY — no layout or assignment changed.
+    expect(getZoneLayoutSnapshot().layouts).toHaveLength(1);
+    expect(getZoneLayoutSnapshot().activeLayoutId).toBe('l1');
+    expect(getZoneLayoutSnapshot().assignments).toHaveLength(1);
+  });
+
+  it('resets Activation chord to the shipped default through setZoneChord, announces it and disables at default', async () => {
+    setZoneLayoutEnabled(true);
+    setZoneChord('primary+alt');
+    await renderSection();
+    await openAdvanced();
+
+    const reset = screen.getByTestId('layout-chord-reset');
+    expect(reset).toHaveAttribute('aria-label', 'Reset Activation chord to Alt');
+    expect(reset).toBeEnabled();
+
+    fireEvent.click(reset);
+
+    expect(getZoneLayoutSnapshot().chord).toBe(DEFAULT_ZONE_CHORD);
+    expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Activation chord: Alt.');
+    expect(screen.getByTestId('layout-chord-reset')).toBeDisabled();
+    expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
+  });
+});
+
+// ── 5. Active-layout picker ───────────────────────────────────────────────────
 
 describe('active-layout picker', () => {
   it('stays disabled while management is off even with layouts defined, then enables', async () => {
     seedLayout('l1', 'Work');
-    renderSection();
+    await renderSection();
 
     expect(screen.getByTestId('layout-active-select')).toBeDisabled();
 
@@ -201,10 +359,10 @@ describe('active-layout picker', () => {
     await waitFor(() => expect(screen.getByTestId('layout-active-select')).toBeEnabled());
   });
 
-  it('assigns the active layout from the picker (R-2.3)', () => {
+  it('assigns the active layout from the picker', async () => {
     seedLayout('l1', 'Work');
     setZoneLayoutEnabled(true);
-    renderSection();
+    await renderSection();
 
     fireEvent.change(screen.getByTestId('layout-active-select'), {
       target: { value: 'l1' },
@@ -215,12 +373,12 @@ describe('active-layout picker', () => {
   });
 });
 
-// ── 4. Defined-layout list (R-2.2 / R-2.3 / R-2.4) ───────────────────────────
+// ── 6. Defined-layout list ────────────────────────────────────────────────────
 
 describe('defined-layout list', () => {
-  it('lists a defined layout with its zone/template summary', () => {
+  it('lists a defined layout with its zone/template summary', async () => {
     seedLayout('l1', 'Work', 3);
-    renderSection();
+    await renderSection();
 
     const row = screen.getByTestId('layout-list-item-l1');
     expect(row).toHaveTextContent('Work');
@@ -228,11 +386,11 @@ describe('defined-layout list', () => {
     expect(screen.queryByTestId('layout-list-empty')).toBeNull();
   });
 
-  it('marks the active row with aria-current + a text "Active" pill', () => {
+  it('marks the active row with aria-current + a text "Active" pill', async () => {
     seedLayout('l1', 'Work');
     setZoneLayoutEnabled(true);
     setActiveZoneLayout('l1');
-    renderSection();
+    await renderSection();
 
     const row = screen.getByTestId('layout-list-item-l1');
     expect(row).toHaveAttribute('aria-current', 'true');
@@ -240,10 +398,10 @@ describe('defined-layout list', () => {
     expect(screen.getByTestId('layout-assign-l1')).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('assigns a layout through the row "Use" button (R-2.3)', () => {
+  it('assigns a layout through the row "Use" button', async () => {
     seedLayout('l1', 'Work');
     setZoneLayoutEnabled(true);
-    renderSection();
+    await renderSection();
 
     fireEvent.click(screen.getByTestId('layout-assign-l1'));
 
@@ -251,10 +409,10 @@ describe('defined-layout list', () => {
     expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Active layout: Work.');
   });
 
-  it('disables assign for a zero-zone layout and writes nothing (R-2.4)', () => {
+  it('disables assign for a zero-zone layout and writes nothing', async () => {
     saveZoneLayout({ id: 'z1', name: 'Empty', template: 'custom', zones: [] });
     setZoneLayoutEnabled(true);
-    renderSection();
+    await renderSection();
 
     const assign = screen.getByTestId('layout-assign-z1');
     expect(assign).toBeDisabled();
@@ -263,40 +421,95 @@ describe('defined-layout list', () => {
     fireEvent.click(assign);
     expect(getZoneLayoutSnapshot().activeLayoutId).toBeNull();
   });
+});
 
-  it('confirms deletion through an inline alertdialog', () => {
+// ── 7. Delete through the ONE shared destructive confirm (L1.4) ───────────────
+
+describe('destructive delete confirm', () => {
+  it('opens the shared alertdialog (initial focus Cancel), cancels without change, confirms once', async () => {
     seedLayout('l1', 'Work');
     setZoneLayoutEnabled(true);
     setActiveZoneLayout('l1');
-    renderSection();
+    await renderSection();
 
-    fireEvent.click(screen.getByTestId('layout-delete-l1'));
-    const dialog = screen.getByTestId('layout-delete-dialog');
-    expect(dialog).toHaveAttribute('role', 'alertdialog');
-    expect(dialog).toHaveTextContent(
-      'Delete Work? Windows assigned to it return to free float.',
-    );
+    const trigger = screen.getByTestId('layout-delete-l1');
+    fireEvent.click(trigger);
 
-    // Cancel mutates nothing.
-    fireEvent.click(screen.getByTestId('layout-delete-cancel'));
-    expect(screen.queryByTestId('layout-delete-dialog')).toBeNull();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAttribute('data-testid', 'layout-delete-dialog');
+    expect(dialog).toHaveTextContent('Delete Work');
+    expect(dialog).toHaveTextContent('Windows assigned to it return to free float.');
+    const cancel = screen.getByTestId('layout-delete-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    // Cancel mutates nothing and returns focus to the delete trigger.
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(1);
 
     // Confirm removes the layout and clears the active pointer.
     fireEvent.click(screen.getByTestId('layout-delete-l1'));
+    await screen.findByRole('alertdialog');
     fireEvent.click(screen.getByTestId('layout-delete-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('layout-delete-dialog')).toBeNull());
     expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
     expect(getZoneLayoutSnapshot().activeLayoutId).toBeNull();
   });
+
+  it('deletes at most once even when confirm is double-activated', async () => {
+    seedLayout('l1', 'Work');
+    setZoneLayoutEnabled(true);
+    await renderSection();
+
+    fireEvent.click(screen.getByTestId('layout-delete-l1'));
+    await screen.findByRole('alertdialog');
+    const confirm = screen.getByTestId('layout-delete-confirm');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByTestId('layout-delete-dialog')).toBeNull());
+    expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
+    // A second delete of the same (now absent) id is a store no-op — nothing resurrects.
+    deleteZoneLayout('l1');
+    expect(getZoneLayoutSnapshot().layouts).toHaveLength(0);
+  });
 });
 
-// ── 5. Editor entry ───────────────────────────────────────────────────────────
+// ── 8. Explicit loading / error states (L1.6 / L1.7) ─────────────────────────
+
+describe('hydration states', () => {
+  it('renders the shared loading skeleton instead of the stored values while hydration is in flight (L1.6)', () => {
+    vi.mocked(hydrateZoneLayout).mockImplementationOnce(() => new Promise<void>(() => {}));
+    renderWithChakra(<LayoutSettings />);
+
+    expect(screen.getByTestId('layout-settings-loading')).toBeInTheDocument();
+    // No default value is shown as if it were persisted.
+    expect(screen.queryByTestId('layout-gap-input')).toBeNull();
+    expect(screen.queryByTestId('layout-enabled-toggle')).toBeNull();
+  });
+
+  it('renders the shared error state with a next step when hydration rejects (L1.7)', async () => {
+    vi.mocked(hydrateZoneLayout).mockImplementationOnce(() =>
+      Promise.reject(new Error('layout read failed')),
+    );
+    renderWithChakra(<LayoutSettings />);
+
+    const error = await screen.findByTestId('layout-settings-load-error');
+    expect(error).toHaveTextContent('Layouts could not be loaded.');
+    expect(error).toHaveTextContent('Your layouts are unchanged; reload Settings to try again.');
+    expect(screen.queryByTestId('layout-enabled-toggle')).toBeNull();
+  });
+});
+
+// ── 9. Editor entry (L1.9 host — internals owned by ST4) ─────────────────────
 
 describe('editor entry', () => {
-  it('opens the editor for a new layout and saves it into the list', () => {
-    renderSection();
+  it('opens the editor for a new layout and saves it into the list', async () => {
+    await renderSection();
     fireEvent.click(screen.getByTestId('layout-new-button'));
 
+    expect(screen.getByTestId('layout-editor-host')).toBeInTheDocument();
     expect(screen.getByTestId('layout-editor')).toBeInTheDocument();
     expect(screen.getByTestId('layout-editor-name')).toHaveValue('Untitled 1');
 
@@ -311,9 +524,9 @@ describe('editor entry', () => {
     expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Saved layout Work.');
   });
 
-  it('opens the editor preloaded from an existing layout row', () => {
+  it('opens the editor preloaded from an existing layout row', async () => {
     seedLayout('l1', 'Work', 3);
-    renderSection();
+    await renderSection();
 
     fireEvent.click(screen.getByTestId('layout-edit-l1'));
 
@@ -325,10 +538,10 @@ describe('editor entry', () => {
   });
 });
 
-// ── 6. Settings surface wiring (R-1.1) ────────────────────────────────────────
+// ── 10. Settings surface wiring ──────────────────────────────────────────────
 
 describe('Settings surface wiring', () => {
-  it('is reachable as a static Layout nav item and opens the pane', () => {
+  it('is reachable as a static Layout nav item and opens the pane', async () => {
     renderWithChakra(<SettingsSurface />);
 
     const nav = screen.getByTestId('settings-nav-layout');
@@ -339,12 +552,12 @@ describe('Settings surface wiring', () => {
 
     fireEvent.click(nav);
 
-    expect(screen.getByTestId('layout-settings')).toBeInTheDocument();
+    expect(await screen.findByTestId('layout-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('companion-settings')).toBeNull();
   });
 });
 
-// ── 7. Source audit — token-first chrome ──────────────────────────────────────
+// ── 11. Source audit — token-first chrome + duplicate closure + motion ───────
 
 describe('LayoutSettings source audit', () => {
   const SOURCE = readFileSync(
@@ -361,5 +574,37 @@ describe('LayoutSettings source audit', () => {
   it('contains no var(--x)NN alpha-append and uses the tint helper', () => {
     expect([...code.matchAll(/var\(--[a-z0-9-]+\)[0-9]/g)].map((m) => m[0])).toEqual([]);
     expect(code).toContain("tint('var(--accent-primary)'");
+  });
+
+  it('carries zero stock-palette focus overrides (X2.1) — the recipe layer paints the ring', () => {
+    expect([...code.matchAll(/_focusVisible|focusRing|outlineColor/g)]).toEqual([]);
+  });
+
+  it('closes the duplicate chrome in the same change (X4.2)', () => {
+    // The retired local heading + bespoke status markup + bespoke inline dialog:
+    expect([...code.matchAll(/as="h3"/g)]).toEqual([]);
+    expect([...code.matchAll(/role="alertdialog"/g)]).toEqual([]);
+    // `layout-save-status` is passed to the shared status region exactly once.
+    expect([...code.matchAll(/testId="layout-save-status"/g)]).toHaveLength(1);
+  });
+
+  it('owns no unguarded motion — every animated surface is a shared, _motionReduce-guarded one', () => {
+    expect([...code.matchAll(/(?:^|\s)transition\s*[:=]/g)]).toEqual([]);
+    expect([...code.matchAll(/\banimation\s*[:=]/g)]).toEqual([]);
+  });
+
+  it('trips NO composition rule — the redesign must not widen the composition set (CPG3496-1)', () => {
+    // The real scanner + rule evaluator over this carrier's raw source (no
+    // duplicated predicate): the redesign REPLACES one-off composition with the
+    // shared primitives, so the carrier resolves clean on every one of the seven
+    // rules (radii / shadows / gradients / spacing / heading / spinner).
+    const hits = scanComposition([
+      {
+        path: 'apps/ui/src/applications/settings-app/components/LayoutSettings.tsx',
+        source: SOURCE,
+      },
+    ]);
+    expect(hits.length).toBeGreaterThan(0); // non-vacuous: the scanner sees the file
+    expect(evaluateSurface(hits)).toEqual([]);
   });
 });
