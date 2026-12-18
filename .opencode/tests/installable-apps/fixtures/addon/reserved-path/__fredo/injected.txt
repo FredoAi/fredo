@@ -1,0 +1,2 @@
+This file exists only to make the reserved `__fredo/` directory a committed, checkable fact of the fixture.
+A package (or an addon folder) may never claim the `__fredo/` segment: it is the host's own route.
