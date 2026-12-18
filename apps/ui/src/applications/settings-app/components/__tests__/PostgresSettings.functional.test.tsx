@@ -108,7 +108,19 @@ beforeEach(() => {
 /** Render the pane and wait until the initial config/supervisor read settles. */
 async function renderLoaded(): Promise<void> {
   renderWithChakra(<PostgresSettings />);
-  await waitFor(() => expect(screen.getByTestId('settings-postgres-log-verbosity')).toBeEnabled());
+  await waitFor(() => expect(screen.getByTestId('settings-postgres-password')).toBeEnabled());
+}
+
+/**
+ * Expand the section's `settings-postgres-advanced` disclosure (#3497 ST-3).
+ * Log verbosity now lives behind it (collapsed by default), so any row that
+ * OPERATES the verbosity control expands first.
+ */
+function expandAdvanced(): void {
+  const trigger = screen.getByTestId('settings-postgres-advanced-trigger');
+  if (trigger.getAttribute('aria-expanded') === 'false') {
+    fireEvent.click(trigger);
+  }
 }
 
 /** Switch the draft Port mode to Fixed and type a fixed port. */
@@ -120,8 +132,9 @@ async function chooseFixedPort(portText: string): Promise<void> {
   });
 }
 
-/** Select a Log verbosity draft value. */
+/** Select a Log verbosity draft value (expanding the Advanced disclosure first). */
 function chooseVerbosity(value: string): void {
+  expandAdvanced();
   fireEvent.change(screen.getByTestId('settings-postgres-log-verbosity'), {
     target: { value },
   });
@@ -264,6 +277,7 @@ describe('#3488 ST-5 — Database per-field draft resets (R-1.1)', () => {
     expect(verbosityValue()).toBe('debug1');
     expect(screen.getByTestId('settings-postgres-apply')).toBeDisabled();
 
+    expandAdvanced();
     await user.click(screen.getByTestId('settings-postgres-port-reset'));
     await user.click(screen.getByTestId('settings-postgres-port-mode-reset'));
     await user.click(screen.getByTestId('settings-postgres-verbosity-reset'));
@@ -568,5 +582,52 @@ describe('#3488 ST-5 — Reset database is never a default-reset (R-1.4)', () =>
     await waitFor(() => expect(screen.getByTestId('settings-postgres-reset-confirm')).not.toBeDisabled());
     await user.click(screen.getByTestId('settings-postgres-reset-confirm'));
     await waitFor(() => expect(resetPostgresDatabaseMock).toHaveBeenCalledTimes(1));
+  });
+});
+
+// ── Explicit read states (Spec #3497 ST-3, REQ-3.7) ──────────────────────────
+
+describe('#3497 ST-3 — Database explicit read states (REQ-3.7)', () => {
+  it('a failed config read renders settings-postgres-load-error and does NOT present defaults as the stored config', async () => {
+    getPostgresConfigMock.mockRejectedValueOnce(new Error('pg_config_get transport down'));
+
+    renderWithChakra(<PostgresSettings />);
+
+    const error = await screen.findByTestId('settings-postgres-load-error');
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(error).toHaveTextContent('Could not load the database configuration.');
+    expect(error).toHaveTextContent('Your stored settings are unchanged. Retry to read them again.');
+
+    // The drafts are NOT rendered as if they held DEFAULT_PG_CONFIG.
+    expect(screen.queryByTestId('settings-postgres-password')).toBeNull();
+    expect(screen.queryByTestId('settings-postgres-apply')).toBeNull();
+    expect(screen.queryByTestId('settings-postgres-empty')).toBeNull();
+
+    // The always-mounted continuous-feedback strip stays present.
+    expect(screen.getByTestId('settings-postgres-status')).toBeInTheDocument();
+  });
+
+  it('a not-ready supervisor AFTER a successful read renders the NEUTRAL settings-postgres-empty with the controls mounted and disabled', async () => {
+    getPgSupervisorStatusMock.mockResolvedValueOnce({ state: 'disabled' });
+
+    renderWithChakra(<PostgresSettings />);
+    const empty = await screen.findByTestId('settings-postgres-empty');
+    expect(empty).toHaveTextContent('Database is not ready.');
+
+    // Neutral, never the error treatment; the failed-read arm is absent.
+    expect(screen.queryByTestId('settings-postgres-load-error')).toBeNull();
+
+    // Controls stay MOUNTED and disabled so the pane is never blank.
+    expect(screen.getByTestId('settings-postgres-password')).toBeDisabled();
+    expect(screen.getByTestId('settings-postgres-apply')).toBeDisabled();
+    expect(screen.getByTestId('settings-postgres-reset')).toBeDisabled();
+  });
+
+  it('a ready supervisor renders NEITHER arm and enables the controls (green-green control)', async () => {
+    await renderLoaded();
+
+    expect(screen.queryByTestId('settings-postgres-empty')).toBeNull();
+    expect(screen.queryByTestId('settings-postgres-load-error')).toBeNull();
+    expect(screen.getByTestId('settings-postgres-password')).toBeEnabled();
   });
 });
