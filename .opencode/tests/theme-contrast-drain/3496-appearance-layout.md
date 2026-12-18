@@ -25,7 +25,16 @@
       and the shared destructive confirm's consequence + Cancel.
       **Expected:** each string ≥ 4.5:1 on its surface in both presets; the skeleton is a real
       surface, not transparent.
-      **fails if:** an error/empty string is below floor or the skeleton paints transparent.
+      **Error-copy reading (OWED this round — the arm is reachable for the first time):** the
+      `layout-settings-load-error` copy could not be rendered before the read-failure channel
+      shipped, so its contrast was never read. Set the read lever
+      `window.__fredoForceFailSettingRead` (`SETTINGS_READ_FAIL_GLOBAL`) to a non-empty string,
+      PROBE it landed, re-mount Settings → Layout so `layout-settings-load-error` renders, then
+      read the computed colour of its title + detail text against the card surface at that state
+      in dark AND light (≥ 4.5:1) — alongside the skeleton/empty halves named above. Clear the
+      lever after the read (isolation, G-532).
+      **fails if:** an error/empty string is below floor, the skeleton paints transparent, or the
+      error-copy reading is omitted on the ground that the arm is unreachable.
 - [ ] **CD3496-3 (L1.9 / ST4) — editor chrome legible on the shared patterns.** Read the editor's
       error line, labels and controls.
       **Expected:** ≥ floors in both presets; the error line is not the pre-redesign 1.08:1-class
