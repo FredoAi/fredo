@@ -15,13 +15,13 @@
  * never a wrapper `div`), so the shell's `querySelector(...).focus()` still
  * lands on a focusable control.
  *
- * `settingsService` is mocked at the same seam as the ST-1/ST-3 suites so the
- * store stays host-agnostic; the store is reset between tests. `hydrateZoneLayout`
- * is wrapped so the loading / error arms (L1.6 / L1.7) can be driven
- * deterministically — the shipped store swallows its own read failure, so the
- * section's error arm is only observable when the hydrate promise REJECTS. The
- * Ark `Switch` `onCheckedChange` lands after the synchronous click, so the toggle
- * test awaits the store effect (the Hotkeys/Ingest precedent).
+ * `settingsService` is delegated to the REAL implementation (spy-wrapped) so the
+ * suite drives production's own read path — including the #3496 ST3-2 host
+ * read-failure channel and the G-275 read lever (L1.7); the store is reset
+ * between tests. `hydrateZoneLayout` is wrapped so the loading arm (L1.6) and the
+ * rejection belt (L1.7) can be driven deterministically as well. The Ark `Switch`
+ * `onCheckedChange` lands after the synchronous click, so the toggle test awaits
+ * the store effect (the Hotkeys/Ingest precedent).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,8 +30,11 @@ import { resolve } from 'node:path';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
+import { system } from '@/app/theme/system';
 import { scanComposition } from '@/app/theme/composition/scanComposition';
 import { evaluateSurface } from '@/app/theme/composition/rules';
+import { SETTINGS_READ_FAIL_GLOBAL } from '@/applications/settings';
+import { adapterBridge } from '@/shared/utils/adapterBridge';
 import {
   buildTemplateZones,
   DEFAULT_ZONE_CHORD,
@@ -57,12 +60,14 @@ const registryState = vi.hoisted(() => ({
 
 vi.mock('@/applications/settings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/applications/settings')>();
+  // Delegate to the REAL service (spy-wrapped) so the #3496 ST3-2 read-failure
+  // channel + the G-275 read lever run against production's own read path.
   return {
     ...actual,
     settingsService: {
-      get: vi.fn().mockResolvedValue(null),
-      set: vi.fn().mockResolvedValue(undefined),
-      remove: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn(actual.settingsService.get),
+      set: vi.fn(actual.settingsService.set),
+      remove: vi.fn(actual.settingsService.remove),
     },
   };
 });
@@ -96,17 +101,30 @@ vi.mock('@/shared/window-system/zoneLayoutStore', async (importOriginal) => {
 import { LayoutSettings } from '../LayoutSettings';
 import { SettingsSurface } from '../SettingsSurface';
 
+/** Clear/set the G-275 read lever (Spec #3496 ST3-2/ST3-4). */
+function setReadLever(value: string | null): void {
+  const w = window as unknown as Record<string, unknown>;
+  if (value === null) delete w[SETTINGS_READ_FAIL_GLOBAL];
+  else w[SETTINGS_READ_FAIL_GLOBAL] = value;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   resetZoneLayoutStoreForTests();
   registryState.features = [];
   localStorage.clear();
+  setReadLever(null);
+  // No Tauri host: the bridge resolves `undefined` (the jsdom / Vite dev-server
+  // no-adapter signal), the real settingsService falls back to the shadow.
+  adapterBridge.setInvoke((async () => undefined) as never);
 });
 
 afterEach(() => {
   resetZoneLayoutStoreForTests();
   cleanup();
   localStorage.clear();
+  setReadLever(null);
+  adapterBridge.setInvoke(undefined as never);
 });
 
 /** Seed a columns layout into the ST-1 store. */
@@ -184,6 +202,72 @@ describe('layout settings surface', () => {
 });
 
 // ── 2. Advanced disclosure: anchors on the control itself (L1.2 / X1.1) ──────
+
+/**
+ * X2.3 / D2 — the `Enable layout management` switch target size (Spec #3496 ST3-1).
+ *
+ * The BINDING receipt for this row is the LIVE `getBoundingClientRect` on the
+ * served tree (the row is `live`): jsdom 24 cannot parse Chakra's `@layer recipes`
+ * stylesheets, so the rendered switch resolves NO recipe style at all here (the
+ * `Switch.Root` class carries only the carrier's own `flexShrink` declaration) and
+ * the control measures 0×0. This pin therefore asserts the NAMED, token-driven
+ * mechanism — the size variant the carrier declares — and DERIVES the height from
+ * the merged Chakra switch recipe through the app system's token CSS:
+ * `lg` → `--switch-height: sizes.6` → `1.5rem` = 24px (the `md` default is
+ * `sizes.5` = 1.25rem = 20px, which the round-1 live census measured at 40×20).
+ * Negative control: the SAME derivation for `md` yields 20px < 24, so this pin
+ * REDDENS when the carrier is moved back to `size="md"`.
+ */
+describe('Layout management switch target size (X2.3 / Spec #3496 ST3-1)', () => {
+  const SWITCH_SOURCE = readFileSync(
+    resolve(process.cwd(), 'src/applications/settings-app/components/LayoutSettings.tsx'),
+    'utf8',
+  );
+
+  /** The size variant the carrier declares on its ONE `Switch.Root`. */
+  function declaredSwitchSize(): string | undefined {
+    return /<Switch\.Root[\s\S]*?size="([a-z]+)"/.exec(SWITCH_SOURCE)?.[1];
+  }
+
+  /** Derive the switch CONTROL height (px) for a size variant, via the app system. */
+  function derivedSwitchHeightPx(size: string): number {
+    const recipe = system.getSlotRecipe('switch') as unknown as {
+      variants: { size: Record<string, { root: Record<string, string> }> };
+    };
+    const token = recipe.variants.size[size].root['--switch-height'];
+    const value = system.token(token) as string;
+    // 1rem = 16px is the round-1 MEASURED premise (md 2.5rem×1.25rem = 40×20).
+    const rem = /^([\d.]+)rem$/.exec(value);
+    expect(rem, `--switch-height ${token} → ${value}`).not.toBeNull();
+    return Number(rem![1]) * 16;
+  }
+
+  it('declares the token-stepped `lg` size variant on the one Switch.Root', () => {
+    expect(declaredSwitchSize()).toBe('lg');
+  });
+
+  it('derives a >= 24px control height from the declared variant (the X2.3 floor)', () => {
+    const declared = declaredSwitchSize();
+    expect(declared).toBe('lg');
+    expect(derivedSwitchHeightPx(declared as string)).toBeGreaterThanOrEqual(24);
+  });
+
+  it('REDDENS for the md default (negative control): md derives 20px < 24', () => {
+    expect(derivedSwitchHeightPx('md')).toBe(20);
+    expect(derivedSwitchHeightPx('md')).toBeLessThan(24);
+    // The derivation discriminates the two variants (non-vacuous).
+    expect(derivedSwitchHeightPx('lg')).not.toBe(derivedSwitchHeightPx('md'));
+  });
+
+  it('keeps the retained testid + accessible name on the hidden input (X4.1 non-goal)', async () => {
+    await renderSection();
+    const toggle = screen.getByTestId('layout-enabled-toggle');
+    expect(toggle.tagName).toBe('INPUT');
+    expect(toggle).toHaveAttribute('aria-label', 'Enable layout management');
+    // The interactive control is the label wrapping the Chakra control slot.
+    expect(toggle.closest('label')?.getAttribute('data-scope')).toBe('switch');
+  });
+});
 
 describe('Advanced disclosure (L1.2)', () => {
   it('is collapsed by default and reveals gap/chord INSIDE the disclosure on activation', async () => {
@@ -499,6 +583,39 @@ describe('hydration states', () => {
     expect(error).toHaveTextContent('Layouts could not be loaded.');
     expect(error).toHaveTextContent('Your layouts are unchanged; reload Settings to try again.');
     expect(screen.queryByTestId('layout-enabled-toggle')).toBeNull();
+  });
+
+  it('renders the error state when the store records a FAILED host read (L1.7 production seam, Spec #3496 ST3-3/ST3-4)', async () => {
+    // The G-275 read lever short-circuits the host read BEFORE the once-only
+    // guard's cached promise, so a re-mount re-reads with no app restart. This is
+    // the SAME observation the live drive uses (the store records the detail and
+    // the section reads `getZoneLayoutHydrationFailure()` after it settles).
+    setReadLever('layout read failed');
+
+    renderWithChakra(<LayoutSettings />);
+
+    const error = await screen.findByTestId('layout-settings-load-error');
+    expect(error).toHaveTextContent('Layouts could not be loaded.');
+    expect(error).toHaveTextContent('Your layouts are unchanged; reload Settings to try again.');
+    // The detail is disclosed (the harness's own instrument, surfaced verbatim).
+    expect(error).toHaveTextContent('layout read failed');
+    // No default value is shown as if it were persisted (AC3 — no silent failure).
+    expect(screen.queryByTestId('layout-gap-input')).toBeNull();
+    expect(screen.queryByTestId('layout-enabled-toggle')).toBeNull();
+  });
+
+  it('a successful retry after a recorded failure RECOVERS (the lever cleared → controls return)', async () => {
+    setReadLever('layout read failed');
+    const first = renderWithChakra(<LayoutSettings />);
+    await screen.findByTestId('layout-settings-load-error');
+    first.unmount();
+
+    // The failed attempt released the once-only guard, so this re-mount re-reads
+    // and — with the lever cleared — settles ready.
+    setReadLever(null);
+    renderWithChakra(<LayoutSettings />);
+    expect(await screen.findByTestId('layout-enabled-toggle')).toBeInTheDocument();
+    expect(screen.queryByTestId('layout-settings-load-error')).toBeNull();
   });
 });
 

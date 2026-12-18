@@ -23,6 +23,7 @@ import {
   clearWindowZone,
   deleteZoneLayout,
   endZoneDrag,
+  getZoneLayoutHydrationFailure,
   getZoneLayoutSnapshot,
   hydrateZoneLayout,
   reopenZonedWindows,
@@ -70,6 +71,13 @@ const removeMock = settingsService.remove as unknown as ReturnType<typeof vi.fn>
 /** The raw string the mocked `settingsService.get` deserializes. */
 let raw: string | null = null;
 
+/**
+ * When non-null, the mocked `settingsService.get` reports a host read failure
+ * through its 4th (channel) argument and returns the default — the #3496 ST3-3
+ * failure seam.
+ */
+let readFailure: string | null = null;
+
 function columnsLayout(id = 'l1'): ZoneLayout {
   return { id, name: 'Work', template: 'columns', zones: buildTemplateZones('columns') };
 }
@@ -112,8 +120,18 @@ beforeEach(() => {
   resetZoneLayoutStoreForTests();
   setZoneLayoutWorkspace({ left: 0, top: 0, width: 1000, height: 800 });
   raw = null;
+  readFailure = null;
   getMock.mockImplementation(
-    async (_key: string, def: unknown, deserialize?: (value: string) => unknown) => {
+    async (
+      _key: string,
+      def: unknown,
+      deserialize?: (value: string) => unknown,
+      onHostReadFailure?: (detail: string) => void,
+    ) => {
+      if (readFailure !== null) {
+        onHostReadFailure?.(readFailure);
+        return def;
+      }
       if (raw === null) return def;
       return deserialize ? deserialize(raw) : raw;
     },
@@ -503,6 +521,90 @@ describe('zoneLayoutStore — hydration (R-4.1/R-4.4)', () => {
     await hydrateZoneLayout();
     await vi.advanceTimersByTimeAsync(500);
     expect(setMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('zoneLayoutStore — hydration read failure (L1.7 seam, Spec #3496 ST3-3)', () => {
+  it('records the failure through the read channel, still resolves, and stays on the clean default', async () => {
+    readFailure = 'layout read failed';
+
+    await expect(hydrateZoneLayout()).resolves.toBeUndefined();
+    expect(getZoneLayoutHydrationFailure()).toBe('layout read failed');
+    // Never a silent half-apply: a failed read leaves the clean default.
+    expect(getZoneLayoutSnapshot()).toMatchObject({
+      enabled: false,
+      activeLayoutId: null,
+      layouts: [],
+    });
+  });
+
+  it('leaves a FAILED attempt retryable while a SUCCESSFUL one keeps the once-only guard', async () => {
+    // FAILED attempt → retryable: the second call actually re-reads (getMock 2x).
+    readFailure = 'layout read failed';
+    await hydrateZoneLayout();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(getZoneLayoutHydrationFailure()).toBe('layout read failed');
+
+    readFailure = null;
+    raw = persistedPayload({ gap: 16 });
+    await hydrateZoneLayout();
+    expect(getMock).toHaveBeenCalledTimes(2);
+    // The successful retry clears the recorded failure and applies the document.
+    expect(getZoneLayoutHydrationFailure()).toBeNull();
+    expect(getZoneLayoutSnapshot().gap).toBe(16);
+
+    // SUCCESSFUL attempt → the once-only guard is restored (no third read).
+    await hydrateZoneLayout();
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a rejected read as a failure: records it, resolves, and stays retryable', async () => {
+    getMock.mockRejectedValueOnce(new Error('host boom'));
+
+    await expect(hydrateZoneLayout()).resolves.toBeUndefined();
+    expect(getZoneLayoutHydrationFailure()).toBe('host boom');
+
+    raw = persistedPayload({ gap: 12 });
+    await hydrateZoneLayout();
+    expect(getZoneLayoutHydrationFailure()).toBeNull();
+    expect(getZoneLayoutSnapshot().gap).toBe(12);
+  });
+
+  it('keeps the corrupt/unknown-payload degrade a clean DEFAULT with NO recorded failure', async () => {
+    raw = '{ not valid json';
+
+    await hydrateZoneLayout();
+    expect(getZoneLayoutHydrationFailure()).toBeNull();
+    expect(getZoneLayoutSnapshot().layouts).toEqual([]);
+
+    raw = persistedPayload({ version: 2 });
+    await hydrateZoneLayout();
+    // The SUCCESSFUL first attempt kept the once-only guard, so this did not re-read.
+    expect(getZoneLayoutHydrationFailure()).toBeNull();
+  });
+
+  it('never lets a failed retry clobber a user write (dirty guard stays authoritative)', async () => {
+    readFailure = 'layout read failed';
+    raw = persistedPayload({ gap: 30 });
+
+    const hydration = hydrateZoneLayout();
+    setZoneGap(20); // user acts first → store is dirty
+    await hydration;
+
+    // The failed read left the user's own value untouched.
+    expect(getZoneLayoutSnapshot().gap).toBe(20);
+    expect(getZoneLayoutHydrationFailure()).toBe('layout read failed');
+  });
+
+  it('clear the record at the START of each attempt — a fresh attempt reports null until it fails', async () => {
+    readFailure = 'first failure';
+    await hydrateZoneLayout();
+    expect(getZoneLayoutHydrationFailure()).toBe('first failure');
+
+    // A retry that fails AGAIN with a different detail records the NEW detail.
+    readFailure = 'second failure';
+    await hydrateZoneLayout();
+    expect(getZoneLayoutHydrationFailure()).toBe('second failure');
   });
 });
 

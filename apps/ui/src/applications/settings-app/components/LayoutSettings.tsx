@@ -65,6 +65,7 @@ import {
 } from '../../../shared/window-system/zoneLayout';
 import {
   deleteZoneLayout,
+  getZoneLayoutHydrationFailure,
   getZoneLayoutSnapshot,
   hydrateZoneLayout,
   setActiveZoneLayout,
@@ -195,11 +196,25 @@ export const LayoutSettings: React.FC = () => {
   useEffect(() => {
     let active = true;
     setHydration('loading');
+    setHydrationError(null);
     hydrateZoneLayout().then(
       () => {
-        if (active) setHydration('ready');
+        if (!active) return;
+        // L1.7 (Spec #3496 ST3-3/ST3-4) — the store records a FAILED host read
+        // and still resolves (never-rejects contract), so the failure is observed
+        // here and drives the EXISTING error arm: never a silent fall-through to
+        // defaults shown as if they were persisted (AC3).
+        const failure = getZoneLayoutHydrationFailure();
+        if (failure !== null) {
+          setHydrationError(failure);
+          setHydration('error');
+          return;
+        }
+        setHydration('ready');
       },
       (error: unknown) => {
+        // Belt: the store's hydration cannot reject today, but a rejection must
+        // still surface rather than silently settling ready.
         if (!active) return;
         setHydrationError(error instanceof Error ? error.message : String(error));
         setHydration('error');
@@ -380,7 +395,11 @@ export const LayoutSettings: React.FC = () => {
               <Switch.Root
                 checked={layout.enabled}
                 onCheckedChange={(details) => handleEnabled(details.checked)}
-                size="md"
+                // X2.3 — the `lg` size variant is the token-stepped mechanism that
+                // meets the 24×24 target floor: `--switch-height: sizes.6` =
+                // 1.5rem = 24px (the `md` default is `sizes.5` = 1.25rem = 20px,
+                // which the round-1 live census measured at 40×20).
+                size="lg"
                 flexShrink={0}
               >
                 <Switch.HiddenInput
