@@ -256,9 +256,11 @@
 - [ ] S-33: **Gates quick path.** Run `pnpm --filter @fredo/ui build`, `typecheck`, `contrast:gate`,
       `composition:gate` and the full `test:run` via `run-exitcode.ps1`. **Expected:**
       `build`/`typecheck`/`contrast:gate`/`composition:gate` all exit 0; the full `test:run` is
-      recorded with its counts and its red count, whose only red is the inherited
-      `terminalOrderSurface` AC6 failure attributed per F-179 (spec red-count delta 0); the
-      re-cut Companion unit suites (`CompanionSettingsPanel*.test.tsx`, `VoiceInputSettings.test.tsx`,
+      recorded with its executed counts (files / tests) and its red count, which is **ZERO** (no
+      `failed` file, no `failed` test); the re-cut Companion unit suites
+      (`CompanionSettingsPanel*.test.tsx`, `VoiceInputSettings.test.tsx`,
       `CompanionSetupWizard.test.tsx`) and `SettingsSurface.theming.test.tsx` green with counts;
       `AUDITED_FILES` includes `VoiceInputSettings.tsx`; zero colour literals in the three carriers.
-      (RE-CUT by #3495 amendment 1 — the full-suite green demand was over-binding, G-411.)
+      (RE-CUT by #3495 amendment 4 — the round's ST-4 re-pin removes the inherited
+      `terminalOrderSurface` AC6 red, so the full run is GREEN with a ZERO red count and the former
+      inherited-red attribution clause is dropped. No bar narrowed: the red count must still be ZERO.)
