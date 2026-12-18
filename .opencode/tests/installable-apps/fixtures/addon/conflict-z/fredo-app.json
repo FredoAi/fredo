@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-conflict",
+  "displayName": "Conflict Z",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "The SECOND folder declaring id qa3503-conflict. It must NOT become a second inventory entry: one id, one entry, deterministic pick, and the conflict surfaced with both folder names."
+}
