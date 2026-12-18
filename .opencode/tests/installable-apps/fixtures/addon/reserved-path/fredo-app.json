@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-reserved-path",
+  "displayName": "Broken: reserved __fredo path",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "A valid manifest and valid entries, but the folder ships a reserved __fredo/ directory, so the package must be refused as reserved_path -- the reserved segment is the host's own route."
+}
