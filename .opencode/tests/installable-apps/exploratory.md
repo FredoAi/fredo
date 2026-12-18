@@ -469,3 +469,56 @@ _Confirmed probes promote to `functional.md`; a probe blocked by a sandbox/tooli
     refusal (or its success) and say which side is wrong. **A plausible author-side package that the
     installer refuses while `check` passes is the highest-value finding this probe can produce** —
     it is the exact failure mode of a second, missing validation site.
+
+## #3503 probes (the addon folder source)
+
+> Ids are **PROVISIONAL** (`E-24.1` … `E-24.6`), reserved after reading this file's tail (`E-23.6`) at
+> `ba1f2180` (G-549). Every probe drives the committed `fixtures/addon/` tree through the live addon root
+> `.opencode/tmp/3503/addon-live/apps/`.
+
+- [ ] **E-24.1 — the addon folder is (or becomes) a link.** Point the addon folder at a directory JUNCTION
+  (or symlink) to the fixture tree, then delete the link and re-read.
+  - **EXPECT:** the listing resolves through the link and the state reads `ok`; after deleting the link the
+    state reads `missing` (or `unreadable`) and the in-build apps are untouched. **Confirmed finding:** a
+    resolver that canonicalizes the root and then treats the CANONICAL path as authoritative would still list
+    the apps after the link is gone — record which happened; that is a stale-root reading, not a missing one.
+
+- [ ] **E-24.2 — two addon ids whose SANITIZED forms collide.** Author two addon folders whose manifest ids
+  differ but whose canonical/composed forms can collide (the `installable-apps` F-7.12 class, now across
+  sources), and one addon id equal to an INSTALLED package's id.
+  - **EXPECT:** one entry per resolved id; the addon-vs-installed collision resolves to the registry; the
+    addon-vs-addon collision is refused or deduped deterministically. **Confirmed finding:** a permissive
+    resolve here grants one app another's tables — the fail-safe direction is a FALSE REFUSAL, never a false
+    permit; record the observed direction and the `picked` value.
+
+- [ ] **E-24.3 — an addon app's `fredo-app.json` is replaced while it is open.** Open the addon app, then
+  rewrite its `fredo-app.json` (change `displayName` and add a capability), then re-read the launcher and the
+  pane, and invoke from the child.
+  - **EXPECT:** the DECLARATION-DEPENDENT surfaces reflect the new file on their next read (the folder is
+    user-managed and the declaration is re-validated per surface); no surface serves the old declaration and
+    no surface crashes on a mid-edit (unparseable) file — the unreadable case must fail CLOSED to zero reach.
+  - **Confirmed finding:** a surface that shows the OLD declaration after a successful re-read is a
+    stale-declaration defect; a surface that grants the NEW capability without a fresh consent decision is an
+    over-grant — quote which.
+
+- [ ] **E-24.4 — the addon root IS the registry (or its parent).** Point the addon folder at
+  `<FREDO_DATA_DIR>/installed-apps/` and then at `<FREDO_DATA_DIR>` itself.
+  - **EXPECT:** every `<id>/` under the registry that is not a valid folder package is a named invalid row
+    (not a crash), and no installed package is listed TWICE; the registry listing stays correct. **Confirmed
+    finding:** a double-listed id (once as installed, once as addon) is the ruling-vs-scan disagreement — quote
+    both entries and their `origin`.
+
+- [ ] **E-24.5 — a very large addon folder.** Generate 500 subfolders (half valid, half invalid) with
+  `New-Item` and re-read the pane and the launcher.
+  - **EXPECT:** the read resolves, the host stays interactive, `appCount` equals the valid count, and the
+    invalid list is ordered by folder name ascending; quote the wall-clock for the read as a READING, never a
+    threshold. **Confirmed finding:** an unbounded or recursive scan shows up as a read that never resolves or
+    a nested app appearing — record the depth at which a nested `fredo-app.json` starts being listed.
+
+- [ ] **E-24.6 — an addon app declares a `high-risk.*` capability.** Install/point at an addon app declaring
+  `high-risk.database-reset`, open it unacknowledged, then acknowledged, then invoke.
+  - **EXPECT:** the #3463 warning/acknowledgement gate fires FIRST (no window before acknowledgement), and the
+    capability's consent gate fires at the INVOKE with `consent_required` — the two gates are independent and
+    neither substitutes for the other. **Confirmed finding:** an addon app that reaches a high-risk handler
+    with only the disclosure acknowledgement (no consent) is a boundary breach — quote the refusal code you
+    saw instead of `consent_required`.
