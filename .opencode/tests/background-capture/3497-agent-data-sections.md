@@ -33,9 +33,13 @@
 > **Backend force lever (G-648 — lever-then-read, never "at fresh boot the line reads X"):** the
 > capture line comes from a `stream_health` read, so the only lever that moves it is the BACKEND's:
 > restart the isolated env with
-> `dev-env.ps1 -Action Up … -EnvVar "FREDO_STREAM_HEALTH_FORCE=<ingest-down|degraded|down>"`. One
-> force value per env restart (one env per issue, G-316). A FRONTEND force token is NOT a lever for
-> this pane.
+> `dev-env.ps1 -Action Up … -EnvVar "FREDO_STREAM_HEALTH_FORCE=<value>"`. One force value per env
+> restart (one env per issue, G-316). A FRONTEND force token is NOT a lever for this pane. **The
+> post-fix round spends exactly ONE restart, at `FREDO_STREAM_HEALTH_FORCE=ingest-down`** — the only
+> value that renders `Capture: Not running` plus the reason sentence with the app still up. `degraded`
+> renders the SAME treatment and `down` is unreachable by construction (`captureStatus.ts:85-89` maps
+> it to `unknown`), so neither is spent. The forced world lives on its OWN row, **BC3497-6**, so a
+> lever-blocked leg never gates the section row.
 
 ## Section structure (AC1 / ST-2)
 
@@ -60,11 +64,11 @@
 
 ## States driven lever-then-read (AC3 / ST-2)
 
-- [ ] **BC3497-2 (AC3 / ST-2) — the loading skeleton, the capture-status states and the persistent
-      error line.** (a) Open the section immediately and capture it with a bounded poll until the
-      switch settles. (b) Read the capture line at each backend force value, in the order
-      `ingest-down` → `degraded` → `down` (one env restart each). (c) With the forced-failure lever
-      set and probed, drive a toggle write and read the timing/error line.
+- [ ] **BC3497-2 (AC3 / ST-2) — the loading window, the neutral unavailable block, exactly ONE settled
+      live region, and the retired hooks absent.** Open the section immediately and capture it with a
+      bounded poll until the switch settles; read the SETTLED region; resolve the unavailable block;
+      check the retired hooks' absence. (The capture line's FORCED world is its OWN row, **BC3497-6**;
+      the ingest write-failure receiver is asserted on **SV3497-1**.)
   **Expected — loading:** the shared `SettingsLoadingSkeleton` bound by `settings-ingest-loading`
   (`role="status"` + `aria-busy="true"`) renders while the reads are unresolved and is gone once they
   settle; the pane is never blank; the RETIRED `settings-ingest-autostart-toggle-skeleton` appears
@@ -75,21 +79,34 @@
   skeleton, NOT the region (same posture as the shell and the select recipe). During the loading
   window the skeleton AND the region may BOTH expose a `status` role; the "exactly ONE live region"
   contract holds in the SETTLED state, once the reads have resolved.
-  **Expected — capture states:** `settings-ingest-capture-status` reads its stated state at each force
-  value (Running / Not running / Status unavailable shaped) and `settings-ingest-capture-detail`
-  carries the reason sentence where applicable; the unavailable-platform state renders the NEUTRAL
+  **Expected — neutral unavailable:** the unavailable-platform state renders the NEUTRAL
   `settings-ingest-unavailable` block with the shipped sentence (NOT an error), the toggle row stays
   MOUNTED and disabled, and `settings-ingest-autostart-timing` is the one testid ABSENT there.
-  **Expected — failed read/write:** the inline error renders at `settings-ingest-autostart-error` with a
-  next step (reverting the optimistic toggle on a write failure); the switch does not falsely report
-  success.
-  **fails if:** the line is inferred from a fresh boot (no force value set), a failed read/write leaves
-  no error surface, the unavailable state renders as an error, or the retired skeleton testid is still
-  asserted.
+  **Expected — retired hooks absent (settled):** `settings-ingest-autostart-toggle-skeleton`,
+  `settings-ingest-autostart-status` and `settings-ingest-daemon-status` appear NOWHERE.
+  **fails if:** the pane is blank while loading, the settled state carries more than ONE live region, a
+  retired hook is still asserted, or the unavailable state renders as an error.
+  **Differs from (G-476):** the pre-redesign world renders an empty pane with a bespoke skeleton and an
+  untestid'd `role="status"` region; the correct world renders the shared skeleton + the ONE settled
+  region — the readings differ.
+  - **Edge:** the unavailable state needs a platform where the session query is unavailable; the settled
+    region is read after the reads resolve; the retired hooks are checked in the settled state.
+
+- [ ] **BC3497-6 (AC3 / ST-2) — the capture line's FORCED world (`ingest-down`), driven by ONE backend
+      restart.** Lever (G-648, BACKEND, one force value per restart): restart the isolated env with
+      `-EnvVar "FREDO_STREAM_HEALTH_FORCE=ingest-down"` — the ONLY value the round spends (see the
+      header note); read the capture line LEVER-THEN-READ, never "at fresh boot". Command (verbatim,
+      from the round-1 verdict): `powershell -File .opencode/scripts/dev-env.ps1 -Action Down -EnvId
+      spec3497`, then `-Action Up -Spec 3497 -EnvId spec3497 -EnvSlot 50 -RequireIsolation -EnvVar
+      "FREDO_STREAM_HEALTH_FORCE=ingest-down" -TimeoutSecs 420`.
+  **Expected:** `settings-ingest-capture-status` reads `Not running` and `settings-ingest-capture-detail`
+  carries the reason sentence with the app still up; the login-entry switch row stays MOUNTED.
+  **fails if:** the line is inferred from a fresh boot (no force value set), `ingest-down` reads the
+  running line, or the reason sentence is absent.
   **Differs from (G-476):** at `ingest-down` the correct world reads the not-running line while the
-  no-lever world reads the running line — the reading differs; a swallowed failure reads no error.
-  - **Edge:** the `degraded` state needs the stale window (~16 s) plus one pane tick; one force value
-    at a time.
+  no-lever world reads the running line — the reading differs.
+  - **Edge:** one force value at a time; each restart is a 3–5 min cold boot. A restart the round cannot
+    spend leaves THIS row **UNVERIFIED** — it must NEVER gate BC3497-2.
 
 ## Retention + a11y + pin (AC4 / AC5 / ST-2)
 
