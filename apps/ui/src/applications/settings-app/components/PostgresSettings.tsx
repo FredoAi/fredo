@@ -1,31 +1,35 @@
 /**
- * PostgresSettings — Settings → Database (Spec #3022 ST-8; EARS R-2.2, R-3.1,
- * R-3.2, R-3.3, R-4, R-5.1; plan UI/UX §2–§9).
+ * PostgresSettings — Settings → Database (Spec #3022 ST-8; Spec #3497 ST-3).
  *
  * The ONE user-facing pane for the embedded PostgreSQL cluster: change the
- * write-only password, choose the port (Automatic / Fixed), set log verbosity,
- * apply them together with a single **Apply**, and recover a drifted credential
- * via the explicitly-warned destructive **Reset database** action.
+ * write-only password, choose the port (Automatic / Fixed), set log verbosity
+ * behind an `Advanced` disclosure, apply them together with a single **Apply**,
+ * and recover a drifted credential via the explicitly-warned destructive
+ * **Reset database** action.
  *
- * Design contract:
- *  - The status strip is the single continuous-feedback channel (`role="status"`
- *    `aria-live="polite"` `aria-busy={busy}`, section-local); states are icon +
- *    colour + text (never colour alone), and the effective config is always
- *    visible (recognition over recall). Never a toast.
- *  - Password is write-only: `type="password"`, `autoComplete="new-password"`,
- *    NO reveal toggle, cleared on every Apply completion and on unmount (state
- *    dies with the component). The store's config view carries no password field.
+ * #3497 ST-3 composes this section onto the #3471 shared design language
+ * (`SettingsSectionPrimitives` / `SettingsSectionStates`, consumed VERBATIM —
+ * never edited): a `description-only` section header (the shell owns the single
+ * `<h2>Database</h2>`, so the retired duplicate `<h3>PostgreSQL store</h3>` is
+ * gone), the `Connection` / `Logging` / `Reset database` `<h3>` groups, ONE
+ * `settings-postgres-advanced` disclosure holding `Log verbosity` with its
+ * reset, the shared `SettingsEmptyState` / `SettingsErrorState`, and the ONE
+ * `SettingsDestructiveConfirm`.
+ *
+ * Design contract (retained):
  *  - ONE primary action (`Apply`); the shared Save footer stays hidden because
- *    this pane never registers a `saveFn` with `SettingsSaveContext`.
+ *    this pane never registers a `saveFn` with `SettingsSaveContext`. Log
+ *    verbosity commits through the SAME single `pg_config_apply` batch.
+ *  - Password is write-only: `type="password"`, `autoComplete="new-password"`,
+ *    NO reveal toggle, cleared on every Apply completion and on unmount. The
+ *    store's config view carries no password field.
  *  - Token-first chrome: semantic tokens + CSS vars + the shared `tint()` helper.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  Card,
   chakra,
-  Field,
   HStack,
   Icon,
   Input,
@@ -42,9 +46,14 @@ import { tint } from '../../../shared/utils/colorTint';
 import { selectRecipeWith } from '../../../shared/utils/selectStyles';
 import {
   SETTINGS_SECTION_RESET_LABEL,
+  SettingsAdvancedDisclosure,
+  SettingsControlField,
   SettingsDestructiveConfirm,
   SettingsResetButton,
+  SettingsSectionGroup,
+  SettingsSectionHeader,
 } from './SettingsSectionPrimitives';
+import { SettingsEmptyState, SettingsErrorState } from './SettingsSectionStates';
 import {
   applyPostgresConfig,
   DEFAULT_PG_CONFIG,
@@ -64,9 +73,6 @@ import {
 
 // ── Copy (exact strings from the plan's UI/UX copy tables) ────────────────────
 
-const SECTION_TITLE = 'PostgreSQL store';
-const SECTION_HELP =
-  'Configure the embedded PostgreSQL cluster used for local persistence. Changes restart it.';
 const PASSWORD_LABEL = 'Database password';
 const PASSWORD_HELP = 'Write-only — the current password is never displayed.';
 const PORT_LABEL = 'Port';
@@ -95,6 +101,17 @@ const VERBOSITY_RESET_LABEL = 'Reset Log verbosity to default';
 const SECTION_RESET_CONFIRM_LABEL = 'Reset form to defaults';
 const SECTION_RESET_CONFIRM_MESSAGE =
   'This sets Port mode to Automatic and Log verbosity to info in the form. Nothing changes until you choose Apply.';
+
+// Group titles (the design record's §4 composition: Connection / Logging / Reset database).
+const CONNECTION_GROUP_TITLE = 'Connection';
+const LOGGING_GROUP_TITLE = 'Logging';
+const DANGER_GROUP_TITLE = 'Reset database';
+const ADVANCED_LABEL = 'Advanced';
+
+// Explicit states (AC3 / REQ-3.7) — the failed-read arm vs the neutral not-ready arm.
+const LOAD_ERROR_MESSAGE = 'Could not load the database configuration.';
+const LOAD_ERROR_NEXT_STEP = 'Your stored settings are unchanged. Retry to read them again.';
+const LOAD_ERROR_RETRY = 'Retry';
 
 /** The step readout shown while a restart is in flight (Doherty). */
 const APPLY_STEPS = ['Saving config…', 'Restarting cluster…', 'Reconnecting…'] as const;
@@ -147,8 +164,8 @@ const PortModeOption: React.FC<{
       borderColor={selected ? 'accent.border' : 'border.default'}
       bg={selected ? tint('var(--accent-primary)', 8) : 'bg.surface'}
       transition="background 0.15s ease, border-color 0.15s ease"
+      _motionReduce={{ transition: 'none' }}
       _hover={{ borderColor: 'accent.border' }}
-      _focusWithin={{ outline: '2px solid var(--accent-strong)', outlineOffset: '2px' }}
     >
       <RadioCard.ItemContent>
         <RadioCard.ItemText fontWeight="600" color="fg.default">
@@ -198,6 +215,31 @@ export const PostgresSettings: React.FC = () => {
     setVerbosity(view.logVerbosity);
   }, []);
 
+  /**
+   * Record one config/supervisor read. A FAILED config read (REQ-3.7) is an
+   * explicit error arm: the drafts are NOT hydrated from `DEFAULT_PG_CONFIG` as
+   * if it were the stored config (the section renders `settings-postgres-load-error`
+   * instead of pretending it holds defaults).
+   */
+  const applyLoadResult = useCallback(
+    (
+      configResult: PromiseSettledResult<PgConfigView>,
+      statusResult: PromiseSettledResult<PgSupervisorStatusView>,
+    ) => {
+      if (configResult.status === 'fulfilled') {
+        setConfig(configResult.value);
+        hydrateDrafts(configResult.value);
+        setLoadError(false);
+      } else {
+        setConfig(null);
+        setLoadError(true);
+      }
+      setSupervisor(statusResult.status === 'fulfilled' ? statusResult.value : { state: 'disabled' });
+      setLoading(false);
+    },
+    [hydrateDrafts],
+  );
+
   // On mount: fetch the effective config + supervisor state (skeleton while loading).
   useEffect(() => {
     let cancelled = false;
@@ -207,23 +249,24 @@ export const PostgresSettings: React.FC = () => {
         getPgSupervisorStatus(),
       ]);
       if (cancelled) return;
-      if (configResult.status === 'fulfilled') {
-        setConfig(configResult.value);
-        hydrateDrafts(configResult.value);
-        setLoadError(false);
-      } else {
-        setConfig({ ...DEFAULT_PG_CONFIG });
-        hydrateDrafts(DEFAULT_PG_CONFIG);
-        setLoadError(true);
-      }
-      setSupervisor(statusResult.status === 'fulfilled' ? statusResult.value : { state: 'disabled' });
-      setLoading(false);
+      applyLoadResult(configResult, statusResult);
     })();
     return () => {
       cancelled = true;
     };
     // The password lives in component state only, so it is destroyed on unmount.
-  }, [hydrateDrafts]);
+  }, [applyLoadResult]);
+
+  /** Retry the failed config/supervisor read (the load-error arm's action). */
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    const [configResult, statusResult] = await Promise.allSettled([
+      getPostgresConfig(),
+      getPgSupervisorStatus(),
+    ]);
+    applyLoadResult(configResult, statusResult);
+  }, [applyLoadResult]);
 
   // Cycle the step readout while a restart is in flight (bounded, self-clearing).
   useEffect(() => {
@@ -243,6 +286,8 @@ export const PostgresSettings: React.FC = () => {
   const engineUnavailable = loadError || supervisorKind === 'unavailable';
   const busy = applying || resetting;
   const controlsDisabled = busy || engineUnavailable;
+  /** The NEUTRAL not-ready arm: a successful read with a not-ready supervisor (REQ-3.7). */
+  const showEmpty = !loading && !loadError && supervisorKind === 'unavailable';
 
   const parsedPort = /^\d+$/.test(portText.trim()) ? Number.parseInt(portText.trim(), 10) : NaN;
   const portValid =
@@ -340,7 +385,10 @@ export const PostgresSettings: React.FC = () => {
         const reason = result.error ?? 'unknown error';
         setLastError(reason);
         setApplyResult({ ok: false, message: `Could not apply changes: ${reason}` });
-        if (nextStatus?.failureKind === 'portInUse') {
+        // Spec #3497 ST-3: key the field-level port error on the APPLY RESULT's own
+        // classified kind — the post-apply supervisor re-read reports `ready`/`null`
+        // after the recovery restart, so it can never carry the collision.
+        if (result.failureKind === 'portInUse') {
           // Collision: name the port at the field AND in the strip; keep the draft
           // so the user can correct it (the backend retains the prior config).
           setPortFieldError(
@@ -422,254 +470,283 @@ export const PostgresSettings: React.FC = () => {
 
   return (
     <>
-      <Card.Root
-        data-testid="settings-postgres-section"
-        bg="bg.surface"
-        border="1px solid"
-        borderColor="border.subtle"
-        borderRadius="lg"
-        w="100%"
-      >
-        <Card.Body display="flex" flexDirection="column" gap={4}>
-          {/* ── Title + help ── */}
-          <VStack align="stretch" gap={0}>
-            <Text as="h3" fontWeight="600" color="fg.default">
-              {SECTION_TITLE}
-            </Text>
-            <Text fontSize="sm" color="fg.muted">
-              {SECTION_HELP}
-            </Text>
-          </VStack>
+      <VStack data-testid="settings-postgres-section" align="stretch" gap={6} minW={0} w="100%">
+        {/* The shell owns the `<h2>Database</h2>`; `title` is required by the prop
+            contract but the `description-only` branch renders the line only. */}
+        <SettingsSectionHeader
+          variant="description-only"
+          title="Database"
+          description="Configure the embedded PostgreSQL cluster used for local persistence. Changes restart it."
+          descriptionTestId="settings-postgres-section-description"
+        />
 
-          {/* ── Status strip (section-local live region) ── */}
-          <VStack
-            data-testid="settings-postgres-status"
-            role="status"
-            aria-live="polite"
-            aria-busy={busy}
-            align="stretch"
-            gap={1}
-          >
-            {loading ? (
-              <>
-                <Skeleton height="4" width="55%" />
-                <Skeleton height="4" width="80%" />
-              </>
-            ) : (
-              <>
-                <HStack gap={2} color={strip.color} align="flex-start">
-                  {strip.spin ? (
-                    <Spinner size="xs" flexShrink={0} mt="2px" />
-                  ) : (
-                    <Icon as={strip.icon} boxSize="14px" flexShrink={0} mt="2px" />
-                  )}
-                  <Text fontSize="sm">{strip.text}</Text>
-                </HStack>
-                {applying ? (
-                  <Text fontSize="xs" color="fg.muted">
-                    Step: {APPLY_STEPS[applyStep]}
-                  </Text>
-                ) : null}
+        {/* ── Status strip (the section's single continuous-feedback channel) ── */}
+        <VStack
+          data-testid="settings-postgres-status"
+          role="status"
+          aria-live="polite"
+          aria-busy={busy}
+          align="stretch"
+          gap={1}
+        >
+          {loading ? (
+            <>
+              <Skeleton height="4" width="55%" />
+              <Skeleton height="4" width="80%" />
+            </>
+          ) : (
+            <>
+              <HStack gap={2} color={strip.color} align="flex-start">
+                {strip.spin ? (
+                  <Spinner size="xs" flexShrink={0} mt="2px" />
+                ) : (
+                  <Icon as={strip.icon} boxSize="14px" flexShrink={0} mt="2px" />
+                )}
+                <Text fontSize="sm">{strip.text}</Text>
+              </HStack>
+              {applying ? (
                 <Text fontSize="xs" color="fg.muted">
-                  Port: {portSummary} · Log verbosity:{' '}
-                  {PG_LOG_VERBOSITY_LABELS[config?.logVerbosity ?? DEFAULT_PG_LOG_VERBOSITY]}
+                  Step: {APPLY_STEPS[applyStep]}
                 </Text>
-              </>
-            )}
-          </VStack>
-
-          {/* ── Password (write-only) ── */}
-          <Field.Root>
-            <Field.Label>{PASSWORD_LABEL}</Field.Label>
-            <Input
-              data-testid="settings-postgres-password"
-              type="password"
-              autoComplete="new-password"
-              placeholder="Enter new password"
-              value={password}
-              disabled={controlsDisabled}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setApplyResult(null);
-              }}
-            />
-            <Field.HelperText>{PASSWORD_HELP}</Field.HelperText>
-          </Field.Root>
-
-          {/* ── Port ── */}
-          <Field.Root>
-            <HStack justify="space-between" align="center" gap={2} w="100%">
-              <Field.Label>{PORT_LABEL}</Field.Label>
-              <HStack gap={1}>
-                <SettingsResetButton
-                  label={PORT_MODE_RESET_LABEL}
-                  testId="settings-postgres-port-mode-reset"
-                  disabled={controlsDisabled || (portMode === 'auto' && portText === '')}
-                  onReset={resetPortModeDraft}
-                />
-                <SettingsResetButton
-                  label={PORT_RESET_LABEL}
-                  testId="settings-postgres-port-reset"
-                  disabled={controlsDisabled || portMode === 'auto' || portText === ''}
-                  onReset={resetPortDraft}
-                />
-              </HStack>
-            </HStack>
-            <RadioCard.Root
-              value={portMode}
-              onValueChange={(details) => {
-                if (details.value) {
-                  setPortMode(details.value as PgPortMode);
-                  setPortFieldError(null);
-                  setApplyResult(null);
-                }
-              }}
-              orientation="horizontal"
-              gap={2}
-              disabled={controlsDisabled}
-              aria-label={PORT_LABEL}
-              data-testid="settings-postgres-port-mode"
-            >
-              <HStack gap={2}>
-                <PortModeOption
-                  value="auto"
-                  title="Automatic"
-                  description={PORT_AUTO_HELP}
-                  selected={portMode === 'auto'}
-                />
-                <PortModeOption
-                  value="fixed"
-                  title="Fixed"
-                  description="Pin a specific port."
-                  selected={portMode === 'fixed'}
-                />
-              </HStack>
-            </RadioCard.Root>
-            {portMode === 'fixed' ? (
-              <Input
-                data-testid="settings-postgres-port-input"
-                type="number"
-                inputMode="numeric"
-                min={PG_PORT_MIN}
-                max={PG_PORT_MAX}
-                step={1}
-                size="sm"
-                maxW="160px"
-                mt={2}
-                value={portText}
-                disabled={controlsDisabled}
-                aria-invalid={!portValid}
-                onChange={(event) => {
-                  setPortText(event.target.value);
-                  setPortFieldError(null);
-                  setApplyResult(null);
-                }}
-              />
-            ) : null}
-            {portMode === 'fixed' && !portValid ? (
-              <Field.ErrorText>{PORT_RANGE_ERROR}</Field.ErrorText>
-            ) : null}
-            {portFieldError ? (
-              <Text data-testid="settings-postgres-port-error" fontSize="xs" color="status.error">
-                {portFieldError}
+              ) : null}
+              <Text fontSize="xs" color="fg.muted">
+                Port: {portSummary} · Log verbosity:{' '}
+                {PG_LOG_VERBOSITY_LABELS[config?.logVerbosity ?? DEFAULT_PG_LOG_VERBOSITY]}
               </Text>
+            </>
+          )}
+        </VStack>
+
+        {!loading && loadError ? (
+          /* ── Failed config READ (AC3 / REQ-3.7): explicit error arm, no defaults ── */
+          <SettingsErrorState
+            testId="settings-postgres-load-error"
+            message={LOAD_ERROR_MESSAGE}
+            nextStep={LOAD_ERROR_NEXT_STEP}
+            action={
+              <Button size="sm" variant="outline" minH="32px" onClick={() => void reload()}>
+                {LOAD_ERROR_RETRY}
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            {showEmpty ? (
+              /* ── NOT-READY supervisor after a SUCCESSFUL read: NEUTRAL empty arm ── */
+              <SettingsEmptyState testId="settings-postgres-empty" title={UNAVAILABLE_TEXT} />
             ) : null}
-            <Field.HelperText>{portMode === 'fixed' ? PORT_FIXED_HELP : PORT_AUTO_HELP}</Field.HelperText>
-          </Field.Root>
 
-          {/* ── Log verbosity ── */}
-          <Field.Root>
-            <HStack justify="space-between" align="center" gap={2} w="100%">
-              <Field.Label>{VERBOSITY_LABEL}</Field.Label>
+            {/* ── Connection ── */}
+            <SettingsSectionGroup title={CONNECTION_GROUP_TITLE} testId="settings-postgres-group-connection">
+              {/* Password (write-only) */}
+              <SettingsControlField label={PASSWORD_LABEL} description={PASSWORD_HELP}>
+                <Input
+                  data-testid="settings-postgres-password"
+                  borderRadius="md"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Enter new password"
+                  value={password}
+                  disabled={controlsDisabled}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setApplyResult(null);
+                  }}
+                />
+              </SettingsControlField>
+
+              {/* Port (mode + optional fixed number, with the two draft resets) */}
+              <SettingsControlField
+                label={PORT_LABEL}
+                description={portMode === 'fixed' ? PORT_FIXED_HELP : PORT_AUTO_HELP}
+                error={portFieldError ?? undefined}
+                errorTestId="settings-postgres-port-error"
+              >
+                <VStack align="stretch" gap={2} w="100%">
+                  <HStack justify="flex-end" align="center" gap={1}>
+                    <SettingsResetButton
+                      label={PORT_MODE_RESET_LABEL}
+                      testId="settings-postgres-port-mode-reset"
+                      disabled={controlsDisabled || (portMode === 'auto' && portText === '')}
+                      onReset={resetPortModeDraft}
+                    />
+                    <SettingsResetButton
+                      label={PORT_RESET_LABEL}
+                      testId="settings-postgres-port-reset"
+                      disabled={controlsDisabled || portMode === 'auto' || portText === ''}
+                      onReset={resetPortDraft}
+                    />
+                  </HStack>
+                  <RadioCard.Root
+                    value={portMode}
+                    onValueChange={(details) => {
+                      if (details.value) {
+                        setPortMode(details.value as PgPortMode);
+                        setPortFieldError(null);
+                        setApplyResult(null);
+                      }
+                    }}
+                    orientation="horizontal"
+                    gap={2}
+                    disabled={controlsDisabled}
+                    aria-label={PORT_LABEL}
+                    data-testid="settings-postgres-port-mode"
+                  >
+                    <HStack gap={2}>
+                      <PortModeOption
+                        value="auto"
+                        title="Automatic"
+                        description={PORT_AUTO_HELP}
+                        selected={portMode === 'auto'}
+                      />
+                      <PortModeOption
+                        value="fixed"
+                        title="Fixed"
+                        description="Pin a specific port."
+                        selected={portMode === 'fixed'}
+                      />
+                    </HStack>
+                  </RadioCard.Root>
+                  {portMode === 'fixed' ? (
+                    <Input
+                      data-testid="settings-postgres-port-input"
+                      borderRadius="md"
+                      type="number"
+                      inputMode="numeric"
+                      min={PG_PORT_MIN}
+                      max={PG_PORT_MAX}
+                      step={1}
+                      size="sm"
+                      maxW="160px"
+                      value={portText}
+                      disabled={controlsDisabled}
+                      aria-invalid={!portValid}
+                      aria-label={PORT_LABEL}
+                      onChange={(event) => {
+                        setPortText(event.target.value);
+                        setPortFieldError(null);
+                        setApplyResult(null);
+                      }}
+                    />
+                  ) : null}
+                  {portMode === 'fixed' && !portValid ? (
+                    <Text fontSize="xs" color="status.error">
+                      {PORT_RANGE_ERROR}
+                    </Text>
+                  ) : null}
+                </VStack>
+              </SettingsControlField>
+            </SettingsSectionGroup>
+
+            {/* ── Advanced › Logging (Log verbosity, applied in the SAME Apply batch) ── */}
+            <SettingsAdvancedDisclosure
+              label={ADVANCED_LABEL}
+              testId="settings-postgres-advanced"
+              triggerTestId="settings-postgres-advanced-trigger"
+              contentTestId="settings-postgres-advanced-content"
+            >
+              <SettingsSectionGroup title={LOGGING_GROUP_TITLE} testId="settings-postgres-group-logging">
+                <SettingsControlField label={VERBOSITY_LABEL}>
+                  <HStack gap={2}>
+                    <chakra.select
+                      {...selectStyles}
+                      data-testid="settings-postgres-log-verbosity"
+                      aria-label={VERBOSITY_LABEL}
+                      value={verbosity}
+                      disabled={controlsDisabled}
+                      onChange={(event) => {
+                        setVerbosity(event.target.value as PgLogVerbosity);
+                        setApplyResult(null);
+                      }}
+                    >
+                      {PG_LOG_VERBOSITY_VALUES.map((value) => (
+                        <option key={value} value={value}>
+                          {PG_LOG_VERBOSITY_LABELS[value]}
+                        </option>
+                      ))}
+                    </chakra.select>
+                    <SettingsResetButton
+                      label={VERBOSITY_RESET_LABEL}
+                      testId="settings-postgres-verbosity-reset"
+                      disabled={controlsDisabled || verbosity === DEFAULT_PG_LOG_VERBOSITY}
+                      onReset={resetVerbosityDraft}
+                    />
+                  </HStack>
+                </SettingsControlField>
+              </SettingsSectionGroup>
+            </SettingsAdvancedDisclosure>
+
+            {/* ── Apply (the ONE deferred-commit batch: password + port + verbosity) ── */}
+            <VStack align="stretch" gap={2} w="100%">
+              <HStack justify="flex-end" align="center" gap={3} w="100%">
+                <Button
+                  data-testid="settings-postgres-apply"
+                  variant="solid"
+                  borderRadius="md"
+                  bg="var(--accent-primary)"
+                  color="var(--accent-contrast)"
+                  _hover={{ opacity: 0.9 }}
+                  loading={applying}
+                  disabled={!canApply}
+                  onClick={() => void handleApply()}
+                >
+                  {APPLY_LABEL}
+                </Button>
+              </HStack>
+              {applyResult ? (
+                <HStack
+                  data-testid="settings-postgres-apply-result"
+                  gap={2}
+                  align="flex-start"
+                  color={applyResult.ok ? 'status.success' : 'status.error'}
+                >
+                  <Icon
+                    as={applyResult.ok ? LuCircleCheck : LuTriangleAlert}
+                    boxSize="14px"
+                    flexShrink={0}
+                    mt="2px"
+                  />
+                  <Text fontSize="sm">{applyResult.message}</Text>
+                </HStack>
+              ) : null}
+            </VStack>
+
+            <Separator borderColor="border.subtle" />
+
+            {/* ── Reset database (destructive zone) ── */}
+            <SettingsSectionGroup title={DANGER_GROUP_TITLE} testId="settings-postgres-group-danger">
+              <Button
+                ref={resetTriggerRef}
+                data-testid="settings-postgres-reset"
+                variant="solid"
+                borderRadius="md"
+                bg="status.errorTint"
+                color="fg.default"
+                borderWidth={drifted ? '2px' : '1px'}
+                borderStyle="solid"
+                borderColor={drifted ? 'status.warning' : 'status.errorStrong'}
+                disabled={busy || engineUnavailable}
+                onClick={openReset}
+              >
+                {RESET_LABEL}
+              </Button>
+            </SettingsSectionGroup>
+
+            {/* ── Defaults (drafts only — never the database) ── */}
+            <HStack justify="flex-start" align="center">
               <SettingsResetButton
-                label={VERBOSITY_RESET_LABEL}
-                testId="settings-postgres-verbosity-reset"
-                disabled={controlsDisabled || verbosity === DEFAULT_PG_LOG_VERBOSITY}
-                onReset={resetVerbosityDraft}
+                variant="text"
+                label={SETTINGS_SECTION_RESET_LABEL}
+                testId="settings-postgres-reset-section"
+                confirmLabel={SECTION_RESET_CONFIRM_LABEL}
+                confirmMessage={SECTION_RESET_CONFIRM_MESSAGE}
+                disabled={controlsDisabled || draftAtDefaults}
+                onReset={resetFormDrafts}
               />
             </HStack>
-            <chakra.select
-              {...selectStyles}
-              data-testid="settings-postgres-log-verbosity"
-              aria-label={VERBOSITY_LABEL}
-              value={verbosity}
-              disabled={controlsDisabled}
-              onChange={(event) => {
-                setVerbosity(event.target.value as PgLogVerbosity);
-                setApplyResult(null);
-              }}
-            >
-              {PG_LOG_VERBOSITY_VALUES.map((value) => (
-                <option key={value} value={value}>
-                  {PG_LOG_VERBOSITY_LABELS[value]}
-                </option>
-              ))}
-            </chakra.select>
-          </Field.Root>
-
-          {/* ── Section default-reset (drafts only — never the database) ── */}
-          <HStack justify="flex-start" align="center">
-            <SettingsResetButton
-              variant="text"
-              label={SETTINGS_SECTION_RESET_LABEL}
-              testId="settings-postgres-reset-section"
-              confirmLabel={SECTION_RESET_CONFIRM_LABEL}
-              confirmMessage={SECTION_RESET_CONFIRM_MESSAGE}
-              disabled={controlsDisabled || draftAtDefaults}
-              onReset={resetFormDrafts}
-            />
-          </HStack>
-
-          <Separator borderColor="border.subtle" />
-
-          {/* ── Actions ── */}
-          <HStack justify="space-between" align="center" gap={3}>
-            <Button
-              ref={resetTriggerRef}
-              data-testid="settings-postgres-reset"
-              variant="solid"
-              bg="status.error"
-              color="fg.onAccent"
-              borderWidth={drifted ? '2px' : undefined}
-              borderColor={drifted ? 'status.warning' : undefined}
-              disabled={busy || engineUnavailable}
-              onClick={openReset}
-            >
-              {RESET_LABEL}
-            </Button>
-            <Button
-              data-testid="settings-postgres-apply"
-              variant="solid"
-              bg="var(--accent-primary)"
-              color="var(--accent-contrast)"
-              _hover={{ opacity: 0.9 }}
-              loading={applying}
-              disabled={!canApply}
-              onClick={() => void handleApply()}
-            >
-              {APPLY_LABEL}
-            </Button>
-          </HStack>
-
-          {/* ── Inline result (persistent icon + colour + text) ── */}
-          {applyResult ? (
-            <HStack
-              data-testid="settings-postgres-apply-result"
-              gap={2}
-              align="flex-start"
-              color={applyResult.ok ? 'status.success' : 'status.error'}
-            >
-              <Icon
-                as={applyResult.ok ? LuCircleCheck : LuTriangleAlert}
-                boxSize="14px"
-                flexShrink={0}
-                mt="2px"
-              />
-              <Text fontSize="sm">{applyResult.message}</Text>
-            </HStack>
-          ) : null}
-        </Card.Body>
-      </Card.Root>
+          </>
+        )}
+      </VStack>
 
       {/* ── Reset database confirmation (shared destructive alertdialog) ── */}
       <SettingsDestructiveConfirm

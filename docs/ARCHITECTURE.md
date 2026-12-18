@@ -484,7 +484,7 @@ The `MetricCollector` buffers aggregated metrics in-memory. Counters accumulate;
 
 ### UI
 
-The `TelemetrySettings` component (`apps/ui/src/applications/home/components/settings/TelemetrySettings.tsx`) includes a Metrics section below the Tracing section: enable/disable Switch, aggregation window dropdown selector, and metric storage stats (point count + estimated bytes).
+The `TelemetrySettings` component (`apps/ui/src/applications/home/components/settings/TelemetrySettings.tsx`) is composed on the shared Settings section design language (`SettingsSectionHeader variant="description-only"` + `SettingsSectionGroup`) and renders its controls under the shell-owned `<h2>Telemetry</h2>` — it contributes no heading or card chrome of its own. The **Metrics** capture toggle sits with **Tracing** and **Logging** in the **What Fredo records** group; the **aggregation window** dropdown selector and the **minimum log level** selector live inside ONE **Advanced › Log detail** disclosure that is collapsed by default; and the **storage stats** readout (span count, metric point count, log count and estimated bytes) renders in the **Storage** group alongside the Retention selector, with a neutral empty state when a successful read finds nothing stored.
 
 ### Background Flush Task
 
@@ -529,7 +529,7 @@ Indexes: `idx_logs_timestamp`, `idx_logs_level`, `idx_logs_trace_id`, `idx_logs_
 
 ### UI
 
-The `TelemetrySettings` component includes a Logging section between Metrics and Retention: enable/disable toggle and minimum log level dropdown selector. Storage stats display includes log entry count and estimated storage bytes.
+The `TelemetrySettings` component renders no separate Logging section: the **Logging** capture toggle sits with **Tracing** and **Metrics** in the **What Fredo records** group, and the **minimum log level** dropdown selector lives inside the same collapsed **Advanced › Log detail** disclosure as the aggregation window selector. The **Storage** group's stats readout includes the log entry count and the estimated storage bytes.
 
 ### Migration Scope
 

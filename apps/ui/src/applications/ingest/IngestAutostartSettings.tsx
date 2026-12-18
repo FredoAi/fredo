@@ -1,8 +1,9 @@
 /**
  * IngestAutostartSettings — Settings → Background capture (Spec #3193 ST-2;
- * reworked by Spec #3195 ST-2; originally #2992 ST-7).
+ * reworked by Spec #3195 ST-2; originally #2992 ST-7; re-composed onto the
+ * shared section design language by Spec #3497 ST-2).
  *
- * The card answers TWO separate questions, in two separate registers:
+ * The section answers TWO separate questions, in two separate registers:
  *
  *   1. CAPTURE — is this process receiving agent activity right now? Capture runs
  *      while the Fredo PROCESS runs (including with no Fredo window open) and
@@ -22,11 +23,37 @@
  * login-entry boolean in capture vocabulary (an On/Off "capture" line), so an
  * operator with capture working read a stopped claim.
  *
- * Aesthetic direction (UI/UX, binding): calm, single-question card per register —
- * one decision ("start with me at sign-in?"), one state line, no plumbing. The
- * registry path, the raw command line and the five headless lifecycle rows are
- * gone; the copy they carried described a separate background process that no
- * longer exists now that the login entry launches this same application resident.
+ * COMPOSITION (#3497 ST-2). This carrier imports NO backend/store-less surface of
+ * its own any more — it is content only, composed from the landed #3471 shared
+ * section language:
+ *   - the hand-rolled `Card.Root` chrome and the duplicate
+ *     `<h3>Background capture</h3>` are GONE: the shell owns the section `<h2>`,
+ *     and `SettingsSectionHeader variant="description-only"` renders the one
+ *     description line (`settings-ingest-section-description`);
+ *   - two `SettingsSectionGroup`s (`ingest-group-capture` / `ingest-group-startup`)
+ *     separated by a `Separator` whose `border-color` resolves `border.subtle`;
+ *   - the toggle is a `SettingsSettingRow` (label + `TOGGLE_HELP` description +
+ *     the `Switch.Root` control) carrying the retained
+ *     `settings-ingest-autostart-toggle` (the catalogue anchor,
+ *     `settingsCatalog.ts:243`) and `settings-ingest-autostart-help`;
+ *   - the loading surface is the shared `SettingsLoadingSkeleton` bound by the NEW
+ *     hook `settings-ingest-loading` (the bespoke
+ *     `settings-ingest-autostart-toggle-skeleton` is RETIRED — capability kept);
+ *   - the write failure renders on the row's own error line
+ *     (`settings-ingest-autostart-error`) and reverts the optimistic toggle;
+ *   - the platform-unavailable arm is the NEUTRAL `settings-ingest-unavailable`
+ *     `SettingsEmptyState` (fg.muted + status.info semantics preserved) while the
+ *     toggle row stays MOUNTED and disabled;
+ *   - ONE `SettingsStatusRegion` (`settings-ingest-status`) is the section's
+ *     single, visually-hidden polite/atomic live region — the hand-rolled visible
+ *     `role="status"` wrapper is removed so there is never a second region (G-266).
+ *
+ * Aesthetic direction (UI/UX, binding, #3469 §1/§3): calm, single-question group
+ * per register — one decision ("start with me at sign-in?"), one state line, no
+ * plumbing. Capture is a Normal group, the login entry is a Normal group; there
+ * is NO Advanced disclosure (both registers are Normal). The permanent scope
+ * sentence keeps its two-register separation: it is read before the switch's
+ * label, it never changes, and it sits OUTSIDE the announcement path.
  *
  * Platform availability and entry ownership come FROM THE BACKEND
  * (`IngestAutostartView.available`/`.owned`) — the renderer never sniffs the
@@ -38,45 +65,61 @@
  * in"), and only the just-set sentences are component state (`justSet`), cleared
  * on unmount and on the next change — never persisted.
  *
- * Testids (the plan's UI/UX names block — consumed by the tester):
- *   settings-nav-ingest                     (sidebar nav button — SettingsSurface)
- *   settings-ingest-autostart-section       (section root)
- *   settings-ingest-autostart-toggle        (the Switch.Root)
- *   settings-ingest-autostart-toggle-skeleton (loading state)
- *   settings-ingest-autostart-help          (the switch's first described-by target)
- *   settings-ingest-capture-status          (the capture word line + state icon)
- *   settings-ingest-capture-detail          (the capture reason sentence; absent while running)
- *   settings-ingest-autostart-timing        (the takes-effect / applying / error line)
- * RETIRED by this change: the former login-entry status line (which rendered the
- * login-entry boolean in capture vocabulary) and the older daemon-status row —
- * the capture-status line replaces both, and the unit suite pins both ids absent
- * from the document.
+ * Testids (the #3471/#3497 names blocks — consumed by the tester):
+ *   settings-nav-ingest                      (sidebar nav button — SettingsSurface)
+ *   settings-ingest-autostart-section        (section root)
+ *   settings-ingest-section-description      (description-only header line)
+ *   ingest-group-capture / -startup          (the two section groups)
+ *   settings-ingest-autostart-toggle         (the SettingsSettingRow root = catalogue anchor; the `Switch.Root` carries the name)
+ *   settings-ingest-loading                  (shared SettingsLoadingSkeleton — NEW hook)
+ *   settings-ingest-status                   (the ONE shared SettingsStatusRegion)
+ *   settings-ingest-unavailable              (neutral SettingsEmptyState)
+ *   settings-ingest-autostart-error          (the row's write-failure error line)
+ *   settings-ingest-autostart-help           (the switch's first described-by target)
+ *   settings-ingest-capture-status           (the capture word line + state icon)
+ *   settings-ingest-capture-detail           (the capture reason sentence; absent while running)
+ *   settings-ingest-autostart-timing         (the takes-effect sentence; absent in the unavailable arm)
+ * RETIRED by this change: `settings-ingest-autostart-toggle-skeleton` (replaced by
+ * the shared skeleton) and — from #3195 — the former login-entry status line and
+ * the older daemon-status row (the unit suite pins both ids absent).
  *
- * Accessibility (G-266): the switch is a real checkbox (`Switch.HiddenInput`)
- * with an accessible name and `aria-describedby` pointing at the help sentence
- * and the timing line. Status changes are announced by ONE SECTION-LOCAL
- * `role="status"` + `aria-live="polite"` + `aria-atomic="true"` region (never a
- * shared live-region hook, never a second region for the capture block); the
- * region is `aria-busy` while the first read is unresolved or a write is in
- * flight — never per poll. The capture state hue rides the DECORATIVE icon only
- * (`aria-hidden`): the word carries the state, and `fg.default` keeps the line at
- * the section title's contrast in every state. The error line is persistent and
- * icon + colour + text; the unavailable state is NEUTRAL (`fg.muted` +
- * `status.info`), because unsupported is not a failure.
+ * Accessibility (G-266): the switch is a real checkbox (`Switch.HiddenInput`) with
+ * an accessible name and `aria-describedby` pointing at the help sentence (and the
+ * timing line when it is rendered). The ONE section-local live region is the shared
+ * `SettingsStatusRegion` (`role="status"` + `aria-live="polite"` + `aria-atomic="true"`,
+ * softly announced); its message is empty until the first reads settle, so no state
+ * word is announced before its own read resolves (G-475). The capture state hue rides
+ * the DECORATIVE icon only (`aria-hidden`): the word carries the state, and
+ * `fg.default` keeps the line at the section title's contrast in every state. The
+ * error line is persistent and icon + colour + text; the unavailable state is NEUTRAL
+ * (`fg.muted` + `status.info`), because unsupported is not a failure.
  *
- * `CAPTURE_SCOPE` sits ABOVE the toggle, permanently, and OUTSIDE the live
- * region: the lifetime rule has to be read before the switch's label ("…and also
- * start it when I sign in"), and an invariant that never changes must not be
- * re-announced on every state change.
+ * A known limitation of the shared primitive: `SettingsStatusRegion` is consumed
+ * VERBATIM and exposes only `message`/`tone`/`testId` — it does NOT carry
+ * `aria-busy`. The busy state while a read/write is in flight is therefore carried
+ * by the shared `SettingsLoadingSkeleton`'s shipped `role="status" aria-busy="true"`
+ * while the loading surface renders. (The pre-redesign hand-rolled region's own
+ * `aria-busy` is not reproducible through the shared primitive without editing it,
+ * which this slice must not do — see the round's verification comment.)
  *
  * No text is truncated — every line wraps in full, the disabled-exempt state
  * lines included.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card, HStack, Icon, Separator, Skeleton, Switch, Text, VStack } from '@chakra-ui/react';
+import { chakra, HStack, Icon, Separator, Skeleton, Switch, Text, VStack } from '@chakra-ui/react';
 import { LuCircleCheck, LuInfo, LuTriangleAlert } from 'react-icons/lu';
 import { STREAM_HEALTH_CHECK_INTERVAL_MS } from '../../shared/hooks/streamHealth';
+import {
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+  SettingsSettingRow,
+} from '../settings-app/components/SettingsSectionPrimitives';
+import {
+  SettingsEmptyState,
+  SettingsLoadingSkeleton,
+  SettingsStatusRegion,
+} from '../settings-app/components/SettingsSectionStates';
 import {
   DEFAULT_INGEST_AUTOSTART_VIEW,
   getIngestAutostart,
@@ -175,7 +218,7 @@ export const IngestAutostartSettings: React.FC = () => {
   // the next change. Persisting it would make the timing note a lie after the
   // next restart.
   const [justSet, setJustSet] = useState<'on' | 'off' | null>(null);
-  // The capture read: `null` until the FIRST probe resolves (skeleton), then a
+  // The capture read: `null` until the FIRST probe resolves (loading), then a
   // settled projection. Nothing is seeded from a context/cached value.
   const [captureStatus, setCaptureStatus] = useState<CaptureStatusView | null>(null);
 
@@ -255,6 +298,11 @@ export const IngestAutostartSettings: React.FC = () => {
   const unavailable = !loading && !available;
   const checked = !loading && !unavailable && effectiveOn;
 
+  // The section's loading window: while the login-entry read OR the first capture
+  // probe is unresolved the shared skeleton renders (never a guessed word, never
+  // a blank pane — G-475/REQ-3.4).
+  const sectionLoading = loading || captureStatus === null;
+
   const timingText = applying
     ? APPLYING
     : justSet === 'on'
@@ -267,144 +315,150 @@ export const IngestAutostartSettings: React.FC = () => {
 
   const capture = captureStatus ? CAPTURE_PRESENTATION[captureStatus.state] : null;
   const captureReason = captureStatus ? captureDetail(captureStatus) : null;
-  // Busy while the FIRST read is unresolved or a write is in flight. A settled
-  // poll never flips this — a busy flip is itself an announcement-relevant
-  // mutation.
-  const busy = loading || applying || captureStatus === null;
+
+  const writeError = error === null ? null : `${ERROR_PREFIX} ${error}`;
+
+  // The ONE polite announcement. EMPTY until the first reads settle — no state
+  // word is announced before its own read resolves (G-475). It carries the
+  // capture word + reason and the login-entry statement (the shipped prefix for a
+  // failed write so REQ-2.5's "announce it in the section's SettingsStatusRegion"
+  // holds); a steady poll rebuilds the identical string, so it never re-announces.
+  const announcement = sectionLoading
+    ? null
+    : [
+        capture ? capture.text : null,
+        captureReason,
+        writeError ?? (unavailable ? DETAIL_UNAVAILABLE : timingText),
+      ]
+        .filter((part): part is string => part !== null && part.length > 0)
+        .join(' ');
 
   return (
-    <Card.Root
+    <VStack
       data-testid="settings-ingest-autostart-section"
-      bg="bg.surface"
-      border="1px solid"
-      borderColor="border.default"
-      borderRadius="lg"
+      align="stretch"
+      gap={6}
+      minW={0}
       w="100%"
     >
-      <Card.Body display="flex" flexDirection="column" gap={4}>
-        {/* ── Title + help + the permanent capture-scope sentence ──
-            CAPTURE_SCOPE is deliberately OUTSIDE the live region: it never
-            changes, so re-announcing it on every state change is noise on the
-            one signal that matters. It primes the reader BEFORE the toggle's
-            label so the switch reads as "…and also start it when I sign in". */}
-        <VStack align="stretch" gap={0}>
-          <Text as="h3" fontWeight="600" color="fg.default">
-            {SECTION_TITLE}
-          </Text>
-          <Text fontSize="sm" color="fg.muted">
-            {SECTION_HELP}
-          </Text>
-          <Text fontSize="sm" color="fg.muted">
-            {CAPTURE_SCOPE}
-          </Text>
-        </VStack>
+      {/* The shell owns the `<h2>Background capture</h2>`; the description-only
+          branch renders the line only (no title element, REQ-1.2). The scope
+          sentence is re-homed inside the Capture group body (below). */}
+      <SettingsSectionHeader
+        variant="description-only"
+        title={SECTION_TITLE}
+        description={SECTION_HELP}
+        descriptionTestId="settings-ingest-section-description"
+      />
 
-        {/* ── Toggle row ── */}
-        <HStack justify="space-between" align="center" gap={4}>
-          <VStack align="start" gap={0}>
-            <Text fontSize="sm" fontWeight="500" color="fg.default">
-              {TOGGLE_LABEL}
-            </Text>
-            <Text id={HELP_ID} fontSize="xs" color="fg.muted">
-              {TOGGLE_HELP}
-            </Text>
-          </VStack>
-          {loading ? (
-            <Skeleton
-              data-testid="settings-ingest-autostart-toggle-skeleton"
-              height="24px"
-              width="44px"
-              borderRadius="full"
-              flexShrink={0}
-            />
-          ) : (
-            <Switch.Root
-              data-testid="settings-ingest-autostart-toggle"
-              checked={checked}
-              disabled={applying || unavailable}
-              onCheckedChange={(details) => void handleToggle(details.checked)}
-              colorPalette="purple"
-              size="md"
-              label={TOGGLE_A11Y_LABEL}
-              flexShrink={0}
+      {sectionLoading ? (
+        <SettingsLoadingSkeleton
+          rows={2}
+          label="Loading background capture"
+          testId="settings-ingest-loading"
+        />
+      ) : (
+        <VStack align="stretch" gap={6} minW={0} w="100%">
+          {/* ── Capture (liveness) ─────────────────────────────────────────── */}
+          <SettingsSectionGroup title="Capture" testId="ingest-group-capture">
+            <VStack
+              data-testid="settings-ingest-capture-status"
+              align="stretch"
+              gap={1}
+              minW={0}
             >
-              <Switch.HiddenInput
-                aria-label={TOGGLE_A11Y_LABEL}
-                aria-describedby={`${HELP_ID} ${TIMING_ID}`}
-              />
-              <Switch.Control />
-            </Switch.Root>
-          )}
-        </HStack>
+              {capture === null ? (
+                // The section-level loading window already covers the unresolved
+                // read; this is the belt-and-braces placeholder, NEVER a word.
+                <Skeleton height="4" width="45%" />
+              ) : (
+                <HStack gap={1} align="flex-start">
+                  <Icon
+                    as={capture.icon}
+                    boxSize="14px"
+                    flexShrink={0}
+                    mt="2px"
+                    color={capture.iconColor}
+                    aria-hidden="true"
+                  />
+                  <Text fontSize="sm" color="fg.default">
+                    {capture.text}
+                  </Text>
+                </HStack>
+              )}
+            </VStack>
 
-        <Separator borderColor="border.default" />
-
-        {/* ── ONE section-local live region (G-266): the capture line, its
-            reason, and the login-entry timing line. Two subjects, one region —
-            separated by position and weight, never by a second `role="status"`. */}
-        <VStack
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          aria-busy={busy}
-          align="stretch"
-          gap={1}
-        >
-          <VStack data-testid="settings-ingest-capture-status" align="stretch" gap={1}>
-            {capture === null ? (
-              // First probe in flight: a placeholder, NEVER a guessed word.
-              <Skeleton height="4" width="45%" />
-            ) : (
-              <HStack gap={1} align="flex-start">
-                <Icon
-                  as={capture.icon}
-                  boxSize="14px"
-                  flexShrink={0}
-                  mt="2px"
-                  color={capture.iconColor}
-                  aria-hidden="true"
-                />
-                <Text fontSize="sm" color="fg.default">
-                  {capture.text}
-                </Text>
-              </HStack>
-            )}
-          </VStack>
-
-          {captureReason === null ? null : (
-            <Text data-testid="settings-ingest-capture-detail" fontSize="sm" color="fg.muted">
-              {captureReason}
+            {/* The permanent lifetime rule — read BEFORE the switch's label, and
+                OUTSIDE the announcement path (it never changes, so it is never
+                re-announced). */}
+            <Text fontSize="sm" color="fg.muted">
+              {CAPTURE_SCOPE}
             </Text>
-          )}
 
-          <VStack data-testid={TIMING_ID} align="stretch" gap={1}>
-            {loading ? null : error ? (
-              <HStack color="status.error" gap={1} align="flex-start">
-                <Icon as={LuTriangleAlert} boxSize="14px" flexShrink={0} mt="2px" aria-hidden="true" />
-                <Text fontSize="sm">
-                  {ERROR_PREFIX} {error}
-                </Text>
-              </HStack>
-            ) : unavailable ? (
-              <HStack color="fg.muted" gap={1} align="flex-start">
-                <Icon
-                  as={LuInfo}
-                  boxSize="14px"
-                  flexShrink={0}
-                  mt="2px"
-                  color="status.info"
-                  aria-hidden="true"
+            {captureReason === null ? null : (
+              <Text data-testid="settings-ingest-capture-detail" fontSize="sm" color="fg.muted">
+                {captureReason}
+              </Text>
+            )}
+          </SettingsSectionGroup>
+
+          {/* Group separation is the shared Separator on the border.subtle token. */}
+          <Separator borderColor="border.subtle" />
+
+          {/* ── Startup (the login entry) ──────────────────────────────────── */}
+          <SettingsSectionGroup title="Startup" testId="ingest-group-startup">
+            <SettingsSettingRow
+              anchorTestId="settings-ingest-autostart-toggle"
+              label={TOGGLE_LABEL}
+              description={
+                <chakra.span id={HELP_ID} data-testid={HELP_ID}>
+                  {TOGGLE_HELP}
+                </chakra.span>
+              }
+              error={writeError ?? undefined}
+              errorTestId="settings-ingest-autostart-error"
+            >
+              <Switch.Root
+                checked={checked}
+                disabled={applying || unavailable}
+                onCheckedChange={(details) => void handleToggle(details.checked)}
+                colorPalette="accent"
+                size="lg"
+                minH="32px"
+                minW="32px"
+                label={TOGGLE_A11Y_LABEL}
+                flexShrink={0}
+              >
+                <Switch.HiddenInput
+                  aria-label={TOGGLE_A11Y_LABEL}
+                  aria-describedby={unavailable ? HELP_ID : `${HELP_ID} ${TIMING_ID}`}
                 />
-                <Text fontSize="sm">{DETAIL_UNAVAILABLE}</Text>
-              </HStack>
+                <Switch.Control minH="24px" minW="24px" />
+              </Switch.Root>
+            </SettingsSettingRow>
+
+            {unavailable ? (
+              // Unsupported is not a failure: the NEUTRAL empty block carries the
+              // shipped sentence while the toggle row stays MOUNTED and disabled
+              // (REQ-3.6). `settings-ingest-autostart-timing` is the one testid
+              // absent in exactly this state.
+              <SettingsEmptyState
+                testId="settings-ingest-unavailable"
+                title={DETAIL_UNAVAILABLE}
+              />
             ) : (
-              <Text fontSize="sm" color="fg.muted">
+              <Text data-testid={TIMING_ID} fontSize="sm" color="fg.muted">
                 {timingText}
               </Text>
             )}
-          </VStack>
+          </SettingsSectionGroup>
         </VStack>
-      </Card.Body>
-    </Card.Root>
+      )}
+
+      {/* ── ONE section-local live region (G-266) — the shared, visually-hidden
+          polite/atomic announcer. Persistently mounted; empty until the first
+          reads settle. ── */}
+      <SettingsStatusRegion testId="settings-ingest-status" message={announcement} />
+    </VStack>
   );
 };

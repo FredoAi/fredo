@@ -713,6 +713,12 @@ pub struct PgConfigApplyResult {
     pub ok: bool,
     /// The structured failure reason, once `ok == false`.
     pub error: Option<String>,
+    /// The classified failure kind, once `ok == false` (Spec #3497 ST-3). Carries
+    /// the shipped [`PgFailureKind`] the failing leg was recorded at, so the
+    /// Settings pane can key its field-level port error on the apply result
+    /// itself rather than on a post-apply supervisor re-read (which the recovery
+    /// restart reports `ready`/`null`). `None` on the `Ok` arm.
+    pub failure_kind: Option<PgFailureKind>,
     /// The effective config after the attempt (write-only: no secret).
     pub config: PgConfigView,
 }
@@ -1102,6 +1108,26 @@ async fn restart_cluster_inner(
     }
 }
 
+/// Build the FAILED [`PgConfigApplyResult`] (Spec #3497 ST-3). Carries the verbatim
+/// reason string (`{error:#}` — unchanged), the retained effective config, and the
+/// classified `failure_kind`. Pure over `error` (plus the config view) so the wire
+/// projection is unit-testable without an app handle, and cannot silently revert to
+/// absent.
+///
+/// The stage is read at its source (`restart_cluster_inner`): the pinned-port
+/// collision is recorded as a `"start"`-stage failure, and `PortInUse` is reachable
+/// ONLY at that stage (`classify_failure_text`); every other arm
+/// (`dataDirNotEmpty` / `dataDirPermissionDenied` / `authMismatch`) is
+/// stage-independent and keeps its kind.
+fn config_apply_failure(error: &anyhow::Error, config: PgConfigView) -> PgConfigApplyResult {
+    PgConfigApplyResult {
+        ok: false,
+        error: Some(format!("{error:#}")),
+        failure_kind: Some(classify_failure("start", error)),
+        config,
+    }
+}
+
 /// Apply a new supervisor config (Spec #3022 ST-4): validate → (optional) in-place
 /// password change + keychain update → atomic config save → bounded restart with
 /// the ST-3 swap. On ANY failure the prior config bytes are restored and a bounded
@@ -1119,6 +1145,7 @@ pub async fn pg_config_apply(
         return PgConfigApplyResult {
             ok: false,
             error: Some("embedded PostgreSQL supervisor is not running".to_string()),
+            failure_kind: None,
             config: config_view(&app),
         };
     };
@@ -1130,13 +1157,10 @@ pub async fn pg_config_apply(
         Ok(()) => PgConfigApplyResult {
             ok: true,
             error: None,
+            failure_kind: None,
             config: config_view(&app),
         },
-        Err(error) => PgConfigApplyResult {
-            ok: false,
-            error: Some(format!("{error:#}")),
-            config: config_view(&app),
-        },
+        Err(error) => config_apply_failure(&error, config_view(&app)),
     }
 }
 
@@ -2059,6 +2083,60 @@ mod tests {
         assert_eq!(
             state.status.borrow().failure_kind,
             Some(PgFailureKind::PortInUse)
+        );
+    }
+
+    /// #3497 ST-3: the apply result CARRIES the classified failure kind — the wire
+    /// projection the Settings pane keys its field-level port error on. A
+    /// `start`-stage collision yields `Some(PortInUse)`; the `Ok` arm (no error) is
+    /// `None`. This is the committed control that reddens if the projection is
+    /// dropped.
+    #[test]
+    fn config_apply_result_carries_the_classified_failure_kind() {
+        let config = PgConfigView {
+            port: Some(16491),
+            log_verbosity: PgLogVerbosity::Info,
+            data_dir: "C:/data/postgres".to_string(),
+            config_path: "C:/data/postgres-supervisor.json".to_string(),
+        };
+
+        // The pinned-port collision's OWN message (recorded at the `start` stage).
+        let collision = anyhow::anyhow!(
+            "the pinned port 16491 is already in use on loopback (address already in use)"
+        );
+        let failed = config_apply_failure(&collision, config.clone());
+        assert!(!failed.ok);
+        assert_eq!(failed.failure_kind, Some(PgFailureKind::PortInUse));
+        // The verbatim reason string is unchanged.
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("the pinned port 16491 is already in use on loopback (address already in use)")
+        );
+        // Wire: the camelCase key carries the kind verbatim.
+        let json = serde_json::to_value(&failed).expect("serialize");
+        assert_eq!(json["failureKind"], serde_json::json!("portInUse"));
+
+        // A non-collision failure keeps its stage-independent kind (no regression).
+        let residue = anyhow::Error::new(ClusterDirError {
+            path: PathBuf::from("C:/app/postgres/cluster"),
+            state: ClusterDirState::Residue,
+        });
+        assert_eq!(
+            config_apply_failure(&residue, config.clone()).failure_kind,
+            Some(PgFailureKind::DataDirNotEmpty)
+        );
+
+        // The `Ok` arm carries no kind, and the wire key is `null`.
+        let ok = PgConfigApplyResult {
+            ok: true,
+            error: None,
+            failure_kind: None,
+            config,
+        };
+        assert_eq!(ok.failure_kind, None);
+        assert!(
+            serde_json::to_value(&ok).expect("serialize")["failureKind"].is_null(),
+            "the Ok arm's failureKind is null"
         );
     }
 
