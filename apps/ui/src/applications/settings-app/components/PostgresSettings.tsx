@@ -385,7 +385,10 @@ export const PostgresSettings: React.FC = () => {
         const reason = result.error ?? 'unknown error';
         setLastError(reason);
         setApplyResult({ ok: false, message: `Could not apply changes: ${reason}` });
-        if (nextStatus?.failureKind === 'portInUse') {
+        // Spec #3497 ST-3: key the field-level port error on the APPLY RESULT's own
+        // classified kind — the post-apply supervisor re-read reports `ready`/`null`
+        // after the recovery restart, so it can never carry the collision.
+        if (result.failureKind === 'portInUse') {
           // Collision: name the port at the field AND in the strip; keep the draft
           // so the user can correct it (the backend retains the prior config).
           setPortFieldError(

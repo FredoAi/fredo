@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { adapterBridge } from '@/shared/utils/adapterBridge';
 
-import { getPgSupervisorStatus } from '../postgresConfigStore';
+import { applyPostgresConfig, getPgSupervisorStatus } from '../postgresConfigStore';
 
 function setInvoke(fn: () => Promise<unknown>) {
   adapterBridge.setInvoke(fn as never);
@@ -63,5 +63,38 @@ describe('getPgSupervisorStatus — the retired attach state (#3194 ST-3)', () =
       const status = await getPgSupervisorStatus();
       expect(status.state).toBe(state);
     }
+  });
+});
+
+describe('applyPostgresConfig — the composite apply result carries the classified failureKind (#3497 ST-3)', () => {
+  const config = {
+    port: null,
+    portMode: 'auto' as const,
+    logVerbosity: 'info' as const,
+    dataDir: '/data',
+    configPath: '/data/postgres-supervisor.json',
+  };
+
+  it('projects a recognised failureKind through the closed guard', async () => {
+    setInvoke(async () => ({
+      ok: false,
+      error: 'the pinned port 16491 is already in use on loopback (address already in use)',
+      failureKind: 'portInUse',
+      config,
+    }));
+
+    const result = await applyPostgresConfig({ port: 16491, logVerbosity: 'info' });
+    expect(result.ok).toBe(false);
+    expect(result.failureKind).toBe('portInUse');
+  });
+
+  it('normalises an absent / unrecognised failureKind to null without fabricating one (G-413)', async () => {
+    // Absent key (success).
+    setInvoke(async () => ({ ok: true, error: null, config }));
+    expect((await applyPostgresConfig({ port: null, logVerbosity: 'info' })).failureKind).toBeNull();
+
+    // Unrecognised value (a closed-guard drop, never a fabricated kind).
+    setInvoke(async () => ({ ok: false, error: 'boom', failureKind: 'somethingElse', config }));
+    expect((await applyPostgresConfig({ port: null, logVerbosity: 'info' })).failureKind).toBeNull();
   });
 });

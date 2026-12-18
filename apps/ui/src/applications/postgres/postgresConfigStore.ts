@@ -65,10 +65,17 @@ export interface PgConfigView {
   configPath: string;
 }
 
-/** Wire: `PgConfigApplyResult`. */
+/** Wire: `PgConfigApplyResult` (Spec #3497 ST-3 adds the classified `failureKind`). */
 export interface PgConfigApplyResult {
   ok: boolean;
   error: string | null;
+  /**
+   * The classified failure kind, once `ok === false`; `null` on success AND for an
+   * absent / unrecognised value (the backend only sets it on a failed apply). The
+   * Settings pane keys its field-level port error on this, NOT on a post-apply
+   * `pg_supervisor_status` re-read (the recovery restart reports `ready`/`null`).
+   */
+  failureKind: PgFailureKind | null;
   config: PgConfigView;
 }
 
@@ -189,7 +196,14 @@ function normalizeApplyResult(raw: unknown): PgConfigApplyResult | null {
   const value = raw as Partial<PgConfigApplyResult>;
   const config = normalizePgConfig(value.config);
   if (typeof value.ok !== 'boolean' || !config) return null;
-  return { ok: value.ok, error: typeof value.error === 'string' ? value.error : null, config };
+  return {
+    ok: value.ok,
+    error: typeof value.error === 'string' ? value.error : null,
+    // The closed guard drops an absent / null / unrecognised value to `null` — it
+    // never fabricates a kind (the absent-key rule, G-413).
+    failureKind: isFailureKind(value.failureKind) ? value.failureKind : null,
+    config,
+  };
 }
 
 function normalizeResetResult(raw: unknown): PgDatabaseResetResult | null {
