@@ -18,8 +18,10 @@
  * `ReactNode`, non-serializable). The legacy `Fredo_workspace_layout` key is
  * best-effort PURGED on first hydrate; it is never migrated. Writes are debounced
  * and suppressed during a drag gesture, so a gesture persists exactly once on
- * release. Hydration is once-only and dirty-guarded, so an in-flight read can
- * never clobber a user write.
+ * release. Hydration is once-only (for a SUCCESSFUL attempt) and dirty-guarded, so
+ * an in-flight read can never clobber a user write; a FAILED attempt stays
+ * retryable and its detail is observable via `getZoneLayoutHydrationFailure()`
+ * (Spec #3496 ST3-3, the L1.7 seam).
  *
  * Rendering contract: the snapshot ref is STABLE until a real mutation. Transient
  * drag fields (`dragActive`/`dragWindowId`/`hoveredZoneId`) change the snapshot
@@ -30,7 +32,7 @@
 
 import { useSyncExternalStore } from 'react';
 
-import { settingsService, serializeValue } from '../../applications/settings';
+import { SETTINGS_READ_FAIL_GLOBAL, settingsService, serializeValue } from '../../applications/settings';
 
 import {
   clampZoneGap,
@@ -91,6 +93,12 @@ const listeners = new Set<() => void>();
 let dirty = false;
 let hydrationStarted = false;
 let hydrationPromise: Promise<void> | null = null;
+/**
+ * The LAST hydration attempt's host read failure detail, or `null` (Spec #3496
+ * ST3-3, the L1.7 observation seam). Cleared at the START of every attempt, so a
+ * successful retry clears a previous failure and no stale detail is ever read.
+ */
+let hydrationFailure: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notify(): void {
@@ -378,15 +386,56 @@ function hoveredZoneAt(clientX: number, clientY: number): string | null {
 // ── Hydration ─────────────────────────────────────────────────────────────────
 
 /**
- * Hydrate the configuration from the persisted key. Idempotent + runs ONCE
- * (module scope, not per-consumer-mount) and never overwrites an in-flight user
- * write. The legacy `Fredo_workspace_layout` key is best-effort purged (never
- * migrated) on this first pass.
+ * The ONE recording function for a hydration read failure (Spec #3496 ST3-3).
+ * The read-failure channel and the rejection belt both route through it, so the
+ * observation has exactly one writer.
+ */
+function recordHydrationFailure(detail: string): void {
+  hydrationFailure = detail;
+}
+
+/**
+ * The LAST hydration attempt's host read failure detail, or `null` (Spec #3496
+ * ST3-3). ADDITIVE observation export (the sanctioned exception to the frozen
+ * store surface, WL3496-R2): the section reads it after `hydrateZoneLayout()`
+ * settles and renders its existing error arm — never a silent fall-through to
+ * defaults (AC3). Reads module state only; subscribes to nothing.
+ */
+export function getZoneLayoutHydrationFailure(): string | null {
+  return hydrationFailure;
+}
+
+/** True when the G-275 read lever is set (non-empty string). Mirrors `readForcedFailure`. */
+function readFailureForced(): boolean {
+  if (typeof window === 'undefined') return false;
+  const raw = (window as unknown as Record<string, unknown>)[SETTINGS_READ_FAIL_GLOBAL];
+  return typeof raw === 'string' && raw.length > 0;
+}
+
+/**
+ * Hydrate the configuration from the persisted key. Idempotent + runs ONCE for a
+ * SUCCESSFUL attempt (module scope, not per-consumer-mount) and never overwrites
+ * an in-flight user write. The legacy `Fredo_workspace_layout` key is best-effort
+ * purged (never migrated) on the first pass.
+ *
+ * RETRYABILITY (Spec #3496 ST3-3): a FAILED attempt (a host read failure recorded
+ * through the read channel, or a rejected read) leaves hydration RETRYABLE — the
+ * once-only guard is released so the next call actually re-reads — because the
+ * error state's own copy says "reload Settings to try again". A SUCCESSFUL attempt
+ * keeps the once-only guard. A retry can never clobber a user write: the `dirty`
+ * guard on the re-apply stays authoritative.
+ *
+ * The read lever is consulted at ENTRY, BEFORE the once-only guard's cached
+ * promise, so a forced-failure re-mount re-reads with no app restart.
  */
 export function hydrateZoneLayout(): Promise<void> {
-  if (hydrationStarted) return hydrationPromise ?? Promise.resolve();
+  if (hydrationStarted && !readFailureForced()) return hydrationPromise ?? Promise.resolve();
   hydrationStarted = true;
-  hydrationPromise = (async () => {
+  const attempt = (async () => {
+    // Clear the record at the START of each attempt, so a retry can never read a
+    // previous attempt's detail.
+    hydrationFailure = null;
+    let failed = false;
     // Best-effort purge of the retired #2949 key — never migrated (R-4.1/R-4.4).
     try {
       await settingsService.remove(LEGACY_WORKSPACE_LAYOUT_KEY);
@@ -398,7 +447,13 @@ export function hydrateZoneLayout(): Promise<void> {
         ZONE_LAYOUT_KEY,
         null,
         parsePersistedZoneLayout,
+        (detail) => {
+          failed = true;
+          recordHydrationFailure(detail);
+        },
       );
+      // A corrupt/unknown payload degrades to `null` (a clean DEFAULT) — that is
+      // not a read failure, so no detail is recorded and the guard is kept.
       if (dirty || !stored) return;
       snapshot = {
         enabled: stored.enabled,
@@ -412,11 +467,21 @@ export function hydrateZoneLayout(): Promise<void> {
         hoveredZoneId: null,
       };
       notify();
-    } catch {
-      // Tauri absent / read failure → stay on the empty default (no crash).
+    } catch (e) {
+      // Belt: the read cannot reject today, but a rejection is a failure all the
+      // same — record it and leave the attempt retryable.
+      failed = true;
+      recordHydrationFailure(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
+    } finally {
+      if (failed) {
+        // Release the once-only guard so "reload Settings to try again" is true.
+        hydrationStarted = false;
+        hydrationPromise = null;
+      }
     }
   })();
-  return hydrationPromise;
+  hydrationPromise = attempt;
+  return attempt;
 }
 
 /** Options for `reopenZonedWindows` — injected so the boot path stays testable
@@ -481,6 +546,7 @@ export function resetZoneLayoutStoreForTests(): void {
   dirty = false;
   hydrationStarted = false;
   hydrationPromise = null;
+  hydrationFailure = null;
   listeners.clear();
 }
 

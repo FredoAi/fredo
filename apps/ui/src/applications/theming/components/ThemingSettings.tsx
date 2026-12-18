@@ -10,7 +10,7 @@ import {
   useSettingsWrite,
   type SettingsWriteStatus,
 } from '../../settings/useSettingsWrite';
-import { SettingsResetButton } from '../../settings-app/components/SettingsSectionPrimitives';
+import { SettingsResetButton, SettingsAdvancedDisclosure, SettingsControlField, SettingsSectionGroup, SettingsSettingRow } from '../../settings-app/components/SettingsSectionPrimitives';
 import { SettingsStatusRegion } from '../../settings-app/components/SettingsSectionStates';
 import { selectRecipeWith } from '../../../shared/utils/selectStyles';
 
@@ -138,19 +138,6 @@ const selectStyles = selectRecipeWith({
   transition: 'all 0.2s',
 });
 
-const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Text
-    fontSize="xs"
-    fontWeight="700"
-    color="var(--text-secondary)"
-    letterSpacing="wider"
-    textTransform="uppercase"
-    mb={2}
-  >
-    {children as React.ReactNode}
-  </Text>
-);
-
 /**
  * ThemePresetSelector — a `chakra.select` over `allPresets` (user presets first, then
  * the 18 curated built-ins) plus a "Default / None" option that clears the preset
@@ -164,6 +151,7 @@ const ThemePresetSelector: React.FC = () => {
     <chakra.select
       {...selectStyles}
       value={selectedPreset}
+      data-testid="theme-preset-select"
       onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
         void setPreset(e.target.value);
       }}
@@ -184,135 +172,99 @@ interface RowOutcome {
   readonly error?: string;
 }
 
-/** Row-local settled write outcome: a `role="alert"` verbatim error, else a `role="status"` feedback line. */
-const RowOutcomeMessages: React.FC<{ outcome: RowOutcome; testIdPrefix: string }> = ({
-  outcome,
-  testIdPrefix,
-}) => {
-  if (outcome.error) {
-    return (
-      <HStack
-        role="alert"
-        data-testid={`${testIdPrefix}-error`}
-        gap={2}
-        align="flex-start"
-        mt={1}
-      >
-        <Icon
-          as={LuCircleAlert}
-          boxSize="3.5"
-          color="status.errorStrong"
-          aria-hidden="true"
-          flexShrink={0}
-          mt="0.5"
-        />
-        <Text fontSize="sm" color="fg.default" lineHeight="short">
-          {outcome.error}
-        </Text>
-      </HStack>
-    );
-  }
-  if (outcome.feedback) {
-    return (
-      <Box role="status" data-testid={`${testIdPrefix}-feedback`} mt={1}>
-        <Text fontSize="xs" color="fg.muted">
-          {outcome.feedback}
-        </Text>
-      </Box>
-    );
-  }
-  return null;
-};
-
 interface ColorRowProps {
   label: string;
   value: string;
   hasOverride: boolean;
   resetLabel: string;
-  resetTestId: string;
+  tokenKey: ColorKey;
   outcome: RowOutcome;
   onChange: (val: string) => void;
   onReset: () => void;
 }
 
+/**
+ * One per-token colour row on the shared `SettingsSettingRow` (Spec #3496 ST2):
+ * the label column, a control slot holding the swatch + read-only hex field, the
+ * row reset, and the row's OWN error / feedback slot (`theme-reset-<key>-error` /
+ * `-feedback`) rendered by the primitive — the retired local row-outcome renderer
+ * is replaced by that slot in the same change (X4.2).
+ */
 const ColorRow: React.FC<ColorRowProps> = ({
   label,
   value,
   hasOverride,
   resetLabel,
-  resetTestId,
+  tokenKey,
   outcome,
   onChange,
   onReset,
 }) => (
-  <Box>
-    <HStack justify="space-between" gap={3}>
-      <Text fontSize="sm" color="var(--text-primary)" minW="80px">
-        {label}
-      </Text>
-      <HStack gap={2} flex={1} justify="flex-end">
-        {/* Color swatch — click opens native color picker.
-            `_focusWithin` draws a token ring around the swatch so the opacity-0 native
-            color input has a visible focus indicator (AC5 a11y / R-5). */}
-        <Box
-          position="relative"
-          w="36px"
-          h="28px"
-          borderRadius="md"
-          overflow="hidden"
-          border="1px solid"
-          borderColor="var(--border-color)"
-          flexShrink={0}
-          cursor="pointer"
-          title={`Pick ${label} color`}
-          _focusWithin={{ boxShadow: '0 0 0 2px var(--accent-primary)' }}
-        >
-          <Box position="absolute" inset={0} bg={value} />
-          <chakra.input
-            type="color"
-            aria-label={`${label} color`}
-            position="absolute"
-            inset={0}
-            opacity={0}
-            w="full"
-            h="full"
-            cursor="pointer"
-            value={value}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
-          />
-        </Box>
+  <SettingsSettingRow
+    label={label}
+    controlTestId={`theme-color-${tokenKey}`}
+    error={outcome.error}
+    feedback={outcome.feedback}
+    errorTestId={`theme-reset-${tokenKey}-error`}
+    feedbackTestId={`theme-reset-${tokenKey}-feedback`}
+    reset={
+      <SettingsResetButton
+        label={resetLabel}
+        testId={`theme-reset-${tokenKey}`}
+        disabled={!hasOverride}
+        onReset={onReset}
+      />
+    }
+  >
+    {/* Color swatch — click opens native color picker.
+        `_focusWithin` draws a token ring around the swatch so the opacity-0 native
+        color input has a visible focus indicator (AC5 a11y / R-5). */}
+    <Box
+      position="relative"
+      w="36px"
+      h="28px"
+      borderRadius="md"
+      overflow="hidden"
+      border="1px solid"
+      borderColor="var(--border-color)"
+      flexShrink={0}
+      cursor="pointer"
+      title={`Pick ${label} color`}
+      _focusWithin={{ boxShadow: '0 0 0 2px var(--accent-primary)' }}
+    >
+      <Box position="absolute" inset={0} bg={value} />
+      <chakra.input
+        type="color"
+        aria-label={`${label} color`}
+        position="absolute"
+        inset={0}
+        opacity={0}
+        w="full"
+        h="full"
+        cursor="pointer"
+        value={value}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+      />
+    </Box>
 
-        {/* Hex display field — read-only, updated by color picker */}
-        <chakra.input
-          value={value}
-          readOnly
-          fontFamily="mono"
-          fontSize="xs"
-          w="88px"
-          px={2}
-          py={1}
-          borderRadius="md"
-          border="1px solid"
-          borderColor="var(--border-color)"
-          bg="var(--card-bg)"
-          color="var(--text-primary)"
-          cursor="default"
-          _focus={{ outline: 'none' }}
-        />
-
-        {/* Reset this row's override (disabled at default — recognition over recall) */}
-        <Box flexShrink={0}>
-          <SettingsResetButton
-            label={resetLabel}
-            testId={resetTestId}
-            disabled={!hasOverride}
-            onReset={onReset}
-          />
-        </Box>
-      </HStack>
-    </HStack>
-    <RowOutcomeMessages outcome={outcome} testIdPrefix={resetTestId} />
-  </Box>
+    {/* Hex display field — read-only, updated by color picker */}
+    <chakra.input
+      value={value}
+      readOnly
+      fontFamily="mono"
+      fontSize="xs"
+      w="88px"
+      px={2}
+      py={1}
+      borderRadius="md"
+      border="1px solid"
+      borderColor="var(--border-color)"
+      bg="var(--card-bg)"
+      color="var(--text-primary)"
+      cursor="default"
+      _focus={{ outline: 'none' }}
+    />
+  </SettingsSettingRow>
 );
 
 // ── ThemePresetAffordance ──────────────────────────────────────────────────────
@@ -516,13 +468,13 @@ export const ThemingSettings: React.FC = () => {
   };
 
   const handleColorChange = (key: ColorKey, val: string) => {
-    void setOverride(key, val);
     updateDirtyTokens(key, val);
+    void themeWrite.run(() => setOverride(key, val), 'theme-reset-' + key);
   };
 
   const handleFontChange = (key: FontKey, val: string) => {
-    void setOverride(key, val);
     updateDirtyTokens(key, val);
+    void themeWrite.run(() => setOverride(key, val), 'theme-reset-' + key);
   };
 
   // A preset switch (or a reset) is a context change — clear the dirty set, so the
@@ -646,14 +598,78 @@ export const ThemingSettings: React.FC = () => {
 
   const hasAnyOverride = (Object.keys(overrides) as (keyof ThemeOverrides)[]).some((k) => !!overrides[k]);
 
+  // Per-token colour rows for one token family, on the shared `SettingsSettingRow`.
+  const renderColorRows = (rows: readonly ColorRowDef[]): React.ReactNode =>
+    rows.map(({ label, resetLabel, key }) => (
+      <ColorRow
+        key={key}
+        label={label}
+        value={colorValue(key)}
+        hasOverride={!!overrides[key]}
+        resetLabel={resetLabelFor(resetLabel)}
+        tokenKey={key}
+        outcome={rowOutcome(key)}
+        onChange={(val) => handleColorChange(key, val)}
+        onReset={() => handleRowReset(key)}
+      />
+    ));
+
+  // Per-font rows on the shared `SettingsControlField` (vertical: label above,
+  // select + per-row reset in the control slot), keeping every `theme-reset-<key>`
+  // hook and its `-error` / `-feedback` counterpart.
+  const renderFontRows = (): React.ReactNode =>
+    FONT_ROWS.map(({ label, resetLabel, key }) => {
+      const outcome = rowOutcome(key);
+      return (
+        <SettingsControlField
+          key={key}
+          label={label}
+          controlTestId={`theme-font-${key}`}
+          error={outcome.error}
+          feedback={outcome.feedback}
+          errorTestId={`theme-reset-${key}-error`}
+          feedbackTestId={`theme-reset-${key}-feedback`}
+        >
+          <HStack gap={2} align="center" w="100%">
+            <chakra.select
+              {...selectStyles}
+              flex="1"
+              value={fontValue(key)}
+              aria-label={label}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                handleFontChange(key, e.target.value)
+              }
+            >
+              {FONT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </chakra.select>
+            <SettingsResetButton
+              label={resetLabelFor(resetLabel)}
+              testId={`theme-reset-${key}`}
+              disabled={!overrides[key]}
+              onReset={() => handleRowReset(key)}
+            />
+          </HStack>
+        </SettingsControlField>
+      );
+    });
+
   return (
     <Box p={6}>
       <VStack gap={6} align="stretch">
 
         {/* ── Theme Presets ───────────────────────────── */}
-        <Box>
-          <SectionLabel>Theme Presets</SectionLabel>
-          <ThemePresetSelector />
+        <SettingsSectionGroup
+          title="Theme Presets"
+          testId="theme-preset-group"
+          description="A preset sets every colour and font at once. Tweak any token and you can keep it as your own preset."
+        >
+          <SettingsControlField label="Preset">
+            <ThemePresetSelector />
+          </SettingsControlField>
           <ThemePresetAffordance
             open={affordanceOpen}
             presetName={activePreset?.name ?? ''}
@@ -663,126 +679,52 @@ export const ThemingSettings: React.FC = () => {
             onSave={handleSave}
             onDiscard={handleDiscard}
           />
-        </Box>
+        </SettingsSectionGroup>
 
         {/* ── Accent Colors ──────────────────────────── */}
-        <Box>
-          <SectionLabel>Accent Colors</SectionLabel>
-          <VStack gap={3} align="stretch">
-            {ACCENT_ROWS.map(({ label, resetLabel, key }) => (
-              <ColorRow
-                key={key}
-                label={label}
-                value={colorValue(key)}
-                hasOverride={!!overrides[key]}
-                resetLabel={resetLabelFor(resetLabel)}
-                resetTestId={`theme-reset-${key}`}
-                outcome={rowOutcome(key)}
-                onChange={(val) => handleColorChange(key, val)}
-                onReset={() => handleRowReset(key)}
-              />
-            ))}
-          </VStack>
-        </Box>
+        <SettingsAdvancedDisclosure
+          label="Advanced"
+          description="These control advanced behaviour; the defaults suit most setups."
+          testId="appearance-advanced"
+          triggerTestId="appearance-advanced-trigger"
+          contentTestId="appearance-advanced-content"
+        >
+          <SettingsSectionGroup title="Accent Colors">
+            {renderColorRows(ACCENT_ROWS)}
+          </SettingsSectionGroup>
 
         {/* ── Backgrounds ────────────────────────────── */}
-        <Box>
-          <SectionLabel>Backgrounds</SectionLabel>
-          <VStack gap={3} align="stretch">
-            {BG_ROWS.map(({ label, resetLabel, key }) => (
-              <ColorRow
-                key={key}
-                label={label}
-                value={colorValue(key)}
-                hasOverride={!!overrides[key]}
-                resetLabel={resetLabelFor(resetLabel)}
-                resetTestId={`theme-reset-${key}`}
-                outcome={rowOutcome(key)}
-                onChange={(val) => handleColorChange(key, val)}
-                onReset={() => handleRowReset(key)}
-              />
-            ))}
-          </VStack>
-        </Box>
+          <SettingsSectionGroup title="Backgrounds">
+            {renderColorRows(BG_ROWS)}
+          </SettingsSectionGroup>
 
         {/* ── Text ───────────────────────────────────── */}
-        <Box>
-          <SectionLabel>Text</SectionLabel>
-          <VStack gap={3} align="stretch">
-            {TEXT_ROWS.map(({ label, resetLabel, key }) => (
-              <ColorRow
-                key={key}
-                label={label}
-                value={colorValue(key)}
-                hasOverride={!!overrides[key]}
-                resetLabel={resetLabelFor(resetLabel)}
-                resetTestId={`theme-reset-${key}`}
-                outcome={rowOutcome(key)}
-                onChange={(val) => handleColorChange(key, val)}
-                onReset={() => handleRowReset(key)}
-              />
-            ))}
-          </VStack>
-        </Box>
+          <SettingsSectionGroup title="Text">
+            {renderColorRows(TEXT_ROWS)}
+          </SettingsSectionGroup>
 
         {/* ── Status ─────────────────────────────────── */}
-        <Box>
-          <SectionLabel>Status</SectionLabel>
-          <VStack gap={3} align="stretch">
-            {STATUS_ROWS.map(({ label, resetLabel, key }) => (
-              <ColorRow
-                key={key}
-                label={label}
-                value={colorValue(key)}
-                hasOverride={!!overrides[key]}
-                resetLabel={resetLabelFor(resetLabel)}
-                resetTestId={`theme-reset-${key}`}
-                outcome={rowOutcome(key)}
-                onChange={(val) => handleColorChange(key, val)}
-                onReset={() => handleRowReset(key)}
-              />
-            ))}
-          </VStack>
-        </Box>
+          <SettingsSectionGroup title="Status">
+            {renderColorRows(STATUS_ROWS)}
+          </SettingsSectionGroup>
 
         {/* ── Fonts ──────────────────────────────────── */}
-        <Box>
-          <SectionLabel>Fonts</SectionLabel>
-          <VStack gap={3} align="stretch">
-            {FONT_ROWS.map(({ label, resetLabel, key }) => (
-              <Box key={key}>
-                <HStack justify="space-between" align="center" gap={2} mb={1}>
-                  <Text fontSize="xs" color="var(--text-secondary)">
-                    {label}
-                  </Text>
-                  <SettingsResetButton
-                    label={resetLabelFor(resetLabel)}
-                    testId={`theme-reset-${key}`}
-                    disabled={!overrides[key]}
-                    onReset={() => handleRowReset(key)}
-                  />
-                </HStack>
-                <chakra.select
-                  {...selectStyles}
-                  value={fontValue(key)}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => handleFontChange(key, e.target.value)}
-                >
-                  {FONT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </chakra.select>
-                <RowOutcomeMessages outcome={rowOutcome(key)} testIdPrefix={`theme-reset-${key}`} />
-              </Box>
-            ))}
-          </VStack>
-        </Box>
+          <SettingsSectionGroup title="Fonts">
+            {renderFontRows()}
+          </SettingsSectionGroup>
+        </SettingsAdvancedDisclosure>
 
         {/* ── Section reset (confirmed, reversible — no acknowledgement) ── */}
         {(hasAnyOverride || selectedPreset !== '') && (
           <Box pt={2} borderTop="1px solid" borderColor="var(--border-color)">
-            <VStack align="flex-start" gap={1}>
+            <SettingsSettingRow
+              label="Section defaults"
+              description="Clear the selected preset and every colour and font override, restoring the base theme."
+              error={themeResetOutcome.error}
+              feedback={themeResetOutcome.feedback}
+              errorTestId="theme-reset-defaults-error"
+              feedbackTestId="theme-reset-defaults-feedback"
+            >
               <SettingsResetButton
                 variant="text"
                 label="Reset to theme defaults"
@@ -791,8 +733,7 @@ export const ThemingSettings: React.FC = () => {
                 confirmMessage="This clears your selected preset and every colour and font override, restoring the base theme."
                 onReset={handleResetDefaults}
               />
-              <RowOutcomeMessages outcome={themeResetOutcome} testIdPrefix="theme-reset-defaults" />
-            </VStack>
+            </SettingsSettingRow>
           </Box>
         )}
 

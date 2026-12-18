@@ -13,19 +13,44 @@
  *    "absent" → `defaultValue`, and the localStorage shadow is NEVER consulted;
  *  - a corrupt DB value is likewise authoritative → `defaultValue`, no shadow;
  *  - the shadow fallback remains ONLY for the no-Tauri-host paths: a thrown
- *    transport error, or an unregistered bridge that resolves `undefined`
- *    (Vite dev server / jsdom).
+ *    transport error where no Tauri host exists (`'__TAURI_INTERNALS__' in window`
+ *    false), or an unregistered bridge that resolves `undefined`
+ *    (Vite dev server / jsdom). #3496 ST3-2 refined this: with a Tauri host
+ *    PRESENT a thrown transport error is a read FAILURE — it is reported through
+ *    `get`'s optional trailing `onHostReadFailure` channel (and the same shadow /
+ *    default value is returned, byte-identical).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { serializeValue, settingsService } from '../index';
+import { serializeValue, settingsService, SETTINGS_READ_FAIL_GLOBAL } from '../index';
 import { adapterBridge } from '../../../shared/utils/adapterBridge';
 
 const KEY = 'c1.settings.key';
 
 function setInvoke(fn: (command: string, args?: Record<string, unknown>) => Promise<unknown>) {
   adapterBridge.setInvoke(fn as never);
+}
+
+/** Stub the runtime-injected Tauri host marker (`'__TAURI_INTERNALS__' in window`). */
+function setTauriHost(present: boolean): void {
+  const w = window as unknown as Record<string, unknown>;
+  if (present) {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+  } else {
+    delete w.__TAURI_INTERNALS__;
+  }
+}
+
+/** Set/clear the G-275 read lever. */
+function setReadLever(value: string | null): void {
+  const w = window as unknown as Record<string, unknown>;
+  if (value === null) delete w[SETTINGS_READ_FAIL_GLOBAL];
+  else w[SETTINGS_READ_FAIL_GLOBAL] = value;
 }
 
 beforeEach(() => {
@@ -35,6 +60,8 @@ beforeEach(() => {
 afterEach(() => {
   adapterBridge.setInvoke(undefined as never);
   localStorage.clear();
+  setTauriHost(false);
+  setReadLever(null);
   vi.restoreAllMocks();
 });
 
@@ -183,6 +210,115 @@ describe('settingsService.set — failure-surfacing write path (Spec #3471 ST-3)
     // The shipped call shape `await settingsService.set(k, v);` (result ignored).
     await settingsService.set(WRITE_KEY, WRITE_VALUE);
     expect(localStorage.getItem(WRITE_KEY)).toBe(WRITE_VALUE);
+  });
+});
+
+/**
+ * Spec #3496 ST3-2 — the host read-failure channel + the G-275 read lever.
+ *
+ * Contract pinned here (both ways, G-509 — each clause is shown to distinguish):
+ *  - host PRESENT + a rejecting `get_setting` ⇒ the channel fires ONCE with the
+ *    rejection's message verbatim AND the returned value equals the shadow /
+ *    default exactly as before;
+ *  - host ABSENT + a rejecting `get_setting` ⇒ NO channel fires (a thrown
+ *    transport error is the no-host signal;
+ *  - a SUCCESSFUL read ⇒ NO channel fires;
+ *  - host present + the bridge resolving `undefined` (no adapter registered) ⇒
+ *    NO channel fires (the documented no-adapter signal, NOT a read failure);
+ *  - the read lever set ⇒ the channel fires with the lever string verbatim and
+ *    the `get_setting` invocation is NOT made; absent/empty ⇒ inert.
+ */
+
+describe('settingsService.get — host read-failure channel + read lever (Spec #3496 ST3-2)', () => {
+  it('host present + rejecting invoke: reports the verbatim message through the channel and returns the shadow', async () => {
+    setTauriHost(true);
+    localStorage.setItem(KEY, 'shadow-value');
+    setInvoke(async () => {
+      throw new Error('disk read failed');
+    });
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe(
+      'shadow-value',
+    );
+    expect(channel).toHaveBeenCalledTimes(1);
+    expect(channel).toHaveBeenCalledWith('disk read failed');
+  });
+
+  it('host present + rejecting invoke with a string rejection: reports it verbatim and returns the default', async () => {
+    setTauriHost(true);
+    setInvoke(async () => {
+      throw 'kv unavailable';
+    });
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('fallback');
+    expect(channel).toHaveBeenCalledTimes(1);
+    expect(channel).toHaveBeenCalledWith('kv unavailable');
+  });
+
+  it('host absent + rejecting invoke: NO channel fires (the no-host signal)', async () => {
+    setTauriHost(false);
+    setInvoke(async () => {
+      throw new Error('no Tauri host');
+    });
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('fallback');
+    expect(channel).not.toHaveBeenCalled();
+  });
+
+  it('a successful read never fires the channel', async () => {
+    setTauriHost(true);
+    setInvoke(async (command) => (command === 'get_setting' ? 'db-value' : undefined));
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('db-value');
+    expect(channel).not.toHaveBeenCalled();
+  });
+
+  it('host present + the bridge resolving undefined (no adapter registered) never fires the channel', async () => {
+    setTauriHost(true);
+    setInvoke(async () => undefined);
+    const channel = vi.fn();
+
+    // The no-adapter signal is NOT a read failure — it keeps the shadow fallback
+    // (and the channel silent).
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('fallback');
+    expect(channel).not.toHaveBeenCalled();
+  });
+
+  it('R0: no channel supplied is inert (the shipped 3-arg call shape is unchanged)', async () => {
+    setTauriHost(true);
+    setInvoke(async () => {
+      throw new Error('disk read failed');
+    });
+
+    await expect(settingsService.get(KEY, 'fallback')).resolves.toBe('fallback');
+  });
+
+  it('the read lever set: fires the channel with the lever string verbatim and does NOT invoke get_setting', async () => {
+    const invoke = vi.fn(async () => 'db-value');
+    setInvoke(invoke);
+    setReadLever('forced read failure');
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('fallback');
+    expect(channel).toHaveBeenCalledTimes(1);
+    expect(channel).toHaveBeenCalledWith('forced read failure');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('the read lever is inert when absent or empty — a normal read still happens', async () => {
+    const invoke = vi.fn(async (command: string) => (command === 'get_setting' ? 'db-value' : undefined));
+    setInvoke(invoke);
+    const channel = vi.fn();
+
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('db-value');
+    setReadLever('');
+    await expect(settingsService.get(KEY, 'fallback', undefined, channel)).resolves.toBe('db-value');
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(channel).not.toHaveBeenCalled();
   });
 });
 

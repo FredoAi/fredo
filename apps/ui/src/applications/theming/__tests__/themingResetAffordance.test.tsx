@@ -119,6 +119,14 @@ function persistedOverrides(): Record<string, string> {
   return JSON.parse(db.get('Fredo_theme_overrides') ?? '{}') as Record<string, string>;
 }
 
+/** The read-only hex display fields in render order (one per colour row). */
+function hexField(index: number): HTMLInputElement {
+  const fields = document.querySelectorAll<HTMLInputElement>('input[readonly]');
+  const field = fields[index];
+  if (!field) throw new Error(`no readonly hex field at index ${index} (found ${fields.length})`);
+  return field;
+}
+
 function persistedUserPresets(): Array<{
   id: string;
   name: string;
@@ -274,6 +282,82 @@ describe('#3488 ST-3 — Theming per-row resets (R-1.1, Q-3)', () => {
     expect(screen.getByTestId('theme-settings-status')).toHaveTextContent('Saved');
     expect(persistedOverrides()).toEqual({});
     expect(colorInput(0).value).toBe('#00d1d1');
+  });
+});
+
+// ── Token change routed through the write controller (ST2-1) ─────────────────
+
+describe('#3496 ST2-1 — token changes route through the shipped write controller (A1.5/A3.1)', () => {
+  it('a colour token change routes through the controller: the NEW value shows while the slot reads Saving…, then Saved (immediacy preserved)', async () => {
+    seedPreset('light-default', {});
+    renderTheming();
+    await waitForReads();
+
+    let release!: () => void;
+    saveGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    fireEvent.change(colorInput(0), { target: { value: '#ff0000' } });
+    await flushAsync();
+
+    // Immediacy (green–green): the local override sets synchronously, so the visible
+    // hex shows the NEW value WHILE the row slot reads Saving… (the write is gated).
+    expect(hexField(0).value).toBe('#ff0000');
+    expect(screen.getByTestId('theme-reset-accentPrimary-feedback')).toHaveTextContent('Saving…');
+    expect(screen.getByTestId('theme-settings-status')).toHaveTextContent('Saving…');
+
+    saveGate = null;
+    release();
+    await flushAsync();
+
+    expect(screen.getByTestId('theme-reset-accentPrimary-feedback')).toHaveTextContent('Saved');
+    expect(screen.getByTestId('theme-settings-status')).toHaveTextContent('Saved');
+    expect(persistedOverrides()).toEqual({ accentPrimary: '#ff0000' });
+  });
+
+  it('a failed colour token change (G-275 lever) renders the verbatim role="alert" error at the row and never Saved', async () => {
+    seedPreset('light-default', {});
+    renderTheming();
+    await waitForReads();
+
+    setLeverAndProbe();
+    fireEvent.change(colorInput(0), { target: { value: '#ff0000' } });
+    await flushAsync();
+
+    const rowError = screen.getByTestId('theme-reset-accentPrimary-error');
+    expect(rowError).toHaveAttribute('role', 'alert');
+    expect(rowError).toHaveTextContent(PROBE_ERROR_TEXT);
+    expect(screen.queryByTestId('theme-reset-accentPrimary-feedback')).toBeNull();
+    // Nothing persisted while the lever short-circuits the write.
+    expect(persistedOverrides()).toEqual({});
+    expect(saved).toHaveLength(0);
+
+    const status = screen.getByTestId('theme-settings-status');
+    expect(status).toHaveAttribute('role', 'alert');
+    expect(status).toHaveTextContent(PROBE_ERROR_TEXT);
+    expect(status.textContent).not.toContain('Saved');
+  });
+
+  it('a font token change routes through the controller too (handleFontChange): a failed write renders the row error', async () => {
+    seedPreset('light-default', {});
+    renderTheming();
+    await waitForReads();
+
+    setLeverAndProbe();
+    // The font rows live inside the collapsed "Advanced" disclosure — open it first.
+    fireEvent.click(screen.getByTestId('appearance-advanced-trigger'));
+    await flushAsync();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Heading' }), {
+      target: { value: "'Orbitron', sans-serif" },
+    });
+    await flushAsync();
+
+    const rowError = screen.getByTestId('theme-reset-fontPrimary-error');
+    expect(rowError).toHaveAttribute('role', 'alert');
+    expect(rowError).toHaveTextContent(PROBE_ERROR_TEXT);
+    expect(screen.queryByTestId('theme-reset-fontPrimary-feedback')).toBeNull();
+    expect(persistedOverrides()).toEqual({});
   });
 });
 

@@ -23,16 +23,27 @@
  * activation is native.
  *
  * Import discipline (Architect-binding, mirrors `DockPositionSettings.tsx:18-24`):
- * this component is HOME-owned and imports ONLY the sibling registry/store, the
- * shared `tint()`-based recipes, and Chakra primitives. It must NOT import from
- * the theming feature (the Appearance pane's colour group is literally called
- * "Backgrounds"; this group is deliberately "Desktop Background" to avoid the
- * collision — `ThemingSettings.tsx:367-376`).
+ * this component is HOME-owned and imports the sibling registry/store, the
+ * shared `tint()`-based recipes, Chakra primitives, AND the shared Settings
+ * section design language (`SettingsSectionPrimitives`, Spec #3471). It must NOT
+ * import from the theming feature (the Appearance pane's colour group is
+ * literally called "Backgrounds"; this group is deliberately "Desktop
+ * Background" to avoid the collision — `ThemingSettings.tsx`).
+ *
+ * Spec #3496 ST-1: the local uppercase micro-label is retired in favour of
+ * `SettingsSectionGroup` (`<h3>Desktop Background</h3>`) + the shell-headed
+ * section description line (`SettingsSectionHeader variant="description-only"`,
+ * `appearance-section-description`), so Appearance reads `h2 → description →
+ * h3` on the shared language with exactly one section-description line.
  */
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Box, Text } from '@chakra-ui/react';
 import { LuCheck } from 'react-icons/lu';
+import {
+  SettingsSectionGroup,
+  SettingsSectionHeader,
+} from '../../../settings-app/components/SettingsSectionPrimitives';
 import {
   BACKGROUND_DESCRIPTORS,
   LIFE_BACKGROUND,
@@ -74,21 +85,6 @@ function countColumns(tiles: Array<HTMLElement | null>): number {
   }
   return Math.max(1, columns);
 }
-
-/** Local copy of the AppDock/Theming `SectionLabel` (no theming-feature import). */
-const SectionLabel: React.FC<{ id?: string; children: React.ReactNode }> = ({ id, children }) => (
-  <Text
-    id={id}
-    fontSize="xs"
-    fontWeight="700"
-    color="var(--text-secondary)"
-    letterSpacing="wider"
-    textTransform="uppercase"
-    mb={2}
-  >
-    {children}
-  </Text>
-);
 
 export const BackgroundSettings: React.FC = () => {
   const backgroundId = useBackgroundId();
@@ -149,140 +145,151 @@ export const BackgroundSettings: React.FC = () => {
     [moveFocusAndSelect],
   );
 
-  const headingId = 'desktop-background-heading';
-
   return (
     <Box p={6}>
-      <SectionLabel id={headingId}>Desktop Background</SectionLabel>
-      <Box
-        role="radiogroup"
-        aria-labelledby={headingId}
-        data-testid="desktop-background-chooser"
-        display="grid"
-        gridTemplateColumns="repeat(auto-fill, minmax(108px, 1fr))"
-        gap="10px"
+      {/* Appearance is a shell-headed section (`heading: 'shell'`), so the shell
+          owns the `<h2>Appearance</h2>` and this is the ONE description line for
+          the section (Spec #3496 ST-1). `ThemingSettings` renders after this as
+          the `theming.appearance` in-section contribution and adds NO second
+          description. */}
+      <SettingsSectionHeader
+        variant="description-only"
+        title="Appearance"
+        description="Choose the desktop background, then restyle Fredo's colours and fonts."
+        descriptionTestId="appearance-section-description"
+      />
+      <SettingsSectionGroup
+        title="Desktop Background"
+        description="Renders behind your windows and never blocks clicks."
       >
-        {BACKGROUND_OPTIONS.map((option, index) => {
-          const selected = option.id === backgroundId;
-          const isLife = option.id === 'life';
-          return (
-            <Box
-              key={option.id}
-              as="button"
-              role="radio"
-              aria-checked={selected}
-              aria-label={option.label}
-              aria-description={isLife ? LIFE_DESCRIPTION : undefined}
-              aria-describedby={isLife ? LIFE_ATTRIBUTION_ID : undefined}
-              data-testid={`desktop-background-option-${option.id}`}
-              data-selected={selected ? 'true' : 'false'}
-              tabIndex={selected ? 0 : -1}
-              ref={(node: HTMLElement | null) => {
-                tileRefs.current[index] = node;
-              }}
-              onClick={() => select(option.id)}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-              position="relative"
-              p={0}
-              w="100%"
-              borderRadius="md"
-              overflow="hidden"
-              bg="var(--card-bg)"
-              border="1px solid"
-              borderColor={selected ? 'var(--accent-strong)' : 'var(--border-color)'}
-              boxShadow={selected ? '0 0 0 1px var(--accent-strong)' : 'none'}
-              cursor="pointer"
-              transition="border-color 120ms, box-shadow 120ms"
-              _hover={{ borderColor: 'var(--accent-primary)', bg: 'var(--hover-bg)' }}
-              _focusVisible={{ outline: '2px solid var(--accent-strong)', outlineOffset: '2px' }}
-            >
-              {/* Live preview — the tile IS the result: the descriptor's own
-                  ground + layers at 16/10 scale, rendered STATICALLY (no
-                  animation on the thumbnail — ST-2), decorative + non-interactive.
-                  The engine-backed Life kind paints its static SVG "founder frame"
-                  here instead: the automaton NEVER runs in the chooser. */}
+        <Box
+          role="radiogroup"
+          aria-label="Desktop Background"
+          data-testid="desktop-background-chooser"
+          display="grid"
+          gridTemplateColumns="repeat(auto-fill, minmax(108px, 1fr))"
+          gap="10px"
+        >
+          {BACKGROUND_OPTIONS.map((option, index) => {
+            const selected = option.id === backgroundId;
+            const isLife = option.id === 'life';
+            return (
               <Box
-                aria-hidden="true"
-                pointerEvents="none"
+                key={option.id}
+                as="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={option.label}
+                aria-description={isLife ? LIFE_DESCRIPTION : undefined}
+                aria-describedby={isLife ? LIFE_ATTRIBUTION_ID : undefined}
+                data-testid={`desktop-background-option-${option.id}`}
+                data-selected={selected ? 'true' : 'false'}
+                tabIndex={selected ? 0 : -1}
+                ref={(node: HTMLElement | null) => {
+                  tileRefs.current[index] = node;
+                }}
+                onClick={() => select(option.id)}
+                onKeyDown={(event) => handleKeyDown(event, index)}
                 position="relative"
+                p={0}
                 w="100%"
+                borderRadius="md"
                 overflow="hidden"
-                borderBottom="1px solid"
-                borderColor="var(--border-color)"
-                css={{ aspectRatio: '16 / 10', ...getBackgroundDescriptor(option.id).css }}
+                bg="var(--card-bg)"
+                border="1px solid"
+                borderColor={selected ? 'var(--accent-strong)' : 'var(--border-color)'}
+                boxShadow={selected ? '0 0 0 1px var(--accent-strong)' : 'none'}
+                cursor="pointer"
+                transition="border-color 120ms, box-shadow 120ms"
+                _motionReduce={{ transition: 'none', animation: 'none' }}
+                _hover={{ borderColor: 'var(--accent-primary)', bg: 'var(--hover-bg)' }}
+                _focusVisible={{ outline: '2px solid var(--accent-strong)', outlineOffset: '2px' }}
               >
-                {isLife && <LifeThumbnail />}
-                {getBackgroundDescriptor(option.id).layers.map((layer) => (
-                  <Box
-                    key={layer.id}
-                    data-background-layer={layer.id}
-                    position="absolute"
-                    pointerEvents="none"
-                    css={{ ...layer.css, ...layerBoxStyle(layer) }}
-                  />
-                ))}
-              </Box>
-              <Text
-                data-testid={option.id === 'none' ? 'desktop-background-none' : undefined}
-                fontSize="xs"
-                color={selected ? 'var(--text-primary)' : 'var(--text-secondary)'}
-                textAlign="center"
-                py={1}
-                lineHeight="short"
-              >
-                {option.label}
-              </Text>
-              {selected && (
+                {/* Live preview — the tile IS the result: the descriptor's own
+                    ground + layers at 16/10 scale, rendered STATICALLY (no
+                    animation on the thumbnail — ST-2), decorative + non-interactive.
+                    The engine-backed Life kind paints its static SVG "founder frame"
+                    here instead: the automaton NEVER runs in the chooser. */}
                 <Box
-                  position="absolute"
-                  top="6px"
-                  right="6px"
-                  boxSize="14px"
-                  borderRadius="full"
-                  bg="var(--accent-primary)"
-                  display="flex"
-                  alignItems="center"
-                  justifyContent="center"
-                  pointerEvents="none"
                   aria-hidden="true"
+                  pointerEvents="none"
+                  position="relative"
+                  w="100%"
+                  overflow="hidden"
+                  borderBottom="1px solid"
+                  borderColor="var(--border-color)"
+                  css={{ aspectRatio: '16 / 10', ...getBackgroundDescriptor(option.id).css }}
                 >
-                  <LuCheck size={10} color="var(--accent-contrast)" />
+                  {isLife && <LifeThumbnail />}
+                  {getBackgroundDescriptor(option.id).layers.map((layer) => (
+                    <Box
+                      key={layer.id}
+                      data-background-layer={layer.id}
+                      position="absolute"
+                      pointerEvents="none"
+                      css={{ ...layer.css, ...layerBoxStyle(layer) }}
+                    />
+                  ))}
                 </Box>
-              )}
-            </Box>
-          );
-        })}
-      </Box>
-      {/* CC BY-SA 3.0 licence notice for the curated Life Lexicon pattern set
-          (Spec #2915). ALWAYS rendered — it accompanies the shipped patterns,
-          independent of the current selection — and it stays OUTSIDE the inert
-          backdrop so it is legible and AT-reachable. The Life tile references it
-          through `aria-describedby`. */}
-      <Text
-        id={LIFE_ATTRIBUTION_ID}
-        data-testid={LIFE_ATTRIBUTION_ID}
-        fontSize="xs"
-        color="var(--text-secondary)"
-        mt={3}
-        lineHeight="short"
-      >
-        {LIFE_ATTRIBUTION}
-      </Text>
-      <Text fontSize="xs" color="var(--text-secondary)" mt={3} lineHeight="short">
-        Renders behind your windows and never blocks clicks.
-      </Text>
-      {/* Display-only motion status (UI/UX §5): not a control, not focusable.
-          The OS reduced-motion preference is the only motion off switch. */}
-      <Text
-        data-testid="desktop-background-motion-status"
-        data-motion={motion}
-        fontSize="xs"
-        color="var(--text-secondary)"
-        mt={1}
-        lineHeight="short"
-      >
-        {motion === 'animated' ? 'Motion: on' : 'Motion: off (system reduced motion)'}
-      </Text>
+                <Text
+                  data-testid={option.id === 'none' ? 'desktop-background-none' : undefined}
+                  fontSize="xs"
+                  color={selected ? 'var(--text-primary)' : 'var(--text-secondary)'}
+                  textAlign="center"
+                  py={1}
+                  lineHeight="short"
+                >
+                  {option.label}
+                </Text>
+                {selected && (
+                  <Box
+                    position="absolute"
+                    top="6px"
+                    right="6px"
+                    boxSize="14px"
+                    borderRadius="full"
+                    bg="var(--accent-primary)"
+                    display="flex"
+                    alignItems="center"
+                    justifyContent="center"
+                    pointerEvents="none"
+                    aria-hidden="true"
+                  >
+                    <LuCheck size={10} color="var(--accent-contrast)" />
+                  </Box>
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+        {/* CC BY-SA 3.0 licence notice for the curated Life Lexicon pattern set
+            (Spec #2915). ALWAYS rendered — it accompanies the shipped patterns,
+            independent of the current selection — and it stays OUTSIDE the inert
+            backdrop so it is legible and AT-reachable. The Life tile references it
+            through `aria-describedby`. */}
+        <Text
+          id={LIFE_ATTRIBUTION_ID}
+          data-testid={LIFE_ATTRIBUTION_ID}
+          fontSize="xs"
+          color="var(--text-secondary)"
+          mt={3}
+          lineHeight="short"
+        >
+          {LIFE_ATTRIBUTION}
+        </Text>
+        {/* Display-only motion status (UI/UX §5): not a control, not focusable.
+            The OS reduced-motion preference is the only motion off switch. */}
+        <Text
+          data-testid="desktop-background-motion-status"
+          data-motion={motion}
+          fontSize="xs"
+          color="var(--text-secondary)"
+          mt={1}
+          lineHeight="short"
+        >
+          {motion === 'animated' ? 'Motion: on' : 'Motion: off (system reduced motion)'}
+        </Text>
+      </SettingsSectionGroup>
     </Box>
   );
 };
