@@ -97,9 +97,11 @@
 ## States + validation (AC3 / ST-3)
 
 - [ ] **PG3497-4 (AC3 / ST-3) — loading / not-ready / error states, and inline port validation.**
-      Open the section while supervisor state loads (MutationObserver or bounded poll); then pin a
-      port already held by the app (`9223` MCP or `4318` OTLP) as the fixed port and Apply; then set
-      an out-of-range port (`0`).
+      Open the section while supervisor state loads (MutationObserver or bounded poll); then pin the
+      DISCOVERED env-bound port as the fixed port and Apply — read `ports.mcp` from the env's own
+      manifest (`.opencode/tmp/envs/<envId>/manifest.json`; `spec3497` = `16491`, the MCP-bridge port
+      the app already binds), NEVER the legacy SHARED-profile `9223`/`4318` (this isolated slot does
+      not hold them, so no collision would occur); then set an out-of-range port (`0`).
   **Expected — loading:** the shipped status-strip skeleton renders while config/supervisor state load,
   drafts mounted and disabled; the pane is never blank.
   **Expected — not-ready (LEVER NAMED):** a NOT-READY supervisor after a SUCCESSFUL read renders the
