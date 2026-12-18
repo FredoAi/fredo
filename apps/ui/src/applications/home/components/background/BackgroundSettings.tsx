@@ -201,6 +201,7 @@ export const BackgroundSettings: React.FC = () => {
                 boxShadow={selected ? '0 0 0 1px var(--accent-strong)' : 'none'}
                 cursor="pointer"
                 transition="border-color 120ms, box-shadow 120ms"
+                _motionReduce={{ transition: 'none', animation: 'none' }}
                 _hover={{ borderColor: 'var(--accent-primary)', bg: 'var(--hover-bg)' }}
                 _focusVisible={{ outline: '2px solid var(--accent-strong)', outlineOffset: '2px' }}
               >

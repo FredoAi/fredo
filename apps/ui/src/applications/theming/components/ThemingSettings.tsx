@@ -468,13 +468,13 @@ export const ThemingSettings: React.FC = () => {
   };
 
   const handleColorChange = (key: ColorKey, val: string) => {
-    void setOverride(key, val);
     updateDirtyTokens(key, val);
+    void themeWrite.run(() => setOverride(key, val), 'theme-reset-' + key);
   };
 
   const handleFontChange = (key: FontKey, val: string) => {
-    void setOverride(key, val);
     updateDirtyTokens(key, val);
+    void themeWrite.run(() => setOverride(key, val), 'theme-reset-' + key);
   };
 
   // A preset switch (or a reset) is a context change — clear the dirty set, so the

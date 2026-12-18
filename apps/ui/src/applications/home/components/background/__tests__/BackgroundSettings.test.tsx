@@ -213,3 +213,104 @@ describe('BackgroundSettings — Desktop Background chooser (ST-4)', () => {
     expect(selectBackgroundMock).toHaveBeenLastCalledWith('mesh');
   });
 });
+
+/**
+ * Spec #3496 ST1-1 — the Desktop Background tile honours reduced motion
+ * (QA row A1.7 `A11Y-REDUCED-MOTION`).
+ *
+ * The tile `Box as="button"` carries `transition="border-color 120ms, box-shadow
+ * 120ms"` and, since ST1-1, `_motionReduce={{ transition: 'none', animation:
+ * 'none' }}`. Chakra compiles `_motionReduce` into an
+ * `@media (prefers-reduced-motion: reduce)` rule scoped to a class the element
+ * carries, so the ONLY observable in jsdom (no layout engine, no media-query
+ * evaluation) is the emitted stylesheet text.
+ *
+ * REDDENING WITNESS: this pin goes RED when the `_motionReduce` prop is removed
+ * from the tile — the tile's class list then matches NO reduce block, which is
+ * exactly the round-1 `A11Y-REDUCED-MOTION` FAIL (the tile's rendered class
+ * matched no reduce rule and its computed transition stayed
+ * `border-color 0.12s, box-shadow 0.12s`). The round-1 reading is this
+ * instrument's negative control.
+ */
+
+/** Extract every `@media (prefers-reduced-motion: reduce) { … }` block body (balanced braces). */
+function reduceMotionBlocks(css: string): string[] {
+  const marker = '@media (prefers-reduced-motion: reduce)';
+  const blocks: string[] = [];
+  let idx = css.indexOf(marker);
+  while (idx >= 0) {
+    const open = css.indexOf('{', idx);
+    if (open < 0) break;
+    let depth = 0;
+    let end = css.length - 1;
+    for (let i = open; i < css.length; i += 1) {
+      const ch = css[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    blocks.push(css.slice(idx, end + 1));
+    idx = css.indexOf(marker, end + 1);
+  }
+  return blocks;
+}
+
+/** The tile's own generated (emotion) classes. */
+function tileCssClasses(tile: HTMLElement): string[] {
+  return (tile.getAttribute('class') ?? '')
+    .split(/\s+/)
+    .filter((token) => token.startsWith('css-'));
+}
+
+/** All emitted stylesheet text (emotion injects one `<style>` per class/at-rule group). */
+function emittedCss(): string {
+  return Array.from(document.querySelectorAll('style'))
+    .map((style) => style.textContent ?? '')
+    .join('\n');
+}
+
+describe('#3496 ST1-1 — the Desktop Background tile honours reduced motion (A1.7)', () => {
+  it('emits a reduce rule declaring transition:none + animation:none for the tile (reddens if _motionReduce is removed)', () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    const tile = screen.getByTestId('desktop-background-option-none');
+    const classes = tileCssClasses(tile);
+    expect(classes.length).toBeGreaterThan(0);
+
+    const blocks = reduceMotionBlocks(emittedCss());
+    // The reduce media rule exists in the emitted stylesheet at all.
+    expect(blocks.length).toBeGreaterThan(0);
+
+    // At least one reduce block is scoped to a class the tile actually carries…
+    const tileBlocks = blocks.filter((block) => {
+      const compact = block.replace(/\s+/g, '');
+      return classes.some((cls) => compact.includes(`.${cls}{`));
+    });
+    expect(tileBlocks.length).toBeGreaterThan(0);
+
+    // …and that block neutralises BOTH transition and animation (the primitives' shape).
+    const suppressed = tileBlocks.some((block) => {
+      const compact = block.replace(/\s+/g, '');
+      return compact.includes('transition:none') && compact.includes('animation:none');
+    });
+    expect(suppressed).toBe(true);
+  });
+
+  it('keeps the tile transition OUTSIDE the reduce preference (green–green: the fix must not delete it)', () => {
+    renderWithChakra(<BackgroundSettings />);
+
+    const tile = screen.getByTestId('desktop-background-option-none');
+    const classes = tileCssClasses(tile);
+    const compact = emittedCss().replace(/\s+/g, '');
+
+    // The authored transition survives byte-for-byte (spacing-insensitive), scoped to
+    // the tile's class — deleting the `transition` prop, not just guarding it, goes RED.
+    expect(compact).toContain('transition:border-color120ms,box-shadow120ms');
+    expect(classes.some((cls) => compact.includes(`.${cls}{`))).toBe(true);
+  });
+});
