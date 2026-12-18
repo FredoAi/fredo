@@ -2523,3 +2523,376 @@ distinctly-named archives; *(e)* the numbers are read from the **schema**, never
   - **Edge:** the fixture installed twice (the shipped `already_installed` refusal, unchanged); a v3
     package with NO `orderActions` (installs — the key is optional); a v3 row with `hostAction` naming
     `spawn_terminal_session` (installs — the tier decides per call, `installed-order` F-24).
+
+---
+
+## AC-13 — the addon folder source and the ONE app inventory (#3503)
+
+> **Spec #3503 EXTENDS this suite IN PLACE** (every earlier group keeps its ids and its subjects). The
+> feature adds a SECOND source for third-party apps: a user-chosen **addon folder** whose direct
+> subfolders are apps — the folder IS the package, so there is no archive and no copy into the install
+> root.
+>
+> **Policy:** `live` for the behavioural rows, declared once in the plan's `## QA Expert` section; the
+> documentation rows (ST-5) and the guardrail rows (ST-6) are `[static]` in their own text.
+> **Row ids are PROVISIONAL** (`F-13.1` … `F-13.32`), reserved after reading this file's tail (`F-12.2`)
+> at `ba1f2180` (G-549).
+>
+> **The addon fixture tree is a FOLDER tree**, committed at `fixtures/addon/` (authored by the QA Expert
+> WITH this group — see its README). The live addon root is `.opencode/tmp/3503/addon-live/` — a COPY of
+> that tree, plus `decoy-app/` as its SIBLING, so a leg may delete/rename/empty it freely.
+>
+> **Child reads are unchanged from this suite's rules.** An addon app's window is an `installed-<id>`
+> window: `tauri_webview_*` times out against it (see **Child evidence transport**), so read the child's
+> own rendered text (native accessibility read) + a native capture. The feature ships **no OTLP
+> producer** — the live receipts are the rendered **webview** receipts plus the `fredoapp`
+> **Serve-line receipt** (below).
+
+### Addon fixtures (`fixtures/addon/`, committed)
+
+| Folder | `fredo-app.json` | Renders / proves | Serves |
+|---|---|---|---|
+| `qa3503-addon-valid/` | valid, id `qa3503-addon-valid` | a static page | F-13.7, F-13.8, F-13.24 |
+| `qa3503-addon-second/` | valid, id `qa3503-addon-second` | a static page | F-13.24, F-13.25 |
+| `qa3503-addon-probe/` | valid + `capabilities.data.tables{notes}`; `main.js` runs its probe plan on mount and writes `ADDON-PROBE …` lines as visible text | `ADDON-PROBE app=<id> …` per leg, including `manifest=…`, `control=…`, `link=…`, `crossId=…`, `declared=…`, `undeclared=…`, `highRisk=…` | F-13.11, F-13.20 |
+| `qa3503-addon-poll/` | valid; re-fetches `./poll.txt` every 2 s | `ADDON-POLL n=<n> fetch=<ok\|refused>` | F-13.27 |
+| `broken-no-manifest/` | **none** | — | F-13.9 (`no_manifest`) |
+| `broken-entry/` | valid; `entry.document` names a file that is not shipped | — | F-13.9 (`entry_missing`) |
+| `reserved-path/` | valid + a committed `__fredo/` directory | — | F-13.9 (`reserved_path`) |
+| `reserved-id/` | valid, id **`terminal`** | — | F-13.15 (`id_reserved`) |
+| `conflict-a/`, `conflict-z/` | both id `qa3503-conflict` | — | F-13.16 |
+| `ADDON-ESCAPE.txt` | content `ADDON-ESCAPE-SEEN`, one level ABOVE the app folders but INSIDE the addon root | — | F-13.11, F-13.12 |
+
+### Environment / driver (additions)
+
+| Item | Value |
+|---|---|
+| Live addon root | `.opencode/tmp/3503/addon-live/` — `Copy-Item -Recurse fixtures/addon/* .opencode/tmp/3503/addon-live/apps/` then copy `addon-valid` → `addon-live/other/` for F-13.25 |
+| Configured folder | `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}` from `main` (the native picker is NOT drivable — F-13.1's named limitation) |
+| Store under test | `<FREDO_DATA_DIR>/installed-apps-addon-folder.json` (ST-1) |
+| Gate re-arm | delete the acknowledgement store (`acknowledgement.rs`; the file `mod.rs:159` names) before F-13.19 |
+| Serve-line receipt | unchanged from this suite's `Serve-line receipt`; the addon arm serves through the same `fredoapp` handler |
+
+- [ ] **F-13.1 (R-1.1) [live]** — `settings-nav-installed-apps` → `installed-apps-pane`; activate
+  `settings-addon-folder-choose`; then drive `installed_apps_addon_folder_set{folderPath:"<abs>/addon-live/apps"}`
+  from `main`.
+  - **EXPECT:** `installed_apps_addon_folder_get` reads `{state:"ok", path:<the same absolute path>, appCount:N}`;
+    `settings-addon-folder-path` renders that path as text; a second read is byte-identical. **REDDENS IF:** a
+    re-read reads `unset` (nothing persisted) or `"path":null` instead of an ABSENT key.
+  - **NAMED LIMITATION (G-560, this branch only):** the picker arm (`folderPath` absent/blank →
+    `rfd::FileDialog::pick_folder()`) is a native modal the driver cannot script —
+    `logic-verified, no discriminating run`.
+  - **EDGE:** a FILE path reads `unreadable`; re-choosing replaces the path.
+
+- [ ] **F-13.2 (R-1.2) [live]** — activate `settings-addon-folder-clear`, then read the store file and re-read `get`.
+  - **EXPECT:** `state:"unset"` with the `path` key ABSENT; the file still EXISTS carrying `"version":1`
+    with no `addonFolder` key; a listing shows no addon app. **REDDENS IF:** clear deletes the document, or
+    the pane and `get` disagree.
+  - **EDGE:** clearing twice is idempotent; a blank `addonFolder` string reads as unset.
+
+- [ ] **F-13.3 (R-1.3) [live]** — choose the addon root, then quit and relaunch the dev instance against the
+  SAME env lease; read the listing and `get` before touching the pane.
+  - **EXPECT:** the same absolute path resolves, the launcher already lists the addon apps, no choose step
+    was needed. **REDDENS IF:** the relaunched process reads `unset`.
+  - **EDGE (fail-closed):** hand-mutate the document to `{"version":2}` (or an unknown key) → the relaunch
+    reports `unset`, plainly, never a crash.
+
+- [ ] **F-13.4 (R-1.4a) [live]** — drive three worlds against the live addon root and read
+  `settings-addon-folder-state` + `get` after each: (1) rename `apps` → `apps.gone`; (2) restore, then
+  replace the folder with a regular FILE of the same name; (3) restore, then delete every subfolder.
+  - **EXPECT:** `missing`, then `unreadable`, then `empty` — each as rendered WORD text (never colour
+    alone), and `get`'s `state` equals the rendered word. **REDDENS IF:** a world reports the wrong word or
+    the state is colour-only.
+  - **EDGE:** the folder's condition is a state value, never one of the frozen 22 refusal codes.
+
+- [ ] **F-13.5 (R-1.4b) [live]** — in the `missing` world, read the launcher and the pane.
+  - **EXPECT:** all SEVEN in-build ids present, every installed package still listed, host interactive, no
+    console `Error:`/`Uncaught`. **REDDENS IF:** an in-build entry is hidden, the listing aborts, or the
+    addon error replaces the registry list (the error is LOCAL).
+  - **EDGE:** the choose/clear controls stay enabled in every world.
+
+- [ ] **F-13.6 (R-1.5) [live + static]** — place `decoy-app/` (a VALID manifest) as a sibling of the
+  configured addon root; read the inventory. Then read the resolution's candidate roots.
+  - **EXPECT:** the decoy never appears; the resolution consults exactly `<FREDO_DATA_DIR>/installed-apps/`
+    and the resolved addon folder, with no third root and no parent walk. **REDDENS IF:** the decoy appears
+    (the refusal is about the ROOT, not the package) or a second candidate root is read.
+  - **EDGE:** pointing the addon folder at a PARENT of the prior root is legitimate (that parent IS the
+    configured folder) — record it, do not fail it.
+
+- [ ] **F-13.7 (R-2.1a) [live]** — with the addon root configured, read `installed_apps_list` and the launcher.
+  - **EXPECT:** `qa3503-addon-valid` appears ONCE with `origin:"addon-folder"` and as a launcher entry
+    carrying `app-source-badge-third-party`; the invalid folders and `reserved-id` do not appear.
+    **REDDENS IF:** absent, `origin:"installed"`, or listed twice.
+  - **EDGE:** an app whose folder name differs from its manifest id lists under the MANIFEST id.
+
+- [ ] **F-13.8 (R-2.1b) [live]** — activate the addon entry, acknowledge, then list the install root and the windows.
+  - **EXPECT:** an `installed-qa3503-addon-valid` window with the app's own UI (`installed-app-root` in the
+    child's rendered text); `<FREDO_DATA_DIR>/installed-apps/` gains NO `<id>/` directory — **no archive, no
+    copy** — and the addon document is unchanged. **REDDENS IF:** the install root gains an `<id>/` tree, the
+    label is `app-<id>`, or no window opens.
+  - **EDGE:** a second open focuses the existing window; closing/re-opening still copies nothing.
+
+- [ ] **F-13.9 (R-2.2a) [live]** — with `broken-no-manifest`, `broken-entry` and `reserved-path` present, read
+  every `settings-addon-folder-invalid` row and the `get` JSON.
+  - **EXPECT:** one row per invalid folder naming the FOLDER plus one of the frozen 22 codes
+    (`no_manifest`, `entry_missing`, `reserved_path`) plus that code's `detail` as text; `invalidFolders`
+    ordered by folder name ascending and identical across two reads. **REDDENS IF:** a row is missing, a code
+    is outside the 22 (`mod.rs:277-300`), or the detail is the bare code.
+  - **EDGE:** `broken-entry` is `entry_missing`, never `no_manifest`.
+
+- [ ] **F-13.10 (R-2.2b) [live]** — in the SAME read as F-13.9, open the valid addon app and an in-build app.
+  - **EXPECT:** `qa3503-addon-valid` still lists and still OPENS while the invalid folders are named;
+    `appCount` counts VALID folders only. **REDDENS IF:** one invalid folder aborts the scan or suppresses a
+    valid row.
+  - **EDGE:** fixing a broken folder drops its row and raises `appCount` by one, with no restart.
+
+- [ ] **F-13.11 (R-2.3a) [live + static]** — open `qa3503-addon-probe`; read the child's `ADDON-PROBE …` lines
+  (native accessibility read) + a native capture, and the host serve log for the same requests.
+  - **RE-CUT IN THIS PASS.** The escape leg was first written as a live `fetch` of a traversal. That is **not
+    drivable**: the WHATWG URL parser normalizes `..`/`%2e%2e` out of a path BEFORE the request leaves the
+    document, so no live fetch can deliver a traversal, and a post-normalization miss routes by first path
+    segment instead. The traversal half therefore binds the SANITISER (static), and the live half binds the
+    two legs that are drivable.
+  - **EXPECT (live):** (1) `ADDON-PROBE manifest=refused:…` — a folder app's own `fredo-app.json` is refused
+    (its declaration has no serve route); (2) `ADDON-PROBE control=served:200:ADDON-CONTROL-OK` — the control
+    fetch of `./probe.txt` IS served. **REDDENS IF:** the manifest line shows a SERVED body plus its bytes, or
+    the control line refuses (the instrument then reads, not the product — a FAILED DRIVE, never a PASS).
+  - **EXPECT (static):** the addon arm routes every request through the same sanitiser — quote `route` /
+    `sanitize_relative` (`scheme.rs:189-296`) and their shipped pins, and assert that a path which WOULD
+    resolve to `ADDON-ESCAPE.txt` (the sentinel EXISTS at the addon root, one level above the app folder)
+    yields `Escapes` rather than being joined and served. The sentinel's existence is what makes the pin
+    discriminating. **REDDENS IF:** the sanitiser is absent or bypassed on the addon arm.
+  - **EDGE:** the `crossId` line (a SIBLING app's id path) is a READING only — plan Discussion 1 owns whether
+    `/<other-id>/…` must be refused; do not fail this row on it in either direction.
+
+- [ ] **F-13.12 (R-2.3b) [live]** — create a symlink inside the probe app's folder (in the live copy) pointing
+  at `ADDON-ESCAPE.txt`, re-open or re-read the probe, and read its `link` line.
+  - **EXPECT:** `ADDON-PROBE link=refused:…` while the SAME document's control line still reads `served` — the
+    pair is the discrimination. **REDDENS IF:** the line reads `followed:200:ADDON-ESCAPE-SEEN` (the symlink
+    was followed), or either line is missing.
+  - **PRECONDITION:** record `Get-Item link.txt` showing a reparse point — without it the leg's `refused` is a
+    404 and proves nothing (G-430).
+  - **EDGE / LEVER:** `New-Item -ItemType SymbolicLink` needs Developer Mode or elevation — if unavailable,
+    record this leg `UNVERIFIED` with that reason and the control's reading (G-300), never a PASS.
+
+- [ ] **F-13.13 (R-3.1a) [live]** — open the launcher with the addon root configured; read every badge and
+  accessible name.
+  - **EXPECT:** one entry per in-build id (the seven of F-13.5) with `app-source-badge-in-build`, one per
+    third-party app with `app-source-badge-third-party`; the third-party count equals installed packages plus
+    valid addon folders (quote both counts); each badge is a WORDED label; and because both tile types carry an
+    `aria-label` that MASKS their subtree, each entry's composed accessible name ALSO carries its class
+    (`"<displayName>, in-build app"` / `"<displayName>, third-party app"`, development clause retained third).
+    **REDDENS IF:** an in-build id is missing, a badge is absent, a count is short/over, the class is
+    colour-only, or an accessible name omits its class.
+  - **EDGE:** `LauncherAppGrid.tsx:97`'s `aria-label="Applications"` is a RETAINED class-neutral control. The
+    shipped name pins (the tile's `getByRole('button', { name: '<displayName>' })` class and the grid's
+    `aria-label={feature.name}` pins) are re-cut by ST-3 in the SAME capsule (G-473) — assert the NEW composed
+    name and quote the re-cut pins.
+
+- [ ] **F-13.14 (R-3.1b) [unit]** — `pnpm --filter @fredo/ui test:run` on
+  `apps/ui/src/shared/app-inventory/__tests__/`.
+  - **EXPECT:** output set equals the two inputs' union; order is in-build (registration order, deduped) then
+    third-party by id ascending; `sourceClass` ∈ the two literals; `origin` present iff third-party, an
+    ABSENT key otherwise. **REDDENS IF:** a member is invented/dropped, `origin:null` is emitted, or an
+    in-build id appears twice.
+  - **EDGE:** an empty third-party input yields exactly the in-build entries.
+
+- [ ] **F-13.15 (R-3.2) [live]** — with `reserved-id/` (id `terminal`) in the addon root, read the inventory,
+  the invalid rows and `get`.
+  - **EXPECT:** the folder is named refused with `id_reserved`; EXACTLY ONE `terminal` entry exists, class
+    `in-build`, opening `app-terminal`. **REDDENS IF:** two `terminal` entries exist, or the addon `terminal`
+    opens anything.
+  - **EDGE:** repeat with `settings` and `mission-monitor` — all seven `RESERVED_APP_IDS` (`manifest.rs:103-111`).
+
+- [ ] **F-13.16 (R-3.3) [live]** — `conflict-a/` and `conflict-z/` both declare id `qa3503-conflict`.
+  - **EXPECT:** EXACTLY ONE inventory entry for the id, and `settings-addon-folder-conflict` names the id and
+    BOTH folder names with `picked:"conflict-a"` (code-unit-first). **REDDENS IF:** two entries, no conflict
+    row, or the other folder is picked.
+  - **EDGE:** two reads of an unchanged folder set give the same `picked`. An addon id equal to an INSTALLED
+    package's id resolves to the registry — one entry reading `origin:"installed"`.
+
+- [ ] **F-13.17 (R-3.4a) [live]** — activate one in-build entry and one third-party entry FROM THE LAUNCHER.
+  - **EXPECT:** the in-build entry opens `app-<id>` and NO `installed-` window; the third-party entry renders
+    `third-party-warning-dialog` and opens `installed-<id>` only after acknowledgement. **REDDENS IF:** a
+    third-party entry opens an `app-<id>` window or opens without the gate.
+  - **EDGE:** the two window classes are a security posture — expecting ONE backend command is wrong.
+
+- [ ] **F-13.18 (R-3.4b) [static]** — grep `apps/ui/src` for `openAppInOwnWindow` and `openInstalledApp` and
+  their call sites.
+  - **EXPECT:** exactly ONE call site each, both inside `apps/ui/src/shared/app-inventory/appInventory.ts`;
+    no component imports either directly. **REDDENS IF:** a second call site exists.
+  - **EDGE:** quote both sites and the file list (G-524).
+
+- [ ] **F-13.19 (R-4.1) [live]** — delete the acknowledgement store (re-arm), then open the addon app FROM THE
+  LAUNCHER: decline first, then acknowledge.
+  - **EXPECT:** `acknowledgement_required` and NO window built — `third-party-warning-dialog` renders,
+    declining renders `launcher-installed-app-open-declined`, `tauri_manage_window list` shows no
+    `installed-qa3503-addon-valid`; after acknowledging the window opens with no second dialog; the DIRECT
+    call returns the same outcome. **REDDENS IF:** a window is built without an acknowledgement (the silent
+    window), or an acknowledged id re-prompts.
+  - **MANDATORY CONTROL:** the identical sequence against a zip-installed app fires the gate identically
+    (the addon arm carries no bypass). Acknowledging A does not enable B (per-id store).
+
+- [ ] **F-13.20 (R-4.2) [live]** — open `qa3503-addon-probe` (acknowledged) and read its `ADDON-PROBE` lines:
+  a declared-table read, an undeclared action, and a declared `high-risk.*` capability with no consent.
+  - **EXPECT:** the declared read resolves; the undeclared action is refused `action_not_declared` with its
+    fixed detail verbatim; the high-risk invoke is `consent_required` and, after consent in the pane,
+    resolves — exactly as for an installed package. **REDDENS IF:** the declared read is refused (the addon
+    arm lost the tier), an undeclared/high-risk call resolves (extra reach), or a detail is missing.
+  - **EDGE:** the probe speaks only through the host-injected `window.__FREDO_INSTALLED__` shim
+    (`scheme.rs:601`, `:676`); a raw-command probe is testing the ACL (F-7.10), not this row.
+
+- [ ] **F-13.21 (R-4.3) [static]** — parse every `apps/tauri/src-tauri/capabilities/*.json` with a
+  `windows`/`webviews` matcher; read the label minting site.
+  - **EXPECT:** exactly one file matches `installed-*`, its `permissions` is exactly
+    `["allow-installed-app-invoke"]`, no `core:*`; the addon window's label is `installed-<id>` — the SAME
+    prefix, so one capability covers both sources. **REDDENS IF:** a second file/permission matches, the addon
+    arm mints another prefix, or a `core:*` appears.
+  - **CONTROL:** the same parse on a tree with a changed addon label prefix finds ZERO matches.
+
+- [ ] **F-13.22 (R-4.4a/b) [static]** — quote and judge the sentences in `docs/SECURITY.md`,
+  `docs/authoring-applications.md` and `docs/ARCHITECTURE.md`.
+  - **EXPECT:** `[NEW]` the three positive trust premises (user-managed folder → no whole-file hash pin exists
+    and none is claimed; what IS enforced is confinement + single-root + re-validated declaration failing
+    closed; no file-writing capability, so an app cannot rewrite its own declaration); `in-build` vs
+    `third-party` vocabulary in all three, with the retired spellings gone and internal identifiers RETAINED.
+    **REDDENS IF:** a doc claims a verification/hash/signature property that does not exist, calls the folder
+    source verified, or renames an internal identifier.
+  - **EDGE:** a re-cut is a REWRITE of the falsified sentence, never an appended note (G-555). Quote each
+    sentence + its polarity (G-178).
+
+- [ ] **F-13.23 (R-4.5a/b) [static + unit]** — `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml
+  --lib --locked` (disclose a `nextest` substitution) and digest the capability file.
+  - **EXPECT:** the two ADDITIVE assertions exist and are green — the addon arm resolves through the addon
+    root alone and reads no `record.json`; a folder app's window is built at `WebviewUrl::External` — each
+    with a control that reddens on removal with its expected collateral; `capabilities/installed-app-commands.json`
+    is BYTE-IDENTICAL (quote both digests) and the exact-set pins (`capability_guard.rs:516-563`) are
+    unmodified. **REDDENS IF:** an assertion is absent, a control does not redden, or that file shows any diff.
+  - **EDGE:** quote each assertion title VERBATIM (G-419) and the executed count.
+
+- [ ] **F-13.24 (R-5.1a) [live]** — with `qa3503-addon-valid` and `qa3503-addon-second` listed, delete the
+  first's folder, re-read, then restore it and re-read.
+  - **EXPECT:** the deleted app disappears on the next read; the other addon app, all seven in-build entries
+    and every installed package are unchanged; restoring brings it back with no restart. **REDDENS IF:** it
+    lingers (cached scan) or other rows change.
+  - **EDGE:** no restart between reads — the folder is resolved per call.
+
+- [ ] **F-13.25 (R-5.1b) [live]** — clear the addon folder, re-read; then point at `addon-live/other` (one valid
+  app) and re-read.
+  - **EXPECT:** after clear, zero addon apps and unchanged in-build/installed rows; after the change, exactly
+    that one app appears and the cleared folder's apps stay gone. **REDDENS IF:** a cleared folder still lists
+    its apps, or installed packages drop/duplicate.
+  - **EDGE:** pointing at an EMPTY folder yields the `empty` state with in-build apps intact.
+
+- [ ] **F-13.26 (R-5.2a) [live]** — open an acknowledged addon app, then `addon_folder_set` to the other folder
+  and `clearAddonFolder`; list windows after each.
+  - **EXPECT:** the open addon app's window CLOSES as part of the change and no window of an id that still
+    resolves is touched; no crash, no orphan. **REDDENS IF:** the window stays open over bytes that are gone,
+    or a resolving app's window is closed too.
+  - **EDGE:** an id that MOVED to the other folder still resolves — record the shipped outcome, do not fail it
+    either way (the clause is determinism).
+
+- [ ] **F-13.27 (R-5.2b) [live]** — open `qa3503-addon-poll`, delete its folder OUTSIDE Fredo, wait ≤ 10 s, then
+  read the child's rendered text, the host serve log, and `installed_app_open`.
+  - **EXPECT:** `ADDON-POLL … fetch=ok` flips to `refused` and never returns to `ok`; no SERVED log line for
+    that path after the deletion; `installed_app_open` now returns the typed `id_not_installed`; the child does
+    not crash and the host is interactive. **REDDENS IF:** the poll keeps reading `ok` (a stale buffer served
+    from missing bytes), a served line appears, or the child/host dies.
+  - **EDGE:** read BOTH channels (child line + host log) so one instrument cannot carry the row (G-500); a
+    surviving sibling app keeps polling `ok` in the same round (the control).
+
+- [ ] **F-13.28 (N-3) [static + live]** — read `lib.rs`'s `builder.setup(|app| { … })` closure; with an addon
+  folder configured and ≥1 valid addon app and NONE opened, list windows and grep the current boot's log for
+  `fredoapp` BEFORE the first read.
+  - **EXPECT:** the setup closure carries zero addon-addressing tokens (`installed-apps-addon-folder`,
+    `ADDON_FOLDER`, `read_addon_folder`, `scan_addon_apps`); zero `installed-` labels and zero `fredoapp` lines
+    before the first read. **REDDENS IF:** the closure addresses the addon document, or a window/serve line
+    precedes any read.
+  - **EDGE / CONTROL:** after the first read, ≥1 token appears — a zero that never becomes non-zero is a dead
+    instrument, not a pass.
+
+- [ ] **F-13.29 (A11Y-FOCUS) [live]** — explicit focus action (G-629) on EVERY control this spec adds, then
+  read the focused control's computed ring in BOTH presets. TWO shipped mechanisms, one per control:
+  - (i) the pane's `Button`s (`settings-addon-folder-choose`, `settings-addon-folder-clear`) — the Chakra
+    `button` RECIPE layer, `theme.recipes.button.base.focusRingColor = 'accent.focusRing'`
+    (`apps/ui/src/app/theme/system.ts:182-199`, variant mapping `:377`/`:399`) →
+    `--focus-ring-color: var(--chakra-colors-accent\.focus-ring)` → `var(--accent-strong)`;
+  - (ii) the launcher tiles — `chakra.button` with their OWN `&:focus-visible { outline: '2px solid
+    var(--accent-primary)' }` (`LauncherInstalledAppsSection.tsx:354-359`) → `var(--accent-primary)`.
+  - **EXPECT:** each scored control's ring resolves ITS token (`--accent-strong` for the recipe controls,
+    `--accent-primary` for the tiles) in both presets, and is NOT the stock `colors.colorPalette.focusRing`
+    grey `#a1a1aa`. Row definition single-sourced in the QA playbook ("Perceptual a11y rows"), referenced by
+    id — not restated here (AC4). **REDDENS IF:** either control resolves the stock grey in either preset, no
+    visible ring is computed, or the row scores only the base-layer `:focus-visible` declaration.
+  - **EDGE:** the two rings are shipped and deliberately NOT unified, so a row asserting ONE token for both
+    fails a correct implementation — name the control. Focus RETURN after a dismissed picker and after Clear
+    (whose control just unmounted) goes back to Choose/Change: assert the focused element, never a Tab
+    traversal.
+
+- [ ] **F-13.30 (A11Y-REDUCED-MOTION) [live]** — per the playbook's row definition (referenced by id): read the
+  loaded CSSOM under `(prefers-reduced-motion: reduce)` for the suppression covering every animation/transition
+  this spec introduces, OR the static/unit pin the owning sub-task ships. The landed design declares a
+  `_motionReduce` counterpart for EVERY added transition, using the shipped Dialog idiom
+  (`ThirdPartyWarningDialog.tsx:154`) — that idiom is the pin.
+  - **EXPECT:** the loaded CSSOM carries the suppression for every introduced animation/transition, or the
+    owning sub-task's pin (the `_motionReduce` counterpart idiom) suppresses/no-ops them — name and quote it.
+    **REDDENS IF:** the surface animates under the reduce rule with NO suppression in the loaded CSSOM and no pin.
+  - **EDGE:** the live flip is undrivable (no media-emulation lever) — the judgement is the CSSOM + the pin. The
+    added transitions are the 150 ms `background-color`/`border-color`/`transform` pair plus `_active`
+    translateY(1px) on the launcher tiles and the Skeleton→row swap; no state change may REQUIRE motion.
+
+- [ ] **F-13.31 (A11Y-TARGET-SIZE) [live]** — `getBoundingClientRect` once on each interactive element this spec
+  adds (the pane's Choose/Change and Clear controls).
+  - **EXPECT:** each measures ≥ 24×24 CSS px — the design gives the two new `Button`s explicit
+    `minH="44px"`/`minW="44px"` because the pane's shipped `size="sm"` Buttons do NOT, so the floor is a real
+    requirement here. The class badge is NOT a control and is NOT scored; a decorative non-interactive element of
+    the same size must NOT fail. Row definition single-sourced in the QA playbook — referenced by id (AC5).
+    **REDDENS IF:** any new interactive control measures below 24×24.
+  - **EDGE:** G-235 — the PRE-EXISTING install / load-development / turn-off / remove controls are the pre-change
+    CONTROL set and are NOT re-scored. Theme-independent, one measurement; quote the rect.
+
+- [ ] **F-13.32 (pin) [live]** — `[pin]` the pinned design direction **Plain Ledger** — *"the settings block
+  states the folder's condition in plain words, and the launcher is one list in which every entry carries its
+  class"*, `derived from: InstalledAppsSettings.tsx:756-1164` + `InstalledAppModeBadge.tsx:54-88` — rendered on
+  the addon-folder surface.
+  - **EXPECT (trait 1, plain words):** in the `missing`, `unreadable` and `empty` worlds the block renders the
+    design's plain condition sentences ("There is nothing at this path now. …", "Fredo can't read this folder. …",
+    "This folder has no folders inside it. …") with NO refusal code and NO amber/#3463 disclosure treatment.
+  - **EXPECT (trait 2, one list, every entry carries its class):** on the launcher EVERY entry of BOTH bands
+    carries its class — the worded badge (`app-source-badge-in-build` / `app-source-badge-third-party`) AND the
+    class inside that entry's composed accessible name. **REDDENS IF:** a condition renders as a refusal code or
+    in the amber disclosure hue; any entry lacks a badge; a badge's class is colour-only (an unlabelled dot); or
+    an entry's accessible name omits its class.
+  - **EDGE:** the badge is deliberately NOT painted on the pane's own rows (one class on screen there) — do not
+    fail the pane for that. Greyscale render: the class must survive it (word, not hue). A generic row a default
+    Chakra badge/divider would pass is not this row — the `fails if:` clauses discriminate.
+
+- [ ] **F-13.33 (R-4.4 copy) [static] — COPY-TRUE (COPY-1, COPY-4, COPY-6).** Quote each claim in its doc(s) and
+  judge that the doc ASSERTS it.
+  - **EXPECT:** COPY-1 (`docs/SECURITY.md` + `docs/authoring-applications.md` + `docs/ARCHITECTURE.md`): an
+    addon-folder app is third-party — served only from its own folder inside the addon folder, must declare what
+    it needs and is refused the rest until allowed, its window reaches exactly one command, so reading from a
+    folder grants no MORE reach than an installed package. COPY-4 (authoring): a folder app's identity is the
+    manifest `id`; only DIRECT subfolders are read; a reserved id is refused and not listed. COPY-6 (`docs/FAQ.md`
+    + `docs/ARCHITECTURE.md`): one app list shows every app Fredo offers, each labelled in-build or third-party,
+    both opened the same way — as a USER-observation claim, not a mechanism claim.
+  - **REDDENS IF:** a doc omits a claim, states its negation, or (COPY-6) writes the user claim as a mechanism
+    claim. Quote each sentence + its polarity + the section anchor (G-178). "no MORE reach" must not be softened
+    into "no reach".
+
+- [ ] **F-13.34 (R-4.4 copy) [static] — COPY-FALSE (COPY-2, COPY-3, COPY-5, COPY-7).** Prove each FALSE claim is
+  ABSENT from the user-facing docs, with a non-vacuity control.
+  - **EXPECT:** COPY-2 absent (no per-file integrity checking claimed for the addon folder); COPY-3 absent (no
+    claim that the two CLASSES differ only in which folder they are read from — the true statement is about how
+    you ADD them by hand); COPY-5 absent (no deep/recursive scan, no following shortcuts); COPY-7 absent (no doc
+    places addon-folder apps under "Installed apps").
+  - **REDDENS IF:** any of the four appears in a user-facing doc. Each absence is a literal search with a control
+    in which the phrase IS injected into a scratch copy and the same search finds it (G-430/G-445). The
+    pipeline-internal and archived hits are dispositioned in the Domain Model — out of scope.
+
+### Pass / fail criteria (ADD to the parent suite's list — do not replace it)
+
+The parent suite's criteria apply unchanged. For this group: a PASS requires the child's rendered text (or the
+`main` DOM read) PLUS the host-side corroboration named in the row (serve log, window list, or the store read);
+a window/JSON read that is stale relative to the folder mutation is a FAIL of that row. Rows that cannot run
+are `UNVERIFIED` with the reason.
