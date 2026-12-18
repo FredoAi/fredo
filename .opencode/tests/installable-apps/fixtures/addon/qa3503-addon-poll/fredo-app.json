@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-addon-poll",
+  "displayName": "QA3503 Addon Poll",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "Spec 3503 addon-folder fixture: re-fetches one file inside its own folder every two seconds and renders the outcome, so deleting the folder OUTSIDE Fredo while the app is open is observable as a flip from ok to refused rather than a stale serve."
+}
