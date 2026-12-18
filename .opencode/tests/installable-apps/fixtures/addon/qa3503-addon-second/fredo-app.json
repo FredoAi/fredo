@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "id": "qa3503-addon-second",
+  "displayName": "QA3503 Addon Second",
+  "version": "1.0.0",
+  "engines": {
+    "fredo": ">=0.0.0"
+  },
+  "entry": {
+    "document": "index.html",
+    "module": "main.js"
+  },
+  "description": "Spec 3503 addon-folder fixture: the second valid app, present so a removal or a folder change can be shown to leave its neighbour (and every in-build app) untouched."
+}
