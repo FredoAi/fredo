@@ -136,3 +136,39 @@ S-12.1…S-12.4 all PASS on the spec tip, in addition to the parent S-1…S-10 a
 A failing S-12.1 blocks the whole `## #3241` functional group — the marking rows all need a working
 dev-load path; record the failing step and mark them `UNVERIFIED (blocked by S-12.1)` rather than
 driving them against a broken load.
+
+## #3503 smoke (the addon folder source + the one app inventory)
+
+> Ids are **PROVISIONAL** (`S-13.1` … `S-13.4`), reserved after reading this file's tail (`S-12.4`) at
+> `ba1f2180` (G-549). The live addon root is `.opencode/tmp/3503/addon-live/apps/` (a copy of the committed
+> `fixtures/addon/` tree).
+
+- [ ] **S-13.1 — the pane renders the addon region and the registry, console clean.** On `main`, open Settings →
+  Installed applications and read the pane.
+  - EXPECT: `settings-addon-folder-choose`, `settings-addon-folder-clear`, `settings-addon-folder-path` and
+    `settings-addon-folder-state` all render; the registry list still renders; no `Error:`/`Uncaught`/
+    `Maximum update depth exceeded` in `tauri_read_logs(source="console", lines=50)` before or after.
+  - EDGE: an absent addon region (a bare pane) is the pre-change behaviour — record it as the discrimination
+    for F-13.1, not an env wedge.
+
+- [ ] **S-13.2 — configure the addon root and see both classes in one list.** From `main`,
+  `installed_apps_addon_folder_set{folderPath:"<abs>/.opencode/tmp/3503/addon-live/apps"}`; then open the
+  launcher.
+  - EXPECT: `installed_apps_addon_folder_get` reads `state:"ok"` with the absolute path and `appCount ≥ 2`; the
+    launcher shows the addon apps with `app-source-badge-third-party` AND the seven in-build ids with
+    `app-source-badge-in-build`. Quote both counts.
+  - EDGE: an addon app absent while its sibling apps are present means the addon arm is not reading the
+    configured root — record it, do not read it as an empty folder.
+
+- [ ] **S-13.3 — the core addon path in one pass.** Activate an addon entry → decline the dialog once → activate
+  again → acknowledge → confirm the window → close it → re-activate it.
+  - EXPECT: the first activation builds NO window (`tauri_manage_window list` unchanged) and renders
+    `launcher-installed-app-open-declined` on decline; after acknowledging, an `installed-<id>` window exists
+    with the app's own UI and `<FREDO_DATA_DIR>/installed-apps/<id>/` does NOT exist; closing removes the label;
+    re-activating renders it again. No console error.
+  - EDGE: a window created BEFORE the acknowledgement is the silent-window defect — record it as the
+    discrimination for F-13.19, never a pass.
+
+- [ ] **S-13.4 — both build gates green.** `pnpm --filter @fredo/ui build` ⇒ `EXITCODE=0`;
+  `cargo check --locked` (from `apps/tauri/src-tauri`) ⇒ `EXITCODE=0` with zero `warning:` lines. Use
+  `run-exitcode.ps1 -Command "<cmd>"`.
