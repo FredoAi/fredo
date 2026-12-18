@@ -85,3 +85,13 @@ record that owns it — read the record for the full case before ruling on a nov
   sandbox emitted. Everything else — the grantor's argument, the pin's existence — is
   consistency. An audit that compares argument to pin and stops has compared one role with
   itself.
+- **A receipt you cannot open is UNRESOLVED, not credited (G-415, #3497).** A citation to a file that
+  a later governed step overwrote — an environment log replaced by the round's own restart, an output
+  tree a build regenerated — is not a weaker reading, it is no reading: rule the citation unresolved
+  and say which medium replaced it, so the gap lands on the retention item (routed in the round's
+  machine batch) rather than on the product. The same discipline settles the two read gaps this role
+  reports most often: a tree-identity verb absent from your own allowlist has a sanctioned substitute
+  (the no-patch format read plus a diff stat), and where you cannot reproduce a live row yourself,
+  name the substitute you used and the reading's strength instead of reporting the absence as a
+  blocker — a routed gap is evidence the role cannot take the reading, never that the reading is
+  absent (G-598's per-verb duty).
