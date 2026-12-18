@@ -23,6 +23,24 @@ be driven: the real window label, the real test id, the real constant, the route
 can reach. A route that closes a window by a label the app never renders is a silent no-op; a
 precondition the round's own quit verb destroys can only block or be improvised.
 
+**Origin of the premise (G-651 — and the machine table's shape).** A row's expected value is a claim
+about whatever produces the reading. The row contract is the machine's FOUR columns —
+`REQ | Test case | Expected outcome | fails if:` — with the evidence class carried INSIDE the last
+cell (`Class: live|seam|structural`), never as a fifth column: the plan template and the artifacts
+doc define the four-column form, and no committed check reads a class cell on its own. Before the row
+binds, ask where its premise came from. Where the row rests on the behaviour of something the slice
+CONSUMES rather than owns — a disclosure said to unmount, a load call said to reject, an error or
+loading flag said to exist, a host member a drive step says it can replace — the premise is read in
+that subject: its own committed test first, its source next, and a live property read for anything a
+drive step patches. One round paid for all three of those in a single spec: a closure row built on a
+prop NAME instead of the primitive's own test (the content was mounted-and-hidden, and the
+primitive's suite pinned exactly that), a load-error row built on a call that cannot reject (the
+failure was destroyed one layer below the store, so a failed read silently rendered defaults), and an
+immediacy control whose drive step replaced a host member that is neither writable nor configurable,
+which made the control leg vacuous while it read green. A drive step is therefore a claim about its
+subject's properties too: state the property and read it, or record the leg as unable to
+discriminate.
+
 **Resting state (G-648).** A row that needs a subsystem quiet or inactive does not get that state
 from a fresh boot. Read the shipped startup path first: an auto-start, a restored session or a
 background initialiser can move the subsystem out of the resting state within seconds of launch, and
