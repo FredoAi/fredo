@@ -1,25 +1,44 @@
 /**
- * Spec #3195 ST-2 — IngestAutostartSettings (Settings → Background capture).
+ * Spec #3497 ST-2 — IngestAutostartSettings (Settings → Background capture) on
+ * the shared section design language (#3471 primitives).
  *
  * The pane renders TWO independent subjects and the suite keeps them apart:
  *
  *   CAPTURE  — `settings-ingest-capture-status` + `settings-ingest-capture-detail`,
  *              derived from the `stream_health` read (running / not running /
  *              unavailable). It may never be derived from the login entry, and
- *              an unreadable probe may never render a stopped claim (AC4).
+ *              an unreadable probe may never render a stopped claim.
  *   ENTRY    — the switch's `checked` state + `settings-ingest-autostart-timing`
- *              (steady on/off, applying, just-set, error, unavailable, stale).
+ *              (steady on/off, applying, just-set, unavailable).
+ *
+ * Re-cut for #3497 ST-2 (the composition moved onto the shared primitives):
+ *   - the loading surface is the shared `SettingsLoadingSkeleton`
+ *     (`settings-ingest-loading`); the bespoke
+ *     `settings-ingest-autostart-toggle-skeleton` is RETIRED — its assertion is
+ *     INVERTED to the new hook + an absence pin (the capability it covered is
+ *     retained);
+ *   - the toggle is a `SettingsSettingRow` (catalogue anchor
+ *     `settings-ingest-autostart-toggle`); its help is the row description with
+ *     the retained `settings-ingest-autostart-help` hook;
+ *   - the ONE live region is the shared `SettingsStatusRegion`
+ *     (`settings-ingest-status`); the hand-rolled visible `role="status"` wrapper
+ *     is gone;
+ *   - the write failure renders on the row's error line
+ *     (`settings-ingest-autostart-error`), not in the timing slot;
+ *   - the platform-unavailable arm is the neutral `settings-ingest-unavailable`
+ *     `SettingsEmptyState` (the timing line is the one testid absent there);
+ *   - the duplicate `Background capture` `<h3>` is gone: the shell owns the
+ *     heading and the section renders `settings-ingest-section-description`.
  *
  * Covered states: loading / running / not running (generic) / not running
  * (typed `addrInUse` with receiver+port, both receivers) / unavailable /
  * applying / toggle error / stale entry / steady-poll (no region churn).
  *
- * Also pinned: ONE `role="status"` with `aria-atomic="true"`, `CAPTURE_SCOPE`
- * present in every state and OUTSIDE that region, the two NEW testids, and the
- * ABSENCE of the retired ids (`settings-ingest-autostart-status`,
- * `settings-ingest-daemon-status`) and of every retired string — a passing
- * "Running" assertion that still renders the retired On/Off capture line would
- * be a false PASS (this suite's whole reason for existing).
+ * Also pinned: ONE `settings-ingest-status` live region (polite/atomic),
+ * `CAPTURE_SCOPE` present in every state and OUTSIDE that region, the retained
+ * hooks, and the ABSENCE of the retired ids
+ * (`settings-ingest-autostart-status`, `settings-ingest-daemon-status`,
+ * `settings-ingest-autostart-toggle-skeleton`) and of every retired string.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -47,7 +66,7 @@ import { IngestAutostartSettings } from '../IngestAutostartSettings';
 
 const invokeMock = vi.mocked(adapterBridge.invoke);
 
-// ── Exact copy (UI/UX §2 copy table — verbatim; A-1 governs) ─────────────────
+// ── Exact copy (UI/UX §3 copy table — verbatim; A-1 governs) ─────────────────
 
 const SECTION_TITLE = 'Background capture';
 const SECTION_HELP = 'Capture agent activity even when no Fredo window is open.';
@@ -67,6 +86,20 @@ const DETAIL_UNAVAILABLE = 'The login item is available on Windows only for now.
 const APPLYING = 'Applying…';
 const ERROR_PREFIX = 'Could not update background capture:';
 const A11Y_LABEL = 'Start background capture when I sign in';
+const TOGGLE_HELP =
+  'Fredo starts without a window when you sign in and stays in the notification area until you quit it.';
+
+const SECTION_ID = 'settings-ingest-autostart-section';
+const DESCRIPTION_ID = 'settings-ingest-section-description';
+const TOGGLE_ID = 'settings-ingest-autostart-toggle';
+const HELP_ID = 'settings-ingest-autostart-help';
+const TIMING_ID = 'settings-ingest-autostart-timing';
+const LOADING_ID = 'settings-ingest-loading';
+const REGION_ID = 'settings-ingest-status';
+const UNAVAILABLE_ID = 'settings-ingest-unavailable';
+const ERROR_ID = 'settings-ingest-autostart-error';
+const CAPTURE_STATUS_ID = 'settings-ingest-capture-status';
+const CAPTURE_DETAIL_ID = 'settings-ingest-capture-detail';
 
 function ingestDetail(receiver: 'gRPC' | 'HTTP', port: number): string {
   return `Capture is not receiving agent activity: the ${receiver} telemetry receiver on port ${port} could not start.`;
@@ -182,19 +215,19 @@ function wire(options: WireOptions): void {
 }
 
 function section(): HTMLElement {
-  return screen.getByTestId('settings-ingest-autostart-section');
+  return screen.getByTestId(SECTION_ID);
 }
 
 function region(): HTMLElement {
-  return screen.getByRole('status');
+  return screen.getByTestId(REGION_ID);
 }
 
 function captureWordLine(): HTMLElement {
-  return screen.getByTestId('settings-ingest-capture-status');
+  return screen.getByTestId(CAPTURE_STATUS_ID);
 }
 
 function captureDetailEl(): HTMLElement | null {
-  return screen.queryByTestId('settings-ingest-capture-detail');
+  return screen.queryByTestId(CAPTURE_DETAIL_ID);
 }
 
 function captureDetailText(): string | null {
@@ -206,11 +239,11 @@ function scopeEl(): HTMLElement {
 }
 
 function timing(): HTMLElement {
-  return screen.getByTestId('settings-ingest-autostart-timing');
+  return screen.getByTestId(TIMING_ID);
 }
 
 function toggleInput(): HTMLInputElement {
-  const input = screen.getByTestId('settings-ingest-autostart-toggle').querySelector('input');
+  const input = screen.getByTestId(TOGGLE_ID).querySelector('input');
   if (!input) throw new Error('switch input not found');
   return input as HTMLInputElement;
 }
@@ -245,12 +278,18 @@ function expectNoRetiredCopy(): void {
   }
 }
 
-/** The two retired test ids must be absent from the whole document. */
+/** The retired test ids must be absent from the whole document. */
 function expectRetiredIdsAbsent(): void {
   expect(screen.queryByTestId('settings-ingest-autostart-status')).toBeNull();
   expect(document.querySelector('[data-testid="settings-ingest-autostart-status"]')).toBeNull();
   expect(screen.queryByTestId('settings-ingest-daemon-status')).toBeNull();
   expect(document.querySelector('[data-testid="settings-ingest-daemon-status"]')).toBeNull();
+  // #3497 ST-2 — the bespoke loading pill is RETIRED (replaced by the shared
+  // skeleton); the assertion is INVERTED, not annotated (G-526).
+  expect(screen.queryByTestId('settings-ingest-autostart-toggle-skeleton')).toBeNull();
+  expect(
+    document.querySelector('[data-testid="settings-ingest-autostart-toggle-skeleton"]'),
+  ).toBeNull();
 }
 
 beforeEach(() => {
@@ -259,31 +298,60 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe('#3195 ST-2 — Settings → Background capture', () => {
-  it('renders placeholders while both reads are in flight and never guesses a word', () => {
+describe('#3497 ST-2 — Settings → Background capture (shared section language)', () => {
+  it('composes the shared section: description-only header, two groups, no duplicate heading', async () => {
+    wire({ get: OFF_VIEW, health: HEALTHY });
+    renderWithChakra(<IngestAutostartSettings />);
+    await screen.findByText(CAPTURE_RUNNING);
+
+    // The shell owns the `<h2>`; the section renders ONLY the description line
+    // and NO title element (the `variant="description-only"` branch).
+    expect(screen.getByTestId(DESCRIPTION_ID)).toHaveTextContent(SECTION_HELP);
+    expect(screen.queryByTestId('settings-section-title')).toBeNull();
+    // No duplicate `Background capture` heading inside the section (REQ-1.2).
+    expect(screen.queryByRole('heading', { name: SECTION_TITLE })).toBeNull();
+    expect(section().textContent ?? '').not.toContain(SECTION_TITLE);
+
+    // Two shared groups, in the copy-contract order.
+    expect(screen.getByTestId('ingest-group-capture')).toBeInTheDocument();
+    expect(screen.getByTestId('ingest-group-startup')).toBeInTheDocument();
+
+    // The catalogue anchor + the retained help hook live on the shared row.
+    expect(screen.getByTestId(TOGGLE_ID)).toBeInTheDocument();
+    const help = screen.getByTestId(HELP_ID);
+    expect(help).toHaveTextContent(TOGGLE_HELP);
+    expect(toggleInput()).toHaveAttribute('aria-describedby', `${HELP_ID} ${TIMING_ID}`);
+  });
+
+  it('renders the shared loading skeleton (never a guessed word) while the reads are in flight', () => {
     invokeMock.mockImplementation(() => new Promise(() => {}));
     renderWithChakra(<IngestAutostartSettings />);
 
     expect(section()).toBeInTheDocument();
-    expect(screen.getByTestId('settings-ingest-autostart-toggle-skeleton')).toBeInTheDocument();
-    expect(screen.queryByTestId('settings-ingest-autostart-toggle')).toBeNull();
+    // The loading surface is the shared skeleton under the NEW hook.
+    const skeleton = screen.getByTestId(LOADING_ID);
+    expect(skeleton).toBeInTheDocument();
+    expect(skeleton).toHaveAttribute('role', 'status');
+    expect(skeleton).toHaveAttribute('aria-busy', 'true');
 
-    // The capture block exists and is EMPTY — a placeholder, never a word.
-    expect(captureWordLine()).toBeInTheDocument();
-    expect(captureWordLine().textContent).toBe('');
-    expect(captureDetailEl()).toBeNull();
-    expect(timing()).toBeInTheDocument();
+    // The retired bespoke pill appears NOWHERE.
+    expectRetiredIdsAbsent();
 
+    // The pane is never blank and no word is guessed before the reads settle.
+    expect(screen.queryByTestId(TOGGLE_ID)).toBeNull();
+    expect(screen.queryByTestId(CAPTURE_STATUS_ID)).toBeNull();
+    expect(screen.queryByTestId(TIMING_ID)).toBeNull();
     expect(screen.queryByText(CAPTURE_RUNNING)).toBeNull();
     expect(screen.queryByText(CAPTURE_NOT_RUNNING)).toBeNull();
     expect(screen.queryByText(CAPTURE_UNAVAILABLE)).toBeNull();
 
-    // Busy holds the region while the FIRST read is unresolved.
-    expect(region()).toHaveAttribute('aria-busy', 'true');
-
-    // The scope sentence is present from the first frame and OUTSIDE the region.
-    expect(scopeEl()).toBeInTheDocument();
-    expect(region().contains(scopeEl())).toBe(false);
+    // The ONE live region is mounted and announces NOTHING before a read settles
+    // (G-475 — no state word before its own read resolves).
+    const live = region();
+    expect(live).toHaveAttribute('role', 'status');
+    expect(live).toHaveAttribute('aria-live', 'polite');
+    expect(live).toHaveAttribute('aria-atomic', 'true');
+    expect(live.textContent).toBe('');
   });
 
   it('states capture running and the steady Off login entry, with the scope outside the region', async () => {
@@ -301,27 +369,25 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     expect(timing()).toHaveTextContent(DETAIL_OFF);
     expect(timing()).not.toHaveTextContent('captur');
 
-    expect(section()).toHaveTextContent(SECTION_TITLE);
-    expect(section()).toHaveTextContent(SECTION_HELP);
-
     const input = toggleInput();
     expect(input).toHaveAttribute('type', 'checkbox');
     expect(input).toHaveAccessibleName(A11Y_LABEL);
     expect(input).not.toBeChecked();
     expect(input).not.toBeDisabled();
-    expect(input).toHaveAttribute(
-      'aria-describedby',
-      'settings-ingest-autostart-help settings-ingest-autostart-timing',
-    );
+    expect(input).toHaveAttribute('aria-describedby', `${HELP_ID} ${TIMING_ID}`);
 
-    // Exactly ONE polite atomic live region for the section.
+    // Exactly ONE polite/atomic live region for the section.
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(region()).toHaveAttribute('aria-live', 'polite');
-    expect(region()).toHaveAttribute('aria-atomic', 'true');
-    await waitFor(() => expect(region()).toHaveAttribute('aria-busy', 'false'));
+    const live = region();
+    expect(live).toHaveAttribute('aria-live', 'polite');
+    expect(live).toHaveAttribute('aria-atomic', 'true');
+    expect(live.textContent).toContain(CAPTURE_RUNNING);
 
-    // Scope: present and NOT announced (outside the live region).
+    // Scope: present and NOT announced (a separate element, outside the region).
+    expect(scopeEl()).toBeInTheDocument();
     expect(region().contains(scopeEl())).toBe(false);
+    // The scope sentence is OUTSIDE the announcement path; the region is hidden.
+    expect(region().textContent).not.toContain(CAPTURE_SCOPE);
 
     expectRetiredIdsAbsent();
     expectNoRetiredCopy();
@@ -397,31 +463,32 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     await screen.findByText(CAPTURE_UNAVAILABLE);
     expect(captureWordLine().textContent).toBe(CAPTURE_UNAVAILABLE);
     expect(captureDetailText()).toBe(CAPTURE_UNAVAILABLE_DETAIL);
-    // AC4's negative: an unreadable probe may NEVER read as not running.
+    // The negative: an unreadable probe may NEVER read as not running.
     expect(screen.queryByText(CAPTURE_NOT_RUNNING)).toBeNull();
     expect(section().textContent ?? '').not.toContain(CAPTURE_NOT_RUNNING);
     expectNoRetiredCopy();
   });
 
-  it('renders the unavailable login item while the capture line stays independent', async () => {
+  it('renders the neutral unavailable arm while the capture line stays independent', async () => {
     wire({ get: UNAVAILABLE_VIEW, health: HEALTHY });
     renderWithChakra(<IngestAutostartSettings />);
 
-    await screen.findByText(DETAIL_UNAVAILABLE);
+    // The neutral empty block carries the shipped sentence — NOT an error.
+    const empty = await screen.findByTestId(UNAVAILABLE_ID);
+    expect(empty).toHaveTextContent(DETAIL_UNAVAILABLE);
     // Capture is platform-independent: it still reports running.
     await screen.findByText(CAPTURE_RUNNING);
     expect(captureWordLine().textContent).toBe(CAPTURE_RUNNING);
-    // The login-item limitation makes no capture claim (A-1): the retired
-    // "still captures while…" clause is gone entirely.
-    expect(timing()).not.toHaveTextContent('captur');
-    expect(timing()).not.toHaveTextContent('Fredo');
+    // `settings-ingest-autostart-timing` is the one testid ABSENT in this state.
+    expect(screen.queryByTestId(TIMING_ID)).toBeNull();
+    // Unsupported is not a failure: no error surface, no error copy.
+    expect(screen.queryByTestId(ERROR_ID)).toBeNull();
+    expect(section().textContent ?? '').not.toContain(ERROR_PREFIX);
 
     const input = toggleInput();
     expect(input).not.toBeChecked();
+    // The toggle row stays MOUNTED and disabled (retention).
     expect(input).toBeDisabled();
-    // Unsupported is not a failure: no error styling, no error copy.
-    expect(timing()).not.toHaveTextContent(ERROR_PREFIX);
-    expect(screen.queryByText(/Could not update background capture:/)).toBeNull();
     expectNoRetiredCopy();
   });
 
@@ -448,13 +515,11 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     expect(captureWordLine().textContent).toBe(CAPTURE_RUNNING);
     expect(captureDetailEl()).toBeNull();
     expect(toggleInput()).toBeDisabled();
-    expect(region()).toHaveAttribute('aria-busy', 'true');
 
     resolveSet?.(ON_VIEW);
     expect(await screen.findByText(DETAIL_ON_JUST_SET)).toBeInTheDocument();
     expect(captureWordLine().textContent).toBe(CAPTURE_RUNNING);
     await waitFor(() => expect(toggleInput()).not.toBeDisabled());
-    expect(region()).toHaveAttribute('aria-busy', 'false');
   });
 
   it('shows the just-set Off sentence after the login item is removed', async () => {
@@ -474,7 +539,7 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     expect(captureWordLine().textContent).toBe(CAPTURE_RUNNING);
   });
 
-  it('keeps a toggle error persistent, in the timing slot, with the capture word unchanged', async () => {
+  it('renders a toggle write failure on the row error line, reverting the optimistic switch', async () => {
     wire({ get: OFF_VIEW, set: new Error('reg.exe failed (access denied)'), health: HEALTHY });
     renderWithChakra(<IngestAutostartSettings />);
     await screen.findByText(DETAIL_OFF);
@@ -482,13 +547,18 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     const input = toggleInput();
     fireEvent.click(input);
 
-    expect(await screen.findByText(`${ERROR_PREFIX} reg.exe failed (access denied)`)).toBeInTheDocument();
+    const errLine = await screen.findByTestId(ERROR_ID);
+    expect(errLine).toHaveTextContent(`${ERROR_PREFIX} reg.exe failed (access denied)`);
+    expect(errLine).toHaveAttribute('role', 'alert');
     expect(captureWordLine().textContent).toBe(CAPTURE_RUNNING);
-    expect(timing()).toHaveTextContent(ERROR_PREFIX);
     expect(input).not.toBeChecked();
     await waitFor(() => expect(input).not.toBeDisabled());
     // Persistent — never auto-dismissed.
-    expect(timing()).toHaveTextContent(`${ERROR_PREFIX} reg.exe failed (access denied)`);
+    expect(screen.getByTestId(ERROR_ID)).toHaveTextContent(
+      `${ERROR_PREFIX} reg.exe failed (access denied)`,
+    );
+    // The timing line still states the reverted login-entry truth.
+    expect(timing()).toHaveTextContent(DETAIL_OFF);
     expectRetiredIdsAbsent();
   });
 
@@ -537,7 +607,7 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
     expect(new Set(commands)).toEqual(new Set(['ingest_autostart_get', 'stream_health']));
   });
 
-  it('does not mutate the live region on a steady poll and never flips aria-busy', async () => {
+  it('does not mutate the live region on a steady poll', async () => {
     vi.useFakeTimers();
     try {
       wire({ get: OFF_VIEW, health: HEALTHY });
@@ -546,7 +616,6 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
 
       const settledText = region().textContent;
       expect(settledText).toContain(CAPTURE_RUNNING);
-      expect(region()).toHaveAttribute('aria-busy', 'false');
       const afterMount = countInvokes('stream_health');
       expect(afterMount).toBe(1);
 
@@ -556,7 +625,6 @@ describe('#3195 ST-2 — Settings → Background capture', () => {
         expect(countInvokes('stream_health')).toBe(afterMount + tick + 1);
         // A steady poll mutates nothing in the live region.
         expect(region().textContent).toBe(settledText);
-        expect(region()).toHaveAttribute('aria-busy', 'false');
       }
       unmount();
     } finally {
