@@ -423,7 +423,9 @@ export const IngestAutostartSettings: React.FC = () => {
                 disabled={applying || unavailable}
                 onCheckedChange={(details) => void handleToggle(details.checked)}
                 colorPalette="accent"
-                size="md"
+                size="lg"
+                minH="32px"
+                minW="32px"
                 label={TOGGLE_A11Y_LABEL}
                 flexShrink={0}
               >
@@ -431,7 +433,7 @@ export const IngestAutostartSettings: React.FC = () => {
                   aria-label={TOGGLE_A11Y_LABEL}
                   aria-describedby={unavailable ? HELP_ID : `${HELP_ID} ${TIMING_ID}`}
                 />
-                <Switch.Control />
+                <Switch.Control minH="24px" minW="24px" />
               </Switch.Root>
             </SettingsSettingRow>
 

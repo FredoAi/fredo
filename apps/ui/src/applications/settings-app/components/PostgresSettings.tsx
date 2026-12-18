@@ -539,6 +539,7 @@ export const PostgresSettings: React.FC = () => {
               <SettingsControlField label={PASSWORD_LABEL} description={PASSWORD_HELP}>
                 <Input
                   data-testid="settings-postgres-password"
+                  borderRadius="md"
                   type="password"
                   autoComplete="new-password"
                   placeholder="Enter new password"
@@ -606,6 +607,7 @@ export const PostgresSettings: React.FC = () => {
                   {portMode === 'fixed' ? (
                     <Input
                       data-testid="settings-postgres-port-input"
+                      borderRadius="md"
                       type="number"
                       inputMode="numeric"
                       min={PG_PORT_MIN}
