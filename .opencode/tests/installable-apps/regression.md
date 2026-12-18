@@ -764,3 +764,88 @@ the file:line and the assertion; a live case quotes the observed value._
 - [ ] **R-12.6 — the live refusal surface is unchanged** (the UI files belong to no capsule).
   - **EXPECT:** `apps/ui/src/shared/installed-apps/refusals.ts`, `types.ts`, `RefusalBlocks.tsx` and `apps/ui/src/applications/settings-app/components/InstalledAppsSettings.tsx` carry **no diff attributable to #3240** (state any hunk that belongs to #3144/#3241 and name the spec). The copy sentence `INSTALL_REFUSAL_COPY.manifest_invalid_field` is byte-identical to `main`'s — quote both. `INSTALL_REFUSAL_FAMILY` still maps the code to `package-rejected` and `REFUSAL_FAMILY_STYLE` to the `error` severity, so the four new refusals inherit family/severity with **zero** frontend change (quote the two map entries).
   - **EDGE / FAIL:** a diff in those four files is a **plan misread** to report — the caps arrive under a code whose family, style and sentence already ship. A changed sentence is a **copy change needing PO approval**, never a QA or developer decision (and it would redden F-11.10(b)).
+
+---
+
+## R-13 — the addon source changes nothing that already ships (#3503)
+
+> **Spec #3503 EXTENDS this suite IN PLACE.** These rows are the "must not change" baseline for the
+> addon-folder source and the one app inventory: the registry arm, the installed tier's reach, the
+> frozen vocabularies and the two shipped trust surfaces. Row ids are **PROVISIONAL** (`R-13.1` … `R-13.9`),
+> reserved after reading this file's tail (`R-12.6`) at `ba1f2180` (G-549). A row asserting a NON-CHANGE is
+> carried by an **empty diff over the named sources plus a command control** (G-544).
+
+- [ ] **R-13.1 — the installed tier's reach is still exactly one command, one permission, no `core:*`**
+  (extends **R-1.3** and **R-12.3**; neither is re-cut).
+  - **EXPECT:** a directory listing of `apps/tauri/src-tauri/capabilities/` shows **exactly one** file whose
+    `windows` matches `installed-*` — `installed-app-commands.json` with `permissions: ["allow-installed-app-invoke"]`
+    and no `core:*`; every other capability's `windows` is `["main","terminal","doom","app-*"]` or a strict
+    subset. Quote the per-file matcher result beside each file's `windows` array.
+  - **CONTROL:** the matcher applied to `app-terminal` matches `app-*`, and `installed-x` matches `installed-*`
+    but NOT `app-*` — the two tiers stay separable.
+  - **FAIL:** a NEW capability file, a second permission, or a pattern matching both families. The three addon
+    commands are **built-in-class only** (registered in `lib.rs`, listed in `runtime/command_manifest.rs`,
+    granted in `permissions/app/default.toml`, in NO other capability file).
+
+- [ ] **R-13.2 — every command the spec adds is granted to the built-in class, and the installed tier's
+  capability file is byte-identical** (the command-list/grant chain).
+  - **EXPECT:** `cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked` green on both
+    `runtime::command_manifest::tests` guards — `every_registered_command_is_in_the_manifest` (SUPERSET
+    direction) and `every_registered_command_is_granted_to_the_built_in_windows` (the grant + the four built-in
+    labels). Quote each title VERBATIM (G-419). Then digest `capabilities/installed-app-commands.json` at the
+    pre-change tip and at the tested tip and quote BOTH digests (byte-identical).
+  - **FAIL:** a registered-but-ungranted addon command, a change to that capability file, or a new permission set.
+
+- [ ] **R-13.3 — the registry arm's verify-at-serve and its one-read-hash discipline are unchanged.**
+  - **EXPECT:** `scheme.rs`'s registry path still reads a file ONCE and hashes THAT buffer before serving it (no
+    read-twice / verify-then-open window, CWE-367) — quote the source lines; the whole-record verification before
+    a window exists (`window.rs:38-45`) is unchanged; a hash mismatch on an INSTALLED package still renders
+    `integrity_mismatch` on the LAUNCHER and creates no window. The addon arm reads no `record.json` — assert
+    that from the source AND from a live addon open (F-13.8's tree).
+  - **FAIL:** the addon arm weakening the registry arm's verify, or a registry mismatch that now creates a window.
+
+- [ ] **R-13.4 — the listing contract stays ADDITIVE and its consumers are unchanged.**
+  - **EXPECT:** `installed_apps_list` still returns `Vec<InstalledAppEntry>` and `InstalledAppEntry` gains only
+    `origin` (always present); `apps/ui/src/shared/installed-apps/client.ts:185`, the module-scoped store,
+    `companionTargetRefs.ts` and `orderClassification.ts` carry NO change attributable to this spec (quote the
+    diff stat for each).
+  - **FAIL:** a consumer edit needed to tolerate the new field, or `origin` absent on any listed entry.
+
+- [ ] **R-13.5 — the settings section's identity and structure are unchanged.** Read `settingsCatalog.ts` and
+  `InstalledAppsSettings.tsx`.
+  - **EXPECT:** the section id is `installed-apps`, its nav testid `settings-nav-installed-apps`, its position in
+    the Applications group and its default section unchanged; `installed-apps-pane` still renders the registry
+    list with `installed-apps-entry` per app, `installed-apps-empty` for a genuinely empty registry,
+    `installed-apps-limitations`, the install and development-install buttons and the #3463 gate order; the pane
+    remains a registry VIEW — **no Open control is added**. Quote the label from `settingsCatalog.ts`.
+  - **FAIL:** an id/testid move, an added Open control, or a third-party entry appearing without a class label.
+
+- [ ] **R-13.6 — the frozen vocabularies do not grow, and the authority path does not move.**
+  - **EXPECT:** `InstalledAppRefusalCode::ALL.len() == 22` (`mod.rs:277-300`, pins `:359`/`:378`); the copy map is
+    still 22 rows; the six authority codes and `CapabilityId::ALL` (4) are unchanged; `DISPATCH_TABLE` is still
+    **8** rows in order (`dispatch.rs:87-96`); `RESERVED_APP_IDS` is still **7** (`manifest.rs:103-111`); the
+    installed tier still reaches exactly one permission. The addon folder's own condition is a STATE value, never
+    a 23rd code.
+  - **FAIL:** a new refusal code, a new dispatch action, an 8th reserved id, or a re-ordering. An addon refusal
+    that needed a new code is a plan defect to report, not a vocabulary change.
+
+- [ ] **R-13.7 — the two shipped trust surfaces still fire, unchanged, on installed packages.** Cross-run
+  `.opencode/tests/installed-apps-disclosure/` (#3463) and `.opencode/tests/installed-apps-security-check/`
+  (#3491) at the same tip.
+  - **EXPECT:** both suites run green with their row ids and subjects unchanged; the #3463 disclosure text is
+    EXTENDED (never replaced) and the acknowledgement store's fail-closed read is unchanged; the #3491 advisory
+    check still runs at install time. Quote each suite's header and the run's row count.
+  - **FAIL:** a re-cut that edits their assertions, a replaced disclosure sentence, or a suite skipped because
+    "the surface moved".
+
+- [ ] **R-13.8 — the launcher's untouched parts are untouched, and the third-party entries add no navigation.**
+  - **EXPECT:** both list surfaces still render the state words as `data-app-state` ∈ {working, failing,
+    disabled} and the mode attribute `data-app-mode` separately; the in-build grid's `aria-label="Applications"`
+    is unchanged; the launcher section renders **nothing** when its filtered list is empty; third-party entries
+    declare no new verb, place or stroke; `launcher-installed-apps-section` is retained.
+  - **FAIL:** a mode/state word folded together, a new navigation surface for third-party entries, or an empty
+    launcher section that now renders a placeholder.
+
+- [ ] **R-13.9 — build hygiene.** `pnpm --filter @fredo/ui build` ⇒ `EXITCODE=0`; `cargo check --locked` (from
+  `apps/tauri/src-tauri`) ⇒ `EXITCODE=0` with zero `warning:` lines. Use `run-exitcode.ps1`.
+  - **FAIL:** an unbuilt warning, a TS error, or a suppressed warning (`#[allow(...)]`).
