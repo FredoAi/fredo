@@ -33,6 +33,12 @@
  * four footer-chrome token assertions on `SettingsSurface` are retired (the
  * chrome they named no longer ships there). The `AUDITED_FILES` zero-literal
  * guard is unchanged and SettingsSurface stays audited.
+ *
+ * #3496 ST-5: the four Appearance/Layout carriers (`ZoneLayoutEditor.tsx`,
+ * `LayoutSettings.tsx`, `BackgroundSettings.tsx`, `ThemingSettings.tsx`) join
+ * `AUDITED_FILES` in the same landing that rewrites them onto the shared section
+ * language (G-403), so the token-literal guard covers every file the #3496 slice
+ * touches.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -66,6 +72,13 @@ const AUDITED_FILES = [
   'src/shared/components/companion/SetupStepCard.tsx',
   'src/shared/components/companion/ModelFilesStepCard.tsx',
   'src/shared/components/companion/ServerLaunchStepCard.tsx',
+  // #3496 ST-5 — the four Appearance/Layout carriers join the audit in the same
+  // landing that rewrites them onto the shared section language (G-403): the
+  // Layout editor, the Layout section, and the two Appearance carriers.
+  'src/applications/settings-app/components/ZoneLayoutEditor.tsx',
+  'src/applications/settings-app/components/LayoutSettings.tsx',
+  'src/applications/home/components/background/BackgroundSettings.tsx',
+  'src/applications/theming/components/ThemingSettings.tsx',
 ] as const;
 
 /**

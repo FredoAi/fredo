@@ -18,14 +18,23 @@
  * ST-1 store (`saveZoneLayout`) verbatim — it never re-implements zone math.
  * Presentation is token-first: semantic tokens + CSS vars + the shared `tint()`
  * helper — never a hex/rgba literal and never an alpha-append onto a `var()`.
+ *
+ * #3496 ST-4: the editor chrome is composed from the shared section language
+ * (`SettingsControlField` for its fields, the shared `SettingsErrorState`
+ * treatment for its validation line) and its buttons sit at the 32 px target
+ * floor. The card keeps an explicit `borderRadius="md"`. Zone math, the
+ * draft-in-component-state model and `saveZoneLayout` as the only write are
+ * unchanged; the editor remains an in-place card (never a modal, no focus trap).
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { Box, Button, HStack, Icon, Input, Text, VStack, chakra } from '@chakra-ui/react';
-import { LuCircleCheck, LuTriangleAlert, LuX } from 'react-icons/lu';
+import { Box, Button, HStack, Input, Text, VStack, chakra } from '@chakra-ui/react';
+import { LuCircleCheck, LuX } from 'react-icons/lu';
 
 import { tint } from '../../../shared/utils/colorTint';
 import { selectRecipeWith } from '../../../shared/utils/selectStyles';
+import { SettingsControlField } from './SettingsSectionPrimitives';
+import { SettingsErrorState } from './SettingsSectionStates';
 import {
   buildTemplateZones,
   splitZone,
@@ -249,7 +258,7 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
       aria-label="Zone layout editor"
       bg="bg.surface"
       borderWidth="1px"
-      borderColor="border.default"
+      borderColor="border.subtle"
       borderRadius="md"
       p={4}
     >
@@ -259,48 +268,55 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
             {layout ? `Edit "${layout.name}"` : 'New layout'}
           </Text>
 
-          <Input
-            data-testid="layout-editor-name"
-            aria-label="Layout name"
-            aria-required="true"
-            placeholder="Layout name"
-            size="sm"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
+          <SettingsControlField label="Layout name" required>
+            <Input
+              data-testid="layout-editor-name"
+              aria-label="Layout name"
+              aria-required="true"
+              placeholder="Layout name"
+              size="sm"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </SettingsControlField>
 
           {/* Template radiogroup */}
-          <HStack data-testid="layout-template" role="radiogroup" aria-label="Zone template" gap={2} wrap="wrap">
-            {PRESET_TEMPLATES.map((entry) => {
-              const active = template === entry.id;
-              return (
-                <chakra.button
-                  key={entry.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-testid={`layout-template-${entry.id}`}
-                  onClick={() => applyTemplate(entry.id)}
-                  borderWidth="1px"
-                  borderColor={active ? 'accent.default' : 'border.default'}
-                  bg={active ? tint('var(--accent-primary)', 12) : 'bg.surface'}
-                  color="fg.default"
-                  borderRadius="sm"
-                  px={3}
-                  py={1}
-                  fontSize="xs"
-                >
-                  {entry.label}
-                </chakra.button>
-              );
-            })}
-          </HStack>
+          <SettingsControlField label="Template">
+            <HStack
+              data-testid="layout-template"
+              role="radiogroup"
+              aria-label="Zone template"
+              gap={2}
+              wrap="wrap"
+            >
+              {PRESET_TEMPLATES.map((entry) => {
+                const active = template === entry.id;
+                return (
+                  <chakra.button
+                    key={entry.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`layout-template-${entry.id}`}
+                    onClick={() => applyTemplate(entry.id)}
+                    borderWidth="1px"
+                    borderColor={active ? 'accent.default' : 'border.default'}
+                    bg={active ? tint('var(--accent-primary)', 12) : 'bg.surface'}
+                    color="fg.default"
+                    borderRadius="sm"
+                    px={3}
+                    py={1}
+                    fontSize="xs"
+                  >
+                    {entry.label}
+                  </chakra.button>
+                );
+              })}
+            </HStack>
+          </SettingsControlField>
 
           {/* Count — columns/rows 2–4, grid 2×2 / 3×3, disabled otherwise */}
-          <HStack gap={3} align="center">
-            <Text fontSize="xs" color="fg.muted">
-              Zones
-            </Text>
+          <SettingsControlField label="Zones">
             <chakra.select
               {...selectStyles}
               data-testid="layout-template-count"
@@ -325,29 +341,28 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
                 <option value="">—</option>
               )}
             </chakra.select>
-          </HStack>
+          </SettingsControlField>
 
           {/* Main fraction — main-side only */}
           {template === 'main-side' ? (
-            <HStack gap={3} align="center">
-              <Text fontSize="xs" color="fg.muted" whiteSpace="nowrap">
-                Main pane share
-              </Text>
-              <chakra.input
-                type="range"
-                data-testid="layout-template-main-fraction"
-                aria-label="Main pane share"
-                min={MIN_MAIN_FRACTION}
-                max={MAX_MAIN_FRACTION}
-                step={0.05}
-                value={mainFraction}
-                onChange={handleMainFractionChange}
-                accentColor="var(--accent-primary)"
-              />
-              <Text fontSize="xs" color="fg.default" minW="36px">
-                {Math.round(mainFraction * 100)}%
-              </Text>
-            </HStack>
+            <SettingsControlField label="Main pane share">
+              <HStack gap={3} align="center">
+                <chakra.input
+                  type="range"
+                  data-testid="layout-template-main-fraction"
+                  aria-label="Main pane share"
+                  min={MIN_MAIN_FRACTION}
+                  max={MAX_MAIN_FRACTION}
+                  step={0.05}
+                  value={mainFraction}
+                  onChange={handleMainFractionChange}
+                  accentColor="var(--accent-primary)"
+                />
+                <Text fontSize="xs" color="fg.default" minW="36px">
+                  {Math.round(mainFraction * 100)}%
+                </Text>
+              </HStack>
+            </SettingsControlField>
           ) : null}
 
           {/* Live fractional preview mini-map */}
@@ -412,6 +427,7 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
               <Button
                 data-testid="layout-editor-split-h"
                 size="xs"
+                minH="32px"
                 variant="outline"
                 disabled={selectedZoneId === null}
                 onClick={() => handleSplit('horizontal')}
@@ -421,6 +437,7 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
               <Button
                 data-testid="layout-editor-split-v"
                 size="xs"
+                minH="32px"
                 variant="outline"
                 disabled={selectedZoneId === null}
                 onClick={() => handleSplit('vertical')}
@@ -435,20 +452,29 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
             ) : null}
           </VStack>
 
-          {/* Error */}
+          {/* Error — the shared error treatment (icon + status.errorStrong + role="alert") */}
           {error ? (
-            <HStack data-testid="layout-editor-error" role="alert" gap={1} color="status.error">
-              <Icon as={LuTriangleAlert} boxSize="12px" />
-              <Text fontSize="xs">{error}</Text>
-            </HStack>
+            <SettingsErrorState tone="inline" testId="layout-editor-error" message={error} />
           ) : null}
 
-          {/* Confirm / cancel */}
+          {/* Confirm / cancel — Cancel first, both at the 32 px target floor */}
           <HStack gap={2}>
+            <Button
+              data-testid="layout-editor-cancel"
+              type="button"
+              size="xs"
+              minH="32px"
+              variant="ghost"
+              onClick={handleCancel}
+            >
+              <LuX />
+              Cancel
+            </Button>
             <Button
               data-testid="layout-editor-confirm"
               type="submit"
               size="xs"
+              minH="32px"
               variant="solid"
               bg="accent.default"
               color="accent.contrast"
@@ -456,16 +482,6 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
             >
               <LuCircleCheck />
               Save layout
-            </Button>
-            <Button
-              data-testid="layout-editor-cancel"
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={handleCancel}
-            >
-              <LuX />
-              Cancel
             </Button>
           </HStack>
         </VStack>

@@ -35,6 +35,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { LuActivity } from 'react-icons/lu';
 import { renderWithChakra } from '@/shared/test-utils/renderWithChakra';
+import { SETTINGS_SECTIONS } from '../../settingsCatalog';
 
 interface RegistryFeature {
   id: string;
@@ -389,5 +390,69 @@ describe('SettingsSurface — no save action or footer (R-3.1 / R-1.7, #3487 ST-
     expect(source).not.toContain('transition=');
     // Non-vacuity: the file is the real component.
     expect(source).toContain('export const SettingsSurface');
+  });
+});
+
+// ── #3496 ST-5 — catalogue retention: Appearance + Layout entries are pinned ──
+
+/**
+ * X1.1 / X4.1 (#3496, retention-map row 24): the #3496 rewrite of the Appearance
+ * and Layout sections must NOT move or rename a single catalogue label or
+ * anchor. The five anchors stay byte-identical and continue to resolve on the
+ * same control elements (the four Layout anchors ride the CONTROL via
+ * `controlTestId` in the rewritten section, but the catalogue side — and
+ * therefore this pin — is untouched).
+ */
+describe('SettingsSurface — catalogue retention, Appearance + Layout entries (X1.1 / X4.1, #3496 ST-5)', () => {
+  const APPEARANCE_SETTING_LABELS = [
+    { label: 'Desktop Background', anchorTestId: 'desktop-background-chooser' },
+    { label: 'Theme Presets' },
+    { label: 'Accent Colors' },
+    { label: 'Backgrounds' },
+    { label: 'Text' },
+    { label: 'Status' },
+    { label: 'Fonts' },
+    { label: 'Reset to theme defaults' },
+  ];
+
+  const LAYOUT_SETTING_LABELS = [
+    { label: 'Enable layout management', anchorTestId: 'layout-enabled-toggle' },
+    { label: 'Active layout', anchorTestId: 'layout-active-select' },
+    { label: 'Zone gap', anchorTestId: 'layout-gap-input' },
+    { label: 'Activation chord', anchorTestId: 'layout-chord-select' },
+    { label: 'Layouts' },
+  ];
+
+  it('keeps every Appearance setting label and anchor byte-identical', () => {
+    const appearance = SETTINGS_SECTIONS.find((section) => section.id === 'appearance');
+    expect(appearance).toBeDefined();
+    expect(appearance?.settingLabels).toEqual(APPEARANCE_SETTING_LABELS);
+    expect(appearance?.label).toBe('Appearance');
+    expect(appearance?.heading).toBe('shell');
+  });
+
+  it('keeps every Layout setting label and anchor byte-identical', () => {
+    const layout = SETTINGS_SECTIONS.find((section) => section.id === 'layout');
+    expect(layout).toBeDefined();
+    expect(layout?.settingLabels).toEqual(LAYOUT_SETTING_LABELS);
+    expect(layout?.label).toBe('Layout');
+    expect(layout?.heading).toBe('shell');
+  });
+
+  it('resolves the five Appearance + Layout catalogue anchors in declared order (A1.1 / L1.2 / X1.1)', () => {
+    const anchors = SETTINGS_SECTIONS.filter(
+      (section) => section.id === 'appearance' || section.id === 'layout',
+    ).flatMap((section) =>
+      section.settingLabels
+        .map((settingLabel) => settingLabel.anchorTestId)
+        .filter((anchorTestId): anchorTestId is string => anchorTestId !== undefined),
+    );
+    expect(anchors).toEqual([
+      'desktop-background-chooser',
+      'layout-enabled-toggle',
+      'layout-active-select',
+      'layout-gap-input',
+      'layout-chord-select',
+    ]);
   });
 });
