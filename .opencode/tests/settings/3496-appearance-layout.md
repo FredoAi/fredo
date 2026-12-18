@@ -46,9 +46,16 @@
       **Expected:** every Appearance/Layout `label` and `anchorTestId` is byte-identical to the
       pre-change values; the 5 anchors (`desktop-background-chooser`, `layout-enabled-toggle`,
       `layout-active-select`, `layout-gap-input`, `layout-chord-select`) still resolve at the same
-      element class; on a search hit for a collapsed Advanced anchor the section opens and focuses
-      the heading (the shipped fallback).
-      **fails if:** an anchor/label is renamed or an anchor no longer resolves.
+      element class; on a search hit for a collapsed Advanced anchor the section opens and the
+      anchor testid IS present in the DOM (inside the collapsed content) but focus does NOT land and
+      the shell does NOT fall back to the heading (`SettingsSectionShell.tsx:84-95` returns at the
+      found anchor before the `:97-101` fallback); after ONE activation of the section's `Advanced`
+      trigger the anchor resolves at the focusable control and can receive focus.
+      **fails if:** an anchor/label is renamed, an anchor no longer resolves, or a row asserts the
+      collapsed anchor receives focus / the heading fallback fires.
+      **NAMED LIMITATION:** the pre-redesign jump-to-control is not preserved for a control inside a
+      collapsed disclosure (nothing receives focus on the search jump); the shell/search surface is
+      out of this slice's scope (#3496 Out of scope).
       **Control (G-550):** name the base (`a22e8ac`) the pre-change set was read at.
 
 ## Regression
