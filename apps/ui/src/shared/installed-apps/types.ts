@@ -140,6 +140,53 @@ export function isInstalledAppMode(value: unknown): value is InstalledAppMode {
   );
 }
 
+// ── Spec #3503 — the app source classes (AC3) and the entry origin (R-3.5) ────
+
+/**
+ * The two SOURCE CLASSES an app inventory entry can carry (Spec #3503, AC3).
+ *
+ * The array is the ONE runtime source; the union is derived from it. These are
+ * the machine-readable spellings of the two classes the product now names in
+ * user-facing copy — `in-build` (Fredo's bundled apps, registered as React
+ * components) and `third-party` (the configured addon folder, or a zip-installed
+ * package). The painted WORD (`In-build` / `Third-party`) is
+ * `SOURCE_CLASS_TOKENS` in `shared/app-inventory/appInventory.ts`; the wire-free
+ * class is never spelled with a capital.
+ *
+ * Deliberately NOT the retired vocabulary: `built-in`/`native` must never appear
+ * as a class value (the PO's vocabulary decision, Spec #3503).
+ */
+export const APP_SOURCE_CLASSES = ['in-build', 'third-party'] as const;
+
+/** The source class of an app inventory entry. */
+export type AppSourceClass = (typeof APP_SOURCE_CLASSES)[number];
+
+/** Runtime guard: is this value one of the two source classes? */
+export function isAppSourceClass(value: unknown): value is AppSourceClass {
+  return (
+    typeof value === 'string' && (APP_SOURCE_CLASSES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * How a THIRD-PARTY listed application was sourced (Spec #3503, R-3.5).
+ *
+ * The array is the ONE runtime source; the union is derived from it. These
+ * strings are the wire form of the Rust `AppOrigin` (`serde` `snake_case`) and
+ * are part of the shipped contract — never rename one. A folder-sourced app
+ * reads `addon-folder`; a zip-installed package (the shipped registry) reads
+ * `installed`. Never a third member: the class is `AppSourceClass`, not this.
+ */
+export const APP_ORIGINS = ['installed', 'addon-folder'] as const;
+
+/** How a third-party application was sourced. */
+export type AppOrigin = (typeof APP_ORIGINS)[number];
+
+/** Runtime guard: is this value one of the two origins? */
+export function isAppOrigin(value: unknown): value is AppOrigin {
+  return typeof value === 'string' && (APP_ORIGINS as readonly string[]).includes(value);
+}
+
 /**
  * The ONE visible token every painted marking surface shows (Spec #3241).
  *
@@ -147,8 +194,9 @@ export function isInstalledAppMode(value: unknown): value is InstalledAppMode {
  * title's leading run), S2 (the band sentence's leading phrase), S3 (the settings
  * chip) and S4 (the launcher chip). It is **not** the wire value
  * (`InstalledAppMode` is `development`), and it is **not** the spoken form
- * (`installedAppEntryAccessibleName` says `development build` in lower case,
- * because a mid-name capital can be spelled out by some screen readers).
+ * (`appInventoryAccessibleName` says `development build` in lower case since
+ * Spec #3503 ST-3 retired `installedAppEntryAccessibleName`, because a mid-name
+ * capital can be spelled out by some screen readers).
  */
 export const DEVELOPMENT_MARKER_TOKEN = 'Development';
 
@@ -202,6 +250,19 @@ export interface InstalledAppEntry {
    * backend constructor cannot omit it (all four take the mode).
    */
   mode: InstalledAppMode;
+  /**
+   * How this THIRD-PARTY application was sourced (Spec #3503, R-3.5). ALWAYS
+   * emitted by the host for a listed entry — an absent member would be the same
+   * wire-contract break the other always-present members already refuse.
+   *
+   * Typed OPTIONAL here in the same ONE landing that introduces it: the backend
+   * field lands with ST-2, and forcing every existing `InstalledAppEntry` literal
+   * in the tree to restate it would make this otherwise-additive mirror a
+   * whole-tree reshape (the plan binds `types.ts`'s diff as additive). A consumer
+   * that needs the CLASS reads `AppSourceClass` off the inventory projection,
+   * never this field directly.
+   */
+  origin?: AppOrigin;
 }
 
 /**

@@ -3,6 +3,11 @@ import { Box, SimpleGrid, Text } from '@chakra-ui/react';
 import { LuAppWindow } from 'react-icons/lu';
 import type { FredoApplicationClass } from '../../../../shared/classes/FredoApplicationClass';
 import { tint } from '../../../../shared/utils/colorTint';
+import { AppSourceClassBadge } from '../../../../shared/app-inventory/AppSourceClassBadge';
+import {
+  appInventoryAccessibleName,
+  inBuildInventoryEntry,
+} from '../../../../shared/app-inventory/appInventory';
 
 /**
  * LauncherAppGrid — the selectable tile grid of Fredo's `SHOWABLE_FEATURES`.
@@ -11,6 +16,15 @@ import { tint } from '../../../../shared/utils/colorTint';
  * reports a tile selection UP to the host via `onSelect(index)`. It makes no
  * window-engine calls and never imports a feature module directly (cross-feature
  * imports are forbidden) — the grid is driven entirely by the `entries` prop.
+ *
+ * # The IN-BUILD band of the one app inventory (Spec #3503, AC3)
+ *
+ * Every tile is an in-build entry of the ONE projection (`shared/app-inventory`),
+ * so it carries the `In-build` class badge and — because the tile's `aria-label`
+ * MASKS its subtree — the class also rides in its composed accessible name
+ * (`"<name>, in-build app"`). The grid's own `aria-label="Applications"` stays
+ * class-neutral and unchanged: the third-party band is a SIBLING, never a
+ * gridcell, so this grid holds exactly one class.
  *
  * Selected / keyboard-focused tile: 1px accent border + `tint('var(--accent-primary)', 22)`.
  * Hover tile: `tint('var(--accent-primary)', 14)`.
@@ -47,11 +61,16 @@ interface LauncherAppTileProps {
 
 const LauncherAppTile: React.FC<LauncherAppTileProps> = ({ feature, selected, onSelect }) => {
   const Icon = feature.icon;
+  // The tile IS an in-build entry of the ONE projection (Spec #3503, AC3): the
+  // class and the display name come from the projection, never a second model.
+  const entry = inBuildInventoryEntry(feature);
   return (
     <Box role="gridcell" display="flex" justifyContent="center">
       <Box
         role="button"
-        aria-label={feature.name}
+        // The class rides in the NAME: this `aria-label` masks the subtree, so the
+        // painted badge would otherwise never be announced (R-3.1).
+        aria-label={appInventoryAccessibleName(entry)}
         tabIndex={selected ? 0 : -1}
         onClick={onSelect}
         display="flex"
@@ -83,6 +102,9 @@ const LauncherAppTile: React.FC<LauncherAppTileProps> = ({ feature, selected, on
         >
           {feature.name}
         </Text>
+        {/* The class label (Spec #3503) — the ONE renderer, so the word cannot drift
+            between this band and the third-party band. */}
+        <AppSourceClassBadge sourceClass={entry.sourceClass} />
       </Box>
     </Box>
   );

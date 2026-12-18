@@ -1943,26 +1943,32 @@ edited — the corpus satisfies the Done statement):
     `[data-testid="launcher-installed-app-mode"]` node, **and its computed accessible name**.
   - **EXPECTED (one assertion per mode):** the development build's entry is
     `data-app-mode="development"` with the `-mode` node rendering exactly `Development`, **and** its
-    accessible name is **`<displayName>, development build`** — quote it as the driver reports it. The
+    accessible name is **`<displayName>, third-party app, development build`** — quote it as the driver reports it. The
     released entry is `data-app-mode="released"` with **no** `-mode` node, no marker token, **and** its
-    accessible name is the **bare `displayName`, byte-identical** to today. Quote all four. The entry
+    accessible name is **`<displayName>, third-party app`** (Spec #3503 ST-3 RE-CUT — the bare
+    `displayName` is the RETIRED contract this row no longer asserts). Quote all four. The entry
     is still one real `<button>`.
-  - **WHY the spoken half is a clause, not a nicety:** the entry carries `aria-label={entry.displayName}`
-    (`LauncherInstalledAppsSection.tsx:141` — **verify against main at implementation time**), and an
+  - **WHY the spoken half is a clause, not a nicety:** the entry carries a COMPOSED `aria-label`
+    (`appInventoryAccessibleName`, `apps/ui/src/shared/app-inventory/appInventory.ts` — **RE-CUT BY
+    Spec #3503 ST-3**; verify the site against the tip at implementation time), and an
     `aria-label` **replaces** the accessible name computed from the subtree. With the bare name the
     painted `Development` chip is **never announced**, so the marking would exist on screen and not in
     the accessibility tree — an AC-3 hole on the one surface a user clicks to start the build. The
-    Architect bound `installedAppEntryAccessibleName(entry)` as a row-carried deliverable (Architect
-    **D-10b**, the `[C-1]` adjudication, accepting UI/UX D-4/D-15):
-    `development` ⇒ `` `${displayName}, development build` ``, `released` ⇒ `displayName` unchanged. The
+    Architect bound the composed accessible name as a row-carried deliverable (Architect
+    **D-10b**, the `[C-1]` adjudication, accepting UI/UX D-4/D-15). **Spec #3503 ST-3 SUPERSEDES the
+    composer**: `appInventoryAccessibleName` (`apps/ui/src/shared/app-inventory/appInventory.ts`)
+    carries the class clause as well — `in-build` ⇒ `` `${displayName}, in-build app` ``,
+    `third-party` ⇒ `` `${displayName}, third-party app` ``, with the development clause kept THIRD
+    (`` `${displayName}, third-party app, development build` ``). The retired
+    `installedAppEntryAccessibleName` is no composer any more. The
     spoken form is **lower case** by design (a mid-name capital can be spelled out by some readers); the
     **painted** token stays capitalised `Development` and is the only thing R-3.6's uniformity claim
     governs.
-  - **FAILABILITY (G-476):** the released entry in the same round — a helper that appends for
-    `released` reddens it, and the shipped assertion `getByRole('button', { name: 'Alpha' })`
-    (`LauncherInstalledAppsSection.test.tsx:88`) keeps passing for released entries, so the row cannot
-    be satisfied by breaking that. A helper returning the bare name for `development` reddens the dev
-    clause. **The two list surfaces must not drift:** quote `F-10.3`'s painted token beside this row's —
+  - **FAILABILITY (G-476) — RE-CUT BY Spec #3503 ST-3:** the released entry in the same round must read
+    `"Alpha, third-party app"` — the class clause is REQUIRED, so a composer that omits it reddens the
+    row; and the shipped bare-name assertion `getByRole('button', { name: 'Alpha' })` is itself re-cut
+    WITH the contract it pinned, so a row that passes by leaving the old bare name in place is a FAIL.
+    A composer that drops the class for `in-build` reddens the in-build clause. **The two list surfaces must not drift:** quote `F-10.3`'s painted token beside this row's —
     a different word on one surface reddens both.
   - **EDGE:** a `disabled` (turned-off) app is absent from the launcher (`F-9.5`), so a dev build that
     is turned off cannot be read here — record it and read the pane instead; do **not** treat the

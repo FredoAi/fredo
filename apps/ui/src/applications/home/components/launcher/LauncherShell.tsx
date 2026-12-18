@@ -44,11 +44,18 @@ import { useBackgroundId } from '../background/backgroundStore';
 
 import { LauncherChrome } from './LauncherChrome';
 import { LauncherAppGrid } from './LauncherAppGrid';
-// Spec #3147 ST-6 — the installed-apps shelf. A SIBLING of the grid (never a
-// gridcell, never in `showableFeatures`): installed applications open in their own
+// Spec #3147 ST-6 — the third-party-apps shelf. A SIBLING of the grid (never a
+// gridcell, never in `showableFeatures`): third-party apps open in their own
 // native window and contribute NO verb, NO place and NO stroke to the declared
 // navigation surface, so this section never touches `dispatch()`.
 import { LauncherInstalledAppsSection } from './LauncherInstalledAppsSection';
+// Spec #3503 ST-3 — the ONE app inventory + the ONE open dispatcher (AC3). Both
+// bands activate through `openAppEntry`; the launcher supplies its shipped
+// presentation-aware opener as the in-build host.
+import {
+  inBuildInventoryEntry,
+  openAppEntry,
+} from '../../../../shared/app-inventory/appInventory';
 // Spec #2954 ST-2 — the in-launcher "Open apps" row + its pure query filter.
 import { LauncherOpenAppsRow } from './LauncherOpenAppsRow';
 import { filterOpenWindows } from './launcherOpenApps';
@@ -137,9 +144,10 @@ import {
  * keyboard-nav orchestration (↑↓ / ←→ / Enter / Space / Esc). It reads the
  * live own-kernel window list via `useWindows()` (used both to re-z the surface
  * behind maximized windows and to sink the grid when one opens) and dispatches
- * every tile open through `onOpenFeature` → Home's full-lifecycle opener (never
- * raw `openWindow`), preserving feature close-on-unmount / self-open / rerender
- * wiring (Home.tsx:77-129).
+ * every tile open through the ONE `openAppEntry` dispatcher (Spec #3503 ST-3,
+ * R-3.4), which it hands Home's full-lifecycle presentation-aware opener as the
+ * in-build host (never raw `openWindow`), preserving feature close-on-unmount /
+ * self-open / rerender wiring (Home.tsx:77-129).
  *
  * The grid's empty guard (AC4) + the command-bar filter means arrows/Enter/
  * Space are NO-OPs whenever there is no selectable entry: `showableFeatures`
@@ -150,7 +158,10 @@ import {
 export interface LauncherShellProps {
   /** Fredo's real showable features (Home.tsx:22 — SHOWABLE_FEATURES). */
   showableFeatures: FredoApplicationClass[];
-  /** Routes a selected tile to the own-kernel full-lifecycle opener (Home.tsx). */
+  /**
+   * The in-build host: the own-kernel full-lifecycle, presentation-aware opener
+   * (Home.tsx). Supplied to the ONE `openAppEntry` dispatcher.
+   */
   onOpenFeature: (id: string, feature: FredoApplicationClass) => void;
 }
 
@@ -1101,16 +1112,22 @@ export const LauncherShell: React.FC<LauncherShellProps> = ({ showableFeatures, 
   }, [closeSurface]);
 
   // #2871 ST-2 — the ONE tile-open path (close overlay → mascot happy beat →
-  // full-lifecycle opener). Shared by the filtered selection, a grid click, and
+  // the ONE open dispatcher). Shared by the filtered selection, a grid click, and
   // the smart-Enter exact-name launch so all three stay behavior-identical.
+  //
+  // Spec #3503 ST-3 (R-3.4) — the in-build band activates through the ONE
+  // `openAppEntry(entry)` dispatcher, never a class-specific path. The launcher
+  // supplies its shipped presentation-aware opener (`onOpenFeature`) as the
+  // in-build host, so a user's `same-window` preference is honoured and the open
+  // stays SYNCHRONOUS (the Enter path asserts the open in the same tick).
   const launchFeature = useCallback(
     (feature: FredoApplicationClass) => {
-      // #2823: routing a tile through the own-kernel opener closes the overlay so the
+      // #2823: routing a tile through the opener closes the overlay so the
       // freshly opened window is never obscured by a raised launcher surface.
       closeSurface();
       // #2854 ST-4: a tile open is the mascot's `happy` trigger (bounded beat).
       triggerDesktopHappy();
-      onOpenFeature(feature.id, feature);
+      void openAppEntry(inBuildInventoryEntry(feature), { openInBuildHost: onOpenFeature });
     },
     [closeSurface, triggerDesktopHappy, onOpenFeature],
   );

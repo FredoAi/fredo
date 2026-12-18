@@ -797,7 +797,12 @@ describe('LauncherShell — the live-capture Enter guard (QA-10) + the §7 selec
     companionMock.current.replyInFlight = true;
   };
 
-  /** The accent-highlighted grid tile is the one carrying the roving `tabIndex={0}`. */
+  /**
+   * The accent-highlighted grid tile is the one carrying the roving `tabIndex={0}`.
+   * Spec #3503 ST-3 — the tile's accessible name composes its source CLASS
+   * (`<displayName>, in-build app`), so the helper returns the NEW composed name:
+   * a pin that still read the bare name would be the falsified contract.
+   */
   const highlightedTiles = () =>
     within(screen.getByRole('grid'))
       .getAllByRole('button')
@@ -843,7 +848,7 @@ describe('LauncherShell — the live-capture Enter guard (QA-10) + the §7 selec
     type('t');
 
     expect(screen.getByTestId('launcher-command-hint')).toHaveTextContent(/^↵ open Terminal$/);
-    expect(highlightedTiles()).toEqual(['Terminal']);
+    expect(highlightedTiles()).toEqual(['Terminal, in-build app']);
 
     pressEnter();
     expect(onOpenFeature).toHaveBeenCalledTimes(1);
@@ -853,13 +858,13 @@ describe('LauncherShell — the live-capture Enter guard (QA-10) + the §7 selec
   it('UI/UX §7: arrow-key navigation still wins within a query and is never snapped back', () => {
     renderShell();
     type('t');
-    expect(highlightedTiles()).toEqual(['Terminal']);
+    expect(highlightedTiles()).toEqual(['Terminal, in-build app']);
 
     pressArrow('ArrowRight');
-    expect(highlightedTiles()).toEqual(['Settings']);
+    expect(highlightedTiles()).toEqual(['Settings, in-build app']);
 
     pressArrow('ArrowLeft');
-    expect(highlightedTiles()).toEqual(['Terminal']);
+    expect(highlightedTiles()).toEqual(['Terminal, in-build app']);
   });
 
   it('the empty-grid and empty-query Enter behaviours do not move (the §7 effect is selection-only)', () => {

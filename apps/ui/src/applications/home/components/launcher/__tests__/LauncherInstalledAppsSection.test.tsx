@@ -39,10 +39,23 @@ import {
   SEND_FREDO_OVER_ACCESSIBLE_NAME,
   SEND_FREDO_OVER_TEXT,
   filterInstalledApps,
-  installedAppEntryAccessibleName,
 } from '../LauncherInstalledAppsSection';
+import {
+  appInventoryAccessibleName,
+  buildAppInventory,
+} from '@/shared/app-inventory/appInventory';
+import type { AppInventoryEntry } from '@/shared/app-inventory/appInventory';
 import { INSTALL_REFUSAL_COPY } from '@/shared/installed-apps/refusals';
 import type { InstalledAppOpenOutcome } from '@/shared/installed-apps/types';
+
+/**
+ * Spec #3503 ST-3 — the ONE composer takes an inventory entry, so the helper
+ * tests below project a listed row through the ONE projection (never a second
+ * construction path).
+ */
+function thirdPartyEntry(row: InstalledAppEntry): AppInventoryEntry {
+  return buildAppInventory([], [row])[0];
+}
 
 function entry(over: Partial<InstalledAppEntry> = {}): InstalledAppEntry {
   return {
@@ -80,17 +93,28 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
 
     const section = screen.getByTestId('launcher-installed-apps-section');
     expect(section).toHaveAttribute('role', 'region');
-    expect(section).toHaveAttribute('aria-label', 'Installed apps');
+    // Spec #3503 ST-3 (SWEEP-1): the band holds exactly the third-party class,
+    // so both the region name and the heading were re-cut from the retired
+    // `Installed apps` spelling.
+    expect(section).toHaveAttribute('aria-label', 'Third-party apps');
     expect(section).toHaveTextContent(INSTALLED_APPS_HEADING);
+    expect(INSTALLED_APPS_HEADING).toBe('| THIRD-PARTY APPS');
   });
 
-  it('renders one button per entry, named by displayName, with the own-window line', () => {
+  it('carries the third-party class badge on every entry (R-3.1)', () => {
+    storeMock.entries = [entry({ id: 'a', displayName: 'Alpha' })];
+    renderWithChakra(<LauncherInstalledAppsSection query="" />);
+    expect(screen.getByTestId('app-source-badge-third-party').textContent).toBe('Third-party');
+  });
+
+  it('renders one button per entry, named by displayName + its class, with the own-window line', () => {
     storeMock.entries = [entry({ id: 'a', displayName: 'Alpha' }), entry({ id: 'b', displayName: 'Beta' })];
     renderWithChakra(<LauncherInstalledAppsSection query="" />);
 
     const buttons = screen.getAllByTestId('launcher-installed-app');
     expect(buttons).toHaveLength(2);
-    const alpha = screen.getByRole('button', { name: 'Alpha' });
+    // Spec #3503 ST-3 (R-3.1) — the class rides in the composed accessible name.
+    const alpha = screen.getByRole('button', { name: 'Alpha, third-party app' });
     expect(alpha).toHaveAttribute('data-app-id', 'a');
     expect(alpha).toHaveAttribute('type', 'button');
     expect(alpha.textContent).toContain(OWN_WINDOW_LABEL);
@@ -197,15 +221,16 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     expect(chip.textContent).toBe('Development');
 
     // The SPOKEN channel — the entry's `aria-label` MASKS the subtree, so without
-    // the composition the painted word would never be announced.
-    expect(button).toHaveAttribute('aria-label', 'Example Tools, development build');
+    // the composition the painted word would never be announced. Spec #3503 ST-3:
+    // the class clause rides FIRST, the development clause THIRD.
+    expect(button).toHaveAttribute('aria-label', 'Example Tools, third-party app, development build');
     // And the composed name is what the role query resolves.
     expect(
-      screen.getByRole('button', { name: 'Example Tools, development build' }),
+      screen.getByRole('button', { name: 'Example Tools, third-party app, development build' }),
     ).toBe(button);
   });
 
-  it('leaves a RELEASED entry unmarked, with its accessible name BYTE-IDENTICAL', () => {
+  it('leaves a RELEASED entry with NO mode mark, its name carrying only its class', () => {
     storeMock.entries = [entry({ id: 'a', displayName: 'Alpha', mode: 'released' })];
     renderWithChakra(<LauncherInstalledAppsSection query="" />);
 
@@ -222,28 +247,33 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     // `released`.
     expect(button).toHaveAttribute('data-app-mode', 'released');
 
-    // Byte-identical accessible name: the shipped assertion still resolves, and
-    // the name carries no qualifier.
-    expect(button).toHaveAttribute('aria-label', 'Alpha');
-    expect(screen.getByRole('button', { name: 'Alpha' })).toBe(button);
-    expect(screen.queryByRole('button', { name: 'Alpha, development build' })).toBeNull();
+    // The name carries the class and NOTHING ELSE — no mode qualifier.
+    expect(button).toHaveAttribute('aria-label', 'Alpha, third-party app');
+    expect(screen.getByRole('button', { name: 'Alpha, third-party app' })).toBe(button);
+    expect(
+      screen.queryByRole('button', { name: 'Alpha, third-party app, development build' }),
+    ).toBeNull();
   });
 
-  it('installedAppEntryAccessibleName composes per mode — and the two forms differ', () => {
-    // Development composes the qualifier (name first, qualifier second).
+  it('installedAppEntryAccessibleName is RETIRED — the ONE composer is appInventoryAccessibleName', () => {
+    // Spec #3503 ST-3 (G-412): the shipped helper is superseded by the ONE
+    // composer in `shared/app-inventory`, which carries the class clause too.
     expect(
-      installedAppEntryAccessibleName(entry({ displayName: 'Example Tools', mode: 'development' })),
-    ).toBe('Example Tools, development build');
-    // Released is the BARE name, byte for byte.
-    expect(installedAppEntryAccessibleName(entry({ displayName: 'Example Tools', mode: 'released' }))).toBe(
-      'Example Tools',
-    );
+      appInventoryAccessibleName(
+        thirdPartyEntry(entry({ displayName: 'Example Tools', mode: 'development' })),
+      ),
+    ).toBe('Example Tools, third-party app, development build');
+    expect(
+      appInventoryAccessibleName(
+        thirdPartyEntry(entry({ displayName: 'Example Tools', mode: 'released' })),
+      ),
+    ).toBe('Example Tools, third-party app');
 
     // The case difference is DELIBERATE: painted `Development`, spoken
     // `development build` in lower case (an accessible name is a spoken sentence
     // where a mid-name capital can be spelled out). Do NOT "fix" it.
-    const development = installedAppEntryAccessibleName(
-      entry({ displayName: 'X', mode: 'development' }),
+    const development = appInventoryAccessibleName(
+      thirdPartyEntry(entry({ displayName: 'X', mode: 'development' })),
     );
     expect(development).toContain('development build');
     expect(development).not.toContain('Development build');
@@ -258,7 +288,9 @@ describe('#3147 ST-6 — LauncherInstalledAppsSection', () => {
     const button = screen.getByTestId('launcher-installed-app');
     expect(button).toHaveAttribute('data-app-mode', 'development');
     expect(screen.getByTestId('launcher-installed-app-mode')).toHaveTextContent('Development');
-    expect(screen.getByRole('button', { name: 'Bad App, development build' })).toBe(button);
+    expect(
+      screen.getByRole('button', { name: 'Bad App, third-party app, development build' }),
+    ).toBe(button);
   });
 
   // ── Spec #3383 ST-4 — the "send Fredo over this app" lever ──────────────────
