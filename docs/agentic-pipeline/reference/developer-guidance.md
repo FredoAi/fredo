@@ -131,38 +131,39 @@ The worked cases behind the rules the playbook states compactly. Each names the 
   `-NoProfile -File` spelling is denied (measured #3471; the same parity gap as #3433 item 4). Drop
   the flag and use the granted spelling; the wrapper's `EXITCODE=<n>` line is the receipt. The
   permission parity fix is routed to the Machinist as M-3471-B in the `#3471` machine-batch note.
-- **G-641 (a portaled modal dialog's events reach the host's ancestor handlers).** React synthetic
-  keydown/blur events bubble through the component tree, not the DOM tree, so a host shell's ancestor
-  keydown/blur handler consumes Escape/Enter raised inside an open portaled aria-modal dialog:
-  Escape collapses or unmounts the host (killing the dialog and its decline feedback), Enter is
-  preventDefaulted into the host's send branch instead of activating the focused control, and a
-  focus hop into the dialog closes the host. Narrow the ancestor handlers by event target (the
-  dialog's events belong to the dialog; a focus hop into it is not a blur out of the host), and when
-  the guard is a narrowing guard on a shared listener enumerate every emitter class (G-635). The
-  committed pin must compose the REAL host shell, never the isolated leaf, with non-vacuity controls
-  that the host's own key sources still fire (#3463 round 1: the isolated section test passed while
-  the live launcher lost Escape and Enter to the warning dialog).
-- **G-642 (a re-entrancy guard keyed on async React state admits two activations).** React state has
-  not committed when a second activation in the same task arrives, so a handler guarded only on an
-  installing flag runs its async action twice — two install flows and two native pickers on one
-  double-click (#3463). Hold a synchronous latch before the first await (a ref or module-scoped flag
-  owned by the action, never React state alone), read it in every re-entrant handler arm, and
-  release it in the finally arm on BOTH success and refusal or throw so a refused action leaves the
-  controls live. The committed pin fires two synchronous activations inside one act with no
-  re-render flush between them and asserts the side effect ran once, plus a release-after-refusal
-  leg; the dialog's busy visual stays as designed and the latch is not a new visual state.
-- **G-644 (a pinned design trait is an owned component anchor, not an inherited default).** A trait the
-  plan's pinned `**Design choices:**` line names (a radius, spacing or typography token) is carried by a
-  prop or token on the rendered control itself. Where the trait names a component prop, set that prop on
-  the component with the token name — never a px literal — because a shared wrapper primitive that passes
-  children through supplies nothing, and the framework's stock component recipe default renders whenever
-  the prop is omitted. Where the control component is shared with another surface, make the trait an
-  opt-in prop whose default leaves that other surface byte-identical. Prove it with a committed component
-  pin reading the emitted token reference and its resolved token value, and state the instrument's limit:
-  a token-only jsdom run does not compute the framework's recipe-layer default (its pre-fix reading is
-  empty), so the rendered computed value in each scored preset is the live `[pin]` row's receipt (#3487
-  round 1: the Inputs and radio-card items rendered the stock 4 px radius against the pinned 6 px token;
-  round 2 set the token prop on the controls).
+- **G-641 (a portaled modal dialog's events reach the host's ancestor handlers).** React's synthetic
+  keyboard events travel the COMPONENT tree, so an ancestor handler in the host shell also sees a key
+  raised inside an open portaled `aria-modal` dialog. The visible damage is threefold — the host
+  collapses under the dialog on Escape, and the dialog's decline feedback never renders; the host's
+  send branch takes the Enter that was aimed at the focused dialog control; and a focus move INTO the
+  dialog reads to the host as a blur out of itself. Narrow the ancestor handlers on the event's
+  TARGET: a key raised inside the dialog belongs to the dialog, and entering the dialog is not
+  leaving the host. Where the narrow is applied to a shared listener, apply G-635's emitter census as
+  well. The committed pin composes the REAL host shell rather than the isolated leaf, and carries
+  non-vacuity controls showing the host's own key sources still fire (#3463 round 1: the isolated
+  section test was green while the live launcher lost Escape and Enter to the warning dialog).
+- **G-642 (a re-entrancy guard keyed on async React state admits two activations).** Two activations
+  landing in one task enter a handler whose only guard is an `installing` flag, because React has not
+  committed that flag yet: one double-click starts two install flows and opens two native pickers
+  (#3463). Latch the action SYNCHRONOUSLY before its first await — a ref or a module-scoped flag that
+  the async action owns, never React state alone — have every re-entrant arm test the latch, and
+  clear it in the finally arm for success, refusal and throw alike, so a refused flow leaves its
+  controls usable. The pin the developer commits drives both activations with no re-render flush
+  between them, asserts the side effect happened exactly once, and adds a second leg that starts a
+  fresh flow after a refusal. The busy visual the dialog already had is unchanged; the latch is not a
+  new visual state.
+- **G-644 (a pinned design trait is an owned component anchor, not an inherited default).** Every trait
+  the plan's pinned `**Design choices:**` line names — a radius, a spacing step, a typography token — is
+  carried by a prop or a token on the element that actually RENDERS it. Name the component prop and set
+  it with the token (never a px literal): a wrapper primitive that merely passes children through
+  supplies nothing, and omitting the prop silently hands the surface to the framework's stock recipe
+  default. When two surfaces share the control, make the trait an opt-in prop and give it a default that
+  leaves the other surface byte-identical. The proof is a committed component pin that reads the emitted
+  token reference together with its resolved value, and the pin states its own instrument limit: a
+  token-only jsdom run never computes the framework recipe layer (its pre-fix reading is empty), so the
+  live `[pin]` row's rendered computed value in each scored preset is the receipt (#3487 round 1: the
+  pinned 6 px radius was contradicted by the 4 px the framework recipe rendered on the Inputs and on the
+  radio-card items; the rework supplied the prop on each control).
 - **G-645 (a target-size floor is an owned floor on the control, not the framework recipe's stock size).**
   A minimum rendered size over interactive controls (a target-size row) is met by an explicit
   component-level size step plus minimum-height/minimum-width floors on BOTH the control root and the

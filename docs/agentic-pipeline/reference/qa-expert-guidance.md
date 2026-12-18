@@ -740,20 +740,20 @@ script exiting zero does not prove the runtime is ready from the named install d
 runtime's own readiness probe, and when the staged copy never becomes ready, drive the real runtime
 from the default install directory, disclose the substitution, and never present a stub.
 
-**Expected output of a command (G-643).** A row — and the durable suite row it seeds — that pins the
-expected output of a script quotes the script's OWN output statement (the format string in the
-shipped source), never a plausible rendering of a clean run. Write runtime numbers as placeholders
-and separate the property the row grades from the runtime-dependent total: the navigation-prose
-guard's `HITS:` line counts allowlisted hits in its first number, so a clean tree prints
-`HITS: <total> (0 not covered by the evidence allowlist)` (the total is often non-zero); the
-ports-seam guard prints no `Scanned files:` line at all, only its `PORTS SEAM: OK` receipt; and the
-ui-structure self-test ends `RESULT: CLEAN (10 controls)`, not a bare `PASS` (#3510: a plan row and
-three durable rows expecting `HITS: 0 (0 not covered …)` and a bare `PASS` could not be met by any
-correct run). Where you hold no execution grant to run the script, reading its output statement is
-the derivation, and the row names the role that executes it first (G-460); a literal you could not
-read is written as the property with the authored expectation marked, never as a quoted receipt. A
-mismatch found at test time is a plan defect: re-cut the durable row in the same round (G-550, G-554)
-and publish the erratum on the channel a reader consumes (G-599).
+**Expected output of a command (G-643).** A row — and any durable-suite row it seeds — that pins what a
+script prints quotes that script's OWN output statement (the format string in the shipped source), not
+a plausible rendering of a good run. Put runtime-varying numbers in as placeholders, and keep the
+property being graded apart from a total that varies with the tree: the navigation-prose guard prints
+its allowlisted-hit count as the first number of its `HITS:` line, so a clean tree still shows a
+non-zero total; the ports-seam guard prints no `Scanned files:` line at all, only its `PORTS SEAM: OK`
+receipt; and the ui-structure self-test ends `RESULT: CLEAN (10 controls)`, never a bare `PASS`
+(#3510: a plan row and three durable rows expecting `HITS: 0 (0 not covered …)` and a bare `PASS` were
+unsatisfiable by any correct run). Where no execution grant lets you run the script, its output
+statement is the derivation and the row names the role that runs it first (G-460); a literal whose
+source you could not read is carried as the property with the authored expectation marked beside it,
+never as a quoted receipt. A mismatch discovered at test time belongs to the plan: re-cut the durable
+row inside the same round (G-550, G-554) and put the erratum on the channel its reader consumes
+(G-599).
 
 **Identity and reachability (G-371, G-372, G-024, G-093).** For a rename, every enumerated surface's
 row asserts the new name is present; removing the old name is necessary and not sufficient, and an
@@ -841,14 +841,13 @@ instrument's owner with its cause and the fix location.
 the blast radius over documents is enumerated in the same commit: search every product document for
 the superseded mechanism's name, fix each hit, and say which documents were touched.
 
-**A portaled modal dialog's flow pin composes the real host (G-641).** React synthetic keydown/blur
-events bubble through the component tree, not the DOM tree, so a host shell's ancestor keydown/blur
-handler consumes Escape/Enter aimed at an open portaled aria-modal dialog — Escape collapses the host
-and unmounts the dialog before its decline feedback renders, and Enter is preventDefaulted into the
-host's send branch (#3463 round 1). A row for a flow hosted over a portaled modal dialog names the
-REAL host composition as its pin (never the isolated leaf), asserts the dialog's decline feedback,
-and carries non-vacuity controls that the host's own key sources still behave (Escape on the host
-search still collapses; Enter on a typed query still sends).
+**A portaled modal dialog's flow pin composes the real host (G-641).** A synthetic React key event
+travels the component tree, so the host shell's ancestor handlers also receive Escape and Enter aimed
+at a control inside an open portaled `aria-modal` dialog: the host collapses before the dialog's
+decline feedback can render, and its send branch takes the keystroke (#3463 round 1). A row covering a
+flow that lives over such a dialog pins the REAL host composition — never the isolated leaf — asserts
+that the decline feedback renders, and adds non-vacuity controls proving the host's own key sources
+still behave (Escape on the host search still collapses it; Enter on a typed query still sends).
 
 **A stateful acknowledge control's row includes a double-activation arm (G-642).** A guard keyed on
 async React state is not a re-entrancy guard: a second activation in the same task reads the stale
