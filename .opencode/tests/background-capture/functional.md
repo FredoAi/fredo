@@ -18,6 +18,16 @@
 > the mount reads the REAL registry), **F-9** (AC1 copy + vocabulary absence), **F-10** (AC3 status
 > line, all states), **F-11** (AC4 window continuity), **F-12** (AC5 nav/test-id/token sweep).
 >
+> **#3497 RECUT THIS PANE ONTO THE SHARED SECTION LANGUAGE — three durable reads moved.** (1) the
+> section's live region is now the shared `SettingsStatusRegion` (`settings-ingest-status`), consumed
+> VERBATIM: it announces politely/atomically and carries NO `aria-busy`; the busy state is carried by
+> the shared `settings-ingest-loading` skeleton (`role="status"` + `aria-busy="true"`). (2) the
+> loading window presents the skeleton AND the region, so "exactly ONE `role="status"` in the
+> section" is a SETTLED-state reading. (3) the SHELL owns the
+> `<h2 data-testid="settings-section-heading">Background capture</h2>`, so the section ROOT renders
+> NO `Background capture` literal — it renders the description-only header
+> `settings-ingest-section-description`.
+>
 > **TWO AC NUMBERINGS LIVE HERE.** Rows **F-1…F-8** carry **#3193's** AC numbering; rows
 > **F-9…F-12** (and the additions to F-2/F-6/F-7) carry **#3195's** and are each tagged
 > `(#3195 …)`. Both schemes have an AC4 — read the tag, not the number.
@@ -202,6 +212,14 @@ reorder without re-reading the row.
   em dash of the copy table** — if you retype the string by hand, retype the em dash, not a hyphen.
   A row that names a value reads it from this object; a row that names an ABSENCE reads the
   corresponding boolean or searches `sectionText` case-insensitively.
+  **`regionAriaBusy` / `regionCount` (shipped #3497 semantics — the settled read):** `reg` is the
+  FIRST `[role="status"]` node inside the section. During the loading window that node is the shared
+  `settings-ingest-loading` skeleton (`aria-busy="true"`); once the reads settle the skeleton unmounts
+  and `reg` is the shared `settings-ingest-status` region, which carries NO `aria-busy`
+  (`regionAriaBusy:null`, not `"false"` — `SettingsStatusRegion` is consumed VERBATIM and exposes only
+  `message`/`tone`/`testId`). `regionCount` is therefore `1` only once the reads have SETTLED (2 while
+  the skeleton and the region coexist). Read `regionAriaLive`/`regionAriaAtomic` on the region for the
+  announcement contract; read the shared skeleton for the busy signal.
 
 - **CLOSING A WINDOW (F-11) — the committed close lever is the core window plugin, not a new
   instrument:** from any SURVIVING window,
@@ -602,8 +620,11 @@ reorder without re-reading the row.
   `apps/tauri/src-tauri/src/applications/settings/autostart.rs`, and the login-entry builder's call
   sites — searching for the literal `fredo ingest` and for the `ingest` tail in a command string.
   Report every hit with a disposition.
-  **Expected:** the nav label reads `Background capture`; the section text contains
-  `Background capture` and `Capture agent activity even when no Fredo window is open.` and contains
+  **Expected:** the nav label reads `Background capture`; the section ROOT's text does NOT contain the
+  literal `Background capture` — the SHELL owns the `<h2 data-testid="settings-section-heading">` in
+  the section shell, OUTSIDE `settings-ingest-autostart-section` (REQ-1.2) — but renders the
+  description-only header `settings-ingest-section-description` reading `Capture agent activity even
+  when no Fredo window is open.`; the section text contains
   **NONE** of: `fredo ingest`, `Headless ingest daemon`, `Start daemon at login`,
   `Installs a per-user Windows login entry.`, `No admin rights required.`, `--background`,
   `registry`, `HKCU`, `admin`, `elevation`, `service`, `Daemon:`, `Entry:`, `Command:` (compare
@@ -684,19 +705,26 @@ reorder without re-reading the row.
   misses `Applying…` proves nothing either way**: record `IN_FLIGHT_SAMPLE_MISSED (write settled
   within ~10–20 ms; driver floor ~250 ms)` and do NOT score the row on it. A sample that DOES catch
   `Applying…` is corroboration. The binding proof of the in-flight state is **F-10e's component
-  case** — the pending write held open under fake timers (`IngestAutostartSettings.test.tsx:428-458`)
-  asserting `Applying…`, switch `disabled`, `aria-busy:"true"`, and the capture word holding the
-  last SETTLED state. Cite that pin as the in-flight receipt.
+  case** — the pending write held open under fake timers ("keeps the last settled capture word while
+  a toggle write is in flight", `IngestAutostartSettings.test.tsx`) asserting `Applying…`, switch
+  `disabled`, the capture word holding the last SETTLED state, and the shared `SettingsStatusRegion`
+  carrying no `aria-busy` (it exposes only `message`/`tone`/`testId`). Cite that pin as the
+  in-flight receipt.
   **What this row still FAILS on:** a caught in-flight sample whose toggle is NOT `disabled`, or
   whose capture word is a skeleton/guess; a settled ON/OFF `timing` that is not the §2 sentence
   above; any sample rendering a pre-#3195 claim (`This session is already capturing…`,
   `This session keeps capturing…`); the error leg not rendering a PERSISTENT
   `Could not update background capture: <message>` or leaving the switch flipped.
   **Edge:** rapid toggle ON→OFF before the first write settles (final state matches the registry,
-  not the last click); `aria-busy="true"` while applying (`regionAriaBusy:"true"` — the region also
-  carries `aria-busy` while the CAPTURE read is unresolved, so read `switchChecked`/`timing` for the
-  write state); exactly ONE polite live region in the section (`role="status"` + `aria-live="polite"`
-  + `aria-atomic="true"` ⇒ `regionCount:1`, `regionAriaLive:"polite"`, `regionAriaAtomic:"true"`).
+  not the last click); the toggle in-flight / busy state is read off `switchChecked`/`timing`
+  (`Applying…` + the switch `disabled`) — NOT off a region `aria-busy`, because the section's region
+  is the shared `SettingsStatusRegion` consumed VERBATIM (it carries `aria-live="polite"` +
+  `aria-atomic="true"`, and NO `aria-busy`); the ONE busy signal is the shared
+  `settings-ingest-loading` skeleton's shipped `role="status"` + `aria-busy="true"`, present only
+  while the section's reads are unresolved. Exactly ONE polite live region in the section ONCE THE
+  READS HAVE SETTLED (`settings-ingest-status` ⇒ `regionAriaLive:"polite"`,
+  `regionAriaAtomic:"true"`); during the loading window the skeleton's own `role="status"` node is
+  also present, so read `regionCount` only at settle.
 
 - [ ] **F-6c — hooks present, retired hooks ABSENT.**
   `tauri_webview_dom_snapshot(type="structure")` on `app-settings` with the pane open, plus the PANE
@@ -704,14 +732,18 @@ reorder without re-reading the row.
   **Expected:** present — `settings-nav-ingest`, `settings-ingest-autostart-section`,
   `settings-ingest-autostart-toggle`, `settings-ingest-autostart-help`,
   `settings-ingest-autostart-timing`, **`settings-ingest-capture-status`**,
-  **`settings-ingest-capture-detail`**; ABSENT — `settings-ingest-daemon-status` (stays absent) **and
-  `settings-ingest-autostart-status`** (RETIRED by #3195; `retiredStatusPresent:false`), and no
-  rendered `Daemon:` / `Entry:` / `Command:` / `Auto-start on login` text anywhere in the section.
-  **Edge:** the loading skeleton `settings-ingest-autostart-toggle-skeleton` appears on a cold,
-  slow registry read and is replaced by the toggle (never a guessed `false` before the read
-  settles); while the CAPTURE read is still in flight the region is `aria-busy:"true"` and the
-  status line renders a skeleton — a guessed `Capture: Not running` before the first probe settles
-  is a FAIL (that is the AC4 stopped-claim).
+  **`settings-ingest-capture-detail`**; ABSENT — `settings-ingest-daemon-status` (stays absent),
+  `settings-ingest-autostart-status` (RETIRED by #3195; `retiredStatusPresent:false`) **and the
+  #3497-retired loading hook `settings-ingest-autostart-toggle-skeleton`** (replaced by the shared
+  `settings-ingest-loading`), and no rendered `Daemon:` / `Entry:` / `Command:` / `Auto-start on
+  login` text anywhere in the section.
+  **Edge:** the shared `SettingsLoadingSkeleton` bound by `settings-ingest-loading`
+  (`role="status"` + `aria-busy="true"`) renders on a cold, slow read and is replaced by the toggle +
+  capture line once the reads settle (never a guessed `false` before the read settles); while the
+  CAPTURE read is still in flight the section's region (`settings-ingest-status`) stays mounted with
+  the shared `SettingsStatusRegion`'s empty message and the busy signal rides the shared skeleton
+  (the region carries NO `aria-busy` — the shared primitive is consumed verbatim); a guessed
+  `Capture: Not running` before the first probe settles is a FAIL (that is the AC4 stopped-claim).
 
 ## F-7 (non-Windows contract) — `available: false` replaces the current `Err`
 
@@ -799,8 +831,10 @@ reorder without re-reading the row.
   **Expected:** for EVERY row of that table: `retiredStatusPresent:false`, and `sectionText`
   contains NONE of `Background capture: On`, `Background capture: Off`,
   `Background capture: Unavailable on this platform`, `only while Fredo is open`,
-  `still captures while it is open`. The section TITLE `Background capture` is of course still
-  present (the token to search is the `: On`/`: Off`/`: Unavailable` FORM, not the words alone).
+  `still captures while it is open`. The section TITLE `Background capture` is rendered by the SHELL's
+  `<h2 data-testid="settings-section-heading">` — OUTSIDE `settings-ingest-autostart-section`
+  (REQ-1.2) — so the section ROOT's `sectionText` does NOT carry it; the token to search is the
+  `: On`/`: Off`/`: Unavailable` FORM, not the words alone.
   **FAIL:** any state still rendering the retired form — a half-done swap (the old line kept beside
   the new one) is exactly what this row exists to catch.
   **Edge:** state (6) is only available if ST-2 exposes a write-failure seam; if it does not,
@@ -836,28 +870,36 @@ reorder without re-reading the row.
 
 - [ ] **F-10a — `running`: the line reads exactly `Capture: Running`, inside the section's ONE live
   region.**
-  Env up normally (no force token), pane open, wait for the first probe to settle (the region's
-  `regionAriaBusy` goes `"false"`; allow one 5 s tick).
+  Env up normally (no force token), pane open, wait for the first probe to settle (the shared
+  `settings-ingest-loading` skeleton is GONE and the capture line has rendered a word; allow one
+  5 s tick).
   **Expected:** `status` = `Capture: Running` (exactly — paste it); `detail` is `null`/empty or
   contains no `not receiving` sentence (both accepted: the AC fixes the WORD LINE, and UI/UX §3 row 2
   says the detail is absent while running); `regionCount:1` with `regionAriaLive:"polite"` and
   `regionAriaAtomic:"true"` and the region INSIDE
-  `[data-testid="settings-ingest-autostart-section"]`; `regionAriaBusy:"false"` at settle;
+  `[data-testid="settings-ingest-autostart-section"]`; `regionAriaBusy:null` at settle (the shared
+  `SettingsStatusRegion` is consumed VERBATIM and carries NO `aria-busy`; the busy signal rode the
+  now-unmounted shared skeleton);
   `retiredStatusPresent:false`; backend cross-check `ingestConnected:true` with `ageMs` ≤ `15000`
   (⇒ `healthy`); `sectionText` still carries F-9a's sentence (`scopeOutsideRegion:true`).
   **Word colour (UI/UX A-2, G-235):** the status word's computed colour EQUALS the section title's
-  computed colour — both `fg.default` — in all three states; the state HUE rides the decorative icon
-  only (`status.success`/`status.warning`/`status.info`), never the text. Paste
-  `getComputedStyle(statusEl).color` beside `getComputedStyle(h3).color` and the icon's colour.
+  computed colour — both `fg.default` — in all three states. The section title is now the SHELL's
+  `<h2 data-testid="settings-section-heading">` (the section renders NO title element of its own, so
+  `getComputedStyle(h3)` would read a GROUP heading — read the shell heading instead); the state HUE
+  rides the decorative icon only (`status.success`/`status.warning`/`status.info`), never the text.
+  Paste `getComputedStyle(statusEl).color` beside
+  `getComputedStyle(document.querySelector('[data-testid="settings-section-heading"]')).color` and
+  the icon's colour.
   **Record, not a gate:** `document.querySelectorAll('[role="status"]').length` for the whole page
   (the status bar is itself a live region — a document-wide count is NOT this row's predicate,
   G-424).
   **FAIL:** `Capture: Not running` while the backend reads `healthy`; more than one `role="status"`
-  inside the section; the line rendered outside the section; the word coloured by a status hue.
-  **Edge:** the first 200 ms after mount (`regionAriaBusy:"true"`, status a skeleton whose
-  `textContent` is empty — never a word) is the legitimate unresolved state; a
-  `Capture: Not running` there is the AC4 stopped-claim and FAILs (F-10e pins the same at component
-  level).
+  inside the section AT SETTLE (the loading window's skeleton + region pair is the accepted
+  pre-settle shape); the line rendered outside the section; the word coloured by a status hue.
+  **Edge:** the first 200 ms after mount (the shared `settings-ingest-loading` skeleton carries
+  `role="status"` + `aria-busy="true"`, and the section's region is present with an EMPTY message —
+  never a word) is the legitimate unresolved state; a `Capture: Not running` there is the AC4
+  stopped-claim and FAILs (F-10e pins the same at component level).
 
 - [ ] **F-10b — `notRunning` via `ingest-down`: the line and its reason.**
   `dev-env.ps1 -Action Down` (bounded), then
@@ -920,16 +962,19 @@ reorder without re-reading the row.
   case — and a malformed failure dropped to the untyped sentence), **unavailable**
   (`available:false` ⇒ disabled switch + `The login item is available on Windows only for now.`
   **and** the capture line unchanged/independent), **toggle in flight** (`Applying…`, switch
-  disabled, `aria-busy:"true"`, and the capture word holds the last SETTLED state — never a
-  skeleton, never a guess), **toggle error** (persistent `Could not update background capture:
-  <msg>`, switch reverted, `aria-busy:"false"`); plus an ABSENCE pin for
+  disabled, and the capture word holds the last SETTLED state — never a skeleton, never a guess;
+  the shared `SettingsStatusRegion` carries NO `aria-busy`, so the in-flight signal is `Applying…`
+  + the disabled switch, not a region busy flip), **toggle error** (persistent `Could not update
+  background capture: <msg>` rendered at the row's own error line `settings-ingest-autostart-error`
+  with `role="alert"`, switch reverted); plus an ABSENCE pin for
   `settings-ingest-autostart-status` and for the retired copy, `aria-atomic="true"` on the one
   region, the scope sentence asserted OUTSIDE the region (`!statusEl.contains(scopeEl)` — UI/UX
   U-2), and an assertion that the invoke set contains no `pg_supervisor_status`.
   **The no-poll-spam leg (UI/UX U-10) is part of this row:** under fake timers, six 5 s ticks
-  produce ≤ 1 `stream_health` invoke per tick, the region's `textContent` is byte-identical across
-  all six, and `aria-busy` never flips during them (this committed pin IS the binding receipt —
-  N-7's live counter is a named blocker, so nothing rests on a live count).
+  produce ≤ 1 `stream_health` invoke per tick and the region's `textContent` is byte-identical
+  across all six (the shared `SettingsStatusRegion` carries no `aria-busy`, so the byte-identical
+  region text — not a busy flip — IS the no-churn signal; this committed pin IS the binding
+  receipt — N-7's live counter is a named blocker, so nothing rests on a live count).
   **FAIL:** a state with no case; a case that asserts a paraphrase (two artifacts pinning the same
   string must not disagree, G-466); the invoke set still calling `pg_supervisor_status`.
   **Edge:** a green suite whose titles promise a state its assertions do not read (e.g. a
@@ -1056,8 +1101,10 @@ reorder without re-reading the row.
   4. Cross-check the backend from the SAME (new) webview:
      `(async () => JSON.stringify(await __TAURI__.core.invoke('stream_health')))()`.
   **Expected:** every sample after the region settles reads `Capture: Running`; NO sample reads
-  `Capture: Not running` (the one accepted transient is the unresolved skeleton with
-  `regionAriaBusy:"true"` and no word rendered — that is not a claim); the backend cross-check
+  `Capture: Not running` (the one accepted transient is the loading window — the shared
+  `settings-ingest-loading` skeleton with its `role="status"` + `aria-busy="true"` and no capture
+  word rendered; the region itself carries no `aria-busy` — that is not a claim); the backend
+  cross-check
   reads `ingestConnected:true`; `registry-entry.ps1 -Read` still `ENTRY=Absent` (paste it BESIDE
   the reading — the pair is the proof that the value did not come from the login entry);
   `retiredStatusPresent:false`.
@@ -1264,11 +1311,13 @@ reorder without re-reading the row.
   **Expected:** exactly ONE `stream_health` invoke per tick across the six ticks — **0 is a FAIL**
   (the line would not be driven by a read at all; F-10a's reading would be unexplained) and **≥ 2 in
   one tick is a FAIL** (a per-render invoke); the region's `textContent` byte-identical across all
-  six; `aria-busy` never flipping during them; and 0 `pg_supervisor_status` calls in the mock's key
+  six (the shared `SettingsStatusRegion` carries no `aria-busy`, so the byte-identical region text —
+  not a busy flip — is the churn signal); and 0 `pg_supervisor_status` calls in the mock's key
   set (a `pg_supervisor_status` key is a FAIL of the no-matrix constraint).
   **Live corroboration (record, NOT a gate):** after 30 s untouched, two
-  `tauri_webview_execute_js` samples of the region's `textContent` are byte-identical with
-  `regionAriaBusy:"false"`, and `tauri_read_logs(source="console", lines=50)` on `app-settings`
+  `tauri_webview_execute_js` samples of the region's `textContent` are byte-identical (the shared
+  `SettingsStatusRegion` carries no `aria-busy`; `regionAriaBusy:null`), and
+  `tauri_read_logs(source="console", lines=50)` on `app-settings`
   carries no `Maximum update depth exceeded` (N-4) — the console is the churn witness a live run
   CAN read.
   **NAMED BLOCKER — the live IPC counter (G-469, disclosed).** This row previously patched
@@ -1284,7 +1333,7 @@ reorder without re-reading the row.
   path.
   **FAIL:** the unit pin absent, red, or not asserting per-tick counts; ≥ 2 `stream_health` invokes
   in one tick; a `pg_supervisor_status` key; the region text CHANGING across the six ticks;
-  `aria-busy` flipping during them; `Maximum update depth exceeded` in the live console.
+  `Maximum update depth exceeded` in the live console.
 
 ## Suite-level pass/fail
 
@@ -1305,7 +1354,8 @@ around a toggle; a span that cannot be shown to bracket the toggle; **a rendered
 captures while it is open`) or a rendered `daemon`/`attach`/`headless`/`second process` token in the
 section**; **a capture line that claims `Not running` while the backend reports healthy, or
 `Not running`/anything-else where the probe could not be read (it must read `Status unavailable`)**;
-**more than one `role="status"` inside the section, or the capture line outside it**; **the capture
+**more than one `role="status"` inside the section AT SETTLE (the loading window's skeleton +
+region pair is the accepted pre-settle shape), or the capture line outside it**; **the capture
 line flipping to a stopped claim when `main` is closed or when the Settings webview is recreated**;
 **a surviving `settings-ingest-autostart-status` render site, or a retired copy reachable from a
 render path**; **a close/unmount leg scored from a window that was never closed (the `settings` vs
