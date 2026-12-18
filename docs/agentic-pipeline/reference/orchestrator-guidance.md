@@ -107,6 +107,17 @@ your context once" prevents loops; it does not licence a consumer finalising aga
 sibling section, so either sequence the consumer after the producer or allow ONE final re-read of the
 consumed section immediately before finalising.
 
+**The two-wave trigger is PUBLICATION, never deferral (G-255, #3497).** Ask one question: does this
+spec publish ANY new binding name — a hook, a prop, an action id, a wire value, a type, an
+environment seam, a persisted key — and who authors it? Neither "was this deferred to triage?" (the
+record's original wording, which a spec whose architect simply publishes its own names does not
+trip) nor "is the foundation already landed?" (what the dispatch brief reasoned from) answers it. A
+spec that introduces a contract its consumers must adopt is two-wave however the names arrived; a
+spec touching no shared name runs all three in parallel. #3497 ran all three against newly published
+names and produced, in one bounded pass, a hook two sections both claimed, a contested disposition
+and two shared surfaces nobody owned — so give every shared surface ONE named owner before the wave
+starts.
+
 **Tool-exposure and empty-report fallbacks (G-019, G-233).** A planner that reports no Edit/Write tool
 is not a loop to spin on: treat its verbatim deliverable as the section draft, apply it yourself, and
 route the gap to the Machinist. A planner that returns an EMPTY report is re-dispatched with a
@@ -347,6 +358,22 @@ served tree supplies the playbook, the common rules and the sandbox itself. The 
 the WRITE, not the writer — after ANY suite persist, sync before the tester. Alignment is a fact about
 a branch; injection is a fact about what an agent can open, so the receipt is a READ of the served text,
 never the alignment's own success line.
+
+**A printed remedy is a PRESCRIBER — read it against the guards before you run it (G-653).** The
+machine's hints and refusals are authoritative by construction, so they are followed as the
+sanctioned step; but the shortest form they print is not always the compliant one. The re-serve hint
+prints the environment launch carrying the spec ALONE, and the omitted environment id and slot
+resolve to the shared profile an isolated round must not touch — the very form a round's own brief is
+already forbidden to name. Where a printed form and a guard disagree, follow the GUARD, take the
+parameterised form, and report the hint so the emitter is fixed (routed in the round's machine
+batch): a directive followed into a violation is still a violation, and the durable guarantee belongs
+on the emitter, where a default beats a flag.
+
+**A child's report of a sandbox gap is a CLAIM (G-598).** Re-derive it with one exact-string probe
+DURING the round and before any permission change is routed: the resource pattern is the typed
+command string, not the shell's parse of it, so one refused exploratory command is not a blanket
+denial and the documented form may work where the exploratory one does not. Routing a gap that does
+not exist costs a dispatch and installs a rule nobody needed.
 
 **A transition that failed has not moved the phase (G-054).** Fix the cause, re-run, and read the phase
 and round the machine records before dispatching the role it gates.

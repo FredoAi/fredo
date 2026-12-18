@@ -624,6 +624,14 @@ The long form of the receipt rules the playbook states in one line each.
   it: the product may be wholly correct and the record merely carried away. Check each AC-evidence
   path against the consumed set at convergence, so the defect surfaces while it is still cheap
   rather than inside a verification round.
+- **Nor is a medium the round's own next step REPLACES (G-415).** The consumed-draft set is not the
+  whole class: an instrument log the environment restart overwrites, an output tree a build
+  regenerates, a receipt file a governance step rewrites from scratch — each is gone for the reader
+  who arrives after that step, which is exactly when the auditor reads. A verdict that cites such a
+  receipt copies it out FIRST (into the round's own evidence directory, or as a quoted block in the
+  record), names which log the replacing step overwrote, and a reader who cannot open a cited receipt
+  records the citation as UNRESOLVED rather than crediting it. A citation to a file that has been
+  overwritten reads as evidence and is not.
 
 ## plan-defects
 
@@ -779,6 +787,18 @@ The long form of the receipt rules the playbook states in one line each.
   driver under `.opencode/tmp/<issue>/`: it re-implements a sanctioned tool, leaves unmanaged scratch,
   and a call that omits the env's MCP port fails with `no Tauri app found at localhost or
   localhost:9223`.
+- **A native control whose change needs its own POPUP is one limit further out than keyboard
+  activation (G-161).** The committed trusted-input instrument delivers a genuinely trusted key — the
+  keydown arrives, `isTrusted` is true — and a CLOSED select still does not change: its listbox is a
+  browser affordance rather than a key handler, so no default action runs and no change event fires.
+  Drive such a row through the control's own programmatic setter, state the substitution in the row,
+  and keep the keyboard leg a named instrument limit rather than a product FAIL. The same instrument
+  reaches buttons, Tab traversal, Escape and text entry; the boundary is the popup, not the key.
+- **A refused structural snapshot is not the end of a DOM row (G-161, G-572).** When the driver's
+  snapshot action is unavailable on the bridge, the accessibility view, the element lookup and script
+  execution are each live reads of the served DOM, and together they satisfy the liveness
+  requirement unmodified — so substitute them, disclose the substitution, and never record the row
+  UNVERIFIED for the refusal alone.
 
 ## environment
 

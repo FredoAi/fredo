@@ -23,7 +23,7 @@ be driven: the real window label, the real test id, the real constant, the route
 can reach. A route that closes a window by a label the app never renders is a silent no-op; a
 precondition the round's own quit verb destroys can only block or be improvised.
 
-**Origin of the premise (G-651 — and the machine table's shape).** A row's expected value is a claim
+**Origin of the premise (G-652 — and the machine table's shape).** A row's expected value is a claim
 about whatever produces the reading. The row contract is the machine's FOUR columns —
 `REQ | Test case | Expected outcome | fails if:` — with the evidence class carried INSIDE the last
 cell (`Class: live|seam|structural`), never as a fifth column: the plan template and the artifacts
@@ -39,7 +39,14 @@ failure was destroyed one layer below the store, so a failed read silently rende
 immediacy control whose drive step replaced a host member that is neither writable nor configurable,
 which made the control leg vacuous while it read green. A drive step is therefore a claim about its
 subject's properties too: state the property and read it, or record the leg as unable to
-discriminate.
+discriminate. One more direction belongs to the same rule — WHEN the read is taken. A row whose
+operand is a state read AFTER the operation it is about reads a later world: key the row on the field
+the operation's own RESULT carries, because a post-hoc read of the component that was driven can
+report healthy while the failure the row names has already been reported once and dropped. #3497's
+round-2 → round-3 rework was exactly that — a pane keyed its failure branch on the supervisor's
+post-apply status (ready, no kind, after the recovery restart) instead of the apply result's own
+classified field, so the row's named observable was unreachable and a wire contract had to be re-cut
+across three files.
 
 **Resting state (G-648).** A row that needs a subsystem quiet or inactive does not get that state
 from a fresh boot. Read the shipped startup path first: an auto-start, a restored session or a
