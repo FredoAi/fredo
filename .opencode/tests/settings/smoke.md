@@ -248,7 +248,7 @@
       `save_setting { key:'models_dir', value:'' }` afterwards), re-check, then open
       Settings → Companion. **Expected:** `companion-setup-wizard` ONLY (`companion-controls` count 0,
       `settings-section-title` `Set up Fredo Companion`, summary `Model files needed before the
-      companion can run`, `companion-step-model-files` `data-state="missing"` with
+      companion can run`, `companion-step-model-files` `data-state="incomplete"` with
       `companion-step-model-files-download`, engine group absent); screenshot succeeds; console clean.
       (RE-CUT by #3495 amendment 2 — the FS-2 `FREDO_COMPANION_FORCE_NOT_INSTALLED` env lever reaches
       the readiness probe only, not the card's `check_model_files` data source, and
